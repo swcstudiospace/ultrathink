@@ -22,7 +22,7 @@ describe("checkStandards", () => {
 	});
 
 	test("a missing file is rejected with file:line", () => {
-		const dropped = REQUIRED_DOCS[0].path;
+		const dropped = REQUIRED_DOCS[0]?.path ?? "";
 		const result = checkStandards(fullFixture().filter((f) => f.path !== dropped));
 		expect(result.ok).toBe(false);
 		if (!result.ok) {
@@ -33,16 +33,18 @@ describe("checkStandards", () => {
 
 	test("an empty file counts as missing", () => {
 		const files = fullFixture().map((f) =>
-			f.path === REQUIRED_DOCS[1].path ? { ...f, content: "\n" } : f,
+			f.path === (REQUIRED_DOCS[1]?.path ?? "") ? { ...f, content: "\n" } : f,
 		);
 		const result = checkStandards(files);
 		expect(result.ok).toBe(false);
-		if (!result.ok) expect(result.reason).toContain(`${REQUIRED_DOCS[1].path}:1`);
+		if (!result.ok) expect(result.reason).toContain(`${REQUIRED_DOCS[1]?.path ?? ""}:1`);
 	});
 
 	test("a missing section is rejected with file:line naming the section", () => {
 		const target = REQUIRED_DOCS[0];
+		if (target === undefined) throw new Error("fixture doc 0 missing");
 		const missing = target.sections[2];
+		if (missing === undefined) throw new Error("fixture section 2 missing");
 		const files = fullFixture().map((f) =>
 			f.path === target.path
 				? {
@@ -66,9 +68,10 @@ describe("checkStandards", () => {
 
 	test("a renamed heading that drops the keyword is rejected", () => {
 		const target = REQUIRED_DOCS[2];
+		if (target === undefined) throw new Error("fixture doc 2 missing");
 		const files = fullFixture().map((f) =>
 			f.path === target.path
-				? { ...f, content: f.content.replace(target.sections[0].want, "unrelated words") }
+				? { ...f, content: f.content.replace(target.sections[0]?.want ?? "", "unrelated words") }
 				: f,
 		);
 		const result = checkStandards(files);

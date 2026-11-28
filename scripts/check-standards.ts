@@ -93,7 +93,7 @@ export function checkStandards(files: StandardsFile[]): StandardsCheckResult {
 			const match = HEADING_PATTERN.exec(line);
 			if (match) {
 				const n = Number(match[1]);
-				if (!headings.has(n)) headings.set(n, match[2]);
+				if (!headings.has(n)) headings.set(n, match[2] ?? "");
 			}
 		}
 		for (const section of doc.sections) {
@@ -116,7 +116,7 @@ if (import.meta.main) {
 	const argv = process.argv.slice(2);
 	let root = resolve(import.meta.dir, "..");
 	if (argv.length === 2 && argv[0] === "--root") {
-		root = resolve(argv[1]);
+		root = resolve(argv[1] ?? "");
 	} else if (argv.length !== 0) {
 		console.error("usage: bun scripts/check-standards.ts [--root <dir>]");
 		process.exit(2);

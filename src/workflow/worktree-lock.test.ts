@@ -258,7 +258,7 @@ describe("worktree-lock hardening (SPE-40315)", () => {
 			expect(acquireWorktreeLock(dir, "owner-a").status).toBe("acquired");
 			const kept = readdirSync(dir).filter((name) => name.startsWith(".corrupt-"));
 			expect(kept.length).toBe(1);
-			expect(readFileSync(join(dir, kept[0]), "utf8")).toBe("not-json{{{");
+			expect(readFileSync(join(dir, kept[0] ?? ""), "utf8")).toBe("not-json{{{");
 			expect(JSON.parse(readFileSync(worktreeLockPath(dir), "utf8")).owner).toBe("owner-a");
 		} finally {
 			cleanup();

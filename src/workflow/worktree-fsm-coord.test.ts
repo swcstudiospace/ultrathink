@@ -224,7 +224,7 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 			expect(parsed.sessions["run-1"].owner).toBe("owner-a");
 			const kept = readdirSync(dirname(reg.path)).filter((name) => name.includes(".corrupt-"));
 			expect(kept.length).toBe(1);
-			expect(readFileSync(join(dirname(reg.path), kept[0]), "utf8")).toBe("not-json{{{");
+			expect(readFileSync(join(dirname(reg.path), kept[0] ?? ""), "utf8")).toBe("not-json{{{");
 		} finally {
 			a.cleanup();
 			reg.cleanup();
