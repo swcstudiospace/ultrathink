@@ -5,12 +5,16 @@ import { describe, expect, test } from "bun:test";
 import {
 	formatPhaseStatusPlain,
 	htilHITLPayload,
+	htilQueue,
 	isTerminalOrchestrationState,
 	ORCHESTRATION_ORDER,
 	orchestrationSummary,
+	proposeSteering,
 	type OrchestrationState,
+	type ReadinessHead,
+	verifyReadiness,
 } from "./harness-status.ts";
-import { phaseLoopStatus, type PhaseLoopState, type PhaseLoopStatus } from "./phase-loop.ts";
+import { phaseLoopStatus, type HtilEntry, type PhaseLoopState, type PhaseLoopStatus } from "./phase-loop.ts";
 
 const SECRET_REASON = "super-secret-owner-reason-9f2c";
 const SECRET_EVIDENCE = "top-secret-evidence-text-7a1d";
