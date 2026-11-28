@@ -338,3 +338,270 @@ describe("orchestrationSummary", () => {
 		expect(out.startsWith("VERIFYING:")).toBe(true);
 	});
 });
+
+function readyStatus(): PhaseLoopStatus {
+	return {
+		lifecycle: "verifying",
+		completedStages: [],
+		blocker: undefined,
+		attempts: { execute: 1, ship: 0, operatorConfirmations: 1 },
+		transitionMetrics: { attempts: 2, accepted: 2, refused: 0 },
+		recentTransitions: [
+			{
+				at: "2026-11-27T01:00:00.000Z",
+				from: "executing",
+				event: "verify",
+				to: "verifying",
+				accepted: true,
+				refusals: [],
+			},
+		],
+		signals: {},
+		nextEvents: ["confirmShip"],
+		closedBy: { kind: "audit", recordId: "audit-1", recordedAt: "2026-11-27T02:00:00.000Z" },
+	};
+}
+
+const READY_HEAD: ReadinessHead = { headSha: "abc123", recordedAuditId: "audit-1" };
+
+describe("verifyReadiness", () => {
+	test("ready fixture reports ready with no unmet conditions", () => {
+		const result = verifyReadiness(readyStatus(), READY_HEAD);
+		expect(result.ready).toBe(true);
+		expect(result.unmet).toEqual([]);
+	});
+
+	test("lists every unmet condition on a realistic stale fixture", () => {
+		const status = readyStatus();
+		status.closedBy = {
+			kind: "audit",
+			recordId: "audit-1",
+			recordedAt: "2026-11-27T02:00:00.000Z",
+		};
+		status.recentTransitions = [
+			{
+				at: "2026-11-27T01:00:00.000Z",
+				from: "executing",
+				event: "verify",
+				to: "verifying",
+				accepted: true,
+				refusals: [],
+			},
+			{
+				at: "2026-11-27T03:00:00.000Z",
+				from: "verifying",
+				event: "attempt(Execute)",
+				to: "executing",
+				accepted: true,
+				refusals: [],
+			},
+		];
+		status.blocker = { id: "htil-block", owner: "owner-9" };
+		status.signals = {
+			overdue: [
+				{
+					entryId: "htil-1",
+					owner: "owner-1",
+					severity: "critical",
+					dueAt: "2026-11-27T04:00:00.000Z",
+				},
+			],
+		};
+		const result = verifyReadiness(status, { headSha: "def456", recordedAuditId: "audit-2" });
+		expect(result.ready).toBe(false);
+		expect(result.unmet).toContain("stale-audit:audit-2");
+		expect(result.unmet).toContain("open-htil:htil-1");
+		expect(result.unmet).toContain("open-htil:htil-block");
+		expect(result.unmet).toContain("head-moved-since-confirm");
+		expect(result.unmet).toContain("verify-not-last");
+	});
+
+	test("missing audit when neither status nor head cites a record", () => {
+		const status = readyStatus();
+		status.closedBy = undefined;
+		const result = verifyReadiness(status, { headSha: "abc123" });
+		expect(result.ready).toBe(false);
+		expect(result.unmet).toContain("missing-audit");
+	});
+
+	test("closedByRecordId echo satisfies the audit check", () => {
+		const result = verifyReadiness(readyStatus(), {
+			headSha: "abc123",
+			closedByRecordId: "audit-1",
+		});
+		expect(result.ready).toBe(true);
+	});
+
+	test("blank head sha reports head-moved-since-confirm", () => {
+		const result = verifyReadiness(readyStatus(), { headSha: "  ", recordedAuditId: "audit-1" });
+		expect(result.ready).toBe(false);
+		expect(result.unmet).toEqual(["head-moved-since-confirm"]);
+	});
+
+	test("caps unmet entries at 20 with each entry at 200 chars", () => {
+		const status = readyStatus();
+		status.closedBy = undefined;
+		status.recentTransitions = [];
+		status.signals = {
+			overdue: Array.from({ length: 25 }, (_, i) => ({
+				entryId: `htil-${i}`,
+				owner: "owner-1",
+				severity: "critical" as const,
+				dueAt: "2026-11-27T04:00:00.000Z",
+			})),
+		};
+		const result = verifyReadiness(status, { headSha: "abc123" });
+		expect(result.unmet.length).toBeLessThanOrEqual(20);
+		for (const entry of result.unmet) expect(entry.length).toBeLessThanOrEqual(200);
+	});
+
+	test("never echoes reason or evidence text", () => {
+		const result = verifyReadiness(readyStatus(), READY_HEAD);
+		expect(JSON.stringify(result)).not.toContain(SECRET_REASON);
+		expect(JSON.stringify(result)).not.toContain(SECRET_EVIDENCE);
+	});
+});
+
+describe("htilQueue", () => {
+	test("orders severity then oldest dueAt first", () => {
+		const items = htilQueue(
+			[
+				{
+					id: "normal-early",
+					owner: "o",
+					state: "open",
+					severity: "normal",
+					createdAt: "2026-11-27T00:00:00.000Z",
+				},
+				{
+					id: "high-late",
+					owner: "o",
+					state: "open",
+					severity: "high",
+					createdAt: "2026-11-27T00:00:00.000Z",
+					dueAt: "2026-11-28T12:00:00.000Z",
+				},
+				{
+					id: "critical-late",
+					owner: "o",
+					state: "open",
+					severity: "critical",
+					createdAt: "2026-11-27T00:00:00.000Z",
+					dueAt: "2026-11-27T06:00:00.000Z",
+				},
+				{
+					id: "critical-early",
+					owner: "o",
+					state: "open",
+					severity: "critical",
+					createdAt: "2026-11-27T00:00:00.000Z",
+					dueAt: "2026-11-27T05:00:00.000Z",
+				},
+				{
+					id: "high-early",
+					owner: "o",
+					state: "open",
+					severity: "high",
+					createdAt: "2026-11-27T00:00:00.000Z",
+					dueAt: "2026-11-28T00:00:00.000Z",
+				},
+			],
+			"2026-11-27T07:00:00.000Z",
+		);
+		expect(items.map((item) => item.entryId)).toEqual([
+			"critical-early",
+			"critical-late",
+			"high-early",
+			"high-late",
+			"normal-early",
+		]);
+	});
+
+	test("reports age and overdue ms with allowed actions", () => {
+		const [item] = htilQueue(
+			[
+				{
+					id: "htil-1",
+					owner: "owner-1",
+					state: "open",
+					severity: "critical",
+					createdAt: "2026-11-27T00:00:00.000Z",
+				},
+			],
+			"2026-11-27T05:00:00.000Z",
+		);
+		expect(item!.ageMs).toBe(5 * 3_600_000);
+		expect(item!.dueAt).toBe("2026-11-27T04:00:00.000Z");
+		expect(item!.overdueMs).toBe(3_600_000);
+		expect(item!.slaMsRemaining).toBe(-3_600_000);
+		expect(item!.allowedActions).toEqual(["resolve-done", "resolve-deferred", "escalate"]);
+	});
+
+	test("skips closed entries and caps the queue at 20", () => {
+		const entries: HtilEntry[] = Array.from({ length: 25 }, (_, i) => ({
+			id: `htil-${i}`,
+			owner: "o",
+			state: "open",
+			severity: "normal",
+			createdAt: "2026-11-27T00:00:00.000Z",
+		}));
+		entries.push({
+			id: "done-1",
+			owner: "o",
+			state: "done",
+			severity: "critical",
+			createdAt: "2026-11-27T00:00:00.000Z",
+		});
+		const items = htilQueue(entries, "2026-11-27T01:00:00.000Z");
+		expect(items.length).toBe(20);
+		expect(items.some((item) => item.entryId === "done-1")).toBe(false);
+	});
+});
+
+describe("proposeSteering", () => {
+	test("valid advance follows ORCHESTRATION_ORDER", () => {
+		const proposal = proposeSteering("EXECUTING", "VERIFYING");
+		expect(proposal.from).toBe("EXECUTING");
+		expect(proposal.to).toBe("VERIFYING");
+		expect(proposal.reason.length).toBeGreaterThan(0);
+		expect(proposal.versionedPrompt.length).toBeGreaterThan(0);
+	});
+
+	test("out-of-order jump quarantines to FAILED", () => {
+		const proposal = proposeSteering("EXECUTING", "DONE");
+		expect(proposal.from).toBe("EXECUTING");
+		expect(proposal.to).toBe("FAILED");
+		expect(proposal.reason).toContain("expected:VERIFYING");
+	});
+
+	test("unknown intent quarantines to FAILED without echoing the intent", () => {
+		const proposal = proposeSteering("EXECUTING", "launch the missiles");
+		expect(proposal.to).toBe("FAILED");
+		expect(proposal.reason).toContain("unknown-intent");
+		expect(proposal.reason).not.toContain("missiles");
+	});
+
+	test("repeat intent quarantines to FAILED", () => {
+		const proposal = proposeSteering("IDLE", "IDLE");
+		expect(proposal.to).toBe("FAILED");
+		expect(proposal.reason).toContain("out-of-order-intent");
+	});
+
+	test("any intent from a terminal state quarantines to FAILED", () => {
+		for (const state of ["FAILED", "BLOCKED", "DONE"] as const) {
+			const proposal = proposeSteering(state, "IDLE");
+			expect(proposal.from).toBe(state);
+			expect(proposal.to).toBe("FAILED");
+			expect(proposal.reason).toContain("terminal-state");
+		}
+	});
+
+	test("caps reason and versionedPrompt at 200 chars", () => {
+		const proposal = proposeSteering("EXECUTING", "VERIFYING");
+		expect(proposal.reason.length).toBeLessThanOrEqual(200);
+		expect(proposal.versionedPrompt.length).toBeLessThanOrEqual(200);
+		const quarantined = proposeSteering("EXECUTING", "x".repeat(500));
+		expect(quarantined.reason.length).toBeLessThanOrEqual(200);
+		expect(quarantined.versionedPrompt.length).toBeLessThanOrEqual(200);
+	});
+});
