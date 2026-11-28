@@ -10,6 +10,7 @@ import {
 	ORCHESTRATION_ORDER,
 	orchestrationSummary,
 	proposeSteering,
+	repairPlan,
 	type OrchestrationState,
 	type ReadinessHead,
 	verifyReadiness,
@@ -608,5 +609,98 @@ describe("proposeSteering", () => {
 		const quarantined = proposeSteering("EXECUTING", "x".repeat(500));
 		expect(quarantined.reason.length).toBeLessThanOrEqual(200);
 		expect(quarantined.versionedPrompt.length).toBeLessThanOrEqual(200);
+	});
+});
+
+describe("repairPlan", () => {
+	test("minor reorder-only repair versions +1 with changelog", () => {
+		const history = [
+			{ version: 1, note: "steer:IDLE->DISCOVERING" },
+			{ version: 2, note: "reorder attempt(Discuss)" },
+		];
+		const result = repairPlan(
+			minimalStatus(),
+			{ intent: "DISCOVERING", scope: "reorder attempt(Discuss)" },
+			history,
+		);
+		expect(result.parentVersion).toBe(2);
+		expect(result.version).toBe(3);
+		expect(result.changes.length).toBeGreaterThan(0);
+		expect(result.changes).toContain("lifecycle:ready");
+		expect(result.changes).toContain("reorder:attempt(Discuss)");
+		expect(result.rollbackTo).toBe(2);
+		expect(result.warnings).toEqual([]);
+	});
+
+	test("scope-expanding intent without approval is refused", () => {
+		const result = repairPlan(minimalStatus(), { intent: "cleanup now", scope: "add cleanup" }, [
+			{ version: 1, note: "filed" },
+		]);
+		expect(result.parentVersion).toBe(1);
+		expect(result.version).toBe(2);
+		expect(result.changes).toEqual([]);
+		expect(result.warnings).toContain("scope-expansion-requires-hitl");
+	});
+
+	test("scope-expanding intent with approval is accepted and flagged", () => {
+		const result = repairPlan(
+			minimalStatus(),
+			{ intent: "cleanup now", scope: "add cleanup", approvedScopeExpansion: true },
+			[{ version: 1, note: "filed" }],
+		);
+		expect(result.version).toBe(2);
+		expect(result.changes).toContain("add:cleanup");
+		expect(result.warnings).toContain("scope-expansion-approved");
+	});
+
+	test("rollbackTo resolves to latest subset version and null when empty", () => {
+		const history = [
+			{ version: 1, note: "reorder filed" },
+			{ version: 2, note: "add:cleanup" },
+		];
+		const result = repairPlan(
+			minimalStatus(),
+			{ intent: "DISCOVERING", scope: "reorder" },
+			history,
+		);
+		expect(result.parentVersion).toBe(2);
+		expect(result.rollbackTo).toBe(1);
+		const empty = repairPlan(minimalStatus(), { intent: "DISCOVERING", scope: "reorder" }, []);
+		expect(empty.parentVersion).toBe(0);
+		expect(empty.version).toBe(1);
+		expect(empty.rollbackTo).toBeNull();
+	});
+
+	test("caps changes, warnings, and strings", () => {
+		const big = "x".repeat(500);
+		const history = Array.from({ length: 30 }, (_, index) => ({ version: index + 1, note: big }));
+		const result = repairPlan(minimalStatus(), { intent: big, scope: big }, history);
+		expect(result.version).toBe(31);
+		expect(result.changes.length).toBeLessThanOrEqual(20);
+		expect(result.warnings.length).toBeLessThanOrEqual(20);
+		for (const entry of [...result.changes, ...result.warnings]) {
+			expect(entry.length).toBeLessThanOrEqual(200);
+		}
+	});
+
+	test("never echoes intent, scope, or history text", () => {
+		const result = repairPlan(
+			minimalStatus(),
+			{ intent: `please include ${SECRET_REASON} now`, scope: `scope ${SECRET_EVIDENCE} here` },
+			[{ version: 1, note: SECRET_REASON }],
+		);
+		const dumped = JSON.stringify(result);
+		expect(dumped).not.toContain(SECRET_REASON);
+		expect(dumped).not.toContain(SECRET_EVIDENCE);
+	});
+
+	test("leaves history untouched", () => {
+		const history = [
+			{ version: 1, note: "a" },
+			{ version: 2, note: "b" },
+		];
+		const snapshot = JSON.stringify(history);
+		repairPlan(minimalStatus(), { intent: "DISCOVERING", scope: "reorder" }, history);
+		expect(JSON.stringify(history)).toBe(snapshot);
 	});
 });

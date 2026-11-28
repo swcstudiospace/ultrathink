@@ -42,6 +42,59 @@ export interface PhaseLoopRecord extends PhaseLoopState {
 type StoredRecord = Omit<PhaseLoopRecord, "humanItems"> & { humanItems?: HtilEntry[] };
 
 /**
+ * Forward-incompatibility boundary: readers at schema v1 only accept
+ * `schemaVersion === 1` (or absent) and quarantine anything else, so a v2
+ * record restored by a v1 reader is set aside, never misread. This file keeps
+ * that quarantine behavior unchanged: unknown versions and unknown keys still
+ * quarantine here too.
+ */
+
+/**
+ * Pure forward migration of a parsed record to schema v2. Derives the
+ * cumulative `transitionStats` and `transitionSeq` from the bounded transition
+ * ring when they are absent, stamps `schemaVersion` 2, preserves the
+ * checkpoint, and normalizes each ring entry's `refusalCodes` to a copy of its
+ * `refusals` when absent. Domain fields are left byte-identical; the ring
+ * entries are cloned so the input is never mutated. Idempotent: a v2 record
+ * with counters already present keeps them, so cumulative totals that exceed
+ * the evicted ring survive a reload.
+ */
+export function migrateRecordToV2(stored: PhaseLoopRecord): PhaseLoopRecord {
+	const transitions = stored.transitions?.map((item) => ({
+		...item,
+		refusals: [...item.refusals],
+		refusalCodes: item.refusalCodes === undefined ? [...item.refusals] : [...item.refusalCodes],
+	}));
+	let transitionStats =
+		stored.transitionStats === undefined ? undefined : { ...stored.transitionStats };
+	let transitionSeq = stored.transitionSeq;
+	if (transitions !== undefined) {
+		if (transitionStats === undefined) {
+			const accepted = transitions.filter((item) => item.accepted).length;
+			transitionStats = {
+				attempts: transitions.length,
+				accepted,
+				refused: transitions.length - accepted,
+			};
+		}
+		if (transitionSeq === undefined) {
+			let maxSeq = 0;
+			for (const item of transitions) {
+				if (typeof item.seq === "number" && item.seq > maxSeq) maxSeq = item.seq;
+			}
+			transitionSeq = Math.max(maxSeq, transitions.length);
+		}
+	}
+	return {
+		...stored,
+		...(transitions === undefined ? {} : { transitions }),
+		...(transitionStats === undefined ? {} : { transitionStats }),
+		...(transitionSeq === undefined ? {} : { transitionSeq }),
+		schemaVersion: 2,
+	};
+}
+
+/**
  * Outcome of reading one record. A quarantined record was unparseable or of the wrong shape; it
  * was moved aside under a new name with its bytes intact. `quarantinedAs` is the store's
  * locator for that moved copy.
@@ -353,7 +406,7 @@ function isPhaseLoopRecord(value: unknown): value is StoredRecord {
 			(Array.isArray(row.overrides) && row.overrides.every(isOverrideDecision))) &&
 		(row.runtimeSessionId === undefined || typeof row.runtimeSessionId === "string") &&
 		(row.runtimeRepair === undefined || isRuntimeRepair(row.runtimeRepair)) &&
-		(row.schemaVersion === undefined || row.schemaVersion === 1) &&
+		(row.schemaVersion === undefined || row.schemaVersion === 1 || row.schemaVersion === 2) &&
 		(row.transitions === undefined ||
 			(Array.isArray(row.transitions) && row.transitions.every(isTransition))) &&
 		(row.transitionSeq === undefined || isCount(row.transitionSeq)) &&
@@ -492,7 +545,10 @@ export function fileStore(stateDir: string, fs: PhaseLoopFs = defaultFs): PhaseL
 				return outcomeWithoutRecord(path);
 			}
 			const record = parseRecord(text, runtimeId);
-			if (record) return { status: "found", record };
+			// Dual-read: v1 (or unversioned) records load, but callers only ever see
+			// the v2-migrated in-memory copy. The file itself is left untouched here;
+			// it is rewritten only by the next commit that saves (no mass rewrite).
+			if (record) return { status: "found", record: migrateRecordToV2(record) };
 			try {
 				return { status: "quarantined", quarantinedAs: quarantine(path, fs) };
 			} catch (error) {

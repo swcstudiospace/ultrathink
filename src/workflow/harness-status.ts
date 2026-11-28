@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 
-import type { HtilEntry, PhaseLoopStatus } from "./phase-loop.ts";
+import type { HtilEntry, PhaseLifecycle, PhaseLoopStatus } from "./phase-loop.ts";
 
 /**
  * Run-level orchestration states for harness/Substrate steering (SPE-40093 n3).
@@ -369,4 +369,216 @@ export function proposeSteering(current: OrchestrationState, intent: string): St
 		reason: cappedReason,
 		versionedPrompt: capNote(`steering-note:${current}->${to}:${cappedReason}`),
 	};
+}
+
+/**
+ * Steering input for `repairPlan` (SPE-40311 n3). `intent` and `scope` are
+ * free text used only for detection — never echoed — and
+ * `approvedScopeExpansion` is the explicit owner flag required when the
+ * repair would add phases/events outside the current `nextEvents`.
+ */
+export interface PlanRepairSteering {
+	intent: string;
+	scope: string;
+	approvedScopeExpansion?: boolean;
+}
+
+/** One filed history version the repair versions against. Never mutated. */
+export interface PlanRepairHistoryEntry {
+	version: number;
+	note: string;
+}
+
+/**
+ * Versioned repair record. `version` is always `parentVersion + 1`;
+ * `parentVersion` is the latest filed history version (0 when none).
+ * `rollbackTo` is the latest history version whose referenced ids are a
+ * subset of this repair (default `parentVersion`, null when history is
+ * empty). Every string is capped at 200 chars; lists at 20 items.
+ */
+export interface PlanRepairResult {
+	version: number;
+	parentVersion: number;
+	changes: string[];
+	rollbackTo: number | null;
+	warnings: string[];
+}
+
+/** Cap on repair change/warning lists so output stays bounded. */
+const MAX_REPAIR_ITEMS = 20;
+
+/** Every event `nextEvents` can name, used for inside/outside detection. */
+const KNOWN_REPAIR_EVENTS: readonly string[] = [
+	"attempt(Discuss)",
+	"attempt(Plan)",
+	"attempt(Execute)",
+	"attempt(Verify)",
+	"confirmShip",
+	"recordAudit",
+	"open(HTIL)",
+	"resolve(HTIL)",
+	"escalate(HTIL)",
+	"restore",
+	"cleanup",
+];
+
+/** Lifecycle ids, referenced in output only (word-boundary matched). */
+const KNOWN_REPAIR_LIFECYCLES: readonly string[] = [
+	"ready",
+	"discussing",
+	"planning",
+	"executing",
+	"verifying",
+	"awaiting-decision",
+	"blocked",
+	"paused",
+	"failed",
+	"completed",
+	"cleaned-up",
+];
+
+/**
+ * Maps a phase-loop lifecycle onto the run-level orchestration order so
+ * `repairPlan` can reuse `proposeSteering` for its from/to computation.
+ * Pre-progress waits read as IDLE; post-close states read as DONE.
+ */
+function lifecycleToOrchestration(lifecycle: PhaseLifecycle): OrchestrationState {
+	switch (lifecycle) {
+		case "ready":
+		case "paused":
+			return "IDLE";
+		case "discussing":
+			return "DISCUSSING";
+		case "planning":
+			return "PLANNING";
+		case "executing":
+			return "EXECUTING";
+		case "verifying":
+			return "VERIFYING";
+		case "awaiting-decision":
+			return "AUDITING";
+		case "blocked":
+			return "BLOCKED";
+		case "failed":
+			return "FAILED";
+		case "completed":
+		case "cleaned-up":
+			return "DONE";
+	}
+}
+
+/** Known transition events named by free text, deduped and bounded. */
+function requestedRepairEvents(combined: string): string[] {
+	const found: string[] = [];
+	for (const event of KNOWN_REPAIR_EVENTS) {
+		if (combined.includes(event) && !found.includes(event)) {
+			found.push(event);
+		}
+		if (found.length >= MAX_REPAIR_ITEMS) break;
+	}
+	return found;
+}
+
+/** Id-vocabulary tokens referenced by a history note; secrets never match. */
+function referencedRepairIds(note: string): string[] {
+	const ids: string[] = [];
+	const push = (id: string): void => {
+		if (!ids.includes(id)) ids.push(id);
+	};
+	for (const event of KNOWN_REPAIR_EVENTS) {
+		if (note.includes(event)) push(event);
+	}
+	for (const lifecycle of KNOWN_REPAIR_LIFECYCLES) {
+		if (new RegExp(`\\b${lifecycle}\\b`).test(note)) push(lifecycle);
+	}
+	for (const state of ORCHESTRATION_ORDER) {
+		if (note.includes(state)) push(state);
+	}
+	return ids;
+}
+
+/**
+ * Latest history version whose referenced ids are a subset of `changes`
+ * (empty-note versions match vacuously); `parentVersion` when none
+ * qualifies, null when history is empty.
+ */
+function resolveRepairRollback(
+	changes: readonly string[],
+	entries: readonly PlanRepairHistoryEntry[],
+	parentVersion: number,
+): number | null {
+	if (entries.length === 0) return null;
+	const joined = changes.join("\n");
+	const ordered = entries.slice().sort((a, b) => a.version - b.version);
+	let found: number | null = null;
+	for (const entry of ordered) {
+		if (!Number.isInteger(entry.version)) continue;
+		if (referencedRepairIds(entry.note).every((id) => joined.includes(id))) {
+			found = entry.version;
+		}
+	}
+	return found ?? parentVersion;
+}
+
+/**
+ * Pure versioned repair of the plan against `history` (read-only).
+ * A repair that only reorders existing `nextEvents` is minor
+ * (`parentVersion` = latest, `version` = latest + 1). A repair that would
+ * add phases/events outside `nextEvents` is refused with
+ * `scope-expansion-requires-hitl` unless the steering input carries
+ * `approvedScopeExpansion: true`, in which case the additions land as
+ * `add:<event>` changes with a `scope-expansion-approved` warning.
+ * Output references only lifecycle/transition ids — never intent, scope,
+ * or history text — and stays bounded (20 items, 200 chars per string).
+ */
+export function repairPlan(
+	current: PhaseLoopStatus,
+	steering: PlanRepairSteering,
+	history: readonly PlanRepairHistoryEntry[],
+): PlanRepairResult {
+	const entries = history.slice();
+	let latest = 0;
+	for (const entry of entries) {
+		if (Number.isInteger(entry.version) && entry.version > latest) {
+			latest = entry.version;
+		}
+	}
+	const parentVersion = latest;
+	const version = latest + 1;
+	const finish = (changes: string[], warnings: string[]): PlanRepairResult => ({
+		version,
+		parentVersion,
+		changes: changes.slice(0, MAX_REPAIR_ITEMS).map(capNote),
+		rollbackTo: resolveRepairRollback(
+			changes.slice(0, MAX_REPAIR_ITEMS).map(capNote),
+			entries,
+			parentVersion,
+		),
+		warnings: warnings.slice(0, MAX_REPAIR_ITEMS).map(capNote),
+	});
+	const combined = `${steering.intent} ${steering.scope}`;
+	const requested = requestedRepairEvents(combined);
+	const allowed = new Set(current.nextEvents);
+	const inside = requested.filter((event) => allowed.has(event));
+	const outside = requested.filter((event) => !allowed.has(event));
+	if (outside.length > 0 && steering.approvedScopeExpansion !== true) {
+		return finish([], ["scope-expansion-requires-hitl"]);
+	}
+	// Reuse the harness steering transition so from/to stay consistent.
+	const proposal = proposeSteering(lifecycleToOrchestration(current.lifecycle), steering.intent);
+	const changes: string[] = [
+		`steer:${proposal.from}->${proposal.to}`,
+		`lifecycle:${current.lifecycle}`,
+	];
+	if (inside.length > 0) {
+		for (const event of inside) changes.push(`reorder:${event}`);
+	} else {
+		changes.push(`reorder-next-events:${current.nextEvents.length}`);
+	}
+	const warnings: string[] = [];
+	if (outside.length > 0) {
+		for (const event of outside) changes.push(`add:${event}`);
+		warnings.push("scope-expansion-approved");
+	}
+	return finish(changes, warnings);
 }

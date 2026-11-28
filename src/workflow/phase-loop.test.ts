@@ -1284,6 +1284,58 @@ describe("FSM lifecycle, status, audit trail and cleanup", () => {
 		}
 	});
 
+	test("T5b legacy v1 record keeps its lifecycle and migrates on the first accepted transition", () => {
+		const root = mkdtempSync(join(tmpdir(), "phase-loop-v2-migrate-"));
+		try {
+			const dir = join(root, "state");
+			const store = fileStore(dir);
+			const recordFile = (): string => {
+				const found = readdirSync(dir).find((name) => name.endsWith(".json"));
+				if (found === undefined) throw new Error("no record file");
+				return join(dir, found);
+			};
+			const legacy: PhaseLoopRecord = {
+				runtimeId: "legacy",
+				phaseOrder: ["Discuss"],
+				executeStarts: 0,
+				shipStarts: 0,
+				operatorConfirmations: 0,
+				humanItems: [],
+				runtimeSessionId: "legacy",
+				schemaVersion: 1,
+				transitions: [
+					{
+						at: AT,
+						from: "ready",
+						event: "attempt(Discuss)",
+						to: "discussing",
+						accepted: true,
+						refusals: [],
+					},
+				],
+			};
+			store.save("legacy", legacy);
+			const rawBefore = readFileSync(recordFile(), "utf8");
+			const loaded = localRecord(dir, "legacy");
+			expect(loaded?.schemaVersion).toBe(2);
+			expect(deriveLifecycle(loaded as PhaseLoopState)).toBe(
+				deriveLifecycle(legacy as PhaseLoopState),
+			);
+			expect(readFileSync(recordFile(), "utf8")).toBe(rawBefore);
+			const next = attemptPhase("legacy", { phase: "Plan", ...READY }, CONNECTED, store, {
+				at: AT,
+			});
+			expect(next.accepted).toBe(true);
+			const stored = localRecord(dir, "legacy");
+			expect(stored?.schemaVersion).toBe(2);
+			expect(stored?.transitionStats?.attempts).toBe(stored?.transitionSeq);
+			expect(stored?.transitionStats).toEqual({ attempts: 2, accepted: 2, refused: 0 });
+			expect(deriveLifecycle(stored as PhaseLoopState)).toBe("planning");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	test("T6 accepted attempts with a timestamp append a bounded transition audit trail; refusals record nothing", () => {
 		const id = "claude";
 		attemptPhase(id, { phase: "Discuss", ...READY }, CONNECTED, undefined, { at: AT });
