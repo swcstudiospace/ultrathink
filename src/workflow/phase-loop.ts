@@ -156,7 +156,7 @@ export interface PhaseLoopState {
 }
 
 /** Current persisted-schema version. Records without it are legacy and migrate to this on first accepted transition. */
-export const FSM_SCHEMA_VERSION = 1;
+export const FSM_SCHEMA_VERSION = 2;
 
 /** Harness lifecycle state derived from a recorded loop. `paused` needs the stored checkpoint; `failed` is never derived from state alone — it is the quarantined/corrupt path (`PhaseLoopCorruptError` / restore). */
 export type PhaseLifecycle =
@@ -942,7 +942,12 @@ function transition(
 				...(accepted ? {} : { refusalCodes: [...refusals] }),
 			});
 		}
-		if (accepted && row.schemaVersion === undefined) row.schemaVersion = FSM_SCHEMA_VERSION;
+		if (accepted) {
+			row.schemaVersion = FSM_SCHEMA_VERSION;
+			for (const item of row.transitions ?? []) {
+				if (item.refusalCodes === undefined) item.refusalCodes = [...item.refusals];
+			}
+		}
 		return { outcome: { accepted, state: snapshot(row), refusals }, recorded };
 	};
 	if (!store) {
@@ -1401,7 +1406,7 @@ export function repairRuntimeMarker(
 			source: opts?.source,
 			traceId: opts?.traceId,
 		});
-		if (row.schemaVersion === undefined) row.schemaVersion = FSM_SCHEMA_VERSION;
+		row.schemaVersion = FSM_SCHEMA_VERSION;
 		return { value: { accepted: true, state: snapshot(row), refusals: [] }, shouldCommit: true };
 	});
 }
@@ -1514,7 +1519,7 @@ export function cleanupPhaseLoop(
 		row.cleanedUpAt = now;
 		row.cleanedUpBy = cleanedBy;
 		row.cleanedUpReason = authorization.reason;
-		if (row.schemaVersion === undefined) row.schemaVersion = FSM_SCHEMA_VERSION;
+		row.schemaVersion = FSM_SCHEMA_VERSION;
 		return { value: undefined, shouldCommit: true };
 	});
 }
@@ -1534,7 +1539,7 @@ export function checkpointPhaseLoop(
 	commitStoreMutation(runtimeId, store, "checkpoint", (row) => ({
 		value: undefined,
 		shouldCommit: true,
-		record: { ...row, checkpoint: { reason, at: now } },
+		record: { ...row, schemaVersion: FSM_SCHEMA_VERSION, checkpoint: { reason, at: now } },
 	}));
 }
 

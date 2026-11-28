@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { fileStore, type PhaseLoopRecord } from "./phase-loop-store.ts";
+import { fileStore, migrateRecordToV2, type PhaseLoopRecord } from "./phase-loop-store.ts";
 
 const STATE: PhaseLoopRecord = {
 	runtimeId: "claude",
@@ -22,6 +22,7 @@ const STATE: PhaseLoopRecord = {
 	shipStarts: 0,
 	operatorConfirmations: 0,
 	humanItems: [],
+	schemaVersion: 2,
 };
 
 /** Returns values[index]; throws when it is missing, so an indexed read stays a string. */
@@ -157,7 +158,7 @@ describe("file phase loop store", () => {
 
 	test("unsupported schema versions quarantine the record", () => {
 		const store = fileStore(stateDir);
-		for (const schemaVersion of [0, 2, "1"]) {
+		for (const schemaVersion of [0, 3, "1", "2", null]) {
 			store.save("claude", STATE);
 			writeFileSync(
 				join(stateDir, nth(recordFiles(), 0)),
@@ -394,6 +395,7 @@ describe("file phase loop store", () => {
 					refusals: [],
 					seq: 2,
 					source: "direct",
+					refusalCodes: [],
 				},
 				{
 					at,
@@ -414,7 +416,7 @@ describe("file phase loop store", () => {
 		expect(fileStore(stateDir).load("claude")).toEqual({ status: "found", record });
 	});
 
-	test("legacy transitions without P3 fields load unchanged", () => {
+	test("legacy v1 transitions migrate to v2 on load without rewriting the file", () => {
 		const at = "2026-11-17T10:00:00.000Z";
 		const legacy: PhaseLoopRecord = {
 			...STATE,
@@ -432,7 +434,21 @@ describe("file phase loop store", () => {
 		};
 		fileStore(stateDir).save("claude", STATE);
 		writeFileSync(join(stateDir, nth(recordFiles(), 0)), JSON.stringify(legacy));
-		expect(fileStore(stateDir).load("claude")).toEqual({ status: "found", record: legacy });
+		const before = readFileSync(join(stateDir, nth(recordFiles(), 0)), "utf8");
+		const outcome = fileStore(stateDir).load("claude");
+		const [first] = legacy.transitions ?? [];
+		if (first === undefined) throw new Error("legacy transition is present");
+		expect(outcome).toEqual({
+			status: "found",
+			record: {
+				...legacy,
+				schemaVersion: 2,
+				transitionSeq: 1,
+				transitionStats: { attempts: 1, accepted: 1, refused: 0 },
+				transitions: [{ ...first, refusalCodes: [] }],
+			},
+		});
+		expect(readFileSync(join(stateDir, nth(recordFiles(), 0)), "utf8")).toBe(before);
 	});
 
 	test("partial P3 fields round trip", () => {
@@ -448,7 +464,11 @@ describe("file phase loop store", () => {
 		const cases: Record<string, unknown>[] = [
 			{ transitionSeq: 0 },
 			{ transitionStats: { attempts: 0, accepted: 0, refused: 0 } },
-			{ transitions: [{ ...base, seq: 0, source: "omp", traceId: "t", refusalCodes: ["a"] }] },
+			{
+				transitions: [{ ...base, seq: 0, source: "omp", traceId: "t", refusalCodes: ["a"] }],
+				transitionSeq: 1,
+				transitionStats: { attempts: 1, accepted: 1, refused: 0 },
+			},
 			{ transitionSeq: 2, transitionStats: { attempts: 2, accepted: 1, refused: 1 } },
 		];
 		for (const fields of cases) {
@@ -668,5 +688,98 @@ describe("file phase loop store", () => {
 			status: "found",
 			record: { ...STATE, executeStarts: 2 },
 		});
+	});
+
+	test("schema v1 and v2 records dual-read as v2", () => {
+		const at = "2026-11-17T10:00:00.000Z";
+		const transitions: NonNullable<PhaseLoopRecord["transitions"]> = [
+			{
+				at,
+				from: "ready",
+				event: "attempt(Discuss)",
+				to: "discussing",
+				accepted: true,
+				refusals: [] as string[],
+			},
+		];
+		const v1 = { ...STATE, schemaVersion: 1, transitions };
+		const firstTransition = transitions[0];
+		if (firstTransition === undefined) throw new Error("no transition at index 0");
+		const v2 = {
+			...STATE,
+			schemaVersion: 2,
+			transitionSeq: 1,
+			transitionStats: { attempts: 1, accepted: 1, refused: 0 },
+			transitions: [{ ...firstTransition, refusalCodes: [] as string[] }],
+		};
+		for (const seed of [v1, v2]) {
+			fileStore(stateDir).save("claude", STATE);
+			writeFileSync(join(stateDir, nth(recordFiles(), 0)), JSON.stringify(seed));
+			const outcome = fileStore(stateDir).load("claude");
+			expect(outcome).toEqual({ status: "found", record: v2 });
+		}
+	});
+
+	test("migrateRecordToV2 derives counters, stamps v2, and leaves domain fields alone", () => {
+		const at = "2026-11-17T10:00:00.000Z";
+		const stored: PhaseLoopRecord = {
+			...STATE,
+			schemaVersion: 1,
+			checkpoint: { reason: "pause", at },
+			runtimeSessionId: "claude",
+			transitions: [
+				{
+					at,
+					from: "ready",
+					event: "attempt(Discuss)",
+					to: "discussing",
+					accepted: true,
+					refusals: [],
+				},
+				{
+					at,
+					from: "discussing",
+					event: "attempt(Plan)",
+					to: "discussing",
+					accepted: false,
+					refusals: ["Plan is not the next phase"],
+				},
+			],
+		};
+		const frozen = JSON.stringify(stored);
+		const migrated = migrateRecordToV2(stored);
+		expect(migrated.schemaVersion).toBe(2);
+		expect(migrated.transitionStats).toEqual({ attempts: 2, accepted: 1, refused: 1 });
+		expect(migrated.transitionSeq).toBe(2);
+		expect(migrated.transitionStats?.attempts).toBe(migrated.transitionSeq);
+		expect(migrated.checkpoint).toEqual({ reason: "pause", at });
+		expect(migrated.transitions?.map((item) => item.refusalCodes)).toEqual([
+			[],
+			["Plan is not the next phase"],
+		]);
+		const { schemaVersion, transitionStats, transitionSeq, transitions, ...domain } = migrated;
+		const {
+			schemaVersion: _v,
+			transitions: _t,
+			...storedDomain
+		} = stored as unknown as Record<string, unknown>;
+		expect(storedDomain).toEqual(domain);
+		expect(JSON.stringify(stored)).toBe(frozen);
+		expect(migrateRecordToV2(migrated)).toEqual(migrated);
+	});
+
+	test("load migrates in memory only: the file is untouched until the next save", () => {
+		const legacy: PhaseLoopRecord = { ...STATE };
+		delete (legacy as unknown as Record<string, unknown>).schemaVersion;
+		fileStore(stateDir).save("claude", legacy);
+		const path = join(stateDir, nth(recordFiles(), 0));
+		const before = readFileSync(path, "utf8");
+		const first = fileStore(stateDir).load("claude");
+		const second = fileStore(stateDir).load("claude");
+		expect(first).toEqual(second);
+		expect(readFileSync(path, "utf8")).toBe(before);
+		expect(JSON.parse(before).schemaVersion).toBeUndefined();
+		if (first.status !== "found") throw new Error("expected a found record");
+		expect(first.record.schemaVersion).toBe(2);
 	});
 });
