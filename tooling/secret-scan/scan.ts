@@ -32,6 +32,25 @@ export interface ScanReport {
 const MAX_SCAN_BYTES = 1024 * 1024;
 const BINARY_PROBE_BYTES = 8 * 1024;
 const SKIPPED_DIRS: readonly string[] = [".git", "node_modules"];
+/**
+ * Fixture allowlist for the private-key gate: tracked test fixtures that plant
+ * dummy key headers to exercise the redactor (never real key material), as
+ * repo-relative paths. A file outside this list carrying a private-key header
+ * or a .key/.pem path fails the scan. Add generated dummy-key fixtures here.
+ */
+const PRIVATE_KEY_FIXTURE_ALLOWLIST: readonly string[] = [
+	"src/claude/hook.test.ts",
+	"src/host/omp-insights.test.ts",
+	"src/pstack/outcome.test.ts",
+	"src/redact.test.ts",
+	"src/teach/redact.test.ts",
+];
+
+function isPrivateKeyFixture(file: string): boolean {
+	return PRIVATE_KEY_FIXTURE_ALLOWLIST.some(
+		(entry) => file === entry || file.endsWith(`/${entry}`),
+	);
+}
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -91,6 +110,12 @@ export async function scanPaths(targets: readonly string[]): Promise<ScanReport>
 			continue;
 		}
 		for (const file of files) {
+			// Private-key path gate: .key/.pem files fail unless explicitly allowlisted
+			// as dummy-key fixtures. Runs before the content scan so binary or
+			// oversize key files still fail on path.
+			if (/\.(?:key|pem)$/i.test(file) && !isPrivateKeyFixture(file)) {
+				findings.push({ file, line: 1, pattern: "private-key-path" });
+			}
 			let text: string;
 			try {
 				const { size } = await stat(file);
@@ -106,7 +131,14 @@ export async function scanPaths(targets: readonly string[]): Promise<ScanReport>
 				continue;
 			}
 			filesScanned++;
-			findings.push(...scanText(file, text));
+			// Fixture files plant dummy headers to exercise the redactor; their
+			// private-key-header findings are exempt, other patterns still apply.
+			const fileFindings = scanText(file, text);
+			findings.push(
+				...(isPrivateKeyFixture(file)
+					? fileFindings.filter((finding) => finding.pattern !== "private-key-header")
+					: fileFindings),
+			);
 		}
 	}
 

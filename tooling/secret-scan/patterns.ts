@@ -65,6 +65,15 @@ export const SECRET_PATTERNS: readonly SecretPattern[] = [
 		valueGroup: 2,
 	},
 	{
+		// Private-key header: PEM armor announcing a private key (PKCS#1/#8, SEC1,
+		// OpenSSH, OpenPGP, encrypted variants). Group 1: the header label.
+		// A header line is never a placeholder; dummy-key fixtures in tests are
+		// exempted by path via the fixture allowlist in scan.ts, not here.
+		name: "private-key-header",
+		pattern: /\b(BEGIN (?:RSA |EC |DSA |OPENSSH |OPENPGP |ENCRYPTED )?PRIVATE KEY)\b/,
+		valueGroup: 1,
+	},
+	{
 		// Unquoted .env-style assignment, optionally `export`ed, of an uppercase NAME containing a
 		// secret word. Group 1: the name. Group 2: the value, which ends at whitespace.
 		// Quoted values are left to secret-assignment.
