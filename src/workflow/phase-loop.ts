@@ -7,6 +7,7 @@ import {
 	shipEvidenceRefusals,
 	verifyTestCitationRefusals,
 } from "./gates.ts";
+import { createBudgetLedger, type BudgetLedger, type FallbackReason } from "./budgets.ts";
 import type {
 	Checkpoint,
 	CheckpointReason,
@@ -412,6 +413,71 @@ export function clearReconcileResult(runtimeId: string): void {
 	reconcileResults.delete(runtimeId);
 }
 
+/**
+ * In-memory per-runtime budget ledgers (Wave 2 wiring over the B1 contract in
+ * `./budgets.ts`). Hosts record spend through {@link budgetLedgerFor}; the
+ * wrapper only observes node ids so `phaseLoopStatus` can derive warn/block
+ * signals via `summarizeNode`. Never persisted: `resetPhaseLoopStateForTests`
+ * (and `clearBudgetLedgers`) drops them with the other process state.
+ */
+const budgetLedgers = new Map<string, BudgetLedger>();
+const budgetNodeIds = new Map<string, Set<string>>();
+
+function trackBudgetNode(runtimeId: string, nodeId: string): void {
+	let nodes = budgetNodeIds.get(runtimeId);
+	if (nodes === undefined) {
+		nodes = new Set<string>();
+		budgetNodeIds.set(runtimeId, nodes);
+	}
+	nodes.add(nodeId);
+}
+
+/**
+ * Returns the budget ledger for a runtime, creating it on first use. The
+ * returned ledger is the B1 ledger in full; the wrapper only remembers which
+ * node ids recorded spend or fallbacks so status can summarize them.
+ */
+export function budgetLedgerFor(runtimeId: string): BudgetLedger {
+	const existing = budgetLedgers.get(runtimeId);
+	if (existing !== undefined) return existing;
+	const ledger = createBudgetLedger();
+	const tracked: BudgetLedger = {
+		recordSpend(innerRuntimeId, nodeId, spend, budget) {
+			trackBudgetNode(innerRuntimeId, nodeId);
+			return ledger.recordSpend(innerRuntimeId, nodeId, spend, budget);
+		},
+		getSpend(innerRuntimeId, nodeId) {
+			return ledger.getSpend(innerRuntimeId, nodeId);
+		},
+		getBudget(innerRuntimeId, nodeId) {
+			return ledger.getBudget(innerRuntimeId, nodeId);
+		},
+		recordFallback(innerRuntimeId, nodeId, provider, reason) {
+			trackBudgetNode(innerRuntimeId, nodeId);
+			ledger.recordFallback(innerRuntimeId, nodeId, provider, reason);
+		},
+		listFallbacks(innerRuntimeId) {
+			return ledger.listFallbacks(innerRuntimeId);
+		},
+		summarizeNode(innerRuntimeId, nodeId) {
+			return ledger.summarizeNode(innerRuntimeId, nodeId);
+		},
+	};
+	budgetLedgers.set(runtimeId, tracked);
+	return tracked;
+}
+
+/** Clears budget ledgers (all runtimes, or one when given) so tests start clean. */
+export function clearBudgetLedgers(runtimeId?: string): void {
+	if (runtimeId === undefined) {
+		budgetLedgers.clear();
+		budgetNodeIds.clear();
+		return;
+	}
+	budgetLedgers.delete(runtimeId);
+	budgetNodeIds.delete(runtimeId);
+}
+
 function countFindingsByView(findings: readonly ReconcileFinding[]): Record<ReconcileView, number> {
 	const counts: Record<ReconcileView, number> = { projection: 0, linear: 0, notion: 0 };
 	for (const finding of findings) counts[finding.view] = (counts[finding.view] ?? 0) + 1;
@@ -431,6 +497,15 @@ interface PhaseLoopSignals {
 	 * registered for the runtime; never persisted into the record.
 	 */
 	reconcile?: { drifted: boolean; counts: Record<ReconcileView, number> };
+	/**
+	 * Derived per-node token/cost budget signals. Present only when at least one
+	 * tracked node warns, blocks, or records a fallback; never persisted.
+	 */
+	budget?: {
+		warned: string[];
+		blocked: string[];
+		fallbacks: { nodeId: string; provider: string; reason: FallbackReason }[];
+	};
 }
 
 /** Operator status of a loop: current state, completed stages, active blocker, attempts, metrics, signals and next legal events. */
@@ -710,6 +785,25 @@ export function phaseLoopStatus(
 					drifted: storedReconcile.findings.length > 0,
 					counts: countFindingsByView(storedReconcile.findings),
 				};
+	const budgetLedger = budgetLedgers.get(row.runtimeId);
+	const budgetNodes = budgetNodeIds.get(row.runtimeId);
+	const budgetFallbacks =
+		budgetLedger === undefined
+			? []
+			: budgetLedger.listFallbacks(row.runtimeId).map((entry) => ({ ...entry }));
+	const budgetWarned: string[] = [];
+	const budgetBlocked: string[] = [];
+	if (budgetLedger !== undefined && budgetNodes !== undefined) {
+		for (const nodeId of budgetNodes) {
+			const ratio = budgetLedger.summarizeNode(row.runtimeId, nodeId).ratio;
+			if (ratio >= 1) budgetBlocked.push(nodeId);
+			else if (ratio >= 0.8) budgetWarned.push(nodeId);
+		}
+	}
+	const budget =
+		budgetWarned.length === 0 && budgetBlocked.length === 0 && budgetFallbacks.length === 0
+			? undefined
+			: { warned: budgetWarned, blocked: budgetBlocked, fallbacks: budgetFallbacks };
 	return {
 		lifecycle,
 		completedStages: [...row.phaseOrder],
@@ -737,6 +831,7 @@ export function phaseLoopStatus(
 			...(overdue.length === 0 ? {} : { overdue }),
 			...(decisions === undefined ? {} : { decisions }),
 			...(reconcile === undefined ? {} : { reconcile }),
+			...(budget === undefined ? {} : { budget }),
 		},
 		nextEvents: nextEvents(lifecycle),
 	};
@@ -1881,9 +1976,11 @@ export function resumeLifecycle(
 	return deriveLifecycle(row, checkpoint);
 }
 
-/** Test-only: clears the per-process phase state and ambient graph contexts. */
+/** Test-only: clears the per-process phase state, ambient graph contexts, and budget ledgers. */
 export function resetPhaseLoopStateForTests(): void {
 	loops.clear();
 	activeGraphContexts.clear();
 	reconcileResults.clear();
+	budgetLedgers.clear();
+	budgetNodeIds.clear();
 }
