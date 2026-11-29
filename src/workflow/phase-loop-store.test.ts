@@ -14,6 +14,14 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileStore, migrateRecordToV2, type PhaseLoopRecord } from "./phase-loop-store.ts";
+import {
+	attemptPhase,
+	deriveLifecycle,
+	isGraphPointerStale,
+	restorePhaseLoop,
+	resumeLifecycle,
+	type GraphStatePtr,
+} from "./phase-loop.ts";
 
 const STATE: PhaseLoopRecord = {
 	runtimeId: "claude",
@@ -781,5 +789,145 @@ describe("file phase loop store", () => {
 		expect(JSON.parse(before).schemaVersion).toBeUndefined();
 		if (first.status !== "found") throw new Error("expected a found record");
 		expect(first.record.schemaVersion).toBe(2);
+	});
+	describe("graph state pointer (spike A)", () => {
+		const AT = "2026-11-17T10:00:00.000Z";
+		const GRAPH_ID = "gsd-n6-18-plugin-connection";
+
+		function jointCommit(runtimeId: string, commit: (pointer: GraphStatePtr) => boolean) {
+			return attemptPhase(
+				runtimeId,
+				{ phase: "Discuss", completeUpliftCount: 0, unansweredBlockingClarifications: 0 },
+				() => true,
+				fileStore(stateDir),
+				{
+					at: AT,
+					graph: { graphId: GRAPH_ID, graphDigest: "abc123", commit },
+				},
+			);
+		}
+
+		test("joint commit writes the pointer and graphId with no quarantine on load", () => {
+			const seen: GraphStatePtr[] = [];
+			const outcome = jointCommit("claude", (pointer) => {
+				seen.push(pointer);
+				return true;
+			});
+			expect(outcome.accepted).toBe(true);
+			expect(seen).toEqual([{ graphId: GRAPH_ID, loopSeq: 1, at: AT, graphDigest: "abc123" }]);
+			const loaded = fileStore(stateDir).load("claude");
+			if (loaded.status !== "found") throw new Error("expected a found record");
+			expect(loaded.record.graphId).toBe(GRAPH_ID);
+			expect(loaded.record.transitionSeq).toBe(1);
+			expect(loaded.record.transitions?.at(-1)?.graphPtr).toEqual({
+				graphId: GRAPH_ID,
+				loopSeq: 1,
+				at: AT,
+				graphDigest: "abc123",
+			});
+		});
+
+		test("skew omits the pointer but keeps the loop transition", () => {
+			const store = fileStore(stateDir);
+			const commits: Array<(pointer: GraphStatePtr) => boolean> = [
+				() => false,
+				() => {
+					throw new Error("graph store down");
+				},
+			];
+			commits.forEach((commit, index) => {
+				const runtimeId = `claude-${index}`;
+				const outcome = attemptPhase(
+					runtimeId,
+					{ phase: "Discuss", completeUpliftCount: 0, unansweredBlockingClarifications: 0 },
+					() => true,
+					store,
+					{ at: AT, graph: { graphId: GRAPH_ID, graphDigest: "abc123", commit } },
+				);
+				expect(outcome.accepted).toBe(true);
+				const loaded = store.load(runtimeId);
+				if (loaded.status !== "found") throw new Error("expected a found record");
+				expect(loaded.record.phaseOrder).toEqual(["Discuss"]);
+				expect(loaded.record.graphId).toBe(GRAPH_ID);
+				expect(loaded.record.transitions?.at(-1)?.graphPtr).toBeUndefined();
+			});
+		});
+
+		test("digest-mismatch resume is BLOCKED; match resumes the derived lifecycle", () => {
+			const store = fileStore(stateDir);
+			expect(jointCommit("claude", () => true).accepted).toBe(true);
+			const report = restorePhaseLoop(store, "claude");
+			if (!report.restored) throw new Error("expected a restored record");
+			expect(deriveLifecycle(report.state, report.checkpoint)).toBe("discussing");
+			expect(isGraphPointerStale(report.state, () => "abc123")).toBe(false);
+			expect(resumeLifecycle(report.state, report.checkpoint, () => "abc123")).toBe("discussing");
+			expect(isGraphPointerStale(report.state, () => "def456")).toBe(true);
+			expect(isGraphPointerStale(report.state, () => undefined)).toBe(true);
+			expect(resumeLifecycle(report.state, report.checkpoint, () => "def456")).toBe("blocked");
+			expect(resumeLifecycle(report.state, report.checkpoint)).toBe("discussing");
+		});
+
+		test("graphId and pointers round trip through the file store", () => {
+			const record = {
+				...STATE,
+				graphId: GRAPH_ID,
+				transitionSeq: 1,
+				transitionStats: { attempts: 1, accepted: 1, refused: 0 },
+				transitions: [
+					{
+						at: AT,
+						from: "ready",
+						event: "attempt(Discuss)",
+						to: "discussing",
+						accepted: true,
+						refusals: [],
+						refusalCodes: [],
+						graphPtr: { graphId: GRAPH_ID, loopSeq: 1, at: AT, graphDigest: "abc123" },
+					},
+				],
+			} as PhaseLoopRecord;
+			fileStore(stateDir).save("claude", record);
+			expect(fileStore(stateDir).load("claude")).toEqual({ status: "found", record });
+		});
+
+		test("malformed graphId or pointers quarantine the record", () => {
+			const store = fileStore(stateDir);
+			const base = {
+				at: AT,
+				from: "ready",
+				event: "attempt(Discuss)",
+				to: "discussing",
+				accepted: true,
+				refusals: [],
+			};
+			const malformed: unknown[] = [
+				{ ...STATE, graphId: "" },
+				{ ...STATE, graphId: "   " },
+				{ ...STATE, graphId: 7 },
+				{ ...STATE, transitions: [{ ...base, graphPtr: null }] },
+				{ ...STATE, transitions: [{ ...base, graphPtr: { graphId: "", loopSeq: 1, at: AT } }] },
+				{
+					...STATE,
+					transitions: [{ ...base, graphPtr: { graphId: GRAPH_ID, loopSeq: -1, at: AT } }],
+				},
+				{
+					...STATE,
+					transitions: [
+						{ ...base, graphPtr: { graphId: GRAPH_ID, loopSeq: 1, at: AT, future: true } },
+					],
+				},
+				{
+					...STATE,
+					transitions: [
+						{ ...base, graphPtr: { graphId: GRAPH_ID, loopSeq: 1, at: AT, graphDigest: "" } },
+					],
+				},
+			];
+			for (const fields of malformed) {
+				store.save("claude", STATE);
+				writeFileSync(join(stateDir, nth(recordFiles(), 0)), JSON.stringify(fields));
+				expect(store.load("claude").status).toBe("quarantined");
+			}
+		});
 	});
 });

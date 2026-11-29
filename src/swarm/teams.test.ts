@@ -523,11 +523,17 @@ describe("planLanes", () => {
 	});
 
 	test("poteto flag prepends the worker.md first line plus the skill absolute path, once", () => {
-		const dir = "/skills/poteto-mode";
+		// Fail-closed pools need every rotated stage's skill on disk.
+		const full = tmp("teams-poteto-kickoff-full-");
+		for (const name of ["how", "architect", "arena", "tdd", "interrogate", "no-comments"]) {
+			mkdirSync(join(full, name), { recursive: true });
+			writeFileSync(join(full, name, "SKILL.md"), `# ${name}\n`);
+		}
+		const dir = join(full, "how");
 		const [lane] = planLanes(["build it"], {
 			...baseOpts("/s"),
 			poteto: true,
-			potetoSkillDir: dir,
+			potetoSkillDir: join(full, "poteto-mode"),
 		});
 		expect(lane!.laneBrief.split("\n")[0]).toBe(potetoWorkerFirstLine(dir));
 		expect(lane!.laneBrief.split("\n")[0]).toBe(`Read ${dir}/worker.md before anything else.`);
@@ -543,16 +549,23 @@ describe("planLanes", () => {
 	});
 
 	test("poteto env opts in and derives the skill dir from pstack, ahead of the Graph ID line", () => {
+		const skillsDir = tmp("teams-poteto-env-");
+		for (const name of ["how", "architect", "arena", "tdd", "interrogate", "no-comments"]) {
+			mkdirSync(join(skillsDir, name), { recursive: true });
+			writeFileSync(join(skillsDir, name, "SKILL.md"), `# ${name}\n`);
+		}
 		const [lane] = planLanes(["build it"], {
 			...baseOpts("/s", { [POTETO_MODE_ENV]: "1" }),
 			graphId: GRAPH,
-			pstack: { skillsDir: "/cache/skills" },
+			pstack: { skillsDir },
 		});
+		// Lane 1 rotates to discuss: exact-match-first resolves the how skill,
+		// never the poteto dir fallback.
 		expect(lane!.laneBrief.split("\n")[0]).toBe(
-			"Read /cache/skills/poteto-mode/worker.md before anything else.",
+			`Read ${skillsDir}/how/worker.md before anything else.`,
 		);
 		expect(lane!.laneBrief).toContain(`Graph ID: ${GRAPH}`);
-		expect(lane!.laneBrief).toContain("/cache/skills/poteto-mode/SKILL.md");
+		expect(lane!.laneBrief).toContain(`${skillsDir}/how/SKILL.md`);
 	});
 
 	test("poteto opt-in builds the pool: the lane skill comes from the parent skills tree", () => {
@@ -583,17 +596,33 @@ describe("planLanes", () => {
 		expect(lane!.argv.at(-1)).toBe(lane!.laneBrief);
 	});
 
-	test("poteto opt-in with a blocked pool fails open to the poteto dir", () => {
+	test("poteto opt-in with a blocked pool refuses every lane with the reason", () => {
 		const empty = tmp("teams-poteto-empty-");
 		const dir = join(empty, "poteto-mode");
-		const [lane] = planLanes(["build it"], {
-			...baseOpts("/s"),
-			poteto: true,
-			potetoSkillDir: dir,
-		});
-		expect(lane!.laneBrief.split("\n")[0]).toBe(potetoWorkerFirstLine(dir));
-		expect(lane!.laneBrief).toContain(`${dir}/SKILL.md`);
-		expect(lane!.laneBrief).toContain("build it");
+		// Empty skill tree: no kickoff at the poteto dir, no lane planned.
+		expect(() =>
+			planLanes(["build it"], {
+				...baseOpts("/s"),
+				poteto: true,
+				potetoSkillDir: dir,
+			}),
+		).toThrow("poteto lane refused: no pstack skills resolved");
+	});
+
+	test("poteto opt-in with a partial tree refuses with the missing stage", () => {
+		const skillsDir = tmp("teams-poteto-partial-");
+		// Lane 1 rotates to discuss, which has no skill here.
+		for (const name of ["tdd", "poteto-mode"]) {
+			mkdirSync(join(skillsDir, name), { recursive: true });
+			writeFileSync(join(skillsDir, name, "SKILL.md"), `# ${name}\n`);
+		}
+		expect(() =>
+			planLanes(["build it"], {
+				...baseOpts("/s"),
+				poteto: true,
+				potetoSkillDir: join(skillsDir, "poteto-mode"),
+			}),
+		).toThrow("poteto lane refused: no pstack skill for stage discuss");
 	});
 
 	test("poteto lanes take one skill per stage from STAGE_SKILLS", () => {

@@ -12,8 +12,9 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-/** Host vocabulary subset for pool tasks (no completed/skipped: the pool never skips). */
-type PoolTaskStatus = "running" | "degraded" | "blocked" | "stopped" | "orphaned";
+/** Pool task outcome: host states plus the fail-closed routing verdict — a task
+whose stage has no exact skill on disk is `verification-failed`, never run on a fallback skill. */
+type PoolTaskStatus = "running" | "degraded" | "blocked" | "stopped" | "orphaned" | "verification-failed";
 
 /** Absolute pool-size bounds: a pool never runs 0 workers nor fans out unbounded. */
 export const POOL_MIN_SIZE = 1;
@@ -128,13 +129,14 @@ function clampSize(requested: number | undefined, minSize: number, maxSize: numb
 
 /**
  * Pick one skill for a worker on `stage`: the stage's first skill present
- * on disk, else the first available skill, else null (caller marks blocked).
+ * on disk, else null. Null means no exact match — the caller marks the task
+ * `verification-failed`, never a silent fallback skill.
  */
 export function selectSkillForStage(stage: PoolStage, available: readonly string[]): string | null {
 	for (const name of STAGE_SKILLS[stage] ?? []) {
 		if (available.includes(name)) return name;
 	}
-	return available[0] ?? null;
+	return null;
 }
 
 export interface CreatePoolResult {
@@ -154,7 +156,8 @@ export interface CreatePoolBlocked {
  * Build a worker pool: resolve the skill tree (explicit `skillsDir`, else
  * the vendored tree), clamp the size into bounds, and give each worker
  * exactly one skill for its subtask stage. Never throws: an unusable skill
- * tree is `blocked`.
+ * tree is `blocked`, and so is a tree missing any rotated stage's skill —
+ * a worker never runs on a fallback skill.
  */
 export function createPool(opts: PoolOptions = {}): CreatePoolResult | CreatePoolBlocked {
 	const minSize = Math.max(opts.minSize ?? POOL_MIN_SIZE, POOL_MIN_SIZE);
@@ -176,7 +179,12 @@ export function createPool(opts: PoolOptions = {}): CreatePoolResult | CreatePoo
 	const workers: PoolWorker[] = [];
 	for (let id = 0; id < size; id++) {
 		const stage = stages[id % stages.length] ?? "execute";
-		const skill = selectSkillForStage(stage, available) ?? available[0]!;
+		// Fail-closed: a stage with no exact skill on disk blocks the whole
+		// pool — the lane refusal carries the stage, never a fallback skill.
+		const skill = selectSkillForStage(stage, available);
+		if (!skill) {
+			return { ok: false, status: "blocked", reason: `no pstack skill for stage ${stage}` };
+		}
 		workers.push({ id, stage, skill, skillPath: join(skillsDir, skill, "SKILL.md") });
 	}
 	return {
@@ -190,15 +198,23 @@ export function createPool(opts: PoolOptions = {}): CreatePoolResult | CreatePoo
 /**
  * Drain `tasks` FIFO over the pool with bounded retries: each task runs on
  * the next worker round-robin; a `false` from `run` retries up to
- * `pool.maxAttempts`, then the task is `degraded`. An empty queue drains to
- * `blocked` per task id. Synchronous and pure — `run` is the only effect.
+ * `pool.maxAttempts`, then the task is `degraded`. A task whose stage has no
+ * exact skill on disk is `verification-failed` without invoking `run` — never
+ * a silent fallback skill. An empty queue drains to `blocked` per task id.
+ * Synchronous and pure — `run` is the only effect.
  */
 export function drainPool(
 	pool: WorkerPool,
 	tasks: readonly PoolTask[],
 	run: (worker: PoolWorker, task: PoolTask, attempt: number) => boolean,
 ): PoolTaskResult[] {
+	const available = listAvailableSkills(pool.skillsDir);
 	return tasks.map((task, index) => {
+		// Fail-closed routing: no exact stage skill means the task cannot run
+		// as specified, so it is `verification-failed` with zero attempts.
+		if (!selectSkillForStage(task.stage, available)) {
+			return { taskId: task.id, workerId: -1, status: "verification-failed" as const, attempts: 0 };
+		}
 		const worker = pool.workers[index % pool.workers.length];
 		if (!worker) return { taskId: task.id, workerId: -1, status: "blocked" as const, attempts: 0 };
 		let attempts = 0;
