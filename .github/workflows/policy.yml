@@ -39,5 +39,10 @@ jobs:
       - name: Check and evaluate policies
         run: bash policy/check.sh
 
+      # Projection freshness (program Phase 1): regenerates the .planning fragments from the phase-loop record and
+      # fails naming each stale file with expected vs actual checksum. Runs in place like the other checks here.
+      - name: Projection freshness
+        run: bun policy/projection-check.ts --check --root .
+
       - name: Compliance summary
         run: bun policy/compliance-report.ts --root . >> "$GITHUB_STEP_SUMMARY"
