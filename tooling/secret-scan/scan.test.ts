@@ -146,4 +146,37 @@ describe("credential scan files and output", () => {
 		expect(findings).toEqual([{ file: ".env", line: 1, pattern: "secret-env-assignment" }]);
 		expect(JSON.stringify(findings)).not.toContain("abc1");
 	});
+
+	test("fails on a generated dummy-key fixture in a temp dir", async () => {
+		// Built by concatenation so this source file never holds a literal header.
+		const begin = ["-----BEGIN", "RSA PRIVATE KEY-----"].join(" ");
+		const end = ["-----END", "RSA PRIVATE KEY-----"].join(" ");
+		const body = "Z".repeat(64);
+		const file = path.join(dir, "dummy.pem");
+		await writeFile(file, `${begin}\n${body}\n${end}\n`);
+		const report = await scanPaths([dir]);
+		const patterns = report.findings.map((finding) => finding.pattern);
+		expect(patterns).toContain("private-key-path");
+		expect(patterns).toContain("private-key-header");
+		expect(JSON.stringify(report.findings)).not.toContain("ZZZZ");
+		expect(await main([dir])).toBe(1);
+	});
+
+	test("flags a private-key header in a non-key file", async () => {
+		const begin = ["-----BEGIN", "PRIVATE KEY-----"].join(" ");
+		const file = path.join(dir, "notes.txt");
+		await writeFile(file, `pasted from terminal:\n${begin}\nabc\n`);
+		const report = await scanPaths([file]);
+		expect(report.findings).toEqual([{ file, line: 2, pattern: "private-key-header" }]);
+	});
+
+	test("passes on a clean tree without key material", async () => {
+		await writeFile(path.join(dir, "README.md"), "# notes\nno secrets here\n");
+		await writeFile(path.join(dir, ".env"), "LOG_LEVEL=debug\n");
+		const report = await scanPaths([dir]);
+		expect(report.findings).toEqual([]);
+		expect(report.failures).toEqual([]);
+		expect(report.filesScanned).toBe(2);
+		expect(await main([dir])).toBe(0);
+	});
 });

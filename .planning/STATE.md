@@ -30,6 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-27)
 
 ## Current Position
 
+**v1.26 USSR stack orchestration upgrades — OPEN 2026-11-29 (owner-authorized gsd-autonomous):** GSD phases 119–127 = program phases 8,1,2,3,4,5,6,7,9 in execution order. Linear SPE-40984–40992, Notion graph ut-7f3a9c1d-4b2e8f6a (9 Task cards, Planning). v1.25 stays closed; v1.15 stays open (external evidence). Phase 8 (GSD 119) executes first: PEM files verified untracked (git ls-files empty, no history; .gitignore covers) — gate only, no HTIL.
 ## Graph Association (GSD phases to Ultrathink graphId) — Tab6a complete for v1.23
 
 GSD phases link directly to Ultrathink graph (Tab6a). Per tab6a-blueprint.md and phase-loop, the GSD discuss/plan/execute/verify loop uses the graphId from Ultrathink plan. PhaseLoopState declares graphId.
