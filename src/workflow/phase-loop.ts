@@ -2,6 +2,11 @@
 // Copyright (C) 2026 SWC Studio
 
 import { commitGraphPointer } from "../think/graph-expand.ts";
+import {
+	executeVerifyCommandRefusals,
+	shipEvidenceRefusals,
+	verifyTestCitationRefusals,
+} from "./gates.ts";
 import type {
 	Checkpoint,
 	CheckpointReason,
@@ -22,6 +27,10 @@ export interface PhaseAttemptInput {
 	phase: PhaseName;
 	completeUpliftCount: number;
 	unansweredBlockingClarifications: number;
+	/** Verification command for the Execute unit (sequence-verifiable-units). Omitted on pre-gate inputs, which still attempt. */
+	verificationCommand?: string;
+	/** Test run covering the changed behavior, cited by a Verify attempt (test-behaviour-not-implementation). Omitted on pre-gate inputs, which still attempt. */
+	testRunId?: string;
 }
 
 export interface ShipConfirmationInput {
@@ -32,6 +41,8 @@ export interface ShipConfirmationInput {
 	auditId?: string;
 	/** Owner decision that closes the phase without a passing audit. */
 	override?: OverrideDecision;
+	/** Evidence reference the close presents (prove-it-works). Must match the cited audit's recorded evidenceRef. */
+	evidenceRef?: string;
 }
 
 /** A recorded audit or validation result. The close cites it by id (LIFE-02). */
@@ -40,6 +51,8 @@ export interface AuditRecord {
 	kind: "audit" | "validation";
 	result: "pass" | "fail";
 	recordedAt: string;
+	/** Reference to the Verify evidence (e.g. test run or artifact id) this result was verified against (prove-it-works). Absent on records written before the evidence rule; those still close. */
+	evidenceRef?: string;
 }
 
 /**
@@ -855,6 +868,14 @@ function applyAttempt(
 	if (input.phase === "Execute") {
 		const gatesMet = input.completeUpliftCount >= 1 && input.unansweredBlockingClarifications === 0;
 		if (!gatesMet) return ["Execute gates are unmet"];
+		const state = row.phaseOrder[row.phaseOrder.length - 1] ?? "(none)";
+		const commandRefusals = executeVerifyCommandRefusals(input, { state });
+		if (commandRefusals.length > 0) return commandRefusals;
+	}
+	if (input.phase === "Verify") {
+		const state = row.phaseOrder[row.phaseOrder.length - 1] ?? "(none)";
+		const citationRefusals = verifyTestCitationRefusals(input, { state });
+		if (citationRefusals.length > 0) return citationRefusals;
 	}
 	row.runtimeSessionId = runtimeId;
 	row.phaseOrder.push(input.phase);
@@ -983,9 +1004,10 @@ function effectiveDecision(row: PhaseLoopState, override: OverrideDecision): Ove
  * LIFE-02: the record a close is recorded against: a passing audit whose id the call cites AND that
  * was previously recorded in the loop's audit ledger (recordAudit), exactly as recorded, or a complete
  * owner override that is still live and holds its quorum. An audit that was never recorded, that was
- * re-recorded as a fail, or whose presented snapshot differs from the recorded one (kind/recordedAt)
- * is missing or stale and never closes. A revoked, expired, quorum-short, or invalid override never
- * closes. `now` is the caller-supplied clock expiry is enforced against. Undefined when neither holds.
+ * re-recorded as a fail, whose presented snapshot differs from the recorded one (kind/recordedAt),
+ * or whose cited evidenceRef does not match the recorded one (prove-it-works) is missing or stale
+ * and never closes. A revoked, expired, quorum-short, or invalid override never closes.
+ * `now` is the caller-supplied clock expiry is enforced against. Undefined when neither holds.
  */
 function closeRecord(
 	row: PhaseLoopState,
@@ -1001,7 +1023,14 @@ function closeRecord(
 			stored.kind === audit.kind &&
 			stored.recordedAt === audit.recordedAt
 		) {
-			return { kind: stored.kind, recordId: stored.id, recordedAt: stored.recordedAt };
+			const state = row.phaseOrder[row.phaseOrder.length - 1] ?? "(none)";
+			const evidenceRefusals = shipEvidenceRefusals(
+				{ presented: audit, citedId: auditId, inputEvidenceRef: input.evidenceRef, stored },
+				{ state },
+			);
+			if (evidenceRefusals.length === 0) {
+				return { kind: stored.kind, recordId: stored.id, recordedAt: stored.recordedAt };
+			}
 		}
 	}
 	if (override !== undefined && overrideComplete(override)) {
@@ -1029,6 +1058,14 @@ function closeRefusals(row: PhaseLoopState, input: ShipConfirmationInput, now?: 
 			refusals.push(`audit ${audit.id} did not pass`);
 		} else if (stored.kind !== audit.kind || stored.recordedAt !== audit.recordedAt) {
 			refusals.push(`audit ${audit.id} is stale; it does not match the recorded audit`);
+		} else {
+			const state = row.phaseOrder[row.phaseOrder.length - 1] ?? "(none)";
+			refusals.push(
+				...shipEvidenceRefusals(
+					{ presented: audit, citedId: auditId, inputEvidenceRef: input.evidenceRef, stored },
+					{ state },
+				),
+			);
 		}
 	}
 	if (override !== undefined) {
@@ -1174,7 +1211,9 @@ function transition(
  * A refused attempt leaves state unchanged; the outcome names each refusal reason
  * and carries the current snapshot.
  * Refused when the runtime is not connected, the phase is not next in order,
- * or Execute's gates are unmet. Execute needs one complete uplift and zero unanswered
+ * Execute's gates are unmet, an Execute attempt presents a blank verification command
+ * (sequence-verifiable-units), or a Verify attempt presents a blank test-run citation
+ * (test-behaviour-not-implementation). Execute needs one complete uplift and zero unanswered
  * blocking clarifications. Ship never starts here; only confirmShip starts it.
  * With a store, state is read from it and an accepted attempt is committed to it before
  * return. Without one, the in-memory row is used. A quarantined record throws

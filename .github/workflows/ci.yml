@@ -94,10 +94,12 @@ jobs:
           fi
           bunx biome format --error-on-warnings --no-errors-on-unmatched "${files[@]}"
 
-      # Phase 80: the dead-code gate (knip, exports and types). It runs on the latest-Bun leg with the Biome step.
-      - name: Dead-code check (knip)
+      # Phase 124: the deslop/no-comments prose gate (poteto-gates.md Wave 2). It scans
+      # changed text files for banned slop phrases and fails listing file:line + rule.
+      # Runs on the latest-Bun leg with the Biome and knip steps.
+      - name: Deslop prose check
         if: matrix.bun == 'latest'
-        run: bun run deadcode
+        run: bun scripts/check-deslop.ts
 
       - name: Configure git identity
         run: |
