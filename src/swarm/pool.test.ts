@@ -9,12 +9,18 @@ import {
 	MAX_TASK_ATTEMPTS,
 	POOL_MAX_SIZE,
 	POOL_MIN_SIZE,
+	buildPoolTaskPrompt,
+	createAdapterPoolRun,
 	createPool,
 	drainPool,
+	drainPoolAsync,
 	listAvailableSkills,
 	resolveVendoredSkillsDir,
 	selectSkillForStage,
 } from "./pool.ts";
+import type { PoolAdapterAttempt } from "./pool.ts";
+import { createOmpAdapter } from "./omp-adapter.ts";
+import type { OmpAdapterRunner } from "./omp-adapter.ts";
 
 function skillTree(...names: string[]): string {
 	const dir = mkdtempSync(join(tmpdir(), "swarm-pool-"));
@@ -24,7 +30,6 @@ function skillTree(...names: string[]): string {
 	}
 	return dir;
 }
-
 describe("swarm worker pool", () => {
 	test("pool size clamps into bounds", () => {
 		// Full stage coverage: fail-closed pools need every rotated stage's skill on disk.
@@ -171,6 +176,196 @@ describe("swarm worker pool", () => {
 				status: "degraded",
 				attempts: MAX_TASK_ATTEMPTS,
 			});
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("adapter-backed pool drain", () => {
+	const noSleep = async (): Promise<void> => undefined;
+
+	function adapterFor(
+		dir: string,
+		run: OmpAdapterRunner,
+		opts: { timeoutMs?: number; onAttempt?: (attempt: PoolAdapterAttempt) => void } = {},
+	) {
+		const adapter = createOmpAdapter({ skillsDir: dir, run, sleep: noSleep });
+		return createAdapterPoolRun({ adapter, timeoutMs: opts.timeoutMs, onAttempt: opts.onAttempt });
+	}
+
+	test("pool tasks execute through the adapter with a kickoff-first prompt", async () => {
+		const dir = skillTree("tdd");
+		try {
+			const result = createPool({ size: 1, stages: ["execute"], skillsDir: dir });
+			expect(result.ok).toBe(true);
+			if (!result.ok) return;
+			const seen: Array<{ skillPath: string; prompt: string }> = [];
+			const run: OmpAdapterRunner = async (input) => {
+				seen.push(input);
+				return "tdd worker contract verified";
+			};
+			const results = await drainPoolAsync(result.pool, [{ id: "probe", stage: "execute" }], adapterFor(dir, run));
+			expect(results).toMatchObject([{ taskId: "probe", status: "running", attempts: 1 }]);
+			expect(seen).toHaveLength(1);
+			expect(seen[0]?.skillPath.endsWith("SKILL.md")).toBe(true);
+			// Kickoff first-line rule the adapter validates: worker.md before anything else.
+			expect(seen[0]?.prompt.split("\n")[0]).toMatch(/^Read .*\/worker\.md before anything else\.\s*$/);
+			expect(seen[0]?.prompt).toContain("probe");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("no exact stage skill is verification-failed with zero invocations", async () => {
+		const dir = skillTree("tdd");
+		try {
+			const result = createPool({ size: 1, stages: ["execute"], skillsDir: dir });
+			expect(result.ok).toBe(true);
+			if (!result.ok) return;
+			let calls = 0;
+			const run: OmpAdapterRunner = async () => {
+				calls += 1;
+				return "never";
+			};
+			const results = await drainPoolAsync(
+				result.pool,
+				[
+					{ id: "runnable", stage: "execute" },
+					{ id: "unroutable", stage: "review" },
+				],
+				adapterFor(dir, run),
+			);
+			expect(results[0]).toMatchObject({ taskId: "runnable", status: "running", attempts: 1 });
+			expect(results[1]).toMatchObject({
+				taskId: "unroutable",
+				status: "verification-failed",
+				workerId: -1,
+				attempts: 0,
+			});
+			expect(calls).toBe(1);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("async drain retries bounded then degrades", async () => {
+		const dir = skillTree("tdd");
+		try {
+			const result = createPool({ size: 2, stages: ["execute"], skillsDir: dir });
+			expect(result.ok).toBe(true);
+			if (!result.ok) return;
+			const calls: number[] = [];
+			const results = await drainPoolAsync(
+				result.pool,
+				[
+					{ id: "ok", stage: "execute" },
+					{ id: "flaky", stage: "execute" },
+					{ id: "dead", stage: "execute" },
+				],
+				async (_worker, task, attempt) => {
+					calls.push(attempt);
+					if (task.id === "ok") return true;
+					if (task.id === "flaky") return attempt >= 2;
+					return false;
+				},
+			);
+			expect(results[0]).toMatchObject({ taskId: "ok", status: "running", attempts: 1 });
+			expect(results[1]).toMatchObject({ taskId: "flaky", status: "running", attempts: 2 });
+			expect(results[2]).toMatchObject({ taskId: "dead", status: "degraded", attempts: MAX_TASK_ATTEMPTS });
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("adapter retries transient failures bounded, then the pool degrades", async () => {
+		const dir = skillTree("tdd");
+		try {
+			const result = createPool({ size: 1, stages: ["execute"], skillsDir: dir });
+			expect(result.ok).toBe(true);
+			if (!result.ok) return;
+			let calls = 0;
+			const run: OmpAdapterRunner = async () => {
+				calls += 1;
+				throw new Error("boom");
+			};
+			const reasons: Array<string | undefined> = [];
+			const results = await drainPoolAsync(
+				result.pool,
+				[{ id: "dead", stage: "execute" }],
+				adapterFor(dir, run, { onAttempt: (attempt) => reasons.push(attempt.reason) }),
+			);
+			// Pool bound (maxAttempts) × adapter bound (3): bounded on both layers, never infinite.
+			expect(calls).toBe(MAX_TASK_ATTEMPTS * 3);
+			expect(results).toMatchObject([{ taskId: "dead", status: "degraded", attempts: MAX_TASK_ATTEMPTS }]);
+			expect(reasons).toHaveLength(MAX_TASK_ATTEMPTS);
+			for (const reason of reasons) expect(reason).toContain("boom");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("adapter timeout fails the attempt with a timeout reason", async () => {
+		const dir = skillTree("tdd");
+		try {
+			const result = createPool({ size: 1, stages: ["execute"], skillsDir: dir });
+			expect(result.ok).toBe(true);
+			if (!result.ok) return;
+			const run: OmpAdapterRunner = () => new Promise<string>(() => {});
+			const reasons: Array<string | undefined> = [];
+			const results = await drainPoolAsync(
+				result.pool,
+				[{ id: "slow", stage: "execute" }],
+				adapterFor(dir, run, { timeoutMs: 20, onAttempt: (attempt) => reasons.push(attempt.reason) }),
+			);
+			expect(results).toMatchObject([{ taskId: "slow", status: "degraded", attempts: MAX_TASK_ATTEMPTS }]);
+			expect(reasons).toHaveLength(MAX_TASK_ATTEMPTS);
+			for (const reason of reasons) expect(reason).toMatch(/timeout after \d+ ms/);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("adapter failure text is redacted and capped", async () => {
+		const dir = skillTree("tdd");
+		try {
+			const result = createPool({ size: 1, stages: ["execute"], skillsDir: dir });
+			expect(result.ok).toBe(true);
+			if (!result.ok) return;
+			const secret = `Bearer abcdefghijklmnop12345${"x".repeat(500)}`;
+			const run: OmpAdapterRunner = async () => {
+				throw new Error(`upstream failure: ${secret}`);
+			};
+			const reasons: Array<string | undefined> = [];
+			const results = await drainPoolAsync(
+				result.pool,
+				[{ id: "leaky", stage: "execute" }],
+				adapterFor(dir, run, { onAttempt: (attempt) => reasons.push(attempt.reason) }),
+			);
+			expect(results).toMatchObject([{ taskId: "leaky", status: "degraded" }]);
+			expect(reasons).toHaveLength(MAX_TASK_ATTEMPTS);
+			for (const reason of reasons) {
+				expect(reason).toBeDefined();
+				expect(reason).not.toContain("abcdefghijklmnop");
+				expect(reason).toContain("[redacted]");
+				expect(reason!.length).toBeLessThanOrEqual(300);
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("default prompt carries the kickoff first line and task identity", () => {
+		const dir = skillTree("tdd");
+		try {
+			const result = createPool({ size: 1, stages: ["execute"], skillsDir: dir });
+			expect(result.ok).toBe(true);
+			if (!result.ok) return;
+			const prompt = buildPoolTaskPrompt(result.pool.workers[0]!, { id: "t1", stage: "execute" }, 2);
+			expect(prompt.split("\n")[0]).toMatch(/^Read .*\/worker\.md before anything else\.\s*$/);
+			expect(prompt).toContain("t1");
+			expect(prompt).toContain("execute");
+			expect(prompt).toContain("tdd");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

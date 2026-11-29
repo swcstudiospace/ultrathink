@@ -29,7 +29,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, writeSync } from "node:fs";
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { NODE_KINDS, type NodeKind } from "./types.ts";
 
@@ -838,4 +838,70 @@ export function expandGraphXml(xml: string, options: ExpandOptions): ExpandSucce
 	);
 
 	return { ok: true, files, manifest, digest: graph.digest };
+}
+
+/**
+ * Loop transition pointer pinned by one joint loop⇔graph-store commit (Wave C
+ * wiring). Structural twin of `GraphStatePtr` in
+ * `src/workflow/phase-loop.ts`; kept structural (not imported) so the think
+ * layer stays free of workflow imports.
+ */
+export interface GraphPointer {
+	graphId: string;
+	loopSeq: number;
+	at: string;
+	/** Pinned graph digest. Absent means no staleness check applies. */
+	graphDigest?: string;
+}
+
+function isJsonRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null;
+}
+
+/**
+ * Durably pins a loop transition pointer into an existing expansion's
+ * `manifest.json` — the checksum file `expandGraphXml` writes last, so pinning
+ * there leaves every `files` entry (and `fsm-snapshot.json`) untouched.
+ * Returns true when pinned, false on skew: unknown graph id, digest mismatch,
+ * or a missing/corrupt expansion. Atomic (tmp + fsync + rename) and
+ * idempotent: re-committing the same pointer rewrites byte-identical JSON.
+ * Never throws on skew; IO and parse failures also read as skew (false), so
+ * the loop's joint-commit rule commits alone.
+ */
+export function commitGraphPointer(outDir: string, pointer: GraphPointer): boolean {
+	try {
+		if (typeof pointer.graphId !== "string" || pointer.graphId.trim() === "") return false;
+		if (!Number.isInteger(pointer.loopSeq) || pointer.loopSeq < 0) return false;
+		if (typeof pointer.at !== "string" || pointer.at.trim() === "") return false;
+		if (
+			pointer.graphDigest !== undefined &&
+			(typeof pointer.graphDigest !== "string" || pointer.graphDigest.trim() === "")
+		)
+			return false;
+		const manifestPath = join(outDir, "manifest.json");
+		const parsed: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
+		if (!isJsonRecord(parsed)) return false;
+		const graph = parsed.graph;
+		if (!isJsonRecord(graph)) return false;
+		if (typeof graph.id !== "string" || typeof graph.digest !== "string") return false;
+		if (graph.id !== pointer.graphId) return false;
+		if (pointer.graphDigest !== undefined && graph.digest !== pointer.graphDigest) return false;
+		if (!isJsonRecord(parsed.files)) return false;
+		const pinned: GraphPointer = {
+			graphId: pointer.graphId,
+			loopSeq: pointer.loopSeq,
+			at: pointer.at,
+			...(pointer.graphDigest === undefined ? {} : { graphDigest: pointer.graphDigest }),
+		};
+		const next: Record<string, unknown> = {
+			...parsed,
+			graph: parsed.graph,
+			files: parsed.files,
+			pointer: pinned,
+		};
+		atomicWriteFile(manifestPath, `${JSON.stringify(next, null, 2)}\n`);
+		return true;
+	} catch {
+		return false;
+	}
 }

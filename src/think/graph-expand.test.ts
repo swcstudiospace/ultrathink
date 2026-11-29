@@ -13,6 +13,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	commitGraphPointer,
 	expandGraphXml,
 	headerFor,
 	isInvalidTransitionError,
@@ -379,5 +380,86 @@ describe("non-strict mode", () => {
 			"<!-- graph:gsd-n6-18-plugin-connection version:1 node:n2 phase:READY -->",
 		);
 		rmSync(dir, { recursive: true, force: true });
+	});
+});
+
+describe("commitGraphPointer", () => {
+	const AT = "2026-11-17T10:00:00.000Z";
+	const GRAPH_ID = "gsd-n6-18-plugin-connection";
+
+	function manifestOf(dir: string): Record<string, unknown> {
+		return JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as Record<string, unknown>;
+	}
+
+	test("pins the pointer into manifest.json and leaves file hashes intact", () => {
+		const { dir, result } = expandOnce(VALID_XML);
+		const pointer = { graphId: GRAPH_ID, loopSeq: 1, at: AT, graphDigest: result.digest };
+		expect(commitGraphPointer(dir, pointer)).toBe(true);
+		const manifest = manifestOf(dir);
+		expect(manifest.pointer).toEqual(pointer);
+		const files = manifest.files as Record<string, string>;
+		expect(files).toEqual(result.manifest);
+		for (const [path, hash] of Object.entries(files)) {
+			expect(sha256Hex(readFileSync(join(dir, path), "utf8"))).toBe(hash);
+		}
+		expect(JSON.parse(readFileSync(join(dir, "fsm-snapshot.json"), "utf8")).graphId).toBe(GRAPH_ID);
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	test("re-commit of the same pointer is idempotent (byte-identical manifest)", () => {
+		const { dir, result } = expandOnce(VALID_XML);
+		const pointer = { graphId: GRAPH_ID, loopSeq: 1, at: AT, graphDigest: result.digest };
+		expect(commitGraphPointer(dir, pointer)).toBe(true);
+		const before = readFileSync(join(dir, "manifest.json"), "utf8");
+		expect(commitGraphPointer(dir, pointer)).toBe(true);
+		expect(readFileSync(join(dir, "manifest.json"), "utf8")).toBe(before);
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	test("a newer pointer overwrites and re-commits idempotently", () => {
+		const { dir, result } = expandOnce(VALID_XML);
+		const first = { graphId: GRAPH_ID, loopSeq: 1, at: AT, graphDigest: result.digest };
+		expect(commitGraphPointer(dir, first)).toBe(true);
+		const second = { graphId: GRAPH_ID, loopSeq: 2, at: AT, graphDigest: result.digest };
+		expect(commitGraphPointer(dir, second)).toBe(true);
+		expect(manifestOf(dir).pointer).toEqual(second);
+		const before = readFileSync(join(dir, "manifest.json"), "utf8");
+		expect(commitGraphPointer(dir, second)).toBe(true);
+		expect(readFileSync(join(dir, "manifest.json"), "utf8")).toBe(before);
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	test("unknown graph id or digest mismatch reads as skew: false, manifest untouched", () => {
+		const { dir, result } = expandOnce(VALID_XML);
+		const before = readFileSync(join(dir, "manifest.json"), "utf8");
+		expect(commitGraphPointer(dir, { graphId: "other-graph", loopSeq: 1, at: AT })).toBe(false);
+		expect(
+			commitGraphPointer(dir, { graphId: GRAPH_ID, loopSeq: 1, at: AT, graphDigest: "def456" }),
+		).toBe(false);
+		expect(readFileSync(join(dir, "manifest.json"), "utf8")).toBe(before);
+		expect(manifestOf(dir).pointer).toBeUndefined();
+		expect(result.digest).not.toBe("def456");
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	test("a pointer without a digest pins without a staleness check", () => {
+		const { dir } = expandOnce(VALID_XML);
+		const pointer = { graphId: GRAPH_ID, loopSeq: 1, at: AT };
+		expect(commitGraphPointer(dir, pointer)).toBe(true);
+		expect(manifestOf(dir).pointer).toEqual(pointer);
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	test("missing expansion or malformed pointer reads as skew, never throws", () => {
+		const dir = mkdtempSync(join(tmpdir(), "graph-expand-"));
+		expect(commitGraphPointer(dir, { graphId: GRAPH_ID, loopSeq: 1, at: AT })).toBe(false);
+		const { dir: full } = expandOnce(VALID_XML);
+		const before = readFileSync(join(full, "manifest.json"), "utf8");
+		expect(commitGraphPointer(full, { graphId: "", loopSeq: 1, at: AT })).toBe(false);
+		expect(commitGraphPointer(full, { graphId: GRAPH_ID, loopSeq: -1, at: AT })).toBe(false);
+		expect(commitGraphPointer(full, { graphId: GRAPH_ID, loopSeq: 1, at: "  " })).toBe(false);
+		expect(readFileSync(join(full, "manifest.json"), "utf8")).toBe(before);
+		rmSync(dir, { recursive: true, force: true });
+		rmSync(full, { recursive: true, force: true });
 	});
 });

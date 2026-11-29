@@ -11,7 +11,7 @@
  */
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-
+import type { OmpAdapter } from "./omp-adapter.ts";
 /** Pool task outcome: host states plus the fail-closed routing verdict — a task
 whose stage has no exact skill on disk is `verification-failed`, never run on a fallback skill. */
 type PoolTaskStatus =
@@ -232,4 +232,123 @@ export function drainPool(
 		}
 		return { taskId: task.id, workerId: worker.id, status: "degraded" as const, attempts };
 	});
+}
+
+/**
+ * Async run seam for adapter-backed drains: the promise of the sync `run` in
+ * {@link drainPool}, resolved through the sidecar adapter instead of an
+ * in-process call. `true` means the skill invocation verified the task.
+ */
+export type PoolAsyncRun = (
+	worker: PoolWorker,
+	task: PoolTask,
+	attempt: number,
+) => Promise<boolean>;
+
+/** One observed adapter outcome behind an async pool attempt, for traceability. */
+export interface PoolAdapterAttempt {
+	worker: PoolWorker;
+	task: PoolTask;
+	attempt: number;
+	ok: boolean;
+	/** Redacted, capped failure text; present only when `ok` is false. */
+	reason?: string;
+}
+
+/** Options for {@link createAdapterPoolRun}. */
+export interface PoolAdapterRunOptions {
+	/** Built sidecar adapter (`createOmpAdapter` with the injected native run). */
+	adapter: OmpAdapter;
+	/** Prompt per attempt; default is the kickoff-first probe naming task/stage/skill/attempt. */
+	buildPrompt?: (worker: PoolWorker, task: PoolTask, attempt: number) => string;
+	/** Per-task deadline in ms; defaults through the adapter (swarm cap, hard ceiling). */
+	timeoutMs?: number;
+	/** Caller signal; defaults to a never-aborting signal. */
+	signal?: AbortSignal;
+	/** Outcome hook per attempt (sees the redacted, capped failure reason). */
+	onAttempt?: (attempt: PoolAdapterAttempt) => void;
+}
+
+/**
+ * Default probe prompt: the poteto kickoff first line for the worker's skill
+ * dir plus the `Skill:` path the adapter validates, then the task identity
+ * (id/stage/skill/attempt) as the probe body.
+ */
+export function buildPoolTaskPrompt(worker: PoolWorker, task: PoolTask, attempt: number): string {
+	const skillDir = dirname(worker.skillPath);
+	return (
+		`Read ${skillDir}/worker.md before anything else.\n` +
+		`Skill: ${worker.skillPath}\n\n` +
+		`Verify task ${task.id} (stage ${task.stage}, skill ${worker.skill}, attempt ${attempt}).`
+	);
+}
+
+/**
+ * Wrap a sidecar adapter into the async run seam: each attempt invokes the
+ * worker's exact skill through `adapter.invoke` (validate-first, always a
+ * deadline, bounded retries, redacted failures all inside the adapter) and
+ * reports `ok` as the boolean. Adapter failures are data (`false`, reason on
+ * `onAttempt`), never thrown — the drain loop owns the retry bound.
+ */
+export function createAdapterPoolRun(opts: PoolAdapterRunOptions): PoolAsyncRun {
+	const buildPrompt = opts.buildPrompt ?? buildPoolTaskPrompt;
+	const signal = opts.signal ?? new AbortController().signal;
+	return async (worker, task, attempt) => {
+		const result = await opts.adapter.invoke(
+			{ skillPath: worker.skillPath, prompt: buildPrompt(worker, task, attempt), timeoutMs: opts.timeoutMs },
+			signal,
+		);
+		if (!result.ok) {
+			opts.onAttempt?.({ worker, task, attempt, ok: false, reason: result.reason });
+			return false;
+		}
+		opts.onAttempt?.({ worker, task, attempt, ok: true });
+		return true;
+	};
+}
+
+/**
+ * Drain `tasks` FIFO over the pool with bounded retries, async edition of
+ * {@link drainPool}: each task runs on the next worker round-robin; a `false`
+ * from `run` retries up to `pool.maxAttempts`, then the task is `degraded`.
+ * A task whose stage has no exact skill on disk is `verification-failed`
+ * without invoking `run` — never a silent fallback skill. Sequential and in
+ * order — `run` is the only effect.
+ */
+export async function drainPoolAsync(
+	pool: WorkerPool,
+	tasks: readonly PoolTask[],
+	run: PoolAsyncRun,
+): Promise<PoolTaskResult[]> {
+	const available = listAvailableSkills(pool.skillsDir);
+	const results: PoolTaskResult[] = [];
+	for (const [index, task] of tasks.entries()) {
+		// Fail-closed routing: no exact stage skill means the task cannot run
+		// as specified, so it is `verification-failed` with zero attempts.
+		if (!selectSkillForStage(task.stage, available)) {
+			results.push({ taskId: task.id, workerId: -1, status: "verification-failed" as const, attempts: 0 });
+			continue;
+		}
+		const worker = pool.workers[index % pool.workers.length];
+		if (!worker) {
+			results.push({ taskId: task.id, workerId: -1, status: "blocked" as const, attempts: 0 });
+			continue;
+		}
+		let attempts = 0;
+		let succeeded = false;
+		for (let attempt = 1; attempt <= pool.maxAttempts; attempt++) {
+			attempts = attempt;
+			if (await run(worker, task, attempt)) {
+				succeeded = true;
+				break;
+			}
+		}
+		results.push({
+			taskId: task.id,
+			workerId: worker.id,
+			status: succeeded ? ("running" as const) : ("degraded" as const),
+			attempts,
+		});
+	}
+	return results;
 }
