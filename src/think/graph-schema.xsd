@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (C) 2026 SWC Studio
+
+  Guarded versioned XML schema for the Graph of Thought (Wave B1).
+  Source truth: docs/graph-schema-decision.md §§4-5, docs/fsm-decomposition.md §6.
+
+  Structural contract enforced here (XSD 1.0, xmllint-compatible):
+  - graph: required id (NODE_ID charset) + version (positive int, bump on edit).
+  - node: required id / kind (8-way closed) / optional stateBinding
+    (advisory-only free string: no lifecycle<->kind mapping is stored).
+  - edge: required from / to (keyref-checked against known node ids or,
+    for `to` only, a terminal id) / guard (closed vocabulary, with an
+    optional (nodeId) argument as in guard="state_persisted(n3)").
+  - terminal: exactly two TERMINAL children.
+
+  Semantic contract enforced in src/think/graph-expand.ts strict validation
+  (XSD 1.0 cannot express it): edge `from` is a node (never a terminal),
+  acyclic edges+dependsOn, terminal ids are exactly {merged, failed}, and
+  every guard-chain reaches a terminal (traversal termination).
+-->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="qualified">
+	<xs:element name="GRAPH_OF_THOUGHT">
+		<xs:complexType>
+			<xs:sequence>
+				<xs:element name="NODE" maxOccurs="unbounded">
+					<xs:complexType>
+						<xs:sequence>
+							<xs:element name="QUESTION" type="xs:string" minOccurs="0"/>
+							<xs:element name="DEPENDS_ON" type="xs:string" minOccurs="0"/>
+							<xs:element name="RATIONALE" type="xs:string" minOccurs="0"/>
+							<xs:element name="CONCLUSION" type="xs:string" minOccurs="0"/>
+						</xs:sequence>
+						<xs:attribute name="id" use="required">
+							<xs:simpleType>
+								<xs:restriction base="xs:string">
+									<xs:pattern value="[A-Za-z0-9_-]{1,64}"/>
+								</xs:restriction>
+							</xs:simpleType>
+						</xs:attribute>
+						<xs:attribute name="kind" use="required">
+							<xs:simpleType>
+								<xs:restriction base="xs:string">
+									<xs:enumeration value="understand"/>
+									<xs:enumeration value="decompose"/>
+									<xs:enumeration value="generate"/>
+									<xs:enumeration value="compare"/>
+									<xs:enumeration value="critique"/>
+									<xs:enumeration value="aggregate"/>
+									<xs:enumeration value="refine"/>
+									<xs:enumeration value="synthesize"/>
+								</xs:restriction>
+							</xs:simpleType>
+						</xs:attribute>
+						<xs:attribute name="stateBinding" type="xs:string" use="optional"/>
+					</xs:complexType>
+				</xs:element>
+				<xs:element name="EDGE" minOccurs="0" maxOccurs="unbounded">
+					<xs:complexType>
+						<xs:attribute name="from" use="required">
+							<xs:simpleType>
+								<xs:restriction base="xs:string">
+									<xs:pattern value="[A-Za-z0-9_-]{1,64}"/>
+								</xs:restriction>
+							</xs:simpleType>
+						</xs:attribute>
+						<xs:attribute name="to" use="required">
+							<xs:simpleType>
+								<xs:restriction base="xs:string">
+									<xs:pattern value="[A-Za-z0-9_-]{1,64}"/>
+								</xs:restriction>
+							</xs:simpleType>
+						</xs:attribute>
+						<xs:attribute name="guard" use="required">
+							<xs:simpleType>
+								<xs:restriction base="xs:string">
+									<xs:pattern value="(state_persisted|verified|ingest_acked|verify_pass|graph_validated|hitl_resolved)(\([A-Za-z0-9_-]{1,64}\))?"/>
+								</xs:restriction>
+							</xs:simpleType>
+						</xs:attribute>
+					</xs:complexType>
+				</xs:element>
+				<xs:element name="TERMINAL" minOccurs="2" maxOccurs="2">
+					<xs:complexType>
+						<xs:attribute name="id" use="required">
+							<xs:simpleType>
+								<xs:restriction base="xs:string">
+									<xs:pattern value="[A-Za-z0-9_-]{1,64}"/>
+								</xs:restriction>
+							</xs:simpleType>
+						</xs:attribute>
+					</xs:complexType>
+				</xs:element>
+			</xs:sequence>
+			<xs:attribute name="id" use="required">
+				<xs:simpleType>
+					<xs:restriction base="xs:string">
+						<xs:pattern value="[A-Za-z0-9_-]{1,64}"/>
+					</xs:restriction>
+				</xs:simpleType>
+			</xs:attribute>
+			<xs:attribute name="version" type="xs:positiveInteger" use="required"/>
+		</xs:complexType>
+		<xs:key name="nodeIdKey">
+			<xs:selector xpath="NODE"/>
+			<xs:field xpath="@id"/>
+		</xs:key>
+		<xs:keyref name="edgeFromRef" refer="nodeIdKey">
+			<xs:selector xpath="EDGE"/>
+			<xs:field xpath="@from"/>
+		</xs:keyref>
+	</xs:element>
+</xs:schema>
