@@ -13,13 +13,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { expandGraphXml } from "../think/graph-expand.ts";
 import { fileStore, migrateRecordToV2, type PhaseLoopRecord } from "./phase-loop-store.ts";
 import {
 	attemptPhase,
 	deriveLifecycle,
 	isGraphPointerStale,
+	resetPhaseLoopStateForTests,
 	restorePhaseLoop,
 	resumeLifecycle,
+	setActiveGraphContext,
 	type GraphStatePtr,
 } from "./phase-loop.ts";
 
@@ -928,6 +931,148 @@ describe("file phase loop store", () => {
 				writeFileSync(join(stateDir, nth(recordFiles(), 0)), JSON.stringify(fields));
 				expect(store.load("claude").status).toBe("quarantined");
 			}
+		});
+	});
+
+	describe("ambient graph context (Wave C wiring)", () => {
+		const AT = "2026-11-17T10:00:00.000Z";
+		const GRAPH_ID = "gsd-wire-test";
+		const WIRE_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<GRAPH_OF_THOUGHT id="gsd-wire-test" version="1">
+  <NODE id="n2" kind="decompose" stateBinding="planning">
+    <QUESTION>What is the boundary?</QUESTION>
+    <RATIONALE>One module owns the FSM.</RATIONALE>
+    <CONCLUSION>Split states, events, guards out.</CONCLUSION>
+  </NODE>
+  <NODE id="n1" kind="understand">
+    <QUESTION>What exists today?</QUESTION>
+    <DEPENDS_ON></DEPENDS_ON>
+    <RATIONALE>Read the loop first.</RATIONALE>
+    <CONCLUSION>Phase loop has no graphId.</CONCLUSION>
+  </NODE>
+  <EDGE from="n1" to="n2" guard="state_persisted(n1)" />
+  <EDGE from="n2" to="merged" guard="verified" />
+  <TERMINAL id="merged" />
+  <TERMINAL id="failed" />
+</GRAPH_OF_THOUGHT>
+`;
+
+		let outDirs: string[] = [];
+
+		beforeEach(() => {
+			outDirs = [];
+		});
+
+		afterEach(() => {
+			resetPhaseLoopStateForTests();
+			for (const dir of outDirs) rmSync(dir, { recursive: true, force: true });
+		});
+
+		function expandWire(): { outDir: string; digest: string } {
+			const outDir = mkdtempSync(join(tmpdir(), "graph-wire-"));
+			outDirs.push(outDir);
+			const result = expandGraphXml(WIRE_XML, { outDir, cursor: "n1", lifecycle: "PLANNING" });
+			if (!result.ok) throw new Error(`expected success: ${result.reason}`);
+			return { outDir, digest: result.digest };
+		}
+
+		function manifestPointer(outDir: string): unknown {
+			const manifest = JSON.parse(readFileSync(join(outDir, "manifest.json"), "utf8")) as Record<
+				string,
+				unknown
+			>;
+			return manifest.pointer;
+		}
+
+		test("ambient context joint-commits the pointer into the expansion manifest", () => {
+			const { outDir, digest } = expandWire();
+			setActiveGraphContext("claude", { graphId: GRAPH_ID, outDir, graphDigest: digest });
+			const outcome = attemptPhase(
+				"claude",
+				{ phase: "Discuss", completeUpliftCount: 0, unansweredBlockingClarifications: 0 },
+				() => true,
+				fileStore(stateDir),
+				{ at: AT },
+			);
+			expect(outcome.accepted).toBe(true);
+			const loaded = fileStore(stateDir).load("claude");
+			if (loaded.status !== "found") throw new Error("expected a found record");
+			expect(loaded.record.graphId).toBe(GRAPH_ID);
+			const expected = { graphId: GRAPH_ID, loopSeq: 1, at: AT, graphDigest: digest };
+			expect(loaded.record.transitions?.at(-1)?.graphPtr).toEqual(expected);
+			expect(manifestPointer(outDir)).toEqual(expected);
+			const report = restorePhaseLoop(fileStore(stateDir), "claude");
+			if (!report.restored) throw new Error("expected a restored record");
+			expect(isGraphPointerStale(report.state, () => digest)).toBe(false);
+			expect(isGraphPointerStale(report.state, () => "def456")).toBe(true);
+			expect(resumeLifecycle(report.state, report.checkpoint, () => "def456")).toBe("blocked");
+			expect(resumeLifecycle(report.state, report.checkpoint, () => digest)).toBe("discussing");
+		});
+
+		test("no ambient context and no explicit graph commits the loop alone", () => {
+			const outcome = attemptPhase(
+				"claude",
+				{ phase: "Discuss", completeUpliftCount: 0, unansweredBlockingClarifications: 0 },
+				() => true,
+				fileStore(stateDir),
+				{ at: AT },
+			);
+			expect(outcome.accepted).toBe(true);
+			const loaded = fileStore(stateDir).load("claude");
+			if (loaded.status !== "found") throw new Error("expected a found record");
+			expect("graphId" in loaded.record).toBe(false);
+			expect(loaded.record.transitions?.at(-1)?.graphPtr).toBeUndefined();
+			expect("graphPtr" in (loaded.record.transitions?.at(-1) ?? {})).toBe(false);
+		});
+
+		test("explicit opts.graph wins over the ambient context", () => {
+			const { digest } = expandWire();
+			setActiveGraphContext("claude", {
+				graphId: "ambient-graph",
+				outDir: "/nonexistent-dir",
+				graphDigest: "zzz",
+			});
+			const seen: GraphStatePtr[] = [];
+			const outcome = attemptPhase(
+				"claude",
+				{ phase: "Discuss", completeUpliftCount: 0, unansweredBlockingClarifications: 0 },
+				() => true,
+				fileStore(stateDir),
+				{
+					at: AT,
+					graph: {
+						graphId: GRAPH_ID,
+						graphDigest: digest,
+						commit: (pointer) => {
+							seen.push(pointer);
+							return true;
+						},
+					},
+				},
+			);
+			expect(outcome.accepted).toBe(true);
+			expect(seen).toEqual([{ graphId: GRAPH_ID, loopSeq: 1, at: AT, graphDigest: digest }]);
+			const loaded = fileStore(stateDir).load("claude");
+			if (loaded.status !== "found") throw new Error("expected a found record");
+			expect(loaded.record.graphId).toBe(GRAPH_ID);
+		});
+
+		test("ambient skew omits the pointer but keeps the loop transition", () => {
+			const { outDir } = expandWire();
+			setActiveGraphContext("claude", { graphId: GRAPH_ID, outDir, graphDigest: "stale-digest" });
+			const outcome = attemptPhase(
+				"claude",
+				{ phase: "Discuss", completeUpliftCount: 0, unansweredBlockingClarifications: 0 },
+				() => true,
+				fileStore(stateDir),
+				{ at: AT },
+			);
+			expect(outcome.accepted).toBe(true);
+			const loaded = fileStore(stateDir).load("claude");
+			if (loaded.status !== "found") throw new Error("expected a found record");
+			expect(loaded.record.graphId).toBe(GRAPH_ID);
+			expect(loaded.record.transitions?.at(-1)?.graphPtr).toBeUndefined();
+			expect(manifestPointer(outDir)).toBeUndefined();
 		});
 	});
 });

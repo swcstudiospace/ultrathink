@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 
+import { commitGraphPointer } from "../think/graph-expand.ts";
 import type {
 	Checkpoint,
 	CheckpointReason,
@@ -205,6 +206,64 @@ interface GraphTransitionOptions {
 	 * false or a throw means skew, so the pointer is omitted and only the loop commits.
 	 */
 	commit: (pointer: GraphStatePtr) => boolean;
+}
+
+/**
+ * Ambient graph context for one runtime (Wave C wiring). While set, accepted
+ * transitions with no explicit `opts.graph` joint-commit through it: the loop
+ * pins `{ graphId, graphDigest }` and `commitGraphPointer(outDir, pointer)`
+ * persists the pointer into the expansion's manifest. Absent — or blank
+ * `graphId`/`outDir` — the loop commits alone, exactly as before.
+ */
+export interface ActiveGraphContext {
+	/** Stable graph id accepted transitions pin while this context is active. */
+	graphId: string;
+	/** Expansion directory the pointer is pinned into. */
+	outDir: string;
+	/** Graph digest to pin alongside the id. */
+	graphDigest?: string;
+}
+
+const activeGraphContexts = new Map<string, ActiveGraphContext>();
+
+/**
+ * Sets (or, with `undefined`, clears) the ambient graph context for a runtime.
+ * Explicit `opts.graph` always wins; this only supplies the default.
+ */
+export function setActiveGraphContext(
+	runtimeId: string,
+	context: ActiveGraphContext | undefined,
+): void {
+	if (context === undefined) {
+		activeGraphContexts.delete(runtimeId);
+		return;
+	}
+	activeGraphContexts.set(runtimeId, { ...context });
+}
+
+/**
+ * Single choke point for the transition path: explicit `opts.graph` wins, else
+ * the runtime's ambient context supplies `{ graphId, graphDigest, commit }`,
+ * else the loop commits alone (`undefined`). Call sites pass `opts?.graph`
+ * through untouched; only `transition()` resolves the default here.
+ */
+function resolveGraph(
+	runtimeId: string,
+	explicit: GraphTransitionOptions | undefined,
+): GraphTransitionOptions | undefined {
+	if (explicit !== undefined) return explicit;
+	const context = activeGraphContexts.get(runtimeId);
+	if (context === undefined) return undefined;
+	if (context.graphId.trim() === "" || context.outDir.trim() === "") return undefined;
+	if (context.graphDigest !== undefined && context.graphDigest.trim() === "") return undefined;
+	const graphId = context.graphId;
+	const outDir = context.outDir;
+	const graphDigest = context.graphDigest;
+	return {
+		graphId,
+		...(graphDigest === undefined ? {} : { graphDigest }),
+		commit: (pointer) => commitGraphPointer(outDir, pointer),
+	};
 }
 
 /** One transition attempt as recorded for audit. Timestamps are caller-supplied, so the pure decision stays I/O- and clock-free. */
@@ -995,7 +1054,9 @@ function transition(
 			}
 			// Joint-commit rule: the pointer is persisted only when the graph store
 			// accepts it too. Skew (false or throw) omits the pointer; the loop commits alone.
-			const graph = log?.graph;
+			// Explicit `opts.graph` wins; else the runtime's ambient context supplies
+			// the default here — the single choke point, so call sites stay untouched.
+			const graph = resolveGraph(runtimeId, log?.graph);
 			if (graph !== undefined) {
 				row.graphId = graph.graphId;
 				const transitions = row.transitions;
@@ -1684,7 +1745,8 @@ export function resumeLifecycle(
 	return deriveLifecycle(row, checkpoint);
 }
 
-/** Test-only: clears the per-process phase state. */
+/** Test-only: clears the per-process phase state and ambient graph contexts. */
 export function resetPhaseLoopStateForTests(): void {
 	loops.clear();
+	activeGraphContexts.clear();
 }
