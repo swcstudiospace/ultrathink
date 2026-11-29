@@ -157,6 +157,7 @@ const RECORD_KEYS: Record<string, true> = {
 	cleanedUpAt: true,
 	cleanedUpBy: true,
 	cleanedUpReason: true,
+	graphId: true,
 	checkpoint: true,
 };
 function isCount(value: unknown): value is number {
@@ -347,6 +348,28 @@ function isTransitionConsistency(row: Record<string, unknown>): boolean {
 	);
 }
 
+/**
+ * A snapshot pointer pinned on a joint loop⇔graph-store commit: the graph id, the
+ * loop sequence it was recorded under, the transition timestamp, and the pinned
+ * graph digest when one was pinned.
+ */
+function isGraphStatePtr(value: unknown): boolean {
+	if (typeof value !== "object" || value === null) return false;
+	const row = value as Record<string, unknown>;
+	return (
+		Object.keys(row).every(
+			(key) => key === "graphId" || key === "loopSeq" || key === "at" || key === "graphDigest",
+		) &&
+		typeof row.graphId === "string" &&
+		(row.graphId as string).trim() !== "" &&
+		isCount(row.loopSeq) &&
+		typeof row.at === "string" &&
+		(row.at as string) !== "" &&
+		(row.graphDigest === undefined ||
+			(typeof row.graphDigest === "string" && (row.graphDigest as string).trim() !== ""))
+	);
+}
+
 function isTransition(value: unknown): boolean {
 	if (typeof value !== "object" || value === null) return false;
 	const row = value as Record<string, unknown>;
@@ -363,7 +386,8 @@ function isTransition(value: unknown): boolean {
 				key === "seq" ||
 				key === "source" ||
 				key === "traceId" ||
-				key === "refusalCodes",
+				key === "refusalCodes" ||
+				key === "graphPtr",
 		) &&
 		typeof row.at === "string" &&
 		row.at !== "" &&
@@ -382,7 +406,8 @@ function isTransition(value: unknown): boolean {
 		(row.traceId === undefined || (typeof row.traceId === "string" && row.traceId.trim() !== "")) &&
 		(row.refusalCodes === undefined ||
 			(Array.isArray(row.refusalCodes) &&
-				row.refusalCodes.every((item) => typeof item === "string" && item.trim() !== "")))
+				row.refusalCodes.every((item) => typeof item === "string" && item.trim() !== ""))) &&
+		(row.graphPtr === undefined || isGraphStatePtr(row.graphPtr))
 	);
 }
 
@@ -414,6 +439,8 @@ function isPhaseLoopRecord(value: unknown): value is StoredRecord {
 		(row.cleanedUpAt === undefined || typeof row.cleanedUpAt === "string") &&
 		(row.cleanedUpBy === undefined || typeof row.cleanedUpBy === "string") &&
 		(row.cleanedUpReason === undefined || typeof row.cleanedUpReason === "string") &&
+		(row.graphId === undefined ||
+			(typeof row.graphId === "string" && (row.graphId as string).trim() !== "")) &&
 		isTransitionConsistency(row)
 	);
 }

@@ -27,7 +27,8 @@ function skillTree(...names: string[]): string {
 
 describe("swarm worker pool", () => {
 	test("pool size clamps into bounds", () => {
-		const dir = skillTree("tdd", "how");
+		// Full stage coverage: fail-closed pools need every rotated stage's skill on disk.
+		const dir = skillTree("how", "architect", "arena", "tdd", "interrogate", "no-comments");
 		try {
 			const tiny = createPool({ size: 0, skillsDir: dir });
 			expect(tiny.ok).toBe(true);
@@ -65,7 +66,6 @@ describe("swarm worker pool", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
-
 	test("missing skill tree blocks without home-dir fallback", () => {
 		const result = createPool({ skillsDir: join(tmpdir(), "swarm-pool-absent") });
 		expect(result).toMatchObject({ ok: false, status: "blocked" });
@@ -74,10 +74,79 @@ describe("swarm worker pool", () => {
 		expect(listAvailableSkills(join(tmpdir(), "swarm-pool-absent"))).toEqual([]);
 	});
 
+	test("exact-match-first wins over alphabetical order", () => {
+		// Stage priority beats disk order: plan prefers architect over arena,
+		// review prefers interrogate over no-comments.
+		expect(selectSkillForStage("plan", ["arena", "architect", "tdd"])).toBe("architect");
+		expect(selectSkillForStage("review", ["no-comments", "interrogate"])).toBe("interrogate");
+		expect(selectSkillForStage("discuss", ["tdd", "how"])).toBe("how");
+		expect(selectSkillForStage("execute", ["how", "tdd"])).toBe("tdd");
+	});
+
+	test("no exact match resolves to null: the caller marks verification-failed", () => {
+		// No silent fallback to the first available skill.
+		expect(selectSkillForStage("execute", ["how", "architect"])).toBeNull();
+		expect(selectSkillForStage("discuss", ["tdd"])).toBeNull();
+	});
+
+	test("empty skill tree blocks the pool", () => {
+		const dir = mkdtempSync(join(tmpdir(), "swarm-pool-empty-"));
+		try {
+			const result = createPool({ skillsDir: dir });
+			expect(result).toMatchObject({ ok: false, status: "blocked" });
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("partial skill tree blocks the pool with the missing stage", () => {
+		const dir = skillTree("tdd");
+		try {
+			const result = createPool({ size: 4, skillsDir: dir });
+			expect(result).toMatchObject({
+				ok: false,
+				status: "blocked",
+				reason: "no pstack skill for stage discuss",
+			});
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("drain marks tasks with no exact stage skill verification-failed without running", () => {
+		const dir = skillTree("tdd");
+		try {
+			const result = createPool({ size: 1, stages: ["execute"], skillsDir: dir });
+			expect(result.ok).toBe(true);
+			if (!result.ok) return;
+			let calls = 0;
+			const results = drainPool(
+				result.pool,
+				[
+					{ id: "runnable", stage: "execute" },
+					{ id: "unroutable", stage: "review" },
+				],
+				() => {
+					calls += 1;
+					return true;
+				},
+			);
+			expect(results[0]).toMatchObject({ taskId: "runnable", status: "running", attempts: 1 });
+			expect(results[1]).toMatchObject({
+				taskId: "unroutable",
+				status: "verification-failed",
+				workerId: -1,
+				attempts: 0,
+			});
+			expect(calls).toBe(1);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
 	test("queue drain retries bounded then degrades", () => {
 		const dir = skillTree("tdd");
 		try {
-			const result = createPool({ size: 2, skillsDir: dir });
+			const result = createPool({ size: 2, stages: ["execute"], skillsDir: dir });
 			expect(result.ok).toBe(true);
 			if (!result.ok) return;
 			const calls: number[] = [];

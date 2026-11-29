@@ -153,6 +153,8 @@ export interface PhaseLoopState {
 	cleanedUpBy?: string;
 	/** Why the loop was cleaned up. Absent before cleanup and on legacy cleaned-up records. */
 	cleanedUpReason?: string;
+	/** Stable graph id the loop is associated with (spike A; makes the STATE.md claim true). Set on the first accepted transition that carries graph options; absent until then. */
+	graphId?: string;
 }
 
 /** Current persisted-schema version. Records without it are legacy and migrate to this on first accepted transition. */
@@ -175,6 +177,36 @@ export type PhaseLifecycle =
 /** Origin of a transition call: the OMP host, the ship CLI, or a direct in-process call. */
 type TransitionSource = "omp" | "ship" | "direct";
 
+/**
+ * Snapshot pointer written on an accepted transition only when the loop and the
+ * graph store commit together (spike prototype A). `loopSeq` is the sequence the
+ * transition was recorded under; `at` is the caller-supplied timestamp of that
+ * transition. `graphDigest` pins the graph digest alongside the id, so a resume
+ * can tell an edited graph from the paused one.
+ */
+export interface GraphStatePtr {
+	graphId: string;
+	loopSeq: number;
+	at: string;
+	/** Pinned graph digest. Absent when the caller pinned none; then no staleness check applies. */
+	graphDigest?: string;
+}
+
+/** Graph side of one joint loop⇔graph-store commit. */
+interface GraphTransitionOptions {
+	/** Stable graph id the accepted transition ran against. */
+	graphId: string;
+	/** Graph digest to pin alongside the id. */
+	graphDigest?: string;
+	/**
+	 * Durably commits the pointer to the graph store. Must be idempotent: a lost
+	 * CAS race replays the loop mutation (up to `CAS_ATTEMPTS` times). True means
+	 * the graph store accepted, so the pointer is persisted on the transition;
+	 * false or a throw means skew, so the pointer is omitted and only the loop commits.
+	 */
+	commit: (pointer: GraphStatePtr) => boolean;
+}
+
 /** One transition attempt as recorded for audit. Timestamps are caller-supplied, so the pure decision stays I/O- and clock-free. */
 interface TransitionRecord {
 	/** Caller-supplied ISO 8601 timestamp of the attempt. */
@@ -192,6 +224,8 @@ interface TransitionRecord {
 	traceId?: string;
 	/** Refusal reasons as codes, on refused records recorded via `recordRefusals`. Absent on accepted and legacy records. */
 	refusalCodes?: readonly string[];
+	/** Snapshot pointer, present only on accepted transitions whose joint loop⇔graph-store commit succeeded. Absent on skew, refusals, and legacy records. */
+	graphPtr?: GraphStatePtr;
 }
 
 /** Error kinds that new, throwing APIs distinguish. Existing gated APIs keep returning `GateOutcome` for compatibility. */
@@ -242,6 +276,8 @@ interface PhaseTransitionSummary {
 	source?: TransitionSource;
 	traceId?: string;
 	refusalCodes?: readonly string[];
+	/** Snapshot pointer on joint-commit transitions. Absent on skew, refusals, and legacy records. */
+	graphPtr?: GraphStatePtr;
 }
 
 /**
@@ -294,6 +330,12 @@ export interface TransitionOptions {
 	recordRefusals?: boolean;
 	source?: TransitionSource;
 	traceId?: string;
+	/**
+	 * Graph side of a joint loop⇔graph-store commit. Accepted transitions set
+	 * `row.graphId`; the transition carries a `GraphStatePtr` only when the
+	 * graph store commit succeeds, else the pointer is omitted (skew).
+	 */
+	graph?: GraphTransitionOptions;
 }
 
 /** Result of a resume (LIFE-04): what was restored, and whether an unreadable record was set aside. */
@@ -382,6 +424,7 @@ function snapshot(row: PhaseLoopState): PhaseLoopState {
 						...item,
 						refusals: [...item.refusals],
 						...(item.refusalCodes === undefined ? {} : { refusalCodes: [...item.refusalCodes] }),
+						...(item.graphPtr === undefined ? {} : { graphPtr: { ...item.graphPtr } }),
 					})),
 				}),
 		...(row.transitionSeq === undefined ? {} : { transitionSeq: row.transitionSeq }),
@@ -389,6 +432,7 @@ function snapshot(row: PhaseLoopState): PhaseLoopState {
 		...(row.cleanedUpAt === undefined ? {} : { cleanedUpAt: row.cleanedUpAt }),
 		...(row.cleanedUpBy === undefined ? {} : { cleanedUpBy: row.cleanedUpBy }),
 		...(row.cleanedUpReason === undefined ? {} : { cleanedUpReason: row.cleanedUpReason }),
+		...(row.graphId === undefined ? {} : { graphId: row.graphId }),
 	};
 }
 
@@ -469,6 +513,7 @@ export function phaseLoopStatus(
 		...item,
 		refusals: [...item.refusals],
 		...(item.refusalCodes === undefined ? {} : { refusalCodes: [...item.refusalCodes] }),
+		...(item.graphPtr === undefined ? {} : { graphPtr: { ...item.graphPtr } }),
 	}));
 	const acceptedByEvent = new Map<string, { count: number; at: string }>();
 	for (const item of transitions) {
@@ -920,6 +965,7 @@ function transition(
 		recordRefusals?: boolean;
 		source?: TransitionSource;
 		traceId?: string;
+		graph?: GraphTransitionOptions;
 	},
 ): GateOutcome {
 	const run = (row: PhaseLoopState): { outcome: GateOutcome; recorded: boolean } => {
@@ -946,6 +992,29 @@ function transition(
 			row.schemaVersion = FSM_SCHEMA_VERSION;
 			for (const item of row.transitions ?? []) {
 				if (item.refusalCodes === undefined) item.refusalCodes = [...item.refusals];
+			}
+			// Joint-commit rule: the pointer is persisted only when the graph store
+			// accepts it too. Skew (false or throw) omits the pointer; the loop commits alone.
+			const graph = log?.graph;
+			if (graph !== undefined) {
+				row.graphId = graph.graphId;
+				const transitions = row.transitions;
+				const last = transitions?.[transitions.length - 1];
+				if (at !== undefined && last !== undefined && last.accepted) {
+					const pointer: GraphStatePtr = {
+						graphId: graph.graphId,
+						loopSeq: row.transitionSeq ?? 0,
+						at,
+						...(graph.graphDigest === undefined ? {} : { graphDigest: graph.graphDigest }),
+					};
+					let committed = false;
+					try {
+						committed = graph.commit(pointer);
+					} catch {
+						committed = false;
+					}
+					if (committed) last.graphPtr = pointer;
+				}
 			}
 		}
 		return { outcome: { accepted, state: snapshot(row), refusals }, recorded };
@@ -985,6 +1054,7 @@ export function attemptPhase(
 		recordRefusals: opts?.recordRefusals,
 		source: opts?.source,
 		traceId: opts?.traceId,
+		graph: opts?.graph,
 	});
 }
 
@@ -1020,6 +1090,7 @@ export function confirmShip(
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
 			traceId: opts?.traceId,
+			graph: opts?.graph,
 		},
 	);
 }
@@ -1087,6 +1158,7 @@ export function open(
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
 			traceId: opts?.traceId,
+			graph: opts?.graph,
 		},
 	);
 }
@@ -1164,6 +1236,7 @@ export function resolve(
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
 			traceId: opts?.traceId,
+			graph: opts?.graph,
 		},
 	);
 }
@@ -1204,6 +1277,7 @@ export function escalateHtilEntry(
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
 			traceId: opts?.traceId,
+			graph: opts?.graph,
 		},
 	);
 }
@@ -1233,6 +1307,7 @@ export function recordAudit(
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
 			traceId: opts?.traceId,
+			graph: opts?.graph,
 		},
 	);
 }
@@ -1273,6 +1348,7 @@ export function recordOverrideDecision(
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
 			traceId: opts?.traceId,
+			graph: opts?.graph,
 		},
 	);
 }
@@ -1315,6 +1391,7 @@ export function approveDecision(
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
 			traceId: opts?.traceId,
+			graph: opts?.graph,
 		},
 	);
 }
@@ -1366,6 +1443,7 @@ export function revokeDecision(
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
 			traceId: opts?.traceId,
+			graph: opts?.graph,
 		},
 	);
 }
@@ -1568,6 +1646,42 @@ export function restorePhaseLoop(store: PhaseLoopStore, runtimeId: string): Rest
 		};
 	}
 	return { restored: false, quarantined: false, state: emptyState(runtimeId) };
+}
+
+/**
+ * Whether the loop's latest graph pointer is stale: its pinned digest differs from
+ * the graph store's current digest for that graph id. Fail-closed: a graph the
+ * store no longer knows (undefined digest) counts as stale when a digest was
+ * pinned. Pointers without a pinned digest, and loops with no pointer, are never
+ * stale. Reads only; `deriveLifecycle` is untouched.
+ */
+export function isGraphPointerStale(
+	row: PhaseLoopState,
+	digestOf: (graphId: string) => string | undefined,
+): boolean {
+	const transitions = row.transitions;
+	if (transitions === undefined) return false;
+	for (let index = transitions.length - 1; index >= 0; index--) {
+		const pointer = transitions[index]?.graphPtr;
+		if (pointer === undefined) continue;
+		if (pointer.graphDigest === undefined) return false;
+		return digestOf(pointer.graphId) !== pointer.graphDigest;
+	}
+	return false;
+}
+
+/**
+ * Resume lifecycle with the stale-pointer guard folded in: a digest mismatch resumes
+ * as `blocked` until the pointer is re-pinned, exactly the crash-resume rule in
+ * `docs/fsm-decomposition.md` §5. Without a digest lookup this is `deriveLifecycle`.
+ */
+export function resumeLifecycle(
+	row: PhaseLoopState,
+	checkpoint?: Checkpoint,
+	digestOf?: (graphId: string) => string | undefined,
+): PhaseLifecycle {
+	if (digestOf !== undefined && isGraphPointerStale(row, digestOf)) return "blocked";
+	return deriveLifecycle(row, checkpoint);
 }
 
 /** Test-only: clears the per-process phase state. */

@@ -416,6 +416,8 @@ export function prependPotetoKickoff(brief: string, skillDir: string): string {
  * `Graph ID: <id>` first (when given and poteto is off), then the brief, then the pstack block, so Swarm's
  * `graph_id_in_text` finds the id on the first line. With poteto opted in, the poteto worker.md first-line
  * rule opens the kickoff instead (SKILL.md trigger spec), followed by the Graph ID line when one is given.
+ * Fail-closed poteto: a blocked skill pool refuses every lane by throwing with the pool's reason, and a lane
+ * whose stage has no exact skill is refused the same way — never a kickoff at the poteto dir fallback.
  */
 export function planLanes(briefs: readonly string[], opts: PlanLanesOptions): LanePlan[] {
 	const built = opts.pstack ? buildBlock("orchestrate", opts.pstack) : undefined;
@@ -439,23 +441,31 @@ export function planLanes(briefs: readonly string[], opts: PlanLanesOptions): La
 		potetoOptIn && potetoDir
 			? createPool({ skillsDir: dirname(potetoDir), size: briefs.length })
 			: undefined;
-	// The pool behind the poteto path: each opted-in lane takes its worker's stage skill
-	// from the parent skills tree. A blocked pool fails open to the poteto dir for every lane.
-	const potetoAvailable = potetoPool && potetoPool.ok ? potetoPool.availableSkills : undefined;
-	const potetoWorkers = potetoPool && potetoPool.ok ? potetoPool.pool.workers : undefined;
+	// The pool behind the poteto path: each opted-in lane takes its worker's exact-match
+	// stage skill from the parent skills tree. A blocked pool refuses every lane with
+	// the pool's reason — never a kickoff pointing at the poteto dir fallback.
+	if (potetoOptIn && potetoDir && potetoPool && !potetoPool.ok) {
+		throw new Error(`poteto lane refused: ${potetoPool.reason}`);
+	}
 	return briefs.map((brief, index) => {
 		const i = index + 1;
 		const stateDir = join(opts.stateDir, "swarm", `${sha8(brief)}-${i}-${nonce}`);
 		const bound = laneBriefWithGraphId(brief, opts.graphId);
 		let hooked = bound;
 		if (potetoOptIn && potetoDir) {
-			let skillDir = potetoDir;
-			const worker = potetoWorkers ? potetoWorkers[index % potetoWorkers.length] : undefined;
-			if (worker && potetoAvailable) {
-				const skill = selectSkillForStage(worker.stage, potetoAvailable) ?? worker.skill;
-				skillDir = join(dirname(potetoDir), skill);
+			if (!potetoPool || !potetoPool.ok) {
+				throw new Error("poteto lane refused: no pstack skills resolved");
 			}
-			hooked = prependPotetoKickoff(bound, skillDir);
+			const workers = potetoPool.pool.workers;
+			const available = potetoPool.availableSkills;
+			const worker = workers[index % workers.length];
+			const skill = worker ? selectSkillForStage(worker.stage, available) : null;
+			if (!worker || !skill) {
+				throw new Error(
+					`poteto lane refused: no pstack skill for stage ${worker?.stage ?? "unknown"}`,
+				);
+			}
+			hooked = prependPotetoKickoff(bound, join(dirname(potetoDir), skill));
 		}
 		const laneBrief = skills ? `${hooked}\n\n${skills}` : hooked;
 		const env: Record<string, string> = {
