@@ -493,10 +493,11 @@ describe("worktree-lock heartbeat (ADR-0017)", () => {
 		const { dir, cleanup } = scratch();
 		const script = join(dir, "chaos-owner.ts");
 		const report = join(dir, "chaos-report.txt");
+		const modulePath = new URL("./worktree-lock.ts", import.meta.url).pathname;
 		writeFileSync(
 			script,
 			[
-				'import { acquireWorktreeLock, beatWorktreeLock } from "/tmp/wt-p3/src/workflow/worktree-lock.ts";',
+				`import { acquireWorktreeLock, beatWorktreeLock } from ${JSON.stringify(modulePath)};`,
 				'import { writeFileSync } from "node:fs";',
 				'const dir = process.argv[2] ?? "";',
 				'const staleMs = Number(process.argv[3] ?? "1000");',
