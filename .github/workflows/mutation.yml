@@ -1,4 +1,4 @@
-# Mutation testing (advisory only — never a merge gate).
+# Mutation testing (advisory only - never a merge gate).
 #
 # Runs the bun-native textual mutant runner over src/workflow guard
 # conditions (scripts/mutate-workflow.ts) on a weekly schedule and on manual

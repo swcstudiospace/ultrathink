@@ -2,7 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 //
 // Bun-native textual mutant runner for src/workflow guard conditions
-// (Phase 126, Wave 1B — see .planning/phases/126-coverage-mutation-property/126-PLAN.md).
+// (Phase 126, Wave 1B - see .planning/phases/126-coverage-mutation-property/126-PLAN.md).
 //
 // Scope: comparison flips, boundary ±1 on numeric literals in guards,
 // boolean negation, early-return deletion. Deliberately textual (regex over
@@ -265,7 +265,7 @@ function earlyReturnMutants(
 		return;
 	}
 	const original = originalLines[index] ?? "";
-	// Single-line `if (cond) return ...;` — delete the return, keep the guard.
+	// Single-line `if (cond) return ...;` - delete the return, keep the guard.
 	const single = /\bif\s*\(.*\)\s*return\b[^;]*;/.exec(masked);
 	if (single !== null) {
 		const retAt = masked.indexOf("return", single.index);

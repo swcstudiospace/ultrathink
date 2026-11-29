@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 //
-// Coverage floors gate (program Phase 7 — see
+// Coverage floors gate (program Phase 7 - see
 // .planning/phases/126-coverage-mutation-property/126-PLAN.md). Enforces
 // per-file line-coverage floors for src/workflow/*.ts so coverage can only
 // ratchet upward. Follows the scripts/grep-gate.ts pure-predicate pattern:
