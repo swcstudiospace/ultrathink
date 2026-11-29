@@ -328,7 +328,11 @@ export function graphToXml(graph: ThoughtGraph, correlationId?: string): string 
 
 const GRAPH_BLOCK_RE = /<GRAPH_OF_THOUGHT\b[\s\S]*?<\/GRAPH_OF_THOUGHT>/i;
 
-export function injectGraphXml(upliftXml: string, graph: ThoughtGraph, correlationId?: string): string {
+export function injectGraphXml(
+	upliftXml: string,
+	graph: ThoughtGraph,
+	correlationId?: string,
+): string {
 	const graphXml = graphToXml(graph, correlationId);
 	if (GRAPH_BLOCK_RE.test(upliftXml)) {
 		return upliftXml.replace(GRAPH_BLOCK_RE, () => graphXml);

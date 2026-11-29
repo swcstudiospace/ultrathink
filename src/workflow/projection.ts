@@ -103,7 +103,11 @@ export function canonicalize(value: unknown): string {
 }
 
 /** Canonical payload bound by the checksum. `correlationId` is the effective id: the explicit param wins, else the record's field, else null. */
-export function projectionCanonicalJson(record: PhaseLoopState, generatedAt: string, correlationId?: string | null): string {
+export function projectionCanonicalJson(
+	record: PhaseLoopState,
+	generatedAt: string,
+	correlationId?: string | null,
+): string {
 	const seq = transitionSeqOf(record);
 	return canonicalize({
 		closedBy: record.closedBy ?? null,
@@ -192,7 +196,11 @@ export function verifyProjection(record: PhaseLoopState, result: ProjectionResul
 	if (result.checksum !== result.stamp.checksum) return false;
 	if (result.stamp.runtimeId !== record.runtimeId) return false;
 	if (result.stamp.transitionSeq !== transitionSeqOf(record)) return false;
-	const expected = projectionCanonicalJson(record, result.stamp.generatedAt, result.stamp.correlationId);
+	const expected = projectionCanonicalJson(
+		record,
+		result.stamp.generatedAt,
+		result.stamp.correlationId,
+	);
 	if (expected !== result.canonicalJson) return false;
 	return checksumOfCanonical(expected) === result.checksum;
 }

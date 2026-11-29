@@ -302,7 +302,9 @@ describe("program correlation id stamp (Phase 4)", () => {
 		expect(checked.ok ? checked.xml : "").toContain(`<BUILD_PROMPT corr="${CORR}">`);
 		expect(sanitizeUpliftXml(fullSpec(), "hello", CORR)).toBe(checked.ok ? checked.xml : null);
 		// Unstamped calls stay exactly as before.
-		expect(sanitizeUpliftXml(fullSpec(), "hello")).toContain("<BUILD_PROMPT>\n<ORIGINAL>hello</ORIGINAL>");
+		expect(sanitizeUpliftXml(fullSpec(), "hello")).toContain(
+			"<BUILD_PROMPT>\n<ORIGINAL>hello</ORIGINAL>",
+		);
 		expect(sanitizeUpliftXml(fullSpec(), "hello")).not.toContain("corr=");
 	});
 });

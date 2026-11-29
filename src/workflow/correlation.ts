@@ -48,9 +48,14 @@ export interface ParsedCorrelationId {
  */
 export function mintCorrelationId(nowMs: number = Date.now()): string {
 	if (!Number.isFinite(nowMs) || nowMs < 0) {
-		throw new RangeError(`mintCorrelationId requires a non-negative finite timestamp, got ${nowMs}`);
+		throw new RangeError(
+			`mintCorrelationId requires a non-negative finite timestamp, got ${nowMs}`,
+		);
 	}
-	const timePart = Math.floor(nowMs).toString(36).padStart(TIME_PART_LENGTH, "0").slice(-TIME_PART_LENGTH);
+	const timePart = Math.floor(nowMs)
+		.toString(36)
+		.padStart(TIME_PART_LENGTH, "0")
+		.slice(-TIME_PART_LENGTH);
 	const randomPart = randomInt(0, RANDOM_SPACE).toString(36).padStart(RANDOM_PART_LENGTH, "0");
 	return `corr_${timePart}_${randomPart}`;
 }

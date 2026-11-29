@@ -49,7 +49,9 @@ describe("mintCorrelationId format", () => {
 	});
 
 	test("floors fractional milliseconds", () => {
-		expect(mintCorrelationId(1000.9).startsWith(`corr_${(1000).toString(36).padStart(9, "0")}_`)).toBe(true);
+		expect(
+			mintCorrelationId(1000.9).startsWith(`corr_${(1000).toString(36).padStart(9, "0")}_`),
+		).toBe(true);
 	});
 });
 
@@ -157,7 +159,9 @@ describe("ordering and uniqueness smoke", () => {
 	});
 
 	test("same-millisecond mints draw fresh entropy", () => {
-		const suffixes = new Set(Array.from({ length: 20 }, () => mintCorrelationId(1761772800000).slice(-4)));
+		const suffixes = new Set(
+			Array.from({ length: 20 }, () => mintCorrelationId(1761772800000).slice(-4)),
+		);
 		expect(suffixes.size).toBeGreaterThan(1);
 	});
 

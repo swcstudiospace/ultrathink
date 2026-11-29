@@ -122,7 +122,9 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 	const originalEl = `<ORIGINAL>${escapeXml(original)}</ORIGINAL>`;
 	// Mint-once: a root that already carries the stamp keeps it; an invalid id stamps nothing.
 	const corrAttr =
-		isCorrelationId(correlationId) && !/\scorr="[^"]*"/.test(inner) ? ` corr="${correlationId}"` : "";
+		isCorrelationId(correlationId) && !/\scorr="[^"]*"/.test(inner)
+			? ` corr="${correlationId}"`
+			: "";
 
 	if (inner.trimEnd().endsWith("/")) {
 		const attrs = inner.replace(/\/\s*$/, "");
@@ -158,11 +160,18 @@ export function checkUpliftXml(raw: string, original: string, correlationId?: st
 		(alternatives) => !alternatives.some((name) => hasElement(lowerInner, name)),
 	).map((alternatives) => alternatives[0]!);
 	if (missing.length > 0) return { ok: false, reason: "missing_child", missing };
-	return { ok: true, xml: ensureOriginal(stripped.slice(root.index, closeEnd), original, correlationId) };
+	return {
+		ok: true,
+		xml: ensureOriginal(stripped.slice(root.index, closeEnd), original, correlationId),
+	};
 }
 
 /** The accepted uplift XML, or null for any refusal (see `checkUpliftXml` for the reason). */
-export function sanitizeUpliftXml(raw: string, original: string, correlationId?: string): string | null {
+export function sanitizeUpliftXml(
+	raw: string,
+	original: string,
+	correlationId?: string,
+): string | null {
 	const checked = checkUpliftXml(raw, original, correlationId);
 	return checked.ok ? checked.xml : null;
 }

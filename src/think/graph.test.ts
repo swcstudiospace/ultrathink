@@ -627,8 +627,8 @@ describe("program correlation id stamp (Phase 4)", () => {
 			expect(out).toContain(`<NODE id="${node.id}" corr="${CORR}"`);
 		}
 		// Unstamped injection is exactly as before.
-		expect(injectGraphXml("<BUILD_PROMPT><ORIGINAL>x</ORIGINAL></BUILD_PROMPT>", graph)).not.toContain(
-			"corr=",
-		);
+		expect(
+			injectGraphXml("<BUILD_PROMPT><ORIGINAL>x</ORIGINAL></BUILD_PROMPT>", graph),
+		).not.toContain("corr=");
 	});
 });
