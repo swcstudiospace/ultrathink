@@ -7,7 +7,9 @@ import { REQUIRED_DOCS, checkStandards, type StandardsFile } from "./check-stand
 function fullFixture(): StandardsFile[] {
 	return REQUIRED_DOCS.map((doc) => ({
 		path: doc.path,
-		content: doc.sections.map((s) => `## ${s.n}. ${s.want} (fixture heading)\n\nBody.\n`).join("\n"),
+		content: doc.sections
+			.map((s) => `## ${s.n}. ${s.want} (fixture heading)\n\nBody.\n`)
+			.join("\n"),
 	}));
 }
 

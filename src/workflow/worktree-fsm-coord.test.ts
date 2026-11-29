@@ -24,7 +24,10 @@ function scratchWorktree(): { dir: string; cleanup: () => void } {
 /** Fresh scratch registry file; removed after each test. */
 function scratchRegistry(): { path: string; cleanup: () => void } {
 	const dir = mkdtempSync(join(tmpdir(), "wt-reg-"));
-	return { path: join(dir, "registry.json"), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+	return {
+		path: join(dir, "registry.json"),
+		cleanup: () => rmSync(dir, { recursive: true, force: true }),
+	};
 }
 
 describe("worktree-fsm-coord (SPE-40315)", () => {
@@ -64,7 +67,12 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 		const reg = scratchRegistry();
 		try {
 			let now = 1_000_000;
-			const opts = () => ({ registryPath: reg.path, now: () => now, isAlive: () => true, pid: 100 });
+			const opts = () => ({
+				registryPath: reg.path,
+				now: () => now,
+				isAlive: () => true,
+				pid: 100,
+			});
 			const input = {
 				worktreeDir: a.dir,
 				stateDir: join(a.dir, "s-a"),
@@ -105,7 +113,12 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 			const base = { registryPath: reg.path, now: () => 1_000_000, isAlive: () => true };
 			expect(
 				registerSession(
-					{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
+					{
+						worktreeDir: a.dir,
+						stateDir: join(a.dir, "s-a"),
+						runtimeId: "run-1",
+						owner: "owner-a",
+					},
 					{ ...base, pid: 100 },
 				).status,
 			).toBe("owner");
@@ -141,12 +154,22 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 			const outcomes: string[] = [];
 			for (let round = 0; round < 5; round++) {
 				const first = registerSession(
-					{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
+					{
+						worktreeDir: a.dir,
+						stateDir: join(a.dir, "s-a"),
+						runtimeId: "run-1",
+						owner: "owner-a",
+					},
 					{ ...base, pid: 100 },
 				);
 				outcomes.push(first.status);
 				const second = registerSession(
-					{ worktreeDir: b.dir, stateDir: join(b.dir, "s-b"), runtimeId: "run-1", owner: "owner-b" },
+					{
+						worktreeDir: b.dir,
+						stateDir: join(b.dir, "s-b"),
+						runtimeId: "run-1",
+						owner: "owner-b",
+					},
 					{ ...base, pid: 200 },
 				);
 				outcomes.push(second.status);
@@ -178,7 +201,12 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 			});
 			expect(
 				registerSession(
-					{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
+					{
+						worktreeDir: a.dir,
+						stateDir: join(a.dir, "s-a"),
+						runtimeId: "run-1",
+						owner: "owner-a",
+					},
 					opts(),
 				).status,
 			).toBe("owner");
@@ -253,7 +281,12 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 
 			expect(
 				registerSession(
-					{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
+					{
+						worktreeDir: a.dir,
+						stateDir: join(a.dir, "s-a"),
+						runtimeId: "run-1",
+						owner: "owner-a",
+					},
 					{ ...base, pid: 100 },
 				).status,
 			).toBe("owner");
@@ -283,7 +316,12 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 		try {
 			await expect(
 				withFsmOwnership(
-					{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
+					{
+						worktreeDir: a.dir,
+						stateDir: join(a.dir, "s-a"),
+						runtimeId: "run-1",
+						owner: "owner-a",
+					},
 					() => {
 						throw new Error("boom");
 					},
@@ -305,7 +343,12 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 			const base = { registryPath: reg.path, now: () => 1_000_000, isAlive: () => true };
 			expect(
 				registerSession(
-					{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
+					{
+						worktreeDir: a.dir,
+						stateDir: join(a.dir, "s-a"),
+						runtimeId: "run-1",
+						owner: "owner-a",
+					},
 					{ ...base, pid: 100 },
 				).status,
 			).toBe("owner");
@@ -313,7 +356,9 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 				unregisterSession({ worktreeDir: b.dir, runtimeId: "run-1", owner: "owner-b" }, base),
 			).toEqual({ status: "noop", reason: "not-owner" });
 			expect(JSON.parse(readFileSync(reg.path, "utf8")).sessions["run-1"].owner).toBe("owner-a");
-			expect(unregisterSession({ worktreeDir: b.dir, runtimeId: "missing", owner: "owner-b" }, base)).toEqual({
+			expect(
+				unregisterSession({ worktreeDir: b.dir, runtimeId: "missing", owner: "owner-b" }, base),
+			).toEqual({
 				status: "noop",
 				reason: "absent",
 			});
@@ -331,7 +376,9 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 		expect(defaultRegistryPath({ HOME: "/home/u" } as NodeJS.ProcessEnv)).toBe(
 			join("/home/u", ".ultrathink", WORKTREE_SESSIONS_FILENAME),
 		);
-		expect(defaultRegistryPath({} as NodeJS.ProcessEnv).endsWith(WORKTREE_SESSIONS_FILENAME)).toBe(true);
+		expect(defaultRegistryPath({} as NodeJS.ProcessEnv).endsWith(WORKTREE_SESSIONS_FILENAME)).toBe(
+			true,
+		);
 	});
 
 	test("rejects empty and relative worktree dirs", () => {
@@ -342,7 +389,10 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 				registerSession({ worktreeDir: "", stateDir: "s", runtimeId: "r", owner: "o" }, base),
 			).toThrow();
 			expect(() =>
-				registerSession({ worktreeDir: "relative/path", stateDir: "s", runtimeId: "r", owner: "o" }, base),
+				registerSession(
+					{ worktreeDir: "relative/path", stateDir: "s", runtimeId: "r", owner: "o" },
+					base,
+				),
 			).toThrow();
 			expect(() => electFsmOwner("", base)).toThrow();
 			expect(existsSync(reg.path)).toBe(false);

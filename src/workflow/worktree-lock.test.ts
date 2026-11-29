@@ -205,7 +205,9 @@ describe("worktree-lock hardening (SPE-40315)", () => {
 			const first = acquireWorktreeLock(dir, "owner-a");
 			expect(first.status).toBe("acquired");
 			if (first.status !== "acquired") throw new Error("unreachable");
-			expect(releaseWorktreeLock(dir, "owner-a", { token: first.holder.token }).status).toBe("released");
+			expect(releaseWorktreeLock(dir, "owner-a", { token: first.holder.token }).status).toBe(
+				"released",
+			);
 
 			const second = acquireWorktreeLock(dir, "owner-a");
 			expect(second.status).toBe("acquired");
@@ -217,9 +219,13 @@ describe("worktree-lock hardening (SPE-40315)", () => {
 				reason: "not-owner",
 			});
 			expect(existsSync(worktreeLockPath(dir))).toBe(true);
-			expect(JSON.parse(readFileSync(worktreeLockPath(dir), "utf8")).token).toBe(second.holder.token);
+			expect(JSON.parse(readFileSync(worktreeLockPath(dir), "utf8")).token).toBe(
+				second.holder.token,
+			);
 
-			expect(releaseWorktreeLock(dir, "owner-a", { token: second.holder.token }).status).toBe("released");
+			expect(releaseWorktreeLock(dir, "owner-a", { token: second.holder.token }).status).toBe(
+				"released",
+			);
 			expect(existsSync(worktreeLockPath(dir))).toBe(false);
 		} finally {
 			cleanup();
@@ -229,11 +235,14 @@ describe("worktree-lock hardening (SPE-40315)", () => {
 	test("recycled pid is detected via start identity", () => {
 		const { dir, cleanup } = scratch();
 		try {
-			expect(acquireWorktreeLock(dir, "owner-a", { pid: 4242, pidStart: "boot-1" }).status).toBe("acquired");
+			expect(acquireWorktreeLock(dir, "owner-a", { pid: 4242, pidStart: "boot-1" }).status).toBe(
+				"acquired",
+			);
 
 			// Same start identity, live process: the rival parks.
 			expect(
-				acquireWorktreeLock(dir, "owner-b", { isAlive: () => true, identityOf: () => "boot-1" }).status,
+				acquireWorktreeLock(dir, "owner-b", { isAlive: () => true, identityOf: () => "boot-1" })
+					.status,
 			).toBe("parked");
 
 			// Recycled pid (same number, new start identity) is dead: reclaim.
@@ -268,7 +277,9 @@ describe("worktree-lock hardening (SPE-40315)", () => {
 	test("reclaim path replaces the guard atomically", () => {
 		const { dir, cleanup } = scratch();
 		try {
-			expect(acquireWorktreeLock(dir, "owner-a", { startedAt: Date.now() - 120_000 }).status).toBe("acquired");
+			expect(acquireWorktreeLock(dir, "owner-a", { startedAt: Date.now() - 120_000 }).status).toBe(
+				"acquired",
+			);
 			const second = acquireWorktreeLock(dir, "owner-b", { staleMs: 30_000 });
 			expect(second.status).toBe("acquired");
 			const guard = JSON.parse(readFileSync(worktreeLockPath(dir), "utf8"));

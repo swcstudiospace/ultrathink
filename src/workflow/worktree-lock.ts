@@ -199,11 +199,7 @@ export function releaseWorktreeLock(
 	const holder = parseHolder(raw);
 	if (holder === null) return { status: "noop", reason: "corrupt" };
 	if (holder.owner !== ownerId) return { status: "noop", reason: "not-owner" };
-	if (
-		opts.token !== undefined &&
-		holder.token !== undefined &&
-		opts.token !== holder.token
-	) {
+	if (opts.token !== undefined && holder.token !== undefined && opts.token !== holder.token) {
 		return { status: "noop", reason: "not-owner" };
 	}
 	try {

@@ -284,11 +284,7 @@ export async function withFsmOwnership<T>(
 }
 
 /** True when the session's process is alive and its heartbeat is fresh. */
-function isSessionLive(
-	session: FsmSessionRecord,
-	opts: FsmCoordOptions,
-	at: number,
-): boolean {
+function isSessionLive(session: FsmSessionRecord, opts: FsmCoordOptions, at: number): boolean {
 	const staleMs = opts.staleMs ?? opts.heartbeatStaleMs ?? DEFAULT_HEARTBEAT_STALE_MS;
 	if (!Number.isFinite(session.heartbeatAt) || !Number.isFinite(staleMs)) return true;
 	if (at - session.heartbeatAt > staleMs) return false;
@@ -312,7 +308,11 @@ function defaultIsAlive(pid: number): boolean {
 	}
 }
 
-function claimantRecord(input: FsmSessionInput, opts: FsmCoordOptions, at: number): FsmSessionRecord {
+function claimantRecord(
+	input: FsmSessionInput,
+	opts: FsmCoordOptions,
+	at: number,
+): FsmSessionRecord {
 	assertNonEmpty(input.stateDir, "stateDir");
 	assertNonEmpty(input.runtimeId, "runtimeId");
 	assertNonEmpty(input.owner, "owner");
