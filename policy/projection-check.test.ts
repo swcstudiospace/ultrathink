@@ -165,8 +165,7 @@ test("a record change without regeneration fails the same way", async () => {
 	expect(result.exitCode).toBe(1);
 	const lines = `${result.stdout}${result.stderr}`.trim().split("\n");
 	expect(lines).toHaveLength(1);
-	const regenerated =
-		`# STATE (generated)\n\nDo not edit by hand: regenerate from the phase-loop record.\n\nstatus: running\nseq: 4\nchecksum: ${checksumOf(moved)}\n`;
+	const regenerated = `# STATE (generated)\n\nDo not edit by hand: regenerate from the phase-loop record.\n\nstatus: running\nseq: 4\nchecksum: ${checksumOf(moved)}\n`;
 	expect(lines[0]).toBe(`${fragment}: expected ${sha(regenerated)} actual ${sha(stale)}`);
 });
 

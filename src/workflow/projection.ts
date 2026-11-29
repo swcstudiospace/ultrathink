@@ -50,7 +50,12 @@ export function transitionSeqOf(record: PhaseLoopState): number {
 	if (Array.isArray(ring)) {
 		let max: number | undefined;
 		for (const entry of ring) {
-			if (entry !== null && typeof entry === "object" && "seq" in entry && typeof entry.seq === "number") {
+			if (
+				entry !== null &&
+				typeof entry === "object" &&
+				"seq" in entry &&
+				typeof entry.seq === "number"
+			) {
 				if (max === undefined || entry.seq > max) max = entry.seq;
 			}
 		}
@@ -231,7 +236,11 @@ if (import.meta.main) {
 	for (const entry of readdirSync(root).sort()) {
 		if (!entry.endsWith(".md")) continue;
 		const upper = entry.toUpperCase();
-		const kind = upper.includes("STATE") ? "state" : upper.includes("ROADMAP") ? "roadmap" : undefined;
+		const kind = upper.includes("STATE")
+			? "state"
+			: upper.includes("ROADMAP")
+				? "roadmap"
+				: undefined;
 		if (kind === undefined) continue;
 		const file = join(root, entry);
 		const onDisk = readFileSync(file, "utf8");
@@ -241,9 +250,15 @@ if (import.meta.main) {
 				? undefined
 				: projectPhaseLoop(record, { generatedAt: stamp.generatedAt });
 		const expectedBytes =
-			rendered === undefined ? undefined : kind === "state" ? rendered.stateFragment : rendered.roadmapFragment;
+			rendered === undefined
+				? undefined
+				: kind === "state"
+					? rendered.stateFragment
+					: rendered.roadmapFragment;
 		if (expectedBytes === undefined || sha256Hex(expectedBytes) !== sha256Hex(onDisk)) {
-			console.log(`${file}: expected ${expectedBytes === undefined ? "missing-fragment" : sha256Hex(expectedBytes)} actual ${sha256Hex(onDisk)}`);
+			console.log(
+				`${file}: expected ${expectedBytes === undefined ? "missing-fragment" : sha256Hex(expectedBytes)} actual ${sha256Hex(onDisk)}`,
+			);
 			stale = true;
 		}
 	}

@@ -34,7 +34,9 @@ const DEFAULT_ROOT = resolve(HERE, "..");
 
 function usage(message: string): never {
 	console.error(`projection-check.ts: ${message}`);
-	console.error("usage: bun policy/projection-check.ts --check [--root <dir>] [--generator <path>]");
+	console.error(
+		"usage: bun policy/projection-check.ts --check [--root <dir>] [--generator <path>]",
+	);
 	process.exit(2);
 }
 
