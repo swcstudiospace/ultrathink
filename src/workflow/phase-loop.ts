@@ -359,6 +359,50 @@ interface PhaseDecisionSignal {
 	refusals: string[];
 }
 
+/** Views the read-only reconciler compares (program Phase 2). */
+type ReconcileView = "projection" | "linear" | "notion";
+
+/**
+ * One secret-free drift finding: ids + enum values only (no titles, bodies, prompts).
+ * Structural match for the reconciler's finding shape, so the CLI/scheduler can
+ * register reconciler output here without this module importing it.
+ */
+interface ReconcileFinding {
+	loopId: string;
+	view: ReconcileView;
+	field: string;
+	fsmValue: string;
+	viewValue: string;
+}
+
+/** In-memory reconcile result for one runtime. Never persisted into the record. */
+export interface ReconcileResult {
+	findings: readonly ReconcileFinding[];
+}
+
+/**
+ * In-memory reconcile results keyed by runtime id. Populated by the CLI/scheduler
+ * via {@link setReconcileResult}; `phaseLoopStatus` derives the signal from it.
+ * Never persisted: `resetPhaseLoopStateForTests` clears it with the other process state.
+ */
+const reconcileResults = new Map<string, ReconcileResult>();
+
+/** Registers (or replaces) the in-memory reconcile result for a runtime. */
+export function setReconcileResult(runtimeId: string, result: ReconcileResult): void {
+	reconcileResults.set(runtimeId, { findings: result.findings.map((finding) => ({ ...finding })) });
+}
+
+/** Clears the in-memory reconcile result for a runtime, hiding the signal again. */
+export function clearReconcileResult(runtimeId: string): void {
+	reconcileResults.delete(runtimeId);
+}
+
+function countFindingsByView(findings: readonly ReconcileFinding[]): Record<ReconcileView, number> {
+	const counts: Record<ReconcileView, number> = { projection: 0, linear: 0, notion: 0 };
+	for (const finding of findings) counts[finding.view] = (counts[finding.view] ?? 0) + 1;
+	return counts;
+}
+
 /** Derived operator signals from the persisted transition history. */
 interface PhaseLoopSignals {
 	duplicateAccepted?: { event: string; count: number; at: string };
@@ -367,6 +411,11 @@ interface PhaseLoopSignals {
 	overdue?: { entryId: string; owner: string; severity: HtilSeverity; dueAt: string }[];
 	/** Per-decision liveness/quorum. Present only when the loop records overrides. */
 	decisions?: readonly PhaseDecisionSignal[];
+	/**
+	 * Derived drift signal. Present only when an in-memory reconcile result is
+	 * registered for the runtime; never persisted into the record.
+	 */
+	reconcile?: { drifted: boolean; counts: Record<ReconcileView, number> };
 }
 
 /** Operator status of a loop: current state, completed stages, active blocker, attempts, metrics, signals and next legal events. */
@@ -629,6 +678,14 @@ export function phaseLoopStatus(
 						refusals: decisionRefusals(decision, now),
 					};
 				});
+	const storedReconcile = reconcileResults.get(row.runtimeId);
+	const reconcile =
+		storedReconcile === undefined
+			? undefined
+			: {
+					drifted: storedReconcile.findings.length > 0,
+					counts: countFindingsByView(storedReconcile.findings),
+				};
 	return {
 		lifecycle,
 		completedStages: [...row.phaseOrder],
@@ -654,6 +711,7 @@ export function phaseLoopStatus(
 			...(stuck === undefined ? {} : { stuck }),
 			...(overdue.length === 0 ? {} : { overdue }),
 			...(decisions === undefined ? {} : { decisions }),
+			...(reconcile === undefined ? {} : { reconcile }),
 		},
 		nextEvents: nextEvents(lifecycle),
 	};
@@ -1749,4 +1807,5 @@ export function resumeLifecycle(
 export function resetPhaseLoopStateForTests(): void {
 	loops.clear();
 	activeGraphContexts.clear();
+	reconcileResults.clear();
 }

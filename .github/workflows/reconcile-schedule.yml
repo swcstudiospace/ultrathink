@@ -1,0 +1,92 @@
+name: Reconcile (nightly drift report)
+
+# Program Phase 2 nightly drift watch (Phase 121, program Phase 2). Read-only:
+# regenerates the projection in memory and compares it against the Linear and
+# Notion tracking views through the read-only gateway callers. The reconciler
+# NEVER writes to any view; repair is a separate human-in-the-loop action.
+# Locked inputs live in .planning/phases/121-reconciler/121-PLAN.md.
+#
+# Runs in place like the policy checks (policy.yml): the schedule fires on main,
+# which is already trusted, so no trusted-main worktree is needed. That pattern
+# (release.yml, security-scan.yml) exists only for gates that judge untrusted
+# PR code. Do NOT repurpose CI legs for this job.
+
+on:
+  schedule:
+    # Nightly; offset from the CodeQL Monday slot (codeql.yml) so the pool is quiet.
+    - cron: "37 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Scheduled runs on main always finish; a newer manual dispatch cancels the
+# run it supersedes.
+concurrency:
+  group: reconcile-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+
+jobs:
+  reconcile:
+    name: Nightly reconcile
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # Argv contract owned by src/workflow/reconcile.ts (R1 lane):
+      #   --all: reconcile every active loop; read-only, writes nothing.
+      #   exit 0: no drift (empty report).
+      #   exit 1: non-empty drift; one finding per stdout line, secret-free
+      #     (ids + enum values only):
+      #       `<loopId> <view> <field> <fsmValue> <viewValue>`
+      #   exit 2: usage/entry errors (relayed as failure).
+      # Mirrors the projection gate contract (policy/projection-check.ts):
+      # 0 clean, 1 needs attention, 2 broken.
+      - name: Run read-only reconcile over active loops
+        run: |
+          set +e
+          bun src/workflow/reconcile.ts --all >"$RUNNER_TEMP/reconcile-report.txt" 2>"$RUNNER_TEMP/reconcile-err.txt"
+          code=$?
+          set -e
+          if [ "$code" -eq 2 ]; then
+            cat "$RUNNER_TEMP/reconcile-err.txt" >&2
+            echo "::error::reconcile entry failed (exit 2); see log" >&2
+            exit 2
+          fi
+          if [ "$code" -eq 0 ]; then
+            # Empty drift = success with no issue. Quiet when healthy.
+            echo "reconcile: no drift across active loops — healthy, no issue filed."
+            exit 0
+          fi
+          if [ "$code" -ne 1 ]; then
+            echo "::error::unexpected reconcile exit code $code" >&2
+            exit "$code"
+          fi
+          # Non-empty drift: exactly ONE Linear issue per night, counted by
+          # view/field. No Linear-issue filing helper exists under scripts/,
+          # so this step prints the report and exits 0; wiring the filing is
+          # explicit follow-up.
+          # TODO(reconcile-filing): file the report below as one Linear issue
+          # per night (counts by view/field) once an issue-filing helper lands
+          # in scripts/; that change also needs `issues: write` permission.
+          echo "reconcile drift by view/field:"
+          awk '{print $2" "$3}' "$RUNNER_TEMP/reconcile-report.txt" | sort | uniq -c | sort -rn
+          {
+            echo "## Nightly reconcile drift"
+            echo ""
+            echo '```'
+            cat "$RUNNER_TEMP/reconcile-report.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::non-empty drift reported above; no Linear issue filed yet (see TODO)."
+          exit 0
