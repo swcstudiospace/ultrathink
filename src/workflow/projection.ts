@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import type { PhaseLoopState } from "./phase-loop.ts";
+
+/**
+ * Deterministic projection of a phase-loop record into generated
+ * STATE.md / ROADMAP.md fragments (program Phase 1, GSD phase 120).
+ *
+ * The FSM record is the sole writer of lifecycle truth; these fragments are a
+ * generated projection. Same record + same `generatedAt` always yields
+ * byte-identical output. `correlationId` is a `null` stub (Phase 4 fills it)
+ * and is part of the canonical bytes, not an afterthought.
+ */
+
+/** Canonical GSD phase order. A record's `phaseOrder` is a prefix of this list. */
+const CANONICAL_PHASE_ORDER = ["Discuss", "Plan", "Execute", "Verify", "Ship"] as const;
+
+/** Stamp embedded in every generated fragment. */
+interface ProjectionStamp {
+	runtimeId: string;
+	transitionSeq: number;
+	checksum: string;
+	generatedAt: string;
+	correlationId: null;
+}
+
+/** Output of projecting one record. */
+export interface ProjectionResult {
+	stamp: ProjectionStamp;
+	/** Canonical JSON the checksum is computed over (stable key order). */
+	canonicalJson: string;
+	checksum: string;
+	stateFragment: string;
+	roadmapFragment: string;
+}
+
+export interface ProjectOptions {
+	/** Caller-supplied timestamp. Defaults to now; pass a fixed value for byte-identical replays. */
+	generatedAt?: string;
+}
+
+/** Derives the transition sequence for a record: explicit field wins, else the ring's max seq, else 0. */
+export function transitionSeqOf(record: PhaseLoopState): number {
+	if (typeof record.transitionSeq === "number") return record.transitionSeq;
+	const ring: unknown = "transitions" in record ? record.transitions : undefined;
+	if (Array.isArray(ring)) {
+		let max: number | undefined;
+		for (const entry of ring) {
+			if (entry !== null && typeof entry === "object" && "seq" in entry && typeof entry.seq === "number") {
+				if (max === undefined || entry.seq > max) max = entry.seq;
+			}
+		}
+		if (max !== undefined) return max;
+	}
+	return 0;
+}
+
+/** Stable-key JSON encoding: object keys sorted recursively, arrays keep order. */
+export function canonicalize(value: unknown): string {
+	if (value === null) return "null";
+	switch (typeof value) {
+		case "string":
+			return JSON.stringify(value);
+		case "number":
+			return Number.isFinite(value) ? JSON.stringify(value) : "null";
+		case "boolean":
+			return value ? "true" : "false";
+		case "bigint":
+			return JSON.stringify(value.toString());
+		default:
+			break;
+	}
+	if (Array.isArray(value)) {
+		const items = value.map((item) =>
+			item === undefined || typeof item === "function" || typeof item === "symbol"
+				? "null"
+				: canonicalize(item),
+		);
+		return `[${items.join(",")}]`;
+	}
+	if (typeof value === "object") {
+		const entries = Object.entries(value as Record<string, unknown>).filter(
+			([, v]) => v !== undefined && typeof v !== "function" && typeof v !== "symbol",
+		);
+		entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+		return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalize(v)}`).join(",")}}`;
+	}
+	return "null";
+}
+
+/** Canonical payload bound by the checksum. `correlationId: null` is always present. */
+export function projectionCanonicalJson(record: PhaseLoopState, generatedAt: string): string {
+	const seq = transitionSeqOf(record);
+	return canonicalize({
+		closedBy: record.closedBy ?? null,
+		correlationId: null,
+		counts: {
+			executeStarts: record.executeStarts,
+			humanItems: record.humanItems.length,
+			operatorConfirmations: record.operatorConfirmations,
+			shipStarts: record.shipStarts,
+		},
+		generatedAt,
+		graphId: record.graphId ?? null,
+		phases: [...record.phaseOrder],
+		runtimeId: record.runtimeId,
+		transitionSeq: seq,
+	});
+}
+
+export function checksumOfCanonical(canonicalJson: string): string {
+	return createHash("sha256").update(canonicalJson, "utf8").digest("hex");
+}
+
+function stampComment(stamp: ProjectionStamp): string {
+	return (
+		`<!-- ultrathink-projection runtimeId=${JSON.stringify(stamp.runtimeId)} ` +
+		`transitionSeq=${stamp.transitionSeq} checksum=${JSON.stringify(stamp.checksum)} ` +
+		`generatedAt=${JSON.stringify(stamp.generatedAt)} correlationId=null -->`
+	);
+}
+
+function phaseStatus(record: PhaseLoopState): Array<{ name: string; done: boolean }> {
+	const recorded = new Set<string>(record.phaseOrder);
+	return CANONICAL_PHASE_ORDER.map((name) => ({ done: recorded.has(name), name }));
+}
+
+/** Renders one record into stamped STATE.md / ROADMAP.md fragments. Deterministic. */
+export function projectPhaseLoop(
+	record: PhaseLoopState,
+	options: ProjectOptions = {},
+): ProjectionResult {
+	const generatedAt = options.generatedAt ?? new Date().toISOString();
+	const transitionSeq = transitionSeqOf(record);
+	const canonicalJson = projectionCanonicalJson(record, generatedAt);
+	const checksum = checksumOfCanonical(canonicalJson);
+	const stamp: ProjectionStamp = {
+		checksum,
+		correlationId: null,
+		generatedAt,
+		runtimeId: record.runtimeId,
+		transitionSeq,
+	};
+	const head = stampComment(stamp);
+	const phases = phaseStatus(record);
+	const recordedList =
+		record.phaseOrder.length > 0 ? record.phaseOrder.join(", ") : "(none recorded)";
+
+	const stateFragment = [
+		head,
+		`## Runtime ${record.runtimeId} (transition #${transitionSeq})`,
+		"",
+		`- checksum: \`${checksum}\``,
+		`- generated at: ${generatedAt}`,
+		`- correlationId: null (stub; Phase 4 fills it)`,
+		`- phases recorded: ${recordedList}`,
+		`- graph: ${record.graphId ?? "(none)"}`,
+		`- closed: ${record.closedBy ? `${record.closedBy.kind}:${record.closedBy.recordId}` : "(open)"}`,
+		"",
+	].join("\n");
+
+	const roadmapFragment = [
+		head,
+		`## Roadmap projection for ${record.runtimeId} (transition #${transitionSeq})`,
+		"",
+		...phases.map((p) => `- [${p.done ? "x" : " "}] ${p.name}`),
+		"",
+		`- checksum: \`${checksum}\``,
+		"",
+	].join("\n");
+
+	return { canonicalJson, checksum, roadmapFragment, stamp, stateFragment };
+}
+
+/** Recomputes the checksum over the record and compares it to the result. */
+export function verifyProjection(record: PhaseLoopState, result: ProjectionResult): boolean {
+	if (result.checksum !== result.stamp.checksum) return false;
+	if (result.stamp.correlationId !== null) return false;
+	if (result.stamp.runtimeId !== record.runtimeId) return false;
+	if (result.stamp.transitionSeq !== transitionSeqOf(record)) return false;
+	const expected = projectionCanonicalJson(record, result.stamp.generatedAt);
+	if (expected !== result.canonicalJson) return false;
+	return checksumOfCanonical(expected) === result.checksum;
+}
+
+/** Stamp marker identifying generated fragments. */
+const STAMP_MARKER = "<!-- ultrathink-projection ";
+
+/** Parses the stamp comment of a generated fragment. Undefined when absent or malformed. */
+function parseStamp(text: string): { checksum: string; generatedAt: string } | undefined {
+	const start = text.indexOf(STAMP_MARKER);
+	if (start === -1) return undefined;
+	const end = text.indexOf("-->", start);
+	if (end === -1) return undefined;
+	const head = text.slice(start, end);
+	const checksum = /checksum="([0-9a-f]{64})"/.exec(head)?.[1];
+	const generatedAt = /generatedAt="([^"]+)"/.exec(head)?.[1];
+	if (checksum === undefined || generatedAt === undefined) return undefined;
+	return { checksum, generatedAt };
+}
+
+/**
+ * CLI honoring the contract pinned in policy/projection-check.test.ts:
+ * `bun projection.ts --check --root <dir>` regenerates every fragment in memory
+ * from `<dir>/record.json`, writes nothing. Exit 0 silent when clean; exit 1 with
+ * one `<file>: expected <sha> actual <sha>` line per stale fragment; exit 2 on usage errors.
+ * Fragments are files whose name contains STATE (stateFragment) or ROADMAP
+ * (roadmapFragment), including `*.fragment.md` fixtures. A fragment whose stamp
+ * is absent or malformed counts as stale (hand-written, never generated).
+ */
+if (import.meta.main) {
+	const argv = process.argv.slice(2);
+	if (argv.length !== 3 || argv[0] !== "--check" || argv[1] !== "--root" || argv[2] === undefined) {
+		console.error("usage: bun projection.ts --check --root <dir>");
+		process.exit(2);
+	}
+	const root = resolve(argv[2]);
+	const recordPath = join(root, "record.json");
+	if (!existsSync(recordPath)) {
+		console.error(`${recordPath}: no record.json; refusing to check an empty root`);
+		process.exit(1);
+	}
+	const record = JSON.parse(readFileSync(recordPath, "utf8")) as PhaseLoopState;
+	const sha256Hex = (text: string): string =>
+		createHash("sha256").update(text, "utf8").digest("hex");
+	let stale = false;
+	for (const entry of readdirSync(root).sort()) {
+		if (!entry.endsWith(".md")) continue;
+		const upper = entry.toUpperCase();
+		const kind = upper.includes("STATE") ? "state" : upper.includes("ROADMAP") ? "roadmap" : undefined;
+		if (kind === undefined) continue;
+		const file = join(root, entry);
+		const onDisk = readFileSync(file, "utf8");
+		const stamp = parseStamp(onDisk);
+		const rendered =
+			stamp === undefined
+				? undefined
+				: projectPhaseLoop(record, { generatedAt: stamp.generatedAt });
+		const expectedBytes =
+			rendered === undefined ? undefined : kind === "state" ? rendered.stateFragment : rendered.roadmapFragment;
+		if (expectedBytes === undefined || sha256Hex(expectedBytes) !== sha256Hex(onDisk)) {
+			console.log(`${file}: expected ${expectedBytes === undefined ? "missing-fragment" : sha256Hex(expectedBytes)} actual ${sha256Hex(onDisk)}`);
+			stale = true;
+		}
+	}
+	process.exit(stale ? 1 : 0);
+}
