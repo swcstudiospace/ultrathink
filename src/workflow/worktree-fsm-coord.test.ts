@@ -1,0 +1,403 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import {
+	DEFAULT_HEARTBEAT_STALE_MS,
+	defaultRegistryPath,
+	electFsmOwner,
+	registerSession,
+	unregisterSession,
+	withFsmOwnership,
+	WORKTREE_SESSIONS_FILENAME,
+} from "./worktree-fsm-coord.ts";
+
+/** Fresh scratch worktree; removed after each test. */
+function scratchWorktree(): { dir: string; cleanup: () => void } {
+	const dir = mkdtempSync(join(tmpdir(), "wt-coord-"));
+	return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+/** Fresh scratch registry file; removed after each test. */
+function scratchRegistry(): { path: string; cleanup: () => void } {
+	const dir = mkdtempSync(join(tmpdir(), "wt-reg-"));
+	return {
+		path: join(dir, "registry.json"),
+		cleanup: () => rmSync(dir, { recursive: true, force: true }),
+	};
+}
+
+describe("worktree-fsm-coord (SPE-40315)", () => {
+	test("two stateDirs, same runtimeId: one owner, parked side writes nothing", () => {
+		const a = scratchWorktree();
+		const b = scratchWorktree();
+		const reg = scratchRegistry();
+		try {
+			const now = 1_000_000;
+			const base = { registryPath: reg.path, now: () => now, isAlive: () => true };
+			const first = registerSession(
+				{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
+				{ ...base, pid: 100 },
+			);
+			expect(first.status).toBe("owner");
+			const bytes = readFileSync(reg.path, "utf8");
+
+			const second = registerSession(
+				{ worktreeDir: b.dir, stateDir: join(b.dir, "s-b"), runtimeId: "run-1", owner: "owner-b" },
+				{ ...base, pid: 200 },
+			);
+			expect(second.status).toBe("parked");
+			if (second.status !== "parked") throw new Error("unreachable");
+			expect(second.holder.owner).toBe("owner-a");
+			// Parked contender writes nothing: the registry bytes are untouched.
+			expect(readFileSync(reg.path, "utf8")).toBe(bytes);
+			expect(Object.keys(JSON.parse(bytes).sessions)).toEqual(["run-1"]);
+		} finally {
+			a.cleanup();
+			b.cleanup();
+			reg.cleanup();
+		}
+	});
+
+	test("same claimant re-entry refreshes heartbeat, never self-parks", () => {
+		const a = scratchWorktree();
+		const reg = scratchRegistry();
+		try {
+			let now = 1_000_000;
+			const opts = () => ({
+				registryPath: reg.path,
+				now: () => now,
+				isAlive: () => true,
+				pid: 100,
+			});
+			const input = {
+				worktreeDir: a.dir,
+				stateDir: join(a.dir, "s-a"),
+				runtimeId: "run-1",
+				owner: "owner-a",
+			};
+			const first = registerSession(input, opts());
+			expect(first.status).toBe("owner");
+			if (first.status !== "owner") throw new Error("unreachable");
+			expect(first.session.heartbeatAt).toBe(1_000_000);
+
+			now += 10_000;
+			const second = registerSession(input, opts());
+			expect(second.status).toBe("owner");
+			if (second.status !== "owner") throw new Error("unreachable");
+			expect(second.session.heartbeatAt).toBe(now);
+			expect(second.session.startedAt).toBe(first.session.startedAt);
+
+			const election = electFsmOwner("run-1", {
+				registryPath: reg.path,
+				now: () => now,
+				isAlive: () => true,
+				worktreeDir: a.dir,
+				owner: "owner-a",
+			});
+			expect(election.status).toBe("owner");
+		} finally {
+			a.cleanup();
+			reg.cleanup();
+		}
+	});
+
+	test("crash handoff: unregister lets the rival elect itself owner", () => {
+		const a = scratchWorktree();
+		const b = scratchWorktree();
+		const reg = scratchRegistry();
+		try {
+			const base = { registryPath: reg.path, now: () => 1_000_000, isAlive: () => true };
+			expect(
+				registerSession(
+					{
+						worktreeDir: a.dir,
+						stateDir: join(a.dir, "s-a"),
+						runtimeId: "run-1",
+						owner: "owner-a",
+					},
+					{ ...base, pid: 100 },
+				).status,
+			).toBe("owner");
+			expect(electFsmOwner("run-1", base).status).toBe("parked");
+
+			const released = unregisterSession(
+				{ worktreeDir: a.dir, runtimeId: "run-1", owner: "owner-a" },
+				base,
+			);
+			expect(released.status).toBe("released");
+
+			expect(electFsmOwner("run-1", base).status).toBe("owner");
+			const next = registerSession(
+				{ worktreeDir: b.dir, stateDir: join(b.dir, "s-b"), runtimeId: "run-1", owner: "owner-b" },
+				{ ...base, pid: 200 },
+			);
+			expect(next.status).toBe("owner");
+			if (next.status !== "owner") throw new Error("unreachable");
+			expect(next.session.owner).toBe("owner-b");
+		} finally {
+			a.cleanup();
+			b.cleanup();
+			reg.cleanup();
+		}
+	});
+
+	test("racing registers: one owner, one parked, no duplicate entries", () => {
+		const a = scratchWorktree();
+		const b = scratchWorktree();
+		const reg = scratchRegistry();
+		try {
+			const base = { registryPath: reg.path, now: () => 1_000_000, isAlive: () => true };
+			const outcomes: string[] = [];
+			for (let round = 0; round < 5; round++) {
+				const first = registerSession(
+					{
+						worktreeDir: a.dir,
+						stateDir: join(a.dir, "s-a"),
+						runtimeId: "run-1",
+						owner: "owner-a",
+					},
+					{ ...base, pid: 100 },
+				);
+				outcomes.push(first.status);
+				const second = registerSession(
+					{
+						worktreeDir: b.dir,
+						stateDir: join(b.dir, "s-b"),
+						runtimeId: "run-1",
+						owner: "owner-b",
+					},
+					{ ...base, pid: 200 },
+				);
+				outcomes.push(second.status);
+			}
+			expect(outcomes[0]).toBe("owner");
+			expect(outcomes).toEqual(Array(5).fill(["owner", "parked"]).flat());
+			const sessions = JSON.parse(readFileSync(reg.path, "utf8")).sessions;
+			expect(Object.keys(sessions)).toEqual(["run-1"]);
+			expect(sessions["run-1"].owner).toBe("owner-a");
+		} finally {
+			a.cleanup();
+			b.cleanup();
+			reg.cleanup();
+		}
+	});
+
+	test("stale heartbeat and dead pid both hand the slot over", () => {
+		const a = scratchWorktree();
+		const b = scratchWorktree();
+		const reg = scratchRegistry();
+		try {
+			let now = 1_000_000;
+			const opts = (extra: Record<string, unknown> = {}) => ({
+				registryPath: reg.path,
+				now: () => now,
+				isAlive: () => true,
+				pid: 100,
+				...extra,
+			});
+			expect(
+				registerSession(
+					{
+						worktreeDir: a.dir,
+						stateDir: join(a.dir, "s-a"),
+						runtimeId: "run-1",
+						owner: "owner-a",
+					},
+					opts(),
+				).status,
+			).toBe("owner");
+
+			now += DEFAULT_HEARTBEAT_STALE_MS + 1;
+			const reclaimed = registerSession(
+				{ worktreeDir: b.dir, stateDir: join(b.dir, "s-b"), runtimeId: "run-1", owner: "owner-b" },
+				opts({ pid: 200 }),
+			);
+			expect(reclaimed.status).toBe("owner");
+			if (reclaimed.status !== "owner") throw new Error("unreachable");
+			expect(reclaimed.session.owner).toBe("owner-b");
+
+			const dead = registerSession(
+				{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-2", owner: "owner-a" },
+				opts({ pid: 300 }),
+			);
+			expect(dead.status).toBe("owner");
+			const takesOver = registerSession(
+				{ worktreeDir: b.dir, stateDir: join(b.dir, "s-b"), runtimeId: "run-2", owner: "owner-b" },
+				opts({ pid: 400, isAlive: () => false }),
+			);
+			expect(takesOver.status).toBe("owner");
+		} finally {
+			a.cleanup();
+			b.cleanup();
+			reg.cleanup();
+		}
+	});
+
+	test("corrupt registry rewrites with a .corrupt-* copy kept", () => {
+		const a = scratchWorktree();
+		const reg = scratchRegistry();
+		try {
+			writeFileSync(reg.path, "not-json{{{");
+			const verdict = registerSession(
+				{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
+				{ registryPath: reg.path, now: () => 1_000_000, isAlive: () => true, pid: 100 },
+			);
+			expect(verdict.status).toBe("owner");
+			// Never parks forever: the registry is usable again.
+			const parsed = JSON.parse(readFileSync(reg.path, "utf8"));
+			expect(parsed.sessions["run-1"].owner).toBe("owner-a");
+			const kept = readdirSync(dirname(reg.path)).filter((name) => name.includes(".corrupt-"));
+			expect(kept.length).toBe(1);
+			expect(readFileSync(join(dirname(reg.path), kept[0] ?? ""), "utf8")).toBe("not-json{{{");
+		} finally {
+			a.cleanup();
+			reg.cleanup();
+		}
+	});
+
+	test("withFsmOwnership runs under ownership, parks rivals, cleans up", async () => {
+		const a = scratchWorktree();
+		const b = scratchWorktree();
+		const reg = scratchRegistry();
+		try {
+			const base = { registryPath: reg.path, now: () => 1_000_000, isAlive: () => true };
+			let ran = 0;
+			const done = await withFsmOwnership(
+				{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
+				(session) => {
+					expect(session.owner).toBe("owner-a");
+					ran = 42;
+					return ran;
+				},
+				{ ...base, pid: 100 },
+			);
+			expect(done.status).toBe("completed");
+			expect(ran).toBe(42);
+			expect(JSON.parse(readFileSync(reg.path, "utf8")).sessions).toEqual({});
+
+			expect(
+				registerSession(
+					{
+						worktreeDir: a.dir,
+						stateDir: join(a.dir, "s-a"),
+						runtimeId: "run-1",
+						owner: "owner-a",
+					},
+					{ ...base, pid: 100 },
+				).status,
+			).toBe("owner");
+			let rivalRan = false;
+			const parked = await withFsmOwnership(
+				{ worktreeDir: b.dir, stateDir: join(b.dir, "s-b"), runtimeId: "run-1", owner: "owner-b" },
+				() => {
+					rivalRan = true;
+					return "should-not-run";
+				},
+				{ ...base, pid: 200 },
+			);
+			expect(parked.status).toBe("parked");
+			expect(rivalRan).toBe(false);
+			// Rival still holds nothing; the owner's entry is untouched.
+			expect(JSON.parse(readFileSync(reg.path, "utf8")).sessions["run-1"].owner).toBe("owner-a");
+		} finally {
+			a.cleanup();
+			b.cleanup();
+			reg.cleanup();
+		}
+	});
+
+	test("withFsmOwnership unregisters even when fn throws", async () => {
+		const a = scratchWorktree();
+		const reg = scratchRegistry();
+		try {
+			await expect(
+				withFsmOwnership(
+					{
+						worktreeDir: a.dir,
+						stateDir: join(a.dir, "s-a"),
+						runtimeId: "run-1",
+						owner: "owner-a",
+					},
+					() => {
+						throw new Error("boom");
+					},
+					{ registryPath: reg.path, now: () => 1_000_000, isAlive: () => true, pid: 100 },
+				),
+			).rejects.toThrow("boom");
+			expect(JSON.parse(readFileSync(reg.path, "utf8")).sessions).toEqual({});
+		} finally {
+			a.cleanup();
+			reg.cleanup();
+		}
+	});
+
+	test("unregister only removes the matching claimant", () => {
+		const a = scratchWorktree();
+		const b = scratchWorktree();
+		const reg = scratchRegistry();
+		try {
+			const base = { registryPath: reg.path, now: () => 1_000_000, isAlive: () => true };
+			expect(
+				registerSession(
+					{
+						worktreeDir: a.dir,
+						stateDir: join(a.dir, "s-a"),
+						runtimeId: "run-1",
+						owner: "owner-a",
+					},
+					{ ...base, pid: 100 },
+				).status,
+			).toBe("owner");
+			expect(
+				unregisterSession({ worktreeDir: b.dir, runtimeId: "run-1", owner: "owner-b" }, base),
+			).toEqual({ status: "noop", reason: "not-owner" });
+			expect(JSON.parse(readFileSync(reg.path, "utf8")).sessions["run-1"].owner).toBe("owner-a");
+			expect(
+				unregisterSession({ worktreeDir: b.dir, runtimeId: "missing", owner: "owner-b" }, base),
+			).toEqual({
+				status: "noop",
+				reason: "absent",
+			});
+		} finally {
+			a.cleanup();
+			b.cleanup();
+			reg.cleanup();
+		}
+	});
+
+	test("defaultRegistryPath honors ULTRATHINK_HOME, else HOME", () => {
+		expect(defaultRegistryPath({ ULTRATHINK_HOME: "/x" } as NodeJS.ProcessEnv)).toBe(
+			join("/x", WORKTREE_SESSIONS_FILENAME),
+		);
+		expect(defaultRegistryPath({ HOME: "/home/u" } as NodeJS.ProcessEnv)).toBe(
+			join("/home/u", ".ultrathink", WORKTREE_SESSIONS_FILENAME),
+		);
+		expect(defaultRegistryPath({} as NodeJS.ProcessEnv).endsWith(WORKTREE_SESSIONS_FILENAME)).toBe(
+			true,
+		);
+	});
+
+	test("rejects empty and relative worktree dirs", () => {
+		const reg = scratchRegistry();
+		try {
+			const base = { registryPath: reg.path, now: () => 1_000_000, isAlive: () => true };
+			expect(() =>
+				registerSession({ worktreeDir: "", stateDir: "s", runtimeId: "r", owner: "o" }, base),
+			).toThrow();
+			expect(() =>
+				registerSession(
+					{ worktreeDir: "relative/path", stateDir: "s", runtimeId: "r", owner: "o" },
+					base,
+				),
+			).toThrow();
+			expect(() => electFsmOwner("", base)).toThrow();
+			expect(existsSync(reg.path)).toBe(false);
+		} finally {
+			reg.cleanup();
+		}
+	});
+});

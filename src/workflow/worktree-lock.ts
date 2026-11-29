@@ -8,13 +8,30 @@
  * the FSM harness to elect one owner per worktree directory.
  *
  * Guard file: `<worktreeDir>/.ultrathink-fsm.lock` holding JSON
- * `{ owner, pid, startedAt }`. Creation uses `O_EXCL` (`wx` flag) so exactly
- * one contender wins. Contention never throws: every outcome is an explicit
- * verdict (`acquired` vs `parked`, `released` vs `noop`).
+ * `{ owner, pid, startedAt, token?, pidStart? }`. Creation uses `O_EXCL`
+ * (`wx` flag) so exactly one contender wins; reclaims replace the guard via
+ * a temp-file rename so readers never see a partial body. Contention never
+ * throws: every outcome is an explicit verdict (`acquired` vs `parked`,
+ * `released` vs `noop`).
+ *
+ * Hardening notes:
+ * - `worktreeDir` is canonicalized (absolute, realpath); relative or empty
+ *   input throws instead of locking an unintended directory.
+ * - Every acquire mints a random `token`. Release compares the caller's
+ *   token (`opts.token`) against the guard's token when both are present, so
+ *   a delayed release never unlinks a successor guard. Callers without a
+ *   token keep the legacy owner-compare behavior; `withWorktreeLock` always
+ *   threads the token through.
+ * - A corrupt guard is quarantined aside as `<worktreeDir>/.corrupt-*`
+ *   (bytes kept) before reclaim, never overwritten in place.
+ * - `opts.identityOf` supplies the process start identity for `pid`;
+ *   a recorded `pidStart` that no longer matches means the pid was recycled
+ *   and the holder is dead. Probe failures fall back to `isAlive`.
  */
 
-import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 
 /** Name of the guard file inside the worktree directory. */
 export const WORKTREE_LOCK_FILENAME = ".ultrathink-fsm.lock";
@@ -27,6 +44,10 @@ export interface WorktreeLockHolder {
 	owner: string;
 	pid: number;
 	startedAt: number;
+	/** Per-acquire random token; present on guards written by this module. */
+	token?: string;
+	/** Start identity of `pid` when the holder recorded it. */
+	pidStart?: string;
 }
 
 export interface WorktreeLockOptions {
@@ -38,6 +59,20 @@ export interface WorktreeLockOptions {
 	staleMs?: number;
 	/** Liveness probe; defaults to a `process.kill(pid, 0)` check. */
 	isAlive?: (pid: number) => boolean;
+	/**
+	 * Presented on release: when both the caller and the guard carry a
+	 * token they must match, otherwise release is a `not-owner` no-op.
+	 * `withWorktreeLock` always passes the acquired holder's token.
+	 */
+	token?: string;
+	/** Start identity recorded for `pid` at acquire; defaults to `identityOf(pid)`. */
+	pidStart?: string;
+	/**
+	 * Returns the start identity of `pid` (e.g. `/proc` start time), or
+	 * `undefined` when unreadable. A recorded `pidStart` that differs from
+	 * the current identity means the pid was recycled: holder is dead.
+	 */
+	identityOf?: (pid: number) => string | undefined;
 }
 
 export type AcquireVerdict =
@@ -62,27 +97,46 @@ export function worktreeLockPath(worktreeDir: string): string {
 }
 
 /**
+ * Canonicalizes a worktree directory: must be a non-empty absolute path,
+ * resolved through symlinks. Throws otherwise, so callers never lock an
+ * unintended directory. The directory must exist (`realpathSync` throws
+ * on missing paths).
+ */
+export function canonicalWorktreeDir(worktreeDir: string): string {
+	if (typeof worktreeDir !== "string" || worktreeDir.trim().length === 0) {
+		throw new Error("worktreeDir must be a non-empty string");
+	}
+	if (!isAbsolute(worktreeDir)) {
+		throw new Error("worktreeDir must be absolute");
+	}
+	return realpathSync(worktreeDir);
+}
+
+/**
  * Reads the current verdict for `ownerId` without writing: `owner` when no
- * live rival holds the guard (absent, dead, stale, or corrupt guard), `parked`
- * with the live holder otherwise.
+ * live rival holds the guard (absent, dead, recycled, stale, or corrupt
+ * guard), `parked` with the live holder otherwise.
  */
 export function electOwner(
 	worktreeDir: string,
 	ownerId: string,
 	opts: WorktreeLockOptions = {},
 ): ElectionVerdict {
-	const incumbent = readHolder(worktreeDir);
-	if (incumbent === undefined) return { status: "owner" };
-	if (incumbent === null) return { status: "owner" };
-	if (incumbent.owner === ownerId) return { status: "owner", incumbent };
-	if (isLive(incumbent, opts)) return { status: "parked", holder: incumbent };
-	return { status: "owner", incumbent };
+	const dir = canonicalWorktreeDir(worktreeDir);
+	const guard = readGuard(dir);
+	if (guard.status === "absent") return { status: "owner" };
+	if (guard.status === "corrupt") return { status: "owner" };
+	if (guard.holder.owner === ownerId) return { status: "owner", incumbent: guard.holder };
+	if (isLive(guard.holder, opts)) return { status: "parked", holder: guard.holder };
+	return { status: "owner", incumbent: guard.holder };
 }
 
 /**
  * Tries to become the worktree owner. First contender wins via atomic
- * `O_EXCL` create; a rival with a dead process or a `startedAt` older than
- * `staleMs` is reclaimed. Never throws on contention.
+ * `O_EXCL` create; a rival with a dead or recycled process or a `startedAt`
+ * older than `staleMs` is reclaimed via an atomic temp-file rename. A corrupt
+ * guard is quarantined aside as `.corrupt-*` (bytes kept) before reclaim.
+ * Never throws on contention.
  */
 export function acquireWorktreeLock(
 	worktreeDir: string,
@@ -90,59 +144,51 @@ export function acquireWorktreeLock(
 	opts: WorktreeLockOptions = {},
 ): AcquireVerdict {
 	assertOwner(ownerId);
-	const path = worktreeLockPath(worktreeDir);
+	const dir = canonicalWorktreeDir(worktreeDir);
+	const path = worktreeLockPath(dir);
+	const pid = opts.pid ?? process.pid;
 	const holder: WorktreeLockHolder = {
 		owner: ownerId,
-		pid: opts.pid ?? process.pid,
+		pid,
 		startedAt: opts.startedAt ?? Date.now(),
+		token: randomBytes(16).toString("hex"),
 	};
+	const pidStart = opts.pidStart ?? tryIdentity(opts.identityOf, pid);
+	if (pidStart !== undefined) holder.pidStart = pidStart;
 	try {
 		writeFileSync(path, serialize(holder), { flag: "wx" });
 		return { status: "acquired", holder };
 	} catch (error) {
 		if (errorCode(error) !== "EEXIST") throw error;
 	}
-	const current = readHolder(worktreeDir);
-	if (current === undefined) {
+	const current = readGuard(dir);
+	if (current.status === "absent") {
 		// Lost a race with a release: retry once against the now-absent guard.
 		try {
 			writeFileSync(path, serialize(holder), { flag: "wx" });
 			return { status: "acquired", holder };
 		} catch (error) {
 			if (errorCode(error) !== "EEXIST") throw error;
-			const retry = readHolder(worktreeDir);
-			if (retry === undefined || retry === null) {
-				overwriteHolder(path, holder);
-				return { status: "acquired", holder };
-			}
-			if (retry.owner === ownerId) return { status: "acquired", holder: retry };
-			if (isLive(retry, opts)) return { status: "parked", holder: retry };
-			overwriteHolder(path, holder);
-			return { status: "acquired", holder };
+			return settleContended(dir, path, readGuard(dir), holder, ownerId, opts);
 		}
 	}
-	if (current === null) {
-		// Corrupt guard: no live owner can be established, so reclaim it.
-		overwriteHolder(path, holder);
-		return { status: "acquired", holder };
-	}
-	if (current.owner === ownerId) return { status: "acquired", holder: current };
-	if (isLive(current, opts)) return { status: "parked", holder: current };
-	overwriteHolder(path, holder);
-	return { status: "acquired", holder };
+	return settleContended(dir, path, current, holder, ownerId, opts);
 }
 
 /**
  * Releases the guard, but only when `ownerId` holds it. Missing guard,
  * foreign owner, and corrupt guard are idempotent no-ops, never errors.
- * Safe to call twice: the second call reports `noop` with `absent`.
+ * When the caller presents `opts.token` and the guard carries one, they must
+ * match: a stale release never unlinks a successor guard. Safe to call
+ * twice: the second call reports `noop` with `absent`.
  */
 export function releaseWorktreeLock(
 	worktreeDir: string,
 	ownerId: string,
-	_opts: WorktreeLockOptions = {},
+	opts: WorktreeLockOptions = {},
 ): ReleaseVerdict {
-	const path = worktreeLockPath(worktreeDir);
+	const dir = canonicalWorktreeDir(worktreeDir);
+	const path = worktreeLockPath(dir);
 	let raw: string;
 	try {
 		raw = readFileSync(path, "utf8");
@@ -153,6 +199,9 @@ export function releaseWorktreeLock(
 	const holder = parseHolder(raw);
 	if (holder === null) return { status: "noop", reason: "corrupt" };
 	if (holder.owner !== ownerId) return { status: "noop", reason: "not-owner" };
+	if (opts.token !== undefined && holder.token !== undefined && opts.token !== holder.token) {
+		return { status: "noop", reason: "not-owner" };
+	}
 	try {
 		unlinkSync(path);
 	} catch (error) {
@@ -165,7 +214,8 @@ export function releaseWorktreeLock(
 /**
  * Runs `fn` under the worktree lock. When a live rival holds the guard, `fn`
  * never runs and a `parked` verdict is returned. The lock is released after
- * `fn` settles, even when `fn` throws.
+ * `fn` settles (with the acquired token, so the release cannot unlink a
+ * successor), even when `fn` throws.
  */
 export async function withWorktreeLock<T>(
 	worktreeDir: string,
@@ -179,11 +229,35 @@ export async function withWorktreeLock<T>(
 		const value = await fn(verdict.holder);
 		return { status: "completed", value, holder: verdict.holder };
 	} finally {
-		releaseWorktreeLock(worktreeDir, ownerId, opts);
+		releaseWorktreeLock(worktreeDir, ownerId, { ...opts, token: verdict.holder.token });
 	}
 }
 
-/** True when the holder's process is alive and its lease has not gone stale. */
+/** Settles contention after `O_EXCL` lost: reclaim when allowed, park otherwise. */
+function settleContended(
+	dir: string,
+	path: string,
+	guard: GuardRead,
+	holder: WorktreeLockHolder,
+	ownerId: string,
+	opts: WorktreeLockOptions,
+): AcquireVerdict {
+	if (guard.status === "absent") {
+		atomicReclaim(path, holder);
+		return { status: "acquired", holder };
+	}
+	if (guard.status === "corrupt") {
+		quarantineCorrupt(dir, guard.raw);
+		atomicReclaim(path, holder);
+		return { status: "acquired", holder };
+	}
+	if (guard.holder.owner === ownerId) return { status: "acquired", holder: guard.holder };
+	if (isLive(guard.holder, opts)) return { status: "parked", holder: guard.holder };
+	atomicReclaim(path, holder);
+	return { status: "acquired", holder };
+}
+
+/** True when the holder's process is alive, unrecycled, and its lease has not gone stale. */
 function isLive(holder: WorktreeLockHolder, opts: WorktreeLockOptions): boolean {
 	const staleMs = opts.staleMs ?? DEFAULT_STALE_MS;
 	if (
@@ -192,6 +266,15 @@ function isLive(holder: WorktreeLockHolder, opts: WorktreeLockOptions): boolean 
 		Date.now() - holder.startedAt > staleMs
 	) {
 		return false;
+	}
+	if (holder.pidStart !== undefined && opts.identityOf !== undefined) {
+		let current: string | undefined;
+		try {
+			current = opts.identityOf(holder.pid);
+		} catch {
+			return true;
+		}
+		if (current !== undefined && current !== holder.pidStart) return false;
 	}
 	const alive = opts.isAlive ?? defaultIsAlive;
 	try {
@@ -215,19 +298,38 @@ function defaultIsAlive(pid: number): boolean {
 	}
 }
 
+function tryIdentity(
+	identityOf: ((pid: number) => string | undefined) | undefined,
+	pid: number,
+): string | undefined {
+	if (identityOf === undefined) return undefined;
+	try {
+		return identityOf(pid);
+	} catch {
+		return undefined;
+	}
+}
+
+type GuardRead =
+	| { status: "absent" }
+	| { status: "held"; holder: WorktreeLockHolder }
+	| { status: "corrupt"; raw: string };
+
 /**
- * Reads the guard file. `undefined` when absent, `null` when present but not
- * parseable as a holder record.
+ * Reads the guard file. `absent` when missing, `corrupt` (with the raw body)
+ * when present but not parseable as a holder record.
  */
-function readHolder(worktreeDir: string): WorktreeLockHolder | undefined | null {
+function readGuard(worktreeDir: string): GuardRead {
 	let raw: string;
 	try {
 		raw = readFileSync(worktreeLockPath(worktreeDir), "utf8");
 	} catch (error) {
-		if (errorCode(error) === "ENOENT") return undefined;
+		if (errorCode(error) === "ENOENT") return { status: "absent" };
 		throw error;
 	}
-	return parseHolder(raw);
+	const holder = parseHolder(raw);
+	if (holder === null) return { status: "corrupt", raw };
+	return { status: "held", holder };
 }
 
 /** Parses a guard body, or `null` when it is not a holder record. */
@@ -242,16 +344,53 @@ function parseHolder(raw: string): WorktreeLockHolder | null {
 	const record = parsed as Record<string, unknown>;
 	if (typeof record.owner !== "string" || record.owner.length === 0) return null;
 	if (typeof record.pid !== "number" || typeof record.startedAt !== "number") return null;
-	return { owner: record.owner, pid: record.pid, startedAt: record.startedAt };
+	if (record.token !== undefined && typeof record.token !== "string") return null;
+	if (record.pidStart !== undefined && typeof record.pidStart !== "string") return null;
+	const holder: WorktreeLockHolder = {
+		owner: record.owner,
+		pid: record.pid,
+		startedAt: record.startedAt,
+	};
+	if (typeof record.token === "string") holder.token = record.token;
+	if (typeof record.pidStart === "string") holder.pidStart = record.pidStart;
+	return holder;
 }
 
 function serialize(holder: WorktreeLockHolder): string {
 	return JSON.stringify(holder);
 }
 
-/** Replaces the guard contents after an `EEXIST` showed a reclaimable holder. */
-function overwriteHolder(path: string, holder: WorktreeLockHolder): void {
-	writeFileSync(path, serialize(holder));
+/**
+ * Replaces the guard contents via a temp-file rename, so concurrent readers
+ * see the old guard or the new one and never a partial body.
+ */
+function atomicReclaim(path: string, holder: WorktreeLockHolder): void {
+	const tmp = `${path}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+	try {
+		writeFileSync(tmp, serialize(holder));
+		renameSync(tmp, path);
+	} catch (error) {
+		try {
+			unlinkSync(tmp);
+		} catch {
+			// reason: the temporary file may not exist yet; the original error is rethrown
+		}
+		throw error;
+	}
+}
+
+/**
+ * Moves a corrupt guard's bytes aside as `<worktreeDir>/.corrupt-*` before a
+ * reclaim overwrites it. Best effort: reclaim still proceeds when the copy
+ * fails, and never throws.
+ */
+function quarantineCorrupt(worktreeDir: string, raw: string): void {
+	try {
+		const name = `.corrupt-${Date.now()}-${process.pid}-${WORKTREE_LOCK_FILENAME}`;
+		writeFileSync(join(worktreeDir, name), raw);
+	} catch {
+		// reason: quarantine is evidence preservation only; the reclaim below still proceeds
+	}
 }
 
 function assertOwner(ownerId: string): void {

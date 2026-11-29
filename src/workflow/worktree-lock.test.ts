@@ -2,11 +2,12 @@
 // Copyright (C) 2026 SWC Studio
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	acquireWorktreeLock,
+	canonicalWorktreeDir,
 	electOwner,
 	releaseWorktreeLock,
 	withWorktreeLock,
@@ -182,6 +183,108 @@ describe("worktree-lock (SPE-40315)", () => {
 			});
 			const verdict = acquireWorktreeLock(dir, "owner-a");
 			expect(verdict.status).toBe("acquired");
+		} finally {
+			cleanup();
+		}
+	});
+});
+
+describe("worktree-lock hardening (SPE-40315)", () => {
+	test("rejects empty, relative, and missing worktree dirs", () => {
+		expect(() => acquireWorktreeLock("", "owner-a")).toThrow();
+		expect(() => acquireWorktreeLock("relative/path", "owner-a")).toThrow();
+		expect(() => electOwner("relative/path", "owner-a")).toThrow();
+		expect(() => releaseWorktreeLock("", "owner-a")).toThrow();
+		expect(() => acquireWorktreeLock(join(tmpdir(), "wt-lock-missing-xyz"), "owner-a")).toThrow();
+		expect(() => canonicalWorktreeDir("relative/path")).toThrow();
+	});
+
+	test("stale release token never unlinks a successor guard", () => {
+		const { dir, cleanup } = scratch();
+		try {
+			const first = acquireWorktreeLock(dir, "owner-a");
+			expect(first.status).toBe("acquired");
+			if (first.status !== "acquired") throw new Error("unreachable");
+			expect(releaseWorktreeLock(dir, "owner-a", { token: first.holder.token }).status).toBe(
+				"released",
+			);
+
+			const second = acquireWorktreeLock(dir, "owner-a");
+			expect(second.status).toBe("acquired");
+			if (second.status !== "acquired") throw new Error("unreachable");
+
+			// A delayed release carrying the previous generation's token is a no-op.
+			expect(releaseWorktreeLock(dir, "owner-a", { token: first.holder.token })).toEqual({
+				status: "noop",
+				reason: "not-owner",
+			});
+			expect(existsSync(worktreeLockPath(dir))).toBe(true);
+			expect(JSON.parse(readFileSync(worktreeLockPath(dir), "utf8")).token).toBe(
+				second.holder.token,
+			);
+
+			expect(releaseWorktreeLock(dir, "owner-a", { token: second.holder.token }).status).toBe(
+				"released",
+			);
+			expect(existsSync(worktreeLockPath(dir))).toBe(false);
+		} finally {
+			cleanup();
+		}
+	});
+
+	test("recycled pid is detected via start identity", () => {
+		const { dir, cleanup } = scratch();
+		try {
+			expect(acquireWorktreeLock(dir, "owner-a", { pid: 4242, pidStart: "boot-1" }).status).toBe(
+				"acquired",
+			);
+
+			// Same start identity, live process: the rival parks.
+			expect(
+				acquireWorktreeLock(dir, "owner-b", { isAlive: () => true, identityOf: () => "boot-1" })
+					.status,
+			).toBe("parked");
+
+			// Recycled pid (same number, new start identity) is dead: reclaim.
+			const reclaimed = acquireWorktreeLock(dir, "owner-b", {
+				isAlive: () => true,
+				identityOf: () => "boot-2",
+			});
+			expect(reclaimed.status).toBe("acquired");
+			if (reclaimed.status !== "acquired") throw new Error("unreachable");
+			expect(reclaimed.holder.owner).toBe("owner-b");
+		} finally {
+			cleanup();
+		}
+	});
+
+	test("corrupt guard is quarantined aside with bytes kept", () => {
+		const { dir, cleanup } = scratch();
+		try {
+			writeFileSync(join(dir, WORKTREE_LOCK_FILENAME), "not-json{{{");
+			expect(electOwner(dir, "anyone").status).toBe("owner");
+
+			expect(acquireWorktreeLock(dir, "owner-a").status).toBe("acquired");
+			const kept = readdirSync(dir).filter((name) => name.startsWith(".corrupt-"));
+			expect(kept.length).toBe(1);
+			expect(readFileSync(join(dir, kept[0] ?? ""), "utf8")).toBe("not-json{{{");
+			expect(JSON.parse(readFileSync(worktreeLockPath(dir), "utf8")).owner).toBe("owner-a");
+		} finally {
+			cleanup();
+		}
+	});
+
+	test("reclaim path replaces the guard atomically", () => {
+		const { dir, cleanup } = scratch();
+		try {
+			expect(acquireWorktreeLock(dir, "owner-a", { startedAt: Date.now() - 120_000 }).status).toBe(
+				"acquired",
+			);
+			const second = acquireWorktreeLock(dir, "owner-b", { staleMs: 30_000 });
+			expect(second.status).toBe("acquired");
+			const guard = JSON.parse(readFileSync(worktreeLockPath(dir), "utf8"));
+			expect(guard.owner).toBe("owner-b");
+			expect(typeof guard.token).toBe("string");
 		} finally {
 			cleanup();
 		}
