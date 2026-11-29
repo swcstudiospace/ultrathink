@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	DEFAULT_POOL_SIZE,
+	MAX_TASK_ATTEMPTS,
+	POOL_MAX_SIZE,
+	POOL_MIN_SIZE,
+	createPool,
+	drainPool,
+	listAvailableSkills,
+	resolveVendoredSkillsDir,
+	selectSkillForStage,
+} from "./pool.ts";
+
+function skillTree(...names: string[]): string {
+	const dir = mkdtempSync(join(tmpdir(), "swarm-pool-"));
+	for (const name of names) {
+		mkdirSync(join(dir, name), { recursive: true });
+		writeFileSync(join(dir, name, "SKILL.md"), `# ${name}\n`);
+	}
+	return dir;
+}
+
+describe("swarm worker pool", () => {
+	test("pool size clamps into bounds", () => {
+		const dir = skillTree("tdd", "how");
+		try {
+			const tiny = createPool({ size: 0, skillsDir: dir });
+			expect(tiny.ok).toBe(true);
+			if (tiny.ok) expect(tiny.pool.size).toBe(POOL_MIN_SIZE);
+
+			const huge = createPool({ size: 10_000, skillsDir: dir });
+			expect(huge.ok).toBe(true);
+			if (huge.ok) expect(huge.pool.size).toBe(POOL_MAX_SIZE);
+
+			const def = createPool({ skillsDir: dir });
+			expect(def.ok).toBe(true);
+			if (def.ok) expect(def.pool.size).toBe(DEFAULT_POOL_SIZE);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("each worker picks exactly one skill with a path under skillsDir", () => {
+		const dir = skillTree("how", "architect", "arena", "tdd", "interrogate", "no-comments");
+		try {
+			const result = createPool({ size: 4, skillsDir: dir });
+			expect(result.ok).toBe(true);
+			if (!result.ok) return;
+			expect(result.pool.workers).toHaveLength(4);
+			const seen = new Set<string>();
+			for (const worker of result.pool.workers) {
+				expect(worker.skill).toBeTruthy();
+				expect(worker.skillPath.startsWith(dir)).toBe(true);
+				expect(worker.skillPath.endsWith("SKILL.md")).toBe(true);
+				seen.add(worker.skill);
+			}
+			// One skill per stage: discuss→how, plan→architect, execute→tdd, review→interrogate.
+			expect([...seen]).toEqual(["how", "architect", "tdd", "interrogate"]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("missing skill tree blocks without home-dir fallback", () => {
+		const result = createPool({ skillsDir: join(tmpdir(), "swarm-pool-absent") });
+		expect(result).toMatchObject({ ok: false, status: "blocked" });
+		expect(resolveVendoredSkillsDir("/")).toBeUndefined();
+		expect(selectSkillForStage("execute", [])).toBeNull();
+		expect(listAvailableSkills(join(tmpdir(), "swarm-pool-absent"))).toEqual([]);
+	});
+
+	test("queue drain retries bounded then degrades", () => {
+		const dir = skillTree("tdd");
+		try {
+			const result = createPool({ size: 2, skillsDir: dir });
+			expect(result.ok).toBe(true);
+			if (!result.ok) return;
+			const calls: number[] = [];
+			const results = drainPool(
+				result.pool,
+				[
+					{ id: "ok", stage: "execute" },
+					{ id: "flaky", stage: "execute" },
+					{ id: "dead", stage: "execute" },
+				],
+				(_worker, task, attempt) => {
+					calls.push(attempt);
+					if (task.id === "ok") return true;
+					if (task.id === "flaky") return attempt >= 2;
+					return false;
+				},
+			);
+			expect(results[0]).toMatchObject({ taskId: "ok", status: "running", attempts: 1 });
+			expect(results[1]).toMatchObject({ taskId: "flaky", status: "running", attempts: 2 });
+			expect(results[2]).toMatchObject({
+				taskId: "dead",
+				status: "degraded",
+				attempts: MAX_TASK_ATTEMPTS,
+			});
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});

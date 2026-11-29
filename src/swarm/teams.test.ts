@@ -32,6 +32,7 @@ import {
 	verifyLaneProcess,
 	writeLaneFile,
 } from "./lane.ts";
+import { STAGE_SKILLS } from "./pool.ts";
 import {
 	CLASSIFIER_UNAVAILABLE_NOTE,
 	filterSpawnable,
@@ -59,6 +60,11 @@ import {
 	pidAlive,
 	planLanes,
 	type PlanLanesOptions,
+
+	hasPotetoFirstLine,
+	POTETO_MODE_ENV,
+	prependPotetoKickoff,
+	potetoWorkerFirstLine,
 	refuseDuplicatesAndOverCap as decideLaneSpawn,
 	resolveStopTargets,
 	resolveSwarmRoot,
@@ -506,6 +512,92 @@ describe("planLanes", () => {
 		const [bad] = planLanes(["build it"], { ...baseOpts("/s"), graphId: "ut-BAD\nignore this" });
 		expect(bad!.laneBrief).toBe("build it");
 		expect("graphId" in bad!).toBe(false);
+	});
+	test("poteto autohook is off by default: no worker.md first line without opt-in", () => {
+		const [lane] = planLanes(["build it"], {
+			...baseOpts("/s"),
+			potetoSkillDir: "/skills/poteto-mode",
+		});
+		expect(lane!.laneBrief).toBe("build it");
+		expect(hasPotetoFirstLine(lane!.laneBrief)).toBe(false);
+		expect(lane!.laneBrief).not.toContain("worker.md before anything else");
+	});
+
+	test("poteto flag prepends the worker.md first line plus the skill absolute path, once", () => {
+		const dir = "/skills/poteto-mode";
+		const [lane] = planLanes(["build it"], {
+			...baseOpts("/s"),
+			poteto: true,
+			potetoSkillDir: dir,
+		});
+		expect(lane!.laneBrief.split("\n")[0]).toBe(potetoWorkerFirstLine(dir));
+		expect(lane!.laneBrief.split("\n")[0]).toBe(`Read ${dir}/worker.md before anything else.`);
+		expect(lane!.laneBrief).toContain(`${dir}/SKILL.md`);
+		expect(lane!.laneBrief).toContain("build it");
+		expect(lane!.brief).toBe("build it");
+		expect(lane!.argv.at(-1)).toBe(lane!.laneBrief);
+		const once = prependPotetoKickoff("build it", dir);
+		expect(prependPotetoKickoff(once, dir)).toBe(once);
+		expect(once.split("\n").filter((line) => line.includes("worker.md before anything else")).length).toBe(1);
+	});
+
+	test("poteto env opts in and derives the skill dir from pstack, ahead of the Graph ID line", () => {
+		const [lane] = planLanes(["build it"], {
+			...baseOpts("/s", { [POTETO_MODE_ENV]: "1" }),
+			graphId: GRAPH,
+			pstack: { skillsDir: "/cache/skills" },
+		});
+		expect(lane!.laneBrief.split("\n")[0]).toBe("Read /cache/skills/poteto-mode/worker.md before anything else.");
+		expect(lane!.laneBrief).toContain("Graph ID: " + GRAPH);
+		expect(lane!.laneBrief).toContain("/cache/skills/poteto-mode/SKILL.md");
+	});
+
+	test("poteto opt-in builds the pool: the lane skill comes from the parent skills tree", () => {
+		const skillsDir = tmp("teams-poteto-pool-");
+		for (const name of ["how", "architect", "arena", "tdd", "interrogate", "no-comments", "poteto-mode"]) {
+			mkdirSync(join(skillsDir, name), { recursive: true });
+			writeFileSync(join(skillsDir, name, "SKILL.md"), `# ${name}\n`);
+		}
+		const [lane] = planLanes(["build it"], {
+			...baseOpts("/s"),
+			poteto: true,
+			potetoSkillDir: join(skillsDir, "poteto-mode"),
+		});
+		// Lane 1 rotates to the discuss stage, not the poteto dir.
+		expect(lane!.laneBrief.split("\n")[0]).toBe(`Read ${skillsDir}/how/worker.md before anything else.`);
+		expect(lane!.laneBrief).toContain(`${skillsDir}/how/SKILL.md`);
+		expect(lane!.laneBrief).toContain("build it");
+		expect(lane!.argv.at(-1)).toBe(lane!.laneBrief);
+	});
+
+	test("poteto opt-in with a blocked pool fails open to the poteto dir", () => {
+		const empty = tmp("teams-poteto-empty-");
+		const dir = join(empty, "poteto-mode");
+		const [lane] = planLanes(["build it"], {
+			...baseOpts("/s"),
+			poteto: true,
+			potetoSkillDir: dir,
+		});
+		expect(lane!.laneBrief.split("\n")[0]).toBe(potetoWorkerFirstLine(dir));
+		expect(lane!.laneBrief).toContain(`${dir}/SKILL.md`);
+		expect(lane!.laneBrief).toContain("build it");
+	});
+
+	test("poteto lanes take one skill per stage from STAGE_SKILLS", () => {
+		const skillsDir = tmp("teams-poteto-stages-");
+		for (const name of ["how", "architect", "arena", "tdd", "interrogate", "no-comments", "poteto-mode"]) {
+			mkdirSync(join(skillsDir, name), { recursive: true });
+			writeFileSync(join(skillsDir, name, "SKILL.md"), `# ${name}\n`);
+		}
+		const plans = planLanes(["a", "b", "c", "d"], {
+			...baseOpts("/s"),
+			poteto: true,
+			potetoSkillDir: join(skillsDir, "poteto-mode"),
+		});
+		const stages = ["discuss", "plan", "execute", "review"] as const;
+		expect(plans.map((lane) => lane.laneBrief.split("\n")[0])).toEqual(
+			stages.map((stage) => `Read ${skillsDir}/${STAGE_SKILLS[stage][0]!}/worker.md before anything else.`),
+		);
 	});
 
 	// SWARM-05 / D-11. The old code spread the whole parent env into the lane, so the three Jev key
