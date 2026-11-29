@@ -85,7 +85,9 @@ const VENDORED_SKILLS_SUFFIX = join("adapters", "pstack", "skills");
  * this file's directory). Returns undefined when no ancestor holds it —
  * callers then report blocked, never fall back to a home-dir path.
  */
-export function resolveVendoredSkillsDir(startDir: string = dirname(new URL(import.meta.url).pathname)): string | undefined {
+export function resolveVendoredSkillsDir(
+	startDir: string = dirname(new URL(import.meta.url).pathname),
+): string | undefined {
 	let dir = startDir;
 	for (;;) {
 		const candidate = join(dir, VENDORED_SKILLS_SUFFIX);
@@ -169,7 +171,8 @@ export function createPool(opts: PoolOptions = {}): CreatePoolResult | CreatePoo
 	}
 	const size = clampSize(opts.size, floor, ceiling);
 	const stages = opts.stages ?? STAGE_ORDER;
-	const maxAttempts = opts.maxAttempts && opts.maxAttempts > 0 ? Math.floor(opts.maxAttempts) : MAX_TASK_ATTEMPTS;
+	const maxAttempts =
+		opts.maxAttempts && opts.maxAttempts > 0 ? Math.floor(opts.maxAttempts) : MAX_TASK_ATTEMPTS;
 	const workers: PoolWorker[] = [];
 	for (let id = 0; id < size; id++) {
 		const stage = stages[id % stages.length] ?? "execute";

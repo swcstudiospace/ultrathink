@@ -436,7 +436,9 @@ export function planLanes(briefs: readonly string[], opts: PlanLanesOptions): La
 		opts.potetoSkillDir ??
 		(opts.pstack?.skillsDir ? join(opts.pstack.skillsDir, "poteto-mode") : undefined);
 	const potetoPool =
-		potetoOptIn && potetoDir ? createPool({ skillsDir: dirname(potetoDir), size: briefs.length }) : undefined;
+		potetoOptIn && potetoDir
+			? createPool({ skillsDir: dirname(potetoDir), size: briefs.length })
+			: undefined;
 	// The pool behind the poteto path: each opted-in lane takes its worker's stage skill
 	// from the parent skills tree. A blocked pool fails open to the poteto dir for every lane.
 	const potetoAvailable = potetoPool && potetoPool.ok ? potetoPool.availableSkills : undefined;

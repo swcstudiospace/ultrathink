@@ -60,7 +60,6 @@ import {
 	pidAlive,
 	planLanes,
 	type PlanLanesOptions,
-
 	hasPotetoFirstLine,
 	POTETO_MODE_ENV,
 	prependPotetoKickoff,
@@ -538,7 +537,9 @@ describe("planLanes", () => {
 		expect(lane!.argv.at(-1)).toBe(lane!.laneBrief);
 		const once = prependPotetoKickoff("build it", dir);
 		expect(prependPotetoKickoff(once, dir)).toBe(once);
-		expect(once.split("\n").filter((line) => line.includes("worker.md before anything else")).length).toBe(1);
+		expect(
+			once.split("\n").filter((line) => line.includes("worker.md before anything else")).length,
+		).toBe(1);
 	});
 
 	test("poteto env opts in and derives the skill dir from pstack, ahead of the Graph ID line", () => {
@@ -547,14 +548,24 @@ describe("planLanes", () => {
 			graphId: GRAPH,
 			pstack: { skillsDir: "/cache/skills" },
 		});
-		expect(lane!.laneBrief.split("\n")[0]).toBe("Read /cache/skills/poteto-mode/worker.md before anything else.");
-		expect(lane!.laneBrief).toContain("Graph ID: " + GRAPH);
+		expect(lane!.laneBrief.split("\n")[0]).toBe(
+			"Read /cache/skills/poteto-mode/worker.md before anything else.",
+		);
+		expect(lane!.laneBrief).toContain(`Graph ID: ${GRAPH}`);
 		expect(lane!.laneBrief).toContain("/cache/skills/poteto-mode/SKILL.md");
 	});
 
 	test("poteto opt-in builds the pool: the lane skill comes from the parent skills tree", () => {
 		const skillsDir = tmp("teams-poteto-pool-");
-		for (const name of ["how", "architect", "arena", "tdd", "interrogate", "no-comments", "poteto-mode"]) {
+		for (const name of [
+			"how",
+			"architect",
+			"arena",
+			"tdd",
+			"interrogate",
+			"no-comments",
+			"poteto-mode",
+		]) {
 			mkdirSync(join(skillsDir, name), { recursive: true });
 			writeFileSync(join(skillsDir, name, "SKILL.md"), `# ${name}\n`);
 		}
@@ -564,7 +575,9 @@ describe("planLanes", () => {
 			potetoSkillDir: join(skillsDir, "poteto-mode"),
 		});
 		// Lane 1 rotates to the discuss stage, not the poteto dir.
-		expect(lane!.laneBrief.split("\n")[0]).toBe(`Read ${skillsDir}/how/worker.md before anything else.`);
+		expect(lane!.laneBrief.split("\n")[0]).toBe(
+			`Read ${skillsDir}/how/worker.md before anything else.`,
+		);
 		expect(lane!.laneBrief).toContain(`${skillsDir}/how/SKILL.md`);
 		expect(lane!.laneBrief).toContain("build it");
 		expect(lane!.argv.at(-1)).toBe(lane!.laneBrief);
@@ -585,7 +598,15 @@ describe("planLanes", () => {
 
 	test("poteto lanes take one skill per stage from STAGE_SKILLS", () => {
 		const skillsDir = tmp("teams-poteto-stages-");
-		for (const name of ["how", "architect", "arena", "tdd", "interrogate", "no-comments", "poteto-mode"]) {
+		for (const name of [
+			"how",
+			"architect",
+			"arena",
+			"tdd",
+			"interrogate",
+			"no-comments",
+			"poteto-mode",
+		]) {
 			mkdirSync(join(skillsDir, name), { recursive: true });
 			writeFileSync(join(skillsDir, name, "SKILL.md"), `# ${name}\n`);
 		}
@@ -596,7 +617,9 @@ describe("planLanes", () => {
 		});
 		const stages = ["discuss", "plan", "execute", "review"] as const;
 		expect(plans.map((lane) => lane.laneBrief.split("\n")[0])).toEqual(
-			stages.map((stage) => `Read ${skillsDir}/${STAGE_SKILLS[stage][0]!}/worker.md before anything else.`),
+			stages.map(
+				(stage) => `Read ${skillsDir}/${STAGE_SKILLS[stage][0]!}/worker.md before anything else.`,
+			),
 		);
 	});
 
