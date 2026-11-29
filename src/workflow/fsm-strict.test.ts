@@ -121,4 +121,68 @@ describe("fsm-strict", () => {
 			expect(thrown).not.toBeInstanceOf(InvalidTransitionError);
 		}
 	});
+
+	describe("mutation-killing: corrupt-state identity is exact", () => {
+		test("unknown string state yields corrupt-state with the exact state id, not a generic refusal", () => {
+			let thrown: unknown;
+			try {
+				assertTransition("NOPE", "abort");
+			} catch (error) {
+				thrown = error;
+			}
+			expect(thrown).toBeInstanceOf(PhaseLoopCorruptError);
+			expect((thrown as PhaseLoopCorruptError).quarantinedAs).toBe("fsm-strict:corrupt-state:NOPE");
+			expect((thrown as PhaseLoopCorruptError).runtimeId).toBe("unknown");
+		});
+
+		test("gateTransition on unknown state names the corrupt state and the runtime", () => {
+			let thrown: unknown;
+			try {
+				gateTransition(carrier(), "NOPE", "abort");
+			} catch (error) {
+				thrown = error;
+			}
+			expect(thrown).toBeInstanceOf(PhaseLoopCorruptError);
+			expect((thrown as PhaseLoopCorruptError).quarantinedAs).toBe("fsm-strict:corrupt-state:NOPE");
+			expect((thrown as PhaseLoopCorruptError).runtimeId).toBe("test-loop");
+		});
+
+		test("missing carrier runtimeId degrades to unknown, never undefined", () => {
+			const { runtimeId: _dropped, ...rest } = carrier();
+			expect(_dropped).toBe("test-loop");
+			let thrown: unknown;
+			try {
+				gateTransition(rest as ReturnType<typeof carrier>, "NOPE", "abort");
+			} catch (error) {
+				thrown = error;
+			}
+			expect(thrown).toBeInstanceOf(PhaseLoopCorruptError);
+			expect((thrown as PhaseLoopCorruptError).runtimeId).toBe("unknown");
+		});
+
+		test("non-string carrier runtimeId degrades to unknown, never leaks the value", () => {
+			const bad = { ...carrier(), runtimeId: 42 as unknown as string };
+			let thrown: unknown;
+			try {
+				gateTransition(bad, "NOPE", "abort");
+			} catch (error) {
+				thrown = error;
+			}
+			expect(thrown).toBeInstanceOf(PhaseLoopCorruptError);
+			expect((thrown as PhaseLoopCorruptError).runtimeId).toBe("unknown");
+			expect(String((thrown as Error).message)).not.toContain("42");
+		});
+
+		test("empty-string carrier runtimeId degrades to unknown", () => {
+			const bad = { ...carrier(), runtimeId: "" };
+			let thrown: unknown;
+			try {
+				gateTransition(bad, "NOPE", "abort");
+			} catch (error) {
+				thrown = error;
+			}
+			expect(thrown).toBeInstanceOf(PhaseLoopCorruptError);
+			expect((thrown as PhaseLoopCorruptError).runtimeId).toBe("unknown");
+		});
+	});
 });
