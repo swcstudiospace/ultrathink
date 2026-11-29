@@ -99,7 +99,8 @@ function validateCall(
 	if (target !== root && !target.startsWith(root + sep)) return "skillPath escapes skills dir";
 	const file = target.endsWith(`${sep}SKILL.md`) ? target : join(target, "SKILL.md");
 	if (!isSkillFile(file)) return "SKILL.md missing";
-	if (typeof call.prompt !== "string" || call.prompt.trim() === "") return "prompt must be non-empty";
+	if (typeof call.prompt !== "string" || call.prompt.trim() === "")
+		return "prompt must be non-empty";
 	if (!hasKickoffFirstLine(call.prompt)) return "prompt missing poteto kickoff first line";
 	return undefined;
 }
@@ -179,7 +180,6 @@ export function createOmpAdapter(deps: OmpAdapterDeps = {}): OmpAdapter {
 			const t = timer as unknown as { unref?: () => void };
 			if (typeof t.unref === "function") t.unref();
 			void work.finally(() => clearTimeout(timer));
-
 
 			try {
 				return await Promise.race([work, expiry]);

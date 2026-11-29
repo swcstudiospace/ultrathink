@@ -12,7 +12,9 @@ import {
 } from "./omp-adapter.ts";
 import type { OmpAdapterCall, OmpAdapterRunner } from "./omp-adapter.ts";
 
-const noSleep = async (): Promise<void> => {};
+const noSleep = async (): Promise<void> => {
+	return undefined;
+};
 const noJitter = (): number => 0;
 const frozenNow = (): number => 0;
 
@@ -226,7 +228,7 @@ describe("omp sidecar adapter", () => {
 			const adapter = createOmpAdapter({
 				skillsDir: tree.dir,
 				run: async () => {
-					throw new Error(`provider says no ${secret} ` + "x".repeat(1000));
+					throw new Error(`provider says no ${secret} ${"x".repeat(1000)}`);
 				},
 				sleep: noSleep,
 				random: noJitter,

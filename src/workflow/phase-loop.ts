@@ -207,26 +207,26 @@ interface GraphTransitionOptions {
 	commit: (pointer: GraphStatePtr) => boolean;
 }
 
- /** One transition attempt as recorded for audit. Timestamps are caller-supplied, so the pure decision stays I/O- and clock-free. */
- interface TransitionRecord {
- 	/** Caller-supplied ISO 8601 timestamp of the attempt. */
- 	at: string;
- 	from: PhaseLifecycle;
- 	event: string;
- 	to: PhaseLifecycle;
- 	accepted: boolean;
- 	refusals: readonly string[];
- 	/** Monotonic sequence within the loop, assigned when the record is appended. Absent on legacy records. */
- 	seq?: number;
- 	/** Where the attempt originated, when the caller supplied it. */
- 	source?: TransitionSource;
- 	/** Caller-supplied correlation id, when supplied. */
- 	traceId?: string;
- 	/** Refusal reasons as codes, on refused records recorded via `recordRefusals`. Absent on accepted and legacy records. */
- 	refusalCodes?: readonly string[];
+/** One transition attempt as recorded for audit. Timestamps are caller-supplied, so the pure decision stays I/O- and clock-free. */
+interface TransitionRecord {
+	/** Caller-supplied ISO 8601 timestamp of the attempt. */
+	at: string;
+	from: PhaseLifecycle;
+	event: string;
+	to: PhaseLifecycle;
+	accepted: boolean;
+	refusals: readonly string[];
+	/** Monotonic sequence within the loop, assigned when the record is appended. Absent on legacy records. */
+	seq?: number;
+	/** Where the attempt originated, when the caller supplied it. */
+	source?: TransitionSource;
+	/** Caller-supplied correlation id, when supplied. */
+	traceId?: string;
+	/** Refusal reasons as codes, on refused records recorded via `recordRefusals`. Absent on accepted and legacy records. */
+	refusalCodes?: readonly string[];
 	/** Snapshot pointer, present only on accepted transitions whose joint loop⇔graph-store commit succeeded. Absent on skew, refusals, and legacy records. */
 	graphPtr?: GraphStatePtr;
- }
+}
 
 /** Error kinds that new, throwing APIs distinguish. Existing gated APIs keep returning `GateOutcome` for compatibility. */
 export type FsmErrorKind = "rejection" | "guard" | "transient" | "unrecoverable";

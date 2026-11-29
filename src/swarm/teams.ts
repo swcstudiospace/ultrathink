@@ -461,7 +461,9 @@ export function planLanes(briefs: readonly string[], opts: PlanLanesOptions): La
 			const worker = workers[index % workers.length];
 			const skill = worker ? selectSkillForStage(worker.stage, available) : null;
 			if (!worker || !skill) {
-				throw new Error(`poteto lane refused: no pstack skill for stage ${worker?.stage ?? "unknown"}`);
+				throw new Error(
+					`poteto lane refused: no pstack skill for stage ${worker?.stage ?? "unknown"}`,
+				);
 			}
 			hooked = prependPotetoKickoff(bound, join(dirname(potetoDir), skill));
 		}
