@@ -12,8 +12,8 @@ import type { PhaseLoopState } from "./phase-loop.ts";
  *
  * The FSM record is the sole writer of lifecycle truth; these fragments are a
  * generated projection. Same record + same `generatedAt` always yields
- * byte-identical output. `correlationId` is a `null` stub (Phase 4 fills it)
- * and is part of the canonical bytes, not an afterthought.
+ * byte-identical output. `correlationId` is the effective id (explicit option
+ * wins, else the record's field, else `null`) and is part of the canonical bytes.
  */
 
 /** Canonical GSD phase order. A record's `phaseOrder` is a prefix of this list. */
@@ -25,7 +25,7 @@ interface ProjectionStamp {
 	transitionSeq: number;
 	checksum: string;
 	generatedAt: string;
-	correlationId: null;
+	correlationId: string | null;
 }
 
 /** Output of projecting one record. */
@@ -41,6 +41,11 @@ export interface ProjectionResult {
 export interface ProjectOptions {
 	/** Caller-supplied timestamp. Defaults to now; pass a fixed value for byte-identical replays. */
 	generatedAt?: string;
+	/**
+	 * Explicit correlation id for this render. Wins over the record's field;
+	 * defaults to the record's field, else null (byte-identical to the old stub output).
+	 */
+	correlationId?: string | null;
 }
 
 /** Derives the transition sequence for a record: explicit field wins, else the ring's max seq, else 0. */
@@ -97,12 +102,16 @@ export function canonicalize(value: unknown): string {
 	return "null";
 }
 
-/** Canonical payload bound by the checksum. `correlationId: null` is always present. */
-export function projectionCanonicalJson(record: PhaseLoopState, generatedAt: string): string {
+/** Canonical payload bound by the checksum. `correlationId` is the effective id: the explicit param wins, else the record's field, else null. */
+export function projectionCanonicalJson(
+	record: PhaseLoopState,
+	generatedAt: string,
+	correlationId?: string | null,
+): string {
 	const seq = transitionSeqOf(record);
 	return canonicalize({
 		closedBy: record.closedBy ?? null,
-		correlationId: null,
+		correlationId: correlationId ?? record.correlationId ?? null,
 		counts: {
 			executeStarts: record.executeStarts,
 			humanItems: record.humanItems.length,
@@ -125,7 +134,7 @@ function stampComment(stamp: ProjectionStamp): string {
 	return (
 		`<!-- ultrathink-projection runtimeId=${JSON.stringify(stamp.runtimeId)} ` +
 		`transitionSeq=${stamp.transitionSeq} checksum=${JSON.stringify(stamp.checksum)} ` +
-		`generatedAt=${JSON.stringify(stamp.generatedAt)} correlationId=null -->`
+		`generatedAt=${JSON.stringify(stamp.generatedAt)} correlationId=${JSON.stringify(stamp.correlationId)} -->`
 	);
 }
 
@@ -140,12 +149,13 @@ export function projectPhaseLoop(
 	options: ProjectOptions = {},
 ): ProjectionResult {
 	const generatedAt = options.generatedAt ?? new Date().toISOString();
+	const correlationId = options.correlationId ?? record.correlationId ?? null;
 	const transitionSeq = transitionSeqOf(record);
-	const canonicalJson = projectionCanonicalJson(record, generatedAt);
+	const canonicalJson = projectionCanonicalJson(record, generatedAt, correlationId);
 	const checksum = checksumOfCanonical(canonicalJson);
 	const stamp: ProjectionStamp = {
 		checksum,
-		correlationId: null,
+		correlationId,
 		generatedAt,
 		runtimeId: record.runtimeId,
 		transitionSeq,
@@ -161,7 +171,7 @@ export function projectPhaseLoop(
 		"",
 		`- checksum: \`${checksum}\``,
 		`- generated at: ${generatedAt}`,
-		`- correlationId: null (stub; Phase 4 fills it)`,
+		`- correlationId: ${correlationId === null ? "null (stub; Phase 4 fills it)" : correlationId}`,
 		`- phases recorded: ${recordedList}`,
 		`- graph: ${record.graphId ?? "(none)"}`,
 		`- closed: ${record.closedBy ? `${record.closedBy.kind}:${record.closedBy.recordId}` : "(open)"}`,
@@ -184,10 +194,13 @@ export function projectPhaseLoop(
 /** Recomputes the checksum over the record and compares it to the result. */
 export function verifyProjection(record: PhaseLoopState, result: ProjectionResult): boolean {
 	if (result.checksum !== result.stamp.checksum) return false;
-	if (result.stamp.correlationId !== null) return false;
 	if (result.stamp.runtimeId !== record.runtimeId) return false;
 	if (result.stamp.transitionSeq !== transitionSeqOf(record)) return false;
-	const expected = projectionCanonicalJson(record, result.stamp.generatedAt);
+	const expected = projectionCanonicalJson(
+		record,
+		result.stamp.generatedAt,
+		result.stamp.correlationId,
+	);
 	if (expected !== result.canonicalJson) return false;
 	return checksumOfCanonical(expected) === result.checksum;
 }

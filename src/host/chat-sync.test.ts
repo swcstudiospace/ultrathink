@@ -201,3 +201,25 @@ describe("onChatCancel -> handoff file", () => {
 		expect(consumeChatSyncNoDrop(path)).toBeNull();
 	});
 });
+
+describe("onChatCancel program correlation id (Phase 4)", () => {
+	const CORR = "corr_0abcdef12_3x7q";
+
+	test("a cancel with an id round-trips the stamp through the file", () => {
+		const path = join(handoffDir(), "handoff.jsonl");
+		const entry = onChatCancel(path, { wave_id: "w1", node_id: "n1", correlationId: CORR });
+		expect(entry.correlationId).toBe(CORR);
+		expect(consumeChatSyncNoDrop(path)).toEqual([entry]);
+	});
+
+	test("a cancel without an id writes no stamp, and a malformed id is dropped", () => {
+		const plain = join(handoffDir(), "plain.jsonl");
+		expect(onChatCancel(plain, { wave_id: "w1", node_id: "n1" }).correlationId).toBeUndefined();
+		expect(
+			onChatCancel(plain, { wave_id: "w2", node_id: "n2", correlationId: "nope" }).correlationId,
+		).toBeUndefined();
+		for (const entry of consumeChatSyncNoDrop(plain) ?? []) {
+			expect(entry.correlationId).toBeUndefined();
+		}
+	});
+});

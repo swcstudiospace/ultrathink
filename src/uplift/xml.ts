@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (C) 2026 SWC Studio
+import { isCorrelationId } from "../workflow/correlation.ts";
 import { stripXmlInvalid } from "../resilience/limits.ts";
 import { ROOT_TAGS } from "../types.ts";
 
@@ -111,7 +111,7 @@ function removeOriginal(xml: string): string {
 }
 
 /** Replaces any model-written ORIGINAL with the escaped verbatim user text, inserted as the first child of the root. */
-export function ensureOriginal(xml: string, original: string): string {
+export function ensureOriginal(xml: string, original: string, correlationId?: string): string {
 	const trimmed = removeOriginal(xml.trim());
 
 	const open = trimmed.match(ROOT_OPEN_RE);
@@ -120,13 +120,19 @@ export function ensureOriginal(xml: string, original: string): string {
 	const tag = open[1]!;
 	const inner = open[2] ?? "";
 	const originalEl = `<ORIGINAL>${escapeXml(original)}</ORIGINAL>`;
+	// Mint-once: a root that already carries the stamp keeps it; an invalid id stamps nothing.
+	const corrAttr =
+		isCorrelationId(correlationId) && !/\scorr="[^"]*"/.test(inner)
+			? ` corr="${correlationId}"`
+			: "";
 
 	if (inner.trimEnd().endsWith("/")) {
 		const attrs = inner.replace(/\/\s*$/, "");
-		return `<${tag}${attrs}>${originalEl}</${tag}>`;
+		return `<${tag}${attrs}${corrAttr}>${originalEl}</${tag}>`;
 	}
 
-	return `${open[0]}\n${originalEl}\n${trimmed.slice(open[0].length)}`;
+	const stamped = open[0].endsWith(">") ? `${open[0].slice(0, -1)}${corrAttr}>` : open[0];
+	return `${stamped}\n${originalEl}\n${trimmed.slice(open[0].length)}`;
 }
 
 /** Why a reply was refused: an unclosed known root (cut off), no usable known root, or a closed root short of children. */
@@ -139,7 +145,7 @@ export type UpliftCheck =
  * Accepts only a complete uplift: a closed root named in ROOT_TAGS carrying every required child. Everything before the
  * opener (prose, fences, declarations, thinking) and after the closer is dropped. A refusal says why.
  */
-export function checkUpliftXml(raw: string, original: string): UpliftCheck {
+export function checkUpliftXml(raw: string, original: string, correlationId?: string): UpliftCheck {
 	const stripped = stripFences(stripInvalid(raw));
 	const root = findRootOpen(stripped);
 	if (!root) return { ok: false, reason: "no_root" };
@@ -154,11 +160,18 @@ export function checkUpliftXml(raw: string, original: string): UpliftCheck {
 		(alternatives) => !alternatives.some((name) => hasElement(lowerInner, name)),
 	).map((alternatives) => alternatives[0]!);
 	if (missing.length > 0) return { ok: false, reason: "missing_child", missing };
-	return { ok: true, xml: ensureOriginal(stripped.slice(root.index, closeEnd), original) };
+	return {
+		ok: true,
+		xml: ensureOriginal(stripped.slice(root.index, closeEnd), original, correlationId),
+	};
 }
 
 /** The accepted uplift XML, or null for any refusal (see `checkUpliftXml` for the reason). */
-export function sanitizeUpliftXml(raw: string, original: string): string | null {
-	const checked = checkUpliftXml(raw, original);
+export function sanitizeUpliftXml(
+	raw: string,
+	original: string,
+	correlationId?: string,
+): string | null {
+	const checked = checkUpliftXml(raw, original, correlationId);
 	return checked.ok ? checked.xml : null;
 }

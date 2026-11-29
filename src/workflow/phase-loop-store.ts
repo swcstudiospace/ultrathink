@@ -158,6 +158,7 @@ const RECORD_KEYS: Record<string, true> = {
 	cleanedUpBy: true,
 	cleanedUpReason: true,
 	graphId: true,
+	correlationId: true,
 	checkpoint: true,
 };
 function isCount(value: unknown): value is number {
@@ -441,6 +442,8 @@ function isPhaseLoopRecord(value: unknown): value is StoredRecord {
 		(row.cleanedUpReason === undefined || typeof row.cleanedUpReason === "string") &&
 		(row.graphId === undefined ||
 			(typeof row.graphId === "string" && (row.graphId as string).trim() !== "")) &&
+		(row.correlationId === undefined ||
+			(typeof row.correlationId === "string" && (row.correlationId as string).trim() !== "")) &&
 		isTransitionConsistency(row)
 	);
 }

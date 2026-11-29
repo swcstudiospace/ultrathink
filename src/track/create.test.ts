@@ -4,7 +4,13 @@ import { describe, expect, test } from "bun:test";
 import type { ProgressEvent } from "../host/progress.ts";
 import { FIELD_CAPS } from "../resilience/limits.ts";
 import type { ThoughtGraph } from "../think/types.ts";
-import { createTracking, stepKey, type CreateTrackingDeps, type ToolCaller } from "./create.ts";
+import {
+	createTracking,
+	footer,
+	stepKey,
+	type CreateTrackingDeps,
+	type ToolCaller,
+} from "./create.ts";
 import type { TrackingRefs, TrackPlan } from "./types.ts";
 import { type Call, failure, statefulLinear, statefulNotion } from "./test.helpers.ts";
 
@@ -117,7 +123,9 @@ function fakeNotion(opts: { rows?: unknown[] } = {}): ToolCaller & { calls: Call
 	};
 }
 
-function deps(over: Partial<CreateTrackingDeps>): CreateTrackingDeps {
+function deps(
+	over: Partial<CreateTrackingDeps> & { credentialErrors?: { linear?: string; notion?: string } },
+): CreateTrackingDeps {
 	return {
 		linearTeam: "Acme Engineering",
 		notionDataSource: "ds-uuid",
@@ -493,7 +501,7 @@ describe("createTracking", () => {
 		const refs = await tracking;
 		expect(refs.status).toBe("partial");
 		expect(refs.linear.nodes.n1?.identifier).toBe("ENG-1");
-		expect(refs.errors.some((error) => error.includes("budget exhausted"))).toBe(true);
+		expect(refs.errors.some((error: string) => error.includes("budget exhausted"))).toBe(true);
 	});
 
 	test("budgetMs 0 means no limit: a slow client still completes every row without a budget error", async () => {
@@ -800,7 +808,7 @@ describe("createTracking", () => {
 			undefined,
 			deps({ linear: failing, notion: fakeNotion() }),
 		);
-		expect(first.errors.some((error) => error.includes("dependency missing"))).toBe(false);
+		expect(first.errors.some((error: string) => error.includes("dependency missing"))).toBe(false);
 		expect(first.linear.nodes.n2).toBeUndefined();
 		const n3 = failing.calls.find((call) => call.args.title === "[n3] Review");
 		expect(n3?.args.blockedBy).toEqual([first.linear.nodes.n1?.identifier]);
@@ -1004,8 +1012,8 @@ describe("createTracking retry and breaker (TRK-02)", () => {
 			deps({ linear, notion, concurrency: 1 }),
 		);
 		expect(linear.calls.filter((call) => call.name === "save_issue")).toHaveLength(1);
-		expect(refs.errors.filter((error) => error.startsWith("linear"))).toHaveLength(2);
-		expect(refs.errors.some((error) => error.includes("breaker"))).toBe(true);
+		expect(refs.errors.filter((error: string) => error.startsWith("linear"))).toHaveLength(2);
+		expect(refs.errors.some((error: string) => error.includes("breaker"))).toBe(true);
 		expect(Object.keys(refs.notion.nodes)).toHaveLength(4);
 		expect(refs.notion.taskUrl).toBeDefined();
 	});
@@ -1062,7 +1070,7 @@ describe("createTracking retry and breaker (TRK-02)", () => {
 		).toBe(true);
 		expect(refs.errors).toContain("linear n2.1: parent missing");
 		expect(refs.errors).toContain("linear n3: blockedBy n2 omitted (dependency not created)");
-		expect(refs.errors.some((error) => error.includes("dependency missing"))).toBe(false);
+		expect(refs.errors.some((error: string) => error.includes("dependency missing"))).toBe(false);
 	});
 });
 
@@ -1179,7 +1187,7 @@ describe("createTracking adoption and credential errors", () => {
 		};
 		const notion = fakeNotion();
 		const refs = await createTracking(makePlan(), GRAPH, shell(), deps({ linear, notion }));
-		expect(refs.errors.some((error) => error.startsWith("linear adopt:"))).toBe(true);
+		expect(refs.errors.some((error: string) => error.startsWith("linear adopt:"))).toBe(true);
 		expect(linear.calls.filter((call) => call.name === "save_issue")).toEqual([]);
 		// Notion's own adoption worked, so its rows are still created.
 		expect(Object.keys(refs.notion.nodes)).toHaveLength(3);
@@ -1203,7 +1211,7 @@ describe("createTracking adoption and credential errors", () => {
 			shell(),
 			deps({ linear: fakeLinear(), notion }),
 		);
-		expect(refs.errors.some((error) => error.startsWith("notion adopt:"))).toBe(true);
+		expect(refs.errors.some((error: string) => error.startsWith("notion adopt:"))).toBe(true);
 		expect(notion.calls.filter((call) => call.name === "notion-create-pages")).toEqual([]);
 		expect(Object.keys(refs.linear.nodes)).toHaveLength(3);
 	});
@@ -1421,7 +1429,9 @@ describe("createTracking lost replies (greptile r1 #2)", () => {
 		expect(refs.linear.nodes.r1).toBeUndefined();
 		expect(refs.linear.nodes.r2).toBeDefined();
 		expect(
-			refs.errors.some((error) => error.startsWith("linear r1:") && error.includes("read-back")),
+			refs.errors.some(
+				(error: string) => error.startsWith("linear r1:") && error.includes("read-back"),
+			),
 		).toBe(true);
 		expect(refs.status).toBe("partial");
 	});
@@ -1474,7 +1484,9 @@ describe("createTracking lost replies (greptile r1 #2)", () => {
 		expect(notion.calls.filter((call) => call.name === "notion-create-pages")).toHaveLength(1);
 		expect(refs.notion.taskUrl).toBeUndefined();
 		expect(
-			refs.errors.some((error) => error.startsWith("notion task:") && error.includes("read-back")),
+			refs.errors.some(
+				(error: string) => error.startsWith("notion task:") && error.includes("read-back"),
+			),
 		).toBe(true);
 	});
 });
@@ -1697,7 +1709,7 @@ describe("createTracking missing links are repaired (greptile r1 #12)", () => {
 		expect(second.linear.nodes.n2).toBeDefined();
 		expect(second.pendingLinks).toEqual({ n3: ["n2"] });
 		expect(second.status).toBe("partial");
-		expect(second.errors.some((error) => error.startsWith("linear n3"))).toBe(true);
+		expect(second.errors.some((error: string) => error.startsWith("linear n3"))).toBe(true);
 		linkDown = false;
 		const third = await run(second);
 		expect(third.pendingLinks).toBeUndefined();
@@ -2072,7 +2084,7 @@ describe("createTracking provider branches are independent (greptile r5 #0)", ()
 		const refs = await tracking;
 		expect(notion.rows).toHaveLength(10);
 		expect(Object.keys(refs.notion.nodes).sort()).toEqual(["n1", "n2", "n3"]);
-		expect(refs.errors.some((error) => error.startsWith("linear adopt:"))).toBe(true);
+		expect(refs.errors.some((error: string) => error.startsWith("linear adopt:"))).toBe(true);
 		expect(Object.keys(refs.linear.nodes)).toEqual([]);
 	});
 });
@@ -2129,7 +2141,180 @@ describe("createTracking Linear read-back pages (R4-A-13)", () => {
 		expect(calls.filter((call) => call.name === "save_issue")).toHaveLength(1);
 		expect(refs.linear.nodes.r1).toBeUndefined();
 		expect(
-			refs.errors.some((error) => error.startsWith("linear r1:") && error.includes("read-back")),
+			refs.errors.some(
+				(error: string) => error.startsWith("linear r1:") && error.includes("read-back"),
+			),
 		).toBe(true);
+	});
+});
+
+describe("program correlation id stamping (Phase 4)", () => {
+	const CORR = "corr_0abcdef12_3x7q";
+
+	test("footer without an id is the old footer byte-identical", () => {
+		expect(footer("g-1", "n1")).toBe("ultrathink graph g-1 · node n1");
+		expect(footer("g-1", "n1", 2)).toBe("ultrathink graph g-1 · node n1 · step 2");
+		expect(footer("g-1", "n1", undefined, "")).toBe("ultrathink graph g-1 · node n1");
+		expect(footer("g-1", "n1", 2, undefined)).toBe("ultrathink graph g-1 · node n1 · step 2");
+	});
+
+	test("footer with an id appends the corr stamp", () => {
+		expect(footer("g-1", "n1", undefined, CORR)).toBe(
+			`ultrathink graph g-1 · node n1 · corr ${CORR}`,
+		);
+		expect(footer("g-1", "n1", 2, CORR)).toBe(
+			`ultrathink graph g-1 · node n1 · step 2 · corr ${CORR}`,
+		);
+	});
+
+	test("Linear descriptions carry the stamp when configured and not otherwise", async () => {
+		const stampedLinear = fakeLinear();
+		await createTracking(
+			makePlan(),
+			GRAPH,
+			undefined,
+			deps({ linear: stampedLinear, notion: fakeNotion(), correlationId: CORR }),
+		);
+		const node = stampedLinear.calls.find((call) => call.args.title === "[n1] Understand");
+		expect(String(node?.args.description)).toEndWith(
+			`ultrathink graph g-1 · node n1 · corr ${CORR}`,
+		);
+		const sub = stampedLinear.calls.find((call) => call.args.title === "Build — Step 2: s");
+		expect(String(sub?.args.description)).toEndWith(
+			`ultrathink graph g-1 · node n2 · step 2 · corr ${CORR}`,
+		);
+
+		const plainLinear = fakeLinear();
+		await createTracking(
+			makePlan(),
+			GRAPH,
+			undefined,
+			deps({ linear: plainLinear, notion: fakeNotion() }),
+		);
+		const plain = plainLinear.calls.find((call) => call.args.title === "[n1] Understand");
+		expect(String(plain?.args.description)).toEndWith("ultrathink graph g-1 · node n1");
+		expect(String(plain?.args.description)).not.toContain("corr");
+	});
+
+	test("Notion Description/Thought carry corr:<id> after capping, and nothing when unconfigured", async () => {
+		// The shared fake's schema omits Description, so this test's fake advertises the full
+		// writable set: the stamp path is the same `props()` filter production schemas go through.
+		const withDescription = (): ToolCaller & { calls: Call[] } => {
+			const inner = fakeNotion();
+			return {
+				calls: inner.calls,
+				async call(name, args, signal) {
+					if (name === "notion-fetch") {
+						const props = [
+							"Item",
+							"Level",
+							"Graph ID",
+							"Parent Item",
+							"Linear URL",
+							"Issue ID",
+							"Step",
+							"Thought",
+							"Description",
+						];
+						return `<data-source>${JSON.stringify({ schema: Object.fromEntries(props.map((p) => [p, { type: "text" }])) })}</data-source>`;
+					}
+					return inner.call(name, args, signal);
+				},
+			};
+		};
+		const stampedNotion = withDescription();
+		await createTracking(
+			makePlan(),
+			GRAPH,
+			undefined,
+			deps({ linear: fakeLinear(), notion: stampedNotion, correlationId: CORR }),
+		);
+		const pages = stampedNotion.calls
+			.filter((call) => call.name === "notion-create-pages")
+			.flatMap((call) => call.args.pages as Array<{ properties: Record<string, unknown> }>);
+		const task = pages.find((page) => page.properties.Level === "Task");
+		expect(String(task?.properties.Description)).toEndWith(` corr:${CORR}`);
+		const node = pages.find(
+			(page) =>
+				page.properties.Level === "Issue" && String(page.properties.Item).startsWith("[n1]"),
+		);
+		expect(String(node?.properties.Thought)).toEndWith(` corr:${CORR}`);
+		const step = pages.find((page) => page.properties.Level === "Sub-Issue");
+		expect(String(step?.properties.Thought)).toEndWith(` corr:${CORR}`);
+
+		const plainNotion = fakeNotion();
+		await createTracking(
+			makePlan(),
+			GRAPH,
+			undefined,
+			deps({ linear: fakeLinear(), notion: plainNotion }),
+		);
+		const plainPages = plainNotion.calls
+			.filter((call) => call.name === "notion-create-pages")
+			.flatMap((call) => call.args.pages as Array<{ properties: Record<string, unknown> }>);
+		for (const page of plainPages) {
+			for (const value of Object.values(page.properties)) {
+				if (typeof value === "string") expect(value).not.toContain("corr");
+			}
+		}
+	});
+
+	test("a stamped row is adopted by its footer on re-run, with the old query unchanged", async () => {
+		const listed = () => [
+			{
+				identifier: "ENG-90",
+				url: "https://linear.app/org/issue/ENG-90/x",
+				title: "[n1] Understand",
+				description: `d\n\nultrathink graph g-1 · node n1 · corr ${CORR}`,
+			},
+			{
+				identifier: "ENG-91",
+				url: "https://linear.app/org/issue/ENG-91/x",
+				title: "Understand — Step 2: s",
+				description: `d\n\nultrathink graph g-1 · node n1 · step 2 · corr ${CORR}`,
+			},
+		];
+		const existing: TrackingRefs = {
+			graphId: "g-1",
+			status: "failed",
+			linearTeam: "Acme Engineering",
+			linear: { nodes: {}, steps: {} },
+			notion: { nodes: {}, steps: {} },
+			errors: [],
+			updatedAt: 0,
+		};
+		const linear = fakeLinear({ listed });
+		const refs = await createTracking(
+			makePlan(),
+			GRAPH,
+			existing,
+			deps({ linear, notion: fakeNotion(), correlationId: CORR }),
+		);
+		expect(refs.linear.nodes.n1?.identifier).toBe("ENG-90");
+		expect(refs.linear.steps[stepKey("n1", 2)]?.identifier).toBe("ENG-91");
+		expect(linear.calls[0]?.args).toEqual({ query: "ultrathink graph g-1", limit: 250 });
+	});
+
+	test("a malformed correlationId stamps nothing", async () => {
+		const linear = fakeLinear();
+		const notion = fakeNotion();
+		await createTracking(
+			makePlan(),
+			GRAPH,
+			undefined,
+			deps({ linear, notion, correlationId: "not-a-corr-id" }),
+		);
+		const created = linear.calls.filter((call) => call.name === "save_issue");
+		expect(created.length).toBeGreaterThan(0);
+		for (const call of created) expect(String(call.args.description)).not.toContain("corr");
+		const pages = notion.calls
+			.filter((call) => call.name === "notion-create-pages")
+			.flatMap((call) => call.args.pages as Array<{ properties: Record<string, unknown> }>);
+		expect(pages.length).toBeGreaterThan(0);
+		for (const page of pages) {
+			for (const value of Object.values(page.properties)) {
+				if (typeof value === "string") expect(value).not.toContain("corr");
+			}
+		}
 	});
 });

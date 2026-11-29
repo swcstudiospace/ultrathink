@@ -301,6 +301,34 @@ describe("file phase loop store", () => {
 		expect(fileStore(stateDir).load("claude")).toEqual({ status: "found", record: STATE });
 	});
 
+	test("a record with a correlationId round trips", () => {
+		const record: PhaseLoopRecord = { ...STATE, correlationId: "corr_m3k7qx9a1_2b8f" };
+		fileStore(stateDir).save("claude", record);
+		expect(fileStore(stateDir).load("claude")).toEqual({ status: "found", record });
+	});
+
+	test("a record without correlationId loads with no correlationId key", () => {
+		fileStore(stateDir).save("claude", STATE);
+		const outcome = fileStore(stateDir).load("claude");
+		expect(outcome).toEqual({ status: "found", record: STATE });
+		if (outcome.status !== "found") throw new Error("expected a stored record");
+		expect("correlationId" in outcome.record).toBe(false);
+	});
+
+	test("a blank or non-string correlationId quarantines the record", () => {
+		const store = fileStore(stateDir);
+		const malformed: unknown[] = [
+			{ ...STATE, correlationId: "" },
+			{ ...STATE, correlationId: "   " },
+			{ ...STATE, correlationId: 42 },
+		];
+		for (const record of malformed) {
+			store.save("claude", STATE);
+			writeFileSync(join(stateDir, nth(recordFiles(), 0)), JSON.stringify(record));
+			expect(store.load("claude").status).toBe("quarantined");
+		}
+	});
+
 	test("malformed HTIL entries quarantine the record", () => {
 		const store = fileStore(stateDir);
 		const malformed: unknown[] = [
