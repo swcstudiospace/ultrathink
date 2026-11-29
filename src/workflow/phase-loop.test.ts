@@ -9,6 +9,8 @@ import { fileStore, type PhaseLoopRecord, type PhaseLoopStore } from "./phase-lo
 import {
 	attemptPhase,
 	approveDecision,
+	budgetLedgerFor,
+	clearBudgetLedgers,
 	type AuditRecord,
 	checkpointPhaseLoop,
 	cleanupPhaseLoop,
@@ -1683,6 +1685,118 @@ describe("FSM lifecycle, status, audit trail and cleanup", () => {
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
+	});
+
+	test("budget signals stay absent until a tracked node warns, blocks, or falls back", () => {
+		const row: PhaseLoopState = {
+			runtimeId: "budget-quiet",
+			phaseOrder: ["Discuss"],
+			executeStarts: 0,
+			shipStarts: 0,
+			operatorConfirmations: 0,
+			humanItems: [],
+		};
+		const status = phaseLoopStatus(row);
+		expect(status.signals.budget).toBeUndefined();
+		expect("budget" in status.signals).toBe(false);
+	});
+
+	test("spend past 80% warns once and status names only that node", () => {
+		const id = "budget-warn";
+		const ledger = budgetLedgerFor(id);
+		const first = ledger.recordSpend(id, "node-a", { inputTokens: 800 }, { tokenLimit: 1000 });
+		expect(first.kind).toBe("warn80");
+		const repeat = ledger.recordSpend(id, "node-a", { inputTokens: 10 }, { tokenLimit: 1000 });
+		expect(repeat).toEqual({ kind: "ok" });
+		ledger.recordSpend(id, "node-b", { inputTokens: 10 }, { tokenLimit: 1000 });
+		const row: PhaseLoopState = {
+			runtimeId: id,
+			phaseOrder: ["Discuss"],
+			executeStarts: 0,
+			shipStarts: 0,
+			operatorConfirmations: 0,
+			humanItems: [],
+		};
+		expect(phaseLoopStatus(row).signals.budget).toEqual({
+			warned: ["node-a"],
+			blocked: [],
+			fallbacks: [],
+		});
+	});
+
+	test("spend at 100% blocks, opens a budget HTIL entry, and owner resolve resumes the loop", () => {
+		const id = "budget-block";
+		const blocked = budgetLedgerFor(id).recordSpend(
+			id,
+			"node-a",
+			{ inputTokens: 1000 },
+			{ tokenLimit: 1000 },
+		);
+		expect(blocked.kind).toBe("block100");
+		const row: PhaseLoopState = {
+			runtimeId: id,
+			phaseOrder: ["Discuss"],
+			executeStarts: 0,
+			shipStarts: 0,
+			operatorConfirmations: 0,
+			humanItems: [],
+		};
+		expect(phaseLoopStatus(row).signals.budget).toMatchObject({
+			warned: [],
+			blocked: ["node-a"],
+		});
+		const opened = open(id, { id: "budget:node-a", owner: "operator" });
+		expect(opened.accepted).toBe(true);
+		expect(phaseLoopStatus(opened.state).blocker).toEqual({
+			id: "budget:node-a",
+			owner: "operator",
+		});
+		const resolved = resolve(id, "budget:node-a", {
+			state: "done",
+			evidenceId: "e1",
+			resolvedBy: "operator",
+			resolvedAt: AT,
+		});
+		expect(resolved.accepted).toBe(true);
+		expect(phaseLoopStatus(resolved.state).blocker).toBeUndefined();
+		expect(attemptPhase(id, { phase: "Discuss", ...READY }, CONNECTED).accepted).toBe(true);
+		// The resolve clears the HTIL blocker, not the spend: the ledger signal stays on.
+		expect(phaseLoopStatus(resolved.state).signals.budget?.blocked).toEqual(["node-a"]);
+	});
+
+	test("a recorded fallback surfaces in status without any spend", () => {
+		const id = "budget-fallback";
+		budgetLedgerFor(id).recordFallback(id, "node-c", "grok", "timeout");
+		const row: PhaseLoopState = {
+			runtimeId: id,
+			phaseOrder: ["Discuss"],
+			executeStarts: 0,
+			shipStarts: 0,
+			operatorConfirmations: 0,
+			humanItems: [],
+		};
+		expect(phaseLoopStatus(row).signals.budget).toEqual({
+			warned: [],
+			blocked: [],
+			fallbacks: [{ nodeId: "node-c", provider: "grok", reason: "timeout" }],
+		});
+	});
+
+	test("clearBudgetLedgers hides the signals again", () => {
+		const id = "budget-clear";
+		budgetLedgerFor(id).recordSpend(id, "node-a", { inputTokens: 900 }, { tokenLimit: 1000 });
+		const row: PhaseLoopState = {
+			runtimeId: id,
+			phaseOrder: ["Discuss"],
+			executeStarts: 0,
+			shipStarts: 0,
+			operatorConfirmations: 0,
+			humanItems: [],
+		};
+		expect(phaseLoopStatus(row).signals.budget?.warned).toEqual(["node-a"]);
+		clearBudgetLedgers(id);
+		expect(phaseLoopStatus(row).signals.budget).toBeUndefined();
+		expect("budget" in phaseLoopStatus(row).signals).toBe(false);
 	});
 });
 
