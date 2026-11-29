@@ -109,33 +109,34 @@ One owner per worktree directory, enforced by `src/workflow/worktree-lock.ts`. S
 
 ### Rendezvous: guard file in the worktree directory
 
-- Guard file: `<worktreeDir>/.ultrathink-fsm.lock` (`WORKTREE_LOCK_FILENAME`, resolved by `worktreeLockPath`), holding JSON `{ owner, pid, startedAt }` (`WorktreeLockHolder`).
+- Guard file: `<worktreeDir>/.ultrathink-fsm.lock` (`WORKTREE_LOCK_FILENAME`, resolved by `worktreeLockPath`), holding JSON `{ owner, pid, startedAt, lastBeat, token?, pidStart? }` (`WorktreeLockHolder`; ADR-0017). Guards written before `lastBeat` existed parse with `lastBeat` fallen back to `startedAt` — never corrupt.
 - Why the worktree directory, not `stateDir` and not a home-level registry: contenders rendezvous on the checkout itself, which every process operating on that worktree can see. `stateDir` is per-machine/per-config (`ULTRATHINK_STATE_DIR`) and is not guaranteed shared across contenders; a home-level registry would be cross-worktree shared state needing GC, permissions, and a single point of contention. The guard file is fate-shared with the checkout (removed with the worktree, no orphan cleanup) — there is no home-level registry, no daemon, and no cross-worktree coordinator.
 - Substrate Ledger stays read-only and unproven here: `worktree-lock.ts` performs no Ledger reads or writes and claims none. Coordination evidence is the guard file only.
 
-### Lifecycle: acquire / elect / release (no heartbeat daemon)
+### Lifecycle: acquire / elect / release / beat
 
-- Register: `acquireWorktreeLock(worktreeDir, ownerId, opts?)` — first contender wins via atomic `O_EXCL` create (`wx` flag). Returns `AcquireVerdict`: `acquired` (caller is owner) vs `parked` (a live rival holds the guard). Never throws on contention; non-`EEXIST` I/O errors still throw. Empty `ownerId` throws.
-- Read-only check: `electOwner(worktreeDir, ownerId, opts?)` — writes nothing. Returns `ElectionVerdict`: `owner` when no live rival holds the guard (absent, dead, stale, or corrupt guard; self-hold counts as owner with `incumbent`), `parked` with the live `holder` otherwise.
-- Unregister: `releaseWorktreeLock(worktreeDir, ownerId)` — deletes the guard only when `ownerId` holds it. Missing guard, foreign owner, and corrupt guard are idempotent no-ops (`noop` with `absent` / `not-owner` / `corrupt`), never errors. Safe to call twice (second call reports `noop`/`absent`).
-- Scoped run: `withWorktreeLock(worktreeDir, ownerId, fn, opts?)` — acquires, runs `fn(holder)` only on `acquired` (`completed` with the return value), releases after `fn` settles even when `fn` throws. `WorktreeLockOptions` (`pid`, `startedAt`, `staleMs`, `isAlive`) are test seams; defaults are `process.pid` / `Date.now()` / 30s / `process.kill(pid, 0)` probe.
-- There is no heartbeat: liveness is derived at read time from the recorded `pid` plus wall-clock `startedAt`. `pid`/`startedAt` overrides exist for tests only.
+- Register: `acquireWorktreeLock(worktreeDir, ownerId, opts?)` — first contender wins via atomic `O_EXCL` create (`wx` flag). Returns `AcquireVerdict`: `acquired` (caller is owner) vs `parked` (a live rival holds the guard). Never throws on contention; non-`EEXIST` I/O errors still throw. Empty `ownerId` throws. New guards stamp `lastBeat = startedAt ?? now()`; an explicit `startedAt` in the past also backdates `lastBeat` unless `lastBeat` is given outright.
+- Read-only check: `electOwner(worktreeDir, ownerId, opts?)` — writes nothing. Returns `ElectionVerdict`: `owner` when no live rival holds the guard (absent, dead, recycled, stale-beat, or corrupt guard; self-hold counts as owner with `incumbent`), `parked` with the live `holder` otherwise.
+- Unregister: `releaseWorktreeLock(worktreeDir, ownerId, opts?)` — deletes the guard only when `ownerId` holds it (token-guarded when both sides carry one). Missing guard, foreign owner, and corrupt guard are idempotent no-ops (`noop` with `absent` / `not-owner` / `corrupt`), never errors. Safe to call twice (second call reports `noop`/`absent`).
+- Heartbeat: `beatWorktreeLock(worktreeDir, holder, opts?)` refreshes `lastBeat` via atomic rename, but only while the guard still carries our token and owner — a stale owner's late beat returns `false` and never overwrites a successor. `startWorktreeHeartbeat(worktreeDir, holder, opts?)` ticks it on an interval << staleMs (default `floor(staleMs / 5)`, min 250ms; production 30s stale -> ~5s beat), self-stops on refusal, unref'd. `withWorktreeLock` beats automatically while `fn` runs, so long builds hold the guard. `WorktreeLockOptions` (`pid`, `startedAt`, `lastBeat`, `staleMs`, `heartbeatMs`, `now`, `isAlive`, `identityOf`) are test seams; defaults are `process.pid` / `Date.now()` / 30s / derived beat / `process.kill(pid, 0)` probe.
 
 ### Owner vs parked, and plain-text reporting guidance
 
 - Owner runs; parked never runs: on a `parked` verdict the caller must not execute the phase body (`withWorktreeLock` enforces this — `fn` never runs on the parked path). A parked rival reports the live holder only.
-- Report ids, not internals: verdicts carry the holder `{ owner, pid, startedAt }` — an owner id plus liveness facts. Like the status contract above, surface ids and counts only; never keys, tokens, prompts, model outputs, diffs, or file contents.
+- Report ids, not internals: verdicts carry the holder `{ owner, pid, startedAt, lastBeat }` — an owner id plus liveness facts. Like the status contract above, surface ids and counts only; never keys, tokens, prompts, model outputs, diffs, or file contents.
 - Existing caps apply: coordination state is one small guard file per worktree — no rings, no lists, nothing that grows. Status rings (`transitions` last 50, `recentTransitions` last 5) are unchanged.
 
-### Stale / dead reclaim policy
+### Fresh / stale / dead reclaim policy (ADR-0017)
 
-- A holder is live only while its process answers the liveness probe AND its `startedAt` is within `staleMs` (default 30s, `DEFAULT_STALE_MS`). Either signal failing makes the guard reclaimable by the next acquirer (overwrite), and `electOwner` reports `owner` with the stale/dead holder as `incumbent`.
-- Dead process: default probe is `process.kill(pid, 0)` — `ESRCH` means dead (reclaimable); `EPERM` means a process exists but is unsignallable (treated live). Non-integer or non-positive pids are dead.
-- Fail-closed on doubt: when the injected `isAlive` probe itself throws, the holder is treated as live (no reclaim). Same-owner re-acquire is idempotent (`acquired` with the current holder, no overwrite).
-- Lost release race: if `EEXIST` is followed by an absent guard (rival released between create and read), acquire retries once before falling back to reclaim logic.
+- A holder is live only while its process answers the liveness probe AND its `lastBeat` is within `staleMs` (default 30s). Either signal failing makes the guard reclaimable by the next acquirer (overwrite), and `electOwner` reports `owner` with the stale/dead holder as `incumbent`.
+- Reclaim bound: a dead pid reclaims immediately (no staleness wait); a wedged owner (pid alive, beats stopped) reclaims at ~= staleMs + poll — measured mean 508ms at staleMs=500 (trials 507-510), so production ~= 30s + beat interval (~5s).
+- Busy owners that keep beating are never reclaimed: measured 60 rival parks / 0 acquires over 3000ms (>5x staleMs=500); a rival gap under staleMs parks, past it acquires; 20 concurrent rivals elect exactly one owner.
+- Dead process: default probe is `process.kill(pid, 0)` — `ESRCH` means dead (reclaimable); `EPERM` means a process exists but is unsignallable (treated live). Non-integer or non-positive pids are dead. A recorded `pidStart` that no longer matches means the pid was recycled: dead.
+- Fail-closed on doubt: when the injected `isAlive` probe (or `identityOf`) itself throws, the holder is treated as live (no reclaim) — measured: stale beat + throwing probe parks. Same-owner re-acquire is idempotent (`acquired` with the current holder, no overwrite).
+- Lost-ownership race: a stale owner's late beat is refused (`false`) and never overwrites the successor guard. If `EEXIST` is followed by an absent guard (rival released between create and read), acquire retries once before falling back to reclaim logic.
 
-### Corrupt-guard handling
+### Corrupt-guard handling (unchanged)
 
-- A guard that is not valid JSON, or not `{ owner: non-empty string, pid: number, startedAt: number }`, parses as corrupt (`parseHolder` → `null`; `readHolder` → `null` distinct from absent `undefined`).
+- A guard that is not valid JSON, or not `{ owner: non-empty string, pid: number, startedAt: number }` (with `lastBeat`/`token`/`pidStart` optional and type-checked when present), parses as corrupt (`parseHolder` → `null`; `readHolder` → `null` distinct from absent `undefined`). A missing `lastBeat` falls back to `startedAt` and is NOT corrupt.
 - Corrupt guard blocks nobody: `electOwner` reports `owner` (no live rival can be established), and `acquireWorktreeLock` reclaims it via overwrite. The guard is a liveness marker, not audit evidence — reclaiming it does not touch phase-loop records, whose corrupt path still quarantines via `PhaseLoopCorruptError`.
 - `releaseWorktreeLock` never deletes a corrupt guard: it reports `noop`/`corrupt` and leaves the bytes in place for the operator, matching the never-overwrite-evidence rule for anything that might need inspection.

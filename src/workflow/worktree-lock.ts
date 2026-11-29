@@ -8,12 +8,23 @@
  * the FSM harness to elect one owner per worktree directory.
  *
  * Guard file: `<worktreeDir>/.ultrathink-fsm.lock` holding JSON
- * `{ owner, pid, startedAt, token?, pidStart? }`. Creation uses `O_EXCL`
- * (`wx` flag) so exactly one contender wins; reclaims replace the guard via
- * a temp-file rename so readers never see a partial body. Contention never
- * throws: every outcome is an explicit verdict (`acquired` vs `parked`,
+ * `{ owner, pid, startedAt, lastBeat, token?, pidStart? }`. Creation uses
+ * `O_EXCL` (`wx` flag) so exactly one contender wins; reclaims and heartbeats
+ * replace the guard via a temp-file rename so readers never see a partial body.
+ * Contention never throws: every outcome is an explicit verdict (`acquired` vs `parked`,
  * `released` vs `noop`).
  *
+ * Heartbeat notes (ADR-0017):
+ * - Liveness is pid probe AND `lastBeat` freshness: a holder is live only
+ *   while its process answers the probe (unrecycled) and `now - lastBeat`
+ *   stays within `staleMs`. Either signal failing makes the guard reclaimable
+ *   with bound ~= staleMs + poll; a dead pid reclaims immediately.
+ * - The owner renews `lastBeat` via `beatWorktreeLock` / `startWorktreeHeartbeat`
+ *   (or automatically inside `withWorktreeLock`) on an interval << staleMs
+ *   (default `floor(staleMs / 5)`), so long builds are never reclaimed mid-run.
+ * - Beats are token-guarded: a stale owner whose guard was reclaimed gets
+ *   `false` and never overwrites the successor. Probe (or identity) failures
+ *   are fail-closed: the holder reads as live.
  * Hardening notes:
  * - `worktreeDir` is canonicalized (absolute, realpath); relative or empty
  *   input throws instead of locking an unintended directory.
@@ -36,7 +47,7 @@ import { isAbsolute, join } from "node:path";
 /** Name of the guard file inside the worktree directory. */
 export const WORKTREE_LOCK_FILENAME = ".ultrathink-fsm.lock";
 
-/** Reclaim a holder this many milliseconds after `startedAt` by default. */
+/** Reclaim a holder this many milliseconds after `lastBeat` by default. */
 const DEFAULT_STALE_MS = 30_000;
 
 /** Identity recorded in the guard file. */
@@ -44,6 +55,8 @@ export interface WorktreeLockHolder {
 	owner: string;
 	pid: number;
 	startedAt: number;
+	/** Last owner heartbeat (ms since epoch); refreshed on an interval << staleMs. */
+	lastBeat: number;
 	/** Per-acquire random token; present on guards written by this module. */
 	token?: string;
 	/** Start identity of `pid` when the holder recorded it. */
@@ -53,10 +66,16 @@ export interface WorktreeLockHolder {
 export interface WorktreeLockOptions {
 	/** Recorded pid; defaults to `process.pid`. Inject a fake pid in tests. */
 	pid?: number;
-	/** Recorded start time (ms since epoch); defaults to `Date.now()`. */
+	/** Recorded start time (ms since epoch); defaults to `now()`. */
 	startedAt?: number;
-	/** Stale threshold in ms; defaults to {@link DEFAULT_STALE_MS}. */
+	/** Recorded heartbeat (ms since epoch); defaults to `startedAt ?? now()`. Test seam. */
+	lastBeat?: number;
+	/** Stale threshold in ms (judged on `lastBeat`); defaults to 30_000. */
 	staleMs?: number;
+	/** Heartbeat tick in ms; defaults to `floor(staleMs / 5)` (min 250ms). */
+	heartbeatMs?: number;
+	/** Clock seam; defaults to `Date.now`. Injected in tests. */
+	now?: () => number;
 	/** Liveness probe; defaults to a `process.kill(pid, 0)` check. */
 	isAlive?: (pid: number) => boolean;
 	/**
@@ -133,7 +152,7 @@ export function electOwner(
 
 /**
  * Tries to become the worktree owner. First contender wins via atomic
- * `O_EXCL` create; a rival with a dead or recycled process or a `startedAt`
+ * `O_EXCL` create; a rival with a dead or recycled process or a `lastBeat`
  * older than `staleMs` is reclaimed via an atomic temp-file rename. A corrupt
  * guard is quarantined aside as `.corrupt-*` (bytes kept) before reclaim.
  * Never throws on contention.
@@ -147,10 +166,13 @@ export function acquireWorktreeLock(
 	const dir = canonicalWorktreeDir(worktreeDir);
 	const path = worktreeLockPath(dir);
 	const pid = opts.pid ?? process.pid;
+	const now = opts.now?.() ?? Date.now();
+	const startedAt = opts.startedAt ?? now;
 	const holder: WorktreeLockHolder = {
 		owner: ownerId,
 		pid,
-		startedAt: opts.startedAt ?? Date.now(),
+		startedAt,
+		lastBeat: opts.lastBeat ?? startedAt,
 		token: randomBytes(16).toString("hex"),
 	};
 	const pidStart = opts.pidStart ?? tryIdentity(opts.identityOf, pid);
@@ -212,9 +234,75 @@ export function releaseWorktreeLock(
 }
 
 /**
+ * Owner heartbeat: refreshes `lastBeat` to `now()` via an atomic rename, but
+ * only while the guard still carries our token (and owner). Returns `false`
+ * without writing when ownership was lost, the guard is absent/corrupt, or a
+ * successor already holds it — a stale owner never overwrites a successor.
+ * Renew on an interval << staleMs.
+ */
+export function beatWorktreeLock(
+	worktreeDir: string,
+	holder: WorktreeLockHolder,
+	opts: WorktreeLockOptions = {},
+): boolean {
+	const dir = canonicalWorktreeDir(worktreeDir);
+	const path = worktreeLockPath(dir);
+	const current = readGuard(dir);
+	if (current.status !== "held") return false;
+	if (current.holder.owner !== holder.owner) return false;
+	if (
+		holder.token !== undefined &&
+		current.holder.token !== undefined &&
+		current.holder.token !== holder.token
+	) {
+		return false;
+	}
+	const next: WorktreeLockHolder = { ...current.holder, lastBeat: opts.now?.() ?? Date.now() };
+	atomicReclaim(path, next);
+	holder.lastBeat = next.lastBeat;
+	return true;
+}
+
+/**
+ * Starts an interval that calls {@link beatWorktreeLock} every `heartbeatMs`
+ * (default `floor(staleMs / 5)`, min 250ms). Stops itself once the beat is
+ * refused (ownership lost) and returns a stop function. The timer is unref'd
+ * so it never holds the event loop open.
+ */
+export function startWorktreeHeartbeat(
+	worktreeDir: string,
+	holder: WorktreeLockHolder,
+	opts: WorktreeLockOptions = {},
+): () => void {
+	const staleMs = opts.staleMs ?? DEFAULT_STALE_MS;
+	const interval = opts.heartbeatMs ?? Math.max(250, Math.floor(staleMs / 5));
+	const timer = setInterval(() => {
+		try {
+			if (!beatWorktreeLock(worktreeDir, holder, opts)) clearInterval(timer);
+		} catch {
+			// reason: transient IO keeps retrying; missed beats degrade freshness
+			// toward reclaimable instead of throwing out of a timer callback
+		}
+	}, interval);
+	// reason: Bun and Node timers both expose unref but type it differently; probe it.
+	const timerHandle: unknown = timer;
+	if (
+		typeof timerHandle === "object" &&
+		timerHandle !== null &&
+		"unref" in timerHandle &&
+		typeof timerHandle.unref === "function"
+	) {
+		timerHandle.unref();
+	}
+	return () => clearInterval(timer);
+}
+
+/**
  * Runs `fn` under the worktree lock. When a live rival holds the guard, `fn`
- * never runs and a `parked` verdict is returned. The lock is released after
- * `fn` settles (with the acquired token, so the release cannot unlink a
+ * never runs and a `parked` verdict is returned. While `fn` runs, a heartbeat
+ * keeps the guard fresh (interval << staleMs), so long builds are never
+ * reclaimed mid-run; the beat stops when `fn` settles. The lock is released
+ * after `fn` settles (with the acquired token, so the release cannot unlink a
  * successor), even when `fn` throws.
  */
 export async function withWorktreeLock<T>(
@@ -225,10 +313,12 @@ export async function withWorktreeLock<T>(
 ): Promise<WithLockVerdict<T>> {
 	const verdict = acquireWorktreeLock(worktreeDir, ownerId, opts);
 	if (verdict.status === "parked") return verdict;
+	const stop = startWorktreeHeartbeat(worktreeDir, verdict.holder, opts);
 	try {
 		const value = await fn(verdict.holder);
 		return { status: "completed", value, holder: verdict.holder };
 	} finally {
+		stop();
 		releaseWorktreeLock(worktreeDir, ownerId, { ...opts, token: verdict.holder.token });
 	}
 }
@@ -257,31 +347,35 @@ function settleContended(
 	return { status: "acquired", holder };
 }
 
-/** True when the holder's process is alive, unrecycled, and its lease has not gone stale. */
+/** True when the holder's process is alive, unrecycled, and its heartbeat is fresh. */
 function isLive(holder: WorktreeLockHolder, opts: WorktreeLockOptions): boolean {
-	const staleMs = opts.staleMs ?? DEFAULT_STALE_MS;
-	if (
-		Number.isFinite(holder.startedAt) &&
-		Number.isFinite(staleMs) &&
-		Date.now() - holder.startedAt > staleMs
-	) {
-		return false;
-	}
-	if (holder.pidStart !== undefined && opts.identityOf !== undefined) {
+	if (opts.identityOf !== undefined) {
 		let current: string | undefined;
 		try {
 			current = opts.identityOf(holder.pid);
 		} catch {
+			// Probe transport failure: holder liveness is unknown, so treat as
+			// live (fail-closed). This applies whether or not `pidStart` was
+			// recorded — a throwing probe must never trigger reclaim on its own.
 			return true;
 		}
-		if (current !== undefined && current !== holder.pidStart) return false;
+		if (holder.pidStart !== undefined && current !== undefined && current !== holder.pidStart) {
+			return false;
+		}
 	}
 	const alive = opts.isAlive ?? defaultIsAlive;
 	try {
-		return alive(holder.pid);
+		if (!alive(holder.pid)) return false;
 	} catch {
 		return true;
 	}
+	const staleMs = opts.staleMs ?? DEFAULT_STALE_MS;
+	const lastBeat = holder.lastBeat ?? holder.startedAt;
+	const now = opts.now?.() ?? Date.now();
+	if (Number.isFinite(lastBeat) && Number.isFinite(staleMs) && now - lastBeat > staleMs) {
+		return false;
+	}
+	return true;
 }
 
 /** Default liveness probe: `true` unless the kernel reports no such process. */
@@ -346,10 +440,19 @@ function parseHolder(raw: string): WorktreeLockHolder | null {
 	if (typeof record.pid !== "number" || typeof record.startedAt !== "number") return null;
 	if (record.token !== undefined && typeof record.token !== "string") return null;
 	if (record.pidStart !== undefined && typeof record.pidStart !== "string") return null;
+	if (
+		record.lastBeat !== undefined &&
+		(typeof record.lastBeat !== "number" || !Number.isFinite(record.lastBeat))
+	)
+		return null;
 	const holder: WorktreeLockHolder = {
 		owner: record.owner,
 		pid: record.pid,
 		startedAt: record.startedAt,
+		lastBeat:
+			typeof record.lastBeat === "number" && Number.isFinite(record.lastBeat)
+				? record.lastBeat
+				: record.startedAt,
 	};
 	if (typeof record.token === "string") holder.token = record.token;
 	if (typeof record.pidStart === "string") holder.pidStart = record.pidStart;
