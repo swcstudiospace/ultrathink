@@ -90,7 +90,10 @@ describe("parseGraphXml strict validation", () => {
 	});
 
 	test("rejects unknown node kind with line/node/reason", () => {
-		expectStrictThrow(mutate(VALID_XML, 'kind="decompose"', 'kind=" brainstorm"'), /unknown node kind/);
+		expectStrictThrow(
+			mutate(VALID_XML, 'kind="decompose"', 'kind=" brainstorm"'),
+			/unknown node kind/,
+		);
 	});
 
 	test("rejects dangling edge target", () => {
@@ -102,7 +105,11 @@ describe("parseGraphXml strict validation", () => {
 	});
 
 	test("rejects cyclic edges", () => {
-		const cyclic = mutate(VALID_XML, '<EDGE from="n1" to="n3" guard="state_persisted(n1)" />', '<EDGE from="n3" to="n1" guard="verified" />');
+		const cyclic = mutate(
+			VALID_XML,
+			'<EDGE from="n1" to="n3" guard="state_persisted(n1)" />',
+			'<EDGE from="n3" to="n1" guard="verified" />',
+		);
 		expectStrictThrow(cyclic, /cyclic dependency/);
 	});
 
@@ -124,7 +131,10 @@ describe("parseGraphXml strict validation", () => {
 	});
 
 	test("rejects a missing terminal", () => {
-		expectStrictThrow(mutate(VALID_XML, '  <TERMINAL id="failed" />\n', ""), /exactly the two terminals/);
+		expectStrictThrow(
+			mutate(VALID_XML, '  <TERMINAL id="failed" />\n', ""),
+			/exactly the two terminals/,
+		);
 	});
 
 	test("rejects a wrong terminal id", () => {
@@ -135,7 +145,10 @@ describe("parseGraphXml strict validation", () => {
 	});
 
 	test("rejects an unknown guard", () => {
-		expectStrictThrow(mutate(VALID_XML, 'guard="verified"', 'guard="eventually"'), /unknown edge guard/);
+		expectStrictThrow(
+			mutate(VALID_XML, 'guard="verified"', 'guard="eventually"'),
+			/unknown edge guard/,
+		);
 	});
 
 	test("rejects a guard argument referencing an unknown node", () => {
@@ -153,7 +166,10 @@ describe("parseGraphXml strict validation", () => {
 	});
 
 	test("rejects an unknown attribute (closed markup)", () => {
-		expectStrictThrow(mutate(VALID_XML, 'kind="understand"', 'kind="understand" degraded="true"'), /unknown attribute/);
+		expectStrictThrow(
+			mutate(VALID_XML, 'kind="understand"', 'kind="understand" degraded="true"'),
+			/unknown attribute/,
+		);
 	});
 
 	test("rejects duplicate node ids", () => {
@@ -165,12 +181,19 @@ describe("parseGraphXml strict validation", () => {
 	});
 
 	test("rejects a node that reaches no terminal", () => {
-		const stranded = mutate(VALID_XML, '  <EDGE from="n3" to="merged" guard="ingest_acked" />\n', "");
+		const stranded = mutate(
+			VALID_XML,
+			'  <EDGE from="n3" to="merged" guard="ingest_acked" />\n',
+			"",
+		);
 		expectStrictThrow(stranded, /reaches no terminal/);
 	});
 
 	test("rejects DEPENDS_ON referencing an unknown node", () => {
-		expectStrictThrow(mutate(VALID_XML, "<DEPENDS_ON>n1, n2</DEPENDS_ON>", "<DEPENDS_ON>n1, ghost</DEPENDS_ON>"), /unknown node "ghost"/);
+		expectStrictThrow(
+			mutate(VALID_XML, "<DEPENDS_ON>n1, n2</DEPENDS_ON>", "<DEPENDS_ON>n1, ghost</DEPENDS_ON>"),
+			/unknown node "ghost"/,
+		);
 	});
 
 	test("error carries the XML line of the offending node", () => {
@@ -189,12 +212,15 @@ describe("parseGraphXml strict validation", () => {
 describe("expandGraphXml determinism and idempotency", () => {
 	test("writes snapshot first: fsm-snapshot.json pins id/version/digest/cursor", () => {
 		const { dir } = expandOnce(VALID_XML);
-		const snapshot = JSON.parse(readFileSync(join(dir, "fsm-snapshot.json"), "utf8")) as Record<string, unknown>;
-		expect(snapshot["graphId"]).toBe("gsd-n6-18-plugin-connection");
-		expect(snapshot["graphVersion"]).toBe(1);
-		expect(snapshot["cursor"]).toBe("n1");
-		expect(snapshot["digest"]).toBe(sha256Hex(VALID_XML));
-		expect(snapshot["order"]).toEqual(["n1", "n2", "n3"]);
+		const snapshot = JSON.parse(readFileSync(join(dir, "fsm-snapshot.json"), "utf8")) as Record<
+			string,
+			unknown
+		>;
+		expect(snapshot.graphId).toBe("gsd-n6-18-plugin-connection");
+		expect(snapshot.graphVersion).toBe(1);
+		expect(snapshot.cursor).toBe("n1");
+		expect(snapshot.digest).toBe(sha256Hex(VALID_XML));
+		expect(snapshot.order).toEqual(["n1", "n2", "n3"]);
 		rmSync(dir, { recursive: true, force: true });
 	});
 
@@ -266,8 +292,8 @@ describe("expandGraphXml determinism and idempotency", () => {
 			if (file === "fsm-snapshot.json") {
 				const pa = JSON.parse(a) as Record<string, unknown>;
 				const pb = JSON.parse(b) as Record<string, unknown>;
-				expect(pb["order"]).toEqual(pa["order"]);
-				expect(pb["edges"]).toEqual(pa["edges"]);
+				expect(pb.order).toEqual(pa.order);
+				expect(pb.edges).toEqual(pa.edges);
 				continue;
 			}
 			const stripDigest = (text: string): string =>
@@ -286,7 +312,9 @@ describe("header and manifest shape", () => {
 	test("every markdown starts with the graph/version/node/phase header", () => {
 		const { dir } = expandOnce(VALID_XML);
 		const expected = headerFor("gsd-n6-18-plugin-connection", 1, "n1", "PLANNING");
-		expect(expected).toBe("<!-- graph:gsd-n6-18-plugin-connection version:1 node:n1 phase:PLANNING -->");
+		expect(expected).toBe(
+			"<!-- graph:gsd-n6-18-plugin-connection version:1 node:n1 phase:PLANNING -->",
+		);
 		for (const file of ["STATE.md", "n1.md", "n2.md", "n3.md"]) {
 			const firstLine = readFileSync(join(dir, file), "utf8").split("\n")[0];
 			expect(firstLine).toBe(expected);
@@ -322,7 +350,11 @@ describe("non-strict mode", () => {
 		const dir = mkdtempSync(join(tmpdir(), "graph-expand-"));
 		writeFileSync(join(dir, "sentinel.txt"), "untouched");
 		const bad = mutate(VALID_XML, 'kind="decompose"', 'kind="nope"');
-		const result = expandGraphXml(bad, { outDir: join(dir, "out"), lifecycle: "PLANNING", strict: false });
+		const result = expandGraphXml(bad, {
+			outDir: join(dir, "out"),
+			lifecycle: "PLANNING",
+			strict: false,
+		});
 		expect(result.ok).toBe(false);
 		if (result.ok) throw new Error("expected refusal");
 		expect(result.reason).toMatch(/unknown node kind/);
@@ -343,7 +375,9 @@ describe("non-strict mode", () => {
 		});
 		expect(result.ok).toBe(true);
 		const firstLine = readFileSync(join(dir, "STATE.md"), "utf8").split("\n")[0];
-		expect(firstLine).toBe("<!-- graph:gsd-n6-18-plugin-connection version:1 node:n2 phase:READY -->");
+		expect(firstLine).toBe(
+			"<!-- graph:gsd-n6-18-plugin-connection version:1 node:n2 phase:READY -->",
+		);
 		rmSync(dir, { recursive: true, force: true });
 	});
 });

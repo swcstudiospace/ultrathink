@@ -161,7 +161,12 @@ export function sha256Hex(text: string): string {
 }
 
 /** First-line header every emitted markdown file carries. */
-export function headerFor(id: string, version: number, cursor: string, lifecycle: ExpandLifecycle): string {
+export function headerFor(
+	id: string,
+	version: number,
+	cursor: string,
+	lifecycle: ExpandLifecycle,
+): string {
 	return `<!-- graph:${id} version:${version} node:${cursor} phase:${lifecycle} -->`;
 }
 
@@ -262,7 +267,11 @@ function blankSpan(text: string, start: number, end: number): string {
 export function parseGraphXml(xml: string, fromState = "IDLE"): ParsedGraph {
 	const rootOpen = /<GRAPH_OF_THOUGHT\b([^>]*)>/.exec(xml);
 	if (rootOpen === null || rootOpen.index === undefined) {
-		throw new InvalidTransitionError({ fromState, reason: "missing <GRAPH_OF_THOUGHT> root", line: 1 });
+		throw new InvalidTransitionError({
+			fromState,
+			reason: "missing <GRAPH_OF_THOUGHT> root",
+			line: 1,
+		});
 	}
 	const rootLine = lineOf(xml, rootOpen.index);
 	const rootAttrs = parseAttrs(rootOpen[1] ?? "", rootLine, "GRAPH_OF_THOUGHT", fromState);
@@ -356,7 +365,10 @@ export function parseGraphXml(xml: string, fromState = "IDLE"): ParsedGraph {
 			children.set(tag, unescapeXml(cm[2] ?? "").trim());
 		}
 		const innerStripped = inner
-			.replace(/<(QUESTION|DEPENDS_ON|RATIONALE|CONCLUSION)\s*>[\s\S]*?<\/\s*(?:QUESTION|DEPENDS_ON|RATIONALE|CONCLUSION)\s*>/g, " ")
+			.replace(
+				/<(QUESTION|DEPENDS_ON|RATIONALE|CONCLUSION)\s*>[\s\S]*?<\/\s*(?:QUESTION|DEPENDS_ON|RATIONALE|CONCLUSION)\s*>/g,
+				" ",
+			)
 			.replace(COMMENT_RE, " ");
 		if (/<[^>]*>/.test(innerStripped)) {
 			throw new InvalidTransitionError({
@@ -528,11 +540,18 @@ export function parseGraphXml(xml: string, fromState = "IDLE"): ParsedGraph {
 	for (const node of nodes) {
 		for (const dep of node.dependsOn) precedence.get(node.id)?.add(dep);
 	}
-	const ordered = topoSortIds(nodes.map((n) => n.id), precedence);
+	const ordered = topoSortIds(
+		nodes.map((n) => n.id),
+		precedence,
+	);
 	if (ordered === null) {
 		const culprit = nodes.find((n) => (precedence.get(n.id)?.size ?? 0) > 0) ?? nodes[0];
 		if (culprit === undefined) {
-			throw new InvalidTransitionError({ fromState, reason: "graph has no <NODE>", line: rootLine });
+			throw new InvalidTransitionError({
+				fromState,
+				reason: "graph has no <NODE>",
+				line: rootLine,
+			});
 		}
 		throw new InvalidTransitionError({
 			fromState,
@@ -676,7 +695,9 @@ function nodeMarkdown(
 		"",
 		"## OUTGOING",
 		"",
-		...(outgoing.length > 0 ? outgoing.map((e) => `- ${e.from} -> ${e.to} [${e.guard}]`) : ["(none)"]),
+		...(outgoing.length > 0
+			? outgoing.map((e) => `- ${e.from} -> ${e.to} [${e.guard}]`)
+			: ["(none)"]),
 		"",
 	];
 	return lines.join("\n");
@@ -722,7 +743,12 @@ function stateMarkdown(
 	return lines.join("\n");
 }
 
-function snapshotJson(graph: ParsedGraph, order: string[], cursor: string, lifecycle: ExpandLifecycle): string {
+function snapshotJson(
+	graph: ParsedGraph,
+	order: string[],
+	cursor: string,
+	lifecycle: ExpandLifecycle,
+): string {
 	const payload = {
 		graphId: graph.id,
 		graphVersion: graph.version,
@@ -763,7 +789,11 @@ export function expandGraphXml(xml: string, options: ExpandOptions): ExpandSucce
 	for (const node of graph.nodes) {
 		for (const dep of node.dependsOn) precedence.get(node.id)?.add(dep);
 	}
-	const order = topoSortIds(graph.nodes.map((n) => n.id), precedence) ?? [];
+	const order =
+		topoSortIds(
+			graph.nodes.map((n) => n.id),
+			precedence,
+		) ?? [];
 	const first = order[0] as string;
 	const cursor = options.cursor ?? first;
 	if (!precedence.has(cursor)) {
@@ -802,7 +832,10 @@ export function expandGraphXml(xml: string, options: ExpandOptions): ExpandSucce
 		graph: { id: graph.id, version: graph.version, digest: graph.digest },
 		files: listed,
 	};
-	atomicWriteFile(join(options.outDir, "manifest.json"), `${JSON.stringify(manifestPayload, null, 2)}\n`);
+	atomicWriteFile(
+		join(options.outDir, "manifest.json"),
+		`${JSON.stringify(manifestPayload, null, 2)}\n`,
+	);
 
 	return { ok: true, files, manifest, digest: graph.digest };
 }
