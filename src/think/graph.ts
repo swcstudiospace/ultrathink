@@ -2,6 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 import { splitRationaleSteps } from "../track/plan.ts";
 import { escapeXml } from "../uplift/xml.ts";
+import { isCorrelationId } from "../workflow/correlation.ts";
 import {
 	FALLBACK_GRAPH,
 	MAX_STEPS,
@@ -288,13 +289,14 @@ export function parseNodeFill(xml: string): NodeFill {
 	};
 }
 
-function nodeXml(node: ThoughtNode): string {
+function nodeXml(node: ThoughtNode, correlationId?: string): string {
 	const deps =
 		node.dependsOn.length > 0
 			? `		<DEPENDS_ON>${escapeXml(node.dependsOn.join(","))}</DEPENDS_ON>`
 			: "		<DEPENDS_ON></DEPENDS_ON>";
+	const corr = isCorrelationId(correlationId) ? ` corr="${correlationId}"` : "";
 	return [
-		`	<NODE id="${escapeXml(node.id)}" kind="${escapeXml(node.kind)}" title="${escapeXml(node.title)}"${node.degraded ? ' degraded="true"' : ""}>`,
+		`	<NODE id="${escapeXml(node.id)}"${corr} kind="${escapeXml(node.kind)}" title="${escapeXml(node.title)}"${node.degraded ? ' degraded="true"' : ""}>`,
 		`		<QUESTION>${escapeXml(node.question)}</QUESTION>`,
 		deps,
 		`		<RATIONALE>${escapeXml(node.thinking ?? "")}</RATIONALE>`,
@@ -314,11 +316,11 @@ function workflowXml(graph: ThoughtGraph): string[] {
 	];
 }
 
-export function graphToXml(graph: ThoughtGraph): string {
+export function graphToXml(graph: ThoughtGraph, correlationId?: string): string {
 	return [
 		"<GRAPH_OF_THOUGHT>",
 		`	<GOAL>${escapeXml(graph.goal)}</GOAL>`,
-		...graph.nodes.map((node) => nodeXml(node)),
+		...graph.nodes.map((node) => nodeXml(node, correlationId)),
 		...workflowXml(graph),
 		"</GRAPH_OF_THOUGHT>",
 	].join("\n");
@@ -326,8 +328,8 @@ export function graphToXml(graph: ThoughtGraph): string {
 
 const GRAPH_BLOCK_RE = /<GRAPH_OF_THOUGHT\b[\s\S]*?<\/GRAPH_OF_THOUGHT>/i;
 
-export function injectGraphXml(upliftXml: string, graph: ThoughtGraph): string {
-	const graphXml = graphToXml(graph);
+export function injectGraphXml(upliftXml: string, graph: ThoughtGraph, correlationId?: string): string {
+	const graphXml = graphToXml(graph, correlationId);
 	if (GRAPH_BLOCK_RE.test(upliftXml)) {
 		return upliftXml.replace(GRAPH_BLOCK_RE, () => graphXml);
 	}

@@ -600,3 +600,35 @@ describe("graphSketch", () => {
 		expect(sketch).toContain("n2  Decompose  decompose  deps=n1");
 	});
 });
+
+describe("program correlation id stamp (Phase 4)", () => {
+	const CORR = "corr_0abcdef12_3x7q";
+	const graph = { goal: "g", nodes: DIAMOND };
+
+	test("graphToXml without an id stamps nothing and stays byte-identical", () => {
+		const xml = graphToXml(graph);
+		expect(xml).not.toContain("corr=");
+		expect(xml).toBe(graphToXml(graph, undefined));
+		expect(xml).toBe(graphToXml(graph, "not-a-corr-id"));
+	});
+
+	test("graphToXml stamps every NODE with the graph-level id as its own field", () => {
+		const xml = graphToXml(graph, CORR);
+		for (const node of DIAMOND) {
+			expect(xml).toContain(`<NODE id="${node.id}" corr="${CORR}"`);
+		}
+		expect(xml.match(/corr="/g)?.length).toBe(DIAMOND.length);
+	});
+
+	test("injectGraphXml threads the stamp into the injected graph", () => {
+		const out = injectGraphXml("<BUILD_PROMPT><ORIGINAL>x</ORIGINAL></BUILD_PROMPT>", graph, CORR);
+		expect(out).toContain(`<GRAPH_OF_THOUGHT>`);
+		for (const node of DIAMOND) {
+			expect(out).toContain(`<NODE id="${node.id}" corr="${CORR}"`);
+		}
+		// Unstamped injection is exactly as before.
+		expect(injectGraphXml("<BUILD_PROMPT><ORIGINAL>x</ORIGINAL></BUILD_PROMPT>", graph)).not.toContain(
+			"corr=",
+		);
+	});
+});

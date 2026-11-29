@@ -2272,3 +2272,86 @@ describe("FSM Slice 1 decision status surfacing (SPE-40093)", () => {
 		});
 	});
 });
+
+describe("correlation id (program Phase 4)", () => {
+	beforeEach(() => {
+		resetPhaseLoopStateForTests();
+	});
+
+	const CORR_A = "corr_m3k7qx9a1_2b8f";
+	const CORR_B = "corr_z9y8x7w6v_5c4d";
+
+	test("a legacy record without correlationId reports no correlationId in the status", () => {
+		const row: PhaseLoopState = {
+			runtimeId: "corr-legacy",
+			phaseOrder: ["Discuss"],
+			executeStarts: 0,
+			shipStarts: 0,
+			operatorConfirmations: 0,
+			humanItems: [],
+		};
+		const status = phaseLoopStatus(row);
+		expect(status.correlationId).toBeUndefined();
+		expect("correlationId" in status).toBe(false);
+		expect("correlationId" in row).toBe(false);
+	});
+
+	test("the first accepted transition stamps the id; later ids never overwrite it", () => {
+		const id = "corr-first-write";
+		const first = attemptPhase(id, { phase: "Discuss", ...READY }, CONNECTED, undefined, {
+			correlationId: CORR_A,
+		});
+		expect(first.accepted).toBe(true);
+		expect(first.state.correlationId).toBe(CORR_A);
+		const second = attemptPhase(id, { phase: "Plan", ...READY }, CONNECTED, undefined, {
+			correlationId: CORR_B,
+		});
+		expect(second.accepted).toBe(true);
+		expect(second.state.correlationId).toBe(CORR_A);
+		expect(phaseLoopStatus(second.state).correlationId).toBe(CORR_A);
+	});
+
+	test("a refused transition stamps nothing", () => {
+		const id = "corr-refused";
+		const refused = attemptPhase(id, { phase: "Plan", ...READY }, CONNECTED, undefined, {
+			correlationId: CORR_A,
+		});
+		expect(refused.accepted).toBe(false);
+		expect(refused.state.correlationId).toBeUndefined();
+		const later = attemptPhase(id, { phase: "Discuss", ...READY }, CONNECTED);
+		expect(later.accepted).toBe(true);
+		expect(later.state.correlationId).toBeUndefined();
+		expect("correlationId" in phaseLoopStatus(later.state)).toBe(false);
+	});
+
+	test("a blank correlationId is ignored but the transition still accepts", () => {
+		const id = "corr-blank";
+		const outcome = attemptPhase(id, { phase: "Discuss", ...READY }, CONNECTED, undefined, {
+			correlationId: "   ",
+		});
+		expect(outcome.accepted).toBe(true);
+		expect(outcome.state.correlationId).toBeUndefined();
+	});
+
+	test("a stamped id persists through the store and reloads", () => {
+		const root = mkdtempSync(join(tmpdir(), "phase-loop-corr-"));
+		try {
+			const store = fileStore(join(root, "state"));
+			const outcome = attemptPhase(
+				"corr-stored",
+				{ phase: "Discuss", ...READY },
+				CONNECTED,
+				store,
+				{ at: AT, correlationId: CORR_A },
+			);
+			expect(outcome.accepted).toBe(true);
+			const loaded = store.load("corr-stored");
+			expect(loaded.status).toBe("found");
+			if (loaded.status !== "found") throw new Error("expected a stored record");
+			expect(loaded.record.correlationId).toBe(CORR_A);
+			expect(phaseLoopStatus(loaded.record).correlationId).toBe(CORR_A);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});

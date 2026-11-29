@@ -156,6 +156,8 @@ export interface PhaseLoopState {
 	cleanedUpReason?: string;
 	/** Stable graph id the loop is associated with (spike A; makes the STATE.md claim true). Set on the first accepted transition that carries graph options; absent until then. */
 	graphId?: string;
+	/** Graph-level correlation id for the loop. Set on the first accepted transition that carries one; absent until then (and on legacy records). */
+	correlationId?: string;
 }
 
 /** Current persisted-schema version. Records without it are legacy and migrate to this on first accepted transition. */
@@ -430,6 +432,8 @@ export interface PhaseLoopStatus {
 	nextEvents: readonly string[];
 	/** Echo of the record the accepted close was recorded against. Absent until a close is accepted. */
 	closedBy?: ClosedBy;
+	/** Echo of the loop's graph-level correlation id. Absent until the first accepted transition carries one. */
+	correlationId?: string;
 }
 
 /** Options for transition calls that should record a transition. `at` is the caller-supplied timestamp; without it nothing is recorded. Accepted transitions always record when `at` is present; refused ones record only when `recordRefusals` is true. `source` names the caller (host, ship, or direct) and `traceId` correlates the attempt. */
@@ -444,6 +448,12 @@ export interface TransitionOptions {
 	 * graph store commit succeeds, else the pointer is omitted (skew).
 	 */
 	graph?: GraphTransitionOptions;
+	/**
+	 * Graph-level correlation id stamped onto the loop by the first accepted
+	 * transition that carries one (first-write-wins; a blank value is ignored).
+	 * Absent until then. Never a gate: refused transitions stamp nothing.
+	 */
+	correlationId?: string;
 }
 
 /** Result of a resume (LIFE-04): what was restored, and whether an unreadable record was set aside. */
@@ -541,6 +551,7 @@ function snapshot(row: PhaseLoopState): PhaseLoopState {
 		...(row.cleanedUpBy === undefined ? {} : { cleanedUpBy: row.cleanedUpBy }),
 		...(row.cleanedUpReason === undefined ? {} : { cleanedUpReason: row.cleanedUpReason }),
 		...(row.graphId === undefined ? {} : { graphId: row.graphId }),
+		...(row.correlationId === undefined ? {} : { correlationId: row.correlationId }),
 	};
 }
 
@@ -691,6 +702,7 @@ export function phaseLoopStatus(
 		completedStages: [...row.phaseOrder],
 		blocker: open === undefined ? undefined : { id: open.id, owner: open.owner },
 		...(row.closedBy === undefined ? {} : { closedBy: { ...row.closedBy } }),
+		...(row.correlationId === undefined ? {} : { correlationId: row.correlationId }),
 		attempts: {
 			execute: row.executeStarts,
 			ship: row.shipStarts,
@@ -1083,6 +1095,7 @@ function transition(
 		source?: TransitionSource;
 		traceId?: string;
 		graph?: GraphTransitionOptions;
+		correlationId?: string;
 	},
 ): GateOutcome {
 	const run = (row: PhaseLoopState): { outcome: GateOutcome; recorded: boolean } => {
@@ -1107,6 +1120,15 @@ function transition(
 		}
 		if (accepted) {
 			row.schemaVersion = FSM_SCHEMA_VERSION;
+			// First-write-wins: the loop's graph-level id, stamped once by the first
+			// accepted transition that carries one; later ids never overwrite it.
+			if (
+				row.correlationId === undefined &&
+				log?.correlationId !== undefined &&
+				log.correlationId.trim() !== ""
+			) {
+				row.correlationId = log.correlationId;
+			}
 			for (const item of row.transitions ?? []) {
 				if (item.refusalCodes === undefined) item.refusalCodes = [...item.refusals];
 			}
@@ -1174,6 +1196,7 @@ export function attemptPhase(
 		source: opts?.source,
 		traceId: opts?.traceId,
 		graph: opts?.graph,
+		correlationId: opts?.correlationId,
 	});
 }
 
@@ -1210,6 +1233,7 @@ export function confirmShip(
 			source: opts?.source,
 			traceId: opts?.traceId,
 			graph: opts?.graph,
+			correlationId: opts?.correlationId,
 		},
 	);
 }
@@ -1278,6 +1302,7 @@ export function open(
 			source: opts?.source,
 			traceId: opts?.traceId,
 			graph: opts?.graph,
+			correlationId: opts?.correlationId,
 		},
 	);
 }
@@ -1356,6 +1381,7 @@ export function resolve(
 			source: opts?.source,
 			traceId: opts?.traceId,
 			graph: opts?.graph,
+			correlationId: opts?.correlationId,
 		},
 	);
 }
@@ -1397,6 +1423,7 @@ export function escalateHtilEntry(
 			source: opts?.source,
 			traceId: opts?.traceId,
 			graph: opts?.graph,
+			correlationId: opts?.correlationId,
 		},
 	);
 }
@@ -1427,9 +1454,11 @@ export function recordAudit(
 			source: opts?.source,
 			traceId: opts?.traceId,
 			graph: opts?.graph,
+			correlationId: opts?.correlationId,
 		},
 	);
 }
+
 /**
  * Proposes one owner decision for the loop's ledger, so later approvals and the close
  * read the same recorded decision (LIFE-02). Refused once Ship is recorded, when the
@@ -1468,6 +1497,7 @@ export function recordOverrideDecision(
 			source: opts?.source,
 			traceId: opts?.traceId,
 			graph: opts?.graph,
+			correlationId: opts?.correlationId,
 		},
 	);
 }
@@ -1511,6 +1541,7 @@ export function approveDecision(
 			source: opts?.source,
 			traceId: opts?.traceId,
 			graph: opts?.graph,
+			correlationId: opts?.correlationId,
 		},
 	);
 }
@@ -1563,6 +1594,7 @@ export function revokeDecision(
 			source: opts?.source,
 			traceId: opts?.traceId,
 			graph: opts?.graph,
+			correlationId: opts?.correlationId,
 		},
 	);
 }
@@ -1604,6 +1636,13 @@ export function repairRuntimeMarker(
 			traceId: opts?.traceId,
 		});
 		row.schemaVersion = FSM_SCHEMA_VERSION;
+		if (
+			row.correlationId === undefined &&
+			opts?.correlationId !== undefined &&
+			opts.correlationId.trim() !== ""
+		) {
+			row.correlationId = opts.correlationId;
+		}
 		return { value: { accepted: true, state: snapshot(row), refusals: [] }, shouldCommit: true };
 	});
 }

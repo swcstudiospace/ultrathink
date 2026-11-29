@@ -266,3 +266,43 @@ describe("stripFences linear time (D-02)", () => {
 		expect(performance.now() - start).toBeLessThan(1000);
 	});
 });
+
+describe("program correlation id stamp (Phase 4)", () => {
+	const CORR = "corr_0abcdef12_3x7q";
+
+	test("ensureOriginal without an id is byte-identical to before", () => {
+		expect(ensureOriginal("<BUILD_PROMPT><SCOPE>a</SCOPE></BUILD_PROMPT>", "hello")).toBe(
+			ensureOriginal("<BUILD_PROMPT><SCOPE>a</SCOPE></BUILD_PROMPT>", "hello", undefined),
+		);
+		expect(ensureOriginal("<BUILD_PROMPT><SCOPE>a</SCOPE></BUILD_PROMPT>", "hello", "")).toBe(
+			"<BUILD_PROMPT>\n<ORIGINAL>hello</ORIGINAL>\n<SCOPE>a</SCOPE></BUILD_PROMPT>",
+		);
+		expect(ensureOriginal("<BUILD_PROMPT><SCOPE>a</SCOPE></BUILD_PROMPT>", "hello", "nope")).toBe(
+			"<BUILD_PROMPT>\n<ORIGINAL>hello</ORIGINAL>\n<SCOPE>a</SCOPE></BUILD_PROMPT>",
+		);
+	});
+
+	test("ensureOriginal stamps the root open tag once", () => {
+		const out = ensureOriginal("<BUILD_PROMPT><SCOPE>a</SCOPE></BUILD_PROMPT>", "hello", CORR);
+		expect(out).toBe(
+			`<BUILD_PROMPT corr="${CORR}">\n<ORIGINAL>hello</ORIGINAL>\n<SCOPE>a</SCOPE></BUILD_PROMPT>`,
+		);
+		// A root that already carries a stamp is never double-stamped.
+		expect(ensureOriginal(out, "hello", CORR).match(/corr="/g)?.length).toBe(1);
+	});
+
+	test("ensureOriginal stamps a self-closing root too", () => {
+		const out = ensureOriginal("<BUILD_PROMPT/>", "hello", CORR);
+		expect(out).toBe(`<BUILD_PROMPT corr="${CORR}"><ORIGINAL>hello</ORIGINAL></BUILD_PROMPT>`);
+	});
+
+	test("checkUpliftXml and sanitizeUpliftXml thread the stamp onto accepted replies", () => {
+		const checked = checkUpliftXml(fullSpec(), "hello", CORR);
+		expect(checked.ok).toBe(true);
+		expect(checked.ok ? checked.xml : "").toContain(`<BUILD_PROMPT corr="${CORR}">`);
+		expect(sanitizeUpliftXml(fullSpec(), "hello", CORR)).toBe(checked.ok ? checked.xml : null);
+		// Unstamped calls stay exactly as before.
+		expect(sanitizeUpliftXml(fullSpec(), "hello")).toContain("<BUILD_PROMPT>\n<ORIGINAL>hello</ORIGINAL>");
+		expect(sanitizeUpliftXml(fullSpec(), "hello")).not.toContain("corr=");
+	});
+});

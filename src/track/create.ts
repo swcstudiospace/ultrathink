@@ -27,6 +27,7 @@ import {
 import type { abortableSleep } from "../resilience/sleep.ts";
 import { isAbortError, type TimerPort } from "../shared.ts";
 import type { IssueRef, IssueRow, SubIssueRow, TrackingRefs, TrackPlan } from "./types.ts";
+import { isCorrelationId } from "../workflow/correlation.ts";
 import { nonEmpty } from "../teach/digest.ts";
 
 export interface ToolCaller {
@@ -71,6 +72,8 @@ export interface CreateTrackingDeps {
 	linkWaitMs?: number;
 	/** Node ids whose fill is degraded: their Linear and Notion rows carry a "[degraded fill]" marker. */
 	degradedNodes?: readonly string[];
+	/** Graph-level program correlation id stamped on every row (` · corr <id>` / `corr:<id>`); unset = rows as before. */
+	correlationId?: string;
 	/** A credential lookup that failed, per provider (short, secret-free): reported apart from "login required". */
 	credentialErrors?: { linear?: string; notion?: string };
 	log?: (message: string) => void;
@@ -217,8 +220,23 @@ async function runPool<T>(
 	await Promise.all(Array.from({ length: size }, worker));
 }
 
-function footer(graphId: string, nodeId: string, step?: number): string {
-	return `ultrathink graph ${graphId} · node ${nodeId}${step === undefined ? "" : ` · step ${step}`}`;
+/** Description footer stamping the graph/node (and step) key. `correlationId` is an optional trailing stamp: omitted or empty keeps the old footer byte-identical. */
+export function footer(
+	graphId: string,
+	nodeId: string,
+	step?: number,
+	correlationId?: string,
+): string {
+	const base = `ultrathink graph ${graphId} · node ${nodeId}${step === undefined ? "" : ` · step ${step}`}`;
+	return correlationId ? `${base} · corr ${correlationId}` : base;
+}
+
+/**
+ * The graph-level correlation id to stamp, or undefined when the caller runs without one. A malformed value is
+ * treated as absent: trackers must never carry a stamp that fails `isCorrelationId`. Five stamp sites share it.
+ */
+function stampCorr(deps: Pick<CreateTrackingDeps, "correlationId">): string | undefined {
+	return isCorrelationId(deps.correlationId) ? deps.correlationId : undefined;
 }
 
 /** `[n2] Build` becomes `[n2] [degraded fill] Build`: the node id stays first, because adoption reads it from there. */
@@ -631,7 +649,7 @@ async function lookupLinear(
 ): Promise<LinearRow[]> {
 	const graphPattern = plan.graphId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	const re = new RegExp(
-		`ultrathink graph ${graphPattern} · node (\\S+?)(?: · step (\\d+))?\\s*$`,
+		`ultrathink graph ${graphPattern} · node (\\S+?)(?: · step (\\d+))?(?: · corr \\S+)?\\s*$`,
 		"m",
 	);
 	const rows: LinearRow[] = [];
@@ -1223,7 +1241,7 @@ async function createLinear(
 			const args: Record<string, unknown> = {
 				team: deps.linearTeam,
 				title,
-				description: `${degraded.has(nodeId) ? DEGRADED_MARKER : ""}${issue.description}\n\n${footer(plan.graphId, nodeId)}`,
+				description: `${degraded.has(nodeId) ? DEGRADED_MARKER : ""}${issue.description}\n\n${footer(plan.graphId, nodeId, undefined, stampCorr(deps))}`,
 			};
 			if (blockedBy.length > 0) args.blockedBy = blockedBy;
 			// A node that is made again starts from nothing: its old pending links belonged to the row it replaces.
@@ -1255,7 +1273,7 @@ async function createLinear(
 			{
 				team: deps.linearTeam,
 				title: sub.title,
-				description: `${degraded.has(sub.nodeId) ? DEGRADED_MARKER : ""}${sub.description}\n\n${footer(plan.graphId, sub.nodeId, sub.step)}`,
+				description: `${degraded.has(sub.nodeId) ? DEGRADED_MARKER : ""}${sub.description}\n\n${footer(plan.graphId, sub.nodeId, sub.step, stampCorr(deps))}`,
 				parentId: parent.identifier,
 			},
 			{ nodeId: sub.nodeId, step: sub.step },
@@ -1335,6 +1353,10 @@ async function createNotionRows(
 	stepRows: TrackPlan["subIssues"],
 ): Promise<void> {
 	const degraded = new Set(deps.degradedNodes ?? []);
+	// No text prop fits a bare id (Item/Level/Graph ID are adoption keys), so the stamp rides the existing
+	// Description/Thought text, appended after capping so clipping can never swallow it. Unset = rows as before.
+	const corr = stampCorr(deps);
+	const corrTag = corr === undefined ? "" : ` corr:${corr}`;
 	const call = (name: string, args: Record<string, unknown>) => notion.call(name, args, signal);
 
 	let names: Set<string>;
@@ -1429,7 +1451,7 @@ async function createNotionRows(
 					properties: props({
 						Item: capped(task.item, FIELD_CAPS.title),
 						Level: "Task",
-						Description: capped(task.description, FIELD_CAPS.conclusion),
+						Description: `${capped(task.description, FIELD_CAPS.conclusion)}${corrTag}`,
 						"Uplifted Prompt": task.upliftedPrompt,
 						Agent: task.agent,
 						Status: task.status,
@@ -1465,7 +1487,7 @@ async function createNotionRows(
 						Status: task.status,
 						"Linear State": task.linearState,
 						"Graph ID": plan.graphId,
-						Thought: capped(`${mark ? DEGRADED_MARKER : ""}${row.thought}`, FIELD_CAPS.conclusion),
+						Thought: `${capped(`${mark ? DEGRADED_MARKER : ""}${row.thought}`, FIELD_CAPS.conclusion)}${corrTag}`,
 						"Parent Item": JSON.stringify([taskUrl]),
 						"Linear URL": linear?.url,
 						"Issue ID": linear?.identifier,
@@ -1511,7 +1533,7 @@ async function createNotionRows(
 						Status: task.status,
 						"Linear State": task.linearState,
 						"Graph ID": plan.graphId,
-						Thought: capped(`${mark ? DEGRADED_MARKER : ""}${row.thought}`, FIELD_CAPS.thinking),
+						Thought: `${capped(`${mark ? DEGRADED_MARKER : ""}${row.thought}`, FIELD_CAPS.thinking)}${corrTag}`,
 						Step: row.step,
 						"Parent Item": JSON.stringify([refs.notion.nodes[row.nodeId]]),
 						"Linear URL": linear?.url,

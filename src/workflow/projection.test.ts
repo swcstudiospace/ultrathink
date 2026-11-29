@@ -141,3 +141,68 @@ describe("projection over legal transition sequences", () => {
 		expect(verifyProjection(tampered, result)).toBe(false);
 	});
 });
+
+describe("correlation id projection (program Phase 4)", () => {
+	const CORR = "corr_m3k7qx9a1_2b8f";
+
+	test("absent everywhere renders byte-identical null output", () => {
+		const record = baseRecord({ transitionSeq: 4 });
+		const result = projectPhaseLoop(record, { generatedAt: GENERATED_AT });
+		expect(result.stamp.correlationId).toBeNull();
+		expect(result.canonicalJson).toContain('"correlationId":null');
+		expect(result.stateFragment).toContain("correlationId: null (stub; Phase 4 fills it)");
+		expect(result.stateFragment).toContain("correlationId=null");
+		expect(verifyProjection(record, result)).toBe(true);
+	});
+
+	test("an explicit id flows into canonical bytes, stamp, and fragment text", () => {
+		const record = baseRecord({ transitionSeq: 4 });
+		const result = projectPhaseLoop(record, { generatedAt: GENERATED_AT, correlationId: CORR });
+		expect(result.stamp.correlationId).toBe(CORR);
+		expect(result.canonicalJson).toContain(`"correlationId":${JSON.stringify(CORR)}`);
+		expect(result.stateFragment).toContain(`- correlationId: ${CORR}`);
+		expect(result.stateFragment).toContain(`correlationId=${JSON.stringify(CORR)}`);
+		expect(result.stateFragment).not.toContain("stub");
+		expect(verifyProjection(record, result)).toBe(true);
+	});
+
+	test("the record field flows without an explicit option; the option wins", () => {
+		const record = baseRecord({ correlationId: CORR, transitionSeq: 4 });
+		const fromRecord = projectPhaseLoop(record, { generatedAt: GENERATED_AT });
+		expect(fromRecord.stamp.correlationId).toBe(CORR);
+		expect(fromRecord.canonicalJson).toContain(`"correlationId":${JSON.stringify(CORR)}`);
+		expect(fromRecord.stateFragment).toContain(`- correlationId: ${CORR}`);
+		expect(verifyProjection(record, fromRecord)).toBe(true);
+		const overridden = projectPhaseLoop(record, {
+			correlationId: "corr_other_id_9z",
+			generatedAt: GENERATED_AT,
+		});
+		expect(overridden.stamp.correlationId).toBe("corr_other_id_9z");
+		expect(overridden.canonicalJson).toContain('"correlationId":"corr_other_id_9z"');
+		expect(verifyProjection(record, overridden)).toBe(true);
+	});
+
+	test("projectionCanonicalJson takes an optional id, defaulting to the record field", () => {
+		expect(projectionCanonicalJson(baseRecord({ correlationId: CORR }), GENERATED_AT)).toContain(
+			`"correlationId":${JSON.stringify(CORR)}`,
+		);
+		expect(projectionCanonicalJson(baseRecord({}), GENERATED_AT)).toContain('"correlationId":null');
+	});
+
+	test("verifyProjection accepts null and real ids but rejects tampering", () => {
+		const record = baseRecord({ correlationId: CORR, transitionSeq: 4 });
+		const result = projectPhaseLoop(record, { generatedAt: GENERATED_AT });
+		expect(verifyProjection(record, result)).toBe(true);
+		expect(verifyProjection(record, { ...result, checksum: "0".repeat(64) })).toBe(false);
+		expect(
+			verifyProjection(record, {
+				...result,
+				canonicalJson: result.canonicalJson.replace(CORR, "corr_tampered"),
+			}),
+		).toBe(false);
+		const nullResult = projectPhaseLoop(baseRecord({ transitionSeq: 4 }), {
+			generatedAt: GENERATED_AT,
+		});
+		expect(verifyProjection(baseRecord({ transitionSeq: 4 }), nullResult)).toBe(true);
+	});
+});
