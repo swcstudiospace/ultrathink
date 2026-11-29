@@ -87,6 +87,6 @@ All relative links resolve inside the vendored tree:
    `rm -rf adapters/pstack/skills/poteto-mode && cp -a ~/src/repos/pstack/skills/poteto-mode adapters/pstack/skills/`.
    Copy ONLY `poteto-mode` (SKILL.md, worker.md, playbooks/,
    references/, scripts/); do not copy unrelated pstack skills.
-3. Confirm `diff -r ~/src/repos/pstack/skills/poteto-mode adapters/pstack/skills/poteto-mode` shows ONLY the stripped `scripts/bun.lock` (deleted on vendoring: upstream's lockfile would trip the repo's dependabot-coverage gate, and vendored code gets no separate Dependabot ecosystem — re-delete after every re-copy).
+3. Confirm `diff -r ~/src/repos/pstack/skills/poteto-mode adapters/pstack/skills/poteto-mode` shows ONLY the stripped files: `scripts/bun.lock` (deleted: upstream lockfile would trip the repo's dependabot-coverage gate; vendored code gets no separate Dependabot ecosystem) and `scripts/watch-pr/{cli,github,policy}.test.ts`, `fakes.test-helper.ts`, `types.compile.ts` (deleted: upstream's own suite runs under the repo's root `bun test` scan and is not gated here — upstream CI owns those tests). Re-delete all of them after every re-copy.
 4. Re-check the relative links listed above still resolve.
 5. Update this README's Provenance section (version, commit, date).
