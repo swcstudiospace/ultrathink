@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+
+import {
+	FsmError,
+	PhaseLoopCorruptError,
+	type GateOutcome,
+	type PhaseLifecycle,
+	type PhaseLoopState,
+} from "./phase-loop.ts";
+
+/**
+ * Strict FSM gate (docs/fsm-decomposition.md §6, docs/quality-bar.md §1).
+ *
+ * Pure decision layer over the decomposition states (§1) and events (§2).
+ * Wiring into `phase-loop.ts` transitions is deferred (Wave C); this module
+ * never edits stored records itself. Flagged-strict is default-on: illegal
+ * `[state, event]` throws `InvalidTransitionError` and changes nothing, while
+ * `strict: false` records the same refusal as a `GateOutcome` without throwing.
+ * Corrupt input (unknown state, missing/non-string event) always throws
+ * `PhaseLoopCorruptError`, never `InvalidTransitionError`.
+ */
+
+/** Top-level FSM states (fsm-decomposition §1). Terminal: `MERGED`, `FAILED`. */
+export type FsmState =
+	| "IDLE"
+	| "PLANNING"
+	| "READY"
+	| "EXECUTING"
+	| "VERIFYING"
+	| "MERGED"
+	| "FAILED"
+	| "BLOCKED"
+	| "CI_WAIT";
+
+/** FSM events (fsm-decomposition §2). */
+export type FsmEvent =
+	| "graph_validated"
+	| "node_start"
+	| "node_done"
+	| "state_persisted"
+	| "ingest_acked"
+	| "verify_pass"
+	| "verify_fail"
+	| "blocker_raised"
+	| "hitl_resolved"
+	| "abort"
+	| "retry_node";
+
+const KNOWN_STATES: readonly FsmState[] = [
+	"IDLE",
+	"PLANNING",
+	"READY",
+	"EXECUTING",
+	"VERIFYING",
+	"MERGED",
+	"FAILED",
+	"BLOCKED",
+	"CI_WAIT",
+];
+
+/**
+ * Legal events per state (fsm-decomposition §3 transition table; every
+ * non-terminal also accepts `abort` → `FAILED`). Terminals accept none.
+ */
+const TRANSITIONS: Record<FsmState, readonly FsmEvent[]> = {
+	IDLE: ["graph_validated", "abort"],
+	PLANNING: ["node_done", "abort"],
+	READY: ["node_start", "abort"],
+	EXECUTING: ["node_done", "state_persisted", "ingest_acked", "blocker_raised", "abort"],
+	VERIFYING: ["verify_pass", "verify_fail", "blocker_raised", "abort"],
+	MERGED: [],
+	FAILED: [],
+	BLOCKED: ["hitl_resolved", "retry_node", "abort"],
+	CI_WAIT: ["ingest_acked", "abort"],
+};
+
+/** Maps a decomposition state onto the phase-loop lifecycle for `FsmError.state`. */
+const TO_LIFECYCLE: Record<FsmState, PhaseLifecycle> = {
+	IDLE: "ready",
+	PLANNING: "planning",
+	READY: "ready",
+	EXECUTING: "executing",
+	VERIFYING: "verifying",
+	MERGED: "completed",
+	FAILED: "failed",
+	BLOCKED: "blocked",
+	CI_WAIT: "awaiting-decision",
+};
+
+/** Type guard for a decomposition state; anything else is corrupt input. */
+function isFsmState(value: unknown): value is FsmState {
+	return typeof value === "string" && (KNOWN_STATES as readonly string[]).includes(value);
+}
+
+/**
+ * Legal FSM events for a state. Terminal states return `[]`.
+ * Throws `PhaseLoopCorruptError` for an unknown state, never `InvalidTransitionError`.
+ */
+export function nextEvents(state: FsmState): readonly FsmEvent[] {
+	const legal = (TRANSITIONS as Record<string, readonly FsmEvent[] | undefined>)[state as string];
+	if (legal === undefined) {
+		throw new PhaseLoopCorruptError("unknown", `fsm-strict:corrupt-state:${String(state)}`);
+	}
+	return legal;
+}
+
+/** Whether a state is terminal (accepts no events). */
+export function isTerminal(state: FsmState): boolean {
+	return nextEvents(state).length === 0;
+}
+
+/**
+ * Thrown for an illegal `[state, event]` in strict mode. An `FsmError` with
+ * `kind="rejection"`; `fromState`/`event`/`allowedEvents` carry the required
+ * explicit error shape (quality-bar §1).
+ */
+export class InvalidTransitionError extends FsmError {
+	override readonly name = "InvalidTransitionError";
+	readonly fromState: FsmState;
+	readonly allowedEvents: readonly FsmEvent[];
+
+	constructor(fromState: FsmState, event: string, allowedEvents: readonly FsmEvent[]) {
+		super(
+			"rejection",
+			TO_LIFECYCLE[fromState],
+			event,
+			allowedEvents,
+			`illegal transition [${fromState}, ${event}]; allowed: ${allowedEvents.join(", ") || "(none)"}`,
+		);
+		this.fromState = fromState;
+		this.allowedEvents = allowedEvents;
+	}
+}
+
+function corruptStateError(state: unknown, runtimeId: string): PhaseLoopCorruptError {
+	return new PhaseLoopCorruptError(runtimeId, `fsm-strict:corrupt-state:${String(state)}`);
+}
+
+function corruptEventError(event: unknown, runtimeId: string): PhaseLoopCorruptError {
+	return new PhaseLoopCorruptError(runtimeId, `fsm-strict:corrupt-event:${String(event)}`);
+}
+function carrierRuntimeId(carrier: unknown): string {
+	if (typeof carrier === "object" && carrier !== null && "runtimeId" in carrier) {
+		const id: unknown = carrier.runtimeId;
+		if (typeof id === "string" && id !== "") {
+			return id;
+		}
+	}
+	return "unknown";
+}
+
+/** Options for {@link gateTransition}. Strict (throw) is the default. */
+export interface StrictGateOptions {
+	readonly strict?: boolean;
+}
+
+/**
+ * Strict assertion: returns nothing when `[state, event]` is legal.
+ * Throws `PhaseLoopCorruptError` for corrupt input, `InvalidTransitionError`
+ * for an illegal transition on a well-formed state. Pure: changes nothing.
+ */
+export function assertTransition(state: unknown, event: unknown): void {
+	if (!isFsmState(state)) {
+		throw corruptStateError(state, "unknown");
+	}
+	if (typeof event !== "string" || event === "") {
+		throw corruptEventError(event, "unknown");
+	}
+	const allowed = nextEvents(state);
+	if (!(allowed as readonly string[]).includes(event)) {
+		throw new InvalidTransitionError(state, event, allowed);
+	}
+}
+
+/**
+ * Flagged-strict gate around one `[state, event]` attempt.
+ *
+ * - Legal: returns `{ accepted: true, state: carrier, refusals: [] }`.
+ * - Illegal + strict (default): throws `InvalidTransitionError`; changes nothing.
+ * - Illegal + `strict: false`: returns a `GateOutcome` refusal, never throws.
+ * - Corrupt input (bad carrier, unknown state, missing/non-string event):
+ *   always throws `PhaseLoopCorruptError`, even when non-strict.
+ */
+export function gateTransition(
+	carrier: PhaseLoopState,
+	state: unknown,
+	event: unknown,
+	opts?: StrictGateOptions,
+): GateOutcome {
+	const strict = opts?.strict ?? true;
+	if (typeof carrier !== "object" || carrier === null) {
+		throw new PhaseLoopCorruptError("unknown", "fsm-strict:corrupt-carrier");
+	}
+	const runtimeId = carrierRuntimeId(carrier);
+	if (!isFsmState(state)) {
+		throw corruptStateError(state, runtimeId);
+	}
+	if (typeof event !== "string" || event === "") {
+		throw corruptEventError(event, runtimeId);
+	}
+	const allowed = nextEvents(state);
+	if ((allowed as readonly string[]).includes(event)) {
+		return { accepted: true, state: carrier, refusals: [] };
+	}
+	if (strict) {
+		throw new InvalidTransitionError(state, event, allowed);
+	}
+	return {
+		accepted: false,
+		state: carrier,
+		refusals: [
+			`illegal transition [${state}, ${event}]; allowed: ${allowed.join(", ") || "(none)"}`,
+		],
+	};
+}
