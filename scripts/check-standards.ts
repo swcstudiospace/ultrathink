@@ -18,7 +18,7 @@ export interface StandardsFile {
 }
 
 /** One required `## N. <title>` section. `want` is a distinctive keyword the heading must contain (case-insensitive). */
-export interface RequiredSection {
+interface RequiredSection {
 	n: number;
 	want: string;
 }

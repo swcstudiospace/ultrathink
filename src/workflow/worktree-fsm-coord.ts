@@ -107,7 +107,7 @@ export function defaultRegistryPath(env: NodeJS.ProcessEnv = process.env): strin
 }
 
 /** Resolves the registry path for these options. */
-export function resolveRegistryPath(opts: FsmCoordOptions = {}): string {
+function resolveRegistryPath(opts: FsmCoordOptions = {}): string {
 	return opts.registryPath ?? defaultRegistryPath();
 }
 
