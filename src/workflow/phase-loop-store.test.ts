@@ -17,13 +17,17 @@ import { expandGraphXml } from "../think/graph-expand.ts";
 import { fileStore, migrateRecordToV2, type PhaseLoopRecord } from "./phase-loop-store.ts";
 import {
 	attemptPhase,
+	clearReconcileResult,
 	deriveLifecycle,
 	isGraphPointerStale,
+	phaseLoopStatus,
 	resetPhaseLoopStateForTests,
 	restorePhaseLoop,
 	resumeLifecycle,
 	setActiveGraphContext,
+	setReconcileResult,
 	type GraphStatePtr,
+	type PhaseLoopState,
 } from "./phase-loop.ts";
 
 const STATE: PhaseLoopRecord = {
@@ -1073,6 +1077,91 @@ describe("file phase loop store", () => {
 			expect(loaded.record.graphId).toBe(GRAPH_ID);
 			expect(loaded.record.transitions?.at(-1)?.graphPtr).toBeUndefined();
 			expect(manifestPointer(outDir)).toBeUndefined();
+		});
+	});
+	describe("reconcile signal (R3 derivation only)", () => {
+		const ROW: PhaseLoopState = {
+			runtimeId: "recon-test",
+			phaseOrder: ["Discuss"],
+			executeStarts: 0,
+			shipStarts: 0,
+			operatorConfirmations: 0,
+			humanItems: [],
+		};
+
+		afterEach(() => {
+			resetPhaseLoopStateForTests();
+		});
+
+		test("signal is absent with no registered result", () => {
+			const status = phaseLoopStatus(ROW);
+			expect("reconcile" in status.signals).toBe(false);
+			expect(status.signals.reconcile).toBeUndefined();
+		});
+
+		test("signal is present with correct counts after register", () => {
+			setReconcileResult("recon-test", {
+				findings: [
+					{
+						loopId: "recon-test",
+						view: "projection",
+						field: "phaseOrder",
+						fsmValue: "Execute",
+						viewValue: "Plan",
+					},
+					{
+						loopId: "recon-test",
+						view: "linear",
+						field: "state",
+						fsmValue: "executing",
+						viewValue: "planning",
+					},
+					{
+						loopId: "recon-test",
+						view: "linear",
+						field: "stage",
+						fsmValue: "Execute",
+						viewValue: "Verify",
+					},
+				],
+			});
+			const status = phaseLoopStatus(ROW);
+			expect(status.signals.reconcile).toEqual({
+				drifted: true,
+				counts: { projection: 1, linear: 2, notion: 0 },
+			});
+		});
+
+		test("empty result registers a clean signal, clear hides it again", () => {
+			setReconcileResult("recon-test", { findings: [] });
+			expect(phaseLoopStatus(ROW).signals.reconcile).toEqual({
+				drifted: false,
+				counts: { projection: 0, linear: 0, notion: 0 },
+			});
+			clearReconcileResult("recon-test");
+			const status = phaseLoopStatus(ROW);
+			expect("reconcile" in status.signals).toBe(false);
+			expect(status.signals.reconcile).toBeUndefined();
+		});
+
+		test("results are keyed by runtime and never persisted into the record", () => {
+			setReconcileResult("other-runtime", {
+				findings: [
+					{
+						loopId: "other-runtime",
+						view: "notion",
+						field: "state",
+						fsmValue: "ready",
+						viewValue: "blocked",
+					},
+				],
+			});
+			expect(phaseLoopStatus(ROW).signals.reconcile).toBeUndefined();
+			fileStore(stateDir).save("recon-test", { ...ROW });
+			const loaded = fileStore(stateDir).load("recon-test");
+			if (loaded.status !== "found") throw new Error("expected a found record");
+			expect("reconcile" in loaded.record).toBe(false);
+			expect(phaseLoopStatus(loaded.record).signals.reconcile).toBeUndefined();
 		});
 	});
 });
