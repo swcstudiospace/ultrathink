@@ -14,11 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { expandGraphXml } from "../think/graph-expand.ts";
-import {
-	fileStore,
-	migrateRecordToV2,
-	type PhaseLoopRecord,
-} from "./phase-loop-store.ts";
+import { fileStore, migrateRecordToV2, type PhaseLoopRecord } from "./phase-loop-store.ts";
 import {
 	attemptPhase,
 	deriveLifecycle,

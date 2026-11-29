@@ -295,7 +295,11 @@ export function createAdapterPoolRun(opts: PoolAdapterRunOptions): PoolAsyncRun 
 	const signal = opts.signal ?? new AbortController().signal;
 	return async (worker, task, attempt) => {
 		const result = await opts.adapter.invoke(
-			{ skillPath: worker.skillPath, prompt: buildPrompt(worker, task, attempt), timeoutMs: opts.timeoutMs },
+			{
+				skillPath: worker.skillPath,
+				prompt: buildPrompt(worker, task, attempt),
+				timeoutMs: opts.timeoutMs,
+			},
 			signal,
 		);
 		if (!result.ok) {
@@ -326,7 +330,12 @@ export async function drainPoolAsync(
 		// Fail-closed routing: no exact stage skill means the task cannot run
 		// as specified, so it is `verification-failed` with zero attempts.
 		if (!selectSkillForStage(task.stage, available)) {
-			results.push({ taskId: task.id, workerId: -1, status: "verification-failed" as const, attempts: 0 });
+			results.push({
+				taskId: task.id,
+				workerId: -1,
+				status: "verification-failed" as const,
+				attempts: 0,
+			});
 			continue;
 		}
 		const worker = pool.workers[index % pool.workers.length];

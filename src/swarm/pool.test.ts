@@ -205,12 +205,18 @@ describe("adapter-backed pool drain", () => {
 				seen.push(input);
 				return "tdd worker contract verified";
 			};
-			const results = await drainPoolAsync(result.pool, [{ id: "probe", stage: "execute" }], adapterFor(dir, run));
+			const results = await drainPoolAsync(
+				result.pool,
+				[{ id: "probe", stage: "execute" }],
+				adapterFor(dir, run),
+			);
 			expect(results).toMatchObject([{ taskId: "probe", status: "running", attempts: 1 }]);
 			expect(seen).toHaveLength(1);
 			expect(seen[0]?.skillPath.endsWith("SKILL.md")).toBe(true);
 			// Kickoff first-line rule the adapter validates: worker.md before anything else.
-			expect(seen[0]?.prompt.split("\n")[0]).toMatch(/^Read .*\/worker\.md before anything else\.\s*$/);
+			expect(seen[0]?.prompt.split("\n")[0]).toMatch(
+				/^Read .*\/worker\.md before anything else\.\s*$/,
+			);
 			expect(seen[0]?.prompt).toContain("probe");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
@@ -272,7 +278,11 @@ describe("adapter-backed pool drain", () => {
 			);
 			expect(results[0]).toMatchObject({ taskId: "ok", status: "running", attempts: 1 });
 			expect(results[1]).toMatchObject({ taskId: "flaky", status: "running", attempts: 2 });
-			expect(results[2]).toMatchObject({ taskId: "dead", status: "degraded", attempts: MAX_TASK_ATTEMPTS });
+			expect(results[2]).toMatchObject({
+				taskId: "dead",
+				status: "degraded",
+				attempts: MAX_TASK_ATTEMPTS,
+			});
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
@@ -297,7 +307,9 @@ describe("adapter-backed pool drain", () => {
 			);
 			// Pool bound (maxAttempts) × adapter bound (3): bounded on both layers, never infinite.
 			expect(calls).toBe(MAX_TASK_ATTEMPTS * 3);
-			expect(results).toMatchObject([{ taskId: "dead", status: "degraded", attempts: MAX_TASK_ATTEMPTS }]);
+			expect(results).toMatchObject([
+				{ taskId: "dead", status: "degraded", attempts: MAX_TASK_ATTEMPTS },
+			]);
 			expect(reasons).toHaveLength(MAX_TASK_ATTEMPTS);
 			for (const reason of reasons) expect(reason).toContain("boom");
 		} finally {
@@ -311,14 +323,20 @@ describe("adapter-backed pool drain", () => {
 			const result = createPool({ size: 1, stages: ["execute"], skillsDir: dir });
 			expect(result.ok).toBe(true);
 			if (!result.ok) return;
+			// biome-ignore lint/suspicious/noEmptyBlockStatements: intentionally never settles so the adapter timeout wins the race.
 			const run: OmpAdapterRunner = () => new Promise<string>(() => {});
 			const reasons: Array<string | undefined> = [];
 			const results = await drainPoolAsync(
 				result.pool,
 				[{ id: "slow", stage: "execute" }],
-				adapterFor(dir, run, { timeoutMs: 20, onAttempt: (attempt) => reasons.push(attempt.reason) }),
+				adapterFor(dir, run, {
+					timeoutMs: 20,
+					onAttempt: (attempt) => reasons.push(attempt.reason),
+				}),
 			);
-			expect(results).toMatchObject([{ taskId: "slow", status: "degraded", attempts: MAX_TASK_ATTEMPTS }]);
+			expect(results).toMatchObject([
+				{ taskId: "slow", status: "degraded", attempts: MAX_TASK_ATTEMPTS },
+			]);
 			expect(reasons).toHaveLength(MAX_TASK_ATTEMPTS);
 			for (const reason of reasons) expect(reason).toMatch(/timeout after \d+ ms/);
 		} finally {
@@ -361,7 +379,11 @@ describe("adapter-backed pool drain", () => {
 			const result = createPool({ size: 1, stages: ["execute"], skillsDir: dir });
 			expect(result.ok).toBe(true);
 			if (!result.ok) return;
-			const prompt = buildPoolTaskPrompt(result.pool.workers[0]!, { id: "t1", stage: "execute" }, 2);
+			const prompt = buildPoolTaskPrompt(
+				result.pool.workers[0]!,
+				{ id: "t1", stage: "execute" },
+				2,
+			);
 			expect(prompt.split("\n")[0]).toMatch(/^Read .*\/worker\.md before anything else\.\s*$/);
 			expect(prompt).toContain("t1");
 			expect(prompt).toContain("execute");
