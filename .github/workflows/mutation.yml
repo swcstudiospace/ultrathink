@@ -1,0 +1,53 @@
+# Mutation testing (advisory only - never a merge gate).
+#
+# Runs the bun-native textual mutant runner over src/workflow guard
+# conditions (scripts/mutate-workflow.ts) on a weekly schedule and on manual
+# dispatch, then uploads the JSON report as an artifact. Surviving mutants are
+# reported, never failures: the script always exits 0, and this workflow has
+# no required-status relationship with branch protection. The coverage-floor
+# gate stays the blocking check; see .github/workflows/ci.yml.
+
+name: Mutation (advisory)
+
+on:
+  schedule:
+    # Monday 06:00 UTC.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutate:
+    name: Mutate workflow guards
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # Advisory: exits 0 even with survivors; the report carries the verdicts.
+      - name: Run mutation (advisory; survivors never fail)
+        run: bun scripts/mutate-workflow.ts --out mutation-report.json
+
+      - name: Upload mutation report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-report
+          path: mutation-report.json
+          if-no-files-found: error
+          retention-days: 30

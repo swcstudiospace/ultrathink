@@ -101,6 +101,12 @@ jobs:
         if: matrix.bun == 'latest'
         run: bun scripts/check-deslop.ts
 
+      # Phase 126: coverage floors gate (program Phase 7). Fails naming file +
+      # floor vs actual when any src/workflow file drops below its floor.
+      - name: Coverage floors (workflow)
+        if: matrix.bun == 'latest'
+        run: bun scripts/check-coverage.ts
+
       - name: Configure git identity
         run: |
           git config --global user.email ci@example.com
