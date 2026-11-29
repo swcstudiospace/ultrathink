@@ -96,7 +96,7 @@ recentTransitions last 5 of 50-ring, signals output-only, nextEvents, closedBy
 `transition-stats-consistent`); `confirmShip` needs Verify-last + passing audit
 cited by id (or owner override) + no open HTIL; corrupt ⇒
 `PhaseLoopCorruptError`/quarantine, bytes preserved; worktree guard
-(`worktree-lock.ts`, SPE-40315) fate-shared, no heartbeat, fail-closed on doubt.
+(`worktree-lock.ts`, SPE-40315) fate-shared, heartbeat renewal per ADR-0017, fail-closed on doubt.
 Swarm (`src/swarm/pool.ts`, `src/swarm/teams.ts`): `POOL_MIN_SIZE=1`,
 `POOL_MAX_SIZE=8`, default 4; `TEAMS_MAX_LANES=6` (`ULTRATHINK_SWARM_MAX_LANES`
 default 3, clamped 1..6); `MAX_TASK_ATTEMPTS=2` then `degraded`, never skip;
