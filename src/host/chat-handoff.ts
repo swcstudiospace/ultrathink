@@ -11,6 +11,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { isCorrelationId } from "../workflow/correlation.ts";
 import { isRecord } from "../shared.ts";
 
 /** One cancelled card entry: never dropped, always carrying both the wave and the node. */
@@ -19,6 +20,8 @@ export interface ChatCancelEntry {
 	node_id: string;
 	graphId?: string;
 	sessionId?: string;
+	/** Graph-level program correlation id stamping the run the cancelled card belongs to. */
+	correlationId?: string;
 	kind?: "direct" | "managed";
 	reason: "cancel";
 	at: number;
@@ -35,6 +38,7 @@ export function onChatCancel(
 		node_id: string;
 		graphId?: string;
 		sessionId?: string;
+		correlationId?: string;
 		kind?: "direct" | "managed";
 		at?: number;
 	},
@@ -46,6 +50,7 @@ export function onChatCancel(
 		node_id: input.node_id,
 		...(input.graphId ? { graphId: input.graphId } : {}),
 		...(input.sessionId ? { sessionId: input.sessionId } : {}),
+		...(isCorrelationId(input.correlationId) ? { correlationId: input.correlationId } : {}),
 		...(input.kind ? { kind: input.kind } : {}),
 		reason: "cancel",
 		at: input.at ?? Date.now(),
@@ -91,6 +96,7 @@ function parseChatHandoff(text: string): ChatCancelEntry[] {
 			node_id: parsed.node_id,
 			...(typeof parsed.graphId === "string" ? { graphId: parsed.graphId } : {}),
 			...(typeof parsed.sessionId === "string" ? { sessionId: parsed.sessionId } : {}),
+			...(isCorrelationId(parsed.correlationId) ? { correlationId: parsed.correlationId } : {}),
 			...(parsed.kind === "direct" || parsed.kind === "managed" ? { kind: parsed.kind } : {}),
 			reason: "cancel",
 			at: typeof parsed.at === "number" ? parsed.at : 0,
