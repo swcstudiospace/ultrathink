@@ -50,6 +50,7 @@ import {
 	withLaneLock,
 	writeLaneFile,
 } from "./lane.ts";
+import { createPool, selectSkillForStage } from "./pool.ts";
 
 /** Hard ceiling on lanes per command, whatever the environment asks for. */
 export const TEAMS_MAX_LANES = 6;
@@ -373,6 +374,38 @@ export interface PlanLanesOptions {
 	now?: () => number;
 	/** The Ultrathink Graph ID of the planned prompt; it becomes the lane brief's first line. A malformed id is ignored. */
 	graphId?: string;
+	/** Opt-in poteto-mode autohook for the spawned subagent. Default off: unset/false leaves the brief untouched. */
+	poteto?: boolean;
+	/** Absolute poteto-mode skill folder; defaults to `<pstack.skillsDir>/poteto-mode` when pstack resolves. */
+	potetoSkillDir?: string;
+}
+
+/** Env opt-in for the poteto-mode autohook; explicit `poteto: true` opts in the same way. Default off. */
+export const POTETO_MODE_ENV = "ULTRATHINK_POTETO_MODE";
+
+/** First-line rule per poteto-mode SKILL.md trigger spec: the kickoff's first line names the skill's worker.md. */
+export function potetoWorkerFirstLine(skillDir: string): string {
+	return `Read ${skillDir}/worker.md before anything else.`;
+}
+
+/** Whether the text already opens with the poteto-mode first-line rule (any skill dir). */
+export function hasPotetoFirstLine(text: string): boolean {
+	return /^Read .*\/worker\.md before anything else\.\s*$/.test(text.split("\n")[0] ?? "");
+}
+
+/**
+ * Prepend the poteto-mode kickoff header: the worker.md first-line rule plus the
+ * skill folder's SKILL.md absolute path (SKILL.md requires its own path in every
+ * poteto-agent prompt). Idempotent: a brief that already opens with the
+ * first-line rule is returned unchanged. Never throws.
+ */
+export function prependPotetoKickoff(brief: string, skillDir: string): string {
+	try {
+		if (!skillDir || hasPotetoFirstLine(brief)) return brief;
+		return `${potetoWorkerFirstLine(skillDir)}\nSkill: ${skillDir}/SKILL.md\n\n${brief}`;
+	} catch {
+		return brief;
+	}
 }
 
 /**
@@ -380,8 +413,9 @@ export interface PlanLanesOptions {
  * repeated runs of the same briefs never share state), the runner argv, and the lane env: the parent env
  * merged under the lane's own overrides, so `PATH`/`HOME` and friends survive while `SWARM_DIR` and the cap
  * stay lane-local. The Jev keys never reach a lane (`dropJevKeys` on the lane's own copy). The lane brief is
- * `Graph ID: <id>` first (when given), then the brief, then the pstack block, so Swarm's `graph_id_in_text`
- * finds the id on the first line.
+ * `Graph ID: <id>` first (when given and poteto is off), then the brief, then the pstack block, so Swarm's
+ * `graph_id_in_text` finds the id on the first line. With poteto opted in, the poteto worker.md first-line
+ * rule opens the kickoff instead (SKILL.md trigger spec), followed by the Graph ID line when one is given.
  */
 export function planLanes(briefs: readonly string[], opts: PlanLanesOptions): LanePlan[] {
 	const built = opts.pstack ? buildBlock("orchestrate", opts.pstack) : undefined;
@@ -395,11 +429,35 @@ export function planLanes(briefs: readonly string[], opts: PlanLanesOptions): La
 	// One nonce per invocation: base36 timestamp plus a few random hex digits so two invocations in the
 	// same millisecond still land in distinct directories.
 	const nonce = `${(opts.now ?? Date.now)().toString(36)}${randomBytes(2).toString("hex")}`;
+
+	const potetoEnv = opts.env?.[POTETO_MODE_ENV]?.trim().toLowerCase();
+	const potetoOptIn = opts.poteto === true || potetoEnv === "1" || potetoEnv === "true";
+	const potetoDir =
+		opts.potetoSkillDir ??
+		(opts.pstack?.skillsDir ? join(opts.pstack.skillsDir, "poteto-mode") : undefined);
+	const potetoPool =
+		potetoOptIn && potetoDir
+			? createPool({ skillsDir: dirname(potetoDir), size: briefs.length })
+			: undefined;
+	// The pool behind the poteto path: each opted-in lane takes its worker's stage skill
+	// from the parent skills tree. A blocked pool fails open to the poteto dir for every lane.
+	const potetoAvailable = potetoPool && potetoPool.ok ? potetoPool.availableSkills : undefined;
+	const potetoWorkers = potetoPool && potetoPool.ok ? potetoPool.pool.workers : undefined;
 	return briefs.map((brief, index) => {
 		const i = index + 1;
 		const stateDir = join(opts.stateDir, "swarm", `${sha8(brief)}-${i}-${nonce}`);
 		const bound = laneBriefWithGraphId(brief, opts.graphId);
-		const laneBrief = skills ? `${bound}\n\n${skills}` : bound;
+		let hooked = bound;
+		if (potetoOptIn && potetoDir) {
+			let skillDir = potetoDir;
+			const worker = potetoWorkers ? potetoWorkers[index % potetoWorkers.length] : undefined;
+			if (worker && potetoAvailable) {
+				const skill = selectSkillForStage(worker.stage, potetoAvailable) ?? worker.skill;
+				skillDir = join(dirname(potetoDir), skill);
+			}
+			hooked = prependPotetoKickoff(bound, skillDir);
+		}
+		const laneBrief = skills ? `${hooked}\n\n${skills}` : hooked;
 		const env: Record<string, string> = {
 			...parentEnv,
 			SWARM_DIR: stateDir,

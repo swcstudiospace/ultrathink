@@ -1,6 +1,6 @@
 {
 	"project": ["**/*.ts"],
-	"ignore": ["plugins/**", "hosts/**", ".semgrep/**"],
+	"ignore": ["plugins/**", "hosts/**", ".semgrep/**", "adapters/pstack/**"],
 	"entry": [
 		"src/host/omp.ts",
 		"src/uplift/commands.ts",

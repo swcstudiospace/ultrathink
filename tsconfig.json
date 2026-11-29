@@ -29,5 +29,6 @@
 		"adapters/**/*.ts",
 		"conformance/**/*.ts",
 		"tooling/**/*.ts"
-	]
+	],
+	"exclude": ["adapters/pstack/**/*.ts"]
 }
