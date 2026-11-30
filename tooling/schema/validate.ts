@@ -19,6 +19,8 @@ const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SOURCE_PATH = join(REPO_ROOT, "plugin/source/plugin.source.yaml");
 const SCHEMA_PATH = join(REPO_ROOT, "plugin/schema/plugin-source.schema.json");
 const GENERATED_DIR = join(REPO_ROOT, "plugin/generated");
+/** Required top-level fields on every generated host manifest. */
+const REQUIRED_MANIFEST_FIELDS = ["name", "version", "description", "license", "author"] as const;
 
 const SUPPORTED_KEYWORDS: Readonly<Record<string, true>> = {
 	$schema: true,
@@ -136,6 +138,44 @@ export function checkGeneratedFile(fileName: string, text: string): string[] {
 		return [`${fileName}: does not parse: ${err instanceof Error ? err.message : String(err)}`];
 	}
 }
+/** Checks one parsed manifest for required top-level fields. */
+export function checkManifestConsistency(
+	fileName: string,
+	manifest: Record<string, unknown>,
+): string[] {
+	const errors: string[] = [];
+	for (const field of REQUIRED_MANIFEST_FIELDS) {
+		const value = manifest[field];
+		if (value === undefined || value === null || value === "") {
+			errors.push(`${fileName}: missing required field "${field}"`);
+		}
+	}
+	return errors;
+}
+
+/** Checks that all generated manifests agree on name and version. Descriptions may differ per host. */
+export function checkManifestParity(
+	entries: ReadonlyArray<{ file: string; name: unknown; version: unknown }>,
+): string[] {
+	const errors: string[] = [];
+	const names = new Set(entries.map((entry) => JSON.stringify(entry.name)));
+	if (names.size > 1) {
+		errors.push(
+			`generated manifests disagree on "name": ${entries
+				.map((entry) => `${entry.file}=${JSON.stringify(entry.name)}`)
+				.join(", ")}`,
+		);
+	}
+	const versions = new Set(entries.map((entry) => JSON.stringify(entry.version)));
+	if (versions.size > 1) {
+		errors.push(
+			`generated manifests disagree on "version": ${entries
+				.map((entry) => `${entry.file}=${JSON.stringify(entry.version)}`)
+				.join(", ")}`,
+		);
+	}
+	return errors;
+}
 
 async function listFiles(dir: string): Promise<string[]> {
 	const entries = await readdir(dir, { withFileTypes: true });
@@ -163,10 +203,26 @@ export async function validateRepo(): Promise<string[]> {
 	if (manifests.length === 0) {
 		errors.push(`${relative(REPO_ROOT, GENERATED_DIR)}: no generated manifests found`);
 	}
+	const parity: Array<{ file: string; name: unknown; version: unknown }> = [];
 	for (const file of manifests) {
 		const name = relative(REPO_ROOT, file);
-		errors.push(...checkGeneratedFile(name, await readFile(file, "utf8")));
+		const text = await readFile(file, "utf8");
+		errors.push(...checkGeneratedFile(name, text));
+		let parsed: unknown;
+		try {
+			parsed = /\.json$/i.test(file) ? JSON.parse(text) : parse(text);
+		} catch {
+			continue;
+		}
+		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+			errors.push(`${name}: manifest must be a JSON/YAML object`);
+			continue;
+		}
+		const record = parsed as Record<string, unknown>;
+		errors.push(...checkManifestConsistency(name, record));
+		parity.push({ file: name, name: record.name, version: record.version });
 	}
+	errors.push(...checkManifestParity(parity));
 	return errors;
 }
 

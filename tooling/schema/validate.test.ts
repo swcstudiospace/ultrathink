@@ -3,7 +3,13 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { checkGeneratedFile, checkSource, validateRepo } from "./validate.ts";
+import {
+	checkGeneratedFile,
+	checkManifestConsistency,
+	checkManifestParity,
+	checkSource,
+	validateRepo,
+} from "./validate.ts";
 
 const SOURCE_PATH = fileURLToPath(
 	new URL("../../plugin/source/plugin.source.yaml", import.meta.url),
@@ -48,5 +54,45 @@ describe("plugin source schema validation", () => {
 		const errors = checkGeneratedFile("omp/manifest.json", "{ not json");
 		expect(errors.length).toBe(1);
 		expect(errors[0]).toContain("omp/manifest.json: does not parse");
+	});
+	test("accepts a manifest with all required fields", () => {
+		const manifest = {
+			name: "ultrathink",
+			version: "1.4.0",
+			description: "per-host copy",
+			license: "AGPL-3.0-or-later",
+			author: { name: "SWC Studio" },
+		};
+		expect(checkManifestConsistency("hermes/manifest.json", manifest)).toEqual([]);
+	});
+
+	test("rejects a manifest missing a required field", () => {
+		const { description, ...withoutDescription } = {
+			name: "ultrathink",
+			version: "1.21.2",
+			description: "present",
+			license: "AGPL-3.0-or-later",
+			author: { name: "SWC Studio" },
+		};
+		void description;
+		const errors = checkManifestConsistency("muse/manifest.json", withoutDescription);
+		expect(errors.length).toBe(1);
+		expect(errors[0]).toContain('muse/manifest.json: missing required field "description"');
+	});
+
+	test("rejects manifests that disagree on name or version", () => {
+		const entries = [
+			{ file: "a/manifest.json", name: "ultrathink", version: "1.21.2" },
+			{ file: "b/manifest.json", name: "ultrathink", version: "1.4.0" },
+		];
+		const errors = checkManifestParity(entries);
+		expect(errors.length).toBe(1);
+		expect(errors[0]).toContain('disagree on "version"');
+		expect(
+			checkManifestParity([
+				{ file: "a/manifest.json", name: "ultrathink", version: "1.21.2" },
+				{ file: "b/manifest.json", name: "ultrathink", version: "1.21.2" },
+			]),
+		).toEqual([]);
 	});
 });
