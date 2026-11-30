@@ -1,22 +1,22 @@
 ---
 gsd_state_version: "1.0"
-milestone: v1.25
-milestone_name: P0 drift repair and plan-density recovery
+milestone: v1.26
+milestone_name: USSR stack orchestration upgrades
 status: completed
-stopped_at: 2026-11-28
-last_updated: "2026-11-28T18:00:00Z"
-state_head: 8e9322c940c3f36e640ad9d90d7091e684e79944
+stopped_at: 2026-11-30
+last_updated: "2026-11-30T12:00:00Z"
+state_head: 181813baae5ef6ef5ec8eebff5485d98df72af53
 progress:
-  total_phases: 4
-  completed_phases: 4
-  total_plans: 4
-  completed_plans: 4
+  total_phases: 9
+  completed_phases: 9
+  total_plans: 9
+  completed_plans: 9
   percent: 100
-last_activity: 2026-11-28
-implementation_head: 8e9322c (PR #271 slice-1 merged; v1.25 code legs at 5d09005)
-current_phase: —
-current_phase_name: —
-last_activity_desc: "v1.25 closed 2026-11-28 (manual closeout, owner-approved): audit tech_debt at milestones/v1.25-MILESTONE-AUDIT.md; phases 115-116 passed, 117-118 honest-deferral; queue PQ01-PQ20 preserved at queue/ut-48903afc72-program-queue.json; v1.15 stays open (external evidence pending)"
+last_activity: 2026-11-30
+implementation_head: 181813b (PRs #281-289 merged; all 9 program phases on main)
+current_phase: -
+current_phase_name: -
+last_activity_desc: "v1.26 closed 2026-11-30 (owner-authorized closeout): audit tech_debt at milestones/v1.26-MILESTONE-AUDIT.md; program phases 8,1,2,3,4,5,6,7,9 merged via PRs #281-289, CI green except pre-existing Policy failure; v1.15 stays open (external evidence pending)"
 ---
 
 # Project State
@@ -30,9 +30,9 @@ See: .planning/PROJECT.md (updated 2026-11-27)
 
 ## Current Position
 
-**v1.26 USSR stack orchestration upgrades — OPEN 2026-11-29 (owner-authorized gsd-autonomous):** GSD phases 119–127 = program phases 8,1,2,3,4,5,6,7,9 in execution order. Linear SPE-40984–40992, Notion graph ut-7f3a9c1d-4b2e8f6a (9 Task cards, Planning). v1.25 stays closed; v1.15 stays open (external evidence). Phase 8 (GSD 119) executes first: PEM files verified untracked (git ls-files empty, no history; .gitignore covers) — gate only, no HTIL.
-## Graph Association (GSD phases to Ultrathink graphId) — Tab6a complete for v1.23
+**v1.26 USSR stack orchestration upgrades - CLOSED 2026-11-30 (owner-authorized closeout):** GSD phases 119-127 = program phases 8,1,2,3,4,5,6,7,9 merged via PRs #281-289 (audit: tech_debt, `milestones/v1.26-MILESTONE-AUDIT.md`). v1.25 stays closed; v1.15 stays open (external evidence).
 
+## Graph Association (GSD phases to Ultrathink graphId) - Tab6a complete for v1.23
 GSD phases link directly to Ultrathink graph (Tab6a). Per tab6a-blueprint.md and phase-loop, the GSD discuss/plan/execute/verify loop uses the graphId from Ultrathink plan. PhaseLoopState declares graphId.
 
 **Tab6a (graphId association, Omp gate, GSD 18 adapters) marked complete for v1.23 plugin portability.** Direct GoT execution (n2/n4/n6 waves); no new GSD phases. Verified green. Example graphId: `gsd-n6-18-plugin-connection` (n6 GSD 18-plugin + Tab6a). Other: `ut-mvjgzhcd-8e516812`.
@@ -643,3 +643,10 @@ In-repo verification at origin/main 4f07500 (post PR #251 + #253):ToT closeout w
 
 Supersedes the 2026-11-21/25 notes above: ToT/Codeblocked PRD stages removed (a2d676b), prompt hold removed (a90d092), partial plans silent at prompt (7bc1b73). No YES/NO wait dialog, no reply-proceed step, no STOP-incomplete warning. Ready plans deliver inline, late ready plans as one aside, fatal unusable plans keep a notice. Linear: SPE-35034-35081 + SPE-35301 Done with superseded-by-removal evidence (49/49), SPE-35369-75 evidence added, SPE-35423-27 already evidenced. Phase 114 stays withdrawn; no active milestone for gsd-autonomous (v1.24 archived). Gates: bun test 10195 pass / 12 skip / 0 fail, tsc 0, biome 0, knip 3 pre-existing unused in src/plugin/inventory.ts. Untracked Tab6a ADRs (docs/adr/0001-hold-*, 0002-attach-*, 0003-inventory-*) and adapters/contracts/design left untracked (numbering collision with tracked removal ADRs; never-merged per phase-109 verification).
 
+
+## Run record 2026-11-30 (v1.26 closeout, owner-authorized)
+
+- Audit: `milestones/v1.26-MILESTONE-AUDIT.md`, status `tech_debt`. 9/9 program phases merged (PRs #281-289, merges 0b37f40 to 181813b); the only failing check on every merge is the pre-existing Policy workflow (projection freshness, fails on main independent of v1.26). Full suite on the final tree: no failures attributable to v1.26.
+- v1.26 ran without GSD registry entries (tooling tracks v1.25) and without GSD REQ-IDs; GSD PLAN/SUMMARY exist only for 119 and 127. Phase dirs 120-126 are empty; 119 + 127 hold local-only artifacts.
+- Trackers at close: v1.26 Linear SPE-40984-40992 canceled/superseded by owner decision 2026-11-29 (track continues under SPE-41000, all Done); GSD 119/127 execution had no open issue refs. No rows created.
+- No tag pushed (recent closes v1.23-v1.25 untagged). REQUIREMENTS.md still holds v1.25 DRIFT items (already closed; left untouched, next milestone starts fresh). v1.15 stays open by standing owner decision.
