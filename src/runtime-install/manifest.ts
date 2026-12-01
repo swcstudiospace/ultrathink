@@ -76,7 +76,15 @@ export function serializeManifest(manifest: Manifest): string {
 							added: edit.added,
 							existing: edit.existing,
 						}
-					: { id: edit.id }),
+					: edit.kind === "hook"
+						? {
+								event: edit.event,
+								command: edit.command,
+								timeout: edit.timeout,
+								existing: edit.existing,
+								added: edit.added,
+							}
+						: { id: edit.id }),
 			createdFile: edit.createdFile,
 			...(edit.backup === undefined ? {} : { backup: edit.backup }),
 		})),
@@ -163,6 +171,31 @@ function parseEdit(entry: Record<string, unknown>, bad: (why: string) => Error):
 	}
 	const common = { file, createdFile, ...(backup === undefined ? {} : { backup }) };
 	if (kind === "block" && typeof entry.id === "string") return { kind, id: entry.id, ...common };
+	if (
+		kind === "hook" &&
+		typeof entry.event === "string" &&
+		entry.event !== "" &&
+		typeof entry.command === "string" &&
+		entry.command !== "" &&
+		typeof entry.timeout === "number" &&
+		Number.isFinite(entry.timeout) &&
+		entry.timeout > 0 &&
+		typeof entry.existing === "number" &&
+		Number.isInteger(entry.existing) &&
+		entry.existing >= 0 &&
+		entry.existing <= 2 &&
+		typeof entry.added === "boolean"
+	) {
+		return {
+			kind,
+			event: entry.event,
+			command: entry.command,
+			timeout: entry.timeout,
+			existing: entry.existing,
+			added: entry.added,
+			...common,
+		};
+	}
 	const { key, existing } = entry;
 	const keyOk =
 		Array.isArray(key) &&

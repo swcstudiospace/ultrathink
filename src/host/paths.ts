@@ -55,6 +55,10 @@ export function stateDirForHost(
 		}
 		case "cursor":
 			return join(homedir(), ".cursor", "ultrathink");
+		case "codex": {
+			const home = env.CODEX_HOME?.trim() || join(homedir(), ".codex");
+			return join(home, "ultrathink");
+		}
 	}
 }
 

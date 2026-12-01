@@ -138,6 +138,10 @@ const HOST_MAPPING: Record<HostId, { entrypoints: string[]; delivery: string }> 
 		],
 		delivery: "hook-additional-context",
 	},
+	codex: {
+		entrypoints: ["hooks/codex-prompt", "hooks/uplift.ts", "hooks/engine.ts"],
+		delivery: "hook-additional-context",
+	},
 };
 const HOST_IDS = Object.keys(HOST_MAPPING) as HostId[];
 const JSON_PLANNER = {

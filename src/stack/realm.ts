@@ -684,6 +684,7 @@ export function realmHostClass(host: HostId): "extension" | "mcp" | "none" {
 		case "prime-agent":
 			return "mcp";
 		case "cursor":
+		case "codex":
 			return "none";
 	}
 }

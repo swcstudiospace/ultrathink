@@ -6,6 +6,7 @@
  */
 export const HOSTS = [
 	"claude-code",
+	"codex",
 	"grok-build",
 	"hermes",
 	"muse",

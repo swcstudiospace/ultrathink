@@ -171,6 +171,7 @@ describe("HOST_DEFAULT_ENGINES", () => {
 	test("covers every host", () => {
 		expect(Object.keys(HOST_DEFAULT_ENGINES).sort()).toEqual([
 			"claude-code",
+			"codex",
 			"cursor",
 			"grok-build",
 			"hermes",
@@ -180,6 +181,7 @@ describe("HOST_DEFAULT_ENGINES", () => {
 		]);
 		expect(HOST_DEFAULT_ENGINES["prime-agent"]).toBe("claude");
 		expect(HOST_DEFAULT_ENGINES.cursor).toBe("claude");
+		expect(HOST_DEFAULT_ENGINES.codex).toBe("claude");
 	});
 });
 

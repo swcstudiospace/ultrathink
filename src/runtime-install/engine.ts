@@ -33,6 +33,7 @@ import {
 import { basename, dirname, join, posix } from "node:path";
 import { installPlugin, type Registration } from "../../adapters/install.ts";
 import { errorMessage, isDirectory } from "../shared.ts";
+import { codexHookEdits } from "./codex.ts";
 import { convertArtifact, isManaged } from "./convert.ts";
 import { applyEdit, isEmptyConfig, type KeyedEdit, revertEdit } from "./edits.ts";
 import {
@@ -260,12 +261,11 @@ async function applyInstall(plan: InstallPlan, options: InstallOptions): Promise
 		const input = { text: source, source: op.source, cloneRoot: options.cloneRoot };
 		converted.push({ op, text: convertArtifact(input, op.form) });
 	}
-	const prepared = await prepareInstall(
-		plan,
-		current?.manifest,
-		converted,
-		options.edits ?? plan.edits,
-	);
+	const wanted =
+		options.edits ??
+		plan.edits ??
+		(plan.runtime === "codex" ? codexHookEdits(options.cloneRoot) : undefined);
+	const prepared = await prepareInstall(plan, current?.manifest, converted, wanted);
 	const base = {
 		schema: 1 as const,
 		runtime: plan.runtime,
@@ -535,11 +535,19 @@ function planEditGroup(
 function sameEdit(edit: KeyedEdit, record: ManifestEdit): boolean {
 	if (edit.file !== record.file) return false;
 	if (edit.kind === "block") return record.kind === "block" && edit.id === record.id;
-	return record.kind === edit.kind && JSON.stringify(edit.key) === JSON.stringify(record.key);
+	if (edit.kind === "hook") {
+		return record.kind === "hook" && edit.event === record.event && edit.command === record.command;
+	}
+	if (edit.kind === "json-append") {
+		return record.kind === "json-append" && JSON.stringify(edit.key) === JSON.stringify(record.key);
+	}
+	return record.kind === "json" && JSON.stringify(edit.key) === JSON.stringify(record.key);
 }
 
 function describeEdit(record: ManifestEdit): string {
-	return record.kind === "block" ? `block ${record.id}` : `key ${record.key.join(".")}`;
+	if (record.kind === "block") return `block ${record.id}`;
+	if (record.kind === "hook") return `hook ${record.event}`;
+	return `key ${record.key.join(".")}`;
 }
 
 /** Directories the install will create (below the config root, and the root itself), that its own prefix does not cover. */
