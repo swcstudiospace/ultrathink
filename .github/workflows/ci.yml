@@ -66,6 +66,22 @@ jobs:
       - name: Install the OpenCode plugin dependencies
         run: cd plugins/ultrathink-opencode && bun install --no-save && rm -f bun.lock && bunx --package typescript@5.9.3 tsc --noEmit -p tsconfig.json
 
+      # Phase 133: the OpenCode plugin ships as a deterministic allowlist zip (PKG-07/08).
+      # Building the real archive here fails on a missing allowlist entry or a stray file,
+      # and rebuilding proves the bytes are deterministic. The fixture and install tests
+      # in package.test.ts prove the exact contents and the stub install.
+      - name: OpenCode plugin package check
+        run: |
+          archive=$(sh plugins/ultrathink-opencode/package.sh)
+          unzip -Z1 "$archive"
+          unzip -Z1 "$archive" | grep -qx "package.json"
+          first=$(sha256sum "$archive" | cut -d' ' -f1)
+          sh plugins/ultrathink-opencode/package.sh >/dev/null
+          second=$(sha256sum "$archive" | cut -d' ' -f1)
+          test "$first" = "$second"
+          rm -f "$archive"
+          rmdir plugins/ultrathink-opencode/dist 2>/dev/null || true
+
       - name: Type check
         if: matrix.bun == 'latest'
         run: bun run check
