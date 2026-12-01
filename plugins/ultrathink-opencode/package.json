@@ -1,0 +1,24 @@
+{
+	"name": "ultrathink-opencode",
+	"version": "0.1.0",
+	"description": "Ultrathink planning for OpenCode: Graph-of-Thought plans with clarifying questions, over remote or local MCP.",
+	"license": "AGPL-3.0-or-later",
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./server": "./src/server.ts"
+	},
+	"files": [
+		"src",
+		"commands",
+		"skills",
+		"opencode.example.json",
+		"README.md"
+	],
+	"dependencies": {
+		"@opencode/plugin": "latest"
+	},
+	"devDependencies": {
+		"bun-types": "latest"
+	}
+}

@@ -1,0 +1,16 @@
+{
+	"$schema": "https://opencode.ai/config.json",
+	"plugin": ["file://./plugins/ultrathink-opencode"],
+	"mcp": {
+		"ultrathink": {
+			"type": "remote",
+			"url": "https://ultrathink.swcstudio.space/mcp",
+			"enabled": true
+		},
+		"ultrathink-local": {
+			"type": "local",
+			"command": ["bin/ultrathink-connector"],
+			"enabled": false
+		}
+	}
+}
