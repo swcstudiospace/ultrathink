@@ -425,6 +425,41 @@ describe("createGithub", () => {
 		expect(calls).toHaveLength(2);
 	});
 
+	test("reviewThreads with provider coderabbit returns only CodeRabbit threads; the default returns only Greptile", () => {
+		const mixed = graphql([
+			node({ login: "coderabbitai" }),
+			node({ login: "CoderabbitAI[bot]" }),
+			node({ login: "greptile-apps" }),
+			node({ login: "greptile-apps[bot]" }),
+		]);
+		// node() shares id T1, so tell providers apart by author alone.
+		const runFor = () =>
+			fakeRun((argv) =>
+				argv[1] === "repo"
+					? {
+							stdout: JSON.stringify({
+								nameWithOwner: "o/r",
+								defaultBranchRef: { name: "master" },
+							}),
+						}
+					: mixed,
+			).run;
+		const cr = createGithub({ cwd: "/w", run: runFor() }).reviewThreads(7, {
+			provider: "coderabbit",
+		});
+		expect(cr.ok).toBe(true);
+		if (cr.ok)
+			expect(cr.threads.map((t) => t.author)).toEqual(["coderabbitai", "CoderabbitAI[bot]"]);
+		const gr = createGithub({ cwd: "/w", run: runFor() }).reviewThreads(7);
+		expect(gr.ok).toBe(true);
+		if (gr.ok)
+			expect(gr.threads.map((t) => t.author)).toEqual(["greptile-apps", "greptile-apps[bot]"]);
+		const grExplicit = createGithub({ cwd: "/w", run: runFor() }).reviewThreads(7, {
+			provider: "greptile",
+		});
+		expect(grExplicit).toEqual(gr);
+	});
+
 	describe("reviewThreads pagination", () => {
 		const REPO_REPLY = {
 			stdout: JSON.stringify({ nameWithOwner: "o/r", defaultBranchRef: { name: "master" } }),

@@ -198,7 +198,7 @@ export async function reviewWithClaude(input: {
 	};
 }
 
-/** The config's `reviewer` key alone decides the review step: "claude" uses reviewWithClaude, anything else Greptile. */
+/** The config's `reviewer` key alone decides the review step: only "claude" uses reviewWithClaude (see cli.ts stepReview for the other reviewers). */
 export function usesClaudeReviewer(config: Pick<ShipConfig, "reviewer">): boolean {
 	return config.reviewer === "claude";
 }
