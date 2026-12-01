@@ -36,10 +36,15 @@ import {
 } from "../workflow/phase-loop.ts";
 import { assessDecisionJson, assessDone } from "./assess.ts";
 import { CLAUDE_REVIEW_TIMEOUT_MS, reviewWithClaude, usesClaudeReviewer } from "./claude-review.ts";
+import {
+	reviewWithCodeRabbit,
+	usesCodeRabbitReviewer,
+	usesNoReviewer,
+} from "./coderabbit-review.ts";
 import { createGithub } from "./github.ts";
 import type { Github, ReviewThreadsOptions } from "./github.ts";
 import { openThreadComments, runReview } from "./greptile.ts";
-import { mergeGate, reviewPasses } from "./merge.ts";
+import { isReviewWaiver, mergeGate, reviewPasses } from "./merge.ts";
 import { buildPr } from "./pr-body.ts";
 import { defaultRun } from "./run.ts";
 import { collectSignals, gatherDiff } from "./signals.ts";
@@ -51,6 +56,7 @@ import type {
 	PrStatus,
 	ReviewComment,
 	ReviewResult,
+	ReviewWaiver,
 	Run,
 	ShipAttempt,
 	ShipConfig,
@@ -428,6 +434,85 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 			};
 		}
 	}
+	if (usesNoReviewer(deps.config)) {
+		// Reviewer "none": no review runs and no completed round is fabricated. An explicit waiver for this head is
+		// recorded in the ship state, the attempt log, and the phase audit (`review-waiver:<sha>`), and only that
+		// waiver lets reviewPasses/mergeGate pass the review side for this head.
+		const now = deps.now();
+		const waiver: ReviewWaiver = {
+			reviewer: "none",
+			headSha: status.headSha,
+			at: now,
+			reason: 'review skipped: ship.reviewer is "none" (explicit waiver; no review performed)',
+		};
+		const gate = mergeGate({ config: deps.config, status, waiver });
+		const mergedPassing = status.state === "MERGED";
+		const waiting = !gate.ok && status.state === "OPEN";
+		const blockedReason =
+			gate.ok || waiting || mergedPassing
+				? undefined
+				: status.state === "CLOSED"
+					? "PR closed without merge"
+					: MERGED_OUTSIDE;
+		const phase = gate.ok || mergedPassing ? "ready" : waiting ? "pr-open" : "blocked";
+		const alreadyWaived = isReviewWaiver(deps.config, ship.reviewWaiver, status.headSha);
+		if (!alreadyWaived) {
+			const logged = appendAttempts(
+				statePath,
+				[
+					{
+						at: now,
+						step: "review",
+						headSha: status.headSha,
+						outcome: "waived",
+						score: null,
+						detail: waiver.reason,
+					},
+				],
+				now,
+			);
+			if (!logged) return { ...stateWriteFailed(), ready: false };
+		}
+		if (
+			!writeShip(statePath, { phase, blockedReason, pending: undefined, reviewWaiver: waiver }, now)
+		)
+			return { ...stateWriteFailed(), ready: false };
+		const audited = recordReviewWaiverAudit(
+			deps.phaseLoopDir,
+			readRecord(statePath)?.sessionId ?? "",
+			status.headSha,
+			now,
+		);
+		if (audited !== undefined)
+			return {
+				ok: false,
+				ready: false,
+				error: audited,
+				next: "fix the phase record so it can be written, then run review again",
+			};
+		return {
+			ok: true,
+			ready: gate.ok || mergedPassing,
+			passed: true,
+			waived: true,
+			waiver,
+			blocked: blockedReason !== undefined,
+			status: "waived",
+			score: null,
+			comments: [],
+			gate,
+			round: ship.rounds.length,
+			failedRounds: countFailedRounds(deps.config, ship.rounds),
+			maxRounds: deps.config.maxRounds,
+			next: gate.ok
+				? "run merge"
+				: mergedPassing
+					? "PR already merged: run merge to finish the cleanup"
+					: waiting
+						? prWaitNext(gate.reason)
+						: `stop: ${blockedReason}`,
+		};
+	}
 	// Reviews of this head that failed or timed out are never resumed: the next call triggers a fresh one.
 	const failedHere = ship.rounds.filter(
 		(round) => isFailedReview(round) && round.headSha === status.headSha,
@@ -437,6 +522,7 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 	// review it started is still pending (then it is resumed, not restarted again).
 	const restart =
 		failedHere.some((round) => !round.reviewId) && ship.pending?.headSha !== status.headSha;
+	const threadProvider = usesCodeRabbitReviewer(deps.config) ? "coderabbit" : "greptile";
 	let result: ReviewResult = reusedRound
 		? prior
 		: usesClaudeReviewer(deps.config)
@@ -449,24 +535,39 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 					timeoutMs: CLAUDE_REVIEW_TIMEOUT_MS,
 					now: deps.now,
 				})
-			: await deps.review({
-					config: deps.config,
-					client: deps.greptile(),
-					run: deps.run,
-					cwd,
-					repo,
-					base: pr.base,
-					prNumber: pr.number,
-					headSha: status.headSha,
-					reviewThreads: () =>
-						github.reviewThreads(pr.number, { deadlineMs: threadDeadline, now: deps.now }),
-					staleReviewIds,
-					...(restart ? { restart: true } : {}),
-				});
+			: usesCodeRabbitReviewer(deps.config)
+				? await reviewWithCodeRabbit({
+						headSha: status.headSha,
+						reviewThreads: () =>
+							github.reviewThreads(pr.number, {
+								deadlineMs: threadDeadline,
+								now: deps.now,
+								provider: "coderabbit",
+							}),
+						now: deps.now,
+					})
+				: await deps.review({
+						config: deps.config,
+						client: deps.greptile(),
+						run: deps.run,
+						cwd,
+						repo,
+						base: pr.base,
+						prNumber: pr.number,
+						headSha: status.headSha,
+						reviewThreads: () =>
+							github.reviewThreads(pr.number, { deadlineMs: threadDeadline, now: deps.now }),
+						staleReviewIds,
+						...(restart ? { restart: true } : {}),
+					});
 	if (reusedRound && result.source === "pr") {
 		// Threads resolved since the round (non-actionable findings) close without a new commit. A failed refresh must not
 		// fall back to the stored snapshot: a finding posted since then would be missed, so report not ready and persist nothing.
-		const threads = github.reviewThreads(pr.number, { deadlineMs: threadDeadline, now: deps.now });
+		const threads = github.reviewThreads(pr.number, {
+			deadlineMs: threadDeadline,
+			now: deps.now,
+			provider: threadProvider,
+		});
 		if (!threads.ok) {
 			return {
 				ok: false,
@@ -475,7 +576,14 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 				next: "run review again",
 			};
 		}
-		result = { ...result, comments: openThreadComments(threads.threads) };
+		const comments = openThreadComments(threads.threads);
+		result = {
+			...result,
+			comments,
+			...(result.verdict !== undefined
+				? { verdict: (comments.length === 0 ? "pass" : "fail") as "pass" | "fail" }
+				: {}),
+		};
 	}
 	if (result.status === "unverified") {
 		// The completed review remains reusable. Only its thread scan failed, so no round or retry is consumed.
@@ -611,7 +719,7 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 		!writeReviewRound(
 			statePath,
 			{ result, replaces: reusedRound ? prior : undefined },
-			{ phase, blockedReason, pending: undefined },
+			{ phase, blockedReason, pending: undefined, reviewWaiver: undefined },
 			now,
 		)
 	)
@@ -718,26 +826,33 @@ function classifyMergeError(error: string, headSha: string): MergeStep {
 	return transient;
 }
 
-/** Why the stored review alone refuses the merge (none, or not passing), or undefined when it passed. No GitHub read. */
+/** Why the stored review alone refuses the merge (none, or not passing), or undefined when it passed or is waived. No GitHub read. */
 function storedReviewRefusal(
 	config: ShipConfig,
 	latest: ReviewResult | undefined,
 	url: string,
+	waiver?: ReviewWaiver,
 ): string | undefined {
+	// Captured before the guard, whose false branch narrows `waiver` away: a non-waiving waiver's head still names the gated head below.
+	const waiverHeadSha = waiver?.headSha;
+	if (isReviewWaiver(config, waiver)) return undefined;
 	if (latest && reviewPasses(config, latest)) return undefined;
 	// The review side of the gate alone: a mergeable, check-free stand-in for the PR at the stored head.
 	const standIn: PrStatus = {
 		state: "OPEN",
-		headSha: latest?.headSha ?? "",
+		headSha: latest?.headSha ?? waiverHeadSha ?? "",
 		mergeable: "MERGEABLE",
 		checks: "none",
 		url,
 	};
-	return mergeGate({ config, status: standIn, latest }).reason;
+	return mergeGate({ config, status: standIn, latest, waiver }).reason;
 }
 
 /** The phase record id of the review of `headSha`: the audit a merge of that head cites (LIFE-02). */
 const reviewRecordId = (headSha: string): string => `review:${headSha}`;
+
+/** The phase record id of the reviewer-"none" waiver for `headSha`; distinct from a review, so no completed round is implied. */
+const reviewWaiverRecordId = (headSha: string): string => `review-waiver:${headSha}`;
 
 /**
  * After a merge, cleans up a completed, audited phase record. A record without a close, or one already
@@ -804,6 +919,42 @@ function recordReviewAudit(
 	}
 }
 
+/**
+ * The waiver stage's phase audit: records the reviewer-"none" waiver for `headSha` under `review-waiver:<sha>`,
+ * so a merge of that head cites the waiver — not a fabricated completed review. The audit's "pass" result means
+ * the waiver was recorded; its distinct id keeps it from ever being read as a review result.
+ */
+function recordReviewWaiverAudit(
+	dir: string,
+	sessionId: string,
+	headSha: string,
+	at: number,
+): string | undefined {
+	if (!sessionId) return "session id missing from the state file";
+	try {
+		const outcome = recordAudit(
+			sessionId,
+			{
+				id: reviewWaiverRecordId(headSha),
+				kind: "validation",
+				result: "pass",
+				recordedAt: new Date(at).toISOString(),
+			},
+			fileStore(dir),
+			{
+				at: new Date(at).toISOString(),
+				source: "ship",
+				traceId: `${sessionId}:recordAudit(${reviewWaiverRecordId(headSha)})`,
+				recordRefusals: true,
+			},
+		);
+		return outcome.accepted ? undefined : outcome.refusals.join("; ");
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		return `phase record unavailable: ${detail}`;
+	}
+}
+
 /** What a merge confirmation is checked against: the session's record, the reviewed head, and the owner override if given. */
 interface PhaseMergeInput {
 	cwd: string;
@@ -812,6 +963,8 @@ interface PhaseMergeInput {
 	headSha: string;
 	now: number;
 	override: ShipOverride | undefined;
+	/** Explicit reviewer-"none" waiver for this head, when the config still selects "none". */
+	waiver?: ReviewWaiver;
 	store?: PhaseLoopStore;
 }
 
@@ -823,7 +976,7 @@ interface PhaseMergeInput {
  * blocks, so GitHub is never asked to merge on a record the CLI could not read or write.
  */
 function confirmPhaseMerge(input: PhaseMergeInput): MergeStep | undefined {
-	const { cwd, dir, sessionId, headSha, now, override } = input;
+	const { cwd, dir, sessionId, headSha, now, override, waiver } = input;
 	const blocked = (reason: string): MergeStep => ({
 		kind: "blocked",
 		reason,
@@ -832,6 +985,7 @@ function confirmPhaseMerge(input: PhaseMergeInput): MergeStep | undefined {
 	});
 	if (!sessionId) return blocked("session id missing from the state file");
 	const recordId = reviewRecordId(headSha);
+	const waiverId = reviewWaiverRecordId(headSha);
 	const decisionId = `override:${headSha}`;
 	const store = input.store ?? fileStore(dir);
 	try {
@@ -857,7 +1011,11 @@ function confirmPhaseMerge(input: PhaseMergeInput): MergeStep | undefined {
 		const record = reconciled.status === "found" ? reconciled.record : undefined;
 		const closedBy = record?.closedBy;
 		if (closedBy !== undefined) {
-			if (closedBy.recordId === recordId || closedBy.recordId === decisionId) {
+			if (
+				closedBy.recordId === recordId ||
+				closedBy.recordId === decisionId ||
+				closedBy.recordId === waiverId
+			) {
 				const open = (record?.humanItems ?? []).filter((item) => item.state === "open");
 				if (open.length === 0) return undefined;
 				const reason = open.map((item) => `open HTIL entry ${item.id}`).join("; ");
@@ -884,6 +1042,16 @@ function confirmPhaseMerge(input: PhaseMergeInput): MergeStep | undefined {
 					reason: override.reason,
 				},
 			};
+		} else if (waiver?.reviewer === "none" && waiver.headSha === headSha) {
+			const audit = record?.audits?.find((item) => item.id === waiverId);
+			if (audit === undefined || audit.result !== "pass") {
+				const reason =
+					audit === undefined
+						? `no recorded review waiver for ${waiverId}`
+						: `review waiver ${waiverId} did not pass`;
+				return { kind: "needs-agent", reason, next: `${reason}; run review again`, headSha };
+			}
+			closing = { afterVerify, audit, auditId: waiverId };
 		} else {
 			const audit = record?.audits?.find((item) => item.id === recordId);
 			if (audit === undefined || audit.result !== "pass") {
@@ -944,8 +1112,10 @@ function mergeOnce(
 	approved = false,
 ): MergeStep {
 	let latest = ship.rounds.at(-1);
+	const waiver = ship.reviewWaiver;
 	// After a recorded merge the stored review no longer matters: an unreadable PR is simply retried for the cleanup.
-	const refusal = ship.phase === "merged" ? undefined : storedReviewRefusal(config, latest, pr.url);
+	const refusal =
+		ship.phase === "merged" ? undefined : storedReviewRefusal(config, latest, pr.url, waiver);
 	const status = github.prStatus(pr.number);
 	if (!status) {
 		if (!refusal) return { kind: "transient", reason: "could not read PR status" };
@@ -953,7 +1123,7 @@ function mergeOnce(
 			kind: "needs-agent",
 			reason: refusal,
 			next: `${refusal}; run review again`,
-			headSha: latest?.headSha ?? "",
+			headSha: latest?.headSha ?? waiver?.headSha ?? "",
 		};
 	}
 	const headSha = status.headSha;
@@ -961,7 +1131,10 @@ function mergeOnce(
 		return { kind: "blocked", reason: "PR closed without merge", headSha, comment: false };
 	if (status.state === "MERGED") {
 		// Cleanup only for a merge this flow made or one whose exact head passed review; anything else is reported, never recorded.
-		if (ship.phase === "merged" || (latest?.headSha === headSha && !refusal)) {
+		if (
+			ship.phase === "merged" ||
+			((latest?.headSha === headSha || isReviewWaiver(config, waiver, headSha)) && !refusal)
+		) {
 			return {
 				kind: "merged",
 				headSha,
@@ -972,27 +1145,40 @@ function mergeOnce(
 		}
 		return { kind: "blocked", reason: MERGED_OUTSIDE, headSha, comment: false };
 	}
-	if (refusal || !latest) {
-		const reason = refusal ?? "no review has run";
-		return { kind: "needs-agent", reason, next: `${reason}; run review again`, headSha };
-	}
-	if (latest.headSha !== headSha) {
-		const reason = "PR head changed since last review";
-		return { kind: "needs-agent", reason, next: `${reason}; run review again`, headSha };
-	}
-	if (latest.source === "pr") {
-		// Merge on the PR's current threads, never on the stored snapshot; an unreadable thread list refuses this poll.
-		const threads = github.reviewThreads(pr.number, threadOpts);
-		if (!threads.ok)
-			return {
-				kind: "transient",
-				reason: `could not read review threads: ${threads.error}`,
-				headSha,
+	const waived = isReviewWaiver(config, waiver, headSha);
+	if (!waived) {
+		if (refusal || !latest) {
+			const reason = refusal ?? "no review has run";
+			return { kind: "needs-agent", reason, next: `${reason}; run review again`, headSha };
+		}
+		if (latest.headSha !== headSha) {
+			const reason = "PR head changed since last review";
+			return { kind: "needs-agent", reason, next: `${reason}; run review again`, headSha };
+		}
+		if (latest.source === "pr") {
+			// Merge on the PR's current threads, never on the stored snapshot; an unreadable thread list refuses this poll.
+			const threads = github.reviewThreads(pr.number, {
+				...(threadOpts ?? {}),
+				provider: config.reviewer === "coderabbit" ? "coderabbit" : "greptile",
+			});
+			if (!threads.ok)
+				return {
+					kind: "transient",
+					reason: `could not read review threads: ${threads.error}`,
+					headSha,
+				};
+			const comments = openThreadComments(threads.threads);
+			latest = {
+				...latest,
+				comments,
+				...(latest.verdict !== undefined
+					? { verdict: (comments.length === 0 ? "pass" : "fail") as "pass" | "fail" }
+					: {}),
 			};
-		latest = { ...latest, comments: openThreadComments(threads.threads) };
+		}
 	}
-	const gate = mergeGate({ config, status, latest });
-	if (!reviewPasses(config, latest))
+	const gate = mergeGate({ config, status, latest, waiver: waived ? waiver : undefined });
+	if (!reviewPasses(config, latest, waived ? waiver : undefined))
 		return {
 			kind: "needs-agent",
 			reason: gate.reason,
@@ -1012,7 +1198,7 @@ function mergeOnce(
 			: config.mergeMethod;
 	const merged = github.merge({ number: pr.number, method, headSha });
 	if (merged.ok)
-		return { kind: "merged", headSha, score: latest.score, method, alreadyMerged: false };
+		return { kind: "merged", headSha, score: latest?.score ?? null, method, alreadyMerged: false };
 	return classifyMergeError(merged.error ?? "unknown", headSha);
 }
 
@@ -1159,6 +1345,7 @@ async function stepMerge(
 			headSha,
 			now: deps.now(),
 			override: ctx.override,
+			waiver: config.reviewer === "none" ? ship.reviewWaiver : undefined,
 			store: deps.phaseLoopStore,
 		});
 	let waiting = ship.waiting;

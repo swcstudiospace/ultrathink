@@ -34,9 +34,12 @@ export interface ShipConfig {
 	judge: JudgeMode;
 	/**
 	 * Which reviewer the ship review step uses. "greptile": the Greptile review (MCP or CLI, today's behavior).
-	 * "claude": a headless `claude -p` review of the PR diff (see claude-review.ts). Both report the same ReviewResult.
+	 * "claude": a headless `claude -p` review of the PR diff (see claude-review.ts).
+	 * "coderabbit": CodeRabbit's native verdict from its open PR review threads (see coderabbit-review.ts); it has
+	 * no 0..5 score. "none": no review runs; stepReview records an explicit ReviewWaiver for the head instead of a
+	 * fabricated completed round, and the merge gate accepts only that waiver.
 	 */
-	reviewer: "greptile" | "claude";
+	reviewer: Reviewer;
 	/**
 	 * Names allowed to make an owner decision (`ultrathink-ship resolve --owner`, `--owner-override`). User files only; a
 	 * project layer is ignored. Empty means no owner decision is accepted.
@@ -46,6 +49,11 @@ export interface ShipConfig {
 
 /** How the pre-PR LLM done-judge takes part in `assess`; see ShipConfig.judge. */
 export type JudgeMode = "gate" | "advisory";
+
+/** Every reviewer `ship.reviewer` may name. */
+export type Reviewer = "greptile" | "claude" | "coderabbit" | "none";
+
+export const REVIEWERS: readonly Reviewer[] = ["greptile", "claude", "coderabbit", "none"];
 
 export const JUDGE_MODES: readonly JudgeMode[] = ["gate", "advisory"];
 
@@ -175,7 +183,14 @@ export interface ReviewResult {
 	 * "blocked": Greptile is not usable as configured (no credential or CLI, organization not chosen); `error` says how to fix it.
 	 */
 	status: "completed" | "pending" | "unverified" | "timeout" | "failed" | "blocked";
+	/** Greptile/Claude 0..5 score; null when the provider gives none (CodeRabbit) or no score was produced. Never synthesized for CodeRabbit. */
 	score: number | null;
+	/**
+	 * Native verdict for a score-less provider (CodeRabbit): "pass" when it has no open findings, "fail" when it
+	 * does. When present, `reviewPasses`/`mergeGate` judge this verdict (plus open comments) instead of demanding
+	 * a numeric score. Absent for Greptile and Claude, which are judged by `score`.
+	 */
+	verdict?: "pass" | "fail";
 	comments: ReviewComment[];
 	headSha?: string;
 	reviewId?: string;
@@ -212,6 +227,7 @@ type ShipAttemptOutcome =
 	| "retry"
 	| "merged"
 	| "needs-agent"
+	| "waived"
 	| "blocked";
 
 /** One review result or merge outcome, kept in ShipState.attempts for the audit trail. */
@@ -234,6 +250,18 @@ type ShipHistoryEntry = Omit<ShipState, "history">;
 /** Most finished ships kept per session; older ones are dropped. */
 export const MAX_SHIP_HISTORY = 10;
 
+/**
+ * Explicit waiver recorded when `ship.reviewer` is "none": no review ran for `headSha`, so there is deliberately
+ * no completed round in `ShipState.rounds`. `reviewPasses`/`mergeGate` accept a merge only when this waiver is
+ * present, names reviewer "none", and matches the PR head; the phase audit records it under `review-waiver:<sha>`.
+ */
+export interface ReviewWaiver {
+	reviewer: "none";
+	headSha: string;
+	at: number;
+	reason: string;
+}
+
 export interface ShipState {
 	phase: ShipPhase;
 	assessment?: Assessment;
@@ -242,7 +270,8 @@ export interface ShipState {
 	mergedAt?: number;
 	blockedReason?: string;
 	nudgedAt?: number;
-	/** In-flight Greptile review for headSha; never counted as a round. */
+	/** Explicit review waiver for reviewer "none"; never a round. Cleared when a real review runs. */
+	reviewWaiver?: ReviewWaiver;
 	pending?: { headSha: string; source: "pr" | "cli"; since: number; runId?: string };
 	attempts?: ShipAttempt[];
 	/** Since when `merge` has waited on this head commit. */

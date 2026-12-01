@@ -7,7 +7,7 @@ import { asObj, parseJson } from "../shared.ts";
 import { defaultRun } from "./run.ts";
 import type { PrRef, PrStatus, Run, ShipConfig } from "./types.ts";
 
-/** A Greptile review thread on the PR, keyed by its first comment. */
+/** A provider review thread on the PR, keyed by its first comment. Only threads by the selected provider's bot are returned. */
 export interface ReviewThread {
 	id: string;
 	isResolved: boolean;
@@ -17,7 +17,6 @@ export interface ReviewThread {
 	line?: number;
 	body: string;
 }
-
 export type ReviewThreads = { ok: true; threads: ReviewThread[] } | { ok: false; error: string };
 
 /** Outcome of `deleteLocalBranch`: `kept` names why a local branch stayed; `ok: false` is an error. */
@@ -58,12 +57,15 @@ export interface Github {
 	 */
 	deleteLocalBranch(input: { branch: string; headSha: string }): LocalBranchDelete;
 	/**
-	 * The PR's Greptile review threads; fails on any doubt (errors, truncation) so callers can fail closed.
-	 * With `opts.deadlineMs`, repository lookup and every page share the remaining wait budget; a response
-	 * arriving after that deadline also fails closed.
+	 * The PR's review threads for the selected provider (default Greptile); fails on any doubt (errors, truncation)
+	 * so callers can fail closed. With `opts.deadlineMs`, repository lookup and every page share the remaining
+	 * wait budget; a response arriving after that deadline also fails closed.
 	 */
 	reviewThreads(prNumber: number, opts?: ReviewThreadsOptions): ReviewThreads;
 }
+
+/** Review provider whose bot threads `reviewThreads` returns. */
+type ReviewThreadProvider = "greptile" | "coderabbit";
 
 /** Bounds a `reviewThreads` page scan: the loop stops fail-closed once `now()` reaches `deadlineMs`. */
 export interface ReviewThreadsOptions {
@@ -71,14 +73,25 @@ export interface ReviewThreadsOptions {
 	deadlineMs?: number;
 	/** Clock for the deadline check; defaults to `Date.now`. Injected in tests. */
 	now?: () => number;
+	/** Bot whose threads are returned; default "greptile" keeps the Greptile path unchanged. */
+	provider?: ReviewThreadProvider;
 }
-
 const LONG_TIMEOUT_MS = 180_000;
 const PR_FIELDS = "number,url,headRefName,baseRefName";
 // The Greptile app's GraphQL login, and its `[bot]` form, lowercase. Own keys only: no other login counts as Greptile.
 const GREPTILE_BOT_LOGINS: Record<string, true> = {
 	"greptile-apps": true,
 	"greptile-apps[bot]": true,
+};
+// The CodeRabbit app's GraphQL login, and its `[bot]` form, lowercase. Own keys only: no other login counts as CodeRabbit.
+export const CODERABBIT_BOT_LOGINS: Record<string, true> = {
+	coderabbitai: true,
+	"coderabbitai[bot]": true,
+};
+/** Bot logins for a review-thread provider. */
+const BOT_LOGINS_FOR: Record<ReviewThreadProvider, Record<string, true>> = {
+	greptile: GREPTILE_BOT_LOGINS,
+	coderabbit: CODERABBIT_BOT_LOGINS,
 };
 const FAILED_CONCLUSIONS: Record<string, true> = {
 	FAILURE: true,
@@ -146,8 +159,11 @@ type ThreadsPage =
 	| { ok: true; threads: ReviewThread[]; next?: string }
 	| { ok: false; error: string };
 
-/** Parses one page of the reviewThreads response; `next` is the cursor of the following page when there is one. */
-function parseThreadsPage(stdout: string): ThreadsPage {
+/** Parses one page of the reviewThreads response for `logins` (default Greptile); `next` is the cursor of the following page when there is one. Exported for provider-filter tests. */
+export function parseThreadsPage(
+	stdout: string,
+	logins: Record<string, true> = GREPTILE_BOT_LOGINS,
+): ThreadsPage {
 	const root = asObj(parseJson(stdout));
 	if (!root) return { ok: false, error: "unparseable review threads response" };
 	const errors = root.errors;
@@ -174,7 +190,7 @@ function parseThreadsPage(stdout: string): ThreadsPage {
 		// A null author is GitHub's valid representation of a deleted account.
 		if (first.author === null) continue;
 		if (!author) return { ok: false, error: "malformed review thread" };
-		if (!Object.hasOwn(GREPTILE_BOT_LOGINS, author.toLowerCase())) continue;
+		if (!Object.hasOwn(logins, author.toLowerCase())) continue;
 		if (!body || typeof thread.isResolved !== "boolean" || typeof thread.isOutdated !== "boolean") {
 			return { ok: false, error: "malformed review thread" };
 		}
@@ -572,7 +588,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 				if (opts.deadlineMs !== undefined && now() >= opts.deadlineMs)
 					return { ok: false, error: THREADS_DEADLINE_EXCEEDED };
 				if (r.exitCode !== 0) return { ok: false, error: errorOf(r) };
-				const parsed = parseThreadsPage(r.stdout);
+				const parsed = parseThreadsPage(r.stdout, BOT_LOGINS_FOR[opts.provider ?? "greptile"]);
 				if (!parsed.ok) return parsed;
 				threads.push(...parsed.threads);
 				if (!parsed.next) return { ok: true, threads };

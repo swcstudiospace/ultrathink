@@ -1989,6 +1989,91 @@ describe("merge approval for the Claude reviewer", () => {
 	});
 });
 
+describe("reviewer none waiver and CodeRabbit reviewer", () => {
+	test("reviewer none records an explicit waiver (no fabricated round) and merge accepts it", async () => {
+		writeShip(statePath, { pr: PR, phase: "pr-open", rounds: [] });
+		const d = deps({ config: { reviewer: "none" } });
+		const review = await ship("review", d);
+		expect(review.output).toMatchObject({
+			ok: true,
+			ready: true,
+			waived: true,
+			passed: true,
+			status: "waived",
+			score: null,
+		});
+		expect(calls.filter((c) => c.startsWith("review:"))).toEqual([]);
+		const state = readShip(statePath);
+		expect(state?.rounds).toEqual([]);
+		expect(state?.reviewWaiver).toMatchObject({ reviewer: "none", headSha: "abc" });
+		expect(state?.attempts?.at(-1)).toMatchObject({
+			step: "review",
+			outcome: "waived",
+			headSha: "abc",
+		});
+		const merged = await ship("merge", d);
+		expect(merged.output).toMatchObject({ ok: true, merged: true });
+		expect(calls).toContain("merge:squash:abc");
+	});
+
+	test("merge refuses reviewer none without a recorded waiver", async () => {
+		writeShip(statePath, { pr: PR, phase: "pr-open", rounds: [] });
+		const out = await ship("merge", deps({ config: { reviewer: "none" } }));
+		expect(out.output).toMatchObject({ ok: false, merged: false, reason: "no review has run" });
+		expect(calls.filter((c) => c.startsWith("merge:"))).toEqual([]);
+	});
+
+	test("CodeRabbit open findings fail the review with native verdict and no score; none pass it", async () => {
+		writeShip(statePath, { pr: PR, phase: "pr-open", rounds: [] });
+		const failing = await ship(
+			"review",
+			deps({
+				config: { reviewer: "coderabbit" },
+				threads: {
+					ok: true,
+					threads: [
+						{
+							id: "T1",
+							isResolved: false,
+							isOutdated: false,
+							author: "coderabbitai[bot]",
+							path: "a.ts",
+							line: 3,
+							body: "fix this",
+						},
+					],
+				},
+			}),
+		);
+		expect(failing.output).toMatchObject({
+			ok: true,
+			ready: false,
+			passed: false,
+			status: "completed",
+			score: null,
+		});
+		expect(readShip(statePath)?.rounds.at(-1)).toMatchObject({ verdict: "fail", score: null });
+		expect(readShip(statePath)?.rounds.at(-1)?.comments).toEqual([
+			{ body: "fix this", path: "a.ts", line: 3, threadId: "T1" },
+		]);
+		expect(calls.filter((c) => c.startsWith("review:"))).toEqual([]);
+
+		writeShip(statePath, { pr: PR, phase: "pr-open", rounds: [] });
+		const passing = await ship(
+			"review",
+			deps({ config: { reviewer: "coderabbit" }, threads: { ok: true, threads: [] } }),
+		);
+		expect(passing.output).toMatchObject({
+			ok: true,
+			ready: true,
+			passed: true,
+			status: "completed",
+			score: null,
+		});
+		expect(readShip(statePath)?.rounds.at(-1)).toMatchObject({ verdict: "pass", score: null });
+	});
+});
+
 describe("merge phase gate", () => {
 	const phaseDir = () => join(dir, "phase-loop");
 	/** The phase directories `resolve` names phases from; `resolve` also accepts a bare number such as `110`. */
