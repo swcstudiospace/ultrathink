@@ -25,19 +25,19 @@ template once, then duplicate it per project:
    `onboard`), so every copy carries the same schema.
 2. Check the created database has the columns the tracker needs
    (see [Set up Notion](set-up-notion.md#2-create-the-tracking-database)):
-   **required** — title `Item`, select `Level` with `Task`, `Issue`,
-   `Sub-Issue`, text `Graph ID`; **recommended** — the PR/status columns
+   **required** - title `Item`, select `Level` with `Task`, `Issue`,
+   `Sub-Issue`, text `Graph ID`; **recommended** - the PR/status columns
    (`PR URL`, `PR #`, `PR State`, `Checks`, `Reviewers`, `Completed`) and a
    `Status` select with `Planning`, `Implementing`, `Done`, `Failed`,
-   `Blocked`, `Merged`; **hierarchy** — a two-way self-relation `Parent Item`
+   `Blocked`, `Merged`; **hierarchy** - a two-way self-relation `Parent Item`
    (synced as `Sub-Items`), without which rows stay flat.
 3. In Notion, open the database as a full page and use **New → New template**
    (or duplicate the database) so each project starts from this schema.
    A copy keeps the columns and the self-relation; it gets its own data
    source.
 4. Per project, point ultrathink at that copy's data source. To find it, ask an
-   agent to fetch the database with the Notion MCP `notion-fetch` tool — the
-   reply names it as `collection://…` — then set it in that project's config:
+   agent to fetch the database with the Notion MCP `notion-fetch` tool - the
+   reply names it as `collection://…` - then set it in that project's config:
 
    ```json
    { "notion": { "dataSourceUrl": "collection://<per-project data source id>" } }
@@ -45,7 +45,7 @@ template once, then duplicate it per project:
 
    A project's `.claude/ultrathink.json` may set this: the data source decides
    where that project's rows go. Never copy one project's data source into
-   another — rows from both projects would land in the same database.
+   another - rows from both projects would land in the same database.
 
 ## 2. Linear team and label conventions
 
@@ -58,7 +58,7 @@ ultrathink creates its rows in exactly one Linear team per user config:
 Only the user config (`~/.config/ultrathink/config.json`) may set it; a
 repository file cannot, because the team decides where issues are created.
 The credential must belong to the Linear workspace that has this team, and the
-value is passed unchanged as the `team` argument of every `save_issue` call —
+value is passed unchanged as the `team` argument of every `save_issue` call -
 use the team name exactly as Linear shows it, or its ID.
 
 What the rows look like (so the org's triage rules can match them):

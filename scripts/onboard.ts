@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * scripts/onboard.ts — one chained onboarding run for a fresh checkout.
+ * scripts/onboard.ts - one chained onboarding run for a fresh checkout.
  *
  * Chain: install check → setup apply → credential login prompts (Greptile,
- * Linear, Notion — each optional, skipping degrades to untracked providers and
+ * Linear, Notion - each optional, skipping degrades to untracked providers and
  * is reported, never fatal) → Notion one-click tracker init → verify step that
  * reports green or the missing pieces.
  *
@@ -152,8 +152,8 @@ function applySetup(deps: OnboardDeps): StepReport {
 
 /**
  * One provider's credential step. A stored credential (API key or OAuth) passes
- * untouched. Otherwise an interactive run offers the login; anything else —
- * non-interactive, a declined prompt, a failed login — degrades to skipped
+ * untouched. Otherwise an interactive run offers the login; anything else -
+ * non-interactive, a declined prompt, a failed login - degrades to skipped
  * with the manual command, never a failure.
  */
 async function authProvider(
@@ -174,7 +174,7 @@ async function authProvider(
 			step: `auth:${id}`,
 			ok: true,
 			skipped: true,
-			detail: `${label} not configured — skipped (run: ${manual}); see ${loginHint(id)}`,
+			detail: `${label} not configured - skipped (run: ${manual}); see ${loginHint(id)}`,
 		};
 	}
 	const answer = (await deps.ask(`Log in to ${label} now? [y/N] `))?.trim().toLowerCase();
@@ -183,7 +183,7 @@ async function authProvider(
 			step: `auth:${id}`,
 			ok: true,
 			skipped: true,
-			detail: `${label} not configured — skipped by answer (run later: ${manual})`,
+			detail: `${label} not configured - skipped by answer (run later: ${manual})`,
 		};
 	}
 	const code = await deps.runMcp(["auth", "login", id]);
@@ -194,7 +194,7 @@ async function authProvider(
 		step: `auth:${id}`,
 		ok: true,
 		skipped: true,
-		detail: `${label} login did not complete — skipped (run later: ${manual})`,
+		detail: `${label} login did not complete - skipped (run later: ${manual})`,
 	};
 }
 
@@ -211,7 +211,7 @@ async function notionInit(deps: OnboardDeps, options: OnboardOptions): Promise<S
 			ok: true,
 			skipped: true,
 			detail:
-				"Notion not credentialed — skipped (log in, then run: bun src/mcp/cli.ts notion init --parent <page> --write-config)",
+				"Notion not credentialed - skipped (log in, then run: bun src/mcp/cli.ts notion init --parent <page> --write-config)",
 		};
 	}
 	let parent = options.notionParent ?? deps.env.NOTION_PARENT_PAGE?.trim() ?? undefined;
@@ -226,7 +226,7 @@ async function notionInit(deps: OnboardDeps, options: OnboardOptions): Promise<S
 			step: "notion-init",
 			ok: true,
 			skipped: true,
-			detail: "no parent page — skipped (re-run with --notion-parent <page> or NOTION_PARENT_PAGE)",
+			detail: "no parent page - skipped (re-run with --notion-parent <page> or NOTION_PARENT_PAGE)",
 		};
 	}
 	const args = ["notion", "init", "--parent", parent, "--write-config"];
@@ -243,7 +243,7 @@ async function notionInit(deps: OnboardDeps, options: OnboardOptions): Promise<S
 		step: "notion-init",
 		ok: true,
 		skipped: true,
-		detail: `notion init exited ${code} — skipped (retry: bun src/mcp/cli.ts ${args.join(" ")})`,
+		detail: `notion init exited ${code} - skipped (retry: bun src/mcp/cli.ts ${args.join(" ")})`,
 	};
 }
 
@@ -300,7 +300,7 @@ export async function verify(deps: OnboardDeps): Promise<VerifyPiece[]> {
 			pieces.push({
 				name: `auth:${id}`,
 				ok: false,
-				detail: `${MCP_PROVIDERS[id].label}: ${found?.detail ?? "not configured"} — ${loginHint(id)}`,
+				detail: `${MCP_PROVIDERS[id].label}: ${found?.detail ?? "not configured"} - ${loginHint(id)}`,
 			});
 		}
 	}
@@ -310,7 +310,7 @@ export async function verify(deps: OnboardDeps): Promise<VerifyPiece[]> {
 		ok: config.linearTeam !== "",
 		detail:
 			config.linearTeam === ""
-				? "linear.team unset — Linear rows disabled"
+				? "linear.team unset - Linear rows disabled"
 				: `linear.team: ${config.linearTeam}`,
 	});
 	pieces.push({
@@ -318,7 +318,7 @@ export async function verify(deps: OnboardDeps): Promise<VerifyPiece[]> {
 		ok: config.notionDataSource !== "",
 		detail:
 			config.notionDataSource === ""
-				? "notion.dataSourceUrl unset — Notion rows disabled"
+				? "notion.dataSourceUrl unset - Notion rows disabled"
 				: `notion.dataSourceUrl: ${config.notionDataSource}`,
 	});
 	return pieces;
@@ -430,8 +430,8 @@ async function main(): Promise<void> {
 	for (const line of renderVerify(result.verifyPieces)) console.log(line);
 	console.log(
 		result.green
-			? "onboard: green — every piece is in place"
-			: "onboard: some pieces are missing — see SKIP/missing lines above",
+			? "onboard: green - every piece is in place"
+			: "onboard: some pieces are missing - see SKIP/missing lines above",
 	);
 	process.exitCode = result.reports.every((report) => report.ok) ? 0 : 1;
 }
