@@ -14,6 +14,33 @@ so the chain ends green-or-missing even on a bare checkout. Each credential
 (Greptile, Linear, Notion) is optional and degrades with the manual command to
 finish it later. See the chain's own verify output for what is still missing.
 
+## Feature selection
+
+The features step (between setup and auth) records the run's choices in the
+user config (`~/.config/ultrathink/config.json`, mode `0600`, other keys
+preserved) so later runs and verify read the same selection:
+
+```sh
+bun scripts/onboard.ts --yes --skip-tracking --reviewer none --mcp-mode local --agents none
+```
+
+- `--skip-tracking` (alias `--no-tracking`) writes `track.enabled: false`.
+  Notion/Linear auth and tracker init are then skipped as off-by-selection
+  and count as satisfied, so an all-skip run can still end green.
+- `--reviewer <greptile|coderabbit|claude|none>` writes `ship.reviewer`
+  (default `greptile`). CodeRabbit is judged by its own native verdict -
+  open findings fail, with no converted score. `none` also skips Greptile
+  auth. Invalid values are rejected before the chain starts.
+- `--mcp-mode <remote|local>` writes `mcp.mode` (default `remote`).
+- `--agents <comma list|all|none>` writes the selected `agents` list
+  (default `all`: every agent whose config root is detected). The agents
+  step runs runtime-install for each selected detected agent and reports
+  the rest skipped. Unknown agent ids are rejected.
+
+Verify echoes the recorded selection as `config:track.enabled`,
+`config:ship.reviewer`, and the Linear team key prefix
+(`config:linear.teamKeyPrefix`, display only - it never gates the run).
+
 ## 1. Notion tracker template
 
 `onboard` (or `ultrathink-mcp notion init --parent <page> --write-config`)
