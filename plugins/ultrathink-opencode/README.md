@@ -6,6 +6,21 @@ Data: the request text you give a command goes to the MCP server, and the plan c
 
 ## Install
 
+### From npm
+
+Add the scoped package to the `plugin` array in your OpenCode config (`~/.config/opencode/opencode.json` or `./opencode.json`). OpenCode installs npm plugins from the registry on startup:
+
+```json
+{
+	"$schema": "https://opencode.ai/config.json",
+	"plugin": ["@swcstudio/ultrathink"]
+}
+```
+
+Then copy the `mcp` entries from `opencode.example.json` into the same config, keeping exactly one of the two entries enabled, and run `/ultrathink-status` to confirm the plugin loaded.
+
+### From a clone
+
 1. Copy `opencode.example.json` into your OpenCode config (`~/.config/opencode/opencode.json` or `./opencode.json`) and keep exactly one of the two `mcp` entries enabled.
 2. Point OpenCode at this plugin directory (see the `plugin` line in the example).
 3. Start OpenCode and run `/ultrathink-status` to confirm the plugin loaded.
