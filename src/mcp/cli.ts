@@ -10,9 +10,11 @@ import { createGatewayTracker, type Tracker } from "../track/gateway.ts";
 import { formatTrackingTodos, injectTrackingXml } from "../track/render.ts";
 import { createMcpClient, loginHint } from "./client.ts";
 import {
-	DEFAULT_TASK_GRAPH_TITLE,
+	BUNDLED_TASK_GRAPH_TEMPLATE_PATH,
 	initTaskGraphDatabase,
+	loadTaskGraphTemplate,
 	notionPageId,
+	type TaskGraphTemplate,
 	writeNotionConfig,
 } from "./notion-db.ts";
 import {
@@ -58,7 +60,7 @@ const USAGE = `usage:
   ultrathink-mcp check [provider...]
   ultrathink-mcp track complete --state <sessions/<id>.json>
   ultrathink-mcp session mark --state <sessions/<id>.json> <kicked-off|synced>
-  ultrathink-mcp notion init --parent <notion page url or id> [--title <title>] [--write-config]`;
+  ultrathink-mcp notion init --parent <notion page url or id> [--title <title>] [--from-template <path>] [--write-config]`;
 
 class UsageError extends Error {}
 
@@ -469,14 +471,21 @@ async function notionInit(args: string[], deps: AuthDeps): Promise<number> {
 	if (!parent) throw new UsageError("notion init needs --parent <notion page url or id>");
 	if (notionPageId(parent) === undefined)
 		throw new UsageError(`--parent is not a Notion page url or id: ${parent}`);
-	const title = flag(args, "--title") ?? DEFAULT_TASK_GRAPH_TITLE;
+	const fromTemplate = flag(args, "--from-template") ?? BUNDLED_TASK_GRAPH_TEMPLATE_PATH;
+	let template: TaskGraphTemplate;
+	try {
+		template = loadTaskGraphTemplate(fromTemplate);
+	} catch (error) {
+		throw new UsageError(error instanceof Error ? error.message : String(error));
+	}
+	const title = flag(args, "--title") ?? template.title;
 	if ((await resolveAuthHeader("notion", deps)) === undefined) {
 		err(`ultrathink-mcp: notion is not logged in: ${loginHint("notion")}`);
 		return 1;
 	}
 	// Generous timeout: a create that times out here may still land in Notion, and a rerun would duplicate it.
 	const client = createMcpClient("notion", { storePath: deps.storePath, callTimeoutMs: 120_000 });
-	const created = await initTaskGraphDatabase(client, { parent, title }).finally(() =>
+	const created = await initTaskGraphDatabase(client, { parent, title, template }).finally(() =>
 		client.close(),
 	);
 	const configPath = userConfigPath();

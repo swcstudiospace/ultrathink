@@ -13,9 +13,15 @@ import {
 import { dirname, join } from "node:path";
 import { loadConfig, userConfigPath } from "../config.ts";
 import {
+	BUNDLED_TASK_GRAPH_TEMPLATE_PATH,
 	initTaskGraphDatabase,
+	loadTaskGraphTemplate,
 	notionPageId,
+	parseTaskGraphTemplate,
 	taskGraphDdl,
+	taskGraphRelationStatements,
+	taskGraphTemplate,
+	type TaskGraphTemplate,
 	writeNotionConfig,
 } from "./notion-db.ts";
 import { makeTempDir } from "../../services/ultrathink/test.helpers.ts";
@@ -77,6 +83,97 @@ describe("taskGraphDdl", () => {
 		for (const [name, type] of Object.entries(columns)) expect(ddl).toContain(`"${name}" ${type}`);
 		const declared = [...ddl.matchAll(/"([^"]+)" [A-Z_]+/g)].map((match) => match[1]);
 		expect(declared.sort()).toEqual(Object.keys(columns).sort());
+	});
+});
+
+describe("taskGraphTemplate", () => {
+	test("the bundled template file matches the schema notion init builds, so they cannot drift", () => {
+		const bundled = JSON.parse(readFileSync(BUNDLED_TASK_GRAPH_TEMPLATE_PATH, "utf8")) as unknown;
+		expect(bundled).toEqual(taskGraphTemplate());
+		expect(loadTaskGraphTemplate()).toEqual(taskGraphTemplate());
+		expect(loadTaskGraphTemplate(BUNDLED_TASK_GRAPH_TEMPLATE_PATH)).toEqual(taskGraphTemplate());
+		expect(taskGraphDdl(loadTaskGraphTemplate())).toBe(taskGraphDdl());
+		expect(taskGraphRelationStatements(DS, loadTaskGraphTemplate())).toBe(
+			taskGraphRelationStatements(DS),
+		);
+		expect(taskGraphRelationStatements(DS)).toBe(
+			`ADD COLUMN "Parent Item" RELATION('${DS}', DUAL 'Sub-Items' 'subitems'); ADD COLUMN "Sub-Items" RELATION('${DS}', DUAL 'Parent Item' 'parentitem')`,
+		);
+	});
+
+	test("captures the Parent Item self-relation and the required Item/Level/Graph ID fields", () => {
+		const template = taskGraphTemplate();
+		expect(template.title).toBe("Agent Task Graph");
+		expect(template.requiredProperties).toEqual(["Item", "Level", "Graph ID"]);
+		expect(template.relations).toEqual([
+			{
+				name: "Parent Item",
+				type: "RELATION",
+				target: "self",
+				slug: "parentitem",
+				syncedProperty: { name: "Sub-Items", slug: "subitems" },
+			},
+		]);
+		const byName = new Map(template.properties.map((property) => [property.name, property]));
+		expect(byName.get("Item")).toEqual({ name: "Item", type: "TITLE", required: true });
+		expect(byName.get("Level")?.type).toBe("SELECT");
+		expect(byName.get("Level")?.options?.map((option) => option.name)).toEqual([
+			"Task",
+			"Issue",
+			"Sub-Issue",
+		]);
+		expect(byName.get("Graph ID")).toEqual({ name: "Graph ID", type: "RICH_TEXT", required: true });
+	});
+
+	test.each([
+		[
+			"Graph ID is not required",
+			(template: TaskGraphTemplate) => {
+				template.requiredProperties = ["Item", "Level"];
+				for (const property of template.properties)
+					property.required = property.name !== "Graph ID";
+			},
+			'must include "Graph ID"',
+		],
+		[
+			"Level lacks Sub-Issue",
+			(template: TaskGraphTemplate) => {
+				const level = template.properties.find((property) => property.name === "Level");
+				if (level?.options)
+					level.options = level.options.filter((option) => option.name !== "Sub-Issue");
+			},
+			'"Level" must have a "Sub-Issue" option',
+		],
+		[
+			"the relation is not to self",
+			(template: TaskGraphTemplate) => {
+				const relation: { target: string } = template.relations[0];
+				relation.target = "another database";
+			},
+			'"Parent Item" RELATION to self',
+		],
+		[
+			"a required flag disagrees with requiredProperties",
+			(template: TaskGraphTemplate) => {
+				const item = template.properties.find((property) => property.name === "Item");
+				if (item) item.required = false;
+			},
+			"required flag disagrees",
+		],
+	])("parseTaskGraphTemplate rejects a template where %s", (_label, mutate, message) => {
+		const template = taskGraphTemplate();
+		mutate(template);
+		expect(() => parseTaskGraphTemplate(template)).toThrow(message);
+	});
+
+	test("loadTaskGraphTemplate names a missing or malformed file", () => {
+		const dir = tempDir();
+		expect(() => loadTaskGraphTemplate(join(dir, "missing.json"))).toThrow(
+			"task graph template not found:",
+		);
+		const bad = join(dir, "bad.json");
+		writeFileSync(bad, "{not json");
+		expect(() => loadTaskGraphTemplate(bad)).toThrow("not valid JSON");
 	});
 });
 
@@ -170,6 +267,45 @@ describe("initTaskGraphDatabase", () => {
 		await expect(
 			initTaskGraphDatabase(client, { parent: "https://www.notion.so/acme", title: "T" }),
 		).rejects.toThrow("not a Notion page url or id");
+		expect(calls).toEqual([]);
+	});
+
+	test("creates from a --from-template file, defaulting the title to the template's", async () => {
+		const template = taskGraphTemplate();
+		template.title = "Org Task Graph";
+		template.properties.push({ name: "Team", type: "RICH_TEXT", required: false });
+		const path = join(tempDir(), "template.json");
+		writeFileSync(path, JSON.stringify(template));
+		const { calls, client } = fakeNotion((name) =>
+			name === "notion-create-database" ? created : "Updated the data source.",
+		);
+		await initTaskGraphDatabase(client, { parent: PAGE, fromTemplate: path });
+		expect(calls[0]?.args).toEqual({
+			parent: { page_id: PAGE_ID },
+			title: "Org Task Graph",
+			schema: taskGraphDdl(loadTaskGraphTemplate(path)),
+		});
+		expect(calls[0]?.args.schema).toContain('"Team" RICH_TEXT');
+		expect(calls[1]?.args.statements).toBe(taskGraphRelationStatements(DS, template));
+	});
+
+	test("a missing template file fails before calling Notion", async () => {
+		const { calls, client } = fakeNotion(() => "");
+		await expect(
+			initTaskGraphDatabase(client, { parent: PAGE, fromTemplate: join(tempDir(), "nope.json") }),
+		).rejects.toThrow("task graph template not found:");
+		expect(calls).toEqual([]);
+	});
+
+	test("passing both a template and fromTemplate fails before calling Notion", async () => {
+		const { calls, client } = fakeNotion(() => "");
+		await expect(
+			initTaskGraphDatabase(client, {
+				parent: PAGE,
+				template: taskGraphTemplate(),
+				fromTemplate: "x.json",
+			}),
+		).rejects.toThrow("pass either template or fromTemplate, not both");
 		expect(calls).toEqual([]);
 	});
 });
