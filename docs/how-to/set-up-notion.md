@@ -85,7 +85,7 @@ The callback URL is then `https://<server tailnet name>/ultrathink-oauth/callbac
 
 The command:
 
-1. creates a database titled `Agent Task Graph` under that page (change the title with `--title <title>`), with every column ultrathink writes (see [Database schema](../tracking.md#database-schema)). The schema comes from a template file: `--from-template <path>` selects it, and by default the bundled [`docs/templates/agent-task-graph.template.json`](../templates/agent-task-graph.template.json) is used, so the resulting database is identical whether you pass the flag or not. That JSON is the exportable, machine-readable template definition — every property, its type and select options, the required `Item`/`Level`/`Graph ID` fields, and the `Parent Item` self-relation below — and a test asserts it matches the schema `notion init` builds, so the file and the created database cannot drift apart. Copy it and edit the copy (add a property, change the title) to give an organization its own template, then pass the copy with `--from-template`. A missing or invalid template file is a usage error naming the file, before anything is created.
+1. creates a database titled `Agent Task Graph` under that page (change the title with `--title <title>`), with every column ultrathink writes (see [Database schema](../tracking.md#database-schema)). The schema comes from a template file: `--from-template <path>` selects it, and by default the bundled [`docs/templates/agent-task-graph.template.json`](../templates/agent-task-graph.template.json) is used, so the resulting database is identical whether you pass the flag or not. That JSON is the exportable, machine-readable template definition - every property, its type and select options, the required `Item`/`Level`/`Graph ID` fields, and the `Parent Item` self-relation below - and a test asserts it matches the schema `notion init` builds, so the file and the created database cannot drift apart. Copy it and edit the copy (add a property, change the title) to give an organization its own template, then pass the copy with `--from-template`. A missing or invalid template file is a usage error naming the file, before anything is created.
 2. adds the two-way `Parent Item` / `Sub-Items` relation from the database to itself, which nests Sub-Issues under Issues and Issues under the Task,
 3. prints the new data source and the config line for it:
 
@@ -127,7 +127,7 @@ The simplest way to get a matching schema is to run `notion init` under a scratc
 
 ### Duplicate the template manually (no API)
 
-When you cannot use the API or the login — no credential on this machine, or an organization that shares trackers by hand — create the database once (with `notion init` on any machine that has the login, or by hand from the checklist below), then duplicate that template database in Notion for each project:
+When you cannot use the API or the login - no credential on this machine, or an organization that shares trackers by hand - create the database once (with `notion init` on any machine that has the login, or by hand from the checklist below), then duplicate that template database in Notion for each project:
 
 1. Open the template database as a full page.
 2. Use **⋯ → Duplicate** (or **New → New template** on the database) and keep the title `Agent Task Graph`, so every copy carries the same schema. A copy keeps the columns and the self-relation; it gets its own data source.
