@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 SWC Studio
 #
-# Builds dist/ultrathink-opencode-<version>.zip for upload to an OpenCode plugin host.
+# Builds dist/<package>-<version>.zip for upload to an OpenCode plugin host, where
+# <package> is the package.json name without its npm scope (for example ultrathink).
 # The manifest sits at the archive root. Only an explicit allowlist is packed, so a stray file in the working tree
 # (a key, an editor backup, a build output) can never reach the archive.
 set -eu
@@ -23,8 +24,17 @@ case "$version" in
 		;;
 esac
 
+name=$(grep -m1 '"name"' "$manifest" | sed -e 's/^.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*$/\1/' || true)
+pkg=${name##*/}
+case "$pkg" in
+	"" | *[!0-9A-Za-z.+-]*)
+		echo "package.sh: cannot read a usable package name from $manifest" >&2
+		exit 1
+		;;
+esac
+
 dist="$here/dist"
-archive="$dist/ultrathink-opencode-$version.zip"
+archive="$dist/$pkg-$version.zip"
 mkdir -p "$dist"
 rm -f "$archive"
 
