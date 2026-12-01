@@ -110,12 +110,14 @@ export function checkInstall(repoRoot: string): StepReport {
 		problems.push("bun version unreadable");
 	} else {
 		const major = Number(version.split(".")[0]);
-		if (!Number.isInteger(major) || major < 1) problems.push(`bun ${version} is older than the required >=1.2`);
+		if (!Number.isInteger(major) || major < 1)
+			problems.push(`bun ${version} is older than the required >=1.2`);
 	}
 	for (const file of ["bin/run-bun", "bin/ultrathink-mcp", "scripts/setup.ts", "src/mcp/cli.ts"]) {
 		if (!existsSync(join(repoRoot, file))) problems.push(`missing ${file}`);
 	}
-	if (problems.length > 0) return { step: "install", ok: false, skipped: false, detail: problems.join("; ") };
+	if (problems.length > 0)
+		return { step: "install", ok: false, skipped: false, detail: problems.join("; ") };
 	return { step: "install", ok: true, skipped: false, detail: `bun ${version}; checkout complete` };
 }
 
@@ -123,7 +125,11 @@ export function checkInstall(repoRoot: string): StepReport {
 function defaultRun(cmd: string[]): { stdout: string; stderr: string; code: number } {
 	try {
 		const proc = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe" });
-		return { stdout: proc.stdout?.toString() ?? "", stderr: proc.stderr?.toString() ?? "", code: proc.exitCode ?? 1 };
+		return {
+			stdout: proc.stdout?.toString() ?? "",
+			stderr: proc.stderr?.toString() ?? "",
+			code: proc.exitCode ?? 1,
+		};
 	} catch {
 		return { stdout: "", stderr: `${cmd[0]}: not found`, code: 127 };
 	}
@@ -144,17 +150,21 @@ function applySetup(deps: OnboardDeps): StepReport {
 	}
 }
 
-
 /**
  * One provider's credential step. A stored credential (API key or OAuth) passes
  * untouched. Otherwise an interactive run offers the login; anything else —
  * non-interactive, a declined prompt, a failed login — degrades to skipped
  * with the manual command, never a failure.
  */
-async function authProvider(deps: OnboardDeps, options: OnboardOptions, id: McpProviderId): Promise<StepReport> {
+async function authProvider(
+	deps: OnboardDeps,
+	options: OnboardOptions,
+	id: McpProviderId,
+): Promise<StepReport> {
 	const label = MCP_PROVIDERS[id].label;
 	const ready = deps.authStatus().some((entry) => entry.provider === id && entry.ready);
-	if (ready) return { step: `auth:${id}`, ok: true, skipped: false, detail: `${label} credential ready` };
+	if (ready)
+		return { step: `auth:${id}`, ok: true, skipped: false, detail: `${label} credential ready` };
 	const manual =
 		id === "notion"
 			? "bun src/mcp/cli.ts auth login notion"
@@ -200,12 +210,15 @@ async function notionInit(deps: OnboardDeps, options: OnboardOptions): Promise<S
 			step: "notion-init",
 			ok: true,
 			skipped: true,
-			detail: "Notion not credentialed — skipped (log in, then run: bun src/mcp/cli.ts notion init --parent <page> --write-config)",
+			detail:
+				"Notion not credentialed — skipped (log in, then run: bun src/mcp/cli.ts notion init --parent <page> --write-config)",
 		};
 	}
 	let parent = options.notionParent ?? deps.env.NOTION_PARENT_PAGE?.trim() ?? undefined;
 	if (!parent && !options.nonInteractive && deps.ask !== undefined) {
-		const answer = (await deps.ask("Notion parent page URL or id for the tracker database (empty to skip): "))?.trim();
+		const answer = (
+			await deps.ask("Notion parent page URL or id for the tracker database (empty to skip): ")
+		)?.trim();
 		parent = answer ? answer : undefined;
 	}
 	if (!parent) {
@@ -219,7 +232,13 @@ async function notionInit(deps: OnboardDeps, options: OnboardOptions): Promise<S
 	const args = ["notion", "init", "--parent", parent, "--write-config"];
 	if (options.notionTitle) args.push("--title", options.notionTitle);
 	const code = await deps.runMcp(args);
-	if (code === 0) return { step: "notion-init", ok: true, skipped: false, detail: "Agent Task Graph database created" };
+	if (code === 0)
+		return {
+			step: "notion-init",
+			ok: true,
+			skipped: false,
+			detail: "Agent Task Graph database created",
+		};
 	return {
 		step: "notion-init",
 		ok: true,
@@ -246,7 +265,11 @@ export async function verify(deps: OnboardDeps): Promise<VerifyPiece[]> {
 			if (!clean) continue;
 			const head = clean.split(":")[0] ?? "";
 			const rest = clean.slice(head.length).replace(/^:\s*/, "");
-			pieces.push({ name: `setup:${head}`, ok: !/missing|not found/i.test(clean), detail: rest || clean });
+			pieces.push({
+				name: `setup:${head}`,
+				ok: !/missing|not found/i.test(clean),
+				detail: rest || clean,
+			});
 		}
 	} catch (error) {
 		pieces.push({
@@ -261,7 +284,11 @@ export async function verify(deps: OnboardDeps): Promise<VerifyPiece[]> {
 		if (found?.ready) {
 			try {
 				const tools = await deps.checkProvider(id);
-				pieces.push({ name: `check:${id}`, ok: true, detail: `${MCP_PROVIDERS[id].label}: OK ${tools} tools` });
+				pieces.push({
+					name: `check:${id}`,
+					ok: true,
+					detail: `${MCP_PROVIDERS[id].label}: OK ${tools} tools`,
+				});
 			} catch (error) {
 				pieces.push({
 					name: `check:${id}`,
@@ -281,7 +308,10 @@ export async function verify(deps: OnboardDeps): Promise<VerifyPiece[]> {
 	pieces.push({
 		name: "config:linear.team",
 		ok: config.linearTeam !== "",
-		detail: config.linearTeam === "" ? "linear.team unset — Linear rows disabled" : `linear.team: ${config.linearTeam}`,
+		detail:
+			config.linearTeam === ""
+				? "linear.team unset — Linear rows disabled"
+				: `linear.team: ${config.linearTeam}`,
 	});
 	pieces.push({
 		name: "config:notion.dataSourceUrl",
@@ -328,7 +358,12 @@ export async function onboard(options: OnboardOptions, deps: OnboardDeps): Promi
 		for (const id of ONBOARD_PROVIDERS) reports.push(await authProvider(deps, options, id));
 	}
 	if (options.skipNotionInit) {
-		reports.push({ step: "notion-init", ok: true, skipped: true, detail: "skipped by --skip-notion-init" });
+		reports.push({
+			step: "notion-init",
+			ok: true,
+			skipped: true,
+			detail: "skipped by --skip-notion-init",
+		});
 	} else {
 		reports.push(await notionInit(deps, options));
 	}
@@ -393,7 +428,11 @@ async function main(): Promise<void> {
 	for (const report of (await onboard(options, deps)).reports) console.log(renderReport(report));
 	const result = await onboard(options, deps);
 	for (const line of renderVerify(result.verifyPieces)) console.log(line);
-	console.log(result.green ? "onboard: green — every piece is in place" : "onboard: some pieces are missing — see SKIP/missing lines above");
+	console.log(
+		result.green
+			? "onboard: green — every piece is in place"
+			: "onboard: some pieces are missing — see SKIP/missing lines above",
+	);
 	process.exitCode = result.reports.every((report) => report.ok) ? 0 : 1;
 }
 

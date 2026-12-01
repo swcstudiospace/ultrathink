@@ -35,7 +35,10 @@ function writeCheckout(): string {
 	mkdirSync(join(root, "hosts", "prime-agent"), { recursive: true });
 	writeFileSync(join(root, "hosts", "prime-agent", "SKILL.md"), "---\nname: ultrathink\n---\n");
 	mkdirSync(join(root, "hosts", "grok"), { recursive: true });
-	writeFileSync(join(root, "hosts", "grok", "ultrathink.md"), "<!-- ultrathink:start -->\nrule\n<!-- ultrathink:end -->\n");
+	writeFileSync(
+		join(root, "hosts", "grok", "ultrathink.md"),
+		"<!-- ultrathink:start -->\nrule\n<!-- ultrathink:end -->\n",
+	);
 	mkdirSync(join(root, "scripts"), { recursive: true });
 	mkdirSync(join(root, "src", "mcp"), { recursive: true });
 	for (const file of ["bin/run-bun", "bin/ultrathink-mcp", "scripts/setup.ts", "src/mcp/cli.ts"]) {
@@ -55,10 +58,24 @@ function deps(overrides: Partial<OnboardDeps> & { statuses?: StatusEntry[] } = {
 	const { statuses, ...rest } = overrides;
 	return {
 		repoRoot: writeCheckout(),
-		env: (() => { const home = mkdtempSync(join(tmpdir(), "onboard-home-")); return { XDG_CONFIG_HOME: home, GROK_HOME: join(home, ".grok"), CLAUDE_CONFIG_DIR: join(home, ".claude"), PRIME_AGENT_CODING_AGENT_DIR: join(home, ".prime", "agent"), ULTRATHINK_AGENT_SKILLS_DIR: join(home, ".agents", "skills") }; })(),
+		env: (() => {
+			const home = mkdtempSync(join(tmpdir(), "onboard-home-"));
+			return {
+				XDG_CONFIG_HOME: home,
+				GROK_HOME: join(home, ".grok"),
+				CLAUDE_CONFIG_DIR: join(home, ".claude"),
+				PRIME_AGENT_CODING_AGENT_DIR: join(home, ".prime", "agent"),
+				ULTRATHINK_AGENT_SKILLS_DIR: join(home, ".agents", "skills"),
+			};
+		})(),
 		run: () => ({ stdout: "", stderr: "", code: 127 }),
 		authStatus: () =>
-			(statuses ?? []).map((s) => ({ provider: s.provider, kind: s.kind, ready: s.ready, detail: s.detail })),
+			(statuses ?? []).map((s) => ({
+				provider: s.provider,
+				kind: s.kind,
+				ready: s.ready,
+				detail: s.detail,
+			})),
 		checkProvider: async () => 3,
 		readConfig: () => ({ linearTeam: "", notionDataSource: "" }),
 		runMcp: async () => 0,
@@ -81,7 +98,15 @@ describe("defaultOptions", () => {
 describe("zero credentials", () => {
 	test("chain completes with every credential step skipped and exit-0 reports", async () => {
 		const calls: string[][] = [];
-		const result = await onboard(options(), deps({ runMcp: async (args: string[]) => { calls.push(args); return 0; } }));
+		const result = await onboard(
+			options(),
+			deps({
+				runMcp: async (args: string[]) => {
+					calls.push(args);
+					return 0;
+				},
+			}),
+		);
 		expect(calls).toEqual([]);
 		expect(result.reports.every((r) => r.ok)).toBe(true);
 		expect(result.reports.filter((r) => r.skipped).map((r) => r.step)).toEqual([
@@ -100,7 +125,9 @@ describe("some credentials", () => {
 		const result = await onboard(
 			options(),
 			deps({
-				statuses: [{ provider: "linear", kind: "api_key", ready: true, detail: "api key set (10 chars)" }],
+				statuses: [
+					{ provider: "linear", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
+				],
 			}),
 		);
 		const byStep = new Map(result.reports.map((r) => [r.step, r]));
@@ -114,7 +141,10 @@ describe("some credentials", () => {
 
 describe("interactive prompts", () => {
 	test("a declined prompt skips with the manual command; a failed login degrades", async () => {
-		const declined = await onboard(options({ nonInteractive: false }), deps({ ask: async () => "" }));
+		const declined = await onboard(
+			options({ nonInteractive: false }),
+			deps({ ask: async () => "" }),
+		);
 		const byDeclined = new Map(declined.reports.map((r) => [r.step, r]));
 		expect(byDeclined.get("auth:notion")).toMatchObject({ ok: true, skipped: true });
 		expect(byDeclined.get("auth:notion")?.detail).toContain("skipped by answer");
@@ -122,9 +152,19 @@ describe("interactive prompts", () => {
 		const calls: string[][] = [];
 		const failed = await onboard(
 			options({ nonInteractive: false }),
-			deps({ ask: async () => "y", runMcp: async (args: string[]) => { calls.push(args); return 0; } }),
+			deps({
+				ask: async () => "y",
+				runMcp: async (args: string[]) => {
+					calls.push(args);
+					return 0;
+				},
+			}),
 		);
-		expect(calls).toEqual([["auth", "login", "notion"], ["auth", "login", "linear"], ["auth", "login", "greptile"]]);
+		expect(calls).toEqual([
+			["auth", "login", "notion"],
+			["auth", "login", "linear"],
+			["auth", "login", "greptile"],
+		]);
 		const byFailed = new Map(failed.reports.map((r) => [r.step, r]));
 		expect(byFailed.get("auth:notion")?.detail).toContain("did not complete");
 	});
@@ -141,17 +181,31 @@ describe("all credentials", () => {
 					{ provider: "linear", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
 					{ provider: "greptile", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
 				],
-				runMcp: async (args: string[]) => { calls.push(args); return 0; },
+				runMcp: async (args: string[]) => {
+					calls.push(args);
+					return 0;
+				},
 				readConfig: () => ({ linearTeam: "ENG", notionDataSource: "collection://abc123" }),
 				run: (cmd: string[]) => {
 					if (cmd[0] !== "claude") return { stdout: "", stderr: "", code: 127 };
-					if (cmd.includes("list")) return { stdout: "notion: http - healthy\nlinear: http - healthy\n", stderr: "", code: 0 };
+					if (cmd.includes("list"))
+						return {
+							stdout: "notion: http - healthy\nlinear: http - healthy\n",
+							stderr: "",
+							code: 0,
+						};
 					return { stdout: "", stderr: "", code: 0 };
 				},
 			}),
 		);
 		expect(calls).toEqual([
-			["notion", "init", "--parent", "https://notion.so/abc123abc123abc123abc123abc12345", "--write-config"],
+			[
+				"notion",
+				"init",
+				"--parent",
+				"https://notion.so/abc123abc123abc123abc123abc12345",
+				"--write-config",
+			],
 		]);
 		expect(result.reports.every((r) => r.ok && !r.skipped)).toBe(true);
 		expect(result.verifyPieces.every((p) => p.ok)).toBe(true);
@@ -171,7 +225,9 @@ describe("verify", () => {
 		const lines = renderVerify(pieces);
 		expect(lines.some((l) => l.startsWith("green  install"))).toBe(true);
 		expect(lines.some((l) => l.startsWith("missing  auth:linear"))).toBe(true);
-		expect(lines.some((l) => l.startsWith("missing  check:") || l.startsWith("missing  auth:"))).toBe(true);
+		expect(
+			lines.some((l) => l.startsWith("missing  check:") || l.startsWith("missing  auth:")),
+		).toBe(true);
 	});
 	test("install fails the chain before setup runs", async () => {
 		let setupRan = false;
