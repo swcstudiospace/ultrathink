@@ -200,31 +200,31 @@ describe("runAdapterCli: host version", () => {
 				host: "claude-code",
 				version: "claude 2.1.321 (Claude Code)",
 				category: "capability_missing",
-				message: "host version below floor 2.1.322",
+				message: "claude-code version 2.1.321 is below the minimum 2.1.322",
 			},
 			{
 				host: "grok-build",
 				version: "1.0.76",
 				category: "capability_missing",
-				message: "host version below minimum 1.0.77",
+				message: "grok-build version 1.0.76 is below the minimum 1.0.77",
 			},
 			{
 				host: "muse",
 				version: "muse 1.4.13",
 				category: "version_mismatch",
-				message: "host version is below the minimum 1.4.14",
+				message: "muse version 1.4.13 is below the minimum 1.4.14",
 			},
 			{
 				host: "hermes",
 				version: "hermes v0.23.0",
 				category: "version_mismatch",
-				message: "host version below v0.23.1",
+				message: "hermes version 0.23.0 is below the minimum v0.23.1",
 			},
 			{
 				host: "prime-agent",
 				version: "prime-agent 0.10.1",
 				category: "version_mismatch",
-				message: "host version below floor 0.10.2",
+				message: "prime-agent version 0.10.1 is below the minimum 0.10.2",
 			},
 		];
 		for (const { host, version, category, message } of cases) {
@@ -244,19 +244,31 @@ describe("runAdapterCli: host version", () => {
 			category: "capability_missing" | "version_mismatch";
 			message: string;
 		}[] = [
-			{ host: "claude-code", category: "capability_missing", message: "host version unknown" },
+			{
+				host: "claude-code",
+				category: "capability_missing",
+				message: "claude-code version is unknown; minimum is 2.1.322",
+			},
 			{
 				host: "grok-build",
 				category: "capability_missing",
-				message: "host version unknown; minimum 1.0.77",
+				message: "grok-build version is unknown; minimum is 1.0.77",
 			},
 			{
 				host: "muse",
 				category: "version_mismatch",
-				message: "host version is unknown; minimum is 1.4.14",
+				message: "muse version is unknown; minimum is 1.4.14",
 			},
-			{ host: "hermes", category: "version_mismatch", message: "host version unknown" },
-			{ host: "prime-agent", category: "version_mismatch", message: "host version unknown" },
+			{
+				host: "hermes",
+				category: "version_mismatch",
+				message: "hermes version is unknown; minimum is v0.23.1",
+			},
+			{
+				host: "prime-agent",
+				category: "version_mismatch",
+				message: "prime-agent version is unknown; minimum is 0.10.2",
+			},
 		];
 		for (const { host, category, message } of cases) {
 			for (const version of [null, "", "dev build"]) {
@@ -279,7 +291,10 @@ describe("runAdapterCli: host version", () => {
 		const result = await runAdapterCli(["grok-build", "quick"], throwing);
 		expect(result.output).toEqual({
 			ok: false,
-			error: { category: "capability_missing", message: "host version unknown; minimum 1.0.77" },
+			error: {
+				category: "capability_missing",
+				message: "grok-build version is unknown; minimum is 1.0.77",
+			},
 		});
 		expect(JSON.stringify(result.output)).not.toContain("abc");
 		expect(runCalls).toEqual([]);

@@ -124,7 +124,9 @@ export function setup(
 	} as unknown as ExtensionAPI;
 	// Every flight captures config; a quiet one keeps the suite off the developer's own config files.
 	// With omitRaceMs the race property stays absent so the flight proves the real factory default.
+	// The stubbed host version keeps command tests off the live `omp` binary; `extra` may override it.
 	createOmpExtension({
+		observedVersion: "18.19.0",
 		...(plan ? { plan: wrap(plan) } : {}),
 		...(omitRaceMs ? {} : { raceMs }),
 		mcp: MCP,

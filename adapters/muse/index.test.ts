@@ -243,7 +243,7 @@ describe("createMuseAdapter version floor", () => {
 				ok: false,
 				error: {
 					category: "version_mismatch",
-					message: `host version is below the minimum ${MUSE_RECORDED_VERSION}`,
+					message: `muse version ${observedVersion} is below the minimum ${MUSE_RECORDED_VERSION}`,
 				},
 			});
 			expect(argvs).toEqual([]);
@@ -251,7 +251,13 @@ describe("createMuseAdapter version floor", () => {
 		});
 	}
 
-	for (const observedVersion of [null, "", "unknown", "1.x", "1.4.14-beta"]) {
+	for (const [observedVersion, message] of [
+		[null, `muse version is unknown; minimum is ${MUSE_RECORDED_VERSION}`],
+		["", `muse version is unknown; minimum is ${MUSE_RECORDED_VERSION}`],
+		["unknown", `muse version unknown is unparseable; minimum is ${MUSE_RECORDED_VERSION}`],
+		["1.x", `muse version 1.x is unparseable; minimum is ${MUSE_RECORDED_VERSION}`],
+		["1.4.14-beta", `muse version 1.4.14-beta is unparseable; minimum is ${MUSE_RECORDED_VERSION}`],
+	] as const) {
 		test(`observed version ${JSON.stringify(observedVersion)} is unknown and refused`, async () => {
 			const { runner, argvs } = fakeRunner({ exitCode: 0, stdout: "" });
 			const { entry } = fakeEntry(true);
@@ -261,10 +267,7 @@ describe("createMuseAdapter version floor", () => {
 
 			expect(result).toEqual({
 				ok: false,
-				error: {
-					category: "version_mismatch",
-					message: `host version is unknown; minimum is ${MUSE_RECORDED_VERSION}`,
-				},
+				error: { category: "version_mismatch", message },
 			});
 			expect(argvs).toEqual([]);
 		});

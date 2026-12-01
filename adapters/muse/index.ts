@@ -9,7 +9,7 @@ import type {
 	Schema,
 } from "../../core/src/ports/command.ts";
 import { type DeclaredCapabilities, gateCapabilities } from "../capability-gate.ts";
-import { checkVersionFloor } from "../version-floor.ts";
+import { floorRefusalMessage } from "../version-floor.ts";
 
 /** Spawns `bin/ultrathink` with the given argv. The caller supplies the real runner; this adapter imports no Node APIs. */
 export interface AdapterRunner {
@@ -96,7 +96,7 @@ export function createMuseAdapter(options: MuseAdapterOptions): CommandPort {
 		declared = MUSE_DECLARED_CAPABILITIES,
 		observedVersion = MUSE_RECORDED_VERSION,
 	} = options;
-	const version = checkVersionFloor("muse", observedVersion);
+	const refusal = floorRefusalMessage("muse", observedVersion);
 	return {
 		list(): readonly CommandDefinition<unknown, unknown>[] {
 			return [...COMMANDS.keys()].map((name) => ({
@@ -115,16 +115,10 @@ export function createMuseAdapter(options: MuseAdapterOptions): CommandPort {
 					ok: false,
 					error: { category: "invalid_input", message: `unknown command: ${name}` },
 				};
-			if (!version.ok)
+			if (refusal !== null)
 				return {
 					ok: false,
-					error: {
-						category: "version_mismatch",
-						message:
-							version.reason === "below_floor"
-								? `host version is below the minimum ${version.floor}`
-								: `host version is unknown; minimum is ${version.floor}`,
-					},
+					error: { category: "version_mismatch", message: refusal },
 				};
 			if (!entry.exists(entryPath))
 				return {

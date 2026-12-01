@@ -3,7 +3,13 @@
 import { describe, expect, test } from "bun:test";
 import { CAPABILITY_FALLBACKS } from "../core/src/capabilities/manifest.ts";
 import { gateCapabilities } from "./capability-gate.ts";
-import { type HostId, HOST_VERSION_FLOORS, checkVersionFloor } from "./version-floor.ts";
+import {
+	type HostId,
+	HOST_VERSION_FLOORS,
+	checkVersionFloor,
+	extractVersionRun,
+	floorRefusalMessage,
+} from "./version-floor.ts";
 
 describe("gateCapabilities", () => {
 	test("a false flag returns the documented fallback", () => {
@@ -90,5 +96,51 @@ describe("checkVersionFloor", () => {
 	test("components compare numerically, not as text", () => {
 		expect(checkVersionFloor("claude-code", "2.1.1000").ok).toBe(true);
 		expect(checkVersionFloor("claude-code", "2.1").ok).toBe(false);
+	});
+});
+
+describe("extractVersionRun", () => {
+	test("reads the first dotted-number run in --version output", () => {
+		expect(extractVersionRun("2.1.322 (Claude Code)")).toBe("2.1.322");
+		expect(extractVersionRun("claude 2.1.322 (Claude Code)")).toBe("2.1.322");
+		expect(extractVersionRun("omp/18.19.0")).toBe("18.19.0");
+		expect(extractVersionRun("Hermes Agent v0.23.1 (2026.9.24)")).toBe("0.23.1");
+	});
+
+	test("returns null when no dotted-number run is present", () => {
+		expect(extractVersionRun("")).toBeNull();
+		expect(extractVersionRun("dev build")).toBeNull();
+		expect(extractVersionRun("v1")).toBeNull();
+	});
+});
+
+describe("floorRefusalMessage", () => {
+	test("passes at or above the floor with no message", () => {
+		expect(floorRefusalMessage("omp", "18.19.0")).toBeNull();
+		expect(floorRefusalMessage("omp", "19.4.0")).toBeNull();
+		expect(floorRefusalMessage("hermes", "v0.23.1")).toBeNull();
+	});
+
+	test("a version below the floor names the host, the found version, and the minimum", () => {
+		expect(floorRefusalMessage("omp", "18.18.9")).toBe(
+			"omp version 18.18.9 is below the minimum 18.19.0",
+		);
+		expect(floorRefusalMessage("claude-code", "2.1.321")).toBe(
+			"claude-code version 2.1.321 is below the minimum 2.1.322",
+		);
+	});
+
+	test("an unreadable version names the host and the minimum", () => {
+		expect(floorRefusalMessage("omp", null)).toBe("omp version is unknown; minimum is 18.19.0");
+		expect(floorRefusalMessage("muse", "")).toBe("muse version is unknown; minimum is 1.4.14");
+	});
+
+	test("an unparseable version names the host, the found text, and the minimum", () => {
+		expect(floorRefusalMessage("grok-build", "dev")).toBe(
+			"grok-build version dev is unparseable; minimum is 1.0.77",
+		);
+		expect(floorRefusalMessage("prime-agent", "0.10.x")).toBe(
+			"prime-agent version 0.10.x is unparseable; minimum is 0.10.2",
+		);
 	});
 });

@@ -10,7 +10,7 @@ import type {
 	Schema,
 } from "../../core/src/ports/command.ts";
 import { type DeclaredCapabilities, gateCapabilities } from "../capability-gate.ts";
-import { checkVersionFloor } from "../version-floor.ts";
+import { floorRefusalMessage } from "../version-floor.ts";
 
 /** Runs `bin/ultrathink` with the given argv. The caller supplies the real process spawner. */
 export interface AdapterRunner {
@@ -88,7 +88,7 @@ function fail(category: ErrorCategory, message: string): CommandResult<unknown> 
 export function createGrokBuildAdapter(options: GrokBuildAdapterOptions): CommandPort {
 	const { runner, entry, entryPath } = options;
 	const declared = options.declared ?? GROK_BUILD_DECLARED_FLAGS;
-	const version = checkVersionFloor(
+	const refusal = floorRefusalMessage(
 		"grok-build",
 		options.observedVersion === undefined ? RECORDED_GROK_BUILD_VERSION : options.observedVersion,
 	);
@@ -110,14 +110,7 @@ export function createGrokBuildAdapter(options: GrokBuildAdapterOptions): Comman
 			const verb = VERB_BY_COMMAND.get(name);
 			if (verb === undefined) return fail("invalid_input", `unknown command: ${name}`);
 			if (!entry.exists(entryPath)) return fail("capability_missing", "host entry point missing");
-			if (!version.ok) {
-				return fail(
-					"capability_missing",
-					version.reason === "below_floor"
-						? `host version below minimum ${version.floor}`
-						: `host version unknown; minimum ${version.floor}`,
-				);
-			}
+			if (refusal !== null) return fail("capability_missing", refusal);
 			// Running the verb with a disabled flag would silently ignore that capability, so return its fallback.
 			const disabledFallbacks = gateCapabilities(COMMAND_FLAGS, declared).flatMap((capability) =>
 				capability.enabled || capability.fallback === null ? [] : [capability.fallback],

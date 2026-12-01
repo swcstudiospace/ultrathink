@@ -234,13 +234,27 @@ describe("grok-build adapter", () => {
 
 		expect(result).toEqual({
 			ok: false,
-			error: { category: "capability_missing", message: "host version below minimum 1.0.77" },
+			error: {
+				category: "capability_missing",
+				message: "grok-build version 1.0.76 is below the minimum 1.0.77",
+			},
 		});
 		expect(calls).toEqual([]);
 	});
 
 	test("version: an unknown or unparseable version is refused and never runs", async () => {
-		for (const observedVersion of [null, "dev", "1.0.x"]) {
+		const cases: { observedVersion: string | null; message: string }[] = [
+			{ observedVersion: null, message: "grok-build version is unknown; minimum is 1.0.77" },
+			{
+				observedVersion: "dev",
+				message: "grok-build version dev is unparseable; minimum is 1.0.77",
+			},
+			{
+				observedVersion: "1.0.x",
+				message: "grok-build version 1.0.x is unparseable; minimum is 1.0.77",
+			},
+		];
+		for (const { observedVersion, message } of cases) {
 			const { runner, calls } = fakeRunner({ exitCode: 0, stdout: "ran" });
 			const port = createGrokBuildAdapter({
 				runner,
@@ -253,10 +267,7 @@ describe("grok-build adapter", () => {
 
 			expect(result).toEqual({
 				ok: false,
-				error: {
-					category: "capability_missing",
-					message: "host version unknown; minimum 1.0.77",
-				},
+				error: { category: "capability_missing", message },
 			});
 			expect(calls).toEqual([]);
 		}

@@ -19,6 +19,7 @@ import { createHermesAdapter } from "./hermes/index.ts";
 import { createMuseAdapter } from "./muse/index.ts";
 import { createPrimeAgentAdapter } from "./prime-agent/index.ts";
 import { installPrimeAgentSkill } from "./prime-agent/install.ts";
+import { extractVersionRun } from "./version-floor.ts";
 
 /** Environment a host adds on top of the inherited parent env for its engine child. */
 type HostEnv = Readonly<Record<string, string>>;
@@ -113,9 +114,6 @@ const ENVELOPE_STDOUT_LIMIT = 4096;
 
 /** Longest a host `--version` call may run before the host counts as unreadable. */
 const VERSION_TIMEOUT_MS = 5000;
-
-/** First dotted-number run in a host's `--version` output, e.g. `2.1.322` in `claude 2.1.322 (Claude Code)`. */
-const VERSION_RUN = /\d+(?:\.\d+)+/;
 
 const CONTEXT = { correlationId: "ultrathink-adapter" };
 
@@ -333,7 +331,7 @@ function createProcessRunner(binPath: string): AdapterRunner {
 async function readObservedVersion(read: VersionReader, command: string): Promise<string | null> {
 	try {
 		const text = await read(command);
-		return text === null ? null : (VERSION_RUN.exec(text)?.[0] ?? null);
+		return text === null ? null : extractVersionRun(text);
 	} catch {
 		return null;
 	}

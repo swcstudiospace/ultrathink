@@ -10,7 +10,7 @@ import type {
 	Schema,
 } from "../../core/src/ports/command.ts";
 import { type DeclaredCapabilities, gateCapabilities } from "../capability-gate.ts";
-import { type VersionFloorResult, checkVersionFloor } from "../version-floor.ts";
+import { floorRefusalMessage } from "../version-floor.ts";
 
 /** Handler behind one Omp slash command: the typed argument string and the host's command context. */
 export type OmpCommandHandler = (args: string, ctx: unknown) => Promise<unknown> | unknown;
@@ -57,11 +57,7 @@ export interface OmpCommandPortOptions {
 /** Refusal message when the observed version fails the Omp floor; null when the port may route commands. */
 function versionRefusal(options: OmpCommandPortOptions): string | null {
 	if (options.observedVersion === undefined) return null;
-	const check: VersionFloorResult = checkVersionFloor("omp", options.observedVersion);
-	if (check.ok) return null;
-	return check.reason === "unknown_version"
-		? `omp version unknown; minimum ${check.floor}`
-		: `omp version below minimum ${check.floor}`;
+	return floorRefusalMessage("omp", options.observedVersion);
 }
 
 /**

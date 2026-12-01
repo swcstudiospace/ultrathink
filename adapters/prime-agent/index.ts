@@ -10,7 +10,7 @@ import type {
 	Schema,
 } from "../../core/src/ports/command.ts";
 import { type DeclaredCapabilities, gateCapabilities } from "../capability-gate.ts";
-import { checkVersionFloor } from "../version-floor.ts";
+import { floorRefusalMessage } from "../version-floor.ts";
 
 /** Runs the engine CLI (`bin/ultrathink`) with the given arguments. The caller supplies the real process runner. */
 export interface AdapterRunner {
@@ -102,7 +102,7 @@ const outputSchema: Schema<CommandOutput> = {
 export function createPrimeAgentAdapter(options: PrimeAgentAdapterOptions): CommandPort {
 	const { runner, entry, entryPath } = options;
 	const declared = options.declared ?? PRIME_AGENT_DECLARED_CAPABILITIES;
-	const version = checkVersionFloor(
+	const refusal = floorRefusalMessage(
 		"prime-agent",
 		options.observedVersion === undefined ? PRIME_AGENT_RECORDED_VERSION : options.observedVersion,
 	);
@@ -124,16 +124,10 @@ export function createPrimeAgentAdapter(options: PrimeAgentAdapterOptions): Comm
 					ok: false,
 					error: { category: "invalid_input", message: `unknown command: ${name}` },
 				};
-			if (!version.ok)
+			if (refusal !== null)
 				return {
 					ok: false,
-					error: {
-						category: "version_mismatch",
-						message:
-							version.reason === "below_floor"
-								? `host version below floor ${version.floor}`
-								: "host version unknown",
-					},
+					error: { category: "version_mismatch", message: refusal },
 				};
 			const blocked = gateCapabilities(REQUESTED_CAPABILITIES, declared).find(
 				(capability) => !capability.enabled,
