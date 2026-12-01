@@ -395,7 +395,7 @@ function handle(msg) {
 }
 
 interface InstallStubServer {
-	readonly port: number;
+	readonly port: number | undefined;
 	stop: (closeActiveConnections?: boolean) => void;
 }
 
@@ -444,7 +444,7 @@ describe("install verification", () => {
 				});
 			},
 		});
-		remoteUrl = `http://127.0.0.1:${httpServer.port}/mcp`;
+		remoteUrl = `http://127.0.0.1:${httpServer!.port}/mcp`;
 		stubDir = mkdtempSync(join(tmpdir(), "ultrathink-install-stub-"));
 		const stubPath = join(stubDir, "mcp-stub.mjs");
 		writeFixture(stubPath, localStubSource());
