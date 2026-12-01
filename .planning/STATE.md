@@ -1,9 +1,9 @@
 ---
 gsd_state_version: "1.0"
-milestone: v1.27
-milestone_name: Close the gaps, ship the console
+milestone: v1.28
+milestone_name: OpenCode plugin packaging
 status: completed
-last_updated: "2026-12-01T10:00:00.000Z"
+last_updated: "2026-12-01T11:20:00.000Z"
 last_activity: 2026-12-01
 progress:
   total_phases: 3
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-11-27)
 
 ## Current Position
 
-Phase: 130 complete (milestone closed)
+Phase: 133 complete (milestone closed)
 Plan: -
-Status: Milestone v1.27 completed 2026-12-01 (audit tech_debt, 7/7 requirements)
-Last activity: 2026-12-01 - Milestone v1.27 closed (PRs #293-295, audit milestones/v1.27-MILESTONE-AUDIT.md)
+Status: Milestone v1.28 completed 2026-12-01 (audit tech_debt, 8/8 requirements); PKG-09 npm publish in progress
+Last activity: 2026-12-01 - Milestone v1.28 closed (PRs #296, #297, #301, audit milestones/v1.28-MILESTONE-AUDIT.md)
 
 ## Graph Association (GSD phases to Ultrathink graphId) - Tab6a complete for v1.23
 
