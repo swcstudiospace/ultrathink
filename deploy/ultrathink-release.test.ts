@@ -16,7 +16,9 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -747,5 +749,113 @@ describe("security gate (security_gate)", () => {
 		expect(call.verdict).toBe("REFUSE");
 		expect(call.state).toBe("");
 		expect(call.stderr).toContain("security-gate.ts");
+	});
+});
+// ---------- rollback drill (do_rollback, GSD 129 V115-02) ----------
+// Exercises the release rollback path in a sandbox: staged current/previous
+// releases under a temp ULTARATHINK_ROOT, stubbed id/chown/setpriv/systemctl,
+// instant (logged) probe sleeps. Nothing touches /opt, systemd, or a production
+// host; the unhealthy case uses a closed loopback port.
+describe.skipIf(process.platform !== "linux")("rollback drill (do_rollback)", () => {
+	const ROLLBACK_TIMEOUT_MS = 120_000;
+
+	interface RollbackFixture {
+		root: string;
+		relA: string;
+		relB: string;
+		envFile: string;
+		env: Record<string, string>;
+	}
+
+	function rollbackFixture(name: string): RollbackFixture {
+		const dir = join(work, name);
+		mkdirSync(dir, { recursive: true });
+		const root = join(dir, "opt");
+		mkdirSync(join(root, "bin"), { recursive: true });
+		writeFileSync(join(root, "bin", "bun"), `#!/bin/sh\nexec '${process.execPath}' "$@"\n`);
+		chmodSync(join(root, "bin", "bun"), 0o755);
+		const stubs = join(dir, "stubs");
+		mkdirSync(stubs);
+		for (const [tool, body] of Object.entries(RELEASE_STUBS)) {
+			writeFileSync(join(stubs, tool), body);
+			chmodSync(join(stubs, tool), 0o755);
+		}
+		const relA = join(root, "releases", "aaa-current");
+		const relB = join(root, "releases", "bbb-previous");
+		mkdirSync(relA, { recursive: true });
+		mkdirSync(relB, { recursive: true });
+		writeFileSync(join(relA, "REVISION"), "aaa\n");
+		writeFileSync(join(relB, "REVISION"), "bbb\n");
+		symlinkSync(relA, join(root, "current"));
+		symlinkSync(relB, join(root, "previous"));
+		const envFile = join(dir, "ultrathink.env");
+		writeFileSync(envFile, "");
+		const env = scrubbedEnv({
+			ULTRATHINK_ROOT: root,
+			ULTRATHINK_ENV_FILE: envFile,
+			ULTRATHINK_TLS_DIR: tlsReal,
+			ULTRATHINK_SERVICE_USER: "ultrathink",
+			PATH: `${stubs}:${stubBin}:${process.env.PATH ?? ""}`,
+			SLEEP_LOG: sleepLog,
+		});
+		return { root, relA, relB, envFile, env };
+	}
+
+	async function closedPort(): Promise<number> {
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: () => new Response("x"),
+		});
+		const port = server.port;
+		server.stop(true);
+		return port;
+	}
+
+	test(
+		"healthy target: swaps current to previous and reports completion",
+		async () => {
+			const fx = rollbackFixture("healthy");
+			const server = await serveMtls(
+				join(tlsReal, "app", "cert.pem"),
+				join(tlsReal, "app", "key.pem"),
+				join(caReal, "ca.pem"),
+				200,
+			);
+			try {
+				writeFileSync(fx.envFile, `ULTRATHINK_PORT=${server.port}\n`);
+				const result = await run(["bash", SCRIPT, "rollback"], fx.env);
+				expect(result.exitCode).toBe(0);
+				expect(realpathSync(join(fx.root, "current"))).toBe(realpathSync(fx.relB));
+				expect(result.stdout).toContain("rollback complete");
+			} finally {
+				server.stop();
+			}
+		},
+		PROBE_TIMEOUT_MS,
+	);
+
+	test(
+		"unhealthy target: restores current, keeps previous, exits non-zero",
+		async () => {
+			const fx = rollbackFixture("unhealthy");
+			writeFileSync(fx.envFile, `ULTRATHINK_PORT=${await closedPort()}\n`);
+			const result = await run(["bash", SCRIPT, "rollback"], fx.env);
+			expect(result.exitCode).toBe(1);
+			expect(realpathSync(join(fx.root, "current"))).toBe(realpathSync(fx.relA));
+			expect(realpathSync(join(fx.root, "previous"))).toBe(realpathSync(fx.relB));
+			expect(`${result.stdout}${result.stderr}`).toContain("restoring");
+		},
+		ROLLBACK_TIMEOUT_MS,
+	);
+
+	test("no previous release: refuses without touching links", async () => {
+		const fx = rollbackFixture("noprevious");
+		rmSync(join(fx.root, "previous"));
+		writeFileSync(fx.envFile, `ULTRATHINK_PORT=${await closedPort()}\n`);
+		const result = await run(["bash", SCRIPT, "rollback"], fx.env);
+		expect(result.exitCode).toBe(1);
+		expect(realpathSync(join(fx.root, "current"))).toBe(realpathSync(fx.relA));
+		expect(`${result.stdout}${result.stderr}`).toContain("no previous release");
 	});
 });
