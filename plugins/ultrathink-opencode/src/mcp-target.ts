@@ -4,7 +4,8 @@
  * MCP target resolution for the OpenCode plugin. Two modes, no secrets:
  *
  * - remote (default): the operator's hosted endpoint, or the user's own URL
- *   via `mcpUrl` / ULTRATHINK_MCP_URL. No auth headers are stored; the hosted
+ *   via `mcpUrl` / ULTRATHINK_MCP_URL. No auth headers exist anywhere in the
+ *   package: the transport sends only content-type/accept, the hosted
  *   endpoint speaks the MCP Streamable HTTP transport unauthenticated, same
  *   as the connector's `.mcp.json`.
  * - local: spawns `bin/ultrathink-connector` (the stdio MCP server: the client
@@ -27,10 +28,19 @@ export interface McpTargetOptions {
 	localCwd?: string;
 }
 
-/** Default local stdio command derived from the plugin's own location: the repo's connector entry. */
-export function defaultLocalCommand(pluginFileUrl: string): string[] {
+/** Default local stdio command derived from the plugin's own location.
+ *
+ * POSIX spawns the repo's connector entry directly (it is an executable
+ * shebang script; routing it through bun would misparse the shell source).
+ * Windows has no shebang support, so it runs the connector's stdio main
+ * under bun instead. `platform` defaults to the host and exists for tests.
+ */
+export function defaultLocalCommand(pluginFileUrl: string, platform: string = process.platform): string[] {
 	const pluginDir = new URL(".", pluginFileUrl).pathname.replace(/\/$/, "");
-	return [process.execPath, `${pluginDir}/../../bin/ultrathink-connector`];
+	if (platform === "win32") {
+		return [process.execPath, `${pluginDir}/../../services/ultrathink/stdio/main.ts`];
+	}
+	return [`${pluginDir}/../../bin/ultrathink-connector`];
 }
 
 const HTTP_URL = /^https?:\/\/[^/\s]+(\/\S*)?$/;
@@ -43,10 +53,19 @@ export function validateRemoteUrl(raw: string): string {
 			`refusing MCP URL (must be http(s) without embedded credentials): ${JSON.stringify(raw.slice(0, 80))}`,
 		);
 	}
-	if (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])\b/.test(url)) {
-		return url;
+	const authority = url.replace(/^https?:\/\//, "").split("/", 1)[0] ?? "";
+	if (authority.includes("@")) {
+		throw new Error(
+			`refusing MCP URL with embedded credentials (userinfo is never sent): ${JSON.stringify(raw.slice(0, 80))}`,
+		);
 	}
 	if (url.startsWith("http://")) {
+		const host = authority.startsWith("[")
+			? (authority.slice(1).split("]", 1)[0] ?? "").toLowerCase()
+			: (authority.split(":", 1)[0] ?? "").toLowerCase();
+		if (host === "localhost" || host === "127.0.0.1" || host === "::1") {
+			return url;
+		}
 		throw new Error("refusing plain-http MCP URL outside loopback (use https or a loopback address)");
 	}
 	return url;
@@ -74,7 +93,10 @@ export function resolveMcpTarget(
 		throw new Error(`unknown MCP mode ${JSON.stringify(mode)} (expected "remote" or "local")`);
 	 }
 	if (mode === "local") {
-		return { kind: "local", command: options.localCommand ?? defaultLocalCommand(pluginFileUrl) };
+		const command = options.localCommand ?? defaultLocalCommand(pluginFileUrl);
+		return options.localCwd === undefined
+			? { kind: "local", command }
+			: { kind: "local", command, cwd: options.localCwd };
 	}
 	return { kind: "remote", url: validateRemoteUrl(url ?? DEFAULT_REMOTE_URL) };
 }

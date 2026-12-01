@@ -12,7 +12,6 @@ import type { JsonRpcRequest, JsonRpcResponse } from "./tools.ts";
 export interface RemoteTarget {
 	kind: "remote";
 	url: string;
-	headers?: Record<string, string>;
 	timeoutMs?: number;
 }
 
@@ -33,7 +32,7 @@ export async function remoteCall(target: RemoteTarget, payload: JsonRpcRequest):
 	try {
 		res = await fetch(target.url, {
 			method: "POST",
-			headers: { "content-type": "application/json", accept: "application/json", ...target.headers },
+			headers: { "content-type": "application/json", accept: "application/json" },
 			body: JSON.stringify(payload),
 			signal: controller.signal,
 		});
