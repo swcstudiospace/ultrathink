@@ -132,7 +132,13 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
 		scope: "both",
 		gating: "unverified",
 		modelRouting: "per-session",
-		sources: [F2, F3, F9, `${MATRIX} 7)`, "https://learn.chatgpt.com/docs/hooks (hooks.json, /hooks trust, UserPromptSubmit)"],
+		sources: [
+			F2,
+			F3,
+			F9,
+			`${MATRIX} 7)`,
+			"https://learn.chatgpt.com/docs/hooks (hooks.json, /hooks trust, UserPromptSubmit)",
+		],
 	},
 	{
 		id: "copilot",

@@ -76,15 +76,15 @@ export function serializeManifest(manifest: Manifest): string {
 							added: edit.added,
 							existing: edit.existing,
 						}
-				: edit.kind === "hook"
-					? {
-							event: edit.event,
-							command: edit.command,
-							timeout: edit.timeout,
-							existing: edit.existing,
-							added: edit.added,
-						}
-					: { id: edit.id }),
+					: edit.kind === "hook"
+						? {
+								event: edit.event,
+								command: edit.command,
+								timeout: edit.timeout,
+								existing: edit.existing,
+								added: edit.added,
+							}
+						: { id: edit.id }),
 			createdFile: edit.createdFile,
 			...(edit.backup === undefined ? {} : { backup: edit.backup }),
 		})),

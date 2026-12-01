@@ -112,9 +112,7 @@ describe("codex hook registration", () => {
 		const manifest = JSON.parse(
 			readFileSync(join(root(), "ultrathink-runtime", "manifest.json"), "utf8"),
 		) as { edits: { kind: string; file: string }[] };
-		expect(manifest.edits).toEqual([
-			expect.objectContaining({ kind: "hook", file: "hooks.json" }),
-		]);
+		expect(manifest.edits).toEqual([expect.objectContaining({ kind: "hook", file: "hooks.json" })]);
 	});
 
 	test("preserves existing hooks.json entries and uninstall restores the file exactly", async () => {
@@ -140,9 +138,7 @@ describe("codex hook registration", () => {
 			other: boolean;
 		};
 		expect(parsed.other).toBe(true);
-		expect(parsed.hooks.Stop).toEqual([
-			{ hooks: [{ type: "command", command: "/user/stop" }] },
-		]);
+		expect(parsed.hooks.Stop).toEqual([{ hooks: [{ type: "command", command: "/user/stop" }] }]);
 		expect(parsed.hooks.UserPromptSubmit?.map((group) => group.hooks[0]?.command)).toEqual([
 			"/user/own-prompt",
 			command(),
@@ -205,10 +201,7 @@ describe("hooks/codex-prompt wrapper", () => {
 		chmodSync(wrapper, 0o755);
 		expect(statSync(join(REPO_ROOT, "hooks", "codex-prompt")).mode & 0o111).not.toBe(0);
 		// Stub the bun launcher the wrapper execs: it reports the env it inherited.
-		put(
-			join(fixture, "bin", "run-bun"),
-			'#!/bin/sh\nprintf "%s %s\\n" "$ULTRATHINK_HOST" "$1"\n',
-		);
+		put(join(fixture, "bin", "run-bun"), '#!/bin/sh\nprintf "%s %s\\n" "$ULTRATHINK_HOST" "$1"\n');
 		chmodSync(join(fixture, "bin", "run-bun"), 0o755);
 
 		const run = spawnSync("sh", [wrapper], { encoding: "utf8", input: "{}" });

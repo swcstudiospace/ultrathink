@@ -262,7 +262,9 @@ async function applyInstall(plan: InstallPlan, options: InstallOptions): Promise
 		converted.push({ op, text: convertArtifact(input, op.form) });
 	}
 	const wanted =
-		options.edits ?? plan.edits ?? (plan.runtime === "codex" ? codexHookEdits(options.cloneRoot) : undefined);
+		options.edits ??
+		plan.edits ??
+		(plan.runtime === "codex" ? codexHookEdits(options.cloneRoot) : undefined);
 	const prepared = await prepareInstall(plan, current?.manifest, converted, wanted);
 	const base = {
 		schema: 1 as const,

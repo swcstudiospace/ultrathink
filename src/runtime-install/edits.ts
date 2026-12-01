@@ -366,7 +366,10 @@ function sameJson(left: unknown, right: unknown): boolean {
 }
 
 /** Groups under `hooks.<event>`: an array of `{ hooks: [...] }` entries (the Codex hooks.json shape). */
-function hookGroups(root: Record<string, unknown>, edit: { file: string; event: string }): unknown[] | undefined {
+function hookGroups(
+	root: Record<string, unknown>,
+	edit: { file: string; event: string },
+): unknown[] | undefined {
 	const hooks = root.hooks;
 	if (hooks === undefined) return undefined;
 	if (!isRecord(hooks)) throw new Error(`${edit.file}: hooks must be an object`);
@@ -445,7 +448,10 @@ function revertHook(
 	const group = groups[index];
 	if (index < 0 || !isRecord(group) || !Array.isArray(group.hooks)) return undefined;
 	const kept = group.hooks.filter((hook) => !(isRecord(hook) && hook.command === record.command));
-	if (kept.length === 0 && Object.keys(group).every((key) => key === "hooks" || key === "matcher")) {
+	if (
+		kept.length === 0 &&
+		Object.keys(group).every((key) => key === "hooks" || key === "matcher")
+	) {
 		groups.splice(index, 1);
 	} else {
 		group.hooks = kept;
@@ -453,7 +459,8 @@ function revertHook(
 	if (groups.length === 0) {
 		const hooksObj = root.hooks as Record<string, unknown>;
 		Reflect.deleteProperty(hooksObj, record.event);
-		if (Object.keys(hooksObj).length === 0 && record.existing === 0) Reflect.deleteProperty(root, "hooks");
+		if (Object.keys(hooksObj).length === 0 && record.existing === 0)
+			Reflect.deleteProperty(root, "hooks");
 	}
 	return serialize(root, text);
 }
