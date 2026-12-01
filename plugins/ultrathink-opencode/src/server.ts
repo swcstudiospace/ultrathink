@@ -13,6 +13,7 @@
 import { Plugin } from "@opencode/plugin";
 import { resolveMcpTarget, type McpTarget } from "./mcp-target.js";
 import { buildToolsCall, formatToolResult, parseToolsList, type McpToolDefinition } from "./tools.js";
+import { handlePromptHook } from "./uplift-hook.js";
 import { remoteCall, StdioMcp } from "./transport.js";
 
 export interface UltrathinkPluginOptions {
@@ -220,7 +221,21 @@ export default Plugin.define({
 			});
 		}
 
-		return () => {
+		const hookRegistration = await ctx.session.hook("prompt", async (hookEvent) => {
+			await handlePromptHook(hookEvent, {
+				caller: { call: async (tool, args) => (await getCaller()).call(tool, args) },
+				storage: {
+					get: async (key) => (await ctx.storage.get(key)) as unknown,
+					set: async (key, value) => {
+						await ctx.storage.set(key, value as Parameters<typeof ctx.storage.set>[1]);
+					},
+				},
+				hasUplift: defs.some((def) => def.name === "ultrathink_uplift"),
+			});
+		});
+
+		return async () => {
+			await hookRegistration.dispose();
 			caller?.dispose();
 			caller = null;
 		};
