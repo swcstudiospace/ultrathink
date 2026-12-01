@@ -81,6 +81,48 @@ describe("notion init", () => {
 		expect(stderr).toContain("--parent is not a Notion page url or id");
 	}, 60_000);
 
+	test("--from-template without a value is a usage error", async () => {
+		const { code, stderr } = await run(
+			"notion",
+			"init",
+			"--parent",
+			"0123456789abcdef0123456789abcdef",
+			"--from-template",
+		);
+		expect(code).toBe(2);
+		expect(stderr).toContain("--from-template needs a value");
+	}, 60_000);
+
+	test("a missing --from-template file is a usage error naming the path, before any login check", async () => {
+		const missing = join(root, "no-template.json");
+		const { code, stderr } = await run(
+			"notion",
+			"init",
+			"--parent",
+			"0123456789abcdef0123456789abcdef",
+			"--from-template",
+			missing,
+		);
+		expect(code).toBe(2);
+		expect(stderr).toContain(`task graph template not found: ${missing}`);
+		expect(stderr).toContain("ultrathink-mcp notion init --parent");
+	}, 60_000);
+
+	test("a malformed --from-template file is a usage error naming the file", async () => {
+		const bad = join(root, "bad-template.json");
+		writeFileSync(bad, JSON.stringify({ version: 1, title: "X" }));
+		const { code, stderr } = await run(
+			"notion",
+			"init",
+			"--parent",
+			"0123456789abcdef0123456789abcdef",
+			"--from-template",
+			bad,
+		);
+		expect(code).toBe(2);
+		expect(stderr).toContain(`task graph template ${bad}:`);
+	}, 60_000);
+
 	test("without a Notion login fails with the login command and writes no config", async () => {
 		const { code, stderr } = await run(
 			"notion",

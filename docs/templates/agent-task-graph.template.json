@@ -1,0 +1,221 @@
+{
+  "version": 1,
+  "title": "Agent Task Graph",
+  "requiredProperties": [
+    "Item",
+    "Level",
+    "Graph ID"
+  ],
+  "properties": [
+    {
+      "name": "Item",
+      "type": "TITLE",
+      "required": true
+    },
+    {
+      "name": "Level",
+      "type": "SELECT",
+      "required": true,
+      "options": [
+        {
+          "name": "Task",
+          "color": "blue"
+        },
+        {
+          "name": "Issue",
+          "color": "purple"
+        },
+        {
+          "name": "Sub-Issue",
+          "color": "gray"
+        }
+      ]
+    },
+    {
+      "name": "Status",
+      "type": "SELECT",
+      "required": false,
+      "options": [
+        {
+          "name": "Planning",
+          "color": "gray"
+        },
+        {
+          "name": "Implementing",
+          "color": "blue"
+        },
+        {
+          "name": "Blocked",
+          "color": "orange"
+        },
+        {
+          "name": "Failed",
+          "color": "red"
+        },
+        {
+          "name": "Done",
+          "color": "green"
+        },
+        {
+          "name": "Merged",
+          "color": "purple"
+        }
+      ]
+    },
+    {
+      "name": "Linear State",
+      "type": "SELECT",
+      "required": false,
+      "options": [
+        {
+          "name": "Backlog",
+          "color": "gray"
+        },
+        {
+          "name": "Todo",
+          "color": "blue"
+        },
+        {
+          "name": "In Progress",
+          "color": "yellow"
+        },
+        {
+          "name": "In Review",
+          "color": "orange"
+        },
+        {
+          "name": "Done",
+          "color": "green"
+        },
+        {
+          "name": "Canceled",
+          "color": "red"
+        }
+      ]
+    },
+    {
+      "name": "Graph ID",
+      "type": "RICH_TEXT",
+      "required": true
+    },
+    {
+      "name": "Description",
+      "type": "RICH_TEXT",
+      "required": false
+    },
+    {
+      "name": "Uplifted Prompt",
+      "type": "RICH_TEXT",
+      "required": false
+    },
+    {
+      "name": "Agent",
+      "type": "RICH_TEXT",
+      "required": false
+    },
+    {
+      "name": "Thought",
+      "type": "RICH_TEXT",
+      "required": false
+    },
+    {
+      "name": "Step",
+      "type": "NUMBER",
+      "required": false
+    },
+    {
+      "name": "Linear URL",
+      "type": "URL",
+      "required": false
+    },
+    {
+      "name": "Issue ID",
+      "type": "RICH_TEXT",
+      "required": false
+    },
+    {
+      "name": "Repo",
+      "type": "RICH_TEXT",
+      "required": false
+    },
+    {
+      "name": "Branch",
+      "type": "RICH_TEXT",
+      "required": false
+    },
+    {
+      "name": "PR URL",
+      "type": "URL",
+      "required": false
+    },
+    {
+      "name": "PR #",
+      "type": "NUMBER",
+      "required": false
+    },
+    {
+      "name": "PR State",
+      "type": "SELECT",
+      "required": false,
+      "options": [
+        {
+          "name": "Open",
+          "color": "blue"
+        },
+        {
+          "name": "Approved",
+          "color": "green"
+        },
+        {
+          "name": "Merged",
+          "color": "purple"
+        }
+      ]
+    },
+    {
+      "name": "Checks",
+      "type": "SELECT",
+      "required": false,
+      "options": [
+        {
+          "name": "Pending",
+          "color": "gray"
+        },
+        {
+          "name": "Passing",
+          "color": "green"
+        },
+        {
+          "name": "Failing",
+          "color": "red"
+        },
+        {
+          "name": "Blocked",
+          "color": "orange"
+        }
+      ]
+    },
+    {
+      "name": "Reviewers",
+      "type": "RICH_TEXT",
+      "required": false
+    },
+    {
+      "name": "Completed",
+      "type": "DATE",
+      "required": false
+    }
+  ],
+  "relations": [
+    {
+      "name": "Parent Item",
+      "type": "RELATION",
+      "target": "self",
+      "slug": "parentitem",
+      "syncedProperty": {
+        "name": "Sub-Items",
+        "slug": "subitems"
+      }
+    }
+  ]
+}
