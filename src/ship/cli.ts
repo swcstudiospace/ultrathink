@@ -159,11 +159,11 @@ function countFailedRounds(config: ShipConfig, rounds: ReviewResult[]): number {
 /** Minutes with one decimal, for messages. */
 const minutes = (ms: number) => String(Math.round(ms / 6000) / 10);
 
-/** One attempt as a PR-comment list line: `- <ISO time> <step> <sha7> <outcome>[ <score>/5][ — <detail>]`. */
+/** One attempt as a PR-comment list line: `- <ISO time> <step> <sha7> <outcome>[ <score>/5][ - <detail>]`. */
 function formatAttempt(attempt: ShipAttempt): string {
 	const at = Number.isFinite(attempt.at) ? new Date(attempt.at).toISOString() : String(attempt.at);
 	const score = typeof attempt.score === "number" ? ` ${attempt.score}/${GREPTILE_MAX_SCORE}` : "";
-	const detail = attempt.detail ? ` — ${attempt.detail}` : "";
+	const detail = attempt.detail ? ` - ${attempt.detail}` : "";
 	return `- ${at} ${attempt.step} ${attempt.headSha.slice(0, 7)} ${attempt.outcome}${score}${detail}`;
 }
 
@@ -921,7 +921,7 @@ function recordReviewAudit(
 
 /**
  * The waiver stage's phase audit: records the reviewer-"none" waiver for `headSha` under `review-waiver:<sha>`,
- * so a merge of that head cites the waiver — not a fabricated completed review. The audit's "pass" result means
+ * so a merge of that head cites the waiver - not a fabricated completed review. The audit's "pass" result means
  * the waiver was recorded; its distinct id keeps it from ever being read as a review result.
  */
 function recordReviewWaiverAudit(

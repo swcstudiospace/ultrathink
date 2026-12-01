@@ -3,8 +3,8 @@
 /**
  * CodeRabbit review for ship's review step. CodeRabbit posts its findings as PR review threads and gives no
  * 0..5 score, so this reports its native verdict in the same ReviewResult shape: "pass" when no CodeRabbit
- * thread is open, "fail" (with the open findings listed) when any is. `score` stays null — no score is
- * synthesized — and `reviewPasses`/`mergeGate` judge `verdict` for such results. The reviewer is chosen only
+ * thread is open, "fail" (with the open findings listed) when any is. `score` stays null - no score is
+ * synthesized - and `reviewPasses`/`mergeGate` judge `verdict` for such results. The reviewer is chosen only
  * by `ShipConfig.reviewer`; see usesCodeRabbitReviewer.
  */
 import type { ReviewThread, ReviewThreads } from "./github.ts";
