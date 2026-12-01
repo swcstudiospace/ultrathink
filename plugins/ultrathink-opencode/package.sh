@@ -50,27 +50,48 @@ files=$(
 		fi
 	} | sort
 )
-if command -v zip >/dev/null 2>&1; then
-	# zip -@ reads one path per line, so no -x pattern can catch package.json by accident.
-	printf '%s\n' "$files" | zip -q "$archive" -@
-elif command -v python3 >/dev/null 2>&1; then
-	# The zipfile command line (-c) stores each file by its basename and would drop src/, commands/ and skills/,
-	# so write the same list with explicit archive names. The list travels in the environment because stdin carries the program;
-	# it is one path per line, so names with spaces or brackets survive.
-	ULTRATHINK_PACK_FILES="$files" python3 - "$archive" <<'PY'
+# Deterministic bytes: entries sorted, fixed mtime, fixed unix perms, no
+# extra fields. python3 is preferred because only it can pin every field;
+# the zip CLI fallback keeps working where python3 is missing but promises
+# the same file list only, not identical bytes.
+if command -v python3 >/dev/null 2>&1; then
+# The list travels in the environment because stdin carries the program;
+# it is one path per line, so names with spaces or brackets survive.
+ULTRATHINK_PACK_FILES="$files" SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-}" python3 - "$archive" <<'PY'
 import os
 import sys
+import time
 import zipfile
 
 archive = sys.argv[1]
 paths = sorted(line for line in os.environ["ULTRATHINK_PACK_FILES"].split("\n") if line)
-with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+raw = os.environ.get("SOURCE_DATE_EPOCH", "")
+try:
+    stamp = int(raw) if raw else 315532800
+except ValueError:
+    stamp = 315532800
+if stamp < 315532800:
+    stamp = 315532800
+date_time = time.gmtime(stamp)[0:6]
+with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+    zf.comment = b""
     for path in paths:
-        zf.write(path, arcname=path.replace(os.sep, "/"))
+        with open(path, "rb") as f:
+            data = f.read()
+        info = zipfile.ZipInfo(path.replace(os.sep, "/"), date_time=date_time)
+        info.compress_type = zipfile.ZIP_DEFLATED
+        info.create_system = 3
+        info.external_attr = 0o644 << 16
+        info.extra = b""
+        zf.writestr(info, data)
 PY
+elif command -v zip >/dev/null 2>&1; then
+# zip -@ reads one path per line, so no -x pattern can catch package.json by accident.
+# -X drops extra fields for closer-to-deterministic output.
+printf '%s\n' "$files" | TZ=UTC zip -q -X "$archive" -@
 else
-	echo "package.sh: needs zip or python3" >&2
-	exit 1
+echo "package.sh: needs python3 or zip" >&2
+exit 1
 fi
 
 echo "$archive"
