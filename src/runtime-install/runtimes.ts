@@ -126,11 +126,13 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
 		layout: "skills",
 		skillsDir: "skills",
 		commandSuffix: ".md",
-		hooks: "toml",
+		// Registered as a UserPromptSubmit command hook in hooks.json (see codex.ts). Hooks need Codex >= 0.137.0
+		// and a /hooks trust review before they fire, so gating stays unverified.
+		hooks: "json",
 		scope: "both",
 		gating: "unverified",
 		modelRouting: "per-session",
-		sources: [F2, F3, F9, `${MATRIX} 7)`],
+		sources: [F2, F3, F9, `${MATRIX} 7)`, "https://learn.chatgpt.com/docs/hooks (hooks.json, /hooks trust, UserPromptSubmit)"],
 	},
 	{
 		id: "copilot",

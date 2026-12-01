@@ -85,6 +85,15 @@
         "hooks/engine.ts"
       ],
       "delivery": "hook-additional-context"
+    },
+    "codex": {
+      "status": "source-present",
+      "entrypoints": [
+        "hooks/codex-prompt",
+        "hooks/uplift.ts",
+        "hooks/engine.ts"
+      ],
+      "delivery": "hook-additional-context"
     }
   },
   "interfaces": {

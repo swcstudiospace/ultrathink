@@ -14,7 +14,7 @@ Every path and keyed edit is recorded in `<config-root>/.ultrathink-install.json
 
 OpenCode is the one agent whose plugin is registered by this installer: the install appends `@swcstudio/ultrathink` to the `plugins` array of `<config-root>/opencode.json` (creating the file when missing, keeping every existing entry, and never appending it twice). The append is a keyed edit, so the file's previous contents are backed up like any other edit and uninstall removes only the entry the install added; an entry that was already there stays.
 
-`descriptor.hooks` is recorded as `none`, `json`, `toml`, or `plugin`. The installer does not register hooks from that field, except that OpenCode's `plugin` value is backed by the `opencode.json` registration above. Hook formats for the other agents are unverified.
+`descriptor.hooks` is recorded as `none`, `json`, `toml`, or `plugin`. The installer does not register hooks from that field, except that OpenCode's `plugin` value is backed by the `opencode.json` registration above and Codex's `UserPromptSubmit` hook is registered in `hooks.json` as described below. Hook formats for the other agents are unverified.
 
 ## Command
 
@@ -30,8 +30,9 @@ One descriptor per agent lives in `src/runtime-install/runtimes.ts`. Config root
 
 | id | layout note |
 |---|---|
-| kimi, kimi-code, kilo, pi, codex, copilot, antigravity, augment, trae, qwen, codebuddy, cline, zcode | skills, commands, or both, from the findings |
+| kimi, kimi-code, kilo, pi, copilot, antigravity, augment, trae, qwen, codebuddy, cline, zcode | skills, commands, or both, from the findings |
 | opencode | skills and commands, plus the plugin registered in `opencode.json` as above; the plugin's prompt hook gates by append; gating still unverified live |
+| codex | skills; also registers a `UserPromptSubmit` command hook in `<config-root>/hooks.json` (user scope: `~/.codex/hooks.json`) pointing at the checkout's `hooks/codex-prompt` with a 600s timeout. Existing `hooks.json` entries are preserved and the command is appended once; uninstall removes it and restores the prior file. Hooks need Codex >= 0.137.0 and a `/hooks` trust review before they fire, so gating stays `unverified`. |
 
 Gating is `unverified` on all fifteen. Model routing is `per-call` only where the matrix already records a host model mode (OpenCode, pi, Cline), `none` where selection is UI-only (Windsurf, Trae), and `unverified` where the docs do not say (Kilo, ZCode). None of that is proven by a live install in this repository.
 

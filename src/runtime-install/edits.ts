@@ -46,6 +46,16 @@ export type KeyedEdit =
 			/** Kebab-case id naming the block. */
 			readonly id: string;
 			readonly body: string;
+	  }
+	| {
+			readonly kind: "hook";
+			readonly file: string;
+			/** Hook event name, e.g. "UserPromptSubmit". */
+			readonly event: string;
+			/** Absolute command the hook runs. */
+			readonly command: string;
+			/** Active execution timeout in seconds. */
+			readonly timeout: number;
 	  };
 
 /** What applying an edit changed, kept in the manifest so the edit can be undone exactly. */
@@ -73,7 +83,18 @@ export type EditRecord =
 			/** How many leading key segments existed before the edit (the key length when the array itself did). */
 			readonly existing: number;
 	  }
-	| { readonly kind: "block"; readonly file: string; readonly id: string };
+	| { readonly kind: "block"; readonly file: string; readonly id: string }
+	| {
+			readonly kind: "hook";
+			readonly file: string;
+			readonly event: string;
+			readonly command: string;
+			readonly timeout: number;
+			/** How many leading segments of `hooks.<event>` existed before the edit. */
+			readonly existing: number;
+			/** True when apply added the command; false when it was already registered. */
+			readonly added: boolean;
+	  };
 
 const ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -83,6 +104,7 @@ export function applyEdit(
 ): { readonly text: string; readonly record: EditRecord } {
 	if (edit.kind === "json") return applyJson(text, edit);
 	if (edit.kind === "json-append") return applyJsonAppend(text, edit);
+	if (edit.kind === "hook") return applyHook(text, edit);
 	return applyBlock(text, edit);
 }
 
@@ -90,6 +112,7 @@ export function applyEdit(
 export function revertEdit(text: string, record: EditRecord): string | undefined {
 	if (record.kind === "json") return revertJson(text, record);
 	if (record.kind === "json-append") return revertJsonAppend(text, record);
+	if (record.kind === "hook") return revertHook(text, record);
 	return revertBlock(text, record);
 }
 
@@ -340,6 +363,99 @@ function sameJson(left: unknown, right: unknown): boolean {
 		);
 	}
 	return left === right;
+}
+
+/** Groups under `hooks.<event>`: an array of `{ hooks: [...] }` entries (the Codex hooks.json shape). */
+function hookGroups(root: Record<string, unknown>, edit: { file: string; event: string }): unknown[] | undefined {
+	const hooks = root.hooks;
+	if (hooks === undefined) return undefined;
+	if (!isRecord(hooks)) throw new Error(`${edit.file}: hooks must be an object`);
+	const groups = hooks[edit.event];
+	if (groups === undefined) return undefined;
+	if (!Array.isArray(groups)) throw new Error(`${edit.file}: hooks.${edit.event} must be an array`);
+	return groups;
+}
+
+function groupHasCommand(groups: readonly unknown[], command: string): boolean {
+	return groups.some(
+		(group) =>
+			isRecord(group) &&
+			Array.isArray(group.hooks) &&
+			group.hooks.some((hook) => isRecord(hook) && hook.command === command),
+	);
+}
+
+function applyHook(
+	text: string | undefined,
+	edit: Extract<KeyedEdit, { kind: "hook" }>,
+): { readonly text: string; readonly record: EditRecord } {
+	if (!edit.command || !Number.isFinite(edit.timeout) || edit.timeout <= 0) {
+		throw new Error(`${edit.file}: a hook edit needs a command and a positive timeout`);
+	}
+	const root = parseObject(text, edit.file);
+	const hooksExisted = isRecord(root.hooks);
+	let groups = hookGroups(root, edit);
+	const existing = groups !== undefined ? 2 : hooksExisted ? 1 : 0;
+	const base: Extract<EditRecord, { kind: "hook" }> = {
+		kind: "hook",
+		file: edit.file,
+		event: edit.event,
+		command: edit.command,
+		timeout: edit.timeout,
+		existing,
+		added: false,
+	};
+	if (groups !== undefined && groupHasCommand(groups, edit.command)) {
+		return { text: text ?? serialize(root, text), record: base };
+	}
+	if (!isRecord(root.hooks)) root.hooks = {};
+	const hooksObj = root.hooks as Record<string, unknown>;
+	if (groups === undefined) {
+		groups = [];
+		hooksObj[edit.event] = groups;
+	}
+	groups.push({ hooks: [{ type: "command", command: edit.command, timeout: edit.timeout }] });
+	return { text: serialize(root, text), record: { ...base, added: true } };
+}
+
+function revertHook(
+	text: string,
+	record: Extract<EditRecord, { kind: "hook" }>,
+): string | undefined {
+	if (!record.added) return text;
+	let root: Record<string, unknown>;
+	try {
+		root = parseObject(text, record.file);
+	} catch {
+		return undefined;
+	}
+	let groups: unknown[] | undefined;
+	try {
+		groups = hookGroups(root, record);
+	} catch {
+		return undefined;
+	}
+	if (groups === undefined) return undefined;
+	const index = groups.findIndex(
+		(group) =>
+			isRecord(group) &&
+			Array.isArray(group.hooks) &&
+			group.hooks.some((hook) => isRecord(hook) && hook.command === record.command),
+	);
+	const group = groups[index];
+	if (index < 0 || !isRecord(group) || !Array.isArray(group.hooks)) return undefined;
+	const kept = group.hooks.filter((hook) => !(isRecord(hook) && hook.command === record.command));
+	if (kept.length === 0 && Object.keys(group).every((key) => key === "hooks" || key === "matcher")) {
+		groups.splice(index, 1);
+	} else {
+		group.hooks = kept;
+	}
+	if (groups.length === 0) {
+		const hooksObj = root.hooks as Record<string, unknown>;
+		Reflect.deleteProperty(hooksObj, record.event);
+		if (Object.keys(hooksObj).length === 0 && record.existing === 0) Reflect.deleteProperty(root, "hooks");
+	}
+	return serialize(root, text);
 }
 
 function applyBlock(

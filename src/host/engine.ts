@@ -185,6 +185,8 @@ export const HOST_DEFAULT_ENGINES: Record<HostId, LegacyRoute> = {
 	"prime-agent": "claude",
 	// Cursor has no planning CLI of its own. The beforeSubmitPrompt hook plans on the Claude CLI, same as Hermes.
 	cursor: "claude",
+	// Codex has no planning CLI of its own. The UserPromptSubmit hook plans on the Claude CLI, same as Cursor.
+	codex: "claude",
 };
 
 const MAX_REPORT_CAUSE_CHARS = 200;

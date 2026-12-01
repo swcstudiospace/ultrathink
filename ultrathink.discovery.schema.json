@@ -52,7 +52,7 @@
     "hosts": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["claude-code", "grok-build", "hermes", "muse", "omp", "prime-agent", "cursor"],
+      "required": ["claude-code", "codex", "cursor", "grok-build", "hermes", "muse", "omp", "prime-agent"],
       "properties": {
         "claude-code": {
           "allOf": [
@@ -91,6 +91,12 @@
           ]
         },
         "cursor": {
+          "allOf": [
+            { "$ref": "#/$defs/hostAdapter" },
+            { "properties": { "delivery": { "const": "hook-additional-context" } } }
+          ]
+        },
+        "codex": {
           "allOf": [
             { "$ref": "#/$defs/hostAdapter" },
             { "properties": { "delivery": { "const": "hook-additional-context" } } }
