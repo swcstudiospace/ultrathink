@@ -6,7 +6,7 @@
  *
  * The plugin never plans by itself: it forwards tool calls to the MCP server
  * (remote by default, local stdio when configured), whose state machine plus
- * the model in the session do the planning — the same division of labor as
+ * the model in the session do the planning, the same division of labor as
  * the stdio connector. All MCP details stay behind resolveMcpTarget and the
  * transport layer; this file is only wiring.
  */
