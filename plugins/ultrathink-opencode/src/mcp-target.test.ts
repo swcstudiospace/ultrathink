@@ -23,6 +23,17 @@ describe("validateRemoteUrl", () => {
 	test("rejects plain http outside loopback", () => {
 		expect(() => validateRemoteUrl("http://example.com/mcp")).toThrow(/plain-http/i);
 	});
+	test("rejects credentials-bearing URLs even over https", () => {
+		expect(() => validateRemoteUrl("https://user:pass@example.com/mcp")).toThrow(/credential/i);
+		expect(() => validateRemoteUrl("https://user@example.com/mcp")).toThrow(/credential/i);
+		expect(() => validateRemoteUrl("http://user:pass@127.0.0.1:9999/mcp")).toThrow(/credential/i);
+	});
+
+	test("rejects loopback lookalikes outside the loopback hosts", () => {
+		expect(() => validateRemoteUrl("http://localhost.evil.com/mcp")).toThrow(/plain-http/i);
+		expect(() => validateRemoteUrl("http://127.0.0.1.evil.com/mcp")).toThrow(/plain-http/i);
+		expect(() => validateRemoteUrl("http://evil-localhost/mcp")).toThrow(/plain-http/i);
+	});
 
 	test("rejects non-http schemes and bare words", () => {
 		expect(() => validateRemoteUrl("ftp://example.com/mcp")).toThrow(/refusing MCP URL/);
@@ -34,11 +45,15 @@ describe("validateRemoteUrl", () => {
 });
 
 describe("defaultLocalCommand", () => {
-	test("derives connector from the plugin file URL", () => {
-		const cmd = defaultLocalCommand("file:///plugin/src/mcp-target.ts");
-		expect(cmd[0]).toBe(process.execPath);
+	test("spawns the connector entry directly on POSIX", () => {
+		const cmd = defaultLocalCommand("file:///plugin/src/mcp-target.ts", "linux");
 		// The implementation appends without normalizing `..`: assert the real shape.
-		expect(cmd[1]).toBe("/plugin/src/../../bin/ultrathink-connector");
+		expect(cmd).toEqual(["/plugin/src/../../bin/ultrathink-connector"]);
+	});
+
+	test("runs the stdio main under bun on Windows", () => {
+		const cmd = defaultLocalCommand("file:///plugin/src/mcp-target.ts", "win32");
+		expect(cmd).toEqual([process.execPath, "/plugin/src/../../services/ultrathink/stdio/main.ts"]);
 	});
 });
 
@@ -78,10 +93,7 @@ describe("resolveMcpTarget precedence", () => {
 			{ ULTRATHINK_MCP_MODE: "local" },
 			"file:///plugin/src/mcp-target.ts",
 		);
-		expect(t.kind).toBe("local");
-		if (t.kind === "local") {
-			expect(t.command).toEqual([process.execPath, "/plugin/src/../../bin/ultrathink-connector"]);
-		}
+		expect(t).toEqual({ kind: "local", command: ["/plugin/src/../../bin/ultrathink-connector"] });
 	});
 
 	test("local mode via options uses an explicit command and ignores URL", () => {
@@ -95,6 +107,19 @@ describe("resolveMcpTarget precedence", () => {
 			"file:///plugin/src/mcp-target.ts",
 		);
 		expect(t).toEqual({ kind: "local", command: ["my-mcp", "--stdio"] });
+	});
+
+	test("local mode carries an explicit cwd through to the spawn", () => {
+		const t = resolveMcpTarget(
+			{ mcpMode: "local", localCwd: "/srv/ultrathink" },
+			{},
+			"file:///plugin/src/mcp-target.ts",
+		);
+		expect(t).toEqual({
+			kind: "local",
+			command: ["/plugin/src/../../bin/ultrathink-connector"],
+			cwd: "/srv/ultrathink",
+		});
 	});
 
 	test("options mode beats env mode", () => {

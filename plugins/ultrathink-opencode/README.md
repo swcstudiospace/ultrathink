@@ -12,11 +12,11 @@ Data: the request text you give a command goes to the MCP server, and the plan c
 
 ## Remote mode (default)
 
-`ultrathink` points at the operator's hosted endpoint `https://ultrathink.swcstudio.space/mcp` over Streamable HTTP. No credentials are stored: the hosted endpoint speaks MCP unauthenticated, same as the Claude connector's `.mcp.json`. To use your own deployment, set `mcpUrl` (or `ULTRATHINK_MCP_URL`) to `https://<your-host>/mcp` and keep the config free of keys and headers: everyone who receives it can read it.
+`ultrathink` points at the operator's hosted endpoint `https://ultrathink.swcstudio.space/mcp` over Streamable HTTP. No credentials are stored or sent: the package has no header, key or token field anywhere, the transport sends only content-type/accept, and the endpoint speaks MCP unauthenticated, same as the Claude connector's `.mcp.json`. To use your own deployment, set `mcpUrl` (or `ULTRATHINK_MCP_URL`) to `https://<your-host>/mcp` and keep the config free of keys and headers: everyone who receives it can read it. URLs with embedded userinfo and plain-http outside loopback are refused.
 
 ## Local mode
 
-`ultrathink-local` spawns `bin/ultrathink-connector` (the stdio MCP server: the client model plans through the same tools the hosted server offers) with no network access at all. Set `mcpMode` to `local` (or `ULTRATHINK_MCP_MODE=local`); resolution precedence is explicit options, then `ULTRATHINK_MCP_URL` / `ULTRATHINK_MCP_MODE`, then the remote default.
+`ultrathink-local` spawns the repo's connector entry (the stdio MCP server: the client model plans through the same tools the hosted server offers) with no network access at all. On POSIX the plugin spawns `bin/ultrathink-connector` directly; on Windows it runs `services/ultrathink/stdio/main.ts` under bun instead. Set `mcpMode` to `local` (or `ULTRATHINK_MCP_MODE=local`); `localCommand` overrides the spawn command and `localCwd` its working directory. Resolution precedence is explicit options, then `ULTRATHINK_MCP_URL` / `ULTRATHINK_MCP_MODE`, then the remote default.
 
 ## Verify in one command
 

@@ -19,6 +19,7 @@ export interface UltrathinkPluginOptions {
 	mcpUrl?: string;
 	mcpMode?: "remote" | "local";
 	localCommand?: string[];
+	localCwd?: string;
 }
 
 interface McpCaller {
@@ -39,8 +40,8 @@ async function createRemoteCaller(url: string): Promise<McpCaller> {
 	};
 }
 
-async function createLocalCaller(command: string[]): Promise<McpCaller> {
-	const mcp = StdioMcp.launch(command);
+async function createLocalCaller(command: string[], cwd?: string): Promise<McpCaller> {
+	const mcp = StdioMcp.launch(command, cwd);
 	const list = (await mcp.request({ jsonrpc: "2.0", id: "init", method: "initialize", params: {} })) as unknown;
 	void list;
 	return {
@@ -115,11 +116,11 @@ export default Plugin.define({
 	id: "ultrathink",
 	async setup(ctx) {
 		const options = (ctx.options ?? {}) as UltrathinkPluginOptions;
-		const target = resolveMcpTarget(
-			{ mcpUrl: options.mcpUrl, mcpMode: options.mcpMode },
-			process.env,
-			import.meta.url,
-		);
+	const target = resolveMcpTarget(
+		{ mcpUrl: options.mcpUrl, mcpMode: options.mcpMode, localCommand: options.localCommand, localCwd: options.localCwd },
+		process.env,
+		import.meta.url,
+	);
 
 		if (target.kind === "remote") {
 			await ctx.mcp.transform((editor) => {
@@ -148,7 +149,7 @@ export default Plugin.define({
 				caller =
 					target.kind === "remote"
 						? await createRemoteCaller(target.url)
-						: await createLocalCaller(target.command);
+						: await createLocalCaller(target.command, target.cwd);
 			}
 			return caller;
 		};
