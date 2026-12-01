@@ -22,6 +22,7 @@ import {
 	listRuntimes,
 	uninstallRuntime,
 } from "./engine.ts";
+import { RUNTIMES } from "./runtimes.ts";
 import { PLAN_SOURCE, put, REGISTRY, scratchTree } from "./test.fixtures.ts";
 
 let scratch: string;
@@ -665,6 +666,87 @@ describe("keyed edits", () => {
 		expect(item?.status).toBe("failed");
 		expect(item?.notes.join(" ")).toContain("inside the config root");
 		expect(existsSync(join(home, "escape.toml"))).toBe(false);
+	});
+});
+
+describe("opencode plugin registration", () => {
+	const root = () => join(home, ".config", "opencode");
+	const config = () => join(root(), "opencode.json");
+	const ocOptions = (overrides: Partial<InstallOptions> = {}): InstallOptions =>
+		options({ runtime: "opencode", runtimes: RUNTIMES, ...overrides });
+	const installOc = async (overrides: Partial<InstallOptions> = {}) =>
+		done(await installRuntime(ocOptions(overrides)));
+	const uninstallOc = async () => done(await uninstallRuntime(ocOptions()));
+	const pluginsOf = (): unknown => {
+		const parsed: { plugins?: unknown } = JSON.parse(readFileSync(config(), "utf8"));
+		return parsed.plugins;
+	};
+
+	test("creates opencode.json with the plugin when there is no config, and removes it on uninstall", async () => {
+		const [item] = await installOc();
+		expect(item?.status).toBe("installed");
+		expect(JSON.parse(readFileSync(config(), "utf8"))).toEqual({
+			plugins: ["@swcstudio/ultrathink"],
+		});
+		expect(manifestOf(root()).edits.map((edit) => `${edit.kind} ${edit.file}`)).toEqual([
+			"json-append opencode.json",
+		]);
+		const [removed] = await uninstallOc();
+		expect(removed?.status).toBe("removed");
+		expect(existsSync(config())).toBe(false);
+	});
+
+	test("preserves an existing plugins array, appends once, backs it up, and uninstall removes only our entry", async () => {
+		const original = `${JSON.stringify({ theme: "dark", plugins: ["other-plugin"] }, null, 2)}\n`;
+		put(config(), original);
+		const [item] = await installOc();
+		expect(item?.status).toBe("installed");
+		expect(JSON.parse(readFileSync(config(), "utf8"))).toEqual({
+			theme: "dark",
+			plugins: ["other-plugin", "@swcstudio/ultrathink"],
+		});
+		const [edit] = manifestOf(root()).edits;
+		expect(edit?.backup).toBeDefined();
+		expect(readFileSync(join(root(), edit?.backup ?? "missing"), "utf8")).toBe(original);
+
+		const [again] = await installOc();
+		expect(again?.status).toBe("unchanged");
+		expect(pluginsOf()).toEqual(["other-plugin", "@swcstudio/ultrathink"]);
+
+		const [removed] = await uninstallOc();
+		expect(removed?.status).toBe("removed");
+		expect(readFileSync(config(), "utf8")).toBe(original);
+	});
+
+	test("leaves a plugin entry that was already registered before the install", async () => {
+		put(
+			config(),
+			`${JSON.stringify({ plugins: ["@swcstudio/ultrathink", "other-plugin"] }, null, 2)}\n`,
+		);
+		await installOc();
+		expect(pluginsOf()).toEqual(["@swcstudio/ultrathink", "other-plugin"]);
+		await uninstallOc();
+		expect(existsSync(config())).toBe(true);
+		expect(pluginsOf()).toEqual(["@swcstudio/ultrathink", "other-plugin"]);
+	});
+
+	test("registers the object form when the caller asks for local stdio mode through the edits surface", async () => {
+		await installOc({
+			edits: [
+				{
+					kind: "json-append",
+					file: "opencode.json",
+					key: ["plugins"],
+					value: { package: "@swcstudio/ultrathink", options: { mcpMode: "local" } },
+					matchKey: "package",
+				},
+			],
+		});
+		expect(pluginsOf()).toEqual([
+			{ package: "@swcstudio/ultrathink", options: { mcpMode: "local" } },
+		]);
+		await uninstallOc();
+		expect(existsSync(config())).toBe(false);
 	});
 });
 

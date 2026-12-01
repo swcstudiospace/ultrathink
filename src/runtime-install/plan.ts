@@ -15,6 +15,7 @@
  * Every planned path carries the `ultrathink-` prefix, so an install never writes a path GSD-Core or the user owns.
  */
 import { isAbsolute, join, posix, resolve } from "node:path";
+import type { KeyedEdit } from "./edits.ts";
 import type { RuntimeDescriptor } from "./types.ts";
 
 /** Every path the installer creates carries this prefix. */
@@ -73,6 +74,8 @@ export interface InstallPlan {
 	readonly manifestDir: string;
 	/** Sorted by `path`. */
 	readonly ops: readonly FileOp[];
+	/** Keyed edits declared by the descriptor, if any; the engine applies them unless the caller overrides them. */
+	readonly edits?: readonly KeyedEdit[];
 }
 
 interface Failure {
@@ -140,6 +143,7 @@ export function planInstall(descriptor: RuntimeDescriptor, ctx: PlanContext): Pl
 			configRoot: root.root,
 			manifestDir: join(root.root, MANIFEST_DIR),
 			ops,
+			...(descriptor.edits === undefined ? {} : { edits: descriptor.edits }),
 		},
 	};
 }

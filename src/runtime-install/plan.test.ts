@@ -101,6 +101,22 @@ describe("config root", () => {
 	});
 });
 
+describe("descriptor edits", () => {
+	test("a descriptor's keyed edits are carried into the plan, and absent otherwise", () => {
+		const edits = [
+			{
+				kind: "json-append",
+				file: "opencode.json",
+				key: ["plugins"],
+				value: "@swcstudio/ultrathink",
+				matchKey: "package",
+			},
+		] as const;
+		expect(planOf(runtime({ id: "fx", edits })).edits).toEqual(edits);
+		expect(planOf(runtime({ id: "fx" })).edits).toBeUndefined();
+	});
+});
+
 describe("layouts", () => {
 	test("skills puts each skill in its own directory and ignores commands", () => {
 		const plan = planOf(runtime({ id: "fx" }));

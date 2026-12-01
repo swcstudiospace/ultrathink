@@ -12,7 +12,9 @@ Each written file carries an `ultrathink-managed` marker naming the source and t
 
 Every path and keyed edit is recorded in `<config-root>/.ultrathink-install.json`. Uninstall removes exactly those paths and undoes those edits. It does not delete backups, and it does not touch GSD-Core files.
 
-`descriptor.hooks` is recorded as `none`, `json`, or `toml`. The installer does not register hooks from that field. Hook formats for these agents are unverified.
+OpenCode is the one agent whose plugin is registered by this installer: the install appends `@swcstudio/ultrathink` to the `plugins` array of `<config-root>/opencode.json` (creating the file when missing, keeping every existing entry, and never appending it twice). The append is a keyed edit, so the file's previous contents are backed up like any other edit and uninstall removes only the entry the install added; an entry that was already there stays.
+
+`descriptor.hooks` is recorded as `none`, `json`, `toml`, or `plugin`. The installer does not register hooks from that field, except that OpenCode's `plugin` value is backed by the `opencode.json` registration above. Hook formats for the other agents are unverified.
 
 ## Command
 
@@ -28,8 +30,8 @@ One descriptor per agent lives in `src/runtime-install/runtimes.ts`. Config root
 
 | id | layout note |
 |---|---|
-| kimi, kimi-code, kilo, opencode, pi, codex, copilot, antigravity, augment, trae, qwen, codebuddy, cline, zcode | skills, commands, or both, from the findings |
-| windsurf | workspace only (`.windsurf`); a global install is a no-op |
+| kimi, kimi-code, kilo, pi, codex, copilot, antigravity, augment, trae, qwen, codebuddy, cline, zcode | skills, commands, or both, from the findings |
+| opencode | skills and commands, plus the plugin registered in `opencode.json` as above; the plugin's prompt hook gates by append; gating still unverified live |
 
 Gating is `unverified` on all fifteen. Model routing is `per-call` only where the matrix already records a host model mode (OpenCode, pi, Cline), `none` where selection is UI-only (Windsurf, Trae), and `unverified` where the docs do not say (Kilo, ZCode). None of that is proven by a live install in this repository.
 

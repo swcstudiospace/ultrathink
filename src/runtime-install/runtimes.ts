@@ -14,8 +14,9 @@ import type { RuntimeDescriptor } from "./types.ts";
  * - `modelRouting`: `per-call` = host `modelMode` active (a plugin can supply a
  *   model); `per-session` = passive with an argv/config model choice; `none` =
  *   passive and UI only; `unverified` = axis not read in the docs.
- * - `hooks` is the registration-file kind of the host's hook surface; `none`
- *   also covers conflicting docs, script-file hooks and extension bridges.
+ * - `hooks` is the registration-file kind of the host's hook surface; `plugin`
+ *   is a host plugin registered in its config file; `none` also covers
+ *   conflicting docs, script-file hooks and extension bridges.
  */
 const F3 = "docs/gsd-core-findings.md §3 (per-runtime mechanism)";
 const F2 = "docs/gsd-core-findings.md §2 (supported runtimes, config dir env vars)";
@@ -85,8 +86,17 @@ export const RUNTIMES: readonly RuntimeDescriptor[] = [
 		// Plural `commands/` directory (M row 5).
 		commandsDir: "commands",
 		commandSuffix: ".md",
-		// hooksSurface is `none` natively; a JS plugin bridges events (F3).
-		hooks: "none",
+		// No native hooks file; the Ultrathink plugin is registered in opencode.json and bridges events (F3).
+		hooks: "plugin",
+		edits: [
+			{
+				kind: "json-append",
+				file: "opencode.json",
+				key: ["plugins"],
+				value: "@swcstudio/ultrathink",
+				matchKey: "package",
+			},
+		],
 		scope: "both",
 		gating: "unverified",
 		modelRouting: "per-call",

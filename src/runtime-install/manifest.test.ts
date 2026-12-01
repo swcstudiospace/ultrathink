@@ -50,6 +50,17 @@ function valid(): Draft {
 				backup: "ultrathink-backups/0123456789ab/settings.json",
 			},
 			{ kind: "block", file: "config.toml", id: "hooks", createdFile: true },
+			{
+				kind: "json-append",
+				file: "opencode.json",
+				key: ["plugins"],
+				value: "@swcstudio/ultrathink",
+				matchKey: "package",
+				added: true,
+				existing: 1,
+				createdFile: false,
+				backup: "ultrathink-backups/0123456789ab/opencode.json",
+			},
 		],
 		dirs: [".", "skills"],
 	};
