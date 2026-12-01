@@ -30,6 +30,7 @@
 		"hook:uplift": "bun hooks/uplift.ts",
 		"uplift": "bun hooks/uplift.ts --ctl",
 		"setup": "bun scripts/setup.ts",
+		"onboard": "bun scripts/onboard.ts",
 		"matrix": "bun scripts/build-task-matrix.ts",
 		"mcp": "bun src/mcp/cli.ts",
 		"chaos": "bun services/ultrathink/chaos/cli.ts",
