@@ -5,6 +5,8 @@
  * One CLI agent the data-driven runtime installer can install into. The registry (`runtimes.ts`) holds one
  * descriptor per agent; `plan.ts`, `convert.ts` and `engine.ts` read nothing else about an agent.
  */
+import type { KeyedEdit } from "./edits.ts";
+
 export interface RuntimeDescriptor {
 	/** Kebab-case registry id, e.g. "codex". */
 	readonly id: string;
@@ -22,7 +24,10 @@ export interface RuntimeDescriptor {
 	/** Relative to the config root. */
 	readonly commandsDir?: string;
 	readonly commandSuffix: ".md" | ".toml";
-	readonly hooks: "none" | "json" | "toml";
+	/** Registration surface: a config-file kind, `plugin` for a host plugin registered in its config, or `none`. */
+	readonly hooks: "none" | "json" | "toml" | "plugin";
+	/** Keyed edits the install applies (recorded in the manifest, undone on uninstall); omit for none. */
+	readonly edits?: readonly KeyedEdit[];
 	readonly scope: "global" | "workspace" | "both";
 	readonly gating: "yes" | "partial" | "no" | "unverified";
 	readonly modelRouting: "per-call" | "per-session" | "none" | "unverified";

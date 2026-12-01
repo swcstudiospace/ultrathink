@@ -11,6 +11,16 @@ function block(id: string, body: string): KeyedEdit {
 	return { kind: "block", file: "config.toml", id, body };
 }
 
+function append(key: string[], value: JsonValue, matchKey?: string): KeyedEdit {
+	return {
+		kind: "json-append",
+		file: "opencode.json",
+		key,
+		value,
+		...(matchKey === undefined ? {} : { matchKey }),
+	};
+}
+
 describe("json edits", () => {
 	test("create the file, the parents and the key", () => {
 		const { text, record } = applyEdit(undefined, json(["hooks", "ultrathink"], { command: "ut" }));
@@ -115,6 +125,76 @@ describe("json edits", () => {
 
 	test("an empty file counts as an empty object", () => {
 		expect(JSON.parse(applyEdit("  \n", json(["a"], 1)).text)).toEqual({ a: 1 });
+	});
+});
+
+describe("json-append edits", () => {
+	test("create the file and the array, and the revert empties it again", () => {
+		const { text, record } = applyEdit(
+			undefined,
+			append(["plugins"], "@swcstudio/ultrathink", "package"),
+		);
+		expect(JSON.parse(text)).toEqual({ plugins: ["@swcstudio/ultrathink"] });
+		expect(record).toEqual({
+			kind: "json-append",
+			file: "opencode.json",
+			key: ["plugins"],
+			value: "@swcstudio/ultrathink",
+			matchKey: "package",
+			added: true,
+			existing: 0,
+		});
+		expect(isEmptyConfig(revertEdit(text, record) ?? "")).toBe(true);
+	});
+
+	test("append after existing entries, keeping every other key, and only once", () => {
+		const original = '{\n  "theme": "dark",\n  "plugins": [\n    "other",\n    "third"\n  ]\n}\n';
+		const first = applyEdit(original, append(["plugins"], "@swcstudio/ultrathink", "package"));
+		expect(JSON.parse(first.text)).toEqual({
+			theme: "dark",
+			plugins: ["other", "third", "@swcstudio/ultrathink"],
+		});
+		expect(first.record).toMatchObject({ added: true, existing: 1 });
+		const second = applyEdit(first.text, append(["plugins"], "@swcstudio/ultrathink", "package"));
+		expect(second.text).toBe(first.text);
+		expect(second.record).toMatchObject({ added: false });
+		expect(revertEdit(first.text, first.record)).toBe(original);
+	});
+
+	test("an entry already there in the other form is not appended again and is left by the revert", () => {
+		const objectForm = { package: "@swcstudio/ultrathink", options: { mcpMode: "local" } };
+		const asString = applyEdit(
+			'{"plugins":["@swcstudio/ultrathink"]}',
+			append(["plugins"], objectForm, "package"),
+		);
+		expect(asString.record).toMatchObject({ added: false });
+		expect(JSON.parse(asString.text)).toEqual({ plugins: ["@swcstudio/ultrathink"] });
+		expect(revertEdit(asString.text, asString.record)).toBe(asString.text);
+		const asObject = applyEdit(
+			JSON.stringify({ plugins: [objectForm] }),
+			append(["plugins"], "@swcstudio/ultrathink", "package"),
+		);
+		expect(asObject.record).toMatchObject({ added: false });
+		expect(JSON.parse(asObject.text)).toEqual({ plugins: [objectForm] });
+	});
+
+	test("the revert gives up when our entry was changed or removed, and rejects a non-array", () => {
+		const { text, record } = applyEdit(
+			'{"plugins":[]}',
+			append(
+				["plugins"],
+				{ package: "@swcstudio/ultrathink", options: { mcpMode: "local" } },
+				"package",
+			),
+		);
+		expect(revertEdit(text.replace('"local"', '"remote"'), record)).toBeUndefined();
+		expect(revertEdit('{"plugins":[]}', record)).toBeUndefined();
+		expect(() => applyEdit('{"plugins":"nope"}', append(["plugins"], "x"))).toThrow(
+			"is not an array",
+		);
+		expect(() => applyEdit('{"a":1}', append(["a", "plugins"], "x"))).toThrow(
+			"runs through a non-object",
+		);
 	});
 });
 

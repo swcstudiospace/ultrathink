@@ -68,7 +68,15 @@ export function serializeManifest(manifest: Manifest): string {
 						...("previous" in edit ? { previous: edit.previous } : {}),
 						existing: edit.existing,
 					}
-				: { id: edit.id }),
+				: edit.kind === "json-append"
+					? {
+							key: edit.key,
+							value: edit.value,
+							...(edit.matchKey === undefined ? {} : { matchKey: edit.matchKey }),
+							added: edit.added,
+							existing: edit.existing,
+						}
+					: { id: edit.id }),
 			createdFile: edit.createdFile,
 			...(edit.backup === undefined ? {} : { backup: edit.backup }),
 		})),
@@ -156,21 +164,36 @@ function parseEdit(entry: Record<string, unknown>, bad: (why: string) => Error):
 	const common = { file, createdFile, ...(backup === undefined ? {} : { backup }) };
 	if (kind === "block" && typeof entry.id === "string") return { kind, id: entry.id, ...common };
 	const { key, existing } = entry;
-	if (
-		kind === "json" &&
+	const keyOk =
 		Array.isArray(key) &&
 		key.length > 0 &&
 		key.every((segment) => typeof segment === "string") &&
 		typeof existing === "number" &&
 		Number.isInteger(existing) &&
 		existing >= 0 &&
-		existing <= key.length
-	) {
+		existing <= key.length;
+	if (kind === "json" && keyOk) {
 		return {
 			kind,
 			key: key as string[],
 			value: entry.value as JsonValue,
 			...("previous" in entry ? { previous: entry.previous as JsonValue } : {}),
+			existing,
+			...common,
+		};
+	}
+	if (
+		kind === "json-append" &&
+		keyOk &&
+		typeof entry.added === "boolean" &&
+		(entry.matchKey === undefined || typeof entry.matchKey === "string")
+	) {
+		return {
+			kind,
+			key: key as string[],
+			value: entry.value as JsonValue,
+			...(entry.matchKey === undefined ? {} : { matchKey: entry.matchKey as string }),
+			added: entry.added,
 			existing,
 			...common,
 		};

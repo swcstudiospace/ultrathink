@@ -260,7 +260,12 @@ async function applyInstall(plan: InstallPlan, options: InstallOptions): Promise
 		const input = { text: source, source: op.source, cloneRoot: options.cloneRoot };
 		converted.push({ op, text: convertArtifact(input, op.form) });
 	}
-	const prepared = await prepareInstall(plan, current?.manifest, converted, options.edits);
+	const prepared = await prepareInstall(
+		plan,
+		current?.manifest,
+		converted,
+		options.edits ?? plan.edits,
+	);
 	const base = {
 		schema: 1 as const,
 		runtime: plan.runtime,
@@ -502,6 +507,21 @@ function planEditGroup(
 		text = applied.text;
 		if (prior === undefined) {
 			records.push({ record: { ...applied.record, createdFile: created }, fresh: true });
+		} else if (
+			prior.kind === "json-append" &&
+			applied.record.kind === "json-append" &&
+			applied.record.added &&
+			!prior.added
+		) {
+			records.push({
+				record: {
+					...prior,
+					value: applied.record.value,
+					added: true,
+					existing: applied.record.existing,
+				},
+				fresh: false,
+			});
 		} else if (prior.kind === "json" && applied.record.kind === "json") {
 			records.push({ record: { ...prior, value: applied.record.value }, fresh: false });
 		} else {
@@ -515,11 +535,11 @@ function planEditGroup(
 function sameEdit(edit: KeyedEdit, record: ManifestEdit): boolean {
 	if (edit.file !== record.file) return false;
 	if (edit.kind === "block") return record.kind === "block" && edit.id === record.id;
-	return record.kind === "json" && JSON.stringify(edit.key) === JSON.stringify(record.key);
+	return record.kind === edit.kind && JSON.stringify(edit.key) === JSON.stringify(record.key);
 }
 
 function describeEdit(record: ManifestEdit): string {
-	return record.kind === "json" ? `key ${record.key.join(".")}` : `block ${record.id}`;
+	return record.kind === "block" ? `block ${record.id}` : `key ${record.key.join(".")}`;
 }
 
 /** Directories the install will create (below the config root, and the root itself), that its own prefix does not cover. */

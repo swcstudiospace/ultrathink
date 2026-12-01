@@ -76,6 +76,25 @@ describe("RUNTIMES", () => {
 			expect(r.configRoot.defaults.length).toBeGreaterThan(0);
 		}
 	});
+
+	test("opencode registers the plugin by appending to opencode.json, in both scopes", () => {
+		const opencode = findRuntime("opencode");
+		expect(opencode?.hooks).toBe("plugin");
+		expect(opencode?.scope).toBe("both");
+		expect(opencode?.gating).toBe("unverified");
+		expect(opencode?.edits).toEqual([
+			{
+				kind: "json-append",
+				file: "opencode.json",
+				key: ["plugins"],
+				value: "@swcstudio/ultrathink",
+				matchKey: "package",
+			},
+		]);
+		for (const r of RUNTIMES) {
+			if (r.id !== "opencode") expect(r.edits ?? []).toEqual([]);
+		}
+	});
 });
 
 describe("findRuntime", () => {

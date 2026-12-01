@@ -2,10 +2,11 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * Keyed edits: small reversible changes to a config file the installer does not own. A JSON edit sets one key path;
- * a block edit owns the lines between a BEGIN and an END marker comment (TOML and other `#` comment formats). Both are
- * pure text transforms. `applyEdit` returns the new text plus a record with what undoing needs; `revertEdit` undoes
- * exactly that and gives up (undefined) when the user has changed the edit since, so a revert never overwrites
- * their work.
+ * a JSON-append edit appends one value to the array at a key path only when an entry for it is absent, so existing
+ * entries are never clobbered; a block edit owns the lines between a BEGIN and an END marker comment (TOML and
+ * other `#` comment formats). All are pure text transforms. `applyEdit` returns the new text plus a record with
+ * what undoing needs; `revertEdit` undoes exactly that and gives up (undefined) when the user has changed the
+ * edit since, so a revert never overwrites their work.
  */
 import { isRecord } from "../shared.ts";
 
@@ -24,6 +25,20 @@ export type KeyedEdit =
 			readonly file: string;
 			readonly key: readonly string[];
 			readonly value: JsonValue;
+	  }
+	| {
+			readonly kind: "json-append";
+			/** Path relative to the config root. */
+			readonly file: string;
+			/** Key path of the array to append to; the array and its parents are created when absent. */
+			readonly key: readonly string[];
+			readonly value: JsonValue;
+			/**
+			 * Object entries are the same entry when their values at this key are equal, and a string entry is
+			 * the same as an object entry whose value at this key is that string (a plugin's `package`, say).
+			 * Without it, entries match only by structural equality.
+			 */
+			readonly matchKey?: string;
 	  }
 	| {
 			readonly kind: "block";
@@ -46,6 +61,18 @@ export type EditRecord =
 			/** How many leading key segments existed before the edit (the key length when the key itself did). */
 			readonly existing: number;
 	  }
+	| {
+			readonly kind: "json-append";
+			readonly file: string;
+			readonly key: readonly string[];
+			/** The value the edit appended (or would have appended, when it was already there). */
+			readonly value: JsonValue;
+			readonly matchKey?: string;
+			/** Whether applying added the value; false when an entry for it was already present, so a revert leaves it. */
+			readonly added: boolean;
+			/** How many leading key segments existed before the edit (the key length when the array itself did). */
+			readonly existing: number;
+	  }
 	| { readonly kind: "block"; readonly file: string; readonly id: string };
 
 const ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -54,12 +81,16 @@ export function applyEdit(
 	text: string | undefined,
 	edit: KeyedEdit,
 ): { readonly text: string; readonly record: EditRecord } {
-	return edit.kind === "json" ? applyJson(text, edit) : applyBlock(text, edit);
+	if (edit.kind === "json") return applyJson(text, edit);
+	if (edit.kind === "json-append") return applyJsonAppend(text, edit);
+	return applyBlock(text, edit);
 }
 
 /** The text with the edit undone, or undefined when the edit is gone or its value was changed since. */
 export function revertEdit(text: string, record: EditRecord): string | undefined {
-	return record.kind === "json" ? revertJson(text, record) : revertBlock(text, record);
+	if (record.kind === "json") return revertJson(text, record);
+	if (record.kind === "json-append") return revertJsonAppend(text, record);
+	return revertBlock(text, record);
 }
 
 /** True for text with nothing left in it: a created config file whose last edit was undone. */
@@ -186,6 +217,113 @@ function revertJson(
 		}
 	}
 	return serialize(root, text);
+}
+function applyJsonAppend(
+	text: string | undefined,
+	edit: Extract<KeyedEdit, { kind: "json-append" }>,
+): { readonly text: string; readonly record: EditRecord } {
+	const { key, file } = edit;
+	const leaf = key[key.length - 1];
+	if (leaf === undefined || key.includes("__proto__")) {
+		throw new Error(`${file}: the JSON edit key must be a non-empty path without __proto__`);
+	}
+	const root = parseObject(text, file);
+	assertExactNumbers(edit.value, file);
+	let node = root;
+	let creating = false;
+	let existing = 0;
+	for (const segment of key.slice(0, -1)) {
+		const child = node[segment];
+		if (!creating && child !== undefined) {
+			if (!isRecord(child)) throw new Error(`${file}: ${key.join(".")} runs through a non-object`);
+			node = child;
+			existing += 1;
+			continue;
+		}
+		creating = true;
+		const created: Record<string, unknown> = {};
+		node[segment] = created;
+		node = created;
+	}
+	const common = {
+		kind: "json-append" as const,
+		file,
+		key,
+		value: edit.value,
+		...(edit.matchKey === undefined ? {} : { matchKey: edit.matchKey }),
+	};
+	const had = !creating && Object.hasOwn(node, leaf);
+	if (had) {
+		const current = node[leaf];
+		if (!Array.isArray(current)) throw new Error(`${file}: ${key.join(".")} is not an array`);
+		if (current.some((entry) => entryMatches(entry, edit.value, edit.matchKey))) {
+			return {
+				text: text ?? serialize(root, text),
+				record: { ...common, added: false, existing: key.length },
+			};
+		}
+		node[leaf] = [...current, edit.value];
+		return {
+			text: serialize(root, text),
+			record: { ...common, added: true, existing: key.length },
+		};
+	}
+	node[leaf] = [edit.value];
+	return { text: serialize(root, text), record: { ...common, added: true, existing } };
+}
+
+function revertJsonAppend(
+	text: string,
+	record: Extract<EditRecord, { kind: "json-append" }>,
+): string | undefined {
+	if (!record.added) return text;
+	let root: Record<string, unknown>;
+	try {
+		root = parseObject(text, record.file);
+	} catch {
+		return undefined;
+	}
+	const { key, existing } = record;
+	const chain: Record<string, unknown>[] = [root];
+	for (const segment of key.slice(0, -1)) {
+		const child = chain[chain.length - 1]?.[segment];
+		if (!isRecord(child)) return undefined;
+		chain.push(child);
+	}
+	const leaf = key[key.length - 1];
+	const holder = chain[chain.length - 1];
+	if (leaf === undefined || holder === undefined || !Object.hasOwn(holder, leaf)) return undefined;
+	const current = holder[leaf];
+	if (!Array.isArray(current)) return undefined;
+	const index = current.findIndex((entry) => sameJson(entry, record.value));
+	if (index < 0) return undefined;
+	if (existing === key.length) {
+		holder[leaf] = current.filter((_, at) => at !== index);
+	} else {
+		Reflect.deleteProperty(holder, leaf);
+		for (let depth = key.length - 1; depth > existing; depth--) {
+			const container = chain[depth];
+			const parent = chain[depth - 1];
+			const name = key[depth - 1];
+			if (container === undefined || parent === undefined || name === undefined) break;
+			if (Object.keys(container).length > 0) break;
+			Reflect.deleteProperty(parent, name);
+		}
+	}
+	return serialize(root, text);
+}
+
+/** An array entry for `value`: structurally equal, or the same `matchKey` identity (a string names an object's key). */
+function entryMatches(entry: unknown, value: JsonValue, matchKey: string | undefined): boolean {
+	if (sameJson(entry, value)) return true;
+	if (matchKey === undefined) return false;
+	const identity = (item: unknown): string | undefined => {
+		if (typeof item === "string") return item;
+		if (isRecord(item) && typeof item[matchKey] === "string") return item[matchKey];
+		return undefined;
+	};
+	const left = identity(entry);
+	return left !== undefined && left === identity(value);
 }
 
 function sameJson(left: unknown, right: unknown): boolean {
