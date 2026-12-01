@@ -58,6 +58,12 @@ jobs:
         run: |
           npm install --no-save --no-package-lock "yaml@$(node -p "require('./package.json').devDependencies.yaml")"
 
+      # Phase 131: the OpenCode plugin has its own package.json and no lockfile; install it on every leg so its
+      # tests run with the root suite (root `bun test` discovers them, root `bun install` does not cover the dir).
+      # The trailing rm keeps it that way: a written bun.lock would trip the dependabot-coverage gate (it scans for lockfiles).
+      - name: Install the OpenCode plugin dependencies
+        run: cd plugins/ultrathink-opencode && bun install --no-save && rm -f bun.lock
+
       - name: Type check
         if: matrix.bun == 'latest'
         run: bun run check
