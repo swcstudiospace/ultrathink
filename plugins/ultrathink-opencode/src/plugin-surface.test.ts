@@ -120,3 +120,18 @@ describe("SKILL.md", () => {
 		expect(source).toMatch(/for\s*\(\s*const\s+def\s+of\s+defs/);
 	});
 });
+
+describe("always-on prompt hook", () => {
+	test("server registers a prompt hook backed by the pure hook module", () => {
+		const source = readFileSync(serverPath, "utf8");
+		expect(source).toMatch(/ctx\.session\.hook\("prompt"/);
+		expect(source).toMatch(/handlePromptHook\(hookEvent/);
+		expect(source).toMatch(/from "\.\/uplift-hook\.js"/);
+	});
+
+	test("uplift-hook module has no SDK imports", () => {
+		const source = readFileSync(join(here, "uplift-hook.ts"), "utf8");
+		expect(source).not.toMatch(/@opencode\/plugin/);
+		expect(source).not.toMatch(/from\s+["']\.\/server/);
+	});
+});
