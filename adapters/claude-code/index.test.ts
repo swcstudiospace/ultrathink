@@ -218,13 +218,23 @@ describe("createClaudeCodeAdapter", () => {
 
 		expect(result).toEqual({
 			ok: false,
-			error: { category: "capability_missing", message: "host version below floor 2.1.322" },
+			error: {
+				category: "capability_missing",
+				message: "claude-code version 2.1.321 is below the minimum 2.1.322",
+			},
 		});
 		expect(runner.calls).toEqual([]);
 	});
 
 	test("version: an unknown version is refused without running", async () => {
-		for (const observedVersion of [null, "not-a-version"]) {
+		const cases: { observedVersion: string | null; message: string }[] = [
+			{ observedVersion: null, message: "claude-code version is unknown; minimum is 2.1.322" },
+			{
+				observedVersion: "not-a-version",
+				message: "claude-code version not-a-version is unparseable; minimum is 2.1.322",
+			},
+		];
+		for (const { observedVersion, message } of cases) {
 			const runner = fakeRunner({ exitCode: 0, stdout: "" });
 			const adapter = createClaudeCodeAdapter({
 				runner,
@@ -237,7 +247,7 @@ describe("createClaudeCodeAdapter", () => {
 
 			expect(result).toEqual({
 				ok: false,
-				error: { category: "capability_missing", message: "host version unknown" },
+				error: { category: "capability_missing", message },
 			});
 			expect(runner.calls).toEqual([]);
 		}

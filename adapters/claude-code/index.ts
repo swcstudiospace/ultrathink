@@ -10,7 +10,7 @@ import type {
 } from "../../core/src/ports/command.ts";
 import type { CapabilityFlag } from "../../core/src/capabilities/manifest.ts";
 import { type DeclaredCapabilities, gateCapabilities } from "../capability-gate.ts";
-import { checkVersionFloor } from "../version-floor.ts";
+import { floorRefusalMessage } from "../version-floor.ts";
 
 /** Runs `bin/ultrathink` with the given argv. The caller supplies the real process spawn. */
 export interface AdapterRunner {
@@ -71,15 +71,6 @@ export const CLAUDE_CODE_DECLARED_FLAGS: DeclaredCapabilities = {
  */
 const RECORDED_VERSION = "2.1.322";
 
-/** Fixed refusal text when the version floor rejects `observed`; undefined when it is accepted. */
-function versionRefusal(observed: string | null): string | undefined {
-	const floor = checkVersionFloor("claude-code", observed);
-	if (floor.ok) return undefined;
-	return floor.reason === "below_floor"
-		? `host version below floor ${floor.floor}`
-		: "host version unknown";
-}
-
 /**
  * CommandPort for the Claude Code host. Each command runs one `bin/ultrathink <verb>` invocation and
  * returns its stdout. A thrown runner error or a non-zero exit yields `internal` with a fixed message,
@@ -93,7 +84,7 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions): Comm
 		declared = CLAUDE_CODE_DECLARED_FLAGS,
 		observedVersion = RECORDED_VERSION,
 	} = options;
-	const refusal = versionRefusal(observedVersion);
+	const refusal = floorRefusalMessage("claude-code", observedVersion) ?? undefined;
 
 	return {
 		list(): readonly CommandDefinition<unknown, unknown>[] {

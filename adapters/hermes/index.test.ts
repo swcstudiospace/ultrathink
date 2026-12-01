@@ -278,7 +278,10 @@ describe("createHermesAdapter", () => {
 
 			expect(result).toEqual({
 				ok: false,
-				error: { category: "version_mismatch", message: "host version below v0.23.1" },
+				error: {
+					category: "version_mismatch",
+					message: `hermes version ${hostVersion} is below the minimum v0.23.1`,
+				},
 			});
 		}
 		expect(fake.calls).toEqual([]);
@@ -286,7 +289,18 @@ describe("createHermesAdapter", () => {
 
 	test("an unknown host version is refused and never runs the engine", async () => {
 		const fake = fakeRunner(async () => ({ exitCode: 0, stdout: "" }));
-		for (const hostVersion of [null, "unknown", "0.23.1-beta"]) {
+		const cases: { hostVersion: string | null; message: string }[] = [
+			{ hostVersion: null, message: "hermes version is unknown; minimum is v0.23.1" },
+			{
+				hostVersion: "unknown",
+				message: "hermes version unknown is unparseable; minimum is v0.23.1",
+			},
+			{
+				hostVersion: "0.23.1-beta",
+				message: "hermes version 0.23.1-beta is unparseable; minimum is v0.23.1",
+			},
+		];
+		for (const { hostVersion, message } of cases) {
 			const adapter = createHermesAdapter({
 				runner: fake.runner,
 				entry: presentEntry,
@@ -298,7 +312,7 @@ describe("createHermesAdapter", () => {
 
 			expect(result).toEqual({
 				ok: false,
-				error: { category: "version_mismatch", message: "host version unknown" },
+				error: { category: "version_mismatch", message },
 			});
 		}
 		expect(fake.calls).toEqual([]);

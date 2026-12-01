@@ -34,7 +34,7 @@ Status terms:
 - Floor: `adapters/version-floor.ts:18`. Contract: `host-contracts.md:89` (minimum not documented; dev pin `@oh-my-pi/pi-ai ^18.14.0` is not a host minimum).
 - Live version: `docs/validation/results/omp.md:34-39` (`omp --version` → `omp/18.19.0`). `docs/install/omp.md:5` records the same.
 - Live result: `omp.md` header `Pass`; Run 1 covers steps 1-10. A banner advertised 18.20.0 and was not acted on (`omp.md:398`).
-- Runtime wiring: `adapters/cli.ts` HOSTS has no `omp` entry, and `src/host/omp.ts` builds the command port without `observedVersion`. The Omp floor is **not enforced** at `611e926`. A fail-closed floor was attempted on PR #93 and dropped by decision; it is not on main.
+- Runtime wiring: `adapters/cli.ts` HOSTS has no `omp` entry (Omp runs in-process, not through the adapter CLI), and `src/host/omp.ts` now passes a startup `observedVersion` into the command port: the `observedVersion` option when stubbed, else a live `omp --version` read, fail closed to null. A version below the floor or an unknown/unparseable one refuses every command with a message naming the host, the found version, and the minimum (`adapters/version-floor.ts: floorRefusalMessage`; the five CLI hosts share it via `adapters/cli.ts`). Enforcement is covered by stubbed unit tests (pass, below-floor, unparseable) per adapter plus `src/host/omp-version-floor.test.ts` for the Omp extension path. No live host runs were attempted for this change (blocked external evidence: no live host lifecycle runs in this environment); the 2026-11-15 live records above are unchanged.
 
 ### claude-code (floor 2.1.322)
 
@@ -83,6 +83,6 @@ Status terms:
 3. Prime-Agent: on `docs/prime-agent-load` (not merged to `main`), load and invoke pass on the login (2026-11-15, `docs/validation/results/prime-agent.md` on that branch). The 0.10.2 floor's install and remove pass on a local path. The lower-bound invoke used a stub provider.
 4. Prime-Agent: `prime-agent --version` (the form the CLI calls) is not recorded live; the run used `-v`.
 5. Hermes: a directory-link install (a symlinked plugin directory) cannot be removed with `hermes plugins remove` (exit 1). The documented per-file install removes cleanly (2026-11-15).
-6. Omp: the floor is not enforced in production at `611e926` (see omp evidence).
+6. Omp: the floor is enforced in production (see omp evidence). Previously not enforced at `611e926`; the PR #93 attempt stayed off main.
 
 AC3 status: **Partial**. Floors are recorded and each host's live status is stated above. Lower bounds, each with its scope: Grok Build (plugin lifecycle from 1.0.42); Prime-Agent (lowest passing tested release 0.3.1, stub-provider invoke); Omp (17.0.0 under the step-5 listing criterion, confirmed in clean homes; 16.0.0 fails only that check); Claude Code (2.1.178, one boundary observation for install, enable, and the hook path). No validated minimum for Hermes: the floor v0.23.1 did not install a working host on in-range Python 3.12.3 (packaged dependencies gated to 3.14; lifecycle not reached), and the earlier 3.14.8 runs are outside the declared range. No validated minimum for Muse: six probed build strings returned 404 (1.4.3, 1.4.8, 1.4.12, 1.4.13, 1.4.14, 1.4.15), so no build between 1.4.2 and 1.4.18 was obtainable through those probes. Each record gives the detail.

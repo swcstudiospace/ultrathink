@@ -29,6 +29,7 @@ import type {
 	SimpleStreamOptions,
 } from "@oh-my-pi/pi-ai";
 import type { EnvironmentPort } from "../../core/src/ports/environment.ts";
+import { extractVersionRun } from "../../adapters/version-floor.ts";
 import { createOmpCommandPort, type OmpCommandHandler } from "../../adapters/omp/commands.ts";
 import type { ClockPort } from "../../core/src/ports/injection.ts";
 import type { SyncFileSystemPort } from "../../core/src/ports/sync-filesystem.ts";
@@ -1725,6 +1726,28 @@ const SYSTEM_FS: SyncFileSystemPort = {
 	readFileSync: (path) => readFileSync(path, "utf8"),
 };
 
+/** An `omp --version` call never waits longer than this; a slow or missing binary reads as unknown. */
+const OMP_VERSION_TIMEOUT_MS = 5000;
+
+/**
+ * The live Omp host version: the first dotted-number run in `omp --version` output (e.g. `18.19.0`
+ * in `omp/18.19.0`). Null when the binary is missing, exits non-zero, times out, or prints no
+ * dotted-number run. Synchronous: the extension reads it once at startup before registering commands.
+ */
+function readOmpVersion(): string | null {
+	try {
+		const proc = Bun.spawnSync(["omp", "--version"], {
+			stdout: "pipe",
+			stderr: "pipe",
+			timeout: OMP_VERSION_TIMEOUT_MS,
+		});
+		if ((proc.exitCode ?? 1) !== 0) return null;
+		return extractVersionRun(proc.stdout?.toString() ?? "");
+	} catch {
+		return null;
+	}
+}
+
 export function createOmpExtension(
 	options: {
 		plan?: OmpPlanner;
@@ -1751,6 +1774,11 @@ export function createOmpExtension(
 		fs?: SyncFileSystemPort;
 		/** Ultrathink state dir holding `sessions/<id>.json`; defaults to the omp host state dir. */
 		stateDir?: string;
+		/**
+		 * Observed Omp host version checked against the floor at startup. Defaults to a live `omp --version`
+		 * read; null (or an unreadable live read) refuses every command fail closed. A stub for tests.
+		 */
+		observedVersion?: string | null;
 		/** Process environment port for every env read; defaults to the real process environment. */
 		env?: EnvironmentPort;
 		/** The effective config a flight captures for a session cwd; defaults to the layered config files. */
@@ -3010,8 +3038,11 @@ export function createOmpExtension(
 
 		if (typeof pi.registerCommand === "function") {
 			// Each command's handler is also held in this map; the registered wrapper dispatches through the port.
+			// The floor is enforced here at startup: an unreadable or stale host version refuses every command.
 			const commandHandlers = new Map<string, OmpCommandHandler>();
-			const commandPort = createOmpCommandPort(commandHandlers);
+			const observedVersion =
+				options.observedVersion === undefined ? readOmpVersion() : options.observedVersion;
+			const commandPort = createOmpCommandPort(commandHandlers, { observedVersion });
 			const routed = (
 				name: string,
 				handler: (args: string, ctx: ExtensionContext) => Promise<void>,

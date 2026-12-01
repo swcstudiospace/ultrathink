@@ -10,7 +10,7 @@ import type {
 	Schema,
 } from "../../core/src/ports/command.ts";
 import { type DeclaredCapabilities, gateCapabilities } from "../capability-gate.ts";
-import { checkVersionFloor } from "../version-floor.ts";
+import { floorRefusalMessage } from "../version-floor.ts";
 
 /** Outcome of one `bin/ultrathink` run. */
 export interface AdapterOutcome {
@@ -120,15 +120,9 @@ export function createHermesAdapter(options: HermesAdapterOptions): CommandPort 
 		if (blocked !== undefined && blocked.fallback !== null)
 			verbFallbacks.set(verb, blocked.fallback);
 	}
-	const version = checkVersionFloor("hermes", hostVersion);
-	const versionRefusal: CommandResult<unknown> | null = version.ok
-		? null
-		: failure(
-				"version_mismatch",
-				version.reason === "unknown_version"
-					? "host version unknown"
-					: `host version below ${version.floor}`,
-			);
+	const refusalMessage = floorRefusalMessage("hermes", hostVersion);
+	const versionRefusal: CommandResult<unknown> | null =
+		refusalMessage === null ? null : failure("version_mismatch", refusalMessage);
 	return {
 		list(): readonly CommandDefinition<unknown, unknown>[] {
 			return [...COMMAND_VERBS.keys()].map((name) => ({

@@ -214,7 +214,10 @@ describe("createPrimeAgentAdapter", () => {
 		const result = await adapter.invoke("ultrathink-quick", {}, context);
 		expect(result).toEqual({
 			ok: false,
-			error: { category: "version_mismatch", message: "host version below floor 0.10.2" },
+			error: {
+				category: "version_mismatch",
+				message: "prime-agent version 0.10.1 is below the minimum 0.10.2",
+			},
 		});
 		expect(calls).toEqual([]);
 	});
@@ -235,7 +238,19 @@ describe("createPrimeAgentAdapter", () => {
 	});
 
 	test("host-unsupported: an unknown version is refused and skips the runner", async () => {
-		for (const observedVersion of [null, "", "unknown", "0.10.x"]) {
+		const cases: { observedVersion: string | null; message: string }[] = [
+			{ observedVersion: null, message: "prime-agent version is unknown; minimum is 0.10.2" },
+			{ observedVersion: "", message: "prime-agent version is unknown; minimum is 0.10.2" },
+			{
+				observedVersion: "unknown",
+				message: "prime-agent version unknown is unparseable; minimum is 0.10.2",
+			},
+			{
+				observedVersion: "0.10.x",
+				message: "prime-agent version 0.10.x is unparseable; minimum is 0.10.2",
+			},
+		];
+		for (const { observedVersion, message } of cases) {
 			const { runner, calls } = fakeRunner({ exitCode: 0, stdout: "ok" });
 			const adapter = createPrimeAgentAdapter({
 				runner,
@@ -246,7 +261,7 @@ describe("createPrimeAgentAdapter", () => {
 			const result = await adapter.invoke("ultrathink-status", {}, context);
 			expect(result).toEqual({
 				ok: false,
-				error: { category: "version_mismatch", message: "host version unknown" },
+				error: { category: "version_mismatch", message },
 			});
 			expect(calls).toEqual([]);
 		}

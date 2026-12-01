@@ -89,20 +89,30 @@ describe("createOmpCommandPort version floor", () => {
 		expect(port.list()).toEqual([]);
 		expect(await port.invoke("ultrathink-status", input, context)).toEqual({
 			ok: false,
-			error: { category: "internal", message: "omp version below minimum 18.19.0" },
+			error: {
+				category: "internal",
+				message: "omp version 18.18.9 is below the minimum 18.19.0",
+			},
 		});
 		expect(calls).toEqual([]);
 	});
 
 	test("an unknown version is refused fail-closed", async () => {
 		const calls: string[] = [];
-		for (const observedVersion of [null, "unknown", "1.x"]) {
+		for (const { observedVersion, message } of [
+			{ observedVersion: null, message: "omp version is unknown; minimum is 18.19.0" },
+			{
+				observedVersion: "unknown",
+				message: "omp version unknown is unparseable; minimum is 18.19.0",
+			},
+			{ observedVersion: "1.x", message: "omp version 1.x is unparseable; minimum is 18.19.0" },
+		] as const) {
 			const port = createOmpCommandPort(recordingHandlers(calls), { observedVersion });
 
 			expect(port.list()).toEqual([]);
 			expect(await port.invoke("ultrathink-status", input, context)).toEqual({
 				ok: false,
-				error: { category: "internal", message: "omp version unknown; minimum 18.19.0" },
+				error: { category: "internal", message },
 			});
 		}
 		expect(calls).toEqual([]);

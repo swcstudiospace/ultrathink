@@ -27,6 +27,17 @@ export type VersionFloorResult =
 			readonly observed: string | null;
 	  };
 
+/** First dotted-number run in a host's `--version` output, e.g. `2.1.322` in `claude 2.1.322 (Claude Code)`. */
+const VERSION_RUN = /\d+(?:\.\d+)+/;
+
+/**
+ * The version a host reports: the first dotted-number run in its `--version` output. Null when the
+ * output holds no dotted-number run. Pure: reads only its argument.
+ */
+export function extractVersionRun(text: string): string | null {
+	return VERSION_RUN.exec(text)?.[0] ?? null;
+}
+
 const VERSION_PATTERN = /^v?(\d+(?:\.\d+)*)$/;
 
 function parseVersion(version: string): readonly number[] | null {
@@ -64,4 +75,19 @@ export function checkVersionFloor(hostId: HostId, observed: string | null): Vers
 		return { ok: false, reason: "below_floor", floor, observed };
 	}
 	return { ok: true, floor, observed };
+}
+
+/**
+ * Refusal text when `observed` fails the host's floor; null when it passes. Fail closed: both a
+ * version below the floor and an unknown or unparseable one refuse. Every refusal names the host,
+ * what was found, and the required minimum.
+ */
+export function floorRefusalMessage(hostId: HostId, observed: string | null): string | null {
+	const result = checkVersionFloor(hostId, observed);
+	if (result.ok) return null;
+	if (result.reason === "below_floor")
+		return `${hostId} version ${observed} is below the minimum ${result.floor}`;
+	return observed === null || observed.trim() === ""
+		? `${hostId} version is unknown; minimum is ${result.floor}`
+		: `${hostId} version ${observed} is unparseable; minimum is ${result.floor}`;
 }
