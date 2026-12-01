@@ -1,0 +1,11 @@
+{
+  "runtimeId": "policy-fixture-001",
+  "phaseOrder": ["Discuss", "Plan", "Execute"],
+  "executeStarts": 2,
+  "shipStarts": 0,
+  "operatorConfirmations": 1,
+  "humanItems": [],
+  "graphId": "ut-fixture-graph",
+  "correlationId": "corr-fixture-001",
+  "transitionSeq": 7
+}
