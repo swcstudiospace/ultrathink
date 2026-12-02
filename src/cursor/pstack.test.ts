@@ -17,6 +17,7 @@ import {
 	skillPath,
 	type PstackFs,
 	type PstackResolution,
+	resolveWorkbookFile,
 	type StageBlock,
 } from "./pstack.ts";
 
@@ -344,5 +345,67 @@ describe("gsd command names", () => {
 			expect(detected.command).toBe(name);
 		}
 		expect(detectStage("/gsd-not-a-command").stage).toBeNull();
+	});
+});
+
+describe("resolveWorkbookFile", () => {
+	test("vendored source wins when both sources hold the file", () => {
+		const root = mkdtempSync(join(tmpdir(), "wb-file-"));
+		try {
+			const vendored = join(root, "vendored");
+			const cache = join(root, "cache");
+			for (const dir of [vendored, cache]) {
+				mkdirSync(join(dir, "how"), { recursive: true });
+				writeFileSync(join(dir, "how", "SKILL.md"), "# how\n");
+			}
+			const resolved = resolveWorkbookFile(
+				[
+					{ source: "vendored", skillsDir: vendored },
+					{ source: "cache", skillsDir: cache },
+				],
+				join("how", "SKILL.md"),
+			);
+			if (!("file" in resolved)) throw new Error(resolved.reason);
+			expect(resolved.file).toEqual({
+				source: "vendored",
+				path: join(vendored, "how", "SKILL.md"),
+			});
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("cache serves the file when the vendored tree lacks it", () => {
+		const root = mkdtempSync(join(tmpdir(), "wb-file-"));
+		try {
+			const vendored = join(root, "vendored");
+			const cache = join(root, "cache");
+			mkdirSync(join(cache, "tdd"), { recursive: true });
+			writeFileSync(join(cache, "tdd", "SKILL.md"), "# tdd\n");
+			const resolved = resolveWorkbookFile(
+				[
+					{ source: "vendored", skillsDir: vendored },
+					{ source: "cache", skillsDir: cache },
+				],
+				join("tdd", "SKILL.md"),
+			);
+			if (!("file" in resolved)) throw new Error(resolved.reason);
+			expect(resolved.file).toEqual({ source: "cache", path: join(cache, "tdd", "SKILL.md") });
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("absent from both sources refuses naming the primary candidate path", () => {
+		const resolved = resolveWorkbookFile(
+			[
+				{ source: "vendored", skillsDir: "/wb-vendored" },
+				{ source: "cache", skillsDir: "/wb-cache" },
+			],
+			join("principle-nope", "SKILL.md"),
+		);
+		if (!("reason" in resolved)) throw new Error("expected refusal");
+		expect(resolved.reason).toContain("missing required workbook");
+		expect(resolved.reason).toContain(join("/wb-vendored", "principle-nope", "SKILL.md"));
 	});
 });

@@ -47,6 +47,7 @@ function mkFleetHome(
 	const potetoDir = join(pluginDir, "skills", "poteto-mode");
 	mkdirSync(join(potetoDir, "playbooks"), { recursive: true });
 	writeFileSync(join(potetoDir, "SKILL.md"), "# poteto-mode\n");
+	writeFileSync(join(potetoDir, "worker.md"), "# worker\n");
 	for (const title of playbooks) {
 		writeFileSync(join(potetoDir, "playbooks", `${title}.md`), `# ${title}\n`);
 	}
@@ -116,9 +117,14 @@ describe("resolveFleetOutcome typed states (AC-49)", () => {
 		expect(resolveFleetOutcome({ phaseType: "plan", enabled: false, homeDir: fullDir }).state).toBe(
 			"disabled",
 		);
-		expect(resolveFleetOutcome({ phaseType: "plan", enabled: true, homeDir: emptyDir }).state).toBe(
-			"unresolvable",
-		);
+		expect(
+			resolveFleetOutcome({
+				phaseType: "plan",
+				enabled: true,
+				homeDir: emptyDir,
+				vendoredSkillsDir: emptyDir,
+			}).state,
+		).toBe("unresolvable");
 		expect(
 			resolveFleetOutcome({ phaseType: "plan", enabled: true, homeDir: fullDir, forcedOff: true })
 				.state,
@@ -137,7 +143,12 @@ describe("resolveFleetOutcome typed states (AC-49)", () => {
 
 describe("fail-open default, fail-closed only on override (AC-44/AC-45)", () => {
 	test("absent cache fails open: fallback vanilla, strict false", () => {
-		const outcome = resolveFleetOutcome({ phaseType: "execute", enabled: true, homeDir: emptyDir });
+		const outcome = resolveFleetOutcome({
+			phaseType: "execute",
+			enabled: true,
+			homeDir: emptyDir,
+			vendoredSkillsDir: emptyDir,
+		});
 		expect(outcome.ok).toBe(false);
 		expect(outcome.strict).toBe(false);
 		expect(outcome.fallback).toBe("vanilla");
@@ -155,6 +166,7 @@ describe("fail-open default, fail-closed only on override (AC-44/AC-45)", () => 
 				phaseType: "execute",
 				enabled: true,
 				homeDir: emptyDir,
+				vendoredSkillsDir: emptyDir,
 				...overrides,
 			});
 			expect(outcome.strict).toBe(true);
@@ -239,8 +251,12 @@ describe("one-line summary (AC-47)", () => {
 
 	test("fallback summaryLine names the fallback target, never color", () => {
 		const line =
-			resolveFleetOutcome({ phaseType: "plan", enabled: true, homeDir: emptyDir }).summaryLine ??
-			"";
+			resolveFleetOutcome({
+				phaseType: "plan",
+				enabled: true,
+				homeDir: emptyDir,
+				vendoredSkillsDir: emptyDir,
+			}).summaryLine ?? "";
 		expect(line.split("\n")).toHaveLength(1);
 		expect(line).toContain("outcome=vanilla");
 		expect(line).toContain("fallback=vanilla");
@@ -289,6 +305,7 @@ describe("dispatchPhasePlaybook", () => {
 			planContext: "PLAN with fallback",
 			enabled: true,
 			homeDir: emptyDir,
+			vendoredSkillsDir: emptyDir,
 		});
 		expect(record.fallback).toBe("vanilla");
 		expect(record.strict).toBe(false);
@@ -306,6 +323,7 @@ describe("dispatchPhasePlaybook", () => {
 			planContext: "PLAN",
 			enabled: true,
 			homeDir: emptyDir,
+			vendoredSkillsDir: emptyDir,
 			env: { [PSTACK_STRICT_ENV]: "1" },
 		});
 		expect(record.state).toBe("blocked");
@@ -328,6 +346,7 @@ describe("dispatchPhasePlaybook", () => {
 			planContext: "PLAN",
 			enabled: true,
 			homeDir: noPlaybookDir,
+			vendoredSkillsDir: mkdtempSync(join(tmpdir(), "wb-vendored-empty-")),
 		});
 		expect(record.state).toBe("blocked");
 		expect(record.reason).toContain("playbooks/feature.md");

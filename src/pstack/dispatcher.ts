@@ -42,6 +42,7 @@ export interface DispatchPhasePlaybookInput {
 	cursorDir?: string;
 	mapping?: Partial<Record<PhaseType, readonly string[]>>;
 	forcedOff?: boolean;
+	vendoredSkillsDir?: string;
 	strict?: boolean;
 	configStrict?: boolean;
 	env?: Record<string, string | undefined>;

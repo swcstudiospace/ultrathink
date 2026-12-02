@@ -188,6 +188,7 @@ export function resolveFleetOutcome(input: {
 	cursorDir?: string;
 	mapping?: Partial<Record<FleetStage, readonly string[]>>;
 	forcedOff?: boolean;
+	vendoredSkillsDir?: string;
 	strict?: boolean;
 	configStrict?: boolean;
 	env?: Record<string, string | undefined>;
@@ -231,6 +232,7 @@ export function resolveFleetOutcome(input: {
 			homeDir: input.homeDir,
 			mapping: input.mapping,
 			forcedOff: input.forcedOff,
+			vendoredSkillsDir: input.vendoredSkillsDir,
 		});
 		if (!fleet.ok) {
 			const state = fleetStateFor(fleet.reason);

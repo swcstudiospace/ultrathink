@@ -172,6 +172,51 @@ export function skillPath(
 	}
 }
 
+/** Which source served a workbook file: the vendored tree wins over the Cursor plugin cache. */
+export type WorkbookSource = "vendored" | "cache";
+
+/** A workbook file resolved to an absolute path, with the source that served it. */
+export interface WorkbookFile {
+	path: string;
+	source: WorkbookSource;
+}
+
+/** One ordered workbook source: a skills directory tagged with its origin. */
+export interface WorkbookSourceDir {
+	source: WorkbookSource;
+	skillsDir: string;
+}
+
+/**
+ * Resolve `relativePath` against ordered workbook sources (vendored first,
+ * cache second), returning the first existing regular file. Absent from every
+ * source is a `reason` naming the primary (first-source) candidate path -
+ * callers fail closed on it, never a partial result.
+ */
+export function resolveWorkbookFile(
+	sources: readonly WorkbookSourceDir[],
+	relativePath: string,
+): { file: WorkbookFile } | { reason: string } {
+	if (sources.length === 0)
+		return { reason: `missing required workbook: ${relativePath} (no workbook source available)` };
+	const candidates = sources.map((entry) => join(entry.skillsDir, relativePath));
+	for (const [index, entry] of sources.entries()) {
+		const path = candidates[index]!;
+		try {
+			if (statSync(path).isFile()) return { file: { path, source: entry.source } };
+		} catch {
+			/* absent from this source; try the next */
+		}
+	}
+	const [primary, ...rest] = candidates;
+	return {
+		reason:
+			rest.length > 0
+				? `missing required workbook: ${primary} (also absent: ${rest.join(", ")})`
+				: `missing required workbook: ${primary}`,
+	};
+}
+
 /** Keep line breaks so a real command on a later line stays at the start of that line. */
 function blankKeepingBreaks(span: string): string {
 	return span.replace(/[^\r\n]/g, " ");
