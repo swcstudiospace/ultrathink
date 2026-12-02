@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Swarm teams — the core behind `/ultrathink-swarm`: fan several concurrent AgentSwarm orchestrator lanes out
+ * Swarm teams - the core behind `/ultrathink-swarm`: fan several concurrent AgentSwarm orchestrator lanes out
  * of one Omp command. Each lane is a detached `hooks/autonomous_run.py` process whose `SWARM_DIR` points at a
  * per-lane state directory, so the Task Store (SQLite plus `kickoffs/` locks) never contends across lanes.
- * Parsing and planning are pure and return `{ reason }` values instead of throwing; the effects — fs and
- * process starts — are injectable so tests never spawn a real process. This module composes with, and never
+ * Parsing and planning are pure and return `{ reason }` values instead of throwing; the effects - fs and
+ * process starts - are injectable so tests never spawn a real process. This module composes with, and never
  * modifies, the AgentSwarm runtime checked out at `ULTRATHINK_SWARM_ROOT`.
  */
 import {
@@ -88,7 +88,7 @@ export const STOP_POLL_MS = 250;
 export const SKIP_REFUSAL = "Swarm would skip this brief (not SDLC work)";
 
 /** The note for a brief that spawned because the classifier could not answer. */
-export const CLASSIFIER_UNAVAILABLE_NOTE = "classifier unavailable — spawned without preflight";
+export const CLASSIFIER_UNAVAILABLE_NOTE = "classifier unavailable - spawned without preflight";
 
 /** One-line user help for `/ultrathink-swarm`; the reply when parsing finds nothing usable. */
 export const TEAMS_USAGE =
@@ -258,7 +258,7 @@ export function resolveSwarmRoot(env: NodeJS.ProcessEnv, fs: TeamsFs = defaultFs
 	if (!raw)
 		return {
 			reason:
-				"ULTRATHINK_SWARM_ROOT (or SWARM_ROOT fallback) is not set — point one of them at an absolute agent-swarm checkout",
+				"ULTRATHINK_SWARM_ROOT (or SWARM_ROOT fallback) is not set - point one of them at an absolute agent-swarm checkout",
 		};
 	const name = primary ? "ULTRATHINK_SWARM_ROOT" : "SWARM_ROOT";
 	if (!raw.startsWith("/")) return { reason: `${name} must be an absolute path`, got: raw };
@@ -347,7 +347,7 @@ const SDLC_PREFIXES: readonly string[] = ["sudo ", "please ", "hey "];
 
 /**
  * Whether a plain prompt reads as SDLC work the swarm may auto-run. Slash commands are explicit and never
- * auto-run; otherwise the first word — lower-cased, ignoring a leading "sudo ", "please " or "hey " — must be
+ * auto-run; otherwise the first word - lower-cased, ignoring a leading "sudo ", "please " or "hey " - must be
  * an SDLC verb. Questions and chatter never match.
  */
 export function isSdlcPrompt(prompt: string): boolean {
@@ -424,7 +424,7 @@ export function prependPotetoKickoff(brief: string, skillDir: string): string {
 /** The `Required workbooks` block: a read-first instruction naming every required workbook path. */
 export function requiredWorkbooksBlock(workbooks: LaneWorkbooks): string {
 	return [
-		"Required workbooks — read these before anything else:",
+		"Required workbooks - read these before anything else:",
 		`- frame skill: ${workbooks.frame.skill}`,
 		`- frame worker: ${workbooks.frame.worker}`,
 		...workbooks.stageSkills.map((path) => `- stage skill: ${path}`),
@@ -436,7 +436,7 @@ export function requiredWorkbooksBlock(workbooks: LaneWorkbooks): string {
 /**
  * Fail-closed workbook check, in the pool's throwing precedent: a required
  * workbook that is relative, empty-grouped or missing on disk refuses every
- * lane at plan time — before any spawn classification sees the brief.
+ * lane at plan time - before any spawn classification sees the brief.
  */
 function assertRequiredWorkbooks(workbooks: LaneWorkbooks): void {
 	if (workbooks.stageSkills.length === 0) {
@@ -472,7 +472,7 @@ function withRequiredWorkbooks(hooked: string, workbooks: LaneWorkbooks): string
 }
 
 /**
- * Plan one lane per brief, 1-based: id `lane-i`, a per-invocation state directory (hash, index, nonce — so
+ * Plan one lane per brief, 1-based: id `lane-i`, a per-invocation state directory (hash, index, nonce - so
  * repeated runs of the same briefs never share state), the runner argv, and the lane env: the parent env
  * merged under the lane's own overrides, so `PATH`/`HOME` and friends survive while `SWARM_DIR` and the cap
  * stay lane-local. The Jev keys never reach a lane (`dropJevKeys` on the lane's own copy). The lane brief is
@@ -480,7 +480,7 @@ function withRequiredWorkbooks(hooked: string, workbooks: LaneWorkbooks): string
  * `graph_id_in_text` finds the id on the first line. With poteto opted in, the poteto worker.md first-line
  * rule opens the kickoff instead (SKILL.md trigger spec), followed by the Graph ID line when one is given.
  * Fail-closed poteto: a blocked skill pool refuses every lane by throwing with the pool's reason, and a lane
- * whose stage has no exact skill is refused the same way — never a kickoff at the poteto dir fallback.
+ * whose stage has no exact skill is refused the same way - never a kickoff at the poteto dir fallback.
  * Fail-closed workbooks: when `opts.workbooks` is given, every required workbook file is checked first and a
  * missing one throws the same way, before any lane is planned or classified for spawn.
  */
@@ -509,7 +509,7 @@ export function planLanes(briefs: readonly string[], opts: PlanLanesOptions): La
 			: undefined;
 	// The pool behind the poteto path: each opted-in lane takes its worker's exact-match
 	// stage skill from the parent skills tree. A blocked pool refuses every lane with
-	// the pool's reason — never a kickoff pointing at the poteto dir fallback.
+	// the pool's reason - never a kickoff pointing at the poteto dir fallback.
 	if (potetoOptIn && potetoDir && potetoPool && !potetoPool.ok) {
 		throw new Error(`poteto lane refused: ${potetoPool.reason}`);
 	}
@@ -1097,7 +1097,7 @@ export async function stopLanes(
 		if (record === undefined) return `${lane.laneId}: not-planned, nothing to stop`;
 		const refusal = (verdict: "mismatch" | "unknown"): string =>
 			verdict === "mismatch"
-				? `${lane.laneId}: pid ${record.pid} no longer belongs to the lane — ignored`
+				? `${lane.laneId}: pid ${record.pid} no longer belongs to the lane - ignored`
 				: `${lane.laneId}: could not verify pid ${record.pid}; not signalled`;
 		const first = check(record);
 		if (first === "gone") return `${lane.laneId}: already exited`;
@@ -1273,7 +1273,7 @@ async function probeLane(
 		laneId: lane.laneId,
 		logPath,
 		state,
-		summary: `${lane.laneId}: ${state} — ${text}`,
+		summary: `${lane.laneId}: ${state} - ${text}`,
 		total: extra.total ?? 0,
 		byState: extra.byState ?? {},
 		done: extra.done ?? 0,
@@ -1349,7 +1349,7 @@ async function probeLane(
 		.join(", ");
 	const complete = parsed.complete === true;
 	const progress =
-		total === 0 ? "no tasks yet" : `${total} task${total === 1 ? "" : "s"} — ${counts}`;
+		total === 0 ? "no tasks yet" : `${total} task${total === 1 ? "" : "s"} - ${counts}`;
 	if (complete) return row("done", progress, { total, byState, done: total });
 	const reasons: string[] = [];
 	for (const [state, count] of Object.entries(byState)) {
@@ -1442,7 +1442,7 @@ export function formatLaneHandles(handles: readonly LaneHandle[]): string {
 	const started = handles.filter((handle) => !handle.error).length;
 	const lines = handles.map((handle) =>
 		handle.error
-			? `${handle.laneId}: failed to start — ${handle.error}`
+			? `${handle.laneId}: failed to start - ${handle.error}`
 			: `${handle.laneId}: pid ${handle.pid} · ${handle.stateDir}\n    log ${handle.logPath}${handle.note ? `\n    note ${handle.note}` : ""}`,
 	);
 	return [`Swarm lanes: ${started}/${handles.length} spawned`, ...lines].join("\n");
@@ -1463,7 +1463,7 @@ export function formatLaneStatusText(rows: readonly LaneStatusRow[], omitted = 0
 	);
 	if (omitted > 0)
 		lines.push(
-			`${omitted} older lane${omitted === 1 ? "" : "s"} not shown — raise ULTRATHINK_SWARM_MAX_LANES-scoped discovery or prune <stateDir>/swarm`,
+			`${omitted} older lane${omitted === 1 ? "" : "s"} not shown - raise ULTRATHINK_SWARM_MAX_LANES-scoped discovery or prune <stateDir>/swarm`,
 		);
 	return lines.join("\n");
 }
@@ -1507,7 +1507,7 @@ export interface SwarmStatusCardSnapshot {
 /**
  * Project spawn results into a card snapshot: each handle joins its plan by position, so the lane card
  * carries the plan's display brief plus the handle's state dir, log path, pid, or start error. A plain
- * projection — text sanitization stays at render time, and nothing here touches fs or env.
+ * projection - text sanitization stays at render time, and nothing here touches fs or env.
  */
 export function toSwarmSpawnCard(
 	handles: readonly LaneHandle[],
