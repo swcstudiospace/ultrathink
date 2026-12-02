@@ -2,14 +2,23 @@
 // Copyright (C) 2026 SWC Studio
 
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { fileReconcileIssue, reportFromDriftText } from "../../scripts/reconcile-filing.ts";
 import type { ToolCaller } from "../track/create.ts";
-import type { PhaseLoopState } from "./phase-loop.ts";
+import { phaseLoopStatus, resetPhaseLoopStateForTests, type PhaseLoopState } from "./phase-loop.ts";
 import { projectPhaseLoop } from "./projection.ts";
 import {
+	fetchLiveViews,
 	formatDriftReport,
+	loadPersistedReconcileResults,
+	persistReconcileReport,
 	RECONCILE_HELP,
 	reconcileAll,
 	reconcileLoop,
+	reconcileResultsPath,
 	type ObservedProjection,
 } from "./reconcile.ts";
 
@@ -213,5 +222,181 @@ describe("read-only contract", () => {
 	test("help text states the no-write rule and HITL-only repair", () => {
 		expect(RECONCILE_HELP).toContain("Never writes to any view");
 		expect(RECONCILE_HELP).toContain("human-in-the-loop");
+	});
+});
+
+describe("live views (gateway-backed fetch)", () => {
+	test("seeded live-view drift is detected from mocked Linear/Notion clients", async () => {
+		const record = baseRecord({ graphId: "graph-live-1" });
+		const linear: ToolCaller = {
+			call: async (name) => {
+				expect(name).toBe("list_issues");
+				return {
+					issues: [
+						{ description: "ultrathink graph graph-live-1 · node n1", state: "In Progress" },
+					],
+				};
+			},
+		};
+		const notion: ToolCaller = {
+			call: async (name) => {
+				expect(name).toBe("notion-query-data-sources");
+				return { results: [{ Level: "Task", Status: "Done", url: "https://www.notion.so/x" }] };
+			},
+		};
+		const live = await fetchLiveViews([record], {
+			linear,
+			notion,
+			notionDataSource: "9a8b7c6d-5e4f-4031-2a1b-2c3d4e5f6a7b",
+		});
+		expect(live.skipped).toEqual([]);
+		const report = reconcileAll([{ record, views: live.views[record.runtimeId] ?? {} }]);
+		expect(report.findings).toEqual([
+			{
+				field: "status",
+				fsmValue: "Open",
+				loopId: "rt-reconcile-001",
+				view: "notion",
+				viewValue: "Done",
+			},
+		]);
+	});
+
+	test("absent credentials skip live views with a named reason and fabricate no drift", async () => {
+		const record = baseRecord();
+		const live = await fetchLiveViews([record], {});
+		expect(live.skipped).toEqual([
+			{ reason: "linear: no usable credential (login required)", view: "linear" },
+			{ reason: "notion: no usable credential (login required)", view: "notion" },
+		]);
+		expect(reconcileAll([{ record, views: live.views[record.runtimeId] ?? {} }]).counts.total).toBe(
+			0,
+		);
+	});
+
+	test("a failed live read is skipped with its reason, not reported as drift", async () => {
+		const record = baseRecord();
+		const failing: ToolCaller = {
+			call: async () => {
+				throw new Error("linear down");
+			},
+		};
+		const live = await fetchLiveViews([record], { linear: failing });
+		expect(live.skipped[0]?.view).toBe("linear");
+		expect(live.skipped[0]?.reason).toContain("linear: live read failed");
+		expect(reconcileAll([{ record, views: live.views[record.runtimeId] ?? {} }]).counts.total).toBe(
+			0,
+		);
+	});
+});
+
+describe("persisted reconcile result", () => {
+	test("persistence round-trip: phaseLoopStatus reads the result after a restart", () => {
+		const dir = mkdtempSync(join(tmpdir(), "ut-reconcile-persist-"));
+		try {
+			const record = baseRecord({ runtimeId: "rt-persist" });
+			const report = reconcileAll([{ record, views: { notion: { status: "Done" } } }]);
+			persistReconcileReport(dir, report, [record.runtimeId], GENERATED_AT);
+			expect(existsSync(reconcileResultsPath(dir))).toBe(true);
+			// Secret-free: the file carries ids/enum values only.
+			expect(readFileSync(reconcileResultsPath(dir), "utf8")).not.toContain("title");
+			expect(phaseLoopStatus(record).signals.reconcile).toEqual({
+				counts: { linear: 0, notion: 1, projection: 0 },
+				drifted: true,
+			});
+			// Simulate a process restart: in-memory registrations are gone,
+			// then the persisted file re-registers the same signal.
+			resetPhaseLoopStateForTests();
+			expect(phaseLoopStatus(record).signals.reconcile).toBeUndefined();
+			expect(loadPersistedReconcileResults(dir)).toBe(1);
+			expect(phaseLoopStatus(record).signals.reconcile).toEqual({
+				counts: { linear: 0, notion: 1, projection: 0 },
+				drifted: true,
+			});
+		} finally {
+			resetPhaseLoopStateForTests();
+			rmSync(dir, { force: true, recursive: true });
+		}
+	});
+
+	test("CLI subprocess persists its report next to the loop records", () => {
+		const dir = mkdtempSync(join(tmpdir(), "ut-reconcile-cli-"));
+		try {
+			const record = baseRecord({ runtimeId: "rt-cli" });
+			writeFileSync(join(dir, "record.json"), JSON.stringify(record));
+			const viewsPath = join(dir, "views.json");
+			writeFileSync(viewsPath, JSON.stringify({ "rt-cli": { notion: { status: "Done" } } }));
+			const cli = join(dirname(fileURLToPath(import.meta.url)), "reconcile.ts");
+			const proc = Bun.spawnSync(
+				[process.execPath, cli, "--all", "--state-dir", dir, "--views-json", viewsPath],
+				{ stderr: "pipe", stdout: "pipe" },
+			);
+			expect(proc.exitCode).toBe(1);
+			expect(new TextDecoder().decode(proc.stdout)).toContain("rt-cli [notion.status]");
+			expect(existsSync(reconcileResultsPath(dir))).toBe(true);
+			resetPhaseLoopStateForTests();
+			expect(loadPersistedReconcileResults(dir)).toBe(1);
+			expect(phaseLoopStatus(record).signals.reconcile?.drifted).toBe(true);
+		} finally {
+			resetPhaseLoopStateForTests();
+			rmSync(dir, { force: true, recursive: true });
+		}
+	});
+});
+
+describe("reconcile filing helper", () => {
+	const driftReport = () =>
+		reconcileAll([
+			{ record: baseRecord({ runtimeId: "rt-file" }), views: { notion: { status: "Done" } } },
+		]);
+
+	test("non-empty drift files exactly one Linear issue via the mocked client", async () => {
+		const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+		const linear: ToolCaller = {
+			call: async (name, args) => {
+				calls.push({ args, name });
+				return { issue: { identifier: "ENG-9" } };
+			},
+		};
+		const result = await fileReconcileIssue(driftReport(), { linear, team: "Acme" });
+		expect(result.filed).toBe(true);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.name).toBe("save_issue");
+		expect(calls[0]?.args.team).toBe("Acme");
+		expect(String(calls[0]?.args.title)).toContain("1 finding(s)");
+	});
+
+	test("clean run files nothing, and a missing caller files nothing with a reason", async () => {
+		const calls: unknown[] = [];
+		const linear: ToolCaller = {
+			call: async (name, args) => {
+				calls.push({ args, name });
+				return {};
+			},
+		};
+		expect(await fileReconcileIssue(reconcileAll([]), { linear })).toEqual({
+			filed: false,
+			reason: "no drift",
+		});
+		expect(calls).toEqual([]);
+		expect(await fileReconcileIssue(driftReport(), {})).toEqual({
+			filed: false,
+			reason: "linear: no usable credential (login required)",
+		});
+	});
+
+	test("report text from the workflow round-trips into one filing", async () => {
+		const report = reportFromDriftText(formatDriftReport(driftReport()));
+		expect(report.counts.total).toBe(1);
+		const calls: unknown[] = [];
+		const linear: ToolCaller = {
+			call: async (name, args) => {
+				calls.push({ args, name });
+				return {};
+			},
+		};
+		await fileReconcileIssue(report, { linear });
+		expect(calls).toHaveLength(1);
+		expect(reportFromDriftText("reconcile: clean (no drift)").counts.total).toBe(0);
 	});
 });
