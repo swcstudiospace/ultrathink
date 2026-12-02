@@ -362,3 +362,46 @@ describe("wave 2 gates", () => {
 		).toEqual([]);
 	});
 });
+
+describe("gate guard early returns (mutation kills)", () => {
+	test("shipEvidenceRefusals stays silent on a cited-id mismatch even when evidence would otherwise refuse", () => {
+		// Deleting the id-mismatch early return falls through to the
+		// never-recorded refusal below; the guard must return [] first.
+		expect(
+			shipEvidenceRefusals(
+				{
+					presented: { id: "audit-1", evidenceRef: "ev-1" },
+					citedId: "audit-2",
+					stored: { id: "audit-1" },
+				},
+				{ state: "verifying" },
+			),
+		).toEqual([]);
+	});
+
+	test("shipEvidenceRefusals stays silent when the cited audit resolves to no recorded audit", () => {
+		// Deleting the stored-undefined early return dereferences the absent
+		// stored audit; the guard must return [] first.
+		expect(
+			shipEvidenceRefusals(
+				{
+					presented: { id: "audit-1", evidenceRef: "ev-1" },
+					citedId: "audit-1",
+					stored: undefined,
+				},
+				{ state: "verifying" },
+			),
+		).toEqual([]);
+	});
+
+	test("executeVerifyCommandRefusals stays silent off Execute even with a blank command", () => {
+		// Deleting the phase early return falls through to the blank-command
+		// refusal; the guard must return [] first.
+		expect(
+			executeVerifyCommandRefusals(
+				{ phase: "Discuss", verificationCommand: "   " },
+				{ state: "discussing" },
+			),
+		).toEqual([]);
+	});
+});

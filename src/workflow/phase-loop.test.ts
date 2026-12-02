@@ -35,6 +35,7 @@ import {
 	revokeDecision,
 	type RuntimeConnectedCheck,
 	resetPhaseLoopStateForTests,
+	setActiveGraphContext,
 	repairRuntimeMarker,
 	restorePhaseLoop,
 	type ShipConfirmationInput,
@@ -2505,6 +2506,213 @@ describe("correlation id (program Phase 4)", () => {
 			expect(phaseLoopStatus(loaded.record).correlationId).toBe(CORR_A);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("ambient graph context (mutation kills)", () => {
+	beforeEach(() => {
+		resetPhaseLoopStateForTests();
+	});
+
+	function graphOutDir(graphId: string, digest: string): string {
+		const dir = mkdtempSync(join(tmpdir(), "phase-loop-graph-"));
+		writeFileSync(
+			join(dir, "manifest.json"),
+			JSON.stringify({ files: {}, graph: { digest, id: graphId } }),
+		);
+		return dir;
+	}
+
+	function manifestPointer(dir: string): Record<string, unknown> | undefined {
+		const parsed = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as {
+			pointer?: Record<string, unknown>;
+		};
+		return parsed.pointer;
+	}
+
+	test("an ambient context pins the graph id, digest pointer, and manifest", () => {
+		const dir = graphOutDir("g-ambient", "d-ambient");
+		try {
+			setActiveGraphContext("rt-graph-ambient", {
+				graphDigest: "d-ambient",
+				graphId: "g-ambient",
+				outDir: dir,
+			});
+			const outcome = attemptPhase(
+				"rt-graph-ambient",
+				{ phase: "Discuss", ...READY },
+				CONNECTED,
+				undefined,
+				{ at: AT },
+			);
+			expect(outcome.accepted).toBe(true);
+			expect(outcome.state.graphId).toBe("g-ambient");
+			const last = outcome.state.transitions?.[outcome.state.transitions.length - 1];
+			expect(last?.graphPtr).toEqual({
+				at: AT,
+				graphDigest: "d-ambient",
+				graphId: "g-ambient",
+				loopSeq: outcome.state.transitionSeq ?? 0,
+			});
+			expect(manifestPointer(dir)).toEqual({
+				at: AT,
+				graphDigest: "d-ambient",
+				graphId: "g-ambient",
+				loopSeq: outcome.state.transitionSeq ?? 0,
+			});
+		} finally {
+			rmSync(dir, { force: true, recursive: true });
+		}
+	});
+
+	test("clearing the ambient context leaves later transitions graph-less", () => {
+		const dir = graphOutDir("g-cleared", "d-cleared");
+		try {
+			setActiveGraphContext("rt-graph-cleared", {
+				graphDigest: "d-cleared",
+				graphId: "g-cleared",
+				outDir: dir,
+			});
+			setActiveGraphContext("rt-graph-cleared", undefined);
+			const outcome = attemptPhase(
+				"rt-graph-cleared",
+				{ phase: "Discuss", ...READY },
+				CONNECTED,
+				undefined,
+				{ at: AT },
+			);
+			expect(outcome.accepted).toBe(true);
+			expect(outcome.state.graphId).toBeUndefined();
+			expect(manifestPointer(dir)).toBeUndefined();
+		} finally {
+			rmSync(dir, { force: true, recursive: true });
+		}
+	});
+
+	test("an ambient context for another runtime does not leak into this one", () => {
+		const dir = graphOutDir("g-other", "d-other");
+		try {
+			setActiveGraphContext("rt-graph-owner", {
+				graphDigest: "d-other",
+				graphId: "g-other",
+				outDir: dir,
+			});
+			const outcome = attemptPhase(
+				"rt-graph-stranger",
+				{ phase: "Discuss", ...READY },
+				CONNECTED,
+				undefined,
+				{ at: AT },
+			);
+			expect(outcome.accepted).toBe(true);
+			expect(outcome.state.graphId).toBeUndefined();
+		} finally {
+			rmSync(dir, { force: true, recursive: true });
+		}
+	});
+
+	test("a blank graphId or blank outDir disables the ambient context", () => {
+		const dir = graphOutDir("g-blank", "d-blank");
+		try {
+			setActiveGraphContext("rt-graph-blank-id", {
+				graphDigest: "d-blank",
+				graphId: "   ",
+				outDir: dir,
+			});
+			const blankId = attemptPhase(
+				"rt-graph-blank-id",
+				{ phase: "Discuss", ...READY },
+				CONNECTED,
+				undefined,
+				{ at: AT },
+			);
+			expect(blankId.state.graphId).toBeUndefined();
+			setActiveGraphContext("rt-graph-blank-out", {
+				graphDigest: "d-blank",
+				graphId: "g-blank",
+				outDir: "   ",
+			});
+			const blankOut = attemptPhase(
+				"rt-graph-blank-out",
+				{ phase: "Discuss", ...READY },
+				CONNECTED,
+				undefined,
+				{ at: AT },
+			);
+			expect(blankOut.state.graphId).toBeUndefined();
+		} finally {
+			rmSync(dir, { force: true, recursive: true });
+		}
+	});
+
+	test("a blank graphDigest disables the ambient context; an absent digest pins without one", () => {
+		const dir = graphOutDir("g-digest", "d-digest");
+		try {
+			setActiveGraphContext("rt-graph-blank-digest", {
+				graphDigest: "   ",
+				graphId: "g-digest",
+				outDir: dir,
+			});
+			const blank = attemptPhase(
+				"rt-graph-blank-digest",
+				{ phase: "Discuss", ...READY },
+				CONNECTED,
+				undefined,
+				{ at: AT },
+			);
+			expect(blank.state.graphId).toBeUndefined();
+			setActiveGraphContext("rt-graph-no-digest", { graphId: "g-digest", outDir: dir });
+			const absent = attemptPhase(
+				"rt-graph-no-digest",
+				{ phase: "Discuss", ...READY },
+				CONNECTED,
+				undefined,
+				{ at: AT },
+			);
+			expect(absent.state.graphId).toBe("g-digest");
+			const last = absent.state.transitions?.[absent.state.transitions.length - 1];
+			expect(last?.graphPtr?.graphId).toBe("g-digest");
+			expect(last?.graphPtr?.graphDigest).toBeUndefined();
+		} finally {
+			rmSync(dir, { force: true, recursive: true });
+		}
+	});
+
+	test("an explicit graph wins over the ambient context", () => {
+		const dir = graphOutDir("g-ambient", "d-ambient");
+		try {
+			setActiveGraphContext("rt-graph-explicit", {
+				graphDigest: "d-ambient",
+				graphId: "g-ambient",
+				outDir: dir,
+			});
+			const seen: Array<{ graphId: string; graphDigest?: string }> = [];
+			const outcome = attemptPhase(
+				"rt-graph-explicit",
+				{ phase: "Discuss", ...READY },
+				CONNECTED,
+				undefined,
+				{
+					at: AT,
+					graph: {
+						commit: (pointer) => {
+							seen.push(pointer);
+							return true;
+						},
+						graphDigest: "d-explicit",
+						graphId: "g-explicit",
+					},
+				},
+			);
+			expect(outcome.accepted).toBe(true);
+			expect(outcome.state.graphId).toBe("g-explicit");
+			expect(seen).toHaveLength(1);
+			expect(seen[0]?.graphId).toBe("g-explicit");
+			expect(seen[0]?.graphDigest).toBe("d-explicit");
+			expect(manifestPointer(dir)).toBeUndefined();
+		} finally {
+			rmSync(dir, { force: true, recursive: true });
 		}
 	});
 });

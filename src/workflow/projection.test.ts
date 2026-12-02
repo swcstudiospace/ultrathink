@@ -206,3 +206,112 @@ describe("correlation id projection (program Phase 4)", () => {
 		expect(verifyProjection(baseRecord({ transitionSeq: 4 }), nullResult)).toBe(true);
 	});
 });
+
+describe("canonicalize edge values", () => {
+	test("scalar encodings follow JSON with non-finite and bigint handling", () => {
+		expect(canonicalize(null)).toBe("null");
+		expect(canonicalize('a"b')).toBe('"a\\"b"');
+		expect(canonicalize(1.5)).toBe("1.5");
+		expect(canonicalize(Number.NaN)).toBe("null");
+		expect(canonicalize(Number.POSITIVE_INFINITY)).toBe("null");
+		expect(canonicalize(true)).toBe("true");
+		expect(canonicalize(false)).toBe("false");
+		expect(canonicalize(10n)).toBe('"10"');
+		expect(canonicalize(undefined)).toBe("null");
+		expect(canonicalize(() => 0)).toBe("null");
+		expect(canonicalize(Symbol("s"))).toBe("null");
+	});
+
+	test("arrays map undefined, functions, and symbols to null and keep nesting order", () => {
+		expect(canonicalize([undefined, () => 0, Symbol("s"), 1, [undefined, 2]])).toBe(
+			"[null,null,null,1,[null,2]]",
+		);
+		expect(canonicalize([])).toBe("[]");
+	});
+
+	test("objects drop undefined, function, and symbol values and sort nested keys", () => {
+		expect(canonicalize({ a: undefined, b: () => 0, c: Symbol("s"), d: { z: 1, a: 2 } })).toBe(
+			'{"d":{"a":2,"z":1}}',
+		);
+		expect(canonicalize({})).toBe("{}");
+	});
+});
+
+describe("transitionSeqOf ring edge cases", () => {
+	test("explicit zero wins over a ring, and non-number seq entries are ignored", () => {
+		const explicit = baseRecord({ transitionSeq: 0 });
+		(explicit as unknown as { transitions: unknown }).transitions = [{ seq: 9 }];
+		expect(transitionSeqOf(explicit)).toBe(0);
+		const messy = baseRecord({});
+		(messy as unknown as { transitions: unknown }).transitions = [
+			null,
+			"x",
+			{ seq: "9" },
+			{ seq: -3 },
+			{ seq: 2 },
+		];
+		expect(transitionSeqOf(messy)).toBe(2);
+		const negativeOnly = baseRecord({});
+		(negativeOnly as unknown as { transitions: unknown }).transitions = [{ seq: -3 }];
+		expect(transitionSeqOf(negativeOnly)).toBe(-3);
+		const notRing = baseRecord({});
+		(notRing as unknown as { transitions: unknown }).transitions = "nope";
+		expect(transitionSeqOf(notRing)).toBe(0);
+		const empty = baseRecord({});
+		(empty as unknown as { transitions: unknown }).transitions = [];
+		expect(transitionSeqOf(empty)).toBe(0);
+	});
+});
+
+describe("projection fragments and verification branches", () => {
+	test("empty record renders the open, graph-less placeholders", () => {
+		const result = projectPhaseLoop(baseRecord({}), { generatedAt: GENERATED_AT });
+		expect(result.stateFragment).toContain("- phases recorded: (none recorded)");
+		expect(result.stateFragment).toContain("- graph: (none)");
+		expect(result.stateFragment).toContain("- closed: (open)");
+		for (const name of ["Discuss", "Plan", "Execute", "Verify", "Ship"]) {
+			expect(result.roadmapFragment).toContain(`- [ ] ${name}`);
+		}
+	});
+
+	test("closed record renders its close and graph, and canonical counts pin human items", () => {
+		const record = baseRecord({
+			closedBy: { kind: "audit", recordedAt: GENERATED_AT, recordId: "audit-9" },
+			graphId: "g-9",
+			humanItems: [{ id: "h-1", owner: "op", state: "open" }],
+			phaseOrder: ["Discuss"],
+			transitionSeq: 2,
+		});
+		const result = projectPhaseLoop(record, { generatedAt: GENERATED_AT });
+		expect(result.stateFragment).toContain("- closed: audit:audit-9");
+		expect(result.stateFragment).toContain("- graph: g-9");
+		expect(projectionCanonicalJson(record, GENERATED_AT)).toBe(
+			'{"closedBy":{"kind":"audit","recordId":"audit-9","recordedAt":"2026-11-29T00:00:00.000Z"},"correlationId":null,"counts":{"executeStarts":0,"humanItems":1,"operatorConfirmations":0,"shipStarts":0},"generatedAt":"2026-11-29T00:00:00.000Z","graphId":"g-9","phases":["Discuss"],"runtimeId":"rt-test-001","transitionSeq":2}',
+		);
+	});
+
+	test("default generatedAt is stamped and still verifies", () => {
+		const record = baseRecord({ transitionSeq: 1 });
+		const result = projectPhaseLoop(record);
+		expect(result.stamp.generatedAt).not.toBe("");
+		expect(result.stateFragment).toContain(`- generated at: ${result.stamp.generatedAt}`);
+		expect(verifyProjection(record, result)).toBe(true);
+	});
+
+	test("verifyProjection rejects stamp checksum, runtime, and sequence mismatches", () => {
+		const record = baseRecord({ transitionSeq: 4 });
+		const result = projectPhaseLoop(record, { generatedAt: GENERATED_AT });
+		expect(
+			verifyProjection(record, {
+				...result,
+				stamp: { ...result.stamp, checksum: "0".repeat(64) },
+			}),
+		).toBe(false);
+		expect(
+			verifyProjection(record, { ...result, stamp: { ...result.stamp, runtimeId: "rt-other" } }),
+		).toBe(false);
+		expect(
+			verifyProjection(record, { ...result, stamp: { ...result.stamp, transitionSeq: 99 } }),
+		).toBe(false);
+	});
+});
