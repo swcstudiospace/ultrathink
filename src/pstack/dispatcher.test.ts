@@ -4,8 +4,17 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PSTACK_REQUIRED_ARG, PSTACK_STRICT_ENV, type PhaseType } from "./outcome.ts";
-import { dispatchPhasePlaybook, shouldAdvancePhase } from "./dispatcher.ts";
+import {
+	PSTACK_REQUIRED_ARG,
+	PSTACK_STRICT_ENV,
+	type PhaseType,
+	type WorkbookRef,
+} from "./outcome.ts";
+import {
+	dispatchPhasePlaybook,
+	shouldAdvancePhase,
+	type DispatchPhasePlaybookInput,
+} from "./dispatcher.ts";
 
 const SIX = ["how", "architect", "arena", "tdd", "interrogate", "no-comments"];
 
@@ -383,5 +392,135 @@ describe("strict-blocked path vs fail-open (AC-45 paired with AC-44)", () => {
 		expect(record.state).toBe("ok");
 		expect(record.playbook).toBe("investigation");
 		expect(shouldAdvancePhase(record)).toBe(true);
+	});
+});
+
+describe("workbook enforcement (fail-closed on missing required workbook)", () => {
+	function mkWorkbooks(): { dir: string; workbooks: WorkbookRef[] } {
+		const dir = mkdtempSync(join(tmpdir(), "fleet-workbooks-"));
+		const files: Array<[WorkbookRef["kind"], string]> = [
+			["frame", "SKILL.md"],
+			["frame", "worker.md"],
+			["skill", "how.md"],
+			["playbook", "feature.md"],
+			["principle", "principle-fix-root-causes.md"],
+		];
+		const workbooks = files.map(([kind, name]) => {
+			const path = join(dir, name);
+			writeFileSync(path, `# ${name}\n`);
+			return { kind, path };
+		});
+		return { dir, workbooks };
+	}
+
+	test("complete workbooks are recorded per unit and in summaryLine", () => {
+		const { dir, workbooks } = mkWorkbooks();
+		try {
+			const input: DispatchPhasePlaybookInput = {
+				phaseType: "execute",
+				unit: "unit-1",
+				planContext: "PLAN",
+				enabled: true,
+				homeDir: fullDir,
+				workbooks,
+			};
+			const record = dispatchPhasePlaybook(input);
+			expect(record.state).toBe("ok");
+			expect(record.units[0]?.outcome).toBe("landed");
+			expect(record.units[0]?.workbooks).toEqual(workbooks);
+			for (const wb of workbooks) {
+				expect(record.summaryLine).toContain(`${wb.kind}:${wb.path}`);
+			}
+			expect(shouldAdvancePhase(record)).toBe(true);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("missing principle blocks with the named path and 0 improvised steps", () => {
+		const { dir, workbooks } = mkWorkbooks();
+		try {
+			const missing = join(dir, "principle-never-block-on-the-human.md");
+			const record = dispatchPhasePlaybook({
+				phaseType: "execute",
+				unit: "unit-1",
+				planContext: "PLAN",
+				enabled: true,
+				homeDir: fullDir,
+				workbooks: [...workbooks, { kind: "principle", path: missing }],
+			});
+			expect(record.state).toBe("blocked");
+			expect(record.reason).toContain(missing);
+			expect(record.reason).toContain("0 improvised steps");
+			expect(record.units[0]?.outcome).toBe("blocked");
+			expect(record.units[0]?.detail).toContain(missing);
+			expect(record.summaryLine).toContain(missing);
+			expect(shouldAdvancePhase(record)).toBe(false);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("missing frame blocks with the named path", () => {
+		const { dir, workbooks } = mkWorkbooks();
+		try {
+			const missing = join(dir, "missing-frame-SKILL.md");
+			const record = dispatchPhasePlaybook({
+				phaseType: "execute",
+				unit: "unit-1",
+				planContext: "PLAN",
+				enabled: true,
+				homeDir: fullDir,
+				workbooks: [{ kind: "frame", path: missing }, ...workbooks.slice(1)],
+			});
+			expect(record.state).toBe("blocked");
+			expect(record.reason).toContain(missing);
+			expect(record.reason).toContain("kind=frame");
+			expect(record.units[0]?.outcome).toBe("blocked");
+			expect(shouldAdvancePhase(record)).toBe(false);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("record shape round-trip preserves workbooks through JSON", () => {
+		const { dir, workbooks } = mkWorkbooks();
+		try {
+			const record = dispatchPhasePlaybook({
+				phaseType: "execute",
+				unit: "unit-1",
+				planContext: "PLAN",
+				enabled: true,
+				homeDir: fullDir,
+				workbooks,
+			});
+			const roundTripped = JSON.parse(JSON.stringify(record)) as typeof record;
+			expect(roundTripped).toEqual(record);
+			expect(roundTripped.units[0]?.workbooks).toEqual(workbooks);
+			expect(roundTripped.summaryLine).toBe(record.summaryLine);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("paired control: missing workbook blocks even when the fleet would fail open vanilla", () => {
+		const { dir, workbooks } = mkWorkbooks();
+		try {
+			const missing = join(dir, "absent-skill.md");
+			const record = dispatchPhasePlaybook({
+				phaseType: "execute",
+				unit: "unit-1",
+				planContext: "PLAN",
+				enabled: true,
+				homeDir: emptyDir,
+				workbooks: [...workbooks, { kind: "skill", path: missing }],
+			});
+			expect(record.state).toBe("blocked");
+			expect(record.units[0]?.outcome).toBe("blocked");
+			expect(record.reason).toContain(missing);
+			expect(shouldAdvancePhase(record)).toBe(false);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
