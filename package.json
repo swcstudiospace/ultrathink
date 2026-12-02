@@ -1,7 +1,6 @@
 {
-	"name": "ultrathink",
+	"name": "@swcstudio/ultrathink-cli",
 	"version": "1.21.2",
-	"private": true,
 	"type": "module",
 	"description": "Plans every prompt into a spec + Graph of Thought, tracks it in Linear/Notion, and ships finished work through a Greptile-gated PR, across Claude Code, Grok Build, Hermes Agent, Muse, Omp, Prime Agent and Cursor.",
 	"license": "AGPL-3.0-or-later",
@@ -17,6 +16,26 @@
 	"keywords": ["claude-code", "grok", "hermes", "muse", "omp", "prime-agent", "cursor", "agent", "planning", "graph-of-thought", "linear", "notion", "greptile"],
 	"engines": {
 		"bun": ">=1.2"
+	},
+	"bin": {
+		"ultrathink": "bin/ultrathink",
+		"ultrathink-mcp": "bin/ultrathink-mcp"
+	},
+	"files": [
+		"bin",
+		"src",
+		"scripts",
+		"hosts",
+		"skills",
+		"commands",
+		"adapters",
+		"plugins",
+		"docs",
+		"README.md",
+		"LICENSE"
+	],
+	"publishConfig": {
+		"access": "public"
 	},
 	"scripts": {
 		"test": "bun test",

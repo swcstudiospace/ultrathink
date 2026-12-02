@@ -24,6 +24,7 @@ import {
 	runControl,
 	runControlResult,
 	runGrokCommand,
+	runInstallCommand,
 	trackingEnabled,
 	trackingOff,
 	type UltrathinkCommand,
@@ -1634,5 +1635,36 @@ describe("dispatchStack", () => {
 		});
 		const { text } = await dispatchStack([], INPUT, leaky);
 		expect(text).not.toContain("CANARYCANARY");
+	});
+});
+
+describe("runInstallCommand", () => {
+	test("install dispatch reaches the onboard chain with the remaining argv", async () => {
+		const seen: (readonly string[])[] = [];
+		const result = await runInstallCommand(["--yes", "--mcp-mode", "local"], {
+			chain: async (argv) => {
+				seen.push(argv);
+				return { code: 0, text: "onboard: green - every piece is in place" };
+			},
+		});
+		expect(seen).toEqual([["--yes", "--mcp-mode", "local"]]);
+		expect(result).toEqual({ code: 0, text: "onboard: green - every piece is in place" });
+	});
+
+	test("install propagates a non-green chain exit code", async () => {
+		const result = await runInstallCommand(["--yes"], {
+			chain: async () => ({ code: 1, text: "onboard: some pieces are missing" }),
+		});
+		expect(result.code).toBe(1);
+	});
+
+	test("install turns a chain failure into exit 1 instead of throwing", async () => {
+		const result = await runInstallCommand([], {
+			chain: async () => {
+				throw new Error("boom");
+			},
+		});
+		expect(result.code).toBe(1);
+		expect(result.text).toContain("install");
 	});
 });

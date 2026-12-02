@@ -28,6 +28,8 @@ function options(overrides: Partial<OnboardOptions> = {}): OnboardOptions {
 		skipTracking: false,
 		reviewer: "greptile",
 		mcpMode: "remote",
+		mcpUrl: undefined,
+		mcpModeProvided: false,
 		agents: [],
 		...overrides,
 	};
@@ -40,6 +42,7 @@ function config(overrides: Partial<ConfigSnapshot> = {}): ConfigSnapshot {
 		trackEnabled: true,
 		shipReviewer: "greptile",
 		mcpMode: "remote",
+		mcpUrl: "",
 		agents: [],
 		...overrides,
 	};
@@ -115,6 +118,7 @@ function deps(overrides: Partial<OnboardDeps> & { statuses?: StatusEntry[] } = {
 				trackEnabled: selection.trackEnabled,
 				shipReviewer: selection.reviewer,
 				mcpMode: selection.mcpMode,
+				mcpUrl: selection.mcpUrl ?? "",
 				agents: selection.agents,
 			});
 		},
@@ -140,9 +144,24 @@ describe("defaultOptions", () => {
 		expect(defaultOptions(["--no-tracking"])).toMatchObject({ skipTracking: true });
 		expect(
 			defaultOptions(["--reviewer", "coderabbit", "--mcp-mode", "local", "--agents", "codex,kimi"]),
-		).toMatchObject({ reviewer: "coderabbit", mcpMode: "local", agents: ["codex", "kimi"] });
+		).toMatchObject({
+			reviewer: "coderabbit",
+			mcpMode: "local",
+			mcpModeProvided: true,
+			agents: ["codex", "kimi"],
+		});
 		expect(defaultOptions(["--agents", "all"])).toMatchObject({ agents: "all" });
 		expect(defaultOptions(["--agents", "none"])).toMatchObject({ agents: [] });
+		expect(defaultOptions(["--mcp-url", "https://example.com/mcp"])).toMatchObject({
+			mcpMode: "remote",
+			mcpUrl: "https://example.com/mcp",
+			mcpModeProvided: true,
+		});
+		expect(typeof defaultOptions(["--mcp-url", "http://example.com/mcp"])).toBe("string");
+		expect(typeof defaultOptions(["--mcp-url", "https://user:pass@example.com/mcp"])).toBe(
+			"string",
+		);
+		expect(typeof defaultOptions(["--mcp-url"])).toBe("string");
 	});
 	test("rejects unknown arguments and valueless flags", () => {
 		expect(typeof defaultOptions(["--bogus"])).toBe("string");
@@ -210,10 +229,12 @@ describe("some credentials", () => {
 
 describe("interactive prompts", () => {
 	test("a declined prompt skips with the manual command; a failed login degrades", async () => {
-		const declined = await onboard(
-			options({ nonInteractive: false }),
-			deps({ ask: async () => "" }),
-		);
+		const mcpAware = (authAnswer: string) => async (question: string) => {
+			if (question.includes("MCP target")) return "remote";
+			if (question.includes("Use MCP")) return "y";
+			return authAnswer;
+		};
+		const declined = await onboard(options({ nonInteractive: false }), deps({ ask: mcpAware("") }));
 		const byDeclined = new Map(declined.reports.map((r) => [r.step, r]));
 		expect(byDeclined.get("auth:notion")).toMatchObject({ ok: true, skipped: true });
 		expect(byDeclined.get("auth:notion")?.detail).toContain("skipped by answer");
@@ -222,7 +243,7 @@ describe("interactive prompts", () => {
 		const failed = await onboard(
 			options({ nonInteractive: false }),
 			deps({
-				ask: async () => "y",
+				ask: mcpAware("y"),
 				runMcp: async (args: string[]) => {
 					calls.push(args);
 					return 0;
@@ -236,6 +257,95 @@ describe("interactive prompts", () => {
 		]);
 		const byFailed = new Map(failed.reports.map((r) => [r.step, r]));
 		expect(byFailed.get("auth:notion")?.detail).toContain("did not complete");
+	});
+});
+
+describe("MCP choice", () => {
+	const HOSTED = "https://ultrathink.swcstudio.space/mcp";
+	function scripted(answers: readonly (string | undefined)[], questions: string[] = []) {
+		const queue = [...answers];
+		return async (question: string) => {
+			questions.push(question);
+			return queue.shift();
+		};
+	}
+	async function run(answers: readonly (string | undefined)[], questions: string[] = []) {
+		const recorded: FeatureSelection[] = [];
+		const result = await onboard(
+			options({
+				nonInteractive: false,
+				skipSetup: true,
+				skipAuth: true,
+				skipNotionInit: true,
+				skipVerify: true,
+			}),
+			deps({
+				ask: scripted(answers, questions),
+				writeFeatures: (selection) => {
+					recorded.push(selection);
+				},
+			}),
+		);
+		return { recorded, features: result.reports.find((r) => r.step === "features") };
+	}
+
+	test("remote confirmed writes selection remote with the hosted URL", async () => {
+		const { recorded, features } = await run(["remote", "y"]);
+		expect(recorded).toEqual([
+			{ trackEnabled: true, reviewer: "greptile", mcpMode: "remote", mcpUrl: HOSTED, agents: [] },
+		]);
+		expect(features?.detail).toContain(`mcp mode remote (${HOSTED})`);
+	});
+
+	test("local confirmed writes selection local without a URL", async () => {
+		const { recorded, features } = await run(["local", "yes"]);
+		expect(recorded.map((s) => [s.mcpMode, s.mcpUrl])).toEqual([["local", undefined]]);
+		expect(features?.detail).toContain("mcp mode local (stdio)");
+	});
+
+	test("custom URL confirmed persists the URL", async () => {
+		const { recorded } = await run(["custom", "https://example.com/mcp", "y"]);
+		expect(recorded.map((s) => [s.mcpMode, s.mcpUrl])).toEqual([
+			["remote", "https://example.com/mcp"],
+		]);
+	});
+
+	test("custom invalid URL is refused and re-asked", async () => {
+		const questions: string[] = [];
+		const { recorded } = await run(
+			["custom", "http://example.com/mcp", "https://example.com/mcp", "y"],
+			questions,
+		);
+		expect(questions.filter((q) => q.includes("MCP URL"))).toHaveLength(2);
+		expect(questions.some((q) => q.includes("plain-http"))).toBe(true);
+		expect(recorded.map((s) => s.mcpUrl)).toEqual(["https://example.com/mcp"]);
+	});
+
+	test("no at confirmation re-asks, then confirms the next choice", async () => {
+		const { recorded } = await run(["remote", "no", "local", "y"]);
+		expect(recorded.map((s) => s.mcpMode)).toEqual(["local"]);
+	});
+
+	test("abort leaves MCP marked unconfigured and keeps the default mode, not chosen", async () => {
+		const { recorded, features } = await run([undefined]);
+		expect(recorded.map((s) => [s.mcpMode, s.mcpUrl])).toEqual([["remote", undefined]]);
+		expect(features?.detail).toContain("mcp unconfigured");
+		expect(features?.detail).toContain("not chosen");
+	});
+
+	test("non-interactive never calls ask", async () => {
+		let askCalls = 0;
+		const result = await onboard(
+			options({ nonInteractive: true, skipSetup: true, skipNotionInit: true, skipVerify: true }),
+			deps({
+				ask: async () => {
+					askCalls++;
+					return "local";
+				},
+			}),
+		);
+		expect(askCalls).toBe(0);
+		expect(result.reports.find((r) => r.step === "features")?.detail).toContain("mcp mode remote");
 	});
 });
 
@@ -292,7 +402,7 @@ describe("feature selection", () => {
 			}),
 		);
 		expect(recorded).toEqual([
-			{ trackEnabled: false, reviewer: "none", mcpMode: "local", agents: [] },
+			{ trackEnabled: false, reviewer: "none", mcpMode: "local", mcpUrl: undefined, agents: [] },
 		]);
 		const byStep = new Map(result.reports.map((r) => [r.step, r]));
 		expect(byStep.get("features")).toMatchObject({ ok: true, skipped: false });
@@ -386,6 +496,7 @@ describe("feature selection", () => {
 			trackEnabled: false,
 			reviewer: "coderabbit",
 			mcpMode: "local",
+			mcpUrl: undefined,
 			agents: ["codex"],
 		});
 		const written = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
@@ -393,7 +504,15 @@ describe("feature selection", () => {
 		expect(written.track).toEqual({ budgetMs: 5, enabled: false });
 		expect(written.ship).toEqual({ enabled: true, reviewer: "coderabbit" });
 		expect(written.mcp).toEqual({ mode: "local" });
-		expect(written.agents).toEqual(["codex"]);
+		writeFeatureSelection(path, {
+			trackEnabled: false,
+			reviewer: "coderabbit",
+			mcpMode: "remote",
+			mcpUrl: "https://example.com/mcp",
+			agents: ["codex"],
+		});
+		const rewritten = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+		expect(rewritten.mcp).toEqual({ mode: "remote", url: "https://example.com/mcp" });
 		expect(statSync(path).mode & 0o777).toBe(0o600);
 	});
 });

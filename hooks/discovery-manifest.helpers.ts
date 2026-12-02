@@ -726,7 +726,11 @@ function loaderFindings(root: string, loaders: Loaders): string[] {
 		if (!ok) findings.push(`loader: ${file} ${rule}`);
 	};
 	const pkg = loaders["package.json"];
-	check("package.json", at(pkg, "name") === "ultrathink", 'name must stay "ultrathink"');
+	check(
+		"package.json",
+		at(pkg, "name") === "@swcstudio/ultrathink-cli",
+		'name must stay "@swcstudio/ultrathink-cli"',
+	);
 	const repositoryUrl = String(at(pkg, "repository", "url"))
 		.replace(/^git\+/, "")
 		.replace(/\.git$/, "");

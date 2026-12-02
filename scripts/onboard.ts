@@ -20,11 +20,13 @@
  *   bun scripts/onboard.ts [--yes] [--notion-parent <url-or-id>] [--notion-title <t>]
  *     [--skip-setup] [--skip-auth] [--skip-notion-init] [--skip-verify]
  *     [--skip-tracking|--no-tracking] [--reviewer <greptile|coderabbit|claude|none>]
- *     [--mcp-mode <remote|local>] [--agents <comma list|all|none>]
+ *     [--mcp-mode <remote|local>] [--mcp-url <url>] [--agents <comma list|all|none>]
  *
  * `--yes` (or a non-TTY stdin) never prompts: uncredentialed providers are
  * recorded as skipped. Without it, each missing credential offers an
- * interactive login before degrading to skipped.
+ * interactive login before degrading to skipped, and (unless `--mcp-mode`
+ * or `--mcp-url` was passed) the MCP target is always asked for and must be
+ * explicitly confirmed; an empty/abort answer leaves MCP unconfigured.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -40,6 +42,10 @@ import { storePath } from "../src/mcp/store.ts";
 import { installRuntime, listRuntimes } from "../src/runtime-install/engine.ts";
 import { RUNTIMES } from "../src/runtime-install/runtimes.ts";
 import { apply, applyReport, status as setupStatus, type Run } from "./setup.ts";
+import {
+	DEFAULT_REMOTE_URL,
+	validateRemoteUrl,
+} from "../plugins/ultrathink-opencode/src/mcp-target.ts";
 
 export const ONBOARD_PROVIDERS: readonly McpProviderId[] = MCP_PROVIDER_IDS;
 
@@ -70,6 +76,10 @@ export interface OnboardOptions {
 	skipTracking: boolean;
 	reviewer: Reviewer;
 	mcpMode: McpMode;
+	/** Custom/hosted MCP URL for remote mode; undefined means the hosted default. */
+	mcpUrl: string | undefined;
+	/** True when `--mcp-mode` or `--mcp-url` was passed, so the interactive MCP choice is not asked. */
+	mcpModeProvided: boolean;
 	agents: AgentsSelection;
 }
 
@@ -78,6 +88,8 @@ export interface FeatureSelection {
 	trackEnabled: boolean;
 	reviewer: Reviewer;
 	mcpMode: McpMode;
+	/** Remote MCP URL persisted alongside `mcpMode`; undefined for local mode or an unconfirmed choice. */
+	mcpUrl: string | undefined;
 	agents: readonly string[];
 }
 
@@ -95,6 +107,7 @@ export interface ConfigSnapshot {
 	trackEnabled: boolean;
 	shipReviewer: string;
 	mcpMode: string;
+	mcpUrl: string;
 	agents: readonly string[];
 }
 
@@ -128,6 +141,8 @@ export function defaultOptions(argv: readonly string[]): OnboardOptions | string
 		skipTracking: false,
 		reviewer: "greptile",
 		mcpMode: "remote",
+		mcpUrl: undefined,
+		mcpModeProvided: false,
 		agents: "all",
 	};
 	for (let i = 0; i < argv.length; i++) {
@@ -164,6 +179,17 @@ export function defaultOptions(argv: readonly string[]): OnboardOptions | string
 			if (!(MCP_MODES as readonly string[]).includes(value))
 				return `--mcp-mode must be one of ${MCP_MODES.join("|")}, got ${value}`;
 			options.mcpMode = value as McpMode;
+			options.mcpModeProvided = true;
+		} else if (arg === "--mcp-url") {
+			const value = argv[++i];
+			if (!value) return "--mcp-url needs a value";
+			try {
+				options.mcpUrl = validateRemoteUrl(value);
+			} catch (error) {
+				return error instanceof Error ? error.message : String(error);
+			}
+			options.mcpMode = "remote";
+			options.mcpModeProvided = true;
 		} else if (arg === "--agents") {
 			const value = argv[++i];
 			if (!value) return "--agents needs a value";
@@ -180,7 +206,7 @@ export function defaultOptions(argv: readonly string[]): OnboardOptions | string
 				options.agents = [...new Set(ids)];
 			}
 		} else if (arg === "--help" || arg === "-h") {
-			return "usage: bun scripts/onboard.ts [--yes] [--notion-parent <url-or-id>] [--notion-title <t>] [--skip-setup] [--skip-auth] [--skip-notion-init] [--skip-verify] [--skip-tracking|--no-tracking] [--reviewer <greptile|coderabbit|claude|none>] [--mcp-mode <remote|local>] [--agents <comma list|all|none>]";
+			return "usage: bun scripts/onboard.ts [--yes] [--notion-parent <url-or-id>] [--notion-title <t>] [--skip-setup] [--skip-auth] [--skip-notion-init] [--skip-verify] [--skip-tracking|--no-tracking] [--reviewer <greptile|coderabbit|claude|none>] [--mcp-mode <remote|local>] [--mcp-url <url>] [--agents <comma list|all|none>]";
 		} else {
 			return `unknown argument: ${arg}`;
 		}
@@ -261,11 +287,14 @@ export function writeFeatureSelection(path: string, selection: FeatureSelection)
 		throw new Error(`cannot update ${path}: it is not a JSON object`);
 	}
 	const current = config as Record<string, unknown>;
+	const mcp: Record<string, unknown> = { ...asRecord(current.mcp), mode: selection.mcpMode };
+	if (selection.mcpUrl) mcp.url = selection.mcpUrl;
+	else delete mcp.url;
 	const next = {
 		...current,
 		track: { ...asRecord(current.track), enabled: selection.trackEnabled },
 		ship: { ...asRecord(current.ship), reviewer: selection.reviewer },
-		mcp: { ...asRecord(current.mcp), mode: selection.mcpMode },
+		mcp,
 		agents: [...selection.agents],
 	};
 	writeFileAtomic(path, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
@@ -298,6 +327,65 @@ function selectedAgents(options: OnboardOptions, infos: readonly AgentInfo[]): s
 }
 
 /**
+ * The always-ask MCP choice (interactive runs only, and only when neither
+ * `--mcp-mode` nor `--mcp-url` was passed): remote hosted, local stdio, or a
+ * custom URL. The resolved target is echoed in the confirmation question and
+ * must be explicitly confirmed; `no` re-asks, an invalid custom URL is
+ * refused and re-asked, and an empty/abort answer leaves MCP unconfigured
+ * (the current default mode is kept, but never presented as chosen).
+ */
+async function resolveMcpChoice(
+	options: OnboardOptions,
+	deps: OnboardDeps,
+): Promise<{ options: OnboardOptions; unconfigured: boolean }> {
+	const ask = deps.ask;
+	if (options.nonInteractive || ask === undefined || options.mcpModeProvided)
+		return { options, unconfigured: false };
+	for (;;) {
+		const choiceRaw = await ask(
+			`MCP target: remote (hosted ${DEFAULT_REMOTE_URL}), local (stdio), or custom (your own URL)? [remote/local/custom] `,
+		);
+		if (choiceRaw === undefined || choiceRaw.trim() === "") return { options, unconfigured: true };
+		const choice = choiceRaw.trim().toLowerCase();
+		let mode: McpMode;
+		let url: string | undefined;
+		if (choice === "remote" || choice === "r") {
+			mode = "remote";
+			url = options.mcpUrl ?? DEFAULT_REMOTE_URL;
+		} else if (choice === "local" || choice === "l") {
+			mode = "local";
+			url = undefined;
+		} else if (choice === "custom" || choice === "c") {
+			mode = "remote";
+			let prompt = "MCP URL: ";
+			for (;;) {
+				const urlRaw = await ask(prompt);
+				if (urlRaw === undefined || urlRaw.trim() === "") return { options, unconfigured: true };
+				try {
+					url = validateRemoteUrl(urlRaw);
+					break;
+				} catch (error) {
+					prompt = `${error instanceof Error ? error.message : String(error)} - try again, MCP URL: `;
+				}
+			}
+		} else {
+			continue;
+		}
+		const target = mode === "local" ? "local (stdio)" : `remote (${url ?? DEFAULT_REMOTE_URL})`;
+		const confirmRaw = await ask(`Use MCP ${target}? [y/N] `);
+		if (confirmRaw === undefined || confirmRaw.trim() === "")
+			return { options, unconfigured: true };
+		const confirm = confirmRaw.trim().toLowerCase();
+		if (confirm === "y" || confirm === "yes")
+			return {
+				options: { ...options, mcpMode: mode, mcpUrl: url, mcpModeProvided: true },
+				unconfigured: false,
+			};
+		// "no" (and any other non-empty answer) re-asks the choice.
+	}
+}
+
+/**
  * The features step: persists the selected tracking/reviewer/mcp/agents
  * choices into the user config before any credential work reads them back.
  */
@@ -305,11 +393,17 @@ async function applyFeatures(
 	deps: OnboardDeps,
 	options: OnboardOptions,
 	agents: readonly string[],
+	mcpUnconfigured = false,
 ): Promise<StepReport> {
 	const selection: FeatureSelection = {
 		trackEnabled: !options.skipTracking,
 		reviewer: options.reviewer,
 		mcpMode: options.mcpMode,
+		mcpUrl: mcpUnconfigured
+			? undefined
+			: options.mcpMode === "remote"
+				? (options.mcpUrl ?? DEFAULT_REMOTE_URL)
+				: undefined,
 		agents,
 	};
 	try {
@@ -323,11 +417,16 @@ async function applyFeatures(
 			detail: `could not record feature choices: ${error instanceof Error ? error.message : String(error)}`,
 		};
 	}
+	const mcpDetail = mcpUnconfigured
+		? `mcp unconfigured - no MCP choice confirmed (default mode ${selection.mcpMode} kept, not chosen)`
+		: selection.mcpMode === "local"
+			? "mcp mode local (stdio)"
+			: `mcp mode remote (${selection.mcpUrl ?? DEFAULT_REMOTE_URL})`;
 	return {
 		step: "features",
 		ok: true,
 		skipped: false,
-		detail: `tracking ${selection.trackEnabled ? "on" : "off"}; reviewer ${selection.reviewer}; mcp mode ${selection.mcpMode}; agents ${agents.length > 0 ? agents.join(", ") : "none"} - recorded in user config`,
+		detail: `tracking ${selection.trackEnabled ? "on" : "off"}; reviewer ${selection.reviewer}; ${mcpDetail}; agents ${agents.length > 0 ? agents.join(", ") : "none"} - recorded in user config`,
 	};
 }
 
@@ -627,7 +726,7 @@ export interface OnboardResult {
 	green: boolean;
 }
 
-function renderReport(report: StepReport): string {
+export function renderReport(report: StepReport): string {
 	const mark = report.ok ? (report.skipped ? "SKIP" : "OK") : "FAIL";
 	return `[${mark}] ${report.step}: ${report.detail}`;
 }
@@ -656,7 +755,8 @@ export async function onboard(options: OnboardOptions, deps: OnboardDeps): Promi
 		agentInfos = [];
 	}
 	const agents = selectedAgents(options, agentInfos);
-	reports.push(await applyFeatures(deps, options, agents));
+	const mcpChoice = await resolveMcpChoice(options, deps);
+	reports.push(await applyFeatures(deps, mcpChoice.options, agents, mcpChoice.unconfigured));
 	if (options.skipAuth) {
 		reports.push({ step: "auth", ok: true, skipped: true, detail: "skipped by --skip-auth" });
 	} else {
@@ -765,9 +865,31 @@ function defaultReadConfig(env: Record<string, string | undefined>): ConfigSnaps
 				: "greptile",
 		mcpMode:
 			typeof asRecord(raw.mcp).mode === "string" ? (asRecord(raw.mcp).mode as string) : "remote",
+		mcpUrl: typeof asRecord(raw.mcp).url === "string" ? (asRecord(raw.mcp).url as string) : "",
 		agents: Array.isArray(agentsRaw)
 			? agentsRaw.filter((agent): agent is string => typeof agent === "string")
 			: [],
+	};
+}
+
+/** The real deps `main` and `bin/ultrathink install` share: same store, CLI and config readers as the standalone script. */
+export function defaultOnboardDeps(
+	repoRoot: string,
+	env: Record<string, string | undefined>,
+	nonInteractive: boolean,
+): OnboardDeps {
+	return {
+		repoRoot,
+		env,
+		run: undefined,
+		authStatus: () => authStatusList({ storePath: storePath(env) }),
+		checkProvider: (id) => checkOne(id, { storePath: storePath(env) }),
+		readConfig: () => defaultReadConfig(env),
+		runMcp: (args) => defaultRunMcp(repoRoot, args),
+		ask: nonInteractive ? undefined : defaultAsk,
+		writeFeatures: undefined,
+		listAgents: undefined,
+		runAgentInstall: undefined,
 	};
 }
 
@@ -780,19 +902,7 @@ async function main(): Promise<void> {
 	}
 	const repoRoot = join(import.meta.dir, "..");
 	const nonInteractive = parsed.nonInteractive || !process.stdin.isTTY;
-	const deps: OnboardDeps = {
-		repoRoot,
-		env: process.env,
-		run: undefined,
-		authStatus: () => authStatusList({ storePath: storePath() }),
-		checkProvider: (id) => checkOne(id, { storePath: storePath() }),
-		readConfig: () => defaultReadConfig(process.env),
-		runMcp: (args) => defaultRunMcp(repoRoot, args),
-		ask: nonInteractive ? undefined : defaultAsk,
-		writeFeatures: undefined,
-		listAgents: undefined,
-		runAgentInstall: undefined,
-	};
+	const deps = defaultOnboardDeps(repoRoot, process.env, nonInteractive);
 	const options: OnboardOptions = { ...parsed, nonInteractive };
 	const result = await onboard(options, deps);
 	for (const report of result.reports) console.log(renderReport(report));

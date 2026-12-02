@@ -5,7 +5,15 @@
  * and the control actions behind the hooks, `bin/ultrathink`, and `hooks/uplift.ts --ctl`.
  * Control state lives in the host state dir, so each host toggles independently.
  */
+import { join } from "node:path";
 import { claudeConfigPaths, loadConfig, type UltrathinkConfig } from "../config.ts";
+import {
+	defaultOnboardDeps,
+	defaultOptions as onboardDefaultOptions,
+	onboard,
+	renderReport,
+	renderVerify,
+} from "../../scripts/onboard.ts";
 import { displayId, formatModelSelection, OPAQUE_MODEL } from "../claude/output.ts";
 import { LockTimeoutError, type LockOptions } from "../claude/atomic.ts";
 import { runSkillsPrompt } from "../claude/hook.ts";
@@ -71,9 +79,8 @@ export interface UltrathinkCommand {
 
 const USAGE = [
 	"Usage: ultrathink <command>",
+	"  install [onboard flags]  first-run install: setup, optional logins, MCP choice (same flags as scripts/onboard.ts)",
 	"  status                 planning, tracking and engine state",
-	"  off | on               planning off/on for this host until changed",
-	"  skip                   do not plan the next message",
 	"  track off|on|status    keep planning; stop/start creating Linear/Notion rows",
 	"  last                   the last uplifted spec",
 	"  think on|off|last      Graph of Thought",
@@ -579,6 +586,45 @@ export async function runGrokCommand(
 }
 
 /** `ULTRATHINK_PRUNE_NOW_MS`: a fixed epoch-ms clock for `prune` (tests); unset or not an integer means the wall clock. */
+/**
+ * `install` with the caller's raw args: runs the onboarding chain from
+ * scripts/onboard.ts (install check → setup → features/MCP choice → optional
+ * logins → agents → verify). Exit 0 only when verify is green, 1 otherwise,
+ * 2 on a usage error. The `chain` seam exists for tests. Never throws.
+ */
+export async function runInstallCommand(
+	args: readonly string[],
+	input: {
+		env?: Record<string, string | undefined>;
+		isTTY?: boolean;
+		chain?: (argv: readonly string[]) => Promise<{ code: number; text: string }>;
+	} = {},
+): Promise<{ code: number; text: string }> {
+	try {
+		if (input.chain) return await input.chain(args);
+		const parsed = onboardDefaultOptions(args);
+		if (typeof parsed === "string") return { code: 2, text: parsed };
+		const repoRoot = join(import.meta.dir, "..", "..");
+		const env = input.env ?? process.env;
+		const nonInteractive = parsed.nonInteractive || !(input.isTTY ?? process.stdin.isTTY);
+		const deps = defaultOnboardDeps(repoRoot, env, nonInteractive);
+		const result = await onboard({ ...parsed, nonInteractive }, deps);
+		const lines = [
+			...result.reports.map((report) => renderReport(report)),
+			...renderVerify(result.verifyPieces),
+			result.green
+				? "onboard: green - every piece is in place"
+				: "onboard: some pieces are missing - see SKIP/missing lines above",
+		];
+		return { code: result.green ? 0 : 1, text: lines.join("\n") };
+	} catch (error) {
+		return {
+			code: 1,
+			text: `ultrathink: install: ${redactSecrets(error instanceof Error ? error.message : String(error))}`,
+		};
+	}
+}
+
 function pruneClock(env: Record<string, string | undefined>): (() => number) | undefined {
 	const raw = env.ULTRATHINK_PRUNE_NOW_MS?.trim();
 	if (raw === undefined || !/^\d+$/.test(raw)) return undefined;
@@ -589,7 +635,7 @@ function pruneClock(env: Record<string, string | undefined>): (() => number) | u
 }
 
 // `bin/ultrathink <verb> [args…]`: the host state dir comes from ULTRATHINK_HOST, else the detected host.
-// `decisions`, `hindsight`, `ragflow`, `teach`, `doctor`, `stack`, `prune` and `grok login|check` bypass runControl, which lower-cases its args (probe takes a file path; login takes a directory; check takes a model id) and returns no exit code.
+// `install`, `decisions`, `hindsight`, `ragflow`, `teach`, `doctor`, `stack`, `prune` and `grok login|check` bypass runControl, which lower-cases its args (probe takes a file path; login takes a directory; check takes a model id) and returns no exit code.
 if (import.meta.main) {
 	const argv = process.argv.slice(2);
 	// `--pstack-required` is the CLI alias for ULTRATHINK_PSTACK_STRICT=1 (OQ1):
@@ -597,30 +643,32 @@ if (import.meta.main) {
 	if (argv.includes("--pstack-required")) process.env.ULTRATHINK_PSTACK_STRICT = "1";
 	const service = argv[0]?.trim().toLowerCase();
 	const command =
-		service === "decisions"
-			? runDecisionsCommand(argv.slice(1), { cwd: process.cwd(), stateDir: resolveStateDir() })
-			: service === "hindsight"
-				? runHindsightCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
-				: service === "ragflow"
-					? runRagflowCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
-					: service === "teach"
-						? runTeachCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
-						: service === "doctor"
-							? runDoctorCommand(argv.slice(1)).then(({ output, exitCode }) => ({
-									code: exitCode,
-									text: output,
-								}))
-							: service === "stack"
-								? dispatchStack(argv.slice(1), { cwd: process.cwd(), env: process.env })
-								: service === "prune"
-									? runPruneCommand(argv.slice(1), {
-											cwd: process.cwd(),
-											env: process.env,
-											now: pruneClock(process.env),
-										}).then(({ output, exitCode }) => ({ code: exitCode, text: output }))
-									: service === "grok" && isGrokLaneVerb(argv[1])
-										? runGrokCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
-										: undefined;
+		service === "install"
+			? runInstallCommand(argv.slice(1))
+			: service === "decisions"
+				? runDecisionsCommand(argv.slice(1), { cwd: process.cwd(), stateDir: resolveStateDir() })
+				: service === "hindsight"
+					? runHindsightCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
+					: service === "ragflow"
+						? runRagflowCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
+						: service === "teach"
+							? runTeachCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
+							: service === "doctor"
+								? runDoctorCommand(argv.slice(1)).then(({ output, exitCode }) => ({
+										code: exitCode,
+										text: output,
+									}))
+								: service === "stack"
+									? dispatchStack(argv.slice(1), { cwd: process.cwd(), env: process.env })
+									: service === "prune"
+										? runPruneCommand(argv.slice(1), {
+												cwd: process.cwd(),
+												env: process.env,
+												now: pruneClock(process.env),
+											}).then(({ output, exitCode }) => ({ code: exitCode, text: output }))
+										: service === "grok" && isGrokLaneVerb(argv[1])
+											? runGrokCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
+											: undefined;
 	if (command) {
 		command.then(({ code, text }) => {
 			process.stdout.write(`${text}\n`, () => process.exit(code));
