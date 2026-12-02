@@ -14,11 +14,7 @@ import {
 	withFsmOwnership,
 	WORKTREE_SESSIONS_FILENAME,
 } from "./worktree-fsm-coord.ts";
-import {
-	acquireWorktreeLock,
-	releaseWorktreeLock,
-	worktreeLockPath,
-} from "./worktree-lock.ts";
+import { acquireWorktreeLock, releaseWorktreeLock, worktreeLockPath } from "./worktree-lock.ts";
 
 /** Fresh scratch worktree; removed after each test. */
 function scratchWorktree(): { dir: string; cleanup: () => void } {
@@ -108,10 +104,8 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 			});
 			expect(election.status).toBe("owner");
 			expect(
-				unregisterSession(
-					{ worktreeDir: a.dir, runtimeId: "run-1", owner: "owner-a" },
-					opts(),
-				).status,
+				unregisterSession({ worktreeDir: a.dir, runtimeId: "run-1", owner: "owner-a" }, opts())
+					.status,
 			).toBe("released");
 			expect(existsSync(worktreeLockPath(a.dir))).toBe(false);
 		} finally {
@@ -446,14 +440,24 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 				await sleep(200);
 				attempts.push(
 					registerSession(
-						{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a2"), runtimeId: "run-1", owner: "owner-b" },
+						{
+							worktreeDir: a.dir,
+							stateDir: join(a.dir, "s-a2"),
+							runtimeId: "run-1",
+							owner: "owner-b",
+						},
 						base,
 					).status,
 				);
 				attempts.push(
 					(
 						await withFsmOwnership(
-							{ worktreeDir: b.dir, stateDir: join(b.dir, "s-b"), runtimeId: "run-1", owner: "owner-b" },
+							{
+								worktreeDir: b.dir,
+								stateDir: join(b.dir, "s-b"),
+								runtimeId: "run-1",
+								owner: "owner-b",
+							},
 							() => "should-not-run",
 							base,
 						)
@@ -471,7 +475,12 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			// After release the slot is free for the next owner.
 			expect(
 				registerSession(
-					{ worktreeDir: b.dir, stateDir: join(b.dir, "s-b"), runtimeId: "run-1", owner: "owner-b" },
+					{
+						worktreeDir: b.dir,
+						stateDir: join(b.dir, "s-b"),
+						runtimeId: "run-1",
+						owner: "owner-b",
+					},
 					base,
 				).status,
 			).toBe("owner");
@@ -495,7 +504,12 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			const live = { registryPath: reg.path, staleMs: 5_000, now: clock, isAlive: () => true };
 			expect(
 				registerSession(
-					{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
+					{
+						worktreeDir: a.dir,
+						stateDir: join(a.dir, "s-a"),
+						runtimeId: "run-1",
+						owner: "owner-a",
+					},
 					{ ...live, pid: 100 },
 				).status,
 			).toBe("owner");
@@ -513,14 +527,24 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			// slot frees only once the guard beat is past the stale bound.
 			expect(
 				registerSession(
-					{ worktreeDir: c.dir, stateDir: join(c.dir, "s-c"), runtimeId: "run-2", owner: "owner-c" },
+					{
+						worktreeDir: c.dir,
+						stateDir: join(c.dir, "s-c"),
+						runtimeId: "run-2",
+						owner: "owner-c",
+					},
 					{ ...live, pid: 300 },
 				).status,
 			).toBe("owner");
 			now += 4_999;
 			expect(
 				registerSession(
-					{ worktreeDir: d.dir, stateDir: join(d.dir, "s-d"), runtimeId: "run-2", owner: "owner-d" },
+					{
+						worktreeDir: d.dir,
+						stateDir: join(d.dir, "s-d"),
+						runtimeId: "run-2",
+						owner: "owner-d",
+					},
 					{ ...live, pid: 400 },
 				).status,
 			).toBe("parked");
