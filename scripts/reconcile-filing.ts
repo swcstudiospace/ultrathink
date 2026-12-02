@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * scripts/reconcile-filing.ts — files a non-empty nightly reconcile report
+ * scripts/reconcile-filing.ts - files a non-empty nightly reconcile report
  * as exactly ONE Linear issue (SPE-42725). The pure core
  * (`fileReconcileIssue`) takes an injected Linear `ToolCaller`, so tests
  * drive it with a mocked client: empty drift makes zero calls, non-empty

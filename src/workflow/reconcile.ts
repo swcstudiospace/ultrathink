@@ -16,7 +16,7 @@ import { join, resolve } from "node:path";
  * truth) against the views that mirror it, and reports drift as data.
  *
  * The reconciler NEVER writes to any view. It receives already-fetched,
- * plain-data snapshots — callers fetch through the tracking-gateway read
+ * plain-data snapshots - callers fetch through the tracking-gateway read
  * paths; no live tool calls happen inside. Repair is a separate, human-in-
  * the-loop action and is out of scope here (see RECONCILE_HELP).
  */
@@ -29,7 +29,7 @@ export type DriftField = "checksum" | "transitionSeq" | "status";
 
 /**
  * One attributed drift: which loop, which view, which field, and the two
- * disagreeing values. Values are ids and enum spellings ONLY — never titles,
+ * disagreeing values. Values are ids and enum spellings ONLY - never titles,
  * bodies, prompts, or any other secret-bearing text.
  */
 export interface DriftFinding {
@@ -59,7 +59,7 @@ export interface ObservedStatus {
 /**
  * Injected plain-data snapshots. Every view is optional: an absent view was
  * not observed (provider unconfigured, row missing) and is skipped, never
- * reported — absence is not drift.
+ * reported - absence is not drift.
  */
 export interface ReconcileViews {
 	projection?: ObservedProjection;
@@ -208,7 +208,7 @@ export function formatDriftReport(report: ReconcileReport): string {
  */
 export const RECONCILE_HELP = [
 	"reconcile (read-only): compares the FSM record against its projection, Linear, and Notion views.",
-	"Never writes to any view. Findings carry ids and enum values only — no titles, bodies, or prompts.",
+	"Never writes to any view. Findings carry ids and enum values only - no titles, bodies, or prompts.",
 	"Repair is a separate human-in-the-loop action and is out of scope here; file or fix drift by hand.",
 	"Empty drift is silent (no issue); non-empty drift is reported once with counts by view and field.",
 ].join("\n");
@@ -220,7 +220,7 @@ export const RECONCILE_HELP = [
 // clients the tracking gateway uses (Linear `list_issues`, Notion
 // `notion-query-data-sources`), and that persists the latest report next to
 // the loop records so a restarted process can re-register it. A provider
-// with no usable credential/config is skipped with a named reason — its
+// with no usable credential/config is skipped with a named reason - its
 // views are simply absent, which the pure core never reports as drift.
 
 /** A tracker client for live reads; real MCP clients also carry `close`. */
@@ -303,7 +303,7 @@ function shortReason(error: unknown): string {
  * injected tracker clients. The lookup key is the loop's `graphId` (the id
  * tracker rows are stamped with) or, absent one, its runtime id. A row with
  * no readable status, a missing row, a failed read, or an unconfigured
- * provider leaves that view absent — never a fabricated finding.
+ * provider leaves that view absent - never a fabricated finding.
  */
 export async function fetchLiveViews(
 	records: ReadonlyArray<PhaseLoopState>,
