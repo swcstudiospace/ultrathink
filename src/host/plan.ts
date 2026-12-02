@@ -18,6 +18,7 @@ import {
 	newTurnSessionId,
 	type ControlState,
 	readControl,
+	readSession,
 	readSkipOnceStamp,
 	sessionPath,
 	type SkipOnceStamp,
@@ -51,6 +52,7 @@ import type { HostId } from "./types.ts";
 import type { UpliftState } from "../types.ts";
 import { isAbortError } from "../shared.ts";
 import { buildPlanView, type PlanView } from "./view.ts";
+import { isCorrelationId, mintCorrelationId } from "../workflow/correlation.ts";
 
 export interface PlanRequest {
 	host?: HostId;
@@ -75,6 +77,8 @@ export interface PlanResponse {
 	graphId?: string;
 	skipped?: string;
 	carrierPath?: string;
+	/** Graph-level correlation id of this uplift (ADR-0018), minted once per session and reused by later prompts; absent on skips. */
+	correlationId?: string;
 	summary?: string;
 	/** Display-only projection for host UIs; the model reads `context`. */
 	view?: PlanView;
@@ -106,7 +110,7 @@ export interface PlanOptions {
 	/** Test seam for the hook-side tracker; defaults to `createGatewayTracker`. `deps.log` receives credential and setup errors. */
 	createTracker?: (
 		config: UltrathinkConfig,
-		deps?: { log?: (message: string) => void },
+		deps?: { log?: (message: string) => void; correlationId?: string },
 	) => Tracker | undefined;
 	/** Test seam for the Sub-Issue closeout (see HookDeps); defaults to the gateway closer bound to the credentialed tracker callers. */
 	closeSubIssue?: HookDeps["closeSubIssue"];
@@ -249,6 +253,7 @@ function buildHookDeps(turn: {
 	stateDir: string;
 	armedSkip: SkipOnceStamp | false;
 	options: PlanOptions;
+	correlationId: string;
 }): HookDeps {
 	const { host, env, config, control, engine, resolution, stateDir, armedSkip, options } = turn;
 	const log = debugLog(env);
@@ -313,8 +318,12 @@ function buildHookDeps(turn: {
 		// On Hermes the kickoff skill creates rows through `track complete`, so an abandoned or killed hook never leaves orphan rows.
 		track:
 			host !== "hermes" && trackingEnabled(config, control, env)
-				? (options.createTracker ?? createGatewayTracker)(config, { log })
+				? (options.createTracker ?? createGatewayTracker)(config, {
+						log,
+						correlationId: turn.correlationId,
+					})
 				: undefined,
+		correlationId: turn.correlationId,
 		...(closeSubIssue ? { closeSubIssue } : {}),
 		trackingOff: trackingOff(config, control),
 		trackCommand: trackCommand(),
@@ -341,6 +350,7 @@ function projectPlanResponse(
 	result: PromptSubmitResult & { output: NonNullable<PromptSubmitResult["output"]> },
 	resolution: ModelResolution,
 	started: number,
+	correlationId: string,
 ): PlanResponse {
 	const context = result.output.hookSpecificOutput.additionalContext;
 	const specPath = sessionPath(stateDir, sessionId).replace(/\.json$/, ".xml");
@@ -366,6 +376,7 @@ function projectPlanResponse(
 		statePath,
 		graphId,
 		carrierPath: carrier,
+		correlationId,
 		summary: result.output.systemMessage,
 		modelResolution: resolution,
 		...(result.record
@@ -506,6 +517,16 @@ async function planPromptTurn(
 				summary: engine.notice ?? `Prompt Uplift skipped · ${resolution.label}`,
 			};
 		if (options.signal?.aborted) return skip("aborted", resolution);
+		// Mint exactly once per session uplift (ADR-0018): a session that already carries an id reuses it, so a second prompt or a regeneration never remints.
+		const priorCorrelationId = (() => {
+			try {
+				const prior = readSession(stateDir, sessionId)?.correlationId;
+				return isCorrelationId(prior) ? prior : undefined;
+			} catch {
+				return undefined;
+			}
+		})();
+		const correlationId = priorCorrelationId ?? mintCorrelationId();
 		const result = await runPromptSubmit(
 			{
 				session_id: sessionId,
@@ -524,6 +545,7 @@ async function planPromptTurn(
 				stateDir,
 				armedSkip: armedRead ?? false,
 				options,
+				correlationId,
 			}),
 		);
 		// A flight cancelled once its plan was built delivers nothing: no carrier, no context.
@@ -540,6 +562,7 @@ async function planPromptTurn(
 			{ ...result, output: result.output },
 			resolution,
 			started,
+			correlationId,
 		);
 	} catch (error) {
 		// Provider cancellation need not abort the caller's signal. Preserve it here with only the safe selection record.

@@ -16,6 +16,7 @@ import {
 	defaultStateDir,
 	hostSessionId,
 	readControl,
+	readSession,
 	readSkipOnce,
 	sessionPath,
 } from "../src/claude/state.ts";
@@ -37,6 +38,7 @@ import { detectHost } from "../src/host/detect.ts";
 import { selectEngine } from "../src/host/engine.ts";
 import { createGatewayTracker, trackCommand } from "../src/track/gateway.ts";
 import { isSubagentEnvelope, parseEnvelope } from "../src/host/envelope.ts";
+import { isCorrelationId, mintCorrelationId } from "../src/workflow/correlation.ts";
 
 function log(message: string): void {
 	if (process.env.ULTRATHINK_DEBUG === "1") process.stderr.write(`[ultrathink] ${message}\n`);
@@ -207,6 +209,17 @@ async function main(): Promise<void> {
 			await emit(JSON.stringify({ systemMessage: engine.notice ?? engine.skipped }));
 		return;
 	}
+	// Mint exactly once per session uplift (ADR-0018): reuse the id the session record already carries, never remint.
+	const priorCorrelationId = (() => {
+		try {
+			const prior =
+				hookSession !== undefined ? readSession(stateDir, hookSession)?.correlationId : undefined;
+			return isCorrelationId(prior) ? prior : undefined;
+		} catch {
+			return undefined;
+		}
+	})();
+	const correlationId = priorCorrelationId ?? mintCorrelationId();
 
 	const result = await runPromptSubmit(input, {
 		config,
@@ -222,7 +235,10 @@ async function main(): Promise<void> {
 		surface: host,
 		conversation: recentConversationFromTranscript,
 		log,
-		track: trackingEnabled(config, state) ? createGatewayTracker(config, { log }) : undefined,
+		track: trackingEnabled(config, state)
+			? createGatewayTracker(config, { log, correlationId })
+			: undefined,
+		correlationId,
 		trackingOff: trackingOff(config, state),
 		trackCommand: trackCommand(),
 	});

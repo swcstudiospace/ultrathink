@@ -49,6 +49,7 @@ import { resolveBranch, resolveRepoSlug } from "../track/git.ts";
 import { buildTrackPlan } from "../track/plan.ts";
 import type { CloseSubIssueInput, SubIssueCloseoutOutcome, Tracker } from "../track/gateway.ts";
 import { stepKey } from "../track/create.ts";
+import { isCorrelationId } from "../workflow/correlation.ts";
 import { injectTrackingXml } from "../track/render.ts";
 import { syncTodos } from "../track/sync-todos.ts";
 import {
@@ -228,6 +229,8 @@ export interface HookDeps {
 	log?: (message: string) => void;
 	/** Creates tracker rows through the MCP gateway before the prompt goes out; fail-open. */
 	track?: Tracker;
+	/** Graph-level correlation id for this uplift (ADR-0018), minted once per session by the entry; stamped on the record. Malformed values are ignored. */
+	correlationId?: string;
 	/**
 	 * Sub-Issue closeout seam (SPE-35425): a finished Sub Issue closes through this host-bound
 	 * `createSubIssueCloser` from the gateway — plan gates first, then its Linear sub-issue to Done and its
@@ -2116,6 +2119,7 @@ export async function runPromptSubmit(
 			clarifications,
 			plan,
 			tracking: refs,
+			...(isCorrelationId(deps.correlationId) ? { correlationId: deps.correlationId } : {}),
 			...(skill
 				? {
 						skill: {
