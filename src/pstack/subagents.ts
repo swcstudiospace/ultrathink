@@ -16,6 +16,7 @@ import {
 	resolveWorkbookFile,
 	type StageMapping,
 	type WorkbookFile,
+	type WorkbookSource,
 	type WorkbookSourceDir,
 } from "../cursor/pstack.ts";
 import { resolveVendoredSkillsDir } from "../swarm/pool.ts";
@@ -235,29 +236,65 @@ export function resolveSubagentFleet(input: {
 export function renderSubagentRoster(fleet: SubagentFleet, cap = 4000): string | null {
 	try {
 		if (!fleet.ok) return null;
+		// Cap budget: `cap` is a hard ceiling, never raised to fit prose. The roster
+		// stays under it by factoring each source's absolute root onto one
+		// "Workbook roots" line and listing every workbook as a relative path under
+		// its source root, instead of repeating a long absolute path (plus purpose
+		// prose) on every line. Over-cap still fails open with null.
+		const roots = new Map<WorkbookSource, string>();
+		const display = (file: WorkbookFile, relativePath: string): string => {
+			const suffix = `/${relativePath}`;
+			if (!relativePath || !file.path.endsWith(suffix)) return file.path;
+			const root = file.path.slice(0, -suffix.length);
+			if (!roots.has(file.source)) roots.set(file.source, root);
+			return roots.get(file.source) === root ? relativePath : file.path;
+		};
+		const frame = fleet.frame.map((file, index) => ({
+			file,
+			shown: display(file, FRAME_FILES[index] ?? ""),
+		}));
+		const skills = fleet.skills.map((skill) => ({
+			skill,
+			shown: display(skill.workbook, join(skill.name, "SKILL.md")),
+		}));
+		const playbooks = fleet.playbooks.map((route) => ({
+			route,
+			shown: display(route.workbook, join("poteto-mode", "playbooks", `${route.title}.md`)),
+		}));
+		const principles = fleet.principles.map((principle) => ({
+			principle,
+			shown: display(principle.workbook, join(principle.skillName, "SKILL.md")),
+		}));
 		const lines = ["## PSTACK subagent fleet", "## Required workbooks"];
-		lines.push(
-			"Read first: before any other work, read every workbook file listed for your stage, in the order listed; if any is unreadable, stop and report it \u2014 never improvise a substitute.",
-		);
-		for (const file of fleet.frame) {
-			lines.push(`- [frame] ${file.path} (source: ${file.source})`);
-		}
-		lines.push(
-			`- poteto-mode \u2014 read ${fleet.potetoModePath} first \u2014 the poteto command auto-selects the playbook for each phase`,
-		);
-		for (const skill of fleet.skills) {
+		if (roots.size > 0) {
 			lines.push(
-				`- [${skill.stage}] ${skill.name} \u2014 read ${skill.workbook.path} (source: ${skill.workbook.source}) \u2014 ${skill.purpose} \u2014 one subagent per unit`,
+				`Workbook roots: ${[...roots]
+					.map(([source, root]) => `(${source}) ${root}`)
+					.join("; ")} (join the root for a line's source with its relative path)`,
 			);
 		}
-		for (const route of fleet.playbooks) {
+		lines.push(
+			"Read first: before any other work, read every workbook file listed for your stage, in the order listed; if any is unreadable, stop and report it - never improvise a substitute.",
+		);
+		for (const { file, shown } of frame) {
+			lines.push(`- [frame] ${shown} (source: ${file.source})`);
+		}
+		lines.push(
+			`- poteto-mode - read ${frame[0]?.shown ?? fleet.potetoModePath} first - the poteto command auto-selects the playbook for each phase`,
+		);
+		for (const { skill, shown } of skills) {
 			lines.push(
-				`- [playbook:${route.stage}] playbooks/${route.title}.md \u2014 read ${route.workbook.path} (source: ${route.workbook.source}) \u2014 the unit's subagent follows this playbook`,
+				`- [${skill.stage}] ${skill.name} - read ${shown} (source: ${skill.workbook.source})`,
 			);
 		}
-		for (const principle of fleet.principles) {
+		for (const { route, shown } of playbooks) {
 			lines.push(
-				`- [principle] ${principle.skillName} \u2014 read ${principle.workbook.path} (source: ${principle.workbook.source})`,
+				`- [playbook:${route.stage}] playbooks/${route.title}.md - read ${shown} (source: ${route.workbook.source})`,
+			);
+		}
+		for (const { principle, shown } of principles) {
+			lines.push(
+				`- [principle] ${principle.skillName} - read ${shown} (source: ${principle.workbook.source})`,
 			);
 		}
 		lines.push(
