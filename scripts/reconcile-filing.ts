@@ -7,20 +7,98 @@
  * drive it with a mocked client: empty drift makes zero calls, non-empty
  * drift makes exactly one `save_issue` call, and a missing caller files
  * nothing with a named reason. The CLI main builds the production caller
- * through the credentialed MCP client (`src/mcp`) and the configured
- * Linear team (`src/config`), mirroring the tracking gateway.
+ * as a Linear GraphQL client keyed by the `LINEAR_API_KEY` environment
+ * variable (see `createLinearGraphQLCaller`); when that key is absent no
+ * caller is built, so the helper files nothing and reports the
+ * no-credential reason. The team comes from `LINEAR_TEAM` or, failing
+ * that, the configured Linear team (`src/config`).
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../src/config.ts";
-import { createMcpClientIfCredentialed } from "../src/mcp/client.ts";
-import { storePath } from "../src/mcp/store.ts";
 import type { ToolCaller } from "../src/track/create.ts";
 import {
 	formatDriftReport,
 	type DriftFinding,
 	type ReconcileReport,
 } from "../src/workflow/reconcile.ts";
+
+/** Linear GraphQL endpoint the production caller posts `issueCreate` to. */
+export const LINEAR_GRAPHQL_URL = "https://api.linear.app/graphql";
+
+const ISSUE_CREATE_MUTATION = `
+mutation IssueCreate($input: IssueCreateInput!) {
+	issueCreate(input: $input) {
+		success
+		issue {
+			id
+			identifier
+			title
+		}
+	}
+}`;
+
+/**
+ * Production Linear caller behind the same `ToolCaller` interface the
+ * tests mock: translates the one `save_issue` call into a GraphQL
+ * `issueCreate` mutation whose `teamId`, `title`, and body (`description`)
+ * come from the drift report filing. The API key is sent verbatim as the
+ * `Authorization` header (Linear's personal-API-key scheme) and is never
+ * included in errors. Transport/GraphQL failures throw so the workflow
+ * step fails loudly instead of pretending an issue exists.
+ */
+export function createLinearGraphQLCaller(
+	apiKey: string,
+	fetchFn: typeof fetch = fetch,
+): ToolCaller {
+	return {
+		call: async (name, args) => {
+			if (name !== "save_issue") throw new Error(`linear GraphQL caller: unsupported tool ${name}`);
+			const team = typeof args.team === "string" ? args.team : "";
+			const response = await fetchFn(LINEAR_GRAPHQL_URL, {
+				body: JSON.stringify({
+					query: ISSUE_CREATE_MUTATION,
+					variables: {
+						input: {
+							...(team !== "" ? { teamId: team } : {}),
+							description: String(args.description ?? ""),
+							title: String(args.title ?? ""),
+						},
+					},
+				}),
+				headers: {
+					Authorization: apiKey,
+					"Content-Type": "application/json",
+				},
+				method: "POST",
+			});
+			const payload = (await response.json().catch(() => null)) as {
+				data?: { issueCreate?: unknown };
+				errors?: Array<{ message?: string }>;
+			} | null;
+			if (!response.ok) throw new Error(`linear issueCreate failed: HTTP ${response.status}`);
+			const errors = payload?.errors ?? [];
+			if (errors.length > 0)
+				throw new Error(
+					`linear issueCreate failed: ${errors.map((e) => e.message ?? "unknown error").join("; ")}`,
+				);
+			return payload?.data?.issueCreate ?? {};
+		},
+	};
+}
+
+/**
+ * Builds the production caller from the environment: returns `undefined`
+ * when `LINEAR_API_KEY` is absent or blank, so `fileReconcileIssue`
+ * files nothing and reports its named no-credential reason.
+ */
+export function createLinearCallerFromEnv(
+	env: Record<string, string | undefined> = process.env,
+	fetchFn: typeof fetch = fetch,
+): ToolCaller | undefined {
+	const apiKey = env.LINEAR_API_KEY?.trim() ?? "";
+	return apiKey === "" ? undefined : createLinearGraphQLCaller(apiKey, fetchFn);
+}
 
 export interface FileReconcileDeps {
 	linear?: ToolCaller;
@@ -103,20 +181,18 @@ if (import.meta.main) {
 		console.log("reconcile-filing: no drift; no issue filed");
 		process.exit(0);
 	}
-	const config = loadConfig(claudeConfigPaths(process.cwd()));
-	const linear = createMcpClientIfCredentialed("linear", { storePath: storePath() });
-	try {
-		const result = await fileReconcileIssue(report, {
-			...(linear ? { linear } : {}),
-			team: config.linear.team,
-		});
-		if (result.filed) {
-			console.log(`reconcile-filing: filed one Linear issue: ${result.title}`);
-		} else {
-			console.error(`reconcile-filing: ${result.reason}`);
-			process.exit(2);
-		}
-	} finally {
-		linear?.close();
+	const linear = createLinearCallerFromEnv();
+	// LINEAR_TEAM (from workflow vars) wins; otherwise the configured team.
+	const team =
+		process.env.LINEAR_TEAM?.trim() || loadConfig(claudeConfigPaths(process.cwd())).linear.team;
+	const result = await fileReconcileIssue(report, {
+		...(linear ? { linear } : {}),
+		team,
+	});
+	if (result.filed) {
+		console.log(`reconcile-filing: filed one Linear issue: ${result.title}`);
+	} else {
+		console.error(`reconcile-filing: ${result.reason}`);
+		process.exit(2);
 	}
 }

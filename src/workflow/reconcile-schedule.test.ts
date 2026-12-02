@@ -54,18 +54,40 @@ describe("reconcile-schedule workflow", () => {
 		expect(text).toMatch(/ONE Linear issue per night/i);
 	});
 
-	test("least privilege: issues: write only on the reconcile job, no worktree", () => {
+	test("least privilege: no write grants anywhere, no worktree", () => {
 		const { text, data } = loadWorkflow();
-		// Top level stays exactly contents:read; the sole job (whose only
-		// write is the filing step) adds issues:write — GitHub has no
-		// per-step permission grain, so the job is the scoped unit.
+		// Top level and the sole job both stay exactly contents:read;
+		// filing writes to Linear via its API, not GitHub permissions.
 		expect(data.permissions).toEqual({ contents: "read" });
 		const jobs = data.jobs as Record<string, Record<string, unknown>>;
 		expect(Object.keys(jobs)).toEqual(["reconcile"]);
-		expect(jobs.reconcile?.permissions).toEqual({ contents: "read", issues: "write" });
+		expect(jobs.reconcile?.permissions).toEqual({ contents: "read" });
+		for (const job of Object.values(jobs)) {
+			const permissions = (job.permissions ?? {}) as Record<string, string>;
+			expect(Object.values(permissions)).not.toContain("write");
+		}
+		expect(text).not.toContain("issues: write");
+		expect(text).not.toMatch(/:\s*write\b/);
 		expect(text).toContain("persist-credentials: false");
 		expect(text).not.toContain("git worktree add");
 		expect(text).not.toContain("RUNNER_TEMP/trusted-main");
+	});
+
+	test("filing step env carries the Linear key name only, never a value", () => {
+		const { text, data } = loadWorkflow();
+		const jobs = data.jobs as Record<string, Record<string, unknown>>;
+		const steps = jobs.reconcile?.steps as Array<Record<string, unknown>>;
+		const filing = steps.find(
+			(step) => typeof step.name === "string" && step.name.includes("File one Linear issue"),
+		);
+		expect(filing).toBeDefined();
+		// The env references the secret/var by name; no credential value
+		// is ever inlined in the workflow.
+		expect(filing?.env).toEqual({
+			LINEAR_API_KEY: "${{ secrets.LINEAR_API_KEY }}",
+			LINEAR_TEAM: "${{ vars.LINEAR_TEAM }}",
+		});
+		expect(text).not.toMatch(/lin_api_[A-Za-z0-9]/);
 	});
 
 	test("runs the reconcile entry and files drift via the helper, with no filing TODO left", () => {

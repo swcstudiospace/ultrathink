@@ -31,13 +31,11 @@ jobs:
     name: Nightly reconcile
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Least privilege: the top level stays contents: read; `issues: write`
-    # is added only on this job (GitHub's finest permission grain — there
-    # is no per-step permission), whose sole write is the one Linear issue
-    # filed by the filing step below when drift is non-empty.
+    # Least privilege: contents: read only, at both the top and job level;
+    # no GitHub write grants anywhere. Filing writes to Linear through
+    # its API below, not through GitHub permissions.
     permissions:
       contents: read
-      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,9 +93,14 @@ jobs:
           echo "drift=true" >> "$GITHUB_OUTPUT"
           exit 0
 
-      # Filing is the job's only write (hence `issues: write` on this job
-      # only): the helper files exactly ONE Linear issue per run from the
-      # captured report, and files nothing on a clean run.
+      # Filing is the workflow's only write, and it goes to Linear (not
+      # GitHub): the helper files exactly ONE Linear issue per run from the
+      # captured report, and files nothing on a clean run. The Linear API
+      # key comes from secrets; when it is absent the helper files nothing
+      # and reports the no-credential reason.
       - name: File one Linear issue for the drift report
         if: steps.reconcile.outputs.drift == 'true'
+        env:
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          LINEAR_TEAM: ${{ vars.LINEAR_TEAM }}
         run: bun scripts/reconcile-filing.ts --report "$RUNNER_TEMP/reconcile-report.txt"
