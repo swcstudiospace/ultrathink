@@ -231,7 +231,11 @@ describe("live views (gateway-backed fetch)", () => {
 		const linear: ToolCaller = {
 			call: async (name) => {
 				expect(name).toBe("list_issues");
-				return { issues: [{ description: "ultrathink graph graph-live-1 · node n1", state: "In Progress" }] };
+				return {
+					issues: [
+						{ description: "ultrathink graph graph-live-1 · node n1", state: "In Progress" },
+					],
+				};
 			},
 		};
 		const notion: ToolCaller = {
@@ -265,7 +269,9 @@ describe("live views (gateway-backed fetch)", () => {
 			{ reason: "linear: no usable credential (login required)", view: "linear" },
 			{ reason: "notion: no usable credential (login required)", view: "notion" },
 		]);
-		expect(reconcileAll([{ record, views: live.views[record.runtimeId] ?? {} }]).counts.total).toBe(0);
+		expect(reconcileAll([{ record, views: live.views[record.runtimeId] ?? {} }]).counts.total).toBe(
+			0,
+		);
 	});
 
 	test("a failed live read is skipped with its reason, not reported as drift", async () => {
@@ -278,7 +284,9 @@ describe("live views (gateway-backed fetch)", () => {
 		const live = await fetchLiveViews([record], { linear: failing });
 		expect(live.skipped[0]?.view).toBe("linear");
 		expect(live.skipped[0]?.reason).toContain("linear: live read failed");
-		expect(reconcileAll([{ record, views: live.views[record.runtimeId] ?? {} }]).counts.total).toBe(0);
+		expect(reconcileAll([{ record, views: live.views[record.runtimeId] ?? {} }]).counts.total).toBe(
+			0,
+		);
 	});
 });
 
