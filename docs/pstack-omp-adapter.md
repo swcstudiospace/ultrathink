@@ -172,3 +172,11 @@ Rules:
   change: update that test, this section, and the downstream
   extractor at the `assignment_prompt` seam (see Current state)
   together, or the downstream extraction silently drifts.
+- Downstream proof: agent-swarm's `apply_result` refuses an
+  `IN_REVIEW` result for a task with required workbooks unless
+  `result.workbook_digests` maps every required absolute path to
+  the lowercase hex sha256 of the file's current bytes; the
+  verifier recomputes each digest (missing file = `E-DEP`
+  refusal, missing/mismatched digest = `E-CONTRACT` refusal).
+  `FAILED`/`BLOCKED` results need no proof, and the dispatched
+  prompt must never print expected digests.
