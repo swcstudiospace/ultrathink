@@ -317,6 +317,7 @@ describe("strict-blocked path vs fail-open (AC-45 paired with AC-44)", () => {
 				planContext: "PLAN",
 				enabled: true,
 				homeDir: emptyDir,
+				vendoredSkillsDir: emptyVendoredDir,
 				...strict,
 			});
 			expect(record.strict).toBe(true);
@@ -344,6 +345,7 @@ describe("strict-blocked path vs fail-open (AC-45 paired with AC-44)", () => {
 			planContext: "PLAN",
 			enabled: true,
 			homeDir: emptyDir,
+			vendoredSkillsDir: emptyVendoredDir,
 		});
 		expect(record.strict).toBe(false);
 		expect(record.fallback).toBe("vanilla");
