@@ -31,6 +31,13 @@ jobs:
     name: Nightly reconcile
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Least privilege: the top level stays contents: read; `issues: write`
+    # is added only on this job (GitHub's finest permission grain — there
+    # is no per-step permission), whose sole write is the one Linear issue
+    # filed by the filing step below when drift is non-empty.
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,6 +60,7 @@ jobs:
       # Mirrors the projection gate contract (policy/projection-check.ts):
       # 0 clean, 1 needs attention, 2 broken.
       - name: Run read-only reconcile over active loops
+        id: reconcile
         run: |
           set +e
           bun src/workflow/reconcile.ts --all >"$RUNNER_TEMP/reconcile-report.txt" 2>"$RUNNER_TEMP/reconcile-err.txt"
@@ -66,6 +74,7 @@ jobs:
           if [ "$code" -eq 0 ]; then
             # Empty drift = success with no issue. Quiet when healthy.
             echo "reconcile: no drift across active loops — healthy, no issue filed."
+            echo "drift=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ "$code" -ne 1 ]; then
@@ -73,12 +82,7 @@ jobs:
             exit "$code"
           fi
           # Non-empty drift: exactly ONE Linear issue per night, counted by
-          # view/field. No Linear-issue filing helper exists under scripts/,
-          # so this step prints the report and exits 0; wiring the filing is
-          # explicit follow-up.
-          # TODO(reconcile-filing): file the report below as one Linear issue
-          # per night (counts by view/field) once an issue-filing helper lands
-          # in scripts/; that change also needs `issues: write` permission.
+          # view/field, filed by the filing step below.
           echo "reconcile drift by view/field:"
           awk '{print $2" "$3}' "$RUNNER_TEMP/reconcile-report.txt" | sort | uniq -c | sort -rn
           {
@@ -88,5 +92,12 @@ jobs:
             cat "$RUNNER_TEMP/reconcile-report.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "::notice::non-empty drift reported above; no Linear issue filed yet (see TODO)."
+          echo "drift=true" >> "$GITHUB_OUTPUT"
           exit 0
+
+      # Filing is the job's only write (hence `issues: write` on this job
+      # only): the helper files exactly ONE Linear issue per run from the
+      # captured report, and files nothing on a clean run.
+      - name: File one Linear issue for the drift report
+        if: steps.reconcile.outputs.drift == 'true'
+        run: bun scripts/reconcile-filing.ts --report "$RUNNER_TEMP/reconcile-report.txt"
