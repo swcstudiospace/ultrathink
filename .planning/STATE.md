@@ -1,15 +1,15 @@
 ---
 gsd_state_version: "1.0"
-milestone: v1.28
-milestone_name: OpenCode plugin packaging
+milestone: v1.29
+milestone_name: FSM graph-engineering hardening
 status: completed
-last_updated: "2026-12-01T11:20:00.000Z"
-last_activity: 2026-12-01
+last_updated: "2026-12-02T04:00:00.000Z"
+last_activity: 2026-12-02
 progress:
   total_phases: 3
   completed_phases: 3
-  total_plans: 3
-  completed_plans: 3
+  total_plans: 6
+  completed_plans: 6
   percent: 100
 ---
 
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-11-27)
 
 ## Current Position
 
-Phase: 133 complete (milestone closed)
+Phase: 136 complete (milestone closed)
 Plan: -
-Status: Milestone v1.28 completed 2026-12-01 (audit tech_debt, 8/8 requirements); PKG-09 npm publish in progress
-Last activity: 2026-12-01 - Milestone v1.28 closed (PRs #296, #297, #301, audit milestones/v1.28-MILESTONE-AUDIT.md)
+Status: Milestone v1.29 completed 2026-12-02 (audit tech_debt, 8/8 improvements); PKG-09 npm publish blocked on host npm login
+Last activity: 2026-12-02 - Milestone v1.29 closed (PRs #311-316, audit milestones/v1.29-MILESTONE-AUDIT.md)
 
 ## Graph Association (GSD phases to Ultrathink graphId) - Tab6a complete for v1.23
 
