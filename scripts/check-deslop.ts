@@ -198,7 +198,9 @@ if (import.meta.main) {
 	}
 	const addedByFile = parseAddedLines(new TextDecoder().decode(diffProc.stdout));
 	const paths = [...addedByFile.keys()].filter(
-		(p) => !ALLOWLISTED_PATHS.includes(p) && !ALLOWLISTED_PREFIXES.some((prefix) => p.startsWith(prefix)),
+		(p) =>
+			!ALLOWLISTED_PATHS.includes(p) &&
+			!ALLOWLISTED_PREFIXES.some((prefix) => p.startsWith(prefix)),
 	);
 	const files: DeslopFile[] = [];
 	for (const p of paths) {
