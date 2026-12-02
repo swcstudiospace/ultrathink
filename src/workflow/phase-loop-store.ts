@@ -216,7 +216,7 @@ function isHtilEntry(value: unknown): value is HtilEntry {
 		(entry.evidenceId === undefined || typeof entry.evidenceId === "string") &&
 		(entry.decisionId === undefined || typeof entry.decisionId === "string") &&
 		(entry.resolvedBy === undefined || typeof entry.resolvedBy === "string") &&
-		(entry.resolvedAt === undefined || typeof entry.resolvedAt === "string") &&
+		(entry.resolvedAt === undefined || isIsoString(entry.resolvedAt)) &&
 		(entry.afterShip === undefined || entry.afterShip === true) &&
 		(entry.createdAt === undefined || isIsoString(entry.createdAt)) &&
 		(entry.dueAt === undefined || isIsoString(entry.dueAt)) &&
@@ -240,14 +240,24 @@ function isClosedBy(value: unknown): value is ClosedBy {
 	);
 }
 
+const AUDIT_KEYS: Record<string, true> = {
+	id: true,
+	kind: true,
+	result: true,
+	recordedAt: true,
+	evidenceRef: true,
+};
+
 function isAuditRecord(value: unknown): value is AuditRecord {
 	if (typeof value !== "object" || value === null) return false;
 	const audit = value as Record<string, unknown>;
+	if (!Object.keys(audit).every((key) => AUDIT_KEYS[key] === true)) return false;
 	return (
 		typeof audit.id === "string" &&
 		(audit.kind === "audit" || audit.kind === "validation") &&
 		(audit.result === "pass" || audit.result === "fail") &&
-		typeof audit.recordedAt === "string"
+		typeof audit.recordedAt === "string" &&
+		(audit.evidenceRef === undefined || typeof audit.evidenceRef === "string")
 	);
 }
 

@@ -409,6 +409,83 @@ describe("file phase loop store", () => {
 			expect(store.load("claude").status).toBe("quarantined");
 		}
 	});
+	test("a non-string evidenceRef quarantines the record", () => {
+		const store = fileStore(stateDir);
+		const at = "2026-11-17T10:00:00.000Z";
+		const base = { id: "audit-1", kind: "audit", result: "pass", recordedAt: at };
+		const malformed: unknown[] = [
+			{ ...base, evidenceRef: 42 },
+			{ ...base, evidenceRef: null },
+			{ ...base, evidenceRef: { ref: "ev-1" } },
+			{ ...base, evidenceRef: ["ev-1"] },
+			{ ...base, evidenceRef: "ev-1", futureField: true },
+		];
+		for (const audit of malformed) {
+			store.save("claude", STATE);
+			writeFileSync(
+				join(stateDir, nth(recordFiles(), 0)),
+				JSON.stringify({ ...STATE, audits: [audit] }),
+			);
+			expect(store.load("claude").status).toBe("quarantined");
+		}
+	});
+
+	test("a string evidenceRef round trips", () => {
+		const at = "2026-11-17T10:00:00.000Z";
+		const record: PhaseLoopRecord = {
+			...STATE,
+			audits: [{ id: "audit-1", kind: "audit", result: "pass", recordedAt: at, evidenceRef: "ev-1" }],
+		};
+		fileStore(stateDir).save("claude", record);
+		expect(fileStore(stateDir).load("claude")).toEqual({ status: "found", record });
+	});
+
+	test("a non-ISO resolvedAt quarantines the record", () => {
+		const store = fileStore(stateDir);
+		const done = { id: "h1", owner: "alice", state: "done", evidenceId: "e1", resolvedBy: "alice" };
+		const malformed: unknown[] = [
+			{ ...done, resolvedAt: "not-a-date" },
+			{ ...done, resolvedAt: "" },
+			{ ...done, resolvedAt: 123 },
+			{ ...done, resolvedAt: null },
+		];
+		for (const entry of malformed) {
+			store.save("claude", STATE);
+			writeFileSync(
+				join(stateDir, nth(recordFiles(), 0)),
+				JSON.stringify({ ...STATE, humanItems: [entry] }),
+			);
+			expect(store.load("claude").status).toBe("quarantined");
+		}
+	});
+
+	test("valid legacy schemaVersion 1 records still load via the migration path", () => {
+		const at = "2026-11-17T10:00:00.000Z";
+		// Pre-evidenceRef audit (no evidenceRef) and pre-resolvedAt HTIL entry
+		// (no resolvedAt): both optional on legacy records, so they must load.
+		const legacy = {
+			...STATE,
+			schemaVersion: 1 as const,
+			audits: [{ id: "audit-1", kind: "audit" as const, result: "pass" as const, recordedAt: at }],
+			humanItems: [
+				{ id: "h1", owner: "alice", state: "done" as const, evidenceId: "e1" },
+				{
+					id: "h2",
+					owner: "bob",
+					state: "done" as const,
+					evidenceId: "e2",
+					resolvedBy: "bob",
+					resolvedAt: at,
+				},
+			],
+		};
+		fileStore(stateDir).save("claude", STATE);
+		writeFileSync(join(stateDir, nth(recordFiles(), 0)), JSON.stringify(legacy));
+		expect(fileStore(stateDir).load("claude")).toEqual({
+			status: "found",
+			record: { ...legacy, schemaVersion: 2 },
+		});
+	});
 
 	test("P3 transition counters and transition provenance round trip", () => {
 		const at = "2026-11-17T10:00:00.000Z";
