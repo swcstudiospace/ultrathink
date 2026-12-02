@@ -201,7 +201,7 @@ export function gateTransition(
 	}
 	const allowed = nextEvents(state);
 	if ((allowed as readonly string[]).includes(event)) {
-		return { accepted: true, state: carrier, refusals: [] };
+		return { accepted: true, state: carrier, refusals: [], refusalCodes: [] };
 	}
 	if (strict) {
 		throw new InvalidTransitionError(state, event, allowed);
@@ -212,5 +212,6 @@ export function gateTransition(
 		refusals: [
 			`illegal transition [${state}, ${event}]; allowed: ${allowed.join(", ") || "(none)"}`,
 		],
+		refusalCodes: ["GATE_REFUSED"],
 	};
 }

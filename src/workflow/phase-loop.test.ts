@@ -44,7 +44,13 @@ const READY = { completeUpliftCount: 1, unansweredBlockingClarifications: 0 };
 const CONNECTED: RuntimeConnectedCheck = () => true;
 const DISCONNECTED: RuntimeConnectedCheck = () => false;
 const AT = "2026-11-17T10:00:00.000Z";
-const PASSING_AUDIT: AuditRecord = { id: "audit-1", kind: "audit", result: "pass", recordedAt: AT };
+const PASSING_AUDIT: AuditRecord = {
+	id: "audit-1",
+	kind: "audit",
+	result: "pass",
+	recordedAt: AT,
+	evidenceRef: "ev-1",
+};
 const OWNER_OVERRIDE: OverrideDecision = {
 	decisionId: "decision-1",
 	owner: "alice",
@@ -68,8 +74,15 @@ function nth(values: readonly string[], index: number): string {
 	return value;
 }
 
+/** Gate evidence for a phase attempt: Execute names its command, Verify cites its test run. */
+function evidenceFor(phase: PhaseName): Record<string, string> {
+	if (phase === "Execute") return { verificationCommand: "bun test src/workflow" };
+	if (phase === "Verify") return { testRunId: "run-1" };
+	return {};
+}
+
 function through(runtimeId: string, phase: PhaseName) {
-	return attemptPhase(runtimeId, { phase, ...READY }, CONNECTED).state;
+	return attemptPhase(runtimeId, { phase, ...READY, ...evidenceFor(phase) }, CONNECTED).state;
 }
 
 describe("phase loop", () => {
@@ -151,7 +164,11 @@ describe("phase loop", () => {
 		const refused = attemptPhase(runtimeId, { phase: "Execute", ...READY }, DISCONNECTED).state;
 		expect(refused.executeStarts).toBe(0);
 		expect(refused.phaseOrder).toEqual(["Discuss", "Plan"]);
-		const started = attemptPhase(runtimeId, { phase: "Execute", ...READY }, CONNECTED).state;
+		const started = attemptPhase(
+			runtimeId,
+			{ phase: "Execute", ...READY, ...evidenceFor("Execute") },
+			CONNECTED,
+		).state;
 		expect(started.executeStarts).toBe(1);
 		expect(started.phaseOrder).toEqual(["Discuss", "Plan", "Execute"]);
 	});
@@ -216,7 +233,8 @@ describe("phase loop persistence and close gates (LIFE-01, LIFE-02, LIFE-04, LIF
 	}
 
 	function step(runtimeId: string, phase: PhaseName, store: PhaseLoopStore) {
-		return attemptPhase(runtimeId, { phase, ...READY }, CONNECTED, store).state;
+		return attemptPhase(runtimeId, { phase, ...READY, ...evidenceFor(phase) }, CONNECTED, store)
+			.state;
 	}
 
 	/** Returns what `run` threw, or undefined when it did not throw. */
@@ -278,7 +296,12 @@ describe("phase loop persistence and close gates (LIFE-01, LIFE-02, LIFE-04, LIF
 		step("claude", "Discuss", physical);
 		step("claude", "Plan", physical);
 		const { store, saves } = concurrentOnceStore(dir);
-		const result = attemptPhase("claude", { phase: "Execute", ...READY }, CONNECTED, store);
+		const result = attemptPhase(
+			"claude",
+			{ phase: "Execute", ...READY, ...evidenceFor("Execute") },
+			CONNECTED,
+			store,
+		);
 		expect(result).toMatchObject({
 			accepted: false,
 			refusals: ["Execute is not the next phase"],
@@ -1230,13 +1253,21 @@ describe("FSM lifecycle, status, audit trail and cleanup", () => {
 		through(id, "Discuss");
 		through(id, "Plan");
 		open(id, { id: "h1", owner: "alice" });
-		const waiting = attemptPhase(id, { phase: "Execute", ...READY }, CONNECTED).state;
+		const waiting = attemptPhase(
+			id,
+			{ phase: "Execute", ...READY, ...evidenceFor("Execute") },
+			CONNECTED,
+		).state;
 		const status = phaseLoopStatus(waiting);
 		expect(status.lifecycle).toBe("awaiting-decision");
 		expect(status.blocker).toEqual({ id: "h1", owner: "alice" });
 		expect(status.nextEvents).toEqual(["resolve(HTIL)", "escalate(HTIL)"]);
 		resolve(id, "h1", { state: "done", evidenceId: "e1", resolvedBy: "alice", resolvedAt: AT });
-		const after = attemptPhase(id, { phase: "Execute", ...READY }, CONNECTED).state;
+		const after = attemptPhase(
+			id,
+			{ phase: "Execute", ...READY, ...evidenceFor("Execute") },
+			CONNECTED,
+		).state;
 		expect(deriveLifecycle(after)).toBe("executing");
 	});
 
@@ -1393,6 +1424,7 @@ describe("FSM lifecycle, status, audit trail and cleanup", () => {
 				traceId: "trace-1",
 			});
 			expect(refused.accepted).toBe(false);
+			expect(refused.refusalCodes).toEqual(["PHASE_NOT_NEXT"]);
 			const stored = localRecord(dir, "claude");
 			expect(stored?.phaseOrder).toEqual(["Discuss"]);
 			expect(stored?.executeStarts).toBe(0);
@@ -1403,7 +1435,7 @@ describe("FSM lifecycle, status, audit trail and cleanup", () => {
 				seq: 2,
 				source: "omp",
 				traceId: "trace-1",
-				refusalCodes: ["Execute is not the next phase"],
+				refusalCodes: ["PHASE_NOT_NEXT"],
 				refusals: ["Execute is not the next phase"],
 			});
 			expect(stored?.transitionSeq).toBe(2);
@@ -1558,7 +1590,7 @@ describe("FSM lifecycle, status, audit trail and cleanup", () => {
 			const dir = join(root, "state");
 			const store = fileStore(dir);
 			for (const phase of ["Discuss", "Plan", "Execute", "Verify"] as const) {
-				attemptPhase("claude", { phase, ...READY }, CONNECTED, store);
+				attemptPhase("claude", { phase, ...READY, ...evidenceFor(phase) }, CONNECTED, store);
 			}
 			// Guard: not completed yet.
 			const early = (() => {
@@ -1638,7 +1670,7 @@ describe("FSM lifecycle, status, audit trail and cleanup", () => {
 			const dir = join(root, "state");
 			const store = fileStore(dir);
 			for (const phase of ["Discuss", "Plan", "Execute", "Verify"] as const) {
-				attemptPhase("claude", { phase, ...READY }, CONNECTED, store);
+				attemptPhase("claude", { phase, ...READY, ...evidenceFor(phase) }, CONNECTED, store);
 			}
 			recordPassing("claude", store);
 			confirmShip("claude", passing(), CONNECTED, store);
@@ -1724,30 +1756,30 @@ describe("FSM lifecycle, status, audit trail and cleanup", () => {
 		});
 	});
 
-	test("spend at 100% blocks, opens a budget HTIL entry, and owner resolve resumes the loop", () => {
-		const id = "budget-block";
-		const blocked = budgetLedgerFor(id).recordSpend(
-			id,
-			"node-a",
-			{ inputTokens: 1000 },
-			{ tokenLimit: 1000 },
+	test("budget block100 auto-opens its HTIL entry once, gates that node's Execute, and resolve unblocks it", () => {
+		const id = "budget-auto-block";
+		through(id, "Discuss");
+		through(id, "Plan");
+		const ledger = budgetLedgerFor(id);
+		expect(ledger.recordSpend(id, "node-a", { inputTokens: 1000 }, { tokenLimit: 1000 }).kind).toBe(
+			"block100",
 		);
-		expect(blocked.kind).toBe("block100");
-		const row: PhaseLoopState = {
-			runtimeId: id,
-			phaseOrder: ["Discuss"],
-			executeStarts: 0,
-			shipStarts: 0,
-			operatorConfirmations: 0,
-			humanItems: [],
-		};
-		expect(phaseLoopStatus(row).signals.budget).toMatchObject({
-			warned: [],
-			blocked: ["node-a"],
-		});
-		const opened = open(id, { id: "budget:node-a", owner: "operator" });
-		expect(opened.accepted).toBe(true);
-		expect(phaseLoopStatus(opened.state).blocker).toEqual({
+		// A repeat spend stays over budget but the signal (and the entry) fire once.
+		expect(ledger.recordSpend(id, "node-a", { inputTokens: 100 }).kind).toBe("ok");
+		const gated = attemptPhase(
+			id,
+			{ phase: "Execute", ...READY, ...evidenceFor("Execute"), nodeId: "node-a" },
+			CONNECTED,
+		);
+		expect(gated.accepted).toBe(false);
+		expect(gated.refusalCodes).toEqual(["BUDGET_BLOCKED"]);
+		expect(gated.refusals.join(" ")).toContain("budget block");
+		expect(gated.refusals.join(" ")).toContain("budget:node-a");
+		expect(gated.state.executeStarts).toBe(0);
+		expect(gated.state.humanItems.filter((item) => item.id === "budget:node-a")).toEqual([
+			expect.objectContaining({ id: "budget:node-a", owner: "operator", state: "open" }),
+		]);
+		expect(phaseLoopStatus(gated.state).blocker).toEqual({
 			id: "budget:node-a",
 			owner: "operator",
 		});
@@ -1759,9 +1791,15 @@ describe("FSM lifecycle, status, audit trail and cleanup", () => {
 		});
 		expect(resolved.accepted).toBe(true);
 		expect(phaseLoopStatus(resolved.state).blocker).toBeUndefined();
-		expect(attemptPhase(id, { phase: "Discuss", ...READY }, CONNECTED).accepted).toBe(true);
-		// The resolve clears the HTIL blocker, not the spend: the ledger signal stays on.
+		// Resolve does not clear the spend signal; the gate followed the open entry.
 		expect(phaseLoopStatus(resolved.state).signals.budget?.blocked).toEqual(["node-a"]);
+		const unblocked = attemptPhase(
+			id,
+			{ phase: "Execute", ...READY, ...evidenceFor("Execute"), nodeId: "node-a" },
+			CONNECTED,
+		);
+		expect(unblocked.accepted).toBe(true);
+		expect(unblocked.state.executeStarts).toBe(1);
 	});
 
 	test("a recorded fallback surfaces in status without any spend", () => {
@@ -1833,7 +1871,8 @@ describe("override quorum, expiry, and revocation (SPE-39906)", () => {
 	}
 
 	function step(runtimeId: string, phase: PhaseName, store: PhaseLoopStore) {
-		return attemptPhase(runtimeId, { phase, ...READY }, CONNECTED, store).state;
+		return attemptPhase(runtimeId, { phase, ...READY, ...evidenceFor(phase) }, CONNECTED, store)
+			.state;
 	}
 
 	function reachVerify(runtimeId: string, store: PhaseLoopStore): void {

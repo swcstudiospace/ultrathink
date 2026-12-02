@@ -123,17 +123,39 @@ describe("wave 2 gates", () => {
 		expect(closed.state.closedBy).toEqual({ kind: "audit", recordId: "audit-1", recordedAt: AT });
 	});
 
-	test("prove-it-works: a pre-evidence audit close still completes (existing behavior)", () => {
+	test("prove-it-works: a pre-evidence audit close still completes only with the explicit grandfathering escape", () => {
+		// Grandfathering demanded by this pre-evidence legacy behavior: the
+		// escape is explicit and config-free (`allowAbsentEvidenceRef`).
 		const runtimeId = "ship-legacy";
 		reachVerify(runtimeId);
 		expect(recordAudit(runtimeId, auditWith("audit-1")).accepted).toBe(true);
 		const closed = confirmShip(
 			runtimeId,
-			{ afterVerify: true, audit: auditWith("audit-1"), auditId: "audit-1" },
+			{
+				afterVerify: true,
+				audit: auditWith("audit-1"),
+				auditId: "audit-1",
+				allowAbsentEvidenceRef: true,
+			},
 			CONNECTED,
 		);
 		expect(closed.accepted).toBe(true);
 		expect(closed.state.closedBy).toEqual({ kind: "audit", recordId: "audit-1", recordedAt: AT });
+	});
+
+	test("prove-it-works: a close with an absent evidenceRef is refused naming the missing input", () => {
+		const runtimeId = "ship-absent-evidence";
+		reachVerify(runtimeId);
+		expect(recordAudit(runtimeId, auditWith("audit-1")).accepted).toBe(true);
+		const refused = confirmShip(
+			runtimeId,
+			{ afterVerify: true, audit: auditWith("audit-1"), auditId: "audit-1" },
+			CONNECTED,
+		);
+		expect(refused.accepted).toBe(false);
+		expect(refused.refusalCodes).toContain("MISSING_EVIDENCE_REF");
+		expect(refused.refusals.some((reason) => reason.includes("missing evidenceRef"))).toBe(true);
+		expect(refused.state.closedBy).toBeUndefined();
 	});
 
 	test("prove-it-works: an override close without evidence still completes (existing behavior)", () => {
@@ -181,13 +203,30 @@ describe("wave 2 gates", () => {
 		expect(started.state.executeStarts).toBe(1);
 	});
 
-	test("sequence-verifiable-units: Execute without the field still starts (existing behavior)", () => {
+	test("sequence-verifiable-units: Execute without the field still starts only with the explicit grandfathering escape", () => {
 		const runtimeId = "exec-legacy";
 		expect(attemptPhase(runtimeId, { phase: "Discuss", ...READY }, CONNECTED).accepted).toBe(true);
 		expect(attemptPhase(runtimeId, { phase: "Plan", ...READY }, CONNECTED).accepted).toBe(true);
-		const started = attemptPhase(runtimeId, { phase: "Execute", ...READY }, CONNECTED);
+		const started = attemptPhase(
+			runtimeId,
+			{ phase: "Execute", ...READY, allowAbsentVerificationCommand: true },
+			CONNECTED,
+		);
 		expect(started.accepted).toBe(true);
 		expect(started.state.executeStarts).toBe(1);
+	});
+
+	test("sequence-verifiable-units: Execute with an absent verification command is refused naming the missing input", () => {
+		const runtimeId = "exec-absent";
+		expect(attemptPhase(runtimeId, { phase: "Discuss", ...READY }, CONNECTED).accepted).toBe(true);
+		expect(attemptPhase(runtimeId, { phase: "Plan", ...READY }, CONNECTED).accepted).toBe(true);
+		const refused = attemptPhase(runtimeId, { phase: "Execute", ...READY }, CONNECTED);
+		expect(refused.accepted).toBe(false);
+		expect(refused.refusalCodes).toEqual(["MISSING_VERIFICATION_COMMAND"]);
+		expect(refused.refusals.some((reason) => reason.includes("missing verificationCommand"))).toBe(
+			true,
+		);
+		expect(refused.state.executeStarts).toBe(0);
 	});
 
 	test("sequence-verifiable-units: the unmet-gates refusal is unchanged", () => {
@@ -207,13 +246,20 @@ describe("wave 2 gates", () => {
 		const runtimeId = "verify-blank";
 		expect(attemptPhase(runtimeId, { phase: "Discuss", ...READY }, CONNECTED).accepted).toBe(true);
 		expect(attemptPhase(runtimeId, { phase: "Plan", ...READY }, CONNECTED).accepted).toBe(true);
-		expect(attemptPhase(runtimeId, { phase: "Execute", ...READY }, CONNECTED).accepted).toBe(true);
+		expect(
+			attemptPhase(
+				runtimeId,
+				{ phase: "Execute", ...READY, verificationCommand: "bun test src/workflow" },
+				CONNECTED,
+			).accepted,
+		).toBe(true);
 		const refused = attemptPhase(
 			runtimeId,
 			{ phase: "Verify", ...READY, testRunId: "" },
 			CONNECTED,
 		);
 		expect(refused.accepted).toBe(false);
+		expect(refused.refusalCodes).toEqual(["BLANK_TEST_RUN_ID"]);
 		expect(
 			refused.refusals.some((reason) => reason.includes(TEST_BEHAVIOUR_NOT_IMPLEMENTATION)),
 		).toBe(true);
@@ -224,7 +270,13 @@ describe("wave 2 gates", () => {
 		const runtimeId = "verify-compliant";
 		expect(attemptPhase(runtimeId, { phase: "Discuss", ...READY }, CONNECTED).accepted).toBe(true);
 		expect(attemptPhase(runtimeId, { phase: "Plan", ...READY }, CONNECTED).accepted).toBe(true);
-		expect(attemptPhase(runtimeId, { phase: "Execute", ...READY }, CONNECTED).accepted).toBe(true);
+		expect(
+			attemptPhase(
+				runtimeId,
+				{ phase: "Execute", ...READY, verificationCommand: "bun test src/workflow" },
+				CONNECTED,
+			).accepted,
+		).toBe(true);
 		const verified = attemptPhase(
 			runtimeId,
 			{ phase: "Verify", ...READY, testRunId: "run-1" },
@@ -234,14 +286,42 @@ describe("wave 2 gates", () => {
 		expect(verified.state.phaseOrder).toEqual(["Discuss", "Plan", "Execute", "Verify"]);
 	});
 
-	test("test-behaviour-not-implementation: Verify without the field is still accepted (existing behavior)", () => {
+	test("test-behaviour-not-implementation: Verify without the field is still accepted only with the explicit grandfathering escape", () => {
 		const runtimeId = "verify-legacy";
 		expect(attemptPhase(runtimeId, { phase: "Discuss", ...READY }, CONNECTED).accepted).toBe(true);
 		expect(attemptPhase(runtimeId, { phase: "Plan", ...READY }, CONNECTED).accepted).toBe(true);
-		expect(attemptPhase(runtimeId, { phase: "Execute", ...READY }, CONNECTED).accepted).toBe(true);
-		const verified = attemptPhase(runtimeId, { phase: "Verify", ...READY }, CONNECTED);
+		expect(
+			attemptPhase(
+				runtimeId,
+				{ phase: "Execute", ...READY, verificationCommand: "bun test src/workflow" },
+				CONNECTED,
+			).accepted,
+		).toBe(true);
+		const verified = attemptPhase(
+			runtimeId,
+			{ phase: "Verify", ...READY, allowAbsentTestRunId: true },
+			CONNECTED,
+		);
 		expect(verified.accepted).toBe(true);
 		expect(verified.state.phaseOrder).toEqual(["Discuss", "Plan", "Execute", "Verify"]);
+	});
+
+	test("test-behaviour-not-implementation: Verify with an absent test-run citation is refused naming the missing input", () => {
+		const runtimeId = "verify-absent";
+		expect(attemptPhase(runtimeId, { phase: "Discuss", ...READY }, CONNECTED).accepted).toBe(true);
+		expect(attemptPhase(runtimeId, { phase: "Plan", ...READY }, CONNECTED).accepted).toBe(true);
+		expect(
+			attemptPhase(
+				runtimeId,
+				{ phase: "Execute", ...READY, verificationCommand: "bun test src/workflow" },
+				CONNECTED,
+			).accepted,
+		).toBe(true);
+		const refused = attemptPhase(runtimeId, { phase: "Verify", ...READY }, CONNECTED);
+		expect(refused.accepted).toBe(false);
+		expect(refused.refusalCodes).toEqual(["MISSING_TEST_RUN_ID"]);
+		expect(refused.refusals.some((reason) => reason.includes("missing testRunId"))).toBe(true);
+		expect(refused.state.phaseOrder).toEqual(["Discuss", "Plan", "Execute"]);
 	});
 
 	test("phase order enforcement is unchanged: Verify is not next before Execute", () => {

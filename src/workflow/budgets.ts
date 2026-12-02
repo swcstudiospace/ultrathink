@@ -6,8 +6,15 @@
  *
  * Standalone accounting module: no I/O, no imports. Hosts report per-node
  * usage via `recordSpend` (the seam they will call); derived warn/block
- * signals are computed here while HTIL pausing lives with the caller.
+ * signals are computed here. HTIL pausing lives with the caller
+ * (`phase-loop.ts` opens `budget:<nodeId>` through its `open` path on a
+ * `block100` signal); this module only names that entry.
  */
+
+/** Id of the HTIL entry a caller opens when `nodeId` crosses its budget block. */
+export function budgetHtilId(nodeId: string): string {
+	return `budget:${nodeId}`;
+}
 
 export interface NodeBudget {
 	tokenLimit: number;
