@@ -424,7 +424,7 @@ export function prependPotetoKickoff(brief: string, skillDir: string): string {
 /** The `Required workbooks` block: a read-first instruction naming every required workbook path. */
 export function requiredWorkbooksBlock(workbooks: LaneWorkbooks): string {
 	return [
-		"Required workbooks — read these before anything else:",
+		"Required workbooks - read these before anything else:",
 		`- frame skill: ${workbooks.frame.skill}`,
 		`- frame worker: ${workbooks.frame.worker}`,
 		...workbooks.stageSkills.map((path) => `- stage skill: ${path}`),
@@ -436,7 +436,7 @@ export function requiredWorkbooksBlock(workbooks: LaneWorkbooks): string {
 /**
  * Fail-closed workbook check, in the pool's throwing precedent: a required
  * workbook that is relative, empty-grouped or missing on disk refuses every
- * lane at plan time — before any spawn classification sees the brief.
+ * lane at plan time - before any spawn classification sees the brief.
  */
 function assertRequiredWorkbooks(workbooks: LaneWorkbooks): void {
 	if (workbooks.stageSkills.length === 0) {
