@@ -46,7 +46,7 @@ describe("THINK_ADDENDUM fleet routing", () => {
 			expect(addendum).toContain("GSD still owns sequencing, artifacts, and verification.");
 			expect(addendum).toContain("No fleet section → today's generic parallel Task subagents.");
 			expect(addendum).toContain(
-				"Never invent a skill path; only use absolute paths the fleet section names.",
+				"Never invent a skill path; only use paths the fleet section names (join the workbook root listed for a line's source with the relative path that line gives).",
 			);
 		},
 	);

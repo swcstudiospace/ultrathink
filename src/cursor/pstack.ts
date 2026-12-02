@@ -190,7 +190,7 @@ export interface WorkbookSourceDir {
 /**
  * Resolve `relativePath` against ordered workbook sources (vendored first,
  * cache second), returning the first existing regular file. Absent from every
- * source is a `reason` naming the primary (first-source) candidate path —
+ * source is a `reason` naming the primary (first-source) candidate path -
  * callers fail closed on it, never a partial result.
  */
 export function resolveWorkbookFile(

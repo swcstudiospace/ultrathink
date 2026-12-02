@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { renderSubagentRoster, resolveSubagentFleet, type SubagentFleet } from "./subagents.ts";
 
 const SIX = ["how", "architect", "arena", "tdd", "interrogate", "no-comments"];
@@ -116,7 +116,7 @@ describe("resolveSubagentFleet", () => {
 		}
 	});
 
-	test("fixture cache resolves six skills and the roster names all absolute paths plus stage routing", () => {
+	test("fixture cache resolves six skills and the roster names every workbook (root plus relative path) plus stage routing", () => {
 		const fleet = fleetOrThrow(
 			resolveSubagentFleet({
 				enabled: true,
@@ -137,7 +137,8 @@ describe("resolveSubagentFleet", () => {
 		expect(roster).toContain("## PSTACK subagent fleet");
 		for (const { name, path } of fleet.skills) {
 			expect(path.startsWith("/")).toBe(true);
-			expect(roster).toContain(path);
+			expect(roster).toContain(dirname(dirname(path)));
+			expect(roster).toContain(join(name, "SKILL.md"));
 			expect(roster).toContain(name);
 		}
 		expect(roster).toContain("- [execute] tdd");
@@ -293,18 +294,25 @@ describe("renderSubagentRoster", () => {
 		if (roster === null) throw new Error("roster null");
 		expect(roster).toContain("## Required workbooks");
 		expect(roster).toContain("Read first:");
-		for (const file of fleet.frame) {
-			expect(roster).toContain(`- [frame] ${file.path} (source: cache)`);
+		expect(roster).toContain("Workbook roots:");
+		for (const [index, file] of fleet.frame.entries()) {
+			const relative = [join("poteto-mode", "SKILL.md"), join("poteto-mode", "worker.md")][index];
+			expect(roster).toContain(`- [frame] ${relative} (source: cache)`);
+			expect(file.source).toBe("cache");
 		}
 		expect(roster).toContain(join("poteto-mode", "worker.md"));
 		for (const skill of fleet.skills) {
-			expect(roster).toContain(`read ${skill.workbook.path} (source: cache)`);
+			expect(roster).toContain(`read ${join(skill.name, "SKILL.md")} (source: cache)`);
 		}
 		for (const route of fleet.playbooks) {
-			expect(roster).toContain(`read ${route.workbook.path} (source: cache)`);
+			expect(roster).toContain(
+				`read ${join("poteto-mode", "playbooks", `${route.title}.md`)} (source: cache)`,
+			);
 		}
 		expect(roster).toContain(
-			`- [principle] principle-fix-root-causes — read ${fleet.principles[0]!.workbook.path} (source: cache)`,
+			`- [principle] principle-fix-root-causes - read ${join("principle-fix-root-causes", "SKILL.md")} (source: cache)`,
 		);
+		// The compact roster fits the 2000-char hook cap even with a principle listed.
+		expect(renderSubagentRoster(fleet, 2000)).not.toBeNull();
 	});
 });
