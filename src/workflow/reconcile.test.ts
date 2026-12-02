@@ -400,3 +400,118 @@ describe("reconcile filing helper", () => {
 		expect(reportFromDriftText("reconcile: clean (no drift)").counts.total).toBe(0);
 	});
 });
+
+describe("reconcileLoop status spelling and projection ordering", () => {
+	test("Done matching is case-insensitive and trims whitespace on both views", () => {
+		const closed = baseRecord({
+			closedBy: { kind: "audit", recordedAt: GENERATED_AT, recordId: "audit-1" },
+		});
+		expect(
+			reconcileLoop(closed, { linear: { status: " done " }, notion: { status: "DONE" } }),
+		).toEqual([]);
+		expect(reconcileLoop(baseRecord(), { linear: { status: " done" } })).toEqual([
+			{
+				field: "status",
+				fsmValue: "Open",
+				loopId: "rt-reconcile-001",
+				view: "linear",
+				viewValue: " done",
+			},
+		]);
+	});
+
+	test("transitionSeq drift is reported before checksum drift", () => {
+		const record = baseRecord({ transitionSeq: 3 });
+		const stored: ObservedProjection = {
+			checksum: "0".repeat(64),
+			generatedAt: GENERATED_AT,
+			transitionSeq: 1,
+		};
+		const findings = reconcileLoop(record, { projection: stored });
+		expect(findings.map((f) => f.field)).toEqual(["transitionSeq", "checksum"]);
+		expect(findings[0]).toMatchObject({ fsmValue: "3", view: "projection", viewValue: "1" });
+		expect(findings[1]?.viewValue).toBe("0".repeat(64));
+	});
+
+	test("an injected reprojector is called with the observed generatedAt", () => {
+		const record = baseRecord({ transitionSeq: 2 });
+		const seen: string[] = [];
+		const clean = reconcileLoop(
+			record,
+			{
+				projection: { checksum: "custom-sum", generatedAt: "2026-01-01T00:00:00.000Z", transitionSeq: 2 },
+			},
+			{
+				reproject: (_rec, generatedAt) => {
+					seen.push(generatedAt);
+					return { checksum: "custom-sum", transitionSeq: 2 };
+				},
+			},
+		);
+		expect(seen).toEqual(["2026-01-01T00:00:00.000Z"]);
+		expect(clean).toEqual([]);
+		const drift = reconcileLoop(
+			record,
+			{
+				projection: { checksum: "stored-sum", generatedAt: GENERATED_AT, transitionSeq: 2 },
+			},
+			{ reproject: () => ({ checksum: "fresh-sum", transitionSeq: 2 }) },
+		);
+		expect(drift).toEqual([
+			{
+				field: "checksum",
+				fsmValue: "fresh-sum",
+				loopId: "rt-reconcile-001",
+				view: "projection",
+				viewValue: "stored-sum",
+			},
+		]);
+	});
+});
+
+describe("reconcileAll counts and rendering", () => {
+	test("checksum and transitionSeq drift count by field and render exactly", () => {
+		const record = baseRecord({ runtimeId: "rt-proj-drift", transitionSeq: 5 });
+		const report = reconcileAll([
+			{
+				record,
+				views: {
+					projection: { checksum: "f".repeat(64), generatedAt: GENERATED_AT, transitionSeq: 4 },
+				},
+			},
+		]);
+		expect(report.counts).toEqual({
+			byField: { checksum: 1, status: 0, transitionSeq: 1 },
+			byView: { linear: 0, notion: 0, projection: 2 },
+			total: 2,
+		});
+		const lines = formatDriftReport(report).split("\n");
+		expect(lines[0]).toBe("reconcile: 2 drift finding(s) (projection 2, linear 0, notion 0)");
+		expect(lines[1]).toBe("- rt-proj-drift [projection.transitionSeq]: fsm=5 view=4");
+		expect(lines[2]).toContain("- rt-proj-drift [projection.checksum]: fsm=");
+		expect(lines).toHaveLength(3);
+	});
+
+	test("deps are passed through to every loop in reconcileAll", () => {
+		let calls = 0;
+		const report = reconcileAll(
+			[
+				{
+					record: baseRecord({ runtimeId: "rt-a" }),
+					views: {
+						projection: { checksum: "x", generatedAt: GENERATED_AT, transitionSeq: 0 },
+					},
+				},
+				{ record: baseRecord({ runtimeId: "rt-b" }), views: {} },
+			],
+			{
+				reproject: () => {
+					calls += 1;
+					return { checksum: "x", transitionSeq: 0 };
+				},
+			},
+		);
+		expect(calls).toBe(1);
+		expect(report.counts.total).toBe(0);
+	});
+});
