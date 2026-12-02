@@ -63,11 +63,21 @@ export type PhaseType = "discuss" | "plan" | "execute" | "review";
 /** Contract `PhaseDispatchRecord` per-unit outcome. */
 export type DispatchUnitOutcome = "landed" | "blocked" | "failed";
 
+/** Workbook component kinds a dispatch may require (poteto frame, stage skill, routed playbook, principle). */
+export type WorkbookKind = "frame" | "skill" | "playbook" | "principle";
+
+/** One required workbook file for a unit: its kind and the path that must exist before dispatch. */
+export interface WorkbookRef {
+	kind: WorkbookKind;
+	path: string;
+}
+
 /** A wave unit's outcome in a {@link PhaseDispatchRecord} (contract `units[]`). */
 export interface DispatchUnit {
 	unit: string;
 	outcome: DispatchUnitOutcome;
 	detail?: string;
+	workbooks?: WorkbookRef[];
 }
 
 /**
