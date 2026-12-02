@@ -11,7 +11,7 @@
  * owns a session: acquiring registry ownership also acquires the worktree
  * lock for the claimant's own worktree, and `startWorktreeHeartbeat` keeps
  * its `lastBeat` fresh for the whole hold. The registry keeps no heartbeat
- * of its own — liveness is judged on the holder's guard (`lastBeat` plus
+ * of its own - liveness is judged on the holder's guard (`lastBeat` plus
  * pid liveness, via `electOwner`), so a busy owner that keeps beating is
  * never reclaimed, a dead owner is reclaimable at once, and a stopped
  * (SIGSTOP) owner is reclaimable once its beat goes stale. Releasing the
@@ -226,8 +226,8 @@ function sessionFromLockHolder(me: FsmSessionRecord, holder: WorktreeLockHolder)
  * Registers (or refreshes) this claimant's session for `runtimeId`, holding
  * the claimant's worktree lock under a running heartbeat for as long as the
  * session is registered. The same `(worktreeDir, runtimeId, owner)` re-entry
- * beats the held guard and stays owner; a live rival — at the worktree lock
- * or in the registry — means `parked` with no registry write (and any lock
+ * beats the held guard and stays owner; a live rival - at the worktree lock
+ * or in the registry - means `parked` with no registry write (and any lock
  * taken on the way is released again). A corrupt registry is quarantined
  * aside (bytes kept) and rewritten with this claimant as owner, so
  * corruption never parks forever.
@@ -329,8 +329,8 @@ export function electFsmOwner(
  * `(worktreeDir, runtimeId, owner)` entry is removed: a successor that already
  * reclaimed the slot is left alone (`not-owner`), and a missing slot is
  * `absent`. Lets a crashed rival's replacement elect itself owner. On a real
- * release the held worktree lock is released too — heartbeat stopped first,
- * then the token-guarded unlock — while no-op unregisters touch no lock.
+ * release the held worktree lock is released too - heartbeat stopped first,
+ * then the token-guarded unlock - while no-op unregisters touch no lock.
  */
 export function unregisterSession(
 	input: Pick<FsmSessionInput, "worktreeDir" | "runtimeId" | "owner">,
@@ -393,7 +393,7 @@ function sameClaimant(a: FsmSessionRecord, b: FsmSessionRecord): boolean {
  * the slot, `fn` never runs and a `parked` verdict is returned. Otherwise the
  * session is registered with its worktree lock held under a running
  * `startWorktreeHeartbeat`, `fn` runs, and on settle the session is
- * unregistered — stopping the heartbeat and releasing the lock — even when
+ * unregistered - stopping the heartbeat and releasing the lock - even when
  * `fn` throws.
  */
 export async function withFsmOwnership<T>(
@@ -418,7 +418,7 @@ export async function withFsmOwnership<T>(
  * True when the session still owns a live worktree lock: its guard is held
  * by the session's owner with a fresh `lastBeat` and a live pid (the lock's
  * own verdict, probed read-only). A guard the session owns but that is
- * stale or dead is not live — that is the dead/SIGSTOP reclaim path. With
+ * stale or dead is not live - that is the dead/SIGSTOP reclaim path. With
  * no guard at all (a record written without a lock), pid liveness alone
  * decides, fail-closed when the probe throws.
  */
