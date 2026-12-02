@@ -230,9 +230,9 @@ describe("canonicalize edge values", () => {
 	});
 
 	test("objects drop undefined, function, and symbol values and sort nested keys", () => {
-		expect(
-			canonicalize({ a: undefined, b: () => 0, c: Symbol("s"), d: { z: 1, a: 2 } }),
-		).toBe('{"d":{"a":2,"z":1}}');
+		expect(canonicalize({ a: undefined, b: () => 0, c: Symbol("s"), d: { z: 1, a: 2 } })).toBe(
+			'{"d":{"a":2,"z":1}}',
+		);
 		expect(canonicalize({})).toBe("{}");
 	});
 });

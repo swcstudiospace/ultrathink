@@ -77,7 +77,10 @@ describe("projection CLI --check", () => {
 	test("a tampered STATE fragment is stale with expected and actual hashes", () => {
 		withRoot((root) => {
 			writeFragments(root);
-			writeFileSync(join(root, "STATE.md"), `${projectPhaseLoop(RECORD, { generatedAt: GENERATED_AT }).stateFragment}tampered\n`);
+			writeFileSync(
+				join(root, "STATE.md"),
+				`${projectPhaseLoop(RECORD, { generatedAt: GENERATED_AT }).stateFragment}tampered\n`,
+			);
 			const run = runCli(["--check", "--root", root]);
 			expect(run.exitCode).toBe(1);
 			expect(run.stdout).toContain("STATE.md: expected ");
@@ -89,7 +92,10 @@ describe("projection CLI --check", () => {
 	test("a tampered ROADMAP fragment is reported on its own line", () => {
 		withRoot((root) => {
 			const result = writeFragments(root);
-			writeFileSync(join(root, "ROADMAP.md"), result.roadmapFragment.replace("- [x] Plan", "- [ ] Plan"));
+			writeFileSync(
+				join(root, "ROADMAP.md"),
+				result.roadmapFragment.replace("- [x] Plan", "- [ ] Plan"),
+			);
 			const run = runCli(["--check", "--root", root]);
 			expect(run.exitCode).toBe(1);
 			expect(run.stdout).toContain("ROADMAP.md: expected ");

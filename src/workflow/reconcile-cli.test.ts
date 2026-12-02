@@ -11,7 +11,10 @@ import { projectPhaseLoop } from "./projection.ts";
 const CLI = resolve(import.meta.dir, "reconcile.ts");
 const GENERATED_AT = "2026-11-29T00:00:00.000Z";
 
-function record(runtimeId: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function record(
+	runtimeId: string,
+	overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
 	return {
 		executeStarts: 0,
 		humanItems: [],
@@ -68,7 +71,13 @@ describe("reconcile CLI", () => {
 
 	test("a missing views file is a usage error naming the path", () => {
 		withTemp((_root, stateDir) => {
-			const run = runCli(["--all", "--state-dir", stateDir, "--views-json", join(stateDir, "nope.json")]);
+			const run = runCli([
+				"--all",
+				"--state-dir",
+				stateDir,
+				"--views-json",
+				join(stateDir, "nope.json"),
+			]);
 			expect(run.exitCode).toBe(2);
 			expect(run.stderr).toContain("no such views file");
 		});
@@ -84,7 +93,9 @@ describe("reconcile CLI", () => {
 		withTemp((root, stateDir) => {
 			const rec = record("rt-cli-clean", { phaseOrder: ["Discuss"] });
 			writeFileSync(join(stateDir, "loop.json"), JSON.stringify(rec));
-			const proj = projectPhaseLoop(rec as unknown as PhaseLoopState, { generatedAt: GENERATED_AT });
+			const proj = projectPhaseLoop(rec as unknown as PhaseLoopState, {
+				generatedAt: GENERATED_AT,
+			});
 			const views = {
 				"rt-cli-clean": {
 					linear: { status: "In Progress" },
@@ -100,7 +111,14 @@ describe("reconcile CLI", () => {
 			const silent = runCli(["--all", "--state-dir", stateDir, "--views-json", viewsPath]);
 			expect(silent.exitCode).toBe(0);
 			expect(silent.stdout).toBe("");
-			const verbose = runCli(["--all", "--state-dir", stateDir, "--views-json", viewsPath, "--verbose"]);
+			const verbose = runCli([
+				"--all",
+				"--state-dir",
+				stateDir,
+				"--views-json",
+				viewsPath,
+				"--verbose",
+			]);
 			expect(verbose.exitCode).toBe(0);
 			expect(verbose.stdout).toContain("reconcile: clean (no drift)");
 		});

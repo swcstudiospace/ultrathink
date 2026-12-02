@@ -439,7 +439,11 @@ describe("reconcileLoop status spelling and projection ordering", () => {
 		const clean = reconcileLoop(
 			record,
 			{
-				projection: { checksum: "custom-sum", generatedAt: "2026-01-01T00:00:00.000Z", transitionSeq: 2 },
+				projection: {
+					checksum: "custom-sum",
+					generatedAt: "2026-01-01T00:00:00.000Z",
+					transitionSeq: 2,
+				},
 			},
 			{
 				reproject: (_rec, generatedAt) => {
