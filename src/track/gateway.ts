@@ -15,6 +15,7 @@ import type { TimerPort } from "../shared.ts";
 import { createTracking, platformTimers, stepKey, type ToolCaller } from "./create.ts";
 import type { TrackPlan, TrackingRefs } from "./types.ts";
 import { notionPageId } from "../mcp/notion-db.ts";
+import { isCorrelationId } from "../workflow/correlation.ts";
 
 /** A Notion data source id: a UUID, dashed or not. Any other value never reaches a Notion query. */
 const NOTION_DATA_SOURCE_ID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
@@ -55,6 +56,8 @@ export function createGatewayTracker(
 		fetch?: typeof fetch;
 		timers?: TimerPort;
 		log?: (message: string) => void;
+		/** Graph-level correlation id for this uplift (ADR-0018); forwarded to `CreateTrackingDeps.correlationId` when well-formed. */
+		correlationId?: string;
 	} = {},
 ): Tracker | undefined {
 	const linearTeam = config.linear.team.trim();
@@ -141,6 +144,7 @@ export function createGatewayTracker(
 				...(linearTeam ? { linearTeam } : {}),
 				...(notionDataSource ? { notionDataSource } : {}),
 				...(degradedNodes ? { degradedNodes } : {}),
+				...(isCorrelationId(deps.correlationId) ? { correlationId: deps.correlationId } : {}),
 				...(credentialErrors.linear !== undefined || credentialErrors.notion !== undefined
 					? { credentialErrors }
 					: {}),

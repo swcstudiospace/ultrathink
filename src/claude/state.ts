@@ -83,6 +83,8 @@ export interface SessionRecord {
 	kickedOff?: boolean;
 	/** Set true once ultrathink-sync has run at least once for the plan in this record (plan-scoped, like kickedOff). */
 	synced?: boolean;
+	/** Graph-level correlation id minted once for this session's first uplift (ADR-0018); later prompts reuse it and never remint. Absent on records written before it existed. */
+	correlationId?: string;
 	/** Tracker rows the planner created (Linear issues/sub-issues, Notion rows). */
 	tracking?: TrackingRefs;
 	/** The skill the user invoked; the plan covers its instruction, the skill owns the workflow. */

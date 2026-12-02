@@ -31,6 +31,7 @@ import {
 	type TransitionOptions,
 } from "../workflow/phase-loop.ts";
 import type { PlanView } from "./view.ts";
+import { isCorrelationId } from "../workflow/correlation.ts";
 
 export type PhaseReport =
 	| { kind: "none"; status?: PhaseLoopStatus }
@@ -41,6 +42,8 @@ export type PhaseReport =
 export interface PhasePlan {
 	context: string;
 	view?: PlanView;
+	/** Graph-level correlation id of the uplift that produced this plan (ADR-0018); stamped on the loop record. */
+	correlationId?: string;
 }
 
 /** The session whose record is read: the session id is the record key (Q1). */
@@ -237,6 +240,9 @@ export function recordGsdPhase(options: {
 	if (phase === undefined) return undefined;
 	const dir = join(options.stateDir, "phase-loop");
 	const at = options.now ?? new Date().toISOString();
+	const correlationId = isCorrelationId(options.plan.correlationId)
+		? options.plan.correlationId
+		: undefined;
 	try {
 		const store = fileStore(dir);
 		// A phase whose verification needs a human opens a high-severity HTIL entry (Q8); an entry already open is refused without a write.
@@ -250,6 +256,7 @@ export function recordGsdPhase(options: {
 				source: "omp",
 				traceId: `${options.sessionId}:open(HTIL)`,
 				recordRefusals: true,
+				...(correlationId ? { correlationId } : {}),
 			},
 		);
 		// This host records only for its own session, so the connection check holds for that session.
@@ -263,6 +270,7 @@ export function recordGsdPhase(options: {
 				source: "omp",
 				traceId: `${options.sessionId}:attempt(${phase})`,
 				recordRefusals: true,
+				...(correlationId ? { correlationId } : {}),
 			},
 		);
 		const status = phaseLoopStatus(outcome.state, undefined, at);

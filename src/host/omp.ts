@@ -406,6 +406,8 @@ export interface OmpPlan {
 	modelResolution?: ModelResolution;
 	/** Stable skip code when nothing was planned, including an unresolved selection. */
 	skipped?: string;
+	/** Graph-level correlation id of this plan's uplift (ADR-0018); carried to the phase-loop record. */
+	correlationId?: string;
 	summary?: string;
 }
 
@@ -1133,6 +1135,7 @@ function toOmpPlan(response: PlanResponse): OmpPlan {
 		...(response.view ? { view: response.view } : {}),
 		...(modelResolution ? { modelResolution } : {}),
 		...(response.skipped ? { skipped: response.skipped } : {}),
+		...(response.correlationId ? { correlationId: response.correlationId } : {}),
 		...(response.summary ? { summary: response.summary } : {}),
 	};
 }
