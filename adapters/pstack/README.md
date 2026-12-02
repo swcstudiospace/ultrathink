@@ -12,25 +12,24 @@ Do not edit vendored files in place; resync from source instead.
   (`docs: create roadmap (4 phases)`, 2026-09-22).
 - Vendored on: 2026-11-29 into `adapters/pstack/skills/poteto-mode/`
   (relative paths preserved; `diff -r` clean at vendor time).
+- Resynced: 2026-12-02 to the full upstream `skills/` tree (59 skills,
+  same commit `cb5154b`, same version `0.15.48`): the fleet resolver and
+  the swarm pool now read stage skills and principles from this tree
+  first, falling back to the Cursor plugin cache. Upstream `bun.lock`
+  files and `*.test.*` files are deleted at resync, as before.
 
-## Vendored subset
+## Vendored tree
 
-Only the `poteto-mode` skill. No other `skills/<name>/` entries from
-pstack were copied (no `principle-*`, no `swarm`/`arena`/`interrogate`,
-no `setup-pstack`, etc.).
-
-- `skills/poteto-mode/SKILL.md`
-- `skills/poteto-mode/playbooks/` (22 files: authoring-a-skill,
-  autonomous-run, autopilot-full, autopilot-stack, babysit, bug-fix,
-  eval, feature, hillclimb, investigation, multi-phase-plan,
-  opening-a-pr, pause-safely, perf-issue, prototype, refactoring,
-  runtime-forensics, session-pickup, shipping, trace-forensics,
-  visual-parity, worktree-cleanup)
-- `skills/poteto-mode/references/bugbot-triage.md`
-- `skills/poteto-mode/scripts/` (`bootstrap.ts`, `package.json`,
-  `bun.lock`, `worktree-audit.sh`, `watch-pr/` incl. `cli.ts`,
-  `github.ts`, `policy.ts`, `render.ts`, `types.ts`, tests, `tsconfig.json`,
-  and the `watch-pr` launcher which imports `../bootstrap.ts`)
+The full upstream `skills/` tree: `poteto-mode` (with its 22 playbooks,
+references, and scripts), the stage skills (`how`, `architect`, `arena`,
+`tdd`, `interrogate`, `no-comments`, `swarm`, `setup-pstack`, and the
+rest), and the 24 `principle-*` leaf skills. Relative paths preserved;
+`diff -r` clean against `~/src/repos/pstack/skills/` at resync except
+the deleted `bun.lock`/`*.test.*` files named above.
+One exclusion: upstream `skills/statechart/` is not vendored. Its
+frontend fixture code trips this repo's credential scanner with
+`key:` property literals (false positives), and no playbook or stage
+skill references it. Resync it separately if that changes.
 
 ## Omp invocation contract
 
