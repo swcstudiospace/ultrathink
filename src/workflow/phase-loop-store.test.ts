@@ -434,7 +434,9 @@ describe("file phase loop store", () => {
 		const at = "2026-11-17T10:00:00.000Z";
 		const record: PhaseLoopRecord = {
 			...STATE,
-			audits: [{ id: "audit-1", kind: "audit", result: "pass", recordedAt: at, evidenceRef: "ev-1" }],
+			audits: [
+				{ id: "audit-1", kind: "audit", result: "pass", recordedAt: at, evidenceRef: "ev-1" },
+			],
 		};
 		fileStore(stateDir).save("claude", record);
 		expect(fileStore(stateDir).load("claude")).toEqual({ status: "found", record });
