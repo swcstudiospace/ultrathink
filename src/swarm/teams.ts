@@ -421,16 +421,22 @@ export function prependPotetoKickoff(brief: string, skillDir: string): string {
 	}
 }
 
-/** The `Required workbooks` block: a read-first instruction naming every required workbook path. */
+/**
+ * The `Required workbooks` block: a read-first instruction naming every required workbook path.
+ * Brief-format contract (docs/pstack-omp-adapter.md §F, pinned by test): the exact header line,
+ * then one `- <label>: <absolute path>` line per workbook in {@link workbookPaths} order
+ * (frame skill, frame worker, stage skills, playbook, principles), terminated by a blank
+ * line (`\n\n`). Downstream extraction reads entries until that blank line; do not reformat.
+ */
 export function requiredWorkbooksBlock(workbooks: LaneWorkbooks): string {
-	return [
+	return `${[
 		"Required workbooks - read these before anything else:",
 		`- frame skill: ${workbooks.frame.skill}`,
 		`- frame worker: ${workbooks.frame.worker}`,
 		...workbooks.stageSkills.map((path) => `- stage skill: ${path}`),
 		`- playbook: ${workbooks.playbook}`,
 		...workbooks.principles.map((path) => `- principle: ${path}`),
-	].join("\n");
+	].join("\n")}\n\n`;
 }
 
 /**
@@ -465,7 +471,8 @@ function withRequiredWorkbooks(hooked: string, workbooks: LaneWorkbooks): string
 	if (hasPotetoFirstLine(hooked)) {
 		const separator = hooked.indexOf("\n\n");
 		if (separator !== -1) {
-			return `${hooked.slice(0, separator)}\n\n${block}\n\n${hooked.slice(separator + 2)}`;
+			// The block's terminating blank line is the separator before the brief.
+			return `${hooked.slice(0, separator)}\n\n${block}${hooked.slice(separator + 2)}`;
 		}
 	}
 	return `${hooked}\n\n${block}`;

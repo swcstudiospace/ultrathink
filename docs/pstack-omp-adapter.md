@@ -1,14 +1,32 @@
-# pstack–Omp adapter design
+# pstack-Omp adapter design
 
 Sidecar adapter between the vendored pstack skill tree
 (`adapters/pstack/`, see `adapters/pstack/README.md`) and Omp's native
 planning surface (`src/host/omp.ts`). Locks the decisions for
-SPE-40660…40665. No code yet; this doc is the contract the
-implementation must satisfy.
+SPE-40660-40665. This doc is the contract the implementation satisfies;
+it is not a proposal for future code.
+
+## Current state
+
+- The adapter exists: `src/swarm/omp-adapter.ts` is the single
+  touchpoint on the pstack path (see (A)); its default runner fails
+  closed when no native runner is bound.
+- Workbook resolution has landed (PR series #318-#322, SPE-42790):
+  the vendored skill tree, dispatcher enforcement of required
+  workbooks, required-workbook blocks in lane briefs, and workbook
+  resolution in the fleet resolver. Required workbooks are the
+  `LaneWorkbooks` shape (`src/swarm/lane.ts`), checked fail-closed at
+  plan time and rendered by `requiredWorkbooksBlock`
+  (`src/swarm/teams.ts`) under the brief-format contract in (F).
+- Downstream, the mandate seam is `assignment_prompt` in agent-swarm
+  `scripts/swarm_run.py`: that function assembles the dispatched
+  prompt, so any downstream workbook mandate or extraction (the
+  agent-swarm `orch_plan` side) attaches there and must consume the
+  (F) format exactly, never a local variant.
 
 ## (A) Sidecar module shape
 
-One module, one touchpoint: `src/swarm/omp-adapter.ts` (new) is the
+One module, one touchpoint: `src/swarm/omp-adapter.ts` is the
 only caller of GSD-Core native Omp calls on the pstack path. It
 replicates the native call shape — it does not bypass it:
 
@@ -119,3 +137,38 @@ timeoutMs }) → ok: true` and output echoes the skill identity; any
 `ok: false`, wrong-skill echo, or missing trace field =
 `verification-failed`. Presence of the vendored tree, `STAGE_SKILLS`,
 or env flags proves nothing.
+
+## (F) Required workbooks brief-format contract
+
+`requiredWorkbooksBlock` (`src/swarm/teams.ts`) emits exactly this
+shape, and nothing else inside the block:
+
+```text
+Required workbooks - read these before anything else:
+- frame skill: <absolute path>
+- frame worker: <absolute path>
+- stage skill: <absolute path>
+- playbook: <absolute path>
+- principle: <absolute path>
+<blank line>
+```
+
+Rules:
+
+- The header line is byte-exact:
+  `Required workbooks - read these before anything else:`.
+- One `- <label>: <absolute path>` line per required workbook, in
+  `workbookPaths` order: `frame skill`, `frame worker`, one
+  `stage skill` per stage skill, `playbook`, then one `principle`
+  per principle. Every path is absolute; plan time refuses a lane
+  whose workbook is relative or missing on disk.
+- The block is terminated by a blank line (the returned string ends
+  `\n\n`, exactly one blank line). An extractor reads the header,
+  collects the consecutive `- ` lines, and stops at that blank line;
+  any prose before or after the block stays outside it.
+- This format is pinned by the extractable-contract test in
+  `src/swarm/teams.test.ts`. Changing the header, a label, the line
+  shape, the order, or the blank-line termination is a contract
+  change: update that test, this section, and the downstream
+  extractor at the `assignment_prompt` seam (see Current state)
+  together, or the downstream extraction silently drifts.

@@ -20,7 +20,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import type { ClassifyVerdict } from "./classify.ts";
 import {
 	briefDigest,
@@ -738,6 +738,50 @@ describe("planLanes", () => {
 		expect(lane!.laneBrief.indexOf(block)).toBeLessThan(lane!.laneBrief.indexOf("build it"));
 		expect(lane!.workbooks).toEqual(workbooks);
 		expect(lane!.argv.at(-1)).toBe(lane!.laneBrief);
+	});
+
+	test("required workbooks block keeps the extractable brief-format contract", () => {
+		const root = tmp("teams-workbooks-contract-");
+		const { skillsDir, workbooks: base } = workbookFixture(root);
+		const extraStage = join(skillsDir, "architect", "SKILL.md");
+		const extraPrinciple = join(skillsDir, "principle-extra", "SKILL.md");
+		const workbooks: LaneWorkbooks = {
+			...base,
+			stageSkills: [...base.stageSkills, extraStage],
+			principles: [...base.principles, extraPrinciple],
+		};
+		const expected: Array<readonly [string, string]> = [
+			["frame skill", base.frame.skill],
+			["frame worker", base.frame.worker],
+			["stage skill", base.stageSkills[0]!],
+			["stage skill", extraStage],
+			["playbook", base.playbook],
+			["principle", base.principles[0]!],
+			["principle", extraPrinciple],
+		];
+		const block = requiredWorkbooksBlock(workbooks);
+		// Exact shape a downstream extractor (agent-swarm orch_plan) parses: header,
+		// one `- <label>: <absolute path>` line per workbook, blank-line termination.
+		expect(block.endsWith("\n\n")).toBe(true);
+		expect(block.endsWith("\n\n\n")).toBe(false);
+		const lines = block.split("\n");
+		expect(lines[0]).toBe("Required workbooks - read these before anything else:");
+		expect(lines).toHaveLength(expected.length + 3);
+		expect(lines.at(-2)).toBe("");
+		expect(lines.at(-1)).toBe("");
+		expect(lines.slice(1, 1 + expected.length)).toEqual(
+			expected.map(([label, path]) => `- ${label}: ${path}`),
+		);
+		// Simulate extraction: entries after the header, stopping at the blank line.
+		const extracted: Array<readonly [string, string]> = [];
+		for (const line of lines.slice(1)) {
+			if (line === "") break;
+			const match = /^- ([^:]+): (.+)$/.exec(line);
+			expect(match).not.toBeNull();
+			expect(isAbsolute(match![2]!)).toBe(true);
+			extracted.push([match![1]!, match![2]!] as const);
+		}
+		expect(extracted).toEqual(expected);
 	});
 
 	test("required workbooks keep the Graph ID first when poteto is off", () => {
