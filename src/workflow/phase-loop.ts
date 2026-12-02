@@ -3,11 +3,19 @@
 
 import { commitGraphPointer } from "../think/graph-expand.ts";
 import {
+	type CodedRefusal,
 	executeVerifyCommandRefusals,
+	type RefusalCode,
+	refusalCodeForMessage,
 	shipEvidenceRefusals,
 	verifyTestCitationRefusals,
 } from "./gates.ts";
-import { createBudgetLedger, type BudgetLedger, type FallbackReason } from "./budgets.ts";
+import {
+	budgetHtilId,
+	createBudgetLedger,
+	type BudgetLedger,
+	type FallbackReason,
+} from "./budgets.ts";
 import type {
 	Checkpoint,
 	CheckpointReason,
@@ -28,10 +36,16 @@ export interface PhaseAttemptInput {
 	phase: PhaseName;
 	completeUpliftCount: number;
 	unansweredBlockingClarifications: number;
-	/** Verification command for the Execute unit (sequence-verifiable-units). Omitted on pre-gate inputs, which still attempt. */
+	/** Node the attempt runs for; an open `budget:<nodeId>` HTIL entry gates its Execute attempts. Absent means any open budget entry gates. */
+	nodeId?: string;
+	/** Verification command for the Execute unit (sequence-verifiable-units). Absent refuses unless `allowAbsentVerificationCommand` is set. */
 	verificationCommand?: string;
-	/** Test run covering the changed behavior, cited by a Verify attempt (test-behaviour-not-implementation). Omitted on pre-gate inputs, which still attempt. */
+	/** Test run covering the changed behavior, cited by a Verify attempt (test-behaviour-not-implementation). Absent refuses unless `allowAbsentTestRunId` is set. */
 	testRunId?: string;
+	/** Explicit grandfathering escape (gates.ts): a pre-gate Execute input without a verification command still attempts. */
+	allowAbsentVerificationCommand?: boolean;
+	/** Explicit grandfathering escape (gates.ts): a pre-gate Verify input without a test-run citation still attempts. */
+	allowAbsentTestRunId?: boolean;
 }
 
 export interface ShipConfirmationInput {
@@ -42,8 +56,10 @@ export interface ShipConfirmationInput {
 	auditId?: string;
 	/** Owner decision that closes the phase without a passing audit. */
 	override?: OverrideDecision;
-	/** Evidence reference the close presents (prove-it-works). Must match the cited audit's recorded evidenceRef. */
+	/** Evidence reference the close presents (prove-it-works). Must match the cited audit's recorded evidenceRef. Absent refuses unless `allowAbsentEvidenceRef` is set. */
 	evidenceRef?: string;
+	/** Explicit grandfathering escape (gates.ts): a pre-evidence close without an evidenceRef still closes. */
+	allowAbsentEvidenceRef?: boolean;
 }
 
 /** A recorded audit or validation result. The close cites it by id (LIFE-02). */
@@ -52,7 +68,7 @@ export interface AuditRecord {
 	kind: "audit" | "validation";
 	result: "pass" | "fail";
 	recordedAt: string;
-	/** Reference to the Verify evidence (e.g. test run or artifact id) this result was verified against (prove-it-works). Absent on records written before the evidence rule; those still close. */
+	/** Reference to the Verify evidence (e.g. test run or artifact id) this result was verified against (prove-it-works). Absent on records written before the evidence rule; a close citing one refuses unless it passes `allowAbsentEvidenceRef`. */
 	evidenceRef?: string;
 }
 
@@ -120,6 +136,8 @@ export interface GateOutcome {
 	accepted: boolean;
 	state: PhaseLoopState;
 	refusals: readonly string[];
+	/** Stable code per refusal, parallel to `refusals`; empty when accepted. */
+	refusalCodes: readonly RefusalCode[];
 }
 
 /** Outcome of confirmShip: accepted, or refused with each reason named. */
@@ -177,7 +195,7 @@ export interface PhaseLoopState {
 /** Current persisted-schema version. Records without it are legacy and migrate to this on first accepted transition. */
 export const FSM_SCHEMA_VERSION = 2;
 
-/** Harness lifecycle state derived from a recorded loop. `paused` needs the stored checkpoint; `failed` is never derived from state alone — it is the quarantined/corrupt path (`PhaseLoopCorruptError` / restore). */
+/** Harness lifecycle state derived from a recorded loop. `paused` needs the stored checkpoint; `failed` is never derived from state alone - it is the quarantined/corrupt path (`PhaseLoopCorruptError` / restore). */
 export type PhaseLifecycle =
 	| "ready"
 	| "discussing"
@@ -228,8 +246,8 @@ interface GraphTransitionOptions {
  * Ambient graph context for one runtime (Wave C wiring). While set, accepted
  * transitions with no explicit `opts.graph` joint-commit through it: the loop
  * pins `{ graphId, graphDigest }` and `commitGraphPointer(outDir, pointer)`
- * persists the pointer into the expansion's manifest. Absent — or blank
- * `graphId`/`outDir` — the loop commits alone, exactly as before.
+ * persists the pointer into the expansion's manifest. Absent - or blank
+ * `graphId`/`outDir` - the loop commits alone, exactly as before.
  */
 export interface ActiveGraphContext {
 	/** Stable graph id accepted transitions pin while this context is active. */
@@ -435,7 +453,12 @@ function trackBudgetNode(runtimeId: string, nodeId: string): void {
 /**
  * Returns the budget ledger for a runtime, creating it on first use. The
  * returned ledger is the B1 ledger in full; the wrapper only remembers which
- * node ids recorded spend or fallbacks so status can summarize them.
+ * node ids recorded spend or fallbacks so status can summarize them. When a
+ * `recordSpend` crosses `block100` for a node, the wrapper auto-opens the
+ * node's HTIL entry (`budget:<nodeId>`, owner `operator`) through the
+ * existing `open` path; the ledger fires `block100` once per node, so the
+ * entry opens once. Resolving the entry unblocks Execute again - the gate
+ * follows the open entry, not the spend signal, which stays on.
  */
 export function budgetLedgerFor(runtimeId: string): BudgetLedger {
 	const existing = budgetLedgers.get(runtimeId);
@@ -444,7 +467,11 @@ export function budgetLedgerFor(runtimeId: string): BudgetLedger {
 	const tracked: BudgetLedger = {
 		recordSpend(innerRuntimeId, nodeId, spend, budget) {
 			trackBudgetNode(innerRuntimeId, nodeId);
-			return ledger.recordSpend(innerRuntimeId, nodeId, spend, budget);
+			const signal = ledger.recordSpend(innerRuntimeId, nodeId, spend, budget);
+			if (signal.kind === "block100") {
+				open(innerRuntimeId, { id: budgetHtilId(nodeId), owner: "operator" });
+			}
+			return signal;
 		},
 		getSpend(innerRuntimeId, nodeId) {
 			return ledger.getSpend(innerRuntimeId, nodeId);
@@ -643,7 +670,7 @@ function snapshot(row: PhaseLoopState): PhaseLoopState {
 	};
 }
 
-/** Derives the harness lifecycle state from a recorded loop. `checkpoint` (from the stored record) yields `paused`; `failed` is never derived here — it is the quarantined/corrupt path (`PhaseLoopCorruptError` / restore). */
+/** Derives the harness lifecycle state from a recorded loop. `checkpoint` (from the stored record) yields `paused`; `failed` is never derived here - it is the quarantined/corrupt path (`PhaseLoopCorruptError` / restore). */
 export function deriveLifecycle(row: PhaseLoopState, checkpoint?: Checkpoint): PhaseLifecycle {
 	if (row.cleanedUpAt !== undefined) return "cleaned-up";
 	if (isClosed(row)) return "completed";
@@ -872,7 +899,12 @@ function appendTransition(row: PhaseLoopState, record: TransitionRecord): void {
 	row.transitionStats = stats;
 	row.transitions = [
 		...(row.transitions ?? []).slice(-(MAX_TRANSITIONS - 1)),
-		{ ...record, refusals: [...record.refusals], seq },
+		{
+			...record,
+			refusals: [...record.refusals],
+			...(record.refusalCodes === undefined ? {} : { refusalCodes: [...record.refusalCodes] }),
+			seq,
+		},
 	];
 }
 
@@ -948,19 +980,57 @@ function commitStoreMutation<T>(
 	);
 }
 
-/** Applies one attempt to row in place. Returns the refusal reasons; none means it was applied. */
+/** A refusal as a producer returns it: coded from `gates.ts`, or plain prose coded by `refusalCodeForMessage`. */
+type RefusalInput = string | CodedRefusal;
+
+/** Splits mixed refusals into the parallel prose and stable-code lists a `GateOutcome` carries. */
+function normalizeRefusals(input: readonly RefusalInput[]): {
+	refusals: string[];
+	refusalCodes: RefusalCode[];
+} {
+	const refusals: string[] = [];
+	const refusalCodes: RefusalCode[] = [];
+	for (const item of input) {
+		if (typeof item === "string") {
+			refusals.push(item);
+			refusalCodes.push(refusalCodeForMessage(item));
+		} else {
+			refusals.push(item.message);
+			refusalCodes.push(item.code);
+		}
+	}
+	return { refusals, refusalCodes };
+}
+
+/** Applies one attempt to row in place. Returns the refusals; none means it was applied. */
 function applyAttempt(
 	runtimeId: string,
 	row: PhaseLoopState,
 	input: PhaseAttemptInput,
 	isConnected: RuntimeConnectedCheck,
-): readonly string[] {
+): readonly RefusalInput[] {
 	if (!isConnected(runtimeId)) return ["runtime is not connected"];
 	if (input.phase === "Ship") return ["Ship starts only through confirmShip"];
 	if (input.phase !== PHASE_ORDER[row.phaseOrder.length]) {
 		return [`${input.phase} is not the next phase`];
 	}
 	if (input.phase === "Execute") {
+		const budgetEntry = row.humanItems.find(
+			(item) =>
+				item.state === "open" &&
+				(input.nodeId === undefined
+					? item.id.startsWith("budget:")
+					: item.id === budgetHtilId(input.nodeId)),
+		);
+		if (budgetEntry !== undefined) {
+			const blockedNode = budgetEntry.id.slice("budget:".length);
+			return [
+				{
+					code: "BUDGET_BLOCKED",
+					message: `budget block: Execute attempt for node ${blockedNode} is blocked by open HTIL entry ${budgetEntry.id} (budget block100 for node ${blockedNode}); resolve ${budgetEntry.id} to unblock Execute`,
+				},
+			];
+		}
 		const gatesMet = input.completeUpliftCount >= 1 && input.unansweredBlockingClarifications === 0;
 		if (!gatesMet) return ["Execute gates are unmet"];
 		const state = row.phaseOrder[row.phaseOrder.length - 1] ?? "(none)";
@@ -1121,7 +1191,7 @@ function closeRecord(
 			const state = row.phaseOrder[row.phaseOrder.length - 1] ?? "(none)";
 			const evidenceRefusals = shipEvidenceRefusals(
 				{ presented: audit, citedId: auditId, inputEvidenceRef: input.evidenceRef, stored },
-				{ state },
+				{ state, allowAbsentEvidenceRef: input.allowAbsentEvidenceRef },
 			);
 			if (evidenceRefusals.length === 0) {
 				return { kind: stored.kind, recordId: stored.id, recordedAt: stored.recordedAt };
@@ -1138,9 +1208,13 @@ function closeRecord(
 }
 
 /** The reasons a close with no record is refused. Call only when closeRecord is undefined. */
-function closeRefusals(row: PhaseLoopState, input: ShipConfirmationInput, now?: string): string[] {
+function closeRefusals(
+	row: PhaseLoopState,
+	input: ShipConfirmationInput,
+	now?: string,
+): RefusalInput[] {
 	const { audit, auditId, override } = input;
-	const refusals = ["no passing audit or override"];
+	const refusals: RefusalInput[] = ["no passing audit or override"];
 	if (audit !== undefined && audit.id !== auditId) {
 		refusals.push(`audit ${audit.id} does not match cited ${auditId ?? "(none)"}`);
 	} else if (audit !== undefined && audit.result !== "pass") {
@@ -1158,7 +1232,7 @@ function closeRefusals(row: PhaseLoopState, input: ShipConfirmationInput, now?: 
 			refusals.push(
 				...shipEvidenceRefusals(
 					{ presented: audit, citedId: auditId, inputEvidenceRef: input.evidenceRef, stored },
-					{ state },
+					{ state, allowAbsentEvidenceRef: input.allowAbsentEvidenceRef },
 				),
 			);
 		}
@@ -1181,8 +1255,8 @@ function applyShipConfirmation(
 	input: ShipConfirmationInput,
 	isConnected: RuntimeConnectedCheck,
 	now?: string,
-): readonly string[] {
-	const refusals: string[] = [];
+): readonly RefusalInput[] {
+	const refusals: RefusalInput[] = [];
 	if (!input.afterVerify) refusals.push("confirmation is not after Verify");
 	if (row.phaseOrder[row.phaseOrder.length - 1] !== "Verify") {
 		refusals.push("Verify is not the last recorded phase");
@@ -1219,7 +1293,7 @@ function applyShipConfirmation(
 function transition(
 	runtimeId: string,
 	store: PhaseLoopStore | undefined,
-	apply: (row: PhaseLoopState) => readonly string[],
+	apply: (row: PhaseLoopState) => readonly RefusalInput[],
 	log?: {
 		event: string;
 		at?: string;
@@ -1232,7 +1306,7 @@ function transition(
 ): GateOutcome {
 	const run = (row: PhaseLoopState): { outcome: GateOutcome; recorded: boolean } => {
 		const from = deriveLifecycle(row);
-		const refusals = apply(row);
+		const { refusals, refusalCodes } = normalizeRefusals(apply(row));
 		const accepted = refusals.length === 0;
 		const at = log?.at;
 		// Accepted transitions always record when timestamped; refused ones only on opt-in.
@@ -1247,7 +1321,7 @@ function transition(
 				refusals: [...refusals],
 				...(log?.source === undefined ? {} : { source: log.source }),
 				...(log?.traceId === undefined ? {} : { traceId: log.traceId }),
-				...(accepted ? {} : { refusalCodes: [...refusals] }),
+				refusalCodes: [...refusalCodes],
 			});
 		}
 		if (accepted) {
@@ -1261,13 +1335,10 @@ function transition(
 			) {
 				row.correlationId = log.correlationId;
 			}
-			for (const item of row.transitions ?? []) {
-				if (item.refusalCodes === undefined) item.refusalCodes = [...item.refusals];
-			}
 			// Joint-commit rule: the pointer is persisted only when the graph store
 			// accepts it too. Skew (false or throw) omits the pointer; the loop commits alone.
 			// Explicit `opts.graph` wins; else the runtime's ambient context supplies
-			// the default here — the single choke point, so call sites stay untouched.
+			// the default here - the single choke point, so call sites stay untouched.
 			const graph = resolveGraph(runtimeId, log?.graph);
 			if (graph !== undefined) {
 				row.graphId = graph.graphId;
@@ -1290,7 +1361,7 @@ function transition(
 				}
 			}
 		}
-		return { outcome: { accepted, state: snapshot(row), refusals }, recorded };
+		return { outcome: { accepted, state: snapshot(row), refusals, refusalCodes }, recorded };
 	};
 	if (!store) {
 		return run(rowFor(runtimeId)).outcome;
@@ -1306,10 +1377,11 @@ function transition(
  * A refused attempt leaves state unchanged; the outcome names each refusal reason
  * and carries the current snapshot.
  * Refused when the runtime is not connected, the phase is not next in order,
- * Execute's gates are unmet, an Execute attempt presents a blank verification command
- * (sequence-verifiable-units), or a Verify attempt presents a blank test-run citation
- * (test-behaviour-not-implementation). Execute needs one complete uplift and zero unanswered
- * blocking clarifications. Ship never starts here; only confirmShip starts it.
+ * Execute's gates are unmet, an open budget HTIL entry blocks the node's Execute
+ * (`BUDGET_BLOCKED`), an Execute attempt names no verification command - absent
+ * or blank (sequence-verifiable-units) - or a Verify attempt cites no test run -
+ * absent or blank (test-behaviour-not-implementation). Execute needs one complete
+ * uplift and zero unanswered blocking clarifications. Ship never starts here; only confirmShip starts it.
  * With a store, state is read from it and an accepted attempt is committed to it before
  * return. Without one, the in-memory row is used. A quarantined record throws
  * PhaseLoopCorruptError.
@@ -1754,7 +1826,15 @@ export function repairRuntimeMarker(
 			refusals.push(`runtime marker already set for ${row.runtimeSessionId}`);
 		if (row.cleanedUpAt !== undefined) refusals.push("loop is cleaned-up");
 		if (refusals.length > 0) {
-			return { value: { accepted: false, state: snapshot(row), refusals }, shouldCommit: false };
+			return {
+				value: {
+					accepted: false,
+					state: snapshot(row),
+					refusals,
+					refusalCodes: refusals.map(refusalCodeForMessage),
+				},
+				shouldCommit: false,
+			};
 		}
 		const from = deriveLifecycle(row);
 		row.runtimeSessionId = runtimeId;
@@ -1777,7 +1857,10 @@ export function repairRuntimeMarker(
 		) {
 			row.correlationId = opts.correlationId;
 		}
-		return { value: { accepted: true, state: snapshot(row), refusals: [] }, shouldCommit: true };
+		return {
+			value: { accepted: true, state: snapshot(row), refusals: [], refusalCodes: [] },
+			shouldCommit: true,
+		};
 	});
 }
 

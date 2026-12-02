@@ -798,7 +798,7 @@ describe("file phase loop store", () => {
 		expect(migrated.checkpoint).toEqual({ reason: "pause", at });
 		expect(migrated.transitions?.map((item) => item.refusalCodes)).toEqual([
 			[],
-			["Plan is not the next phase"],
+			["PHASE_NOT_NEXT"],
 		]);
 		const { schemaVersion, transitionStats, transitionSeq, transitions, ...domain } = migrated;
 		const {

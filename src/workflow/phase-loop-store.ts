@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { withLockMutation } from "../claude/atomic.ts";
+import { refusalCodeForMessage } from "./gates.ts";
 import type {
 	AuditRecord,
 	ClosedBy,
@@ -53,9 +54,10 @@ type StoredRecord = Omit<PhaseLoopRecord, "humanItems"> & { humanItems?: HtilEnt
  * Pure forward migration of a parsed record to schema v2. Derives the
  * cumulative `transitionStats` and `transitionSeq` from the bounded transition
  * ring when they are absent, stamps `schemaVersion` 2, preserves the
- * checkpoint, and normalizes each ring entry's `refusalCodes` to a copy of its
- * `refusals` when absent. Domain fields are left byte-identical; the ring
- * entries are cloned so the input is never mutated. Idempotent: a v2 record
+ * checkpoint, and normalizes each ring entry's `refusalCodes` to the stable
+ * codes for its `refusals` when absent (never prose duplicates). Domain fields
+ * are left byte-identical; the ring entries are cloned so the input is never
+ * mutated. Idempotent: a v2 record
  * with counters already present keeps them, so cumulative totals that exceed
  * the evicted ring survive a reload.
  */
@@ -63,7 +65,10 @@ export function migrateRecordToV2(stored: PhaseLoopRecord): PhaseLoopRecord {
 	const transitions = stored.transitions?.map((item) => ({
 		...item,
 		refusals: [...item.refusals],
-		refusalCodes: item.refusalCodes === undefined ? [...item.refusals] : [...item.refusalCodes],
+		refusalCodes:
+			item.refusalCodes === undefined
+				? item.refusals.map(refusalCodeForMessage)
+				: [...item.refusalCodes],
 	}));
 	let transitionStats =
 		stored.transitionStats === undefined ? undefined : { ...stored.transitionStats };

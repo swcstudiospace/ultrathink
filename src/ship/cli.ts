@@ -903,6 +903,7 @@ function recordReviewAudit(
 				kind: "validation",
 				result: passed ? "pass" : "fail",
 				recordedAt: new Date(at).toISOString(),
+				evidenceRef: reviewRecordId(headSha),
 			},
 			fileStore(dir),
 			{
@@ -939,6 +940,7 @@ function recordReviewWaiverAudit(
 				kind: "validation",
 				result: "pass",
 				recordedAt: new Date(at).toISOString(),
+				evidenceRef: reviewWaiverRecordId(headSha),
 			},
 			fileStore(dir),
 			{
@@ -1051,7 +1053,7 @@ function confirmPhaseMerge(input: PhaseMergeInput): MergeStep | undefined {
 						: `review waiver ${waiverId} did not pass`;
 				return { kind: "needs-agent", reason, next: `${reason}; run review again`, headSha };
 			}
-			closing = { afterVerify, audit, auditId: waiverId };
+			closing = { afterVerify, audit, auditId: waiverId, evidenceRef: waiverId };
 		} else {
 			const audit = record?.audits?.find((item) => item.id === recordId);
 			if (audit === undefined || audit.result !== "pass") {
@@ -1061,7 +1063,7 @@ function confirmPhaseMerge(input: PhaseMergeInput): MergeStep | undefined {
 						: `audit ${recordId} did not pass`;
 				return { kind: "needs-agent", reason, next: `${reason}; run review again`, headSha };
 			}
-			closing = { afterVerify, audit, auditId: recordId };
+			closing = { afterVerify, audit, auditId: recordId, evidenceRef: recordId };
 		}
 		// The close is connected only when this session's record carries the runtime marker an accepted attempt wrote.
 		const outcome = confirmShip(

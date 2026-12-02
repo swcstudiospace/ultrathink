@@ -208,7 +208,13 @@ function seedPhases(phaseLoopDir: string, phases: PhaseName[]): void {
 	const store = fileStore(phaseLoopDir);
 	if (store.load("s").status !== "absent") return;
 	for (const phase of phases) {
-		const input = { phase, completeUpliftCount: 1, unansweredBlockingClarifications: 0 };
+		const input = {
+			phase,
+			completeUpliftCount: 1,
+			unansweredBlockingClarifications: 0,
+			...(phase === "Execute" ? { verificationCommand: "bun test src/ship" } : {}),
+			...(phase === "Verify" ? { testRunId: "run-1" } : {}),
+		};
 		attemptPhase("s", input, () => true, store);
 	}
 }
@@ -229,6 +235,7 @@ function recordPassingAudit(): void {
 			kind: "validation",
 			result: "pass",
 			recordedAt: new Date(clock).toISOString(),
+			evidenceRef: "review:abc",
 		},
 		fileStore(phaseLoopDir),
 	);
@@ -2139,7 +2146,13 @@ describe("merge phase gate", () => {
 		const review = await reviewStage();
 		expect(review.output).toMatchObject({ ok: true, status: "completed" });
 		expect(phaseRecord()?.audits).toEqual([
-			{ id: "review:abc", kind: "validation", result: "pass", recordedAt: CLOCK_AT },
+			{
+				id: "review:abc",
+				kind: "validation",
+				result: "pass",
+				recordedAt: CLOCK_AT,
+				evidenceRef: "review:abc",
+			},
 		]);
 		expect(phaseRecord()?.transitions).toContainEqual(
 			expect.objectContaining({
@@ -2903,7 +2916,13 @@ describe("phase verify", () => {
 		phases.forEach((phase, index) => {
 			attemptPhase(
 				sessionId,
-				{ phase, completeUpliftCount: 1, unansweredBlockingClarifications: 0 },
+				{
+					phase,
+					completeUpliftCount: 1,
+					unansweredBlockingClarifications: 0,
+					...(phase === "Execute" ? { verificationCommand: "bun test src/ship" } : {}),
+					...(phase === "Verify" ? { testRunId: "run-1" } : {}),
+				},
 				() => true,
 				store,
 				{ at: `2026-11-01T00:00:0${index}.000Z`, source: "direct" },

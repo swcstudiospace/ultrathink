@@ -77,12 +77,20 @@ function memStore(): {
 
 const READY = { completeUpliftCount: 1, unansweredBlockingClarifications: 0 };
 
+/** Gate evidence for a phase attempt: Execute names its command, Verify cites its test run. */
+function evidenceFor(phase: PhaseName): Record<string, string> {
+	if (phase === "Execute") return { verificationCommand: "bun test src/workflow" };
+	if (phase === "Verify") return { testRunId: "run-1" };
+	return {};
+}
+
 /** A legal prefix of `length` accepted phases, driven through the store. */
 function drivePrefix(runtimeId: string, store: PhaseLoopStore, length: number, fromStep = 0): void {
 	for (let k = 0; k < length; k++) {
+		const phase = PHASES[k] as PhaseName;
 		const outcome = attemptPhase(
 			runtimeId,
-			{ phase: PHASES[k] as PhaseName, ...READY },
+			{ phase, ...READY, ...evidenceFor(phase) },
 			CONNECTED,
 			store,
 			{ at: stamp(fromStep + k) },
@@ -340,9 +348,15 @@ describe("fsm properties", () => {
 			// The next legal phase (if any remains) is still accepted after the restore.
 			if (completed.length < 4) {
 				const next = PHASES[completed.length] as PhaseName;
-				const outcome = attemptPhase(runtimeId, { phase: next, ...READY }, CONNECTED, store, {
-					at: stamp(i * 100 + 96),
-				});
+				const outcome = attemptPhase(
+					runtimeId,
+					{ phase: next, ...READY, ...evidenceFor(next) },
+					CONNECTED,
+					store,
+					{
+						at: stamp(i * 100 + 96),
+					},
+				);
 				expect(outcome.accepted).toBe(true);
 				expect(outcome.state.phaseOrder).toEqual([...completed, next]);
 			}
@@ -407,6 +421,7 @@ describe("fsm properties", () => {
 				kind: "audit",
 				result: "pass",
 				recordedAt: stamp(i * 100 + 40),
+				evidenceRef: "ev-1",
 			};
 			recordAudit(runtimeId, audit, store, { at: stamp(i * 100 + 41) });
 			open(
