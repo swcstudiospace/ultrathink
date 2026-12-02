@@ -14,6 +14,7 @@ import {
 	withFsmOwnership,
 	WORKTREE_SESSIONS_FILENAME,
 } from "./worktree-fsm-coord.ts";
+import { acquireWorktreeLock, releaseWorktreeLock, worktreeLockPath } from "./worktree-lock.ts";
 
 /** Fresh scratch worktree; removed after each test. */
 function scratchWorktree(): { dir: string; cleanup: () => void } {
@@ -62,7 +63,7 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 		}
 	});
 
-	test("same claimant re-entry refreshes heartbeat, never self-parks", () => {
+	test("same claimant re-entry beats the held lock, never self-parks", () => {
 		const a = scratchWorktree();
 		const reg = scratchRegistry();
 		try {
@@ -82,13 +83,16 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 			const first = registerSession(input, opts());
 			expect(first.status).toBe("owner");
 			if (first.status !== "owner") throw new Error("unreachable");
-			expect(first.session.heartbeatAt).toBe(1_000_000);
-
+			expect(first.session).not.toHaveProperty("heartbeatAt");
+			expect(JSON.parse(readFileSync(reg.path, "utf8")).sessions["run-1"]).not.toHaveProperty(
+				"heartbeatAt",
+			);
+			expect(JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat).toBe(1_000_000);
 			now += 10_000;
 			const second = registerSession(input, opts());
 			expect(second.status).toBe("owner");
 			if (second.status !== "owner") throw new Error("unreachable");
-			expect(second.session.heartbeatAt).toBe(now);
+			expect(JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat).toBe(now);
 			expect(second.session.startedAt).toBe(first.session.startedAt);
 
 			const election = electFsmOwner("run-1", {
@@ -99,6 +103,11 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 				owner: "owner-a",
 			});
 			expect(election.status).toBe("owner");
+			expect(
+				unregisterSession({ worktreeDir: a.dir, runtimeId: "run-1", owner: "owner-a" }, opts())
+					.status,
+			).toBe("released");
+			expect(existsSync(worktreeLockPath(a.dir))).toBe(false);
 		} finally {
 			a.cleanup();
 			reg.cleanup();
@@ -186,7 +195,7 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 		}
 	});
 
-	test("stale heartbeat and dead pid both hand the slot over", () => {
+	test("stale lock beat and dead pid both hand the slot over", () => {
 		const a = scratchWorktree();
 		const b = scratchWorktree();
 		const reg = scratchRegistry();
@@ -400,4 +409,203 @@ describe("worktree-fsm-coord (SPE-40315)", () => {
 			reg.cleanup();
 		}
 	});
+});
+
+describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
+	// Real delays: these tests exercise the real heartbeat interval against
+	// the platform clock, which fake timers cannot drive.
+	const sleep = (ms: number) => {
+		const { promise, resolve } = Promise.withResolvers<void>();
+		setTimeout(resolve, ms);
+		return promise;
+	};
+
+	test("busy hold keeps ownership past 5x staleMs; rivals never double-own", async () => {
+		const a = scratchWorktree();
+		const b = scratchWorktree();
+		const reg = scratchRegistry();
+		try {
+			const base = { registryPath: reg.path, staleMs: 400, heartbeatMs: 50 };
+			const done = withFsmOwnership(
+				{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
+				async () => {
+					await sleep(2_600);
+					return "done";
+				},
+				base,
+			);
+			const attempts: string[] = [];
+			// 2_400ms of rival pressure while the owner is busy (>5x staleMs total hold).
+			for (let elapsed = 0; elapsed < 2_400; elapsed += 200) {
+				await sleep(200);
+				attempts.push(
+					registerSession(
+						{
+							worktreeDir: a.dir,
+							stateDir: join(a.dir, "s-a2"),
+							runtimeId: "run-1",
+							owner: "owner-b",
+						},
+						base,
+					).status,
+				);
+				attempts.push(
+					(
+						await withFsmOwnership(
+							{
+								worktreeDir: b.dir,
+								stateDir: join(b.dir, "s-b"),
+								runtimeId: "run-1",
+								owner: "owner-b",
+							},
+							() => "should-not-run",
+							base,
+						)
+					).status,
+				);
+			}
+			expect(attempts.length).toBeGreaterThan(0);
+			expect(attempts.every((status) => status === "parked")).toBe(true);
+			// The guard beat stayed fresh the whole hold: no stale reclaim window opened.
+			const guard = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8"));
+			expect(guard.owner).toBe("owner-a");
+			expect(Date.now() - guard.lastBeat).toBeLessThan(400);
+			const finished = await done;
+			expect(finished.status).toBe("completed");
+			// After release the slot is free for the next owner.
+			expect(
+				registerSession(
+					{
+						worktreeDir: b.dir,
+						stateDir: join(b.dir, "s-b"),
+						runtimeId: "run-1",
+						owner: "owner-b",
+					},
+					base,
+				).status,
+			).toBe("owner");
+			unregisterSession({ worktreeDir: b.dir, runtimeId: "run-1", owner: "owner-b" }, base);
+		} finally {
+			a.cleanup();
+			b.cleanup();
+			reg.cleanup();
+		}
+	}, 15_000);
+
+	test("dead owner reclaims immediately; stopped owner reclaims at the stale bound", () => {
+		const a = scratchWorktree();
+		const b = scratchWorktree();
+		const c = scratchWorktree();
+		const d = scratchWorktree();
+		const reg = scratchRegistry();
+		try {
+			let now = 1_000_000;
+			const clock = () => now;
+			const live = { registryPath: reg.path, staleMs: 5_000, now: clock, isAlive: () => true };
+			expect(
+				registerSession(
+					{
+						worktreeDir: a.dir,
+						stateDir: join(a.dir, "s-a"),
+						runtimeId: "run-1",
+						owner: "owner-a",
+					},
+					{ ...live, pid: 100 },
+				).status,
+			).toBe("owner");
+			// Dead pid: reclaimable at once, with the beat still fresh (no stale wait).
+			const reclaimed = registerSession(
+				{ worktreeDir: b.dir, stateDir: join(b.dir, "s-b"), runtimeId: "run-1", owner: "owner-b" },
+				{ ...live, pid: 200, isAlive: () => false },
+			);
+			expect(reclaimed.status).toBe("owner");
+			if (reclaimed.status !== "owner") throw new Error("unreachable");
+			expect(reclaimed.session.owner).toBe("owner-b");
+			expect(now - 1_000_000).toBeLessThan(5_000);
+
+			// Stopped (SIGSTOP-style) owner: pid alive but no beats land, so the
+			// slot frees only once the guard beat is past the stale bound.
+			expect(
+				registerSession(
+					{
+						worktreeDir: c.dir,
+						stateDir: join(c.dir, "s-c"),
+						runtimeId: "run-2",
+						owner: "owner-c",
+					},
+					{ ...live, pid: 300 },
+				).status,
+			).toBe("owner");
+			now += 4_999;
+			expect(
+				registerSession(
+					{
+						worktreeDir: d.dir,
+						stateDir: join(d.dir, "s-d"),
+						runtimeId: "run-2",
+						owner: "owner-d",
+					},
+					{ ...live, pid: 400 },
+				).status,
+			).toBe("parked");
+			now += 2;
+			const wedged = registerSession(
+				{ worktreeDir: d.dir, stateDir: join(d.dir, "s-d"), runtimeId: "run-2", owner: "owner-d" },
+				{ ...live, pid: 400 },
+			);
+			expect(wedged.status).toBe("owner");
+			if (wedged.status !== "owner") throw new Error("unreachable");
+			expect(wedged.session.owner).toBe("owner-d");
+			unregisterSession({ worktreeDir: b.dir, runtimeId: "run-1", owner: "owner-b" }, live);
+			unregisterSession({ worktreeDir: d.dir, runtimeId: "run-2", owner: "owner-d" }, live);
+		} finally {
+			// Drop guards whose registry owners were reclaimed out from under them.
+			releaseWorktreeLock(a.dir, "owner-a");
+			releaseWorktreeLock(c.dir, "owner-c");
+			a.cleanup();
+			b.cleanup();
+			c.cleanup();
+			d.cleanup();
+			reg.cleanup();
+		}
+	});
+
+	test("release stops the heartbeat and frees the guard", async () => {
+		const a = scratchWorktree();
+		const reg = scratchRegistry();
+		try {
+			const base = { registryPath: reg.path, staleMs: 400, heartbeatMs: 50 };
+			let beatsInside = 0;
+			const done = await withFsmOwnership(
+				{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
+				async () => {
+					const firstBeat = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat;
+					await sleep(220);
+					const secondBeat = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat;
+					beatsInside = secondBeat - firstBeat;
+					return "ok";
+				},
+				base,
+			);
+			expect(done.status).toBe("completed");
+			expect(beatsInside).toBeGreaterThan(0);
+			// Release removed the guard, and the stopped heartbeat does not revive it.
+			expect(existsSync(worktreeLockPath(a.dir))).toBe(false);
+			await sleep(180);
+			expect(existsSync(worktreeLockPath(a.dir))).toBe(false);
+			// A successor's guard is untouched by the stopped heartbeat.
+			const successor = acquireWorktreeLock(a.dir, "owner-b", { staleMs: 400 });
+			expect(successor.status).toBe("acquired");
+			if (successor.status !== "acquired") throw new Error("unreachable");
+			await sleep(220);
+			const guard = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8"));
+			expect(guard.owner).toBe("owner-b");
+			expect(guard.token).toBe(successor.holder.token);
+			expect(guard.lastBeat).toBe(successor.holder.lastBeat);
+			releaseWorktreeLock(a.dir, "owner-b", { token: successor.holder.token });
+		} finally {
+			a.cleanup();
+			reg.cleanup();
+		}
+	}, 15_000);
 });
