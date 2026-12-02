@@ -39,6 +39,7 @@ function mkFleetHome(
 	const potetoDir = join(pluginDir, "skills", "poteto-mode");
 	mkdirSync(join(potetoDir, "playbooks"), { recursive: true });
 	writeFileSync(join(potetoDir, "SKILL.md"), "# poteto-mode\n");
+	writeFileSync(join(potetoDir, "worker.md"), "# worker\n");
 	for (const title of playbooks) {
 		writeFileSync(join(potetoDir, "playbooks", `${title}.md`), `# ${title}\n`);
 	}
@@ -57,16 +58,18 @@ let emptyDir = "";
 let fullDir = "";
 let investigationOnlyDir = "";
 let noPlaybooksDir = "";
+let emptyVendoredDir = "";
 
 beforeAll(() => {
 	emptyDir = mkdtempSync(join(tmpdir(), "fleet-dispatcher-empty-"));
 	fullDir = mkFleetHome(SIX);
 	investigationOnlyDir = mkFleetHome(SIX, ["investigation"]);
 	noPlaybooksDir = mkFleetHome(SIX, []);
+	emptyVendoredDir = mkdtempSync(join(tmpdir(), "wb-vendored-empty-"));
 });
 
 afterAll(() => {
-	for (const dir of [emptyDir, fullDir, investigationOnlyDir, noPlaybooksDir]) {
+	for (const dir of [emptyDir, fullDir, investigationOnlyDir, noPlaybooksDir, emptyVendoredDir]) {
 		if (dir) rmSync(dir, { recursive: true, force: true });
 	}
 });
@@ -163,6 +166,7 @@ describe("AC-48: missing playbook stops blocked", () => {
 				planContext: "PLAN",
 				enabled: true,
 				homeDir: noPlaybooksDir,
+				vendoredSkillsDir: emptyVendoredDir,
 			});
 			expect(record.state).toBe("blocked");
 			expect(record.reason).toContain(`playbooks/${title}.md`);
@@ -182,6 +186,7 @@ describe("AC-48: missing playbook stops blocked", () => {
 			planContext: "PLAN",
 			enabled: true,
 			homeDir: fullDir,
+			vendoredSkillsDir: emptyVendoredDir,
 		});
 		expect(record.state).toBe("ok");
 		expect(record.playbook).toBe("feature");
@@ -197,6 +202,7 @@ describe("AC-48: missing playbook stops blocked", () => {
 			planContext: "PLAN",
 			enabled: true,
 			homeDir: investigationOnlyDir,
+			vendoredSkillsDir: emptyVendoredDir,
 		});
 		expect(present.state).toBe("ok");
 		expect(present.playbook).toBe("investigation");
@@ -208,6 +214,7 @@ describe("AC-48: missing playbook stops blocked", () => {
 			planContext: "PLAN",
 			enabled: true,
 			homeDir: investigationOnlyDir,
+			vendoredSkillsDir: emptyVendoredDir,
 		});
 		expect(blocked.state).toBe("blocked");
 		expect(blocked.units[0]?.detail).toContain("playbooks/feature.md");

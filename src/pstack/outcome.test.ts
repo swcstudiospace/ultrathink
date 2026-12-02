@@ -47,6 +47,7 @@ function mkFleetHome(
 	const potetoDir = join(pluginDir, "skills", "poteto-mode");
 	mkdirSync(join(potetoDir, "playbooks"), { recursive: true });
 	writeFileSync(join(potetoDir, "SKILL.md"), "# poteto-mode\n");
+	writeFileSync(join(potetoDir, "worker.md"), "# worker\n");
 	for (const title of playbooks) {
 		writeFileSync(join(potetoDir, "playbooks", `${title}.md`), `# ${title}\n`);
 	}
@@ -328,6 +329,7 @@ describe("dispatchPhasePlaybook", () => {
 			planContext: "PLAN",
 			enabled: true,
 			homeDir: noPlaybookDir,
+			vendoredSkillsDir: mkdtempSync(join(tmpdir(), "wb-vendored-empty-")),
 		});
 		expect(record.state).toBe("blocked");
 		expect(record.reason).toContain("playbooks/feature.md");
