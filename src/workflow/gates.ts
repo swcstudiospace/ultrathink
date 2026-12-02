@@ -18,8 +18,8 @@
  * each refuse with a message naming the missing input. Grandfathering:
  * existing tests demand that pre-evidence records/inputs still pass
  * (see the legacy tests in `gates.test.ts`), so each gate keeps an
- * explicit, config-free escape — `allowAbsentVerificationCommand`,
- * `allowAbsentTestRunId`, `allowAbsentEvidenceRef` — that the caller must
+ * explicit, config-free escape - `allowAbsentVerificationCommand`,
+ * `allowAbsentTestRunId`, `allowAbsentEvidenceRef` - that the caller must
  * pass deliberately. Absence without the escape never passes silently.
  */
 

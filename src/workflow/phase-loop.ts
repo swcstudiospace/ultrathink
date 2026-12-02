@@ -195,7 +195,7 @@ export interface PhaseLoopState {
 /** Current persisted-schema version. Records without it are legacy and migrate to this on first accepted transition. */
 export const FSM_SCHEMA_VERSION = 2;
 
-/** Harness lifecycle state derived from a recorded loop. `paused` needs the stored checkpoint; `failed` is never derived from state alone — it is the quarantined/corrupt path (`PhaseLoopCorruptError` / restore). */
+/** Harness lifecycle state derived from a recorded loop. `paused` needs the stored checkpoint; `failed` is never derived from state alone - it is the quarantined/corrupt path (`PhaseLoopCorruptError` / restore). */
 export type PhaseLifecycle =
 	| "ready"
 	| "discussing"
@@ -246,8 +246,8 @@ interface GraphTransitionOptions {
  * Ambient graph context for one runtime (Wave C wiring). While set, accepted
  * transitions with no explicit `opts.graph` joint-commit through it: the loop
  * pins `{ graphId, graphDigest }` and `commitGraphPointer(outDir, pointer)`
- * persists the pointer into the expansion's manifest. Absent — or blank
- * `graphId`/`outDir` — the loop commits alone, exactly as before.
+ * persists the pointer into the expansion's manifest. Absent - or blank
+ * `graphId`/`outDir` - the loop commits alone, exactly as before.
  */
 export interface ActiveGraphContext {
 	/** Stable graph id accepted transitions pin while this context is active. */
@@ -457,7 +457,7 @@ function trackBudgetNode(runtimeId: string, nodeId: string): void {
  * `recordSpend` crosses `block100` for a node, the wrapper auto-opens the
  * node's HTIL entry (`budget:<nodeId>`, owner `operator`) through the
  * existing `open` path; the ledger fires `block100` once per node, so the
- * entry opens once. Resolving the entry unblocks Execute again — the gate
+ * entry opens once. Resolving the entry unblocks Execute again - the gate
  * follows the open entry, not the spend signal, which stays on.
  */
 export function budgetLedgerFor(runtimeId: string): BudgetLedger {
@@ -670,7 +670,7 @@ function snapshot(row: PhaseLoopState): PhaseLoopState {
 	};
 }
 
-/** Derives the harness lifecycle state from a recorded loop. `checkpoint` (from the stored record) yields `paused`; `failed` is never derived here — it is the quarantined/corrupt path (`PhaseLoopCorruptError` / restore). */
+/** Derives the harness lifecycle state from a recorded loop. `checkpoint` (from the stored record) yields `paused`; `failed` is never derived here - it is the quarantined/corrupt path (`PhaseLoopCorruptError` / restore). */
 export function deriveLifecycle(row: PhaseLoopState, checkpoint?: Checkpoint): PhaseLifecycle {
 	if (row.cleanedUpAt !== undefined) return "cleaned-up";
 	if (isClosed(row)) return "completed";
@@ -1338,7 +1338,7 @@ function transition(
 			// Joint-commit rule: the pointer is persisted only when the graph store
 			// accepts it too. Skew (false or throw) omits the pointer; the loop commits alone.
 			// Explicit `opts.graph` wins; else the runtime's ambient context supplies
-			// the default here — the single choke point, so call sites stay untouched.
+			// the default here - the single choke point, so call sites stay untouched.
 			const graph = resolveGraph(runtimeId, log?.graph);
 			if (graph !== undefined) {
 				row.graphId = graph.graphId;
@@ -1378,8 +1378,8 @@ function transition(
  * and carries the current snapshot.
  * Refused when the runtime is not connected, the phase is not next in order,
  * Execute's gates are unmet, an open budget HTIL entry blocks the node's Execute
- * (`BUDGET_BLOCKED`), an Execute attempt names no verification command — absent
- * or blank (sequence-verifiable-units) — or a Verify attempt cites no test run —
+ * (`BUDGET_BLOCKED`), an Execute attempt names no verification command - absent
+ * or blank (sequence-verifiable-units) - or a Verify attempt cites no test run -
  * absent or blank (test-behaviour-not-implementation). Execute needs one complete
  * uplift and zero unanswered blocking clarifications. Ship never starts here; only confirmShip starts it.
  * With a store, state is read from it and an accepted attempt is committed to it before
