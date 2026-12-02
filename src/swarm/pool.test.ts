@@ -14,9 +14,11 @@ import {
 	createPool,
 	drainPool,
 	drainPoolAsync,
+	hasWorkbookFrame,
 	listAvailableSkills,
 	resolveVendoredSkillsDir,
 	selectSkillForStage,
+	workbookFramePaths,
 } from "./pool.ts";
 import type { PoolAdapterAttempt } from "./pool.ts";
 import { createOmpAdapter } from "./omp-adapter.ts";
@@ -92,6 +94,27 @@ describe("swarm worker pool", () => {
 		// No silent fallback to the first available skill.
 		expect(selectSkillForStage("execute", ["how", "architect"])).toBeNull();
 		expect(selectSkillForStage("discuss", ["tdd"])).toBeNull();
+	});
+
+	test("selectSkillForStage fails closed when the workbook frame is missing from the skills dir", () => {
+		const dir = skillTree("tdd");
+		try {
+			expect(hasWorkbookFrame(dir)).toBe(false);
+			expect(workbookFramePaths(dir)).toEqual([
+				join(dir, "poteto-mode", "SKILL.md"),
+				join(dir, "poteto-mode", "worker.md"),
+			]);
+			// Even an exact stage match selects nothing without the frame.
+			expect(selectSkillForStage("execute", ["tdd"], dir)).toBeNull();
+			mkdirSync(join(dir, "poteto-mode"), { recursive: true });
+			writeFileSync(join(dir, "poteto-mode", "SKILL.md"), "# poteto-mode\n");
+			expect(selectSkillForStage("execute", ["tdd"], dir)).toBeNull();
+			writeFileSync(join(dir, "poteto-mode", "worker.md"), "# worker\n");
+			expect(hasWorkbookFrame(dir)).toBe(true);
+			expect(selectSkillForStage("execute", ["tdd"], dir)).toBe("tdd");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	test("empty skill tree blocks the pool", () => {

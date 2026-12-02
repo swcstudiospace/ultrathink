@@ -25,7 +25,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { buildBlock, type PstackInput } from "../cursor/pstack.ts";
 import { clip } from "../resilience/limits.ts";
@@ -40,6 +40,8 @@ import {
 	type LaneLockDeps,
 	type LaneRecord,
 	type LaneVerdict,
+	type LaneWorkbooks,
+	workbookPaths,
 	laneBriefWithGraphId,
 	liveLanes,
 	type PidAlive,
@@ -51,6 +53,8 @@ import {
 	writeLaneFile,
 } from "./lane.ts";
 import { createPool, selectSkillForStage } from "./pool.ts";
+
+export type { LaneWorkbooks } from "./lane.ts";
 
 /** Hard ceiling on lanes per command, whatever the environment asks for. */
 export const TEAMS_MAX_LANES = 6;
@@ -153,6 +157,8 @@ export interface LanePlan {
 	laneBrief: string;
 	/** The Graph ID embedded as the lane brief's first line, when the caller had a well-formed one. */
 	graphId?: string;
+	/** Required workbooks recorded in `lane.json`, when the caller required any. */
+	workbooks?: LaneWorkbooks;
 	cwd: string;
 	stateDir: string;
 	argv: string[];
@@ -378,6 +384,13 @@ export interface PlanLanesOptions {
 	poteto?: boolean;
 	/** Absolute poteto-mode skill folder; defaults to `<pstack.skillsDir>/poteto-mode` when pstack resolves. */
 	potetoSkillDir?: string;
+	/**
+	 * Required workbooks (resolved absolute paths from the fleet resolver
+	 * shape): poteto-mode frame, stage skills, routed playbook and principles
+	 * named for the unit. When given, every path must exist at plan time or
+	 * planning throws; when absent, no workbook is required.
+	 */
+	workbooks?: LaneWorkbooks;
 }
 
 /** Env opt-in for the poteto-mode autohook; explicit `poteto: true` opts in the same way. Default off. */
@@ -408,6 +421,56 @@ export function prependPotetoKickoff(brief: string, skillDir: string): string {
 	}
 }
 
+/** The `Required workbooks` block: a read-first instruction naming every required workbook path. */
+export function requiredWorkbooksBlock(workbooks: LaneWorkbooks): string {
+	return [
+		"Required workbooks - read these before anything else:",
+		`- frame skill: ${workbooks.frame.skill}`,
+		`- frame worker: ${workbooks.frame.worker}`,
+		...workbooks.stageSkills.map((path) => `- stage skill: ${path}`),
+		`- playbook: ${workbooks.playbook}`,
+		...workbooks.principles.map((path) => `- principle: ${path}`),
+	].join("\n");
+}
+
+/**
+ * Fail-closed workbook check, in the pool's throwing precedent: a required
+ * workbook that is relative, empty-grouped or missing on disk refuses every
+ * lane at plan time - before any spawn classification sees the brief.
+ */
+function assertRequiredWorkbooks(workbooks: LaneWorkbooks): void {
+	if (workbooks.stageSkills.length === 0) {
+		throw new Error("lane refused: required workbook missing: stage skills");
+	}
+	if (workbooks.principles.length === 0) {
+		throw new Error("lane refused: required workbook missing: principles");
+	}
+	for (const path of workbookPaths(workbooks)) {
+		if (!isAbsolute(path)) {
+			throw new Error(`lane refused: required workbook is not an absolute path: ${path}`);
+		}
+		if (!existsSync(path)) {
+			throw new Error(`lane refused: required workbook missing: ${path}`);
+		}
+	}
+}
+
+/**
+ * Compose the Required workbooks block into a lane brief: directly after
+ * the poteto header when one opens the brief, otherwise after the brief
+ * (so a leading Graph ID line stays first).
+ */
+function withRequiredWorkbooks(hooked: string, workbooks: LaneWorkbooks): string {
+	const block = requiredWorkbooksBlock(workbooks);
+	if (hasPotetoFirstLine(hooked)) {
+		const separator = hooked.indexOf("\n\n");
+		if (separator !== -1) {
+			return `${hooked.slice(0, separator)}\n\n${block}\n\n${hooked.slice(separator + 2)}`;
+		}
+	}
+	return `${hooked}\n\n${block}`;
+}
+
 /**
  * Plan one lane per brief, 1-based: id `lane-i`, a per-invocation state directory (hash, index, nonce — so
  * repeated runs of the same briefs never share state), the runner argv, and the lane env: the parent env
@@ -418,8 +481,11 @@ export function prependPotetoKickoff(brief: string, skillDir: string): string {
  * rule opens the kickoff instead (SKILL.md trigger spec), followed by the Graph ID line when one is given.
  * Fail-closed poteto: a blocked skill pool refuses every lane by throwing with the pool's reason, and a lane
  * whose stage has no exact skill is refused the same way — never a kickoff at the poteto dir fallback.
+ * Fail-closed workbooks: when `opts.workbooks` is given, every required workbook file is checked first and a
+ * missing one throws the same way, before any lane is planned or classified for spawn.
  */
 export function planLanes(briefs: readonly string[], opts: PlanLanesOptions): LanePlan[] {
+	if (opts.workbooks) assertRequiredWorkbooks(opts.workbooks);
 	const built = opts.pstack ? buildBlock("orchestrate", opts.pstack) : undefined;
 	// Lanes never fail because of skills: an unresolved block is dropped silently.
 	const skills = built && !("reason" in built) ? built.block : undefined;
@@ -467,7 +533,8 @@ export function planLanes(briefs: readonly string[], opts: PlanLanesOptions): La
 			}
 			hooked = prependPotetoKickoff(bound, join(dirname(potetoDir), skill));
 		}
-		const laneBrief = skills ? `${hooked}\n\n${skills}` : hooked;
+		const withWorkbooks = opts.workbooks ? withRequiredWorkbooks(hooked, opts.workbooks) : hooked;
+		const laneBrief = skills ? `${withWorkbooks}\n\n${skills}` : withWorkbooks;
 		const env: Record<string, string> = {
 			...parentEnv,
 			SWARM_DIR: stateDir,
@@ -493,6 +560,7 @@ export function planLanes(briefs: readonly string[], opts: PlanLanesOptions): La
 			env,
 		};
 		if (opts.graphId !== undefined && bound !== brief) plan.graphId = opts.graphId;
+		if (opts.workbooks) plan.workbooks = opts.workbooks;
 		return plan;
 	});
 }
@@ -537,6 +605,7 @@ function recordLane(lane: LanePlan, pid: number, fs: LaneFileFs): string | undef
 		briefDigest: briefDigest(lane.brief),
 		cwd: lane.cwd,
 		startedAt: new Date().toISOString(),
+		workbooks: lane.workbooks,
 	};
 	try {
 		writeLaneFile(lane.stateDir, record, fs);

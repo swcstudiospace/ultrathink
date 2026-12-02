@@ -133,12 +133,40 @@ function clampSize(requested: number | undefined, minSize: number, maxSize: numb
 	return Math.min(Math.max(Math.floor(size), minSize), maxSize);
 }
 
+/** The poteto-mode frame files a workbook requires: `<skillsDir>/poteto-mode/SKILL.md` + `worker.md`. */
+export const WORKBOOK_FRAME_FILES: readonly string[] = ["SKILL.md", "worker.md"];
+
+/** Absolute paths of the workbook frame files under a skills tree. */
+export function workbookFramePaths(skillsDir: string): string[] {
+	return WORKBOOK_FRAME_FILES.map((file) => join(skillsDir, "poteto-mode", file));
+}
+
+/** Whether both workbook frame files exist as files under `skillsDir`. */
+export function hasWorkbookFrame(skillsDir: string): boolean {
+	return workbookFramePaths(skillsDir).every((path) => {
+		try {
+			return statSync(path).isFile();
+		} catch {
+			return false;
+		}
+	});
+}
+
 /**
  * Pick one skill for a worker on `stage`: the stage's first skill present
  * on disk, else null. Null means no exact match — the caller marks the task
- * `verification-failed`, never a silent fallback skill.
+ * `verification-failed`, never a silent fallback skill. Fail-closed on the
+ * workbook frame too: when the poteto-mode frame (`SKILL.md` + `worker.md`)
+ * is missing from the vendored skills dir (or `skillsDir` when given), no
+ * skill is selected at all.
  */
-export function selectSkillForStage(stage: PoolStage, available: readonly string[]): string | null {
+export function selectSkillForStage(
+	stage: PoolStage,
+	available: readonly string[],
+	skillsDir?: string,
+): string | null {
+	const frameDir = skillsDir ?? resolveVendoredSkillsDir();
+	if (!frameDir || !hasWorkbookFrame(frameDir)) return null;
 	for (const name of STAGE_SKILLS[stage] ?? []) {
 		if (available.includes(name)) return name;
 	}
