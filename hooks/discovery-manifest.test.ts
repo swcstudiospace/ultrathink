@@ -107,7 +107,7 @@ describe("loader manifests, read-only", () => {
 		[
 			"a renamed package",
 			(l) => Object.assign(l["package.json"], { name: "claude-ultrathink" }),
-			'loader: package.json name must stay "ultrathink"',
+			'loader: package.json name must stay "@swcstudio/ultrathink-cli"',
 		],
 		[
 			"another package repository",

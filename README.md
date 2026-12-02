@@ -123,6 +123,20 @@ Teachable Moments operates locally and is **on by default** (`teach.enabled: tru
 
 `bin/ultrathink status` shows tracking, Substrate, Ship, the knowledge base, Decisions (the `Decisions:` line), and also `Hindsight:`, `RAGFlow:` and `Teach:`, plus the Grok transport. Every key: [docs/configuration.md](docs/configuration.md).
 
+## Install
+
+Clone once, then run the installer from the clone:
+
+```bash
+git clone https://github.com/swcstudiospace/claude-ultrathink.git <clone>
+cd <clone>
+bin/ultrathink install          # equivalently: bun scripts/onboard.ts
+```
+
+The installer checks the checkout, applies setup, and then asks what it needs. Provider logins (Greptile, Linear, Notion) are each offered and are all optional — skipping one just leaves that provider untracked. Unless you pass `--mcp-mode <remote|local>` or `--mcp-url <url>`, it always asks which MCP target to use — the hosted remote (`https://ultrathink.swcstudio.space/mcp`), a local stdio server, or your own URL — and asks you to confirm the resolved target before recording it; an empty answer leaves MCP unconfigured rather than silently picking one. `--yes` runs without prompts. It finishes with a verify report: green means every piece is in place.
+
+npm note: the CLI package `@swcstudio/ultrathink-cli` is publish-ready, but the install above is from a clone; the plugin package itself is `@swcstudio/ultrathink`.
+
 ## Quickstart
 
 Clone the repository once; every host loads ultrathink from the clone, written `<clone>` below. The runtime has no npm dependencies, so `bun install` is only needed for development.
