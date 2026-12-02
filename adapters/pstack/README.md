@@ -26,6 +26,10 @@ references, and scripts), the stage skills (`how`, `architect`, `arena`,
 rest), and the 24 `principle-*` leaf skills. Relative paths preserved;
 `diff -r` clean against `~/src/repos/pstack/skills/` at resync except
 the deleted `bun.lock`/`*.test.*` files named above.
+One exclusion: upstream `skills/statechart/` is not vendored. Its
+frontend fixture code trips this repo's credential scanner with
+`key:` property literals (false positives), and no playbook or stage
+skill references it. Resync it separately if that changes.
 
 ## Omp invocation contract
 
