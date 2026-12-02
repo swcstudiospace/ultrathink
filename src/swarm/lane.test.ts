@@ -115,6 +115,32 @@ describe("lane.json write and read", () => {
 		expect(readLaneFile(dir)).toEqual(rest);
 	});
 
+	test("round-trips required workbooks when the lane has them", () => {
+		const dir = tmp();
+		const rec = record({
+			workbooks: {
+				frame: { skill: "/skills/poteto-mode/SKILL.md", worker: "/skills/poteto-mode/worker.md" },
+				stageSkills: ["/skills/tdd/SKILL.md"],
+				playbook: "/skills/poteto-mode/playbooks/feature.md",
+				principles: ["/skills/principle-fix-root-causes/SKILL.md"],
+			},
+		});
+		writeLaneFile(dir, rec);
+		expect(readLaneFile(dir)).toEqual(rec);
+		expect(Object.keys(JSON.parse(readFileSync(join(dir, "lane.json"), "utf8"))).sort()).toEqual(
+			["briefDigest", "cwd", "graphId", "laneId", "pid", "startedAt", "workbooks"].sort(),
+		);
+	});
+
+	test("a lane.json with malformed workbooks is not a lane record", () => {
+		const dir = tmp();
+		writeFileSync(
+			join(dir, "lane.json"),
+			JSON.stringify({ ...record(), workbooks: { frame: { skill: "/x/SKILL.md" } } }),
+		);
+		expect(readLaneFile(dir)).toBeUndefined();
+	});
+
 	test("writes lane.json through writeFileAtomic: a same-directory temp file, renamed onto it", () => {
 		const dir = tmp();
 		const renames: string[] = [];

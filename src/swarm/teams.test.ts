@@ -27,6 +27,7 @@ import {
 	LANE_LOCK_BUSY,
 	type LaneRecord,
 	type LaneVerdict,
+	type LaneWorkbooks,
 	type PidAlive,
 	readLaneFile,
 	verifyLaneProcess,
@@ -64,6 +65,7 @@ import {
 	POTETO_MODE_ENV,
 	prependPotetoKickoff,
 	potetoWorkerFirstLine,
+	requiredWorkbooksBlock,
 	refuseDuplicatesAndOverCap as decideLaneSpawn,
 	resolveStopTargets,
 	resolveSwarmRoot,
@@ -194,6 +196,40 @@ const baseOpts = (stateDir: string, env: NodeJS.ProcessEnv = {}): PlanLanesOptio
 	swarmRoot: "/opt/agent-swarm",
 	env,
 });
+
+/** A skills tree on disk plus the required workbooks resolved from it (frame, stage skill, playbook, principle). */
+function workbookFixture(root: string): { skillsDir: string; workbooks: LaneWorkbooks } {
+	const skillsDir = join(root, "skills");
+	for (const name of [
+		"how",
+		"architect",
+		"arena",
+		"tdd",
+		"interrogate",
+		"no-comments",
+		"poteto-mode",
+		"principle-fix-root-causes",
+	]) {
+		mkdirSync(join(skillsDir, name), { recursive: true });
+		writeFileSync(join(skillsDir, name, "SKILL.md"), `# ${name}\n`);
+	}
+	writeFileSync(join(skillsDir, "poteto-mode", "worker.md"), "# worker\n");
+	mkdirSync(join(skillsDir, "poteto-mode", "playbooks"), { recursive: true });
+	const playbook = join(skillsDir, "poteto-mode", "playbooks", "feature.md");
+	writeFileSync(playbook, "# feature\n");
+	return {
+		skillsDir,
+		workbooks: {
+			frame: {
+				skill: join(skillsDir, "poteto-mode", "SKILL.md"),
+				worker: join(skillsDir, "poteto-mode", "worker.md"),
+			},
+			stageSkills: [join(skillsDir, "tdd", "SKILL.md")],
+			playbook,
+			principles: [join(skillsDir, "principle-fix-root-causes", "SKILL.md")],
+		},
+	};
+}
 
 /** Spawner that records every start request; optionally fails one lane (the one whose dir is `…-2-<nonce>`). */
 function recordingSpawner(failLane2: boolean) {
@@ -673,6 +709,67 @@ describe("planLanes", () => {
 		// The parent snapshot is never mutated: only the lane's own copy loses the keys.
 		expect(parent.OPENROUTER_API_KEY).toBe("sk-or-v1-CANARYCANARYCANARY5678");
 	});
+
+	test("required workbooks block follows the poteto header and names every exact path", () => {
+		const root = tmp("teams-workbooks-");
+		const { skillsDir, workbooks } = workbookFixture(root);
+		const [lane] = planLanes(["build it"], {
+			...baseOpts("/s"),
+			poteto: true,
+			potetoSkillDir: join(skillsDir, "poteto-mode"),
+			workbooks,
+		});
+		const block = requiredWorkbooksBlock(workbooks);
+		expect(lane!.laneBrief.split("\n")[0]).toBe(
+			`Read ${skillsDir}/how/worker.md before anything else.`,
+		);
+		expect(lane!.laneBrief).toContain(block);
+		for (const path of [
+			workbooks.frame.skill,
+			workbooks.frame.worker,
+			...workbooks.stageSkills,
+			workbooks.playbook,
+			...workbooks.principles,
+		]) {
+			expect(block).toContain(path);
+		}
+		// After the poteto header, before the brief itself.
+		expect(lane!.laneBrief.indexOf(block)).toBeGreaterThan(0);
+		expect(lane!.laneBrief.indexOf(block)).toBeLessThan(lane!.laneBrief.indexOf("build it"));
+		expect(lane!.workbooks).toEqual(workbooks);
+		expect(lane!.argv.at(-1)).toBe(lane!.laneBrief);
+	});
+
+	test("required workbooks keep the Graph ID first when poteto is off", () => {
+		const root = tmp("teams-workbooks-graph-");
+		const { workbooks } = workbookFixture(root);
+		const [lane] = planLanes(["build it"], {
+			...baseOpts("/s"),
+			graphId: GRAPH,
+			workbooks,
+		});
+		expect(lane!.laneBrief.split("\n")[0]).toBe(`Graph ID: ${GRAPH}`);
+		expect(lane!.laneBrief).toContain(requiredWorkbooksBlock(workbooks));
+	});
+
+	test("a missing required workbook refuses at plan time, before spawn classification", async () => {
+		const root = tmp("teams-workbooks-missing-");
+		const { skillsDir, workbooks } = workbookFixture(root);
+		const missing = join(skillsDir, "principle-nope", "SKILL.md");
+		let classified = 0;
+		const run = async () => {
+			const planned = planLanes(["build it"], {
+				...baseOpts("/s"),
+				workbooks: { ...workbooks, principles: [missing] },
+			});
+			return filterSpawnable(planned, async (): Promise<ClassifyVerdict> => {
+				classified += 1;
+				return { kind: "sdlc" };
+			});
+		};
+		await expect(run()).rejects.toThrow(`lane refused: required workbook missing: ${missing}`);
+		expect(classified).toBe(0);
+	});
 });
 
 describe("spawnLanes", () => {
@@ -751,6 +848,20 @@ describe("spawnLanes", () => {
 			cwd: "/repo",
 		});
 		expect(Number.isNaN(Date.parse(record!.startedAt))).toBe(false);
+	});
+
+	test("a started lane records its required workbooks in lane.json", () => {
+		const stateDir = tmp("teams-lanejson-workbooks-");
+		const { workbooks } = workbookFixture(stateDir);
+		const { fn } = recordingSpawner(false);
+		const plan = planLanes(["build it"], { ...baseOpts(stateDir), workbooks });
+		const handles = spawnLanes(plan, fn, realFs);
+		expect(handles[0]!.pid).toBe(1001);
+		expect(readLaneFile(plan[0]!.stateDir)?.workbooks).toEqual(workbooks);
+		const raw = JSON.parse(readFileSync(join(plan[0]!.stateDir, "lane.json"), "utf8")) as {
+			workbooks?: unknown;
+		};
+		expect(raw.workbooks).toEqual(workbooks);
 	});
 
 	test("a lane that fails to start gets no lane.json", () => {

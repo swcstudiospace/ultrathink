@@ -25,6 +25,31 @@ import { join } from "node:path";
 import { writeFileAtomic } from "../claude/atomic.ts";
 import { isRecord } from "../shared.ts";
 
+/**
+ * Required workbooks for one lane: resolved absolute paths in the fleet
+ * resolver shape. `frame` is the poteto-mode frame (its `SKILL.md` plus
+ * `worker.md`), `stageSkills` the stage skills named for the unit,
+ * `playbook` the routed playbook, and `principles` the principle skills
+ * named for the unit. Every path must exist at plan time.
+ */
+export interface LaneWorkbooks {
+	frame: { skill: string; worker: string };
+	stageSkills: readonly string[];
+	playbook: string;
+	principles: readonly string[];
+}
+
+/** Every absolute path a {@link LaneWorkbooks} requires, in brief order. */
+export function workbookPaths(workbooks: LaneWorkbooks): string[] {
+	return [
+		workbooks.frame.skill,
+		workbooks.frame.worker,
+		...workbooks.stageSkills,
+		workbooks.playbook,
+		...workbooks.principles,
+	];
+}
+
 /** Facts about one lane, persisted as `<lane state dir>/lane.json`. Never holds env or key material. */
 export interface LaneRecord {
 	laneId: string;
@@ -34,6 +59,8 @@ export interface LaneRecord {
 	cwd: string;
 	/** ISO-8601 start time. */
 	startedAt: string;
+	/** Required workbooks the lane was planned with, when any were required. */
+	workbooks?: LaneWorkbooks;
 }
 
 /** Minimal fs seam for lane.json, mirroring `TeamsFs`, so tests never touch real state outside tmpdirs. */
@@ -83,6 +110,24 @@ export function laneBriefWithGraphId(displayBrief: string, graphId: string | und
 	return `Graph ID: ${graphId}\n\n${displayBrief}`;
 }
 
+/** Parse a `lane.json` workbooks value; undefined when malformed. */
+function parseWorkbooks(value: unknown): LaneWorkbooks | undefined {
+	if (!isRecord(value) || !isRecord(value.frame)) return undefined;
+	const { skill, worker } = value.frame;
+	if (typeof skill !== "string" || skill === "" || typeof worker !== "string" || worker === "") {
+		return undefined;
+	}
+	const paths = (list: unknown): string[] | undefined =>
+		Array.isArray(list) && list.every((entry) => typeof entry === "string" && entry !== "")
+			? [...list]
+			: undefined;
+	const stageSkills = paths(value.stageSkills);
+	const principles = paths(value.principles);
+	if (stageSkills === undefined || principles === undefined) return undefined;
+	if (typeof value.playbook !== "string" || value.playbook === "") return undefined;
+	return { frame: { skill, worker }, stageSkills, playbook: value.playbook, principles };
+}
+
 /** Atomically write `<stateDir>/lane.json` (tmp file then rename), mode 0600, exactly the record's keys. */
 export function writeLaneFile(
 	stateDir: string,
@@ -96,6 +141,16 @@ export function writeLaneFile(
 		briefDigest: record.briefDigest,
 		cwd: record.cwd,
 		startedAt: record.startedAt,
+		...(record.workbooks
+			? {
+					workbooks: {
+						frame: { skill: record.workbooks.frame.skill, worker: record.workbooks.frame.worker },
+						stageSkills: [...record.workbooks.stageSkills],
+						playbook: record.workbooks.playbook,
+						principles: [...record.workbooks.principles],
+					},
+				}
+			: {}),
 	};
 	writeFileAtomic(join(stateDir, LANE_FILE), `${JSON.stringify(body, null, 2)}\n`, {
 		mode: 0o600,
@@ -114,15 +169,18 @@ export function readLaneFile(stateDir: string, fs: LaneFileFs = defaultFs): Lane
 		return undefined;
 	}
 	if (!isRecord(parsed)) return undefined;
-	const { laneId, pid, graphId, briefDigest: digest, cwd, startedAt } = parsed;
+	const { laneId, pid, graphId, briefDigest: digest, cwd, startedAt, workbooks } = parsed;
 	if (typeof laneId !== "string" || laneId === "") return undefined;
 	if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return undefined;
 	if (typeof digest !== "string" || typeof cwd !== "string" || typeof startedAt !== "string") {
 		return undefined;
 	}
 	if (graphId !== undefined && typeof graphId !== "string") return undefined;
+	const parsedWorkbooks = workbooks === undefined ? undefined : parseWorkbooks(workbooks);
+	if (workbooks !== undefined && parsedWorkbooks === undefined) return undefined;
 	const record: LaneRecord = { laneId, pid, briefDigest: digest, cwd, startedAt };
 	if (graphId !== undefined) record.graphId = graphId;
+	if (parsedWorkbooks !== undefined) record.workbooks = parsedWorkbooks;
 	return record;
 }
 
