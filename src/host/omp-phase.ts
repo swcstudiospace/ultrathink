@@ -132,6 +132,9 @@ function attemptInputOf(phase: PhaseName, plan: PhasePlan): PhaseAttemptInput {
 		unansweredBlockingClarifications: (plan.view?.clarifications ?? []).filter(
 			(item) => item.blocking && (item.answer ?? "").trim() === "",
 		).length,
+		// Recording layer carries no evidence; gates still refuse blank or mismatched evidence.
+		...(phase === "Execute" ? { allowAbsentVerificationCommand: true } : {}),
+		...(phase === "Verify" ? { allowAbsentTestRunId: true } : {}),
 	};
 }
 
