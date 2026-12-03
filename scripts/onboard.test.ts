@@ -531,7 +531,12 @@ describe("feature selection", () => {
 					{ provider: "notion", kind: "oauth", ready: true, detail: "oauth token expires in 50m" },
 					{ provider: "linear", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
 					{ provider: "greptile", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
-					{ provider: "coderabbit", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
+					{
+						provider: "coderabbit",
+						kind: "api_key",
+						ready: true,
+						detail: "api key set (10 chars)",
+					},
 				],
 				run: healthyRun,
 				writeFeatures: (selection) => {
