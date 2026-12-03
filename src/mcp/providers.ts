@@ -6,7 +6,7 @@
  * and are never served or connected.
  */
 export type McpProviderId = "notion" | "linear" | "greptile";
-type KeyProviderId = "openrouter" | "hindsight" | "ragflow";
+type KeyProviderId = "openrouter" | "hindsight" | "ragflow" | "coderabbit";
 export type ProviderId = McpProviderId | KeyProviderId;
 
 export interface McpProvider {
@@ -93,6 +93,14 @@ const KEY_PROVIDERS: Record<KeyProviderId, KeyProvider> = {
 		apiKey: true,
 		oauth: false,
 		envVar: "RAGFLOW_API_KEY",
+	},
+	coderabbit: {
+		kind: "key",
+		id: "coderabbit",
+		label: "CodeRabbit",
+		apiKey: true,
+		oauth: false,
+		envVar: "CODERABBIT_API_KEY",
 	},
 };
 

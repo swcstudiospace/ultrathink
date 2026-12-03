@@ -16,6 +16,14 @@ import {
 	type BudgetLedger,
 	type FallbackReason,
 } from "./budgets.ts";
+import {
+	FsmError,
+	gateTransition as gateFsmTransition,
+	type FsmEvent,
+	type FsmState,
+} from "./fsm-strict.ts";
+
+export { FsmError, type FsmErrorKind } from "./fsm-strict.ts";
 import type {
 	Checkpoint,
 	CheckpointReason,
@@ -321,34 +329,7 @@ interface TransitionRecord {
 	graphPtr?: GraphStatePtr;
 }
 
-/** Error kinds that new, throwing APIs distinguish. Existing gated APIs keep returning `GateOutcome` for compatibility. */
-export type FsmErrorKind = "rejection" | "guard" | "transient" | "unrecoverable";
-
-/** Structured FSM error naming the lifecycle state, the attempted event and the legal events for that state. */
-export class FsmError extends Error {
-	readonly kind: FsmErrorKind;
-	readonly state: PhaseLifecycle;
-	readonly event: string;
-	readonly legalEvents: readonly string[];
-	override readonly cause?: unknown;
-
-	constructor(
-		kind: FsmErrorKind,
-		state: PhaseLifecycle,
-		event: string,
-		legalEvents: readonly string[],
-		message: string,
-		cause?: unknown,
-	) {
-		super(message);
-		this.name = "FsmError";
-		this.kind = kind;
-		this.state = state;
-		this.event = event;
-		this.legalEvents = legalEvents;
-		this.cause = cause;
-	}
-}
+/** FSM error types live in `fsm-strict.ts` and are re-exported above, so this module can gate on that module without a cycle. */
 
 /** Bounded summary of transition attempts persisted for a loop. */
 interface TransitionMetrics {
@@ -558,6 +539,13 @@ export interface TransitionOptions {
 	source?: TransitionSource;
 	traceId?: string;
 	/**
+	 * Wave C strict FSM gate opt-in (gated APIs only: `attemptPhase`,
+	 * `confirmShip`, `resolve`): when true, an FSM-illegal attempt throws
+	 * `InvalidTransitionError` instead of returning a refusal `GateOutcome`.
+	 * Absent/false keeps the record-first refusal outcome.
+	 */
+	strict?: boolean;
+	/**
 	 * Graph side of a joint loop⇔graph-store commit. Accepted transitions set
 	 * `row.graphId`; the transition carries a `GraphStatePtr` only when the
 	 * graph store commit succeeds, else the pointer is omitted (skew).
@@ -719,6 +707,107 @@ export function nextEvents(lifecycle: PhaseLifecycle): readonly string[] {
 			return [];
 	}
 }
+
+/** One strict-FSM gate for a gated mutation: the FSM event the API's action maps to, and how to derive the pre-transition FSM state from the row. `state` returning `undefined` leaves that call ungated. */
+interface FsmGateSpec {
+	readonly event: FsmEvent;
+	readonly state: (row: PhaseLoopState) => FsmState | undefined;
+}
+
+/**
+ * Explicit reverse of `TO_LIFECYCLE` in `fsm-strict.ts`. The `ready`
+ * ambiguity (IDLE vs READY) is resolved from record context: an empty
+ * `phaseOrder` is IDLE, a recorded order is the planned READY. `paused`
+ * has no decomposition state, so it returns `undefined` (ungated).
+ * `cleaned-up` follows `completed` and keeps its terminal MERGED state.
+ */
+function fsmStateForLifecycle(
+	row: PhaseLoopState,
+	lifecycle: PhaseLifecycle,
+): FsmState | undefined {
+	switch (lifecycle) {
+		case "ready":
+			return row.phaseOrder.length === 0 ? "IDLE" : "READY";
+		case "discussing":
+			return "PLANNING";
+		case "planning":
+			return "READY";
+		case "executing":
+			return "EXECUTING";
+		case "verifying":
+			return "VERIFYING";
+		case "awaiting-decision":
+		case "blocked":
+			return "BLOCKED";
+		case "completed":
+			return "MERGED";
+		case "failed":
+			return "FAILED";
+		case "cleaned-up":
+			return "MERGED";
+		case "paused":
+			return undefined;
+	}
+}
+
+/**
+ * FSM state from the recorded phase progression alone. Phase attempts and
+ * the Ship close are gated on this, not on `deriveLifecycle`, so the HTIL /
+ * audit-fail overlays (`awaiting-decision` / `blocked`) that `deriveLifecycle`
+ * folds in do not turn a sequential phase advance into a spurious refusal.
+ */
+function fsmStateForPhaseRow(row: PhaseLoopState): FsmState {
+	switch (row.phaseOrder[row.phaseOrder.length - 1]) {
+		case "Discuss":
+			return "PLANNING";
+		case "Plan":
+			return "READY";
+		case "Execute":
+			return "EXECUTING";
+		case "Verify":
+			return "VERIFYING";
+		case "Ship":
+			return "MERGED";
+		default:
+			return "IDLE";
+	}
+}
+
+/** Closest FSM event for a phase attempt. `Ship` has none here: it starts only through `confirmShip`, so attemptPhase(Ship) stays ungated. */
+function fsmEventForAttemptPhase(phase: PhaseName): FsmEvent | undefined {
+	switch (phase) {
+		case "Discuss":
+			return "graph_validated";
+		case "Plan":
+			return "node_done";
+		case "Execute":
+			return "node_start";
+		case "Verify":
+			return "ingest_acked";
+		case "Ship":
+			return undefined;
+	}
+}
+
+/** Restores a row in place from a snapshot, dropping fields the snapshot lacks. Used to undo a would-be-accepted mutation the FSM gate refuses. */
+function restoreRowInPlace(row: PhaseLoopState, saved: PhaseLoopState): void {
+	const copy = snapshot(saved);
+	const target = row as unknown as Record<string, unknown>;
+	for (const key of Object.keys(row)) {
+		if (!(key in copy)) delete target[key];
+	}
+	Object.assign(row, copy);
+}
+
+/**
+ * Left ungated (no clean FSM mapping; do not guess one): `open`
+ * (`blocker_raised` is legal only from EXECUTING/VERIFYING, but opening an
+ * HTIL entry is legal in every non-closed lifecycle and, with `afterShip`,
+ * after completion), `escalateHtilEntry` (no FSM event for owner
+ * reassignment), `recordAudit` (a ledger write, not `verify_pass`/`verify_fail`),
+ * and `approveDecision`/`revokeDecision` (decision-ledger writes that stay
+ * legal even after the loop completes, with no corresponding FSM event).
+ */
 
 /** Operator status of a loop: current state, completed stages, active blocker, attempt counts, metrics, signals and next legal events. */
 export function phaseLoopStatus(
@@ -1302,12 +1391,66 @@ function transition(
 		traceId?: string;
 		graph?: GraphTransitionOptions;
 		correlationId?: string;
+		fsmGate?: FsmGateSpec;
+		strict?: boolean;
 	},
 ): GateOutcome {
 	const run = (row: PhaseLoopState): { outcome: GateOutcome; recorded: boolean } => {
 		const from = deriveLifecycle(row);
-		const { refusals, refusalCodes } = normalizeRefusals(apply(row));
-		const accepted = refusals.length === 0;
+		// Wave C strict gate, evaluated on the pre-transition row. It is checked
+		// record-first (`strict: false`): existing gate refusals keep their exact
+		// outcome, and the FSM gate only converts a would-be acceptance into a
+		// refusal (or, for strict callers, into an `InvalidTransitionError`).
+		const gate = log?.fsmGate;
+		const gateState = gate?.state(row);
+		const gateOutcome =
+			gate !== undefined && gateState !== undefined
+				? gateFsmTransition(row, gateState, gate.event, { strict: false })
+				: undefined;
+		const gateRefused = gateOutcome !== undefined && !gateOutcome.accepted;
+		const beforeGate = gateRefused ? snapshot(row) : undefined;
+		let { refusals, refusalCodes } = normalizeRefusals(apply(row));
+		let accepted = refusals.length === 0;
+		if (
+			!accepted &&
+			gateRefused &&
+			log?.strict === true &&
+			gate !== undefined &&
+			gateState !== undefined
+		) {
+			// Strict callers get the throw instead of the refusal outcome.
+			gateFsmTransition(row, gateState, gate.event, { strict: true });
+		}
+		if (accepted && gateRefused && gateOutcome !== undefined) {
+			if (beforeGate !== undefined) restoreRowInPlace(row, beforeGate);
+			if (log?.strict === true && gate !== undefined && gateState !== undefined) {
+				gateFsmTransition(row, gateState, gate.event, { strict: true });
+			}
+			refusals = [...gateOutcome.refusals];
+			refusalCodes = [...gateOutcome.refusalCodes];
+			accepted = false;
+			// Record exactly one refused attempt (when timestamped, as every
+			// recorded attempt is), even without `recordRefusals`: this attempt
+			// would otherwise have been recorded as accepted. Mutates nothing else.
+			const gateAt = log?.at;
+			if (gateAt !== undefined) {
+				appendTransition(row, {
+					at: gateAt,
+					from,
+					event: log?.event ?? "transition",
+					to: deriveLifecycle(row),
+					accepted: false,
+					refusals: [...refusals],
+					...(log?.source === undefined ? {} : { source: log.source }),
+					...(log?.traceId === undefined ? {} : { traceId: log.traceId }),
+					refusalCodes: [...refusalCodes],
+				});
+			}
+			return {
+				outcome: { accepted: false, state: snapshot(row), refusals, refusalCodes },
+				recorded: gateAt !== undefined,
+			};
+		}
 		const at = log?.at;
 		// Accepted transitions always record when timestamped; refused ones only on opt-in.
 		const recorded = at !== undefined && (accepted || log?.recordRefusals === true);
@@ -1395,6 +1538,7 @@ export function attemptPhase(
 	store?: PhaseLoopStore,
 	opts?: TransitionOptions,
 ): GateOutcome {
+	const fsmEvent = fsmEventForAttemptPhase(input.phase);
 	return transition(runtimeId, store, (row) => applyAttempt(runtimeId, row, input, isConnected), {
 		event: `attempt(${input.phase})`,
 		at: opts?.at,
@@ -1403,6 +1547,11 @@ export function attemptPhase(
 		traceId: opts?.traceId,
 		graph: opts?.graph,
 		correlationId: opts?.correlationId,
+		fsmGate:
+			fsmEvent === undefined
+				? undefined
+				: { event: fsmEvent, state: (row) => fsmStateForPhaseRow(row) },
+		strict: opts?.strict,
 	});
 }
 
@@ -1440,6 +1589,8 @@ export function confirmShip(
 			traceId: opts?.traceId,
 			graph: opts?.graph,
 			correlationId: opts?.correlationId,
+			fsmGate: { event: "verify_pass", state: (row) => fsmStateForPhaseRow(row) },
+			strict: opts?.strict,
 		},
 	);
 }
@@ -1588,6 +1739,17 @@ export function resolve(
 			traceId: opts?.traceId,
 			graph: opts?.graph,
 			correlationId: opts?.correlationId,
+			fsmGate: {
+				event: "hitl_resolved",
+				state: (row) => {
+					// Entries opened on a Ship-closed loop (`afterShip`, merge-gate
+					// reconcile) resolve after MERGED by design, so they stay ungated.
+					const entry = row.humanItems.find((item) => item.id === entryId);
+					if (entry?.afterShip === true) return undefined;
+					return fsmStateForLifecycle(row, deriveLifecycle(row));
+				},
+			},
+			strict: opts?.strict,
 		},
 	);
 }

@@ -40,6 +40,7 @@ import {
 	restorePhaseLoop,
 	type ShipConfirmationInput,
 } from "./phase-loop.ts";
+import { InvalidTransitionError } from "./fsm-strict.ts";
 
 const READY = { completeUpliftCount: 1, unansweredBlockingClarifications: 0 };
 const CONNECTED: RuntimeConnectedCheck = () => true;
@@ -2714,5 +2715,139 @@ describe("ambient graph context (mutation kills)", () => {
 		} finally {
 			rmSync(dir, { force: true, recursive: true });
 		}
+	});
+});
+
+describe("strict FSM gate wiring (Wave C)", () => {
+	beforeEach(() => {
+		resetPhaseLoopStateForTests();
+	});
+
+	/** Drives a runtime to a completed (Ship-closed) loop without recording transitions. */
+	function completed(runtimeId: string): void {
+		through(runtimeId, "Discuss");
+		through(runtimeId, "Plan");
+		through(runtimeId, "Execute");
+		through(runtimeId, "Verify");
+		recordPassing(runtimeId);
+		expect(confirmShip(runtimeId, passing(), CONNECTED).accepted).toBe(true);
+	}
+
+	test("acting on a terminal loop via attemptPhase is refused, recorded once, and changes no lifecycle", () => {
+		completed("fsm-terminal-attempt");
+		const refused = attemptPhase(
+			"fsm-terminal-attempt",
+			{ phase: "Discuss", ...READY },
+			CONNECTED,
+			undefined,
+			{ at: AT, recordRefusals: true },
+		);
+		expect(refused.accepted).toBe(false);
+		expect(refused.refusals).toEqual(["Discuss is not the next phase"]);
+		expect(deriveLifecycle(refused.state)).toBe("completed");
+		expect(refused.state.phaseOrder).toEqual(["Discuss", "Plan", "Execute", "Verify", "Ship"]);
+		expect(refused.state.transitionStats).toEqual({ attempts: 1, accepted: 0, refused: 1 });
+		expect(refused.state.transitions).toHaveLength(1);
+		expect(refused.state.transitions?.[0]).toMatchObject({
+			event: "attempt(Discuss)",
+			accepted: false,
+			from: "completed",
+			to: "completed",
+		});
+	});
+
+	test("acting on a terminal loop via confirmShip is refused, recorded once, and changes no lifecycle", () => {
+		completed("fsm-terminal-ship");
+		const refused = confirmShip("fsm-terminal-ship", passing(), CONNECTED, undefined, {
+			at: AT,
+			recordRefusals: true,
+		});
+		expect(refused.accepted).toBe(false);
+		expect(deriveLifecycle(refused.state)).toBe("completed");
+		expect(refused.state.phaseOrder).toEqual(["Discuss", "Plan", "Execute", "Verify", "Ship"]);
+		expect(refused.state.shipStarts).toBe(1);
+		expect(refused.state.transitionStats).toEqual({ attempts: 1, accepted: 0, refused: 1 });
+		expect(refused.state.transitions).toHaveLength(1);
+		expect(refused.state.transitions?.[0]).toMatchObject({
+			event: "confirmShip",
+			accepted: false,
+			from: "completed",
+			to: "completed",
+		});
+	});
+
+	test("legal gated transitions keep their exact prior outcome", () => {
+		const started = attemptPhase(
+			"fsm-legal-attempt",
+			{ phase: "Discuss", ...READY },
+			CONNECTED,
+			undefined,
+			{ at: AT },
+		);
+		expect(started.accepted).toBe(true);
+		expect(started.refusals).toEqual([]);
+		expect(started.refusalCodes).toEqual([]);
+		expect(started.state.phaseOrder).toEqual(["Discuss"]);
+		expect(started.state.transitionStats).toEqual({ attempts: 1, accepted: 1, refused: 0 });
+		expect(started.state.transitions?.[0]).toMatchObject({
+			event: "attempt(Discuss)",
+			accepted: true,
+			from: "ready",
+			to: "discussing",
+		});
+
+		through("fsm-legal-resolve", "Discuss");
+		through("fsm-legal-resolve", "Plan");
+		through("fsm-legal-resolve", "Execute");
+		through("fsm-legal-resolve", "Verify");
+		expect(open("fsm-legal-resolve", { id: "h1", owner: "alice" }).accepted).toBe(true);
+		const resolved = resolve(
+			"fsm-legal-resolve",
+			"h1",
+			{ state: "done", evidenceId: "e1", resolvedBy: "alice", resolvedAt: AT },
+			undefined,
+			{ at: AT },
+		);
+		expect(resolved.accepted).toBe(true);
+		expect(resolved.refusals).toEqual([]);
+		expect(resolved.refusalCodes).toEqual([]);
+		expect(resolved.state.humanItems).toEqual([
+			expect.objectContaining({ id: "h1", state: "done", evidenceId: "e1" }),
+		]);
+	});
+
+	test("strict opt-in throws InvalidTransitionError on a terminal loop and changes nothing", () => {
+		completed("fsm-strict-terminal");
+		expect(() =>
+			attemptPhase("fsm-strict-terminal", { phase: "Discuss", ...READY }, CONNECTED, undefined, {
+				strict: true,
+			}),
+		).toThrow(InvalidTransitionError);
+		expect(() =>
+			confirmShip("fsm-strict-terminal", passing(), CONNECTED, undefined, { strict: true }),
+		).toThrow(InvalidTransitionError);
+		// Neither throw recorded or mutated anything: the first recorded attempt
+		// afterwards is this probe, and the loop is still completed.
+		const probe = attemptPhase(
+			"fsm-strict-terminal",
+			{ phase: "Discuss", ...READY },
+			CONNECTED,
+			undefined,
+			{ at: AT, recordRefusals: true },
+		);
+		expect(deriveLifecycle(probe.state)).toBe("completed");
+		expect(probe.state.phaseOrder).toEqual(["Discuss", "Plan", "Execute", "Verify", "Ship"]);
+		expect(probe.state.transitionStats).toEqual({ attempts: 1, accepted: 0, refused: 1 });
+
+		// A legal strict attempt does not throw.
+		const started = attemptPhase(
+			"fsm-strict-legal",
+			{ phase: "Discuss", ...READY },
+			CONNECTED,
+			undefined,
+			{ at: AT, strict: true },
+		);
+		expect(started.accepted).toBe(true);
+		expect(started.state.phaseOrder).toEqual(["Discuss"]);
 	});
 });
