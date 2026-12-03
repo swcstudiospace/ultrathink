@@ -2003,9 +2003,7 @@ export function approveDecision(
 					// An open entry is the loop's awaiting-decision (BLOCKED)
 					// state; otherwise the approval is a ledger write legal in
 					// every non-terminal state, so it is left ungated.
-					return row.humanItems.some((item) => item.state === "open")
-						? "BLOCKED"
-						: undefined;
+					return row.humanItems.some((item) => item.state === "open") ? "BLOCKED" : undefined;
 				},
 			},
 			strict: opts?.strict,

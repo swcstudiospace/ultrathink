@@ -727,7 +727,10 @@ export async function probeLocalMcp(
 		);
 		const reply = await readInitializeReply(child.stdout, timeoutMs);
 		if (reply === undefined)
-			return { ok: false, detail: `${label} timed out after ${timeoutMs}ms waiting for initialize` };
+			return {
+				ok: false,
+				detail: `${label} timed out after ${timeoutMs}ms waiting for initialize`,
+			};
 		const serverInfo = (reply.result as { serverInfo?: { name?: string } } | undefined)?.serverInfo;
 		return {
 			ok: true,

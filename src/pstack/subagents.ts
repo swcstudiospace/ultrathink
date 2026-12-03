@@ -32,7 +32,6 @@ interface FleetSkill {
 	workbook: WorkbookFile;
 }
 
-
 interface PlaybookRoute {
 	/** The GSD stage this playbook plays. */
 	stage: FleetStage;

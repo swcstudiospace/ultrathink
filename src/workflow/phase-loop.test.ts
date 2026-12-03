@@ -3002,9 +3002,14 @@ describe("strict FSM gate wiring (Wave C)", () => {
 		through("fsm-legal-approve", "Execute");
 		through("fsm-legal-approve", "Verify");
 		expect(
-			recordOverrideDecision("fsm-legal-approve", { ...OWNER_OVERRIDE, decisionId: "d-legal" }, undefined, {
-				at: AT,
-			}).accepted,
+			recordOverrideDecision(
+				"fsm-legal-approve",
+				{ ...OWNER_OVERRIDE, decisionId: "d-legal" },
+				undefined,
+				{
+					at: AT,
+				},
+			).accepted,
 		).toBe(true);
 		const approved = approveDecision("fsm-legal-approve", "d-legal", "bob", undefined, { at: AT });
 		expect(approved.accepted).toBe(true);
@@ -3015,7 +3020,8 @@ describe("strict FSM gate wiring (Wave C)", () => {
 			accepted: true,
 		});
 		expect(
-			approveDecision("fsm-legal-approve", "d-legal", "carol", undefined, { strict: true }).accepted,
+			approveDecision("fsm-legal-approve", "d-legal", "carol", undefined, { strict: true })
+				.accepted,
 		).toBe(true);
 	});
 
@@ -3042,9 +3048,15 @@ describe("strict FSM gate wiring (Wave C)", () => {
 		});
 		// Unknown/already-revoked decisions keep their own refusals ungated,
 		// and `strict` never throws for an ungated revoke.
-		const unknown = revokeDecision("fsm-terminal-revoke", "no-such-decision", revocation, undefined, {
-			at: AT,
-		});
+		const unknown = revokeDecision(
+			"fsm-terminal-revoke",
+			"no-such-decision",
+			revocation,
+			undefined,
+			{
+				at: AT,
+			},
+		);
 		expect(unknown.refusals).toEqual(["override no-such-decision is not recorded"]);
 		const againTerminal = revokeDecision(
 			"fsm-terminal-revoke",
@@ -3115,7 +3127,9 @@ describe("strict FSM gate wiring (Wave C)", () => {
 		through("fsm-audit-legal", "Plan");
 		through("fsm-audit-legal", "Execute");
 		through("fsm-audit-legal", "Verify");
-		expect(recordAudit("fsm-audit-legal", PASSING_AUDIT, undefined, { at: AT }).accepted).toBe(true);
+		expect(recordAudit("fsm-audit-legal", PASSING_AUDIT, undefined, { at: AT }).accepted).toBe(
+			true,
+		);
 	});
 
 	test("status fsm summary reports counts and recent refusals, and is empty-safe for a legacy record", () => {

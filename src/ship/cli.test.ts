@@ -542,96 +542,96 @@ describe("runShip", () => {
 		expect(calls).toEqual(["push:feat"]);
 	});
 
-describe("pr preflight", () => {
-	/** Points the credential store at a fixture file for the test (absent = an empty store). */
-	const withStore = async (content: string | undefined, fn: () => Promise<void>): Promise<void> => {
-		const previous = process.env.ULTRATHINK_MCP_STORE;
-		const storeFile = join(dir, "store.json");
-		if (content !== undefined) writeFileSync(storeFile, content);
-		process.env.ULTRATHINK_MCP_STORE = storeFile;
-		try {
-			await fn();
-		} finally {
-			if (previous === undefined) delete process.env.ULTRATHINK_MCP_STORE;
-			else process.env.ULTRATHINK_MCP_STORE = previous;
-		}
-	};
-	const KEYED_GREPTILE = JSON.stringify({
-		version: 1,
-		providers: { greptile: { kind: "api_key", apiKey: "x", updatedAt: 1 } },
-	});
+	describe("pr preflight", () => {
+		/** Points the credential store at a fixture file for the test (absent = an empty store). */
+		const withStore = async (
+			content: string | undefined,
+			fn: () => Promise<void>,
+		): Promise<void> => {
+			const previous = process.env.ULTRATHINK_MCP_STORE;
+			const storeFile = join(dir, "store.json");
+			if (content !== undefined) writeFileSync(storeFile, content);
+			process.env.ULTRATHINK_MCP_STORE = storeFile;
+			try {
+				await fn();
+			} finally {
+				if (previous === undefined) delete process.env.ULTRATHINK_MCP_STORE;
+				else process.env.ULTRATHINK_MCP_STORE = previous;
+			}
+		};
+		const KEYED_GREPTILE = JSON.stringify({
+			version: 1,
+			providers: { greptile: { kind: "api_key", apiKey: "x", updatedAt: 1 } },
+		});
 
-	test("ready: credential ready and threads visible, the PR is reused", async () => {
-		await withStore(KEYED_GREPTILE, async () => {
-			await ship("assess", deps());
-			const out = await ship(
-				"pr",
-				deps({ existingPr: PR, threads: { ok: true, threads: [] } }),
-			);
-			expect(out.output).toMatchObject({
-				ok: true,
-				reused: true,
-				preflight: {
-					reviewer: "greptile",
-					credential: { status: "ready" },
-					threads: { status: "visible" },
+		test("ready: credential ready and threads visible, the PR is reused", async () => {
+			await withStore(KEYED_GREPTILE, async () => {
+				await ship("assess", deps());
+				const out = await ship("pr", deps({ existingPr: PR, threads: { ok: true, threads: [] } }));
+				expect(out.output).toMatchObject({
 					ok: true,
-				},
+					reused: true,
+					preflight: {
+						reviewer: "greptile",
+						credential: { status: "ready" },
+						threads: { status: "visible" },
+						ok: true,
+					},
+				});
 			});
 		});
-	});
 
-	test("missing credential warns: the report names the remedy and the PR is still created", async () => {
-		await withStore(undefined, async () => {
-			await ship("assess", deps());
-			const out = await ship("pr", deps());
-			expect(out.output).toMatchObject({
-				ok: true,
-				reused: false,
-				preflight: { reviewer: "greptile", credential: { status: "missing" }, ok: false },
-			});
-			// `stepPr` always returns the `prPreflight` report here, so the typed read is sound.
-			const preflight = out.output.preflight as PrPreflight;
-			expect(preflight.credential.remedy ?? "").toContain("greptile");
-			expect(calls).toEqual(["push:feat", "create:master<-feat"]);
-		});
-	});
-
-	test("strict fails: --strict-preflight exits nonzero before creation when the credential is missing", async () => {
-		await withStore(undefined, async () => {
-			await ship("assess", deps());
-			const out = await runShip(
-				["pr", "--state", statePath, "--cwd", dir, "--strict-preflight"],
-				deps(),
-			);
-			expect(out.code).not.toBe(0);
-			expect(out.output).toMatchObject({
-				ok: false,
-				preflight: { reviewer: "greptile", credential: { status: "missing" }, ok: false },
-			});
-			expect(calls).toEqual(["push:feat"]);
-			expect(readShip(statePath)?.pr).toBeUndefined();
-		});
-	});
-
-	test("claude needs no credential: the report says none and the PR is created", async () => {
-		await withStore(undefined, async () => {
-			await ship("assess", deps({ config: { reviewer: "claude" } }));
-			const out = await ship("pr", deps({ config: { reviewer: "claude" } }));
-			expect(out.output).toMatchObject({
-				ok: true,
-				reused: false,
-				preflight: {
-					reviewer: "claude",
-					credential: { status: "none" },
-					threads: { status: "none" },
+		test("missing credential warns: the report names the remedy and the PR is still created", async () => {
+			await withStore(undefined, async () => {
+				await ship("assess", deps());
+				const out = await ship("pr", deps());
+				expect(out.output).toMatchObject({
 					ok: true,
-				},
+					reused: false,
+					preflight: { reviewer: "greptile", credential: { status: "missing" }, ok: false },
+				});
+				// `stepPr` always returns the `prPreflight` report here, so the typed read is sound.
+				const preflight = out.output.preflight as PrPreflight;
+				expect(preflight.credential.remedy ?? "").toContain("greptile");
+				expect(calls).toEqual(["push:feat", "create:master<-feat"]);
 			});
-			expect(calls).toEqual(["push:feat", "create:master<-feat"]);
+		});
+
+		test("strict fails: --strict-preflight exits nonzero before creation when the credential is missing", async () => {
+			await withStore(undefined, async () => {
+				await ship("assess", deps());
+				const out = await runShip(
+					["pr", "--state", statePath, "--cwd", dir, "--strict-preflight"],
+					deps(),
+				);
+				expect(out.code).not.toBe(0);
+				expect(out.output).toMatchObject({
+					ok: false,
+					preflight: { reviewer: "greptile", credential: { status: "missing" }, ok: false },
+				});
+				expect(calls).toEqual(["push:feat"]);
+				expect(readShip(statePath)?.pr).toBeUndefined();
+			});
+		});
+
+		test("claude needs no credential: the report says none and the PR is created", async () => {
+			await withStore(undefined, async () => {
+				await ship("assess", deps({ config: { reviewer: "claude" } }));
+				const out = await ship("pr", deps({ config: { reviewer: "claude" } }));
+				expect(out.output).toMatchObject({
+					ok: true,
+					reused: false,
+					preflight: {
+						reviewer: "claude",
+						credential: { status: "none" },
+						threads: { status: "none" },
+						ok: true,
+					},
+				});
+				expect(calls).toEqual(["push:feat", "create:master<-feat"]);
+			});
 		});
 	});
-});
 
 	test("review: ready, needs-fixes, then blocked at maxRounds", async () => {
 		writeShip(statePath, { pr: PR, phase: "pr-open" });

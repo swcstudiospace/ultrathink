@@ -1121,7 +1121,9 @@ describe("--repair", () => {
 		]);
 		const features = result.reports.find((r) => r.step === "features");
 		expect(features).toMatchObject({ ok: true, skipped: false });
-		expect(result.verifyPieces.find((p) => p.name === "config:mcp.mode")).toMatchObject({ ok: true });
+		expect(result.verifyPieces.find((p) => p.name === "config:mcp.mode")).toMatchObject({
+			ok: true,
+		});
 		expect(result.green).toBe(true);
 	});
 
