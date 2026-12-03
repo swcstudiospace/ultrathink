@@ -185,4 +185,32 @@ describe("fsm-strict", () => {
 			expect((thrown as PhaseLoopCorruptError).runtimeId).toBe("unknown");
 		});
 	});
+
+	test("audit_recorded: legal only from EXECUTING/VERIFYING; illegal elsewhere and from terminals", () => {
+		// Legal self-loops: present in `nextEvents`, pass strict and non-strict gates.
+		for (const state of ["EXECUTING", "VERIFYING"] as const) {
+			expect(nextEvents(state)).toContain("audit_recorded");
+			expect(() => assertTransition(state, "audit_recorded")).not.toThrow();
+			expect(gateTransition(carrier(), state, "audit_recorded").accepted).toBe(true);
+			expect(gateTransition(carrier(), state, "audit_recorded", { strict: false }).accepted).toBe(
+				true,
+			);
+		}
+
+		// Illegal from every other non-terminal state: absent, strict throws, non-strict refuses.
+		for (const state of ["IDLE", "PLANNING", "READY", "BLOCKED", "CI_WAIT"] as const) {
+			expect(nextEvents(state)).not.toContain("audit_recorded");
+			expect(() => assertTransition(state, "audit_recorded")).toThrow(InvalidTransitionError);
+			const refused = gateTransition(carrier(), state, "audit_recorded", { strict: false });
+			expect(refused.accepted).toBe(false);
+			expect(refused.refusals.join(" ")).toContain("audit_recorded");
+		}
+
+		// Terminal states accept no events, including the new one.
+		for (const state of ["MERGED", "FAILED"] as const) {
+			expect(nextEvents(state)).toEqual([]);
+			expect(isTerminal(state)).toBe(true);
+			expect(() => assertTransition(state, "audit_recorded")).toThrow(InvalidTransitionError);
+		}
+	});
 });

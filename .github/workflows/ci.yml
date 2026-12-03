@@ -125,6 +125,11 @@ jobs:
         if: matrix.bun == 'latest'
         run: bun scripts/check-deslop.ts
 
+      # Dead-code gate: knip reports unused exports and types. Exits 0 on main.
+      - name: Deadcode (knip)
+        if: matrix.bun == 'latest'
+        run: bun run deadcode
+
       # Phase 126: coverage floors gate (program Phase 7). Fails naming file +
       # floor vs actual when any src/workflow file drops below its floor.
       - name: Coverage floors (workflow)

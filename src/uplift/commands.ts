@@ -59,7 +59,7 @@ import { teachStatusLine } from "../teach/status.ts";
 import { graphSketch } from "../think/graph.ts";
 import { lastSkipLine } from "./skip.ts";
 import { grokUserQuery, parseSlashCommand } from "./skill.ts";
-import type { PhaseLoopStatus } from "../workflow/phase-loop.ts";
+import { nextEvents, type PhaseLifecycle, type PhaseLoopStatus } from "../workflow/phase-loop.ts";
 
 export type UltrathinkVerb = "quick" | "skip" | "off" | "on" | "track" | "status" | "skills";
 
@@ -303,6 +303,58 @@ export function fsmStatusJson(status: PhaseLoopStatus): PhaseLoopStatus["fsm"] |
 	return hasFsmSection(status) ? status.fsm : undefined;
 }
 
+/** Lifecycle states in table order for the `--fsm` doctor view. */
+export const PHASE_LIFECYCLES: readonly PhaseLifecycle[] = [
+	"ready",
+	"discussing",
+	"planning",
+	"executing",
+	"verifying",
+	"awaiting-decision",
+	"blocked",
+	"paused",
+	"failed",
+	"completed",
+	"cleaned-up",
+];
+
+/** One legal-transition table row: a lifecycle state and its allowed events. */
+export interface FsmTableRow {
+	state: PhaseLifecycle;
+	events: readonly string[];
+}
+
+/** Legal-transition table rows for every lifecycle state, via phase-loop's `nextEvents`. */
+export function fsmTableRows(): readonly FsmTableRow[] {
+	return PHASE_LIFECYCLES.map((state) => ({ state, events: nextEvents(state) }));
+}
+
+/** The full FSM observability view as text lines: counts (or zeros without a loop), a header, one row per state. */
+export function fsmDetailText(status?: PhaseLoopStatus): string[] {
+	const counts = status === undefined ? undefined : fsmStatusLine(status);
+	const lines = [counts ?? "FSM attempts=0 accepted=0 refused=0", "FSM transitions:"];
+	for (const row of fsmTableRows()) {
+		lines.push(`${row.state} -> ${row.events.length > 0 ? row.events.join(", ") : "(none)"}`);
+	}
+	return lines;
+}
+
+/** The full FSM observability view as JSON data: the `fsm` section (zeros without a loop) plus additive `fsmTable`. */
+export function fsmDetailJson(status?: PhaseLoopStatus): {
+	fsm: NonNullable<PhaseLoopStatus["fsm"]>;
+	fsmTable: readonly FsmTableRow[];
+} {
+	return {
+		fsm: (status === undefined ? undefined : fsmStatusJson(status)) ?? {
+			attempts: 0,
+			accepted: 0,
+			refused: 0,
+			recentRefusals: [],
+		},
+		fsmTable: fsmTableRows(),
+	};
+}
+
 /**
  * `live` is the host's in-memory projection of its latest observed resolution (Omp), shown as the current Engine label;
  * nothing here looks a model up or authenticates for it. The saved successful plan's record shows as `Last planned
@@ -381,7 +433,18 @@ async function controlText(args: string[], input: ControlInput): Promise<string>
 	const config = loadConfig(claudeConfigPaths(cwd));
 	const state = readControl(stateDir);
 	switch (command) {
-		case "status":
+		case "status": {
+			// `--fsm` prints the full FSM observability view (counts plus the
+			// legal-transition table); `--fsm --json` prints it as JSON. Plain
+			// `status` renders exactly as before.
+			const flags = args
+				.map((arg) => arg.trim().toLowerCase())
+				.filter(Boolean)
+				.slice(1);
+			if (flags.includes("--fsm")) {
+				if (flags.includes("--json")) return JSON.stringify(fsmDetailJson(input.phaseLoopStatus));
+				return fsmDetailText(input.phaseLoopStatus).join("\n");
+			}
 			return await statusText(
 				config,
 				state,
@@ -391,6 +454,7 @@ async function controlText(args: string[], input: ControlInput): Promise<string>
 				sessionId !== undefined && readSkipOnce(stateDir, sessionId),
 				input.phaseLoopStatus,
 			);
+		}
 		case "on":
 		case "off":
 			writeControl(stateDir, { enabled: command === "on" }, input.controlLock);

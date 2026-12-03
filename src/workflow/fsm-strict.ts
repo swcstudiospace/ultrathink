@@ -35,12 +35,13 @@ export type FsmState =
 	| "BLOCKED"
 	| "CI_WAIT";
 
-/** FSM events (fsm-decomposition §2). */
+/** FSM events (fsm-decomposition §2). `audit_recorded` extends §2 with the phase-loop audit-ledger write as an EXECUTING/VERIFYING self-loop (see `TRANSITIONS`); it changes no decomposition state. */
 export type FsmEvent =
 	| "graph_validated"
 	| "node_start"
 	| "node_done"
 	| "state_persisted"
+	| "audit_recorded"
 	| "ingest_acked"
 	| "verify_pass"
 	| "verify_fail"
@@ -64,13 +65,26 @@ const KNOWN_STATES: readonly FsmState[] = [
 /**
  * Legal events per state (fsm-decomposition §3 transition table; every
  * non-terminal also accepts `abort` → `FAILED`). Terminals accept none.
+ * `audit_recorded` is an audit-ledger write that never advances the FSM:
+ * self-loops on EXECUTING/VERIFYING, the states recording an audit is
+ * legal from. It is illegal from every other state, including terminals
+ * (MERGED/FAILED accept none), so `recordAudit` on a terminal loop is
+ * FSM-refused (strict throws; non-strict keeps its own closed-loop refusal
+ * first - see `recordAudit` in `phase-loop.ts`).
  */
 const TRANSITIONS: Record<FsmState, readonly FsmEvent[]> = {
 	IDLE: ["graph_validated", "abort"],
 	PLANNING: ["node_done", "abort"],
 	READY: ["node_start", "abort"],
-	EXECUTING: ["node_done", "state_persisted", "ingest_acked", "blocker_raised", "abort"],
-	VERIFYING: ["verify_pass", "verify_fail", "blocker_raised", "abort"],
+	EXECUTING: [
+		"node_done",
+		"state_persisted",
+		"audit_recorded",
+		"ingest_acked",
+		"blocker_raised",
+		"abort",
+	],
+	VERIFYING: ["verify_pass", "verify_fail", "audit_recorded", "blocker_raised", "abort"],
 	MERGED: [],
 	FAILED: [],
 	BLOCKED: ["hitl_resolved", "retry_node", "abort"],

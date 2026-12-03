@@ -832,17 +832,21 @@ function restoreRowInPlace(row: PhaseLoopState, saved: PhaseLoopState): void {
  * non-terminal state, so the probe gates only terminal loops (MERGED
  * refuses) and BLOCKED while an entry awaits decision; unknown, revoked
  * or expired decisions keep their own refusals ungated.
- * `revokeDecision` stays fully ungated like `recordAudit`: revoking a
- * decision that already closed the loop is legal by design - the close
- * stands and the decision never closes or defers again - so any terminal
- * gate would refuse exactly that revoke-stands case, and no honest FSM
- * event exists for it (`hitl_resolved` is illegal from MERGED, `abort`
- * would assert FAILED). Its own refusals (unknown, already revoked,
- * blank fields) already cover the illegal attempts.
- * `recordAudit` stays fully ungated: it has no honest FSM event. The only
- * persistence event, `state_persisted`, is legal solely from EXECUTING, but
- * audits are recorded against Verify (VERIFYING), so gating it would refuse
- * legal audits; its own closed-loop refusal already covers terminal loops.
+ * `revokeDecision` stays fully ungated: revoking a decision that already
+ * closed the loop is legal by design - the close stands and the decision
+ * never closes or defers again - so any terminal gate would refuse exactly
+ * that revoke-stands case, and no honest FSM event exists for it. Adding
+ * MERGED to `hitl_resolved` would admit illegal resolves, escalates and
+ * approvals (their terminal probes map to MERGED), and a dedicated event
+ * legal from MERGED would break the terminals-accept-none rule. Its own
+ * refusals (unknown, already revoked, blank fields) already cover the
+ * illegal attempts.
+ * `recordAudit` gates on `audit_recorded` (an EXECUTING/VERIFYING FSM
+ * self-loop, since an audit write never advances the FSM): terminal loops
+ * FSM-refuse (`strict` throws; non-strict keeps the closed-loop refusal
+ * first), audits at Execute/Verify are legal, and pre-Execute audits -
+ * which have no legal `audit_recorded` source state - stay ungated rather
+ * than refusing legal behaviour.
  */
 
 /** Operator status of a loop: current state, completed stages, active blocker, attempt counts, metrics, signals and next legal events. */
@@ -1893,11 +1897,13 @@ export function recordAudit(
 			return [];
 		},
 		{
-			// Intentionally ungated (no `fsmGate`): `recordAudit` has no honest
-			// FSM event - the only persistence event, `state_persisted`, is legal
-			// solely from EXECUTING, but audits are recorded against Verify, so
-			// gating would refuse legal audits. Terminal loops keep their own
-			// closed-loop refusal above.
+			// Conditionally gated on `audit_recorded`: a ledger write legal
+			// from EXECUTING/VERIFYING. Gated only in those states plus the
+			// terminal MERGED (which FSM-refuses; `strict` throws, and
+			// non-strict keeps the closed-loop refusal above first, since
+			// `apply` refuses before the gate converts anything).
+			// Pre-Execute audits have no legal `audit_recorded` source
+			// state and stay ungated, as `open` does before Execute.
 			event: `recordAudit(${audit.id})`,
 			at: opts?.at,
 			recordRefusals: opts?.recordRefusals,
@@ -1905,6 +1911,16 @@ export function recordAudit(
 			traceId: opts?.traceId,
 			graph: opts?.graph,
 			correlationId: opts?.correlationId,
+			fsmGate: {
+				event: "audit_recorded",
+				state: (row) => {
+					const state = fsmStateForPhaseRow(row);
+					return state === "EXECUTING" || state === "VERIFYING" || state === "MERGED"
+						? state
+						: undefined;
+				},
+			},
+			strict: opts?.strict,
 		},
 	);
 }

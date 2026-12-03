@@ -20,8 +20,11 @@ import {
 	type StackProbe,
 } from "../stack/types.ts";
 import {
+	fsmDetailJson,
+	fsmDetailText,
 	fsmStatusJson,
 	fsmStatusLine,
+	fsmTableRows,
 	parseUltrathinkCommand,
 	runControl,
 	runControlResult,
@@ -1657,6 +1660,72 @@ esac
 			expect(await runControl(["status"], { ...io, phaseLoopStatus: empty })).not.toContain(
 				"FSM attempts=",
 			);
+		});
+
+		test("fsmTableRows carries one row per lifecycle state from nextEvents", () => {
+			const rows = fsmTableRows();
+			expect(rows).toHaveLength(11);
+			expect(rows[0]).toEqual({ state: "ready", events: ["attempt(Discuss)"] });
+			expect(rows.find((row) => row.state === "verifying")?.events).toEqual([
+				"confirmShip",
+				"recordAudit",
+				"open(HTIL)",
+			]);
+			expect(rows.find((row) => row.state === "failed")?.events).toEqual([]);
+		});
+
+		test("fsmDetailText shows the counts plus one table line per state", () => {
+			const lines = fsmDetailText(withRefusals);
+			expect(lines[0]).toContain("FSM attempts=3 accepted=1 refused=2");
+			expect(lines[1]).toBe("FSM transitions:");
+			expect(lines).toHaveLength(13);
+			expect(lines).toContain("ready -> attempt(Discuss)");
+			expect(lines).toContain("verifying -> confirmShip, recordAudit, open(HTIL)");
+			expect(lines).toContain("failed -> (none)");
+			expect(lines).toContain("cleaned-up -> (none)");
+		});
+
+		test("fsmDetailText and fsmDetailJson fall back to zero counts without a loop", () => {
+			expect(fsmDetailText()[0]).toBe("FSM attempts=0 accepted=0 refused=0");
+			expect(fsmDetailText(empty)[0]).toBe("FSM attempts=0 accepted=0 refused=0");
+			expect(fsmDetailJson()).toMatchObject({
+				fsm: { attempts: 0, accepted: 0, refused: 0, recentRefusals: [] },
+			});
+			expect(fsmDetailJson().fsmTable).toHaveLength(11);
+			expect(fsmDetailJson(withRefusals).fsmTable).toHaveLength(11);
+			expect(fsmDetailJson(withRefusals).fsm).toMatchObject({ attempts: 3, refused: 2 });
+		});
+
+		test("status --fsm prints the counts and the legal-transition table", async () => {
+			const text = await runControl(["status", "--fsm"], { ...io, phaseLoopStatus: withRefusals });
+			expect(text).toContain("FSM attempts=3 accepted=1 refused=2");
+			expect(text).toContain("ready -> attempt(Discuss)");
+			expect(text).toContain("completed -> cleanup");
+			expect(text.split("\n")).toHaveLength(13);
+			// The full view renders even without a loop status.
+			const lone = await runControl(["status", "--fsm"], io);
+			expect(lone).toContain("FSM attempts=0 accepted=0 refused=0");
+		});
+
+		test("status --fsm --json adds the table under fsmTable", async () => {
+			const parsed = JSON.parse(
+				await runControl(["status", "--fsm", "--json"], { ...io, phaseLoopStatus: withRefusals }),
+			);
+			expect(parsed.fsm.attempts).toBe(3);
+			expect(parsed.fsmTable).toHaveLength(11);
+			expect(parsed.fsmTable[0]).toEqual({ state: "ready", events: ["attempt(Discuss)"] });
+			const swapped = JSON.parse(await runControl(["status", "--json", "--fsm"], io));
+			expect(swapped.fsmTable).toHaveLength(11);
+			expect(swapped.fsm).toMatchObject({ attempts: 0, accepted: 0, refused: 0 });
+		});
+
+		test("default status output is byte-identical without the --fsm flag", async () => {
+			const base = await runControl(["status"], { ...io, phaseLoopStatus: withRefusals });
+			expect(await runControl(["status", "--json"], { ...io, phaseLoopStatus: withRefusals })).toBe(
+				base,
+			);
+			expect(await runControl([], { ...io, phaseLoopStatus: withRefusals })).toBe(base);
+			expect(base).not.toContain("FSM transitions:");
 		});
 	});
 });

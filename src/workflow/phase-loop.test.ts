@@ -3117,19 +3117,67 @@ describe("strict FSM gate wiring (Wave C)", () => {
 		});
 	});
 
-	test("recordAudit keeps its own closed-loop refusal and stays legal at Verify (ungated, no honest FSM event)", () => {
+	test("recordAudit is gated on terminal (closed-loop refusal first, strict throws) and legal at Execute/Verify; pre-Execute audits stay ungated", () => {
 		completed("fsm-audit-terminal");
+		// Non-strict keeps its own closed-loop refusal first (gate converts
+		// only would-be acceptances, and `apply` already refuses here).
 		const refused = recordAudit("fsm-audit-terminal", { ...PASSING_AUDIT, id: "audit-late" });
 		expect(refused.accepted).toBe(false);
 		expect(refused.refusals).toEqual(["loop is closed by Ship; audit audit-late is not recorded"]);
+		expect(deriveLifecycle(refused.state)).toBe("completed");
+		expect(refused.state.audits?.some((audit) => audit.id === "audit-late")).toBe(false);
+		// Strict turns the terminal `audit_recorded` gate into a throw; it
+		// records nothing and mutates nothing.
+		expect(() =>
+			recordAudit("fsm-audit-terminal", { ...PASSING_AUDIT, id: "audit-late-strict" }, undefined, {
+				strict: true,
+			}),
+		).toThrow(InvalidTransitionError);
+		const after = recordAudit("fsm-audit-terminal", {
+			...PASSING_AUDIT,
+			id: "audit-after-strict",
+		});
+		expect(deriveLifecycle(after.state)).toBe("completed");
+		expect(after.state.audits?.some((audit) => audit.id === "audit-late-strict")).toBe(false);
+		expect(after.state.audits?.some((audit) => audit.id === "audit-after-strict")).toBe(false);
 
+		// Legal at Verify: gated `audit_recorded` self-loop, outcome unchanged.
 		through("fsm-audit-legal", "Discuss");
 		through("fsm-audit-legal", "Plan");
 		through("fsm-audit-legal", "Execute");
 		through("fsm-audit-legal", "Verify");
-		expect(recordAudit("fsm-audit-legal", PASSING_AUDIT, undefined, { at: AT }).accepted).toBe(
-			true,
-		);
+		const legal = recordAudit("fsm-audit-legal", PASSING_AUDIT, undefined, { at: AT });
+		expect(legal.accepted).toBe(true);
+		expect(legal.refusals).toEqual([]);
+		expect(legal.state.transitions?.at(-1)).toMatchObject({
+			event: "recordAudit(audit-1)",
+			accepted: true,
+		});
+		expect(
+			recordAudit("fsm-audit-legal", { ...PASSING_AUDIT, id: "audit-2" }, undefined, {
+				strict: true,
+			}).accepted,
+		).toBe(true);
+
+		// Legal at Execute too (the other `audit_recorded` source state).
+		through("fsm-audit-execute", "Discuss");
+		through("fsm-audit-execute", "Plan");
+		through("fsm-audit-execute", "Execute");
+		expect(
+			recordAudit("fsm-audit-execute", { ...PASSING_AUDIT, id: "audit-exec" }, undefined, {
+				at: AT,
+				strict: true,
+			}).accepted,
+		).toBe(true);
+
+		// Pre-Execute audits have no legal `audit_recorded` source state and
+		// stay ungated (even strict does not throw).
+		expect(
+			recordAudit("fsm-audit-early", { ...PASSING_AUDIT, id: "audit-early" }, undefined, {
+				at: AT,
+				strict: true,
+			}).accepted,
+		).toBe(true);
 	});
 
 	test("status fsm summary reports counts and recent refusals, and is empty-safe for a legacy record", () => {
