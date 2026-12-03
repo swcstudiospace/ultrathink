@@ -11,6 +11,7 @@ import {
 	defaultOnboardDeps,
 	defaultOptions as onboardDefaultOptions,
 	onboard,
+	renderOnboardJson,
 	renderReport,
 	renderVerify,
 } from "../../scripts/onboard.ts";
@@ -712,14 +713,22 @@ export async function runInstallCommand(
 	} = {},
 ): Promise<{ code: number; text: string }> {
 	try {
-		if (input.chain) return await input.chain(args);
-		const parsed = onboardDefaultOptions(args);
+		// `--json` is stripped before `defaultOptions`/the chain (which would
+		// reject it as unknown). Caveat: this naively steals a `--json` that
+		// is actually the value of a preceding flag (e.g. `--notion-title --json`).
+		// The `chain` test seam receives the stripped argv and its stub result
+		// passes through verbatim (exit codes unchanged).
+		const json = args.includes("--json");
+		const argv = args.filter((arg) => arg !== "--json");
+		if (input.chain) return await input.chain(argv);
+		const parsed = onboardDefaultOptions(argv);
 		if (typeof parsed === "string") return { code: 2, text: parsed };
 		const repoRoot = join(import.meta.dir, "..", "..");
 		const env = input.env ?? process.env;
 		const nonInteractive = parsed.nonInteractive || !(input.isTTY ?? process.stdin.isTTY);
 		const deps = defaultOnboardDeps(repoRoot, env, nonInteractive);
 		const result = await onboard({ ...parsed, nonInteractive }, deps);
+		if (json) return { code: result.green ? 0 : 1, text: renderOnboardJson(result) };
 		const lines = [
 			...result.reports.map((report) => renderReport(report)),
 			...renderVerify(result.verifyPieces),

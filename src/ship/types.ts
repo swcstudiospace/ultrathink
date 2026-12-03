@@ -173,6 +173,8 @@ export interface ReviewComment {
 	securityIssue?: boolean;
 	/** GitHub review thread id (PR mode), for replying to and resolving the finding. */
 	threadId?: string;
+	/** Review category the provider stamped in the body (e.g. CodeRabbit's `potential-issue`); absent when none was stamped. */
+	category?: string;
 }
 
 export interface ReviewResult {

@@ -109,6 +109,8 @@ interface FakeOpts {
 	now?: number;
 	/** GitHub review threads; defaults to a failed lookup. */
 	threads?: ReviewThreads;
+	/** Latest PR number the fake `latestPrNumber` reports, for the creation-time threads probe; undefined = no latest PR. */
+	latestPrNumber?: { number: number };
 	/** Local branch deletion after a merge that keeps the remote branch; defaults to deleted. */
 	localBranch?: LocalBranchDelete;
 	/** Phases the session's loop recorded before the merge; defaults to a session that reached Verify. */
@@ -142,6 +144,7 @@ function deps(o: FakeOpts = {}): ShipDeps {
 		repo: () => ({ name: "o/r", defaultBranch: "master" }),
 		push: (b) => (calls.push(`push:${b}`), { ok: true }),
 		findOpenPr: () => o.existingPr,
+		latestPrNumber: () => o.latestPrNumber,
 		createPr: (i) => (calls.push(`create:${i.base}<-${i.head}`), PR),
 		prStatus: () => {
 			const next = statuses.shift();
@@ -594,6 +597,75 @@ describe("runShip", () => {
 				const preflight = out.output.preflight as PrPreflight;
 				expect(preflight.credential.remedy ?? "").toContain("greptile");
 				expect(calls).toEqual(["push:feat", "create:master<-feat"]);
+			});
+		});
+
+		test("creating probes the latest PR: a visible probe reports its number and bot thread count", async () => {
+			await withStore(KEYED_GREPTILE, async () => {
+				await ship("assess", deps());
+				const thread = (id: string) => ({
+					id,
+					isResolved: false,
+					isOutdated: false,
+					author: "greptile-apps",
+					body: "fix this",
+				});
+				const out = await ship(
+					"pr",
+					deps({
+						latestPrNumber: { number: 9 },
+						threads: { ok: true, threads: [thread("T1"), thread("T2")] },
+					}),
+				);
+				expect(out.output).toMatchObject({
+					ok: true,
+					reused: false,
+					preflight: {
+						reviewer: "greptile",
+						credential: { status: "ready" },
+						threads: { status: "visible", probePr: 9, botThreadCount: 2 },
+						ok: true,
+					},
+				});
+			});
+		});
+
+		test("creating probes the latest PR: an unreachable probe makes the preflight not ok but still creates warn-only", async () => {
+			await withStore(KEYED_GREPTILE, async () => {
+				await ship("assess", deps());
+				const out = await ship("pr", deps({ latestPrNumber: { number: 9 } }));
+				expect(out.output).toMatchObject({
+					ok: true,
+					reused: false,
+					preflight: {
+						reviewer: "greptile",
+						credential: { status: "ready" },
+						threads: { status: "unreachable" },
+						ok: false,
+					},
+				});
+				expect(calls).toEqual(["push:feat", "create:master<-feat"]);
+			});
+		});
+
+		test("creating without a latest PR stays pending", async () => {
+			await withStore(KEYED_GREPTILE, async () => {
+				await ship("assess", deps());
+				const out = await ship("pr", deps());
+				expect(out.output).toMatchObject({
+					ok: true,
+					reused: false,
+					preflight: {
+						reviewer: "greptile",
+						credential: { status: "ready" },
+						threads: { status: "pending" },
+						ok: true,
+					},
+				});
+				// `stepPr` always returns the `prPreflight` report here, so the typed read is sound.
+				const preflight = out.output.preflight as PrPreflight;
+				expect(preflight.threads.probePr).toBeUndefined();
+				expect(preflight.threads.botThreadCount).toBeUndefined();
 			});
 		});
 

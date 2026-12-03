@@ -1,14 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
+	existsSync,
+	mkdtempSync,
+	mkdirSync,
+	readFileSync,
+	readdirSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { userConfigPath } from "../src/config.ts";
+import {
+	configBackupPath,
 	defaultOptions,
 	onboard,
 	probeLocalMcp,
 	probeRemoteMcp,
+	renderOnboardJson,
+	renderReport,
 	renderVerify,
 	verify,
 	writeFeatureSelection,
@@ -18,6 +30,7 @@ import {
 	type McpProbeTarget,
 	type OnboardDeps,
 	type OnboardOptions,
+	type OnboardResult,
 } from "./onboard.ts";
 
 function options(overrides: Partial<OnboardOptions> = {}): OnboardOptions {
@@ -37,6 +50,7 @@ function options(overrides: Partial<OnboardOptions> = {}): OnboardOptions {
 		mcpUrl: undefined,
 		mcpModeProvided: false,
 		agents: [],
+		probeTimeoutMs: undefined,
 		...overrides,
 	};
 }
@@ -229,6 +243,30 @@ describe("defaultOptions", () => {
 			["--agents"],
 		]) {
 			expect(typeof defaultOptions(argv)).toBe("string");
+		}
+	});
+	test("parses --probe-timeout within bounds and puts it in usage", () => {
+		expect(defaultOptions([])).toMatchObject({ probeTimeoutMs: undefined });
+		expect(defaultOptions(["--probe-timeout", "250"])).toMatchObject({ probeTimeoutMs: 250 });
+		expect(defaultOptions(["--probe-timeout", "1"])).toMatchObject({ probeTimeoutMs: 1 });
+		expect(defaultOptions(["--probe-timeout", "60000"])).toMatchObject({ probeTimeoutMs: 60000 });
+		const usage = defaultOptions(["--help"]);
+		expect(typeof usage).toBe("string");
+		expect(usage as string).toContain("--probe-timeout");
+	});
+	test("rejects --probe-timeout missing/non-numeric/zero/negative/over-cap with usage errors", () => {
+		for (const argv of [
+			["--probe-timeout"],
+			["--probe-timeout", "abc"],
+			["--probe-timeout", "0"],
+			["--probe-timeout", "-5"],
+			["--probe-timeout", "1.5"],
+			["--probe-timeout", "60001"],
+			["--probe-timeout", "70000"],
+		]) {
+			const parsed = defaultOptions(argv);
+			expect(typeof parsed).toBe("string");
+			expect(parsed as string).toContain("--probe-timeout");
 		}
 	});
 });
@@ -1186,6 +1224,209 @@ describe("--repair", () => {
 		}
 		expect(result.verifyPieces.every((p) => p.ok)).toBe(true);
 		expect(result.green).toBe(true);
+	});
+});
+
+describe("config:readable", () => {
+	async function verifyWithConfig(text: string | undefined) {
+		const d = deps();
+		if (text !== undefined) {
+			const path = userConfigPath(d.env);
+			mkdirSync(dirname(path), { recursive: true });
+			writeFileSync(path, text);
+		}
+		return { pieces: await verify(d), path: userConfigPath(d.env) };
+	}
+	test("missing, empty and whitespace-only configs are fresh ok as the first piece", async () => {
+		for (const text of [undefined, "", "  \n\t "]) {
+			const { pieces, path } = await verifyWithConfig(text);
+			expect(pieces[0]).toMatchObject({ name: "config:readable", ok: true });
+			expect(pieces[0]?.detail).toContain("fresh");
+			expect(pieces[0]?.detail).toContain(path);
+		}
+	});
+	test("a JSON non-array object config is readable ok", async () => {
+		const { pieces } = await verifyWithConfig('{"track":{"enabled":true}}');
+		expect(pieces[0]).toMatchObject({ name: "config:readable", ok: true });
+	});
+	test("corrupt configs are pinned not-ok by verify and never throw", async () => {
+		for (const text of ["not json {", "[]", '"hello"', "123", "null"]) {
+			const { pieces, path } = await verifyWithConfig(text);
+			expect(pieces[0]).toMatchObject({ name: "config:readable", ok: false });
+			expect(pieces[0]?.detail).toContain("corrupt user config");
+			expect(pieces[0]?.detail).toContain(path);
+		}
+	});
+});
+
+describe("config-repair", () => {
+	const readyStatuses = [
+		{ provider: "notion", kind: "oauth", ready: true, detail: "oauth token expires in 50m" },
+		{ provider: "linear", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
+		{ provider: "greptile", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
+	];
+	function corruptSetup(text: string) {
+		const home = mkdtempSync(join(tmpdir(), "onboard-corrupt-"));
+		const env: Record<string, string | undefined> = {
+			XDG_CONFIG_HOME: home,
+			GROK_HOME: join(home, ".grok"),
+			CLAUDE_CONFIG_DIR: join(home, ".claude"),
+			PRIME_AGENT_CODING_AGENT_DIR: join(home, ".prime", "agent"),
+			ULTRATHINK_AGENT_SKILLS_DIR: join(home, ".agents", "skills"),
+		};
+		const path = userConfigPath(env);
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, text);
+		const recorded: FeatureSelection[] = [];
+		const d = deps({
+			statuses: readyStatuses,
+			run: healthyRun,
+			env,
+			readConfig: () => config({ linearTeam: "ENG", notionDataSource: "collection://abc123" }),
+			writeFeatures: (selection: FeatureSelection) => {
+				recorded.push(selection);
+			},
+		});
+		return { d, path, recorded };
+	}
+	test("repair backs up corrupt bytes (0600), re-seeds and goes green (non-interactive)", async () => {
+		const corrupt = "not json { corrupt bytes";
+		const { d, path, recorded } = corruptSetup(corrupt);
+		const result = await onboard(options({ repairMode: true, nonInteractive: true }), d);
+		const step = result.reports.find((r) => r.step === "config-repair");
+		expect(step).toMatchObject({ ok: true, skipped: false });
+		expect(recorded).toHaveLength(1);
+		const backups = readdirSync(dirname(path)).filter((name) =>
+			name.startsWith("config.json.bak."),
+		);
+		expect(backups).toHaveLength(1);
+		const backup = join(dirname(path), backups[0] as string);
+		expect(readFileSync(backup, "utf8")).toBe(corrupt);
+		expect(statSync(backup).mode & 0o777).toBe(0o600);
+		// Original removed so the writer saw a fresh path; re-verify is green.
+		expect(existsSync(path)).toBe(false);
+		expect(result.verifyPieces.find((p) => p.name === "config:readable")).toMatchObject({
+			ok: true,
+		});
+		expect(result.green).toBe(true);
+	});
+	test("backup collision aborts without touching the original", async () => {
+		const corrupt = "{broken";
+		const { d, path, recorded } = corruptSetup(corrupt);
+		const fixed = new Date("2026-01-02T03:04:05.006Z");
+		const backup = configBackupPath(path, fixed);
+		writeFileSync(backup, "pre-existing backup\n");
+		const RealDate = Date;
+		class FrozenDate extends RealDate {
+			constructor(...args: unknown[]) {
+				const arg = args[0];
+				super(
+					arg instanceof Date || typeof arg === "string" || typeof arg === "number" ? arg : fixed,
+				);
+			}
+			static override now() {
+				return fixed.getTime();
+			}
+		}
+		Object.assign(globalThis, { Date: FrozenDate });
+		let result: OnboardResult;
+		try {
+			result = await onboard(options({ repairMode: true, nonInteractive: true }), d);
+		} finally {
+			Object.assign(globalThis, { Date: RealDate });
+		}
+		const step = result.reports.find((r) => r.step === "config-repair");
+		expect(step).toMatchObject({ ok: false });
+		expect(step?.detail).toContain("backup already exists");
+		expect(readFileSync(path, "utf8")).toBe(corrupt);
+		expect(readFileSync(backup, "utf8")).toBe("pre-existing backup\n");
+		expect(recorded).toHaveLength(0);
+		expect(result.green).toBe(false);
+	});
+	test("valid config repair does no backup and no re-seed", async () => {
+		const { d, path, recorded } = corruptSetup('{"track":{"enabled":true}}');
+		const result = await onboard(options({ repairMode: true, nonInteractive: true }), d);
+		expect(result.reports.some((r) => r.step === "config-repair")).toBe(false);
+		expect(readdirSync(dirname(path)).filter((name) => name.includes(".bak."))).toHaveLength(0);
+		expect(existsSync(path)).toBe(true);
+		expect(recorded).toHaveLength(0);
+		expect(result.green).toBe(true);
+	});
+});
+
+describe("--json and --probe-timeout wiring", () => {
+	const readyStatuses = [
+		{ provider: "notion", kind: "oauth", ready: true, detail: "oauth token expires in 50m" },
+		{ provider: "linear", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
+		{ provider: "greptile", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
+	];
+	const greenDeps = (overrides: Partial<OnboardDeps> = {}) =>
+		deps({
+			statuses: readyStatuses,
+			run: healthyRun,
+			readConfig: () => config({ linearTeam: "ENG", notionDataSource: "collection://abc123" }),
+			...overrides,
+		});
+	test("renderOnboardJson parses as JSON and contains the mcp-probe step with detail", async () => {
+		const result = await onboard(
+			options({ mcpUrl: "https://example.com/mcp", mcpModeProvided: true }),
+			greenDeps({ probeMcp: async () => ({ ok: true, detail: "remote MCP ready - 4 tools" }) }),
+		);
+		const parsed = JSON.parse(renderOnboardJson(result)) as {
+			green: boolean;
+			reports: { step: string; ok: boolean; skipped: boolean; detail: string }[];
+			verifyPieces: { name: string; ok: boolean; detail: string }[];
+		};
+		expect(parsed.green).toBe(true);
+		const probe = parsed.reports.find((r) => r.step === "mcp-probe");
+		expect(probe).toMatchObject({ ok: true, skipped: false });
+		expect(probe?.detail).toContain("remote MCP ready");
+		expect(parsed.verifyPieces.length).toBeGreaterThan(0);
+		expect(
+			parsed.verifyPieces.every((p) => typeof p.name === "string" && typeof p.detail === "string"),
+		).toBe(true);
+		// Text default is unchanged.
+		expect(
+			renderReport(result.reports[0] ?? { step: "", ok: false, skipped: false, detail: "" }),
+		).toMatch(/^\[(OK|SKIP|FAIL)\] /);
+		expect(renderVerify(result.verifyPieces).join("\n")).toContain("green  config:readable");
+	});
+	test("options probe timeout reaches the local probe when deps timeout is unset", async () => {
+		const result = await onboard(
+			options({ mcpMode: "local", mcpModeProvided: true, probeTimeoutMs: 10 }),
+			greenDeps({
+				probeTimeoutMs: undefined,
+				spawnLocalMcp: () => ({
+					stdin: { write: () => undefined },
+					stdout: (async function* () {
+						await new Promise(() => undefined);
+					})(),
+					close: () => undefined,
+				}),
+			}),
+		);
+		const probe = result.reports.find((r) => r.step === "mcp-probe");
+		expect(probe).toMatchObject({ ok: true, skipped: true });
+		expect(probe?.detail).toContain("timed out after 10ms");
+		expect(result.green).toBe(true);
+	});
+	test("deps probe timeout wins over the options timeout", async () => {
+		const result = await onboard(
+			options({ mcpMode: "local", mcpModeProvided: true, probeTimeoutMs: 10000 }),
+			greenDeps({
+				probeTimeoutMs: 5,
+				spawnLocalMcp: () => ({
+					stdin: { write: () => undefined },
+					stdout: (async function* () {
+						await new Promise(() => undefined);
+					})(),
+					close: () => undefined,
+				}),
+			}),
+		);
+		expect(result.reports.find((r) => r.step === "mcp-probe")?.detail).toContain(
+			"timed out after 5ms",
+		);
 	});
 });
 

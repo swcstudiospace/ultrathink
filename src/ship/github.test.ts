@@ -113,6 +113,33 @@ describe("createGithub", () => {
 		});
 	});
 
+	test("latestPrNumber reads the newest PR number; any doubt is undefined", () => {
+		const { run, calls } = fakeRun(() => ({ stdout: JSON.stringify([{ number: 42 }]) }));
+		expect(createGithub({ cwd: "/w", run }).latestPrNumber()).toEqual({ number: 42 });
+		expect(calls[0]?.argv).toEqual([
+			"gh",
+			"pr",
+			"list",
+			"--state",
+			"all",
+			"--limit",
+			"1",
+			"--json",
+			"number",
+		]);
+		for (const reply of [
+			{ exitCode: 1, stderr: "nope" },
+			{ stdout: "[]" },
+			{ stdout: "{}" },
+			{ stdout: "nope" },
+			{ stdout: JSON.stringify([{ url: "https://github.com/o/r/pull/7" }]) },
+			{ stdout: JSON.stringify([{ number: "7" }]) },
+		]) {
+			const gh = createGithub({ cwd: "/w", run: fakeRun(() => reply).run });
+			expect(gh.latestPrNumber()).toBeUndefined();
+		}
+	});
+
 	test("createPr pipes body on stdin and reads back the PR", () => {
 		const { run, calls } = fakeRun((argv) =>
 			argv[2] === "create"
