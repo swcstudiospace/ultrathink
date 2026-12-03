@@ -523,7 +523,7 @@ export interface ShipReviewerStatus {
 }
 
 /**
- * Effective ship reviewer from the user config alone — the same surface onboard's `defaultReadConfig` reads
+ * Effective ship reviewer from the user config alone: the same surface onboard's `defaultReadConfig` reads
  * (`loadConfig` over `userConfigPath()`, never the project layer, so a cloned repo cannot name the reviewer
  * whose credential this reports). An unreadable or invalid user config falls back to the default reviewer so
  * `auth status` still lists every provider. Credential readiness is that reviewer's own provider status;
