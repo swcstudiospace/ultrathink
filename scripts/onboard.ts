@@ -24,15 +24,14 @@
  *   bun scripts/onboard.ts [--yes] [--check] [--repair] [--notion-parent <url-or-id>] [--notion-title <t>]
  *     [--skip-setup] [--skip-auth] [--skip-notion-init] [--skip-verify]
  *     [--skip-tracking|--no-tracking] [--reviewer <greptile|coderabbit|claude|none>]
- *     [--mcp-mode <remote|local>] [--mcp-url <url>] [--agents <comma list|all|none>]
- *
+ *     [--mcp-mode <remote|local>] [--mcp-url <url>] [--agents <comma list|all|none>] [--probe-timeout <ms>] [--json]
  * `--yes` (or a non-TTY stdin) never prompts: uncredentialed providers are
  * recorded as skipped. Without it, each missing credential offers an
  * interactive login before degrading to skipped, and (unless `--mcp-mode`
  * or `--mcp-url` was passed) the MCP target is always asked for and must be
  * explicitly confirmed; an empty/abort answer leaves MCP unconfigured.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { writeFileAtomic } from "../src/claude/atomic.ts";
@@ -89,6 +88,8 @@ export interface OnboardOptions {
 	/** True when `--mcp-mode` or `--mcp-url` was passed, so the interactive MCP choice is not asked. */
 	mcpModeProvided: boolean;
 	agents: AgentsSelection;
+	/** `--probe-timeout`: bound for the default MCP probes, in ms; undefined uses the probe default. */
+	probeTimeoutMs: number | undefined;
 }
 
 /** The MCP target the probe step checks, as resolved by the features step. */
@@ -183,6 +184,7 @@ export function defaultOptions(argv: readonly string[]): OnboardOptions | string
 		mcpUrl: undefined,
 		mcpModeProvided: false,
 		agents: "all",
+		probeTimeoutMs: undefined,
 	};
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
@@ -233,6 +235,13 @@ export function defaultOptions(argv: readonly string[]): OnboardOptions | string
 			}
 			options.mcpMode = "remote";
 			options.mcpModeProvided = true;
+		} else if (arg === "--probe-timeout") {
+			const value = argv[++i];
+			if (!value) return "--probe-timeout needs a value";
+			if (!/^\d+$/.test(value) || Number(value) <= 0)
+				return `--probe-timeout must be a positive integer (ms), got ${value}`;
+			if (Number(value) > 60000) return `--probe-timeout must be at most 60000 (ms), got ${value}`;
+			options.probeTimeoutMs = Number(value);
 		} else if (arg === "--agents") {
 			const value = argv[++i];
 			if (!value) return "--agents needs a value";
@@ -249,7 +258,7 @@ export function defaultOptions(argv: readonly string[]): OnboardOptions | string
 				options.agents = [...new Set(ids)];
 			}
 		} else if (arg === "--help" || arg === "-h") {
-			return "usage: bun scripts/onboard.ts [--yes] [--check] [--repair] [--notion-parent <url-or-id>] [--notion-title <t>] [--skip-setup] [--skip-auth] [--skip-notion-init] [--skip-verify] [--skip-tracking|--no-tracking] [--reviewer <greptile|coderabbit|claude|none>] [--mcp-mode <remote|local>] [--mcp-url <url>] [--agents <comma list|all|none>]";
+			return "usage: bun scripts/onboard.ts [--yes] [--check] [--repair] [--notion-parent <url-or-id>] [--notion-title <t>] [--skip-setup] [--skip-auth] [--skip-notion-init] [--skip-verify] [--skip-tracking|--no-tracking] [--reviewer <greptile|coderabbit|claude|none>] [--mcp-mode <remote|local>] [--mcp-url <url>] [--agents <comma list|all|none>] [--probe-timeout <ms>]";
 		} else {
 			return `unknown argument: ${arg}`;
 		}
@@ -765,6 +774,10 @@ async function probeMcpStep(
 	options: OnboardOptions,
 	mcpUnconfigured: boolean,
 ): Promise<StepReport> {
+	// The injected `deps.probeTimeoutMs` wins; else the `--probe-timeout` option
+	// (both default probes accept it). The `deps.probeMcp` seam stub's signature
+	// has no timeout parameter, so that path keeps ignoring it.
+	const probeTimeoutMs = deps.probeTimeoutMs ?? options.probeTimeoutMs;
 	if (mcpUnconfigured)
 		return {
 			step: "mcp-probe",
@@ -775,7 +788,7 @@ async function probeMcpStep(
 	if (options.mcpMode === "local") {
 		try {
 			const result = await probeLocalMcp(localMcpCommand(deps.repoRoot), {
-				timeoutMs: deps.probeTimeoutMs,
+				timeoutMs: probeTimeoutMs,
 				spawn: deps.spawnLocalMcp,
 			});
 			return result.ok
@@ -799,7 +812,7 @@ async function probeMcpStep(
 	try {
 		const result = deps.probeMcp
 			? await deps.probeMcp({ mode: "remote", url })
-			: await probeRemoteMcp(url, { timeoutMs: deps.probeTimeoutMs });
+			: await probeRemoteMcp(url, { timeoutMs: probeTimeoutMs });
 		return result.ok
 			? { step: "mcp-probe", ok: true, skipped: false, detail: result.detail }
 			: {
@@ -1041,9 +1054,121 @@ export interface VerifyPiece {
 	detail: string;
 }
 
+/** The corrupt-config backup path for a user config path: `<path>.bak.<utc-timestamp>` (ISO 8601 UTC). */
+export function configBackupPath(path: string, now: Date = new Date()): string {
+	return `${path}.bak.${now.toISOString()}`;
+}
+
+/**
+ * The `config:readable` verify piece (the first piece): reads the user config
+ * file directly. A missing or empty/whitespace-only file is fresh (`ok`),
+ * a JSON non-array object is readable (`ok`), anything else is corrupt
+ * (`not ok`, detail names the path). Never throws.
+ */
+function configReadablePiece(deps: OnboardDeps): VerifyPiece {
+	let path = "";
+	try {
+		path = userConfigPath(deps.env);
+		if (!existsSync(path))
+			return { name: "config:readable", ok: true, detail: `no user config yet at ${path} (fresh)` };
+		const text = readFileSync(path, "utf8");
+		if (!text.trim())
+			return { name: "config:readable", ok: true, detail: `no user config yet at ${path} (fresh)` };
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(text);
+		} catch {
+			return {
+				name: "config:readable",
+				ok: false,
+				detail: `corrupt user config at ${path}: not valid JSON`,
+			};
+		}
+		if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed))
+			return { name: "config:readable", ok: true, detail: `user config readable at ${path}` };
+		return {
+			name: "config:readable",
+			ok: false,
+			detail: `corrupt user config at ${path}: not a JSON object`,
+		};
+	} catch (error) {
+		return {
+			name: "config:readable",
+			ok: false,
+			detail: `corrupt user config at ${path}: ${error instanceof Error ? error.message : String(error)}`,
+		};
+	}
+}
+
+/**
+ * The corrupt-config repair remedy, reported as the single `config-repair`
+ * step (that name, not `config:config-repair`): copies the raw bytes to
+ * `configBackupPath` mode 0600, removes the original so `applyFeatures`
+ * re-seeds a fresh file, and reports `ok` only when the re-seed succeeds.
+ * An existing backup aborts the remedy leaving the original intact.
+ * This is a write, not a prompt, so non-interactive repair runs it too.
+ */
+async function repairCorruptConfig(
+	deps: OnboardDeps,
+	options: OnboardOptions,
+): Promise<StepReport> {
+	const path = userConfigPath(deps.env);
+	const backup = configBackupPath(path);
+	const fail = (detail: string): StepReport => ({
+		step: "config-repair",
+		ok: false,
+		skipped: false,
+		detail,
+	});
+	if (existsSync(backup))
+		return fail(
+			`config repair aborted: backup already exists at ${backup} - original left intact at ${path}`,
+		);
+	let bytes: Buffer;
+	try {
+		bytes = readFileSync(path);
+	} catch (error) {
+		return fail(
+			`config repair failed: could not read ${path}: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+	try {
+		// `wx` never overwrites an existing backup (guards the exists check above).
+		writeFileSync(backup, bytes, { mode: 0o600, flag: "wx" });
+	} catch (error) {
+		return fail(
+			`config repair failed: could not write backup at ${backup}: ${error instanceof Error ? error.message : String(error)} - original left intact at ${path}`,
+		);
+	}
+	try {
+		rmSync(path);
+	} catch (error) {
+		return fail(
+			`config repair failed: backed up to ${backup} but could not remove ${path}: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+	let agentInfos: readonly AgentInfo[] = [];
+	try {
+		agentInfos = await listAgents(deps);
+	} catch {
+		agentInfos = [];
+	}
+	const features = await applyFeatures(deps, options, selectedAgents(options, agentInfos), false);
+	if (!features.ok)
+		return fail(`config backed up to ${backup} but re-seed failed: ${features.detail}`);
+	return {
+		step: "config-repair",
+		ok: true,
+		skipped: false,
+		detail: `corrupt user config at ${path} backed up to ${backup} and re-seeded (${features.detail})`,
+	};
+}
+
 /** Every piece verify checks, in report order. Failures here are missing pieces, never throws. */
 export async function verify(deps: OnboardDeps): Promise<VerifyPiece[]> {
 	const pieces: VerifyPiece[] = [];
+	// First piece: the raw user config must be readable before anything reads it back.
+	pieces.push(configReadablePiece(deps));
 	const install = checkInstall(deps.repoRoot);
 	pieces.push({ name: "install", ok: install.ok, detail: install.detail });
 	try {
@@ -1207,6 +1332,28 @@ export function renderVerify(pieces: VerifyPiece[]): string[] {
 	return pieces.map((piece) => `${piece.ok ? "green" : "missing"}  ${piece.name}: ${piece.detail}`);
 }
 
+/** The `--json` rendering shared by `main` and `runInstallCommand`: green, step reports and verify pieces. */
+export function renderOnboardJson(result: OnboardResult): string {
+	return JSON.stringify(
+		{
+			green: result.green,
+			reports: result.reports.map((report) => ({
+				step: report.step,
+				ok: report.ok,
+				skipped: report.skipped,
+				detail: report.detail,
+			})),
+			verifyPieces: result.verifyPieces.map((piece) => ({
+				name: piece.name,
+				ok: piece.ok,
+				detail: piece.detail,
+			})),
+		},
+		null,
+		2,
+	);
+}
+
 /** The full chain. Only install/setup failures fail the run; features, auth, notion-init, agents and verify degrade. With `checkOnly`, only verify runs. */
 export async function onboard(options: OnboardOptions, deps: OnboardDeps): Promise<OnboardResult> {
 	const reports: StepReport[] = [];
@@ -1229,6 +1376,12 @@ export async function onboard(options: OnboardOptions, deps: OnboardDeps): Promi
 			if (!setup.ok) return { reports, verifyPieces: [], green: false };
 		}
 		let verifyPieces = await verify(deps);
+		// Corrupt user config: back it up and re-seed (a write, not a prompt, so
+		// non-interactive repair does the same). Then re-verify as usual.
+		if (verifyPieces.some((piece) => piece.name === "config:readable" && !piece.ok)) {
+			reports.push(await repairCorruptConfig(deps, options));
+			verifyPieces = await verify(deps);
+		}
 		if (!options.nonInteractive && deps.ask !== undefined) {
 			for (const piece of verifyPieces) {
 				if (piece.ok) continue;
@@ -1424,7 +1577,12 @@ export function defaultOnboardDeps(
 }
 
 async function main(): Promise<void> {
-	const parsed = defaultOptions(process.argv.slice(2));
+	// `--json` is stripped before `defaultOptions` (which would reject it as
+	// unknown). Caveat: this naively steals a `--json` that is actually the
+	// value of a preceding flag (e.g. `--notion-title --json`).
+	const argv = process.argv.slice(2);
+	const json = argv.includes("--json");
+	const parsed = defaultOptions(argv.filter((arg) => arg !== "--json"));
 	if (typeof parsed === "string") {
 		console.error(parsed);
 		process.exitCode = 2;
@@ -1435,13 +1593,17 @@ async function main(): Promise<void> {
 	const deps = defaultOnboardDeps(repoRoot, process.env, nonInteractive);
 	const options: OnboardOptions = { ...parsed, nonInteractive };
 	const result = await onboard(options, deps);
-	for (const report of result.reports) console.log(renderReport(report));
-	for (const line of renderVerify(result.verifyPieces)) console.log(line);
-	console.log(
-		result.green
-			? "onboard: green - every piece is in place"
-			: "onboard: some pieces are missing - see SKIP/missing lines above",
-	);
+	if (json) {
+		console.log(renderOnboardJson(result));
+	} else {
+		for (const report of result.reports) console.log(renderReport(report));
+		for (const line of renderVerify(result.verifyPieces)) console.log(line);
+		console.log(
+			result.green
+				? "onboard: green - every piece is in place"
+				: "onboard: some pieces are missing - see SKIP/missing lines above",
+		);
+	}
 	process.exitCode = result.green ? 0 : 1;
 }
 

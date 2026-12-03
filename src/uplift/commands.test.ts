@@ -1850,4 +1850,36 @@ describe("runInstallCommand", () => {
 		expect(result.code).toBe(1);
 		expect(result.text).toContain("install");
 	});
+
+	test("install strips --json before the chain and keeps exit codes unchanged", async () => {
+		const seen: (readonly string[])[] = [];
+		const green = await runInstallCommand(["--json", "--yes"], {
+			chain: async (argv) => {
+				seen.push(argv);
+				return { code: 0, text: "stub" };
+			},
+		});
+		expect(seen).toEqual([["--yes"]]);
+		expect(green.code).toBe(0);
+		const notGreen = await runInstallCommand(["--yes", "--json"], {
+			chain: async (argv) => {
+				seen.push(argv);
+				return { code: 1, text: "stub" };
+			},
+		});
+		expect(seen).toEqual([["--yes"], ["--yes"]]);
+		expect(notGreen.code).toBe(1);
+	});
+
+	test("install without --json forwards args unchanged (text default)", async () => {
+		const seen: (readonly string[])[] = [];
+		const result = await runInstallCommand(["--yes", "--mcp-mode", "local"], {
+			chain: async (argv) => {
+				seen.push(argv);
+				return { code: 0, text: "onboard: green - every piece is in place" };
+			},
+		});
+		expect(seen).toEqual([["--yes", "--mcp-mode", "local"]]);
+		expect(result.text).toBe("onboard: green - every piece is in place");
+	});
 });

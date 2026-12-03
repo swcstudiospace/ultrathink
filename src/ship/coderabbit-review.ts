@@ -43,6 +43,18 @@ function coderabbitSeverity(body: string): string | undefined {
 }
 
 /**
+ * Category as CodeRabbit itself stamps it in a finding's body: the `_Potential issue_` header it heads actionable
+ * comments with (the stamped form is `_⚠️ Potential issue_`, with leading emphasis tolerated). Anchored at the
+ * body's start, so a prose mention of a potential issue elsewhere is not a stamped category.
+ */
+const CATEGORY_HEADER = /^(?:[\s*_]*⚠️[\s*_]*|[\s*_]*[_\*]\s*)Potential issue/i;
+
+/** The category CodeRabbit stamped in `body`, or undefined when it stamped none. */
+function coderabbitCategory(body: string): string | undefined {
+	return CATEGORY_HEADER.test(body) ? "potential-issue" : undefined;
+}
+
+/**
  * Open CodeRabbit findings in the shared comment shape: `openThreadComments` as Greptile uses it, with each
  * comment's `severity` filled from CodeRabbit's own body marker only when the shared mapping left it absent
  * (a Greptile-style badge severity already mapped is kept as-is).
@@ -51,7 +63,11 @@ function openCodeRabbitThreadComments(threads: ReviewThread[]): ReviewComment[] 
 	return openThreadComments(threads).map((comment) => {
 		if (comment.severity) return comment;
 		const severity = coderabbitSeverity(comment.body);
-		return severity ? { ...comment, severity } : comment;
+		const category = comment.category ? undefined : coderabbitCategory(comment.body);
+		let next = comment;
+		if (severity) next = { ...next, severity };
+		if (category) next = { ...next, category };
+		return next;
 	});
 }
 /**

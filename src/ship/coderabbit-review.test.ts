@@ -100,6 +100,7 @@ describe("reviewWithCodeRabbit", () => {
 				path: "a.ts",
 				line: 3,
 				severity: "Major",
+				category: "potential-issue",
 				threadId: "T1",
 			},
 			{
@@ -117,6 +118,8 @@ describe("reviewWithCodeRabbit", () => {
 				threadId: "T3",
 			},
 		]);
+		expect(result.comments[1]).not.toHaveProperty("category");
+		expect(result.comments[2]).not.toHaveProperty("category");
 	});
 
 	test("a CodeRabbit body with no severity marker carries no severity", async () => {
@@ -151,6 +154,27 @@ describe("reviewWithCodeRabbit", () => {
 			},
 		]);
 		expect(result.comments[0]).not.toHaveProperty("severity");
+		expect(result.comments[0]).not.toHaveProperty("category");
+		expect(result.comments[1]).not.toHaveProperty("category");
+	});
+
+	test("a prose mention of a potential issue carries no category", async () => {
+		const result = await reviewWithCodeRabbit({
+			headSha: "abc",
+			reviewThreads: () => ({
+				ok: true,
+				threads: [thread({ body: "this looks like a potential issue in the null check, fix it" })],
+			}),
+		});
+		expect(result.comments).toEqual([
+			{
+				body: "this looks like a potential issue in the null check, fix it",
+				path: "a.ts",
+				line: 3,
+				threadId: "T1",
+			},
+		]);
+		expect(result.comments[0]).not.toHaveProperty("category");
 	});
 
 	test("a failed thread scan is unverified, never a pass", async () => {

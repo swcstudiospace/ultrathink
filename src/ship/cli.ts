@@ -304,6 +304,10 @@ export interface PreflightThreads {
 	status: "visible" | "unreachable" | "pending" | "none";
 	error?: string;
 	remedy?: string;
+	/** Latest PR number probed for presence while creating (no PR yet); only when a probe scan ran. */
+	probePr?: number;
+	/** Bot threads the probed PR carries; only when the probe scan read them. */
+	botThreadCount?: number;
 }
 
 /** The PR-open preflight report: the effective reviewer, its credential status, and one threads scan for the PR. */
@@ -342,10 +346,22 @@ export function prPreflight(input: {
 	let threads: PreflightThreads;
 	if (reviewer === "greptile" || reviewer === "coderabbit") {
 		if (pr === undefined) {
-			threads = {
-				status: "pending",
-				remedy: "review threads are scanned once the PR exists; run review after creation",
-			};
+			const latest = github.latestPrNumber();
+			if (latest === undefined) {
+				threads = {
+					status: "pending",
+					remedy: "review threads are scanned once the PR exists; run review after creation",
+				};
+			} else {
+				const probe = github.reviewThreads(latest.number, {
+					deadlineMs: now() + config.waitMs,
+					now,
+					provider: reviewer,
+				});
+				threads = probe.ok
+					? { status: "visible", probePr: latest.number, botThreadCount: probe.threads.length }
+					: { status: "unreachable", error: probe.error, remedy: THREADS_SETUP };
+			}
 		} else {
 			const result = github.reviewThreads(pr.number, {
 				deadlineMs: now() + config.waitMs,
