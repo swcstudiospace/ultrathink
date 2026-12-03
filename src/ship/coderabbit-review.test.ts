@@ -81,6 +81,78 @@ describe("reviewWithCodeRabbit", () => {
 		});
 	});
 
+	test("open CodeRabbit findings carry the severity stamped in their body", async () => {
+		const result = await reviewWithCodeRabbit({
+			headSha: "abc",
+			reviewThreads: () => ({
+				ok: true,
+				threads: [
+					thread({ body: "_⚠️ Potential issue_ | _🟠 Major_\n\nguard the null case" }),
+					thread({ id: "T2", body: "Severity: Critical\n\nthis corrupts data" }),
+					thread({ id: "T3", body: "![minor](https://example.invalid/badge) tidy this up" }),
+					thread({ id: "T4", isResolved: true, body: "_🔴 Critical_\n\nalready fixed" }),
+				],
+			}),
+		});
+		expect(result.comments).toEqual([
+			{
+				body: "_⚠️ Potential issue_ | _🟠 Major_\n\nguard the null case",
+				path: "a.ts",
+				line: 3,
+				severity: "Major",
+				threadId: "T1",
+			},
+			{
+				body: "Severity: Critical\n\nthis corrupts data",
+				path: "a.ts",
+				line: 3,
+				severity: "Critical",
+				threadId: "T2",
+			},
+			{
+				body: "![minor](https://example.invalid/badge) tidy this up",
+				path: "a.ts",
+				line: 3,
+				severity: "Minor",
+				threadId: "T3",
+			},
+		]);
+	});
+
+	test("a CodeRabbit body with no severity marker carries no severity", async () => {
+		const result = await reviewWithCodeRabbit({
+			headSha: "abc",
+			reviewThreads: () => ({
+				ok: true,
+				threads: [
+					thread({ body: "this is a major rewrite and a critical path, fix it" }),
+					thread({
+						id: "T2",
+						body: '<img alt="P1" src="https://example.invalid/p"> badge finding',
+					}),
+				],
+			}),
+		});
+		// Prose mentions of severity words are not a stamped marker, so no severity is synthesized for T1;
+		// the shared badge mapping's severity (T2) is kept untouched.
+		expect(result.comments).toEqual([
+			{
+				body: "this is a major rewrite and a critical path, fix it",
+				path: "a.ts",
+				line: 3,
+				threadId: "T1",
+			},
+			{
+				body: '<img alt="P1" src="https://example.invalid/p"> badge finding',
+				path: "a.ts",
+				line: 3,
+				severity: "P1",
+				threadId: "T2",
+			},
+		]);
+		expect(result.comments[0]).not.toHaveProperty("severity");
+	});
+
 	test("a failed thread scan is unverified, never a pass", async () => {
 		const result = await reviewWithCodeRabbit({
 			headSha: "abc",

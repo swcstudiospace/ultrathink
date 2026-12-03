@@ -25,6 +25,12 @@ exports[`session start: restoreSessionPhases stored record of this session: the 
     "completedStages": [
       "Discuss",
     ],
+    "fsm": {
+      "accepted": 0,
+      "attempts": 0,
+      "recentRefusals": [],
+      "refused": 0,
+    },
     "lifecycle": "discussing",
     "nextEvents": [
       "attempt(Plan)",
@@ -60,6 +66,12 @@ exports[`session start: restoreSessionPhases paused record: the report names the
     "completedStages": [
       "Discuss",
     ],
+    "fsm": {
+      "accepted": 0,
+      "attempts": 0,
+      "recentRefusals": [],
+      "refused": 0,
+    },
     "lifecycle": "paused",
     "nextEvents": [
       "restore",

@@ -588,9 +588,11 @@ export async function runGrokCommand(
 /** `ULTRATHINK_PRUNE_NOW_MS`: a fixed epoch-ms clock for `prune` (tests); unset or not an integer means the wall clock. */
 /**
  * `install` with the caller's raw args: runs the onboarding chain from
- * scripts/onboard.ts (install check → setup → features/MCP choice → optional
- * logins → agents → verify). Exit 0 only when verify is green, 1 otherwise,
- * 2 on a usage error. The `chain` seam exists for tests. Never throws.
+ * scripts/onboard.ts (install check → setup → features/MCP choice → MCP
+ * probe → optional logins → agents → verify). `--check` is forwarded like
+ * every other flag: the chain then runs verify only and no mutating step.
+ * Exit 0 only when verify is green, 1 otherwise, 2 on a usage error. The
+ * `chain` seam exists for tests. Never throws.
  */
 export async function runInstallCommand(
 	args: readonly string[],

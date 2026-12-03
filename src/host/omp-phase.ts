@@ -17,6 +17,7 @@ import { verificationFileName } from "../ship/signals.ts";
 import { parseSkillScaffold, parseSlashCommand } from "../uplift/skill.ts";
 import type { PhaseLoopStore } from "../workflow/phase-loop-store.ts";
 import { type CheckpointReason, fileStore } from "../workflow/phase-loop-store.ts";
+import { InvalidTransitionError } from "../workflow/fsm-strict.ts";
 import {
 	attemptPhase,
 	checkpointPhaseLoop,
@@ -199,6 +200,7 @@ export function openHtilEntries(
 	store: PhaseLoopStore,
 	options: OpenHtilOptions = {},
 	opts?: TransitionOptions,
+	strict = false,
 ): void {
 	for (const directory of htilPhases(cwd))
 		openHtilEntry(
@@ -206,7 +208,7 @@ export function openHtilEntries(
 			{ id: verificationEntryId(directory), owner: "human" },
 			store,
 			options,
-			opts,
+			{ ...opts, strict: strict || opts?.strict === true },
 		);
 }
 
@@ -238,6 +240,8 @@ export function recordGsdPhase(options: {
 	prompt: string;
 	plan: PhasePlan;
 	now?: string;
+	/** Strict FSM opt-in (default false/record): an FSM-illegal transition throws `InvalidTransitionError` to the caller instead of returning a refusal report. */
+	strict?: boolean;
 }): PhaseReport | undefined {
 	const phase = phaseForPrompt(options.prompt);
 	if (phase === undefined) return undefined;
@@ -261,6 +265,7 @@ export function recordGsdPhase(options: {
 				recordRefusals: true,
 				...(correlationId ? { correlationId } : {}),
 			},
+			options.strict ?? false,
 		);
 		// This host records only for its own session, so the connection check holds for that session.
 		const outcome = attemptPhase(
@@ -273,6 +278,7 @@ export function recordGsdPhase(options: {
 				source: "omp",
 				traceId: `${options.sessionId}:attempt(${phase})`,
 				recordRefusals: true,
+				strict: options.strict ?? false,
 				...(correlationId ? { correlationId } : {}),
 			},
 		);
@@ -285,6 +291,8 @@ export function recordGsdPhase(options: {
 			status,
 		};
 	} catch (error) {
+		// Strict callers receive the FSM rejection itself, not a notice.
+		if (options.strict === true && error instanceof InvalidTransitionError) throw error;
 		return { kind: "notice", text: failureText(error) };
 	}
 }

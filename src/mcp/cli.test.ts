@@ -872,3 +872,76 @@ describe("auth login stdin wait", () => {
 		expect((rejections[0] as Error).message).toBe("stdin broke");
 	});
 });
+
+describe("auth status reviewer line", () => {
+	/** The user config the CLI subprocess reads: $XDG_CONFIG_HOME/ultrathink/config.json under `root`. */
+	const writeReviewer = (reviewer: string): void => {
+		const dir = join(root, "xdg", "ultrathink");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "config.json"), JSON.stringify({ ship: { reviewer } }));
+	};
+	const storeKey = (provider: "greptile" | "coderabbit", apiKey: string): void =>
+		writeStore(join(root, "credentials.json"), {
+			version: 1,
+			providers: { [provider]: { kind: "api_key", apiKey, updatedAt: 1 } },
+		});
+	const lastLine = (stdout: string): string => stdout.trimEnd().split("\n").at(-1) ?? "";
+
+	test("greptile reviewer reports the greptile provider's readiness as the final line", async () => {
+		writeReviewer("greptile");
+		const empty = await run("auth", "status");
+		expect(empty.code).toBe(0);
+		expect(empty.stdout.split("\n")).toContain("greptile  none  not ready  not configured");
+		expect(lastLine(empty.stdout)).toBe("reviewer: greptile  not ready  not configured");
+		storeKey("greptile", "greptile-test-key");
+		const stored = await run("auth", "status");
+		expect(stored.code).toBe(0);
+		expect(lastLine(stored.stdout)).toBe("reviewer: greptile  ready  api key set (17 chars)");
+	}, 60_000);
+
+	test("coderabbit reviewer reports the coderabbit key provider's readiness as the final line", async () => {
+		writeReviewer("coderabbit");
+		const empty = await run("auth", "status");
+		expect(empty.code).toBe(0);
+		expect(lastLine(empty.stdout)).toBe("reviewer: coderabbit  not ready  not configured");
+		storeKey("coderabbit", "coderabbit-key");
+		const stored = await run("auth", "status");
+		expect(stored.code).toBe(0);
+		expect(lastLine(stored.stdout)).toBe("reviewer: coderabbit  ready  api key set (14 chars)");
+	}, 60_000);
+
+	test("none and claude reviewers need no credential on the final line", async () => {
+		writeReviewer("none");
+		const none = await run("auth", "status");
+		expect(none.code).toBe(0);
+		expect(lastLine(none.stdout)).toBe("reviewer: none  no credential required");
+		writeReviewer("claude");
+		const claude = await run("auth", "status");
+		expect(claude.code).toBe(0);
+		expect(lastLine(claude.stdout)).toBe("reviewer: claude  no credential required");
+	}, 60_000);
+
+	test("auth status --json adds the reviewer without changing the provider entries", async () => {
+		writeReviewer("coderabbit");
+		storeKey("coderabbit", "coderabbit-key");
+		const { code, stdout } = await run("auth", "status", "--json");
+		expect(code).toBe(0);
+		const parsed = JSON.parse(stdout) as {
+			providers: { provider: string; kind: string; ready: boolean; detail: string }[];
+			store: string;
+			reviewer: { reviewer: string; ready: boolean | null; detail: string };
+		};
+		expect(parsed.store).toBe(join(root, "credentials.json"));
+		expect(parsed.providers).toContainEqual({
+			provider: "coderabbit",
+			kind: "api_key",
+			ready: true,
+			detail: "api key set (14 chars)",
+		});
+		expect(parsed.reviewer).toEqual({
+			reviewer: "coderabbit",
+			ready: true,
+			detail: "api key set (14 chars)",
+		});
+	}, 60_000);
+});
