@@ -30,7 +30,12 @@ export interface Github {
 	repo(): { name: string; defaultBranch: string } | undefined;
 	push(branch: string): { ok: boolean; error?: string };
 	findOpenPr(head: string): PrRef | undefined;
-	createPr(input: { base: string; head: string; title: string; body: string }): PrRef | { error: string };
+	createPr(input: {
+		base: string;
+		head: string;
+		title: string;
+		body: string;
+	}): PrRef | { error: string };
 	/** The repo's most recently created PR number (any state), for a creation-time threads presence probe; undefined on any doubt. */
 	latestPrNumber(): { number: number } | undefined;
 	prStatus(number: number): PrStatus | undefined;
