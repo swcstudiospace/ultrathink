@@ -2,7 +2,6 @@
 // Copyright (C) 2026 SWC Studio
 
 import {
-	FsmError,
 	PhaseLoopCorruptError,
 	type GateOutcome,
 	type PhaseLifecycle,
@@ -13,12 +12,15 @@ import {
  * Strict FSM gate (docs/fsm-decomposition.md §6, docs/quality-bar.md §1).
  *
  * Pure decision layer over the decomposition states (§1) and events (§2).
- * Wiring into `phase-loop.ts` transitions is deferred (Wave C); this module
- * never edits stored records itself. Flagged-strict is default-on: illegal
- * `[state, event]` throws `InvalidTransitionError` and changes nothing, while
- * `strict: false` records the same refusal as a `GateOutcome` without throwing.
- * Corrupt input (unknown state, missing/non-string event) always throws
- * `PhaseLoopCorruptError`, never `InvalidTransitionError`.
+ * Wired into `phase-loop.ts` transitions (Wave C): the gated APIs there map
+ * their lifecycle/phase context onto these states and events and call
+ * `gateTransition` record-first (`strict: false` by default, opt-in strict
+ * throws); this module never edits stored records itself. Flagged-strict is
+ * default-on here: illegal `[state, event]` throws `InvalidTransitionError`
+ * and changes nothing, while `strict: false` records the same refusal as a
+ * `GateOutcome` without throwing. Corrupt input (unknown state,
+ * missing/non-string event) always throws `PhaseLoopCorruptError`, never
+ * `InvalidTransitionError`.
  */
 
 /** Top-level FSM states (fsm-decomposition §1). Terminal: `MERGED`, `FAILED`. */
@@ -74,6 +76,41 @@ const TRANSITIONS: Record<FsmState, readonly FsmEvent[]> = {
 	BLOCKED: ["hitl_resolved", "retry_node", "abort"],
 	CI_WAIT: ["ingest_acked", "abort"],
 };
+
+/** Error kinds that new, throwing APIs distinguish. Existing gated APIs keep returning `GateOutcome` for compatibility. */
+export type FsmErrorKind = "rejection" | "guard" | "transient" | "unrecoverable";
+
+/**
+ * Structured FSM error naming the lifecycle state, the attempted event and
+ * the legal events for that state. Defined here (and re-exported by
+ * `phase-loop.ts`) so `phase-loop.ts` can import the gate below without a
+ * module cycle: this module only uses `phase-loop.ts` values inside
+ * functions, never at module-evaluation time.
+ */
+export class FsmError extends Error {
+	readonly kind: FsmErrorKind;
+	readonly state: PhaseLifecycle;
+	readonly event: string;
+	readonly legalEvents: readonly string[];
+	override readonly cause?: unknown;
+
+	constructor(
+		kind: FsmErrorKind,
+		state: PhaseLifecycle,
+		event: string,
+		legalEvents: readonly string[],
+		message: string,
+		cause?: unknown,
+	) {
+		super(message);
+		this.name = "FsmError";
+		this.kind = kind;
+		this.state = state;
+		this.event = event;
+		this.legalEvents = legalEvents;
+		this.cause = cause;
+	}
+}
 
 /** Maps a decomposition state onto the phase-loop lifecycle for `FsmError.state`. */
 const TO_LIFECYCLE: Record<FsmState, PhaseLifecycle> = {

@@ -37,7 +37,7 @@ import { checkOne } from "../src/mcp/cli.ts";
 import { loginHint } from "../src/mcp/client.ts";
 import { status as authStatusList } from "../src/mcp/oauth.ts";
 import type { McpProviderId } from "../src/mcp/providers.ts";
-import { MCP_PROVIDER_IDS, MCP_PROVIDERS } from "../src/mcp/providers.ts";
+import { MCP_PROVIDER_IDS, MCP_PROVIDERS, PROVIDERS } from "../src/mcp/providers.ts";
 import { storePath } from "../src/mcp/store.ts";
 import { installRuntime, listRuntimes } from "../src/runtime-install/engine.ts";
 import { RUNTIMES } from "../src/runtime-install/runtimes.ts";
@@ -548,6 +548,57 @@ async function authProvider(
 }
 
 /**
+ * The CodeRabbit credential step, offered instead of Greptile when it is the
+ * selected reviewer. CodeRabbit is an API-key provider, not an MCP server: a
+ * stored key passes untouched, otherwise an interactive run offers to paste a
+ * key via the auth CLI's set-key (which reads it from stdin and prints only
+ * its length). Anything else degrades to skipped, never a failure.
+ */
+async function authCodeRabbit(deps: OnboardDeps, options: OnboardOptions): Promise<StepReport> {
+	const label = PROVIDERS.coderabbit.label;
+	const manual = "bun src/mcp/cli.ts auth set-key coderabbit --stdin";
+	if (deps.authStatus().some((entry) => entry.provider === "coderabbit" && entry.ready))
+		return {
+			step: "auth:coderabbit",
+			ok: true,
+			skipped: false,
+			detail: `${label} credential ready`,
+		};
+	if (options.nonInteractive || deps.ask === undefined) {
+		return {
+			step: "auth:coderabbit",
+			ok: true,
+			skipped: true,
+			detail: `${label} not configured - skipped (run: ${manual}); see ${loginHint("coderabbit")}`,
+		};
+	}
+	const answer = (await deps.ask(`Log in to ${label} with an API key now? [y/N] `))
+		?.trim()
+		.toLowerCase();
+	if (answer !== "y" && answer !== "yes") {
+		return {
+			step: "auth:coderabbit",
+			ok: true,
+			skipped: true,
+			detail: `${label} not configured - skipped by answer (run later: ${manual})`,
+		};
+	}
+	const code = await deps.runMcp(["auth", "set-key", "coderabbit", "--stdin"]);
+	if (
+		code === 0 &&
+		deps.authStatus().some((entry) => entry.provider === "coderabbit" && entry.ready)
+	) {
+		return { step: "auth:coderabbit", ok: true, skipped: false, detail: `${label} key stored` };
+	}
+	return {
+		step: "auth:coderabbit",
+		ok: true,
+		skipped: true,
+		detail: `${label} key was not stored - skipped (run later: ${manual})`,
+	};
+}
+
+/**
  * One-click tracker init: creates the Agent Task Graph database under
  * `--notion-parent` and writes its data source to the user config. Needs a
  * Notion credential and a parent page; without either it degrades to skipped
@@ -673,6 +724,16 @@ export async function verify(deps: OnboardDeps): Promise<VerifyPiece[]> {
 			});
 		}
 	}
+	if (shipReviewer === "coderabbit") {
+		const found = statuses.find((s) => s.provider === "coderabbit");
+		pieces.push({
+			name: "auth:coderabbit",
+			ok: Boolean(found?.ready),
+			detail: found?.ready
+				? `${PROVIDERS.coderabbit.label}: ${found.detail}`
+				: `${PROVIDERS.coderabbit.label}: ${found?.detail ?? "not configured"} - ${loginHint("coderabbit")}`,
+		});
+	}
 	pieces.push({
 		name: "config:linear.team",
 		ok: !trackEnabled || config.linearTeam !== "",
@@ -768,6 +829,8 @@ export async function onboard(options: OnboardOptions, deps: OnboardDeps): Promi
 					skipped: true,
 					detail: `${MCP_PROVIDERS[id].label} auth skipped - tracking off by selection (track.enabled=false)`,
 				});
+			} else if (options.reviewer === "coderabbit" && id === "greptile") {
+				reports.push(await authCodeRabbit(deps, options));
 			} else if (options.reviewer === "none" && id === "greptile") {
 				reports.push({
 					step: "auth:greptile",

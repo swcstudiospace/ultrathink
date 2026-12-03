@@ -658,10 +658,10 @@ describe("openrouter API-key provider", () => {
 		60_000,
 	);
 
-	test("the usage text says openrouter, hindsight and ragflow are API-key only", async () => {
+	test("the usage text says openrouter, hindsight, ragflow and coderabbit are API-key only", async () => {
 		const { stderr } = await run("auth", "set-key");
 		expect(stderr).toContain(
-			"  ultrathink-mcp auth set-key <provider> (--stdin | --env-file <path> --var <NAME>)\n  (openrouter, hindsight and ragflow are API-key only: set-key, status and logout; never serve, check or login)\n",
+			"  ultrathink-mcp auth set-key <provider> (--stdin | --env-file <path> --var <NAME>)\n  (openrouter, hindsight, ragflow and coderabbit are API-key only: set-key, status and logout; never serve, check or login)\n",
 		);
 	}, 60_000);
 
@@ -731,6 +731,7 @@ describe("openrouter API-key provider", () => {
 describe.each([
 	{ id: "hindsight", envVar: "HINDSIGHT_API_KEY", key: "hs-UTTESTKEY-0123456789abcdef" },
 	{ id: "ragflow", envVar: "RAGFLOW_API_KEY", key: "ragflow-UTTESTKEY-0123456789abcdef" },
+	{ id: "coderabbit", envVar: "CODERABBIT_API_KEY", key: "cr-UTTESTKEY-0123456789abcdef" },
 ] as const)("$id API-key provider", ({ id, envVar, key }) => {
 	const refusal = `ultrathink-mcp: ${id} is an API-key provider, not an MCP server: store its key with ultrathink-mcp auth set-key ${id} --stdin`;
 	const store = (): string => join(root, "credentials.json");

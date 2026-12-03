@@ -260,6 +260,106 @@ describe("interactive prompts", () => {
 	});
 });
 
+describe("coderabbit reviewer", () => {
+	const mcpAware = (authAnswer: string) => async (question: string) => {
+		if (question.includes("MCP target")) return "remote";
+		if (question.includes("Use MCP")) return "y";
+		return authAnswer;
+	};
+
+	test("non-interactive offers the coderabbit key step instead of greptile and verify reports it missing", async () => {
+		const result = await onboard(options({ reviewer: "coderabbit" }), deps());
+		const byStep = new Map(result.reports.map((r) => [r.step, r]));
+		expect(byStep.get("auth:coderabbit")).toMatchObject({ ok: true, skipped: true });
+		expect(byStep.get("auth:coderabbit")?.detail).toContain("auth set-key coderabbit --stdin");
+		expect(byStep.has("auth:greptile")).toBe(false);
+		const piece = result.verifyPieces.find((p) => p.name === "auth:coderabbit");
+		expect(piece).toMatchObject({ ok: false });
+		expect(piece?.detail).toContain("CodeRabbit");
+	});
+
+	test("a stored coderabbit key passes and verify reports it ready", async () => {
+		const result = await onboard(
+			options({ reviewer: "coderabbit" }),
+			deps({
+				statuses: [
+					{
+						provider: "coderabbit",
+						kind: "api_key",
+						ready: true,
+						detail: "api key set (10 chars)",
+					},
+				],
+			}),
+		);
+		const byStep = new Map(result.reports.map((r) => [r.step, r]));
+		expect(byStep.get("auth:coderabbit")).toMatchObject({ ok: true, skipped: false });
+		expect(byStep.has("auth:greptile")).toBe(false);
+		expect(result.verifyPieces.find((p) => p.name === "auth:coderabbit")).toMatchObject({
+			ok: true,
+		});
+	});
+
+	test("a declined coderabbit offer is skipped and reported, never a failure", async () => {
+		const calls: string[][] = [];
+		const result = await onboard(
+			options({ reviewer: "coderabbit", nonInteractive: false }),
+			deps({
+				ask: mcpAware(""),
+				runMcp: async (args: string[]) => {
+					calls.push(args);
+					return 0;
+				},
+			}),
+		);
+		const byStep = new Map(result.reports.map((r) => [r.step, r]));
+		expect(byStep.get("auth:coderabbit")).toMatchObject({ ok: true, skipped: true });
+		expect(byStep.get("auth:coderabbit")?.detail).toContain("skipped by answer");
+		expect(byStep.has("auth:greptile")).toBe(false);
+		expect(calls).toEqual([]);
+	});
+
+	test("an accepted coderabbit offer stores the key via set-key, never a greptile login", async () => {
+		const calls: string[][] = [];
+		let stored = false;
+		const result = await onboard(
+			options({ reviewer: "coderabbit", nonInteractive: false }),
+			deps({
+				ask: mcpAware("y"),
+				authStatus: () =>
+					stored
+						? [
+								{
+									provider: "coderabbit",
+									kind: "api_key",
+									ready: true,
+									detail: "api key set (10 chars)",
+								},
+							]
+						: [],
+				runMcp: async (args: string[]) => {
+					calls.push(args);
+					if (args.join(" ") === "auth set-key coderabbit --stdin") stored = true;
+					return 0;
+				},
+			}),
+		);
+		expect(calls).toContainEqual(["auth", "set-key", "coderabbit", "--stdin"]);
+		expect(calls).not.toContainEqual(["auth", "login", "greptile"]);
+		const byStep = new Map(result.reports.map((r) => [r.step, r]));
+		expect(byStep.get("auth:coderabbit")).toMatchObject({ ok: true, skipped: false });
+		expect(byStep.has("auth:greptile")).toBe(false);
+	});
+
+	test("reviewer greptile is unchanged: greptile offered, coderabbit not offered", async () => {
+		const result = await onboard(options({ reviewer: "greptile" }), deps());
+		const byStep = new Map(result.reports.map((r) => [r.step, r]));
+		expect(byStep.get("auth:greptile")).toMatchObject({ ok: true, skipped: true });
+		expect(byStep.has("auth:coderabbit")).toBe(false);
+		expect(result.verifyPieces.some((p) => p.name === "auth:coderabbit")).toBe(false);
+	});
+});
+
 describe("MCP choice", () => {
 	const HOSTED = "https://ultrathink.swcstudio.space/mcp";
 	function scripted(answers: readonly (string | undefined)[], questions: string[] = []) {
@@ -431,6 +531,7 @@ describe("feature selection", () => {
 					{ provider: "notion", kind: "oauth", ready: true, detail: "oauth token expires in 50m" },
 					{ provider: "linear", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
 					{ provider: "greptile", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
+					{ provider: "coderabbit", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
 				],
 				run: healthyRun,
 				writeFeatures: (selection) => {
