@@ -26,7 +26,7 @@ import {
 	setApiKey,
 	status,
 } from "./oauth.ts";
-import type { AuthDeps } from "./oauth.ts";
+import type { AuthDeps, ProviderStatus } from "./oauth.ts";
 import { checkOpenRouterKeyFormat, verifyOpenRouterKey } from "./openrouter-key.ts";
 import {
 	isMcpProviderId,
@@ -51,7 +51,7 @@ import { storePath } from "./store.ts";
 
 const USAGE = `usage:
   ultrathink-mcp serve <notion|linear|greptile>
-  ultrathink-mcp auth status
+  ultrathink-mcp auth status [--json]
   ultrathink-mcp auth set-key <provider> (--stdin | --env-file <path> --var <NAME>)
   (openrouter, hindsight, ragflow and coderabbit are API-key only: set-key, status and logout; never serve, check or login)
   (the openrouter key is Jev's alone: stored in the credential store, with ULTRATHINK_OPENROUTER_KEY as the fallback)
@@ -514,6 +514,39 @@ export interface CliSeams {
 	checkOne?: (id: McpProviderId, deps: AuthDeps) => Promise<number>;
 }
 
+/** The effective ship reviewer and its credential readiness, for the final `auth status` line. */
+export interface ShipReviewerStatus {
+	reviewer: string;
+	/** True/false for a credential-backed reviewer (greptile, coderabbit); null when none is needed (claude, none). */
+	ready: boolean | null;
+	detail: string;
+}
+
+/**
+ * Effective ship reviewer from the user config alone: the same surface onboard's `defaultReadConfig` reads
+ * (`loadConfig` over `userConfigPath()`, never the project layer, so a cloned repo cannot name the reviewer
+ * whose credential this reports). An unreadable or invalid user config falls back to the default reviewer so
+ * `auth status` still lists every provider. Credential readiness is that reviewer's own provider status;
+ * claude and none need no credential.
+ */
+export function shipReviewerStatus(statuses: readonly ProviderStatus[]): ShipReviewerStatus {
+	let reviewer: string;
+	try {
+		reviewer = loadConfig([userConfigPath()]).ship.reviewer;
+	} catch {
+		reviewer = "greptile";
+	}
+	if (reviewer === "greptile" || reviewer === "coderabbit") {
+		const providerStatus = statuses.find((s) => s.provider === reviewer);
+		return {
+			reviewer,
+			ready: providerStatus?.ready ?? false,
+			detail: providerStatus?.detail ?? "not configured",
+		};
+	}
+	return { reviewer, ready: null, detail: "no credential required" };
+}
+
 export async function main(argv: string[], seams: CliSeams = {}): Promise<number> {
 	const [command, ...rest] = argv;
 	const deps: AuthDeps = { storePath: storePath() };
@@ -552,9 +585,26 @@ export async function main(argv: string[], seams: CliSeams = {}): Promise<number
 		if (command === "auth") {
 			const [sub, ...args] = rest;
 			if (sub === "status") {
-				for (const s of status(deps))
+				const statuses = status(deps);
+				if (args.includes("--json")) {
+					out(
+						JSON.stringify({
+							providers: statuses,
+							store: deps.storePath,
+							reviewer: shipReviewerStatus(statuses),
+						}),
+					);
+					return 0;
+				}
+				for (const s of statuses)
 					out(`${s.provider}  ${s.kind}  ${s.ready ? "ready" : "not ready"}  ${s.detail}`);
 				out(`store: ${deps.storePath}`);
+				const reviewer = shipReviewerStatus(statuses);
+				out(
+					reviewer.ready === null
+						? `reviewer: ${reviewer.reviewer}  no credential required`
+						: `reviewer: ${reviewer.reviewer}  ${reviewer.ready ? "ready" : "not ready"}  ${reviewer.detail}`,
+				);
 				return 0;
 			}
 			if (sub === "set-key") {

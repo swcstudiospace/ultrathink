@@ -7,11 +7,13 @@ import { join } from "node:path";
 import {
 	defaultOptions,
 	onboard,
+	probeRemoteMcp,
 	renderVerify,
 	verify,
 	writeFeatureSelection,
 	type ConfigSnapshot,
 	type FeatureSelection,
+	type McpProbeTarget,
 	type OnboardDeps,
 	type OnboardOptions,
 } from "./onboard.ts";
@@ -23,6 +25,7 @@ function options(overrides: Partial<OnboardOptions> = {}): OnboardOptions {
 		skipAuth: false,
 		skipNotionInit: false,
 		skipVerify: false,
+		checkOnly: false,
 		notionParent: undefined,
 		notionTitle: undefined,
 		skipTracking: false,
@@ -54,6 +57,30 @@ function healthyRun(cmd: string[]): { stdout: string; stderr: string; code: numb
 	if (cmd.includes("list"))
 		return { stdout: "notion: http - healthy\nlinear: http - healthy\n", stderr: "", code: 0 };
 	return { stdout: "", stderr: "", code: 0 };
+}
+
+/** A user home where setup apply has already run, so `setup status` reports every piece installed. */
+function installedEnv(): Record<string, string | undefined> {
+	const home = mkdtempSync(join(tmpdir(), "onboard-installed-"));
+	const grokHome = join(home, ".grok");
+	const claudeDir = join(home, ".claude");
+	const primeDir = join(home, ".prime", "agent");
+	mkdirSync(join(grokHome, "rules"), { recursive: true });
+	mkdirSync(join(grokHome, "hooks"), { recursive: true });
+	mkdirSync(claudeDir, { recursive: true });
+	mkdirSync(join(primeDir, "skills", "ultrathink"), { recursive: true });
+	const block = "<!-- ultrathink:start -->\nrule\n<!-- ultrathink:end -->\n";
+	writeFileSync(join(grokHome, "rules", "ultrathink.md"), block);
+	writeFileSync(join(grokHome, "hooks", "ultrathink.json"), "{}\n");
+	writeFileSync(join(claudeDir, "CLAUDE.md"), block);
+	writeFileSync(join(primeDir, "skills", "ultrathink", "SKILL.md"), "---\nname: ultrathink\n---\n");
+	return {
+		XDG_CONFIG_HOME: home,
+		GROK_HOME: grokHome,
+		CLAUDE_CONFIG_DIR: claudeDir,
+		PRIME_AGENT_CODING_AGENT_DIR: primeDir,
+		ULTRATHINK_AGENT_SKILLS_DIR: join(home, ".agents", "skills"),
+	};
 }
 
 /** A scratch checkout with the files the install check requires. */
@@ -124,6 +151,11 @@ function deps(overrides: Partial<OnboardDeps> & { statuses?: StatusEntry[] } = {
 		},
 		listAgents: async () => [],
 		runAgentInstall: async () => 0,
+		probeMcp: async (target: McpProbeTarget) => ({
+			ok: true,
+			detail: `remote MCP at ${target.url ?? "local"} ready - stub probe returned 3 tools`,
+		}),
+		probeTimeoutMs: undefined,
 		...rest,
 	};
 }
@@ -132,6 +164,8 @@ describe("defaultOptions", () => {
 	test("parses flags", () => {
 		const parsed = defaultOptions(["--yes", "--notion-parent", "abc123", "--skip-auth"]);
 		expect(parsed).toMatchObject({ nonInteractive: true, notionParent: "abc123", skipAuth: true });
+		expect(defaultOptions(["--check"])).toMatchObject({ checkOnly: true });
+		expect(defaultOptions([])).toMatchObject({ checkOnly: false });
 	});
 	test("parses feature selection flags and defaults", () => {
 		expect(defaultOptions([])).toMatchObject({
@@ -652,5 +686,264 @@ describe("verify", () => {
 		expect(result.reports).toHaveLength(1);
 		expect(result.reports[0]).toMatchObject({ step: "install", ok: false });
 		expect(setupRan).toBe(false);
+	});
+});
+
+describe("mcp-probe", () => {
+	const readyStatuses = [
+		{ provider: "notion", kind: "oauth", ready: true, detail: "oauth token expires in 50m" },
+		{ provider: "linear", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
+		{ provider: "greptile", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
+	];
+	const greenDeps = (overrides: Partial<OnboardDeps> = {}) =>
+		deps({
+			statuses: readyStatuses,
+			run: healthyRun,
+			readConfig: () => config({ linearTeam: "ENG", notionDataSource: "collection://abc123" }),
+			...overrides,
+		});
+
+	test("probe success reports the chosen remote target ready, after features", async () => {
+		const targets: McpProbeTarget[] = [];
+		const result = await onboard(
+			options({ mcpUrl: "https://example.com/mcp", mcpModeProvided: true }),
+			greenDeps({
+				probeMcp: async (target) => {
+					targets.push(target);
+					return { ok: true, detail: "remote MCP ready - 4 tools" };
+				},
+			}),
+		);
+		expect(targets).toEqual([{ mode: "remote", url: "https://example.com/mcp" }]);
+		const steps = result.reports.map((r) => r.step);
+		expect(steps.indexOf("mcp-probe")).toBe(steps.indexOf("features") + 1);
+		expect(result.reports.find((r) => r.step === "mcp-probe")).toMatchObject({
+			ok: true,
+			skipped: false,
+		});
+		expect(result.green).toBe(true);
+	});
+
+	test("probe failure degrades to skipped and never blocks green", async () => {
+		const result = await onboard(
+			options(),
+			greenDeps({
+				probeMcp: async () => ({ ok: false, detail: "remote MCP returned HTTP 502 on initialize" }),
+			}),
+		);
+		const probe = result.reports.find((r) => r.step === "mcp-probe");
+		expect(probe).toMatchObject({ ok: true, skipped: true });
+		expect(probe?.detail).toContain("HTTP 502");
+		expect(result.green).toBe(true);
+	});
+
+	test("probe timeout degrades to skipped and never blocks green", async () => {
+		const result = await onboard(
+			options(),
+			greenDeps({
+				probeMcp: async () => {
+					throw new Error("remote MCP timed out after 10000ms");
+				},
+			}),
+		);
+		const probe = result.reports.find((r) => r.step === "mcp-probe");
+		expect(probe).toMatchObject({ ok: true, skipped: true });
+		expect(probe?.detail).toContain("timed out");
+		expect(result.green).toBe(true);
+	});
+
+	test("local target is skipped-with-reason and the probe seam is not called", async () => {
+		let probeCalls = 0;
+		const result = await onboard(
+			options({ mcpMode: "local", mcpModeProvided: true }),
+			greenDeps({
+				probeMcp: async () => {
+					probeCalls++;
+					return { ok: true, detail: "should not happen" };
+				},
+			}),
+		);
+		expect(probeCalls).toBe(0);
+		const probe = result.reports.find((r) => r.step === "mcp-probe");
+		expect(probe).toMatchObject({ ok: true, skipped: true });
+		expect(probe?.detail).toContain("local (stdio)");
+	});
+
+	test("unconfigured MCP skips the probe without calling the seam", async () => {
+		let probeCalls = 0;
+		const result = await onboard(
+			options({ nonInteractive: false }),
+			deps({
+				ask: async () => undefined,
+				probeMcp: async () => {
+					probeCalls++;
+					return { ok: true, detail: "should not happen" };
+				},
+			}),
+		);
+		expect(probeCalls).toBe(0);
+		expect(result.reports.find((r) => r.step === "mcp-probe")).toMatchObject({
+			ok: true,
+			skipped: true,
+		});
+		expect(result.reports.find((r) => r.step === "mcp-probe")?.detail).toContain("unconfigured");
+	});
+
+	test("probeRemoteMcp answers initialize + tools/list and bounds a hanging endpoint", async () => {
+		const okFetch = (async (_url: string, init?: { body?: string }) => {
+			const body = JSON.parse(String(init?.body ?? "{}")) as { method?: string };
+			const payload =
+				body.method === "tools/list"
+					? { jsonrpc: "2.0", id: 2, result: { tools: [{ name: "a" }, { name: "b" }] } }
+					: body.method === "initialize"
+						? { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2025-06-18" } }
+						: undefined;
+			return new Response(payload ? JSON.stringify(payload) : null, { status: 200 });
+		}) as typeof fetch;
+		await expect(
+			probeRemoteMcp("https://example.com/mcp", { fetchFn: okFetch }),
+		).resolves.toMatchObject({
+			ok: true,
+		});
+		const hangingFetch = ((_url: string, init?: { signal?: AbortSignal }) => {
+			const { promise, reject } = Promise.withResolvers<Response>();
+			init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+			return promise;
+		}) as typeof fetch;
+		const timedOut = await probeRemoteMcp("https://example.com/mcp", {
+			fetchFn: hangingFetch,
+			timeoutMs: 5,
+		});
+		expect(timedOut.ok).toBe(false);
+		expect(timedOut.detail).toContain("timed out after 5ms");
+	});
+});
+
+describe("coderabbit presence", () => {
+	test("ready key + reviewer coderabbit is ok and names ship-time bot-thread verification", async () => {
+		const pieces = await verify(
+			deps({
+				statuses: [
+					{
+						provider: "coderabbit",
+						kind: "api_key",
+						ready: true,
+						detail: "api key set (10 chars)",
+					},
+				],
+				readConfig: () => config({ shipReviewer: "coderabbit" }),
+			}),
+		);
+		const piece = pieces.find((p) => p.name === "review:coderabbit-presence");
+		expect(piece).toMatchObject({ ok: true });
+		expect(piece?.detail).toContain("verified at ship time");
+	});
+
+	test("missing key fails the presence piece", async () => {
+		const pieces = await verify(deps({ readConfig: () => config({ shipReviewer: "coderabbit" }) }));
+		expect(pieces.find((p) => p.name === "review:coderabbit-presence")).toMatchObject({
+			ok: false,
+		});
+	});
+
+	test("no presence piece when the reviewer is not coderabbit", async () => {
+		const pieces = await verify(deps({ readConfig: () => config({ shipReviewer: "greptile" }) }));
+		expect(pieces.some((p) => p.name === "review:coderabbit-presence")).toBe(false);
+	});
+});
+
+describe("--check", () => {
+	test("runs only verify: no writes, prompts, logins, installs or probe", async () => {
+		let askCalls = 0;
+		let runMcpCalls = 0;
+		let writeCalls = 0;
+		let probeCalls = 0;
+		let agentInstallCalls = 0;
+		const result = await onboard(
+			options({ checkOnly: true, nonInteractive: false }),
+			deps({
+				statuses: [
+					{ provider: "notion", kind: "oauth", ready: true, detail: "oauth token expires in 50m" },
+					{ provider: "linear", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
+					{ provider: "greptile", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
+				],
+				run: healthyRun,
+				env: installedEnv(),
+				readConfig: () => config({ linearTeam: "ENG", notionDataSource: "collection://abc123" }),
+				ask: async () => {
+					askCalls++;
+					return "y";
+				},
+				runMcp: async () => {
+					runMcpCalls++;
+					return 0;
+				},
+				writeFeatures: () => {
+					writeCalls++;
+				},
+				probeMcp: async () => {
+					probeCalls++;
+					return { ok: true, detail: "should not happen" };
+				},
+				runAgentInstall: async () => {
+					agentInstallCalls++;
+					return 0;
+				},
+			}),
+		);
+		expect({ askCalls, runMcpCalls, writeCalls, probeCalls, agentInstallCalls }).toEqual({
+			askCalls: 0,
+			runMcpCalls: 0,
+			writeCalls: 0,
+			probeCalls: 0,
+			agentInstallCalls: 0,
+		});
+		expect(result.reports.map((r) => r.step)).toEqual([
+			"setup",
+			"features",
+			"mcp-probe",
+			"auth",
+			"notion-init",
+			"agents",
+		]);
+		expect(result.reports.every((r) => r.ok && r.skipped && r.detail.includes("--check"))).toBe(
+			true,
+		);
+		expect(result.verifyPieces.some((p) => p.name === "install")).toBe(true);
+		expect(result.green).toBe(true);
+	});
+});
+
+describe("idempotency", () => {
+	test("a second full run records the same feature selection and step outcomes as the first", async () => {
+		const selections: FeatureSelection[] = [];
+		const shared = deps({
+			statuses: [
+				{ provider: "notion", kind: "oauth", ready: true, detail: "oauth token expires in 50m" },
+				{ provider: "linear", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
+				{ provider: "greptile", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
+			],
+			run: healthyRun,
+			writeFeatures: (selection) => {
+				selections.push({ ...selection, agents: [...selection.agents] });
+			},
+			readConfig: () =>
+				config({ linearTeam: "ENG", notionDataSource: "collection://abc123", agents: ["codex"] }),
+			listAgents: async () => [{ id: "codex", configRoot: "/tmp/codex-config", detected: true }],
+		});
+		const runOptions = options({
+			notionParent: "https://notion.so/abc123abc123abc123abc123abc12345",
+			agents: ["codex"],
+		});
+		const first = await onboard(runOptions, shared);
+		const second = await onboard(runOptions, shared);
+		expect(selections).toHaveLength(2);
+		expect(selections[1]).toEqual(selections[0]);
+		expect(second.reports.map((r) => ({ step: r.step, ok: r.ok, skipped: r.skipped }))).toEqual(
+			first.reports.map((r) => ({ step: r.step, ok: r.ok, skipped: r.skipped })),
+		);
+		expect(second.verifyPieces).toEqual(first.verifyPieces);
+		expect(second.green).toBe(first.green);
+		expect(first.green).toBe(true);
 	});
 });

@@ -2850,4 +2850,142 @@ describe("strict FSM gate wiring (Wave C)", () => {
 		expect(started.accepted).toBe(true);
 		expect(started.state.phaseOrder).toEqual(["Discuss"]);
 	});
+
+	test("open on a terminal loop is refused, recorded once, and changes no lifecycle; a legal open is unchanged", () => {
+		completed("fsm-terminal-open");
+		const refused = open(
+			"fsm-terminal-open",
+			{ id: "h-late", owner: "alice" },
+			undefined,
+			{},
+			{ at: AT, recordRefusals: true },
+		);
+		expect(refused.accepted).toBe(false);
+		expect(deriveLifecycle(refused.state)).toBe("completed");
+		expect(refused.state.humanItems.some((item) => item.id === "h-late")).toBe(false);
+		expect(refused.state.transitionStats).toEqual({ attempts: 1, accepted: 0, refused: 1 });
+		expect(refused.state.transitions).toHaveLength(1);
+		expect(refused.state.transitions?.[0]).toMatchObject({
+			event: "open(HTIL h-late)",
+			accepted: false,
+			from: "completed",
+			to: "completed",
+		});
+		// Strict terminal open throws instead of returning the refusal.
+		expect(() =>
+			open(
+				"fsm-terminal-open",
+				{ id: "h-strict", owner: "alice" },
+				undefined,
+				{},
+				{ strict: true },
+			),
+		).toThrow(InvalidTransitionError);
+
+		// Legal opens keep their prior outcome: gated from Verify (VERIFYING)
+		// and ungated before Execute (no legal `blocker_raised` source state).
+		through("fsm-legal-open", "Discuss");
+		through("fsm-legal-open", "Plan");
+		through("fsm-legal-open", "Execute");
+		through("fsm-legal-open", "Verify");
+		const opened = open("fsm-legal-open", { id: "h1", owner: "alice" }, undefined, {}, { at: AT });
+		expect(opened.accepted).toBe(true);
+		expect(opened.refusals).toEqual([]);
+		expect(opened.state.humanItems).toEqual([
+			expect.objectContaining({ id: "h1", owner: "alice", state: "open" }),
+		]);
+		const early = open("fsm-early-open", { id: "h0", owner: "alice" }, undefined, {}, { at: AT });
+		expect(early.accepted).toBe(true);
+		expect(early.state.humanItems).toEqual([
+			expect.objectContaining({ id: "h0", owner: "alice", state: "open" }),
+		]);
+	});
+
+	test("escalate on a terminal loop is refused, recorded once, and changes no lifecycle; a legal escalate is unchanged", () => {
+		// An entry resolved before Ship lets the loop complete; escalating it after Ship is terminal.
+		through("fsm-terminal-escalate", "Discuss");
+		through("fsm-terminal-escalate", "Plan");
+		through("fsm-terminal-escalate", "Execute");
+		through("fsm-terminal-escalate", "Verify");
+		recordPassing("fsm-terminal-escalate");
+		expect(open("fsm-terminal-escalate", { id: "h1", owner: "alice" }).accepted).toBe(true);
+		expect(
+			resolve("fsm-terminal-escalate", "h1", {
+				state: "done",
+				evidenceId: "e1",
+				resolvedBy: "alice",
+				resolvedAt: AT,
+			}).accepted,
+		).toBe(true);
+		expect(confirmShip("fsm-terminal-escalate", passing(), CONNECTED).accepted).toBe(true);
+		const refused = escalateHtilEntry("fsm-terminal-escalate", "h1", "bob", undefined, {
+			at: AT,
+			recordRefusals: true,
+		});
+		expect(refused.accepted).toBe(false);
+		expect(deriveLifecycle(refused.state)).toBe("completed");
+		expect(refused.state.humanItems[0]).toMatchObject({ id: "h1", owner: "alice", state: "done" });
+		expect(refused.state.transitionStats).toEqual({ attempts: 1, accepted: 0, refused: 1 });
+		expect(refused.state.transitions).toHaveLength(1);
+		expect(refused.state.transitions?.[0]).toMatchObject({
+			event: "escalate(HTIL h1)",
+			accepted: false,
+			from: "completed",
+			to: "completed",
+		});
+		expect(() =>
+			escalateHtilEntry("fsm-terminal-escalate", "h1", "bob", undefined, { strict: true }),
+		).toThrow(InvalidTransitionError);
+
+		through("fsm-legal-escalate", "Discuss");
+		through("fsm-legal-escalate", "Plan");
+		through("fsm-legal-escalate", "Execute");
+		through("fsm-legal-escalate", "Verify");
+		expect(open("fsm-legal-escalate", { id: "h1", owner: "alice" }).accepted).toBe(true);
+		const escalated = escalateHtilEntry("fsm-legal-escalate", "h1", "bob", undefined, { at: AT });
+		expect(escalated.accepted).toBe(true);
+		expect(escalated.refusals).toEqual([]);
+		expect(escalated.state.humanItems[0]).toMatchObject({
+			id: "h1",
+			owner: "bob",
+			escalatedTo: "bob",
+			escalationCount: 1,
+			state: "open",
+		});
+	});
+
+	test("status fsm summary reports counts and recent refusals, and is empty-safe for a legacy record", () => {
+		completed("fsm-status");
+		const refused = open(
+			"fsm-status",
+			{ id: "h-late", owner: "alice" },
+			undefined,
+			{},
+			{ at: AT, recordRefusals: true },
+		);
+		const status = phaseLoopStatus(refused.state);
+		expect(status.fsm?.attempts).toBe(status.transitionMetrics.attempts);
+		expect(status.fsm).toMatchObject({ attempts: 1, accepted: 0, refused: 1 });
+		expect(status.fsm?.recentRefusals).toHaveLength(1);
+		expect(status.fsm?.recentRefusals[0]).toMatchObject({
+			at: AT,
+			event: "open(HTIL h-late)",
+			refusals: refused.refusals,
+		});
+		expect(Array.isArray(status.fsm?.recentRefusals[0]?.refusalCodes)).toBe(true);
+
+		const legacy: PhaseLoopState = {
+			runtimeId: "fsm-status-legacy",
+			phaseOrder: ["Discuss"],
+			executeStarts: 0,
+			shipStarts: 0,
+			operatorConfirmations: 0,
+			humanItems: [{ id: "old", owner: "alice", state: "open" }],
+		};
+		const legacyStatus = phaseLoopStatus(legacy);
+		expect(legacyStatus.fsm).toEqual({ attempts: 0, accepted: 0, refused: 0, recentRefusals: [] });
+		// Existing fields are unchanged in shape.
+		expect(legacyStatus.transitionMetrics).toEqual({ attempts: 0, accepted: 0, refused: 0 });
+		expect(legacyStatus.recentTransitions).toEqual([]);
+	});
 });

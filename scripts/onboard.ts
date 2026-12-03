@@ -5,10 +5,11 @@
  * scripts/onboard.ts - one chained onboarding run for a fresh checkout.
  *
  * Chain: install check → setup apply → feature selection (persisted to the
- * user config) → credential login prompts (Greptile, Linear, Notion - each
- * optional, skipping degrades to untracked providers and is reported, never
- * fatal) → Notion one-click tracker init → per-agent runtime install →
- * verify step that reports green or the missing pieces.
+ * user config) → MCP probe (remote targets only; degraded, never fatal) →
+ * credential login prompts (Greptile, Linear, Notion - each optional,
+ * skipping degrades to untracked providers and is reported, never fatal) →
+ * Notion one-click tracker init → per-agent runtime install → verify step
+ * that reports green or the missing pieces. `--check` runs only verify.
  *
  * Every credential step is optional by design: the chain runs end to end with
  * zero, some, or all credentials present. Missing pieces are reported by the
@@ -17,7 +18,7 @@
  * notion-init and counts as satisfied, as does reviewer `none` for Greptile.
  *
  * Usage:
- *   bun scripts/onboard.ts [--yes] [--notion-parent <url-or-id>] [--notion-title <t>]
+ *   bun scripts/onboard.ts [--yes] [--check] [--notion-parent <url-or-id>] [--notion-title <t>]
  *     [--skip-setup] [--skip-auth] [--skip-notion-init] [--skip-verify]
  *     [--skip-tracking|--no-tracking] [--reviewer <greptile|coderabbit|claude|none>]
  *     [--mcp-mode <remote|local>] [--mcp-url <url>] [--agents <comma list|all|none>]
@@ -71,6 +72,8 @@ export interface OnboardOptions {
 	skipAuth: boolean;
 	skipNotionInit: boolean;
 	skipVerify: boolean;
+	/** `--check`: verify only - no mutating step runs (setup, features, auth, notion-init, agents, probe). */
+	checkOnly: boolean;
 	notionParent: string | undefined;
 	notionTitle: string | undefined;
 	skipTracking: boolean;
@@ -81,6 +84,18 @@ export interface OnboardOptions {
 	/** True when `--mcp-mode` or `--mcp-url` was passed, so the interactive MCP choice is not asked. */
 	mcpModeProvided: boolean;
 	agents: AgentsSelection;
+}
+
+/** The MCP target the probe step checks, as resolved by the features step. */
+export interface McpProbeTarget {
+	mode: McpMode;
+	url: string | undefined;
+}
+
+/** A probe outcome: `ok` means the target answered initialize + tools/list. Failure is detail, never a throw contract. */
+export interface McpProbeResult {
+	ok: boolean;
+	detail: string;
 }
 
 /** The feature choices the features step persists into the user config. */
@@ -127,6 +142,10 @@ export interface OnboardDeps {
 	listAgents: (() => Promise<readonly AgentInfo[]>) | undefined;
 	/** Runs runtime-install for one agent, returning an exit code; undefined runs the real installer. */
 	runAgentInstall: ((id: string) => Promise<number>) | undefined;
+	/** Probes a chosen remote MCP target; undefined runs the real bounded fetch probe. Local targets never reach it. */
+	probeMcp: ((target: McpProbeTarget) => Promise<McpProbeResult>) | undefined;
+	/** Bound for the default remote probe, in milliseconds; ignored when `probeMcp` is injected. */
+	probeTimeoutMs: number | undefined;
 }
 
 export function defaultOptions(argv: readonly string[]): OnboardOptions | string {
@@ -136,6 +155,7 @@ export function defaultOptions(argv: readonly string[]): OnboardOptions | string
 		skipAuth: false,
 		skipNotionInit: false,
 		skipVerify: false,
+		checkOnly: false,
 		notionParent: undefined,
 		notionTitle: undefined,
 		skipTracking: false,
@@ -157,6 +177,8 @@ export function defaultOptions(argv: readonly string[]): OnboardOptions | string
 			options.skipNotionInit = true;
 		} else if (arg === "--skip-verify") {
 			options.skipVerify = true;
+		} else if (arg === "--check") {
+			options.checkOnly = true;
 		} else if (arg === "--skip-tracking" || arg === "--no-tracking") {
 			options.skipTracking = true;
 		} else if (arg === "--notion-parent") {
@@ -206,7 +228,7 @@ export function defaultOptions(argv: readonly string[]): OnboardOptions | string
 				options.agents = [...new Set(ids)];
 			}
 		} else if (arg === "--help" || arg === "-h") {
-			return "usage: bun scripts/onboard.ts [--yes] [--notion-parent <url-or-id>] [--notion-title <t>] [--skip-setup] [--skip-auth] [--skip-notion-init] [--skip-verify] [--skip-tracking|--no-tracking] [--reviewer <greptile|coderabbit|claude|none>] [--mcp-mode <remote|local>] [--mcp-url <url>] [--agents <comma list|all|none>]";
+			return "usage: bun scripts/onboard.ts [--yes] [--check] [--notion-parent <url-or-id>] [--notion-title <t>] [--skip-setup] [--skip-auth] [--skip-notion-init] [--skip-verify] [--skip-tracking|--no-tracking] [--reviewer <greptile|coderabbit|claude|none>] [--mcp-mode <remote|local>] [--mcp-url <url>] [--agents <comma list|all|none>]";
 		} else {
 			return `unknown argument: ${arg}`;
 		}
@@ -428,6 +450,176 @@ async function applyFeatures(
 		skipped: false,
 		detail: `tracking ${selection.trackEnabled ? "on" : "off"}; reviewer ${selection.reviewer}; ${mcpDetail}; agents ${agents.length > 0 ? agents.join(", ") : "none"} - recorded in user config`,
 	};
+}
+
+/** One JSON-RPC reply from a remote MCP endpoint, whether it arrived as plain JSON or an SSE `data:` frame. */
+function parseRpcPayload(text: string): Record<string, unknown> | undefined {
+	const candidates = text.includes("data:")
+		? text
+				.split("\n")
+				.filter((line) => line.startsWith("data:"))
+				.map((line) => line.slice("data:".length).trim())
+		: [text.trim()];
+	for (const candidate of candidates) {
+		if (!candidate) continue;
+		try {
+			const parsed: unknown = JSON.parse(candidate);
+			if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed))
+				return parsed as Record<string, unknown>;
+		} catch {
+			// Try the next SSE frame.
+		}
+	}
+	return undefined;
+}
+
+/** Bound for the default remote MCP probe, in milliseconds. */
+export const MCP_PROBE_TIMEOUT_MS = 10_000;
+
+/**
+ * The default remote MCP probe: a bounded `initialize` + `tools/list`
+ * JSON-RPC exchange against the chosen URL. The provider MCP client in
+ * src/mcp/client.ts is bound to fixed provider URLs and stored credentials,
+ * so it cannot probe an arbitrary hosted/custom target; this fetch speaks
+ * the same wire protocol directly. Never throws: every failure (HTTP,
+ * RPC error, malformed reply, timeout) is an `ok: false` result.
+ */
+export async function probeRemoteMcp(
+	url: string,
+	input: { timeoutMs?: number; fetchFn?: typeof fetch } = {},
+): Promise<McpProbeResult> {
+	const timeoutMs = input.timeoutMs ?? MCP_PROBE_TIMEOUT_MS;
+	const fetchFn = input.fetchFn ?? fetch;
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	const post = async (
+		body: Record<string, unknown>,
+		sessionId: string | undefined,
+	): Promise<{
+		status: number;
+		sessionId: string | undefined;
+		payload: Record<string, unknown> | undefined;
+	}> => {
+		const response = await fetchFn(url, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				accept: "application/json, text/event-stream",
+				...(sessionId ? { "mcp-session-id": sessionId } : {}),
+			},
+			body: JSON.stringify(body),
+			signal: controller.signal,
+		});
+		const text = await response.text();
+		return {
+			status: response.status,
+			sessionId: response.headers.get("mcp-session-id") ?? sessionId,
+			payload: text ? parseRpcPayload(text) : undefined,
+		};
+	};
+	try {
+		const init = await post(
+			{
+				jsonrpc: "2.0",
+				id: 1,
+				method: "initialize",
+				params: {
+					protocolVersion: "2025-06-18",
+					capabilities: {},
+					clientInfo: { name: "ultrathink-onboard", version: "0.2.0" },
+				},
+			},
+			undefined,
+		);
+		if (init.status < 200 || init.status >= 300)
+			return {
+				ok: false,
+				detail: `remote MCP at ${url} returned HTTP ${init.status} on initialize`,
+			};
+		if (!init.payload || "error" in init.payload)
+			return { ok: false, detail: `remote MCP at ${url} did not answer initialize` };
+		// The initialized notification has no reply; a failure here does not block tools/list.
+		await post({ jsonrpc: "2.0", method: "notifications/initialized" }, init.sessionId).catch(
+			() => undefined,
+		);
+		const listed = await post(
+			{ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
+			init.sessionId,
+		);
+		if (listed.status < 200 || listed.status >= 300)
+			return {
+				ok: false,
+				detail: `remote MCP at ${url} returned HTTP ${listed.status} on tools/list`,
+			};
+		const result = listed.payload?.result as { tools?: unknown } | undefined;
+		if (!listed.payload || "error" in listed.payload || !Array.isArray(result?.tools))
+			return { ok: false, detail: `remote MCP at ${url} did not answer tools/list` };
+		return {
+			ok: true,
+			detail: `remote MCP at ${url} ready - initialize + tools/list returned ${result.tools.length} tools`,
+		};
+	} catch (error) {
+		if (controller.signal.aborted)
+			return { ok: false, detail: `remote MCP at ${url} timed out after ${timeoutMs}ms` };
+		return {
+			ok: false,
+			detail: `remote MCP at ${url} unreachable: ${error instanceof Error ? error.message : String(error)}`,
+		};
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/**
+ * The mcp-probe step, after features: checks the chosen MCP target is
+ * actually answering. Remote targets go through `deps.probeMcp` (or the
+ * default fetch probe); local stdio has no clean spawn-check - `bin/ultrathink-mcp
+ * serve` is a long-lived gateway, not a one-shot handshake - so it reports
+ * skipped-with-reason instead of inventing one. An unconfigured MCP (no
+ * target confirmed) skips too. Every non-ready outcome is `ok: true,
+ * skipped: true`: the probe never fails the install or blocks green.
+ */
+async function probeMcpStep(
+	deps: OnboardDeps,
+	options: OnboardOptions,
+	mcpUnconfigured: boolean,
+): Promise<StepReport> {
+	if (mcpUnconfigured)
+		return {
+			step: "mcp-probe",
+			ok: true,
+			skipped: true,
+			detail: "MCP unconfigured - probe skipped (no target chosen)",
+		};
+	if (options.mcpMode === "local")
+		return {
+			step: "mcp-probe",
+			ok: true,
+			skipped: true,
+			detail:
+				"local (stdio) MCP probe skipped - no one-shot stdio handshake probe exists (bin/ultrathink-mcp serve is a long-lived gateway); target recorded, not probed",
+		};
+	const url = options.mcpUrl ?? DEFAULT_REMOTE_URL;
+	try {
+		const result = deps.probeMcp
+			? await deps.probeMcp({ mode: "remote", url })
+			: await probeRemoteMcp(url, { timeoutMs: deps.probeTimeoutMs });
+		return result.ok
+			? { step: "mcp-probe", ok: true, skipped: false, detail: result.detail }
+			: {
+					step: "mcp-probe",
+					ok: true,
+					skipped: true,
+					detail: `MCP probe degraded: ${result.detail} - install continues`,
+				};
+	} catch (error) {
+		return {
+			step: "mcp-probe",
+			ok: true,
+			skipped: true,
+			detail: `MCP probe degraded: ${error instanceof Error ? error.message : String(error)} - install continues`,
+		};
+	}
 }
 
 /**
@@ -733,6 +925,18 @@ export async function verify(deps: OnboardDeps): Promise<VerifyPiece[]> {
 				? `${PROVIDERS.coderabbit.label}: ${found.detail}`
 				: `${PROVIDERS.coderabbit.label}: ${found?.detail ?? "not configured"} - ${loginHint("coderabbit")}`,
 		});
+		// Presence variant (simpler honest form, no ship/github wiring here):
+		// a ready CodeRabbit key plus reviewer=coderabbit is what this install
+		// can honestly attest; whether the CodeRabbit bot has posted review
+		// threads on a given PR is only knowable with a repo/PR context, which
+		// onboard does not have - that presence is verified at ship time.
+		pieces.push({
+			name: "review:coderabbit-presence",
+			ok: Boolean(found?.ready),
+			detail: found?.ready
+				? `${PROVIDERS.coderabbit.label}: API key ready and reviewer is coderabbit - bot review-thread presence is verified at ship time (not probed here: no repo/PR context)`
+				: `${PROVIDERS.coderabbit.label}: ${found?.detail ?? "not configured"} - review-thread presence cannot be verified without a ready key (bot presence is verified at ship time)`,
+		});
 	}
 	pieces.push({
 		name: "config:linear.team",
@@ -796,9 +1000,16 @@ export function renderVerify(pieces: VerifyPiece[]): string[] {
 	return pieces.map((piece) => `${piece.ok ? "green" : "missing"}  ${piece.name}: ${piece.detail}`);
 }
 
-/** The full chain. Only install/setup failures fail the run; features, auth, notion-init, agents and verify degrade. */
+/** The full chain. Only install/setup failures fail the run; features, auth, notion-init, agents and verify degrade. With `checkOnly`, only verify runs. */
 export async function onboard(options: OnboardOptions, deps: OnboardDeps): Promise<OnboardResult> {
 	const reports: StepReport[] = [];
+	if (options.checkOnly) {
+		for (const step of ["setup", "features", "mcp-probe", "auth", "notion-init", "agents"]) {
+			reports.push({ step, ok: true, skipped: true, detail: "skipped by --check (verify only)" });
+		}
+		const verifyPieces = await verify(deps);
+		return { reports, verifyPieces, green: verifyPieces.every((piece) => piece.ok) };
+	}
 	const install = checkInstall(deps.repoRoot);
 	reports.push(install);
 	if (!install.ok) return { reports, verifyPieces: [], green: false };
@@ -818,6 +1029,7 @@ export async function onboard(options: OnboardOptions, deps: OnboardDeps): Promi
 	const agents = selectedAgents(options, agentInfos);
 	const mcpChoice = await resolveMcpChoice(options, deps);
 	reports.push(await applyFeatures(deps, mcpChoice.options, agents, mcpChoice.unconfigured));
+	reports.push(await probeMcpStep(deps, mcpChoice.options, mcpChoice.unconfigured));
 	if (options.skipAuth) {
 		reports.push({ step: "auth", ok: true, skipped: true, detail: "skipped by --skip-auth" });
 	} else {
@@ -953,6 +1165,8 @@ export function defaultOnboardDeps(
 		writeFeatures: undefined,
 		listAgents: undefined,
 		runAgentInstall: undefined,
+		probeMcp: undefined,
+		probeTimeoutMs: undefined,
 	};
 }
 
@@ -975,7 +1189,7 @@ async function main(): Promise<void> {
 			? "onboard: green - every piece is in place"
 			: "onboard: some pieces are missing - see SKIP/missing lines above",
 	);
-	process.exitCode = result.reports.every((report) => report.ok) ? 0 : 1;
+	process.exitCode = result.green ? 0 : 1;
 }
 
 if (import.meta.main) {

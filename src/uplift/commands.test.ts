@@ -1658,6 +1658,22 @@ describe("runInstallCommand", () => {
 		expect(result.code).toBe(1);
 	});
 
+	test("install forwards --check to the chain and keeps the green-based exit code", async () => {
+		const seen: (readonly string[])[] = [];
+		const green = await runInstallCommand(["--check"], {
+			chain: async (argv) => {
+				seen.push(argv);
+				return { code: 0, text: "onboard: green - every piece is in place" };
+			},
+		});
+		expect(seen).toEqual([["--check"]]);
+		expect(green.code).toBe(0);
+		const notGreen = await runInstallCommand(["--check"], {
+			chain: async () => ({ code: 1, text: "onboard: some pieces are missing" }),
+		});
+		expect(notGreen.code).toBe(1);
+	});
+
 	test("install turns a chain failure into exit 1 instead of throwing", async () => {
 		const result = await runInstallCommand([], {
 			chain: async () => {

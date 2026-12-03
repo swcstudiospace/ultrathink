@@ -516,6 +516,19 @@ interface PhaseLoopSignals {
 	};
 }
 
+/** Additive FSM summary derived from the bounded transition history (E2). Counts mirror `transitionMetrics`; `recentRefusals` holds the newest refused attempts in the ring (reasons plus stable codes, `[]` when a legacy record carries none). Empty-safe: a legacy record without `transitions` yields zero counts and no refusals. */
+interface PhaseLoopFsmSummary {
+	attempts: number;
+	accepted: number;
+	refused: number;
+	recentRefusals: readonly {
+		at: string;
+		event: string;
+		refusals: readonly string[];
+		refusalCodes: readonly string[];
+	}[];
+}
+
 /** Operator status of a loop: current state, completed stages, active blocker, attempts, metrics, signals and next legal events. */
 export interface PhaseLoopStatus {
 	lifecycle: PhaseLifecycle;
@@ -523,6 +536,7 @@ export interface PhaseLoopStatus {
 	blocker: { id: string; owner: string } | undefined;
 	attempts: { execute: number; ship: number; operatorConfirmations: number };
 	transitionMetrics: TransitionMetrics;
+	fsm?: PhaseLoopFsmSummary;
 	recentTransitions: readonly PhaseTransitionSummary[];
 	signals: PhaseLoopSignals;
 	nextEvents: readonly string[];
@@ -539,8 +553,9 @@ export interface TransitionOptions {
 	source?: TransitionSource;
 	traceId?: string;
 	/**
-	 * Wave C strict FSM gate opt-in (gated APIs only: `attemptPhase`,
-	 * `confirmShip`, `resolve`): when true, an FSM-illegal attempt throws
+	 * Wave C strict FSM gate opt-in (gated APIs: `attemptPhase`,
+	 * `confirmShip`, `resolve`, and the FSM-gated paths of `open` /
+	 * `escalateHtilEntry`): when true, an FSM-illegal attempt throws
 	 * `InvalidTransitionError` instead of returning a refusal `GateOutcome`.
 	 * Absent/false keeps the record-first refusal outcome.
 	 */
@@ -800,12 +815,20 @@ function restoreRowInPlace(row: PhaseLoopState, saved: PhaseLoopState): void {
 }
 
 /**
- * Left ungated (no clean FSM mapping; do not guess one): `open`
- * (`blocker_raised` is legal only from EXECUTING/VERIFYING, but opening an
- * HTIL entry is legal in every non-closed lifecycle and, with `afterShip`,
- * after completion), `escalateHtilEntry` (no FSM event for owner
- * reassignment), `recordAudit` (a ledger write, not `verify_pass`/`verify_fail`),
- * and `approveDecision`/`revokeDecision` (decision-ledger writes that stay
+ * Conditionally gated (E1): `open` maps to `blocker_raised`, which is
+ * FSM-legal only from EXECUTING/VERIFYING/MERGED-terminal, so it is gated
+ * only in those phase-progression states (MERGED makes terminal loops
+ * FSM-refuse). An entry legitimately opens from IDLE/PLANNING/READY (e.g. a
+ * `human_needed` verification found before Execute) and, with `afterShip`,
+ * after completion; those paths have no legal `blocker_raised` and are left
+ * ungated rather than refusing legal behaviour. `escalateHtilEntry` has no
+ * dedicated FSM event: an open entry puts the loop in BLOCKED, whose closest
+ * HTIL event is `hitl_resolved`, used only as a legality probe (the entry
+ * stays open); terminal (MERGED) loops FSM-refuse, `afterShip` entries stay
+ * ungated, and missing/already-resolved entries keep their own refusals
+ * ungated. Left fully ungated (no clean FSM mapping; do not guess one):
+ * `recordAudit` (a ledger write, not `verify_pass`/`verify_fail`) and
+ * `approveDecision`/`revokeDecision` (decision-ledger writes that stay
  * legal even after the loop completes, with no corresponding FSM event).
  */
 
@@ -920,6 +943,20 @@ export function phaseLoopStatus(
 		budgetWarned.length === 0 && budgetBlocked.length === 0 && budgetFallbacks.length === 0
 			? undefined
 			: { warned: budgetWarned, blocked: budgetBlocked, fallbacks: budgetFallbacks };
+	const fsm: PhaseLoopFsmSummary = {
+		attempts: transitionMetrics.attempts,
+		accepted: transitionMetrics.accepted,
+		refused: transitionMetrics.refused,
+		recentRefusals: transitions
+			.filter((item) => !item.accepted)
+			.slice(-5)
+			.map((item) => ({
+				at: item.at,
+				event: item.event,
+				refusals: [...item.refusals],
+				refusalCodes: [...(item.refusalCodes ?? [])],
+			})),
+	};
 	return {
 		lifecycle,
 		completedStages: [...row.phaseOrder],
@@ -932,6 +969,7 @@ export function phaseLoopStatus(
 			operatorConfirmations: row.operatorConfirmations,
 		},
 		transitionMetrics,
+		fsm,
 		recentTransitions,
 		signals: {
 			...(duplicate === undefined
@@ -1660,6 +1698,20 @@ export function open(
 			traceId: opts?.traceId,
 			graph: opts?.graph,
 			correlationId: opts?.correlationId,
+			fsmGate: {
+				event: "blocker_raised",
+				state: (row) => {
+					// `afterShip` reconcile entries legitimately open on a
+					// MERGED loop; leave them (and pre-Execute opens, where
+					// `blocker_raised` has no legal source state) ungated.
+					if (options.afterShip === true) return undefined;
+					const state = fsmStateForPhaseRow(row);
+					return state === "EXECUTING" || state === "VERIFYING" || state === "MERGED"
+						? state
+						: undefined;
+				},
+			},
+			strict: opts?.strict,
 		},
 	);
 }
@@ -1792,6 +1844,18 @@ export function escalateHtilEntry(
 			traceId: opts?.traceId,
 			graph: opts?.graph,
 			correlationId: opts?.correlationId,
+			fsmGate: {
+				event: "hitl_resolved",
+				state: (row) => {
+					const entry = row.humanItems.find((item) => item.id === entryId);
+					if (entry?.afterShip === true) return undefined;
+					if (isClosed(row) || row.cleanedUpAt !== undefined) return "MERGED";
+					// An open entry is the loop's BLOCKED state; no entry / a
+					// resolved entry is refused by the checks above ungated.
+					return entry?.state === "open" ? "BLOCKED" : undefined;
+				},
+			},
+			strict: opts?.strict,
 		},
 	);
 }

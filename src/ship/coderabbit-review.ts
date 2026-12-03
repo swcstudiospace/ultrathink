@@ -9,8 +9,51 @@
  */
 import type { ReviewThread, ReviewThreads } from "./github.ts";
 import { openThreadComments } from "./greptile.ts";
-import type { ReviewResult, ShipConfig } from "./types.ts";
+import type { ReviewComment, ReviewResult, ShipConfig } from "./types.ts";
 
+/**
+ * Severity as CodeRabbit itself stamps it in a finding's body: an explicit `Severity: <word>` label, the
+ * coloured-circle word it heads actionable comments with (e.g. `_🟠 Major_`), or a severity badge image's alt
+ * text. GitHub carries no severity field or label for a thread, so the body is the only place it exists; a body
+ * with none of these markers carries no severity and none is invented from its prose. The stamped word may be
+ * wrapped in emphasis markers (`_…_`), so a marker's end is a non-letter, not a `\b` (which `_` would defeat).
+ */
+const SEVERITY_LABEL = /\bseverity\s*[:=][\s*_]*([A-Za-z][A-Za-z-]*)/i;
+const SEVERITY_EMOJI = /(?:🔴|🟠|🟡|⚪|🔵)[\s*_]*(critical|major|minor|trivial)(?![A-Za-z])/i;
+const SEVERITY_BADGE =
+	/(?:!\[|<img\b[^>]*\balt\s*=\s*["'])[\s*_]*?(critical|major|minor|trivial|p[0-3])(?![A-Za-z0-9])/i;
+
+/** The severity CodeRabbit stamped in `body`, in its own wording (badge `P`-codes uppercased); undefined when it stamped none. */
+export function coderabbitSeverity(body: string): string | undefined {
+	const labelled = SEVERITY_LABEL.exec(body)?.[1];
+	if (labelled !== undefined) {
+		const first = labelled[0];
+		if (first === undefined) return undefined;
+		return /^p[0-3]$/i.test(labelled)
+			? labelled.toUpperCase()
+			: first.toUpperCase() + labelled.slice(1).toLowerCase();
+	}
+	const stamped = SEVERITY_EMOJI.exec(body)?.[1] ?? SEVERITY_BADGE.exec(body)?.[1];
+	if (stamped === undefined) return undefined;
+	const first = stamped[0];
+	if (first === undefined) return undefined;
+	return /^p[0-3]$/i.test(stamped)
+		? stamped.toUpperCase()
+		: first.toUpperCase() + stamped.slice(1).toLowerCase();
+}
+
+/**
+ * Open CodeRabbit findings in the shared comment shape: `openThreadComments` as Greptile uses it, with each
+ * comment's `severity` filled from CodeRabbit's own body marker only when the shared mapping left it absent
+ * (a Greptile-style badge severity already mapped is kept as-is).
+ */
+function openCodeRabbitThreadComments(threads: ReviewThread[]): ReviewComment[] {
+	return openThreadComments(threads).map((comment) => {
+		if (comment.severity) return comment;
+		const severity = coderabbitSeverity(comment.body);
+		return severity ? { ...comment, severity } : comment;
+	});
+}
 /**
  * Reviews the PR by its CodeRabbit threads. Status is "completed" with verdict "pass" and no comments when no
  * CodeRabbit finding is open, or "completed" with verdict "fail" and the open findings listed. A failed thread
@@ -26,7 +69,7 @@ export async function reviewWithCodeRabbit(input: {
 	const now = input.now ?? Date.now;
 	const base = { source: "pr" as const, headSha: input.headSha, score: null };
 	if (input.threads !== undefined) {
-		const comments = openThreadComments(input.threads);
+		const comments = openCodeRabbitThreadComments(input.threads);
 		return {
 			...base,
 			status: "completed",
@@ -38,7 +81,7 @@ export async function reviewWithCodeRabbit(input: {
 	const threads = await input.reviewThreads();
 	if (!threads.ok)
 		return { ...base, status: "unverified", comments: [], error: threads.error, at: now() };
-	const comments = openThreadComments(threads.threads);
+	const comments = openCodeRabbitThreadComments(threads.threads);
 	return {
 		...base,
 		status: "completed",

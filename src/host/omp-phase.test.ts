@@ -16,10 +16,16 @@ import { fileURLToPath } from "node:url";
 import { UPLIFT } from "../test.helpers.ts";
 import { processIdentity } from "../swarm/lane.ts";
 import { TEST_STATE_DIR_PREFIX } from "../test.state-dir.ts";
-import { attemptPhase, open } from "../workflow/phase-loop.ts";
+import { InvalidTransitionError } from "../workflow/fsm-strict.ts";
+import { attemptPhase, confirmShip, open, recordAudit } from "../workflow/phase-loop.ts";
 import { fileStore } from "../workflow/phase-loop-store.ts";
 import type { OmpPlan, OmpPlanRequest } from "./omp.ts";
-import { killSessionPhases, restoreSessionPhases } from "./omp-phase.ts";
+import {
+	killSessionPhases,
+	openHtilEntries,
+	recordGsdPhase,
+	restoreSessionPhases,
+} from "./omp-phase.ts";
 import { flush, setup } from "./omp-test.helpers.ts";
 import type { PlanView } from "./view.ts";
 
@@ -477,6 +483,83 @@ describe("omp phase record", () => {
 		expect(proc.signalCode).toBe("SIGTERM");
 		expect(stderr).not.toContain("could not");
 		expect(readRecord(root).checkpoint).toEqual({ reason: "kill", at: KILL_AT });
+	});
+});
+
+describe("omp phase strict opt-in (E6)", () => {
+	/** Drives the session's stored loop to a Ship-closed (terminal) state. */
+	const completeLoop = (root: string): void => {
+		const store = fileStore(join(root, "phase-loop"));
+		const gate = { completeUpliftCount: 1, unansweredBlockingClarifications: 0 };
+		const audit = {
+			id: "audit-1",
+			kind: "audit" as const,
+			result: "pass" as const,
+			recordedAt: KILL_AT,
+			evidenceRef: "ev-1",
+		};
+		attemptPhase(SESSION, { phase: "Discuss", ...gate }, () => true, store);
+		attemptPhase(SESSION, { phase: "Plan", ...gate }, () => true, store);
+		attemptPhase(
+			SESSION,
+			{ phase: "Execute", ...gate, verificationCommand: "bun test" },
+			() => true,
+			store,
+		);
+		attemptPhase(SESSION, { phase: "Verify", ...gate, testRunId: "run-1" }, () => true, store);
+		recordAudit(SESSION, audit, store);
+		expect(
+			confirmShip(SESSION, { afterVerify: true, audit, auditId: audit.id }, () => true, store)
+				.accepted,
+		).toBe(true);
+	};
+
+	test("default record mode returns a refusal report on a terminal loop; strict throws InvalidTransitionError", () => {
+		const root = newRoot();
+		completeLoop(root);
+		const plan = { context: "plan", view: llmView() };
+		const report = recordGsdPhase({
+			stateDir: root,
+			cwd: root,
+			sessionId: SESSION,
+			prompt: DISCUSS,
+			plan,
+			now: KILL_AT,
+		});
+		expect(report?.kind).toBe("message");
+		expect(report?.kind === "message" ? report.text : "").toContain("Discuss was not recorded");
+		expect(readRecord(root).phaseOrder).toEqual(["Discuss", "Plan", "Execute", "Verify", "Ship"]);
+		expect(() =>
+			recordGsdPhase({
+				stateDir: root,
+				cwd: root,
+				sessionId: SESSION,
+				prompt: DISCUSS,
+				plan,
+				now: KILL_AT,
+				strict: true,
+			}),
+		).toThrow(InvalidTransitionError);
+		expect(readRecord(root).phaseOrder).toEqual(["Discuss", "Plan", "Execute", "Verify", "Ship"]);
+	});
+
+	test("openHtilEntries defaults to record mode on a terminal loop; strict throws", () => {
+		const root = newRoot();
+		const project = newRoot();
+		completeLoop(root);
+		const phases = join(project, ".planning", "phases");
+		mkdirSync(join(phases, "01-core"), { recursive: true });
+		writeFileSync(
+			join(phases, "01-core", "VERIFICATION.md"),
+			"---\nstatus: human_needed\n---\nCheck.\n",
+		);
+		const store = fileStore(join(root, "phase-loop"));
+		openHtilEntries(project, SESSION, store, {}, { at: KILL_AT, recordRefusals: true });
+		expect(readRecord(root).humanItems).toEqual([]);
+		expect(() =>
+			openHtilEntries(project, SESSION, store, {}, { at: KILL_AT, recordRefusals: true }, true),
+		).toThrow(InvalidTransitionError);
+		expect(readRecord(root).humanItems).toEqual([]);
 	});
 });
 
