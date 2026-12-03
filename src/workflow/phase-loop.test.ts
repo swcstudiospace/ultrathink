@@ -2954,6 +2954,170 @@ describe("strict FSM gate wiring (Wave C)", () => {
 		});
 	});
 
+	/** Drives a runtime to a completed loop closed on a recorded owner decision, without recording transitions. */
+	function closedWithDecision(runtimeId: string, decisionId: string): void {
+		through(runtimeId, "Discuss");
+		through(runtimeId, "Plan");
+		through(runtimeId, "Execute");
+		through(runtimeId, "Verify");
+		const decision = { ...OWNER_OVERRIDE, decisionId };
+		expect(recordOverrideDecision(runtimeId, decision).accepted).toBe(true);
+		expect(
+			confirmShip(runtimeId, { afterVerify: true, override: decision }, CONNECTED).accepted,
+		).toBe(true);
+	}
+
+	test("approve on a terminal loop is refused, recorded once, and changes no lifecycle; a legal approve is unchanged", () => {
+		closedWithDecision("fsm-terminal-approve", "d-term-approve");
+		const refused = approveDecision("fsm-terminal-approve", "d-term-approve", "bob", undefined, {
+			at: AT,
+		});
+		expect(refused.accepted).toBe(false);
+		expect(refused.refusals.join(" ")).toContain("hitl_resolved");
+		expect(deriveLifecycle(refused.state)).toBe("completed");
+		expect(refused.state.overrides?.[0]?.approvals ?? []).toEqual([]);
+		expect(refused.state.transitionStats).toEqual({ attempts: 1, accepted: 0, refused: 1 });
+		expect(refused.state.transitions).toHaveLength(1);
+		expect(refused.state.transitions?.[0]).toMatchObject({
+			event: "approveOverride(d-term-approve)",
+			accepted: false,
+			from: "completed",
+			to: "completed",
+		});
+		expect(() =>
+			approveDecision("fsm-terminal-approve", "d-term-approve", "bob", undefined, {
+				strict: true,
+			}),
+		).toThrow(InvalidTransitionError);
+
+		// An unknown decision keeps its own refusal ungated, even on a terminal loop.
+		const unknown = approveDecision("fsm-terminal-approve", "no-such-decision", "bob", undefined, {
+			at: AT,
+		});
+		expect(unknown.refusals).toEqual(["override no-such-decision is not recorded"]);
+
+		// A legal approve is unchanged: recorded at Verify with no open entry to probe.
+		through("fsm-legal-approve", "Discuss");
+		through("fsm-legal-approve", "Plan");
+		through("fsm-legal-approve", "Execute");
+		through("fsm-legal-approve", "Verify");
+		expect(
+			recordOverrideDecision("fsm-legal-approve", { ...OWNER_OVERRIDE, decisionId: "d-legal" }, undefined, {
+				at: AT,
+			}).accepted,
+		).toBe(true);
+		const approved = approveDecision("fsm-legal-approve", "d-legal", "bob", undefined, { at: AT });
+		expect(approved.accepted).toBe(true);
+		expect(approved.refusals).toEqual([]);
+		expect(approved.state.overrides?.[0]?.approvals).toEqual(["bob"]);
+		expect(approved.state.transitions?.at(-1)).toMatchObject({
+			event: "approveOverride(d-legal)",
+			accepted: true,
+		});
+		expect(
+			approveDecision("fsm-legal-approve", "d-legal", "carol", undefined, { strict: true }).accepted,
+		).toBe(true);
+	});
+
+	test("revoke on a terminal loop stands (ungated, no honest FSM event); a legal revoke is unchanged", () => {
+		const revocation = { revokedBy: "alice", revokeReason: "mistake" };
+		closedWithDecision("fsm-terminal-revoke", "d-term-revoke");
+		// Revoking the decision that closed the loop is legal: the close stands.
+		const stood = revokeDecision("fsm-terminal-revoke", "d-term-revoke", revocation, undefined, {
+			at: AT,
+		});
+		expect(stood.accepted).toBe(true);
+		expect(stood.refusals).toEqual([]);
+		expect(deriveLifecycle(stood.state)).toBe("completed");
+		expect(stood.state.closedBy?.recordId).toBe("d-term-revoke");
+		expect(stood.state.overrides?.[0]).toMatchObject({
+			decisionId: "d-term-revoke",
+			revokedBy: "alice",
+			revokeReason: "mistake",
+			revokedAt: AT,
+		});
+		expect(stood.state.transitions?.at(-1)).toMatchObject({
+			event: "revokeOverride(d-term-revoke)",
+			accepted: true,
+		});
+		// Unknown/already-revoked decisions keep their own refusals ungated,
+		// and `strict` never throws for an ungated revoke.
+		const unknown = revokeDecision("fsm-terminal-revoke", "no-such-decision", revocation, undefined, {
+			at: AT,
+		});
+		expect(unknown.refusals).toEqual(["override no-such-decision is not recorded"]);
+		const againTerminal = revokeDecision(
+			"fsm-terminal-revoke",
+			"d-term-revoke",
+			revocation,
+			undefined,
+			{ at: AT, strict: true },
+		);
+		expect(againTerminal.refusals).toEqual(["override d-term-revoke is already revoked"]);
+
+		// An already-revoked decision keeps its own refusal ungated.
+		through("fsm-revoked-again", "Discuss");
+		through("fsm-revoked-again", "Plan");
+		through("fsm-revoked-again", "Execute");
+		through("fsm-revoked-again", "Verify");
+		expect(
+			recordOverrideDecision(
+				"fsm-revoked-again",
+				{ ...OWNER_OVERRIDE, decisionId: "d-revoke-again" },
+				undefined,
+				{ at: AT },
+			).accepted,
+		).toBe(true);
+		expect(
+			revokeDecision("fsm-revoked-again", "d-revoke-again", revocation, undefined, { at: AT })
+				.accepted,
+		).toBe(true);
+		const again = revokeDecision("fsm-revoked-again", "d-revoke-again", revocation, undefined, {
+			at: AT,
+		});
+		expect(again.refusals).toEqual(["override d-revoke-again is already revoked"]);
+
+		// A legal revoke is unchanged.
+		through("fsm-legal-revoke", "Discuss");
+		through("fsm-legal-revoke", "Plan");
+		through("fsm-legal-revoke", "Execute");
+		through("fsm-legal-revoke", "Verify");
+		expect(
+			recordOverrideDecision(
+				"fsm-legal-revoke",
+				{ ...OWNER_OVERRIDE, decisionId: "d-legal-revoke" },
+				undefined,
+				{ at: AT },
+			).accepted,
+		).toBe(true);
+		const revoked = revokeDecision("fsm-legal-revoke", "d-legal-revoke", revocation, undefined, {
+			at: AT,
+		});
+		expect(revoked.accepted).toBe(true);
+		expect(revoked.state.overrides?.[0]).toMatchObject({
+			decisionId: "d-legal-revoke",
+			revokedBy: "alice",
+			revokeReason: "mistake",
+		});
+		expect(revoked.state.transitions?.at(-1)).toMatchObject({
+			event: "revokeOverride(d-legal-revoke)",
+			accepted: true,
+		});
+	});
+
+	test("recordAudit keeps its own closed-loop refusal and stays legal at Verify (ungated, no honest FSM event)", () => {
+		completed("fsm-audit-terminal");
+		const refused = recordAudit("fsm-audit-terminal", { ...PASSING_AUDIT, id: "audit-late" });
+		expect(refused.accepted).toBe(false);
+		expect(refused.refusals).toEqual(["loop is closed by Ship; audit audit-late is not recorded"]);
+
+		through("fsm-audit-legal", "Discuss");
+		through("fsm-audit-legal", "Plan");
+		through("fsm-audit-legal", "Execute");
+		through("fsm-audit-legal", "Verify");
+		expect(recordAudit("fsm-audit-legal", PASSING_AUDIT, undefined, { at: AT }).accepted).toBe(true);
+	});
+
 	test("status fsm summary reports counts and recent refusals, and is empty-safe for a legacy record", () => {
 		completed("fsm-status");
 		const refused = open(

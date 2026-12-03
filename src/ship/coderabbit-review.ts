@@ -24,7 +24,7 @@ const SEVERITY_BADGE =
 	/(?:!\[|<img\b[^>]*\balt\s*=\s*["'])[\s*_]*?(critical|major|minor|trivial|p[0-3])(?![A-Za-z0-9])/i;
 
 /** The severity CodeRabbit stamped in `body`, in its own wording (badge `P`-codes uppercased); undefined when it stamped none. */
-export function coderabbitSeverity(body: string): string | undefined {
+function coderabbitSeverity(body: string): string | undefined {
 	const labelled = SEVERITY_LABEL.exec(body)?.[1];
 	if (labelled !== undefined) {
 		const first = labelled[0];

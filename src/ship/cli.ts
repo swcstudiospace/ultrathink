@@ -16,7 +16,7 @@ import { createDecisions } from "../decisions/gate.ts";
 import type { Decisions } from "../decisions/gate.ts";
 import { selectJudgeEngine } from "../host/engine.ts";
 import { findPhaseDirectory, openHtilEntries, verificationEntryId } from "../host/omp-phase.ts";
-import { createMcpClientIfCredentialed } from "../mcp/client.ts";
+import { createMcpClientIfCredentialed, hasUsableCredential } from "../mcp/client.ts";
 import type { McpClient } from "../mcp/client.ts";
 import { storePath } from "../mcp/store.ts";
 import { sleep } from "../resilience/sleep.ts";
@@ -43,7 +43,7 @@ import {
 } from "./coderabbit-review.ts";
 import { createGithub } from "./github.ts";
 import type { Github, ReviewThreadsOptions } from "./github.ts";
-import { openThreadComments, runReview } from "./greptile.ts";
+import { GREPTILE_SETUP, openThreadComments, runReview } from "./greptile.ts";
 import { isReviewWaiver, mergeGate, reviewPasses } from "./merge.ts";
 import { buildPr } from "./pr-body.ts";
 import { defaultRun } from "./run.ts";
@@ -100,7 +100,7 @@ type ShipRecord = SessionRecord & { ship?: ShipState };
  * `phase verify` is read-only: it checks the session's phase record and never writes.
  */
 const USAGE =
-	"usage: ultrathink-ship assess|pr|review|merge|run|status --state <sessions/<id>.json> [--cwd <dir>] [--ignore-gsd] [--approve] [--owner <name> --owner-override <reason>] | ultrathink-ship resolve <phase> --state <sessions/<id>.json> --owner <name> --evidence <text> [--cwd <dir>] | ultrathink-ship phase repair-runtime --phase <phase> --session <sessionId> --reason <text> --owner <name> [--cwd <dir>] | ultrathink-ship phase verify --session <sessionId> [--cwd <dir>]";
+	"usage: ultrathink-ship assess|pr|review|merge|run|status --state <sessions/<id>.json> [--cwd <dir>] [--ignore-gsd] [--approve] [--strict-preflight] [--owner <name> --owner-override <reason>] | ultrathink-ship resolve <phase> --state <sessions/<id>.json> --owner <name> --evidence <text> [--cwd <dir>] | ultrathink-ship phase repair-runtime --phase <phase> --session <sessionId> --reason <text> --owner <name> [--cwd <dir>] | ultrathink-ship phase verify --session <sessionId> [--cwd <dir>]";
 const NEXT_FIX =
 	"fix the listed findings, commit only the files you edited, push, then run review again";
 const NEXT_PENDING =
@@ -261,6 +261,8 @@ interface Ctx {
 	approve: boolean;
 	/** The owner's `--owner-override` decision: a merge or run that proceeds without a passing audit; undefined otherwise. */
 	override: ShipOverride | undefined;
+	/** The operator asked for a strict preflight (`--strict-preflight`, `pr` only): a missing credential or unreachable threads refuses before creation, with a nonzero exit. */
+	strictPreflight: boolean;
 }
 
 /** The owner's answer to an open HTIL entry: the phase (a phase number or directory name) whose verification entry it closes, who resolved it, and the evidence. */
@@ -281,6 +283,88 @@ function prRepo(pr: PrRef): string | undefined {
 	if (pr.repo) return pr.repo;
 	const match = pr.url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/\d+/);
 	return match ? `${match[1]}/${match[2]}` : undefined;
+}
+
+/** The CodeRabbit credential remedy for the preflight below (an API-key-only provider, like Greptile's key). */
+const CODERABBIT_SETUP =
+	"CodeRabbit is not set up: run `bin/ultrathink-mcp auth set-key coderabbit --stdin` (check with `bin/ultrathink-mcp auth status`)";
+
+/** The threads remedy for the preflight below: a scan that cannot read the PR's threads will fail the review step too. */
+const THREADS_SETUP =
+	"review threads could not be read: confirm `gh auth status` is signed in with repo access, then run review again";
+
+/** One side of the PR-open preflight: a usable credential, no credential needed, or a missing one with its remedy. */
+export interface PreflightCredential {
+	status: "ready" | "missing" | "none";
+	remedy?: string;
+}
+
+/** The threads side: the bot's threads are visible, the scan is unreachable, not yet scannable (no PR), or not used by the reviewer. */
+export interface PreflightThreads {
+	status: "visible" | "unreachable" | "pending" | "none";
+	error?: string;
+	remedy?: string;
+}
+
+/** The PR-open preflight report: the effective reviewer, its credential status, and one threads scan for the PR. */
+export interface PrPreflight {
+	reviewer: ShipConfig["reviewer"];
+	credential: PreflightCredential;
+	threads: PreflightThreads;
+	/** True when nothing is missing: a usable credential (or none needed) and threads not unreachable. */
+	ok: boolean;
+}
+
+/**
+ * The preflight `stepPr` runs immediately before PR creation: the effective reviewer from `ShipConfig.reviewer`, its
+ * credential status from the credential store (Greptile's provider credential, CodeRabbit's API key; Claude and none
+ * need no credential), and one `reviewThreads` scan for the PR with the provider matching the reviewer. A PR that does
+ * not exist yet has no threads to scan, so a creation is "pending" there and never fails for it. Warn-only by default:
+ * the caller reports this and creates anyway; only `--strict-preflight` refuses on `!ok`.
+ */
+export function prPreflight(input: {
+	config: ShipConfig;
+	github: Github;
+	pr: PrRef | undefined;
+	now: () => number;
+}): PrPreflight {
+	const { config, github, pr, now } = input;
+	const reviewer = config.reviewer;
+	const credential: PreflightCredential =
+		reviewer === "greptile" || reviewer === "coderabbit"
+			? hasUsableCredential(reviewer, storePath())
+				? { status: "ready" }
+				: {
+						status: "missing",
+						remedy: reviewer === "greptile" ? GREPTILE_SETUP : CODERABBIT_SETUP,
+					}
+			: { status: "none" };
+	let threads: PreflightThreads;
+	if (reviewer === "greptile" || reviewer === "coderabbit") {
+		if (pr === undefined) {
+			threads = {
+				status: "pending",
+				remedy: "review threads are scanned once the PR exists; run review after creation",
+			};
+		} else {
+			const result = github.reviewThreads(pr.number, {
+				deadlineMs: now() + config.waitMs,
+				now,
+				provider: reviewer,
+			});
+			threads = result.ok
+				? { status: "visible" }
+				: { status: "unreachable", error: result.error, remedy: THREADS_SETUP };
+		}
+	} else {
+		threads = { status: "none" };
+	}
+	return {
+		reviewer,
+		credential,
+		threads,
+		ok: credential.status !== "missing" && threads.status !== "unreachable",
+	};
 }
 
 async function stepAssess(ctx: Ctx): Promise<Output & { done: boolean }> {
@@ -396,6 +480,21 @@ async function stepPr(ctx: Ctx): Promise<Output & { ok: boolean }> {
 	if (!pushed.ok) return { ok: false, reason: `push failed: ${pushed.error ?? "unknown"}` };
 	let pr: PrRef | undefined = github.findOpenPr(git.branch);
 	const reused = pr !== undefined;
+	// The PR-open preflight, immediately before PR creation: reported always, and only `--strict-preflight`
+	// refuses on it (a missing credential or unreachable threads). Warn-only never blocks the creation below.
+	const preflight = prPreflight({ config: deps.config, github, pr, now: deps.now });
+	if (ctx.strictPreflight && !preflight.ok) {
+		const missing =
+			preflight.credential.status === "missing"
+				? `reviewer credential missing (${preflight.credential.remedy ?? "no remedy"})`
+				: `review threads unreachable (${preflight.threads.error ?? "unknown"}; ${preflight.threads.remedy ?? "no remedy"})`;
+		return {
+			ok: false,
+			reason: `preflight failed for reviewer ${preflight.reviewer}: ${missing}; not creating the PR`,
+			preflight,
+			preflightBlocked: true,
+		};
+	}
 	if (!pr) {
 		const created = github.createPr({ base, head: git.branch, ...buildPr(record, assessment) });
 		if ("error" in created) return { ok: false, reason: `create PR failed: ${created.error}` };
@@ -403,7 +502,7 @@ async function stepPr(ctx: Ctx): Promise<Output & { ok: boolean }> {
 	}
 	pr = { ...pr, head: git.branch, ...(repo?.name ? { repo: repo.name } : {}) };
 	if (!writeShip(statePath, { pr, phase: "pr-open" }, deps.now())) return stateWriteFailed();
-	return { ok: true, pr, reused };
+	return { ok: true, pr, reused, preflight };
 }
 
 async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
@@ -1710,6 +1809,7 @@ export async function runShip(
 	let cwd = process.cwd();
 	let ignoreGsd = false;
 	let approve = false;
+	let strictPreflight = false;
 	let phase: string | undefined;
 	let owner: string | undefined;
 	let evidence: string | undefined;
@@ -1723,6 +1823,7 @@ export async function runShip(
 		else if (arg === "--cwd") cwd = rest[++i] ?? cwd;
 		else if (arg === "--ignore-gsd") ignoreGsd = true;
 		else if (arg === "--approve") approve = true;
+		else if (arg === "--strict-preflight") strictPreflight = true;
 		else if (arg === "--owner") owner = rest[++i] ?? "";
 		else if (arg === "--evidence") evidence = rest[++i] ?? "";
 		else if (arg === "--owner-override") overrideReason = rest[++i] ?? "";
@@ -1803,13 +1904,17 @@ export async function runShip(
 		ignoreGsd,
 		approve,
 		override,
+		strictPreflight,
 	};
 	try {
 		switch (command) {
 			case "assess":
 				return { code: 0, output: await stepAssess(ctx) };
-			case "pr":
-				return { code: 0, output: await stepPr(ctx) };
+			case "pr": {
+				const output = await stepPr(ctx);
+				// Only a strict-preflight refusal exits nonzero; every other `pr` outcome keeps the exit-0 contract.
+				return { code: output.preflightBlocked === true ? 1 : 0, output };
+			}
 			case "review":
 				return { code: 0, output: await stepReview(ctx) };
 			case "merge":

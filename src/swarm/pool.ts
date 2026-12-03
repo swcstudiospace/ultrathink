@@ -134,7 +134,7 @@ function clampSize(requested: number | undefined, minSize: number, maxSize: numb
 }
 
 /** The poteto-mode frame files a workbook requires: `<skillsDir>/poteto-mode/SKILL.md` + `worker.md`. */
-export const WORKBOOK_FRAME_FILES: readonly string[] = ["SKILL.md", "worker.md"];
+const WORKBOOK_FRAME_FILES: readonly string[] = ["SKILL.md", "worker.md"];
 
 /** Absolute paths of the workbook frame files under a skills tree. */
 export function workbookFramePaths(skillsDir: string): string[] {

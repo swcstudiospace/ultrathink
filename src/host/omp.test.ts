@@ -2242,10 +2242,30 @@ describe("native planner end to end (D-01, D-02)", () => {
 
 describe("status and the default planner (§9 paths 5-6)", () => {
 	let stateDir = "";
+	let savedClaudeConfigDir: string | undefined;
+	let savedXdgConfigHome: string | undefined;
 	beforeEach(() => {
 		stateDir = mkdtempSync(join(tmpdir(), "ut-omp-status-"));
+		// `/ultrathink-status` loads the real user config (`loadConfig(claudeConfigPaths(cwd))` in
+		// uplift/commands.ts), not the harness's quiet config: point both user-config locations at empty dirs,
+		// or a developer's think.engine leaks into the Engine line and it cannot read omp-native (§9). The
+		// planner test below already isolates the agent dir the same way.
+		const configDir = join(stateDir, "claude");
+		const xdgDir = join(stateDir, "xdg");
+		mkdirSync(configDir, { recursive: true });
+		mkdirSync(xdgDir, { recursive: true });
+		savedClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
+		savedXdgConfigHome = process.env.XDG_CONFIG_HOME;
+		process.env.CLAUDE_CONFIG_DIR = configDir;
+		process.env.XDG_CONFIG_HOME = xdgDir;
 	});
-	afterEach(() => rmSync(stateDir, { recursive: true, force: true }));
+	afterEach(() => {
+		if (savedClaudeConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+		else process.env.CLAUDE_CONFIG_DIR = savedClaudeConfigDir;
+		if (savedXdgConfigHome === undefined) delete process.env.XDG_CONFIG_HOME;
+		else process.env.XDG_CONFIG_HOME = savedXdgConfigHome;
+		rmSync(stateDir, { recursive: true, force: true });
+	});
 	const DETECTED: ModelResolution = {
 		version: "1.0.0",
 		state: "detected",

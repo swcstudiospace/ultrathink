@@ -20,6 +20,8 @@ import {
 	type StackProbe,
 } from "../stack/types.ts";
 import {
+	fsmStatusJson,
+	fsmStatusLine,
 	parseUltrathinkCommand,
 	runControl,
 	runControlResult,
@@ -30,6 +32,7 @@ import {
 	type UltrathinkCommand,
 	ULTRATHINK_VERBS,
 } from "./commands.ts";
+import type { PhaseLoopStatus } from "../workflow/phase-loop.ts";
 import { recordLastSkip } from "./skip.ts";
 
 function config(
@@ -1573,6 +1576,89 @@ esac
 			expect(existsSync(old)).toBe(true);
 		}, 60_000);
 	});
+
+	describe("fsm status section", () => {
+		const AT = "2026-11-17T10:00:00.000Z";
+		function fullStatus(fsm?: PhaseLoopStatus["fsm"]): PhaseLoopStatus {
+			return {
+				lifecycle: "ready",
+				completedStages: [],
+				blocker: undefined,
+				attempts: { execute: 0, ship: 0, operatorConfirmations: 0 },
+				transitionMetrics: { attempts: 0, accepted: 0, refused: 0 },
+				...(fsm !== undefined ? { fsm } : {}),
+				recentTransitions: [],
+				signals: {},
+				nextEvents: ["attempt(Discuss)"],
+			};
+		}
+		const withRefusals = fullStatus({
+			attempts: 3,
+			accepted: 1,
+			refused: 2,
+			recentRefusals: [
+				{
+					at: AT,
+					event: "open(HTIL h-late)",
+					refusals: ["illegal transition [MERGED, blocker_raised]; allowed: (none)"],
+					refusalCodes: ["GATE_REFUSED"],
+				},
+			],
+		});
+		const empty = fullStatus({ attempts: 0, accepted: 0, refused: 0, recentRefusals: [] });
+		const absent = fullStatus();
+
+		test("fsmStatusLine renders counts and the latest refusal on one line", () => {
+			const line = fsmStatusLine(withRefusals);
+			expect(line).toBe(
+				"FSM attempts=3 accepted=1 refused=2 · latest open(HTIL h-late): illegal transition [MERGED, blocker_raised]; allowed: (none)",
+			);
+			expect(line?.split("\n")).toHaveLength(1);
+			// A multi-line refusal is capped to one line.
+			const multiline = fullStatus({
+				attempts: 1,
+				accepted: 0,
+				refused: 1,
+				recentRefusals: [
+					{ at: AT, event: "x", refusals: ["first line\nsecond line"], refusalCodes: [] },
+				],
+			});
+			expect(fsmStatusLine(multiline)).toBe(
+				"FSM attempts=1 accepted=0 refused=1 · latest x: first line second line",
+			);
+		});
+
+		test("fsmStatusLine renders counts without refusal text when there are no refusals", () => {
+			const countsOnly = fullStatus({ attempts: 2, accepted: 2, refused: 0, recentRefusals: [] });
+			expect(fsmStatusLine(countsOnly)).toBe("FSM attempts=2 accepted=2 refused=0");
+		});
+
+		test("fsmStatusLine and fsmStatusJson are absent when the section is empty or missing", () => {
+			expect(fsmStatusLine(empty)).toBeUndefined();
+			expect(fsmStatusLine(absent)).toBeUndefined();
+			expect(fsmStatusJson(empty)).toBeUndefined();
+			expect(fsmStatusJson(absent)).toBeUndefined();
+		});
+
+		test("fsmStatusJson carries the section from the same object", () => {
+			expect(fsmStatusJson(withRefusals)).toBe(withRefusals.fsm);
+			expect(fsmStatusJson(withRefusals)).toMatchObject({
+				attempts: 3,
+				accepted: 1,
+				refused: 2,
+			});
+		});
+
+		test("status output includes the FSM line only with a loop status carrying refusals", async () => {
+			expect(await runControl(["status"], io)).not.toContain("FSM attempts=");
+			const text = await runControl(["status"], { ...io, phaseLoopStatus: withRefusals });
+			expect(text).toContain("FSM attempts=3 accepted=1 refused=2");
+			expect(text).toContain("latest open(HTIL h-late)");
+			expect(await runControl(["status"], { ...io, phaseLoopStatus: empty })).not.toContain(
+				"FSM attempts=",
+			);
+		});
+	});
 });
 
 describe("dispatchStack", () => {
@@ -1672,6 +1758,18 @@ describe("runInstallCommand", () => {
 			chain: async () => ({ code: 1, text: "onboard: some pieces are missing" }),
 		});
 		expect(notGreen.code).toBe(1);
+	});
+
+	test("install forwards --repair to the chain", async () => {
+		const seen: (readonly string[])[] = [];
+		const result = await runInstallCommand(["--repair"], {
+			chain: async (argv) => {
+				seen.push(argv);
+				return { code: 0, text: "onboard: green - every piece is in place" };
+			},
+		});
+		expect(seen).toEqual([["--repair"]]);
+		expect(result.code).toBe(0);
 	});
 
 	test("install turns a chain failure into exit 1 instead of throwing", async () => {

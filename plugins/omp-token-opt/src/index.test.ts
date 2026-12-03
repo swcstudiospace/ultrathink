@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import tokenOpt from "./index.ts";
+import { FLAG_ENV } from "./flags.ts";
 import { setGraphifyBinForTests } from "./graph.ts";
 
 type Handler = (...args: unknown[]) => unknown;
@@ -180,7 +181,21 @@ describe("tokenOpt", () => {
 		expect(repeated.content[1]).toEqual(image);
 	});
 
+	// Bounded at 30s against bun's 5s default test timeout (cf. the chaos smoke precedent in
+	// services/ultrathink/chaos/cli.test.ts): this test mounts the plugin and processes 13k-char reads
+	// through handler paths, so under a loaded full-suite run the wall duration alone can exceed the default.
 	test("skims a long read before shrink and reports graph readiness without spawning", async () => {
+		// With TOKEN_OPT_FF_ASYNC_LEDGER on, the ledger defers live.json to a setTimeout(0) flush
+		// (ledger.ts markDirty), so the synchronous liveOf() read below races the write. This test asserts the
+		// synchronously persisted point, so mount with every TOKEN_OPT_FF_* flag off.
+		for (const name of Object.values(FLAG_ENV)) {
+			const previous = process.env[name];
+			delete process.env[name];
+			cleanups.push(() => {
+				if (previous === undefined) delete process.env[name];
+				else process.env[name] = previous;
+			});
+		}
 		const home = useHome();
 		const { handlers, commands } = mount();
 		handlers.get("session_start")?.({ sessionId: "sess-skim" }, {});
@@ -207,7 +222,7 @@ describe("tokenOpt", () => {
 		mkdirSync(join(root, "graphify-out"), { recursive: true });
 		writeFileSync(join(root, "graphify-out", "graph.json"), "{}\n");
 		expect((await statusOf(commands, { cwd: root })).endsWith("graph ready")).toBe(true);
-	});
+	}, 30_000);
 
 	test("message_end cache read does not increase savedTokens", async () => {
 		useHome();

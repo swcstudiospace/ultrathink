@@ -9,8 +9,8 @@
 import { join, resolve } from "node:path";
 import type { KeyedEdit } from "./edits.ts";
 
-export const CODEX_HOOK_FILE = "hooks.json";
-export const CODEX_HOOK_EVENT = "UserPromptSubmit";
+const CODEX_HOOK_FILE = "hooks.json";
+const CODEX_HOOK_EVENT = "UserPromptSubmit";
 export const CODEX_HOOK_TIMEOUT_SECONDS = 600;
 
 /** Absolute path of the Codex prompt wrapper inside the clone. */

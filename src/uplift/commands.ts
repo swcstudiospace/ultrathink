@@ -59,6 +59,7 @@ import { teachStatusLine } from "../teach/status.ts";
 import { graphSketch } from "../think/graph.ts";
 import { lastSkipLine } from "./skip.ts";
 import { grokUserQuery, parseSlashCommand } from "./skill.ts";
+import type { PhaseLoopStatus } from "../workflow/phase-loop.ts";
 
 export type UltrathinkVerb = "quick" | "skip" | "off" | "on" | "track" | "status" | "skills";
 
@@ -266,6 +267,42 @@ function engineRequestLine(config: UltrathinkConfig, state: ControlState, host: 
 	return `Engine request: ${engine} (${state.engine === undefined ? "config" : "control"}${optOut}) · concurrency ${config.claude.concurrency}`;
 }
 
+/** Whether a phase-loop status carries an FSM section worth showing: present and (counts nonzero or refusals exist). */
+function hasFsmSection(status: PhaseLoopStatus): boolean {
+	const fsm = status.fsm;
+	return (
+		fsm !== undefined &&
+		(fsm.attempts > 0 || fsm.accepted > 0 || fsm.refused > 0 || fsm.recentRefusals.length > 0)
+	);
+}
+
+/**
+ * One compact FSM line for the ultrathink status output: attempt/accepted/refused
+ * counts plus the latest refusal, capped to a single line. `undefined` when the
+ * status carries no FSM section or every count is zero with no refusals.
+ */
+export function fsmStatusLine(status: PhaseLoopStatus): string | undefined {
+	if (!hasFsmSection(status)) return undefined;
+	const fsm = status.fsm;
+	if (fsm === undefined) return undefined;
+	const line = `FSM attempts=${fsm.attempts} accepted=${fsm.accepted} refused=${fsm.refused}`;
+	const latest = fsm.recentRefusals.at(-1);
+	const refusal = latest?.refusals[0];
+	if (latest === undefined || refusal === undefined) return line;
+	const text = `${latest.event}: ${refusal}`.replace(/\s+/g, " ").trim();
+	return `${line} · latest ${text}`;
+}
+
+/**
+ * The FSM section for `--json` status output, from the same status object: the
+ * `fsm` section itself (additive only - callers spread it into their own object,
+ * leaving every existing key untouched). `undefined` under the same empty rule
+ * as the text line.
+ */
+export function fsmStatusJson(status: PhaseLoopStatus): PhaseLoopStatus["fsm"] | undefined {
+	return hasFsmSection(status) ? status.fsm : undefined;
+}
+
 /**
  * `live` is the host's in-memory projection of its latest observed resolution (Omp), shown as the current Engine label;
  * nothing here looks a model up or authenticates for it. The saved successful plan's record shows as `Last planned
@@ -278,6 +315,7 @@ async function statusText(
 	host: HostId,
 	live?: ModelResolution,
 	skipArmed = false,
+	phaseLoopStatus?: PhaseLoopStatus,
 ): Promise<string> {
 	const last = readLast(stateDir);
 	const lines = [
@@ -313,6 +351,8 @@ async function statusText(
 	if (planned) lines.push(`Last planned resolution: ${formatModelSelection(planned)}`);
 	const skipped = lastSkipLine(stateDir);
 	if (skipped) lines.push(skipped);
+	const fsm = phaseLoopStatus === undefined ? undefined : fsmStatusLine(phaseLoopStatus);
+	if (fsm) lines.push(fsm);
 	return lines.join("\n");
 }
 
@@ -325,6 +365,8 @@ interface ControlInput {
 	sessionId?: string;
 	/** Lock options for the control.json writes (tests inject a clock; callers leave it unset). */
 	controlLock?: LockOptions;
+	/** Phase loop status for the status output's FSM section (callers that have a loop pass it; absent renders nothing). */
+	phaseLoopStatus?: PhaseLoopStatus;
 }
 
 async function controlText(args: string[], input: ControlInput): Promise<string> {
@@ -347,6 +389,7 @@ async function controlText(args: string[], input: ControlInput): Promise<string>
 				host,
 				live,
 				sessionId !== undefined && readSkipOnce(stateDir, sessionId),
+				input.phaseLoopStatus,
 			);
 		case "on":
 		case "off":
@@ -589,8 +632,10 @@ export async function runGrokCommand(
 /**
  * `install` with the caller's raw args: runs the onboarding chain from
  * scripts/onboard.ts (install check → setup → features/MCP choice → MCP
- * probe → optional logins → agents → verify). `--check` is forwarded like
- * every other flag: the chain then runs verify only and no mutating step.
+ * probe → optional logins → agents → verify). `--check` and `--repair` are forwarded like
+ * every other flag: `--check` runs verify only and no mutating step; `--repair`
+ * runs setup + verify, prompts for a remedy for each missing piece that has one,
+ * then verifies again.
  * Exit 0 only when verify is green, 1 otherwise, 2 on a usage error. The
  * `chain` seam exists for tests. Never throws.
  */

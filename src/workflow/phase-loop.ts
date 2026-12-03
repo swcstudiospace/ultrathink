@@ -23,7 +23,7 @@ import {
 	type FsmState,
 } from "./fsm-strict.ts";
 
-export { FsmError, type FsmErrorKind } from "./fsm-strict.ts";
+export { FsmError } from "./fsm-strict.ts";
 import type {
 	Checkpoint,
 	CheckpointReason,
@@ -554,9 +554,10 @@ export interface TransitionOptions {
 	traceId?: string;
 	/**
 	 * Wave C strict FSM gate opt-in (gated APIs: `attemptPhase`,
-	 * `confirmShip`, `resolve`, and the FSM-gated paths of `open` /
-	 * `escalateHtilEntry`): when true, an FSM-illegal attempt throws
-	 * `InvalidTransitionError` instead of returning a refusal `GateOutcome`.
+	 * `confirmShip`, `resolve`, `approveDecision`, `revokeDecision`, and the
+	 * FSM-gated paths of `open` / `escalateHtilEntry`): when true, an
+	 * FSM-illegal attempt throws `InvalidTransitionError` instead of returning
+	 * a refusal `GateOutcome`.
 	 * Absent/false keeps the record-first refusal outcome.
 	 */
 	strict?: boolean;
@@ -825,11 +826,23 @@ function restoreRowInPlace(row: PhaseLoopState, saved: PhaseLoopState): void {
  * dedicated FSM event: an open entry puts the loop in BLOCKED, whose closest
  * HTIL event is `hitl_resolved`, used only as a legality probe (the entry
  * stays open); terminal (MERGED) loops FSM-refuse, `afterShip` entries stay
- * ungated, and missing/already-resolved entries keep their own refusals
- * ungated. Left fully ungated (no clean FSM mapping; do not guess one):
- * `recordAudit` (a ledger write, not `verify_pass`/`verify_fail`) and
- * `approveDecision`/`revokeDecision` (decision-ledger writes that stay
- * legal even after the loop completes, with no corresponding FSM event).
+ * ungated, and missing/already-resolved entries keep their own refusals.
+ * `approveDecision` gates on `hitl_resolved` the same legality-probe way
+ * as `escalateHtilEntry`: a decision-ledger write is legal in every
+ * non-terminal state, so the probe gates only terminal loops (MERGED
+ * refuses) and BLOCKED while an entry awaits decision; unknown, revoked
+ * or expired decisions keep their own refusals ungated.
+ * `revokeDecision` stays fully ungated like `recordAudit`: revoking a
+ * decision that already closed the loop is legal by design - the close
+ * stands and the decision never closes or defers again - so any terminal
+ * gate would refuse exactly that revoke-stands case, and no honest FSM
+ * event exists for it (`hitl_resolved` is illegal from MERGED, `abort`
+ * would assert FAILED). Its own refusals (unknown, already revoked,
+ * blank fields) already cover the illegal attempts.
+ * `recordAudit` stays fully ungated: it has no honest FSM event. The only
+ * persistence event, `state_persisted`, is legal solely from EXECUTING, but
+ * audits are recorded against Verify (VERIFYING), so gating it would refuse
+ * legal audits; its own closed-loop refusal already covers terminal loops.
  */
 
 /** Operator status of a loop: current state, completed stages, active blocker, attempt counts, metrics, signals and next legal events. */
@@ -1880,6 +1893,11 @@ export function recordAudit(
 			return [];
 		},
 		{
+			// Intentionally ungated (no `fsmGate`): `recordAudit` has no honest
+			// FSM event - the only persistence event, `state_persisted`, is legal
+			// solely from EXECUTING, but audits are recorded against Verify, so
+			// gating would refuse legal audits. Terminal loops keep their own
+			// closed-loop refusal above.
 			event: `recordAudit(${audit.id})`,
 			at: opts?.at,
 			recordRefusals: opts?.recordRefusals,
@@ -1939,8 +1957,10 @@ export function recordOverrideDecision(
  * the approver is blank, the decision is not recorded, or it is revoked or expired
  * against `opts.at`. An approver already recorded is accepted without duplicating
  * the entry, so retries do not inflate the quorum. An accepted approval appends an
- * `approveOverride(<decisionId>)` transition; approvals recorded after the close
- * are kept for audit but never reopen it.
+ * `approveOverride(<decisionId>)` transition. FSM gate: `hitl_resolved` legality
+ * probe - terminal loops refuse, an approval while an entry awaits decision probes
+ * BLOCKED, and every other recorded decision (plus unknown ones, which keep their
+ * own refusal) is ungated; `strict` throws on terminal loops.
  */
 export function approveDecision(
 	runtimeId: string,
@@ -1974,6 +1994,21 @@ export function approveDecision(
 			traceId: opts?.traceId,
 			graph: opts?.graph,
 			correlationId: opts?.correlationId,
+			fsmGate: {
+				event: "hitl_resolved",
+				state: (row) => {
+					const stored = (row.overrides ?? []).find((item) => item.decisionId === decisionId);
+					if (stored === undefined) return undefined;
+					if (isClosed(row) || row.cleanedUpAt !== undefined) return "MERGED";
+					// An open entry is the loop's awaiting-decision (BLOCKED)
+					// state; otherwise the approval is a ledger write legal in
+					// every non-terminal state, so it is left ungated.
+					return row.humanItems.some((item) => item.state === "open")
+						? "BLOCKED"
+						: undefined;
+				},
+			},
+			strict: opts?.strict,
 		},
 	);
 }
@@ -1991,6 +2026,12 @@ export interface OverrideRevocation {
  * again, but a close it already made stands. Refused when the decision is not
  * recorded, is already revoked, or the revocation names no owner, reason, or
  * time. An accepted revocation appends a `revokeOverride(<decisionId>)` transition.
+ * Intentionally ungated (no `fsmGate`): revocation has no honest FSM
+ * event. `hitl_resolved` is legal only from BLOCKED, so gating on it
+ * would FSM-refuse revoking a decision that already closed the loop -
+ * the revoke-stands case, which is legal by design (the close stands,
+ * the decision never closes or defers again) - and `abort` would assert
+ * FAILED. Unknown/already-revoked decisions keep their own refusals.
  */
 export function revokeDecision(
 	runtimeId: string,
@@ -2027,6 +2068,8 @@ export function revokeDecision(
 			traceId: opts?.traceId,
 			graph: opts?.graph,
 			correlationId: opts?.correlationId,
+			// Intentionally ungated (no `fsmGate`): see the docstring above.
+			strict: opts?.strict,
 		},
 	);
 }
