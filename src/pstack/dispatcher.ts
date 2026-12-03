@@ -25,11 +25,8 @@ import {
 	type FleetState,
 	type PhaseDispatchRecord,
 	type PhaseType,
-	type WorkbookKind,
 	type WorkbookRef,
 } from "./outcome.ts";
-
-export type { WorkbookKind, WorkbookRef };
 
 /** Exported input shape for {@link dispatchPhasePlaybook} so the roster/hook path can adopt workbooks without a new caller here. */
 export interface DispatchPhasePlaybookInput {

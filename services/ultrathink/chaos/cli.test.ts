@@ -528,6 +528,9 @@ describe("pipeline templates", () => {
 });
 
 describe("pipeline run and score", () => {
+	// Bounded at 30s against bun's 5s default test timeout: this run is real wall-clock work (the hook and Omp
+	// planner paths, temp state dirs, 5 probes) while the provider sleeps run on a virtual clock, so under a loaded
+	// full-suite run the wall duration alone can trip the default and fail a healthy run.
 	test("runs a resized smoke scenario, prints the verdict, records history and exits 0", async () => {
 		const h = harness();
 
@@ -549,7 +552,7 @@ describe("pipeline run and score", () => {
 			seq: 1,
 		});
 		expect(h.events).toEqual([]);
-	});
+	}, 30_000);
 
 	test("--trace-heap is accepted and prints the heap trace lines", async () => {
 		const h = harness();

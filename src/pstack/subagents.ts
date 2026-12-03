@@ -21,11 +21,9 @@ import {
 } from "../cursor/pstack.ts";
 import { resolveVendoredSkillsDir } from "../swarm/pool.ts";
 
-export type { WorkbookFile, WorkbookSource } from "../cursor/pstack.ts";
-
 export type FleetStage = "discuss" | "plan" | "execute" | "review";
 
-export interface FleetSkill {
+interface FleetSkill {
 	stage: FleetStage;
 	name: string;
 	path: string;
@@ -34,7 +32,7 @@ export interface FleetSkill {
 	workbook: WorkbookFile;
 }
 
-export interface PlaybookRoute {
+interface PlaybookRoute {
 	/** The GSD stage this playbook plays. */
 	stage: FleetStage;
 	/** Playbook filename under poteto-mode/playbooks (without .md). */
@@ -46,7 +44,7 @@ export interface PlaybookRoute {
 }
 
 /** A principle leaf skill named by the caller, resolved to its workbook file. */
-export interface PrincipleWorkbook {
+interface PrincipleWorkbook {
 	/** Kebab name as passed by the caller (the `<name>` in `principle-<name>`). */
 	name: string;
 	/** Skill directory name: `principle-<name>`. */
@@ -55,7 +53,7 @@ export interface PrincipleWorkbook {
 }
 
 /** The full workbook set one stage's unit must read first. */
-export interface StageWorkbook {
+interface StageWorkbook {
 	stage: FleetStage;
 	frame: WorkbookFile[];
 	skills: FleetSkill[];

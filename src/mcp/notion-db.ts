@@ -11,7 +11,7 @@ import { type AtomicWriteOptions, writeFileAtomic } from "../claude/atomic.ts";
 import { isRecord } from "../shared.ts";
 import type { ToolCaller } from "../track/create.ts";
 
-export const DEFAULT_TASK_GRAPH_TITLE = "Agent Task Graph";
+const DEFAULT_TASK_GRAPH_TITLE = "Agent Task Graph";
 
 type OptionColor =
 	| "default"
@@ -134,19 +134,19 @@ const COLUMN_TYPES: readonly TaskGraphColumn["type"][] = [
 	"DATE",
 ];
 
-export interface TaskGraphTemplateOption {
+interface TaskGraphTemplateOption {
 	name: string;
 	color: OptionColor;
 }
 
-export interface TaskGraphTemplateProperty {
+interface TaskGraphTemplateProperty {
 	name: string;
 	type: TaskGraphColumn["type"];
 	required: boolean;
 	options?: TaskGraphTemplateOption[];
 }
 
-export interface TaskGraphTemplateRelation {
+interface TaskGraphTemplateRelation {
 	name: "Parent Item";
 	type: "RELATION";
 	target: "self";

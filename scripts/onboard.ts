@@ -5,11 +5,14 @@
  * scripts/onboard.ts - one chained onboarding run for a fresh checkout.
  *
  * Chain: install check → setup apply → feature selection (persisted to the
- * user config) → MCP probe (remote targets only; degraded, never fatal) →
- * credential login prompts (Greptile, Linear, Notion - each optional,
- * skipping degrades to untracked providers and is reported, never fatal) →
- * Notion one-click tracker init → per-agent runtime install → verify step
- * that reports green or the missing pieces. `--check` runs only verify.
+ * user config) → MCP probe (spawned local probe or remote fetch probe;
+ * degraded, never fatal) → credential login prompts (Greptile, Linear, Notion
+ * - each optional, skipping degrades to untracked providers and is reported,
+ * never fatal) → Notion one-click tracker init → per-agent runtime install →
+ * verify step that reports green or the missing pieces. `--check` runs only
+ * verify. `--repair` runs setup + verify, then prompts for a remedy for each
+ * missing piece that has one (MCP choice, credential logins) and verifies
+ * again; non-interactive repair reports the missing pieces.
  *
  * Every credential step is optional by design: the chain runs end to end with
  * zero, some, or all credentials present. Missing pieces are reported by the
@@ -18,7 +21,7 @@
  * notion-init and counts as satisfied, as does reviewer `none` for Greptile.
  *
  * Usage:
- *   bun scripts/onboard.ts [--yes] [--check] [--notion-parent <url-or-id>] [--notion-title <t>]
+ *   bun scripts/onboard.ts [--yes] [--check] [--repair] [--notion-parent <url-or-id>] [--notion-title <t>]
  *     [--skip-setup] [--skip-auth] [--skip-notion-init] [--skip-verify]
  *     [--skip-tracking|--no-tracking] [--reviewer <greptile|coderabbit|claude|none>]
  *     [--mcp-mode <remote|local>] [--mcp-url <url>] [--agents <comma list|all|none>]
@@ -74,6 +77,8 @@ export interface OnboardOptions {
 	skipVerify: boolean;
 	/** `--check`: verify only - no mutating step runs (setup, features, auth, notion-init, agents, probe). */
 	checkOnly: boolean;
+	/** `--repair`: setup + verify, then prompt for a remedy for each missing piece that has one, then verify again. Incompatible with `--check`. */
+	repairMode: boolean;
 	notionParent: string | undefined;
 	notionTitle: string | undefined;
 	skipTracking: boolean;
@@ -126,6 +131,17 @@ export interface ConfigSnapshot {
 	agents: readonly string[];
 }
 
+/** A spawned local MCP child, as the local probe drives it: one initialize line in, response lines out. */
+export interface LocalMcpChild {
+	stdin: { write(text: string): void };
+	stdout: AsyncIterable<string>;
+	/** Terminates the child and reaps it; called on every probe exit path. */
+	close(): Promise<void> | void;
+}
+
+/** Spawns the local MCP entry for the probe; undefined spawns the real entry. */
+export type SpawnLocalMcp = (cmd: string[]) => LocalMcpChild | Promise<LocalMcpChild>;
+
 export interface OnboardDeps {
 	repoRoot: string;
 	env: Record<string, string | undefined>;
@@ -144,8 +160,10 @@ export interface OnboardDeps {
 	runAgentInstall: ((id: string) => Promise<number>) | undefined;
 	/** Probes a chosen remote MCP target; undefined runs the real bounded fetch probe. Local targets never reach it. */
 	probeMcp: ((target: McpProbeTarget) => Promise<McpProbeResult>) | undefined;
-	/** Bound for the default remote probe, in milliseconds; ignored when `probeMcp` is injected. */
+	/** Bound for the default probes, in milliseconds; ignored when `probeMcp` is injected. */
 	probeTimeoutMs: number | undefined;
+	/** Spawns the local MCP entry for the local probe; undefined spawns the real entry. */
+	spawnLocalMcp: SpawnLocalMcp | undefined;
 }
 
 export function defaultOptions(argv: readonly string[]): OnboardOptions | string {
@@ -156,6 +174,7 @@ export function defaultOptions(argv: readonly string[]): OnboardOptions | string
 		skipNotionInit: false,
 		skipVerify: false,
 		checkOnly: false,
+		repairMode: false,
 		notionParent: undefined,
 		notionTitle: undefined,
 		skipTracking: false,
@@ -179,6 +198,8 @@ export function defaultOptions(argv: readonly string[]): OnboardOptions | string
 			options.skipVerify = true;
 		} else if (arg === "--check") {
 			options.checkOnly = true;
+		} else if (arg === "--repair") {
+			options.repairMode = true;
 		} else if (arg === "--skip-tracking" || arg === "--no-tracking") {
 			options.skipTracking = true;
 		} else if (arg === "--notion-parent") {
@@ -228,11 +249,12 @@ export function defaultOptions(argv: readonly string[]): OnboardOptions | string
 				options.agents = [...new Set(ids)];
 			}
 		} else if (arg === "--help" || arg === "-h") {
-			return "usage: bun scripts/onboard.ts [--yes] [--check] [--notion-parent <url-or-id>] [--notion-title <t>] [--skip-setup] [--skip-auth] [--skip-notion-init] [--skip-verify] [--skip-tracking|--no-tracking] [--reviewer <greptile|coderabbit|claude|none>] [--mcp-mode <remote|local>] [--mcp-url <url>] [--agents <comma list|all|none>]";
+			return "usage: bun scripts/onboard.ts [--yes] [--check] [--repair] [--notion-parent <url-or-id>] [--notion-title <t>] [--skip-setup] [--skip-auth] [--skip-notion-init] [--skip-verify] [--skip-tracking|--no-tracking] [--reviewer <greptile|coderabbit|claude|none>] [--mcp-mode <remote|local>] [--mcp-url <url>] [--agents <comma list|all|none>]";
 		} else {
 			return `unknown argument: ${arg}`;
 		}
 	}
+	if (options.repairMode && options.checkOnly) return "--repair is incompatible with --check";
 	return options;
 }
 
@@ -571,13 +593,172 @@ export async function probeRemoteMcp(
 }
 
 /**
+ * The local stdio MCP entry for a checkout, mirroring the OpenCode plugin's
+ * `defaultLocalCommand` rule (mcp-target.ts): POSIX spawns
+ * `bin/ultrathink-connector` directly (an executable shebang script), while
+ * Windows has no shebang support and runs the connector's stdio main under
+ * bun instead.
+ */
+function localMcpCommand(repoRoot: string): string[] {
+	if (process.platform === "win32")
+		return [process.execPath, join(repoRoot, "services/ultrathink/stdio/main.ts")];
+	return [join(repoRoot, "bin/ultrathink-connector")];
+}
+
+/** The default spawner: `Bun.spawn` with piped stdio, adapted to the `LocalMcpChild` contract. */
+function defaultSpawnLocalMcp(cmd: string[]): LocalMcpChild {
+	const proc = Bun.spawn(cmd, { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+	const stream = proc.stdout as ReadableStream<Uint8Array>;
+	const stdout: AsyncIterable<string> = (async function* () {
+		const reader = stream.getReader();
+		const decoder = new TextDecoder();
+		try {
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				if (value) yield decoder.decode(value, { stream: true });
+			}
+		} finally {
+			reader.releaseLock();
+		}
+	})();
+	return {
+		stdin: {
+			write: (text) => {
+				proc.stdin.write(text);
+			},
+		},
+		stdout,
+		close: async () => {
+			try {
+				proc.kill();
+			} catch {
+				// Already exited: reaping below still settles.
+			}
+			try {
+				await proc.exited;
+			} catch {
+				// A close failure must never mask the probe outcome.
+			}
+		},
+	};
+}
+
+/**
+ * Reads stdout lines until the initialize reply (id 1, result, no error)
+ * arrives or the overall deadline passes. `undefined` means the deadline won;
+ * a child that exits without answering throws.
+ */
+async function readInitializeReply(
+	stdout: AsyncIterable<string>,
+	timeoutMs: number,
+): Promise<Record<string, unknown> | undefined> {
+	const iterator = stdout[Symbol.asyncIterator]();
+	let buffer = "";
+	const { promise: deadline, resolve: fireDeadline } = Promise.withResolvers<undefined>();
+	const timer = setTimeout(() => fireDeadline(undefined), timeoutMs);
+	try {
+		for (;;) {
+			// Wrapped so an abandoned next() can never reject unhandled after a timeout.
+			const next = iterator
+				.next()
+				.then((step): { kind: "step"; step: IteratorResult<string> } => ({ kind: "step", step }))
+				.catch((error: unknown): { kind: "error"; error: unknown } => ({ kind: "error", error }));
+			const raced = await Promise.race([next, deadline]);
+			if (raced === undefined) return undefined;
+			if (raced.kind === "error") throw raced.error;
+			const step = raced.step;
+			if (!step || step.done) throw new Error("exited without answering initialize");
+			buffer += step.value;
+			let newline = buffer.indexOf("\n");
+			while (newline >= 0) {
+				const line = buffer.slice(0, newline);
+				buffer = buffer.slice(newline + 1);
+				newline = buffer.indexOf("\n");
+				const payload = parseRpcPayload(line);
+				if (payload && payload.id === 1 && "result" in payload && !("error" in payload))
+					return payload;
+			}
+		}
+	} finally {
+		clearTimeout(timer);
+		try {
+			void iterator.return?.().catch(() => undefined);
+		} catch {
+			// The child is closed by the caller on every path.
+		}
+	}
+}
+
+/**
+ * The default local MCP probe: spawns the local entry, writes one initialize
+ * JSON-RPC line, and awaits its reply within the probe timeout. The child is
+ * terminated and reaped on every path. Never throws: every failure (spawn,
+ * RPC error, malformed reply, timeout) is an `ok: false` result.
+ */
+export async function probeLocalMcp(
+	cmd: string[],
+	input: { timeoutMs?: number; spawn?: SpawnLocalMcp } = {},
+): Promise<McpProbeResult> {
+	const timeoutMs = input.timeoutMs ?? MCP_PROBE_TIMEOUT_MS;
+	const spawn = input.spawn ?? defaultSpawnLocalMcp;
+	const label = `local (stdio) MCP at ${cmd.join(" ")}`;
+	let child: LocalMcpChild;
+	try {
+		child = await spawn(cmd);
+	} catch (error) {
+		return {
+			ok: false,
+			detail: `${label} could not start: ${error instanceof Error ? error.message : String(error)}`,
+		};
+	}
+	try {
+		child.stdin.write(
+			`${JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "initialize",
+				params: {
+					protocolVersion: "2025-06-18",
+					capabilities: {},
+					clientInfo: { name: "ultrathink-onboard", version: "0.2.0" },
+				},
+			})}\n`,
+		);
+		const reply = await readInitializeReply(child.stdout, timeoutMs);
+		if (reply === undefined)
+			return {
+				ok: false,
+				detail: `${label} timed out after ${timeoutMs}ms waiting for initialize`,
+			};
+		const serverInfo = (reply.result as { serverInfo?: { name?: string } } | undefined)?.serverInfo;
+		return {
+			ok: true,
+			detail: serverInfo?.name
+				? `${label} ready - initialize returned ${serverInfo.name}`
+				: `${label} ready - initialize answered`,
+		};
+	} catch (error) {
+		return {
+			ok: false,
+			detail: `${label} did not answer initialize: ${error instanceof Error ? error.message : String(error)}`,
+		};
+	} finally {
+		try {
+			await child.close();
+		} catch {
+			// A close failure must never mask the probe outcome.
+		}
+	}
+}
+
+/**
  * The mcp-probe step, after features: checks the chosen MCP target is
  * actually answering. Remote targets go through `deps.probeMcp` (or the
- * default fetch probe); local stdio has no clean spawn-check - `bin/ultrathink-mcp
- * serve` is a long-lived gateway, not a one-shot handshake - so it reports
- * skipped-with-reason instead of inventing one. An unconfigured MCP (no
- * target confirmed) skips too. Every non-ready outcome is `ok: true,
- * skipped: true`: the probe never fails the install or blocks green.
+ * default fetch probe); local targets spawn the local entry through
+ * `deps.spawnLocalMcp` (or the default spawner) for one initialize line.
+ * An unconfigured MCP (no target confirmed) skips. Every non-ready outcome
+ * is `ok: true, skipped: true`: the probe never fails the install or blocks green.
  */
 async function probeMcpStep(
 	deps: OnboardDeps,
@@ -591,14 +772,29 @@ async function probeMcpStep(
 			skipped: true,
 			detail: "MCP unconfigured - probe skipped (no target chosen)",
 		};
-	if (options.mcpMode === "local")
-		return {
-			step: "mcp-probe",
-			ok: true,
-			skipped: true,
-			detail:
-				"local (stdio) MCP probe skipped - no one-shot stdio handshake probe exists (bin/ultrathink-mcp serve is a long-lived gateway); target recorded, not probed",
-		};
+	if (options.mcpMode === "local") {
+		try {
+			const result = await probeLocalMcp(localMcpCommand(deps.repoRoot), {
+				timeoutMs: deps.probeTimeoutMs,
+				spawn: deps.spawnLocalMcp,
+			});
+			return result.ok
+				? { step: "mcp-probe", ok: true, skipped: false, detail: result.detail }
+				: {
+						step: "mcp-probe",
+						ok: true,
+						skipped: true,
+						detail: `MCP probe degraded: ${result.detail} - install continues`,
+					};
+		} catch (error) {
+			return {
+				step: "mcp-probe",
+				ok: true,
+				skipped: true,
+				detail: `MCP probe degraded: ${error instanceof Error ? error.message : String(error)} - install continues`,
+			};
+		}
+	}
 	const url = options.mcpUrl ?? DEFAULT_REMOTE_URL;
 	try {
 		const result = deps.probeMcp
@@ -968,6 +1164,17 @@ export async function verify(deps: OnboardDeps): Promise<VerifyPiece[]> {
 		ok: true,
 		detail: `ship.reviewer: ${shipReviewer}`,
 	});
+	const mcpMode = config.mcpMode.trim();
+	const mcpConfigured = mcpMode === "remote" || mcpMode === "local";
+	pieces.push({
+		name: "config:mcp.mode",
+		ok: mcpConfigured,
+		detail: mcpConfigured
+			? `mcp.mode: ${mcpMode}${mcpMode === "remote" && config.mcpUrl ? ` (${config.mcpUrl})` : ""}`
+			: mcpMode === ""
+				? "mcp.mode unconfigured - no MCP target chosen"
+				: `mcp.mode unknown: ${mcpMode}`,
+	});
 	const teamKeyPrefix = linearTeamKeyPrefix(config.linearTeam);
 	pieces.push({
 		name: "config:linear.teamKeyPrefix",
@@ -1009,6 +1216,51 @@ export async function onboard(options: OnboardOptions, deps: OnboardDeps): Promi
 		}
 		const verifyPieces = await verify(deps);
 		return { reports, verifyPieces, green: verifyPieces.every((piece) => piece.ok) };
+	}
+	if (options.repairMode) {
+		const install = checkInstall(deps.repoRoot);
+		reports.push(install);
+		if (!install.ok) return { reports, verifyPieces: [], green: false };
+		if (options.skipSetup) {
+			reports.push({ step: "setup", ok: true, skipped: true, detail: "skipped by --skip-setup" });
+		} else {
+			const setup = applySetup(deps);
+			reports.push(setup);
+			if (!setup.ok) return { reports, verifyPieces: [], green: false };
+		}
+		let verifyPieces = await verify(deps);
+		if (!options.nonInteractive && deps.ask !== undefined) {
+			for (const piece of verifyPieces) {
+				if (piece.ok) continue;
+				if (piece.name === "config:mcp.mode") {
+					const mcpChoice = await resolveMcpChoice(options, deps);
+					if (!mcpChoice.unconfigured && mcpChoice.options !== options) {
+						let agentInfos: readonly AgentInfo[] = [];
+						try {
+							agentInfos = await listAgents(deps);
+						} catch {
+							agentInfos = [];
+						}
+						reports.push(
+							await applyFeatures(
+								deps,
+								mcpChoice.options,
+								selectedAgents(options, agentInfos),
+								false,
+							),
+						);
+					}
+				} else if (piece.name.startsWith("auth:") && !options.skipAuth) {
+					const id = piece.name.slice("auth:".length);
+					if (id === "coderabbit") reports.push(await authCodeRabbit(deps, options));
+					else if ((ONBOARD_PROVIDERS as readonly string[]).includes(id))
+						reports.push(await authProvider(deps, options, id as McpProviderId));
+				}
+			}
+			verifyPieces = await verify(deps);
+		}
+		const green = reports.every((report) => report.ok) && verifyPieces.every((piece) => piece.ok);
+		return { reports, verifyPieces, green };
 	}
 	const install = checkInstall(deps.repoRoot);
 	reports.push(install);
@@ -1167,6 +1419,7 @@ export function defaultOnboardDeps(
 		runAgentInstall: undefined,
 		probeMcp: undefined,
 		probeTimeoutMs: undefined,
+		spawnLocalMcp: undefined,
 	};
 }
 

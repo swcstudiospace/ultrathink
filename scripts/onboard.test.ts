@@ -7,12 +7,14 @@ import { join } from "node:path";
 import {
 	defaultOptions,
 	onboard,
+	probeLocalMcp,
 	probeRemoteMcp,
 	renderVerify,
 	verify,
 	writeFeatureSelection,
 	type ConfigSnapshot,
 	type FeatureSelection,
+	type LocalMcpChild,
 	type McpProbeTarget,
 	type OnboardDeps,
 	type OnboardOptions,
@@ -26,6 +28,7 @@ function options(overrides: Partial<OnboardOptions> = {}): OnboardOptions {
 		skipNotionInit: false,
 		skipVerify: false,
 		checkOnly: false,
+		repairMode: false,
 		notionParent: undefined,
 		notionTitle: undefined,
 		skipTracking: false,
@@ -156,6 +159,13 @@ function deps(overrides: Partial<OnboardDeps> & { statuses?: StatusEntry[] } = {
 			detail: `remote MCP at ${target.url ?? "local"} ready - stub probe returned 3 tools`,
 		}),
 		probeTimeoutMs: undefined,
+		spawnLocalMcp: () => ({
+			stdin: { write: () => undefined },
+			stdout: (async function* () {
+				yield `${JSON.stringify({ jsonrpc: "2.0", id: 1, result: { serverInfo: { name: "stub" } } })}\n`;
+			})(),
+			close: () => undefined,
+		}),
 		...rest,
 	};
 }
@@ -166,6 +176,12 @@ describe("defaultOptions", () => {
 		expect(parsed).toMatchObject({ nonInteractive: true, notionParent: "abc123", skipAuth: true });
 		expect(defaultOptions(["--check"])).toMatchObject({ checkOnly: true });
 		expect(defaultOptions([])).toMatchObject({ checkOnly: false });
+	});
+	test("parses --repair and rejects --repair with --check", () => {
+		expect(defaultOptions(["--repair"])).toMatchObject({ repairMode: true });
+		expect(defaultOptions([])).toMatchObject({ repairMode: false });
+		expect(defaultOptions(["--repair", "--check"])).toBe("--repair is incompatible with --check");
+		expect(defaultOptions(["--check", "--repair"])).toBe("--repair is incompatible with --check");
 	});
 	test("parses feature selection flags and defaults", () => {
 		expect(defaultOptions([])).toMatchObject({
@@ -752,8 +768,24 @@ describe("mcp-probe", () => {
 		expect(result.green).toBe(true);
 	});
 
-	test("local target is skipped-with-reason and the probe seam is not called", async () => {
+	test("local target spawns the local entry and reports ready with the remote seam untouched", async () => {
 		let probeCalls = 0;
+		const spawned: string[][] = [];
+		const written: string[] = [];
+		let closes = 0;
+		const child: LocalMcpChild = {
+			stdin: {
+				write: (text) => {
+					written.push(text);
+				},
+			},
+			stdout: (async function* () {
+				yield `${JSON.stringify({ jsonrpc: "2.0", id: 1, result: { serverInfo: { name: "stub-mcp" } } })}\n`;
+			})(),
+			close: () => {
+				closes++;
+			},
+		};
 		const result = await onboard(
 			options({ mcpMode: "local", mcpModeProvided: true }),
 			greenDeps({
@@ -761,12 +793,118 @@ describe("mcp-probe", () => {
 					probeCalls++;
 					return { ok: true, detail: "should not happen" };
 				},
+				spawnLocalMcp: (cmd) => {
+					spawned.push([...cmd]);
+					return child;
+				},
 			}),
 		);
 		expect(probeCalls).toBe(0);
+		expect(spawned).toHaveLength(1);
+		expect(spawned[0]?.join(" ")).toContain("bin/ultrathink-connector");
+		expect(written).toHaveLength(1);
+		// The child wrote the initialize line: a one-off read of what the probe sent.
+		const request = JSON.parse(written[0] ?? "{}") as { method?: string };
+		expect(request.method).toBe("initialize");
+		expect(closes).toBe(1);
+		const probe = result.reports.find((r) => r.step === "mcp-probe");
+		expect(probe).toMatchObject({ ok: true, skipped: false });
+		expect(probe?.detail).toContain("local (stdio)");
+		expect(probe?.detail).toContain("ready");
+		expect(result.green).toBe(true);
+	});
+
+	test("local target hanging past the timeout degrades and the child is still reaped", async () => {
+		let closes = 0;
+		const result = await onboard(
+			options({ mcpMode: "local", mcpModeProvided: true }),
+			greenDeps({
+				probeTimeoutMs: 10,
+				spawnLocalMcp: () => ({
+					stdin: { write: () => undefined },
+					stdout: (async function* () {
+						await new Promise(() => undefined);
+					})(),
+					close: () => {
+						closes++;
+					},
+				}),
+			}),
+		);
+		expect(closes).toBe(1);
 		const probe = result.reports.find((r) => r.step === "mcp-probe");
 		expect(probe).toMatchObject({ ok: true, skipped: true });
-		expect(probe?.detail).toContain("local (stdio)");
+		expect(probe?.detail).toContain("timed out after 10ms");
+		expect(result.green).toBe(true);
+	});
+
+	test("local target failing to spawn degrades and never blocks green", async () => {
+		const result = await onboard(
+			options({ mcpMode: "local", mcpModeProvided: true }),
+			greenDeps({
+				spawnLocalMcp: () => {
+					throw new Error("spawn ENOENT");
+				},
+			}),
+		);
+		const probe = result.reports.find((r) => r.step === "mcp-probe");
+		expect(probe).toMatchObject({ ok: true, skipped: true });
+		expect(probe?.detail).toContain("could not start");
+		expect(result.green).toBe(true);
+	});
+
+	test("probeLocalMcp closes the child on ready, timeout and early exit", async () => {
+		const ready: LocalMcpChild = {
+			stdin: { write: () => undefined },
+			stdout: (async function* () {
+				yield `${JSON.stringify({ jsonrpc: "2.0", id: 1, result: { serverInfo: { name: "stub-mcp" } } })}\n`;
+			})(),
+			close: () => undefined,
+		};
+		let readyCloses = 0;
+		await expect(
+			probeLocalMcp(["stub-mcp"], {
+				spawn: () => ({
+					...ready,
+					close: () => {
+						readyCloses++;
+					},
+				}),
+			}),
+		).resolves.toMatchObject({ ok: true });
+		expect(readyCloses).toBe(1);
+		let hangingCloses = 0;
+		const timedOut = await probeLocalMcp(["stub-mcp"], {
+			timeoutMs: 5,
+			spawn: () => ({
+				stdin: { write: () => undefined },
+				stdout: (async function* () {
+					await new Promise(() => undefined);
+				})(),
+				close: () => {
+					hangingCloses++;
+				},
+			}),
+		});
+		expect(timedOut.ok).toBe(false);
+		expect(timedOut.detail).toContain("timed out after 5ms");
+		expect(hangingCloses).toBe(1);
+		let exitCloses = 0;
+		const exited = await probeLocalMcp(["stub-mcp"], {
+			timeoutMs: 100,
+			spawn: () => ({
+				stdin: { write: () => undefined },
+				stdout: (async function* () {
+					yield "not json at all\n";
+				})(),
+				close: () => {
+					exitCloses++;
+				},
+			}),
+		});
+		expect(exited.ok).toBe(false);
+		expect(exited.detail).toContain("did not answer initialize");
+		expect(exitCloses).toBe(1);
 	});
 
 	test("unconfigured MCP skips the probe without calling the seam", async () => {
@@ -910,6 +1048,143 @@ describe("--check", () => {
 			true,
 		);
 		expect(result.verifyPieces.some((p) => p.name === "install")).toBe(true);
+		expect(result.green).toBe(true);
+	});
+});
+
+describe("--repair", () => {
+	const readyStatuses = [
+		{ provider: "notion", kind: "oauth", ready: true, detail: "oauth token expires in 50m" },
+		{ provider: "linear", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
+		{ provider: "greptile", kind: "api_key", ready: true, detail: "api key set (10 chars)" },
+	];
+
+	test("all-green verify: no prompts and no features write", async () => {
+		let askCalls = 0;
+		let writeCalls = 0;
+		const result = await onboard(
+			options({ repairMode: true, nonInteractive: false }),
+			deps({
+				statuses: readyStatuses,
+				run: healthyRun,
+				readConfig: () => config({ linearTeam: "ENG", notionDataSource: "collection://abc123" }),
+				ask: async () => {
+					askCalls++;
+					return "y";
+				},
+				writeFeatures: () => {
+					writeCalls++;
+				},
+			}),
+		);
+		expect(askCalls).toBe(0);
+		expect(writeCalls).toBe(0);
+		expect(result.reports.map((r) => r.step)).toEqual(["install", "setup"]);
+		expect(result.verifyPieces.every((p) => p.ok)).toBe(true);
+		expect(result.green).toBe(true);
+	});
+
+	test("mcp unconfigured prompts the choice and confirm, persists the selection, re-verifies", async () => {
+		const HOSTED = "https://ultrathink.swcstudio.space/mcp";
+		let storedConfig = config({
+			mcpMode: "",
+			linearTeam: "ENG",
+			notionDataSource: "collection://abc123",
+		});
+		const questions: string[] = [];
+		const recorded: FeatureSelection[] = [];
+		const answers = ["remote", "y"];
+		const result = await onboard(
+			options({ repairMode: true, nonInteractive: false }),
+			deps({
+				statuses: readyStatuses,
+				run: healthyRun,
+				readConfig: () => ({ ...storedConfig }),
+				writeFeatures: (selection) => {
+					recorded.push(selection);
+					storedConfig = config({
+						...storedConfig,
+						mcpMode: selection.mcpMode,
+						mcpUrl: selection.mcpUrl ?? "",
+					});
+				},
+				ask: async (question) => {
+					questions.push(question);
+					return answers.shift();
+				},
+			}),
+		);
+		expect(questions.some((q) => q.includes("MCP target"))).toBe(true);
+		expect(questions.some((q) => q.includes("Use MCP"))).toBe(true);
+		expect(recorded).toEqual([
+			{ trackEnabled: true, reviewer: "greptile", mcpMode: "remote", mcpUrl: HOSTED, agents: [] },
+		]);
+		const features = result.reports.find((r) => r.step === "features");
+		expect(features).toMatchObject({ ok: true, skipped: false });
+		expect(result.verifyPieces.find((p) => p.name === "config:mcp.mode")).toMatchObject({
+			ok: true,
+		});
+		expect(result.green).toBe(true);
+	});
+
+	test("non-interactive repair reports missing pieces without prompting", async () => {
+		let askCalls = 0;
+		let writeCalls = 0;
+		const result = await onboard(
+			options({ repairMode: true, nonInteractive: true }),
+			deps({
+				run: healthyRun,
+				readConfig: () => config({ linearTeam: "ENG", notionDataSource: "collection://abc123" }),
+				ask: async () => {
+					askCalls++;
+					return "y";
+				},
+				writeFeatures: () => {
+					writeCalls++;
+				},
+			}),
+		);
+		expect(askCalls).toBe(0);
+		expect(writeCalls).toBe(0);
+		expect(result.verifyPieces.some((p) => !p.ok && p.name.startsWith("auth:"))).toBe(true);
+		expect(result.green).toBe(false);
+	});
+
+	test("missing auth offers the login for each provider and re-verifies green", async () => {
+		const ready = new Set<string>();
+		const runMcpCalls: string[][] = [];
+		const result = await onboard(
+			options({ repairMode: true, nonInteractive: false }),
+			deps({
+				run: healthyRun,
+				readConfig: () => config({ linearTeam: "ENG", notionDataSource: "collection://abc123" }),
+				authStatus: () =>
+					["notion", "linear", "greptile"].map((id) => ({
+						provider: id,
+						kind: "api_key",
+						ready: ready.has(id),
+						detail: ready.has(id) ? "ready" : "not configured",
+					})),
+				runMcp: async (args) => {
+					runMcpCalls.push([...args]);
+					if (args[0] === "auth" && args[1] === "login" && args[2]) ready.add(args[2]);
+					return 0;
+				},
+				ask: async () => "y",
+			}),
+		);
+		expect(runMcpCalls).toEqual([
+			["auth", "login", "notion"],
+			["auth", "login", "linear"],
+			["auth", "login", "greptile"],
+		]);
+		for (const id of ["notion", "linear", "greptile"]) {
+			expect(result.reports.find((r) => r.step === `auth:${id}`)).toMatchObject({
+				ok: true,
+				skipped: false,
+			});
+		}
+		expect(result.verifyPieces.every((p) => p.ok)).toBe(true);
 		expect(result.green).toBe(true);
 	});
 });
