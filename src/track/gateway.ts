@@ -16,6 +16,7 @@ import { createTracking, platformTimers, stepKey, type ToolCaller } from "./crea
 import type { TrackPlan, TrackingRefs } from "./types.ts";
 import { notionPageId } from "../mcp/notion-db.ts";
 import { isCorrelationId } from "../workflow/correlation.ts";
+import { protectedPathGate } from "../workflow/protected-paths.ts";
 import {
 	compareTrackingRecords,
 	proposeRepairs,
@@ -416,6 +417,12 @@ export interface CloseSubIssueProductionDeps extends CloseSubIssueDeps {
 	readonly closed?: Set<string>;
 	/** Called exactly once per closure, after both writes resolved. A throw is reported as `ledgerError`, never rethrown. */
 	readonly onLedgerEvent?: (event: SubIssueCloseoutLedgerEvent) => void;
+	/**
+	 * When set, each closure's ledger event is also written as JSON to this
+	 * file, through the protected-path gate as the allowlisted `closeout`
+	 * writer (phase 146). A throw is reported as `ledgerError`, never rethrown.
+	 */
+	readonly ledgerPath?: string;
 	readonly log?: (message: string) => void;
 }
 
@@ -496,15 +503,23 @@ export async function runSubIssueCloseout(
 	closed.add(key);
 	const at = input.completedAt ?? deps.now?.() ?? new Date().toISOString();
 	let ledgerError: string | undefined;
-	if (deps.onLedgerEvent !== undefined) {
+	if (deps.onLedgerEvent !== undefined || deps.ledgerPath !== undefined) {
 		try {
-			deps.onLedgerEvent({
+			const event: SubIssueCloseoutLedgerEvent = {
 				key: result.key,
 				linearIdentifier: result.linearIdentifier,
 				notionUrl: result.notionUrl,
 				at,
 				closedInOrder: result.closedInOrder,
-			});
+			};
+			deps.onLedgerEvent?.(event);
+			if (deps.ledgerPath !== undefined) {
+				protectedPathGate.writeProtectedFile(
+					deps.ledgerPath,
+					`${JSON.stringify(event)}\n`,
+					"closeout",
+				);
+			}
 		} catch (error) {
 			ledgerError = error instanceof Error ? error.message : String(error);
 			log(`closeSubIssue ${key}: ledger event failed after both writes: ${ledgerError}`);
