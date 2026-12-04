@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Bounded work-stealing FIFO queue over the swarm worker pool — the queued
+ * Bounded work-stealing FIFO queue over the swarm worker pool; the queued
  * re-semanticization of the drain seam. Workers are the concurrency budget:
  * idle workers steal the oldest queued task, and a semaphore caps in-flight
  * `run` calls at the pool's worker count (never above POOL_MAX_SIZE).
  * Enqueue is bounded: past `maxDepth` pending tasks it rejects with
  * {@link BackpressureRejected} instead of growing unbounded. Accepted tasks
- * are never dropped — each runs through the pool's own single-task core, so
+ * are never dropped; each runs through the pool's own single-task core, so
  * maxAttempts and fail-closed skill routing are preserved exactly.
  */
 import { POOL_MAX_SIZE, runPoolTaskAsync } from "./pool.ts";
@@ -19,7 +19,7 @@ const DEFAULT_MAX_DEPTH = POOL_MAX_SIZE * 2;
 /**
  * Typed backpressure signal: `enqueue` rejects with this when the pending
  * queue is already at its configured bound. The task was not accepted and
- * nothing was dropped — every accepted task still runs to completion.
+ * nothing was dropped; every accepted task still runs to completion.
  */
 export class BackpressureRejected extends Error {
 	readonly taskId: string;
@@ -45,7 +45,7 @@ export interface QueueOptions {
 	maxDepth?: number;
 	/**
 	 * Maximum in-flight `run` calls. Clamped into
-	 * [1, min(pool.workers.length, POOL_MAX_SIZE)] — never above the pool's
+	 * [1, min(pool.workers.length, POOL_MAX_SIZE)]; never above the pool's
 	 * worker count nor POOL_MAX_SIZE. Defaults to the worker count.
 	 */
 	maxConcurrency?: number;
@@ -63,7 +63,7 @@ interface Pending {
 export interface WorkStealingQueue {
 	/**
 	 * Accept `task` into the FIFO and return its eventual result. Rejects
-	 * with {@link BackpressureRejected} — without enqueueing — when the
+	 * with {@link BackpressureRejected}; without enqueueing; when the
 	 * pending depth already reaches `maxDepth`.
 	 */
 	enqueue(task: PoolTask): Promise<PoolTaskResult>;
@@ -126,7 +126,7 @@ export function createWorkStealingQueue(
 
 	// Start oldest-first while a worker slot is free: the idle worker steals
 	// the head of the FIFO, so execution order follows enqueue order. An
-	// empty pool still progresses — the task core reports `blocked`.
+	// empty pool still progresses; the task core reports `blocked`.
 	function pump(): void {
 		while (
 			inFlight < concurrency &&
@@ -144,7 +144,7 @@ export function createWorkStealingQueue(
 					entry.resolve(result);
 				} catch (error) {
 					// runPoolTaskAsync never throws for `false` outcomes (retries
-					// degrade); a throw here is a run() bug — surface it on the
+					// degrade); a throw here is a run() bug; surface it on the
 					// task's promise, never drop the task silently.
 					entry.reject(error);
 				} finally {

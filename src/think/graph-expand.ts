@@ -15,7 +15,7 @@
  *   enforced here only.
  *
  * Strict (default): any malformed graph throws `InvalidTransitionError`
- * (`kind="rejection"`, State unchanged — nothing is written before validation
+ * (`kind="rejection"`, State unchanged; nothing is written before validation
  * succeeds). Non-strict (`strict: false`): the same failure is returned as a
  * `GateOutcome`-shaped refusal and nothing is written; wiring that refusal
  * into the loop's `recordRefusals` belongs to Wave C integration.
@@ -846,7 +846,7 @@ function stateMarkdown(
 	}
 	const lines = [
 		headerFor(graph.id, graph.version, cursor, lifecycle),
-		`# STATE — ${graph.id} v${graph.version}`,
+		`# STATE; ${graph.id} v${graph.version}`,
 		"",
 		`cursor: ${cursor}`,
 		`lifecycle: ${lifecycle}`,
@@ -897,7 +897,7 @@ function snapshotJson(
  * Strict (default): throws `InvalidTransitionError`, writes nothing.
  * Non-strict: returns `{ ok: false, ... }`, writes nothing.
  * Success writes `fsm-snapshot.json` first, then node files + `STATE.md`,
- * then `manifest.json` — all atomically (tmp + fsync + rename).
+ * then `manifest.json`; all atomically (tmp + fsync + rename).
  */
 export function expandGraphXml(xml: string, options: ExpandOptions): ExpandSuccess | ExpandRefusal {
 	const lifecycle: ExpandLifecycle = options.lifecycle ?? "PLANNING";
@@ -1009,7 +1009,7 @@ function isJsonRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * Durably pins a loop transition pointer into an existing expansion's
- * `manifest.json` — the checksum file `expandGraphXml` writes last, so pinning
+ * `manifest.json`; the checksum file `expandGraphXml` writes last, so pinning
  * there leaves every `files` entry (and `fsm-snapshot.json`) untouched.
  * Returns true when pinned, false on skew: unknown graph id, digest mismatch,
  * or a missing/corrupt expansion. Atomic (tmp + fsync + rename) and

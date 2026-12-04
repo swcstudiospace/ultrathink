@@ -20,7 +20,7 @@ export type { ExpandRefusal };
 /**
  * Thought-graph adapter over the shared `validateGraphEdges`: a thought
  * graph has no guarded edges or terminals, so its `dependsOn` links are the
- * only edge-like relation — this checks them for dangling ids,
+ * only edge-like relation; this checks them for dangling ids,
  * self-dependencies, and cycles (reported in `dep -> node` direction).
  */
 export function validateThoughtGraphEdges(

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Swarm lease primitive — clock-injected claim/heartbeat/sweep with no timers.
+ * Swarm lease primitive; clock-injected claim/heartbeat/sweep with no timers.
  *
  * A worker claims a task and receives a lease `{workerId, leaseUntil,
  * heartbeatAt}`. Heartbeats extend `leaseUntil` monotonically and
@@ -16,7 +16,7 @@
 export const DEFAULT_LEASE_MS = 30_000;
 /**
  * Default bounded attempts per task (mirrors pool MAX_TASK_ATTEMPTS):
- * two attempts total, then degraded — never infinite.
+ * two attempts total, then degraded; never infinite.
  */
 export const DEFAULT_LEASE_MAX_ATTEMPTS = 2;
 
@@ -98,7 +98,7 @@ function resolveMaxAttempts(maxAttempts: number | undefined): number {
 
 /**
  * Claim a task for `workerId`: write the lease with `heartbeatAt` at the
- * injected now and `leaseUntil` one lease duration later. Pure — returns a
+ * injected now and `leaseUntil` one lease duration later. Pure; returns a
  * fresh lease; the caller stores it.
  */
 export function claim(workerId: string, opts: LeaseOptions = {}): Lease {
@@ -112,8 +112,8 @@ export function claim(workerId: string, opts: LeaseOptions = {}): Lease {
 
 /**
  * Heartbeat `lease` at the injected now: advance `heartbeatAt` to now and
- * `leaseUntil` to now plus one lease duration. Monotonic — a stale or
- * backwards clock never shortens either field — and idempotent — repeating
+ * `leaseUntil` to now plus one lease duration. Monotonic; a stale or
+ * backwards clock never shortens either field; and idempotent; repeating
  * a heartbeat at the same now returns an equal lease. Pure.
  */
 export function heartbeat(lease: Lease, opts: LeaseOptions = {}): Lease {
@@ -137,7 +137,7 @@ export function isExpired(lease: Lease, now: number | LeaseClock = Date.now()): 
  * cleared, attempts incremented) while attempts remain, and degraded
  * (lease cleared, status `degraded`) once the next attempt would exceed
  * `maxAttempts`. Unexpired and unleased tasks pass through in `active`.
- * Pure — returns new task objects and never mutates the input list.
+ * Pure; returns new task objects and never mutates the input list.
  */
 export function sweepExpired(tasks: readonly SweepTask[], opts: SweepOptions = {}): SweepResult {
 	const at = resolveNow(opts.now);
