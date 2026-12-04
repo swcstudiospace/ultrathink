@@ -1,0 +1,31 @@
+{
+  "title": "swarm.tool.v1",
+  "required": [
+    "name",
+    "owner",
+    "purpose",
+    "input_schema",
+    "output_schema",
+    "errors",
+    "timeout_s",
+    "idempotency",
+    "permitted_callers",
+    "entrypoint",
+    "handler",
+    "examples"
+  ],
+  "sample": {
+    "name": "sample-name",
+    "owner": "sample-owner",
+    "purpose": "sample-purpose",
+    "input_schema": {},
+    "output_schema": {},
+    "errors": [],
+    "timeout_s": 0,
+    "idempotency": "idempotent",
+    "permitted_callers": [],
+    "entrypoint": "sample-entrypoint",
+    "handler": "sample-handler",
+    "examples": {}
+  }
+}

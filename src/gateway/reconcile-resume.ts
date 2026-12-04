@@ -69,10 +69,10 @@ export function formatReconciliationLine(result: ReconcileResult, graphId?: stri
 		case "agree":
 			return `Resume reconciliation${named}: agree (local seq ${result.localSeq} = fabric seq ${result.fabricSeq}).`;
 		case "fabric-absent":
-			return `Resume reconciliation${named}: fabric absent/unreachable — proceeding on the local record (seq ${result.localSeq}), as before.`;
+			return `Resume reconciliation${named}: fabric absent/unreachable, proceeding on the local record (seq ${result.localSeq}), as before.`;
 		case "drift": {
 			const htil = result.htilRepeat
-				? ` Repeated drift (${result.driftCount}×) — HTIL item raised.`
+				? ` Repeated drift (${result.driftCount}×), HTIL item raised.`
 				: "";
 			return `Resume reconciliation${named}: DRIFT (local seq ${result.localSeq} vs fabric seq ${result.fabricSeq}). Local record governs; drift teed as an event.${htil}`;
 		}

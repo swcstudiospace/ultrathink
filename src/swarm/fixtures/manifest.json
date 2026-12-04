@@ -1,0 +1,41 @@
+{
+  "source": "agent-swarm sibling: /root/src/repos/agent-swarm",
+  "gitHead": "d55872d",
+  "date": "2026-12-04T10:15:25.878Z",
+  "tool": "scripts/refresh-swarm-fixtures.ts",
+  "entries": [
+    {
+      "file": "dispatch.json",
+      "source": "swarm/schemas/swarm.event.v1.json",
+      "sha256": "346378e37628ea69bc3b64f9757fa5d0225a9365f4951ff34fc0f6d577bea08f"
+    },
+    {
+      "file": "ingest.json",
+      "source": "swarm/schemas/swarm.live.v1.json",
+      "sha256": "ce3cd2578f3845959868afe4b4feadad214db63a5a2a430dd52fa6119367d35a"
+    },
+    {
+      "file": "gate.json",
+      "source": "swarm/schemas/tool.contract.v1.json",
+      "sha256": "cb5cea67bab93cfe198b03c9dec33d21e2c370624887e8d367604120cb2b4008"
+    },
+    {
+      "file": "handover.json",
+      "source": "swarm/schemas/handover.v1.json",
+      "sha256": "8d5218e58caf0f186d5e26484bf91b2fe72131fabcf26e551c8e6c824ac90303"
+    },
+    {
+      "file": "substrate_mcp.json",
+      "source": "swarm/substrate_mcp.json",
+      "sha256": "58de73494a7feb196db1d1e842f21ad2826024cef6c45dcb14a809bd136c8053"
+    },
+    {
+      "file": "version-mismatch.json",
+      "source": "(generated)",
+      "sha256": "acd74a98f198c7aecad0ad1cb6d37413e6d14df13129e65ea01cbb97313aba5b"
+    }
+  ],
+  "notes": [
+    "plan_wire coverage vectors: none on disk in the sibling tree (audit prose only); no vector fixture vendored"
+  ]
+}

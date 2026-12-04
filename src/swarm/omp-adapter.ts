@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Sidecar Omp adapter — the single touchpoint between the pstack skill tree
+ * Sidecar Omp adapter, the single touchpoint between the pstack skill tree
  * (`adapters/pstack/`) and Omp's native planning surface (`src/host/omp.ts`).
  *
  * Contract: `docs/pstack-omp-adapter.md` §A. Lanes/pool never call Omp
@@ -10,7 +10,7 @@
  * (`AdapterResult`), never thrown host state.
  *
  * Failure-domain separation (§B): this module holds no `ctx.models`
- * reference and never imports Omp core — the native call arrives as an
+ * reference and never imports Omp core, the native call arrives as an
  * injected `run` seam. The default runner fails closed (`ok: false`).
  */
 import { statSync } from "node:fs";
@@ -20,6 +20,7 @@ import { isTransientFailure, unwrapRetryError, withRetry } from "../resilience/r
 import { abortableSleep } from "../resilience/sleep.ts";
 import { isAbortError } from "../shared.ts";
 import { resolveVendoredSkillsDir } from "./pool.ts";
+import { wireStartupLine } from "./contract.ts";
 
 /** One adapter call: the resolved skill file plus the kickoff-first prompt. */
 export interface OmpAdapterCall {
@@ -51,8 +52,15 @@ export interface OmpAdapterDeps {
 	now?: () => number;
 	/** `SKILL.md` presence check; defaults to a real `statSync` file probe. */
 	isSkillFile?: (skillPath: string) => boolean;
+	/** Peer-offered Swarm wire version; resolved once at startup (unknown major throws typed). */
+	wireVersion?: string;
 }
 
+/**
+ * Adapter startup output: names the negotiated Swarm wire version. Callers
+ * print it once at process startup; a peer on an unknown major version
+ * throws the typed wire refusal here, before any shape traffic.
+ */
 /** Same retry bounds as native (`src/host/omp.ts` RETRY_POLICY): 3 attempts, 2s→8s with jitter. */
 const ADAPTER_RETRY_POLICY = { maxAttempts: 3, baseMs: 2000, capMs: 8000 } as const;
 /** Fallback deadline when neither the call nor the env cap names one. */
@@ -66,8 +74,8 @@ const SWARM_RUN_CAP_ENV = "SWARM_AUTONOMOUS_RUN_CAP_S";
 
 /**
  * Poteto kickoff first-line rule per the SKILL.md trigger spec
- * (`potetoWorkerFirstLine`, `src/swarm/teams.ts`). Inlined — rather than
- * importing the lane planner — so the sidecar keeps its own failure domain.
+ * (`potetoWorkerFirstLine`, `src/swarm/teams.ts`). Inlined, rather than
+ * importing the lane planner, so the sidecar keeps its own failure domain.
  */
 function hasKickoffFirstLine(text: string): boolean {
 	return /^Read .*\/worker\.md before anything else\.\s*$/.test(text.split("\n")[0] ?? "");
@@ -108,7 +116,7 @@ function validateCall(
 /**
  * Per-task deadline: the explicit call timeout wins, else the swarm run cap
  * (`SWARM_AUTONOMOUS_RUN_CAP_S`, seconds), else the default. Always clamped
- * to the hard ceiling — a deadline applies to every invoke, no opt-out.
+ * to the hard ceiling, a deadline applies to every invoke, no opt-out.
  */
 export function resolveTimeoutMs(explicit: unknown): number {
 	if (typeof explicit === "number" && Number.isFinite(explicit) && explicit > 0)
@@ -131,6 +139,9 @@ function toReason(error: unknown): string {
 }
 
 export function createOmpAdapter(deps: OmpAdapterDeps = {}): OmpAdapter {
+	// Wire version negotiation happens once, at session start: a peer on an
+	// unknown major refuses typed here, never shape-guessing mid-run.
+	wireStartupLine(deps.wireVersion);
 	const skillsDir = deps.skillsDir ?? resolveVendoredSkillsDir() ?? "";
 	const isSkillFile = deps.isSkillFile ?? defaultIsSkillFile;
 	const run = deps.run ?? unboundRunner;

@@ -69,7 +69,7 @@ describe("loop recall", () => {
 						htil: 0,
 						verdict: "shipped",
 					},
-					{ note: "no graph id — dropped" },
+					{ note: "no graph id (dropped)" },
 				],
 			}),
 		);
