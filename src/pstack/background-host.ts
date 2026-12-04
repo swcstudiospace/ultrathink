@@ -121,6 +121,33 @@ export interface ReconcileResult {
 	action: "noop" | "started" | "restarted" | "honored-recorded";
 	reason?: string;
 }
+/** Workbook state carried by a run replay record (E7 additive): the workbook digest plus per-step states. */
+interface ReplayWorkbookState {
+	workbookDigest: string;
+	stepStates: Readonly<Record<string, string>>;
+}
+/** Compiled-graph artifact carried by a run replay record (E7 additive). */
+interface ReplayCompiledGraph {
+	digest: string;
+	waves: ReadonlyArray<ReadonlyArray<string>>;
+	makespan: number;
+}
+/**
+ * The replay record for one run (E7 additive): what a resume replays.
+ * `workbookStates` and `compiledGraph` are optional; absent, replay
+ * reproduces the cold archaeological start exactly.
+ */
+export interface RunReplayRecord {
+	runId: string;
+	recordedOutcome: HostStatus | null;
+	workbookStates?: readonly ReplayWorkbookState[];
+	compiledGraph?: ReplayCompiledGraph;
+}
+/** Replay result: the reconcile outcome plus the record's artifacts when stored. */
+export interface ReplayResult extends ReconcileResult {
+	workbookStates?: readonly ReplayWorkbookState[];
+	compiledGraph?: ReplayCompiledGraph;
+}
 
 interface RunState {
 	runId: string;
@@ -150,6 +177,7 @@ export class BackgroundHost {
 	private readonly threshold: number;
 	private readonly stopTimeout: number;
 	private readonly sink: (line: string) => void;
+	private readonly replayRecords = new Map<string, RunReplayRecord>();
 
 	constructor(private readonly deps: HostDeps = {}) {
 		this.now = deps.now ?? (() => Date.now());
@@ -402,6 +430,41 @@ export class BackgroundHost {
 			this.emit(failed);
 			return { status: failed.status, handle: null, action: "noop", reason: failed.reason };
 		}
+	}
+	/**
+	 * (e) Record the workers for one run: the replay record resume
+	 * replays from. Stored as a defensive copy; no lifecycle effect.
+	 */
+	recordWorkers(record: RunReplayRecord): void {
+		this.replayRecords.set(record.runId, {
+			...record,
+			workbookStates: record.workbookStates?.map((state) => ({
+				...state,
+				stepStates: { ...state.stepStates },
+			})),
+			compiledGraph: record.compiledGraph
+				? {
+						...record.compiledGraph,
+						waves: record.compiledGraph.waves.map((wave) => [...wave]),
+					}
+				: undefined,
+		});
+	}
+
+	/**
+	 * (e) Resume replay: reconcile against the recorded outcome, then
+	 * ALSO yield the record's workbook states and compiled-graph
+	 * artifact when stored. No record (or a record without them) is the
+	 * current cold archaeological start, unchanged.
+	 */
+	replay(runId: string): ReplayResult {
+		const record = this.replayRecords.get(runId);
+		const result = this.reconcile(runId, record?.recordedOutcome ?? null);
+		return {
+			...result,
+			...(record?.workbookStates !== undefined ? { workbookStates: record.workbookStates } : {}),
+			...(record?.compiledGraph !== undefined ? { compiledGraph: record.compiledGraph } : {}),
+		};
 	}
 
 	/** (c) Stop at closeout: blocking, fixed timeout; refusal ⇒ orphaned + reap, never silent. */
