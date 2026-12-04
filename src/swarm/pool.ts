@@ -340,6 +340,47 @@ export function createAdapterPoolRun(opts: PoolAdapterRunOptions): PoolAsyncRun 
 }
 
 /**
+ * Run one task on one worker with bounded retries, async: the single-task
+ * core of {@link drainPoolAsync}, exported so queue wrappers re-semanticize
+ * scheduling without re-implementing routing. Fail-closed: a task whose
+ * stage has no exact skill on disk is `verification-failed` with zero
+ * attempts and `run` is never invoked; an absent worker is `blocked`. A
+ * `false` from `run` retries up to `pool.maxAttempts`, then `degraded`.
+ */
+export async function runPoolTaskAsync(
+	pool: WorkerPool,
+	task: PoolTask,
+	worker: PoolWorker | undefined,
+	run: PoolAsyncRun,
+	available?: readonly string[],
+): Promise<PoolTaskResult> {
+	const skills = available ?? listAvailableSkills(pool.skillsDir);
+	// Fail-closed routing: no exact stage skill means the task cannot run
+	// as specified, so it is `verification-failed` with zero attempts.
+	if (!selectSkillForStage(task.stage, skills)) {
+		return { taskId: task.id, workerId: -1, status: "verification-failed" as const, attempts: 0 };
+	}
+	if (!worker) {
+		return { taskId: task.id, workerId: -1, status: "blocked" as const, attempts: 0 };
+	}
+	let attempts = 0;
+	let succeeded = false;
+	for (let attempt = 1; attempt <= pool.maxAttempts; attempt++) {
+		attempts = attempt;
+		if (await run(worker, task, attempt)) {
+			succeeded = true;
+			break;
+		}
+	}
+	return {
+		taskId: task.id,
+		workerId: worker.id,
+		status: succeeded ? ("running" as const) : ("degraded" as const),
+		attempts,
+	};
+}
+
+/**
  * Drain `tasks` FIFO over the pool with bounded retries, async edition of
  * {@link drainPool}: each task runs on the next worker round-robin; a `false`
  * from `run` retries up to `pool.maxAttempts`, then the task is `degraded`.
@@ -355,37 +396,9 @@ export async function drainPoolAsync(
 	const available = listAvailableSkills(pool.skillsDir);
 	const results: PoolTaskResult[] = [];
 	for (const [index, task] of tasks.entries()) {
-		// Fail-closed routing: no exact stage skill means the task cannot run
-		// as specified, so it is `verification-failed` with zero attempts.
-		if (!selectSkillForStage(task.stage, available)) {
-			results.push({
-				taskId: task.id,
-				workerId: -1,
-				status: "verification-failed" as const,
-				attempts: 0,
-			});
-			continue;
-		}
-		const worker = pool.workers[index % pool.workers.length];
-		if (!worker) {
-			results.push({ taskId: task.id, workerId: -1, status: "blocked" as const, attempts: 0 });
-			continue;
-		}
-		let attempts = 0;
-		let succeeded = false;
-		for (let attempt = 1; attempt <= pool.maxAttempts; attempt++) {
-			attempts = attempt;
-			if (await run(worker, task, attempt)) {
-				succeeded = true;
-				break;
-			}
-		}
-		results.push({
-			taskId: task.id,
-			workerId: worker.id,
-			status: succeeded ? ("running" as const) : ("degraded" as const),
-			attempts,
-		});
+		results.push(
+			await runPoolTaskAsync(pool, task, pool.workers[index % pool.workers.length], run, available),
+		);
 	}
 	return results;
 }

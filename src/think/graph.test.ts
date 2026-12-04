@@ -14,6 +14,8 @@ import {
 	normalizeGraph,
 	parseNodeFill,
 	topoSort,
+	validateGraphEdges,
+	validateThoughtGraphEdges,
 	workflowWaves,
 } from "./graph.ts";
 import { FALLBACK_GRAPH, MAX_NODES, MIN_NODES, type ThoughtNode } from "./types.ts";
@@ -630,5 +632,36 @@ describe("program correlation id stamp (Phase 4)", () => {
 		expect(
 			injectGraphXml("<BUILD_PROMPT><ORIGINAL>x</ORIGINAL></BUILD_PROMPT>", graph),
 		).not.toContain("corr=");
+	});
+});
+
+describe("validateThoughtGraphEdges / validateGraphEdges re-export", () => {
+	const node = (id: string, dependsOn: string[]): ThoughtNode => ({
+		id,
+		title: id,
+		kind: "understand",
+		question: "q",
+		dependsOn,
+	});
+
+	test("re-exported validateGraphEdges validates a thought graph", () => {
+		expect(validateGraphEdges(["n1", "n2"], [], [], { n2: ["n1"] })).toEqual([]);
+		expect(validateGraphEdges(["n1"], [], [], { n1: ["missing"] })[0]?.reason).toContain("missing");
+	});
+
+	test("adapter accepts a valid graph and a bare node list", () => {
+		const nodes = [node("n1", []), node("n2", ["n1"])];
+		expect(validateThoughtGraphEdges({ goal: "g", nodes })).toEqual([]);
+		expect(validateThoughtGraphEdges(nodes)).toEqual([]);
+	});
+
+	test("adapter names dangling, self, and cyclic dependsOn", () => {
+		expect(validateThoughtGraphEdges([node("n1", ["ghost"])])[0]?.reason).toContain("ghost");
+		expect(validateThoughtGraphEdges([node("n1", ["n1"])])[0]?.reason).toContain(
+			"depends on itself",
+		);
+		const cyclic = validateThoughtGraphEdges([node("n1", ["n2"]), node("n2", ["n1"])]);
+		expect(cyclic[0]?.reason).toBe("cyclic dependency involving node n1: n1 -> n2 -> n1");
+		expect(cyclic[0]?.nodeId).toBe("n1");
 	});
 });

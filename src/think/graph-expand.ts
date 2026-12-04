@@ -15,7 +15,7 @@
  *   enforced here only.
  *
  * Strict (default): any malformed graph throws `InvalidTransitionError`
- * (`kind="rejection"`, State unchanged — nothing is written before validation
+ * (`kind="rejection"`, State unchanged; nothing is written before validation
  * succeeds). Non-strict (`strict: false`): the same failure is returned as a
  * `GateOutcome`-shaped refusal and nothing is written; wiring that refusal
  * into the loop's `recordRefusals` belongs to Wave C integration.
@@ -268,6 +268,195 @@ function blankSpan(text: string, start: number, end: number): string {
 	return text.slice(0, start) + text.slice(start, end).replace(/[^\n]/g, " ") + text.slice(end);
 }
 
+/** A node accepted by `validateGraphEdges`: an id, or a parsed/thought node object. */
+export interface GraphNodeInput {
+	id: string;
+	line?: number;
+	dependsOn?: readonly string[];
+}
+
+/** An edge accepted by `validateGraphEdges`: `{from,to,guard}` or `[from,to,guard]`. */
+export interface GraphEdgeInput {
+	from: string;
+	to: string;
+	guard?: string;
+	line?: number;
+}
+
+/** `dependsOn` accepted by `validateGraphEdges`: a map/record/array of node->deps. */
+export type GraphDependsOnInput =
+	| ReadonlyMap<string, readonly string[]>
+	| Record<string, readonly string[]>
+	| readonly (
+			| readonly [string, readonly string[]]
+			| { id?: string; nodeId?: string; dependsOn: readonly string[] }
+	  )[];
+
+/**
+ * Shared edge/dependsOn validation: collects every refusal (never throws)
+ * for unknown edge `from`, unknown edge `to` (node-or-terminal), edges
+ * starting at a terminal, guard arguments naming unknown nodes, dangling
+ * `dependsOn` ids, self-dependencies, and cycles over the union of edges
+ * (`from -> to`) and `dependsOn` (`dep -> node`). Cycle detection is a
+ * deterministic DFS (sorted start nodes and neighbours) and reports the
+ * first cycle found as `cyclic dependency involving node X: a -> b -> a`.
+ * `dependsOn` may be omitted when the node objects carry it.
+ */
+export function validateGraphEdges(
+	nodes: readonly (string | GraphNodeInput)[],
+	terminals: readonly (string | { id: string })[],
+	edges: readonly (GraphEdgeInput | readonly [string, string, (string | undefined)?])[],
+	dependsOn?: GraphDependsOnInput | null,
+): ExpandRefusal[] {
+	const refusals: ExpandRefusal[] = [];
+	const nodeIds: string[] = [];
+	const nodeLine = new Map<string, number>();
+	const nodeDepends = new Map<string, readonly string[]>();
+	for (const node of nodes) {
+		const id = typeof node === "string" ? node : node.id;
+		if (id === undefined || nodeIds.includes(id)) continue;
+		nodeIds.push(id);
+		if (typeof node !== "string" && node.line !== undefined) nodeLine.set(id, node.line);
+		if (typeof node !== "string" && node.dependsOn !== undefined) {
+			nodeDepends.set(id, node.dependsOn);
+		}
+	}
+	const nodeSet = new Set(nodeIds);
+	const terminalSet = new Set(terminals.map((t) => (typeof t === "string" ? t : t.id)));
+	const normEdges: { from: string; to: string; guard?: string; line?: number }[] = edges.map(
+		(edge) =>
+			"from" in edge
+				? {
+						from: edge.from,
+						to: edge.to,
+						guard: edge.guard,
+						line: "line" in edge ? edge.line : undefined,
+					}
+				: { from: edge[0], to: edge[1], guard: edge[2] },
+	);
+
+	for (const edge of normEdges) {
+		if (terminalSet.has(edge.from)) {
+			refusals.push({
+				ok: false,
+				reason: `edge from="${edge.from}" starts at a terminal (edges start at nodes)`,
+				line: edge.line,
+			});
+		} else if (!nodeSet.has(edge.from)) {
+			refusals.push({
+				ok: false,
+				reason: `edge from="${edge.from}" references unknown node`,
+				line: edge.line,
+			});
+		}
+		if (!nodeSet.has(edge.to) && !terminalSet.has(edge.to)) {
+			refusals.push({
+				ok: false,
+				reason: `edge to="${edge.to}" references unknown node or terminal`,
+				line: edge.line,
+			});
+		}
+		if (edge.guard !== undefined) {
+			const arg = GUARD_RE.exec(edge.guard)?.[2] ?? /\(([^)]+)\)/.exec(edge.guard)?.[1];
+			if (arg !== undefined && !nodeSet.has(arg)) {
+				refusals.push({
+					ok: false,
+					reason: `edge guard "${edge.guard}" references unknown node "${arg}"`,
+					line: edge.line,
+				});
+			}
+		}
+	}
+
+	// Normalise dependsOn into (nodeId, deps) pairs.
+	const dependsPairs: { nodeId: string; deps: readonly string[] }[] = [];
+	if (dependsOn === undefined || dependsOn === null) {
+		for (const [nodeId, deps] of nodeDepends) dependsPairs.push({ nodeId, deps });
+	} else if (dependsOn instanceof Map) {
+		for (const [nodeId, deps] of dependsOn) dependsPairs.push({ nodeId, deps });
+	} else if (Array.isArray(dependsOn)) {
+		for (const entry of dependsOn) {
+			if (Array.isArray(entry)) dependsPairs.push({ nodeId: entry[0], deps: entry[1] });
+			else {
+				const nodeId = entry.id ?? entry.nodeId;
+				if (nodeId !== undefined) dependsPairs.push({ nodeId, deps: entry.dependsOn });
+			}
+		}
+	} else {
+		for (const [nodeId, deps] of Object.entries(dependsOn)) {
+			dependsPairs.push({ nodeId, deps });
+		}
+	}
+
+	for (const { nodeId, deps } of dependsPairs) {
+		for (const dep of deps) {
+			if (dep === nodeId) {
+				refusals.push({
+					ok: false,
+					reason: `node "${nodeId}" depends on itself`,
+					nodeId,
+					line: nodeLine.get(nodeId),
+				});
+			} else if (!nodeSet.has(dep)) {
+				refusals.push({
+					ok: false,
+					reason: `<DEPENDS_ON> references unknown node "${dep}"`,
+					nodeId,
+					line: nodeLine.get(nodeId),
+				});
+			}
+		}
+	}
+
+	// Acyclicity over the union, via deterministic DFS.
+	const adjacency = new Map<string, Set<string>>();
+	for (const id of nodeIds) adjacency.set(id, new Set());
+	for (const edge of normEdges) {
+		if (nodeSet.has(edge.from) && nodeSet.has(edge.to)) {
+			adjacency.get(edge.from)?.add(edge.to);
+		}
+	}
+	for (const { nodeId, deps } of dependsPairs) {
+		for (const dep of deps) {
+			if (nodeSet.has(dep) && nodeSet.has(nodeId) && dep !== nodeId) {
+				adjacency.get(dep)?.add(nodeId);
+			}
+		}
+	}
+	const color = new Map<string, number>();
+	const stack: string[] = [];
+	let cycle: string[] | null = null;
+	const visit = (id: string): boolean => {
+		color.set(id, 1);
+		stack.push(id);
+		for (const next of [...(adjacency.get(id) ?? [])].sort()) {
+			const nextColor = color.get(next) ?? 0;
+			if (nextColor === 1) {
+				cycle = [...stack.slice(stack.indexOf(next)), next];
+				return true;
+			}
+			if (nextColor === 0 && visit(next)) return true;
+		}
+		stack.pop();
+		color.set(id, 2);
+		return false;
+	};
+	for (const id of [...nodeIds].sort()) {
+		if ((color.get(id) ?? 0) === 0 && visit(id)) break;
+	}
+	if (cycle !== null) {
+		const found = cycle as string[];
+		const start = found[0] as string;
+		refusals.push({
+			ok: false,
+			reason: `cyclic dependency involving node ${start}: ${found.join(" -> ")}`,
+			nodeId: start,
+			line: nodeLine.get(start),
+		});
+	}
+	return refusals;
+}
+
 /**
  * Strict parse: returns the validated graph or throws `InvalidTransitionError`
  * carrying `line`/`nodeId`/`reason`. Never writes.
@@ -486,86 +675,18 @@ export function parseGraphXml(xml: string, fromState = "IDLE"): ParsedGraph {
 	}
 	const terminalSet = new Set(terminals);
 
-	for (const edge of edges) {
-		if (!seen.has(edge.from)) {
-			throw new InvalidTransitionError({
-				fromState,
-				reason: `edge from="${edge.from}" references unknown node`,
-				line: edge.line,
-			});
-		}
-		if (terminalSet.has(edge.from)) {
-			throw new InvalidTransitionError({
-				fromState,
-				reason: `edge from="${edge.from}" starts at a terminal (edges start at nodes)`,
-				line: edge.line,
-			});
-		}
-		if (!seen.has(edge.to) && !terminalSet.has(edge.to)) {
-			throw new InvalidTransitionError({
-				fromState,
-				reason: `edge to="${edge.to}" references unknown node or terminal`,
-				line: edge.line,
-			});
-		}
-		const arg = GUARD_RE.exec(edge.guard)?.[2];
-		if (arg !== undefined && !seen.has(arg)) {
-			throw new InvalidTransitionError({
-				fromState,
-				reason: `edge guard "${edge.guard}" references unknown node "${arg}"`,
-				line: edge.line,
-			});
-		}
-	}
-
-	for (const node of nodes) {
-		for (const dep of node.dependsOn) {
-			if (!seen.has(dep)) {
-				throw new InvalidTransitionError({
-					fromState,
-					reason: `<DEPENDS_ON> references unknown node "${dep}"`,
-					line: node.line,
-					nodeId: node.id,
-				});
-			}
-			if (dep === node.id) {
-				throw new InvalidTransitionError({
-					fromState,
-					reason: `node "${node.id}" depends on itself`,
-					line: node.line,
-					nodeId: node.id,
-				});
-			}
-		}
-	}
-
-	// Acyclic over the union of edges (node->node) and DEPENDS_ON (dep->node).
-	const precedence = new Map<string, Set<string>>();
-	for (const node of nodes) precedence.set(node.id, new Set());
-	for (const edge of edges) {
-		if (seen.has(edge.to)) precedence.get(edge.to)?.add(edge.from);
-	}
-	for (const node of nodes) {
-		for (const dep of node.dependsOn) precedence.get(node.id)?.add(dep);
-	}
-	const ordered = topoSortIds(
-		nodes.map((n) => n.id),
-		precedence,
-	);
-	if (ordered === null) {
-		const culprit = nodes.find((n) => (precedence.get(n.id)?.size ?? 0) > 0) ?? nodes[0];
-		if (culprit === undefined) {
-			throw new InvalidTransitionError({
-				fromState,
-				reason: "graph has no <NODE>",
-				line: rootLine,
-			});
-		}
+	const firstRefusal = validateGraphEdges(
+		nodes,
+		terminals,
+		edges,
+		new Map(nodes.map((n) => [n.id, n.dependsOn])),
+	)[0];
+	if (firstRefusal !== undefined) {
 		throw new InvalidTransitionError({
 			fromState,
-			reason: `cyclic dependency involving node "${culprit.id}"`,
-			line: culprit.line,
-			nodeId: culprit.id,
+			reason: firstRefusal.reason,
+			line: firstRefusal.line,
+			nodeId: firstRefusal.nodeId,
 		});
 	}
 
@@ -725,7 +846,7 @@ function stateMarkdown(
 	}
 	const lines = [
 		headerFor(graph.id, graph.version, cursor, lifecycle),
-		`# STATE — ${graph.id} v${graph.version}`,
+		`# STATE; ${graph.id} v${graph.version}`,
 		"",
 		`cursor: ${cursor}`,
 		`lifecycle: ${lifecycle}`,
@@ -776,7 +897,7 @@ function snapshotJson(
  * Strict (default): throws `InvalidTransitionError`, writes nothing.
  * Non-strict: returns `{ ok: false, ... }`, writes nothing.
  * Success writes `fsm-snapshot.json` first, then node files + `STATE.md`,
- * then `manifest.json` — all atomically (tmp + fsync + rename).
+ * then `manifest.json`; all atomically (tmp + fsync + rename).
  */
 export function expandGraphXml(xml: string, options: ExpandOptions): ExpandSuccess | ExpandRefusal {
 	const lifecycle: ExpandLifecycle = options.lifecycle ?? "PLANNING";
@@ -787,6 +908,26 @@ export function expandGraphXml(xml: string, options: ExpandOptions): ExpandSucce
 	} catch (error) {
 		if (strict || !isInvalidTransitionError(error)) throw error;
 		return { ok: false, reason: error.reason, nodeId: error.nodeId, line: error.line };
+	}
+
+	// Pre-write re-validation of the parsed graph (defence in depth: the
+	// strict parse already checked it, but expansion never writes unchecked).
+	const reRefusal = validateGraphEdges(
+		graph.nodes,
+		graph.terminals,
+		graph.edges,
+		new Map(graph.nodes.map((n) => [n.id, n.dependsOn])),
+	)[0];
+	if (reRefusal !== undefined) {
+		if (strict) {
+			throw new InvalidTransitionError({
+				fromState: lifecycle,
+				reason: reRefusal.reason,
+				line: reRefusal.line,
+				nodeId: reRefusal.nodeId,
+			});
+		}
+		return { ok: false, reason: reRefusal.reason, nodeId: reRefusal.nodeId, line: reRefusal.line };
 	}
 
 	const precedence = new Map<string, Set<string>>();
@@ -868,7 +1009,7 @@ function isJsonRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * Durably pins a loop transition pointer into an existing expansion's
- * `manifest.json` — the checksum file `expandGraphXml` writes last, so pinning
+ * `manifest.json`; the checksum file `expandGraphXml` writes last, so pinning
  * there leaves every `files` entry (and `fsm-snapshot.json`) untouched.
  * Returns true when pinned, false on skew: unknown graph id, digest mismatch,
  * or a missing/corrupt expansion. Atomic (tmp + fsync + rename) and
