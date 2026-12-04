@@ -32,17 +32,35 @@ const EXPECTED: ReadonlyArray<{
 	{
 		archetype: "feature",
 		playbook: "feature",
-		stepIds: [`${UNIT}-implement`, `${UNIT}-test`, `${UNIT}-record`],
+		stepIds: [
+			`${UNIT}-implement`,
+			`${UNIT}-deslop`,
+			`${UNIT}-no-comments`,
+			`${UNIT}-test`,
+			`${UNIT}-record`,
+		],
 	},
 	{
 		archetype: "bugfix",
 		playbook: "feature",
-		stepIds: [`${UNIT}-reproduce`, `${UNIT}-fix`, `${UNIT}-test`],
+		stepIds: [
+			`${UNIT}-reproduce`,
+			`${UNIT}-fix`,
+			`${UNIT}-deslop`,
+			`${UNIT}-no-comments`,
+			`${UNIT}-test`,
+		],
 	},
 	{
 		archetype: "refactor",
 		playbook: "feature",
-		stepIds: [`${UNIT}-characterize`, `${UNIT}-refactor`, `${UNIT}-test`],
+		stepIds: [
+			`${UNIT}-characterize`,
+			`${UNIT}-refactor`,
+			`${UNIT}-deslop`,
+			`${UNIT}-no-comments`,
+			`${UNIT}-test`,
+		],
 	},
 	{
 		archetype: "research",
@@ -119,10 +137,10 @@ describe("selectWorkbookForArchetype: five archetypes", () => {
 	test("the feature record step closes under the dispatcher exit criteria wording", () => {
 		const result = select("feature");
 		if (!result.ok) throw new Error("expected ok for feature");
-		expect(result.selection.steps[2]?.exitCriteria).toBe(
-			"unit outcome recorded on the dispatch record",
-		);
-		expect(result.selection.steps[2]?.evidenceSlot.artifact).toBe(`dispatch:${UNIT}`);
+		const record = result.selection.steps[result.selection.steps.length - 1];
+		expect(record?.id).toBe(`${UNIT}-record`);
+		expect(record?.exitCriteria).toBe("unit outcome recorded on the dispatch record");
+		expect(record?.evidenceSlot.artifact).toBe(`dispatch:${UNIT}`);
 	});
 });
 
