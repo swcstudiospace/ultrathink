@@ -116,7 +116,7 @@ export type ReAskOutcome =
 
 /**
  * Record a re-ask's result. `changed: false` confirms the default stands. `changed: true` means work already flowed
- * from the default, so the outcome is an HTIL item for a human to reconcile — never a silent rewrite.
+ * from the default, so the outcome is an HTIL item for a human to reconcile, never a silent rewrite.
  */
 export function recordReAskOutcome(
 	entry: DefaultedDecisionEntry,
