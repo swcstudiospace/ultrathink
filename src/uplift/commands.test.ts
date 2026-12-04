@@ -1667,6 +1667,7 @@ esac
 			expect(rows).toHaveLength(11);
 			expect(rows[0]).toEqual({ state: "ready", events: ["attempt(Discuss)"] });
 			expect(rows.find((row) => row.state === "verifying")?.events).toEqual([
+				"attempt(Execute)",
 				"confirmShip",
 				"recordAudit",
 				"open(HTIL)",
@@ -1680,7 +1681,9 @@ esac
 			expect(lines[1]).toBe("FSM transitions:");
 			expect(lines).toHaveLength(13);
 			expect(lines).toContain("ready -> attempt(Discuss)");
-			expect(lines).toContain("verifying -> confirmShip, recordAudit, open(HTIL)");
+			expect(lines).toContain(
+				"verifying -> attempt(Execute), confirmShip, recordAudit, open(HTIL)",
+			);
 			expect(lines).toContain("failed -> (none)");
 			expect(lines).toContain("cleaned-up -> (none)");
 		});
