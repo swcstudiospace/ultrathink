@@ -1016,7 +1016,7 @@ function restoreRowInPlace(row: PhaseLoopState, saved: PhaseLoopState): void {
  * non-terminal state, so the probe gates only terminal loops (MERGED
  * refuses) and BLOCKED while an entry awaits decision; unknown, revoked
  * or expired decisions keep their own refusals ungated. Terminal loops
- * additionally refuse by the lifecycle guard (`loop is <lifecycle>;
+ * refuse by the lifecycle guard (`loop is <lifecycle>;
  * override <id> approval is not recorded`), recorded when `at` plus
  * `recordRefusals` are passed.
  * `revokeDecision` has no `fsmGate` (no honest FSM event exists for it:
