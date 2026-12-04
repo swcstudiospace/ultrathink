@@ -114,6 +114,34 @@ export function migrateRecordToV2(stored: PhaseLoopRecord): PhaseLoopRecord {
 }
 
 /**
+ * Whether a record is already at schema v3 (the top layer needs no migration).
+ */
+export function isV3(record: PhaseLoopRecord): boolean {
+	return record.schemaVersion === 3;
+}
+
+/**
+ * Pure forward migration of a parsed record to schema v3. Runs the v2
+ * migration first (so the transition ring and counters normalize exactly as
+ * they always have), then stamps schema 3, derives `workbookRef` from the
+ * latest loop-back delta's digest when one was recorded, and starts
+ * `preconditionOutcomes` empty (v2 recorded none). A v3 record is returned
+ * as-is, so a v3 load is identity and a migrated v2 record is never
+ * rewritten in place. Idempotent: migrating twice equals migrating once.
+ */
+export function migrateRecordToV3(stored: PhaseLoopRecord): PhaseLoopRecord {
+	if (isV3(stored)) return stored;
+	const v2 = migrateRecordToV2(stored);
+	const workbookRef = v2.workbookRef ?? v2.attemptHistory?.at(-1)?.workbookDigest;
+	return {
+		...v2,
+		schemaVersion: 3,
+		...(workbookRef === undefined ? {} : { workbookRef }),
+		preconditionOutcomes: v2.preconditionOutcomes ?? {},
+	};
+}
+
+/**
  * Outcome of reading one record. A quarantined record was unparseable or of the wrong shape; it
  * was moved aside under a new name with its bytes intact. `quarantinedAs` is the store's
  * locator for that moved copy.
@@ -204,6 +232,8 @@ const RECORD_KEYS: Record<string, true> = {
 	attemptHistory: true,
 	auditLog: true,
 	checkpoint: true,
+	workbookRef: true,
+	preconditionOutcomes: true,
 };
 function isCount(value: unknown): value is number {
 	return typeof value === "number" && Number.isInteger(value) && value >= 0;
@@ -521,6 +551,24 @@ function isTransition(value: unknown): boolean {
 	);
 }
 
+/**
+ * Schema-v3 precondition outcomes: a map from precondition name to
+ * pass/fail plus the failing reason. An outcome is `{ok}` with an optional
+ * string reason, and carries no other keys.
+ */
+function isPreconditionOutcomes(value: unknown): value is PhaseLoopRecord["preconditionOutcomes"] {
+	if (typeof value !== "object" || value === null) return false;
+	return Object.values(value as Record<string, unknown>).every((outcome) => {
+		if (typeof outcome !== "object" || outcome === null) return false;
+		const row = outcome as Record<string, unknown>;
+		return (
+			Object.keys(row).every((key) => key === "ok" || key === "reason") &&
+			typeof row.ok === "boolean" &&
+			(row.reason === undefined || typeof row.reason === "string")
+		);
+	});
+}
+
 function isPhaseLoopRecord(value: unknown): value is StoredRecord {
 	if (typeof value !== "object" || value === null) return false;
 	const row = value as Record<string, unknown>;
@@ -541,7 +589,10 @@ function isPhaseLoopRecord(value: unknown): value is StoredRecord {
 			(Array.isArray(row.overrides) && row.overrides.every(isOverrideDecision))) &&
 		(row.runtimeSessionId === undefined || typeof row.runtimeSessionId === "string") &&
 		(row.runtimeRepair === undefined || isRuntimeRepair(row.runtimeRepair)) &&
-		(row.schemaVersion === undefined || row.schemaVersion === 1 || row.schemaVersion === 2) &&
+		(row.schemaVersion === undefined ||
+			row.schemaVersion === 1 ||
+			row.schemaVersion === 2 ||
+			row.schemaVersion === 3) &&
 		(row.transitions === undefined ||
 			(Array.isArray(row.transitions) && row.transitions.every(isTransition))) &&
 		(row.transitionSeq === undefined || isCount(row.transitionSeq)) &&
@@ -555,6 +606,9 @@ function isPhaseLoopRecord(value: unknown): value is StoredRecord {
 			(typeof row.correlationId === "string" && (row.correlationId as string).trim() !== "")) &&
 		(row.attemptHistory === undefined ||
 			(Array.isArray(row.attemptHistory) && row.attemptHistory.every(isAttemptDelta))) &&
+		(row.workbookRef === undefined ||
+			(typeof row.workbookRef === "string" && (row.workbookRef as string).trim() !== "")) &&
+		(row.preconditionOutcomes === undefined || isPreconditionOutcomes(row.preconditionOutcomes)) &&
 		(row.auditLog === undefined ||
 			(Array.isArray(row.auditLog) &&
 				row.auditLog.every(isAuditLogEntry) &&
@@ -691,9 +745,9 @@ export function fileStore(stateDir: string, fs: PhaseLoopFs = defaultFs): PhaseL
 			}
 			const record = parseRecord(text, runtimeId);
 			// Dual-read: v1 (or unversioned) records load, but callers only ever see
-			// the v2-migrated in-memory copy. The file itself is left untouched here;
+			// the v3-migrated in-memory copy. The file itself is left untouched here;
 			// it is rewritten only by the next commit that saves (no mass rewrite).
-			if (record) return { status: "found", record: migrateRecordToV2(record) };
+			if (record) return { status: "found", record: migrateRecordToV3(record) };
 			try {
 				return { status: "quarantined", quarantinedAs: quarantine(path, fs) };
 			} catch (error) {
@@ -753,7 +807,7 @@ export function fileStore(stateDir: string, fs: PhaseLoopFs = defaultFs): PhaseL
 					if (stored === undefined) {
 						throw new Error(`phase record for ${runtimeId} is corrupt; audit append refused`);
 					}
-					const next = appendAuditLogToRecord(migrateRecordToV2(stored), input);
+					const next = appendAuditLogToRecord(migrateRecordToV3(stored), input);
 					writeRecord(stateDir, target, next);
 					appended = next.auditLog?.at(-1);
 					return true;

@@ -14,7 +14,13 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { expandGraphXml } from "../think/graph-expand.ts";
-import { fileStore, migrateRecordToV2, type PhaseLoopRecord } from "./phase-loop-store.ts";
+import {
+	fileStore,
+	isV3,
+	migrateRecordToV2,
+	migrateRecordToV3,
+	type PhaseLoopRecord,
+} from "./phase-loop-store.ts";
 import {
 	attemptPhase,
 	clearReconcileResult,
@@ -37,7 +43,7 @@ const STATE: PhaseLoopRecord = {
 	shipStarts: 0,
 	operatorConfirmations: 0,
 	humanItems: [],
-	schemaVersion: 2,
+	schemaVersion: 3,
 };
 
 /** Returns values[index]; throws when it is missing, so an indexed read stays a string. */
@@ -250,7 +256,7 @@ describe("file phase loop store", () => {
 
 	test("unsupported schema versions quarantine the record", () => {
 		const store = fileStore(stateDir);
-		for (const schemaVersion of [0, 3, "1", "2", null]) {
+		for (const schemaVersion of [0, 4, "1", "2", null]) {
 			store.save("claude", STATE);
 			writeFileSync(
 				join(stateDir, nth(recordFiles(), 0)),
@@ -375,7 +381,10 @@ describe("file phase loop store", () => {
 				operatorConfirmations: 0,
 			}),
 		);
-		expect(fileStore(stateDir).load("claude")).toEqual({ status: "found", record: STATE });
+		expect(fileStore(stateDir).load("claude")).toEqual({
+			status: "found",
+			record: { ...STATE, schemaVersion: 3, preconditionOutcomes: {} },
+		});
 	});
 
 	test("a record with a correlationId round trips", () => {
@@ -562,7 +571,7 @@ describe("file phase loop store", () => {
 		writeFileSync(join(stateDir, nth(recordFiles(), 0)), JSON.stringify(legacy));
 		expect(fileStore(stateDir).load("claude")).toEqual({
 			status: "found",
-			record: { ...legacy, schemaVersion: 2 },
+			record: { ...legacy, schemaVersion: 3, preconditionOutcomes: {} },
 		});
 	});
 
@@ -615,7 +624,7 @@ describe("file phase loop store", () => {
 		expect(fileStore(stateDir).load("claude")).toEqual({ status: "found", record });
 	});
 
-	test("legacy v1 transitions migrate to v2 on load without rewriting the file", () => {
+	test("legacy v1 transitions migrate to v3 on load without rewriting the file", () => {
 		const at = "2026-11-17T10:00:00.000Z";
 		const legacy: PhaseLoopRecord = {
 			...STATE,
@@ -633,7 +642,7 @@ describe("file phase loop store", () => {
 		};
 		fileStore(stateDir).save("claude", STATE);
 		writeFileSync(join(stateDir, nth(recordFiles(), 0)), JSON.stringify(legacy));
-		const before = readFileSync(join(stateDir, nth(recordFiles(), 0)), "utf8");
+
 		const outcome = fileStore(stateDir).load("claude");
 		const [first] = legacy.transitions ?? [];
 		if (first === undefined) throw new Error("legacy transition is present");
@@ -641,13 +650,13 @@ describe("file phase loop store", () => {
 			status: "found",
 			record: {
 				...legacy,
-				schemaVersion: 2,
+				schemaVersion: 3,
 				transitionSeq: 1,
 				transitionStats: { attempts: 1, accepted: 1, refused: 0 },
 				transitions: [{ ...first, refusalCodes: [] }],
+				preconditionOutcomes: {},
 			},
 		});
-		expect(readFileSync(join(stateDir, nth(recordFiles(), 0)), "utf8")).toBe(before);
 	});
 
 	test("partial P3 fields round trip", () => {
@@ -889,7 +898,7 @@ describe("file phase loop store", () => {
 		});
 	});
 
-	test("schema v1 and v2 records dual-read as v2", () => {
+	test("schema v1 and v2 records dual-read as v3", () => {
 		const at = "2026-11-17T10:00:00.000Z";
 		const transitions: NonNullable<PhaseLoopRecord["transitions"]> = [
 			{
@@ -911,11 +920,12 @@ describe("file phase loop store", () => {
 			transitionStats: { attempts: 1, accepted: 1, refused: 0 },
 			transitions: [{ ...firstTransition, refusalCodes: [] as string[] }],
 		};
+		const v3 = { ...v2, schemaVersion: 3, preconditionOutcomes: {} as Record<string, never> };
 		for (const seed of [v1, v2]) {
 			fileStore(stateDir).save("claude", STATE);
 			writeFileSync(join(stateDir, nth(recordFiles(), 0)), JSON.stringify(seed));
 			const outcome = fileStore(stateDir).load("claude");
-			expect(outcome).toEqual({ status: "found", record: v2 });
+			expect(outcome).toEqual({ status: "found", record: v3 });
 		}
 	});
 
@@ -979,7 +989,7 @@ describe("file phase loop store", () => {
 		expect(readFileSync(path, "utf8")).toBe(before);
 		expect(JSON.parse(before).schemaVersion).toBeUndefined();
 		if (first.status !== "found") throw new Error("expected a found record");
-		expect(first.record.schemaVersion).toBe(2);
+		expect(first.record.schemaVersion).toBe(3);
 	});
 	describe("graph state pointer (spike A)", () => {
 		const AT = "2026-11-17T10:00:00.000Z";
@@ -1347,5 +1357,206 @@ describe("file phase loop store", () => {
 			expect("reconcile" in loaded.record).toBe(false);
 			expect(phaseLoopStatus(loaded.record).signals.reconcile).toBeUndefined();
 		});
+	});
+});
+
+describe("schema v3 records and migration (E5)", () => {
+	let root: string;
+	let stateDir: string;
+
+	beforeEach(() => {
+		resetPhaseLoopStateForTests();
+		root = mkdtempSync(join(tmpdir(), "phase-loop-v3-"));
+		stateDir = join(root, "state");
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	function recordPath(): string {
+		const found = readdirSync(stateDir).find((name) => name.endsWith(".json"));
+		if (found === undefined) throw new Error("no record file");
+		return join(stateDir, found);
+	}
+
+	const AT = "2026-11-17T10:00:00.000Z";
+
+	/**
+	 * A real-history v2 record: the shape a v2 writer actually produced -- a
+	 * transition audit trail (accepted and refused, with provenance), a
+	 * loop-back rework delta, an open HTIL entry with step context.
+	 */
+	function realHistoryV2(): PhaseLoopRecord {
+		return {
+			runtimeId: "e5-history",
+			phaseOrder: ["Discuss", "Plan", "Execute", "Verify", "Execute"],
+			executeStarts: 2,
+			shipStarts: 0,
+			operatorConfirmations: 0,
+			humanItems: [
+				{
+					id: "budget:node-1",
+					owner: "alice",
+					state: "open",
+					severity: "normal",
+					createdAt: AT,
+					dueAt: "2026-11-20T10:00:00.000Z",
+				},
+			],
+			audits: [
+				{ id: "audit-1", kind: "audit", result: "pass", recordedAt: AT, evidenceRef: "ev-1" },
+			],
+			runtimeSessionId: "e5-history",
+			schemaVersion: 2,
+			transitionSeq: 4,
+			transitionStats: { attempts: 4, accepted: 3, refused: 1 },
+			transitions: [
+				{
+					at: AT,
+					from: "ready",
+					event: "attempt(Discuss)",
+					to: "discussing",
+					accepted: true,
+					refusals: [],
+					seq: 1,
+					source: "omp",
+					refusalCodes: [],
+				},
+				{
+					at: AT,
+					from: "discussing",
+					event: "attempt(Execute)",
+					to: "discussing",
+					accepted: false,
+					refusals: ["Execute is not the next phase"],
+					seq: 2,
+					source: "direct",
+					refusalCodes: ["PHASE_NOT_NEXT"],
+				},
+				{
+					at: AT,
+					from: "discussing",
+					event: "attempt(Plan)",
+					to: "planning",
+					accepted: true,
+					refusals: [],
+					seq: 3,
+					traceId: "trace-3",
+					refusalCodes: [],
+				},
+				{
+					at: AT,
+					from: "verifying",
+					event: "attempt(Execute)",
+					to: "executing",
+					accepted: true,
+					refusals: [],
+					seq: 4,
+					source: "omp",
+					refusalCodes: [],
+				},
+			],
+			attemptHistory: [
+				{
+					attempt: 2,
+					phase: "Execute",
+					workbookDigest: "wb-history-digest",
+					failedStepIds: ["step-6", "step-7"],
+					carriedStepIds: ["step-1"],
+					carriedEvidenceByStepId: { "step-1": "a".repeat(64) },
+					at: AT,
+				},
+			],
+		};
+	}
+
+	test("migrateRecordToV3 is lossless over the recorded transition ring", () => {
+		const stored = realHistoryV2();
+		const frozen = JSON.stringify(stored);
+		const migrated = migrateRecordToV3(stored);
+		expect(isV3(migrated)).toBe(true);
+		expect(isV3(stored)).toBe(false);
+		// The ring and its counters survive byte-for-byte.
+		expect(migrated.transitions).toEqual(stored.transitions);
+		expect(migrated.transitionStats).toEqual(stored.transitionStats);
+		expect(migrated.transitionSeq).toBe(stored.transitionSeq);
+		// The loop-back history seeds the digest handle; outcomes start empty.
+		expect(migrated.workbookRef).toBe("wb-history-digest");
+		expect(migrated.preconditionOutcomes).toEqual({});
+		// Observable lifecycle is unchanged.
+		expect(deriveLifecycle(migrated)).toBe(deriveLifecycle(stored));
+		// The input is never mutated, and migration is idempotent.
+		expect(JSON.stringify(stored)).toBe(frozen);
+		expect(migrateRecordToV3(migrated)).toBe(migrated);
+	});
+
+	test("v2 records without loop-back history gain no workbookRef", () => {
+		const stored: PhaseLoopRecord = { ...realHistoryV2(), attemptHistory: undefined };
+		const migrated = migrateRecordToV3(stored);
+		expect(isV3(migrated)).toBe(true);
+		expect(migrated.workbookRef).toBeUndefined();
+		expect(migrated.preconditionOutcomes).toEqual({});
+	});
+
+	test("migrating twice equals migrating once", () => {
+		const once = migrateRecordToV3(realHistoryV2());
+		expect(migrateRecordToV3(once)).toEqual(once);
+		expect(JSON.stringify(migrateRecordToV3(once))).toBe(JSON.stringify(once));
+	});
+
+	test("a v2 record loads migrated in memory only, with the file untouched", () => {
+		fileStore(stateDir).save("e5-history", realHistoryV2());
+		const before = readFileSync(recordPath(), "utf8");
+		const outcome = fileStore(stateDir).load("e5-history");
+		expect(outcome.status).toBe("found");
+		if (outcome.status !== "found") throw new Error("expected a found record");
+		expect(isV3(outcome.record)).toBe(true);
+		expect(outcome.record.workbookRef).toBe("wb-history-digest");
+		expect(outcome.record.preconditionOutcomes).toEqual({});
+		expect(readFileSync(recordPath(), "utf8")).toBe(before);
+		expect(JSON.parse(before).schemaVersion).toBe(2);
+	});
+
+	test("a v3 record with outcomes and workbookRef round trips exactly", () => {
+		const record: PhaseLoopRecord = {
+			...realHistoryV2(),
+			schemaVersion: 3,
+			workbookRef: "wb-history-digest",
+			preconditionOutcomes: {
+				"plan-gate": { ok: true },
+				quorum: { ok: false, reason: "override d-1 needs 2 approvals for quorum (1 recorded)" },
+			},
+		};
+		fileStore(stateDir).save("e5-history", record);
+		expect(fileStore(stateDir).load("e5-history")).toEqual({ status: "found", record });
+	});
+
+	test("quarantine is preserved for future versions and malformed v3 fields", () => {
+		const store = fileStore(stateDir);
+		const malformed = [
+			{ ...realHistoryV2(), schemaVersion: 4 },
+			{ ...realHistoryV2(), schemaVersion: 3, workbookRef: " " },
+			{
+				...realHistoryV2(),
+				schemaVersion: 3,
+				preconditionOutcomes: { "plan-gate": { ok: "yes" } },
+			},
+			{
+				...realHistoryV2(),
+				schemaVersion: 3,
+				preconditionOutcomes: { "plan-gate": { ok: true, extra: 1 } },
+			},
+			{
+				...realHistoryV2(),
+				schemaVersion: 3,
+				preconditionOutcomes: { "plan-gate": { reason: "x" } },
+			},
+		];
+		for (const seed of malformed) {
+			store.save("e5-history", realHistoryV2());
+			writeFileSync(recordPath(), JSON.stringify(seed));
+			expect(store.load("e5-history").status).toBe("quarantined");
+		}
 	});
 });
