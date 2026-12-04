@@ -119,6 +119,9 @@ import { isChildInvocation } from "./complete.ts";
 import { formatPlanSkipNotice, formatPromptContext, formatSummary } from "./output.ts";
 import { renderSubagentRoster, resolveSubagentFleet } from "../pstack/subagents.ts";
 import { dispatchPhasePlaybook, type DispatchPhasePlaybookInput } from "../pstack/dispatcher.ts";
+import { renderBrief } from "../pstack/brief.ts";
+import { verifyDigestOrRefuse } from "../pstack/contract.ts";
+import type { WorkbookRegistry } from "../pstack/workbook.ts";
 import type { PhaseDispatchRecord, PhaseType } from "../pstack/outcome.ts";
 import { JEV_PLAN_SKIP, planGate } from "./plan-gate.ts";
 import { shipApplies } from "../ship/policy.ts";
@@ -305,6 +308,8 @@ export interface HookDeps {
 	dispatchPhasePlaybook?: (input: DispatchPhasePlaybookInput) => PhaseDispatchRecord;
 	/** Current phase/unit the roster dispatch runs for; derived from the skill/graph when absent. */
 	pstackPhase?: { phaseType: PhaseType; unit: string };
+	/** Registry the roster dispatch stores its bound workbook in and the brief is read back from (§E2); absent, no workbook brief is rendered and the roster is unchanged. */
+	pstackWorkbookRegistry?: WorkbookRegistry;
 }
 
 export interface PromptSubmitResult {
@@ -1295,8 +1300,12 @@ function phaseTypeForSkill(skillName: string | undefined): PhaseType {
  * The `## PSTACK subagent fleet` roster for this prompt, rendered from the resolved pstack bridge config. Before the
  * roster render, `dispatchPhasePlaybook` runs for the current phase/unit with the same inputs the roster uses
  * (`enabled`/`homeDir`/`cursorDir`/`mapping`/forced-off). A blocked record renders its reason alongside the roster
- * (fail-closed, never silent); an allowed record renders as today. Never throws: an infrastructure error in the
- * dispatch fails open with a fallback notice beside the roster. A disabled/forced-off bridge renders nothing, as before.
+ * (fail-closed, never silent); an allowed record renders as today. When the dispatch
+ * compiled a bound workbook (`record.workbook`) and a registry is provided, the
+ * workbook is read back, its digest re-verified (`E-CONTRACT` refusal renders
+ * beside the roster, never silent), and its brief (`renderBrief`, §E2) is appended.
+ * Never throws: an infrastructure error in the dispatch fails open with a fallback
+ * notice beside the roster. A disabled/forced-off bridge renders nothing, as before.
  */
 function pstackRosterFor(
 	config: UltrathinkConfig,
@@ -1305,6 +1314,7 @@ function pstackRosterFor(
 		unit?: string;
 		planContext?: string;
 		dispatch?: (input: DispatchPhasePlaybookInput) => PhaseDispatchRecord;
+		workbookRegistry?: WorkbookRegistry;
 	},
 ): string | undefined {
 	const homeDir = process.env.HOME?.trim() || homedir();
@@ -1335,11 +1345,33 @@ function pstackRosterFor(
 			mapping: config.pstack.mapping,
 			forcedOff,
 			configStrict: config.pstack.strict,
+			...(opts?.workbookRegistry ? { workbookRegistry: opts.workbookRegistry } : {}),
 		});
 		const blockedUnit = record.units.find((unit) => unit.outcome === "blocked");
 		if (record.state === "blocked" || blockedUnit) {
 			const reason = blockedUnit?.detail ?? record.reason;
 			suffix = `\n\nPSTACK dispatch blocked: ${reason}`;
+		}
+		// §E2 brief: only when the dispatch compiled a workbook (type guard) and a
+		// registry can serve it back. Verified before render; a refusal renders
+		// beside the roster and the brief is withheld (fail-closed on the brief,
+		// fail-open on the prompt, which still goes through).
+		if (record.workbook && opts?.workbookRegistry) {
+			try {
+				const found = opts.workbookRegistry.get(record.workbook.handle);
+				const verified = found ? verifyDigestOrRefuse(found, record.workbook.digest) : undefined;
+				if (!found) {
+					suffix +=
+						"\n\nPSTACK workbook brief unavailable; roster rendered without workbook brief.";
+				} else if (verified && !verified.ok) {
+					suffix += `\n\nPSTACK workbook refused ${verified.error.code} (${verified.error.reason}): ${verified.error.message}`;
+				} else if (found) {
+					suffix += `\n\n${renderBrief(found)}`;
+				}
+			} catch {
+				// reason: fail-open: a brief infrastructure error must not block planning; the roster still renders
+				suffix += "\n\nPSTACK workbook brief unavailable; roster rendered without workbook brief.";
+			}
 		}
 	} catch {
 		// reason: fail-open: a dispatch infrastructure error must not block planning; the roster still renders
@@ -2453,6 +2485,7 @@ export async function runPromptSubmit(
 			unit: deps.pstackPhase?.unit ?? graph?.nodes[0]?.id ?? "unit-1",
 			planContext: result.xml,
 			dispatch: deps.dispatchPhasePlaybook,
+			...(deps.pstackWorkbookRegistry ? { workbookRegistry: deps.pstackWorkbookRegistry } : {}),
 		});
 		const output: HookOutput = {
 			hookSpecificOutput: {

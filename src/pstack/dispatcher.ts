@@ -6,7 +6,7 @@
  *
  * One wave unit per call: it checks the phase PLAN gate (no dispatch before a
  * plan exists), routes the phase type via `PLAYBOOK_ROUTES` (through the
- * shared fleet resolver in `./outcome.ts` + `./subagents.ts` — no second
+ * shared fleet resolver in `./outcome.ts` + `./subagents.ts`; no second
  * resolver), applies the fail-open/fail-closed rule, and returns one
  * {@link PhaseDispatchRecord} provenance record. Actual `Task` spawning stays
  * with the workflow; this module only decides whether a unit may run and
@@ -152,7 +152,7 @@ function summaryLineFor(input: {
  * gate has passed: one manual-check step for the unit under the routed
  * playbook, acceptance criteria frozen from the (redacted) PLAN context.
  * Returns only the registry citation (`wb:<digest>`); the digest is kept
- * out of `summaryLine` so its token shape stays stable. Never throws —
+ * out of `summaryLine` so its token shape stays stable. Never throws **
  * an uncompilable workbook degrades to no citation rather than blocking
  * a dispatch it cannot affect (the input is built valid by construction).
  */
