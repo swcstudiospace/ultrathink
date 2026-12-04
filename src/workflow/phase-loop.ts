@@ -2,6 +2,8 @@
 // Copyright (C) 2026 SWC Studio
 
 import { commitGraphPointer } from "../think/graph-expand.ts";
+import { progressOf, type StepState, type StepStateStore } from "../pstack/ingest.ts";
+import type { Workbook } from "../pstack/workbook.ts";
 import {
 	type CodedRefusal,
 	executeVerifyCommandRefusals,
@@ -32,7 +34,7 @@ import type {
 	PhaseLoopStore,
 } from "./phase-loop-store.ts";
 
-/** Canonical GSD phase order. Recorded order is only a prefix of this list. */
+/** Canonical GSD phase order. The recorded order walks its edges (E4 adds the Verify -> Execute loop-back); see `isVisitedPhaseSequence`. */
 const PHASE_ORDER = ["Discuss", "Plan", "Execute", "Verify", "Ship"] as const;
 
 export type PhaseName = (typeof PHASE_ORDER)[number];
@@ -134,6 +136,8 @@ export interface HtilEntry {
 	escalatedTo?: string;
 	/** How many times the entry was escalated. Absent on legacy records. */
 	escalationCount?: number;
+	/** Workbook and step context (manual-gate steps only): where the human answer lands. Absent on legacy records and entries without step context. */
+	stepContext?: HtilStepContext;
 }
 
 /** How an open HTIL entry leaves the open set. Each resolution needs its record. */
@@ -164,6 +168,53 @@ export interface ClosedBy {
 export interface RuntimeRepair {
 	reason: string;
 	at: string;
+}
+
+/**
+ * Declared workbook guard for one transition (options-carried, never reached
+ * from Swarm): the bound workbook plus the unit's step-state store it reads.
+ * `Execute -> Verify` and `Verify -> Ship` refuse while any step is not
+ * complete (check-passed with evidence attached) when a guard is declared;
+ * without one those transitions behave exactly as before.
+ */
+interface WorkbookGuardInput {
+	workbook: Workbook;
+	stepStateStore?: StepStateStore;
+}
+
+/**
+ * One Verify -> Execute loop-back assignment. `failedStepIds` are the steps
+ * re-opened for re-execution (failed or never completed); `carriedStepIds`
+ * passed with evidence, cited `carriedEvidenceByStepId` standing - they are
+ * not re-executed.
+ */
+export interface AttemptDelta {
+	/** Execute attempt number: `executeStarts` after the loop-back increment. */
+	attempt: number;
+	phase: "Execute";
+	workbookDigest: string;
+	failedStepIds: string[];
+	carriedStepIds: string[];
+	carriedEvidenceByStepId: Record<string, string>;
+	/** Caller-supplied timestamp, when supplied. */
+	at?: string;
+}
+
+/** The pure half of {@link AttemptDelta}: the rework plan for one loop-back. */
+export interface AttemptPlan {
+	workbookDigest: string;
+	failedStepIds: string[];
+	carriedStepIds: string[];
+	carriedEvidenceByStepId: Record<string, string>;
+}
+
+/** Workbook and step context on an HTIL entry raised for a manual-check step. */
+export interface HtilStepContext {
+	workbookDigest: string;
+	workbookId: string;
+	stepId: string;
+	artifact: string;
+	digestField: string;
 }
 
 export interface PhaseLoopState {
@@ -200,6 +251,8 @@ export interface PhaseLoopState {
 	graphId?: string;
 	/** Graph-level correlation id for the loop. Set on the first accepted transition that carries one; absent until then (and on legacy records). */
 	correlationId?: string;
+	/** Loop-back rework history (append-only): one delta per Verify -> Execute attempt carrying a declared workbook guard. Absent until one is recorded. */
+	attemptHistory?: AttemptDelta[];
 }
 
 /** Current persisted-schema version. Records without it are legacy and migrate to this on first accepted transition. */
@@ -575,6 +628,16 @@ export interface TransitionOptions {
 	 * Absent until then. Never a gate: refused transitions stamp nothing.
 	 */
 	correlationId?: string;
+	/**
+	 * Declared workbook guard (E4): when set, `Execute -> Verify` (an
+	 * `attemptPhase(Verify)`) and `Verify -> Ship` (`confirmShip`) additionally
+	 * require every workbook step complete (check-passed with evidence
+	 * attached) as read from `stepStateStore`. An incomplete workbook refuses
+	 * and, without `recordRefusals`, leaves persisted state byte-identical.
+	 * A Verify -> Execute loop-back with a guard also records the rework
+	 * delta and re-opens the failed steps in the store.
+	 */
+	workbookGuard?: WorkbookGuardInput;
 }
 
 /** Result of a resume (LIFE-04): what was restored, and whether an unreadable record was set aside. */
@@ -639,13 +702,39 @@ function rowFor(runtimeId: string): PhaseLoopState {
 }
 
 /**
+ * Legal successors in the recorded phase walk (E4): Discuss -> Plan ->
+ * Execute -> Verify, with the Verify -> Execute loop-back (rework) and
+ * Verify -> Ship. The recorded order is a walk along these edges starting
+ * from no phase; Ship is terminal.
+ */
+const PHASE_SUCCESSORS: Readonly<Record<PhaseName, readonly PhaseName[]>> = {
+	Discuss: ["Plan"],
+	Plan: ["Execute"],
+	Execute: ["Verify"],
+	Verify: ["Execute", "Ship"],
+	Ship: [],
+};
+
+/** Whether `phaseOrder` walks legal phase edges (prefixes included). */
+export function isVisitedPhaseSequence(order: readonly PhaseName[]): boolean {
+	let prev: PhaseName | undefined;
+	for (const phase of order) {
+		if (prev !== undefined && !PHASE_SUCCESSORS[prev].includes(phase)) return false;
+		if (prev === undefined && phase !== "Discuss") return false;
+		prev = phase;
+	}
+	return true;
+}
+
+/**
  * Copies the state fields only. Callers cannot mutate a row or a store's copy, and a checkpoint
  * is never carried into a transition.
  */
 function snapshot(row: PhaseLoopState): PhaseLoopState {
-	// Load validation: the recorded order is only ever a prefix of PHASE_ORDER, so
-	// anything else was not written by this loop and must not be trusted.
-	if (!row.phaseOrder.every((phase, index) => phase === PHASE_ORDER[index])) {
+	// Load validation: the recorded order must walk legal phase edges (E4 adds
+	// the Verify -> Execute loop-back), so anything else was not written by
+	// this loop and must not be trusted.
+	if (!isVisitedPhaseSequence(row.phaseOrder)) {
 		throw new PhaseLoopCorruptError(row.runtimeId, "phase-loop:corrupt-phase-order");
 	}
 	return {
@@ -654,7 +743,10 @@ function snapshot(row: PhaseLoopState): PhaseLoopState {
 		executeStarts: row.executeStarts,
 		shipStarts: row.shipStarts,
 		operatorConfirmations: row.operatorConfirmations,
-		humanItems: row.humanItems.map((item) => ({ ...item })),
+		humanItems: row.humanItems.map((item) => ({
+			...item,
+			...(item.stepContext === undefined ? {} : { stepContext: { ...item.stepContext } }),
+		})),
 		...(row.closedBy === undefined ? {} : { closedBy: { ...row.closedBy } }),
 		...(row.audits === undefined ? {} : { audits: row.audits.map((item) => ({ ...item })) }),
 		...(row.overrides === undefined
@@ -685,6 +777,16 @@ function snapshot(row: PhaseLoopState): PhaseLoopState {
 		...(row.cleanedUpReason === undefined ? {} : { cleanedUpReason: row.cleanedUpReason }),
 		...(row.graphId === undefined ? {} : { graphId: row.graphId }),
 		...(row.correlationId === undefined ? {} : { correlationId: row.correlationId }),
+		...(row.attemptHistory === undefined
+			? {}
+			: {
+					attemptHistory: row.attemptHistory.map((item) => ({
+						...item,
+						failedStepIds: [...item.failedStepIds],
+						carriedStepIds: [...item.carriedStepIds],
+						carriedEvidenceByStepId: { ...item.carriedEvidenceByStepId },
+					})),
+				}),
 	};
 }
 
@@ -724,6 +826,7 @@ export function nextEvents(lifecycle: PhaseLifecycle): readonly string[] {
 		case "executing":
 			return ["attempt(Verify)"];
 		case "verifying":
+			return ["attempt(Execute)", "confirmShip", "recordAudit", "open(HTIL)"];
 		case "blocked":
 			return ["confirmShip", "recordAudit", "open(HTIL)"];
 		case "awaiting-decision":
@@ -784,6 +887,7 @@ export const PHASE_STATE_MATRIX: Record<PhaseLifecycle, readonly PhaseStateTrans
 	planning: [{ event: "attempt(Execute)", to: ["executing"], recorded: true }],
 	executing: [{ event: "attempt(Verify)", to: ["verifying"], recorded: true }],
 	verifying: [
+		{ event: "attempt(Execute)", to: ["executing"], recorded: true },
 		{ event: "confirmShip", to: ["completed"], recorded: true },
 		{ event: "recordAudit", to: ["verifying"], recorded: true },
 		{ event: "open(HTIL)", to: ["awaiting-decision"], recorded: true },
@@ -909,9 +1013,16 @@ export function replayPhaseLifecycle(
 	return current;
 }
 
-/** One strict-FSM gate for a gated mutation: the FSM event the API's action maps to, and how to derive the pre-transition FSM state from the row. `state` returning `undefined` leaves that call ungated. */
+/**
+ * One strict-FSM gate for a gated mutation: the FSM event the API's action
+ * maps to (fixed, or resolved from the pre-transition row - a Verify ->
+ * Execute loop-back is `verify_fail` from VERIFYING where a first Execute
+ * is `node_start` from READY), and how to derive the pre-transition FSM
+ * state from the row. `state` returning `undefined` leaves that call
+ * ungated. Resolving the event stays pure: no I/O, no writes.
+ */
 interface FsmGateSpec {
-	readonly event: FsmEvent;
+	readonly event: FsmEvent | ((row: PhaseLoopState) => FsmEvent);
 	readonly state: (row: PhaseLoopState) => FsmState | undefined;
 }
 
@@ -1332,16 +1443,91 @@ function normalizeRefusals(input: readonly RefusalInput[]): {
 	return { refusals, refusalCodes };
 }
 
+/** Whether one step's progress is complete: check passed, evidence attached (non-blank digest). */
+function stepIsComplete(progress: { complete: boolean; evidenceDigest?: string }): boolean {
+	return progress.complete && !isBlank(progress.evidenceDigest);
+}
+
+/** Step ids of `guard`'s workbook that are not check-passed with evidence attached. Pure read of the declared store. */
+function incompleteWorkbookStepIds(guard: WorkbookGuardInput): string[] {
+	return progressOf(guard.workbook, guard.stepStateStore)
+		.filter((progress) => !stepIsComplete(progress))
+		.map((progress) => progress.stepId);
+}
+
+/**
+ * The rework plan for a Verify -> Execute loop-back over `workbook` at its
+ * declared `stepStateStore`: complete steps are carried (evidence standing
+ * by digest); failed and pending steps are re-opened. Pure.
+ */
+export function planAttemptDelta(workbook: Workbook, stepStateStore?: StepStateStore): AttemptPlan {
+	const progress = progressOf(workbook, stepStateStore);
+	const carriedStepIds: string[] = [];
+	const failedStepIds: string[] = [];
+	const carriedEvidenceByStepId: Record<string, string> = {};
+	for (const entry of progress) {
+		if (stepIsComplete(entry) && entry.evidenceDigest !== undefined) {
+			carriedStepIds.push(entry.stepId);
+			carriedEvidenceByStepId[entry.stepId] = entry.evidenceDigest;
+		} else {
+			failedStepIds.push(entry.stepId);
+		}
+	}
+	return {
+		workbookDigest: workbook.digest,
+		failedStepIds,
+		carriedStepIds,
+		carriedEvidenceByStepId,
+	};
+}
+
+/** Refusals for a declared workbook guard with incomplete steps; empty when every step is complete. */
+function workbookGuardRefusals(guard: WorkbookGuardInput): RefusalInput[] {
+	const incomplete = incompleteWorkbookStepIds(guard);
+	if (incomplete.length === 0) return [];
+	return [
+		`workbook ${guard.workbook.digest} is incomplete: steps ${incomplete.join(", ")} are not check-passed with evidence attached`,
+	];
+}
+
+/** Fresh pending state like the one ingest opens with: no transitions, not complete. */
+function pendingStepState(workbookDigest: string, stepId: string): StepState {
+	return { workbookDigest, stepId, status: "pending", transitions: [], complete: false };
+}
+
+/**
+ * Re-opens the failed steps of one accepted loop-back in its declared store:
+ * each failed step with a recorded state resets to pending (carried steps
+ * are never touched, so their evidence stands). Runs post-acceptance only.
+ */
+function reopenFailedSteps(guard: WorkbookGuardInput, row: PhaseLoopState): void {
+	const store = guard.stepStateStore;
+	if (store === undefined) return;
+	const delta = row.attemptHistory?.[row.attemptHistory.length - 1];
+	if (delta === undefined || delta.workbookDigest !== guard.workbook.digest) return;
+	for (const stepId of delta.failedStepIds) {
+		if (store.has(delta.workbookDigest, stepId)) {
+			store.set(delta.workbookDigest, stepId, pendingStepState(delta.workbookDigest, stepId));
+		}
+	}
+}
 /** Applies one attempt to row in place. Returns the refusals; none means it was applied. */
 function applyAttempt(
 	runtimeId: string,
 	row: PhaseLoopState,
 	input: PhaseAttemptInput,
 	isConnected: RuntimeConnectedCheck,
+	guard?: WorkbookGuardInput,
+	now?: string,
 ): readonly RefusalInput[] {
 	if (!isConnected(runtimeId)) return ["runtime is not connected"];
 	if (input.phase === "Ship") return ["Ship starts only through confirmShip"];
-	if (input.phase !== PHASE_ORDER[row.phaseOrder.length]) {
+	// Legal recorded-phase walk (E4): forwards plus the Verify -> Execute
+	// loop-back. The refusal wording stays `is not the next phase`.
+	const last = row.phaseOrder[row.phaseOrder.length - 1];
+	const isNext =
+		last === undefined ? input.phase === "Discuss" : PHASE_SUCCESSORS[last].includes(input.phase);
+	if (!isNext) {
 		return [`${input.phase} is not the next phase`];
 	}
 	if (input.phase === "Execute") {
@@ -1363,18 +1549,41 @@ function applyAttempt(
 		}
 		const gatesMet = input.completeUpliftCount >= 1 && input.unansweredBlockingClarifications === 0;
 		if (!gatesMet) return ["Execute gates are unmet"];
-		const state = row.phaseOrder[row.phaseOrder.length - 1] ?? "(none)";
+		const state = last ?? "(none)";
 		const commandRefusals = executeVerifyCommandRefusals(input, { state });
 		if (commandRefusals.length > 0) return commandRefusals;
 	}
 	if (input.phase === "Verify") {
-		const state = row.phaseOrder[row.phaseOrder.length - 1] ?? "(none)";
+		const state = last ?? "(none)";
 		const citationRefusals = verifyTestCitationRefusals(input, { state });
 		if (citationRefusals.length > 0) return citationRefusals;
+		// Declared workbook guard (E4): Execute -> Verify requires every step
+		// check-passed with evidence attached. Refuses before any mutation.
+		if (guard !== undefined) {
+			const refusals = workbookGuardRefusals(guard);
+			if (refusals.length > 0) return refusals;
+		}
 	}
 	row.runtimeSessionId = runtimeId;
 	row.phaseOrder.push(input.phase);
-	if (input.phase === "Execute") row.executeStarts += 1;
+	if (input.phase === "Execute") {
+		row.executeStarts += 1;
+		// Verify -> Execute loop-back (E4): with a declared guard the accepted
+		// attempt records the rework delta; failed steps are re-opened
+		// post-acceptance (see `attemptPhase`), never here.
+		if (last === "Verify" && guard !== undefined) {
+			const plan = planAttemptDelta(guard.workbook, guard.stepStateStore);
+			row.attemptHistory = [
+				...(row.attemptHistory ?? []),
+				{
+					attempt: row.executeStarts,
+					phase: "Execute",
+					...(now === undefined ? {} : { at: now }),
+					...plan,
+				},
+			];
+		}
+	}
 	return [];
 }
 
@@ -1602,6 +1811,7 @@ function applyShipConfirmation(
 	input: ShipConfirmationInput,
 	isConnected: RuntimeConnectedCheck,
 	now?: string,
+	guard?: WorkbookGuardInput,
 ): readonly RefusalInput[] {
 	const refusals: RefusalInput[] = [];
 	if (!input.afterVerify) refusals.push("confirmation is not after Verify");
@@ -1611,6 +1821,9 @@ function applyShipConfirmation(
 	if (!isConnected(runtimeId)) refusals.push("runtime is not connected");
 	const closedBy = closeRecord(row, input, now);
 	if (closedBy === undefined) refusals.push(...closeRefusals(row, input, now));
+	// Declared workbook guard (E4): Verify -> Ship requires every step
+	// check-passed with evidence attached. Refuses before any mutation.
+	if (guard !== undefined) refusals.push(...workbookGuardRefusals(guard));
 	for (const item of row.humanItems) {
 		if (item.state === "open") refusals.push(`open HTIL entry ${item.id}`);
 	}
@@ -1651,6 +1864,13 @@ function transition(
 		correlationId?: string;
 		fsmGate?: FsmGateSpec;
 		strict?: boolean;
+		/**
+		 * Post-acceptance step (side effects live here, never in `apply` or the
+		 * FSM gate): runs once the row was accepted and the FSM gate passed,
+		 * alongside the graph joint-commit. The workbook loop-back uses it to
+		 * re-open failed steps in the declared step-state store.
+		 */
+		onAccepted?: (row: PhaseLoopState) => void;
 	},
 ): GateOutcome {
 	const run = (row: PhaseLoopState): { outcome: GateOutcome; recorded: boolean } => {
@@ -1661,10 +1881,16 @@ function transition(
 		// refusal (or, for strict callers, into an `InvalidTransitionError`).
 		const gate = log?.fsmGate;
 		const gateState = gate?.state(row);
+		const gateEvent =
+			gate === undefined
+				? undefined
+				: typeof gate.event === "function"
+					? gate.event(row)
+					: gate.event;
 		const trimmedTraceId = log?.traceId?.trim();
 		const gateOutcome =
 			gate !== undefined && gateState !== undefined
-				? gateFsmTransition(row, gateState, gate.event, { strict: false })
+				? gateFsmTransition(row, gateState, gateEvent as FsmEvent, { strict: false })
 				: undefined;
 		const gateRefused = gateOutcome !== undefined && !gateOutcome.accepted;
 		const beforeGate = gateRefused ? snapshot(row) : undefined;
@@ -1678,12 +1904,12 @@ function transition(
 			gateState !== undefined
 		) {
 			// Strict callers get the throw instead of the refusal outcome.
-			gateFsmTransition(row, gateState, gate.event, { strict: true });
+			gateFsmTransition(row, gateState, gateEvent as FsmEvent, { strict: true });
 		}
 		if (accepted && gateRefused && gateOutcome !== undefined) {
 			if (beforeGate !== undefined) restoreRowInPlace(row, beforeGate);
 			if (log?.strict === true && gate !== undefined && gateState !== undefined) {
-				gateFsmTransition(row, gateState, gate.event, { strict: true });
+				gateFsmTransition(row, gateState, gateEvent as FsmEvent, { strict: true });
 			}
 			refusals = [...gateOutcome.refusals];
 			refusalCodes = [...gateOutcome.refusalCodes];
@@ -1766,6 +1992,9 @@ function transition(
 					if (committed) last.graphPtr = pointer;
 				}
 			}
+			// Post-acceptance side effects (workbook step re-open) run here, after
+			// the FSM gate passed - never inside `apply` or the gate itself.
+			log?.onAccepted?.(row);
 		}
 		return { outcome: { accepted, state: snapshot(row), refusals, refusalCodes }, recorded };
 	};
@@ -1801,21 +2030,38 @@ export function attemptPhase(
 	store?: PhaseLoopStore,
 	opts?: TransitionOptions,
 ): GateOutcome {
-	const fsmEvent = fsmEventForAttemptPhase(input.phase);
-	return transition(runtimeId, store, (row) => applyAttempt(runtimeId, row, input, isConnected), {
-		event: `attempt(${input.phase})`,
-		at: opts?.at,
-		recordRefusals: opts?.recordRefusals,
-		source: opts?.source,
-		traceId: opts?.traceId,
-		graph: opts?.graph,
-		correlationId: opts?.correlationId,
-		fsmGate:
-			fsmEvent === undefined
-				? undefined
-				: { event: fsmEvent, state: (row) => fsmStateForPhaseRow(row) },
-		strict: opts?.strict,
-	});
+	const guard = opts?.workbookGuard;
+	return transition(
+		runtimeId,
+		store,
+		(row) => applyAttempt(runtimeId, row, input, isConnected, guard, opts?.at),
+		{
+			event: `attempt(${input.phase})`,
+			at: opts?.at,
+			recordRefusals: opts?.recordRefusals,
+			source: opts?.source,
+			traceId: opts?.traceId,
+			graph: opts?.graph,
+			correlationId: opts?.correlationId,
+			fsmGate:
+				input.phase === "Ship"
+					? undefined
+					: {
+							// Loop-back gates as `verify_fail` from VERIFYING; first
+							// attempts gate on the usual node-start event.
+							event: (row) =>
+								input.phase === "Execute" && row.phaseOrder[row.phaseOrder.length - 1] === "Verify"
+									? ("verify_fail" as FsmEvent)
+									: (fsmEventForAttemptPhase(input.phase) as FsmEvent),
+							state: (row) => fsmStateForPhaseRow(row),
+						},
+			strict: opts?.strict,
+			onAccepted:
+				guard === undefined || input.phase !== "Execute"
+					? undefined
+					: (row) => reopenFailedSteps(guard, row),
+		},
+	);
 }
 
 /**
@@ -1843,7 +2089,8 @@ export function confirmShip(
 	return transition(
 		runtimeId,
 		store,
-		(row) => applyShipConfirmation(runtimeId, row, input, isConnected, opts?.at),
+		(row) =>
+			applyShipConfirmation(runtimeId, row, input, isConnected, opts?.at, opts?.workbookGuard),
 		{
 			event: "confirmShip",
 			at: opts?.at,
@@ -1862,6 +2109,13 @@ export function confirmShip(
 export interface OpenHtilOptions {
 	afterShip?: boolean;
 	severity?: HtilSeverity;
+	/**
+	 * Workbook and step whose manual check raises this entry (E4): the step
+	 * must exist in the workbook with a `manual` check. The entry carries the
+	 * context, so the human answer (the done-resolution `evidenceId`) lands
+	 * on the step's record.
+	 */
+	workbookStep?: { workbook: Workbook; stepId: string };
 }
 
 /** SLA hours per severity (P4). */
@@ -1895,6 +2149,34 @@ export function open(
 			if (row.humanItems.some((item) => item.id === id)) {
 				refusals.push(`HTIL entry ${id} already exists`);
 			}
+			// Declared manual-gate step (E4): the step must exist with a manual
+			// check, otherwise the declared context is refused.
+			const stepContext: Pick<HtilEntry, "stepContext"> =
+				options.workbookStep === undefined
+					? {}
+					: (() => {
+							const { workbook, stepId } = options.workbookStep;
+							const step = workbook.steps.find((candidate) => candidate.id === stepId);
+							if (step === undefined) {
+								refusals.push(`step ${stepId} is not in workbook ${workbook.digest}`);
+								return {};
+							}
+							if (step.check.kind !== "manual") {
+								refusals.push(
+									`step ${stepId} in workbook ${workbook.digest} is not a manual check`,
+								);
+								return {};
+							}
+							return {
+								stepContext: {
+									workbookDigest: workbook.digest,
+									workbookId: workbook.id,
+									stepId,
+									artifact: step.evidenceSlot.artifact,
+									digestField: step.evidenceSlot.digestField,
+								},
+							};
+						})();
 			if (refusals.length > 0) return refusals;
 			// Ship-closed here only through the reconcile (afterShip), so this origin marks exactly those entries.
 			const origin: Pick<HtilEntry, "afterShip"> = isClosed(row) ? { afterShip: true } : {};
@@ -1915,6 +2197,7 @@ export function open(
 				severity,
 				...timing,
 				...origin,
+				...stepContext,
 			});
 			return [];
 		},

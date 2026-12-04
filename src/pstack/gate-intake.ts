@@ -6,7 +6,7 @@
  * pass/rework/partial verdict with structured findings that name the
  * specific step ids lacking passing evidence.
  *
- * The shared verdict rule lives here as `verdictForFindings` — the
+ * The shared verdict rule lives here as `verdictForFindings`, the
  * single pass/rework/partial rule `evaluateWorkbook` and every other
  * gate-intake caller go through; no second verdict rule exists in this
  * package. Pure: no I/O, no clocks.
@@ -17,10 +17,7 @@ import type { Workbook } from "./workbook.ts";
 type GateVerdict = "pass" | "rework" | "partial";
 
 /** Reason codes for a gate finding. */
-type GateFindingCode =
-	| "missing-evidence"
-	| "failed-evidence"
-	| "missing-acceptance-criteria";
+type GateFindingCode = "missing-evidence" | "failed-evidence" | "missing-acceptance-criteria";
 
 /** One structured gate finding; step findings name the step id. */
 export interface GateFinding {
@@ -49,7 +46,7 @@ export type StepEvidence =
 /**
  * The shared pass/rework/partial rule: no findings passes; any
  * failed-evidence finding needs rework; only missing evidence (or
- * missing acceptance criteria) is partial — progress incomplete,
+ * missing acceptance criteria) is partial, progress incomplete,
  * nothing actively failed. `failedStepIds` names the not-passing steps.
  */
 export function verdictForFindings(

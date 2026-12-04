@@ -199,7 +199,7 @@ function copyState(state: StepState): StepState {
  * step the workbook does not have (`unknown-step`), a transition that
  * breaks the per-step order or the workbook step order (`out-of-order`),
  * the same transition twice (`duplicate`), evidence attached before any
- * check ran (`skip-check` — completing without a check), and evidence
+ * check ran (`skip-check`, completing without a check), and evidence
  * attached after a failed check (`complete-with-failing-check`).
  */
 export function ingestStepEvent(

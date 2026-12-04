@@ -24,13 +24,17 @@ import {
 	type AuditLogInput,
 } from "./audit-log.ts";
 import { refusalCodeForMessage } from "./gates.ts";
-import type {
-	AuditRecord,
-	ClosedBy,
-	HtilEntry,
-	OverrideDecision,
-	PhaseLoopState,
-	RuntimeRepair,
+import {
+	type AttemptDelta,
+	type AuditRecord,
+	type ClosedBy,
+	type HtilEntry,
+	type HtilStepContext,
+	type OverrideDecision,
+	type PhaseLoopState,
+	type PhaseName,
+	type RuntimeRepair,
+	isVisitedPhaseSequence,
 } from "./phase-loop.ts";
 
 export type CheckpointReason = "pause" | "kill";
@@ -163,8 +167,6 @@ const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
 /** How many times a blind save retries a held per-record guard before giving up. */
 const SAVE_LOCK_ATTEMPTS = 50;
-/** Canonical phase order; persisted `phaseOrder` must be a prefix of this list. */
-const PHASE_ORDER = ["Discuss", "Plan", "Execute", "Verify", "Ship"] as const;
 const LIFECYCLES: Record<string, true> = {
 	ready: true,
 	discussing: true,
@@ -199,6 +201,7 @@ const RECORD_KEYS: Record<string, true> = {
 	cleanedUpReason: true,
 	graphId: true,
 	correlationId: true,
+	attemptHistory: true,
 	auditLog: true,
 	checkpoint: true,
 };
@@ -234,12 +237,65 @@ const HTIL_KEYS: Record<string, true> = {
 	severity: true,
 	escalatedTo: true,
 	escalationCount: true,
+	stepContext: true,
 };
 
 /** Strict ISO 8601 timestamp (`YYYY-MM-DDTHH:MM[:SS[.fff]](Z|±HH[:MM])`): lenient `Date.parse` forms (date-only, prose) are rejected; the parse guard still drops regex-passing impossible dates (month 13). Mirrors `phase-loop.ts` `isIsoTime`. */
 const STRICT_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
 function isIsoString(value: unknown): value is string {
 	return typeof value === "string" && STRICT_ISO_RE.test(value) && !Number.isNaN(Date.parse(value));
+}
+
+/** Workbook and step context on a manual-gate HTIL entry (E4). */
+function isHtilStepContext(value: unknown): value is HtilStepContext {
+	if (typeof value !== "object" || value === null) return false;
+	const context = value as Record<string, unknown>;
+	return (
+		Object.keys(context).every(
+			(key) =>
+				key === "workbookDigest" ||
+				key === "workbookId" ||
+				key === "stepId" ||
+				key === "artifact" ||
+				key === "digestField",
+		) &&
+		typeof context.workbookDigest === "string" &&
+		typeof context.workbookId === "string" &&
+		typeof context.stepId === "string" &&
+		typeof context.artifact === "string" &&
+		typeof context.digestField === "string"
+	);
+}
+
+/** One Verify -> Execute rework delta in the attempt history (E4). */
+function isAttemptDelta(value: unknown): value is AttemptDelta {
+	if (typeof value !== "object" || value === null) return false;
+	const delta = value as Record<string, unknown>;
+	const isStringArray = (v: unknown): boolean =>
+		Array.isArray(v) && v.every((item) => typeof item === "string");
+	const isDigestRecord = (v: unknown): boolean =>
+		typeof v === "object" &&
+		v !== null &&
+		Object.values(v).every((item) => typeof item === "string");
+	return (
+		Object.keys(delta).every(
+			(key) =>
+				key === "attempt" ||
+				key === "phase" ||
+				key === "workbookDigest" ||
+				key === "failedStepIds" ||
+				key === "carriedStepIds" ||
+				key === "carriedEvidenceByStepId" ||
+				key === "at",
+		) &&
+		isCount(delta.attempt) &&
+		delta.phase === "Execute" &&
+		typeof delta.workbookDigest === "string" &&
+		isStringArray(delta.failedStepIds) &&
+		isStringArray(delta.carriedStepIds) &&
+		isDigestRecord(delta.carriedEvidenceByStepId) &&
+		(delta.at === undefined || typeof delta.at === "string")
+	);
 }
 
 function isHtilEntry(value: unknown): value is HtilEntry {
@@ -263,7 +319,8 @@ function isHtilEntry(value: unknown): value is HtilEntry {
 			entry.severity === "normal") &&
 		(entry.escalatedTo === undefined ||
 			(typeof entry.escalatedTo === "string" && entry.escalatedTo.trim() !== "")) &&
-		(entry.escalationCount === undefined || isCount(entry.escalationCount))
+		(entry.escalationCount === undefined || isCount(entry.escalationCount)) &&
+		(entry.stepContext === undefined || isHtilStepContext(entry.stepContext))
 	);
 }
 
@@ -471,7 +528,7 @@ function isPhaseLoopRecord(value: unknown): value is StoredRecord {
 	return (
 		typeof row.runtimeId === "string" &&
 		Array.isArray(row.phaseOrder) &&
-		row.phaseOrder.every((phase, index) => phase === PHASE_ORDER[index]) &&
+		isVisitedPhaseSequence(row.phaseOrder as PhaseName[]) &&
 		isCount(row.executeStarts) &&
 		isCount(row.shipStarts) &&
 		isCount(row.operatorConfirmations) &&
@@ -496,6 +553,8 @@ function isPhaseLoopRecord(value: unknown): value is StoredRecord {
 			(typeof row.graphId === "string" && (row.graphId as string).trim() !== "")) &&
 		(row.correlationId === undefined ||
 			(typeof row.correlationId === "string" && (row.correlationId as string).trim() !== "")) &&
+		(row.attemptHistory === undefined ||
+			(Array.isArray(row.attemptHistory) && row.attemptHistory.every(isAttemptDelta))) &&
 		(row.auditLog === undefined ||
 			(Array.isArray(row.auditLog) &&
 				row.auditLog.every(isAuditLogEntry) &&
