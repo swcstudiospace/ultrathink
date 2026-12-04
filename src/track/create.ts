@@ -28,6 +28,7 @@ import type { abortableSleep } from "../resilience/sleep.ts";
 import { isAbortError, type TimerPort } from "../shared.ts";
 import type { IssueRef, IssueRow, SubIssueRow, TrackingRefs, TrackPlan } from "./types.ts";
 import { isCorrelationId } from "../workflow/correlation.ts";
+import { joinKeyFooter } from "./join-key.ts";
 import { nonEmpty } from "../teach/digest.ts";
 
 export interface ToolCaller {
@@ -220,15 +221,14 @@ async function runPool<T>(
 	await Promise.all(Array.from({ length: size }, worker));
 }
 
-/** Description footer stamping the graph/node (and step) key. `correlationId` is an optional trailing stamp: omitted or empty keeps the old footer byte-identical. */
+/** Description footer stamping the graph/node (and step) key. `correlationId` is an optional trailing stamp: omitted or empty keeps the old footer byte-identical. Delegates to the join-key module (U5), the single source for the marker's spelling. */
 export function footer(
 	graphId: string,
 	nodeId: string,
 	step?: number,
 	correlationId?: string,
 ): string {
-	const base = `ultrathink graph ${graphId} · node ${nodeId}${step === undefined ? "" : ` · step ${step}`}`;
-	return correlationId ? `${base} · corr ${correlationId}` : base;
+	return joinKeyFooter(graphId, nodeId, step, correlationId);
 }
 
 /**
@@ -849,6 +849,11 @@ export async function createTracking(
 		updatedAt: now(),
 	};
 	if (refs.notion.taskUrl === undefined) delete refs.notion.taskUrl;
+	// Join-key enforcement (U5): without a graph id no row can carry the join key, so nothing is created.
+	if (!plan.graphId) {
+		refs.errors.push("tracker: plan has no graphId; join key not stamped, no row created");
+		return refs;
+	}
 	refs.pendingLinks = trackingMap(existing?.pendingLinks);
 	const titles = planTitles(plan);
 	removeStale(refs, plan, graph, staleRefs(refs, titles));

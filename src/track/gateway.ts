@@ -16,6 +16,13 @@ import { createTracking, platformTimers, stepKey, type ToolCaller } from "./crea
 import type { TrackPlan, TrackingRefs } from "./types.ts";
 import { notionPageId } from "../mcp/notion-db.ts";
 import { isCorrelationId } from "../workflow/correlation.ts";
+import {
+	compareTrackingRecords,
+	proposeRepairs,
+	type DriftReport,
+	type ProposedRepair,
+	type TrackingRecord,
+} from "./reconciler.ts";
 
 /** A Notion data source id: a UUID, dashed or not. Any other value never reaches a Notion query. */
 const NOTION_DATA_SOURCE_ID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
@@ -197,6 +204,22 @@ export interface CloseSubIssueInput {
 	/** ISO timestamp for the Notion `Completed` property; defaults to now. */
 	readonly completedAt?: string;
 	readonly signal?: AbortSignal;
+	/**
+	 * The join key of the graph being closed. When `tracking` (below) is supplied, the reconciler runs first and
+	 * only drift for this graph blocks the closeout; when absent, tracking records for every graph are checked.
+	 */
+	readonly graphId?: string;
+	/**
+	 * Plain-data snapshots of the three tracking records, compared by the reconciler before any tracker write.
+	 * A caller that already ran the reconciler may pass `driftReport` instead so the report is not recomputed.
+	 */
+	readonly tracking?: {
+		readonly linear: readonly TrackingRecord[];
+		readonly notion: readonly TrackingRecord[];
+		readonly substrate: readonly TrackingRecord[];
+	};
+	/** A precomputed reconciler report; takes precedence over `tracking` when both are supplied. */
+	readonly driftReport?: DriftReport;
 }
 
 /** Tracker callers and the vendor spellings, for the closeout. The defaults follow the repo's existing
@@ -337,8 +360,8 @@ export async function closeSubIssue(
 //
 // `closeSubIssue` above is the throwing core. This wrapper is the production entry point a host calls when a
 // Sub Issue has finished: it never throws, so a tracker failure can never take the planning path down with it,
-// and it never stays silent: every outcome the host must see — a closure, a hold, or a no-op in an offline or
-// test context with no tracker callers — carries a short text for the agent.
+// and it never stays silent: every outcome the host must see, a closure, a hold, or a no-op in an offline or
+// test context with no tracker callers, carries a short text for the agent.
 
 /** One ledger event: written once per closed Sub Issue, after both tracker writes resolved. */
 export interface SubIssueCloseoutLedgerEvent {
@@ -360,6 +383,10 @@ export type SubIssueCloseoutOutcome =
 			readonly result: CloseSubIssueResult;
 			/** Set when the ledger write itself failed after both tracker writes resolved (the closure still stands). */
 			readonly ledgerError?: string;
+			/** The reconciler report when one ran (a closed outcome always carries a clean one). */
+			readonly drift?: DriftReport;
+			/** Repairs proposed for any drift found; empty on a clean report. */
+			readonly proposedRepairs?: readonly ProposedRepair[];
 	  }
 	| { readonly status: "already-closed"; readonly key: string }
 	| {
@@ -367,6 +394,13 @@ export type SubIssueCloseoutOutcome =
 			readonly key: string;
 			readonly reasons: readonly string[];
 			readonly holdText: string;
+			/**
+			 * Unexplained drift that blocked the closeout (U5): the closeout presents no clean story while the
+			 * tracking records disagree. Present only when the reconciler ran and found drift for this graph.
+			 */
+			readonly drift?: DriftReport;
+			/** The HTIL repair batch proposed for the drift; unapproved, never applied. */
+			readonly proposedRepairs?: readonly ProposedRepair[];
 	  }
 	| { readonly status: "held"; readonly key: string; readonly holdText: string }
 	| { readonly status: "unavailable"; readonly key: string; readonly note: string };
@@ -413,13 +447,42 @@ export async function runSubIssueCloseout(
 			note: `Sub-Issue ${key} closeout unavailable: ${missing} tracker is not configured; no tracker call was made`,
 		};
 	}
+	// U5: the reconciler runs first. Unexplained drift for this graph blocks the closeout, it discloses the drift
+	// and the proposed (never applied) repairs instead of presenting a clean story. No tracking input, no check.
+	const drift =
+		input.driftReport ??
+		(input.tracking === undefined
+			? undefined
+			: compareTrackingRecords(
+					[...input.tracking.linear],
+					[...input.tracking.notion],
+					[...input.tracking.substrate],
+				));
+	if (drift !== undefined) {
+		const entries =
+			input.graphId === undefined
+				? drift.entries
+				: drift.entries.filter((entry) => entry.graphId === input.graphId);
+		if (entries.length > 0) {
+			const proposedRepairs = proposeRepairs({ entries });
+			const reasons = entries.map((entry) => `${entry.drift} (${entry.detail})`);
+			return {
+				status: "blocked",
+				key,
+				reasons,
+				holdText: `HTIL hold: Sub-Issue ${key} not closed, unexplained tracking drift: ${reasons.join("; ")}`,
+				drift: { entries },
+				proposedRepairs,
+			};
+		}
+	}
 	const plan = planSubIssueCloseout(input, deps);
 	if (plan.blocked) {
 		return {
 			status: "blocked",
 			key: plan.key,
 			reasons: plan.reasons,
-			holdText: `HTIL hold: Sub-Issue ${key} not closed — ${plan.reasons.join("; ")}`,
+			holdText: `HTIL hold: Sub-Issue ${key} not closed, ${plan.reasons.join("; ")}`,
 		};
 	}
 	let result: CloseSubIssueResult;
@@ -447,7 +510,13 @@ export async function runSubIssueCloseout(
 			log(`closeSubIssue ${key}: ledger event failed after both writes: ${ledgerError}`);
 		}
 	}
-	return { status: "closed", key, result, ...(ledgerError !== undefined ? { ledgerError } : {}) };
+	return {
+		status: "closed",
+		key,
+		result,
+		...(drift !== undefined ? { drift, proposedRepairs: [] as ProposedRepair[] } : {}),
+		...(ledgerError !== undefined ? { ledgerError } : {}),
+	};
 }
 
 /**

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Versioned Swarm wire contract — the shapes this repo's pool/adapter expect
+ * Versioned Swarm wire contract, the shapes this repo's pool/adapter expect
  * on the dispatch relationship, pinned at a wire version. Required fields are
  * drawn from agent-swarm's real schema files (`swarm/schemas/*.v1.json`,
  * vendored as conformance fixtures under `src/swarm/fixtures/` with a
  * source+date manifest, refreshed by `scripts/refresh-swarm-fixtures.ts`,
  * never hand-edited). A peer offering an unknown major version refuses typed
- * at session start — never shape-guessing mid-run.
+ * at session start, never shape-guessing mid-run.
  */
 import { createHash } from "node:crypto";
 
@@ -123,7 +123,7 @@ class WireVersionError extends Error {
 /**
  * Validate a peer-offered wire version against `supported`: the major must
  * match a supported major (minor differences within a major are compatible).
- * Malformed versions and unknown majors refuse typed — the caller refuses at
+ * Malformed versions and unknown majors refuse typed, the caller refuses at
  * session start, never degrading into shape-guessing mid-run.
  */
 export function validateWireVersion(
@@ -155,7 +155,7 @@ export function validateWireVersion(
 /**
  * Resolve the wire version at session start: an absent peer version means the
  * pinned contract version; a present one goes through
- * {@link validateWireVersion}. Throws {@link WireVersionError} on refusal —
+ * {@link validateWireVersion}. Throws {@link WireVersionError} on refusal ,
  * callers invoke this at startup, once, before any shape traffic.
  */
 function resolveStartupWireVersion(peerWireVersion?: string): string {
