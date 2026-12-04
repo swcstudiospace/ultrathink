@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 
+import type { EvidenceAnchorState, EvidenceStatus, EvidenceVerdict } from "./gateway/evidence.ts";
+
 /** What a completer reports about its most recent call: attempts, HTTP status, the server's retry hint and a redacted cause, never the reply text. */
 export interface CompletionReport {
 	attempts: number;
@@ -9,6 +11,10 @@ export interface CompletionReport {
 	retryAfterMs?: number;
 	/** Redacted, single-line cause of the last failure, at most 200 characters. */
 	cause?: string;
+	/** Evidence section (U6): the anchored-ledger position read at report time. Absent when none was fetched. */
+	evidence?: EvidenceReport;
+	/** Live CI receipts read at report time, one per shipped PR. */
+	ciReceipts?: CiReceipt[];
 }
 
 const REPORT_KEY = Symbol.for("ultrathink.completionReport");
@@ -61,4 +67,146 @@ export function readReport(error: unknown): CompletionReport | undefined {
 		}
 	}
 	return undefined;
+}
+
+/** A human override with its reason, recorded when a FAILED anchor verification was shipped anyway (summary: never silent). */
+interface HtilOverride {
+	reason: string;
+	at: string;
+}
+
+/** The evidence section of a completion report: the ledger position as read, honestly stated. */
+export interface EvidenceReport {
+	eventsCount: number;
+	/** Present only when the fabric reported an hourly root. */
+	hourlyRoot?: string;
+	anchorState: EvidenceAnchorState;
+	/** Present only when the fabric reported a verification. */
+	verdict?: EvidenceVerdict;
+	fetchFresh: { readAt: string; ageMs: number };
+	/** The HTIL override recorded for a FAILED verification, when one was given. */
+	htilOverride?: HtilOverride;
+	/** True only for a FAILED verification with no recorded override. */
+	blocked: boolean;
+}
+
+type CiCheckState = "passing" | "pending" | "failing" | "none";
+
+/** One PR's CI state as read live at report time. The reader returns `undefined` when the PR cannot be read. */
+export interface CiPrState {
+	checks: CiCheckState;
+	state?: string;
+	headSha?: string;
+	url?: string;
+}
+
+export type CiStatusReader = (number: number) => CiPrState | undefined;
+
+/** One PR's CI receipt, stamped when read so a stale receipt is visible as such. */
+export interface CiReceipt {
+	number: number;
+	state?: string;
+	headSha?: string;
+	url?: string;
+	checks: CiCheckState;
+	readAt: string;
+}
+
+export interface EvidenceSectionOptions {
+	/** Epoch milliseconds for freshness; defaults to `Date.now`. */
+	now?: number;
+	/** The HTIL override recorded for a FAILED verification, if one was given. */
+	htilOverride?: HtilOverride;
+}
+
+function hasValidOverride(override: HtilOverride | undefined): override is HtilOverride {
+	return (
+		typeof override?.reason === "string" &&
+		override.reason.trim() !== "" &&
+		typeof override.at === "string" &&
+		override.at.trim() !== ""
+	);
+}
+
+/**
+ * The evidence section for a fetched {@link EvidenceStatus}: the ledger position honestly stated and its
+ * freshness measured. `pending` and `not-yet` never block (anchoring is asynchronous, memo-only, never on the
+ * critical path); a FAILED verification blocks unless a valid HTIL override is recorded, which is then carried
+ * with its reason. The state is passed through untouched: it is never upgraded, downgraded or forgotten into a
+ * plainer word.
+ */
+export function evidenceSection(
+	status: EvidenceStatus,
+	opts: EvidenceSectionOptions = {},
+): EvidenceReport {
+	const nowMs = Number.isFinite(opts.now) ? (opts.now as number) : Date.now();
+	const readMs = Date.parse(status.readAt ?? "");
+	const effectiveMs = Number.isNaN(readMs) ? nowMs : readMs;
+	const hourlyRoot = typeof status.hourlyRoot === "string" ? status.hourlyRoot.trim() : "";
+	const override = hasValidOverride(opts.htilOverride) ? opts.htilOverride : undefined;
+	const verdict = status.verdict;
+	return {
+		eventsCount:
+			Number.isFinite(status.events) && status.events > 0 ? Math.floor(status.events) : 0,
+		...(hourlyRoot ? { hourlyRoot } : {}),
+		anchorState: status.anchorState,
+		...(verdict ? { verdict: { ok: verdict.ok, at: verdict.at } } : {}),
+		fetchFresh: {
+			readAt: new Date(effectiveMs).toISOString(),
+			ageMs: Math.max(0, nowMs - effectiveMs),
+		},
+		...(override ? { htilOverride: { reason: override.reason, at: override.at } } : {}),
+		blocked: verdict !== undefined && verdict.ok === false && override === undefined,
+	};
+}
+
+/** Whether this evidence section holds a ship-blocking finding: a FAILED verification with no recorded override. */
+export function evidenceBlocksShip(report: EvidenceReport | undefined): boolean {
+	return report?.blocked === true;
+}
+
+/**
+ * Live CI receipts for the given PRs, read at report time through `reader` so the report is a verification, not
+ * a recollection. A PR the reader cannot read (undefined, or a thrown failure) gets a `checks: "none"` receipt ,
+ * never a fabricated passing state. Reader results are stamped with the read time so staleness is visible.
+ */
+export function ciReceipts(
+	prs: readonly number[],
+	reader: CiStatusReader,
+	opts: { now?: number } = {},
+): CiReceipt[] {
+	const readAt = new Date(
+		Number.isFinite(opts.now) ? (opts.now as number) : Date.now(),
+	).toISOString();
+	const out: CiReceipt[] = [];
+	for (const number of prs) {
+		if (!Number.isInteger(number) || number <= 0) continue;
+		let state: CiPrState | undefined;
+		try {
+			state = reader(number);
+		} catch {
+			// reason: an unreadable PR must not fail or fabricate the receipts for the rest
+			state = undefined;
+		}
+		out.push({
+			number,
+			...(state?.state ? { state: state.state } : {}),
+			...(state?.headSha ? { headSha: state.headSha } : {}),
+			...(state?.url ? { url: state.url } : {}),
+			checks: state?.checks ?? "none",
+			readAt,
+		});
+	}
+	return out;
+}
+
+/** A new completion report with the evidence section (and optionally fresh CI receipts) added additively. */
+export function withEvidence(
+	report: CompletionReport,
+	evidence: EvidenceReport,
+	receipts?: readonly CiReceipt[],
+): CompletionReport {
+	const next: CompletionReport = { ...report, evidence };
+	if (receipts !== undefined) next.ciReceipts = [...receipts];
+	return next;
 }
