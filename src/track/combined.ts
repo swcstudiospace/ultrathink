@@ -35,7 +35,7 @@ export interface CombinedDriftReport {
  * Derives STATE-side drift from a committed-vs-regenerated STATE.md
  * comparison and the recorded phase states. A missing committed file,
  * a byte mismatch (stale), and every phase whose recorded state is
- * `unknown` (present on disk without an FSM record entry — the
+ * `unknown` (present on disk without an FSM record entry , the
  * generator renders `unknown`, never an invented state) are findings.
  */
 export function stateDriftFromComparison(args: {

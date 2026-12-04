@@ -10,7 +10,7 @@
  * byte-identical output.
  *
  * Inputs (one writer rule: the FSM record is the sole writer of truth):
- * - FSM record: `.planning/fsm/<milestone>.json` — milestone, status,
+ * - FSM record: `.planning/fsm/<milestone>.json` , milestone, status,
  *   timestamps, plan totals, and the recorded state of every phase.
  * - Git truth: merged PRs from `git log --merges` ("Merge pull request
  *   #NNN") and phase SUMMARY counts from `.planning/phases/*\/*-SUMMARY.md`.
@@ -22,7 +22,7 @@
  *
  * Prompt 1 verdict (see 144 SUMMARY): `src/workflow/projection.ts`
  * (`projectPhaseLoop`) and `src/workflow/reconcile.ts` LANDED as a
- * per-runtime FSM projection — stamped fragments for one PhaseLoopState,
+ * per-runtime FSM projection , stamped fragments for one PhaseLoopState,
  * with reconciliation of FSM vs projection/linear/notion views. They
  * never reach this repo's home `.planning/STATE.md`: nothing renders
  * the whole file from FSM records + git truth, and no CI check compares
@@ -67,7 +67,7 @@ export interface StateInputs {
 	generatedAt: string;
 }
 
-/** Refuses input the record does not support — never guesses. */
+/** Refuses input the record does not support , never guesses. */
 export function validateRecord(record: FsmRecord): void {
 	if (record === null || typeof record !== "object") {
 		throw new Error("FSM record must be a JSON object; refusing to generate STATE.md");
@@ -101,7 +101,7 @@ export function validateRecord(record: FsmRecord): void {
  * Parses `git log --merges` output lines of the form emitted by
  * `git log --merges --format=%s%x1f%ad%x1f%b%x1e --date=short` (subject,
  * date, body), keeping only `Merge pull request #NNN` subjects. Any
- * other merge is ignored — never promoted to a PR it is not.
+ * other merge is ignored , never promoted to a PR it is not.
  */
 export function parseMergedPrs(logOutput: string): MergedPr[] {
 	const prs: MergedPr[] = [];
