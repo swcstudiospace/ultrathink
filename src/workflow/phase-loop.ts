@@ -20,6 +20,13 @@ import {
 	type FallbackReason,
 } from "./budgets.ts";
 import {
+	appendCheckpoint,
+	initialCursor,
+	openBranch,
+	type Cursor,
+	type CursorJournal,
+} from "./cursor.ts";
+import {
 	FsmError,
 	gateTransition as gateFsmTransition,
 	type FsmEvent,
@@ -265,6 +272,10 @@ export interface PhaseLoopState {
 	preconditionOutcomes?: PreconditionOutcomeMap;
 	/** Where each graph node's decision came from (`jev` / `default` / `local-rubric`), by node id, set by `attachProvenance`. Absent on records written before U2. */
 	decisionProvenanceByNode?: Partial<Record<string, DecisionProvenance>>;
+	/** Micro-step cursor for the cursor/checkpoint layer (phase 145): the current position in the journal. Absent until the first accepted transition records one. */
+	cursor?: Cursor;
+	/** Append-only cursor journal (phase 145): one checkpoint entry per accepted transition and step-store write, plus one branch entry per rework delta. Only ever extended, never rewritten. Absent until the first accepted transition records one. */
+	cursorJournal?: CursorJournal;
 }
 
 /** Current persisted-schema version. Records without it are legacy and migrate to this on first accepted transition. */
@@ -809,6 +820,14 @@ function snapshot(row: PhaseLoopState): PhaseLoopState {
 							{ ...outcome },
 						]),
 					) as PreconditionOutcomeMap,
+				}),
+		...(row.cursor === undefined ? {} : { cursor: { ...row.cursor } }),
+		...(row.cursorJournal === undefined
+			? {}
+			: {
+					cursorJournal: row.cursorJournal.map((entry) =>
+						entry.kind === "checkpoint" ? { ...entry, cursor: { ...entry.cursor } } : { ...entry },
+					),
 				}),
 	};
 }
@@ -1531,6 +1550,53 @@ function pendingStepState(workbookDigest: string, stepId: string): StepState {
 }
 
 /**
+ * Records one micro-step cursor checkpoint on `row` (phase 145): every
+ * accepted transition and every step-store write appends exactly one
+ * checkpoint entry, and `row.cursor` advances to it. The cursor's step
+ * index is the recorded phase count, which only grows (loop-backs append),
+ * so the cursor never moves backwards on its branch.
+ */
+function recordCursorCheckpoint(
+	row: PhaseLoopState,
+	nodeId: string | undefined,
+	step?: string,
+): void {
+	const current = row.cursor ?? initialCursor(row.graphId ?? "");
+	const journal = row.cursorJournal ?? [];
+	let tip = 0;
+	for (const entry of journal) {
+		if (entry.seq > tip) tip = entry.seq;
+	}
+	const next: Cursor = {
+		graphId: row.graphId ?? current.graphId,
+		nodeId: nodeId ?? current.nodeId,
+		stepIndex: row.phaseOrder.length,
+		journalSeq: tip + 1,
+		branchId: current.branchId,
+	};
+	row.cursorJournal = appendCheckpoint(journal, next, step);
+	const entry = row.cursorJournal[row.cursorJournal.length - 1];
+	if (entry?.kind === "checkpoint") row.cursor = entry.cursor;
+}
+
+/**
+ * Opens a cursor branch for one accepted Verify -> Execute rework delta
+ * (phase 145, branch-on-rewind): the branch point is the cursor tip, the
+ * old branch is preserved as reachable history, and the cursor resumes on
+ * the new branch. A row with no journal yet (a legacy record) has no
+ * branch point, so it opens none; its journal starts with the transition
+ * checkpoint that follows.
+ */
+function openCursorBranch(row: PhaseLoopState): void {
+	const journal = row.cursorJournal;
+	const cursor = row.cursor;
+	if (journal === undefined || journal.length === 0 || cursor === undefined) return;
+	const opened = openBranch(journal, cursor.journalSeq, `delta-${row.executeStarts}`);
+	row.cursorJournal = opened.journal;
+	row.cursor = opened.cursor;
+}
+
+/**
  * Re-opens the failed steps of one accepted loop-back in its declared store:
  * each failed step with a recorded state resets to pending (carried steps
  * are never touched, so their evidence stands). Runs post-acceptance only.
@@ -1543,6 +1609,8 @@ function reopenFailedSteps(guard: WorkbookGuardInput, row: PhaseLoopState): void
 	for (const stepId of delta.failedStepIds) {
 		if (store.has(delta.workbookDigest, stepId)) {
 			store.set(delta.workbookDigest, stepId, pendingStepState(delta.workbookDigest, stepId));
+			// Every step-store write records one cursor checkpoint (phase 145).
+			recordCursorCheckpoint(row, undefined, stepId);
 		}
 	}
 }
@@ -1631,6 +1699,9 @@ function applyAttempt(
 					...plan,
 				},
 			];
+			// Branch-on-rewind (phase 145): the delta opens a cursor branch at
+			// the cursor tip; the old branch stays reachable as history.
+			openCursorBranch(row);
 		}
 	}
 	return [];
@@ -1993,6 +2064,8 @@ function transition(
 		preconditionOutcomes?: PreconditionOutcomeMap;
 		/** Workbook digest bound by this transition's guard, when it carries one (schema v3). Stamped first-write-wins on accepted transitions only. */
 		workbookRef?: string;
+		/** Graph node the accepted transition ran for (phase 145): stamped onto the transition's cursor checkpoint. Absent keeps the cursor's node. */
+		cursorNodeId?: string;
 		/**
 		 * Post-acceptance step (side effects live here, never in `apply` or the
 		 * FSM gate): runs once the row was accepted and the FSM gate passed,
@@ -2153,6 +2226,9 @@ function transition(
 			// Post-acceptance side effects (workbook step re-open) run here, after
 			// the FSM gate passed - never inside `apply` or the gate itself.
 			log?.onAccepted?.(row);
+			// One cursor checkpoint per accepted transition (phase 145), after
+			// the step-store writes so its sequence follows theirs.
+			recordCursorCheckpoint(row, log?.cursorNodeId);
 		}
 		return { outcome: { accepted, state: snapshot(row), refusals, refusalCodes }, recorded };
 	};
@@ -2204,6 +2280,7 @@ export function attemptPhase(
 			correlationId: opts?.correlationId,
 			preconditionOutcomes: outcomes,
 			workbookRef: guard?.workbook.digest,
+			cursorNodeId: input.nodeId,
 			fsmGate:
 				input.phase === "Ship"
 					? undefined

@@ -24,6 +24,7 @@ import {
 	type AuditLogEntry,
 	type AuditLogInput,
 } from "./audit-log.ts";
+import { isCursor, isCursorEntry } from "./cursor.ts";
 import { refusalCodeForMessage } from "./gates.ts";
 import {
 	type AttemptDelta,
@@ -236,6 +237,8 @@ const RECORD_KEYS: Record<string, true> = {
 	workbookRef: true,
 	preconditionOutcomes: true,
 	decisionProvenanceByNode: true,
+	cursor: true,
+	cursorJournal: true,
 };
 function isCount(value: unknown): value is number {
 	return typeof value === "number" && Number.isInteger(value) && value >= 0;
@@ -625,6 +628,9 @@ function isPhaseLoopRecord(value: unknown): value is StoredRecord {
 			(Array.isArray(row.auditLog) &&
 				row.auditLog.every(isAuditLogEntry) &&
 				isValidAuditLog(row.auditLog as AuditLogEntry[]))) &&
+		(row.cursor === undefined || isCursor(row.cursor)) &&
+		(row.cursorJournal === undefined ||
+			(Array.isArray(row.cursorJournal) && row.cursorJournal.every(isCursorEntry))) &&
 		isTransitionConsistency(row)
 	);
 }
