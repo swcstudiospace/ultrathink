@@ -8,7 +8,7 @@
  * context (position, dependencies, acceptance criteria) into a single JSON
  * document whose `digest` is a sha256 over its canonical JSON. Same node +
  * same playbook version + same inputs compile to the same digest, so any
- * consumer can verify a cited workbook by digest alone — no trust in the
+ * consumer can verify a cited workbook by digest alone; no trust in the
  * transport. A changed plan compiles a NEW workbook; the new digest supersedes
  * the old one and the chain is recorded via `predecessor`.
  *
@@ -80,7 +80,7 @@ interface WorkbookContext {
  * Bound executable workbook, schema v1 (JSON). `digest` is the sha256 hex
  * over the canonical JSON of `{playbook, node, steps, context}` (plus
  * `predecessor` when set); `id` is the stable node identity
- * `<graphId>/<nodeId>` and survives supersession — the digest is what
+ * `<graphId>/<nodeId>` and survives supersession; the digest is what
  * changes. `predecessor` is the digest of the workbook this one supersedes.
  */
 export interface Workbook {
@@ -175,8 +175,8 @@ export type WorkbookValidationResult =
 
 /**
  * Validates an unknown value against workbook schema v1: shape, per-step
- * checks and evidence slots, digest format and digest match, and — when the
- * allowlists are supplied — that every required skill/tool is known. Never
+ * checks and evidence slots, digest format and digest match, and; when the
+ * allowlists are supplied; that every required skill/tool is known. Never
  * throws; reports all problems found.
  */
 export function validateWorkbook(
@@ -375,7 +375,7 @@ export function compileWorkbook(input: CompileWorkbookInput): Workbook {
  * `wb:<digest>` and returns that handle; `get` retrieves by handle;
  * `listVersions(playbook)` enumerates the distinct versions of one playbook
  * present in the registry. Entries are immutable: re-`put` of the same
- * digest is a no-op and supersession never mutates the predecessor — a
+ * digest is a no-op and supersession never mutates the predecessor; a
  * changed plan is a new entry whose `predecessor` cites the old digest. A
  * persistent Substrate registry must preserve handle derivation, append-only
  * semantics, and version listing; {@link InMemoryWorkbookRegistry} is the
