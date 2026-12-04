@@ -95,7 +95,7 @@ export function appendAuditEntry(
 /**
  * Builds an input from a `GateOutcome`: a refused outcome records its
  * refusals as the (redacted) reason; an accepted one records no reason.
- * `from`/`to`/`event` come from the caller's context — the outcome has
+ * `from`/`to`/`event` come from the caller's context; the outcome has
  * no transition identity of its own.
  */
 export function auditInputFromGateOutcome(
