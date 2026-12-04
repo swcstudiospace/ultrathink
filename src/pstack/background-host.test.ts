@@ -271,3 +271,59 @@ describe("background host", () => {
 		expect(vocab).toHaveLength(7);
 	});
 });
+
+describe("background host replay (E7)", () => {
+	test("resume replay yields stored workbook states and compiled graph", () => {
+		const { host } = harness();
+		const workbookStates: { workbookDigest: string; stepStates: Record<string, string> }[] = [
+			{ workbookDigest: "wb-a", stepStates: { "node-1-test": "check-passed" } },
+			{ workbookDigest: "wb-b", stepStates: {} },
+		];
+		const compiledGraph = { digest: "cg-1", waves: [["node-1"], ["node-2"]], makespan: 3 };
+		host.recordWorkers({
+			runId: "M-12::sess-abc",
+			recordedOutcome: "completed",
+			workbookStates,
+			compiledGraph,
+		});
+		const result = host.replay("M-12::sess-abc");
+		expect(result.status).toBe("completed");
+		expect(result.action).toBe("honored-recorded");
+		expect(result.workbookStates).toEqual(workbookStates);
+		expect(result.compiledGraph).toEqual(compiledGraph);
+	});
+
+	test("record is a defensive copy: later mutation does not leak into the replay", () => {
+		const { host } = harness();
+		const workbookStates = [{ workbookDigest: "wb-a", stepStates: { s1: "open" } }];
+		host.recordWorkers({
+			runId: "M-12::sess-abc",
+			recordedOutcome: "completed",
+			workbookStates,
+		});
+		workbookStates[0]!.stepStates.s1 = "done";
+		expect(host.replay("M-12::sess-abc").workbookStates).toEqual([
+			{ workbookDigest: "wb-a", stepStates: { s1: "open" } },
+		]);
+	});
+
+	test("no record is the cold archaeological start: no artifacts, one instance", () => {
+		const { host, spawns } = harness();
+		const result = host.replay("M-12::sess-abc");
+		expect(result.workbookStates).toBeUndefined();
+		expect(result.compiledGraph).toBeUndefined();
+		expect(spawns()).toBe(1);
+		expect(host.instanceCount("M-12::sess-abc")).toBe(1);
+	});
+
+	test("a record without artifacts replays exactly the current behavior", () => {
+		const { host, spawns } = harness();
+		host.recordWorkers({ runId: "M-12::sess-abc", recordedOutcome: "stopped" });
+		const result = host.replay("M-12::sess-abc");
+		expect(result.status).toBe("stopped");
+		expect(result.action).toBe("honored-recorded");
+		expect(result.workbookStates).toBeUndefined();
+		expect(result.compiledGraph).toBeUndefined();
+		expect(spawns()).toBe(0);
+	});
+});
