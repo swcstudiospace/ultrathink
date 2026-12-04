@@ -913,3 +913,91 @@ export function commitGraphPointer(outDir: string, pointer: GraphPointer): boole
 		return false;
 	}
 }
+/** Evidence `validateExpansionIdempotence` returns for a restore caller deciding whether a cursor node may re-execute. */
+export interface ExpansionIdempotence {
+	valid: boolean;
+	status: "valid" | "stale" | "missing";
+	manifestPath: string;
+	graphId?: string;
+	digest?: string;
+	expectedDigest?: string;
+	detail?: string;
+}
+
+/**
+ * Re-reads the expansion manifest in `outDir` and checks idempotence before a
+ * restore caller re-executes a cursor node: `valid` when the manifest is
+ * present and its pinned graph digest matches `digestOf` (and every listed
+ * file still hashes to its manifest entry), `stale` on a digest/file
+ * mismatch, `missing` when the manifest is absent or unreadable. `digestOf`
+ * is the expected digest string, a `(graphId) => digest|undefined` lookup
+ * (as in the phase loop), or undefined for a manifest-only check. Never throws.
+ */
+export function validateExpansionIdempotence(
+	outDir: string,
+	digestOf?: string | ((graphId: string) => string | undefined),
+): ExpansionIdempotence {
+	const manifestPath = join(outDir, "manifest.json");
+	try {
+		const parsed: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
+		if (!isJsonRecord(parsed) || !isJsonRecord(parsed.graph)) {
+			return { valid: false, status: "missing", manifestPath, detail: "manifest unreadable" };
+		}
+		const graph = parsed.graph;
+		if (typeof graph.id !== "string" || typeof graph.digest !== "string") {
+			return { valid: false, status: "missing", manifestPath, detail: "manifest unreadable" };
+		}
+		const expectedDigest = typeof digestOf === "function" ? digestOf(graph.id) : digestOf;
+		if (expectedDigest !== undefined && graph.digest !== expectedDigest) {
+			return {
+				valid: false,
+				status: "stale",
+				manifestPath,
+				graphId: graph.id,
+				digest: graph.digest,
+				expectedDigest,
+				detail: "graph digest mismatch",
+			};
+		}
+		if (isJsonRecord(parsed.files)) {
+			for (const [relative, expected] of Object.entries(parsed.files)) {
+				if (typeof expected !== "string") continue;
+				let content: string;
+				try {
+					content = readFileSync(join(outDir, relative), "utf8");
+				} catch {
+					return {
+						valid: false,
+						status: "stale",
+						manifestPath,
+						graphId: graph.id,
+						digest: graph.digest,
+						...(expectedDigest === undefined ? {} : { expectedDigest }),
+						detail: `missing expanded file: ${relative}`,
+					};
+				}
+				if (sha256Hex(content) !== expected) {
+					return {
+						valid: false,
+						status: "stale",
+						manifestPath,
+						graphId: graph.id,
+						digest: graph.digest,
+						...(expectedDigest === undefined ? {} : { expectedDigest }),
+						detail: `expanded file digest mismatch: ${relative}`,
+					};
+				}
+			}
+		}
+		return {
+			valid: true,
+			status: "valid",
+			manifestPath,
+			graphId: graph.id,
+			digest: graph.digest,
+			...(expectedDigest === undefined ? {} : { expectedDigest }),
+		};
+	} catch {
+		return { valid: false, status: "missing", manifestPath, detail: "manifest missing" };
+	}
+}

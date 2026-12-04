@@ -584,6 +584,13 @@ export interface RestoreReport {
 	state: PhaseLoopState;
 	/** Reason and time of the checkpoint the stored record holds, when one exists. */
 	checkpoint?: Checkpoint;
+	/**
+	 * Lifecycle of the restored state. Additive and derived only: with a
+	 * `digestOf` lookup this is `resumeLifecycle(record, checkpoint, digestOf)`
+	 * (a stale graph pointer reports `blocked`); without one it is
+	 * `deriveLifecycle(state, checkpoint)`, exactly today's behaviour.
+	 */
+	lifecycle?: PhaseLifecycle;
 }
 
 /**
@@ -816,13 +823,12 @@ function restoreRowInPlace(row: PhaseLoopState, saved: PhaseLoopState): void {
 }
 
 /**
- * Conditionally gated (E1): `open` maps to `blocker_raised`, which is
- * FSM-legal only from EXECUTING/VERIFYING/MERGED-terminal, so it is gated
- * only in those phase-progression states (MERGED makes terminal loops
- * FSM-refuse). An entry legitimately opens from IDLE/PLANNING/READY (e.g. a
- * `human_needed` verification found before Execute) and, with `afterShip`,
- * after completion; those paths have no legal `blocker_raised` and are left
- * ungated rather than refusing legal behaviour. `escalateHtilEntry` has no
+ * Conditionally gated (E1): `open` maps to `blocker_raised`, a self-loop on
+ * every non-terminal progression state (IDLE/PLANNING/READY as well as
+ * EXECUTING/VERIFYING - an open HTIL entry never advances the lifecycle),
+ * so it is gated from every `fsmStateForPhaseRow` state (MERGED-terminal
+ * makes terminal loops FSM-refuse). Only `afterShip` entries, which
+ * legitimately open on a Ship-closed loop, are left ungated. `escalateHtilEntry` has no
  * dedicated FSM event: an open entry puts the loop in BLOCKED, whose closest
  * HTIL event is `hitl_resolved`, used only as a legality probe (the entry
  * stays open); terminal (MERGED) loops FSM-refuse, `afterShip` entries stay
@@ -1719,13 +1725,11 @@ export function open(
 				event: "blocker_raised",
 				state: (row) => {
 					// `afterShip` reconcile entries legitimately open on a
-					// MERGED loop; leave them (and pre-Execute opens, where
-					// `blocker_raised` has no legal source state) ungated.
+					// MERGED loop; leave them ungated. Every other
+					// progression state (IDLE/PLANNING/READY included) has a
+					// legal `blocker_raised` self-loop, so gate on it.
 					if (options.afterShip === true) return undefined;
-					const state = fsmStateForPhaseRow(row);
-					return state === "EXECUTING" || state === "VERIFYING" || state === "MERGED"
-						? state
-						: undefined;
+					return fsmStateForPhaseRow(row);
 				},
 			},
 			strict: opts?.strict,
@@ -2284,26 +2288,42 @@ export function checkpointPhaseLoop(
  * exists. `restored` is false when no readable record exists; `state` is then the empty state a
  * new loop starts from. An unreadable record is set aside and reported as `quarantined`. This
  * never throws for a quarantined record.
+ * The additive `lifecycle` is `resumeLifecycle(record, checkpoint, digestOf)` when a
+ * `digestOf` lookup is supplied (a stale graph pointer reports `blocked`) and
+ * `deriveLifecycle(state, checkpoint)` otherwise.
  */
-export function restorePhaseLoop(store: PhaseLoopStore, runtimeId: string): RestoreReport {
+export function restorePhaseLoop(
+	store: PhaseLoopStore,
+	runtimeId: string,
+	digestOf?: (graphId: string) => string | undefined,
+): RestoreReport {
+	const lifecycleFor = (state: PhaseLoopState, checkpoint?: Checkpoint): PhaseLifecycle =>
+		digestOf !== undefined
+			? resumeLifecycle(state, checkpoint, digestOf)
+			: deriveLifecycle(state, checkpoint);
 	const outcome = store.load(runtimeId);
 	if (outcome.status === "found") {
+		const state = snapshot(outcome.record);
 		return {
 			restored: true,
 			quarantined: false,
-			state: snapshot(outcome.record),
+			state,
 			checkpoint: outcome.record.checkpoint,
+			lifecycle: lifecycleFor(state, outcome.record.checkpoint),
 		};
 	}
 	if (outcome.status === "quarantined") {
+		const state = emptyState(runtimeId);
 		return {
 			restored: false,
 			quarantined: true,
 			quarantinedAs: outcome.quarantinedAs,
-			state: emptyState(runtimeId),
+			state,
+			lifecycle: lifecycleFor(state),
 		};
 	}
-	return { restored: false, quarantined: false, state: emptyState(runtimeId) };
+	const state = emptyState(runtimeId);
+	return { restored: false, quarantined: false, state, lifecycle: lifecycleFor(state) };
 }
 
 /**

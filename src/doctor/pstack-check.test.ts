@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkPstack } from "./pstack-check.ts";
@@ -304,6 +305,49 @@ describe("checkPstack", () => {
 			writeFileSync(join(home, ".config", "ultrathink", "config.json"), "{");
 			const findings = checkPstack(deps(dir));
 			expect(findings.some((finding) => finding.id === "pstack.config-invalid")).toBe(false);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("the workbook section reports each resolved skill path with its digest", () => {
+		const dir = mkdtempSync(join(tmpdir(), "pstack-doctor-workbooks-"));
+		try {
+			const cursorDir = join(dir, "cursor");
+			const root = plantPlugin(cursorDir);
+			const configDir = join(dir, "xdg", "ultrathink");
+			mkdirSync(configDir, { recursive: true });
+			writeFileSync(join(configDir, "config.json"), JSON.stringify({ pstack: { enabled: true } }));
+			const findings = checkPstack(
+				deps(dir, {
+					HOME: join(dir, "home"),
+					XDG_CONFIG_HOME: join(dir, "xdg"),
+					ULTRATHINK_PSTACK_CURSOR_DIR: cursorDir,
+				}),
+			);
+			const workbooks = byId(findings, "pstack.workbooks");
+			expect(workbooks).toMatchObject({
+				level: "ok",
+				title: "required workbooks present and readable",
+			});
+			const architectPath = join(root, "skills", "architect", "SKILL.md");
+			const digest = createHash("sha256").update(readFileSync(architectPath)).digest("hex");
+			expect(workbooks.detail).toContain(`plan/architect: ${architectPath} sha256=${digest}`);
+			expect(workbooks.detail).toContain(join(root, "skills", "how", "SKILL.md"));
+			expect(byId(findings, "pstack.fleet").level).toBe("ok");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("the workbook section is info when the plugin does not resolve", () => {
+		const dir = mkdtempSync(join(tmpdir(), "pstack-doctor-workbooks-off-"));
+		try {
+			const findings = checkPstack(deps(dir));
+			expect(byId(findings, "pstack.workbooks")).toMatchObject({
+				level: "info",
+				title: "required workbooks not verified",
+			});
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

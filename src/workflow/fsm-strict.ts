@@ -71,11 +71,18 @@ const KNOWN_STATES: readonly FsmState[] = [
  * (MERGED/FAILED accept none), so `recordAudit` on a terminal loop is
  * FSM-refused (strict throws; non-strict keeps its own closed-loop refusal
  * first - see `recordAudit` in `phase-loop.ts`).
+ * `blocker_raised` extends §3 the same way `audit_recorded` does: opening an
+ * HTIL entry never advances the lifecycle, so it is a self-loop on every
+ * non-terminal progression state - IDLE/PLANNING/READY (a `human_needed`
+ * verification found before Execute) as well as EXECUTING/VERIFYING.
+ * `phase-loop.ts` `open()` therefore gates pre-Execute opens on
+ * `blocker_raised` too; terminals still accept none, so a non-`afterShip`
+ * open on a closed loop stays FSM-refused.
  */
 const TRANSITIONS: Record<FsmState, readonly FsmEvent[]> = {
-	IDLE: ["graph_validated", "abort"],
-	PLANNING: ["node_done", "abort"],
-	READY: ["node_start", "abort"],
+	IDLE: ["graph_validated", "blocker_raised", "abort"],
+	PLANNING: ["node_done", "blocker_raised", "abort"],
+	READY: ["node_start", "blocker_raised", "abort"],
 	EXECUTING: [
 		"node_done",
 		"state_persisted",

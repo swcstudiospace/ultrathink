@@ -29,6 +29,7 @@ import {
 	type PhaseName,
 	phaseLoopStatus,
 	restorePhaseLoop,
+	setActiveGraphContext,
 	type TransitionOptions,
 } from "../workflow/phase-loop.ts";
 import type { PlanView } from "./view.ts";
@@ -51,6 +52,52 @@ export interface PhasePlan {
 export interface PhaseSession {
 	stateDir: string;
 	sessionId: string;
+	/** Pinned expansion graph id, when the caller has one at session start. */
+	graphId?: string;
+	/** Expansion directory the graph pointer is pinned into. */
+	outDir?: string;
+	/** Graph digest pinned alongside the id; absent pins without a digest check. */
+	graphDigest?: string;
+}
+
+/** Input for {@link wireAmbiguousGraphContext}: a runtime plus, when known, its pinned expansion identity. */
+export interface AmbiguousGraphSessionInput {
+	runtimeId: string;
+	graphId?: string;
+	outDir?: string;
+	graphDigest?: string;
+}
+
+/**
+ * Wires the ambient (ambiguous) graph context for one Omp session: sets it
+ * when a pinned expansion identity (`graphId` + `outDir`) is present, clears
+ * it otherwise: session start sets and session end clears through the
+ * same helper. Never throws; a blank runtime or no graph identity is a no-op
+ * (clearing an unset context changes nothing).
+ */
+export function wireAmbiguousGraphContext(sessionInput: AmbiguousGraphSessionInput): void {
+	try {
+		const runtimeId = sessionInput?.runtimeId;
+		if (typeof runtimeId !== "string" || runtimeId.trim() === "") return;
+		const { graphId, outDir, graphDigest } = sessionInput;
+		if (
+			typeof graphId !== "string" ||
+			graphId.trim() === "" ||
+			typeof outDir !== "string" ||
+			outDir.trim() === "" ||
+			(graphDigest !== undefined && (typeof graphDigest !== "string" || graphDigest.trim() === ""))
+		) {
+			setActiveGraphContext(runtimeId, undefined);
+			return;
+		}
+		setActiveGraphContext(runtimeId, {
+			graphId,
+			outDir,
+			...(graphDigest === undefined ? {} : { graphDigest }),
+		});
+	} catch {
+		// reason: graph context is advisory wiring; a failure must never break session lifecycle
+	}
 }
 
 const NONE: PhaseReport = { kind: "none" };
@@ -302,6 +349,12 @@ export function recordGsdPhase(options: {
  * quarantined one as a notice naming its copy. No record means nothing to report and nothing is locked.
  */
 export function restoreSessionPhases(session: PhaseSession): PhaseReport {
+	wireAmbiguousGraphContext({
+		runtimeId: session.sessionId,
+		graphId: session.graphId,
+		outDir: session.outDir,
+		graphDigest: session.graphDigest,
+	});
 	const dir = join(session.stateDir, "phase-loop");
 	if (session.sessionId === "" || !existsSync(dir)) return NONE;
 	return underPhaseLock(dir, (): PhaseReport => {
@@ -343,15 +396,17 @@ function checkpointSessionPhases(
 	session: PhaseSession & { at: string },
 	reason: CheckpointReason,
 ): PhaseReport {
-	const dir = join(session.stateDir, "phase-loop");
-	if (session.sessionId === "" || !existsSync(dir)) return NONE;
 	try {
+		const dir = join(session.stateDir, "phase-loop");
+		if (session.sessionId === "" || !existsSync(dir)) return NONE;
 		const store = fileStore(dir);
 		if (store.load(session.sessionId).status === "absent") return NONE;
 		checkpointPhaseLoop(store, session.sessionId, reason, session.at);
 		return NONE;
 	} catch (error) {
 		return { kind: "notice", text: failureText(error) };
+	} finally {
+		wireAmbiguousGraphContext({ runtimeId: session.sessionId });
 	}
 }
 

@@ -461,6 +461,7 @@ describe("phase loop persistence and close gates (LIFE-01, LIFE-02, LIFE-04, LIF
 				operatorConfirmations: 0,
 				humanItems: [],
 			},
+			lifecycle: "ready",
 		});
 	});
 
@@ -2883,7 +2884,8 @@ describe("strict FSM gate wiring (Wave C)", () => {
 		).toThrow(InvalidTransitionError);
 
 		// Legal opens keep their prior outcome: gated from Verify (VERIFYING)
-		// and ungated before Execute (no legal `blocker_raised` source state).
+		// and gated before Execute too (`blocker_raised` self-loops on
+		// IDLE/PLANNING/READY, so pre-Execute opens pass the FSM gate).
 		through("fsm-legal-open", "Discuss");
 		through("fsm-legal-open", "Plan");
 		through("fsm-legal-open", "Execute");
@@ -3213,5 +3215,75 @@ describe("strict FSM gate wiring (Wave C)", () => {
 		// Existing fields are unchanged in shape.
 		expect(legacyStatus.transitionMetrics).toEqual({ attempts: 0, accepted: 0, refused: 0 });
 		expect(legacyStatus.recentTransitions).toEqual([]);
+	});
+
+	test("open on pre-Execute progression states passes the blocker_raised gate, including strict", () => {
+		const idle = open(
+			"fsm-open-idle",
+			{ id: "h-idle", owner: "alice" },
+			undefined,
+			{},
+			{ at: AT, strict: true },
+		);
+		expect(idle.accepted).toBe(true);
+		expect(idle.state.phaseOrder).toEqual([]);
+		through("fsm-open-planning", "Discuss");
+		const planning = open(
+			"fsm-open-planning",
+			{ id: "h-planning", owner: "alice" },
+			undefined,
+			{},
+			{ at: AT, strict: true },
+		);
+		expect(planning.accepted).toBe(true);
+		expect(planning.state.phaseOrder).toEqual(["Discuss"]);
+		through("fsm-open-ready", "Discuss");
+		through("fsm-open-ready", "Plan");
+		const ready = open(
+			"fsm-open-ready",
+			{ id: "h-ready", owner: "alice" },
+			undefined,
+			{},
+			{ at: AT, strict: true },
+		);
+		expect(ready.accepted).toBe(true);
+		expect(ready.state.phaseOrder).toEqual(["Discuss", "Plan"]);
+	});
+
+	test("restorePhaseLoop with a digest lookup reports blocked on a stale pointer, derived on a fresh one, and unchanged without a lookup", () => {
+		const record: PhaseLoopRecord = {
+			runtimeId: "claude",
+			phaseOrder: ["Discuss"],
+			executeStarts: 0,
+			shipStarts: 0,
+			operatorConfirmations: 0,
+			humanItems: [],
+			transitions: [
+				{
+					at: AT,
+					from: "ready",
+					event: "attempt(Discuss)",
+					to: "discussing",
+					accepted: true,
+					refusals: [],
+					graphPtr: { graphId: "g1", loopSeq: 1, at: AT, graphDigest: "abc123" },
+				},
+			],
+		};
+		const store: PhaseLoopStore = {
+			load: () => ({ status: "found", record }),
+			save: () => {
+				// reason: fixture is load-only; restore never saves
+			},
+		};
+		const stale = restorePhaseLoop(store, "claude", () => "def456");
+		expect(stale.restored).toBe(true);
+		expect(stale.lifecycle).toBe("blocked");
+		const fresh = restorePhaseLoop(store, "claude", () => "abc123");
+		expect(fresh.lifecycle).toBe("discussing");
+		const noLookup = restorePhaseLoop(store, "claude");
+		expect(noLookup.lifecycle).toBe("discussing");
+		expect(noLookup.state).toEqual(fresh.state);
+		expect(deriveLifecycle(noLookup.state, noLookup.checkpoint)).toBe("discussing");
 	});
 });

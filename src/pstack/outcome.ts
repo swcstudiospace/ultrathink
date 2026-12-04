@@ -12,6 +12,8 @@
  * `ULTRATHINK_PSTACK_STRICT=1`, `pstack.strict`, `--pstack-required`).
  */
 import { redactSecrets } from "../redact.ts";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import {
 	playbookForStage,
 	renderSubagentRoster,
@@ -67,6 +69,19 @@ export type DispatchUnitOutcome = "landed" | "blocked" | "failed";
 export interface WorkbookRef {
 	kind: "frame" | "skill" | "playbook" | "principle";
 	path: string;
+	/** sha256 hex of the file bytes, recorded when the workbook is verified readable (see {@link workbookDigest}). Absent on unverified/blocked entries. */
+	digest?: string;
+}
+
+/**
+ * sha256 hex digest over a workbook file's bytes. The single digest helper:
+ * the dispatcher verifies readability and records this digest on the dispatch
+ * record, and the doctor workbook section reports the identical digest, never
+ * a second implementation. Throws when the file cannot be read; callers turn
+ * that into a fail-closed blocked outcome (or a doctor finding).
+ */
+export function workbookDigest(path: string): string {
+	return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
 /** A wave unit's outcome in a {@link PhaseDispatchRecord} (contract `units[]`). */

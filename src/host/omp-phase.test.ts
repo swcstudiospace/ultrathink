@@ -17,14 +17,22 @@ import { UPLIFT } from "../test.helpers.ts";
 import { processIdentity } from "../swarm/lane.ts";
 import { TEST_STATE_DIR_PREFIX } from "../test.state-dir.ts";
 import { InvalidTransitionError } from "../workflow/fsm-strict.ts";
-import { attemptPhase, confirmShip, open, recordAudit } from "../workflow/phase-loop.ts";
+import {
+	attemptPhase,
+	confirmShip,
+	open,
+	recordAudit,
+	resetPhaseLoopStateForTests,
+} from "../workflow/phase-loop.ts";
 import { fileStore } from "../workflow/phase-loop-store.ts";
 import type { OmpPlan, OmpPlanRequest } from "./omp.ts";
 import {
 	killSessionPhases,
 	openHtilEntries,
+	pauseSessionPhases,
 	recordGsdPhase,
 	restoreSessionPhases,
+	wireAmbiguousGraphContext,
 } from "./omp-phase.ts";
 import { flush, setup } from "./omp-test.helpers.ts";
 import type { PlanView } from "./view.ts";
@@ -618,5 +626,62 @@ describe("restoreSessionPhases signals", () => {
 		expect(report.status?.signals.overdue).toHaveLength(1);
 		// The enrichment is read-only: the stored record is byte-identical afterwards.
 		expect(readFileSync(recordPath(root), "utf8")).toBe(before);
+	});
+
+	describe("wireAmbiguousGraphContext lifecycle", () => {
+		test("session start sets the ambient graph context and session end clears it", () => {
+			resetPhaseLoopStateForTests();
+			const root = newRoot();
+			const expDir = newRoot();
+			const gate = { completeUpliftCount: 1, unansweredBlockingClarifications: 0 };
+			try {
+				writeFileSync(
+					join(expDir, "manifest.json"),
+					JSON.stringify({ files: {}, graph: { digest: "d1", id: "g1" } }),
+				);
+				openLoop(root);
+				restoreSessionPhases({
+					stateDir: root,
+					sessionId: SESSION,
+					graphId: "g1",
+					outDir: expDir,
+					graphDigest: "d1",
+				});
+				const planned = attemptPhase(
+					SESSION,
+					{ phase: "Plan", ...gate },
+					() => true,
+					fileStore(join(root, "phase-loop")),
+				);
+				expect(planned.accepted).toBe(true);
+				expect(planned.state.graphId).toBe("g1");
+				pauseSessionPhases({ stateDir: root, sessionId: SESSION, at: KILL_AT });
+				const executed = attemptPhase(
+					SESSION,
+					{ phase: "Execute", ...gate, verificationCommand: "bun test" },
+					() => true,
+					fileStore(join(root, "phase-loop")),
+				);
+				expect(executed.accepted).toBe(true);
+				const last = executed.state.transitions?.[executed.state.transitions.length - 1];
+				expect(last?.graphPtr).toBeUndefined();
+			} finally {
+				wireAmbiguousGraphContext({ runtimeId: SESSION });
+				resetPhaseLoopStateForTests();
+			}
+		});
+
+		test("no graph identity is a no-op and never throws", () => {
+			resetPhaseLoopStateForTests();
+			try {
+				expect(() => wireAmbiguousGraphContext({ runtimeId: SESSION })).not.toThrow();
+				expect(() => wireAmbiguousGraphContext({ runtimeId: "" })).not.toThrow();
+				expect(() =>
+					wireAmbiguousGraphContext({ runtimeId: SESSION, graphId: "g1" }),
+				).not.toThrow();
+			} finally {
+				resetPhaseLoopStateForTests();
+			}
+		});
 	});
 });

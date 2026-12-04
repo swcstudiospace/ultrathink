@@ -118,6 +118,8 @@ import type { ClaudeCompleter } from "./complete.ts";
 import { isChildInvocation } from "./complete.ts";
 import { formatPlanSkipNotice, formatPromptContext, formatSummary } from "./output.ts";
 import { renderSubagentRoster, resolveSubagentFleet } from "../pstack/subagents.ts";
+import { dispatchPhasePlaybook, type DispatchPhasePlaybookInput } from "../pstack/dispatcher.ts";
+import type { PhaseDispatchRecord, PhaseType } from "../pstack/outcome.ts";
 import { JEV_PLAN_SKIP, planGate } from "./plan-gate.ts";
 import { shipApplies } from "../ship/policy.ts";
 import {
@@ -299,6 +301,10 @@ export interface HookDeps {
 	pendingForceStopSeam?: ForceStopSeam;
 	/** Session kind the injection channel targets. Defaults to `"managed"`. */
 	pendingSessionKind?: InjectionSessionKind;
+	/** Test seam for the pstack phase-playbook dispatch gating the fleet roster; defaults to `dispatchPhasePlaybook`. */
+	dispatchPhasePlaybook?: (input: DispatchPhasePlaybookInput) => PhaseDispatchRecord;
+	/** Current phase/unit the roster dispatch runs for; derived from the skill/graph when absent. */
+	pstackPhase?: { phaseType: PhaseType; unit: string };
 }
 
 export interface PromptSubmitResult {
@@ -1276,24 +1282,71 @@ function partialGraphOf(error: unknown): ThoughtGraph | undefined {
 	return isThoughtGraph(carrier.graph) ? carrier.graph : undefined;
 }
 
+/** The current phase type for roster dispatch: the invoked skill's GSD phase, defaulting to execute. */
+function phaseTypeForSkill(skillName: string | undefined): PhaseType {
+	const name = skillName ?? "";
+	if (/discuss/.test(name)) return "discuss";
+	if (/plan|spec|ultraplan/.test(name)) return "plan";
+	if (/verify|review|audit/.test(name)) return "review";
+	return "execute";
+}
+
 /**
- * The `## PSTACK subagent fleet` roster for this prompt, rendered from the resolved pstack bridge config. Fail-open:
- * any failure (bridge disabled or unresolvable, a throwing resolution) yields no roster, byte-identical to a hook
- * without the bridge.
+ * The `## PSTACK subagent fleet` roster for this prompt, rendered from the resolved pstack bridge config. Before the
+ * roster render, `dispatchPhasePlaybook` runs for the current phase/unit with the same inputs the roster uses
+ * (`enabled`/`homeDir`/`cursorDir`/`mapping`/forced-off). A blocked record renders its reason alongside the roster
+ * (fail-closed, never silent); an allowed record renders as today. Never throws: an infrastructure error in the
+ * dispatch fails open with a fallback notice beside the roster. A disabled/forced-off bridge renders nothing, as before.
  */
-function pstackRosterFor(config: UltrathinkConfig): string | undefined {
+function pstackRosterFor(
+	config: UltrathinkConfig,
+	opts?: {
+		phaseType?: PhaseType;
+		unit?: string;
+		planContext?: string;
+		dispatch?: (input: DispatchPhasePlaybookInput) => PhaseDispatchRecord;
+	},
+): string | undefined {
+	const homeDir = process.env.HOME?.trim() || homedir();
+	const forcedOff = process.env.ULTRATHINK_PSTACK === "0";
+	let roster: string | undefined;
 	try {
 		const fleet = resolveSubagentFleet({
 			enabled: config.pstack.enabled,
 			cursorDir: config.pstack.cursorDir,
-			homeDir: process.env.HOME?.trim() || homedir(),
+			homeDir,
 			mapping: config.pstack.mapping,
-			forcedOff: process.env.ULTRATHINK_PSTACK === "0",
+			forcedOff,
 		});
-		return renderSubagentRoster(fleet, config.pstack.contextCapChars ?? 4000) ?? undefined;
+		roster = renderSubagentRoster(fleet, config.pstack.contextCapChars ?? 4000) ?? undefined;
 	} catch {
-		return undefined;
+		roster = undefined;
 	}
+	if (!config.pstack.enabled || forcedOff) return roster;
+	let suffix = "";
+	try {
+		const record = (opts?.dispatch ?? dispatchPhasePlaybook)({
+			phaseType: opts?.phaseType ?? "execute",
+			unit: opts?.unit ?? "unit-1",
+			planContext: opts?.planContext ?? roster ?? "",
+			enabled: config.pstack.enabled,
+			homeDir,
+			cursorDir: config.pstack.cursorDir,
+			mapping: config.pstack.mapping,
+			forcedOff,
+			configStrict: config.pstack.strict,
+		});
+		const blockedUnit = record.units.find((unit) => unit.outcome === "blocked");
+		if (record.state === "blocked" || blockedUnit) {
+			const reason = blockedUnit?.detail ?? record.reason;
+			suffix = `\n\nPSTACK dispatch blocked: ${reason}`;
+		}
+	} catch {
+		// reason: fail-open: a dispatch infrastructure error must not block planning; the roster still renders
+		suffix = "\n\nPSTACK dispatch check unavailable; roster rendered without dispatch gate.";
+	}
+	if (!roster && !suffix) return undefined;
+	return `${roster ?? ""}${suffix}`;
 }
 
 export async function runPromptSubmit(
@@ -2395,7 +2448,12 @@ export async function runPromptSubmit(
 		const recalledSuffix =
 			recallItems.length === 0 ? "" : `\n\n${[RECALL_HEADER, ...recallItems].join("\n")}`;
 		// The pstack subagent fleet roster (undefined when the bridge is off or unresolvable).
-		const pstackRoster = pstackRosterFor(deps.config);
+		const pstackRoster = pstackRosterFor(deps.config, {
+			phaseType: deps.pstackPhase?.phaseType ?? phaseTypeForSkill(skill?.name),
+			unit: deps.pstackPhase?.unit ?? graph?.nodes[0]?.id ?? "unit-1",
+			planContext: result.xml,
+			dispatch: deps.dispatchPhasePlaybook,
+		});
 		const output: HookOutput = {
 			hookSpecificOutput: {
 				hookEventName: "UserPromptSubmit",

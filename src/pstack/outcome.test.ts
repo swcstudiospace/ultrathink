@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PLAYBOOK_ROUTES, playbookForStage } from "./subagents.ts";
@@ -11,6 +12,7 @@ import {
 	fleetStateFor,
 	redactReason,
 	resolveFleetOutcome,
+	workbookDigest,
 	resolveStrictFlag,
 	type PhaseType,
 } from "./outcome.ts";
@@ -385,5 +387,21 @@ describe("dispatchPhasePlaybook", () => {
 		expect(record.taskId).toBe("T3b18-be");
 		expect(record.createdAt).toBe("2026-11-23T10:00:42.000Z");
 		expect(record.units[0]?.unit).toBe("unit-1");
+	});
+});
+describe("workbookDigest", () => {
+	test("returns the sha256 hex of the file bytes and throws on unreadable files", () => {
+		const dir = mkdtempSync(join(tmpdir(), "wb-digest-"));
+		try {
+			const path = join(dir, "SKILL.md");
+			writeFileSync(path, "# how\n");
+			const digest = workbookDigest(path);
+			expect(digest).toMatch(/^[0-9a-f]{64}$/);
+			expect(digest).toBe(createHash("sha256").update(readFileSync(path)).digest("hex"));
+			expect(() => workbookDigest(join(dir, "absent.md"))).toThrow();
+			expect(() => workbookDigest(dir)).toThrow();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

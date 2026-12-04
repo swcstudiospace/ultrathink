@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_MAPPING, resolvePstack, skillPath, type PstackStage } from "../cursor/pstack.ts";
 import { resolveSubagentFleet } from "../pstack/subagents.ts";
+import { workbookDigest } from "../pstack/outcome.ts";
 import { defaultConfig } from "../config.ts";
 import type { DoctorDeps, Finding } from "./types.ts";
 import { isRecord, readJson } from "../shared.ts";
@@ -286,6 +287,13 @@ export function checkPstack(deps: DoctorDeps): Finding[] {
 			title: "per-stage skills not resolved",
 			detail: planned,
 		});
+		findings.push({
+			id: "pstack.workbooks",
+			section: "pstack",
+			level: "info",
+			title: "required workbooks not verified",
+			detail: "no resolved workbook paths (plugin not resolved)",
+		});
 	} else {
 		findings.push({
 			id: "pstack.plugin",
@@ -320,6 +328,41 @@ export function checkPstack(deps: DoctorDeps): Finding[] {
 			...(missing.length > 0 && decision.enabled
 				? {
 						fix: "Fix pstack.mapping or reinstall the pstack plugin. The hook skips a missing skill and still injects the rest.",
+					}
+				: {}),
+		});
+		const workbookLines: string[] = [];
+		const workbookProblems: string[] = [];
+		for (const stage of STAGES) {
+			for (const name of namesFor(stage, decision.mapping)) {
+				const found = skillPath(resolved, name);
+				if (!("path" in found)) {
+					workbookLines.push(`${stage}/${name}: missing`);
+					workbookProblems.push(`${stage}/${name}`);
+					continue;
+				}
+				try {
+					workbookLines.push(
+						`${stage}/${name}: ${found.path} sha256=${workbookDigest(found.path)}`,
+					);
+				} catch {
+					workbookLines.push(`${stage}/${name}: ${found.path} unreadable`);
+					workbookProblems.push(`${stage}/${name}`);
+				}
+			}
+		}
+		findings.push({
+			id: "pstack.workbooks",
+			section: "pstack",
+			level: workbookProblems.length > 0 ? (decision.enabled ? "warn" : "info") : "ok",
+			title:
+				workbookProblems.length > 0
+					? `required workbooks unreadable or missing: ${workbookProblems.join(", ")}`
+					: "required workbooks present and readable",
+			detail: workbookLines.join("\n") || "(none)",
+			...(workbookProblems.length > 0 && decision.enabled
+				? {
+						fix: "Reinstall the pstack plugin so every mapped skill workbook is present and readable.",
 					}
 				: {}),
 		});

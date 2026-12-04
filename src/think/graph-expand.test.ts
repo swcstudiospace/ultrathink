@@ -19,6 +19,7 @@ import {
 	isInvalidTransitionError,
 	parseGraphXml,
 	sha256Hex,
+	validateExpansionIdempotence,
 	type ExpandSuccess,
 } from "./graph-expand.ts";
 
@@ -461,5 +462,42 @@ describe("commitGraphPointer", () => {
 		expect(readFileSync(join(full, "manifest.json"), "utf8")).toBe(before);
 		rmSync(dir, { recursive: true, force: true });
 		rmSync(full, { recursive: true, force: true });
+	});
+
+	describe("validateExpansionIdempotence", () => {
+		test("valid: manifest present and digest matches", () => {
+			const { dir, result } = expandOnce(VALID_XML);
+			const evidence = validateExpansionIdempotence(dir, result.digest);
+			expect(evidence.valid).toBe(true);
+			expect(evidence.status).toBe("valid");
+			expect(evidence.manifestPath).toBe(join(dir, "manifest.json"));
+			expect(evidence.graphId).toBe("gsd-n6-18-plugin-connection");
+			expect(evidence.digest).toBe(result.digest);
+			expect(
+				validateExpansionIdempotence(dir, (id) =>
+					id === "gsd-n6-18-plugin-connection" ? result.digest : undefined,
+				).valid,
+			).toBe(true);
+			rmSync(dir, { recursive: true, force: true });
+		});
+
+		test("stale: digest mismatch", () => {
+			const { dir } = expandOnce(VALID_XML);
+			const evidence = validateExpansionIdempotence(dir, "def456");
+			expect(evidence.valid).toBe(false);
+			expect(evidence.status).toBe("stale");
+			expect(evidence.manifestPath).toBe(join(dir, "manifest.json"));
+			expect(evidence.expectedDigest).toBe("def456");
+			rmSync(dir, { recursive: true, force: true });
+		});
+
+		test("missing: no manifest", () => {
+			const dir = mkdtempSync(join(tmpdir(), "graph-expand-"));
+			const evidence = validateExpansionIdempotence(dir, "anything");
+			expect(evidence.valid).toBe(false);
+			expect(evidence.status).toBe("missing");
+			expect(evidence.manifestPath).toBe(join(dir, "manifest.json"));
+			rmSync(dir, { recursive: true, force: true });
+		});
 	});
 });
