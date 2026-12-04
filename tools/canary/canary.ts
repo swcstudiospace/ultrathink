@@ -17,7 +17,7 @@
  *  - gate: `evaluateWorkbook` (gate-intake) over the ingested evidence.
  *  - delta-rework: `planAttemptDelta` (workflow/phase-loop.ts Rework
  *    Delta) naming carried vs reopened steps.
- *  - ship: marked `stub-notary` — labelled only, `executed: false`. No
+ *  - ship: marked `stub-notary`, labelled only, `executed: false`. No
  *    foreign-tree edit and no notary call happen here; the label is the
  *    whole ship step so CI can prove the chain shape without touching
  *    any tree outside this repo.
@@ -198,7 +198,7 @@ export function runCanary(fixtureRun: CanaryFixtureRun): CanaryReport {
 	const delta = planAttemptDelta(workbook, store);
 	const link = delta.failedStepIds[0] ?? plantedStepId;
 
-	// ship link: labelled stub only — no foreign-tree edit, no notary call.
+	// ship link: labelled stub only, no foreign-tree edit, no notary call.
 	return {
 		link,
 		verdict: "rework",
