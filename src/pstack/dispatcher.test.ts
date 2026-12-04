@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -422,6 +423,13 @@ describe("workbook enforcement (fail-closed on missing required workbook)", () =
 		return { dir, workbooks };
 	}
 
+	function expectedDigests(workbooks: WorkbookRef[]): WorkbookRef[] {
+		return workbooks.map((w) => ({
+			...w,
+			digest: createHash("sha256").update(readFileSync(w.path)).digest("hex"),
+		}));
+	}
+
 	test("complete workbooks are recorded per unit and in summaryLine", () => {
 		const { dir, workbooks } = mkWorkbooks();
 		try {
@@ -436,7 +444,7 @@ describe("workbook enforcement (fail-closed on missing required workbook)", () =
 			const record = dispatchPhasePlaybook(input);
 			expect(record.state).toBe("ok");
 			expect(record.units[0]?.outcome).toBe("landed");
-			expect(record.units[0]?.workbooks).toEqual(workbooks);
+			expect(record.units[0]?.workbooks).toEqual(expectedDigests(workbooks));
 			for (const wb of workbooks) {
 				expect(record.summaryLine).toContain(`${wb.kind}:${wb.path}`);
 			}
@@ -505,7 +513,7 @@ describe("workbook enforcement (fail-closed on missing required workbook)", () =
 			});
 			const roundTripped = JSON.parse(JSON.stringify(record)) as typeof record;
 			expect(roundTripped).toEqual(record);
-			expect(roundTripped.units[0]?.workbooks).toEqual(workbooks);
+			expect(roundTripped.units[0]?.workbooks).toEqual(expectedDigests(workbooks));
 			expect(roundTripped.summaryLine).toBe(record.summaryLine);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
@@ -527,6 +535,32 @@ describe("workbook enforcement (fail-closed on missing required workbook)", () =
 			expect(record.state).toBe("blocked");
 			expect(record.units[0]?.outcome).toBe("blocked");
 			expect(record.reason).toContain(missing);
+			expect(shouldAdvancePhase(record)).toBe(false);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("unreadable workbook (a directory) blocks fail-closed naming the path", () => {
+		const { dir, workbooks } = mkWorkbooks();
+		try {
+			const unreadablePath = join(dir, "unreadable-dir");
+			mkdirSync(unreadablePath);
+			const record = dispatchPhasePlaybook({
+				phaseType: "execute",
+				unit: "unit-1",
+				planContext: "PLAN",
+				enabled: true,
+				homeDir: fullDir,
+				workbooks: [...workbooks, { kind: "skill", path: unreadablePath }],
+			});
+			expect(record.state).toBe("blocked");
+			expect(record.reason).toContain(unreadablePath);
+			expect(record.reason).toContain("unreadable workbook");
+			expect(record.reason).toContain("kind=skill");
+			expect(record.reason).toContain("0 improvised steps");
+			expect(record.units[0]?.outcome).toBe("blocked");
+			expect(record.units[0]?.detail).toContain(unreadablePath);
 			expect(shouldAdvancePhase(record)).toBe(false);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });

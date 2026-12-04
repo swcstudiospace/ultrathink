@@ -213,4 +213,20 @@ describe("fsm-strict", () => {
 			expect(() => assertTransition(state, "audit_recorded")).toThrow(InvalidTransitionError);
 		}
 	});
+
+	test("blocker_raised: legal self-loop from IDLE/PLANNING/READY and EXECUTING/VERIFYING; terminals stay empty", () => {
+		for (const state of ["IDLE", "PLANNING", "READY", "EXECUTING", "VERIFYING"] as const) {
+			expect(nextEvents(state)).toContain("blocker_raised");
+			expect(() => assertTransition(state, "blocker_raised")).not.toThrow();
+			expect(gateTransition(carrier(), state, "blocker_raised").accepted).toBe(true);
+			expect(gateTransition(carrier(), state, "blocker_raised", { strict: false }).accepted).toBe(
+				true,
+			);
+		}
+		for (const state of ["MERGED", "FAILED"] as const) {
+			expect(nextEvents(state)).toEqual([]);
+			expect(isTerminal(state)).toBe(true);
+			expect(() => assertTransition(state, "blocker_raised")).toThrow(InvalidTransitionError);
+		}
+	});
 });

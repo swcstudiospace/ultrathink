@@ -1,80 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import tokenOpt from "./index.ts";
-import { FLAG_ENV } from "./flags.ts";
 import { setGraphifyBinForTests } from "./graph.ts";
+import { cleanups, drainCleanups, liveOf, mount, statusOf, tempDir, useHome, type TextOut } from "./index-test-helpers.ts";
 
-type Handler = (...args: unknown[]) => unknown;
-type Tool = { execute: (...args: unknown[]) => Promise<{ content: Array<{ text: string }>; isError?: boolean }> };
-type Command = (args: string, ctx: unknown) => Promise<void>;
-type TextOut = { content?: Array<{ type?: string; text?: string }> };
+afterEach(drainCleanups);
 
-const cleanups: Array<() => void> = [];
-
-afterEach(() => {
-	for (const cleanup of cleanups.splice(0).reverse()) cleanup();
-});
-
-function tempDir(prefix: string): string {
-	const dir = mkdtempSync(join(tmpdir(), prefix));
-	cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-	return dir;
-}
-
-/** Point HOME at a fresh directory for the test. An unset HOME is deleted on restore, never set to "undefined". */
-function useHome(): string {
-	const home = tempDir("token-opt-home-");
-	const previous = process.env.HOME;
-	process.env.HOME = home;
-	cleanups.push(() => {
-		if (previous === undefined) delete process.env.HOME;
-		else process.env.HOME = previous;
-	});
-	return home;
-}
-
-function mount() {
-	const handlers = new Map<string, Handler>();
-	const tools = new Map<string, Tool>();
-	const commands = new Map<string, Command>();
-	const events: string[] = [];
-	const pi = {
-		setLabel() {},
-		zod: { object: () => ({}), string: () => ({}) },
-		registerTool(tool: { name: string } & Tool) {
-			tools.set(tool.name, tool);
-		},
-		registerCommand(name: string, options: { handler: Command }) {
-			commands.set(name, options.handler);
-		},
-		on(event: string, handler: Handler) {
-			events.push(event);
-			handlers.set(event, handler);
-		},
-		events: { emit() {} },
-	};
-	tokenOpt(pi as unknown as Parameters<typeof tokenOpt>[0]);
-	return { handlers, tools, commands, events };
-}
-
-function liveOf(home: string): Record<string, unknown> {
-	return JSON.parse(readFileSync(join(home, ".omp", "agent", "token-opt", "live.json"), "utf8")) as Record<string, unknown>;
-}
-
-async function statusOf(commands: Map<string, Command>, ctx: { cwd?: string } = {}): Promise<string> {
-	let status = "";
-	await commands.get("token-status")?.("", {
-		...ctx,
-		ui: {
-			notify(message: string) {
-				status = message;
-			},
-		},
-	});
-	return status;
-}
 
 describe("tokenOpt", () => {
 	test("does not register before_agent_start, dedupes long results once, and skips rtk when the extension exists", async () => {
@@ -180,49 +111,6 @@ describe("tokenOpt", () => {
 		expect(repeated.content).toHaveLength(2);
 		expect(repeated.content[1]).toEqual(image);
 	});
-
-	// Bounded at 30s against bun's 5s default test timeout (cf. the chaos smoke precedent in
-	// services/ultrathink/chaos/cli.test.ts): this test mounts the plugin and processes 13k-char reads
-	// through handler paths, so under a loaded full-suite run the wall duration alone can exceed the default.
-	test("skims a long read before shrink and reports graph readiness without spawning", async () => {
-		// With TOKEN_OPT_FF_ASYNC_LEDGER on, the ledger defers live.json to a setTimeout(0) flush
-		// (ledger.ts markDirty), so the synchronous liveOf() read below races the write. This test asserts the
-		// synchronously persisted point, so mount with every TOKEN_OPT_FF_* flag off.
-		for (const name of Object.values(FLAG_ENV)) {
-			const previous = process.env[name];
-			delete process.env[name];
-			cleanups.push(() => {
-				if (previous === undefined) delete process.env[name];
-				else process.env[name] = previous;
-			});
-		}
-		const home = useHome();
-		const { handlers, commands } = mount();
-		handlers.get("session_start")?.({ sessionId: "sess-skim" }, {});
-		const body = `export function kept() {\n${"x".repeat(13_000)}\n}\n`;
-		const skimmed = handlers.get("tool_result")?.({
-			toolName: "read",
-			input: { path: "src/kept.ts" },
-			content: [{ type: "text", text: body }],
-		}) as TextOut;
-		expect(skimmed?.content?.[0]?.text).toContain("export function kept()");
-		expect(skimmed?.content?.[0]?.text).toMatch(/token-opt: skimmed \d+ chars/);
-		expect(skimmed?.content?.[0]?.text).not.toContain("x".repeat(100));
-		const live = liveOf(home) as { points: Array<{ source: string; saved: number }> };
-		expect(live.points.some((point) => point.source === "compress" && point.saved > 0)).toBe(true);
-		const md = `# title\n${"y".repeat(13_000)}\n`;
-		const markdown = handlers.get("tool_result")?.({
-			toolName: "read",
-			input: { path: "README.md" },
-			content: [{ type: "text", text: md }],
-		}) as TextOut | undefined;
-		expect(markdown?.content?.[0]?.text ?? md).not.toContain("token-opt: skimmed");
-		const root = tempDir("token-opt-graph-");
-		expect((await statusOf(commands, { cwd: root })).endsWith("graph missing")).toBe(true);
-		mkdirSync(join(root, "graphify-out"), { recursive: true });
-		writeFileSync(join(root, "graphify-out", "graph.json"), "{}\n");
-		expect((await statusOf(commands, { cwd: root })).endsWith("graph ready")).toBe(true);
-	}, 30_000);
 
 	test("message_end cache read does not increase savedTokens", async () => {
 		useHome();

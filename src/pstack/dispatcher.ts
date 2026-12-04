@@ -19,6 +19,7 @@ import {
 	redactReason,
 	resolveFleetOutcome,
 	resolveStrictFlag,
+	workbookDigest,
 	type DispatchUnit,
 	type DispatchUnitOutcome,
 	type FleetFallback,
@@ -46,7 +47,7 @@ export interface DispatchPhasePlaybookInput {
 	argv?: readonly string[];
 	rosterCap?: number;
 	unitOutcome?: DispatchUnitOutcome;
-	/** Required workbook files for this unit; every path must exist or the unit blocks fail-closed. */
+	/** Required workbook files for this unit; every path must exist and be readable (its sha256 digest is recorded) or the unit blocks fail-closed. */
 	workbooks?: readonly WorkbookRef[];
 	correlationId?: string;
 	taskId?: string;
@@ -54,7 +55,13 @@ export interface DispatchPhasePlaybookInput {
 }
 
 function cloneWorkbooks(workbooks: readonly WorkbookRef[] | undefined): WorkbookRef[] | undefined {
-	return workbooks ? workbooks.map((w) => ({ kind: w.kind, path: w.path })) : undefined;
+	return workbooks
+		? workbooks.map((w) => ({
+				kind: w.kind,
+				path: w.path,
+				...(w.digest ? { digest: w.digest } : {}),
+			}))
+		: undefined;
 }
 
 function workbooksToken(workbooks: readonly WorkbookRef[] | undefined): string {
@@ -130,8 +137,8 @@ function summaryLineFor(input: {
  * Dispatches one wave unit to the routed playbook. Gates, in order:
  * 1. No phase PLAN context (blank `planContext`) → `blocked`, 0 units run,
  *    regardless of the fleet (AC-46).
- * 2. Any required workbook file absent → `blocked` fail-closed with the
- *    absent path named; 0 improvised steps (mirrors the missing-playbook
+ * 2. Any required workbook file absent or unreadable → `blocked` fail-closed with
+ *    offending path named; 0 improvised steps (mirrors the missing-playbook
  *    rule, AC-48), before any fleet fallback can run the unit vanilla.
  * 3. Fleet unresolvable/disabled/forced-off → fail-open: the unit runs vanilla
  *    (recorded, never a stop); strict: the phase stops `blocked` with the
@@ -146,7 +153,7 @@ export function dispatchPhasePlaybook(input: DispatchPhasePlaybookInput): PhaseD
 	try {
 		const routed = input.playbookOverride ?? playbookForStage(fleetStageFor(input.phaseType));
 		const strict = resolveStrictFlag(input);
-		const workbooks = cloneWorkbooks(input.workbooks);
+		let workbooks = cloneWorkbooks(input.workbooks);
 		if (!input.planContext?.trim()) {
 			const detail = "no phase PLAN: 0 subagents spawned";
 			return blockedRecord({
@@ -175,18 +182,30 @@ export function dispatchPhasePlaybook(input: DispatchPhasePlaybookInput): PhaseD
 			});
 		}
 		if (workbooks) {
-			const missing = workbooks.find((w) => !w.path || !existsSync(w.path));
-			if (missing) {
-				const reason = `missing workbook ${missing.path} (kind=${missing.kind}): 0 improvised steps`;
+			const digested: WorkbookRef[] = [];
+			let failure: string | undefined;
+			for (const w of workbooks) {
+				if (!w.path || !existsSync(w.path)) {
+					failure = `missing workbook ${w.path} (kind=${w.kind}): 0 improvised steps`;
+					break;
+				}
+				try {
+					digested.push({ kind: w.kind, path: w.path, digest: workbookDigest(w.path) });
+				} catch {
+					failure = `unreadable workbook ${w.path} (kind=${w.kind}): 0 improvised steps`;
+					break;
+				}
+			}
+			if (failure) {
 				return blockedRecord({
 					phaseType: input.phaseType,
 					playbook: routed,
 					state: "blocked",
 					fallback: strict ? "blocked" : "vanilla",
 					strict,
-					reason,
+					reason: failure,
 					unit: input.unit,
-					detail: reason,
+					detail: failure,
 					workbooks,
 					correlationId: input.correlationId,
 					taskId: input.taskId,
@@ -203,6 +222,7 @@ export function dispatchPhasePlaybook(input: DispatchPhasePlaybookInput): PhaseD
 					createdAt: input.createdAt,
 				});
 			}
+			workbooks = digested;
 		}
 		const outcome = resolveFleetOutcome({ ...input });
 		if (!outcome.ok || !outcome.fleet?.ok) {

@@ -656,6 +656,71 @@ describe("runPromptSubmit", () => {
 			fake.cleanup();
 		}
 	});
+
+	test("a blocked phase dispatch renders its reason alongside the roster; allowed renders as today", async () => {
+		const fake = fakeCursorDir();
+		const { deps, cleanup } = baseDeps();
+		try {
+			const enabled = {
+				...deps,
+				config: {
+					...deps.config,
+					pstack: { enabled: true, cursorDir: fake.dir, contextCapChars: 2000 },
+				},
+			};
+			const allowed = await runPromptSubmit(input, {
+				...enabled,
+				dispatchPhasePlaybook: () => ({
+					phaseType: "execute",
+					playbook: "feature",
+					state: "ok",
+					fallback: "blocked",
+					strict: false,
+					reason: "ok",
+					units: [{ unit: "unit-1", outcome: "landed" }],
+				}),
+			});
+			const allowedCtx = allowed.output?.hookSpecificOutput.additionalContext ?? "";
+			expect(allowedCtx).toContain("## PSTACK subagent fleet");
+			expect(allowedCtx).not.toContain("PSTACK dispatch blocked");
+			const blocked = await runPromptSubmit(input, {
+				...enabled,
+				dispatchPhasePlaybook: () => ({
+					phaseType: "execute",
+					playbook: "feature",
+					state: "blocked",
+					fallback: "blocked",
+					strict: true,
+					reason: "missing playbook playbooks/feature.md: 0 improvised steps",
+					units: [
+						{
+							unit: "unit-1",
+							outcome: "blocked",
+							detail: "missing playbook playbooks/feature.md: 0 improvised steps",
+						},
+					],
+				}),
+			});
+			const blockedCtx = blocked.output?.hookSpecificOutput.additionalContext ?? "";
+			expect(blockedCtx).toContain("## PSTACK subagent fleet");
+			expect(blockedCtx).toContain(
+				"PSTACK dispatch blocked: missing playbook playbooks/feature.md: 0 improvised steps",
+			);
+			const infra = await runPromptSubmit(input, {
+				...enabled,
+				dispatchPhasePlaybook: () => {
+					throw new Error("boom");
+				},
+			});
+			const infraCtx = infra.output?.hookSpecificOutput.additionalContext ?? "";
+			expect(infraCtx).toContain("## PSTACK subagent fleet");
+			expect(infraCtx).toContain("PSTACK dispatch check unavailable");
+			expect(infraCtx).not.toContain("PSTACK dispatch blocked");
+		} finally {
+			cleanup();
+			fake.cleanup();
+		}
+	});
 });
 
 describe("gateway tracking", () => {
