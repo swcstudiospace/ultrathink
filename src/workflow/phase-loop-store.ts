@@ -236,9 +236,10 @@ const HTIL_KEYS: Record<string, true> = {
 	escalationCount: true,
 };
 
-/** ISO 8601 time when present: a nonblank string that parses as a date. */
+/** Strict ISO 8601 timestamp (`YYYY-MM-DDTHH:MM[:SS[.fff]](Z|±HH[:MM])`): lenient `Date.parse` forms (date-only, prose) are rejected; the parse guard still drops regex-passing impossible dates (month 13). Mirrors `phase-loop.ts` `isIsoTime`. */
+const STRICT_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
 function isIsoString(value: unknown): value is string {
-	return typeof value === "string" && value !== "" && !Number.isNaN(Date.parse(value));
+	return typeof value === "string" && STRICT_ISO_RE.test(value) && !Number.isNaN(Date.parse(value));
 }
 
 function isHtilEntry(value: unknown): value is HtilEntry {
