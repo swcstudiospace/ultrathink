@@ -61,6 +61,24 @@ const KNOWN_STATES: readonly FsmState[] = [
 	"BLOCKED",
 	"CI_WAIT",
 ];
+/** Every decomposition state, in table order. Exported so callers and tests can enumerate every state x event cell. */
+export const FSM_STATES: readonly FsmState[] = KNOWN_STATES;
+
+/** Every decomposition event, in declaration order. Exported for state x event enumeration. */
+export const FSM_EVENTS: readonly FsmEvent[] = [
+	"graph_validated",
+	"node_start",
+	"node_done",
+	"state_persisted",
+	"audit_recorded",
+	"ingest_acked",
+	"verify_pass",
+	"verify_fail",
+	"blocker_raised",
+	"hitl_resolved",
+	"abort",
+	"retry_node",
+];
 
 /**
  * Legal events per state (fsm-decomposition §3 transition table; every
@@ -97,6 +115,8 @@ const TRANSITIONS: Record<FsmState, readonly FsmEvent[]> = {
 	BLOCKED: ["hitl_resolved", "retry_node", "abort"],
 	CI_WAIT: ["ingest_acked", "abort"],
 };
+/** The full state x event legality table: legal events per state. Terminals (`MERGED`, `FAILED`) map to `[]` and accept none. */
+export const FSM_TRANSITION_TABLE: Record<FsmState, readonly FsmEvent[]> = TRANSITIONS;
 
 /** Error kinds that new, throwing APIs distinguish. Existing gated APIs keep returning `GateOutcome` for compatibility. */
 export type FsmErrorKind = "rejection" | "guard" | "transient" | "unrecoverable";
@@ -176,7 +196,11 @@ export function isTerminal(state: FsmState): boolean {
 export class InvalidTransitionError extends FsmError {
 	override readonly name = "InvalidTransitionError";
 	readonly fromState: FsmState;
+	/** Alias of `fromState`: the state the illegal transition was attempted from. */
+	readonly from: FsmState;
 	readonly allowedEvents: readonly FsmEvent[];
+	/** Alias of `allowedEvents`: the legal events for `fromState` (`[]` on terminals). */
+	readonly allowed: readonly FsmEvent[];
 
 	constructor(fromState: FsmState, event: string, allowedEvents: readonly FsmEvent[]) {
 		super(
@@ -187,7 +211,9 @@ export class InvalidTransitionError extends FsmError {
 			`illegal transition [${fromState}, ${event}]; allowed: ${allowedEvents.join(", ") || "(none)"}`,
 		);
 		this.fromState = fromState;
+		this.from = fromState;
 		this.allowedEvents = allowedEvents;
+		this.allowed = allowedEvents;
 	}
 }
 

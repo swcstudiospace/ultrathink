@@ -81,6 +81,14 @@ export function formatPhaseStatusPlain(status: PhaseLoopStatus): string {
 			`closedBy ${status.closedBy.kind} ${status.closedBy.recordId} at=${status.closedBy.recordedAt}`,
 		);
 	}
+	const duplicate = status.signals.duplicateAccepted;
+	lines.push(
+		duplicate === undefined
+			? "duplicateAccepted none"
+			: `duplicateAccepted ${duplicate.event} count=${duplicate.count} at=${duplicate.at}`,
+	);
+	const stuck = status.signals.stuck;
+	lines.push(stuck === undefined ? "stuck none" : `stuck ${stuck.lifecycle} since=${stuck.since}`);
 	const overdue = status.signals.overdue ?? [];
 	lines.push(`overdue ${overdue.length}`);
 	for (const item of overdue.slice(0, MAX_LISTED_OVERDUE)) {
@@ -334,8 +342,8 @@ export interface SteeringProposal {
 /**
  * Proposes the steering transition for `intent` (a state name) from `current`.
  * The only valid advance is the next state in `ORCHESTRATION_ORDER`; anything
- * else — unknown names, out-of-order jumps, repeats, or any intent from a
- * terminal state — quarantines to FAILED with a reason naming the expectation.
+ * else; unknown names, out-of-order jumps, repeats, or any intent from a
+ * terminal state; quarantines to FAILED with a reason naming the expectation.
  * Unknown intent text is never echoed, so reasons stay secret-free.
  */
 export function proposeSteering(current: OrchestrationState, intent: string): SteeringProposal {
@@ -373,7 +381,7 @@ export function proposeSteering(current: OrchestrationState, intent: string): St
 
 /**
  * Steering input for `repairPlan` (SPE-40311 n3). `intent` and `scope` are
- * free text used only for detection — never echoed — and
+ * free text used only for detection; never echoed; and
  * `approvedScopeExpansion` is the explicit owner flag required when the
  * repair would add phases/events outside the current `nextEvents`.
  */
@@ -528,8 +536,8 @@ function resolveRepairRollback(
  * `scope-expansion-requires-hitl` unless the steering input carries
  * `approvedScopeExpansion: true`, in which case the additions land as
  * `add:<event>` changes with a `scope-expansion-approved` warning.
- * Output references only lifecycle/transition ids — never intent, scope,
- * or history text — and stays bounded (20 items, 200 chars per string).
+ * Output references only lifecycle/transition ids; never intent, scope,
+ * or history text; and stays bounded (20 items, 200 chars per string).
  */
 export function repairPlan(
 	current: PhaseLoopStatus,

@@ -15,6 +15,14 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { withLockMutation } from "../claude/atomic.ts";
+import {
+	appendAuditEntry,
+	isAppendOnlyExtension,
+	isAuditLogEntry,
+	isValidAuditLog,
+	type AuditLogEntry,
+	type AuditLogInput,
+} from "./audit-log.ts";
 import { refusalCodeForMessage } from "./gates.ts";
 import type {
 	AuditRecord,
@@ -34,9 +42,11 @@ export interface Checkpoint {
 	at: string;
 }
 
-/** One stored record: the phase state, and a checkpoint when a pause or kill wrote one. */
+/** One stored record: the phase state, a checkpoint when a pause or kill wrote one, and the append-only audit log when one was recorded. */
 export interface PhaseLoopRecord extends PhaseLoopState {
 	checkpoint?: Checkpoint;
+	/** Append-only audit log entries (E7). Absent until one is appended; only ever extended, never rewritten. */
+	auditLog?: AuditLogEntry[];
 }
 
 /** A record as read from disk. Records written before phase 111 have no humanItems. */
@@ -122,6 +132,31 @@ export interface PhaseLoopStore {
 		record: PhaseLoopRecord,
 		expectedDigest: string | undefined,
 	): boolean;
+	/**
+	 * Guarded append-only audit path: appends one entry to the stored record's
+	 * audit log under the record's lock and returns the appended entry. Throws
+	 * when the record is absent or corrupt, so an audit entry never starts a
+	 * fresh record or overwrites a quarantined one.
+	 */
+	appendAuditLog?(runtimeId: string, input: AuditLogInput): AuditLogEntry;
+}
+
+/**
+ * Appends one audit entry to a record and returns the next record. The
+ * input record and its prior entries are never mutated; the result's
+ * `auditLog` extends the prior log append-only (checked), so a caller
+ * cannot truncate, reorder, or edit a prior entry through this path.
+ */
+export function appendAuditLogToRecord(
+	record: PhaseLoopRecord,
+	input: AuditLogInput,
+): PhaseLoopRecord {
+	const prior = record.auditLog ?? [];
+	const next = appendAuditEntry(prior, input);
+	if (!isAppendOnlyExtension(prior, next)) {
+		throw new Error(`audit log for ${record.runtimeId} is not append-only`);
+	}
+	return { ...record, auditLog: [...next] };
 }
 
 const DIR_MODE = 0o700;
@@ -164,6 +199,7 @@ const RECORD_KEYS: Record<string, true> = {
 	cleanedUpReason: true,
 	graphId: true,
 	correlationId: true,
+	auditLog: true,
 	checkpoint: true,
 };
 function isCount(value: unknown): value is number {
@@ -459,6 +495,10 @@ function isPhaseLoopRecord(value: unknown): value is StoredRecord {
 			(typeof row.graphId === "string" && (row.graphId as string).trim() !== "")) &&
 		(row.correlationId === undefined ||
 			(typeof row.correlationId === "string" && (row.correlationId as string).trim() !== "")) &&
+		(row.auditLog === undefined ||
+			(Array.isArray(row.auditLog) &&
+				row.auditLog.every(isAuditLogEntry) &&
+				isValidAuditLog(row.auditLog as AuditLogEntry[]))) &&
 		isTransitionConsistency(row)
 	);
 }
@@ -636,6 +676,32 @@ export function fileStore(stateDir: string, fs: PhaseLoopFs = defaultFs): PhaseL
 				return true;
 			});
 			return wrote === true;
+		},
+		appendAuditLog(runtimeId, input) {
+			mkdirSync(stateDir, { recursive: true, mode: DIR_MODE });
+			const target = join(stateDir, recordName(runtimeId));
+			// Guarded read-modify-write under the same per-record guard: the load,
+			// append-only check, and write hold together, so a concurrent append
+			// cannot interleave and lose an entry. Absent/corrupt records throw
+			// instead of starting fresh or overwriting a quarantined file.
+			const guard = new Int32Array(new SharedArrayBuffer(4));
+			for (let attempt = 0; attempt < SAVE_LOCK_ATTEMPTS; attempt++) {
+				let appended: AuditLogEntry | undefined;
+				const wrote = withLockMutation(target, () => {
+					const text = readFileSync(target, "utf8");
+					const stored = parseRecord(text, runtimeId);
+					if (stored === undefined) {
+						throw new Error(`phase record for ${runtimeId} is corrupt; audit append refused`);
+					}
+					const next = appendAuditLogToRecord(migrateRecordToV2(stored), input);
+					writeRecord(stateDir, target, next);
+					appended = next.auditLog?.at(-1);
+					return true;
+				});
+				if (wrote === true && appended !== undefined) return appended;
+				Atomics.wait(guard, 0, 0, 5);
+			}
+			throw new Error(`phase record for ${runtimeId} is locked; audit append not recorded`);
 		},
 	};
 }

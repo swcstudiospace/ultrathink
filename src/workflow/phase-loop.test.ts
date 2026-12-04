@@ -22,7 +22,13 @@ import {
 	FSM_SCHEMA_VERSION,
 	isDecisionLive,
 	isQuorumMet,
+	isLegalPhaseTransition,
 	nextEvents,
+	nextPhaseStates,
+	PHASE_LIFECYCLES,
+	PHASE_STATE_MATRIX,
+	phaseStateTransitions,
+	replayPhaseLifecycle,
 	open,
 	type OverrideDecision,
 	type OverrideRevocation,
@@ -3285,5 +3291,135 @@ describe("strict FSM gate wiring (Wave C)", () => {
 		expect(noLookup.lifecycle).toBe("discussing");
 		expect(noLookup.state).toEqual(fresh.state);
 		expect(deriveLifecycle(noLookup.state, noLookup.checkpoint)).toBe("discussing");
+	});
+});
+
+describe("phase-state matrix (E5)", () => {
+	beforeEach(() => {
+		resetPhaseLoopStateForTests();
+	});
+
+	test("matrix covers every lifecycle and its events match nextEvents on every cell", () => {
+		expect(Object.keys(PHASE_STATE_MATRIX).sort()).toEqual([...PHASE_LIFECYCLES].sort());
+		const allEvents = new Set<string>();
+		for (const lifecycle of PHASE_LIFECYCLES) {
+			const events = phaseStateTransitions(lifecycle).map((entry) => entry.event);
+			expect(events, lifecycle).toEqual([...nextEvents(lifecycle)]);
+			for (const event of events) allEvents.add(event);
+			// Every lifecycle x event cell: legal iff the matrix lists it.
+			for (const event of allEvents) {
+				expect(isLegalPhaseTransition(lifecycle, event)).toBe(events.includes(event));
+			}
+			// Every transition is recorded: state never moves without recording.
+			for (const entry of phaseStateTransitions(lifecycle)) {
+				expect(entry.recorded).toBe(true);
+				expect(entry.to.length).toBeGreaterThan(0);
+			}
+		}
+		// Re-check the full grid now that the event universe is complete.
+		for (const lifecycle of PHASE_LIFECYCLES) {
+			for (const event of allEvents) {
+				expect(isLegalPhaseTransition(lifecycle, event)).toBe(
+					phaseStateTransitions(lifecycle).some((entry) => entry.event === event),
+				);
+			}
+		}
+	});
+
+	test("terminals accept none; completed is the audited equivalent whose only move is cleanup", () => {
+		expect(phaseStateTransitions("failed")).toEqual([]);
+		expect(phaseStateTransitions("cleaned-up")).toEqual([]);
+		expect(nextPhaseStates("failed")).toEqual([]);
+		expect(nextPhaseStates("cleaned-up")).toEqual([]);
+		expect(phaseStateTransitions("completed")).toEqual([
+			{ event: "cleanup", to: ["cleaned-up"], recorded: true },
+		]);
+		expect(nextPhaseStates("completed")).toEqual(["cleaned-up"]);
+		expect(replayPhaseLifecycle("completed", [{ event: "cleanup", recorded: true }])).toBe(
+			"cleaned-up",
+		);
+		expect(() =>
+			replayPhaseLifecycle("cleaned-up", [{ event: "cleanup", recorded: true }]),
+		).toThrow(FsmError);
+		expect(() => replayPhaseLifecycle("failed", [{ event: "restore", recorded: true }])).toThrow(
+			FsmError,
+		);
+	});
+
+	test("re-entry is legal only from blocked-on-HITL (awaiting-decision) and needs an answer id", () => {
+		for (const lifecycle of PHASE_LIFECYCLES) {
+			const reEntry = phaseStateTransitions(lifecycle).filter(
+				(entry) => entry.requiresAnswerId === true,
+			);
+			if (lifecycle === "awaiting-decision") {
+				expect(reEntry.map((entry) => entry.event)).toEqual(["resolve(HTIL)"]);
+			} else {
+				expect(reEntry, lifecycle).toEqual([]);
+			}
+			expect(isLegalPhaseTransition(lifecycle, "resolve(HTIL)")).toBe(
+				lifecycle === "awaiting-decision",
+			);
+		}
+		// Without an answer id the re-entry is refused as a rejection.
+		let thrown: unknown;
+		try {
+			replayPhaseLifecycle("awaiting-decision", [{ event: "resolve(HTIL)", recorded: true }]);
+		} catch (error) {
+			thrown = error;
+		}
+		expect(thrown).toBeInstanceOf(FsmError);
+		expect((thrown as FsmError).kind).toBe("rejection");
+		expect((thrown as FsmError).state).toBe("awaiting-decision");
+		// With an answer id it re-enters the underlying progression state.
+		expect(
+			replayPhaseLifecycle("awaiting-decision", [
+				{ event: "resolve(HTIL)", answerId: "evidence-1", to: "verifying", recorded: true },
+			]),
+		).toBe("verifying");
+	});
+
+	test("legal replay walks the recorded sequence; state never moves without recording", () => {
+		const final = replayPhaseLifecycle("ready", [
+			{ event: "attempt(Discuss)", recorded: true },
+			{ event: "attempt(Plan)", recorded: true },
+			{ event: "attempt(Execute)", recorded: true },
+			{ event: "attempt(Verify)", recorded: true },
+			{ event: "recordAudit", recorded: true },
+			{ event: "confirmShip", recorded: true },
+			{ event: "cleanup", recorded: true },
+		]);
+		expect(final).toBe("cleaned-up");
+		// An unrecorded step does not move state, even for a legal event.
+		expect(replayPhaseLifecycle("ready", [{ event: "attempt(Discuss)", recorded: false }])).toBe(
+			"ready",
+		);
+		// Illegal cells and illegal destinations are rejections.
+		expect(() => replayPhaseLifecycle("ready", [{ event: "confirmShip", recorded: true }])).toThrow(
+			FsmError,
+		);
+		expect(() =>
+			replayPhaseLifecycle("ready", [
+				{ event: "attempt(Discuss)", to: "verifying", recorded: true },
+			]),
+		).toThrow(FsmError);
+		// Unknown initial state is corrupt, never a rejection.
+		expect(() => replayPhaseLifecycle("NOPE" as never, [])).toThrow(PhaseLoopCorruptError);
+	});
+
+	test("afterShip refusal is preserved: non-afterShip open on a Ship-closed loop is refused, afterShip stays accepted", () => {
+		through("matrix-aftershp", "Discuss");
+		through("matrix-aftershp", "Plan");
+		through("matrix-aftershp", "Execute");
+		through("matrix-aftershp", "Verify");
+		recordPassing("matrix-aftershp");
+		expect(confirmShip("matrix-aftershp", passing(), CONNECTED).accepted).toBe(true);
+		const refused = open("matrix-aftershp", { id: "h-late", owner: "alice" });
+		expect(refused.accepted).toBe(false);
+		expect(refused.state.humanItems.some((item) => item.id === "h-late")).toBe(false);
+		const reconcile = open("matrix-aftershp", { id: "h-reconcile", owner: "alice" }, undefined, {
+			afterShip: true,
+		});
+		expect(reconcile.accepted).toBe(true);
+		expect(reconcile.state.humanItems.some((item) => item.id === "h-reconcile")).toBe(true);
 	});
 });

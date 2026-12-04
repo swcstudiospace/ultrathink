@@ -731,6 +731,177 @@ export function nextEvents(lifecycle: PhaseLifecycle): readonly string[] {
 	}
 }
 
+/** Every harness lifecycle state, in `deriveLifecycle` order. Exported for matrix enumeration. */
+export const PHASE_LIFECYCLES: readonly PhaseLifecycle[] = [
+	"ready",
+	"discussing",
+	"planning",
+	"executing",
+	"verifying",
+	"awaiting-decision",
+	"blocked",
+	"paused",
+	"failed",
+	"completed",
+	"cleaned-up",
+];
+
+/**
+ * One legal phase-state transition: the event, the lifecycle state(s) it may
+ * move to, and whether re-entry needs a HITL answer id. Every entry is a
+ * recorded transition (`recorded: true`): state never moves without recording.
+ * `to` is a list because some events (restore, HITL resolve) re-enter whichever
+ * progression state the recorded `phaseOrder` names.
+ */
+export interface PhaseStateTransition {
+	readonly event: string;
+	readonly to: readonly PhaseLifecycle[];
+	/** True only for re-entry from blocked-on-HITL: the step must cite an answer id (evidence or decision id). */
+	readonly requiresAnswerId?: boolean;
+	readonly recorded: true;
+}
+
+/**
+ * Phase-state matrix (E5): legal events per `PhaseLifecycle`, consistent with
+ * `nextEvents`. Terminals accept none: `failed` (corrupt/quarantine path) and
+ * `cleaned-up` (durable cleanup done) map to `[]`. `completed` is the audited
+ * terminal equivalent: Ship closed against a cited audit/decision, so its only
+ * move is `cleanup` into the terminal `cleaned-up`. Re-entry after a block is
+ * legal only from `awaiting-decision` (blocked on an open HTIL entry) through
+ * `resolve(HTIL)`, and only with an answer id. Self-loops (`recordAudit`,
+ * `escalate(HTIL)`) record without advancing the lifecycle.
+ */
+export const PHASE_STATE_MATRIX: Record<PhaseLifecycle, readonly PhaseStateTransition[]> = {
+	ready: [{ event: "attempt(Discuss)", to: ["discussing"], recorded: true }],
+	discussing: [{ event: "attempt(Plan)", to: ["planning"], recorded: true }],
+	planning: [{ event: "attempt(Execute)", to: ["executing"], recorded: true }],
+	executing: [{ event: "attempt(Verify)", to: ["verifying"], recorded: true }],
+	verifying: [
+		{ event: "confirmShip", to: ["completed"], recorded: true },
+		{ event: "recordAudit", to: ["verifying"], recorded: true },
+		{ event: "open(HTIL)", to: ["awaiting-decision"], recorded: true },
+	],
+	blocked: [
+		{ event: "confirmShip", to: ["completed"], recorded: true },
+		{ event: "recordAudit", to: ["blocked"], recorded: true },
+		{ event: "open(HTIL)", to: ["awaiting-decision"], recorded: true },
+	],
+	"awaiting-decision": [
+		{
+			event: "resolve(HTIL)",
+			to: ["ready", "discussing", "planning", "executing", "verifying", "blocked"],
+			requiresAnswerId: true,
+			recorded: true,
+		},
+		{ event: "escalate(HTIL)", to: ["awaiting-decision"], recorded: true },
+	],
+	paused: [
+		{
+			event: "restore",
+			to: [
+				"ready",
+				"discussing",
+				"planning",
+				"executing",
+				"verifying",
+				"awaiting-decision",
+				"blocked",
+			],
+			recorded: true,
+		},
+	],
+	failed: [],
+	completed: [{ event: "cleanup", to: ["cleaned-up"], recorded: true }],
+	"cleaned-up": [],
+};
+
+/** Alias of {@link PHASE_STATE_MATRIX}. */
+
+/** Legal phase-state transitions for a lifecycle state. Terminals return `[]`. */
+export function phaseStateTransitions(from: PhaseLifecycle): readonly PhaseStateTransition[] {
+	return PHASE_STATE_MATRIX[from] ?? [];
+}
+
+/** Lifecycle states reachable in one recorded step from `from` (empty on terminals). */
+export function nextPhaseStates(from: PhaseLifecycle): readonly PhaseLifecycle[] {
+	return phaseStateTransitions(from).flatMap((entry) => entry.to);
+}
+
+/** Whether `event` is a legal cell for `from` in the phase-state matrix. */
+export function isLegalPhaseTransition(from: PhaseLifecycle, event: string): boolean {
+	return phaseStateTransitions(from).some((entry) => entry.event === event);
+}
+
+/** One step of a recorded phase history, as {@link replayPhaseLifecycle} consumes it. */
+export interface PhaseReplayStep {
+	readonly event: string;
+	/** Claimed destination; when present it must be a legal `to` for the cell. */
+	readonly to?: PhaseLifecycle;
+	/** HITL answer id (evidence or decision id) for re-entry steps. */
+	readonly answerId?: string;
+	/** Recorded steps move; an explicitly unrecorded step (`false`) never moves state. */
+	readonly recorded?: boolean;
+}
+
+/**
+ * Legal replay over the phase-state matrix: walks recorded steps from
+ * `initial` and returns the final lifecycle. State never moves without
+ * recording: a step with `recorded: false` is skipped in place. An illegal
+ * `[state, event]` cell, a re-entry without an answer id, or a claimed `to`
+ * outside the cell's destinations throws an `FsmError` with
+ * `kind="rejection"` naming the state, event and legal events. An unknown
+ * initial state throws `PhaseLoopCorruptError`. Terminal states accept no
+ * recorded step.
+ */
+export function replayPhaseLifecycle(
+	initial: PhaseLifecycle,
+	steps: readonly PhaseReplayStep[],
+): PhaseLifecycle {
+	if (typeof initial !== "string" || !(PHASE_LIFECYCLES as readonly string[]).includes(initial)) {
+		throw new PhaseLoopCorruptError("unknown", `phase-loop:corrupt-lifecycle:${String(initial)}`);
+	}
+	let current: PhaseLifecycle = initial;
+	for (const step of steps) {
+		if (step.recorded === false) continue;
+		const legal = phaseStateTransitions(current);
+		const entry = legal.find((candidate) => candidate.event === step.event);
+		if (entry === undefined) {
+			throw new FsmError(
+				"rejection",
+				current,
+				step.event,
+				legal.map((candidate) => candidate.event),
+				`illegal phase transition [${current}, ${step.event}]; allowed: ${legal.map((candidate) => candidate.event).join(", ") || "(none)"}`,
+			);
+		}
+		if (
+			entry.requiresAnswerId === true &&
+			(step.answerId === undefined || step.answerId.trim() === "")
+		) {
+			throw new FsmError(
+				"rejection",
+				current,
+				step.event,
+				legal.map((candidate) => candidate.event),
+				`phase re-entry [${current}, ${step.event}] needs an answer id`,
+			);
+		}
+		if (step.to !== undefined && !entry.to.includes(step.to)) {
+			throw new FsmError(
+				"rejection",
+				current,
+				step.event,
+				legal.map((candidate) => candidate.event),
+				`illegal phase destination [${current}, ${step.event}] -> ${step.to}; allowed: ${entry.to.join(", ")}`,
+			);
+		}
+		const next = step.to ?? entry.to[0];
+		if (next === undefined) continue;
+		current = next;
+	}
+	return current;
+}
+
 /** One strict-FSM gate for a gated mutation: the FSM event the API's action maps to, and how to derive the pre-transition FSM state from the row. `state` returning `undefined` leaves that call ungated. */
 interface FsmGateSpec {
 	readonly event: FsmEvent;
