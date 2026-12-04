@@ -15,6 +15,11 @@
  * - Git truth: merged PRs from `git log --merges` ("Merge pull request
  *   #NNN") and phase SUMMARY counts from `.planning/phases/*\/*-SUMMARY.md`.
  *
+ * The rendered content is not written directly: it is published through
+ * the snapshot bus (`publishSnapshot`, phase 146), which is the single
+ * entry point for snapshot publication and materializes the file through
+ * the protected-path gate as the allowlisted `generate-state` writer.
+ *
  * Never invents: a phase state is rendered only when the FSM record
  * carries it. A phase with SUMMARYs but no record entry renders as
  * `unknown`, explicitly. A missing/invalid FSM record refuses (exit 1)
@@ -30,8 +35,9 @@
  * first whole-file consumer of that pattern for the home STATE.md.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { publishSnapshot } from "../src/workflow/snapshot-bus.ts";
 
 /** One phase's recorded state, exactly as the FSM record states it. */
 interface FsmPhaseState {
@@ -310,9 +316,16 @@ if (import.meta.main) {
 		const inputs = collectInputs(resolved, { generatedAt, milestone });
 		const rendered = renderState(inputs);
 		const target = out === undefined ? join(resolved, ".planning", "STATE.md") : resolve(out);
-		mkdirSync(join(target, ".."), { recursive: true });
-		writeFileSync(target, rendered, "utf8");
-		console.log(`${target}: ${rendered.split("\n").length} lines, generated`);
+		// Single-writer rule (phase 146): the bus is the only publication
+		// entry, and it materializes STATE.md through the protected-path
+		// gate as the allowlisted `generate-state` writer.
+		const snapshot = await publishSnapshot(milestone ?? "state", rendered, {
+			writer: "generate-state",
+			targetPath: target,
+		});
+		console.log(
+			`${target}: ${rendered.split("\n").length} lines, generated (seq ${snapshot.seq}, sha256 ${snapshot.checksum})`,
+		);
 	} catch (error) {
 		console.error(error instanceof Error ? error.message : String(error));
 		process.exit(1);
