@@ -8,7 +8,7 @@ import { InMemoryStepStateStore, ingestStepEvent } from "../pstack/ingest.ts";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileStore, type PhaseLoopRecord, type PhaseLoopStore } from "./phase-loop-store.ts";
+import { fileStore, isV3, type PhaseLoopRecord, type PhaseLoopStore } from "./phase-loop-store.ts";
 import {
 	attemptPhase,
 	approveDecision,
@@ -1368,7 +1368,10 @@ describe("FSM lifecycle, status, audit trail and cleanup", () => {
 			store.save("legacy", legacy);
 			const rawBefore = readFileSync(recordFile(), "utf8");
 			const loaded = localRecord(dir, "legacy");
-			expect(loaded?.schemaVersion).toBe(2);
+			expect(loaded?.schemaVersion).toBe(3);
+			// Migration is in-memory only: the file is untouched until a save.
+			expect(isV3(loaded as PhaseLoopRecord)).toBe(true);
+			expect(loaded?.preconditionOutcomes).toEqual({});
 			expect(deriveLifecycle(loaded as PhaseLoopState)).toBe(
 				deriveLifecycle(legacy as PhaseLoopState),
 			);
@@ -1378,7 +1381,7 @@ describe("FSM lifecycle, status, audit trail and cleanup", () => {
 			});
 			expect(next.accepted).toBe(true);
 			const stored = localRecord(dir, "legacy");
-			expect(stored?.schemaVersion).toBe(2);
+			expect(stored?.schemaVersion).toBe(3);
 			expect(stored?.transitionStats?.attempts).toBe(stored?.transitionSeq);
 			expect(stored?.transitionStats).toEqual({ attempts: 2, accepted: 2, refused: 0 });
 			expect(deriveLifecycle(stored as PhaseLoopState)).toBe("planning");
@@ -4012,5 +4015,253 @@ describe("workbook-aware FSM + delta rework (E4)", () => {
 		expect(isVisitedPhaseSequence(["Discuss", "Plan", "Execute", "Verify", "Ship"])).toBe(true);
 		expect(isVisitedPhaseSequence(["Ship", "Discuss"])).toBe(false);
 		expect(isVisitedPhaseSequence(["Discuss", "Plan", "Verify"])).toBe(false);
+	});
+});
+
+describe("precondition registry and schema v3 (E5)", () => {
+	let root: string;
+	let dir: string;
+
+	beforeEach(() => {
+		resetPhaseLoopStateForTests();
+		root = mkdtempSync(join(tmpdir(), "phase-loop-e5-"));
+		dir = join(root, "state");
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	function recordBytes(): string {
+		const found = readdirSync(dir).find((name) => name.endsWith(".json"));
+		if (found === undefined) throw new Error("no record file");
+		return readFileSync(join(dir, found), "utf8");
+	}
+
+	function storedRuntime(runtimeId: string): PhaseLoopRecord | undefined {
+		const outcome = fileStore(dir).load(runtimeId);
+		return outcome.status === "found" ? outcome.record : undefined;
+	}
+
+	const E5_PLAYBOOK_DIGEST = createHash("sha256").update("feature@1").digest("hex");
+	/** A fake sha256 hex digest for evidence attachments (64 hex chars). */
+	const e5Digest = (ch: string) => ch.repeat(64);
+
+	/** Deterministic PRNG so the illegal-sequence property test is reproducible. */
+	function mulberry32(seed: number): () => number {
+		let state = seed >>> 0;
+		return () => {
+			state = (state + 0x6d2b79f5) >>> 0;
+			let t = state;
+			t = Math.imul(t ^ (t >>> 15), t | 1);
+			t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+			return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+		};
+	}
+
+	test("a fresh accepted attempt persists as v3 with plan-gate outcomes only", () => {
+		const store = fileStore(dir);
+		const accepted = attemptPhase("e5", { phase: "Discuss", ...READY }, CONNECTED, store, {
+			at: AT,
+		});
+		expect(accepted.accepted).toBe(true);
+		expect(accepted.state.schemaVersion).toBe(FSM_SCHEMA_VERSION);
+		expect(FSM_SCHEMA_VERSION).toBe(3);
+		expect(accepted.state.preconditionOutcomes).toEqual({
+			"plan-gate": { ok: true },
+		});
+		expect(accepted.state.workbookRef).toBeUndefined();
+		expect(isV3(storedRuntime("e5") as PhaseLoopRecord)).toBe(true);
+		expect(storedRuntime("e5")?.preconditionOutcomes).toEqual(accepted.state.preconditionOutcomes);
+	});
+
+	// Property: no illegal sequence, in any order, mutates persisted state.
+	// Unrecorded refusals (no timestamp) commit nothing, so the record's bytes
+	// must stay exactly as they were.
+	test("illegal sequences never mutate persisted state (byte-compare)", () => {
+		const store = fileStore(dir);
+		attemptPhase("e5", { phase: "Discuss", ...READY }, CONNECTED, store, { at: AT });
+		const before = recordBytes();
+		const next = mulberry32(0xe5);
+		const phases: readonly PhaseName[] = ["Discuss", "Execute", "Verify", "Ship"];
+		for (let i = 0; i < 30; i++) {
+			const phase = phases[Math.floor(next() * phases.length)];
+			if (phase === undefined) throw new Error("no phase at index");
+			// Every one of these is illegal here: out of order, or Ship via attempt.
+			expect(
+				attemptPhase("e5", { phase, ...READY, ...evidenceFor(phase) }, CONNECTED, store).accepted,
+			).toBe(false);
+			// A close with no record, a duplicate/blank HTIL entry, and a
+			// disconnected attempt are likewise refused without a timestamp.
+			expect(confirmShip("e5", { afterVerify: true }, CONNECTED, store).accepted).toBe(false);
+			expect(open("e5", { id: "h1", owner: "alice" }, store).accepted).toBe(i === 0);
+			expect(open("e5", { id: "h1", owner: "bob" }, store).accepted).toBe(false);
+			expect(open("e5", { id: "h2", owner: " " }, store).accepted).toBe(false);
+			expect(attemptPhase("e5", { phase: "Plan", ...READY }, DISCONNECTED, store).accepted).toBe(
+				false,
+			);
+		}
+		// The only committed change is the single accepted `open` of h1.
+		const after = storedRuntime("e5");
+		expect(after?.phaseOrder).toEqual(["Discuss"]);
+		expect(after?.executeStarts).toBe(0);
+		expect(after?.shipStarts).toBe(0);
+		expect(after?.humanItems.map((item) => item.id)).toEqual(["h1"]);
+		// One recorded refusal DOES persist (plan-gate outcome + ring); after
+		// it, unrecorded refusals must leave the record's bytes exactly as
+		// they were. resetPhaseLoopStateForTests is module state only.
+		const recordedRefusal = attemptPhase(
+			"e5",
+			{ phase: "Verify", ...READY, ...evidenceFor("Verify") },
+			CONNECTED,
+			store,
+			{ at: AT, recordRefusals: true },
+		);
+		expect(recordedRefusal.accepted).toBe(false);
+		expect(storedRuntime("e5")?.preconditionOutcomes?.["plan-gate"]).toEqual({
+			ok: false,
+			reason: "Verify is not the next phase",
+		});
+		const stable = recordBytes();
+		expect(stable).not.toBe(before);
+		for (let i = 0; i < 10; i++) {
+			expect(
+				attemptPhase(
+					"e5",
+					{ phase: "Verify", ...READY, ...evidenceFor("Verify") },
+					CONNECTED,
+					store,
+				).accepted,
+			).toBe(false);
+			expect(recordBytes()).toBe(stable);
+		}
+	});
+
+	test("a recorded refusal keeps phase progress and persists the failing outcomes", () => {
+		const store = fileStore(dir);
+		attemptPhase("e5", { phase: "Discuss", ...READY }, CONNECTED, store, { at: AT });
+		const refused = attemptPhase(
+			"e5",
+			{ phase: "Execute", ...READY, ...evidenceFor("Execute") },
+			CONNECTED,
+			store,
+			{ at: AT, recordRefusals: true },
+		);
+		expect(refused.accepted).toBe(false);
+		expect(refused.refusals).toEqual(["Execute is not the next phase"]);
+		const stored = storedRuntime("e5");
+		expect(stored?.phaseOrder).toEqual(["Discuss"]);
+		expect(stored?.preconditionOutcomes?.["plan-gate"]).toEqual({
+			ok: false,
+			reason: "Execute is not the next phase",
+		});
+		expect(stored?.transitionStats).toEqual({ attempts: 2, accepted: 1, refused: 1 });
+	});
+
+	test("a refused override close persists the quorum failure it names", () => {
+		const store = fileStore(dir);
+		for (const phase of ["Discuss", "Plan", "Execute", "Verify"] as const) {
+			attemptPhase("e5", { phase, ...READY, ...evidenceFor(phase) }, CONNECTED, store, { at: AT });
+		}
+		const refused = confirmShip(
+			"e5",
+			{ afterVerify: true, override: { ...OWNER_OVERRIDE, quorumRequired: 2 } },
+			CONNECTED,
+			store,
+			{ at: AT, recordRefusals: true },
+		);
+		expect(refused.accepted).toBe(false);
+		expect(refused.refusals).toEqual([
+			"no passing audit or override",
+			"override decision-1 needs 2 approvals for quorum (1 recorded)",
+		]);
+		const stored = storedRuntime("e5");
+		expect(stored?.phaseOrder).toEqual(["Discuss", "Plan", "Execute", "Verify"]);
+		expect(stored?.preconditionOutcomes?.["ship-confirmation"]).toEqual({
+			ok: false,
+			reason: "no passing audit or override",
+		});
+		expect(stored?.preconditionOutcomes?.quorum).toEqual({
+			ok: false,
+			reason: "override decision-1 needs 2 approvals for quorum (1 recorded)",
+		});
+	});
+
+	function makeCompleteWorkbook(): { workbook: Workbook; steps: InMemoryStepStateStore } {
+		const input: CompileWorkbookInput = {
+			playbook: { name: "feature", version: "1", digest: E5_PLAYBOOK_DIGEST },
+			node: { graphId: "graph-1", nodeId: "node-1", phase: "execute" },
+			steps: ["1"].map((n) => ({
+				id: `step-${n}`,
+				instructionRef: `playbook:feature#step-${n}`,
+				requiredTools: [],
+				requiredSkills: [],
+				check: { kind: "command", command: "bun test" } as const,
+				evidenceSlot: { artifact: `evidence-${n}`, digestField: "sha256" },
+				exitCriteria: "step done",
+			})),
+			context: {
+				graphPosition: { phase: "execute", nodeId: "node-1" },
+				dependencies: [],
+				acceptanceCriteria: ["bun test passes"],
+			},
+		};
+		const workbook = compileWorkbook(input);
+		const steps = new InMemoryStepStateStore();
+		for (const transition of ["started", "check-passed"] as const) {
+			const result = ingestStepEvent(
+				{ workbookDigest: workbook.digest, stepId: "step-1", transition, at: AT },
+				steps,
+				workbook,
+			);
+			if (!result.ok) throw new Error("ingest refused");
+		}
+		const attached = ingestStepEvent(
+			{
+				workbookDigest: workbook.digest,
+				stepId: "step-1",
+				transition: "evidence-attached",
+				at: AT,
+				evidenceDigest: e5Digest("1"),
+			},
+			steps,
+			workbook,
+		);
+		if (!attached.ok) throw new Error("ingest refused");
+		return { workbook, steps };
+	}
+
+	test("a guard-bound accepted transition persists workbookRef and workbook outcomes", () => {
+		const { workbook, steps } = makeCompleteWorkbook();
+		const store = fileStore(dir);
+		for (const phase of ["Discuss", "Plan", "Execute"] as const) {
+			attemptPhase("e5", { phase, ...READY, ...evidenceFor(phase) }, CONNECTED, store, { at: AT });
+		}
+		const verified = attemptPhase(
+			"e5",
+			{ phase: "Verify", ...READY, ...evidenceFor("Verify") },
+			CONNECTED,
+			store,
+			{ at: AT, workbookGuard: { workbook, stepStateStore: steps } },
+		);
+		expect(verified.accepted).toBe(true);
+		expect(verified.state.workbookRef).toBe(workbook.digest);
+		expect(verified.state.preconditionOutcomes).toEqual({
+			"plan-gate": { ok: true },
+			"workbook-complete": { ok: true },
+		});
+		const stored = storedRuntime("e5");
+		expect(stored?.workbookRef).toBe(workbook.digest);
+	});
+
+	test("an accepted open persists the htil-sla outcome", () => {
+		const opened = open("e5", { id: "h1", owner: "alice" }, fileStore(dir), {}, { at: AT });
+		expect(opened.accepted).toBe(true);
+		expect(opened.state.preconditionOutcomes).toEqual({
+			"htil-sla": { ok: true },
+		});
+		expect(storedRuntime("e5")?.preconditionOutcomes).toEqual({
+			"htil-sla": { ok: true },
+		});
 	});
 });

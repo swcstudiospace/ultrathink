@@ -24,6 +24,11 @@ import {
 	type FsmEvent,
 	type FsmState,
 } from "./fsm-strict.ts";
+import {
+	evaluatePrecondition,
+	type PreconditionOutcome,
+	type PreconditionOutcomeMap,
+} from "./preconditions.ts";
 
 export { FsmError } from "./fsm-strict.ts";
 import type {
@@ -253,10 +258,14 @@ export interface PhaseLoopState {
 	correlationId?: string;
 	/** Loop-back rework history (append-only): one delta per Verify -> Execute attempt carrying a declared workbook guard. Absent until one is recorded. */
 	attemptHistory?: AttemptDelta[];
+	/** Digest handle of the workbook a guarded transition last bound the loop to (schema v3). First-write-wins, like the graph id; absent until a guarded transition is accepted and on migrated v2 records with no loop-back history. */
+	workbookRef?: string;
+	/** Latest evaluation outcome per precondition name (schema v3): pass/fail plus the failing reason. Merged on every committed transition that evaluated the registry; absent until one does and on migrated v2 records. */
+	preconditionOutcomes?: PreconditionOutcomeMap;
 }
 
 /** Current persisted-schema version. Records without it are legacy and migrate to this on first accepted transition. */
-export const FSM_SCHEMA_VERSION = 2;
+export const FSM_SCHEMA_VERSION = 3;
 
 /** Harness lifecycle state derived from a recorded loop. `paused` needs the stored checkpoint; `failed` is never derived from state alone - it is the quarantined/corrupt path (`PhaseLoopCorruptError` / restore). */
 export type PhaseLifecycle =
@@ -786,6 +795,17 @@ function snapshot(row: PhaseLoopState): PhaseLoopState {
 						carriedStepIds: [...item.carriedStepIds],
 						carriedEvidenceByStepId: { ...item.carriedEvidenceByStepId },
 					})),
+				}),
+		...(row.workbookRef === undefined ? {} : { workbookRef: row.workbookRef }),
+		...(row.preconditionOutcomes === undefined
+			? {}
+			: {
+					preconditionOutcomes: Object.fromEntries(
+						Object.entries(row.preconditionOutcomes).map(([name, outcome]) => [
+							name,
+							{ ...outcome },
+						]),
+					) as PreconditionOutcomeMap,
 				}),
 	};
 }
@@ -1481,13 +1501,25 @@ export function planAttemptDelta(workbook: Workbook, stepStateStore?: StepStateS
 	};
 }
 
-/** Refusals for a declared workbook guard with incomplete steps; empty when every step is complete. */
-function workbookGuardRefusals(guard: WorkbookGuardInput): RefusalInput[] {
-	const incomplete = incompleteWorkbookStepIds(guard);
-	if (incomplete.length === 0) return [];
-	return [
-		`workbook ${guard.workbook.digest} is incomplete: steps ${incomplete.join(", ")} are not check-passed with evidence attached`,
-	];
+/**
+ * Records one precondition evaluation for the current transition: the first
+ * failure wins, so a name maps to `{ok: true}` only when every evaluation of
+ * it in this transition passed. `transition` merges the map into the row
+ * only when it commits, so a refused-and-unrecorded attempt leaves the row
+ * untouched even though its evaluations were collected.
+ */
+function collectPreconditionOutcome(
+	map: PreconditionOutcomeMap | undefined,
+	name: string,
+	outcome: PreconditionOutcome,
+): void {
+	if (map === undefined) return;
+	const prior = map[name];
+	if (!outcome.ok) {
+		if (prior?.ok !== false) map[name] = { ok: false, reason: outcome.reason };
+		return;
+	}
+	if (prior === undefined) map[name] = { ok: true };
 }
 
 /** Fresh pending state like the one ingest opens with: no transitions, not complete. */
@@ -1511,7 +1543,7 @@ function reopenFailedSteps(guard: WorkbookGuardInput, row: PhaseLoopState): void
 		}
 	}
 }
-/** Applies one attempt to row in place. Returns the refusals; none means it was applied. */
+/** Applies one attempt to row in place. Returns the refusals; none means it was applied. Registry evaluations are collected into `outcomes` when given. */
 function applyAttempt(
 	runtimeId: string,
 	row: PhaseLoopState,
@@ -1519,17 +1551,24 @@ function applyAttempt(
 	isConnected: RuntimeConnectedCheck,
 	guard?: WorkbookGuardInput,
 	now?: string,
+	outcomes?: PreconditionOutcomeMap,
 ): readonly RefusalInput[] {
-	if (!isConnected(runtimeId)) return ["runtime is not connected"];
-	if (input.phase === "Ship") return ["Ship starts only through confirmShip"];
 	// Legal recorded-phase walk (E4): forwards plus the Verify -> Execute
-	// loop-back. The refusal wording stays `is not the next phase`.
+	// loop-back. The refusal wording stays `is not the next phase`. The plan
+	// gate (registry, E5) owns the connection, Ship, and order checks, in the
+	// order this function always returned its first refusal.
 	const last = row.phaseOrder[row.phaseOrder.length - 1];
 	const isNext =
 		last === undefined ? input.phase === "Discuss" : PHASE_SUCCESSORS[last].includes(input.phase);
-	if (!isNext) {
-		return [`${input.phase} is not the next phase`];
-	}
+	const planned = evaluatePrecondition({
+		inputSource: "plan",
+		runtimeConnected: isConnected(runtimeId),
+		isNextPhase: isNext,
+		phase: input.phase,
+	});
+	collectPreconditionOutcome(outcomes, "plan-gate", planned);
+	if (!planned.ok) return [planned.reason];
+
 	if (input.phase === "Execute") {
 		const budgetEntry = row.humanItems.find(
 			(item) =>
@@ -1559,9 +1598,16 @@ function applyAttempt(
 		if (citationRefusals.length > 0) return citationRefusals;
 		// Declared workbook guard (E4): Execute -> Verify requires every step
 		// check-passed with evidence attached. Refuses before any mutation.
+		// The guard is a registry declaration (E5); the step-store read stays a
+		// pure input.
 		if (guard !== undefined) {
-			const refusals = workbookGuardRefusals(guard);
-			if (refusals.length > 0) return refusals;
+			const workbookOutcome = evaluatePrecondition({
+				inputSource: "workbook",
+				workbookDigest: guard.workbook.digest,
+				incompleteStepIds: incompleteWorkbookStepIds(guard),
+			});
+			collectPreconditionOutcome(outcomes, "workbook-complete", workbookOutcome);
+			if (!workbookOutcome.ok) return [workbookOutcome.reason];
 		}
 	}
 	row.runtimeSessionId = runtimeId;
@@ -1689,7 +1735,7 @@ export function isQuorumMet(decision: OverrideDecision): boolean {
  * valid `expiresAt` (fail-closed), expiry against `now`, and a short quorum.
  * None means the decision is live and holds quorum.
  */
-function decisionRefusals(decision: OverrideDecision, now?: string): string[] {
+export function decisionRefusals(decision: OverrideDecision, now?: string): string[] {
 	const id = decision.decisionId;
 	const refusals: string[] = [];
 	const expiryValid = decision.expiresAt === undefined || isIsoTime(decision.expiresAt);
@@ -1763,14 +1809,17 @@ function closeRecord(
 	return undefined;
 }
 
-/** The reasons a close with no record is refused. Call only when closeRecord is undefined. */
-function closeRefusals(
-	row: PhaseLoopState,
-	input: ShipConfirmationInput,
-	now?: string,
-): RefusalInput[] {
-	const { audit, auditId, override } = input;
-	const refusals: RefusalInput[] = ["no passing audit or override"];
+/**
+ * The audit-ledger reasons a close with no record is refused for its
+ * presented audit (at most one) -- the registry has no audit-ledger entry,
+ * so the record derivation stays here. `applyShipConfirmation` composes
+ * these after the registry's `ship-confirmation` "no passing audit or
+ * override" and before its `quorum` reasons, in the order `closeRefusals`
+ * always produced them.
+ */
+function closeAuditRefusals(row: PhaseLoopState, input: ShipConfirmationInput): RefusalInput[] {
+	const { audit, auditId } = input;
+	const refusals: RefusalInput[] = [];
 	if (audit !== undefined && audit.id !== auditId) {
 		refusals.push(`audit ${audit.id} does not match cited ${auditId ?? "(none)"}`);
 	} else if (audit !== undefined && audit.result !== "pass") {
@@ -1793,11 +1842,29 @@ function closeRefusals(
 			);
 		}
 	}
-	if (override !== undefined) {
-		if (!overrideComplete(override)) refusals.push("override is missing an owner decision field");
-		else refusals.push(...decisionRefusals(effectiveDecision(row, override), now));
-	}
 	return refusals;
+}
+
+/**
+ * Appends every `quorum` reason for one effective decision, in
+ * `decisionRefusals` order, collecting each evaluation into `outcomes`.
+ * The `reported` set makes repeated evaluation walk the reasons without
+ * repeating one, exactly as the close path always named them.
+ */
+function pushQuorumReasons(
+	refusals: RefusalInput[],
+	decision: OverrideDecision,
+	now: string | undefined,
+	outcomes: PreconditionOutcomeMap | undefined,
+): void {
+	const reported = new Set<string>();
+	for (;;) {
+		const outcome = evaluatePrecondition({ inputSource: "override", decision, now, reported });
+		collectPreconditionOutcome(outcomes, "quorum", outcome);
+		if (outcome.ok) return;
+		refusals.push(outcome.reason);
+		reported.add(outcome.reason);
+	}
 }
 
 /**
@@ -1812,20 +1879,70 @@ function applyShipConfirmation(
 	isConnected: RuntimeConnectedCheck,
 	now?: string,
 	guard?: WorkbookGuardInput,
+	outcomes?: PreconditionOutcomeMap,
 ): readonly RefusalInput[] {
 	const refusals: RefusalInput[] = [];
-	if (!input.afterVerify) refusals.push("confirmation is not after Verify");
-	if (row.phaseOrder[row.phaseOrder.length - 1] !== "Verify") {
-		refusals.push("Verify is not the last recorded phase");
+	// Ship-confirmation shape gates (registry, E5), in the order this
+	// function always named them; each check names its own reason.
+	for (const ctx of [
+		{ inputSource: "ship", check: "after-verify", afterVerify: input.afterVerify } as const,
+		{
+			inputSource: "ship",
+			check: "verify-last",
+			verifyIsLast: row.phaseOrder[row.phaseOrder.length - 1] === "Verify",
+		} as const,
+		{
+			inputSource: "ship",
+			check: "runtime-connected",
+			runtimeConnected: isConnected(runtimeId),
+		} as const,
+	]) {
+		const outcome = evaluatePrecondition(ctx);
+		collectPreconditionOutcome(outcomes, "ship-confirmation", outcome);
+		if (!outcome.ok) refusals.push(outcome.reason);
 	}
-	if (!isConnected(runtimeId)) refusals.push("runtime is not connected");
 	const closedBy = closeRecord(row, input, now);
-	if (closedBy === undefined) refusals.push(...closeRefusals(row, input, now));
+	if (closedBy === undefined) {
+		// No close record (registry `ship-confirmation` "close-record" names
+		// it), then the audit-ledger reasons, then the override's
+		// completeness and `quorum` reasons -- the order `closeRefusals`
+		// always produced.
+		const noRecord = evaluatePrecondition({
+			inputSource: "ship",
+			check: "close-record",
+			closedByPresent: false,
+		});
+		collectPreconditionOutcome(outcomes, "ship-confirmation", noRecord);
+		if (!noRecord.ok) refusals.push(noRecord.reason);
+		refusals.push(...closeAuditRefusals(row, input));
+		if (input.override !== undefined) {
+			if (!overrideComplete(input.override))
+				refusals.push("override is missing an owner decision field");
+			else pushQuorumReasons(refusals, effectiveDecision(row, input.override), now, outcomes);
+		}
+	}
 	// Declared workbook guard (E4): Verify -> Ship requires every step
-	// check-passed with evidence attached. Refuses before any mutation.
-	if (guard !== undefined) refusals.push(...workbookGuardRefusals(guard));
+	// check-passed with evidence attached. The guard is a registry
+	// declaration (E5); the step-store read stays a pure input.
+	if (guard !== undefined) {
+		const workbookOutcome = evaluatePrecondition({
+			inputSource: "workbook",
+			workbookDigest: guard.workbook.digest,
+			incompleteStepIds: incompleteWorkbookStepIds(guard),
+		});
+		collectPreconditionOutcome(outcomes, "workbook-complete", workbookOutcome);
+		if (!workbookOutcome.ok) refusals.push(workbookOutcome.reason);
+	}
 	for (const item of row.humanItems) {
-		if (item.state === "open") refusals.push(`open HTIL entry ${item.id}`);
+		if (item.state === "open") {
+			const outcome = evaluatePrecondition({
+				inputSource: "ship",
+				check: "open-htil",
+				htilId: item.id,
+			});
+			collectPreconditionOutcome(outcomes, "ship-confirmation", outcome);
+			if (!outcome.ok) refusals.push(outcome.reason);
+		}
 	}
 	if (closedBy === undefined || refusals.length > 0) return refusals;
 	row.phaseOrder.push("Ship");
@@ -1865,6 +1982,15 @@ function transition(
 		fsmGate?: FsmGateSpec;
 		strict?: boolean;
 		/**
+		 * Registry evaluations collected for this transition (schema v3).
+		 * Merged into the row's `preconditionOutcomes` only when the
+		 * transition commits, so a refused-and-unrecorded attempt leaves the
+		 * persisted state byte-identical.
+		 */
+		preconditionOutcomes?: PreconditionOutcomeMap;
+		/** Workbook digest bound by this transition's guard, when it carries one (schema v3). Stamped first-write-wins on accepted transitions only. */
+		workbookRef?: string;
+		/**
 		 * Post-acceptance step (side effects live here, never in `apply` or the
 		 * FSM gate): runs once the row was accepted and the FSM gate passed,
 		 * alongside the graph joint-commit. The workbook loop-back uses it to
@@ -1874,6 +2000,12 @@ function transition(
 	},
 ): GateOutcome {
 	const run = (row: PhaseLoopState): { outcome: GateOutcome; recorded: boolean } => {
+		// A CAS retry re-runs this transition on a fresh row: clear the
+		// collected outcomes so a retry only commits its own evaluations.
+		const collected = log?.preconditionOutcomes;
+		if (collected !== undefined) {
+			for (const name of Object.keys(collected)) delete collected[name];
+		}
 		const from = deriveLifecycle(row);
 		// Wave C strict gate, evaluated on the pre-transition row. It is checked
 		// record-first (`strict: false`): existing gate refusals keep their exact
@@ -1906,6 +2038,16 @@ function transition(
 			// Strict callers get the throw instead of the refusal outcome.
 			gateFsmTransition(row, gateState, gateEvent as FsmEvent, { strict: true });
 		}
+		// Registry outcomes (schema v3) join the row only when the transition
+		// commits; the map itself is deterministic, so a commit always writes
+		// the same outcomes for the same evaluations.
+		const commitOutcomes = (row: PhaseLoopState): void => {
+			const collected = log?.preconditionOutcomes;
+			if (collected === undefined || Object.keys(collected).length === 0) return;
+			const merged: PreconditionOutcomeMap = { ...(row.preconditionOutcomes ?? {}) };
+			for (const [name, outcome] of Object.entries(collected)) merged[name] = { ...outcome };
+			row.preconditionOutcomes = merged;
+		};
 		if (accepted && gateRefused && gateOutcome !== undefined) {
 			if (beforeGate !== undefined) restoreRowInPlace(row, beforeGate);
 			if (log?.strict === true && gate !== undefined && gateState !== undefined) {
@@ -1932,6 +2074,7 @@ function transition(
 						: { traceId: trimmedTraceId }),
 					refusalCodes: [...refusalCodes],
 				});
+				commitOutcomes(row);
 			}
 			return {
 				outcome: { accepted: false, state: snapshot(row), refusals, refusalCodes },
@@ -1956,6 +2099,9 @@ function transition(
 				refusalCodes: [...refusalCodes],
 			});
 		}
+		// Persisted outcomes ride the commit: only a transition that saves may
+		// extend the row, so an unrecorded refusal writes nothing.
+		if (accepted || recorded) commitOutcomes(row);
 		if (accepted) {
 			row.schemaVersion = FSM_SCHEMA_VERSION;
 			// First-write-wins: the loop's graph-level id, stamped once by the first
@@ -1966,6 +2112,15 @@ function transition(
 				log.correlationId.trim() !== ""
 			) {
 				row.correlationId = log.correlationId.trim();
+			}
+			// First-write-wins, like the graph id: the workbook digest handle
+			// the first guard-bound accepted transition declared.
+			if (
+				row.workbookRef === undefined &&
+				log?.workbookRef !== undefined &&
+				log.workbookRef.trim() !== ""
+			) {
+				row.workbookRef = log.workbookRef.trim();
 			}
 			// Joint-commit rule: the pointer is persisted only when the graph store
 			// accepts it too. Skew (false or throw) omits the pointer; the loop commits alone.
@@ -2031,10 +2186,11 @@ export function attemptPhase(
 	opts?: TransitionOptions,
 ): GateOutcome {
 	const guard = opts?.workbookGuard;
+	const outcomes: PreconditionOutcomeMap = {};
 	return transition(
 		runtimeId,
 		store,
-		(row) => applyAttempt(runtimeId, row, input, isConnected, guard, opts?.at),
+		(row) => applyAttempt(runtimeId, row, input, isConnected, guard, opts?.at, outcomes),
 		{
 			event: `attempt(${input.phase})`,
 			at: opts?.at,
@@ -2043,6 +2199,8 @@ export function attemptPhase(
 			traceId: opts?.traceId,
 			graph: opts?.graph,
 			correlationId: opts?.correlationId,
+			preconditionOutcomes: outcomes,
+			workbookRef: guard?.workbook.digest,
 			fsmGate:
 				input.phase === "Ship"
 					? undefined
@@ -2086,11 +2244,20 @@ export function confirmShip(
 	store?: PhaseLoopStore,
 	opts?: TransitionOptions,
 ): ShipConfirmation {
+	const outcomes: PreconditionOutcomeMap = {};
 	return transition(
 		runtimeId,
 		store,
 		(row) =>
-			applyShipConfirmation(runtimeId, row, input, isConnected, opts?.at, opts?.workbookGuard),
+			applyShipConfirmation(
+				runtimeId,
+				row,
+				input,
+				isConnected,
+				opts?.at,
+				opts?.workbookGuard,
+				outcomes,
+			),
 		{
 			event: "confirmShip",
 			at: opts?.at,
@@ -2099,6 +2266,8 @@ export function confirmShip(
 			traceId: opts?.traceId,
 			graph: opts?.graph,
 			correlationId: opts?.correlationId,
+			preconditionOutcomes: outcomes,
+			workbookRef: opts?.workbookGuard?.workbook.digest,
 			fsmGate: { event: "verify_pass", state: (row) => fsmStateForPhaseRow(row) },
 			strict: opts?.strict,
 		},
@@ -2137,36 +2306,59 @@ export function open(
 	// Ids and owners are trimmed on write; blanks still refuse below.
 	const id = entry.id.trim();
 	const owner = entry.owner.trim();
+	const outcomes: PreconditionOutcomeMap = {};
 	return transition(
 		runtimeId,
 		store,
 		(row) => {
-			if (isClosed(row) && options.afterShip !== true)
-				return [`loop is closed by Ship; HTIL entry ${id} is not recorded`];
+			// HTIL gates (registry `htil-sla`, E5), in the order this function
+			// always checked them; the closed-loop check is the early refusal.
+			const closedOutcome = evaluatePrecondition({
+				inputSource: "htil",
+				check: "closed-loop",
+				closed: isClosed(row) && options.afterShip !== true,
+				id,
+			});
+			collectPreconditionOutcome(outcomes, "htil-sla", closedOutcome);
+			if (!closedOutcome.ok) return [closedOutcome.reason];
 			const refusals: string[] = [];
-			if (isBlank(entry.id)) refusals.push("HTIL entry needs an id");
-			if (isBlank(entry.owner)) refusals.push(`HTIL entry ${id} needs an owner`);
-			if (row.humanItems.some((item) => item.id === id)) {
-				refusals.push(`HTIL entry ${id} already exists`);
+			for (const ctx of [
+				{ inputSource: "htil", check: "needs-id", id: entry.id } as const,
+				{ inputSource: "htil", check: "needs-owner", id, owner: entry.owner } as const,
+				{
+					inputSource: "htil",
+					check: "duplicate",
+					id,
+					exists: row.humanItems.some((item) => item.id === id),
+				} as const,
+			]) {
+				const outcome = evaluatePrecondition(ctx);
+				collectPreconditionOutcome(outcomes, "htil-sla", outcome);
+				if (!outcome.ok) refusals.push(outcome.reason);
 			}
 			// Declared manual-gate step (E4): the step must exist with a manual
-			// check, otherwise the declared context is refused.
+			// check, otherwise the declared context is refused. The workbook
+			// step read stays a pure input.
 			const stepContext: Pick<HtilEntry, "stepContext"> =
 				options.workbookStep === undefined
 					? {}
 					: (() => {
 							const { workbook, stepId } = options.workbookStep;
 							const step = workbook.steps.find((candidate) => candidate.id === stepId);
-							if (step === undefined) {
-								refusals.push(`step ${stepId} is not in workbook ${workbook.digest}`);
+							const stepOutcome = evaluatePrecondition({
+								inputSource: "htil",
+								check: "step",
+								stepId,
+								workbookDigest: workbook.digest,
+								stepFound: step !== undefined,
+								isManual: step?.check.kind === "manual",
+							});
+							collectPreconditionOutcome(outcomes, "htil-sla", stepOutcome);
+							if (!stepOutcome.ok) {
+								refusals.push(stepOutcome.reason);
 								return {};
 							}
-							if (step.check.kind !== "manual") {
-								refusals.push(
-									`step ${stepId} in workbook ${workbook.digest} is not a manual check`,
-								);
-								return {};
-							}
+							if (step === undefined) return {};
 							return {
 								stepContext: {
 									workbookDigest: workbook.digest,
@@ -2209,6 +2401,7 @@ export function open(
 			traceId: opts?.traceId,
 			graph: opts?.graph,
 			correlationId: opts?.correlationId,
+			preconditionOutcomes: outcomes,
 			fsmGate: {
 				event: "blocker_raised",
 				state: (row) => {
