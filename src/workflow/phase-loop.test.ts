@@ -684,6 +684,7 @@ describe("phase loop persistence and close gates (LIFE-01, LIFE-02, LIFE-04, LIF
 			{ afterVerify: true, override: OWNER_OVERRIDE },
 			CONNECTED,
 			store,
+			{ at: AT },
 		);
 		expect(overridden.accepted).toBe(true);
 		expect(overridden.state.phaseOrder).toContain("Ship");
@@ -867,6 +868,7 @@ describe("phase loop persistence and close gates (LIFE-01, LIFE-02, LIFE-04, LIF
 			{ afterVerify: true, override: OWNER_OVERRIDE },
 			CONNECTED,
 			store,
+			{ at: AT },
 		);
 		expect(closed.accepted).toBe(true);
 		expect(closed.state.closedBy).toEqual({
@@ -935,6 +937,7 @@ describe("phase loop persistence and close gates (LIFE-01, LIFE-02, LIFE-04, LIF
 			{ afterVerify: true, override: OWNER_OVERRIDE },
 			CONNECTED,
 			store,
+			{ at: AT },
 		);
 		expect(closed.accepted).toBe(true);
 		expect(storedRecord(dir, "claude")?.overrides).toEqual([OWNER_OVERRIDE]);
@@ -1112,8 +1115,9 @@ describe("phase loop persistence and close gates (LIFE-01, LIFE-02, LIFE-04, LIF
 		const { store: store2 } = countingStore(dir);
 		reachVerify("bob", store2);
 		expect(
-			confirmShip("bob", { afterVerify: true, override: OWNER_OVERRIDE }, CONNECTED, store2)
-				.accepted,
+			confirmShip("bob", { afterVerify: true, override: OWNER_OVERRIDE }, CONNECTED, store2, {
+				at: AT,
+			}).accepted,
 		).toBe(true);
 		open("bob", { id: "h2", owner: "alice" }, store2, { afterShip: true });
 		expect(
@@ -1898,6 +1902,7 @@ describe("override quorum, expiry, and revocation (SPE-39906)", () => {
 			{ afterVerify: true, override: OWNER_OVERRIDE },
 			CONNECTED,
 			store,
+			{ at: AT },
 		);
 		expect(closed.accepted).toBe(true);
 		expect(closed.state.closedBy).toEqual({
@@ -1928,7 +1933,8 @@ describe("override quorum, expiry, and revocation (SPE-39906)", () => {
 		);
 		expect(open("legacy", { id: "h1", owner: "alice" }, store).accepted).toBe(true);
 		expect(
-			resolve("legacy", "h1", { state: "deferred", decisionId: "old-1" }, store).accepted,
+			resolve("legacy", "h1", { state: "deferred", decisionId: "old-1" }, store, { at: AT })
+				.accepted,
 		).toBe(true);
 		expect(
 			confirmShip(
@@ -1939,6 +1945,7 @@ describe("override quorum, expiry, and revocation (SPE-39906)", () => {
 				},
 				CONNECTED,
 				store,
+				{ at: AT },
 			).accepted,
 		).toBe(true);
 	});
@@ -2009,10 +2016,18 @@ describe("override quorum, expiry, and revocation (SPE-39906)", () => {
 		expect(refused.accepted).toBe(false);
 		expect(refused.refusals).toEqual(["no passing audit or override", "override exp-1 is expired"]);
 		expect(saves()).toBe(before);
-		// Without a caller clock expiry is not enforced: the legacy path still closes.
-		expect(
-			confirmShip("exp-b", { afterVerify: true, override: decision }, CONNECTED, store).accepted,
-		).toBe(true);
+		// Without a caller clock the close fails closed: expiry cannot be evaluated.
+		const noClock = confirmShip(
+			"exp-b",
+			{ afterVerify: true, override: decision },
+			CONNECTED,
+			store,
+		);
+		expect(noClock.accepted).toBe(false);
+		expect(noClock.refusals).toEqual([
+			"no passing audit or override",
+			"override exp-1 requires a clock to check expiry",
+		]);
 		expect(isDecisionLive(decision, "2026-11-17T00:00:00.000Z")).toBe(true);
 		expect(isDecisionLive(decision, "2026-11-18T00:00:00.000Z")).toBe(false);
 		expect(isDecisionLive(decision)).toBe(true);
@@ -2034,31 +2049,17 @@ describe("override quorum, expiry, and revocation (SPE-39906)", () => {
 			revokeReason: "superseded",
 			revokedAt: AT,
 		};
-		expect(revokeDecision("claude", "decision-1", revocation, store, { at: AT }).accepted).toBe(
-			true,
-		);
-		// The close already made stands.
+		// A revocation after close is refused by the lifecycle guard; the close stands.
+		expect(revokeDecision("claude", "decision-1", revocation, store, { at: AT }).refusals).toEqual([
+			"loop is completed; override decision-1 revocation is not recorded",
+		]);
 		expect(storedRecord(dir, "claude")?.closedBy).toEqual({
 			kind: "override",
 			recordId: "decision-1",
 			recordedAt: AT,
 		});
-		expect(revokeDecision("claude", "decision-1", revocation, store, { at: AT }).refusals).toEqual([
-			"override decision-1 is already revoked",
-		]);
-		expect(approveDecision("claude", "decision-1", "bob", store, { at: AT }).refusals).toEqual([
-			"override decision-1 is revoked",
-		]);
+		expect(storedRecord(dir, "claude")?.overrides?.[0]?.revokedAt).toBeUndefined();
 		open("claude", { id: "h1", owner: "alice" }, store, { afterShip: true });
-		const deferred = resolve(
-			"claude",
-			"h1",
-			{ state: "deferred", decisionId: "decision-1" },
-			store,
-			{ at: AT },
-		);
-		expect(deferred.accepted).toBe(false);
-		expect(deferred.refusals).toEqual(["deferred HTIL entry h1 cites revoked override decision-1"]);
 		// The stored record is authoritative: the same snapshot is refused on its own loop.
 		reachVerify("claude2", store);
 		recordOverrideDecision("claude2", { ...OWNER_OVERRIDE, decisionId: "rev-2" }, store, {
@@ -2080,6 +2081,18 @@ describe("override quorum, expiry, and revocation (SPE-39906)", () => {
 		);
 		expect(refused.accepted).toBe(false);
 		expect(refused.refusals).toEqual(["no passing audit or override", "override rev-2 is revoked"]);
+		expect(approveDecision("claude2", "rev-2", "bob", store, { at: AT }).refusals).toEqual([
+			"override rev-2 is revoked",
+		]);
+		expect(revokeDecision("claude2", "rev-2", revocation, store, { at: AT }).refusals).toEqual([
+			"override rev-2 is already revoked",
+		]);
+		open("claude2", { id: "h2", owner: "alice" }, store);
+		const deferred = resolve("claude2", "h2", { state: "deferred", decisionId: "rev-2" }, store, {
+			at: AT,
+		});
+		expect(deferred.accepted).toBe(false);
+		expect(deferred.refusals).toEqual(["deferred HTIL entry h2 cites revoked override rev-2"]);
 	});
 
 	test("deferred cites enforce liveness and quorum of the recorded override", () => {
@@ -2191,8 +2204,9 @@ describe("override quorum, expiry, and revocation (SPE-39906)", () => {
 		reachVerify("claude", store);
 		const beforeClose = saves();
 		expect(
-			confirmShip("claude", { afterVerify: true, override: OWNER_OVERRIDE }, CONNECTED, store)
-				.accepted,
+			confirmShip("claude", { afterVerify: true, override: OWNER_OVERRIDE }, CONNECTED, store, {
+				at: AT,
+			}).accepted,
 		).toBe(true);
 		expect(
 			recordOverrideDecision("claude", { ...OWNER_OVERRIDE, decisionId: "late" }, store).refusals,
@@ -2307,6 +2321,292 @@ describe("override quorum, expiry, and revocation (SPE-39906)", () => {
 	});
 });
 
+describe("fail-closed clock, strict ISO, trim, lifecycle guard, and load validation", () => {
+	let root: string;
+	let dir: string;
+
+	beforeEach(() => {
+		resetPhaseLoopStateForTests();
+		root = mkdtempSync(join(tmpdir(), "phase-loop-clock-"));
+		dir = join(root, "state");
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	function countingStore(stateDir: string): { store: PhaseLoopStore; saves: () => number } {
+		const inner = fileStore(stateDir);
+		let count = 0;
+		const store: PhaseLoopStore = {
+			load: (runtimeId) => inner.load(runtimeId),
+			save: (runtimeId, record) => {
+				count += 1;
+				inner.save(runtimeId, record);
+			},
+		};
+		return { store, saves: () => count };
+	}
+
+	function storedRecord(stateDir: string, runtimeId: string): PhaseLoopRecord | undefined {
+		const outcome = fileStore(stateDir).load(runtimeId);
+		return outcome.status === "found" ? outcome.record : undefined;
+	}
+
+	function step(runtimeId: string, phase: PhaseName, store: PhaseLoopStore) {
+		return attemptPhase(runtimeId, { phase, ...READY, ...evidenceFor(phase) }, CONNECTED, store)
+			.state;
+	}
+
+	function reachVerify(runtimeId: string, store: PhaseLoopStore): void {
+		for (const phase of ["Discuss", "Plan", "Execute", "Verify"] as const) {
+			step(runtimeId, phase, store);
+		}
+	}
+
+	test("strict ISO: lenient expiresAt forms are invalid at write time; canonical forms pass", () => {
+		const store = fileStore(dir);
+		for (const expiresAt of ["2026-11-18", "soon", "2026-11-18 10:00:00", "2026-13-40T10:00:00Z"]) {
+			expect(
+				recordOverrideDecision(
+					"claude",
+					{ ...OWNER_OVERRIDE, decisionId: "iso-x", expiresAt },
+					store,
+					{ at: AT },
+				).refusals,
+			).toEqual(["override iso-x has an invalid expiresAt"]);
+		}
+		for (const [id, expiresAt] of [
+			["iso-nofrac", "2026-11-18T10:00:00Z"],
+			["iso-nosec", "2026-11-18T10:00Z"],
+			["iso-offset", "2026-11-18T10:00:00+02:00"],
+			["iso-offset2", "2026-11-18T10:00:00-0500"],
+		] as const) {
+			expect(
+				recordOverrideDecision("claude", { ...OWNER_OVERRIDE, decisionId: id, expiresAt }, store, {
+					at: AT,
+				}).accepted,
+			).toBe(true);
+		}
+	});
+
+	test("direct isDecisionLive keeps the legacy preview: no clock reads live; date-only expiry never is", () => {
+		const decision: OverrideDecision = {
+			...OWNER_OVERRIDE,
+			decisionId: "prev-1",
+			expiresAt: "2026-11-18T00:00:00Z",
+		};
+		expect(isDecisionLive(decision)).toBe(true);
+		expect(isDecisionLive({ ...decision, expiresAt: "2026-11-18" })).toBe(false);
+	});
+
+	test("approveDecision fails closed without a clock for a stored expiring decision", () => {
+		const store = fileStore(dir);
+		recordOverrideDecision(
+			"claude",
+			{ ...OWNER_OVERRIDE, decisionId: "clock-1", expiresAt: "2026-11-18T00:00:00Z" },
+			store,
+			{ at: AT },
+		);
+		expect(approveDecision("claude", "clock-1", "bob", store).refusals).toEqual([
+			"override clock-1 requires a clock to check expiry",
+		]);
+		expect(
+			approveDecision("claude", "clock-1", "bob", store, { at: "2026-11-17T12:00:00Z" }).accepted,
+		).toBe(true);
+		expect(
+			approveDecision("claude", "clock-1", "carol", store, { at: "2026-11-19T00:00:00Z" }).refusals,
+		).toEqual(["override clock-1 is expired"]);
+	});
+
+	test("revokeDecision fails closed without any timestamp for a stored expiring decision", () => {
+		const store = fileStore(dir);
+		recordOverrideDecision(
+			"claude",
+			{ ...OWNER_OVERRIDE, decisionId: "clock-2", expiresAt: "2026-11-18T00:00:00Z" },
+			store,
+			{ at: AT },
+		);
+		expect(
+			revokeDecision("claude", "clock-2", { revokedBy: "alice", revokeReason: "mistake" }, store)
+				.refusals,
+		).toEqual(["override clock-2 requires a clock to check expiry"]);
+		// The revocation's own timestamp counts as the clock.
+		expect(
+			revokeDecision(
+				"claude",
+				"clock-2",
+				{ revokedBy: "alice", revokeReason: "mistake", revokedAt: "2026-11-17T12:00:00Z" },
+				store,
+			).accepted,
+		).toBe(true);
+	});
+
+	test("status without a clock names the missing clock; live keeps the legacy preview", () => {
+		const store = fileStore(dir);
+		recordOverrideDecision(
+			"claude",
+			{ ...OWNER_OVERRIDE, decisionId: "stat-1", expiresAt: "2026-11-18T00:00:00Z" },
+			store,
+			{ at: AT },
+		);
+		const state = storedRecord(dir, "claude");
+		if (state === undefined) throw new Error("expected a stored record");
+		const status = phaseLoopStatus(state);
+		expect(status.signals.decisions?.[0]?.live).toBe(true);
+		expect(status.signals.decisions?.[0]?.refusals).toEqual([
+			"override stat-1 requires a clock to check expiry",
+		]);
+	});
+
+	test("ids and owners are trimmed on write; blanks still refuse", () => {
+		const store = fileStore(dir);
+		expect(
+			recordAudit("claude", { ...PASSING_AUDIT, id: "  audit-pad  " }, store, { at: AT }).accepted,
+		).toBe(true);
+		expect(storedRecord(dir, "claude")?.audits?.[0]?.id).toBe("audit-pad");
+		expect(recordAudit("claude", { ...PASSING_AUDIT, id: "   " }, store).refusals).toEqual([
+			"audit record needs an id",
+		]);
+		expect(open("claude", { id: "  h-pad  ", owner: "  alice  " }, store).accepted).toBe(true);
+		expect(storedRecord(dir, "claude")?.humanItems[0]).toMatchObject({
+			id: "h-pad",
+			owner: "alice",
+		});
+		expect(
+			recordOverrideDecision(
+				"claude",
+				{ ...OWNER_OVERRIDE, decisionId: "  dec-pad  ", owner: "  alice  " },
+				store,
+				{ at: AT },
+			).accepted,
+		).toBe(true);
+		expect(storedRecord(dir, "claude")?.overrides?.[0]).toMatchObject({
+			decisionId: "dec-pad",
+			owner: "alice",
+		});
+		expect(approveDecision("claude", "  dec-pad  ", "  bob  ", store, { at: AT }).accepted).toBe(
+			true,
+		);
+		expect(storedRecord(dir, "claude")?.overrides?.[0]?.approvals).toEqual(["bob"]);
+		expect(
+			revokeDecision(
+				"claude",
+				"  dec-pad  ",
+				{ revokedBy: "  alice  ", revokeReason: "mistake", revokedAt: AT },
+				store,
+				{ at: AT },
+			).accepted,
+		).toBe(true);
+		expect(storedRecord(dir, "claude")?.overrides?.[0]).toMatchObject({
+			revokedBy: "alice",
+			revokedAt: AT,
+		});
+	});
+
+	test("correlationId and traceId are trimmed on write; blanks store nothing", () => {
+		const store = fileStore(dir);
+		expect(
+			attemptPhase("claude", { phase: "Discuss", ...READY }, CONNECTED, store, {
+				at: AT,
+				correlationId: "  corr-1  ",
+				traceId: "  t-1  ",
+			}).accepted,
+		).toBe(true);
+		expect(storedRecord(dir, "claude")?.correlationId).toBe("corr-1");
+		expect(storedRecord(dir, "claude")?.transitions?.at(-1)?.traceId).toBe("t-1");
+		const blank = attemptPhase("claude2", { phase: "Discuss", ...READY }, CONNECTED, store, {
+			at: AT,
+			correlationId: "   ",
+			traceId: "   ",
+		});
+		expect(blank.accepted).toBe(true);
+		expect(storedRecord(dir, "claude2")?.correlationId).toBeUndefined();
+		expect(storedRecord(dir, "claude2")?.transitions?.at(-1)?.traceId).toBeUndefined();
+	});
+
+	test("lifecycle guard: terminal loops refuse ledger writes (recorded) and checkpoint throws guard", () => {
+		const { store, saves } = countingStore(dir);
+		reachVerify("term-1", store);
+		recordOverrideDecision("term-1", { ...OWNER_OVERRIDE, decisionId: "term-dec" }, store, {
+			at: AT,
+		});
+		expect(
+			confirmShip(
+				"term-1",
+				{ afterVerify: true, override: { ...OWNER_OVERRIDE, decisionId: "term-dec" } },
+				CONNECTED,
+				store,
+				{ at: AT },
+			).accepted,
+		).toBe(true);
+		const before = saves();
+		expect(
+			approveDecision("term-1", "term-dec", "bob", store, { at: AT, recordRefusals: true })
+				.refusals,
+		).toEqual(["loop is completed; override term-dec approval is not recorded"]);
+		expect(saves()).toBe(before + 1);
+		expect(
+			revokeDecision(
+				"term-1",
+				"term-dec",
+				{ revokedBy: "alice", revokeReason: "mistake", revokedAt: AT },
+				store,
+				{ at: AT, recordRefusals: true },
+			).refusals,
+		).toEqual(["loop is completed; override term-dec revocation is not recorded"]);
+		let checkpointError: unknown;
+		try {
+			checkpointPhaseLoop(store, "term-1", "pause", AT);
+		} catch (error) {
+			checkpointError = error;
+		}
+		expect(checkpointError).toBeInstanceOf(FsmError);
+		expect((checkpointError as FsmError).kind).toBe("guard");
+		expect((checkpointError as FsmError).state).toBe("completed");
+		cleanupPhaseLoop(store, "term-1", "alice", AT, { actor: "alice", reason: "done" });
+		const cleaned = saves();
+		expect(
+			recordAudit("term-1", { ...PASSING_AUDIT, id: "audit-x" }, store, {
+				at: AT,
+				recordRefusals: true,
+			}).refusals,
+		).toEqual(["loop is closed by Ship; audit audit-x is not recorded"]);
+		expect(saves()).toBe(cleaned + 1);
+		expect(
+			recordOverrideDecision("term-1", { ...OWNER_OVERRIDE, decisionId: "late" }, store, {
+				at: AT,
+				recordRefusals: true,
+			}).refusals,
+		).toEqual(["loop is closed by Ship; override late is not recorded"]);
+		let cleanedError: unknown;
+		try {
+			checkpointPhaseLoop(store, "term-1", "kill", AT);
+		} catch (error) {
+			cleanedError = error;
+		}
+		expect(cleanedError).toBeInstanceOf(FsmError);
+		expect((cleanedError as FsmError).kind).toBe("guard");
+		expect((cleanedError as FsmError).state).toBe("cleaned-up");
+	});
+
+	test("load validation: a non-prefix phaseOrder is corrupt on snapshot", () => {
+		const record: PhaseLoopRecord = {
+			runtimeId: "bad-1",
+			phaseOrder: ["Ship", "Discuss"],
+			executeStarts: 0,
+			shipStarts: 0,
+			operatorConfirmations: 0,
+			humanItems: [],
+		};
+		const store: PhaseLoopStore = {
+			load: () => ({ status: "found", record }),
+			save: () => undefined,
+		};
+		expect(() => checkpointPhaseLoop(store, "bad-1", "pause", AT)).toThrow(PhaseLoopCorruptError);
+	});
+});
+
 describe("FSM Slice 1 decision status surfacing (SPE-40093)", () => {
 	beforeEach(() => {
 		resetPhaseLoopStateForTests();
@@ -2418,9 +2718,17 @@ describe("FSM Slice 1 decision status surfacing (SPE-40093)", () => {
 			}).state,
 		).closedBy;
 		expect(open).toBeUndefined();
-		const closed = confirmShip(id, { afterVerify: true, override: decision }, CONNECTED);
+		const closed = confirmShip(
+			id,
+			{ afterVerify: true, override: decision },
+			CONNECTED,
+			undefined,
+			{
+				at: AT,
+			},
+		);
 		expect(closed.accepted).toBe(true);
-		const status = phaseLoopStatus(closed.state);
+		const status = phaseLoopStatus(closed.state, undefined, AT);
 		expect(status.closedBy).toEqual({
 			kind: "override",
 			recordId: "close-1",
@@ -2962,7 +3270,7 @@ describe("strict FSM gate wiring (Wave C)", () => {
 		});
 	});
 
-	/** Drives a runtime to a completed loop closed on a recorded owner decision, without recording transitions. */
+	/** Drives a runtime to a completed loop closed on a recorded owner decision; the timestamped close records one accepted transition. */
 	function closedWithDecision(runtimeId: string, decisionId: string): void {
 		through(runtimeId, "Discuss");
 		through(runtimeId, "Plan");
@@ -2971,7 +3279,9 @@ describe("strict FSM gate wiring (Wave C)", () => {
 		const decision = { ...OWNER_OVERRIDE, decisionId };
 		expect(recordOverrideDecision(runtimeId, decision).accepted).toBe(true);
 		expect(
-			confirmShip(runtimeId, { afterVerify: true, override: decision }, CONNECTED).accepted,
+			confirmShip(runtimeId, { afterVerify: true, override: decision }, CONNECTED, undefined, {
+				at: AT,
+			}).accepted,
 		).toBe(true);
 	}
 
@@ -2979,14 +3289,17 @@ describe("strict FSM gate wiring (Wave C)", () => {
 		closedWithDecision("fsm-terminal-approve", "d-term-approve");
 		const refused = approveDecision("fsm-terminal-approve", "d-term-approve", "bob", undefined, {
 			at: AT,
+			recordRefusals: true,
 		});
 		expect(refused.accepted).toBe(false);
-		expect(refused.refusals.join(" ")).toContain("hitl_resolved");
+		expect(refused.refusals).toEqual([
+			"loop is completed; override d-term-approve approval is not recorded",
+		]);
 		expect(deriveLifecycle(refused.state)).toBe("completed");
 		expect(refused.state.overrides?.[0]?.approvals ?? []).toEqual([]);
-		expect(refused.state.transitionStats).toEqual({ attempts: 1, accepted: 0, refused: 1 });
-		expect(refused.state.transitions).toHaveLength(1);
-		expect(refused.state.transitions?.[0]).toMatchObject({
+		expect(refused.state.transitionStats).toEqual({ attempts: 2, accepted: 1, refused: 1 });
+		expect(refused.state.transitions).toHaveLength(2);
+		expect(refused.state.transitions?.at(-1)).toMatchObject({
 			event: "approveOverride(d-term-approve)",
 			accepted: false,
 			from: "completed",
@@ -3033,29 +3346,35 @@ describe("strict FSM gate wiring (Wave C)", () => {
 		).toBe(true);
 	});
 
-	test("revoke on a terminal loop stands (ungated, no honest FSM event); a legal revoke is unchanged", () => {
+	test("revoke on a terminal loop is refused, recorded once, and changes no lifecycle; a legal revoke is unchanged", () => {
 		const revocation = { revokedBy: "alice", revokeReason: "mistake" };
 		closedWithDecision("fsm-terminal-revoke", "d-term-revoke");
-		// Revoking the decision that closed the loop is legal: the close stands.
-		const stood = revokeDecision("fsm-terminal-revoke", "d-term-revoke", revocation, undefined, {
+		// Revoking the decision that closed the loop is refused by the lifecycle
+		// guard: the close stands and the decision is unchanged.
+		const refused = revokeDecision("fsm-terminal-revoke", "d-term-revoke", revocation, undefined, {
 			at: AT,
+			recordRefusals: true,
 		});
-		expect(stood.accepted).toBe(true);
-		expect(stood.refusals).toEqual([]);
-		expect(deriveLifecycle(stood.state)).toBe("completed");
-		expect(stood.state.closedBy?.recordId).toBe("d-term-revoke");
-		expect(stood.state.overrides?.[0]).toMatchObject({
-			decisionId: "d-term-revoke",
-			revokedBy: "alice",
-			revokeReason: "mistake",
-			revokedAt: AT,
-		});
-		expect(stood.state.transitions?.at(-1)).toMatchObject({
+		expect(refused.accepted).toBe(false);
+		expect(refused.refusals).toEqual([
+			"loop is completed; override d-term-revoke revocation is not recorded",
+		]);
+		expect(deriveLifecycle(refused.state)).toBe("completed");
+		expect(refused.state.closedBy?.recordId).toBe("d-term-revoke");
+		expect(refused.state.overrides?.[0]).toMatchObject({ decisionId: "d-term-revoke" });
+		expect(refused.state.overrides?.[0]?.revokedAt).toBeUndefined();
+		expect(refused.state.overrides?.[0]?.revokedBy).toBeUndefined();
+		expect(refused.state.transitionStats).toEqual({ attempts: 2, accepted: 1, refused: 1 });
+		expect(refused.state.transitions).toHaveLength(2);
+		expect(refused.state.transitions?.at(-1)).toMatchObject({
 			event: "revokeOverride(d-term-revoke)",
-			accepted: true,
+			accepted: false,
+			from: "completed",
+			to: "completed",
 		});
-		// Unknown/already-revoked decisions keep their own refusals ungated,
-		// and `strict` never throws for an ungated revoke.
+		// Unknown decisions keep their own refusal ungated, and `strict` never
+		// throws for an ungated revoke; a recorded decision on a terminal loop
+		// is refused again by the lifecycle guard.
 		const unknown = revokeDecision(
 			"fsm-terminal-revoke",
 			"no-such-decision",
@@ -3073,7 +3392,9 @@ describe("strict FSM gate wiring (Wave C)", () => {
 			undefined,
 			{ at: AT, strict: true },
 		);
-		expect(againTerminal.refusals).toEqual(["override d-term-revoke is already revoked"]);
+		expect(againTerminal.refusals).toEqual([
+			"loop is completed; override d-term-revoke revocation is not recorded",
+		]);
 
 		// An already-revoked decision keeps its own refusal ungated.
 		through("fsm-revoked-again", "Discuss");

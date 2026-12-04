@@ -168,6 +168,8 @@ describe("wave 2 gates", () => {
 				override: { decisionId: "decision-1", owner: "alice", decidedAt: AT, reason: "ship it" },
 			},
 			CONNECTED,
+			undefined,
+			{ at: AT },
 		);
 		expect(closed.accepted).toBe(true);
 		expect(closed.state.closedBy?.recordId).toBe("decision-1");

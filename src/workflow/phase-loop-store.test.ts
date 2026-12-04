@@ -93,6 +93,83 @@ describe("file phase loop store", () => {
 		expect(fileStore(stateDir).load("other")).toEqual({ status: "absent" });
 	});
 
+	test("strict ISO: a date-only expiresAt quarantines on load", () => {
+		const store = fileStore(stateDir);
+		const record: PhaseLoopRecord = {
+			...STATE,
+			overrides: [
+				{
+					decisionId: "d1",
+					owner: "a",
+					decidedAt: "2026-11-17T10:00:00Z",
+					reason: "r",
+					expiresAt: "2026-11-18",
+				},
+			],
+		};
+		store.save("claude", record);
+		expect(store.load("claude").status).toBe("quarantined");
+	});
+
+	test("strict ISO: canonical timestamps load; impossible dates quarantine", () => {
+		const store = fileStore(stateDir);
+		const canonical: PhaseLoopRecord = {
+			...STATE,
+			overrides: [
+				{
+					decisionId: "d1",
+					owner: "a",
+					decidedAt: "2026-11-17T10:00:00Z",
+					reason: "r",
+					expiresAt: "2026-11-18T10:00Z",
+				},
+			],
+		};
+		store.save("claude", canonical);
+		expect(store.load("claude")).toEqual({ status: "found", record: canonical });
+		const impossible: PhaseLoopRecord = {
+			...STATE,
+			runtimeId: "other",
+			overrides: [
+				{
+					decisionId: "d1",
+					owner: "a",
+					decidedAt: "2026-11-17T10:00:00Z",
+					reason: "r",
+					expiresAt: "2026-13-18T10:00:00Z",
+				},
+			],
+		};
+		store.save("other", impossible);
+		expect(store.load("other").status).toBe("quarantined");
+	});
+
+	test("strict ISO: a date-only HTIL createdAt quarantines on load", () => {
+		const store = fileStore(stateDir);
+		const record: PhaseLoopRecord = {
+			...STATE,
+			humanItems: [
+				{
+					id: "h1",
+					owner: "a",
+					state: "open",
+					createdAt: "2026-11-17",
+				},
+			],
+		};
+		store.save("claude", record);
+		expect(store.load("claude").status).toBe("quarantined");
+	});
+
+	test("phaseOrder longer than the canonical prefix quarantines on load", () => {
+		const store = fileStore(stateDir);
+		store.save("claude", {
+			...STATE,
+			phaseOrder: ["Discuss", "Plan", "Execute", "Verify", "Ship", "Ship"],
+		});
+		expect(store.load("claude").status).toBe("quarantined");
+	});
+
 	test("a corrupt record is quarantined: renamed aside, bytes kept, and the block is sticky", () => {
 		const store = fileStore(stateDir);
 		store.save("claude", STATE);
