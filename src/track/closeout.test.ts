@@ -207,7 +207,7 @@ describe("runSubIssueCloseout (production)", () => {
 		expect(outcome.status).toBe("blocked");
 		if (outcome.status === "blocked") {
 			expect(outcome.holdText).toBe(
-				`HTIL hold: Sub-Issue ${KEY} not closed — no Notion step row recorded for ${KEY}`,
+				`HTIL hold: Sub-Issue ${KEY} not closed, no Notion step row recorded for ${KEY}`,
 			);
 			expect(outcome.reasons).toEqual([`no Notion step row recorded for ${KEY}`]);
 		}
@@ -239,5 +239,69 @@ describe("runSubIssueCloseout (production)", () => {
 		});
 		expect(order).toEqual(["linear:save_issue:ENG-2:Done"]);
 		expect(events).toEqual([]);
+	});
+
+	test("unexplained drift blocks the closeout and is disclosed, with no tracker call", async () => {
+		const order: string[] = [];
+		const { linear, notion } = recording(order);
+		const outcome = await runSubIssueCloseout(
+			{
+				refs: refs(),
+				nodeId: NODE,
+				step: STEP,
+				graphId: "g-1",
+				tracking: {
+					linear: [
+						{ graphId: "g-1", kind: "issue", nodeId: NODE, state: "Done" },
+						{
+							graphId: "g-1",
+							kind: "sub-issue",
+							nodeId: NODE,
+							step: STEP,
+							state: "Done",
+							parentNodeId: NODE,
+						},
+					],
+					notion: [{ graphId: "g-1", kind: "card", nodeId: NODE, state: "In Progress" }],
+					substrate: [{ graphId: "g-1", kind: "issue", nodeId: NODE, state: "Done" }],
+				},
+			},
+			{ linear, notion },
+		);
+		expect(outcome.status).toBe("blocked");
+		if (outcome.status === "blocked") {
+			expect(outcome.holdText).toContain("unexplained tracking drift");
+			expect(outcome.drift?.entries).toEqual([
+				{
+					graphId: "g-1",
+					drift: "state-mismatch",
+					detail: 'Linear issue n1 is "Done" but its card is "In Progress"',
+				},
+			]);
+			expect(outcome.proposedRepairs?.map((repair) => repair.type)).toEqual(["align-state"]);
+			expect(outcome.proposedRepairs?.every((repair) => repair.approved === false)).toBe(true);
+		}
+		expect(order).toEqual([]);
+	});
+
+	test("a clean reconciler report closes and carries the report", async () => {
+		const order: string[] = [];
+		const { linear, notion } = recording(order);
+		const outcome = await runSubIssueCloseout(
+			{
+				refs: refs(),
+				nodeId: NODE,
+				step: STEP,
+				graphId: "g-1",
+				tracking: {
+					linear: [{ graphId: "g-1", kind: "issue", nodeId: NODE, state: "In Progress" }],
+					notion: [{ graphId: "g-1", kind: "card", nodeId: NODE, state: "In Progress" }],
+					substrate: [{ graphId: "g-1", kind: "issue", nodeId: NODE, state: "In Progress" }],
+				},
+			},
+			{ linear, notion },
+		);
+		expect(outcome).toMatchObject({ status: "closed", key: KEY, drift: { entries: [] } });
+		expect(order).toHaveLength(2);
 	});
 });

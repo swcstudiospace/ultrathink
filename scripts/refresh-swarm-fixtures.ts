@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * scripts/refresh-swarm-fixtures.ts — vendored fixture refresh for the Swarm
+ * scripts/refresh-swarm-fixtures.ts , vendored fixture refresh for the Swarm
  * wire contract (`src/swarm/contract.ts`). Walks the agent-swarm sibling tree
  * (default `$AGENT_SWARM_DIR`, else `../agent-swarm` next to this repo, else
  * `~/src/repos/agent-swarm`) and vendors its plan_wire coverage vectors +
  * `swarm/substrate_mcp.json` tool shapes into `src/swarm/fixtures/` with a
- * source+date manifest. Fixtures are generated output — never hand-edited;
+ * source+date manifest. Fixtures are generated output , never hand-edited;
  * re-run this script to refresh.
  *
  * When no sibling tree is reachable the script prints a skip note naming the
@@ -139,7 +139,7 @@ schemaFixture("swarm/schemas/tool.contract.v1.json", "gate.json");
 schemaFixture("swarm/schemas/handover.v1.json", "handover.json");
 // Tool shapes: the substrate MCP projection config.
 vendor("swarm/substrate_mcp.json", "substrate_mcp.json", (text) => JSON.parse(text) as unknown);
-// plan_wire coverage vectors: agent-swarm carries no on-disk vectors — the
+// plan_wire coverage vectors: agent-swarm carries no on-disk vectors , the
 // name appears only in audit prose (`.planning/quality/audit-2026-11-02/route-b.md`).
 // Walk the tree so a future vendored vector is picked up automatically.
 const vectorsDir = join(sibling, "tests", "fixtures");
