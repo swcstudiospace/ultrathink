@@ -2,7 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * Scorecard (E8 proof): computes workbook / gate / startup / makespan
- * numbers FROM RECORDED DATA ONLY — replay records
+ * numbers FROM RECORDED DATA ONLY, replay records
  * (`RunReplayRecord`, background-host.ts), audit/compilation records
  * (`AttemptPlan` deltas, `GateResult`s, `StartupEntry`s), and recorded
  * actual makespans. Every metric carries its `method` (the exact
