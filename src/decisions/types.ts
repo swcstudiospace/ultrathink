@@ -2,8 +2,10 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * Shared types for the OpenRouter Decisions API (Jev): wire shapes, the `decisions` config section, the named
- * thresholds, error kinds and the per-call `DecisionRecord`. Imports nothing, so every layer can depend on it.
+ * thresholds, error kinds and the per-call `DecisionRecord`. Imports nothing at runtime, so every layer can depend on it.
+
  */
+import type { DecisionProvenance } from "./provenance.ts";
 
 export type DecisionPoint =
 	| "plan"
@@ -234,6 +236,8 @@ export interface DecisionRecord {
 	error?: DecisionsErrorKind;
 	/** Epoch ms when the decision settled. */
 	at: number;
+	/** Where the decision came from, set by `attachProvenance`. Absent on records written before U2. */
+	decisionProvenance?: DecisionProvenance;
 }
 
 /** Two decimals, truncated (A2): a printed P never crosses its threshold (0.199 prints `0.19`). */
