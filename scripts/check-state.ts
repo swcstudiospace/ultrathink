@@ -8,7 +8,7 @@
  * `collectInputs`/`renderState` in generate-state.ts) and compares it
  * byte-for-byte against the committed file. A mismatch means STATE.md
  * is stale (or hand-edited) and fails with exit 1, printing the diff.
- * A missing committed STATE.md also fails — the projection must exist.
+ * A missing committed STATE.md also fails , the projection must exist.
  *
  * Usage: `bun check-state.ts [--root <dir>]`. Exit 0 = fresh, 1 = stale.
  */
