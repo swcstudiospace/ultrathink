@@ -3,6 +3,7 @@
 import { clip } from "../resilience/limits.ts";
 import { collapseWhitespace } from "../shared.ts";
 import { escapeXml } from "../uplift/xml.ts";
+import { burnLabel, orderByBurn } from "./burn.ts";
 import type { Clarification, ClarificationOption } from "./types.ts";
 
 const CLARIFICATIONS_BLOCK_RE = /<CLARIFICATIONS\b[\s\S]*?<\/CLARIFICATIONS>/i;
@@ -11,19 +12,47 @@ function optionText(option: ClarificationOption): string {
 	return option.description ? `${option.label} — ${option.description}` : option.label;
 }
 
+/** Queue-view suffix for one item: the burn that ordered it and any proposed inheritance, when present. */
+function burnSuffix(item: Clarification): string {
+	const burn = item.burn !== undefined && Number.isFinite(item.burn) ? ` [${burnLabel(item)}]` : "";
+	const prior = item.inheritance?.priorNodeId ? ` at ${item.inheritance.priorNodeId}` : "";
+	const inherit = item.inheritance
+		? ` (same shape answered "${item.inheritance.priorAnswer}"${prior}; confirm or override)`
+		: "";
+	return `${burn}${inherit}`;
+}
+
+/** The open queue, burn-ordered; items without a burn keep their arrival order at the end. */
+function burnOrdered(list: Clarification[]): Clarification[] {
+	if (!list.some((item) => item.burn !== undefined && Number.isFinite(item.burn))) return [...list];
+	return orderByBurn(list, (item) => item.burn ?? Number.NEGATIVE_INFINITY);
+}
+
 function clarificationXml(item: Clarification): string {
+	const burnAttr =
+		item.burn !== undefined && Number.isFinite(item.burn)
+			? ` burn="${escapeXml(String(item.burn))}"`
+			: "";
 	const lines = [
-		`	<CLARIFICATION id="${escapeXml(item.id)}" header="${escapeXml(item.header)}" blocking="${item.blocking ? "true" : "false"}">`,
-		`		<QUESTION>${escapeXml(item.question)}</QUESTION>`,
-		`		<WHY>${escapeXml(item.why)}</WHY>`,
-		"		<OPTIONS>",
+		`\t<CLARIFICATION id="${escapeXml(item.id)}" header="${escapeXml(item.header)}" blocking="${item.blocking ? "true" : "false"}"${burnAttr}>`,
+		`\t\t<QUESTION>${escapeXml(item.question)}</QUESTION>`,
+		`\t\t<WHY>${escapeXml(item.why)}</WHY>`,
+		"\t\t<OPTIONS>",
 		...item.options.map((option) => {
 			const recommended =
 				item.default !== undefined && option.label === item.default ? ' recommended="true"' : "";
-			return `			<OPTION${recommended}>${escapeXml(optionText(option))}</OPTION>`;
+			return `\t\t\t<OPTION${recommended}>${escapeXml(optionText(option))}</OPTION>`;
 		}),
-		"		</OPTIONS>",
+		"\t\t</OPTIONS>",
 	];
+	if (item.inheritance) {
+		const prior = item.inheritance.priorNodeId
+			? ` prior="${escapeXml(item.inheritance.priorNodeId)}"`
+			: "";
+		lines.push(
+			`\t\t<INHERITANCE${prior} shape="${escapeXml(item.inheritance.shapeFingerprint)}">${escapeXml(item.inheritance.priorAnswer)}</INHERITANCE>`,
+		);
+	}
 	if (item.answer !== undefined) {
 		const evidence =
 			item.source === "knowledge" && item.evidence !== undefined
@@ -109,7 +138,7 @@ export function formatHitlAddendum(
 	options: HitlAddendumOptions = {},
 ): string {
 	if (list.length === 0) return "";
-	const open = list.filter((item) => item.answer === undefined);
+	const open = burnOrdered(list.filter((item) => item.answer === undefined));
 	const blocking = open.filter((item) => item.blocking);
 	const nonBlocking = open.filter((item) => !item.blocking);
 	const answered = list.filter((item) => item.answer !== undefined && item.source !== "knowledge");
@@ -132,14 +161,14 @@ export function formatHitlAddendum(
 		lines.push("", "### Open (blocking)", "");
 		for (const item of blocking)
 			lines.push(
-				`- [${item.id}] ${clip(collapseWhitespace(item.question), MAX_TEXT_CHARS).text} — options: ${optionsLine(item)}`,
+				`- [${item.id}] ${clip(collapseWhitespace(item.question), MAX_TEXT_CHARS).text} — options: ${optionsLine(item)}${burnSuffix(item)}`,
 			);
 	}
 	if (nonBlocking.length > 0) {
 		lines.push("", "### Open (non-blocking)", "");
 		for (const item of nonBlocking)
 			lines.push(
-				`- [${item.id}] ${clip(collapseWhitespace(item.question), MAX_TEXT_CHARS).text} — options: ${optionsLine(item)}`,
+				`- [${item.id}] ${clip(collapseWhitespace(item.question), MAX_TEXT_CHARS).text} — options: ${optionsLine(item)}${burnSuffix(item)}`,
 			);
 	}
 	if (answered.length > 0) {
@@ -168,7 +197,7 @@ export function formatHitlAddendum(
 
 export function formatHitlEcho(list: Clarification[]): string {
 	if (list.length === 0) return "No clarifications recorded";
-	return list
+	return burnOrdered(list)
 		.map((item) => {
 			const flag = item.blocking ? " [blocking]" : "";
 			const options = item.options
@@ -178,7 +207,7 @@ export function formatHitlEcho(list: Clarification[]): string {
 				? ` (default: ${clip(collapseWhitespace(item.default), MAX_LABEL_CHARS).text})`
 				: "";
 			const lines = [
-				`${item.id}${flag} ${clip(collapseWhitespace(item.header), 40).text}: ${clip(collapseWhitespace(item.question), MAX_TEXT_CHARS).text}`,
+				`${item.id}${flag} ${clip(collapseWhitespace(item.header), 40).text}: ${clip(collapseWhitespace(item.question), MAX_TEXT_CHARS).text}${burnSuffix(item)}`,
 				`   options: ${options}${defaultBit}`,
 			];
 			if (item.answer !== undefined) {

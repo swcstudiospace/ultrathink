@@ -15,6 +15,7 @@ import type { ThoughtGraph } from "../think/types.ts";
 import type { UpliftResult } from "../types.ts";
 import { collapseWhitespace, isAbortError } from "../shared.ts";
 import { clarifySystemPrompt } from "./prompts.ts";
+import { proposeInheritance, shapeFingerprint } from "./shape.ts";
 import {
 	type Clarification,
 	type ClarificationOption,
@@ -567,6 +568,35 @@ function salvageTruncated(
 		: undefined;
 }
 
+/**
+ * Annotate repeat shapes with a proposed inheritance from `answered` (earlier nodes of the graph): the
+ * human sees the prior answer and confirms or overrides — never a silent apply, never for high-impact
+ * classes. Answered items themselves are left alone.
+ */
+function annotateInheritance(list: Clarification[], answered: Clarification[] | undefined): void {
+	if (!answered?.length) return;
+	const priors = answered
+		.filter((item) => item.answer !== undefined)
+		.map((item) => ({
+			nodeId: item.id,
+			answer: item.answer ?? "",
+			question: item.question,
+			options: item.options,
+			impactClass: item.impactClass,
+			blocking: item.blocking,
+			provenance: item.decisionProvenance,
+		}));
+	for (const item of list) {
+		if (item.answer !== undefined || item.inheritance !== undefined) continue;
+		const proposal = proposeInheritance(item, priors);
+		if (!proposal.inherit || proposal.priorAnswer === undefined) continue;
+		item.inheritance = {
+			priorNodeId: proposal.priorNodeId,
+			priorAnswer: proposal.priorAnswer,
+			shapeFingerprint: shapeFingerprint(item),
+		};
+	}
+}
 function failedCause(error: unknown): string {
 	return redactLine(error instanceof Error ? error.message : String(error), MAX_FAILED_CHARS);
 }
@@ -608,6 +638,7 @@ export async function runClarify(
 			normalized,
 			idOffset,
 		);
+		annotateInheritance(list, opts.answered);
 		const settled = list.filter((item) => item.source === "knowledge").length;
 		const settledBit = settled > 0 ? ` (+${settled} settled)` : "";
 		if (!failed) opts.onProgress?.(`Clarifications → ${list.length - settled}${settledBit}`);
