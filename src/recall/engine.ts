@@ -40,6 +40,8 @@ import {
 	recordSpend,
 } from "./gates.ts";
 import { type PanelEnvelope, type PanelItem, knowledgeLookupToPanel } from "./panel-model.ts";
+import { budgetFor, canonicalPolicyJson, type RecallPolicy, validatePolicy } from "./policy.ts";
+import { buildProvenance, type AdapterOutcome, type RecallProvenanceEntry } from "./provenance.ts";
 
 /** A trigger with the subject its cooldown is keyed on. `explicit` is a user request and has no cooldown. */
 export type RecallEvent =
@@ -115,6 +117,8 @@ export interface RecallInput {
 	/** The session state the last plan returned. Absent starts a fresh session (see `createRecallState`). */
 	state?: RecallRuntimeState;
 	lookups: RecallLookups;
+	/** One-policy-over-adapters override (policy.ts). Absent: no truncation, no policy ordering of provenance. */
+	policy?: RecallPolicy;
 }
 
 type BudgetRefusalReason = Extract<BudgetDecision, { allowed: false }>["reason"];
@@ -148,6 +152,10 @@ export type RecallPlan =
 			/** Ids of the items injected by this plan, after the relevance floor and dedupe. */
 			injectedIds: string[];
 			next: RecallRuntimeState;
+			/** One entry per source considered (provenance.ts): dead adapters say so here, not by omission. */
+			provenance: RecallProvenanceEntry[];
+			/** Canonical JSON of the policy the plan ran under, present only when a valid policy was supplied. */
+			policyJson?: string;
 	  }
 	| { ok: false; reason: RecallRefusal };
 
@@ -257,6 +265,10 @@ export function planRecall(input: RecallInput): RecallPlan {
 	const recall = settings.recall;
 	const floor = recall.relevanceFloor.lessons;
 	const invocation: ProducerInvocation = { trigger: trigger.trigger, startedAt: nowMs };
+	// The one-policy override, when valid: it truncates each source and orders the provenance. An invalid policy is
+	// ignored, so a bad policy never disturbs a plan that would have run.
+	const checked = input.policy !== undefined ? validatePolicy(input.policy) : undefined;
+	const policy = checked?.ok ? checked.policy : undefined;
 
 	if (!Number.isFinite(nowMs)) return { ok: false, reason: "invalid_clock" };
 	if (!Number.isFinite(floor) || floor < 0 || floor > 1) {
@@ -271,6 +283,8 @@ export function planRecall(input: RecallInput): RecallPlan {
 	const audit: RecallAuditEntry[] = [];
 	const panels: RecallPanels = {};
 	const injectedIds: string[] = [];
+	// The provenance outcomes, one per source considered, in consideration order (policy order at the end).
+	const outcomes: AdapterOutcome[] = [];
 	const prior = input.state ?? createRecallState();
 	let { cooldown, budget, dedupe } = prior;
 	let failures = prior.failures ?? createFailureState();
@@ -290,12 +304,14 @@ export function planRecall(input: RecallInput): RecallPlan {
 		const disabled = disabledReason(recall, source, trigger.trigger);
 		if (disabled !== undefined) {
 			audit.push({ ...pair, outcome: "skipped_disabled", reason: disabled });
+			outcomes.push({ source, state: "circuit-broken", items: 0 });
 			continue;
 		}
 
 		const admitted = panelFor(source, lookups, floor, invocation);
 		if (admitted === undefined) {
 			audit.push({ ...pair, outcome: "no_source" });
+			outcomes.push({ source, state: "error", items: 0 });
 			continue;
 		}
 
@@ -304,6 +320,7 @@ export function planRecall(input: RecallInput): RecallPlan {
 			const decision = checkCooldown(cooldown, request, cooldownMs, nowMs);
 			if (!decision.allowed) {
 				audit.push({ ...pair, outcome: "skipped_cooldown", remainingMs: decision.remainingMs });
+				outcomes.push({ source, state: "circuit-broken", items: 0 });
 				continue;
 			}
 		}
@@ -326,6 +343,7 @@ export function planRecall(input: RecallInput): RecallPlan {
 				reason: "skipped-by-budget",
 				cap: spend.reason,
 			});
+			outcomes.push({ source, state: "circuit-broken", items: 0 });
 			continue;
 		}
 
@@ -333,9 +351,12 @@ export function planRecall(input: RecallInput): RecallPlan {
 			admitted.panel.status === "loading" || admitted.panel.status === "error"
 				? []
 				: admitted.panel.items;
+		// Under a policy, each source's list is truncated to its budget before dedupe, as mergeRecall does.
+		const capped =
+			policy !== undefined ? listed.slice(0, budgetFor(policy, source).maxItems) : listed;
 		const outcome = filterInjected(
 			dedupe,
-			listed.map((item) => ({ id: item.id, content: item.preview, item })),
+			capped.map((item) => ({ id: item.id, content: item.preview, item })),
 		);
 		const fresh = new Set(outcome.fresh.map((entry) => entry.candidate.item));
 		for (const entry of outcome.fresh) injectedIds.push(entry.candidate.item.id);
@@ -357,7 +378,18 @@ export function planRecall(input: RecallInput): RecallPlan {
 			injected: outcome.fresh.length,
 			deduped: outcome.skipped.length,
 		});
+		outcomes.push({ source, state: "ok", items: outcome.fresh.length });
 	}
+
+	// Under a policy, the provenance is ordered by the policy's adapter order (unlisted sources last, stably).
+	const rank = (source: string): number => {
+		const index = policy?.adapterOrder.indexOf(source as PanelSourceName);
+		return index === undefined || index === -1 ? Number.MAX_SAFE_INTEGER : index;
+	};
+	const orderedOutcomes = outcomes
+		.map((outcome, index) => ({ outcome, index }))
+		.sort((a, b) => rank(a.outcome.source) - rank(b.outcome.source) || a.index - b.index)
+		.map(({ outcome }) => outcome);
 
 	return {
 		ok: true,
@@ -370,5 +402,7 @@ export function planRecall(input: RecallInput): RecallPlan {
 			dedupe,
 			failures: pruneFailures(failures, nowMs, pruneAgeMs),
 		},
+		provenance: buildProvenance(orderedOutcomes),
+		...(policy !== undefined ? { policyJson: canonicalPolicyJson(policy) } : {}),
 	};
 }

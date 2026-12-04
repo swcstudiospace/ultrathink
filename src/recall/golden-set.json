@@ -1,0 +1,76 @@
+{
+	"questions": [
+		{
+			"id": "g-recall-engine",
+			"repo": "claude-ultrathink",
+			"query": "recall engine plan trigger cooldown budget",
+			"expectedIds": ["k-recall-engine", "l-cooldown-scope"]
+		},
+		{
+			"id": "g-panel-model",
+			"repo": "claude-ultrathink",
+			"query": "panel envelope item excluded missing",
+			"expectedIds": ["k-panel-model"]
+		},
+		{
+			"id": "g-dedupe",
+			"repo": "claude-ultrathink",
+			"query": "dedupe injected id digest",
+			"expectedIds": ["k-gates-dedupe"]
+		},
+		{
+			"id": "g-relevance-floor",
+			"repo": "claude-ultrathink",
+			"query": "relevance floor lesson score confidence",
+			"expectedIds": ["l-relevant-floor"]
+		},
+		{
+			"id": "g-substrate-brief",
+			"repo": "claude-ultrathink",
+			"query": "substrate brief cross agent",
+			"expectedIds": ["sub-brief"]
+		},
+		{
+			"id": "g-substrate-emit",
+			"repo": "claude-ultrathink",
+			"query": "substrate event emit gateway",
+			"expectedIds": ["sub-emit"]
+		},
+		{
+			"id": "g-hindsight",
+			"repo": "claude-ultrathink",
+			"query": "hindsight client memory retrieval",
+			"expectedIds": ["h-client"]
+		},
+		{
+			"id": "g-ragflow",
+			"repo": "claude-ultrathink",
+			"query": "ragflow retrieval client",
+			"expectedIds": ["r-client"]
+		},
+		{
+			"id": "g-doctor",
+			"repo": "claude-ultrathink",
+			"query": "doctor findings report dead adapter",
+			"expectedIds": ["k-doctor-report"]
+		},
+		{
+			"id": "g-skill-authoring",
+			"repo": "claude-ultrathink",
+			"query": "skill authoring draft active",
+			"expectedIds": ["s-recall-skill"]
+		},
+		{
+			"id": "g-failure-moment",
+			"repo": "claude-ultrathink",
+			"query": "failure second occurrence teachable moment",
+			"expectedIds": ["m-failure-second"]
+		},
+		{
+			"id": "g-scope-cooldown",
+			"repo": "claude-ultrathink",
+			"query": "scope change cooldown window",
+			"expectedIds": ["l-cooldown-scope"]
+		}
+	]
+}
