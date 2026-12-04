@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { withLockMutation } from "../claude/atomic.ts";
+import { isDecisionProvenance, type DecisionProvenance } from "../decisions/provenance.ts";
 import {
 	appendAuditEntry,
 	isAppendOnlyExtension,
@@ -234,6 +235,7 @@ const RECORD_KEYS: Record<string, true> = {
 	checkpoint: true,
 	workbookRef: true,
 	preconditionOutcomes: true,
+	decisionProvenanceByNode: true,
 };
 function isCount(value: unknown): value is number {
 	return typeof value === "number" && Number.isInteger(value) && value >= 0;
@@ -569,6 +571,14 @@ function isPreconditionOutcomes(value: unknown): value is PhaseLoopRecord["preco
 	});
 }
 
+/** Decision provenance by graph node id: every value a known provenance. */
+function isDecisionProvenanceByNode(
+	value: unknown,
+): value is Partial<Record<string, DecisionProvenance>> {
+	if (typeof value !== "object" || value === null) return false;
+	return Object.values(value as Record<string, unknown>).every(isDecisionProvenance);
+}
+
 function isPhaseLoopRecord(value: unknown): value is StoredRecord {
 	if (typeof value !== "object" || value === null) return false;
 	const row = value as Record<string, unknown>;
@@ -609,6 +619,8 @@ function isPhaseLoopRecord(value: unknown): value is StoredRecord {
 		(row.workbookRef === undefined ||
 			(typeof row.workbookRef === "string" && (row.workbookRef as string).trim() !== "")) &&
 		(row.preconditionOutcomes === undefined || isPreconditionOutcomes(row.preconditionOutcomes)) &&
+		(row.decisionProvenanceByNode === undefined ||
+			isDecisionProvenanceByNode(row.decisionProvenanceByNode)) &&
 		(row.auditLog === undefined ||
 			(Array.isArray(row.auditLog) &&
 				row.auditLog.every(isAuditLogEntry) &&

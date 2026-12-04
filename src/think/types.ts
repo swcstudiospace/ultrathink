@@ -4,6 +4,8 @@
 // Shared thought-graph vocabulary. The node/step windows are the ADR-0006
 // contract (MIN_NODES 6 / MAX_NODES 8, MIN_STEPS 5 / MAX_STEPS 8): do not
 // change the values without updating ADR-0006 and src/think/graph.test.ts.
+
+import type { DecisionProvenance } from "../decisions/provenance.ts";
 export const MIN_NODES = 6;
 export const MAX_NODES = 8;
 
@@ -49,6 +51,8 @@ export interface ThoughtNode {
 	conclusion?: string;
 	/** Set when every fill attempt failed: thinking and conclusion stay empty and the spec XML marks the node. */
 	degraded?: boolean;
+	/** Where the decision that shaped this node came from (`jev` / `default` / `local-rubric`), set by `attachProvenance`. Absent on nodes written before U2. */
+	decisionProvenance?: DecisionProvenance;
 }
 
 export interface ThoughtGraph {

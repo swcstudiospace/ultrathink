@@ -363,6 +363,15 @@ export function describeJevHealth(stateDir: string, now: number): string | undef
 	return openJevHealth(stateDir).describe(now);
 }
 
+/**
+ * One line for the doctor and session status surfaces: the breaker's open text (cause, since, next check) when
+ * open, or a healthy line when closed. Pair with `defaultedCount` (ledger.ts) for the decisions currently riding
+ * on defaults.
+ */
+export function breakerStatusLine(health: JevHealth, now: number): string {
+	return health.describe(now) ?? "Jev decisions: healthy (breaker closed).";
+}
+
 /** `takeWarning` for the Jev breaker: shown and consumed once per cause entry. For the planning summary. */
 export function takeJevWarning(stateDir: string, now: number): string | undefined {
 	return openJevHealth(stateDir).takeWarning(now);

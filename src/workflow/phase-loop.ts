@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 
+import type { DecisionProvenance } from "../decisions/provenance.ts";
 import { commitGraphPointer } from "../think/graph-expand.ts";
 import { progressOf, type StepState, type StepStateStore } from "../pstack/ingest.ts";
 import type { Workbook } from "../pstack/workbook.ts";
@@ -262,6 +263,8 @@ export interface PhaseLoopState {
 	workbookRef?: string;
 	/** Latest evaluation outcome per precondition name (schema v3): pass/fail plus the failing reason. Merged on every committed transition that evaluated the registry; absent until one does and on migrated v2 records. */
 	preconditionOutcomes?: PreconditionOutcomeMap;
+	/** Where each graph node's decision came from (`jev` / `default` / `local-rubric`), by node id, set by `attachProvenance`. Absent on records written before U2. */
+	decisionProvenanceByNode?: Partial<Record<string, DecisionProvenance>>;
 }
 
 /** Current persisted-schema version. Records without it are legacy and migrate to this on first accepted transition. */
