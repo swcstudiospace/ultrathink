@@ -12,6 +12,28 @@ import {
 	type ThoughtGraph,
 	type ThoughtNode,
 } from "./types.ts";
+import { validateGraphEdges, type ExpandRefusal } from "./graph-expand.ts";
+
+export { validateGraphEdges };
+export type { ExpandRefusal };
+
+/**
+ * Thought-graph adapter over the shared `validateGraphEdges`: a thought
+ * graph has no guarded edges or terminals, so its `dependsOn` links are the
+ * only edge-like relation — this checks them for dangling ids,
+ * self-dependencies, and cycles (reported in `dep -> node` direction).
+ */
+export function validateThoughtGraphEdges(
+	graph: ThoughtGraph | readonly ThoughtNode[],
+): ExpandRefusal[] {
+	const nodes: readonly ThoughtNode[] = "nodes" in graph ? graph.nodes : graph;
+	return validateGraphEdges(
+		nodes,
+		[],
+		[],
+		new Map(nodes.map((n: ThoughtNode) => [n.id, n.dependsOn])),
+	);
+}
 
 export function extractTag(xml: string, tag: string): string {
 	const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, "i");
