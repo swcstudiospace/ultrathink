@@ -6,8 +6,8 @@ import type { OverrideDecision, PhaseName } from "./phase-loop.ts";
 
 /**
  * Precondition registry (E5): the FSM guards as named, pure declarations.
- * Each entry reads only its context — caller-supplied pure inputs, including
- * the workbook step-store read — and answers `{ok: true}` or
+ * Each entry reads only its context, caller-supplied pure inputs, including
+ * the workbook step-store read, and answers `{ok: true}` or
  * `{ok: false, reason}`, where `reason` is the refusal prose the loop has
  * always named. `phase-loop.ts` routes `attemptPhase` / `confirmShip` /
  * `open` through these entries so the bespoke guard code and the registry
