@@ -76,7 +76,7 @@ export interface WorkbookRef {
 /**
  * sha256 hex digest over a workbook file's bytes. The single digest helper:
  * the dispatcher verifies readability and records this digest on the dispatch
- * record, and the doctor workbook section reports the identical digest — never
+ * record, and the doctor workbook section reports the identical digest, never
  * a second implementation. Throws when the file cannot be read; callers turn
  * that into a fail-closed blocked outcome (or a doctor finding).
  */

@@ -71,7 +71,7 @@ export interface AmbiguousGraphSessionInput {
 /**
  * Wires the ambient (ambiguous) graph context for one Omp session: sets it
  * when a pinned expansion identity (`graphId` + `outDir`) is present, clears
- * it otherwise — so session start sets and session end clears through the
+ * it otherwise: session start sets and session end clears through the
  * same helper. Never throws; a blank runtime or no graph identity is a no-op
  * (clearing an unset context changes nothing).
  */
