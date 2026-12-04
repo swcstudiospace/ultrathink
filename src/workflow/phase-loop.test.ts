@@ -2,6 +2,9 @@
 // Copyright (C) 2026 SWC Studio
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { compileWorkbook, type CompileWorkbookInput, type Workbook } from "../pstack/workbook.ts";
+import { InMemoryStepStateStore, ingestStepEvent } from "../pstack/ingest.ts";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,6 +32,7 @@ import {
 	PHASE_STATE_MATRIX,
 	phaseStateTransitions,
 	replayPhaseLifecycle,
+	isVisitedPhaseSequence,
 	open,
 	type OverrideDecision,
 	type OverrideRevocation,
@@ -41,8 +45,9 @@ import {
 	revokeDecision,
 	type RuntimeConnectedCheck,
 	resetPhaseLoopStateForTests,
-	setActiveGraphContext,
 	repairRuntimeMarker,
+	setActiveGraphContext,
+	planAttemptDelta,
 	restorePhaseLoop,
 	type ShipConfirmationInput,
 } from "./phase-loop.ts";
@@ -3742,5 +3747,270 @@ describe("phase-state matrix (E5)", () => {
 		});
 		expect(reconcile.accepted).toBe(true);
 		expect(reconcile.state.humanItems.some((item) => item.id === "h-reconcile")).toBe(true);
+	});
+});
+
+describe("workbook-aware FSM + delta rework (E4)", () => {
+	beforeEach(() => {
+		resetPhaseLoopStateForTests();
+	});
+
+	const PLAYBOOK_DIGEST = createHash("sha256").update("feature@1").digest("hex");
+	const digest = (ch: string) => ch.repeat(64);
+
+	function makeSevenStepWorkbook(): Workbook {
+		const input: CompileWorkbookInput = {
+			playbook: { name: "feature", version: "1", digest: PLAYBOOK_DIGEST },
+			node: { graphId: "graph-1", nodeId: "node-1", phase: "execute" },
+			steps: ["1", "2", "3", "4", "5", "6", "7"].map((n) => ({
+				id: `step-${n}`,
+				instructionRef: `playbook:feature#step-${n}`,
+				requiredTools: [],
+				requiredSkills: [],
+				// step-2 is the manual gate; the rest check by command.
+				check:
+					n === "2"
+						? ({ kind: "manual" } as const)
+						: ({ kind: "command", command: "bun test" } as const),
+				evidenceSlot: { artifact: `evidence-${n}`, digestField: "sha256" },
+				exitCriteria: "step done",
+			})),
+			context: {
+				graphPosition: { phase: "execute", nodeId: "node-1" },
+				dependencies: [],
+				acceptanceCriteria: ["bun test passes"],
+			},
+		};
+		return compileWorkbook(input);
+	}
+
+	function ingest(
+		workbook: Workbook,
+		store: InMemoryStepStateStore,
+		stepId: string,
+		transition: "started" | "check-passed" | "check-failed" | "evidence-attached",
+		at: string,
+		evidenceDigest?: string,
+	) {
+		const result = ingestStepEvent(
+			{
+				workbookDigest: workbook.digest,
+				stepId,
+				transition,
+				at,
+				...(evidenceDigest === undefined ? {} : { evidenceDigest }),
+			},
+			store,
+			workbook,
+		);
+		if (!result.ok) throw new Error(`ingest refused: ${result.error.message}`);
+	}
+
+	/** Completes steps 1-5, fails step 6, leaves step 7 pending (2 of 7 open). */
+	function seedFiveOfSeven(workbook: Workbook, store: InMemoryStepStateStore): void {
+		for (const n of ["1", "2", "3", "4", "5"]) {
+			ingest(workbook, store, `step-${n}`, "started", AT);
+			ingest(workbook, store, `step-${n}`, "check-passed", AT);
+			ingest(workbook, store, `step-${n}`, "evidence-attached", AT, digest(n));
+		}
+		ingest(workbook, store, "step-6", "started", AT);
+		ingest(workbook, store, "step-6", "check-failed", AT);
+	}
+
+	test("2-of-7 delta: loop-back reopens exactly the failed steps and carries the rest by digest", () => {
+		const workbook = makeSevenStepWorkbook();
+		const steps = new InMemoryStepStateStore();
+		seedFiveOfSeven(workbook, steps);
+		const carriedBefore = steps.get(workbook.digest, "step-1");
+
+		// Reach Verify without a guard, then loop back with the guarded delta.
+		through("e4-loop", "Discuss");
+		through("e4-loop", "Plan");
+		through("e4-loop", "Execute");
+		expect(through("e4-loop", "Verify").phaseOrder).toEqual([
+			"Discuss",
+			"Plan",
+			"Execute",
+			"Verify",
+		]);
+		const looped = attemptPhase(
+			"e4-loop",
+			{ phase: "Execute", ...READY, verificationCommand: "bun test" },
+			CONNECTED,
+			undefined,
+			{ workbookGuard: { workbook, stepStateStore: steps } },
+		);
+		expect(looped.accepted).toBe(true);
+		expect(looped.state.phaseOrder).toEqual(["Discuss", "Plan", "Execute", "Verify", "Execute"]);
+		expect(looped.state.executeStarts).toBe(2);
+		const delta = looped.state.attemptHistory?.at(-1);
+		expect(delta?.failedStepIds).toEqual(["step-6", "step-7"]);
+		expect(delta?.carriedStepIds).toEqual(["step-1", "step-2", "step-3", "step-4", "step-5"]);
+		expect(delta?.carriedEvidenceByStepId["step-1"]).toBe(digest("1"));
+		// Pure plan agrees with the recorded delta (a reset failed step now
+		// reads pending, which is still in the re-open set).
+		expect(planAttemptDelta(workbook, steps)).toMatchObject({
+			failedStepIds: ["step-6", "step-7"],
+			carriedStepIds: ["step-1", "step-2", "step-3", "step-4", "step-5"],
+		});
+		// Carried evidence stands: the carried step record is untouched ...
+		expect(steps.get(workbook.digest, "step-1")).toEqual(carriedBefore);
+		// ... and it is not re-executed: a second started is a duplicate.
+		const again = ingestStepEvent(
+			{ workbookDigest: workbook.digest, stepId: "step-1", transition: "started", at: AT },
+			steps,
+			workbook,
+		);
+		expect(again.ok).toBe(false);
+		// The failed step is re-opened: it reads pending and can start again.
+		expect(steps.get(workbook.digest, "step-6")).toMatchObject({
+			status: "pending",
+			transitions: [],
+			complete: false,
+		});
+		ingest(workbook, steps, "step-6", "started", AT);
+		expect(steps.get(workbook.digest, "step-6")?.status).toBe("started");
+		// The re-Verify completes the cycle.
+		const reverify = attemptPhase(
+			"e4-loop",
+			{ phase: "Verify", ...READY, testRunId: "run-2" },
+			CONNECTED,
+		);
+		expect(reverify.accepted).toBe(true);
+		expect(reverify.state.phaseOrder).toEqual([
+			"Discuss",
+			"Plan",
+			"Execute",
+			"Verify",
+			"Execute",
+			"Verify",
+		]);
+	});
+
+	test("guard: an incomplete workbook refuses Execute -> Verify byte-identical", () => {
+		const root = mkdtempSync(join(tmpdir(), "phase-loop-e4-guard-"));
+		try {
+			const store = fileStore(join(root, "state"));
+			const workbook = makeSevenStepWorkbook();
+			const steps = new InMemoryStepStateStore();
+			ingest(workbook, steps, "step-1", "started", AT);
+			ingest(workbook, steps, "step-1", "check-passed", AT);
+			ingest(workbook, steps, "step-1", "evidence-attached", AT, digest("1"));
+			const recordFile = () => {
+				const names = readdirSync(join(root, "state")).filter((name) => name.endsWith(".json"));
+				if (names.length !== 1) throw new Error("expected one record file");
+				return join(root, "state", nth(names, 0));
+			};
+			attemptPhase("e4-guard", { phase: "Discuss", ...READY }, CONNECTED, store);
+			attemptPhase("e4-guard", { phase: "Plan", ...READY }, CONNECTED, store);
+			attemptPhase(
+				"e4-guard",
+				{ phase: "Execute", ...READY, verificationCommand: "bun test" },
+				CONNECTED,
+				store,
+			);
+			const before = readFileSync(recordFile());
+			const refused = attemptPhase(
+				"e4-guard",
+				{ phase: "Verify", ...READY, testRunId: "run-1" },
+				CONNECTED,
+				store,
+				{ workbookGuard: { workbook, stepStateStore: steps } },
+			);
+			expect(refused.accepted).toBe(false);
+			expect(refused.refusals.join(" ")).toContain("workbook");
+			expect(readFileSync(recordFile())).toEqual(before);
+			// A complete workbook admits the same attempt.
+			for (const n of ["2", "3", "4", "5", "6", "7"]) {
+				ingest(workbook, steps, `step-${n}`, "started", AT);
+				ingest(workbook, steps, `step-${n}`, "check-passed", AT);
+				ingest(workbook, steps, `step-${n}`, "evidence-attached", AT, digest(n));
+			}
+			const admitted = attemptPhase(
+				"e4-guard",
+				{ phase: "Verify", ...READY, testRunId: "run-1" },
+				CONNECTED,
+				store,
+				{ workbookGuard: { workbook, stepStateStore: steps } },
+			);
+			expect(admitted.accepted).toBe(true);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("guard: an incomplete workbook refuses Verify -> Ship byte-identical", () => {
+		const root = mkdtempSync(join(tmpdir(), "phase-loop-e4-ship-"));
+		try {
+			const store = fileStore(join(root, "state"));
+			const workbook = makeSevenStepWorkbook();
+			const steps = new InMemoryStepStateStore();
+			seedFiveOfSeven(workbook, steps);
+			const recordFile = () => {
+				const names = readdirSync(join(root, "state")).filter((name) => name.endsWith(".json"));
+				if (names.length !== 1) throw new Error("expected one record file");
+				return join(root, "state", nth(names, 0));
+			};
+			attemptPhase("e4-ship", { phase: "Discuss", ...READY }, CONNECTED, store);
+			attemptPhase("e4-ship", { phase: "Plan", ...READY }, CONNECTED, store);
+			attemptPhase(
+				"e4-ship",
+				{ phase: "Execute", ...READY, verificationCommand: "bun test" },
+				CONNECTED,
+				store,
+			);
+			attemptPhase("e4-ship", { phase: "Verify", ...READY, testRunId: "run-1" }, CONNECTED, store);
+			recordPassing("e4-ship", store);
+			const before = readFileSync(recordFile());
+			const refused = confirmShip("e4-ship", passing(), CONNECTED, store, {
+				workbookGuard: { workbook, stepStateStore: steps },
+			});
+			expect(refused.accepted).toBe(false);
+			expect(refused.refusals.join(" ")).toContain("workbook");
+			expect(readFileSync(recordFile())).toEqual(before);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("HTIL: a manual-gate step raises its entry with step context; the answer lands on it", () => {
+		const workbook = makeSevenStepWorkbook();
+		const opened = open("e4-manual", { id: "manual-step-2", owner: "alice" }, undefined, {
+			workbookStep: { workbook, stepId: "step-2" },
+		});
+		expect(opened.accepted).toBe(true);
+		const entry = opened.state.humanItems.find((item) => item.id === "manual-step-2");
+		expect(entry?.stepContext).toEqual({
+			workbookDigest: workbook.digest,
+			workbookId: workbook.id,
+			stepId: "step-2",
+			artifact: "evidence-2",
+			digestField: "sha256",
+		});
+		const resolved = resolve("e4-manual", "manual-step-2", {
+			state: "done",
+			evidenceId: digest("2"),
+			resolvedBy: "alice",
+			resolvedAt: AT,
+		});
+		expect(resolved.accepted).toBe(true);
+		const done = resolved.state.humanItems.find((item) => item.id === "manual-step-2");
+		expect(done?.evidenceId).toBe(digest("2"));
+		expect(done?.stepContext?.stepId).toBe("step-2");
+		// A command-check step does not raise a manual-gate entry.
+		const refused = open("e4-manual", { id: "manual-step-1", owner: "alice" }, undefined, {
+			workbookStep: { workbook, stepId: "step-1" },
+		});
+		expect(refused.accepted).toBe(false);
+		expect(refused.refusals.join(" ")).toContain("not a manual check");
+	});
+
+	test("visited-sequence walk admits the loop-back and rejects illegal orders", () => {
+		expect(
+			isVisitedPhaseSequence(["Discuss", "Plan", "Execute", "Verify", "Execute", "Verify"]),
+		).toBe(true);
+		expect(isVisitedPhaseSequence(["Discuss", "Plan", "Execute", "Verify", "Ship"])).toBe(true);
+		expect(isVisitedPhaseSequence(["Ship", "Discuss"])).toBe(false);
+		expect(isVisitedPhaseSequence(["Discuss", "Plan", "Verify"])).toBe(false);
 	});
 });
