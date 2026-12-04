@@ -102,8 +102,10 @@ export function isWorkbookArchetype(value: unknown): value is WorkbookArchetype 
  * Ordered steps for one archetype, each derived from the generic unit
  * step: `instructionRef` under the routed playbook, no required tools or
  * skills (fleet parity), and the archetype's own evidence artifact. The
- * last step of the code-flavored shapes records the unit outcome on the
- * dispatch, word for word with the dispatcher's generic exit criteria.
+ * code-flavored shapes carry explicit deslop and no-comments steps before
+ * their command check; the last step of the code-flavored shapes records
+ * the unit outcome on the dispatch, word for word with the dispatcher's
+ * generic exit criteria.
  */
 function stepsFor(archetype: WorkbookArchetype, unit: string, playbook: string): Step[] {
 	const record: Step = {
@@ -133,13 +135,23 @@ function stepsFor(archetype: WorkbookArchetype, unit: string, playbook: string):
 		evidenceSlot: { artifact, digestField: "digest" },
 		exitCriteria,
 	});
+	const clean: Step[] = [
+		step(`${unit}-deslop`, `deslop:${unit}`, "code deslop applied"),
+		step(`${unit}-no-comments`, `no-comments:${unit}`, "no comments in the change"),
+	];
 	switch (archetype) {
 		case "feature":
-			return [step(`${unit}-implement`, `impl:${unit}`, "feature implemented"), test, record];
+			return [
+				step(`${unit}-implement`, `impl:${unit}`, "feature implemented"),
+				...clean,
+				test,
+				record,
+			];
 		case "bugfix":
 			return [
 				step(`${unit}-reproduce`, `repro:${unit}`, "failing test recorded"),
 				step(`${unit}-fix`, `impl:${unit}`, "fix implemented"),
+				...clean,
 				test,
 			];
 		case "refactor":
@@ -150,6 +162,7 @@ function stepsFor(archetype: WorkbookArchetype, unit: string, playbook: string):
 					"behavior characterized by a passing test",
 				),
 				step(`${unit}-refactor`, `impl:${unit}`, "refactor implemented"),
+				...clean,
 				test,
 			];
 		case "research":
