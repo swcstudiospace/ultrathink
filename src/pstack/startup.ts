@@ -4,8 +4,8 @@
  * Startup timing instrument + warm-start capsule validation (E7): the
  * pure pieces of the startup budget.
  *
- * Timing: {@link StartupClock} records the five startup boundaries —
- * command, uplift-complete, fleet-resolved, host-live, first-dispatch —
+ * Timing: {@link StartupClock} records the five startup boundaries ,
+ * command, uplift-complete, fleet-resolved, host-live, first-dispatch ,
  * as `{ phase, atMs }` entries against an injected `now()`, so tests
  * drive it with a fake clock and production with `Date.now`. A
  * non-monotonic clock never yields a negative or out-of-order entry:
