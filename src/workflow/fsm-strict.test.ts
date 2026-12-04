@@ -5,6 +5,9 @@ import { describe, expect, test } from "bun:test";
 import { FsmError, PhaseLoopCorruptError, type PhaseLoopState } from "./phase-loop.ts";
 import {
 	assertTransition,
+	FSM_EVENTS,
+	FSM_STATES,
+	FSM_TRANSITION_TABLE,
 	gateTransition,
 	InvalidTransitionError,
 	isTerminal,
@@ -227,6 +230,45 @@ describe("fsm-strict", () => {
 			expect(nextEvents(state)).toEqual([]);
 			expect(isTerminal(state)).toBe(true);
 			expect(() => assertTransition(state, "blocker_raised")).toThrow(InvalidTransitionError);
+		}
+	});
+
+	test("enumerates every state x event cell: table, strict and non-strict agree; terminals accept none", () => {
+		for (const state of FSM_STATES) {
+			for (const event of FSM_EVENTS) {
+				const inTable = nextEvents(state).includes(event);
+				expect(inTable, `[${state}, ${event}] table`).toBe(
+					FSM_TRANSITION_TABLE[state].includes(event),
+				);
+				// Non-strict verdict matches the table on every cell.
+				expect(
+					gateTransition(carrier(), state, event, { strict: false }).accepted,
+					`[${state}, ${event}] non-strict`,
+				).toBe(inTable);
+				// Strict mode agrees: legal passes, illegal throws InvalidTransitionError.
+				if (inTable) {
+					expect(() => assertTransition(state, event)).not.toThrow();
+				} else {
+					let thrown: unknown;
+					try {
+						assertTransition(state, event);
+					} catch (error) {
+						thrown = error;
+					}
+					expect(thrown).toBeInstanceOf(InvalidTransitionError);
+					const err = thrown as InvalidTransitionError;
+					expect(err.kind).toBe("rejection");
+					expect(err.fromState).toBe(state);
+					expect(err.from).toBe(state);
+					expect(err.event).toBe(event);
+					expect([...err.allowedEvents]).toEqual([...nextEvents(state)]);
+					expect(err.allowed).toEqual(err.allowedEvents);
+				}
+				if (state === "MERGED" || state === "FAILED") {
+					expect(inTable, `[${state}, ${event}] terminal`).toBe(false);
+					expect(isTerminal(state)).toBe(true);
+				}
+			}
 		}
 	});
 });

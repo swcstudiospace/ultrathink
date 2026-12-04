@@ -81,6 +81,14 @@ export function formatPhaseStatusPlain(status: PhaseLoopStatus): string {
 			`closedBy ${status.closedBy.kind} ${status.closedBy.recordId} at=${status.closedBy.recordedAt}`,
 		);
 	}
+	const duplicate = status.signals.duplicateAccepted;
+	lines.push(
+		duplicate === undefined
+			? "duplicateAccepted none"
+			: `duplicateAccepted ${duplicate.event} count=${duplicate.count} at=${duplicate.at}`,
+	);
+	const stuck = status.signals.stuck;
+	lines.push(stuck === undefined ? "stuck none" : `stuck ${stuck.lifecycle} since=${stuck.since}`);
 	const overdue = status.signals.overdue ?? [];
 	lines.push(`overdue ${overdue.length}`);
 	for (const item of overdue.slice(0, MAX_LISTED_OVERDUE)) {
