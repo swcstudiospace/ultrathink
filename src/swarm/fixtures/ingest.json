@@ -1,0 +1,19 @@
+{
+  "title": "swarm.live v1",
+  "required": [
+    "schema",
+    "correlation_id",
+    "seq",
+    "updated_wall",
+    "swarm",
+    "runs"
+  ],
+  "sample": {
+    "schema": "swarm.live.v1",
+    "correlation_id": "sample-correlation_id",
+    "seq": 0,
+    "updated_wall": 0,
+    "swarm": {},
+    "runs": []
+  }
+}

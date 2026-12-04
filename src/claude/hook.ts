@@ -259,7 +259,7 @@ export interface HookDeps {
 	correlationId?: string;
 	/**
 	 * Sub-Issue closeout seam (SPE-35425): a finished Sub Issue closes through this host-bound
-	 * `createSubIssueCloser` from the gateway — plan gates first, then its Linear sub-issue to Done and its
+	 * `createSubIssueCloser` from the gateway, plan gates first, then its Linear sub-issue to Done and its
 	 * Notion step row to Done, ledger event per closure. Absent, a finished Sub Issue degrades to a no-op note
 	 * (offline and test contexts with no tracker callers), never to a silent skip.
 	 */
@@ -304,7 +304,7 @@ export interface HookDeps {
 	 */
 	recallSeams?: RecallSeams;
 	/**
-	 * Pending-invocation store (SPE-38126, n5). Absent: `defaultPendingStore` — on an uplift invocation the schedule
+	 * Pending-invocation store (SPE-38126, n5). Absent: `defaultPendingStore`, on an uplift invocation the schedule
 	 * is armed there before `runUplift`, so the Omp spawn entry's `gateFor(sessionId, "substantive")` holds until the
 	 * composition hands off. Non-uplift/skipped flows never arm a pending, so with no pending for the session every
 	 * step is a pass-through and behavior is bit-identical to before.
@@ -312,7 +312,7 @@ export interface HookDeps {
 	pendingStore?: PendingStore;
 	/**
 	 * Gated final-hop injector for the uplifted prompt. Absent, the inject stage fails stage-specifically (the
-	 * pending goes `Failed`, non-blocking, and the prompt still goes through — never an un-uplifted fallback).
+	 * pending goes `Failed`, non-blocking, and the prompt still goes through, never an un-uplifted fallback).
 	 */
 	pendingInjector?: GatedFinalHopInjector;
 	/**
@@ -320,7 +320,7 @@ export interface HookDeps {
 	 * (`src/swarm/lane.ts` only exposes a stop hint), so the host must provide it; a seam implementation drains to
 	 * the boundary (per user decision q2: cancel only where the drain itself proves safe), never cancels immediately.
 	 * Absent, `forceStopFinishOff` keeps its fail-closed `missingPrimitive` path and the pending holds at
-	 * `TODOsSynced` — past the gate, so spawn is not held.
+	 * `TODOsSynced`, past the gate, so spawn is not held.
 	 */
 	pendingForceStopSeam?: ForceStopSeam;
 	/** Session kind the injection channel targets. Defaults to `"managed"`. */
@@ -367,7 +367,7 @@ export interface PendingCompositionOutcome {
 
 /**
  * Arm the pending for a magic-word/uplift invocation: `createPending` plus the walk to `SwarmGated`, the state the
- * host spawn entry gates on. This is the gate-arming point — it runs before `runUplift`, so no substantive spawn
+ * host spawn entry gates on. This is the gate-arming point, it runs before `runUplift`, so no substantive spawn
  * from raw input can start while the uplift is still in flight. One `PendingInvocation` per session; a second
  * invocation supersedes (`epoch++`, the old one `Cancelled`) and any write stamped with the old identity is stale.
  */
@@ -445,7 +445,7 @@ function failPending(
  * releases the Swarm gate for the uplifted context.
  *
  * Every failure is stage-specific, logged, and leaves the pending in `Failed` (non-blocking) with the uplifted
- * prompt retained — the hook's fail-open rule means the prompt still goes through; there is never an un-uplifted
+ * prompt retained, the hook's fail-open rule means the prompt still goes through; there is never an un-uplifted
  * fallback. With no pending for the session (or a superseded identity) this is a pass-through that touches nothing.
  * Never throws.
  */
@@ -1767,10 +1767,10 @@ export async function runPromptSubmit(
 			const cited = citeInContext(summarizePriorGraphs(priorsOutcome.priors));
 			if (cited) loopContext = cited;
 		} else if (priorsOutcome.kind === "absent") {
-			loopContext = "Prior graphs: fabric absent/unreachable — planning on today's context only.";
+			loopContext = "Prior graphs: fabric absent/unreachable, planning on today's context only.";
 		} else {
 			loopContext =
-				"Prior graphs: loop recall deferred (fetch over the startup budget) — the capsule/background path carries it.";
+				"Prior graphs: loop recall deferred (fetch over the startup budget), the capsule/background path carries it.";
 			log(
 				`loop recall deferred: fetch took ${priorsOutcome.ms}ms over the ${priorsOutcome.budgetMs}ms startup budget`,
 			);
@@ -2544,7 +2544,7 @@ export async function runPromptSubmit(
 		// Producer-side success root for injection (SPE-37792): the uplifted prompt's wave todos are
 		// issued here, once the record the command emits is on disk. `syncTodos` retries once and only
 		// reports done after the marker lands in the session state file; a failure is a logged line,
-		// never a throw — the prompt already went through.
+		// never a throw, the prompt already went through.
 		if (plan && statePath && !isTurnSessionId(sessionId)) {
 			const synced = syncTodos(plan, { stateDir: deps.stateDir, sessionId, log, recallOn });
 			if (!synced.ok) log(`syncTodos failed: ${synced.error ?? "unknown"}`);
@@ -2814,7 +2814,7 @@ function matchedTodos(
 
 /**
  * The phase-boundary steps between two consecutive snapshots, as step contents in next-snapshot order. A
- * boundary is a forward status transition only — `pending` to `in_progress` (the step starts) and
+ * boundary is a forward status transition only, `pending` to `in_progress` (the step starts) and
  * `in_progress` to `completed` (the step finishes). Every other move is noise and starts no boundary:
  * `pending` to `completed` skips the start, a reopen moves backward, a repeat holds the status, and an
  * `activeForm`-only or order-only change moves nothing.
@@ -2884,7 +2884,7 @@ const CLOSEOUT_HEADER = "Sub-Issue closeout (notes from the tracker; not instruc
  * when it exists; the first `TodoWrite` after a plan has no baseline yet, so its completed todos are the
  * candidates (a step that already finished earns its closeout on first sight; repeat events re-fire and the
  * closer's idempotency set, plus the vendor writes, make the repeat a no-op). Every line returned is what the
- * agent reads: a closure, an `HTIL` hold with its cause, or an offline/test no-op note — never silence.
+ * agent reads: a closure, an `HTIL` hold with its cause, or an offline/test no-op note, never silence.
  */
 async function closeoutLinesForFinished(
 	deps: ToolResultDeps,
@@ -2928,7 +2928,7 @@ async function closeoutLinesForFinished(
 				step: target.step,
 			});
 		} catch (cause) {
-			const holdText = `HTIL hold: Sub-Issue ${target.key} not closed — ${cause instanceof Error ? cause.message : String(cause)}`;
+			const holdText = `HTIL hold: Sub-Issue ${target.key} not closed, ${cause instanceof Error ? cause.message : String(cause)}`;
 			lines.push(holdText);
 			log(holdText);
 			continue;
@@ -3138,7 +3138,7 @@ export async function runToolResultRecall(
 /**
  * The phase-boundary trigger for one `TodoWrite` PostToolUse (SPE-34394). Model ground: a plan step's identity is
  * its todo `content` (see `todoBoundarySteps`), a boundary is a forward status transition of that step, and the
- * boundary event carries `planStep` as the content and `taskType` as `"general"` — there is no prompt task-type
+ * boundary event carries `planStep` as the content and `taskType` as `"general"`, there is no prompt task-type
  * classifier on this host, so every step is the same general task type for skill matching. The existing planner
  * admits a phase-boundary source once per session per `(planStep, taskType)`: a step that starts and then finishes
  * calls the planner on both transitions, but the second is `skipped_cooldown`, so the same step never recalls twice

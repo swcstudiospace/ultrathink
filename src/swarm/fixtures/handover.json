@@ -1,0 +1,43 @@
+{
+  "title": "swarm.handover v1",
+  "required": [
+    "schema_version",
+    "handover_id",
+    "correlation_id",
+    "task_id",
+    "from_agent",
+    "to_agent",
+    "created_wall",
+    "goal",
+    "completed",
+    "remaining",
+    "decisions",
+    "artifacts",
+    "open_questions",
+    "blockers",
+    "constraints",
+    "verification",
+    "summarized",
+    "bytes"
+  ],
+  "sample": {
+    "schema_version": "swarm.handover.v1",
+    "handover_id": "sample-handover_id",
+    "correlation_id": "sample-correlation_id",
+    "task_id": "sample-task_id",
+    "from_agent": "sample-from_agent",
+    "to_agent": "sample-to_agent",
+    "created_wall": 0,
+    "goal": "sample-goal",
+    "completed": [],
+    "remaining": [],
+    "decisions": [],
+    "artifacts": [],
+    "open_questions": [],
+    "blockers": [],
+    "constraints": [],
+    "verification": {},
+    "summarized": false,
+    "bytes": 0
+  }
+}

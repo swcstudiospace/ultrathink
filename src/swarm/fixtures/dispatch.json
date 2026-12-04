@@ -1,0 +1,21 @@
+{
+  "title": "swarm.event v1",
+  "required": [
+    "ts",
+    "type",
+    "source",
+    "correlation_id",
+    "task_id",
+    "payload",
+    "msg_id"
+  ],
+  "sample": {
+    "ts": "sample-ts",
+    "type": "swarm.run.queued",
+    "source": "sample-source",
+    "correlation_id": "sample-correlation_id",
+    "task_id": "sample-task_id",
+    "payload": {},
+    "msg_id": "sample-msg_id"
+  }
+}
