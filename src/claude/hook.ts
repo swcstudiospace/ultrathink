@@ -10,7 +10,17 @@
  */
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import {
+	type GraphHealthOutcome,
+	type LoopRecallOutcome,
+	fetchGraphHealth,
+	fetchLoopRecall,
+} from "../gateway/loop-recall.ts";
+import { citeInContext, summarizePriorGraphs } from "../gateway/prior-graphs.ts";
+import { formatReconciliationLine, reconcileResume } from "../gateway/reconcile-resume.ts";
+import { restorePhaseLoop } from "../workflow/phase-loop.ts";
+import { fileStore } from "../workflow/phase-loop-store.ts";
 import type { UltrathinkConfig } from "../config.ts";
 import { createDecisions, type DecisionsDeps, decisionsKilled } from "../decisions/gate.ts";
 import { takeJevWarning } from "../decisions/health.ts";
@@ -218,6 +228,17 @@ export interface HookDeps {
 	 * after the session record is written; its answer, a rejection or a throw never changes the result.
 	 */
 	emit?: (event: EmitInput, signal?: AbortSignal) => Promise<boolean>;
+	/**
+	 * Test seam for loop recall (U3): prior graphs for one repo, folded into the GoT context. Defaults to the real
+	 * fail-open `fetchLoopRecall` through the desk gateway binding, next to the brief. A rejection reads as absent.
+	 */
+	loopRecall?: (repo: string | undefined) => Promise<LoopRecallOutcome>;
+	/**
+	 * Test seam for resume reconciliation (U3): graph health for one graph id, compared against the local FSM
+	 * record on resume. Defaults to the real fail-open `fetchGraphHealth` through the desk gateway binding. A
+	 * rejection reads as absent.
+	 */
+	graphHealth?: (graphId: string) => Promise<GraphHealthOutcome>;
 	/** Host that asked for the brief and is named on the plan event. Defaults to Claude so existing callers stay stable. */
 	surface?: string;
 	/**
@@ -717,6 +738,18 @@ async function readKnowledge(session: KnowledgeSession, topic: string): Promise<
 	}
 }
 
+/** Drift seen per graph within this process; the caller-held count reconcileResume needs for the HTIL repeat. */
+const driftSeenByGraph = new Map<string, number>();
+
+/** The local FSM sequence for a run session, or undefined when the session holds no phase-loop record. */
+function localFsmSeq(stateDir: string, sessionId: string): number | undefined {
+	try {
+		const report = restorePhaseLoop(fileStore(join(stateDir, "phase-loop")), sessionId);
+		return report.restored ? (report.state.transitionSeq ?? 0) : undefined;
+	} catch {
+		return undefined;
+	}
+}
 /**
  * Caller/provider cancellation is always an AbortError, whatever the signal's reason. The hook budget has a separate
  * signal: only that deadline keeps the documented "plan built so far" behavior.
@@ -1575,6 +1608,17 @@ export async function runPromptSubmit(
 		const briefPromise = fetchSessionBrief({ ...briefRequest, signal: lifetime }).catch(
 			(): BriefResult => ({ text: "", state: "none", reason: "unreachable" }),
 		);
+		// Loop recall (U3) starts with the brief: prior graphs are known before the graph is built, and the round
+		// trip overlaps the uplift call instead of adding to it. Fail-open: absent is today's behavior.
+		const fetchPriorGraphs =
+			deps.loopRecall ??
+			((repo: string | undefined) =>
+				fetchLoopRecall({ repo, signal: lifetime }, substrateEnv, {
+					backend: deps.config.substrate.backend,
+					gateway: deps.config.gateway,
+				}));
+		const priorsPromise = (async () =>
+			fetchPriorGraphs(git.repo).catch((): LoopRecallOutcome => ({ kind: "absent" })))();
 
 		// The Realm probe runs beside the brief and the uplift, once per plan, capped at 1 s; it never rejects.
 		// The async wrapper turns a seam that throws before returning its promise into a rejection too.
@@ -1713,6 +1757,68 @@ export async function runPromptSubmit(
 		);
 
 		const briefResult = await briefPromise;
+		// Loop recall settles with the brief: the cited prior-graph block folds into the GoT context, an absent
+		// fabric is today's behavior plus the absent line, and an over-budget fetch defers to the capsule path.
+		// Resume reconciliation prints its line for a prior graph whose local FSM record exists, teeing drift.
+		const priorsOutcome = await priorsPromise;
+		throwIfCancelled(cancellation);
+		let loopContext: string | undefined;
+		if (priorsOutcome.kind === "priors") {
+			const cited = citeInContext(summarizePriorGraphs(priorsOutcome.priors));
+			if (cited) loopContext = cited;
+		} else if (priorsOutcome.kind === "absent") {
+			loopContext = "Prior graphs: fabric absent/unreachable — planning on today's context only.";
+		} else {
+			loopContext =
+				"Prior graphs: loop recall deferred (fetch over the startup budget) — the capsule/background path carries it.";
+			log(
+				`loop recall deferred: fetch took ${priorsOutcome.ms}ms over the ${priorsOutcome.budgetMs}ms startup budget`,
+			);
+		}
+		if (loopContext) log(`loop recall: ${loopContext.split("\n")[0]}`);
+		const priorRecord = readSession(deps.stateDir, sessionId);
+		const priorGraphId = priorRecord?.plan?.graphId ?? priorRecord?.tracking?.graphId;
+		if (priorGraphId) {
+			const localSeq = localFsmSeq(deps.stateDir, sessionId);
+			if (localSeq !== undefined) {
+				const fetchHealth =
+					deps.graphHealth ??
+					((graphId: string) =>
+						fetchGraphHealth({ graphId, signal: lifetime }, substrateEnv, {
+							backend: deps.config.substrate.backend,
+							gateway: deps.config.gateway,
+						}));
+				const health = await fetchHealth(priorGraphId).catch(
+					(): GraphHealthOutcome => ({ kind: "absent" }),
+				);
+				const reconciliation = reconcileResume(
+					{ seq: localSeq },
+					health.kind === "health" ? health.health : "absent",
+					driftSeenByGraph.get(priorGraphId) ?? 0,
+				);
+				const line = formatReconciliationLine(reconciliation, priorGraphId);
+				log(line);
+				if (reconciliation.teeEvent) {
+					driftSeenByGraph.set(priorGraphId, reconciliation.driftCount);
+					await emitEvent(
+						{
+							kind: reconciliation.htilRepeat ? "graph.htil" : "graph.drift",
+							summary: line,
+							graphId: priorGraphId,
+							payload: {
+								localSeq,
+								fabricSeq: reconciliation.fabricSeq,
+								htilRepeat: reconciliation.htilRepeat,
+							},
+						},
+						substrateEnv,
+						deps.config.substrate.url,
+						lifetime,
+						{ backend: deps.config.substrate.backend, gateway: deps.config.gateway },
+					).catch(() => false);
+				}
+			}
+		}
 		throwIfCancelled(cancellation);
 		// The one secret gate for the brief: everything downstream (summary, activity, context) reads the masked text. A
 		// degraded or snapshot label is plain text and survives; only secret shapes are masked. Then control characters go
@@ -1885,7 +1991,14 @@ export async function runPromptSubmit(
 		if (thinkOn && !lifetime.aborted) {
 			// A host that delivers early gets the uplift-only context now; the graph follows through the normal output.
 			try {
-				deps.onUplift?.({ context: formatPromptContext({ result, engine: deps.engine, brief }) });
+				deps.onUplift?.({
+					context: formatPromptContext({
+						result,
+						engine: deps.engine,
+						brief,
+						...(loopContext ? { loopContext } : {}),
+					}),
+				});
 			} catch (error) {
 				log(`early uplift delivery failed: ${causeText(error)}`);
 			}
@@ -2500,6 +2613,7 @@ export async function runPromptSubmit(
 						graph,
 						clarifications,
 						brief,
+						...(loopContext ? { loopContext } : {}),
 						...(realmNote ? { briefNote: realmNote } : {}),
 						statePath,
 						specPath,

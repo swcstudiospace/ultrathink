@@ -308,6 +308,8 @@ export interface PromptContextInput {
 	pstackRoster?: string;
 	/** One-line-per-phase summary (src/pstack/phase-summary.ts, SCR-PhaseSummary); adds nothing when absent. */
 	phaseSummary?: string;
+	/** Loop recall citation (U3 prior-graphs citeInContext); empty or absent adds nothing. */
+	loopContext?: string;
 }
 
 /**
@@ -545,6 +547,7 @@ export function formatPromptContext(input: PromptContextInput): string {
 	const lessons = input.lessons?.trim() || undefined;
 	const docs = input.docs?.trim() || undefined;
 	const skills = input.skills?.trim() || undefined;
+	const loopContext = input.loopContext?.trim() || undefined;
 	// Evidence the plan should see sits after the brief and before the specification; a handoff places it in fitHandoff.
 	if (!input.handoff)
 		parts.push(
@@ -552,6 +555,7 @@ export function formatPromptContext(input: PromptContextInput): string {
 			...(lessons ? [lessons] : []),
 			...(docs ? [docs] : []),
 			...(skills ? [skills] : []),
+			...(loopContext ? [loopContext] : []),
 		);
 
 	const tail: string[] = [];
