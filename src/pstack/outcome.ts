@@ -21,6 +21,7 @@ import {
 	type FleetStage,
 	type SubagentFleet,
 } from "./subagents.ts";
+import type { BoundWorkbookRef } from "./workbook.ts";
 /**
  * Strict precedence (THREAT-STRICT-WIRING, OQ1): sources are evaluated in
  * this order — (1) caller-resolved `strict`, (2) `configStrict`
@@ -131,6 +132,15 @@ export interface PhaseDispatchRecord {
 	correlationId?: string;
 	taskId?: string;
 	createdAt?: string;
+	/**
+	 * Bound executable workbook citation (§E1, content-addressed): the
+	 * `wb:<digest>` handle + digest of the workbook compiled for this unit
+	 * after the PLAN gate passed. Absent on pre-PLAN blocked records (no
+	 * workbook is compiled before a plan exists). The digest is kept out of
+	 * `summaryLine` on purpose: the summary token shape is a data contract,
+	 * so the citation lives only in this structured field.
+	 */
+	workbook?: BoundWorkbookRef;
 }
 
 /** OQ1 strict sources: the env var name and the CLI alias (config is `pstack.strict`). */

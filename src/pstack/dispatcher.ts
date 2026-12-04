@@ -12,6 +12,7 @@
  * with the workflow; this module only decides whether a unit may run and
  * records why. Never throws.
  */
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { playbookForStage, type SubagentFleet } from "./subagents.ts";
 import {
@@ -28,11 +29,22 @@ import {
 	type PhaseType,
 	type WorkbookRef,
 } from "./outcome.ts";
+import {
+	compileWorkbook,
+	workbookHandle,
+	type BoundWorkbookRef,
+	type WorkbookRegistry,
+} from "./workbook.ts";
 
 /** Exported input shape for {@link dispatchPhasePlaybook} so the roster/hook path can adopt workbooks without a new caller here. */
 export interface DispatchPhasePlaybookInput {
 	phaseType: PhaseType;
 	unit: string;
+	/** Graph/node identity the bound workbook (§E1) is compiled for. Defaults: graph = phaseType, node = unit. */
+	graphId?: string;
+	nodeId?: string;
+	/** Appendix to which the compiled bound workbook is stored (§E1 put/get by digest). */
+	workbookRegistry?: WorkbookRegistry;
 	planContext?: string;
 	playbookOverride?: string;
 	enabled: boolean;
@@ -83,6 +95,7 @@ function blockedRecord(input: {
 	correlationId?: string;
 	taskId?: string;
 	summaryLine?: string;
+	workbook?: BoundWorkbookRef;
 	createdAt?: string;
 }): PhaseDispatchRecord {
 	const reason = redactReason(input.reason);
@@ -106,6 +119,7 @@ function blockedRecord(input: {
 		summaryLine: input.summaryLine,
 		correlationId: input.correlationId,
 		taskId: input.taskId,
+		...(input.workbook ? { workbook: input.workbook } : {}),
 		createdAt: input.createdAt,
 	};
 }
@@ -131,6 +145,66 @@ function summaryLineFor(input: {
 		`units=${input.landed}/${input.total} fallback=${input.fallback}` +
 		workbooksToken(input.workbooks)
 	);
+}
+
+/**
+ * Compiles the bound executable workbook for one unit (§E1) once the PLAN
+ * gate has passed: one manual-check step for the unit under the routed
+ * playbook, acceptance criteria frozen from the (redacted) PLAN context.
+ * Returns only the registry citation (`wb:<digest>`); the digest is kept
+ * out of `summaryLine` so its token shape stays stable. Never throws —
+ * an uncompilable workbook degrades to no citation rather than blocking
+ * a dispatch it cannot affect (the input is built valid by construction).
+ */
+function compileBoundWorkbook(
+	input: DispatchPhasePlaybookInput,
+	routed: string,
+): BoundWorkbookRef | undefined {
+	try {
+		const graphId = input.graphId ?? input.phaseType;
+		const nodeId = input.nodeId ?? input.unit;
+		const planContext = redactReason(input.planContext?.trim() ?? "").slice(0, 4000);
+		const workbook = compileWorkbook({
+			playbook: {
+				name: routed,
+				version: "1",
+				digest: createHash("sha256").update(`${routed}@1`).digest("hex"),
+			},
+			node: {
+				graphId,
+				nodeId,
+				phase: input.phaseType,
+				...(input.correlationId ? { correlationId: input.correlationId } : {}),
+			},
+			steps: [
+				{
+					id: input.unit,
+					instructionRef: `playbook:${routed}#${input.unit}`,
+					requiredTools: [],
+					requiredSkills: [],
+					check: { kind: "manual" },
+					evidenceSlot: { artifact: `dispatch:${input.unit}`, digestField: "digest" },
+					exitCriteria: "unit outcome recorded on the dispatch record",
+				},
+			],
+			context: {
+				graphPosition: { phase: input.phaseType, nodeId },
+				dependencies: [],
+				acceptanceCriteria: planContext ? [planContext] : [],
+			},
+		});
+		if (input.workbookRegistry) {
+			try {
+				const { handle } = input.workbookRegistry.put(workbook);
+				return { handle, digest: workbook.digest };
+			} catch {
+				return { handle: workbookHandle(workbook.digest), digest: workbook.digest };
+			}
+		}
+		return { handle: workbookHandle(workbook.digest), digest: workbook.digest };
+	} catch {
+		return undefined;
+	}
 }
 
 /**
@@ -181,6 +255,7 @@ export function dispatchPhasePlaybook(input: DispatchPhasePlaybookInput): PhaseD
 				createdAt: input.createdAt,
 			});
 		}
+		const boundWorkbook = compileBoundWorkbook(input, routed);
 		if (workbooks) {
 			const digested: WorkbookRef[] = [];
 			let failure: string | undefined;
@@ -220,6 +295,7 @@ export function dispatchPhasePlaybook(input: DispatchPhasePlaybookInput): PhaseD
 						workbooks,
 					}),
 					createdAt: input.createdAt,
+					workbook: boundWorkbook,
 				});
 			}
 			workbooks = digested;
@@ -251,6 +327,7 @@ export function dispatchPhasePlaybook(input: DispatchPhasePlaybookInput): PhaseD
 						workbooks,
 					}),
 					createdAt: input.createdAt,
+					workbook: boundWorkbook,
 				});
 			}
 			return {
@@ -281,6 +358,7 @@ export function dispatchPhasePlaybook(input: DispatchPhasePlaybookInput): PhaseD
 				correlationId: input.correlationId,
 				taskId: input.taskId,
 				createdAt: input.createdAt,
+				...(boundWorkbook ? { workbook: boundWorkbook } : {}),
 			};
 		}
 		const fleet: Extract<SubagentFleet, { ok: true }> = outcome.fleet;
@@ -311,6 +389,7 @@ export function dispatchPhasePlaybook(input: DispatchPhasePlaybookInput): PhaseD
 					fallback: strict ? "blocked" : "vanilla",
 					workbooks,
 				}),
+				workbook: boundWorkbook,
 				createdAt: input.createdAt,
 			});
 		}
@@ -348,6 +427,7 @@ export function dispatchPhasePlaybook(input: DispatchPhasePlaybookInput): PhaseD
 			correlationId: input.correlationId,
 			taskId: input.taskId,
 			createdAt: input.createdAt,
+			...(boundWorkbook ? { workbook: boundWorkbook } : {}),
 		};
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
