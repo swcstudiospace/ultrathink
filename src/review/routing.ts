@@ -17,10 +17,10 @@ import {
 	DEGRADATION_ORDER,
 	DEFAULT_ROUTING_POLICY,
 	TIER_RANK,
-	RoutingPolicy,
-	RiskTier,
-	ReviewLane,
-	TierBudget,
+	type ReviewLane,
+	type RiskTier,
+	type RoutingPolicy,
+	type TierBudget,
 } from "./policy.ts";
 
 // ---------------------------------------------------------------- risk tiers
