@@ -55,11 +55,8 @@ describe("content addressing", () => {
 	});
 
 	test("an artifact's hash is stable across construction order", () => {
-		const reordered: ReviewArtifact = {
-			at: ARTIFACT.at,
-			verdict: ARTIFACT.verdict,
-			...Object.fromEntries(Object.entries(ARTIFACT).filter(([k]) => k !== "at" && k !== "verdict")),
-		};
+		const { at, verdict, ...rest } = ARTIFACT;
+		const reordered: ReviewArtifact = { at, verdict, ...rest };
 		expect(artifactHashFor(reordered)).toBe(artifactHashFor(ARTIFACT));
 		expect(artifactHashFor(ARTIFACT)).toMatch(/^[0-9a-f]{64}$/);
 	});
