@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * Environment loader for the review control plane. Own loader on purpose: the MCP service config
+ * (`services/ultrathink/config/config.ts`) couples unrelated mandatory secrets into any process that
+ * imports it, and the webhook process must boot *unregistered* - manifest, setup and health only -
+ * before any GitHub App credential exists.
+ *
+ * Credential discipline: secret *values* come only from files (env-named paths, or the state-dir
+ * files the manifest conversion writes). The webhook secret is read once at startup; the private key
+ * is never read in this phase (Phase 169 mints tokens). No error, log line, or health reply carries a
+ * secret value - names and paths only.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { REVIEW_MODES, type ReviewMode } from "./types.ts";
+
+/** Largest webhook body the ingress accepts; anything beyond is a 413 before any storage. */
+const MAX_WEBHOOK_BODY_BYTES = 5 * 1024 * 1024;
+
+/** Loopback port behind the review vhost; the MCP service keeps 8795. */
+const DEFAULT_PORT = 8796;
+const DEFAULT_PUBLIC_ORIGIN = "https://review.swcstudio.space";
+const DEFAULT_STATE_DIR = "/var/lib/ultrathink-review";
+const DEFAULT_MANIFEST_PATH = "deploy/github-app-manifest.json";
+const DEFAULT_APP_OWNER = "swcstudiospace";
+
+/** File names the manifest conversion writes into the state dir; a restart loads them from here. */
+export const APP_CREDENTIALS_FILE = "github-app.json";
+export const APP_PRIVATE_KEY_FILE = "github-app.pem";
+export const APP_WEBHOOK_SECRET_FILE = "github-app-webhook-secret";
+
+export class ReviewConfigError extends Error {
+	constructor(message: string) {
+		super(`ultrathink-review: ${message}`);
+		this.name = "ReviewConfigError";
+	}
+}
+
+export interface ReviewAppConfig {
+	mode: ReviewMode;
+	/** Loopback only; the public surface is the nginx vhost in front of it. */
+	host: "127.0.0.1";
+	port: number;
+	publicOrigin: string;
+	stateDir: string;
+	dbPath: string;
+	manifestPath: string;
+	appOwner: string;
+	appOwnerKind: "org" | "user";
+	appId?: number;
+	clientId?: string;
+	appSlug?: string;
+	privateKeyPath?: string;
+	webhookSecretPath?: string;
+	/** The webhook secret value, loaded from its file. Never logged, never serialized into a reply. */
+	webhookSecret?: string;
+	/** True when App id, webhook secret and a private key file are all present. */
+	registered: boolean;
+	maxBodyBytes: number;
+}
+
+type Env = Record<string, string | undefined>;
+
+function trimmed(env: Env, name: string): string | undefined {
+	const value = env[name]?.trim();
+	return value ? value : undefined;
+}
+
+function parseMode(raw: string | undefined): ReviewMode {
+	if (raw === undefined) return "off";
+	const mode = raw.toLowerCase();
+	if ((REVIEW_MODES as readonly string[]).includes(mode)) return mode as ReviewMode;
+	throw new ReviewConfigError(`ULTRATHINK_REVIEW_MODE must be one of ${REVIEW_MODES.join("|")}`);
+}
+
+function parsePort(raw: string | undefined): number {
+	if (raw === undefined) return DEFAULT_PORT;
+	const port = Number(raw);
+	if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+		throw new ReviewConfigError("ULTRATHINK_REVIEW_PORT must be an integer from 1024 to 65535");
+	}
+	return port;
+}
+
+function parsePublicOrigin(raw: string | undefined): string {
+	if (raw === undefined) return DEFAULT_PUBLIC_ORIGIN;
+	let url: URL;
+	try {
+		url = new URL(raw);
+	} catch {
+		throw new ReviewConfigError("ULTRATHINK_REVIEW_PUBLIC_ORIGIN must be a bare http(s) origin");
+	}
+	const loopback =
+		url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "::1";
+	if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
+		throw new ReviewConfigError(
+			"ULTRATHINK_REVIEW_PUBLIC_ORIGIN must be https, or http on loopback",
+		);
+	}
+	if (url.pathname !== "/" || url.search || url.hash || url.username || url.password) {
+		throw new ReviewConfigError(
+			"ULTRATHINK_REVIEW_PUBLIC_ORIGIN must be scheme, host and port only",
+		);
+	}
+	return url.origin;
+}
+
+function parseAppId(raw: string | undefined): number | undefined {
+	if (raw === undefined) return undefined;
+	if (!/^\d+$/.test(raw)) throw new ReviewConfigError("GITHUB_APP_ID must be a decimal integer");
+	return Number(raw);
+}
+
+interface StoredAppIdentity {
+	id?: number;
+	clientId?: string;
+	slug?: string;
+}
+
+/** The identity half of the manifest conversion, as written to `github-app.json`. Unreadable means absent. */
+function readStoredIdentity(stateDir: string): StoredAppIdentity {
+	const path = join(stateDir, APP_CREDENTIALS_FILE);
+	if (!existsSync(path)) return {};
+	try {
+		const value = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+		return {
+			...(typeof value.id === "number" && Number.isInteger(value.id) && value.id > 0
+				? { id: value.id }
+				: {}),
+			...(typeof value.clientId === "string" && value.clientId.trim()
+				? { clientId: value.clientId.trim() }
+				: {}),
+			...(typeof value.slug === "string" && value.slug.trim() ? { slug: value.slug.trim() } : {}),
+		};
+	} catch {
+		throw new ReviewConfigError(`${APP_CREDENTIALS_FILE} in the state dir is not valid JSON`);
+	}
+}
+
+/** An env-named path wins; else the state-dir file counts when it exists. */
+function resolveCredentialPath(
+	envPath: string | undefined,
+	envName: string,
+	stateDir: string,
+	fileName: string,
+): string | undefined {
+	if (envPath !== undefined) {
+		if (!existsSync(envPath))
+			throw new ReviewConfigError(`${envName} points to a missing file: ${envPath}`);
+		return envPath;
+	}
+	const fallback = join(stateDir, fileName);
+	return existsSync(fallback) ? fallback : undefined;
+}
+
+/**
+ * Loads the review config from `env`. Throws `ReviewConfigError` naming the variable (never a value)
+ * on the first problem. Missing GitHub App credentials are not an error: the service boots
+ * unregistered and only the manifest, setup and health routes answer.
+ */
+export function loadReviewConfig(env: Env = process.env): ReviewAppConfig {
+	const mode = parseMode(trimmed(env, "ULTRATHINK_REVIEW_MODE"));
+	const port = parsePort(trimmed(env, "ULTRATHINK_REVIEW_PORT"));
+	const publicOrigin = parsePublicOrigin(trimmed(env, "ULTRATHINK_REVIEW_PUBLIC_ORIGIN"));
+	const stateDir = trimmed(env, "ULTRATHINK_REVIEW_STATE_DIR") ?? DEFAULT_STATE_DIR;
+	const dbPath = trimmed(env, "ULTRATHINK_REVIEW_DB_PATH") ?? join(stateDir, "review.sqlite");
+	const manifestPath = trimmed(env, "ULTRATHINK_REVIEW_MANIFEST_PATH") ?? DEFAULT_MANIFEST_PATH;
+	const appOwner = trimmed(env, "GITHUB_APP_OWNER") ?? DEFAULT_APP_OWNER;
+	const ownerKindRaw = trimmed(env, "GITHUB_APP_OWNER_KIND")?.toLowerCase();
+	if (ownerKindRaw !== undefined && ownerKindRaw !== "org" && ownerKindRaw !== "user") {
+		throw new ReviewConfigError("GITHUB_APP_OWNER_KIND must be one of org|user");
+	}
+	const stored = readStoredIdentity(stateDir);
+	const appId = parseAppId(trimmed(env, "GITHUB_APP_ID")) ?? stored.id;
+	const clientId = trimmed(env, "GITHUB_APP_CLIENT_ID") ?? stored.clientId;
+	const appSlug = trimmed(env, "GITHUB_APP_SLUG") ?? stored.slug;
+	const privateKeyPath = resolveCredentialPath(
+		trimmed(env, "GITHUB_APP_PRIVATE_KEY_PATH"),
+		"GITHUB_APP_PRIVATE_KEY_PATH",
+		stateDir,
+		APP_PRIVATE_KEY_FILE,
+	);
+	const webhookSecretPath = resolveCredentialPath(
+		trimmed(env, "GITHUB_APP_WEBHOOK_SECRET_PATH"),
+		"GITHUB_APP_WEBHOOK_SECRET_PATH",
+		stateDir,
+		APP_WEBHOOK_SECRET_FILE,
+	);
+	const webhookSecret =
+		webhookSecretPath !== undefined ? readFileSync(webhookSecretPath, "utf8").trim() : undefined;
+	if (webhookSecretPath !== undefined && !webhookSecret) {
+		throw new ReviewConfigError("the webhook secret file is empty");
+	}
+	return {
+		mode,
+		host: "127.0.0.1",
+		port,
+		publicOrigin,
+		stateDir,
+		dbPath,
+		manifestPath,
+		appOwner,
+		appOwnerKind: ownerKindRaw === "user" ? "user" : "org",
+		...(appId !== undefined ? { appId } : {}),
+		...(clientId !== undefined ? { clientId } : {}),
+		...(appSlug !== undefined ? { appSlug } : {}),
+		...(privateKeyPath !== undefined ? { privateKeyPath } : {}),
+		...(webhookSecretPath !== undefined ? { webhookSecretPath } : {}),
+		...(webhookSecret !== undefined ? { webhookSecret } : {}),
+		registered: appId !== undefined && webhookSecret !== undefined && privateKeyPath !== undefined,
+		maxBodyBytes: MAX_WEBHOOK_BODY_BYTES,
+	};
+}

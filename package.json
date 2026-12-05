@@ -41,7 +41,7 @@
 	"scripts": {
 		"test": "bun test",
 		"check": "bunx --package typescript@5.9.3 tsc --noEmit",
-		"check:services": "bunx --package typescript@5.9.3 tsc --noEmit -p services/ultrathink/tsconfig.json",
+		"check:services": "bunx --package typescript@5.9.3 tsc --noEmit -p services/ultrathink/tsconfig.json && bunx --package typescript@5.9.3 tsc --noEmit -p services/review-app/tsconfig.json",
 		"lint": "biome check --error-on-warnings .",
 		"format": "biome format --write .",
 		"deadcode": "knip --include exports,types",

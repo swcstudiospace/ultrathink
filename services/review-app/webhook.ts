@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * GitHub webhook ingress (Phase 168, shadow): HMAC over the raw body bytes, delivery-GUID dedupe,
+ * and delivery + derived job persisted in one transaction before the ack. Payloads are hints - any
+ * consequential act in later phases re-reads PR state from the API - but the queue keys work by the
+ * head SHA the payload names, and a newer head supersedes the PR's active job in the store.
+ *
+ * Modes above `shadow` are accepted by config but still only queue work here: no publisher exists
+ * until Phase 171, so a queued job in this phase can never post, push, or merge anything.
+ */
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import type { ReviewAppConfig } from "./config.ts";
+import { jsonResponse } from "./http.ts";
+import type { NewReviewJob, ReviewStore } from "./store.ts";
+
+/** Events the manifest subscribes to (plus `ping`, which GitHub sends on hook creation). */
+const SUPPORTED_EVENTS: Record<string, true> = {
+	ping: true,
+	pull_request: true,
+	check_suite: true,
+	check_run: true,
+	installation: true,
+	installation_repositories: true,
+};
+
+const JOB_ACTIONS: Record<string, true> = {
+	opened: true,
+	synchronize: true,
+	reopened: true,
+	ready_for_review: true,
+};
+
+export function verifyWebhookSignature(
+	secret: string,
+	rawBody: Uint8Array,
+	signatureHeader: string | null,
+): boolean {
+	if (!signatureHeader?.startsWith("sha256=")) return false;
+	const suppliedHex = signatureHeader.slice("sha256=".length);
+	if (!/^[0-9a-f]{64}$/i.test(suppliedHex)) return false;
+	const expected = createHmac("sha256", secret).update(rawBody).digest();
+	const supplied = Buffer.from(suppliedHex, "hex");
+	return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+	return typeof value === "object" && value !== null && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: undefined;
+}
+
+function asId(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
+function asText(value: unknown): string | undefined {
+	return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function repoList(value: unknown): { id: number; fullName: string }[] {
+	if (!Array.isArray(value)) return [];
+	const repos: { id: number; fullName: string }[] = [];
+	for (const entry of value) {
+		const repo = asRecord(entry);
+		const id = repo ? asId(repo.id) : undefined;
+		const fullName = repo ? asText(repo.full_name) : undefined;
+		if (id !== undefined && fullName !== undefined) repos.push({ id, fullName });
+	}
+	return repos;
+}
+
+function permissionMap(value: unknown): Record<string, string> {
+	const record = asRecord(value);
+	if (!record) return {};
+	return Object.fromEntries(
+		Object.entries(record).filter(
+			(entry): entry is [string, string] => typeof entry[1] === "string",
+		),
+	);
+}
+
+/** Applies an `installation` event to the store. Unknown shapes change nothing. */
+function applyInstallationEvent(
+	store: ReviewStore,
+	payload: Record<string, unknown>,
+	action: string | undefined,
+	now: number,
+): void {
+	const installation = asRecord(payload.installation);
+	const id = installation ? asId(installation.id) : undefined;
+	if (!installation || id === undefined) return;
+	const account = asRecord(installation.account);
+	const status = action === "deleted" ? "deleted" : action === "suspend" ? "suspended" : "active";
+	store.upsertInstallation({
+		id,
+		accountLogin: account ? (asText(account.login) ?? "") : "",
+		accountType: account ? (asText(account.type) ?? "") : "",
+		status,
+		permissions: permissionMap(installation.permissions),
+		now,
+	});
+	const repos = repoList(payload.repositories);
+	if (repos.length > 0) store.setInstallationRepositories(id, repos);
+}
+
+/** Applies an `installation_repositories` event (added/removed lists) to the store. */
+function applyInstallationRepositoriesEvent(
+	store: ReviewStore,
+	payload: Record<string, unknown>,
+): void {
+	const installation = asRecord(payload.installation);
+	const id = installation ? asId(installation.id) : undefined;
+	if (id === undefined || !store.getInstallation(id)) return;
+	store.addInstallationRepositories(id, repoList(payload.repositories_added));
+	store.removeInstallationRepositories(
+		id,
+		repoList(payload.repositories_removed).map((repo) => repo.id),
+	);
+}
+
+/** The review job a `pull_request` payload starts, or the reason it starts none. */
+function derivePullRequestJob(
+	store: ReviewStore,
+	payload: Record<string, unknown>,
+	installationId: number | undefined,
+	action: string | undefined,
+): { job?: NewReviewJob; status: string } {
+	if (!action || !JOB_ACTIONS[action]) return { status: "recorded" };
+	if (installationId === undefined) return { status: "dropped_unknown_installation" };
+	const installation = store.getInstallation(installationId);
+	if (!installation) return { status: "dropped_unknown_installation" };
+	if (installation.status !== "active") return { status: "dropped_suspended_installation" };
+	const repository = asRecord(payload.repository);
+	const pullRequest = asRecord(payload.pull_request);
+	const head = pullRequest ? asRecord(pullRequest.head) : undefined;
+	const base = pullRequest ? asRecord(pullRequest.base) : undefined;
+	const repoId = repository ? asId(repository.id) : undefined;
+	const repoFullName = repository ? asText(repository.full_name) : undefined;
+	const prNumber = pullRequest ? asId(pullRequest.number) : undefined;
+	const headSha = head ? asText(head.sha) : undefined;
+	if (
+		repoId === undefined ||
+		repoFullName === undefined ||
+		prNumber === undefined ||
+		headSha === undefined
+	) {
+		return { status: "dropped_malformed_payload" };
+	}
+	if (pullRequest?.draft === true && action !== "ready_for_review") return { status: "recorded" };
+	return {
+		status: "queued",
+		job: {
+			installationId,
+			repoId,
+			repoFullName,
+			prNumber,
+			headSha,
+			...(base && asText(base.sha) ? { baseSha: asText(base.sha) } : {}),
+		},
+	};
+}
+
+export interface WebhookDeps {
+	config: ReviewAppConfig;
+	store: ReviewStore;
+	now?: () => number;
+}
+
+/**
+ * One webhook POST. Status contract: 404 while off/unconfigured, 415 wrong content type, 413
+ * oversize, 401 bad signature (nothing stored), 400 malformed protocol fields, 503 when the store
+ * refuses the write (GitHub marks the delivery failed; the reconciler recovers it - never
+ * ack-then-lose), 200 for a duplicate delivery, 202 for everything accepted or knowingly ignored.
+ */
+export async function handleWebhook(req: Request, deps: WebhookDeps): Promise<Response> {
+	const { config, store } = deps;
+	if (config.mode === "off" || !config.webhookSecret) {
+		return jsonResponse({ error: "not_found" }, 404);
+	}
+	const contentType = req.headers.get("content-type")?.toLowerCase() ?? "";
+	if (!contentType.startsWith("application/json")) {
+		return jsonResponse({ error: "unsupported_media_type" }, 415);
+	}
+	const deliveryId = req.headers.get("x-github-delivery");
+	const event = req.headers.get("x-github-event");
+	if (!deliveryId || !event) return jsonResponse({ error: "bad_request" }, 400);
+
+	const rawBody = new Uint8Array(await req.arrayBuffer());
+	if (rawBody.byteLength > config.maxBodyBytes) {
+		return jsonResponse({ error: "payload_too_large" }, 413);
+	}
+	if (
+		!verifyWebhookSignature(config.webhookSecret, rawBody, req.headers.get("x-hub-signature-256"))
+	) {
+		return jsonResponse({ error: "unauthorized" }, 401);
+	}
+
+	let payload: Record<string, unknown>;
+	try {
+		const parsed: unknown = JSON.parse(new TextDecoder().decode(rawBody));
+		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+			return jsonResponse({ error: "bad_request" }, 400);
+		}
+		payload = parsed as Record<string, unknown>;
+	} catch {
+		return jsonResponse({ error: "bad_request" }, 400);
+	}
+
+	const now = (deps.now ?? Date.now)();
+	const action = asText(payload.action);
+	const installation = asRecord(payload.installation);
+	const installationId = installation ? asId(installation.id) : undefined;
+	const payloadSha256 = createHash("sha256").update(rawBody).digest("hex");
+
+	let status = "recorded";
+	let job: NewReviewJob | undefined;
+	try {
+		if (!SUPPORTED_EVENTS[event]) {
+			status = "ignored_unsupported";
+		} else if (event === "installation") {
+			applyInstallationEvent(store, payload, action, now);
+		} else if (event === "installation_repositories") {
+			applyInstallationRepositoriesEvent(store, payload);
+		} else if (event === "pull_request") {
+			const derived = derivePullRequestJob(store, payload, installationId, action);
+			status = derived.status;
+			job = derived.job;
+		} else if (event === "check_run") {
+			const checkRun = asRecord(payload.check_run);
+			const app = checkRun ? asRecord(checkRun.app) : undefined;
+			const appId = app ? asId(app.id) : undefined;
+			if (appId !== undefined && appId === config.appId && action !== "rerequested") {
+				status = "ignored_self";
+			}
+		}
+		const recorded = store.recordDelivery({
+			deliveryId,
+			event,
+			...(action ? { action } : {}),
+			...(installationId !== undefined ? { installationId } : {}),
+			payloadSha256,
+			payload: new TextDecoder().decode(rawBody),
+			receivedAt: now,
+			status,
+			...(job ? { job } : {}),
+		});
+		if (recorded.duplicate) return jsonResponse({ status: "duplicate" }, 200);
+		return jsonResponse(
+			{ status: "accepted", ...(recorded.jobId ? { jobId: recorded.jobId } : {}) },
+			202,
+		);
+	} catch {
+		return jsonResponse({ error: "unavailable" }, 503);
+	}
+}

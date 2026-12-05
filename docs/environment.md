@@ -132,6 +132,19 @@ Read only by the hosted service (`services/ultrathink`) at start. A bad value st
 | `ULTRATHINK_CHAOS` | — | no | bool01 | `0` | Set to 1 to arm fault injection at the upstream seam; needs the staging environment and a plan. |
 | `ULTRATHINK_CHAOS_ENV` | — | no | string | — | Must be staging whenever chaos is enabled. |
 | `ULTRATHINK_CHAOS_PLAN` | — | no | path | — | Absolute path of the fault plan; required whenever chaos is enabled. |
+| `ULTRATHINK_REVIEW_MODE` | — | no | enum (one of off, shadow, check, fix, merge) | `off` | Review app mode ladder: off, shadow (ingest only), check, fix, or merge. Default off. |
+| `ULTRATHINK_REVIEW_PORT` | — | no | int (1024 to 65535) | `8796` | Loopback listen port of the review control plane. |
+| `ULTRATHINK_REVIEW_PUBLIC_ORIGIN` | — | no | url | `https://review.swcstudio.space` | Public origin of the review app: https, or http for loopback; scheme, host and port only. |
+| `ULTRATHINK_REVIEW_STATE_DIR` | — | no | path | `/var/lib/ultrathink-review` | State directory of the review control plane: its SQLite store and GitHub App credential files. |
+| `ULTRATHINK_REVIEW_DB_PATH` | — | no | path | — | SQLite store path of the review control plane; defaults inside the review state dir. |
+| `ULTRATHINK_REVIEW_MANIFEST_PATH` | — | no | path | `deploy/github-app-manifest.json` | Path of the versioned GitHub App manifest the registration flow posts to GitHub. |
+| `GITHUB_APP_OWNER` | — | no | string | `swcstudiospace` | GitHub account that owns the review App registration. |
+| `GITHUB_APP_OWNER_KIND` | — | no | enum (one of org, user) | `org` | Whether the App owner account is an organization or a user; picks the registration URL. |
+| `GITHUB_APP_ID` | — | no | string | — | Numeric GitHub App id; the state-dir credentials file supplies it when unset. |
+| `GITHUB_APP_CLIENT_ID` | — | no | string | — | GitHub App client id; the state-dir credentials file supplies it when unset. |
+| `GITHUB_APP_SLUG` | — | no | string | — | GitHub App slug; the state-dir credentials file supplies it when unset. |
+| `GITHUB_APP_PRIVATE_KEY_PATH` | — | no | path | — | Path of the GitHub App private key PEM; defaults to the state-dir credential file when present. |
+| `GITHUB_APP_WEBHOOK_SECRET_PATH` | — | no | path | — | Path of the GitHub App webhook secret file; defaults to the state-dir credential file when present. |
 
 ## Stack variables
 
