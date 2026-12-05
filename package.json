@@ -59,7 +59,8 @@
 		"policy:check": "bash policy/check.sh",
 		"policy:collect": "bun policy/collect.ts",
 		"gen:manifests": "bun tools/gen-manifests/generate.ts",
-		"compliance": "bun policy/compliance-report.ts --root ."
+		"compliance": "bun policy/compliance-report.ts --root .",
+		"validate:reviews": "bun scripts/validate-reviews.ts"
 	},
 	"omp": {
 		"extensions": ["./src/host/omp.ts"]

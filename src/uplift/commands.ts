@@ -29,6 +29,7 @@ import {
 } from "../claude/state.ts";
 import { DECISIONS_URL_IGNORED, resolveDecisionsUrl } from "../decisions/client.ts";
 import { runDecisionsCommand } from "../decisions/cli.ts";
+import { runReviewCommand } from "../review/artifact-cli.ts";
 import { runDoctorCommand } from "../doctor/cli.ts";
 import { describeJevHealth } from "../decisions/health.ts";
 import { decisionsKilled, resolveOpenRouterKey } from "../decisions/gate.ts";
@@ -781,7 +782,7 @@ function pruneClock(env: Record<string, string | undefined>): (() => number) | u
 }
 
 // `bin/ultrathink <verb> [args…]`: the host state dir comes from ULTRATHINK_HOST, else the detected host.
-// `install`, `decisions`, `hindsight`, `ragflow`, `teach`, `doctor`, `stack`, `prune` and `grok login|check` bypass runControl, which lower-cases its args (probe takes a file path; login takes a directory; check takes a model id) and returns no exit code.
+// `install`, `decisions`, `hindsight`, `ragflow`, `teach`, `doctor`, `stack`, `prune`, `review` and `grok login|check` bypass runControl, which lower-cases its args (probe takes a file path; login takes a directory; check takes a model id) and returns no exit code.
 if (import.meta.main) {
 	const argv = process.argv.slice(2);
 	// `--pstack-required` is the CLI alias for ULTRATHINK_PSTACK_STRICT=1 (OQ1):
@@ -812,9 +813,11 @@ if (import.meta.main) {
 												env: process.env,
 												now: pruneClock(process.env),
 											}).then(({ output, exitCode }) => ({ code: exitCode, text: output }))
-										: service === "grok" && isGrokLaneVerb(argv[1])
-											? runGrokCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
-											: undefined;
+										: service === "review"
+											? runReviewCommand(argv.slice(1), { cwd: process.cwd() })
+											: service === "grok" && isGrokLaneVerb(argv[1])
+												? runGrokCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
+												: undefined;
 	if (command) {
 		command.then(({ code, text }) => {
 			process.stdout.write(`${text}\n`, () => process.exit(code));

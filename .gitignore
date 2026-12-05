@@ -21,3 +21,4 @@ __pycache__/
 ultrathink.env
 *.env
 deploy/docker/compose.yml
+.ultrathink/reviews/
