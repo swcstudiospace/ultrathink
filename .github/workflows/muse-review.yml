@@ -3,17 +3,20 @@ name: Muse review (advisory)
 # Phase 159: advisory Ember review. Visible in CI, never gating: this check is
 # NOT a required status check and must stay that way until Phase 160 proves
 # calibration. A missing `muse` binary, a timeout, or any model/infra failure
-# posts a neutral check-run and keeps the job green; the check-run conclusion
-# is always "neutral", never "failure", for model/infra problems.
+# publishes a neutral summary to the job step summary and keeps the job
+# green; the summary is always neutral, never failure, for model/infra problems.
 on:
   pull_request:
 
-# Least privilege: read the code, and write only the advisory check-run and
-# the PR comment. A higher score never unlocks anything else.
+# Least privilege: read-only. This workflow intentionally holds no write
+# scope: posting a check-run needs checks: write and a PR comment needs
+# pull-requests: write, and neither is an allowed write grant (W-R2/W-R4,
+# policy/workflows.rego). The review result is therefore published only as
+# the job's step summary, which needs no write permission.
 permissions:
   contents: read
-  pull-requests: write
-  checks: write
+  pull-requests: read
+  checks: read
 
 # A newer push supersedes the run for the same PR; superseded runs cancel.
 concurrency:
@@ -23,15 +26,14 @@ concurrency:
 jobs:
   review:
     name: Muse Ember review (advisory)
-    # Same-repo PRs only: a fork PR's token is read-only, so checks/comments
-    # could not be posted anyway, and running head code from a fork with a
-    # write token would be a privilege escalation. Fork PRs get no check-run.
+    # Same-repo PRs only: running head code from a fork in this job would be
+    # a privilege escalation. Fork PRs get no review.
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       # Head-SHA pinning starts here: every later step runs against exactly
-      # this head, and the check-run is posted to it.
+      # this head, and the summary is published for it.
       - name: Pin head SHA
         id: pin
         env:
@@ -67,8 +69,8 @@ jobs:
 
       # Subscription credential handling: the Phase 158 core shells out to
       # `muse exec` with the runner's own subscription auth. No secret is
-      # passed here; when the binary is unavailable the job posts a neutral
-      # check-run below and stays green instead of failing.
+      # passed here; when the binary is unavailable the job publishes a
+      # neutral summary below and stays green instead of failing.
       - name: Check muse availability
         id: muse
         run: |
@@ -97,13 +99,14 @@ jobs:
           echo "exit=$?" >> "$GITHUB_OUTPUT"
           cat review.json 2>/dev/null || true
 
-      - name: Post neutral check-run
+      # Read-only publishing: the summary goes to the job step summary only.
+      # Posting a check-run or PR comment would need checks: write /
+      # pull-requests: write, which are not allowed write grants (W-R4), so
+      # no gh api write call is made here.
+      - name: Publish advisory summary
         if: always()
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ steps.pin.outputs.head_sha }}
-          REPO: ${{ github.repository }}
           MUSE_AVAILABLE: ${{ steps.muse.outputs.available }}
           HEAD_MISMATCH: ${{ steps.verify.outputs.mismatch }}
         run: |
@@ -141,53 +144,8 @@ jobs:
                   "> Advisory only — this check never gates merge.\n"
               )
           summary = summary[:65000]
-          payload = {
-              "name": "Muse Ember review (advisory)",
-              "head_sha": os.environ["HEAD_SHA"],
-              "status": "completed",
-              "conclusion": "neutral",
-              "output": {
-                  "title": "Muse Ember review (advisory)",
-                  "summary": summary,
-              },
-          }
-          pathlib.Path("check-run.json").write_text(json.dumps(payload), encoding="utf-8")
           step_summary = pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"])
           with step_summary.open("a", encoding="utf-8") as fh:
               fh.write(summary)
           PY
-          gh api "repos/$REPO/check-runs" --input check-run.json --jq '.html_url // empty'
-          echo "Neutral check-run posted for $HEAD_SHA."
-
-      - name: Update PR comment in place
-        if: always()
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ steps.pin.outputs.head_sha }}
-          REPO: ${{ github.repository }}
-        run: |
-          python3 - <<'PY'
-          import pathlib
-          summary_path = pathlib.Path("review-summary.md")
-          if summary_path.exists():
-              body = "<!-- ultrathink-review -->\n\n" + summary_path.read_text(encoding="utf-8")
-          else:
-              body = (
-                  "<!-- ultrathink-review -->\n\n"
-                  "## Muse Ember review (advisory)\n\n"
-                  "Skipped (neutral): the model step produced no summary in this run.\n\n"
-                  "> Advisory only — this check never gates merge.\n"
-              )
-          pathlib.Path("review-comment.md").write_text(body[:65000], encoding="utf-8")
-          PY
-          # One comment per PR: find the marker, update it in place; create only when absent.
-          existing=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" --jq '[.[] | select(.body | contains("<!-- ultrathink-review -->")) | .id][0] // empty' 2>/dev/null || true)
-          if [ -n "$existing" ]; then
-            echo "Updating existing review comment $existing in place."
-            gh api -X PATCH "repos/$REPO/issues/comments/$existing" -F body=@review-comment.md --jq '.html_url // empty' || echo "::warning::comment update failed; check-run already posted"
-          else
-            echo "Creating review comment."
-            gh api "repos/$REPO/issues/$PR_NUMBER/comments" -F body=@review-comment.md --jq '.html_url // empty' || echo "::warning::comment create failed; check-run already posted"
-          fi
+          echo "Advisory summary published to the step summary."
