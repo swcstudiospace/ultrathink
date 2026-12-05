@@ -14,6 +14,7 @@
  * add the `.ultrathink/reviews` directory on top.
  */
 import { createHash } from "node:crypto";
+import type { ShameScoreResult } from "./shame-score.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -30,7 +31,8 @@ interface ReviewFinding {
 	rule?: string;
 }
 
-/** The review artifact: one immutable record per reviewed head SHA. */
+/** The review artifact: one immutable record per reviewed head SHA. `shame` is the optional derived
+ * shame score (Phase 164); absent on artifacts written before it existed. */
 export interface ReviewArtifact {
 	headSha: string;
 	baseSha: string;
@@ -44,6 +46,8 @@ export interface ReviewArtifact {
 	hitlQuestions: string[];
 	verdict: ReviewVerdict;
 	at: string;
+	/** Derived shame score (0..5, `shame_index.v1`); optional, backward compatible. */
+	shame?: ShameScoreResult;
 }
 
 /** What is on disk: the artifact plus its content address. `version` is the wrapper schema version. */
@@ -188,6 +192,21 @@ export function validateArtifact(value: unknown): string[] {
 		value.hitlQuestions.some((q) => typeof q !== "string")
 	) {
 		failures.push("hitlQuestions: not an array of strings");
+	}
+	if (value.shame !== undefined) {
+		if (!isRecord(value.shame)) failures.push("shame: not an object");
+		else {
+			if (value.shame.version !== "shame_index.v1")
+				failures.push("shame.version: not shame_index.v1");
+			if (
+				typeof value.shame.score !== "number" ||
+				!Number.isFinite(value.shame.score) ||
+				value.shame.score < 0 ||
+				value.shame.score > 5
+			) {
+				failures.push("shame.score: not a number in 0..5");
+			}
+		}
 	}
 	return failures;
 }
