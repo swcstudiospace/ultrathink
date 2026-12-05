@@ -139,9 +139,7 @@ export function validateFabricManifests(manifests: readonly FabricManifest[]): v
 
 validateFabricManifests(FABRICS);
 
-const FABRICS_BY_ID: ReadonlyMap<string, FabricManifest> = new Map(
-	FABRICS.map((m) => [m.id, m]),
-);
+const FABRICS_BY_ID: ReadonlyMap<string, FabricManifest> = new Map(FABRICS.map((m) => [m.id, m]));
 
 /** Every fabric, sorted by id so callers iterate deterministically. */
 export function listFabrics(): readonly FabricManifest[] {

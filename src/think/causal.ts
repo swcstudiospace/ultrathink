@@ -29,12 +29,6 @@
 import { topoSort } from "./graph.ts";
 import type { ThoughtGraph } from "./types.ts";
 
-/** Edge types whose relative order is inviolate. */
-const HARD_EDGE_TYPES = ["depends-on", "blocks"] as const;
-
-/** Edge types the reprioritizer may weigh but never invert a hard order for. */
-const SOFT_EDGE_TYPES = ["validates", "cites"] as const;
-
 /** The only provenances a signal may carry. Live outcomes are never faked. */
 const SIGNAL_SOURCES = ["synthetic", "replay"] as const;
 type SignalSource = (typeof SIGNAL_SOURCES)[number];

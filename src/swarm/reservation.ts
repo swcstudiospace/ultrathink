@@ -84,13 +84,7 @@ export class ReservationRefusedError extends Error {
 }
 
 /** Wire message kinds for the reservation protocol, all on the pinned wire. */
-type ReservationMessageKind =
-	| "hold"
-	| "commit"
-	| "release"
-	| "expire"
-	| "capacity"
-	| "update";
+type ReservationMessageKind = "hold" | "commit" | "release" | "expire" | "capacity" | "update";
 
 /** One reservation wire message; fields beyond the common envelope are per-kind. */
 export interface ReservationMessage {

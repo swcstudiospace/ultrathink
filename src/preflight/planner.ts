@@ -15,13 +15,7 @@ import { getFabric, listFabrics } from "./fabric.ts";
 import { negotiateVersion } from "./negotiate.ts";
 import { resolveMode, type AdapterMode } from "./modes.ts";
 
-const PREFLIGHT_STEPS = [
-	"manifest",
-	"negotiate",
-	"mode-gate",
-	"conform",
-	"leak-scan",
-] as const;
+const PREFLIGHT_STEPS = ["manifest", "negotiate", "mode-gate", "conform", "leak-scan"] as const;
 type PreflightStep = (typeof PREFLIGHT_STEPS)[number];
 
 interface PreflightStepPlan {
