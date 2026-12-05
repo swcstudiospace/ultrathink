@@ -3,6 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
+	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
@@ -15,6 +16,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { expandGraphXml } from "../think/graph-expand.ts";
 import {
+	appendAuditLogToRecord,
 	fileStore,
 	isV3,
 	migrateRecordToV2,
@@ -1558,5 +1560,156 @@ describe("schema v3 records and migration (E5)", () => {
 			writeFileSync(recordPath(), JSON.stringify(seed));
 			expect(store.load("e5-history").status).toBe("quarantined");
 		}
+	});
+});
+
+describe("phase-loop-store coverage gaps", () => {
+	let root: string;
+	let stateDir: string;
+
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "phase-loop-store-cov-"));
+		stateDir = join(root, "state");
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	/** The exact record path fileStore addresses for a runtime id. */
+	function recordPath(runtimeId: string): string {
+		return join(stateDir, `${Buffer.from(runtimeId, "utf8").toString("hex")}.json`);
+	}
+
+	const AT = "2026-11-17T10:00:00.000Z";
+	const AUDIT_INPUT = {
+		from: "ready",
+		to: "discussing",
+		event: "attempt(Discuss)",
+		actor: "test",
+		phaseId: "phase-1",
+		at: AT,
+	} as const;
+
+	test("appendAuditLogToRecord refuses a log that is not an append-only sequence", () => {
+		const record: PhaseLoopRecord = {
+			...STATE,
+			// A seq gap makes the extended log invalid, so the append-only check fails.
+			auditLog: [
+				{ seq: 1, ...AUDIT_INPUT },
+				{ seq: 3, ...AUDIT_INPUT, to: "planning" },
+			],
+		};
+		expect(() => appendAuditLogToRecord(record, AUDIT_INPUT)).toThrow(
+			"audit log for claude is not append-only",
+		);
+	});
+
+	test("an HTIL entry with a full stepContext round trips", () => {
+		const record: PhaseLoopRecord = {
+			...STATE,
+			humanItems: [
+				{
+					id: "gate:step-1",
+					owner: "alice",
+					state: "open",
+					stepContext: {
+						workbookDigest: "d".repeat(64),
+						workbookId: "wb-1",
+						stepId: "step-1",
+						artifact: "analysis",
+						digestField: "digest",
+					},
+				},
+			],
+		};
+		fileStore(stateDir).save("claude", record);
+		expect(fileStore(stateDir).load("claude")).toEqual({ status: "found", record });
+	});
+
+	test("an incomplete or mis-keyed stepContext quarantines the record", () => {
+		const store = fileStore(stateDir);
+		const base = { id: "gate:step-1", owner: "alice", state: "open" };
+		const context = {
+			workbookDigest: "d",
+			workbookId: "w",
+			stepId: "s",
+			artifact: "a",
+			digestField: "f",
+		};
+		const malformed: unknown[] = [
+			{ ...base, stepContext: "ctx" },
+			{ ...base, stepContext: { ...context, extra: 1 } },
+			{ ...base, stepContext: { workbookId: "w", stepId: "s", artifact: "a", digestField: "f" } },
+			{ ...base, stepContext: { ...context, artifact: 42 } },
+		];
+		for (const item of malformed) {
+			store.save("claude", STATE);
+			writeFileSync(recordPath("claude"), JSON.stringify({ ...STATE, humanItems: [item] }));
+			expect(store.load("claude").status).toBe("quarantined");
+		}
+	});
+
+	test("a non-map decisionProvenanceByNode quarantines the record", () => {
+		const store = fileStore(stateDir);
+		for (const value of [42, "jev", null]) {
+			store.save("claude", STATE);
+			writeFileSync(
+				recordPath("claude"),
+				JSON.stringify({ ...STATE, decisionProvenanceByNode: value }),
+			);
+			expect(store.load("claude").status).toBe("quarantined");
+		}
+		store.save("claude", STATE);
+		writeFileSync(
+			recordPath("claude"),
+			JSON.stringify({ ...STATE, decisionProvenanceByNode: { "node-1": "oracle" } }),
+		);
+		expect(store.load("claude").status).toBe("quarantined");
+	});
+
+	test("digest rethrows when the record path is a directory", () => {
+		const store = fileStore(stateDir);
+		const digest = store.digest;
+		if (digest === undefined) throw new Error("fileStore provides digest");
+		store.save("claude", STATE);
+		rmSync(recordPath("claude"));
+		mkdirSync(recordPath("claude"));
+		expect(() => digest("claude")).toThrow();
+	});
+
+	test("save throws and leaves no temp file when the record path is a directory", () => {
+		const store = fileStore(stateDir);
+		mkdirSync(stateDir, { recursive: true });
+		mkdirSync(recordPath("claude"));
+		expect(() => store.save("claude", STATE)).toThrow();
+		expect(readdirSync(stateDir)).toEqual([`${Buffer.from("claude", "utf8").toString("hex")}.json`]);
+	});
+
+	// A guard directory holding one owner file for this (live) process: the
+	// dead-owner reaper never reclaims it, so every locked save attempt stays busy.
+	function holdGuard(runtimeId: string): void {
+		mkdirSync(stateDir, { recursive: true });
+		const guard = `${recordPath(runtimeId)}.guard`;
+		mkdirSync(guard);
+		writeFileSync(join(guard, `${process.pid}.${"a".repeat(32)}`), "");
+	}
+
+	test("save reports locked while another holder keeps the guard", () => {
+		const store = fileStore(stateDir);
+		holdGuard("claude");
+		expect(() => store.save("claude", STATE)).toThrow("is locked");
+		expect(readdirSync(stateDir).filter((name) => name.endsWith(".json"))).toEqual([]);
+	});
+
+	test("appendAuditLog reports locked while another holder keeps the guard", () => {
+		const store = fileStore(stateDir);
+		const append = store.appendAuditLog;
+		if (append === undefined) throw new Error("fileStore provides appendAuditLog");
+		store.save("claude", STATE);
+		holdGuard("claude");
+		expect(() => append("claude", AUDIT_INPUT)).toThrow("audit append not recorded");
+		const outcome = store.load("claude");
+		expect(outcome.status === "found" && outcome.record.auditLog).toBeUndefined();
 	});
 });

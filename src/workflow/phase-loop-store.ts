@@ -659,21 +659,12 @@ function fsyncDirectory(dir: string): void {
 	}
 }
 
-function errorCodeOf(error: unknown): string | undefined {
-	return typeof error === "object" &&
-		error !== null &&
-		"code" in error &&
-		typeof error.code === "string"
-		? error.code
-		: undefined;
-}
-
 /** The SHA-256 of the record file's exact bytes, or undefined when the file is absent. */
 function digestOfRecord(path: string): string | undefined {
 	try {
 		return createHash("sha256").update(readFileSync(path, "utf8")).digest("hex");
 	} catch (error) {
-		if (errorCodeOf(error) === "ENOENT") return undefined;
+		if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
 		throw error;
 	}
 }
