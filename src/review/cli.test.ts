@@ -66,7 +66,9 @@ function deps(core?: EmberReviewFn, run: Run = ghRun().run): ReviewCliDeps {
 		run,
 		loadCore: async () => core,
 		readFile: () => DIFF,
-		writeFile: () => {},
+		writeFile: () => {
+			// no-op stub: tests that exercise writeFile provide their own deps
+		},
 	};
 }
 
@@ -121,14 +123,20 @@ describe("parseArgs", () => {
 
 describe("skip paths (no binary needed)", () => {
 	test("missing gh is a neutral skip with exit 0", async () => {
-		const outcome = await runReviewCli(["--pr", "7"], deps(async () => GOOD, missingGhRun().run));
+		const outcome = await runReviewCli(
+			["--pr", "7"],
+			deps(async () => GOOD, missingGhRun().run),
+		);
 		expect(outcome.code).toBe(0);
 		expect(outcome.stdout).toContain("skipped (neutral)");
 		expect(outcome.stdout).toContain("gh unavailable");
 	});
 
 	test("no PR/diff source is a neutral skip with exit 0", async () => {
-		const outcome = await runReviewCli([], deps(async () => GOOD, missingGhRun().run));
+		const outcome = await runReviewCli(
+			[],
+			deps(async () => GOOD, missingGhRun().run),
+		);
 		expect(outcome.code).toBe(0);
 		expect(outcome.stdout).toContain("skipped (neutral)");
 		expect(outcome.stdout).toContain("no PR/diff source");
@@ -163,7 +171,10 @@ describe("skip paths (no binary needed)", () => {
 	});
 
 	test("an out-of-scale score is never clamped into a verdict", async () => {
-		const outcome = await runReviewCli(["--pr", "7"], deps(async () => ({ ...GOOD, score: 9 })));
+		const outcome = await runReviewCli(
+			["--pr", "7"],
+			deps(async () => ({ ...GOOD, score: 9 })),
+		);
 		expect(outcome.code).toBe(0);
 		expect(outcome.stdout).toContain("skipped (neutral)");
 		expect(outcome.stdout).toContain("unusable result");
@@ -185,7 +196,10 @@ describe("skip paths (no binary needed)", () => {
 
 describe("advisory review output", () => {
 	test("prints score, advisory confidence, counts, diff hash, model, and comments", async () => {
-		const outcome = await runReviewCli(["--pr", "7"], deps(async () => GOOD));
+		const outcome = await runReviewCli(
+			["--pr", "7"],
+			deps(async () => GOOD),
+		);
 		expect(outcome.code).toBe(0);
 		expect(outcome.stdout).toContain("Score: 3/5");
 		expect(outcome.stdout).toContain("Confidence (advisory): 0.82 (advisory)");
@@ -199,22 +213,34 @@ describe("advisory review output", () => {
 	});
 
 	test("a score of 0 still exits 0 by default (advisory)", async () => {
-		const outcome = await runReviewCli(["--pr", "7"], deps(async () => ({ ...GOOD, score: 0 })));
+		const outcome = await runReviewCli(
+			["--pr", "7"],
+			deps(async () => ({ ...GOOD, score: 0 })),
+		);
 		expect(outcome.code).toBe(0);
 		expect(outcome.stdout).toContain("Score: 0/5");
 	});
 
 	test("--strict exits 1 below 5 and 0 at 5, never for infra", async () => {
-		const low = await runReviewCli(["--pr", "7", "--strict"], deps(async () => GOOD));
+		const low = await runReviewCli(
+			["--pr", "7", "--strict"],
+			deps(async () => GOOD),
+		);
 		expect(low.code).toBe(1);
-		const perfect = await runReviewCli(["--pr", "7", "--strict"], deps(async () => ({ ...GOOD, score: 5, comments: [] })));
+		const perfect = await runReviewCli(
+			["--pr", "7", "--strict"],
+			deps(async () => ({ ...GOOD, score: 5, comments: [] })),
+		);
 		expect(perfect.code).toBe(0);
 		const infra = await runReviewCli(["--pr", "7", "--strict"], deps(undefined));
 		expect(infra.code).toBe(0);
 	});
 
 	test("--json emits the machine-readable summary", async () => {
-		const outcome = await runReviewCli(["--pr", "7", "--json"], deps(async () => GOOD));
+		const outcome = await runReviewCli(
+			["--pr", "7", "--json"],
+			deps(async () => GOOD),
+		);
 		expect(outcome.code).toBe(0);
 		const parsed: unknown = JSON.parse(outcome.stdout);
 		expect(typeof parsed).toBe("object");
@@ -247,7 +273,10 @@ describe("advisory review output", () => {
 	});
 
 	test("usage errors exit 2 with usage on stderr", async () => {
-		const outcome = await runReviewCli(["--bogus"], deps(async () => GOOD));
+		const outcome = await runReviewCli(
+			["--bogus"],
+			deps(async () => GOOD),
+		);
 		expect(outcome.code).toBe(2);
 		expect(outcome.stderr).toContain("usage: ultrathink-review");
 	});
@@ -258,7 +287,16 @@ describe("fetchViaGh", () => {
 		const fake = ghRun();
 		const fetched = fetchViaGh(fake.run, 7, "o/r");
 		expect(fetched).toEqual({ diff: DIFF, headSha: "abc123", baseRef: "main" });
-		expect(fake.calls[0]).toEqual(["gh", "pr", "view", "7", "--repo", "o/r", "--json", "headRefOid,baseRefName"]);
+		expect(fake.calls[0]).toEqual([
+			"gh",
+			"pr",
+			"view",
+			"7",
+			"--repo",
+			"o/r",
+			"--json",
+			"headRefOid,baseRefName",
+		]);
 		expect(fake.calls[1]).toEqual(["gh", "pr", "diff", "7", "--repo", "o/r"]);
 	});
 
@@ -275,7 +313,10 @@ describe("pure helpers", () => {
 	});
 
 	test("severityCounts normalizes and buckets missing severities", () => {
-		expect(severityCounts([{ severity: "Major" }, {}, { severity: "major" }])).toEqual({ major: 2, unspecified: 1 });
+		expect(severityCounts([{ severity: "Major" }, {}, { severity: "major" }])).toEqual({
+			major: 2,
+			unspecified: 1,
+		});
 	});
 
 	test("normalizeResult accepts the expected shape and rejects the rest", () => {

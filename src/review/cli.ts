@@ -124,7 +124,12 @@ export function parseArgs(argv: readonly string[]): ParseResult {
 				return { ok: false, error: `--pr needs a positive integer, got: ${raw ?? "(none)"}` };
 			}
 			args.prNumber = prNumber;
-		} else if (flag === "--repo" || flag === "--head-sha" || flag === "--base" || flag === "--diff-file") {
+		} else if (
+			flag === "--repo" ||
+			flag === "--head-sha" ||
+			flag === "--base" ||
+			flag === "--diff-file"
+		) {
 			const raw = value();
 			if (!raw) return { ok: false, error: `${flag} needs a value` };
 			if (flag === "--repo") args.repo = raw;
@@ -170,15 +175,22 @@ export function severityCounts(comments: readonly EmberReviewComment[]): Record<
 }
 
 /** Validates a raw core result against the expected shape; undefined when it does not match. */
-export function normalizeResult(raw: unknown, headShaFallback: string): EmberReviewResult | undefined {
+export function normalizeResult(
+	raw: unknown,
+	headShaFallback: string,
+): EmberReviewResult | undefined {
 	if (typeof raw !== "object" || raw === null) return undefined;
 	const candidate = raw as Record<string, unknown>;
 	const score = candidate.score;
-	if (typeof score !== "number" || !Number.isInteger(score) || score < 0 || score > 5) return undefined;
+	if (typeof score !== "number" || !Number.isInteger(score) || score < 0 || score > 5)
+		return undefined;
 	const confidence = candidate.confidence;
 	if (
 		confidence !== undefined &&
-		(typeof confidence !== "number" || !Number.isFinite(confidence) || confidence < 0 || confidence > 1)
+		(typeof confidence !== "number" ||
+			!Number.isFinite(confidence) ||
+			confidence < 0 ||
+			confidence > 1)
 	) {
 		return undefined;
 	}
@@ -203,7 +215,10 @@ export function normalizeResult(raw: unknown, headShaFallback: string): EmberRev
 			});
 		}
 	}
-	const headSha = typeof candidate.headSha === "string" && candidate.headSha ? candidate.headSha : headShaFallback;
+	const headSha =
+		typeof candidate.headSha === "string" && candidate.headSha
+			? candidate.headSha
+			: headShaFallback;
 	return {
 		status: typeof candidate.status === "string" ? candidate.status : undefined,
 		score,
@@ -222,7 +237,9 @@ export function buildSummary(result: EmberReviewResult, hash: string): string {
 		.map(([severity, count]) => `${severity}: ${count}`)
 		.join(", ");
 	const confidence =
-		result.confidence === undefined ? "n/a (advisory)" : `${result.confidence.toFixed(2)} (advisory)`;
+		result.confidence === undefined
+			? "n/a (advisory)"
+			: `${result.confidence.toFixed(2)} (advisory)`;
 	const lines = [
 		`## ${REVIEW_TITLE}`,
 		"",
@@ -260,10 +277,22 @@ interface GhDiff {
 }
 
 /** Fetches head/base metadata and diff for a PR via `gh`; undefined when `gh` cannot provide them. */
-export function fetchViaGh(run: Run, prNumber: number | undefined, repo: string | undefined): GhDiff | undefined {
+export function fetchViaGh(
+	run: Run,
+	prNumber: number | undefined,
+	repo: string | undefined,
+): GhDiff | undefined {
 	const repoFlag = repo ? ["--repo", repo] : [];
 	const view = run(
-		["gh", "pr", "view", ...(prNumber === undefined ? [] : [String(prNumber)]), ...repoFlag, "--json", "headRefOid,baseRefName"],
+		[
+			"gh",
+			"pr",
+			"view",
+			...(prNumber === undefined ? [] : [String(prNumber)]),
+			...repoFlag,
+			"--json",
+			"headRefOid,baseRefName",
+		],
 		GH_TIMEOUT_MS,
 	);
 	let headSha: string | undefined;
@@ -366,19 +395,26 @@ async function runReview(args: ReviewArgs, deps: ReviewCliDeps): Promise<ReviewC
 
 	let result: EmberReviewResult | undefined;
 	try {
-		result = normalizeResult(await core({ diff, repo: args.repo, headSha, base: baseRef }), headSha ?? "");
+		result = normalizeResult(
+			await core({ diff, repo: args.repo, headSha, base: baseRef }),
+			headSha ?? "",
+		);
 	} catch {
 		return skipOutcome(args, "Ember core failed (model/infra problems never fail this check)");
 	}
 	if (result === undefined) return skipOutcome(args, "Ember core returned an unusable result");
 	if (result.status === "failed") {
-		return skipOutcome(args, `Ember core failed${result.error ? `: ${result.error}` : ""} (model/infra problems never fail this check)`);
+		return skipOutcome(
+			args,
+			`Ember core failed${result.error ? `: ${result.error}` : ""} (model/infra problems never fail this check)`,
+		);
 	}
 
 	const hash = diffHash(diff);
 	const summary = buildSummary(result, hash);
 	if (args.summaryFile !== undefined) {
-		const writeFile = deps.writeFile ?? ((path: string, content: string) => writeFileSync(path, content));
+		const writeFile =
+			deps.writeFile ?? ((path: string, content: string) => writeFileSync(path, content));
 		try {
 			writeFile(args.summaryFile, summary);
 		} catch {
@@ -409,7 +445,10 @@ async function runReview(args: ReviewArgs, deps: ReviewCliDeps): Promise<ReviewC
 }
 
 /** Runs the review CLI; exported so tests drive it without a binary. */
-export async function runReviewCli(argv: readonly string[], deps: ReviewCliDeps): Promise<ReviewCliOutcome> {
+export async function runReviewCli(
+	argv: readonly string[],
+	deps: ReviewCliDeps,
+): Promise<ReviewCliOutcome> {
 	const parsed = parseArgs(argv);
 	if (!parsed.ok) return { code: 2, stdout: "", stderr: `${parsed.error}\n${USAGE}\n` };
 	return runReview(parsed.args, deps);
