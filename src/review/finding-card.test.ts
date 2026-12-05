@@ -123,9 +123,7 @@ describe("parseFindingCards", () => {
 		);
 		expect(entryRejected.ok).toBe(false);
 		if (!entryRejected.ok) expect(entryRejected.error).toContain("unknown key");
-		const envelopeRejected = parseFindingCards(
-			JSON.stringify({ findings: [], extra: 1 }),
-		);
+		const envelopeRejected = parseFindingCards(JSON.stringify({ findings: [], extra: 1 }));
 		expect(envelopeRejected.ok).toBe(false);
 		if (!envelopeRejected.ok) expect(envelopeRejected.error).toContain("unknown key");
 	});
