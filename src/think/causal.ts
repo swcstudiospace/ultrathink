@@ -344,7 +344,7 @@ export function planUnblock(
 	const rootSet = new Set(roots);
 
 	// Kahn order over roots by their shared dependency edges.
-	const indegree = new Map(roots.map((r) => [r, 0] as const));
+	const indegree = new Map<string, number>(roots.map((r) => [r, 0] as const));
 	const edges = new Map<string, string[]>();
 	for (const root of roots) {
 		const node = byId.get(root);

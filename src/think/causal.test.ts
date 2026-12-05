@@ -162,7 +162,7 @@ describe("calibration ledger", () => {
 				predictedConfidence: 0.5,
 				observedConfidence: 1,
 				source: "live",
-			}),
+			} as unknown as Parameters<typeof recordCalibration>[1]),
 		).toThrow("synthetic|replay");
 	});
 });
