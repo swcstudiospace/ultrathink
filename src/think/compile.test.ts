@@ -132,3 +132,68 @@ describe("compileGraph annotations", () => {
 		expect(() => compileGraph(input)).toThrow(TypeError);
 	});
 });
+
+describe("compileGraph typed edges", () => {
+	test("a blocks edge forces separate waves with a wave-conflict annotation, never a silent violation", () => {
+		const out = compileGraph({
+			graph: graph([node("a", [], 2), node("b", [], 2), node("c", [], 2)]),
+			typedEdges: [{ type: "blocks", from: "a", to: "b" }],
+		});
+		expect(out.waves.map((w) => w.ids)).toEqual([["a", "c"], ["b"]]);
+		expect(out.annotations).toContainEqual({
+			type: "wave-conflict",
+			from: "a",
+			to: "b",
+			detail: expect.any(String),
+		});
+	});
+
+	test("a blocks edge already satisfied by the waves adds no annotation", () => {
+		const out = compileGraph({
+			graph: graph([node("a", [], 2), node("b", ["a"], 2)]),
+			typedEdges: [{ type: "blocks", from: "a", to: "b" }],
+		});
+		expect(out.waves.map((w) => w.ids)).toEqual([["a"], ["b"]]);
+		expect(out.annotations.filter((a) => a.type === "wave-conflict")).toEqual([]);
+	});
+
+	test("verified edges flow through on the compiled graph for the evidence consumer", () => {
+		const out = compileGraph({
+			graph: graph([node("a", [], 2), node("b", ["a"], 2)]),
+			typedEdges: [
+				{ type: "validates", from: "b", to: "a" },
+				{ type: "cites", from: "a", to: "ghost" },
+			],
+		});
+		expect(out.verifiedEdges).toEqual([
+			{ type: "validates", from: "b", to: "a", verified: true },
+			{ type: "cites", from: "a", to: "ghost", verified: false },
+		]);
+	});
+
+	test("a typed depends-on cycle annotates its nodes", () => {
+		const out = compileGraph({
+			graph: graph([node("a", [], 2), node("b", [], 2)]),
+			typedEdges: [
+				{ type: "depends-on", from: "a", to: "b" },
+				{ type: "depends-on", from: "b", to: "a" },
+			],
+		});
+		expect(out.annotations).toContainEqual({ type: "cycle", nodes: ["a", "b"] });
+		expect(out.verifiedEdges.map((e) => e.verified)).toEqual([false, false]);
+	});
+
+	test("a malformed typed edge refuses (INVALID_EDGE), never compiles", () => {
+		const input = {
+			graph: graph([node("a", [], 2)]),
+			typedEdges: [{ type: "flows-into", from: "a", to: "a" } as never],
+		};
+		expect(() => compileGraph(input)).toThrow(TypeError);
+	});
+
+	test("omitting typedEdges compiles exactly as before with no verified edges", () => {
+		const out = compileGraph({ graph: graph([node("a", [], 2), node("b", [], 2)]) });
+		expect(out.waves.map((w) => w.ids)).toEqual([["a", "b"]]);
+		expect(out.verifiedEdges).toEqual([]);
+	});
+});

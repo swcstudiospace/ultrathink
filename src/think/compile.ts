@@ -26,8 +26,10 @@
  * identical output regardless of node order.
  */
 import { splitRationaleSteps } from "../track/plan.ts";
-import { dependencyLevels, type WorkflowWave } from "./graph.ts";
+import { reviewEdges, verifyEdges, type VerifiedEdge } from "./edge-review.ts";
+import { validateEdge, type TypedEdge } from "./edge-types.ts";
 import type { ThoughtNode } from "./types.ts";
+import { dependencyLevels, type WorkflowWave } from "./graph.ts";
 
 /** Per-node duration estimate in hours, keyed by node id. */
 export type DurationEstimates = Record<string, number>;
@@ -47,6 +49,15 @@ export interface CompileGraphInput {
 	defaultDurationHours?: number;
 	/** FSM rework edges: annotated, excluded from waves and the critical path. */
 	loopBackEdges?: readonly LoopBackEdge[];
+	/**
+	 * Typed edges (phase 148): `blocks` edges force separate waves —
+	 * a blocks edge whose endpoints the untyped waves would co-locate is
+	 * retargeted into distinct waves and reported with a typed
+	 * `wave-conflict` annotation, never silently violated. All typed edges
+	 * are reviewed/verified and returned as `verifiedEdges`. Omit to
+	 * compile exactly as before.
+	 */
+	typedEdges?: readonly TypedEdge[];
 }
 
 /** A merged node: the parent's identity plus the folded nodes' steps. */
@@ -60,7 +71,8 @@ interface CompiledNode extends ThoughtNode {
 type CompileAnnotation =
 	| { type: "folded"; nodeId: string; into: string }
 	| { type: "loopBack"; from: string; to: string }
-	| { type: "cycle"; nodes: string[] };
+	| { type: "cycle"; nodes: string[] }
+	| { type: "wave-conflict"; from: string; to: string; detail: string };
 
 /** One entry of the critical path with its duration and where the hours came from. */
 interface CriticalPathStep {
@@ -82,8 +94,13 @@ interface CompiledGraph {
 	makespan: number;
 	/** Where each merged node's hours came from: `estimate` or `default`. */
 	durationProvenance: Record<string, "estimate" | "default">;
-	/** Fold, loop-back, and cycle annotations for operator review. */
+	/** Fold, loop-back, cycle, and wave-conflict annotations for operator review. */
 	annotations: CompileAnnotation[];
+	/**
+	 * Typed edges after the review/verification pass, in input order.
+	 * Edges with `verified: true` are consumable by U6's evidence section.
+	 */
+	verifiedEdges: VerifiedEdge[];
 }
 
 /** Explicit `steps` field a caller may carry on a node, else its split rationale. */
@@ -156,7 +173,8 @@ function findCycles(nodes: CompiledNode[]): string[][] {
  * and its nodes are never mutated, and every returned object is new.
  *
  * @throws {TypeError} when a duration estimate (or the default) is not a
- *   finite non-negative number of hours, or the default is not positive.
+ *   finite non-negative number of hours, the default is not positive, or a
+ *   `typedEdges` entry is not a valid typed edge (`INVALID_EDGE`).
  */
 export function compileGraph(input: CompileGraphInput): CompiledGraph {
 	const defaultHours = input.defaultDurationHours ?? 1;
@@ -171,6 +189,15 @@ export function compileGraph(input: CompileGraphInput): CompiledGraph {
 	const loopBacks = (input.loopBackEdges ?? []).map((e) => ({ from: e.from, to: e.to }));
 	const loopBackPairs = new Set(loopBacks.map((e) => `${e.from}\0${e.to}`));
 
+	// Typed edges: validate at the boundary; a malformed edge refuses here
+	// (typed `INVALID_EDGE`), never silently compiled.
+	const typedEdges: TypedEdge[] = [];
+	for (const raw of input.typedEdges ?? []) {
+		const result = validateEdge(raw);
+		if (!result.ok) throw new TypeError(`typedEdges: ${result.reason}`);
+		typedEdges.push(result.edge);
+	}
+
 	// Working copies only: the caller's graph is read, never written.
 	let nodes: CompiledNode[] = input.graph.nodes.map((node) => ({
 		...node,
@@ -183,6 +210,7 @@ export function compileGraph(input: CompileGraphInput): CompiledGraph {
 	const annotations: CompileAnnotation[] = [];
 	for (const edge of loopBacks)
 		annotations.push({ type: "loopBack", from: edge.from, to: edge.to });
+	for (const members of findCycles(nodes)) annotations.push({ type: "cycle", nodes: members });
 
 	// Trivial-node merging, to a fixpoint: fold a trivial node into its single
 	// dependent. A trivial node with zero or several dependents stays a node
@@ -226,14 +254,79 @@ export function compileGraph(input: CompileGraphInput): CompiledGraph {
 	}
 
 	const byId = new Map(nodes.map((n) => [n.id, n]));
-	// Waves: widest legal levelling over the merged graph (cycle-safe).
-	const waves: WorkflowWave[] = dependencyLevels(nodes).map((group, i) => ({
+
+	// Waves: widest legal levelling over the merged graph (cycle-safe), then
+	// `blocks` edges force separate waves. A folded-away endpoint resolves
+	// to its surviving parent. A blocks edge the untyped levelling would
+	// violate is retargeted into distinct waves with a typed
+	// `wave-conflict` annotation — never silently violated.
+	const survivor = new Map<string, string>();
+	for (const n of nodes) {
+		survivor.set(n.id, n.id);
+		for (const absorbed of n.mergedFrom) survivor.set(absorbed, n.id);
+	}
+	const blocksDeps = new Map<string, string[]>();
+	const resolvedBlocks: { edge: TypedEdge; from: string; to: string }[] = [];
+	for (const edge of typedEdges) {
+		if (edge.type !== "blocks") continue;
+		const from = survivor.get(edge.from);
+		const to = survivor.get(edge.to);
+		if (!from || !to || from === to) continue;
+		resolvedBlocks.push({ edge, from, to });
+		(blocksDeps.get(to) ?? blocksDeps.set(to, []).get(to)!).push(from);
+	}
+	const waveOfLevels = (levels: ThoughtNode[][]): Map<string, number> => {
+		const out = new Map<string, number>();
+		levels.forEach((group, i) => {
+			for (const n of group) out.set(n.id, i + 1);
+		});
+		return out;
+	};
+	const baseWaveOf = waveOfLevels(dependencyLevels(nodes));
+	const levelNodes =
+		blocksDeps.size === 0
+			? nodes
+			: nodes.map((n) => ({
+					...n,
+					dependsOn: [...new Set([...n.dependsOn, ...(blocksDeps.get(n.id) ?? [])])],
+				}));
+	const waves: WorkflowWave[] = dependencyLevels(levelNodes).map((group, i) => ({
 		wave: i + 1,
 		parallel: group.length > 1,
 		ids: group.map((n) => n.id),
 	}));
+	const finalWaveOf = waveOfLevels(dependencyLevels(levelNodes));
+	for (const { edge, from, to } of resolvedBlocks) {
+		const baseFrom = baseWaveOf.get(from);
+		const baseTo = baseWaveOf.get(to);
+		if (baseFrom === undefined || baseTo === undefined || baseFrom < baseTo) continue;
+		annotations.push({
+			type: "wave-conflict",
+			from: edge.from,
+			to: edge.to,
+			detail: `blocks edge ${edge.from} -> ${edge.to} would place both endpoints in wave ${baseTo}; retargeted to wave ${finalWaveOf.get(to)}`,
+		});
+	}
+	// Typed cycles (per edge type) annotate alongside untyped cycles, deduped.
+	// Cite integrity resolves against the uplift graph's node ids, so a cite
+	// to a folded-away node still resolves to a real node.
+	const knownCycleKeys = new Set<string>();
+	for (const a of annotations) if (a.type === "cycle") knownCycleKeys.add(a.nodes.join(","));
+	for (const finding of reviewEdges(typedEdges, { nodeIds: input.graph.nodes.map((n) => n.id) })) {
+		if (finding.kind !== "cycle" || !finding.nodes) continue;
+		const sorted = [...finding.nodes].sort();
+		const key = sorted.join(",");
+		if (knownCycleKeys.has(key)) continue;
+		knownCycleKeys.add(key);
+		annotations.push({ type: "cycle", nodes: sorted });
+	}
 
-	for (const cycle of findCycles(nodes)) annotations.push({ type: "cycle", nodes: cycle });
+	// Verification edge: review against the final (retargeted) waves; edges
+	// with `verified: true` flow through to U6's evidence section.
+	const verifiedEdges = verifyEdges(typedEdges, {
+		nodeIds: input.graph.nodes.map((n) => n.id),
+		waves: waves.map((w) => w.ids),
+	});
 
 	// Critical path: longest duration chain over a topological order; edges
 	// closing a cycle point backward in that order and are ignored.
@@ -273,7 +366,6 @@ export function compileGraph(input: CompileGraphInput): CompiledGraph {
 		steps: [...n.steps],
 		mergedFrom: [...n.mergedFrom],
 	}));
-
 	return {
 		mergedNodes,
 		waves,
@@ -286,5 +378,6 @@ export function compileGraph(input: CompileGraphInput): CompiledGraph {
 		makespan: critical.total,
 		durationProvenance: { ...provenance },
 		annotations,
+		verifiedEdges,
 	};
 }
