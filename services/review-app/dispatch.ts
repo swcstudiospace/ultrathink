@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Review dispatch (Phase 171): claims one verified (`reviewing`) job at a time, starts its check
- * run, prepares the pinned checkout, sends the bundle to the review worker over its Unix socket,
- * persists the artifact, and publishes the outcome. A publish or transport failure requeues the job
- * to a bounded attempt count - check adoption and review markers make the retry idempotent - and a
+ * Review dispatch (Phase 171) plus the bounded fix loop (Phase 172): claims one verified
+ * (`reviewing`) job at a time, starts its check run, prepares the pinned checkout, sends the bundle
+ * to the review worker over its Unix socket, persists the artifact, and publishes the outcome. In
+ * `fix`/`merge` mode a sub-5/5 same-repo PR carrying the `ultrathink:fix` label then gets at most
+ * one bounded fix commit per job (CAS on the expected head); the next head re-enters through the
+ * webhook as a fresh job, and bot rounds, patch hashes, and cumulative churn are accounted across
+ * jobs from `fix.committed` audit events. A publish or transport failure requeues the job to a
+ * bounded attempt count - check adoption and review markers make the retry idempotent - and a
  * pipeline failure completes the check as `action_required` instead of inventing a score.
  */
 import { randomUUID } from "node:crypto";
@@ -16,11 +20,19 @@ import { redactSecrets } from "../../src/redact.ts";
 import type { TokenBroker } from "./app-auth.ts";
 import { prepareCheckout, type GitRunner } from "./checkout.ts";
 import type { ReviewAppConfig } from "./config.ts";
-import type { GitHubClient } from "./github-client.ts";
+import type { GitHubClient, GitHubPullRequest } from "./github-client.ts";
 import { artifactHashOf, type Publisher } from "./publish.ts";
+import { evaluatePatch } from "./patch-policy.ts";
 import type { ReviewStore } from "./store.ts";
+import {
+	RepoConfigError,
+	effectiveMode,
+	parseRepoConfig,
+	type RepoReviewConfig,
+} from "./repo-config.ts";
+import type { ReviewPipelineOutcome } from "./review-pipeline.ts";
 import type { ReviewJob, ReviewMode } from "./types.ts";
-import { dispatchReviewJob } from "./worker-protocol.ts";
+import { dispatchFixJob, dispatchReviewJob } from "./worker-protocol.ts";
 
 const DISPATCH_LEASE_MS = 20 * 60 * 1000;
 const MAX_DISPATCH_ATTEMPTS = 5;
@@ -37,6 +49,7 @@ export interface DispatchDeps {
 	/** Test seams for checkout preparation and worker dispatch. */
 	prepareCheckout?: typeof prepareCheckout;
 	dispatch?: typeof dispatchReviewJob;
+	dispatchFix?: typeof dispatchFixJob;
 	runGit?: GitRunner;
 }
 
@@ -63,6 +76,7 @@ export function createDispatchService(deps: DispatchDeps): {
 	const owner = deps.owner ?? "dispatch-main";
 	const prepare = deps.prepareCheckout ?? prepareCheckout;
 	const dispatch = deps.dispatch ?? dispatchReviewJob;
+	const dispatchFix = deps.dispatchFix ?? dispatchFixJob;
 
 	function readLedgerRecords(): { ledger: CalibrationRecord[]; warning?: string } {
 		const path = join(deps.config.stateDir, "review-calibration.jsonl");
@@ -114,6 +128,304 @@ export function createDispatchService(deps: DispatchDeps): {
 				passed: run !== undefined && run.status === "completed" && run.conclusion === "success",
 			};
 		});
+	}
+
+	interface FixHistory {
+		rounds: number;
+		lines: number;
+		files: string[];
+		patchHashes: Set<string>;
+		reverted: boolean;
+		lastFix?: { job: ReviewJob; files: string[]; newHead?: string };
+	}
+
+	function fixHistory(job: ReviewJob): FixHistory {
+		const history: FixHistory = {
+			rounds: 0,
+			lines: 0,
+			files: [],
+			patchHashes: new Set(),
+			reverted: false,
+		};
+		const seenFiles = new Set<string>();
+		for (const prior of deps.store.listJobsForPr(job.repoId, job.prNumber)) {
+			for (const event of deps.store.listJobEvents(prior.id)) {
+				if (event.kind === "fix.reverted") history.reverted = true;
+				if (event.kind !== "fix.committed") continue;
+				history.rounds += 1;
+				try {
+					const detail = JSON.parse(event.detail) as {
+						patchHash?: string;
+						files?: string[];
+						lines?: number;
+						newHead?: string;
+					};
+					if (detail.patchHash) history.patchHashes.add(detail.patchHash);
+					for (const file of detail.files ?? []) seenFiles.add(file);
+					history.lines += detail.lines ?? 0;
+					history.lastFix = {
+						job: prior,
+						files: detail.files ?? [],
+						...(detail.newHead ? { newHead: detail.newHead } : {}),
+					};
+				} catch {
+					// A malformed audit detail still counts the round; it just carries no hash forward.
+				}
+			}
+		}
+		history.files = [...seenFiles];
+		return history;
+	}
+
+	function priorScoredJob(job: ReviewJob): ReviewJob | undefined {
+		const jobs = deps.store.listJobsForPr(job.repoId, job.prNumber);
+		const index = jobs.findIndex((candidate) => candidate.id === job.id);
+		for (let i = (index === -1 ? jobs.length : index) - 1; i >= 0; i -= 1) {
+			const candidate = jobs[i] as ReviewJob;
+			if (candidate.score !== null) return candidate;
+		}
+		return undefined;
+	}
+
+	function snippetOf(text: string | undefined, lines: [number, number]): string {
+		if (text === undefined) return "";
+		return text
+			.split(/\r?\n/)
+			.slice(lines[0] - 1, lines[1])
+			.join("\n");
+	}
+
+	/**
+	 * One bounded fix attempt for a published sub-5/5 result. Returns `none` when the loop does not
+	 * engage (caller completes the job normally), `handled` when this function already recorded the
+	 * outcome, and `terminal` for handoffs. The next head re-enters through the webhook as a new job.
+	 */
+	async function maybeFix(args: {
+		job: ReviewJob;
+		pr: GitHubPullRequest;
+		outcome: Extract<ReviewPipelineOutcome, { status: "scored" }>;
+		diff: string;
+		files: readonly string[];
+		fileTexts: Record<string, string>;
+		checkoutDir: string;
+		gates: { name: string; ran: boolean; passed: boolean }[];
+		readToken: string;
+		published: { checkRunId: number; reviewId?: number };
+		at: number;
+	}): Promise<"none" | "handled" | "terminal"> {
+		const { job, pr, outcome, at } = args;
+		const { result } = outcome;
+		if (deps.config.mode !== "fix" && deps.config.mode !== "merge") return "none";
+		if (result.isFive || pr.fork || !pr.labels.includes("ultrathink:fix")) return "none";
+
+		const complete = (
+			state: "gate_ready" | "awaiting_ci" | "needs_human" | "superseded",
+			eventKind: string,
+			eventDetail: string,
+		): void => {
+			deps.store.completeReviewJob(job.id, {
+				score: result.score,
+				checkRunId: args.published.checkRunId,
+				...(args.published.reviewId !== undefined ? { reviewId: args.published.reviewId } : {}),
+				now: at,
+				state,
+				eventKind,
+				eventDetail,
+			});
+		};
+		const handoff = async (reason: string, summary: string): Promise<"terminal"> => {
+			const checkRunId = await deps.publisher.failCheck(job, {
+				checkRunId: args.published.checkRunId,
+				title: "Fix loop handoff",
+				summary,
+				conclusion: "action_required",
+			});
+			deps.store.completeReviewJob(job.id, {
+				score: result.score,
+				checkRunId,
+				...(args.published.reviewId !== undefined ? { reviewId: args.published.reviewId } : {}),
+				now: at,
+				state: "needs_human",
+				eventKind: "fix.handoff",
+				eventDetail: reason,
+			});
+			return "terminal";
+		};
+
+		if (args.gates.some((gate) => !gate.ran)) {
+			complete("awaiting_ci", "review.completed", `score ${result.score.toFixed(2)}; awaiting CI`);
+			return "handled";
+		}
+
+		let repoConfig: RepoReviewConfig;
+		try {
+			const text = await deps.github.getRepoFileText(
+				job.repoFullName,
+				".ultrathink/review.json",
+				pr.baseSha,
+				args.readToken,
+			);
+			repoConfig = parseRepoConfig(text);
+		} catch (error) {
+			if (error instanceof RepoConfigError) {
+				return handoff("invalid_repo_config", "The base-branch review config is invalid.");
+			}
+			throw error;
+		}
+		const effective = effectiveMode(deps.config.mode, repoConfig);
+		if (effective !== "fix" && effective !== "merge") return "none";
+
+		const history = fixHistory(job);
+		const prior = priorScoredJob(job);
+		if (
+			prior !== undefined &&
+			prior.score !== null &&
+			result.score < prior.score &&
+			history.rounds > 0
+		) {
+			if (!history.reverted && history.lastFix) {
+				const additions: { path: string; contentsBase64: string }[] = [];
+				const deletions: string[] = [];
+				for (const file of history.lastFix.files) {
+					const text = await deps.github.getRepoFileText(
+						job.repoFullName,
+						file,
+						history.lastFix.job.headSha,
+						args.readToken,
+					);
+					if (text === null) deletions.push(file);
+					else additions.push({ path: file, contentsBase64: Buffer.from(text).toString("base64") });
+				}
+				const fixerToken = (
+					await deps.broker.mint({
+						installationId: job.installationId,
+						repositoryId: job.repoId,
+						role: "fixer",
+					})
+				).token;
+				const revert = await deps.github.createCommitOnBranch(
+					job.repoFullName,
+					{
+						branch: pr.headRef,
+						expectedHeadOid: job.headSha,
+						message: "revert(ultrathink): roll back regressed fix round",
+						additions,
+						deletions,
+					},
+					fixerToken,
+				);
+				deps.store.appendJobEvent(job.id, "fix.reverted", JSON.stringify({ oid: revert.oid }), at);
+			}
+			return handoff(
+				"HANDOFF_REGRESSION",
+				`Score regressed from ${prior.score?.toFixed(2)} to ${result.score.toFixed(2)} after a bot fix round.`,
+			);
+		}
+		if (history.rounds >= repoConfig.maxRounds) {
+			return handoff(
+				"HANDOFF_MAX_ROUNDS",
+				`Fix loop reached its ${repoConfig.maxRounds} round bound without reaching 5/5.`,
+			);
+		}
+		const unprovenBlocker = result.deducting.some(
+			(finding) =>
+				(finding.severity === "blocker" || finding.severity === "major") &&
+				finding.proof === "unproven",
+		);
+		if (unprovenBlocker) {
+			return handoff(
+				"HANDOFF_UNPROVEN_BLOCKER",
+				"A blocker finding could not be proven; the fix loop never guesses at those.",
+			);
+		}
+		const proven = result.deducting.filter((finding) => finding.proof === "supported");
+		if (proven.length === 0) return "none";
+
+		const fix = await dispatchFix({
+			socketPath: deps.config.workerSocketPath,
+			timeoutMs: WORKER_TIMEOUT_MS,
+			request: {
+				version: 1,
+				id: randomUUID(),
+				type: "fix",
+				jobId: job.id,
+				input: {
+					findings: proven.map((finding) => ({
+						id: finding.id,
+						claim: finding.claim,
+						file: finding.file,
+						lines: finding.lines,
+						snippet: snippetOf(args.fileTexts[finding.file], finding.lines),
+					})),
+					diff: args.diff,
+					files: args.fileTexts,
+					prFiles: args.files,
+					checkoutDir: args.checkoutDir,
+					...(repoConfig.testCommand ? { testCommand: repoConfig.testCommand } : {}),
+					ciFailures: args.gates
+						.filter((gate) => gate.ran && !gate.passed)
+						.map((gate) => gate.name),
+					cumulativeFiles: history.files,
+					cumulativeLines: history.lines,
+				},
+			},
+		});
+		if (fix.status === "failed") throw new Error(`fix worker failed: ${fix.error}`);
+		if (fix.status === "rejected") {
+			complete("gate_ready", "fix.rejected", fix.reason);
+			return "handled";
+		}
+		const controlEval = evaluatePatch({
+			patch: fix.patch,
+			prFiles: args.files,
+			cumulativeFiles: history.files,
+			cumulativeLines: history.lines,
+		});
+		if (!controlEval.ok) {
+			complete("gate_ready", "fix.rejected", controlEval.reasons.join("; "));
+			return "handled";
+		}
+		if (history.patchHashes.has(fix.patchHash)) {
+			return handoff(
+				"HANDOFF_NO_PROGRESS",
+				"The fixer proposed a patch already pushed in an earlier round.",
+			);
+		}
+		const fixerToken = (
+			await deps.broker.mint({
+				installationId: job.installationId,
+				repositoryId: job.repoId,
+				role: "fixer",
+			})
+		).token;
+		const round = history.rounds + 1;
+		const commit = await deps.github.createCommitOnBranch(
+			job.repoFullName,
+			{
+				branch: pr.headRef,
+				expectedHeadOid: job.headSha,
+				message: [
+					`fix(ultrathink): round ${round} - ${proven.map((finding) => finding.id).join(", ")}`,
+					"",
+					`Ultrathink-Round: ${round}`,
+					`Ultrathink-Base-SHA: ${job.headSha}`,
+					`Ultrathink-Artifact: ${artifactHashOf(outcome.artifact)}`,
+				].join("\n"),
+				additions: fix.files,
+			},
+			fixerToken,
+		);
+		complete(
+			"superseded",
+			"fix.committed",
+			JSON.stringify({
+				patchHash: fix.patchHash,
+				files: fix.files.map((file) => file.path),
+				lines: fix.changedLines,
+				newHead: commit.oid,
+			}),
+		);
+		return "handled";
 	}
 
 	async function processJob(
@@ -230,6 +542,21 @@ export function createDispatchService(deps: DispatchDeps): {
 				diff,
 				checkRunId,
 			});
+			const fixOutcome = await maybeFix({
+				job,
+				pr,
+				outcome,
+				diff,
+				files,
+				fileTexts,
+				checkoutDir: (checkout as NonNullable<typeof checkout>).dir,
+				gates,
+				readToken,
+				published,
+				at,
+			});
+			if (fixOutcome === "terminal") return "terminal";
+			if (fixOutcome === "handled") return "published";
 			deps.store.completeReviewJob(job.id, {
 				score: outcome.result.score,
 				checkRunId: published.checkRunId,

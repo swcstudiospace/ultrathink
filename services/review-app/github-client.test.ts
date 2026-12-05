@@ -212,4 +212,31 @@ describe("createGitHubClient", () => {
 		await client.resolveReviewThread("T1", "tok");
 		expect(queries.at(-1)).toContain("resolveReviewThread");
 	});
+
+	test("createCommitOnBranch sends the expected head oid and split message", async () => {
+		let seenBody: Record<string, unknown> = {};
+		const client = createGitHubClient({
+			fetch: (async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+				seenBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+				return jsonResponse({ data: { createCommitOnBranch: { commit: { oid: "9999999" } } } });
+			}) as unknown as typeof fetch,
+		});
+		const result = await client.createCommitOnBranch(
+			"o/r",
+			{
+				branch: "feat/test",
+				expectedHeadOid: "abc1234",
+				message: "fix(ultrathink): round 1 - F1\n\nUltrathink-Round: 1",
+				additions: [{ path: "src/x.ts", contentsBase64: "eA==" }],
+			},
+			"tok",
+		);
+		expect(result.oid).toBe("9999999");
+		const variables = seenBody.variables as { input: Record<string, unknown> };
+		expect(variables.input.expectedHeadOid).toBe("abc1234");
+		expect(variables.input.message).toEqual({
+			headline: "fix(ultrathink): round 1 - F1",
+			body: "Ultrathink-Round: 1",
+		});
+	});
 });

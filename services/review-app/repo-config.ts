@@ -24,6 +24,8 @@ export interface RepoReviewConfig {
 	maxRounds: number;
 	sensitiveGlobs: string[];
 	modeCeiling?: ReviewMode;
+	/** Argv (never a shell string) run in the sandbox after a patch; from the base branch only. */
+	testCommand?: string[];
 }
 
 /** The config an unconfigured repository gets: review on, default bounds, no sensitive globs. */
@@ -38,6 +40,7 @@ const REPO_CONFIG_KEYS: Record<string, true> = {
 	maxRounds: true,
 	sensitiveGlobs: true,
 	modeCeiling: true,
+	testCommand: true,
 };
 
 /**
@@ -93,10 +96,22 @@ export function parseRepoConfig(text: string | null): RepoReviewConfig {
 			`repo review config modeCeiling must be one of ${REVIEW_MODES.join("|")}`,
 		);
 	}
+	if (
+		record.testCommand !== undefined &&
+		(!Array.isArray(record.testCommand) ||
+			record.testCommand.length === 0 ||
+			record.testCommand.length > 16 ||
+			!record.testCommand.every((part) => typeof part === "string" && part.length > 0))
+	) {
+		throw new RepoConfigError("repo review config testCommand must be 1 to 16 non-empty strings");
+	}
 	return {
 		enabled: record.enabled ?? DEFAULT_REPO_CONFIG.enabled,
 		maxRounds: record.maxRounds ?? DEFAULT_REPO_CONFIG.maxRounds,
 		sensitiveGlobs: [...((record.sensitiveGlobs as string[] | undefined) ?? [])],
+		...(record.testCommand !== undefined
+			? { testCommand: [...(record.testCommand as string[])] }
+			: {}),
 		...(record.modeCeiling !== undefined ? { modeCeiling: record.modeCeiling as ReviewMode } : {}),
 	};
 }

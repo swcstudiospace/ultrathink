@@ -21,6 +21,8 @@ export interface SandboxOptions {
 	bwrapPath?: string;
 	/** Host directory holding the Bun binaries, bound read-only into the sandbox. */
 	bunDir?: string;
+	/** Bind the checkout writable instead of read-only (fix-loop test runs on a patched copy only). */
+	writableWork?: boolean;
 }
 
 /**
@@ -78,7 +80,7 @@ export function buildSandboxArgs(
 		"--ro-bind-try",
 		bunDir,
 		bunDir,
-		"--ro-bind",
+		opts.writableWork ? "--bind" : "--ro-bind",
 		opts.cwd,
 		"/work",
 		"--chdir",

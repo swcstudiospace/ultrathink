@@ -16,8 +16,10 @@ const PR: GitHubPullRequest = {
 	headSha: "abc1234",
 	baseSha: "def4567",
 	baseRef: "main",
+	headRef: "feat/test",
 	headRepoFullName: "swcstudiospace/ultrathink",
 	fork: false,
+	labels: [],
 };
 
 function fixture() {
@@ -95,6 +97,9 @@ function fixture() {
 		},
 		async replyToReviewThread() {
 			// Unused in ingestion tests; present only to satisfy the client surface.
+		},
+		async createCommitOnBranch() {
+			throw new Error("unused in ingestion tests");
 		},
 	};
 	const service = createIngestionService({

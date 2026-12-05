@@ -246,7 +246,7 @@ export interface ReviewStore {
 		now: number,
 		excludeIds?: readonly string[],
 	): ReviewJob | null;
-	/** Records a published review outcome and moves the job to `gate_ready` in one transaction. */
+	/** Records a published review outcome and moves the job to `state` (default `gate_ready`). */
 	completeReviewJob(
 		jobId: string,
 		opts: {
@@ -255,8 +255,12 @@ export interface ReviewStore {
 			reviewId?: number;
 			now: number;
 			eventDetail: string;
+			state?: JobState;
+			eventKind?: string;
 		},
 	): void;
+	/** Moves `awaiting_ci` jobs for a head back to `reviewing`; returns how many moved. */
+	requeueAwaitingCi(headSha: string, now: number): number;
 	/** Extends a live lease; false when the job is no longer leased to `owner`. */
 	heartbeatJob(jobId: string, owner: string, leaseMs: number, now: number): boolean;
 	/** Moves a job to `state`, clears its lease, and appends the audit event in one transaction. */
@@ -359,8 +363,14 @@ function createStore(db: Database): ReviewStore {
 		 ORDER BY created_at, rowid LIMIT 1`,
 	);
 	const completeReviewRow = db.query(
-		`UPDATE review_jobs SET state = 'gate_ready', score = ?, check_run_id = ?, review_id = ?,
+		`UPDATE review_jobs SET state = ?, score = ?, check_run_id = ?, review_id = ?,
 			lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ?`,
+	);
+	const selectAwaitingCi = db.query<{ id: string }, [string]>(
+		"SELECT id FROM review_jobs WHERE head_sha = ? AND state = 'awaiting_ci'",
+	);
+	const requeueAwaitingCiRow = db.query(
+		"UPDATE review_jobs SET state = 'reviewing', updated_at = ? WHERE id = ? AND state = 'awaiting_ci'",
 	);
 	const claimJobRow = db.query(
 		`UPDATE review_jobs SET state = 'leased', lease_owner = ?, lease_expires_at = ?,
@@ -534,6 +544,7 @@ function createStore(db: Database): ReviewStore {
 		completeReviewJob(jobId, opts): void {
 			db.transaction(() => {
 				const result = completeReviewRow.run(
+					opts.state ?? "gate_ready",
 					opts.score,
 					opts.checkRunId ?? null,
 					opts.reviewId ?? null,
@@ -541,8 +552,22 @@ function createStore(db: Database): ReviewStore {
 					jobId,
 				);
 				if (result.changes === 1)
-					appendEvent(jobId, "review.completed", opts.eventDetail, opts.now);
+					appendEvent(jobId, opts.eventKind ?? "review.completed", opts.eventDetail, opts.now);
 			}).immediate();
+		},
+		requeueAwaitingCi(headSha, now): number {
+			return db
+				.transaction((): number => {
+					let moved = 0;
+					for (const row of selectAwaitingCi.all(headSha)) {
+						if (requeueAwaitingCiRow.run(now, row.id).changes === 1) {
+							appendEvent(row.id, "ci.completed", "check_suite completed", now);
+							moved += 1;
+						}
+					}
+					return moved;
+				})
+				.immediate();
 		},
 		heartbeatJob(jobId, owner, leaseMs, now): boolean {
 			return heartbeatJobRow.run(now + leaseMs, now, jobId, owner).changes === 1;

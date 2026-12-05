@@ -11,8 +11,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMuseCompleter } from "../../src/muse/complete.ts";
+import { createMuseCoder } from "../../src/muse/coder.ts";
 import { MUSE_MODEL_DEFAULT } from "../../src/muse/types.ts";
 import { runReviewPipeline } from "./review-pipeline.ts";
+import { runFixPipeline } from "./fix-pipeline.ts";
 import { createSandboxRunner } from "./sandbox.ts";
 import { createWorkerServer } from "./worker-protocol.ts";
 
@@ -33,6 +35,11 @@ if (import.meta.main) {
 				adversaryCompleter: createMuseCompleter(completerOptions),
 				runner: createSandboxRunner(),
 				model,
+			}),
+		runFix: (input) =>
+			runFixPipeline(input, {
+				coder: createMuseCoder(createMuseCompleter(completerOptions)),
+				runner: createSandboxRunner({ writableWork: true }),
 			}),
 	});
 	await server.listen();

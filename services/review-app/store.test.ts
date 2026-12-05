@@ -167,4 +167,21 @@ describe("review store", () => {
 			s.close();
 		}
 	});
+	test("awaiting_ci jobs requeue to reviewing for their head only", () => {
+		const s = store();
+		try {
+			const { jobId } = s.recordDelivery(delivery());
+			s.transitionJob(jobId as string, "awaiting_ci", {
+				now: 1500,
+				eventKind: "review.completed",
+				eventDetail: "awaiting CI",
+			});
+			expect(s.requeueAwaitingCi("9999999", 1600)).toBe(0);
+			expect(s.requeueAwaitingCi("abc1234", 1600)).toBe(1);
+			expect(s.getJob(jobId as string)?.state).toBe("reviewing");
+			expect(s.requeueAwaitingCi("abc1234", 1700)).toBe(0);
+		} finally {
+			s.close();
+		}
+	});
 });
