@@ -654,40 +654,40 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 					now: deps.now,
 				})
 			: usesMuseReviewer(deps.config)
-			? await (deps.museReview ?? reviewWithMuse)({
-					run: deps.run,
-					cwd,
-					repo,
-					prNumber: pr.number,
-					headSha: status.headSha,
-					timeoutMs: MUSE_REVIEW_TIMEOUT_MS,
-					now: deps.now,
-				})
-			: usesCodeRabbitReviewer(deps.config)
-				? await reviewWithCodeRabbit({
-						headSha: status.headSha,
-						reviewThreads: () =>
-							github.reviewThreads(pr.number, {
-								deadlineMs: threadDeadline,
-								now: deps.now,
-								provider: "coderabbit",
-							}),
-						now: deps.now,
-					})
-				: await deps.review({
-						config: deps.config,
-						client: deps.greptile(),
+				? await (deps.museReview ?? reviewWithMuse)({
 						run: deps.run,
 						cwd,
 						repo,
-						base: pr.base,
 						prNumber: pr.number,
 						headSha: status.headSha,
-						reviewThreads: () =>
-							github.reviewThreads(pr.number, { deadlineMs: threadDeadline, now: deps.now }),
-						staleReviewIds,
-						...(restart ? { restart: true } : {}),
-					});
+						timeoutMs: MUSE_REVIEW_TIMEOUT_MS,
+						now: deps.now,
+					})
+				: usesCodeRabbitReviewer(deps.config)
+					? await reviewWithCodeRabbit({
+							headSha: status.headSha,
+							reviewThreads: () =>
+								github.reviewThreads(pr.number, {
+									deadlineMs: threadDeadline,
+									now: deps.now,
+									provider: "coderabbit",
+								}),
+							now: deps.now,
+						})
+					: await deps.review({
+							config: deps.config,
+							client: deps.greptile(),
+							run: deps.run,
+							cwd,
+							repo,
+							base: pr.base,
+							prNumber: pr.number,
+							headSha: status.headSha,
+							reviewThreads: () =>
+								github.reviewThreads(pr.number, { deadlineMs: threadDeadline, now: deps.now }),
+							staleReviewIds,
+							...(restart ? { restart: true } : {}),
+						});
 	if (reusedRound && result.source === "pr") {
 		// Threads resolved since the round (non-actionable findings) close without a new commit. A failed refresh must not
 		// fall back to the stored snapshot: a finding posted since then would be missed, so report not ready and persist nothing.

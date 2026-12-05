@@ -18,7 +18,10 @@ const INPUT = { headSha: "abc123", model: "muse-spark-1.3-contributor" };
 const DIFF = "diff --git a/src/x.ts b/src/x.ts\n+const x = 1;\n";
 
 /** An echo-style fake completer: the canned reply with no binary, capturing its calls. */
-function fakeCompleter(reply: string | Error): { completer: MuseCompleter; calls: { system: string; user: string }[] } {
+function fakeCompleter(reply: string | Error): {
+	completer: MuseCompleter;
+	calls: { system: string; user: string }[];
+} {
 	const calls: { system: string; user: string }[] = [];
 	const completer: MuseCompleter = async (system, user) => {
 		calls.push({ system, user });
@@ -117,13 +120,21 @@ describe("parseEmberReview", () => {
 	});
 
 	test("comments must be a list of strings", () => {
-		expect(parseEmberReview('{"score": 3, "confidence": 0.5, "comments": [1]}', INPUT).ok).toBe(false);
-		expect(parseEmberReview('{"score": 3, "confidence": 0.5, "comments": "bad"}', INPUT).ok).toBe(false);
+		expect(parseEmberReview('{"score": 3, "confidence": 0.5, "comments": [1]}', INPUT).ok).toBe(
+			false,
+		);
+		expect(parseEmberReview('{"score": 3, "confidence": 0.5, "comments": "bad"}', INPUT).ok).toBe(
+			false,
+		);
 	});
 
 	test("score 5 requires no comments; score below 5 requires at least one", () => {
-		expect(parseEmberReview('{"score": 5, "confidence": 0.9, "comments": ["bug"]}', INPUT).ok).toBe(false);
-		expect(parseEmberReview('{"score": 3, "confidence": 0.5, "comments": []}', INPUT).ok).toBe(false);
+		expect(parseEmberReview('{"score": 5, "confidence": 0.9, "comments": ["bug"]}', INPUT).ok).toBe(
+			false,
+		);
+		expect(parseEmberReview('{"score": 3, "confidence": 0.5, "comments": []}', INPUT).ok).toBe(
+			false,
+		);
 	});
 
 	test("a headSha that names another commit is rejected", () => {
@@ -146,7 +157,10 @@ describe("prompt builder and fencing", () => {
 
 	test("user prompt names the head and fences the diff", () => {
 		const nonce = emberReviewNonce();
-		const user = buildEmberUserPrompt({ diff: DIFF, headSha: "abc123", repo: "acme/app", base: "main" }, nonce);
+		const user = buildEmberUserPrompt(
+			{ diff: DIFF, headSha: "abc123", repo: "acme/app", base: "main" },
+			nonce,
+		);
 		expect(user).toContain("abc123");
 		expect(user.startsWith("Review head abc123 of acme/app against main.")).toBe(true);
 	});

@@ -6,11 +6,7 @@ import type { MuseCompleter } from "../muse/complete.ts";
 import { mergeShip } from "../config/ship.ts";
 import { MUSE_REVIEW_SIGNAL, reviewWithMuse, usesMuseReviewer } from "./muse-review.ts";
 import { reviewPasses } from "./merge.ts";
-import {
-	DEFAULT_SHIP_CONFIG,
-	type Run,
-	type ShipConfig,
-} from "./types.ts";
+import { DEFAULT_SHIP_CONFIG, type Run, type ShipConfig } from "./types.ts";
 
 const config: ShipConfig = { ...DEFAULT_SHIP_CONFIG, enabled: true, reviewer: "muse" };
 const DIFF = "diff --git a/src/x.ts b/src/x.ts\n+const x = 1;\n";
@@ -109,7 +105,9 @@ describe("reviewWithMuse", () => {
 
 	test("score below 5 with comments fails the gate; confidence never gates", async () => {
 		const { run } = fakeRun();
-		const { completer } = fakeCompleter('{"score": 4, "confidence": 0.99, "comments": ["race in cache write"]}');
+		const { completer } = fakeCompleter(
+			'{"score": 4, "confidence": 0.99, "comments": ["race in cache write"]}',
+		);
 		const result = await reviewWithMuse({ ...input, run, completer });
 		expect(result.status).toBe("completed");
 		expect(result.confidence).toBe(0.99);

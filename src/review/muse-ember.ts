@@ -115,7 +115,10 @@ export function normalizeEmberScore(raw: unknown): number | null {
  * malformed replies, a missing/invalid score or confidence, non-string comments, a mismatched headSha, and
  * score/findings mismatches (5 with comments, or <5 with none). Never invents or clamps a value.
  */
-export function parseEmberReview(raw: string, input: { headSha: string; model?: string }): ParsedEmberReview {
+export function parseEmberReview(
+	raw: string,
+	input: { headSha: string; model?: string },
+): ParsedEmberReview {
 	const text = raw
 		.trim()
 		.replace(/^```(?:json)?\s*/i, "")
@@ -146,14 +149,18 @@ export function parseEmberReview(raw: string, input: { headSha: string; model?: 
 	if (!Array.isArray(obj.comments) || !obj.comments.every((c) => typeof c === "string")) {
 		return { ok: false, error: "ember review comments are not a list of strings" };
 	}
-	const comments = obj.comments
-		.map((c) => (c as string).trim())
-		.filter((c) => c.length > 0);
+	const comments = obj.comments.map((c) => (c as string).trim()).filter((c) => c.length > 0);
 	if (score === GREPTILE_MAX_SCORE && comments.length > 0) {
-		return { ok: false, error: `ember review scored ${GREPTILE_MAX_SCORE}/${GREPTILE_MAX_SCORE} but listed issues` };
+		return {
+			ok: false,
+			error: `ember review scored ${GREPTILE_MAX_SCORE}/${GREPTILE_MAX_SCORE} but listed issues`,
+		};
 	}
 	if (score < GREPTILE_MAX_SCORE && comments.length === 0) {
-		return { ok: false, error: `ember review scored ${score}/${GREPTILE_MAX_SCORE} but listed no issue` };
+		return {
+			ok: false,
+			error: `ember review scored ${score}/${GREPTILE_MAX_SCORE} but listed no issue`,
+		};
 	}
 	const replyHead = obj.headSha;
 	if (replyHead !== undefined && replyHead !== input.headSha) {
@@ -169,7 +176,10 @@ export function parseEmberReview(raw: string, input: { headSha: string; model?: 
 			score,
 			confidence,
 			comments,
-			model: typeof model === "string" && model.trim() ? model.trim() : (input.model?.trim() || EMBER_REVIEW_MODEL),
+			model:
+				typeof model === "string" && model.trim()
+					? model.trim()
+					: input.model?.trim() || EMBER_REVIEW_MODEL,
 			headSha: input.headSha,
 		},
 	};
@@ -196,7 +206,9 @@ export async function runEmberReview(
 	if (!input.diff.trim()) throw new EmberReviewError("ember review: diff is empty");
 	const diffBytes = Buffer.byteLength(input.diff);
 	if (diffBytes > MAX_EMBER_DIFF_BYTES) {
-		throw new EmberReviewError(`ember review: diff is ${diffBytes} bytes, over ${MAX_EMBER_DIFF_BYTES}`);
+		throw new EmberReviewError(
+			`ember review: diff is ${diffBytes} bytes, over ${MAX_EMBER_DIFF_BYTES}`,
+		);
 	}
 	const model = input.model?.trim() || EMBER_REVIEW_MODEL;
 	const nonce = input.nonce ?? emberReviewNonce();
@@ -214,7 +226,9 @@ export async function runEmberReview(
 }
 
 /** Convenience: the production completer over the Muse subscription transport. */
-export function defaultEmberCompleter(opts: { model?: string; timeoutMs?: number; cwd?: string } = {}): MuseCompleter {
+export function defaultEmberCompleter(
+	opts: { model?: string; timeoutMs?: number; cwd?: string } = {},
+): MuseCompleter {
 	return createMuseCompleter({
 		model: opts.model?.trim() || EMBER_REVIEW_MODEL,
 		timeoutMs: opts.timeoutMs,
