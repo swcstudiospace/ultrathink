@@ -5,8 +5,11 @@
  * Routes are closed and enumerated - health, the three GitHub App browser routes, and the webhook.
  * Everything else is a 404. The existing MCP service (`services/ultrathink/server.ts`) is untouched.
  */
+import { loadTokenBroker } from "./app-auth.ts";
 import { ReviewConfigError, loadReviewConfig, type ReviewAppConfig } from "./config.ts";
 import { jsonResponse } from "./http.ts";
+import { createGitHubClient } from "./github-client.ts";
+import { createIngestionService } from "./jobs.ts";
 import {
 	manifestCallbackResponse,
 	manifestStartResponse,
@@ -107,10 +110,30 @@ if (import.meta.main) {
 	process.stderr.write(
 		`ultrathink-review listening on ${config.host}:${config.port} mode=${config.mode} registered=${config.registered}\n`,
 	);
+	// Ingestion runs only with credentials in a live mode; unregistered/off boots stay HTTP-only.
+	let ingestTimer: ReturnType<typeof setInterval> | undefined;
+	const broker = config.mode === "off" ? undefined : loadTokenBroker(config);
+	if (broker) {
+		const ingestion = createIngestionService({
+			config,
+			store,
+			broker,
+			github: createGitHubClient(),
+		});
+		ingestTimer = setInterval(() => {
+			void ingestion.runOnce().catch((error: unknown) => {
+				process.stderr.write(
+					`ultrathink-review ingestion failed: ${error instanceof Error ? error.name : "unknown error"}\n`,
+				);
+			});
+		}, 5000);
+		ingestTimer.unref();
+	}
 	let stopping = false;
 	const stop = (): void => {
 		if (stopping) return;
 		stopping = true;
+		clearInterval(ingestTimer);
 		void server.stop().finally(() => {
 			app.close();
 			process.exit(0);

@@ -210,6 +210,7 @@ export interface ReviewStore {
 		now: number;
 	}): void;
 	getInstallation(id: number): InstallationRecord | null;
+	listInstallations(): InstallationRecord[];
 	setInstallationRepositories(
 		installationId: number,
 		repos: readonly { id: number; fullName: string }[],
@@ -229,6 +230,25 @@ export interface ReviewStore {
 	getDelivery(deliveryId: string): { status: string; event: string } | null;
 	getJob(id: string): ReviewJob | null;
 	listJobsForPr(repoId: number, prNumber: number): ReviewJob[];
+	/** Enqueues a job without a delivery (reconciler). Same supersede/existing-head rules as deliveries. */
+	enqueueJob(job: NewReviewJob, now: number, source: string): { jobId: string; created: boolean };
+	/** Claims the oldest queued (or lease-expired) job for `owner`; attempts increments per claim. */
+	claimNextJob(
+		owner: string,
+		leaseMs: number,
+		now: number,
+		excludeIds?: readonly string[],
+	): ReviewJob | null;
+	/** Extends a live lease; false when the job is no longer leased to `owner`. */
+	heartbeatJob(jobId: string, owner: string, leaseMs: number, now: number): boolean;
+	/** Moves a job to `state`, clears its lease, and appends the audit event in one transaction. */
+	transitionJob(
+		jobId: string,
+		state: JobState,
+		opts: { terminalReason?: string; now: number; eventKind: string; eventDetail: string },
+	): void;
+	appendJobEvent(jobId: string, kind: string, detail: string, now: number): void;
+	listJobEvents(jobId: string): { seq: number; kind: string; detail: string; createdAt: number }[];
 	createManifestState(stateHash: string, expiresAt: number): void;
 	/** Single-use: true exactly once, for an unexpired state. */
 	consumeManifestState(stateHash: string, now: number): boolean;
@@ -305,6 +325,64 @@ function createStore(db: Database): ReviewStore {
 		"SELECT repo_id, full_name FROM installation_repos WHERE installation_id = ? ORDER BY repo_id",
 	);
 
+	const selectInstallations = db.query<InstallationRow, []>(
+		"SELECT * FROM installations ORDER BY id",
+	);
+	const selectClaimCandidate = db.query<JobRow, [number, string]>(
+		`SELECT * FROM review_jobs
+		 WHERE (state = 'queued' OR (state = 'leased' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?))
+			AND id NOT IN (SELECT value FROM json_each(?))
+		 ORDER BY created_at, rowid LIMIT 1`,
+	);
+	const claimJobRow = db.query(
+		`UPDATE review_jobs SET state = 'leased', lease_owner = ?, lease_expires_at = ?,
+			attempts = attempts + 1, updated_at = ? WHERE id = ?`,
+	);
+	const heartbeatJobRow = db.query(
+		`UPDATE review_jobs SET lease_expires_at = ?, updated_at = ?
+		 WHERE id = ? AND state = 'leased' AND lease_owner = ?`,
+	);
+	const transitionJobRow = db.query(
+		`UPDATE review_jobs SET state = ?, terminal_reason = ?, lease_owner = NULL,
+			lease_expires_at = NULL, updated_at = ? WHERE id = ?`,
+	);
+	const selectEvents = db.query<
+		{ seq: number; kind: string; detail_redacted: string; created_at: number },
+		[string]
+	>("SELECT seq, kind, detail_redacted, created_at FROM job_events WHERE job_id = ? ORDER BY seq");
+
+	function appendEvent(jobId: string, kind: string, detail: string, now: number): void {
+		const seq = nextEventSeq.get(jobId)?.next ?? 1;
+		insertEvent.run(jobId, seq, kind, detail, now);
+	}
+
+	/** Inserts a derived job inside the caller's transaction; an existing head returns its job id. */
+	function insertDerivedJob(
+		job: NewReviewJob,
+		now: number,
+		detail: string,
+	): { jobId: string; created: boolean } {
+		const round = job.round ?? 0;
+		const existing = selectJobByKey.get(job.repoId, job.prNumber, job.headSha, round);
+		if (existing) return { jobId: existing.id, created: false };
+		supersedeActive.run(now, job.repoId, job.prNumber);
+		const jobId = randomUUID();
+		insertJob.run(
+			jobId,
+			job.installationId,
+			job.repoId,
+			job.repoFullName,
+			job.prNumber,
+			job.headSha,
+			job.baseSha ?? null,
+			round,
+			now,
+			now,
+		);
+		appendEvent(jobId, "loop.queued", detail, now);
+		return { jobId, created: true };
+	}
+
 	const recordDeliveryTx = db.transaction(
 		(input: RecordDeliveryInput): { duplicate: boolean; jobId?: string } => {
 			if (selectDelivery.get(input.deliveryId)) return { duplicate: true };
@@ -319,37 +397,12 @@ function createStore(db: Database): ReviewStore {
 				input.status,
 			);
 			if (!input.job) return { duplicate: false };
-			const round = input.job.round ?? 0;
-			const existing = selectJobByKey.get(
-				input.job.repoId,
-				input.job.prNumber,
-				input.job.headSha,
-				round,
-			);
-			if (existing) return { duplicate: false, jobId: existing.id };
-			supersedeActive.run(input.receivedAt, input.job.repoId, input.job.prNumber);
-			const jobId = randomUUID();
-			insertJob.run(
-				jobId,
-				input.job.installationId,
-				input.job.repoId,
-				input.job.repoFullName,
-				input.job.prNumber,
-				input.job.headSha,
-				input.job.baseSha ?? null,
-				round,
+			const inserted = insertDerivedJob(
+				input.job,
 				input.receivedAt,
-				input.receivedAt,
-			);
-			const seq = nextEventSeq.get(jobId)?.next ?? 1;
-			insertEvent.run(
-				jobId,
-				seq,
-				"loop.queued",
 				`delivery ${input.deliveryId} event ${input.event}`,
-				input.receivedAt,
 			);
-			return { duplicate: false, jobId };
+			return { duplicate: false, jobId: inserted.jobId };
 		},
 	);
 
@@ -419,6 +472,44 @@ function createStore(db: Database): ReviewStore {
 		},
 		listJobsForPr(repoId, prNumber): ReviewJob[] {
 			return selectJobsForPr.all(repoId, prNumber).map(toJob);
+		},
+		listInstallations(): InstallationRecord[] {
+			return selectInstallations.all().map(toInstallation);
+		},
+		enqueueJob(job, now, source) {
+			return db.transaction(() => insertDerivedJob(job, now, `source ${source}`)).immediate();
+		},
+		claimNextJob(owner, leaseMs, now, excludeIds = []): ReviewJob | null {
+			return db
+				.transaction((): ReviewJob | null => {
+					const candidate = selectClaimCandidate.get(now, JSON.stringify(excludeIds));
+					if (!candidate) return null;
+					claimJobRow.run(owner, now + leaseMs, now, candidate.id);
+					appendEvent(candidate.id, "lease.acquired", `owner ${owner}`, now);
+					const claimed = selectJob.get(candidate.id);
+					return claimed ? toJob(claimed) : null;
+				})
+				.immediate();
+		},
+		heartbeatJob(jobId, owner, leaseMs, now): boolean {
+			return heartbeatJobRow.run(now + leaseMs, now, jobId, owner).changes === 1;
+		},
+		transitionJob(jobId, state, opts): void {
+			db.transaction(() => {
+				const result = transitionJobRow.run(state, opts.terminalReason ?? null, opts.now, jobId);
+				if (result.changes === 1) appendEvent(jobId, opts.eventKind, opts.eventDetail, opts.now);
+			}).immediate();
+		},
+		appendJobEvent(jobId, kind, detail, now): void {
+			db.transaction(() => appendEvent(jobId, kind, detail, now)).immediate();
+		},
+		listJobEvents(jobId) {
+			return selectEvents.all(jobId).map((row) => ({
+				seq: row.seq,
+				kind: row.kind,
+				detail: row.detail_redacted,
+				createdAt: row.created_at,
+			}));
 		},
 		createManifestState(stateHash, expiresAt): void {
 			db.query(

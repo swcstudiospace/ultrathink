@@ -134,4 +134,37 @@ describe("review store", () => {
 			s.close();
 		}
 	});
+	test("claims lease one job at a time, heartbeat extends, expiry reclaims, transitions audit", () => {
+		const s = store();
+		try {
+			const { jobId } = s.recordDelivery(delivery());
+			const claimed = s.claimNextJob("worker-a", 1000, 2000);
+			expect(claimed).toMatchObject({
+				id: jobId,
+				state: "leased",
+				leaseOwner: "worker-a",
+				attempts: 1,
+			});
+			expect(s.claimNextJob("worker-b", 1000, 2100)).toBeNull();
+			expect(s.heartbeatJob(jobId as string, "worker-b", 1000, 2200)).toBe(false);
+			expect(s.heartbeatJob(jobId as string, "worker-a", 1000, 2200)).toBe(true);
+			expect(s.getJob(jobId as string)?.leaseExpiresAt).toBe(3200);
+			const reclaimed = s.claimNextJob("worker-b", 1000, 3201);
+			expect(reclaimed).toMatchObject({ id: jobId, leaseOwner: "worker-b", attempts: 2 });
+			s.transitionJob(jobId as string, "reviewing", {
+				now: 3300,
+				eventKind: "ingestion.verified",
+				eventDetail: "files 1",
+			});
+			expect(s.getJob(jobId as string)).toMatchObject({ state: "reviewing", leaseOwner: null });
+			expect(s.listJobEvents(jobId as string).map((e) => e.kind)).toEqual([
+				"loop.queued",
+				"lease.acquired",
+				"lease.acquired",
+				"ingestion.verified",
+			]);
+		} finally {
+			s.close();
+		}
+	});
 });

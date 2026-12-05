@@ -1,0 +1,57 @@
+# Installed as /etc/systemd/system/ultrathink-review-reconcile.service and started by
+# ultrathink-review-reconcile.timer. Oneshot: lists open PRs per installed repository and enqueues
+# heads the webhook queue has never seen (GitHub does not durably retry deliveries). It shares the
+# review state dir and credentials with ultrathink-review.service and writes nothing else.
+# Run by hand: systemctl start ultrathink-review-reconcile.service
+
+[Unit]
+Description=Ultrathink review missed-delivery reconciler
+Documentation=file:///opt/ultrathink/current/docs/roadmap/program-vii-plan.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ultrathink-gh
+Group=ultrathink-gh
+WorkingDirectory=/opt/ultrathink/current
+EnvironmentFile=/etc/ultrathink/review.env
+Environment=HOME=/var/lib/ultrathink-review/home
+Environment=ULTRATHINK_REVIEW_STATE_DIR=/var/lib/ultrathink-review
+ExecStart=/opt/ultrathink/bin/bun run services/review-app/reconcile.ts
+
+MemoryMax=256M
+TasksMax=128
+LimitNOFILE=4096
+
+StateDirectory=ultrathink-review
+StateDirectoryMode=0700
+UMask=0077
+
+# Sandbox (same baseline as ultrathink-review.service).
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ultrathink-review-reconcile
