@@ -9,14 +9,14 @@
 
 Until now the think pipeline ran Graph of Thought (GoT) decomposition and
 then filled each node with a single Chain of Thought (CoT) completion: one
-linear rationale of 5–8 numbered steps plus a conclusion, where each step
+linear rationale of 5-8 numbered steps plus a conclusion, where each step
 becomes a tracker Sub-Issue. A single completion commits to the first
-reasoning line the model produces — there is no competing candidate to
+reasoning line the model produces - there is no competing candidate to
 compare it against, so a node whose first take misses an edge case, drifts
 out of its scope, or contradicts a predecessor is filled that way anyway.
 
-The owner judged that a small tree search per node — several independent
-candidate fills plus an explicit selection between them — will prompt
+The owner judged that a small tree search per node - several independent
+candidate fills plus an explicit selection between them - will prompt
 better node rationales than one linear chain, and accepted the extra
 completions this costs (see Consequences).
 
@@ -31,7 +31,7 @@ windows (ADR-0006), the step → Sub-Issue mapping, the graph XML, and the
 existing fill retry/degrade/repair semantics all stay unchanged; branches
 must be independent completions so a selector has real candidates to
 score; every successful branch is retained on the node for audit; the
-cutover is clean — no `COT_*` aliases and no `cot|tot` config mode;
+cutover is clean - no `COT_*` aliases and no `cot|tot` config mode;
 backward compatibility is kept only for parsing stored legacy completions
 (the `thinking` / `chain_of_thought` tags).
 
@@ -62,7 +62,7 @@ decomposition (`src/think/prompts.ts`, `src/think/types.ts`,
 
 - **Branches:** each node is filled by `TOT_BRANCHES = 3` branch
   completions under the `TOT_BRANCH` prompts (`buildTotBranchSystemPrompt`
-  / `TOT_BRANCH_SYSTEM_PROMPT`), one per fixed lens — **direct** (the
+  / `TOT_BRANCH_SYSTEM_PROMPT`), one per fixed lens - **direct** (the
   straightforward fill), **robust** (edge cases and failure handling),
   **complete** (fullest coverage of the node's scope). Each branch returns
   the same fill shape and output XML as the old CoT fill (numbered
@@ -96,7 +96,7 @@ decomposition (`src/think/prompts.ts`, `src/think/types.ts`,
   parallelism.
 - **Unchanged contracts:** Graph IDs, node/step windows (ADR-0006), the
   step → Sub-Issue mapping, graph XML, and degrade markers are all
-  unchanged — downstream tracking, rendering, and stored-plan consumers
+  unchanged - downstream tracking, rendering, and stored-plan consumers
   see the same shapes, with `branches` / `selectedBranch` as additive
   node fields.
 - **Auditability:** every node's rejected branches and the selector's

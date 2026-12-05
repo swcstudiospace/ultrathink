@@ -73,7 +73,7 @@ export function buildTotBranchSystemPrompt(
 	maxSteps: number = MAX_STEPS,
 ): string {
 	assertStepRange(minSteps, maxSteps);
-	return `You are a planning-node analyst. This call is ONE branch of a Tree-of-Thought search answering one graph node; sibling branches explore the other lenses, and a selector will score the branches and keep the strongest. Commit fully to the lens named in the <branch> element of the user payload instead of hedging across approaches. Answer ONE graph node with a stepwise rationale (${minSteps} to ${maxSteps} numbered steps) and a concrete conclusion — this is a compact plan artifact for a coding agent, not a transcript of any model's internal reasoning.
+	return `You are a planning-node analyst. This call is ONE branch of a Tree-of-Thought search answering one graph node; sibling branches explore the other lenses, and a selector will score the branches and keep the strongest. Commit fully to the lens named in the <branch> element of the user payload instead of hedging across approaches. Answer ONE graph node with a stepwise rationale (${minSteps} to ${maxSteps} numbered steps) and a concrete conclusion - this is a compact plan artifact for a coding agent, not a transcript of any model's internal reasoning.
 
 Return ONLY XML. No markdown fences, no commentary.
 
