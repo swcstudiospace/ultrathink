@@ -6,9 +6,9 @@ Greptile review is skipped by explicit policy, never silently.
 ## The gate
 
 - The `Ultrathink review` check-run concludes `success` only when the
-  head SHA scores exactly 5/5. Anything else — sub-5 score, reviewer
-  error, exhausted budget, missing secret — concludes `failure` with
-  the reason in the summary.
+  head SHA scores exactly 5/5. A sub-5 score, reviewer error, exhausted
+  budget, or missing secret concludes `failure` with the reason in the
+  summary.
 - Branch protection on `main` (admin only) must list `Ultrathink
   review` as required and must NOT list any Greptile check. Today
   `main` carries no branch protection at all, so this gate is

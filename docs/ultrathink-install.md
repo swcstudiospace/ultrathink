@@ -3,7 +3,7 @@
 Ultrathink review is the repo's Greptile replacement: a GitHub Actions
 workflow (`.github/workflows/ultrathink-review.yml`) that reviews each PR
 with the Muse Ember model under the team's Muse Code subscription and
-posts a strict 0–5 confidence score. There is no separate server to host
+posts a strict 0-5 confidence score. There is no separate server to host
 and no marketplace install: enabling it is adding the workflow file plus
 one secret, then requiring its check in branch protection.
 
