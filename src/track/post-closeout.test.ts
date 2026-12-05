@@ -2,17 +2,12 @@
 // Copyright (C) 2026 SWC Studio
 
 import { describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { DriftEventLog } from "./event-mirror.ts";
 import { freshStore, resumePostCloseout, runPostCloseout, sealDriftDetected, type PostCloseoutStore } from "./post-closeout.ts";
 import { SnapshotBus } from "../workflow/snapshot-bus.ts";
 import { ProtectedPaths } from "../workflow/protected-paths.ts";
 
 const NOW = "2026-12-04T00:00:00.000Z";
-
-function sha256(text: string): string {
-	return createHash("sha256").update(text, "utf8").digest("hex");
-}
 
 function testDeps() {
 	const bus = new SnapshotBus({ now: () => NOW, gate: new ProtectedPaths({ now: () => NOW }) });
@@ -41,8 +36,8 @@ const TRACKING_DRIFT = {
 
 describe("runPostCloseout", () => {
 	test("seals through all stages and emits exactly one snapshot and one mirror batch", async () => {
-		const { bus, mirror, deps } = testDeps();
-		const { store, outcome } = await runPostCloseout(freshStore(), { closeoutId: "c1", tracking: TRACKING_DRIFT, state: [] }, deps);
+		const { deps } = testDeps();
+		const { store } = await runPostCloseout(freshStore(), { closeoutId: "c1", tracking: TRACKING_DRIFT, state: [] }, deps);
 		expect(store.journal.map((e) => ("step" in e ? e.step : e.kind))).toEqual([
 			"freeze",
 			"observe",
