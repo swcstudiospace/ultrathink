@@ -29,10 +29,10 @@ import { isGateEligible, precisionAtThreshold, type CalibrationRecord } from "./
 export const SHAME_INDEX_VERSION = "shame_index.v1" as const;
 
 /** Finding severity on a finding card. */
-export type FindingSeverity = "blocker" | "major" | "minor" | "advisory";
+type FindingSeverity = "blocker" | "major" | "minor" | "advisory";
 
 /** Proof status of a finding card. */
-export type ProofStatus = "supported" | "unproven" | "refuted" | "speculative";
+type ProofStatus = "supported" | "unproven" | "refuted" | "speculative";
 
 /** One finding card as seen by the scorer: severity, proof, optional category. */
 export interface ShameFindingInput {
@@ -47,7 +47,7 @@ export interface ShameFindingInput {
 }
 
 /** Deduction weight per severity. Advisory never deducts. */
-export const SEVERITY_WEIGHTS: Readonly<Record<FindingSeverity, number>> = {
+const SEVERITY_WEIGHTS: Readonly<Record<FindingSeverity, number>> = {
 	blocker: 2.0,
 	major: 0.9,
 	minor: 0.15,
@@ -55,7 +55,7 @@ export const SEVERITY_WEIGHTS: Readonly<Record<FindingSeverity, number>> = {
 };
 
 /** Proof factor per proof status. Speculative is excluded, so its factor is never applied. */
-export const PROOF_FACTORS: Readonly<Record<ProofStatus, number>> = {
+const PROOF_FACTORS: Readonly<Record<ProofStatus, number>> = {
 	supported: 1.0,
 	unproven: 0.5,
 	refuted: 0,
@@ -63,10 +63,10 @@ export const PROOF_FACTORS: Readonly<Record<ProofStatus, number>> = {
 };
 
 /** Base score before deductions. */
-export const SHAME_BASE_SCORE = 5;
+const SHAME_BASE_SCORE = 5;
 
 /** Score ceiling applied by the sycophancy guard (just below the >= 4 claim). */
-export const SYCOPHANCY_CAP = 3.99;
+const SYCOPHANCY_CAP = 3.99;
 
 /** Per-category calibration multiplier; 1.0 until the ledger earns otherwise. */
 export type CalibrationFactor = (category: string | undefined) => number;
@@ -77,7 +77,7 @@ export interface ScoreOptions {
 }
 
 /** One row of the breakdown table: one finding card, its deduction, and why. */
-export interface ShameDeductionLine {
+interface ShameDeductionLine {
 	id: string;
 	severity: FindingSeverity;
 	proof: ProofStatus;
