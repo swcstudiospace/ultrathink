@@ -2,10 +2,11 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * Publication (Phase 171): the canonical score becomes a GitHub check run plus one COMMENT review
- * per round. Conclusions stay advisory (`neutral`, or `action_required` at a handoff) until the
- * Phase 174 promotion; the check is never required yet and a review never approves. Pure planners
- * (check output, inline comments, thread reconciliation) are separated from the API calls so every
- * publish decision is testable without a network.
+ * per round. Conclusions are advisory (`neutral`, or `action_required` at a handoff) by default; a
+ * `merge`-mode deployment (Phase 173, test repo first) passes `advisory: false` so the check the
+ * merge gate consumes tells the truth (`success` only at a canonical 5/5). Pure planners (check
+ * output, inline comments, thread reconciliation) are separated from the API calls so every publish
+ * decision is testable without a network.
  *
  * Idempotency: the check run is adopted by `external_id = job:<jobId>` on retry instead of being
  * duplicated, reviews are looked up by commit + summary marker before creation, and inline threads
@@ -218,6 +219,8 @@ export interface PublisherDeps {
 	github: GitHubClient;
 	/** This App's integration id, when known; check-run adoption also matches on it. */
 	appId?: number;
+	/** Advisory conclusions stay `neutral`; false emits truthful success/failure (merge mode). */
+	advisory?: boolean;
 }
 
 export interface Publisher {
@@ -355,7 +358,7 @@ export function createPublisher(deps: PublisherDeps): Publisher {
 		async publishScored({ job, outcome, diff, checkRunId }) {
 			const token = await publisherToken(job);
 			const { result } = outcome;
-			const check = toCheckRunOutput(result, { advisory: true });
+			const check = toCheckRunOutput(result, { advisory: deps.advisory ?? true });
 			const completedCheckRunId = await completeCheck(
 				job,
 				token,

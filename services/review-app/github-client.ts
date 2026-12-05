@@ -20,11 +20,18 @@ export class GitHubApiError extends Error {
 	}
 }
 
-/** The PR facts ingestion judges. `fork` is derived from head/base repository identity. */
+/** The PR facts ingestion and the merge gate judge. `fork` is derived from head/base identity. */
 export interface GitHubPullRequest {
 	number: number;
+	/** GraphQL node id; empty only for malformed test doubles (GitHub always returns one). */
+	nodeId: string;
 	state: string;
 	draft: boolean;
+	merged: boolean;
+	/** GitHub's mergeability verdict: `null` while GitHub is still computing it. */
+	mergeable: boolean | null;
+	mergeableState: string;
+	autoMergeEnabled: boolean;
 	headSha: string;
 	baseSha: string;
 	baseRef: string;
@@ -68,11 +75,14 @@ export interface ReviewCommentInput {
 	body: string;
 }
 
-interface PullRequestReviewRecord {
+export interface PullRequestReviewRecord {
 	id: number;
 	commitId: string;
 	body: string;
 	userLogin: string;
+	userType?: string;
+	/** APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED, or PENDING. */
+	state: string;
 }
 
 interface ReviewThreadRecord {
@@ -151,6 +161,32 @@ export interface GitHubClient {
 		},
 		token: string,
 	): Promise<{ oid: string }>;
+	/**
+	 * True when a branch rule requires `checkName` (pinned to `integrationId` when given). Reads the
+	 * effective branch rules; a 404 means no rules apply and is therefore false, never a pass.
+	 */
+	branchRequiresCheck(
+		ownerRepo: string,
+		branch: string,
+		checkName: string,
+		integrationId: number | undefined,
+		token: string,
+	): Promise<boolean>;
+	/** Arms GitHub auto-merge; GitHub re-evaluates every required check at merge time. */
+	enableAutoMerge(
+		prNodeId: string,
+		mergeMethod: "MERGE" | "SQUASH" | "REBASE",
+		token: string,
+	): Promise<void>;
+	/** Disarms GitHub auto-merge (used before any further work once a head moves). */
+	disableAutoMerge(prNodeId: string, token: string): Promise<void>;
+	/** Direct merge fallback; GitHub refuses when the PR head is no longer `sha`. */
+	mergePullRequest(
+		ownerRepo: string,
+		prNumber: number,
+		input: { sha: string; mergeMethod: "MERGE" | "SQUASH" | "REBASE" },
+		token: string,
+	): Promise<{ sha: string }>;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -189,8 +225,13 @@ function toPullRequest(value: unknown): GitHubPullRequest {
 		: [];
 	return {
 		number,
+		nodeId: typeof pr.node_id === "string" ? pr.node_id : "",
 		state: typeof pr.state === "string" ? pr.state : "",
 		draft: pr.draft === true,
+		merged: pr.merged === true || typeof pr.merged_at === "string",
+		mergeable: typeof pr.mergeable === "boolean" ? pr.mergeable : null,
+		mergeableState: typeof pr.mergeable_state === "string" ? pr.mergeable_state : "",
+		autoMergeEnabled: asRecord(pr.auto_merge) !== undefined,
 		headSha,
 		baseSha,
 		baseRef: typeof base?.ref === "string" ? base.ref : "",
@@ -481,6 +522,8 @@ export function createGitHubClient(
 								commitId: typeof review.commit_id === "string" ? review.commit_id : "",
 								body: typeof review.body === "string" ? review.body : "",
 								userLogin: typeof user?.login === "string" ? user.login : "",
+								...(typeof user?.type === "string" ? { userType: user.type } : {}),
+								state: typeof review.state === "string" ? review.state : "",
 							},
 						]
 					: [];
@@ -512,6 +555,8 @@ export function createGitHubClient(
 				commitId: typeof review.commit_id === "string" ? review.commit_id : input.commitId,
 				body: typeof review.body === "string" ? review.body : input.body,
 				userLogin: typeof user?.login === "string" ? user.login : "",
+				...(typeof user?.type === "string" ? { userType: user.type } : {}),
+				state: typeof review.state === "string" ? review.state : "COMMENTED",
 			};
 		},
 		async listReviewThreads(ownerRepo, prNumber, token) {
@@ -612,6 +657,80 @@ export function createGitHubClient(
 				throw new GitHubApiError("createCommitOnBranch response has no commit oid", 422);
 			}
 			return { oid: commit.oid };
+		},
+		async branchRequiresCheck(ownerRepo, branch, checkName, integrationId, token) {
+			let value: unknown;
+			try {
+				value = (
+					await requestRaw(
+						`${repoPath(ownerRepo)}/rules/branches/${encodeURIComponent(branch)}`,
+						token,
+					)
+				).value;
+			} catch (error) {
+				if (error instanceof GitHubApiError && error.status === 404) return false;
+				throw error;
+			}
+			if (!Array.isArray(value)) {
+				throw new GitHubApiError("branch rules response is malformed", 0);
+			}
+			for (const item of value) {
+				const rule = asRecord(item);
+				if (rule?.type !== "required_status_checks") continue;
+				const parameters = asRecord(rule.parameters);
+				const checks = Array.isArray(parameters?.required_status_checks)
+					? parameters.required_status_checks
+					: [];
+				for (const candidate of checks) {
+					const check = asRecord(candidate);
+					if (check?.context !== checkName) continue;
+					if (integrationId === undefined || check.integration_id === integrationId) return true;
+				}
+			}
+			return false;
+		},
+		async enableAutoMerge(prNodeId, mergeMethod, token) {
+			const data = await graphql(
+				`mutation($pullRequestId: ID!, $mergeMethod: PullRequestMergeMethod!) {
+					enablePullRequestAutoMerge(input: { pullRequestId: $pullRequestId, mergeMethod: $mergeMethod }) {
+						pullRequest { id }
+					}
+				}`,
+				{ pullRequestId: prNodeId, mergeMethod },
+				token,
+			);
+			const enabled = asRecord(data.enablePullRequestAutoMerge);
+			const pullRequest = enabled ? asRecord(enabled.pullRequest) : undefined;
+			if (typeof pullRequest?.id !== "string") {
+				throw new GitHubApiError("enablePullRequestAutoMerge response has no pull request", 422);
+			}
+		},
+		async disableAutoMerge(prNodeId, token) {
+			const data = await graphql(
+				`mutation($pullRequestId: ID!) {
+					disablePullRequestAutoMerge(input: { pullRequestId: $pullRequestId }) {
+						pullRequest { id }
+					}
+				}`,
+				{ pullRequestId: prNodeId },
+				token,
+			);
+			const disabled = asRecord(data.disablePullRequestAutoMerge);
+			const pullRequest = disabled ? asRecord(disabled.pullRequest) : undefined;
+			if (typeof pullRequest?.id !== "string") {
+				throw new GitHubApiError("disablePullRequestAutoMerge response has no pull request", 422);
+			}
+		},
+		async mergePullRequest(ownerRepo, prNumber, input, token) {
+			const { value } = await request(`${repoPath(ownerRepo)}/pulls/${prNumber}/merge`, token, {
+				method: "PUT",
+				body: { sha: input.sha, merge_method: input.mergeMethod.toLowerCase() },
+			});
+			const merged = asRecord(value);
+			if (merged?.merged !== true || typeof merged.sha !== "string") {
+				throw new GitHubApiError("merge pull request was not merged", 422);
+			}
+			return { sha: merged.sha };
 		},
 	};
 }

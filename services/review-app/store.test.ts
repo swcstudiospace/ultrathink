@@ -184,4 +184,45 @@ describe("review store", () => {
 			s.close();
 		}
 	});
+
+	test("gate-ready claims fence merger transitions by lease owner", () => {
+		const s = store();
+		try {
+			const { jobId } = s.recordDelivery(delivery());
+			s.transitionJob(jobId as string, "gate_ready", {
+				now: 1500,
+				eventKind: "review.completed",
+				eventDetail: "score 5.00",
+			});
+			const claimed = s.claimGateReadyJob("merge-main", 1000, 2000);
+			expect(claimed).toMatchObject({ id: jobId, state: "leased", leaseOwner: "merge-main" });
+			expect(
+				s.transitionJobIf(
+					jobId as string,
+					{ state: "leased", leaseOwner: "other-owner" },
+					"merging",
+					{ now: 2100, eventKind: "merge.automerge_armed", eventDetail: "method SQUASH" },
+				),
+			).toBe(false);
+			expect(s.getJob(jobId as string)?.state).toBe("leased");
+			expect(
+				s.transitionJobIf(
+					jobId as string,
+					{ state: "leased", leaseOwner: "merge-main" },
+					"merging",
+					{ now: 2200, eventKind: "merge.automerge_armed", eventDetail: "method SQUASH" },
+				),
+			).toBe(true);
+			expect(s.listJobsByState("merging").map((job) => job.id)).toEqual([jobId as string]);
+			expect(
+				s.transitionJobIf(jobId as string, { state: "leased" }, "merged", {
+					now: 2300,
+					eventKind: "merge.completed",
+					eventDetail: "merged",
+				}),
+			).toBe(false);
+		} finally {
+			s.close();
+		}
+	});
 });
