@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * `bin/ultrathink review show <sha> | list [--json]`: read-only access to the
- * review artifact store (src/review/artifact-store.ts). `show` prints one
+ * `bin/ultrathink review show <sha> | list [--json] | metrics [--json]`:
+ * read-only access to the review artifact store (src/review/artifact-store.ts)
+ * and harvested quality metrics (src/review/routing.ts). `show` prints one
  * artifact as pretty JSON; `list` shows recent reviews with score, confidence
- * and verdict, newest first. Reads only; never writes.
+ * and verdict, newest first; `metrics` prints repo-level harvested-truth
+ * metrics and refuses per-author rankings. Reads only; never writes.
  */
 import { listArtifacts, readArtifact, reviewsDir } from "./artifact-store.ts";
+import { runMetricsCommand } from "./routing.ts";
 
 export interface ReviewCommandDeps {
 	cwd: string;
 }
 
-const USAGE = "Usage: ultrathink review show <sha> | ultrathink review list [--json]";
+const USAGE =
+	"Usage: ultrathink review show <sha> | ultrathink review list [--json] | ultrathink review metrics [--json]";
 const SHA_RE = /^[0-9a-f]{7,64}$/i;
 
 function show(argv: readonly string[], cwd: string): { code: number; text: string } {
@@ -48,5 +52,6 @@ export async function runReviewCommand(
 	const [verb, ...rest] = argv;
 	if (verb === "show") return show(rest, deps.cwd);
 	if (verb === "list") return list(rest, deps.cwd);
+	if (verb === "metrics") return runMetricsCommand(rest, { cwd: deps.cwd });
 	return { code: 2, text: USAGE };
 }
