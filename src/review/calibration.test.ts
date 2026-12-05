@@ -9,6 +9,7 @@ import {
 	expectedCalibrationError,
 	gateMode,
 	isGateEligible,
+	isGateEligibleRecord,
 	parseReviewLabelArgs,
 	precisionAtThreshold,
 	readLedger,
@@ -116,6 +117,45 @@ describe("gate eligibility", () => {
 		expect(eligibility(ledger).labelledSamples).toBe(0);
 		expect(isGateEligible(ledger)).toBe(false);
 	});
+
+	test("self-labels and fix-loop auto-labels never count toward eligibility", () => {
+		const base = record(0.9, "accepted");
+		expect(isGateEligibleRecord(base)).toBe(true);
+		expect(isGateEligibleRecord({ ...base, labelKind: "auto", outcome: "patched" })).toBe(false);
+		expect(
+			isGateEligibleRecord({
+				...base,
+				labelledBy: "OctoCat",
+				prAuthor: "octocat",
+				labelKind: "human",
+			}),
+		).toBe(false);
+		expect(
+			isGateEligibleRecord({
+				...base,
+				labelledBy: "reviewer",
+				prAuthor: "octocat",
+				labelKind: "human",
+			}),
+		).toBe(true);
+		const selfLabelled = Array.from({ length: 25 }, () => ({
+			...record(0.9, "accepted"),
+			labelledBy: "author",
+			prAuthor: "author",
+		}));
+		expect(eligibility(selfLabelled).labelledSamples).toBe(0);
+		expect(isGateEligible(selfLabelled)).toBe(false);
+		const eligible = eligibleLedger();
+		const polluted = [
+			...eligible,
+			...Array.from({ length: 10 }, () => ({
+				...record(0.9, "rejected"),
+				labelKind: "auto" as const,
+			})),
+		];
+		expect(eligibility(polluted).labelledSamples).toBe(20);
+		expect(isGateEligible(polluted)).toBe(true);
+	});
 });
 
 describe("merge gate", () => {
@@ -156,6 +196,32 @@ describe("human-label path", () => {
 		});
 	});
 
+	test("parses per-finding label flags and rejects unknown flags", () => {
+		expect(
+			parseReviewLabelArgs([
+				"abc1234",
+				"patched",
+				"--finding",
+				"F1",
+				"--category",
+				"security",
+				"--by",
+				"reviewer",
+				"--author",
+				"octocat",
+			]),
+		).toEqual({
+			headSha: "abc1234",
+			outcome: "patched",
+			findingId: "F1",
+			category: "security",
+			labelledBy: "reviewer",
+			prAuthor: "octocat",
+		});
+		expect(parseReviewLabelArgs(["abc1234", "accepted", "--bogus", "x"])).toHaveProperty("error");
+		expect(parseReviewLabelArgs(["abc1234", "accepted", "--finding"])).toHaveProperty("error");
+	});
+
 	test("rejects missing arguments, bad shas, and unknown outcomes", () => {
 		expect(parseReviewLabelArgs([])).toHaveProperty("error");
 		expect(parseReviewLabelArgs(["xyz", "accepted"])).toHaveProperty("error");
@@ -173,6 +239,22 @@ describe("human-label path", () => {
 		expect(grown.endsWith("\n")).toBe(true);
 
 		expect(() => appendLabel(grown, { ...first, outcome: "rejected" })).toThrow(/append-only/);
+	});
+
+	test("appendLabel is append-only per finding, and a legacy whole-head label blocks the head", () => {
+		const first = { ...record(0.9, "accepted"), findingId: "F1" };
+		const second = { ...first, findingId: "F2", outcome: "rejected" as const };
+		const grown = appendLabel(appendLabel("", first), second);
+		expect(readLedger(grown).map((r) => r.findingId)).toEqual(["F1", "F2"]);
+		expect(() => appendLabel(grown, { ...first, outcome: "rejected" })).toThrow(/append-only/);
+		const legacy = appendLabel("", record(0.9, "accepted"));
+		expect(() =>
+			appendLabel(legacy, {
+				...record(0.9, "accepted"),
+				headSha: readLedger(legacy)[0]!.headSha,
+				findingId: "F1",
+			}),
+		).toThrow(/append-only/);
 	});
 
 	test("appendLabel writes label-only records a later prediction can join", () => {

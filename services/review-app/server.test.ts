@@ -16,7 +16,7 @@ function app() {
 		ULTRATHINK_REVIEW_STATE_DIR: dir,
 		ULTRATHINK_REVIEW_MANIFEST_PATH: join(dir, "manifest.json"),
 	});
-	return { app: createReviewApp({ config, store }), store };
+	return { app: createReviewApp({ config, store }), store, dir };
 }
 
 describe("review app routes", () => {
@@ -36,6 +36,48 @@ describe("review app routes", () => {
 			reviewApp.close();
 		}
 		expect(store.counts).toBeDefined();
+	});
+
+	test("metrics surface quality, weekly window, and calibration from state files", async () => {
+		const { app: reviewApp, dir } = app();
+		try {
+			const recent = {
+				headSha: "a".repeat(40),
+				at: new Date().toISOString(),
+				category: "auth",
+				outcome: "accepted",
+				shame: 80,
+			};
+			const old = { ...recent, headSha: "b".repeat(40), at: "2020-01-01T00:00:00.000Z" };
+			writeFileSync(
+				join(dir, "review-metrics.jsonl"),
+				`${JSON.stringify(recent)}\n${JSON.stringify(old)}\n`,
+			);
+			writeFileSync(
+				join(dir, "review-calibration.jsonl"),
+				`${JSON.stringify({
+					headSha: "abc1234",
+					predictedConfidence: 0.9,
+					outcome: "accepted",
+					source: "muse",
+					model: "muse",
+				})}\n`,
+			);
+			const response = await reviewApp.fetch(new Request("http://127.0.0.1:8796/metrics"));
+			expect(response.status).toBe(200);
+			expect(await response.json()).toMatchObject({
+				status: "ok",
+				quality: { sampleCount: 2 },
+				weekly: { sampleCount: 1 },
+				calibration: { labelledSamples: 1, eligible: false },
+			});
+			const weekly = await reviewApp.fetch(new Request("http://127.0.0.1:8796/metrics/weekly"));
+			expect(weekly.status).toBe(200);
+			expect(weekly.headers.get("content-type")).toContain("text/plain");
+			expect(await weekly.text()).toContain("review metrics (1 harvested sample(s))");
+		} finally {
+			reviewApp.close();
+		}
 	});
 
 	test("only the enumerated routes answer; everything else is 404", async () => {
