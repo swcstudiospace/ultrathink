@@ -36,6 +36,7 @@ import {
 } from "../workflow/phase-loop.ts";
 import { assessDecisionJson, assessDone } from "./assess.ts";
 import { CLAUDE_REVIEW_TIMEOUT_MS, reviewWithClaude, usesClaudeReviewer } from "./claude-review.ts";
+import { MUSE_REVIEW_TIMEOUT_MS, reviewWithMuse, usesMuseReviewer } from "./muse-review.ts";
 import {
 	reviewWithCodeRabbit,
 	usesCodeRabbitReviewer,
@@ -69,6 +70,8 @@ export interface ShipDeps {
 	now: () => number;
 	github: (cwd: string) => Github;
 	review: typeof runReview;
+	/** Muse reviewer for `ship.reviewer: "muse"`; defaults to `reviewWithMuse`. Tests inject a fake (no Muse binary). */
+	museReview?: typeof reviewWithMuse;
 	assess: typeof assessDone;
 	signals: typeof collectSignals;
 	diff: typeof gatherDiff;
@@ -321,8 +324,8 @@ export interface PrPreflight {
 
 /**
  * The preflight `stepPr` runs immediately before PR creation: the effective reviewer from `ShipConfig.reviewer`, its
- * credential status from the credential store (Greptile's provider credential, CodeRabbit's API key; Claude and none
- * need no credential), and one `reviewThreads` scan for the PR with the provider matching the reviewer. A PR that does
+ * credential status from the credential store (Greptile's provider credential, CodeRabbit's API key; Claude, Muse
+ * and none need no credential), and one `reviewThreads` scan for the PR with the provider matching the reviewer. A PR that does
  * not exist yet has no threads to scan, so a creation is "pending" there and never fails for it. Warn-only by default:
  * the caller reports this and creates anyway; only `--strict-preflight` refuses on `!ok`.
  */
@@ -650,31 +653,41 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 					timeoutMs: CLAUDE_REVIEW_TIMEOUT_MS,
 					now: deps.now,
 				})
-			: usesCodeRabbitReviewer(deps.config)
-				? await reviewWithCodeRabbit({
-						headSha: status.headSha,
-						reviewThreads: () =>
-							github.reviewThreads(pr.number, {
-								deadlineMs: threadDeadline,
-								now: deps.now,
-								provider: "coderabbit",
-							}),
-						now: deps.now,
-					})
-				: await deps.review({
-						config: deps.config,
-						client: deps.greptile(),
+			: usesMuseReviewer(deps.config)
+				? await (deps.museReview ?? reviewWithMuse)({
 						run: deps.run,
 						cwd,
 						repo,
-						base: pr.base,
 						prNumber: pr.number,
 						headSha: status.headSha,
-						reviewThreads: () =>
-							github.reviewThreads(pr.number, { deadlineMs: threadDeadline, now: deps.now }),
-						staleReviewIds,
-						...(restart ? { restart: true } : {}),
-					});
+						timeoutMs: MUSE_REVIEW_TIMEOUT_MS,
+						now: deps.now,
+					})
+				: usesCodeRabbitReviewer(deps.config)
+					? await reviewWithCodeRabbit({
+							headSha: status.headSha,
+							reviewThreads: () =>
+								github.reviewThreads(pr.number, {
+									deadlineMs: threadDeadline,
+									now: deps.now,
+									provider: "coderabbit",
+								}),
+							now: deps.now,
+						})
+					: await deps.review({
+							config: deps.config,
+							client: deps.greptile(),
+							run: deps.run,
+							cwd,
+							repo,
+							base: pr.base,
+							prNumber: pr.number,
+							headSha: status.headSha,
+							reviewThreads: () =>
+								github.reviewThreads(pr.number, { deadlineMs: threadDeadline, now: deps.now }),
+							staleReviewIds,
+							...(restart ? { restart: true } : {}),
+						});
 	if (reusedRound && result.source === "pr") {
 		// Threads resolved since the round (non-actionable findings) close without a new commit. A failed refresh must not
 		// fall back to the stored snapshot: a finding posted since then would be missed, so report not ready and persist nothing.
@@ -887,6 +900,8 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 		status: result.status,
 		score: result.score,
 		comments: result.comments,
+		...(result.confidence !== undefined ? { confidence: result.confidence } : {}),
+		...(result.model !== undefined ? { model: result.model } : {}),
 		gate,
 		round: rounds.length,
 		failedRounds,
@@ -2003,6 +2018,7 @@ async function main(): Promise<number> {
 		now: Date.now,
 		github: (dir) => createGithub({ cwd: dir, run: defaultRun }),
 		review: runReview,
+		museReview: reviewWithMuse,
 		assess: assessDone,
 		signals: collectSignals,
 		diff: gatherDiff,
