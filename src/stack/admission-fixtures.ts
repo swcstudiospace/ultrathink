@@ -9,12 +9,12 @@
 import type { RealmProbe } from "./realm.ts";
 
 export const T0 = Date.UTC(2026, 9, 28, 12, 0, 0);
-export const PROBED_AT = new Date(T0).toISOString();
-export const TRANSITION_AT = "2026-10-28T11:59:00.000Z";
+const PROBED_AT = new Date(T0).toISOString();
+const TRANSITION_AT = "2026-10-28T11:59:00.000Z";
 export const CANARY = "sk-or-v1-CANARYCANARYCANARY1234";
 export const CANARY_URL = "https://canary.invalid/CANARYANDA5678";
 
-export type PresentProbe = Extract<RealmProbe, { kind: "present" }>;
+type PresentProbe = Extract<RealmProbe, { kind: "present" }>;
 
 function present(over: Partial<PresentProbe>): PresentProbe {
 	return {
