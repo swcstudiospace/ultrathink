@@ -96,22 +96,22 @@ export function expectedCalibrationError(
 	const labelled = labelledRecords(ledger);
 	if (labelled.length === 0) return 0;
 	const binCount = Math.max(1, Math.floor(bins));
-	const sums = new Array<{ confidence: number; positive: number; count: number }>(binCount).fill(
-		0,
-	).map(() => ({ confidence: 0, positive: 0, count: 0 }));
+	const sums = Array.from({ length: binCount }, () => ({ confidence: 0, positive: 0, count: 0 }));
 	for (const record of labelled) {
 		const bin = Math.min(
 			binCount - 1,
 			Math.floor(Math.max(0, Math.min(1, record.predictedConfidence)) * binCount),
 		);
-		sums[bin].confidence += record.predictedConfidence;
-		sums[bin].positive += isPositive(record) ? 1 : 0;
-		sums[bin].count += 1;
+		sums[bin]!.confidence += record.predictedConfidence;
+		sums[bin]!.positive += isPositive(record) ? 1 : 0;
+		sums[bin]!.count += 1;
 	}
 	let error = 0;
 	for (const bin of sums) {
 		if (bin.count === 0) continue;
-		error += (bin.count / labelled.length) * Math.abs(bin.confidence / bin.count - bin.positive / bin.count);
+		error +=
+			(bin.count / labelled.length) *
+			Math.abs(bin.confidence / bin.count - bin.positive / bin.count);
 	}
 	return error;
 }
@@ -247,7 +247,7 @@ export function readLedger(text: string): CalibrationRecord[] {
 	const records: CalibrationRecord[] = [];
 	const lines = text.split("\n");
 	for (let i = 0; i < lines.length; i++) {
-		const line = lines[i].trim();
+		const line = lines[i]!.trim();
 		if (!line) continue;
 		try {
 			records.push(JSON.parse(line) as CalibrationRecord);

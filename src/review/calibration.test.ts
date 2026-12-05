@@ -38,7 +38,12 @@ function eligibleLedger(): CalibrationRecord[] {
 
 describe("metrics", () => {
 	test("precision at threshold counts accepted and patched as positive", () => {
-		const ledger = [record(0.9, "accepted"), record(0.9, "patched"), record(0.9, "rejected"), record(0.4, "accepted")];
+		const ledger = [
+			record(0.9, "accepted"),
+			record(0.9, "patched"),
+			record(0.9, "rejected"),
+			record(0.4, "accepted"),
+		];
 		expect(precisionAtThreshold(ledger, 0.8)).toBeCloseTo(2 / 3);
 	});
 
@@ -180,7 +185,7 @@ describe("human-label path", () => {
 		});
 		const ledger = readLedger(labelled);
 		expect(ledger).toHaveLength(1);
-		expect(ledger[0].outcome).toBe("patched");
+		expect(ledger[0]!.outcome).toBe("patched");
 		expect(eligibility(ledger).labelledSamples).toBe(0);
 	});
 
