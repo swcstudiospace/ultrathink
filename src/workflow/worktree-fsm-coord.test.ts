@@ -425,7 +425,14 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 		const b = scratchWorktree();
 		const reg = scratchRegistry();
 		try {
-			const base = { registryPath: reg.path, staleMs: 400, heartbeatMs: 50 };
+			// Injected logical clock: staleness is judged against a clock that
+			// only advances when this test advances it, so a CI event-loop stall
+			// cannot make a live guard look stale. The heartbeat interval and
+			// sleeps stay real, so the beat must still land after each advance
+			// or the rival reclaims.
+			let now = 1_000_000;
+			const clock = () => now;
+			const base = { registryPath: reg.path, staleMs: 400, heartbeatMs: 50, now: clock };
 			const done = withFsmOwnership(
 				{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
 				async () => {
@@ -437,6 +444,7 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			const attempts: string[] = [];
 			// 2_400ms of rival pressure while the owner is busy (>5x staleMs total hold).
 			for (let elapsed = 0; elapsed < 2_400; elapsed += 200) {
+				now += 200;
 				await sleep(200);
 				attempts.push(
 					registerSession(
@@ -466,10 +474,19 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			}
 			expect(attempts.length).toBeGreaterThan(0);
 			expect(attempts.every((status) => status === "parked")).toBe(true);
-			// The guard beat stayed fresh the whole hold: no stale reclaim window opened.
+			// The guard beat stayed fresh the whole hold: no stale reclaim window
+			// opened. Beats are stamped with the injected logical clock
+			// (`beatWorktreeLock` uses `opts.now`), but each beat lands on a real
+			// interval whose granularity varies by runtime, so an absolute delta
+			// between the logical clock and the last beat is timing-dependent.
+			// Freshness is proven by the production liveness predicate instead:
+			// a rival elect probe still parks against the live guard.
 			const guard = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8"));
 			expect(guard.owner).toBe("owner-a");
-			expect(Date.now() - guard.lastBeat).toBeLessThan(400);
+			const probe = electFsmOwner("run-1", { ...base, worktreeDir: b.dir, owner: "owner-b" });
+			expect(probe.status).toBe("parked");
+			if (probe.status !== "parked") throw new Error("unreachable");
+			expect(probe.holder.owner).toBe("owner-a");
 			const finished = await done;
 			expect(finished.status).toBe("completed");
 			// After release the slot is free for the next owner.
