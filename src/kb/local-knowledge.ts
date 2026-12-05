@@ -272,7 +272,7 @@ export function buildDigest(input: {
 }
 
 /** Provenance recorded by `bin/ultrathink-kb sync` in kb-state.json at the KB root. */
-export interface KbState {
+interface KbState {
 	repo?: string;
 	branch?: string;
 	headSha?: string;

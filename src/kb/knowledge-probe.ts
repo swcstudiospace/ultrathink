@@ -7,7 +7,7 @@
  */
 
 /** `used`: a digest was built; `none`: nothing matched or nothing to read; `off`: the gate is absent; `error`: the lookup failed. */
-export type KnowledgeOutcome = "used" | "none" | "off" | "error";
+type KnowledgeOutcome = "used" | "none" | "off" | "error";
 
 /** Why a lookup did not produce a digest. Closed: add a value here, never a free-form string. */
 const KNOWLEDGE_REASONS = [

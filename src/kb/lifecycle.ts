@@ -93,8 +93,8 @@ export class KbPathError extends Error {
 	}
 }
 
-export const KB_STATE_FILE = "kb-state.json";
-export const KB_INDEX_FILE = "index.md";
+const KB_STATE_FILE = "kb-state.json";
+const KB_INDEX_FILE = "index.md";
 export const DEFAULT_KB_BASE_URL = "http://localhost:5265";
 
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
