@@ -186,6 +186,32 @@ describe("env checks", () => {
 			expect(probed).toEqual(["python3"]);
 		});
 
+		test("muse is ok when the knowledge base is on and the binary is on PATH, and is never started", () => {
+			userConfig({ hitl: { knowledgeBase: true } });
+			installed = ["git", "gh", "python3", "muse"];
+			expect(byId(checkRuntime(deps), "runtime.muse")).toMatchObject({
+				level: "ok",
+				title: "muse CLI present for local KB generation (Muse subscription)",
+			});
+			expect(probed).not.toContain("muse");
+		});
+
+		test("a missing muse is a warning when the knowledge base is on: synced reads work, generation fails", () => {
+			userConfig({ hitl: { knowledgeBase: true } });
+			expect(byId(checkRuntime(deps), "runtime.muse")).toMatchObject({
+				level: "warn",
+				title: "muse CLI not found on PATH, but hitl.knowledgeBase is on",
+				detail: expect.stringContaining("already-synced KB keep working"),
+				fix: "Install Muse and run `muse login`.",
+			});
+		});
+
+		test("no muse finding at all while the knowledge base is off, even with no binary", () => {
+			expect(checkRuntime(deps).some((finding) => finding.id === "runtime.muse")).toBe(false);
+			userConfig({ hitl: { knowledgeBase: false } });
+			expect(checkRuntime(deps).some((finding) => finding.id === "runtime.muse")).toBe(false);
+		});
+
 		test("the host follows ULTRATHINK_HOST", () => {
 			setEnv({ ULTRATHINK_HOST: "omp" });
 			expect(byId(checkRuntime(deps), "runtime.host").title).toBe("Detected host: omp");
