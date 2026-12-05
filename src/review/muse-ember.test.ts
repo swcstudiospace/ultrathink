@@ -5,12 +5,15 @@ import {
 	MAX_EMBER_DIFF_BYTES,
 	buildEmberReviewPrompt,
 	buildEmberSystemPrompt,
+	buildEmberSystemPromptV2,
 	buildEmberUserPrompt,
 	emberReviewNonce,
 	fenceEmberDiff,
 	normalizeEmberScore,
 	parseEmberReview,
+	parseEmberReviewV2,
 	runEmberReview,
+	runEmberReviewV2,
 } from "./muse-ember.ts";
 import type { MuseCompleter } from "../muse/complete.ts";
 
@@ -250,5 +253,86 @@ describe("runEmberReview", () => {
 		const output = await runEmberReview({ diff: hostile, headSha: "abc123", completer });
 		expect(output.score).toBe(3);
 		expect(output.comments).toEqual(["bug"]);
+	});
+});
+
+describe("Ember envelope v2", () => {
+	function card(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+		return {
+			id: "F1",
+			claim: "unchecked input reaches the sink",
+			file: "src/x.ts",
+			lines: [3, 3],
+			snippet: "sink(req.body);",
+			category: "security",
+			impact: "high",
+			evidence_type: "llm_assertion",
+			speculative: false,
+			confidence: 0.9,
+			...overrides,
+		};
+	}
+
+	function envelope(overrides: Record<string, unknown> = {}): string {
+		return JSON.stringify({
+			headSha: "abc123",
+			claimedScore: 3,
+			confidence: 0.8,
+			findings: [card()],
+			blockingQuestions: [],
+			model: "muse-spark-1.3-contributor",
+			...overrides,
+		});
+	}
+
+	test("a good v2 reply parses to claim, cards, and blocking questions", () => {
+		const parsed = parseEmberReviewV2(envelope(), INPUT);
+		expect(parsed.ok).toBe(true);
+		if (!parsed.ok) return;
+		expect(parsed.output.claimedScore).toBe(3);
+		expect(parsed.output.confidence).toBe(0.8);
+		expect(parsed.output.findings).toHaveLength(1);
+		expect(parsed.output.findings[0]?.claim).toBe("unchecked input reaches the sink");
+		expect(parsed.output.findings[0]?.severity).toBe("high");
+		expect(parsed.output.speculative).toHaveLength(0);
+		expect(parsed.output.headSha).toBe("abc123");
+	});
+
+	test("claimed 5 may carry speculative cards but no scored card", () => {
+		const speculativeOnly = parseEmberReviewV2(
+			envelope({ claimedScore: 5, findings: [card({ speculative: true })] }),
+			INPUT,
+		);
+		expect(speculativeOnly.ok).toBe(true);
+		if (speculativeOnly.ok) expect(speculativeOnly.output.speculative).toHaveLength(1);
+		expect(parseEmberReviewV2(envelope({ claimedScore: 5 }), INPUT).ok).toBe(false);
+		expect(parseEmberReviewV2(envelope({ claimedScore: 4, findings: [] }), INPUT).ok).toBe(false);
+	});
+
+	test("headSha is mandatory in v2 and must match the reviewed commit", () => {
+		const missing = parseEmberReviewV2(
+			JSON.stringify({ claimedScore: 5, confidence: 0.9, findings: [], blockingQuestions: [] }),
+			INPUT,
+		);
+		expect(missing.ok).toBe(false);
+		if (!missing.ok) expect(missing.error).toContain("headSha");
+		expect(parseEmberReviewV2(envelope({ headSha: "def456" }), INPUT).ok).toBe(false);
+	});
+
+	test("unknown keys and malformed cards or questions are rejected", () => {
+		expect(parseEmberReviewV2(envelope({ comments: [] }), INPUT).ok).toBe(false);
+		const badCard = parseEmberReviewV2(envelope({ findings: [card({ claim: "" })] }), INPUT);
+		expect(badCard.ok).toBe(false);
+		if (!badCard.ok) expect(badCard.error).toContain("claim");
+		expect(parseEmberReviewV2(envelope({ blockingQuestions: ["  "] }), INPUT).ok).toBe(false);
+	});
+
+	test("runEmberReviewV2 sends the card schema and returns the parsed claim", async () => {
+		const { completer, calls } = fakeCompleter(envelope({ blockingQuestions: ["Ship it?"] }));
+		const output = await runEmberReviewV2({ diff: DIFF, headSha: "abc123", completer });
+		expect(output.claimedScore).toBe(3);
+		expect(output.blockingQuestions).toEqual(["Ship it?"]);
+		expect(calls[0]?.system).toContain("Do not include severity or snippet_hash");
+		expect(buildEmberSystemPromptV2()).toContain("claimedScore");
 	});
 });

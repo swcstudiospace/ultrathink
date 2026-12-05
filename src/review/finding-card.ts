@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Finding cards with snippet evidence (Phase 163): every review finding is a
- * structured, hash-verified card - file, lines, exact snippet, snippet hash,
- * and impact. A card whose snippet hash does not recompute never reaches a
- * verdict: `verifyFindingCard` invalidates it.
+ * Finding cards with snippet evidence (Phase 163; canonical fields Phase 167): every review finding is a
+ * structured, hash-verified card - claim, file, lines, exact snippet, snippet hash, impact, optional
+ * witness and optional per-finding confidence. A card whose snippet hash does not recompute never
+ * reaches a verdict: `verifyFindingCard` invalidates it. `groundFindingCard` is the stronger check:
+ * the snippet must equal the checked-out file lines at the reviewed head.
  *
  * Severity is never a freeform string from the model: it is derived from
  * (category, impact, proof) through the typed policy table below. Proof is
@@ -14,8 +15,8 @@
  * never enter score math.
  *
  * `parseFindingCards` extends the Phase 158 strict-parser tradition: unknown
- * keys are rejected, empty impact is rejected, a missing snippet is rejected,
- * and no value is ever invented to fill a gap.
+ * keys are rejected, an empty claim or impact is rejected, a missing snippet
+ * is rejected, and no value is ever invented to fill a gap.
  */
 import { createHash } from "node:crypto";
 
@@ -41,9 +42,13 @@ export type ImpactLevel = (typeof IMPACT_LEVELS)[number];
 const EVIDENCE_TYPES = ["static", "test", "llm_assertion"] as const;
 export type EvidenceType = (typeof EVIDENCE_TYPES)[number];
 
-/** One review finding: citation + exact snippet + hash + impact, severity derived by policy. */
+/** A witness the prover can re-execute: a test file to re-run, or a type obligation to re-check. */
+type FindingWitness = { kind: "test"; file: string } | { kind: "type"; file?: string };
+
+/** One review finding: claim + citation + exact snippet + hash + impact, severity derived by policy. */
 export interface FindingCard {
 	id: string;
+	claim: string;
 	file: string;
 	lines: [number, number];
 	snippet: string;
@@ -53,6 +58,8 @@ export interface FindingCard {
 	impact: ImpactLevel;
 	evidence_type: EvidenceType;
 	speculative: boolean;
+	witness?: FindingWitness;
+	confidence?: number;
 }
 
 /**
@@ -106,6 +113,17 @@ export function snippetHash(file: string, lines: [number, number], snippet: stri
 		.digest("hex");
 }
 
+/**
+ * Stable identity across rounds: sha256 over file, category and the whitespace-normalized snippet.
+ * Lines are excluded so the same finding keeps its key when surrounding code moves it up or down.
+ */
+export function stableFindingKey(card: Pick<FindingCard, "file" | "category" | "snippet">): string {
+	const normalizedSnippet = card.snippet.trim().replace(/\s+/g, " ");
+	return createHash("sha256")
+		.update([card.file, card.category, normalizedSnippet].join("\n"), "utf8")
+		.digest("hex");
+}
+
 /** Outcome of verifying a card; a bad hash or any structural violation invalidates it. */
 export type CardVerification = { ok: true } | { ok: false; error: string };
 
@@ -138,6 +156,45 @@ function isValidLines(value: unknown): value is [number, number] {
 	);
 }
 
+type WitnessParse = { ok: true; witness?: FindingWitness } | { ok: false; error: string };
+
+function parseFindingWitness(value: unknown): WitnessParse {
+	if (value === undefined) return { ok: true };
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return { ok: false, error: "witness is not a JSON object" };
+	}
+	const record = value as Record<string, unknown>;
+	const unknownKey = Object.keys(record).find((key) => key !== "kind" && key !== "file");
+	if (unknownKey !== undefined)
+		return { ok: false, error: `witness has unknown key "${unknownKey}"` };
+	if (record.file !== undefined && (typeof record.file !== "string" || !record.file.trim())) {
+		return { ok: false, error: "witness file is not a non-empty string" };
+	}
+	if (record.kind === "test") {
+		if (typeof record.file !== "string" || !record.file.trim()) {
+			return { ok: false, error: "test witness has no file" };
+		}
+		return { ok: true, witness: { kind: "test", file: record.file } };
+	}
+	if (record.kind === "type") {
+		return {
+			ok: true,
+			witness:
+				typeof record.file === "string" ? { kind: "type", file: record.file } : { kind: "type" },
+		};
+	}
+	return { ok: false, error: 'witness kind is not "test" or "type"' };
+}
+
+function isFindingWitness(value: unknown): value is FindingWitness {
+	const parsed = parseFindingWitness(value);
+	return parsed.ok && parsed.witness !== undefined;
+}
+
+function isConfidenceValue(value: unknown): value is number {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
 /**
  * Verify a card at render time. Rejects a missing or empty snippet, an invalid
  * line range, an unknown category/impact/evidence type, an empty impact, a
@@ -166,6 +223,15 @@ export function verifyFindingCard(card: FindingCard): CardVerification {
 	if (typeof card.speculative !== "boolean") {
 		return { ok: false, error: "finding card speculative is not a boolean" };
 	}
+	if (typeof card.claim !== "string" || !card.claim.trim()) {
+		return { ok: false, error: "finding card has no claim" };
+	}
+	if (card.witness !== undefined && !isFindingWitness(card.witness)) {
+		return { ok: false, error: "finding card witness is not a test/type witness" };
+	}
+	if (card.confidence !== undefined && !isConfidenceValue(card.confidence)) {
+		return { ok: false, error: "finding card confidence is not a number 0-1" };
+	}
 	if (card.snippet_hash !== snippetHash(card.file, card.lines, card.snippet)) {
 		return { ok: false, error: "finding card snippet hash does not match its snippet" };
 	}
@@ -178,9 +244,56 @@ export function verifyFindingCard(card: FindingCard): CardVerification {
 	return { ok: true };
 }
 
+/** Outcome of grounding cards against checkout bytes; the first mismatch names its card. */
+export type CardGrounding = { ok: true } | { ok: false; error: string; cardId: string };
+
+/**
+ * Ground one card in the checked-out file text at the reviewed head: the card must verify and its
+ * snippet must equal the file's [start, end] lines. A fabricated or drifted snippet fails here, so a
+ * caller can fail the whole review closed instead of silently dropping the card and raising the score.
+ */
+export function groundFindingCard(card: FindingCard, fileText: string | undefined): CardGrounding {
+	const verification = verifyFindingCard(card);
+	if (!verification.ok) return { ok: false, error: verification.error, cardId: card.id };
+	if (fileText === undefined) {
+		return {
+			ok: false,
+			error: `finding card file is not in the checkout: ${card.file}`,
+			cardId: card.id,
+		};
+	}
+	const fileLines = fileText.split(/\r?\n/);
+	const [start, end] = card.lines;
+	if (end > fileLines.length) {
+		return { ok: false, error: `finding card lines are outside ${card.file}`, cardId: card.id };
+	}
+	const actual = fileLines.slice(start - 1, end).join("\n");
+	if (actual !== card.snippet) {
+		return {
+			ok: false,
+			error: `finding card snippet does not match ${card.file}:${start}-${end} at the reviewed head`,
+			cardId: card.id,
+		};
+	}
+	return { ok: true };
+}
+
+/** Ground every card against a path -> file-text map; the first mismatch fails closed. */
+export function groundFindingCards(
+	cards: readonly FindingCard[],
+	files: Readonly<Record<string, string>>,
+): CardGrounding {
+	for (const card of cards) {
+		const grounded = groundFindingCard(card, files[card.file]);
+		if (!grounded.ok) return grounded;
+	}
+	return { ok: true };
+}
+
 /** Keys the strict parser accepts on one finding entry. `snippet_hash` and `severity` are derived, never parsed. */
 const FINDING_KEYS = [
 	"id",
+	"claim",
 	"file",
 	"lines",
 	"snippet",
@@ -188,6 +301,8 @@ const FINDING_KEYS = [
 	"impact",
 	"evidence_type",
 	"speculative",
+	"witness",
+	"confidence",
 ] as const;
 
 /** Outcome of the strict parse: scored findings and speculative findings, separated. */
@@ -198,12 +313,14 @@ export type ParsedFindingCards =
 /**
  * Strict parser for model stdout: one JSON object, optionally inside a single
  * code fence, with exactly one `findings` array. Every entry must carry a
- * non-empty id, file, exact snippet, valid lines, a closed-set category and
- * evidence type, a non-empty impact, and a boolean `speculative`; unknown
- * keys on the envelope or on an entry are rejected, and nothing is invented
- * to fill a gap. Each accepted entry gets its `snippet_hash` and policy-derived
- * `severity` computed here. Speculative entries are returned separately so
- * they are stored without ever entering score math.
+ * non-empty id, claim, file, exact snippet, valid lines, a closed-set category
+ * and evidence type, a non-empty impact, and a boolean `speculative`; a
+ * witness and per-finding confidence are optional but strictly shaped when
+ * present. Unknown keys on the envelope or on an entry are rejected, and
+ * nothing is invented to fill a gap. Each accepted entry gets its
+ * `snippet_hash` and policy-derived `severity` computed here. Speculative
+ * entries are returned separately so they are stored without ever entering
+ * score math.
  */
 export function parseFindingCards(stdout: string): ParsedFindingCards {
 	const text = stdout
@@ -274,8 +391,19 @@ export function parseFindingCards(stdout: string): ParsedFindingCards {
 		if (typeof record.speculative !== "boolean") {
 			return { ok: false, error: `${where} speculative is not a boolean` };
 		}
+		if (typeof record.claim !== "string" || !record.claim.trim()) {
+			return { ok: false, error: `${where} has no claim` };
+		}
+		const witness = parseFindingWitness(record.witness);
+		if (!witness.ok) {
+			return { ok: false, error: `${where} ${witness.error}` };
+		}
+		if (record.confidence !== undefined && !isConfidenceValue(record.confidence)) {
+			return { ok: false, error: `${where} confidence is not a number 0-1` };
+		}
 		const card: FindingCard = {
 			id: record.id,
+			claim: record.claim.trim(),
 			file: record.file,
 			lines: [record.lines[0], record.lines[1]],
 			snippet: record.snippet,
@@ -285,6 +413,8 @@ export function parseFindingCards(stdout: string): ParsedFindingCards {
 			impact: record.impact,
 			evidence_type: record.evidence_type,
 			speculative: record.speculative,
+			...(witness.witness ? { witness: witness.witness } : {}),
+			...(record.confidence !== undefined ? { confidence: record.confidence } : {}),
 		};
 		const verification = verifyFindingCard(card);
 		if (!verification.ok) {
