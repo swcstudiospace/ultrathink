@@ -1683,7 +1683,9 @@ describe("phase-loop-store coverage gaps", () => {
 		mkdirSync(stateDir, { recursive: true });
 		mkdirSync(recordPath("claude"));
 		expect(() => store.save("claude", STATE)).toThrow();
-		expect(readdirSync(stateDir)).toEqual([`${Buffer.from("claude", "utf8").toString("hex")}.json`]);
+		expect(readdirSync(stateDir)).toEqual([
+			`${Buffer.from("claude", "utf8").toString("hex")}.json`,
+		]);
 	});
 
 	// A guard directory holding one owner file for this (live) process: the
