@@ -26,14 +26,14 @@ import { commitStep } from "./step-commit.ts";
 export type ReservationClock = number | (() => number);
 
 /** Default hold TTL when none is requested: 30s (mirrors the lease default). */
-export const DEFAULT_RESERVATION_TTL_MS = 30_000;
+const DEFAULT_RESERVATION_TTL_MS = 30_000;
 /** Default capacity weight of one unit when none is requested. */
-export const DEFAULT_RESERVATION_WEIGHT = 1;
+const DEFAULT_RESERVATION_WEIGHT = 1;
 /** Default bound on fallback hops per unit: one hop, never a fallback chain. */
 export const DEFAULT_MAX_FALLBACKS = 1;
 
 /** Reservation lifecycle: a hold is `held` until exactly one terminal state. */
-export type ReservationStatus = "held" | "committed" | "released" | "expired" | "superseded";
+type ReservationStatus = "held" | "committed" | "released" | "expired" | "superseded";
 
 /** Fencing token: a positive integer, monotonically increasing per unit. */
 export type FencingToken = number;
@@ -84,7 +84,7 @@ export class ReservationRefusedError extends Error {
 }
 
 /** Wire message kinds for the reservation protocol, all on the pinned wire. */
-export type ReservationMessageKind =
+type ReservationMessageKind =
 	| "hold"
 	| "commit"
 	| "release"
@@ -311,7 +311,7 @@ export function parseReservationId(
 }
 
 /** Admission verdict: admitted now, rejected, or deferred onto a fallback route. */
-export type AdmissionVerdict = {
+type AdmissionVerdict = {
 	verdict: "admitted" | "rejected" | "deferred";
 	reason: string;
 	hold?: ReservationRecord;
@@ -377,7 +377,7 @@ export function resolveFallbackRoute(
 }
 
 /** Hold request: the unit, its worker, weight, and TTL that admission prices. */
-export interface HoldRequest {
+interface HoldRequest {
 	unitId: string;
 	workerId: string;
 	weight?: number;
@@ -819,7 +819,7 @@ export function commitStepWithReservation(
 }
 
 /** Reservation-aware resume action for one unit. */
-export type ResumeAction = "replay-committed" | "resume-with-hold" | "rehold-required";
+type ResumeAction = "replay-committed" | "resume-with-hold" | "rehold-required";
 
 /** Resume plan for one unit: replay committed work, keep a live hold, or re-hold. */
 export interface ResumePlan {
