@@ -910,8 +910,8 @@ function recallWants(
 }
 
 /** The local knowledge reader as a recall seam: one session per lookup, closed after its read. */
-function defaultRecallKnowledge(config: UltrathinkConfig): RecallSeams["knowledge"] {
-	const reader = createLocalKnowledge(config);
+function defaultRecallKnowledge(config: UltrathinkConfig, cwd?: string): RecallSeams["knowledge"] {
+	const reader = createLocalKnowledge(config, cwd === undefined ? undefined : { cwd });
 	if (!reader) return undefined;
 	return async ({ query, repo, signal }) => {
 		const session = reader.start({ repo, signal });
@@ -1042,9 +1042,10 @@ function startRecallKnowledge(
 		parent: AbortSignal;
 		now: () => number;
 		timers: TimerPort;
+		cwd?: string;
 	},
 ): Promise<KnowledgeLookup> | undefined {
-	const run = deps.recallSeams?.knowledge ?? defaultRecallKnowledge(deps.config);
+	const run = deps.recallSeams?.knowledge ?? defaultRecallKnowledge(deps.config, input.cwd);
 	if (!run) return undefined;
 	const started = input.now();
 	return bounded(
@@ -1689,6 +1690,7 @@ export async function runPromptSubmit(
 						parent: lifetime,
 						now,
 						timers,
+						cwd,
 					})
 				: undefined;
 
@@ -2190,6 +2192,7 @@ export async function runPromptSubmit(
 							parent: lifetime,
 							now,
 							timers,
+							cwd,
 						})
 					: undefined;
 			const uncertaintyKnowledge = uncertaintyLookup ? await uncertaintyLookup : undefined;
