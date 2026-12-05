@@ -54,7 +54,7 @@ export interface ReviewProvider {
 	}) => Promise<LlmReviewResult>;
 }
 
-export interface DiffFile {
+interface DiffFile {
 	path: string;
 	added: number;
 	deleted: number;

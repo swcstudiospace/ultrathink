@@ -32,12 +32,11 @@ import {
 	type DiffSummary,
 	type GsdContext,
 	type LlmReviewResult,
-	type ProviderRegistry,
 	type ReviewProvider,
 } from "./policy.ts";
 
-export type Gate = "pass" | "fail";
-export type Verdict = "pass" | "fail" | "needs-hitl";
+type Gate = "pass" | "fail";
+type Verdict = "pass" | "fail" | "needs-hitl";
 
 export interface DeterministicResults {
 	check: Gate;
@@ -95,20 +94,20 @@ function matchesAny(path: string, patterns: readonly string[]): boolean {
 	return patterns.some((p) => path.includes(p) || new RegExp(p, "i").test(path));
 }
 
-export function isTestOnly(diff: DiffSummary, policy: CascadePolicy): boolean {
+function isTestOnly(diff: DiffSummary, policy: CascadePolicy): boolean {
 	if (diff.files.length === 0) return false;
 	return diff.files.every((f) => matchesAny(f.path, policy.testPathPatterns));
 }
 
-export function isVerySmall(diff: DiffSummary, policy: CascadePolicy): boolean {
+function isVerySmall(diff: DiffSummary, policy: CascadePolicy): boolean {
 	return diff.lines <= policy.maxSkipDiffLines && diff.files.length <= policy.maxSkipFiles;
 }
 
-export function riskyPaths(diff: DiffSummary, policy: CascadePolicy): string[] {
+function riskyPaths(diff: DiffSummary, policy: CascadePolicy): string[] {
 	return diff.files.filter((f) => matchesAny(f.path, policy.riskyPathPatterns)).map((f) => f.path);
 }
 
-export function deterministicFails(d: DeterministicResults): string[] {
+function deterministicFails(d: DeterministicResults): string[] {
 	const failed: string[] = [];
 	if (d.check === "fail") failed.push("check");
 	if (d.lint === "fail") failed.push("lint");
@@ -117,7 +116,7 @@ export function deterministicFails(d: DeterministicResults): string[] {
 	return failed;
 }
 
-export function escalationReasons(input: {
+function escalationReasons(input: {
 	diff: DiffSummary;
 	deterministic: DeterministicResults;
 	policy: CascadePolicy;
@@ -150,7 +149,7 @@ function deterministicClean(d: DeterministicResults, policy: CascadePolicy): boo
 	);
 }
 
-export function shouldSkipLlm(input: {
+function shouldSkipLlm(input: {
 	diff: DiffSummary;
 	deterministic: DeterministicResults;
 	policy: CascadePolicy;
@@ -255,7 +254,7 @@ export function loadGsdContext(rootDir: string): GsdContext {
 	return context;
 }
 
-export function buildReviewPrompt(gsd: GsdContext, diff: DiffSummary): string {
+function buildReviewPrompt(gsd: GsdContext, diff: DiffSummary): string {
 	const lines = [
 		'You are a strict code reviewer. Return ONLY JSON: {"score": number 0..5, "blockingQuestions": string[]}.',
 		"A score of 5 requires no blocking questions; ask a question whenever acceptance is ambiguous or a blocker is unresolved.",
@@ -443,8 +442,6 @@ export async function runCascade(input: CascadeInput): Promise<CascadeResult> {
 	};
 }
 
-export { CASCADE_POLICY_VERSION };
-
 /** Wrap a provider with a call counter (test/consumer instrumentation; the cascade never reads the counter). */
 export function createCountingProvider(inner: ReviewProvider): {
 	provider: ReviewProvider;
@@ -461,12 +458,4 @@ export function createCountingProvider(inner: ReviewProvider): {
 		},
 		calls: () => count,
 	};
-}
-
-/** Resolve a provider from a registry by name; the cascade consumer never imports a concrete provider. */
-export function resolveProvider(
-	registry: ProviderRegistry,
-	name: string,
-): ReviewProvider | undefined {
-	return registry.resolve(name);
 }
