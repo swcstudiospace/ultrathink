@@ -1,0 +1,5 @@
+# CodeQL analysis scope for swcstudiospace/ultrathink.
+# kb/ is the vendored upstream OpenDeepWiki tree (same rationale as the
+# knip/biome/deslop excludes): scan it upstream, never as our diff.
+paths-ignore:
+  - kb/**
