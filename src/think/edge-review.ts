@@ -10,7 +10,7 @@
  *  - cycle-freedom per type: within one edge kind the from→to graph must be
  *    acyclic (a depends-on cycle, a blocks cycle, ... are each reported with
  *    the cycle's node ids);
- *  - blocks-chain consistency: a `blocks` edge must force different waves —
+ *  - blocks-chain consistency: a `blocks` edge must force different waves ,
  *    the source must sit in a strictly earlier wave than the target;
  *  - cite integrity: a `cites` edge must resolve to a real node (both
  *    endpoints present in the supplied node id set).
