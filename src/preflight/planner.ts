@@ -15,23 +15,23 @@ import { getFabric, listFabrics } from "./fabric.ts";
 import { negotiateVersion } from "./negotiate.ts";
 import { resolveMode, type AdapterMode } from "./modes.ts";
 
-export const PREFLIGHT_STEPS = [
+const PREFLIGHT_STEPS = [
 	"manifest",
 	"negotiate",
 	"mode-gate",
 	"conform",
 	"leak-scan",
 ] as const;
-export type PreflightStep = (typeof PREFLIGHT_STEPS)[number];
+type PreflightStep = (typeof PREFLIGHT_STEPS)[number];
 
-export interface PreflightStepPlan {
+interface PreflightStepPlan {
 	readonly step: PreflightStep;
 	/** `planned`: the step would run. `blocked`: the step cannot run; `reason` says why. */
 	readonly status: "planned" | "blocked";
 	readonly reason?: string;
 }
 
-export interface FabricPlan {
+interface FabricPlan {
 	readonly fabric: string;
 	readonly version?: number;
 	readonly mode: AdapterMode;
