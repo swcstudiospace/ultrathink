@@ -11,6 +11,7 @@ import { chmodSync, existsSync, mkdirSync, unlinkSync } from "node:fs";
 import { createConnection, createServer, type Server } from "node:net";
 import { dirname } from "node:path";
 import type { ReviewPipelineInput, ReviewPipelineOutcome } from "./review-pipeline.ts";
+import type { FixPipelineInput, FixPipelineOutcome } from "./fix-pipeline.ts";
 
 export const WORKER_PROTOCOL_VERSION = 1;
 
@@ -25,12 +26,22 @@ export interface WorkerReviewRequest {
 	input: ReviewPipelineInput;
 }
 
-type WorkerReviewResponse =
+export interface WorkerFixRequest {
+	version: typeof WORKER_PROTOCOL_VERSION;
+	id: string;
+	type: "fix";
+	jobId: string;
+	input: FixPipelineInput;
+}
+
+export type WorkerRequest = WorkerReviewRequest | WorkerFixRequest;
+
+type WorkerResponse =
 	| {
 			version: typeof WORKER_PROTOCOL_VERSION;
 			id: string;
 			ok: true;
-			outcome: ReviewPipelineOutcome;
+			outcome: ReviewPipelineOutcome | FixPipelineOutcome;
 	  }
 	| { version: typeof WORKER_PROTOCOL_VERSION; id: string; ok: false; error: string };
 
@@ -62,10 +73,13 @@ function parseLine(line: string): Record<string, unknown> {
 	return value as Record<string, unknown>;
 }
 
-/** Validates the request envelope. Bundle contents are judged by the pipeline, never trusted here. */
-export function parseWorkerRequest(line: string): WorkerReviewRequest {
+/** Validates the request envelope. Bundle contents are judged by the pipelines, never trusted here. */
+export function parseWorkerRequest(line: string): WorkerRequest {
 	const record = parseLine(line);
-	if (record.version !== WORKER_PROTOCOL_VERSION || record.type !== "review") {
+	if (
+		record.version !== WORKER_PROTOCOL_VERSION ||
+		(record.type !== "review" && record.type !== "fix")
+	) {
 		throw new WorkerProtocolError("unsupported worker request");
 	}
 	if (
@@ -79,10 +93,10 @@ export function parseWorkerRequest(line: string): WorkerReviewRequest {
 	if (typeof record.input !== "object" || record.input === null || Array.isArray(record.input)) {
 		throw new WorkerProtocolError("worker request has no input bundle");
 	}
-	return record as unknown as WorkerReviewRequest;
+	return record as unknown as WorkerRequest;
 }
 
-function parseWorkerResponse(line: string): WorkerReviewResponse {
+function parseWorkerResponse(line: string): WorkerResponse {
 	const record = parseLine(line);
 	if (record.version !== WORKER_PROTOCOL_VERSION || typeof record.id !== "string") {
 		throw new WorkerProtocolError("unsupported worker response");
@@ -90,7 +104,7 @@ function parseWorkerResponse(line: string): WorkerReviewResponse {
 	if (record.ok !== true && record.ok !== false) {
 		throw new WorkerProtocolError("worker response has no ok flag");
 	}
-	return record as unknown as WorkerReviewResponse;
+	return record as unknown as WorkerResponse;
 }
 
 export interface WorkerServer {
@@ -102,6 +116,7 @@ export interface WorkerServer {
 export function createWorkerServer(deps: {
 	socketPath: string;
 	runReview: (input: ReviewPipelineInput) => Promise<ReviewPipelineOutcome>;
+	runFix?: (input: FixPipelineInput) => Promise<FixPipelineOutcome>;
 }): WorkerServer {
 	const server: Server = createServer((socket) => {
 		let buffer = "";
@@ -130,7 +145,12 @@ export function createWorkerServer(deps: {
 				try {
 					const request = parseWorkerRequest(line);
 					requestId = request.id;
-					const outcome = await deps.runReview(request.input);
+					const outcome =
+						request.type === "review"
+							? await deps.runReview(request.input)
+							: deps.runFix
+								? await deps.runFix(request.input)
+								: { status: "failed" as const, error: "fix_not_supported" };
 					socket.end(
 						encodeMessage({
 							version: WORKER_PROTOCOL_VERSION,
@@ -179,14 +199,13 @@ export function createWorkerServer(deps: {
 	};
 }
 
-/** The control-plane side: sends one bundle and waits for the matching outcome. */
-export async function dispatchReviewJob(input: {
+async function dispatchWorkerJob<T>(input: {
 	socketPath: string;
-	request: WorkerReviewRequest;
+	request: WorkerRequest;
 	timeoutMs?: number;
-}): Promise<ReviewPipelineOutcome> {
+}): Promise<T> {
 	const timeoutMs = input.timeoutMs ?? 900_000;
-	const { promise, resolve, reject } = Promise.withResolvers<ReviewPipelineOutcome>();
+	const { promise, resolve, reject } = Promise.withResolvers<T>();
 	const socket = createConnection(input.socketPath);
 	let buffer = "";
 	const timer = setTimeout(() => {
@@ -215,7 +234,7 @@ export async function dispatchReviewJob(input: {
 			} else if (!response.ok) {
 				reject(new WorkerProtocolError(`worker failed: ${response.error}`));
 			} else {
-				resolve(response.outcome);
+				resolve(response.outcome as T);
 			}
 		} catch (error) {
 			reject(error instanceof Error ? error : new WorkerProtocolError("worker response invalid"));
@@ -226,4 +245,22 @@ export async function dispatchReviewJob(input: {
 		reject(new WorkerProtocolError(`worker dispatch failed: ${error.name}`));
 	});
 	return promise;
+}
+
+/** The control-plane side: sends one review bundle and waits for the matching outcome. */
+export async function dispatchReviewJob(input: {
+	socketPath: string;
+	request: WorkerReviewRequest;
+	timeoutMs?: number;
+}): Promise<ReviewPipelineOutcome> {
+	return dispatchWorkerJob<ReviewPipelineOutcome>(input);
+}
+
+/** The control-plane side: sends one fix bundle and waits for the matching outcome. */
+export async function dispatchFixJob(input: {
+	socketPath: string;
+	request: WorkerFixRequest;
+	timeoutMs?: number;
+}): Promise<FixPipelineOutcome> {
+	return dispatchWorkerJob<FixPipelineOutcome>(input);
 }

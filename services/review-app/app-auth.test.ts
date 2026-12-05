@@ -71,7 +71,7 @@ describe("createTokenBroker", () => {
 		expect(calls).toBe(2);
 	});
 
-	test("execution roles stay read-only; the publisher writes checks/reviews, never contents", () => {
+	test("execution roles stay read-only; write roles are separated by surface", () => {
 		for (const permissions of [TOKEN_ROLES.ingestion, TOKEN_ROLES.reviewWorker]) {
 			expect(Object.values(permissions)).not.toContain("write");
 		}
@@ -81,8 +81,10 @@ describe("createTokenBroker", () => {
 			pull_requests: "write",
 			checks: "write",
 		});
+		expect(TOKEN_ROLES.fixer).toEqual({ contents: "write", pull_requests: "read" });
+		// No single role can both move a branch and judge it.
 		for (const permissions of Object.values(TOKEN_ROLES)) {
-			expect(permissions).not.toMatchObject({ contents: "write" });
+			expect(permissions).not.toMatchObject({ contents: "write", checks: "write" });
 		}
 	});
 

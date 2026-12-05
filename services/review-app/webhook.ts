@@ -233,6 +233,10 @@ export async function handleWebhook(req: Request, deps: WebhookDeps): Promise<Re
 			if (appId !== undefined && appId === config.appId && action !== "rerequested") {
 				status = "ignored_self";
 			}
+		} else if (event === "check_suite" && action === "completed") {
+			const suite = asRecord(payload.check_suite);
+			const headSha = suite ? asText(suite.head_sha) : undefined;
+			if (headSha !== undefined) store.requeueAwaitingCi(headSha, now);
 		}
 		const recorded = store.recordDelivery({
 			deliveryId,

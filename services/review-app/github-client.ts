@@ -28,8 +28,10 @@ export interface GitHubPullRequest {
 	headSha: string;
 	baseSha: string;
 	baseRef: string;
+	headRef: string;
 	headRepoFullName: string | null;
 	fork: boolean;
+	labels: string[];
 }
 
 /** One check run as the publisher and merge gate read it. */
@@ -134,6 +136,21 @@ export interface GitHubClient {
 	): Promise<ReviewThreadRecord[]>;
 	resolveReviewThread(threadId: string, token: string): Promise<void>;
 	replyToReviewThread(threadId: string, body: string, token: string): Promise<void>;
+	/**
+	 * One atomic commit on a branch: GitHub refuses unless the branch head still equals
+	 * `expectedHeadOid`, so a human push mid-round aborts the commit instead of racing it.
+	 */
+	createCommitOnBranch(
+		ownerRepo: string,
+		input: {
+			branch: string;
+			expectedHeadOid: string;
+			message: string;
+			additions: { path: string; contentsBase64: string }[];
+			deletions?: string[];
+		},
+		token: string,
+	): Promise<{ oid: string }>;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -164,6 +181,12 @@ function toPullRequest(value: unknown): GitHubPullRequest {
 	}
 	const headRepoFullName = typeof headRepo?.full_name === "string" ? headRepo.full_name : null;
 	const baseRepoFullName = typeof baseRepo?.full_name === "string" ? baseRepo.full_name : null;
+	const labels = Array.isArray(pr.labels)
+		? pr.labels.flatMap((label) => {
+				const record = asRecord(label);
+				return typeof record?.name === "string" ? [record.name] : [];
+			})
+		: [];
 	return {
 		number,
 		state: typeof pr.state === "string" ? pr.state : "",
@@ -171,8 +194,10 @@ function toPullRequest(value: unknown): GitHubPullRequest {
 		headSha,
 		baseSha,
 		baseRef: typeof base?.ref === "string" ? base.ref : "",
+		headRef: typeof head?.ref === "string" ? head.ref : "",
 		headRepoFullName,
 		fork: headRepoFullName === null || headRepoFullName !== baseRepoFullName,
+		labels,
 	};
 }
 
@@ -554,6 +579,39 @@ export function createGitHubClient(
 				{ threadId, body },
 				token,
 			);
+		},
+		async createCommitOnBranch(ownerRepo, input, token) {
+			const data = await graphql(
+				`mutation($input: CreateCommitOnBranchInput!) {
+					createCommitOnBranch(input: $input) { commit { oid } }
+				}`,
+				{
+					input: {
+						branch: { repositoryNameWithOwner: ownerRepo, branchName: input.branch },
+						expectedHeadOid: input.expectedHeadOid,
+						message: {
+							headline: input.message.split("\n\n")[0] as string,
+							...(input.message.includes("\n\n")
+								? { body: input.message.slice(input.message.indexOf("\n\n") + 2) }
+								: {}),
+						},
+						fileChanges: {
+							additions: input.additions.map((addition) => ({
+								path: addition.path,
+								contents: addition.contentsBase64,
+							})),
+							deletions: (input.deletions ?? []).map((path) => ({ path })),
+						},
+					},
+				},
+				token,
+			);
+			const created = asRecord(data.createCommitOnBranch);
+			const commit = created ? asRecord(created.commit) : undefined;
+			if (typeof commit?.oid !== "string") {
+				throw new GitHubApiError("createCommitOnBranch response has no commit oid", 422);
+			}
+			return { oid: commit.oid };
 		},
 	};
 }

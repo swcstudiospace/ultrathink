@@ -33,6 +33,17 @@ describe("parseRepoConfig", () => {
 		expect(() => parseRepoConfig("not json")).toThrow(RepoConfigError);
 	});
 
+	test("testCommand is a bounded argv from the base config", () => {
+		expect(parseRepoConfig(JSON.stringify({ testCommand: ["bun", "test"] })).testCommand).toEqual([
+			"bun",
+			"test",
+		]);
+		expect(() => parseRepoConfig(JSON.stringify({ testCommand: "bun test" }))).toThrow(
+			RepoConfigError,
+		);
+		expect(() => parseRepoConfig(JSON.stringify({ testCommand: [] }))).toThrow(RepoConfigError);
+	});
+
 	test("the effective mode is the lower of server mode and repo ceiling, off when disabled", () => {
 		expect(effectiveMode("merge", { ...DEFAULT_REPO_CONFIG, modeCeiling: "check" })).toBe("check");
 		expect(effectiveMode("shadow", { ...DEFAULT_REPO_CONFIG, modeCeiling: "merge" })).toBe(

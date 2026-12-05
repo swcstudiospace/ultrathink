@@ -23,6 +23,8 @@ export const TOKEN_ROLES = {
 	reviewWorker: { contents: "read", pull_requests: "read" },
 	/** Control-plane publication (Phase 171): check runs and PR reviews. No contents write. */
 	publisher: { contents: "read", pull_requests: "write", checks: "write" },
+	/** Control-plane fix commits (Phase 172): contents write for CAS commits. No checks scope. */
+	fixer: { contents: "write", pull_requests: "read" },
 } as const satisfies Record<string, Record<string, "read" | "write">>;
 
 type TokenRole = keyof typeof TOKEN_ROLES;
