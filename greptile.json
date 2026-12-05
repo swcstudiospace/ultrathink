@@ -1,0 +1,3 @@
+{
+	"ignorePatterns": "kb/**\n!kb/**/\n!kb/.env.example\n!kb/src/OpenDeepWiki/Program.cs\n!kb/src/OpenDeepWiki/Agents/AgentFactory.cs\n!kb/src/OpenDeepWiki/Agents/MuseCodeChatClient.cs\n!kb/src/OpenDeepWiki/Services/AI/AiConfigurationMigrationService.cs\n!kb/src/OpenDeepWiki/Services/AI/AiProviderResolver.cs\n!kb/src/OpenDeepWiki/Services/AI/BuiltinProviderPresets.json\n!kb/src/OpenDeepWiki/Services/Admin/AdminToolsService.cs\n!kb/tests/OpenDeepWiki.Tests/Agents/MuseCodeChatClientTests.cs\n!kb/tests/OpenDeepWiki.Tests/Services/AI/AiProviderPresetSeederTests.cs\n!kb/tests/OpenDeepWiki.Tests/Services/AI/AiProviderResolverTests.cs"
+}
