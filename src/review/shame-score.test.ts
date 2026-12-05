@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import { diffHashFor, promptHashFor, validateArtifact, type ReviewArtifact } from "./artifact-store.ts";
+import {
+	diffHashFor,
+	promptHashFor,
+	validateArtifact,
+	type ReviewArtifact,
+} from "./artifact-store.ts";
 import type { CalibrationRecord } from "./calibration.ts";
 import {
 	checkSycophancyGuard,
