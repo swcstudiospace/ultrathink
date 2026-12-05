@@ -10,6 +10,7 @@ unit_scope := {
 	"deploy/ultrathink-web.service",
 	"deploy/ultrathink-drift.service",
 	"deploy/ultrathink-review.service",
+	"deploy/ultrathink-review-reconcile.service",
 }
 
 # The [Service] section of a scoped unit. Iteration runs over unit_scope, not over the input, so a scoped unit that is

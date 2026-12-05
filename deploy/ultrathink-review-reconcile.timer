@@ -1,0 +1,14 @@
+# Installed as /etc/systemd/system/ultrathink-review-reconcile.timer.
+# Enable with: systemctl enable --now ultrathink-review-reconcile.timer
+
+[Unit]
+Description=Run the Ultrathink review reconciler every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Persistent=true
+Unit=ultrathink-review-reconcile.service
+
+[Install]
+WantedBy=timers.target

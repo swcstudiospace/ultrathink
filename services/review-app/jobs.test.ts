@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { InstallationToken, TokenBroker } from "./app-auth.ts";
+import { GitHubApiError, type GitHubClient, type GitHubPullRequest } from "./github-client.ts";
+import { createIngestionService } from "./jobs.ts";
+import { openReviewStore, type ReviewStore } from "./store.ts";
+
+const PR: GitHubPullRequest = {
+	number: 9,
+	state: "open",
+	draft: false,
+	headSha: "abc1234",
+	baseSha: "def4567",
+	baseRef: "main",
+	headRepoFullName: "swcstudiospace/ultrathink",
+	fork: false,
+};
+
+function fixture() {
+	const dir = mkdtempSync(join(tmpdir(), "review-jobs-"));
+	const store = openReviewStore(join(dir, "review.sqlite"));
+	store.upsertInstallation({
+		id: 7,
+		accountLogin: "swcstudiospace",
+		accountType: "Organization",
+		status: "active",
+		permissions: { checks: "write" },
+		now: 1,
+	});
+	const mintCalls: { installationId: number; repositoryId?: number; role: string }[] = [];
+	const broker: TokenBroker = {
+		async mint(input): Promise<InstallationToken> {
+			mintCalls.push(input);
+			return { token: "tok", expiresAt: Date.now() + 3_600_000, permissions: {} };
+		},
+	};
+	const state: {
+		pr: GitHubPullRequest;
+		files: string[];
+		configText: string | null;
+		openPrs: GitHubPullRequest[];
+		installationRepos: { id: number; fullName: string }[];
+		prError?: Error;
+	} = {
+		pr: PR,
+		files: ["src/x.ts"],
+		configText: null,
+		openPrs: [],
+		installationRepos: [{ id: 42, fullName: "swcstudiospace/ultrathink" }],
+	};
+	const github: GitHubClient = {
+		async getPullRequest() {
+			if (state.prError) throw state.prError;
+			return state.pr;
+		},
+		async listOpenPullRequests() {
+			return state.openPrs;
+		},
+		async listPullRequestFiles() {
+			return state.files;
+		},
+		async listInstallationRepositories() {
+			return state.installationRepos;
+		},
+		async getRepoFileText() {
+			return state.configText;
+		},
+	};
+	const service = createIngestionService({
+		config: { mode: "shadow" },
+		store,
+		broker,
+		github,
+		now: () => 1000,
+		owner: "test-ingestion",
+	});
+	return { store, service, state, mintCalls };
+}
+
+function enqueue(store: ReviewStore): string {
+	return store.enqueueJob(
+		{
+			installationId: 7,
+			repoId: 42,
+			repoFullName: "swcstudiospace/ultrathink",
+			prNumber: 9,
+			headSha: "abc1234",
+			baseSha: "def4567",
+		},
+		900,
+		"test",
+	).jobId;
+}
+
+describe("ingestion", () => {
+	test("a verified PR moves queued -> leased -> reviewing with an audit trail", async () => {
+		const { store, service, mintCalls } = fixture();
+		try {
+			const jobId = enqueue(store);
+			const summary = await service.runOnce();
+			expect(summary).toEqual({ claimed: 1, verified: 1, terminal: 0, requeued: 0 });
+			expect(store.getJob(jobId)).toMatchObject({
+				state: "reviewing",
+				leaseOwner: null,
+				attempts: 1,
+			});
+			expect(store.listJobEvents(jobId).map((e) => e.kind)).toEqual([
+				"loop.queued",
+				"lease.acquired",
+				"ingestion.verified",
+			]);
+			expect(mintCalls).toEqual([{ installationId: 7, repositoryId: 42, role: "ingestion" }]);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a moved head supersedes; an invalid base config needs a human", async () => {
+		const moved = fixture();
+		try {
+			const jobId = enqueue(moved.store);
+			moved.state.pr = { ...PR, headSha: "9999999" };
+			expect((await moved.service.runOnce()).terminal).toBe(1);
+			expect(moved.store.getJob(jobId)).toMatchObject({
+				state: "superseded",
+				terminalReason: "head_moved",
+			});
+		} finally {
+			moved.store.close();
+		}
+		const invalid = fixture();
+		try {
+			const jobId = enqueue(invalid.store);
+			invalid.state.configText = JSON.stringify({ maxRounds: 99 });
+			expect((await invalid.service.runOnce()).terminal).toBe(1);
+			expect(invalid.store.getJob(jobId)).toMatchObject({
+				state: "needs_human",
+				terminalReason: "invalid_repo_config",
+			});
+		} finally {
+			invalid.store.close();
+		}
+	});
+
+	test("a retryable API failure requeues and the next run can verify", async () => {
+		const { store, service, state } = fixture();
+		try {
+			const jobId = enqueue(store);
+			state.prError = new GitHubApiError("github api request failed (503)", 503);
+			expect(await service.runOnce()).toMatchObject({ claimed: 1, requeued: 1 });
+			expect(store.getJob(jobId)).toMatchObject({ state: "queued", attempts: 1 });
+			state.prError = undefined;
+			expect(await service.runOnce()).toMatchObject({ claimed: 1, verified: 1 });
+			expect(store.getJob(jobId)).toMatchObject({ state: "reviewing", attempts: 2 });
+		} finally {
+			store.close();
+		}
+	});
+});
+
+describe("reconciler", () => {
+	test("open PRs are enqueued exactly once across runs", async () => {
+		const { store, service, state } = fixture();
+		try {
+			state.openPrs = [PR, { ...PR, number: 10, headSha: "aaaaaaa", draft: true }];
+			expect(await service.reconcileOnce()).toEqual({
+				installations: 1,
+				repositories: 1,
+				enqueued: 1,
+			});
+			expect(await service.reconcileOnce()).toMatchObject({ enqueued: 0 });
+			expect(store.listJobsForPr(42, 9)).toHaveLength(1);
+			expect(store.listJobsForPr(42, 10)).toEqual([]);
+		} finally {
+			store.close();
+		}
+	});
+});

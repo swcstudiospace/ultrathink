@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * GitHub App authentication (Phase 169), hand-rolled on `node:crypto` - the repo carries no runtime
+ * dependencies, and HMAC/RS256/REST are all the platform already provides.
+ *
+ * The broker is the only reader of the App private key. It mints short-lived installation tokens
+ * downscoped per role and per repository, caches them in memory only, and refreshes five minutes
+ * before expiry. Phase 169 roles are read-only by construction: no role can mint `checks: write` or
+ * `contents: write`; write roles arrive with the phases that first need them (171-173), each gated.
+ * Token values are never persisted, logged, or carried in an error message.
+ */
+import { createSign } from "node:crypto";
+import { readFileSync } from "node:fs";
+import type { ReviewAppConfig } from "./config.ts";
+
+/** Exact permission sets per role. A role not in this table cannot be minted at all. */
+export const TOKEN_ROLES = {
+	/** Control-plane reads: PR state, files, check suites, repo config. */
+	ingestion: { contents: "read", pull_requests: "read", checks: "read" },
+	/** Review worker checkout/read seam for Phase 170. Deliberately no `checks` at any level. */
+	reviewWorker: { contents: "read", pull_requests: "read" },
+} as const satisfies Record<string, Record<string, "read" | "write">>;
+
+type TokenRole = keyof typeof TOKEN_ROLES;
+
+/** A minted installation token. The value is a secret: keep it in memory, never in a log or store. */
+export interface InstallationToken {
+	token: string;
+	expiresAt: number;
+	permissions: Record<string, string>;
+}
+
+export class AppAuthError extends Error {
+	readonly status: number;
+	constructor(message: string, status = 0) {
+		super(message);
+		this.name = "AppAuthError";
+		this.status = status;
+	}
+}
+
+function base64Url(data: Buffer | string): string {
+	return Buffer.from(data).toString("base64url");
+}
+
+/**
+ * App JWT: RS256, `iss` = client id, issued 60 s in the past for clock skew, expiring in 9 minutes
+ * (GitHub caps App JWTs at 10). Signed with the App private key; nothing else can mint one.
+ */
+export function createAppJwt(input: {
+	clientId: string;
+	privateKeyPem: string;
+	now: number;
+}): string {
+	const header = base64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+	const nowSeconds = Math.floor(input.now / 1000);
+	const payload = base64Url(
+		JSON.stringify({ iat: nowSeconds - 60, exp: nowSeconds + 540, iss: input.clientId }),
+	);
+	const signer = createSign("RSA-SHA256");
+	signer.update(`${header}.${payload}`);
+	signer.end();
+	return `${header}.${payload}.${base64Url(signer.sign(input.privateKeyPem))}`;
+}
+
+export interface TokenBroker {
+	/** Mints (or reuses a cached) installation token for one role, optionally scoped to one repository. */
+	mint(input: {
+		installationId: number;
+		repositoryId?: number;
+		role: TokenRole;
+	}): Promise<InstallationToken>;
+}
+
+export interface TokenBrokerDeps {
+	appId: number;
+	/** JWT issuer; defaults to the numeric App id as a string when no client id is known. */
+	clientId?: string;
+	privateKeyPem: string;
+	fetch?: typeof fetch;
+	now?: () => number;
+	apiBaseUrl?: string;
+}
+
+const REFRESH_EARLY_MS = 5 * 60 * 1000;
+const MAX_TOKEN_RESPONSE_BYTES = 1024 * 1024;
+
+/** Creates the in-memory broker. One instance per process; the cache dies with it, by design. */
+export function createTokenBroker(deps: TokenBrokerDeps): TokenBroker {
+	const fetchImpl = deps.fetch ?? fetch;
+	const now = deps.now ?? Date.now;
+	const apiBaseUrl = (deps.apiBaseUrl ?? "https://api.github.com").replace(/\/$/, "");
+	const issuer = deps.clientId ?? String(deps.appId);
+	const cache = new Map<string, InstallationToken>();
+
+	return {
+		async mint(input): Promise<InstallationToken> {
+			const permissions = TOKEN_ROLES[input.role] as Record<string, "read" | "write">;
+			const cacheKey = `${input.installationId}:${input.repositoryId ?? "all"}:${input.role}`;
+			const cached = cache.get(cacheKey);
+			if (cached && cached.expiresAt - now() > REFRESH_EARLY_MS) return cached;
+
+			const jwt = createAppJwt({ clientId: issuer, privateKeyPem: deps.privateKeyPem, now: now() });
+			let response: Response;
+			try {
+				response = await fetchImpl(
+					`${apiBaseUrl}/app/installations/${input.installationId}/access_tokens`,
+					{
+						method: "POST",
+						redirect: "error",
+						headers: {
+							authorization: `Bearer ${jwt}`,
+							accept: "application/vnd.github+json",
+							"x-github-api-version": "2022-11-28",
+							"user-agent": "ultrathink-review-app",
+							"content-type": "application/json",
+						},
+						body: JSON.stringify({
+							...(input.repositoryId !== undefined ? { repository_ids: [input.repositoryId] } : {}),
+							permissions,
+						}),
+					},
+				);
+			} catch {
+				throw new AppAuthError("installation token mint transport failed");
+			}
+			if (!response.ok) {
+				throw new AppAuthError(
+					`installation token mint failed (${response.status})`,
+					response.status,
+				);
+			}
+			const raw = new Uint8Array(await response.arrayBuffer());
+			if (raw.byteLength > MAX_TOKEN_RESPONSE_BYTES) {
+				throw new AppAuthError("installation token response too large", response.status);
+			}
+			let parsed: unknown;
+			try {
+				parsed = JSON.parse(new TextDecoder().decode(raw));
+			} catch {
+				throw new AppAuthError("installation token response is not JSON", response.status);
+			}
+			const record =
+				typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+					? (parsed as Record<string, unknown>)
+					: undefined;
+			const token =
+				typeof record?.token === "string" && record.token.length > 0 ? record.token : undefined;
+			const expiresAt =
+				typeof record?.expires_at === "string" ? Date.parse(record.expires_at) : Number.NaN;
+			if (!record || token === undefined || !Number.isFinite(expiresAt)) {
+				throw new AppAuthError("installation token response is malformed", response.status);
+			}
+			const granted =
+				typeof record.permissions === "object" &&
+				record.permissions !== null &&
+				!Array.isArray(record.permissions)
+					? Object.fromEntries(
+							Object.entries(record.permissions).filter(
+								(entry): entry is [string, string] => typeof entry[1] === "string",
+							),
+						)
+					: { ...permissions };
+			const minted: InstallationToken = { token, expiresAt, permissions: granted };
+			cache.set(cacheKey, minted);
+			return minted;
+		},
+	};
+}
+
+/**
+ * Builds the broker from loaded config, or returns undefined when the App is not registered yet
+ * (unregistered boot is a first-class state, not an error). Reads the PEM once; never logs it.
+ */
+export function loadTokenBroker(
+	config: ReviewAppConfig,
+	deps: { fetch?: typeof fetch; now?: () => number } = {},
+): TokenBroker | undefined {
+	if (!config.registered || config.appId === undefined || config.privateKeyPath === undefined) {
+		return undefined;
+	}
+	const privateKeyPem = readFileSync(config.privateKeyPath, "utf8");
+	return createTokenBroker({
+		appId: config.appId,
+		...(config.clientId !== undefined ? { clientId: config.clientId } : {}),
+		privateKeyPem,
+		...(deps.fetch ? { fetch: deps.fetch } : {}),
+		...(deps.now ? { now: deps.now } : {}),
+	});
+}
