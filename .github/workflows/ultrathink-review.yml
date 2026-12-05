@@ -46,29 +46,43 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # Values cross the expression/shell boundary only through `env`
+      # (assignment, never evaluation) plus strict validation below, so a
+      # hostile workflow_dispatch input or model-derived string cannot break
+      # out of shell quoting or forge GITHUB_OUTPUT lines.
       - name: Resolve PR number
         id: pr
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_INPUT: ${{ inputs.pr }}
         run: |
-          if [ -n "${{ github.event.pull_request.number }}" ]; then
-            echo "number=${{ github.event.pull_request.number }}" >> "$GITHUB_OUTPUT"
-          elif [ -n "${{ inputs.pr }}" ]; then
-            echo "number=${{ inputs.pr }}" >> "$GITHUB_OUTPUT"
+          if [ -n "$EVENT_PR_NUMBER" ]; then
+            number="$EVENT_PR_NUMBER"
+          elif [ -n "$PR_INPUT" ]; then
+            number="$PR_INPUT"
           else
             echo "::error::No PR number: open this workflow from a pull request or pass 'pr'."
             exit 1
           fi
+          case "$number" in
+            ''|*[!0-9]*)
+              echo "::error::PR number must be digits."
+              exit 1
+              ;;
+          esac
+          echo "number=$number" >> "$GITHUB_OUTPUT"
 
       # Attempt budget: each completed review posts one marker comment per
       # head SHA. Past the cap the loop stops posting reviews and escalates
-      # to HITL instead of burning model calls.
+      # to HITL instead of burning model calls. Only bot-authored marker
+      # comments count, so quoted copies in discussion never inflate it.
       - name: Check attempt budget
         id: budget
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
         run: |
-          bodies="$(gh api "repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments" --paginate -q '.[].body')"
+          bodies="$(gh api "repos/${{ github.repository }}/issues/$PR_NUMBER/comments" --paginate -q '[.[] | select(.author and .author.type == "Bot" and (.body | contains("<!-- ultrathink-review -->"))) | .body] | join("\n")')"
           count="$(printf '%s' "$bodies" | grep -c '<!-- ultrathink-review -->' || true)"
           attempt=$((count + 1))
           echo "attempt=$attempt" >> "$GITHUB_OUTPUT"
@@ -82,9 +96,18 @@ jobs:
         if: steps.budget.outputs.capped == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          ATTEMPT: ${{ steps.budget.outputs.attempt }}
         run: |
-          gh api "repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments" \
-            -f body="<!-- ultrathink-review-escalation -->$(printf '\n\n## Ultrathink review: HITL escalation\n\nFix-loop budget exhausted (attempt %s of %s) without reaching 5/5. No further automatic reviews will run on this PR until a maintainer re-runs the workflow or pushes a fix.\n\nNext action: a maintainer reviews the blocking findings, links the Linear issue and Notion row, and answers the blocking question.' "${{ steps.budget.outputs.attempt }}" "$MAX_REVIEW_ATTEMPTS")"
+          short="${HEAD_SHA:0:7}"
+          body="$(printf '<!-- ultrathink-review-escalation -->\n\n## Ultrathink review: HITL escalation\n\nFix-loop budget exhausted (attempt %s of %s, head \`%s\`) without reaching 5/5. No further automatic reviews will run on this PR until a maintainer re-runs the workflow or pushes a fix.\n\nNext action: a maintainer reviews the blocking findings, links the Linear issue and Notion row, and answers the blocking question.' "$ATTEMPT" "$MAX_REVIEW_ATTEMPTS" "$short")"
+          existing="$(gh api "repos/${{ github.repository }}/issues/$PR_NUMBER/comments" --paginate -q '[.[] | select(.body | contains("<!-- ultrathink-review-escalation -->") and contains("'"$short"'")) | .id][0] // empty')"
+          if [ -n "$existing" ]; then
+            gh api --method PATCH "repos/${{ github.repository }}/issues/comments/$existing" -f body="$body" > /dev/null
+          else
+            gh api "repos/${{ github.repository }}/issues/$PR_NUMBER/comments" -f body="$body" > /dev/null
+          fi
           echo "::error::Review budget exhausted; escalated to HITL."
           exit 1
 
@@ -95,11 +118,12 @@ jobs:
         id: review
         env:
           MUSE_AUTH_TOKEN: ${{ secrets.MUSE_AUTH_TOKEN }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
         run: |
           if [ -z "$MUSE_AUTH_TOKEN" ]; then
             echo '{"status":"failed","reason":"MUSE_AUTH_TOKEN secret is not set; see docs/ultrathink-install.md"}' > review.json
           else
-            bin/ultrathink-review --pr "${{ steps.pr.outputs.number }}" --repo "${{ github.repository }}" --json > review.json
+            bin/ultrathink-review --pr "$PR_NUMBER" --repo "${{ github.repository }}" --json > review.json
           fi
           cat review.json
           score="$(node -p "require('./review.json').score ?? 'null'")"
@@ -109,22 +133,31 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          ATTEMPT: ${{ steps.budget.outputs.attempt }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          score="${{ steps.review.outputs.score }}"
-          sha="${{ github.event.pull_request.head.sha || github.sha }}"
+          short="${HEAD_SHA:0:7}"
+          if [ -f review.json ]; then
+            summary="$(node -e "const r=require('./review.json'); console.log(JSON.stringify({score: r.score ?? null, confidence: r.confidence ?? null, comments: (r.comments||[]).length, reason: r.reason || r.error || null}).slice(0, 1400))")"
+            score="$(node -p "require('./review.json').score ?? 'null'")"
+          else
+            # Capped path skips the review step: report the budget state, never a score.
+            summary="$(printf '{"score":null,"reason":"attempt budget exhausted (attempt %s); see HITL escalation comment"}' "$ATTEMPT")"
+            score="null"
+          fi
           if [ "$score" = "5" ]; then conclusion="success"; else conclusion="failure"; fi
-          summary="$(node -e "const r=require('./review.json'); console.log(JSON.stringify({score: r.score ?? null, confidence: r.confidence ?? null, comments: (r.comments||[]).length, reason: r.reason || r.error || null}).slice(0, 1400))")"
-          check_url="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           gh api "repos/${{ github.repository }}/check-runs" \
-            -f name="Ultrathink review" -f head_sha="$sha" -f status="completed" -f conclusion="$conclusion" \
+            -f name="Ultrathink review" -f head_sha="$HEAD_SHA" -f status="completed" -f conclusion="$conclusion" \
             -f "output[title]=Ultrathink review: $score/5" \
-            -f "output[summary]=Score $score/5 (5/5 plus green CI required to merge). Details: $check_url :: $summary" > /dev/null
-          body="$(printf '<!-- ultrathink-review -->\n\n## Ultrathink review: %s/5 (head \`%s\`, attempt %s)\n\n%s\n\nRun: %s' "$score" "${sha:0:7}" "${{ steps.budget.outputs.attempt }}" "$summary" "$check_url")"
-          existing="$(gh api "repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments" --paginate -q '.[] | select(.body | contains("<!-- ultrathink-review -->") and contains("'"${sha:0:7}"'")) | .id' | head -1)"
+            -f "output[summary]=Score $score/5 (5/5 plus green CI required to merge). Details: $RUN_URL :: $summary" > /dev/null
+          body="$(printf '<!-- ultrathink-review -->\n\n## Ultrathink review: %s/5 (head \`%s\`, attempt %s)\n\n%s\n\nRun: %s' "$score" "$short" "$ATTEMPT" "$summary" "$RUN_URL")"
+          existing="$(gh api "repos/${{ github.repository }}/issues/$PR_NUMBER/comments" --paginate -q '[.[] | select(.body | contains("<!-- ultrathink-review -->") and contains("'"$short"'")) | .id][0] // empty')"
           if [ -n "$existing" ]; then
             gh api --method PATCH "repos/${{ github.repository }}/issues/comments/$existing" -f body="$body" > /dev/null
           else
-            gh api "repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments" -f body="$body" > /dev/null
+            gh api "repos/${{ github.repository }}/issues/$PR_NUMBER/comments" -f body="$body" > /dev/null
           fi
           if [ "$score" != "5" ]; then
             echo "::error::Ultrathink score $score/5; push fixes to re-trigger review."
