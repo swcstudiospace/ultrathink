@@ -34,10 +34,10 @@ const USAGE =
 export const REVIEW_COMMENT_MARKER = "<!-- ultrathink-review -->";
 
 /** Check-run / summary title used by the CI workflow. */
-export const REVIEW_TITLE = "Muse Ember review (advisory)";
+const REVIEW_TITLE = "Muse Ember review (advisory)";
 
 /** Minimal input the Phase 158 plan promises the core. */
-export interface EmberReviewInput {
+interface EmberReviewInput {
 	diff: string;
 	repo?: string;
 	headSha?: string;
@@ -74,7 +74,7 @@ export interface EmberReviewResult {
 /** The Phase 158 core function, as this CLI expects it. */
 export type EmberReviewFn = (input: EmberReviewInput) => Promise<EmberReviewResult>;
 
-export interface ReviewArgs {
+interface ReviewArgs {
 	prNumber?: number;
 	repo?: string;
 	headSha?: string;
@@ -154,12 +154,12 @@ export function diffHash(diff: string): string {
 }
 
 /** Comment text from whichever field the core used. */
-export function commentText(comment: EmberReviewComment): string {
+function commentText(comment: EmberReviewComment): string {
 	return comment.message ?? comment.text ?? comment.body ?? "(no message)";
 }
 
 /** Normalized severity key; a missing severity counts as unspecified, never as a guess. */
-export function commentSeverity(comment: EmberReviewComment): string {
+function commentSeverity(comment: EmberReviewComment): string {
 	const severity = comment.severity?.trim().toLowerCase();
 	return severity ? severity : "unspecified";
 }
@@ -328,7 +328,7 @@ export function fetchViaGh(
  * core that is absent or shaped differently, so the specifier is computed at
  * runtime and the module is loaded only when the file is present.
  */
-export async function defaultLoadCore(): Promise<EmberReviewFn | undefined> {
+async function defaultLoadCore(): Promise<EmberReviewFn | undefined> {
 	const path = fileURLToPath(new URL("./muse-ember.ts", import.meta.url));
 	if (!existsSync(path)) return undefined;
 	try {
