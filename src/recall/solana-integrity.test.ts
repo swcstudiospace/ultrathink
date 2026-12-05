@@ -182,7 +182,7 @@ describe("cross-ledger reconciler", () => {
 
 	test("metric units and batch identity are checked", () => {
 		const target = batch(3);
-		const units = receiptFor(target, { units: { ratio: "bp", latency: "ms", count: "count" } });
+		const units = receiptFor(target, { units: { ratio: "bp", latency: "bp", count: "count" } });
 		expect(reconcileBatch(target, units)).toMatchObject({ verdict: "unit_mismatch", blocks: true });
 		const wrongGraph = receiptFor(target, { graphId: "other" });
 		expect(reconcileBatch(target, wrongGraph)).toMatchObject({ verdict: "replay", blocks: true });
@@ -241,7 +241,7 @@ describe("replay and drill", () => {
 			receiptFor(buildMetricBatch(input), { seq: input.seq }),
 		);
 		// rebuild receipts so their roots track each batch's own seq
-		const rebuilt = inputs.map((input, i) => {
+		const rebuilt = inputs.map((input) => {
 			const built = buildMetricBatch(input);
 			return receiptFor(built, { seq: built.seq });
 		});
