@@ -97,6 +97,9 @@ export async function reviewWithMuse(input: {
 		createMuseCompleter({
 			// Explicit model: omitting --model inherits the CLI session default, which may not exist on every subscription.
 			model: MUSE_MODEL_DEFAULT,
+			// Large diffs need several model steps and no muse-internal tools: one step only completes small prompts.
+			preset: "empty",
+			maxModelSteps: 4,
 			reasoningEffort: undefined,
 			cwd: input.cwd,
 			timeoutMs: input.timeoutMs,
