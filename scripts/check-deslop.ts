@@ -108,7 +108,9 @@ export const TEXT_EXTENSIONS = [
  * hand-prose rules do not apply. Everything under adapters/pstack/skills/
  * is vendored upstream pstack content (resync deletes it wholesale; the
  * tree must stay diff-clean against upstream), so house prose rules do
- * not apply there either.
+ * not apply there either. Everything under kb/ is the vendored upstream
+ * OpenDeepWiki tree (same rationale as the pstack skills), including its
+ * translated UI strings, so house prose rules do not apply there either.
  */
 export const ALLOWLISTED_PATHS: readonly string[] = [
 	"scripts/check-deslop.ts",
@@ -117,7 +119,7 @@ export const ALLOWLISTED_PATHS: readonly string[] = [
 ];
 
 /** Path prefixes never scanned (vendored upstream trees). */
-export const ALLOWLISTED_PREFIXES: readonly string[] = ["adapters/pstack/skills/"];
+export const ALLOWLISTED_PREFIXES: readonly string[] = ["adapters/pstack/skills/", "kb/"];
 
 export type DeslopResult = { ok: true } | { ok: false; violations: string[] };
 

@@ -12,15 +12,15 @@
  *
  * The hook tries this reader before Greptile (`deps.knowledge ?? createLocalKnowledge(...) ??
  * createGreptileKnowledge(...)`); Greptile stays as the runtime secondary fallback and keeps its own
- * `hitl.knowledgeBase` gate (q2). Local hits serve locally; every local miss — present root with no store for the
- * repository, stale HEAD, empty store, routing misses — falls through so the seam constructs the Greptile reader:
+ * `hitl.knowledgeBase` gate (q2). Local hits serve locally; every local miss - present root with no store for the
+ * repository, stale HEAD, empty store, routing misses - falls through so the seam constructs the Greptile reader:
  * branch on `shouldConsultGreptile(lookup)` (true for every non-`used` outcome except caller `aborted`, and true
  * when there is no local reader at all). Corrupt/checksum failures are `error` lookups that likewise fall through
  * rather than shadowing Greptile.
  * Fail-open like the Greptile reader: `start()` never throws, `read()` never rejects, and anything unusable locally
  * is a `none`/`error` lookup, never a partial digest. A store whose manifest is stale (HEAD drift), corrupt, or whose
  * files fail their checksums is reported with the existing `none`/`error` vocabulary instead of being read.
- * Execution mechanism (settled): CLI session auth on both sides — this reader runs inside the CLI session (disk
+ * Execution mechanism (settled): CLI session auth on both sides - this reader runs inside the CLI session (disk
  * reads plus `git rev-parse HEAD` for the staleness check) and the Greptile fallback runs through the CLI-session
  * MCP caller (`createMcpClientIfCredentialed`); neither path takes a separate credential.
  */
@@ -332,7 +332,7 @@ type LocalPrefetch =
 /**
  * The planner's local reader: undefined unless `hitl.knowledgeBase` is on and the kb root exists, so an empty
  * machine falls through to `createGreptileKnowledge` exactly as today. A present root with nothing stored for the
- * repository still yields a reader whose lookup is `none`: the seam must then fall through to Greptile — branch on
+ * repository still yields a reader whose lookup is `none`: the seam must then fall through to Greptile - branch on
  * `shouldConsultGreptile(lookup)` (equivalently `shouldConsultGreptile(undefined)` when this returns undefined).
  * Execution is CLI session auth on both sides (see the module header); no credential handling lives here.
  */
@@ -598,8 +598,8 @@ export function createLocalKnowledge(
  * Tri-state store verdict for the hook seam (`defaultRecallKnowledge` in `src/claude/hook.ts`, next wave): a
  * `used` lookup is a local hit and serves locally; a `none` lookup (present root with no store for the
  * repository, stale HEAD, empty store, routing misses) and an `error` lookup (corrupt manifest, checksum mismatch,
- * transport) are local misses that fall through so the seam constructs the Greptile reader. `undefined` — this
- * factory returned no reader because the kb root is absent or the gate is off — likewise falls through (the seam's
+ * transport) are local misses that fall through so the seam constructs the Greptile reader. `undefined` - this
+ * factory returned no reader because the kb root is absent or the gate is off - likewise falls through (the seam's
  * existing `?? createGreptileKnowledge(...)` already does that). The only lookups that must not consult Greptile
  * are `used` and caller-`aborted` (the caller is gone; a Greptile call would abort too). Pure: safe to call from
  * the seam's lookup branch without touching the reader.
