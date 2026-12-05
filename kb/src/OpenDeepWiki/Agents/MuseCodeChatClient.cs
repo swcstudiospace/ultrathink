@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -433,6 +434,7 @@ public sealed class MuseCodeChatClient : IChatClient
         builder.AppendLine();
         builder.AppendLine("To call one or more tools, reply with ONLY the following JSON object and nothing else:");
         builder.AppendLine("{\"tool_calls\":[{\"id\":\"call_1\",\"name\":\"<name>\",\"arguments\":{...}}]}");
+        builder.AppendLine("Argument values must match the JSON Schema types exactly; when a parameter's schema type is \"string\" and its content is JSON, pass a JSON-encoded string, not a nested object.");
         builder.AppendLine("If no tool call is needed, reply with the plain final answer.");
     }
 
@@ -594,7 +596,10 @@ public sealed class MuseCodeChatClient : IChatClient
                     id = $"call_{calls.Count + 1}";
                 }
 
-                calls.Add(new FunctionCallContent(id, name, ParseArguments(call)));
+                var function = options.Tools
+                    .OfType<AIFunctionDeclaration>()
+                    .FirstOrDefault(candidate => candidate.Name.Equals(name, StringComparison.Ordinal));
+                calls.Add(new FunctionCallContent(id, name, ParseArguments(call, function)));
             }
 
             return calls.Count > 0 ? calls : null;
@@ -605,7 +610,7 @@ public sealed class MuseCodeChatClient : IChatClient
         }
     }
 
-    private static IDictionary<string, object?> ParseArguments(JsonElement call)
+    private static IDictionary<string, object?> ParseArguments(JsonElement call, AIFunctionDeclaration? function)
     {
         if (!call.TryGetProperty("arguments", out var arguments))
         {
@@ -623,7 +628,7 @@ public sealed class MuseCodeChatClient : IChatClient
             try
             {
                 using var document = JsonDocument.Parse(raw);
-                return ToArguments(document.RootElement);
+                return ToArguments(document.RootElement, function);
             }
             catch (JsonException)
             {
@@ -631,10 +636,10 @@ public sealed class MuseCodeChatClient : IChatClient
             }
         }
 
-        return ToArguments(arguments);
+        return ToArguments(arguments, function);
     }
 
-    private static IDictionary<string, object?> ToArguments(JsonElement element)
+    private static IDictionary<string, object?> ToArguments(JsonElement element, AIFunctionDeclaration? function)
     {
         if (element.ValueKind != JsonValueKind.Object)
         {
@@ -644,7 +649,157 @@ public sealed class MuseCodeChatClient : IChatClient
         return element.EnumerateObject()
             .ToDictionary(
                 property => property.Name,
-                property => ConvertJsonElement(property.Value));
+                property => CoerceToSchemaType(property.Value, function, property.Name));
+    }
+
+    // Native tool-calling providers hand AIFunction schema-typed values, but a text
+    // envelope model routinely sends e.g. a nested object for a "string" parameter
+    // whose content is JSON. Coerce each argument to its declared schema type so
+    // AIFunctionFactory parameter binding succeeds. Coercion never throws: on any
+    // mismatch that cannot be converted the original converted value is kept.
+    private static object? CoerceToSchemaType(JsonElement value, AIFunctionDeclaration? function, string propertyName)
+    {
+        var converted = ConvertJsonElement(value);
+        var schemaType = GetSchemaType(function, propertyName);
+        if (schemaType == null)
+        {
+            return converted;
+        }
+
+        try
+        {
+            switch (schemaType)
+            {
+                case "string":
+                    return value.ValueKind switch
+                    {
+                        JsonValueKind.String or JsonValueKind.Null => converted,
+                        JsonValueKind.Object or JsonValueKind.Array => value.GetRawText(),
+                        JsonValueKind.Number => Convert.ToString(converted, CultureInfo.InvariantCulture),
+                        JsonValueKind.True or JsonValueKind.False => value.GetRawText(),
+                        _ => converted
+                    };
+
+                case "object" or "array":
+                    if (converted is string json)
+                    {
+                        using var document = JsonDocument.Parse(json);
+                        var expectedKind = schemaType == "object" ? JsonValueKind.Object : JsonValueKind.Array;
+                        return document.RootElement.ValueKind == expectedKind
+                            ? ConvertJsonElement(document.RootElement)
+                            : converted;
+                    }
+
+                    return converted;
+
+                case "integer":
+                    return converted is string integerText &&
+                           long.TryParse(integerText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer)
+                        ? integer
+                        : converted;
+
+                case "number":
+                    return converted is string numberText &&
+                           double.TryParse(numberText, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var number)
+                        ? number
+                        : converted;
+
+                case "boolean":
+                    return converted is string booleanText && bool.TryParse(booleanText, out var boolean)
+                        ? boolean
+                        : converted;
+
+                default:
+                    return converted;
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            return converted;
+        }
+    }
+
+    private static string? GetSchemaType(AIFunctionDeclaration? function, string propertyName)
+    {
+        if (function == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var schema = function.JsonSchema;
+            if (schema.ValueKind != JsonValueKind.Object ||
+                !schema.TryGetProperty("properties", out var properties) ||
+                properties.ValueKind != JsonValueKind.Object ||
+                !properties.TryGetProperty(propertyName, out var propertySchema) ||
+                propertySchema.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            return ResolveSchemaType(schema, propertySchema);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static string? ResolveSchemaType(JsonElement rootSchema, JsonElement propertySchema)
+    {
+        // Follow a local $ref (e.g. "#/$defs/X") when present.
+        for (var depth = 0; depth < 3; depth++)
+        {
+            if (!propertySchema.TryGetProperty("$ref", out var reference) ||
+                reference.ValueKind != JsonValueKind.String)
+            {
+                break;
+            }
+
+            var path = reference.GetString()?.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (path is not ["#", var section, var name] ||
+                !rootSchema.TryGetProperty(section, out var definitions) ||
+                definitions.ValueKind != JsonValueKind.Object ||
+                !definitions.TryGetProperty(name, out var target) ||
+                target.ValueKind != JsonValueKind.Object)
+            {
+                break;
+            }
+
+            propertySchema = target;
+        }
+
+        if (propertySchema.TryGetProperty("type", out var type))
+        {
+            if (type.ValueKind == JsonValueKind.String)
+            {
+                return type.GetString();
+            }
+
+            if (type.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var candidate in type.EnumerateArray())
+                {
+                    var candidateType = candidate.ValueKind == JsonValueKind.String ? candidate.GetString() : null;
+                    if (!string.IsNullOrEmpty(candidateType) && candidateType != "null")
+                    {
+                        return candidateType;
+                    }
+                }
+            }
+        }
+
+        // JSON Schema semantics: properties/additionalProperties only apply to objects
+        // and items only applies to arrays, so their presence implies the type even
+        // when the generator omits an explicit "type".
+        if (propertySchema.TryGetProperty("properties", out _) ||
+            propertySchema.TryGetProperty("additionalProperties", out _))
+        {
+            return "object";
+        }
+
+        return propertySchema.TryGetProperty("items", out _) ? "array" : null;
     }
 
     private static object? ConvertJsonElement(JsonElement element)

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
 using OpenDeepWiki.Agents;
@@ -200,6 +201,91 @@ public class MuseCodeChatClientTests
         Assert.NotNull(functionCall.Arguments);
         Assert.True(functionCall.Arguments!.TryGetValue("path", out var path));
         Assert.Equal("README.md", path);
+    }
+
+    [Fact]
+    public async Task GetResponseAsync_ObjectArgumentForStringParameterIsCoercedToJsonStringAndInvokable()
+    {
+        var runner = new FakeMuseCodeProcessRunner(_ =>
+            new MuseCodeProcessResult(
+                0,
+                CompletedLine("""{"tool_calls":[{"id":"call_1","name":"WriteCatalog","arguments":{"catalogJson":{"items":[{"title":"Intro"}]}}}]}"""),
+                string.Empty,
+                false));
+        var client = CreateClient(runner);
+        var writeCatalog = AIFunctionFactory.Create(
+            (string catalogJson) => catalogJson,
+            new AIFunctionFactoryOptions
+            {
+                Name = "WriteCatalog",
+                Description = "Persist the wiki catalog JSON"
+            });
+
+        var response = await client.GetResponseAsync(
+            [new ChatMessage(ChatRole.User, "write the catalog")],
+            new ChatOptions { Tools = [writeCatalog] });
+
+        var functionCall = response.Messages
+            .SelectMany(message => message.Contents)
+            .OfType<FunctionCallContent>()
+            .Single();
+        Assert.NotNull(functionCall.Arguments);
+        var catalogJson = Assert.IsType<string>(functionCall.Arguments!["catalogJson"]);
+        using var document = JsonDocument.Parse(catalogJson);
+        Assert.Equal(
+            "Intro",
+            document.RootElement.GetProperty("items")[0].GetProperty("title").GetString());
+
+        var invokeArguments = new AIFunctionArguments();
+        foreach (var pair in functionCall.Arguments!)
+        {
+            invokeArguments[pair.Key] = pair.Value;
+        }
+
+        var result = await writeCatalog.InvokeAsync(invokeArguments);
+        // InvokeAsync boxes the string return value as a JsonElement in this MEAI
+        // version, so compare the returned content exactly after unwrapping it:
+        // a plain string is compared directly, a JsonElement by its string value
+        // (or raw JSON text), and anything else fails the equality below.
+        var resultText = result switch
+        {
+            string text => text,
+            JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
+            JsonElement element => element.GetRawText(),
+            _ => null
+        };
+        Assert.Equal(catalogJson, resultText);
+    }
+
+    [Fact]
+    public async Task GetResponseAsync_JsonStringArgumentForObjectParameterIsCoercedToDictionary()
+    {
+        var runner = new FakeMuseCodeProcessRunner(_ =>
+            new MuseCodeProcessResult(
+                0,
+                CompletedLine("""{"tool_calls":[{"id":"call_1","name":"SearchCatalog","arguments":{"filter":"{\"status\":\"open\"}"}}]}"""),
+                string.Empty,
+                false));
+        var client = CreateClient(runner);
+        var searchCatalog = AIFunctionFactory.Create(
+            (Dictionary<string, string> filter) => filter.Count.ToString(),
+            new AIFunctionFactoryOptions
+            {
+                Name = "SearchCatalog",
+                Description = "Search the catalog with a filter object"
+            });
+
+        var response = await client.GetResponseAsync(
+            [new ChatMessage(ChatRole.User, "search the catalog")],
+            new ChatOptions { Tools = [searchCatalog] });
+
+        var functionCall = response.Messages
+            .SelectMany(message => message.Contents)
+            .OfType<FunctionCallContent>()
+            .Single();
+        Assert.NotNull(functionCall.Arguments);
+        var filter = Assert.IsType<Dictionary<string, object?>>(functionCall.Arguments!["filter"]);
+        Assert.Equal("open", filter["status"]);
     }
 
     [Fact]
