@@ -38,7 +38,7 @@ function matchesAny(path: string, patterns: readonly string[]): boolean {
 }
 
 /** A docs (prose) file: markdown/rst/txt, or anything under docs/. */
-export function isDocsPath(path: string): boolean {
+function isDocsPath(path: string): boolean {
 	const normalized = path.replace(/^\.\//, "");
 	return (
 		/\.md$/i.test(normalized) ||
@@ -179,7 +179,7 @@ export function routeWithBudget(
 
 // ---------------------------------------------------------------- docs-truth
 
-export type ClaimKind = "path" | "env" | "flag" | "command";
+type ClaimKind = "path" | "env" | "flag" | "command";
 
 export interface DocsClaim {
 	kind: ClaimKind;
@@ -454,7 +454,7 @@ export interface MetricSample {
 	majorOverrides?: number;
 }
 
-export interface CategoryRates {
+interface CategoryRates {
 	category: string;
 	total: number;
 	survived: number;
@@ -604,12 +604,12 @@ export function formatMetrics(metrics: QualityMetrics, json = false): string {
 }
 
 /** Path of the harvested-metrics JSONL beside the artifact store. */
-export function metricsPath(cwd: string): string {
+function metricsPath(cwd: string): string {
 	return join(cwd, ".ultrathink", "review-metrics.jsonl");
 }
 
 /** Read harvested metric samples from the metrics JSONL; [] when absent. Throws on malformed lines. */
-export function readMetricSamples(cwd: string, path?: string): MetricSample[] {
+function readMetricSamples(cwd: string, path?: string): MetricSample[] {
 	const file = path ?? metricsPath(cwd);
 	if (!existsSync(file)) return [];
 	const samples: MetricSample[] = [];

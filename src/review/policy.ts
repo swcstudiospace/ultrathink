@@ -125,7 +125,7 @@ export type ReviewLane = "blocker-adversary" | "minor-prover" | "advisory" | "sp
 export const DEGRADATION_ORDER: readonly ReviewLane[] = ["speculative", "advisory", "minor-prover"];
 
 /** Version of the routing policy encoded in this module. */
-export const ROUTING_POLICY_VERSION = "1.0.0";
+const ROUTING_POLICY_VERSION = "1.0.0";
 
 export interface RoutingPolicy {
 	/** Policy version; MUST equal ROUTING_POLICY_VERSION for the default policy. */
