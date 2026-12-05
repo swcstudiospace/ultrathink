@@ -18,6 +18,7 @@
 #
 # Environment (all optional; read through dr_setting, see deploy/ultrathink-dr-lib.sh):
 #   ULTRATHINK_STATE_DIR                  state directory (default /var/lib/ultrathink)
+#   ULTRATHINK_REVIEW_STATE_DIR           review state directory staged under tree/ as review/ (default /var/lib/ultrathink-review)
 #   ULTRATHINK_BACKUP_DIR                 backup directory (default /var/backups/ultrathink)
 #   ULTRATHINK_SNAPSHOT_DIR               ring directory (default $ULTRATHINK_BACKUP_DIR/ring)
 #   ULTRATHINK_SNAPSHOT_TREE              1 keeps the file layer in tree/ (default 1); 0 skips it
@@ -55,6 +56,7 @@ tick | status) ;;
 esac
 
 STATE_DIR="$(dr_setting ULTRATHINK_STATE_DIR /var/lib/ultrathink)"
+REVIEW_STATE_DIR="$(dr_setting ULTRATHINK_REVIEW_STATE_DIR /var/lib/ultrathink-review)"
 BACKUP_DIR="$(dr_setting ULTRATHINK_BACKUP_DIR /var/backups/ultrathink)"
 SNAPSHOT_DIR="$(dr_setting ULTRATHINK_SNAPSHOT_DIR "$BACKUP_DIR/ring")"
 SNAPSHOT_TREE="$(dr_setting ULTRATHINK_SNAPSHOT_TREE 1)"
@@ -201,7 +203,7 @@ sealed_audit_names() {
 # rsync needs -r with --files-from: -a alone copies a listed directory as an empty entry.
 snapshot_tree() {
 	local item newest=""
-	local -a tree_items=() link_args=()
+	local -a tree_items=() link_args=() review_link_args=()
 	if [ -e "$TREE_DIR/$NAME" ]; then
 		die "tree name already exists: $TREE_DIR/$NAME"
 	fi
@@ -217,14 +219,31 @@ snapshot_tree() {
 	TMP_TREE="$TREE_DIR/.tmp-$STAMP"
 	rm -rf -- "$TMP_TREE"
 	mkdir -- "$TMP_TREE"
+	newest="$(list_tree_names | newest_name)"
 	if [ "${#tree_items[@]}" -gt 0 ]; then
-		newest="$(list_tree_names | newest_name)"
 		if [ -n "$newest" ]; then
 			link_args=("--link-dest=$TREE_DIR/$newest")
 		fi
 		printf '%s\n' "${tree_items[@]}" |
 			rsync -a -r --chmod=F600 ${link_args[@]+"${link_args[@]}"} --files-from=- -- "$STATE_DIR/" "$TMP_TREE/" ||
 			die "tree copy failed; the database snapshot is kept"
+	fi
+	# Review state (Phase 175): staged under review/ in the same tree. The database is copied with
+	# VACUUM INTO for consistency; the GitHub App PEM and webhook secret never enter a snapshot -
+	# they live only in the offline custody copy (docs/ops/runbook-review-app.md).
+	if [ -d "$REVIEW_STATE_DIR" ]; then
+		mkdir -- "$TMP_TREE/review"
+		if [ -n "$newest" ] && [ -d "$TREE_DIR/$newest/review" ]; then
+			review_link_args=("--link-dest=$TREE_DIR/$newest/review")
+		fi
+		rsync -a -r --chmod=F600 ${review_link_args[@]+"${review_link_args[@]}"} \
+			--exclude 'review.sqlite*' --exclude 'github-app.pem' --exclude 'github-app-webhook-secret' \
+			-- "$REVIEW_STATE_DIR/" "$TMP_TREE/review/" ||
+			die "review tree copy failed; the database snapshot is kept"
+		if [ -f "$REVIEW_STATE_DIR/review.sqlite" ]; then
+			dr_bun copy "$REVIEW_STATE_DIR/review.sqlite" "$TMP_TREE/review/review.sqlite" ||
+				die "review database copy failed; the database snapshot is kept"
+		fi
 	fi
 	mv -- "$TMP_TREE" "$TREE_DIR/$NAME"
 	TMP_TREE=""

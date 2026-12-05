@@ -1,0 +1,15 @@
+# Installed as /etc/systemd/system/ultrathink-review-drill.timer. Starts the monthly review-App
+# kill-switch drill; it is not enabled by the release - the operator enables it
+# (systemctl enable --now ultrathink-review-drill.timer) once the review service is deployed.
+
+[Unit]
+Description=Monthly ultrathink review App kill-switch drill
+
+[Timer]
+OnCalendar=*-*-15 05:23:00 UTC
+RandomizedDelaySec=30min
+Persistent=true
+Unit=ultrathink-review-drill.service
+
+[Install]
+WantedBy=timers.target
