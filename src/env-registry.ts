@@ -179,6 +179,21 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"Set to off to skip the Realm probe; any other value leaves it on.",
 		{ disableValue: "off", values: ["off"], reader: "trims" },
 	),
+	row(
+		"plugin",
+		"preflight",
+		"bool1",
+		"ULTRATHINK_PREFLIGHT_LIVE",
+		"Set to 1 to allow the preflight live adapter mode; the fabric must also be allowlisted. Default deny.",
+		{ reader: "raw" },
+	),
+	row(
+		"plugin",
+		"preflight",
+		"string",
+		"ULTRATHINK_PREFLIGHT_ALLOWLIST",
+		"Comma-separated fabric ids allowed to run the preflight live adapter mode. Names only, never values.",
+	),
 
 	// Backend selectors: src/gateway/settings.ts serviceBackend; other values silently fall back to the config value.
 	row(
