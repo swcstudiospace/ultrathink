@@ -9,6 +9,7 @@ import {
 	proverCommand,
 	runGauntlet,
 	runProver,
+	type GauntletedFinding,
 	type GauntletFinding,
 	type ProverOutcome,
 	type ProverRunner,
@@ -100,7 +101,7 @@ describe("runGauntlet", () => {
 		];
 		const result = await runGauntlet(findings, { completer, cwd: CWD, runner });
 		expect(result.findings).toHaveLength(1);
-		const finding = result.findings[0] as GauntletFinding;
+		const finding = result.findings[0] as GauntletedFinding;
 		expect(finding.status).toBe("refuted");
 		expect(finding.score).toBe(0);
 		expect(finding.reason).toContain("counterexample fixture");
@@ -124,7 +125,7 @@ describe("runGauntlet", () => {
 			},
 		];
 		const result = await runGauntlet(findings, { completer, cwd: CWD, runner });
-		const finding = result.findings[0] as GauntletFinding;
+		const finding = result.findings[0] as GauntletedFinding;
 		expect(finding.status).toBe("proven");
 		expect(finding.score).toBe(75);
 		expect(finding.adversary?.verdict.verdict).toBe("survived");
@@ -148,7 +149,7 @@ describe("runGauntlet", () => {
 			},
 		];
 		const result = await runGauntlet(findings, { completer, cwd: CWD, runner });
-		const finding = result.findings[0] as GauntletFinding;
+		const finding = result.findings[0] as GauntletedFinding;
 		expect(finding.status).toBe("unproven");
 		expect(finding.status).not.toBe("proven");
 		expect(formatGauntletSummary(result)).toContain("[unproven]");

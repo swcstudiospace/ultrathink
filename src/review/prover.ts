@@ -17,7 +17,6 @@
 import { spawn } from "node:child_process";
 import {
 	type AdversaryCompleter,
-	type AdversaryFinding,
 	type AdversaryResult,
 	type AdversaryTranscript,
 	type FindingTier,
@@ -157,7 +156,7 @@ export function createPinnedRunner(): ProverRunner {
 		let stderr = "";
 		let capped = false;
 		const timer = setTimeout(() => child.kill("SIGKILL"), opts.timeoutMs);
-		const onAbort = (): void => child.kill("SIGKILL");
+		const onAbort = (): void => { child.kill("SIGKILL"); };
 		opts.signal?.addEventListener("abort", onAbort, { once: true });
 		child.stdout.on("data", (chunk: Buffer) => {
 			if (!capped) {

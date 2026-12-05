@@ -111,8 +111,8 @@ describe("runAdversary", () => {
 			counterexample: "page 3 of 3 renders",
 		});
 		expect(calls).toHaveLength(1);
-		expect(result.transcript.system).toBe(calls[0]?.system);
-		expect(result.transcript.user).toBe(calls[0]?.user);
+		expect(result.transcript.system).toBe(calls[0]!.system);
+		expect(result.transcript.user).toBe(calls[0]!.user);
 		expect(result.transcript.reply).toContain("counterexample");
 	});
 
