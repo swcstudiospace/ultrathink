@@ -15,8 +15,13 @@ import { openReviewStore } from "./store.ts";
 
 const PR: GitHubPullRequest = {
 	number: 9,
+	nodeId: "PR_9",
 	state: "open",
 	draft: false,
+	merged: false,
+	mergeable: true,
+	mergeableState: "clean",
+	autoMergeEnabled: false,
 	headSha: "abc1234",
 	baseSha: "def4567",
 	baseRef: "main",

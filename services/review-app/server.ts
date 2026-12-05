@@ -18,6 +18,7 @@ import {
 	setupResponse,
 	type ManifestDeps,
 } from "./manifest.ts";
+import { createMergeService } from "./merge.ts";
 import { openReviewStore, type ReviewStore } from "./store.ts";
 import { handleWebhook } from "./webhook.ts";
 
@@ -115,6 +116,7 @@ if (import.meta.main) {
 	// Ingestion and dispatch run only with credentials in a live mode; unregistered/off boots stay HTTP-only.
 	let ingestTimer: ReturnType<typeof setInterval> | undefined;
 	let dispatchTimer: ReturnType<typeof setInterval> | undefined;
+	let mergeTimer: ReturnType<typeof setInterval> | undefined;
 	const broker = config.mode === "off" ? undefined : loadTokenBroker(config);
 	if (broker) {
 		const github = createGitHubClient();
@@ -135,6 +137,7 @@ if (import.meta.main) {
 			publisher: createPublisher({
 				broker,
 				github,
+				advisory: config.mode !== "merge",
 				...(config.appId !== undefined ? { appId: config.appId } : {}),
 			}),
 		});
@@ -146,6 +149,32 @@ if (import.meta.main) {
 			});
 		}, 5000);
 		dispatchTimer.unref();
+		if (config.mode === "merge") {
+			const merge = createMergeService({ config, store, broker, github });
+			void merge
+				.verifyMergeMode()
+				.then((selfCheck) => {
+					if (!selfCheck.ok) {
+						process.stderr.write(
+							`ultrathink-review merge mode refused: ${selfCheck.failures.join("; ")}\n`,
+						);
+						return;
+					}
+					mergeTimer = setInterval(() => {
+						void merge.runOnce().catch((error: unknown) => {
+							process.stderr.write(
+								`ultrathink-review merge failed: ${error instanceof Error ? error.name : "unknown error"}\n`,
+							);
+						});
+					}, 15000);
+					mergeTimer.unref();
+				})
+				.catch((error: unknown) => {
+					process.stderr.write(
+						`ultrathink-review merge self-check failed: ${error instanceof Error ? error.name : "unknown error"}\n`,
+					);
+				});
+		}
 	}
 	let stopping = false;
 	const stop = (): void => {
@@ -153,6 +182,7 @@ if (import.meta.main) {
 		stopping = true;
 		clearInterval(ingestTimer);
 		clearInterval(dispatchTimer);
+		clearInterval(mergeTimer);
 		void server.stop().finally(() => {
 			app.close();
 			process.exit(0);

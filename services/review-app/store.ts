@@ -246,6 +246,15 @@ export interface ReviewStore {
 		now: number,
 		excludeIds?: readonly string[],
 	): ReviewJob | null;
+	/** Claims the oldest `gate_ready` job for the merger; expired merger leases reclaim. */
+	claimGateReadyJob(
+		owner: string,
+		leaseMs: number,
+		now: number,
+		excludeIds?: readonly string[],
+	): ReviewJob | null;
+	/** Jobs currently in `state`, oldest first (the merger sweeps `merging` jobs with this). */
+	listJobsByState(state: JobState): ReviewJob[];
 	/** Records a published review outcome and moves the job to `state` (default `gate_ready`). */
 	completeReviewJob(
 		jobId: string,
@@ -269,6 +278,17 @@ export interface ReviewStore {
 		state: JobState,
 		opts: { terminalReason?: string; now: number; eventKind: string; eventDetail: string },
 	): void;
+	/**
+	 * Like `transitionJob`, but only when the job is still in `condition.state` (and, when
+	 * `condition.leaseOwner` is given, still leased to exactly that owner). Returns false without
+	 * touching the job when a supersede or reclaim moved it first - the merger's fencing check.
+	 */
+	transitionJobIf(
+		jobId: string,
+		condition: { state: JobState; leaseOwner?: string | null },
+		state: JobState,
+		opts: { terminalReason?: string; now: number; eventKind: string; eventDetail: string },
+	): boolean;
 	appendJobEvent(jobId: string, kind: string, detail: string, now: number): void;
 	listJobEvents(jobId: string): { seq: number; kind: string; detail: string; createdAt: number }[];
 	createManifestState(stateHash: string, expiresAt: number): void;
@@ -361,6 +381,15 @@ function createStore(db: Database): ReviewStore {
 		 WHERE (state = 'reviewing' OR (state = 'leased' AND lease_owner = ? AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?))
 			AND id NOT IN (SELECT value FROM json_each(?))
 		 ORDER BY created_at, rowid LIMIT 1`,
+	);
+	const selectGateCandidate = db.query<JobRow, [string, number, string]>(
+		`SELECT * FROM review_jobs
+		 WHERE (state = 'gate_ready' OR (state = 'leased' AND lease_owner = ? AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?))
+			AND id NOT IN (SELECT value FROM json_each(?))
+		 ORDER BY created_at, rowid LIMIT 1`,
+	);
+	const selectJobsByState = db.query<JobRow, [string]>(
+		"SELECT * FROM review_jobs WHERE state = ? ORDER BY created_at, rowid",
 	);
 	const completeReviewRow = db.query(
 		`UPDATE review_jobs SET state = ?, score = ?, check_run_id = ?, review_id = ?,
@@ -541,6 +570,21 @@ function createStore(db: Database): ReviewStore {
 				})
 				.immediate();
 		},
+		claimGateReadyJob(owner, leaseMs, now, excludeIds = []): ReviewJob | null {
+			return db
+				.transaction((): ReviewJob | null => {
+					const candidate = selectGateCandidate.get(owner, now, JSON.stringify(excludeIds));
+					if (!candidate) return null;
+					claimJobRow.run(owner, now + leaseMs, now, candidate.id);
+					appendEvent(candidate.id, "lease.acquired", `owner ${owner}`, now);
+					const claimed = selectJob.get(candidate.id);
+					return claimed ? toJob(claimed) : null;
+				})
+				.immediate();
+		},
+		listJobsByState(state): ReviewJob[] {
+			return selectJobsByState.all(state).map(toJob);
+		},
 		completeReviewJob(jobId, opts): void {
 			db.transaction(() => {
 				const result = completeReviewRow.run(
@@ -577,6 +621,21 @@ function createStore(db: Database): ReviewStore {
 				const result = transitionJobRow.run(state, opts.terminalReason ?? null, opts.now, jobId);
 				if (result.changes === 1) appendEvent(jobId, opts.eventKind, opts.eventDetail, opts.now);
 			}).immediate();
+		},
+		transitionJobIf(jobId, condition, state, opts): boolean {
+			return db
+				.transaction((): boolean => {
+					const row = selectJob.get(jobId);
+					if (!row || row.state !== condition.state) return false;
+					if (condition.leaseOwner !== undefined && row.lease_owner !== condition.leaseOwner) {
+						return false;
+					}
+					const result = transitionJobRow.run(state, opts.terminalReason ?? null, opts.now, jobId);
+					if (result.changes !== 1) return false;
+					appendEvent(jobId, opts.eventKind, opts.eventDetail, opts.now);
+					return true;
+				})
+				.immediate();
 		},
 		appendJobEvent(jobId, kind, detail, now): void {
 			db.transaction(() => appendEvent(jobId, kind, detail, now)).immediate();

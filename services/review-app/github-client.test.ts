@@ -6,9 +6,14 @@ import { GitHubApiError, createGitHubClient } from "./github-client.ts";
 function prJson(overrides: Record<string, unknown> = {}): Record<string, unknown> {
 	return {
 		number: 9,
+		node_id: "PR_9",
 		state: "open",
 		draft: false,
-		head: { sha: "abc1234", repo: { full_name: "swcstudiospace/ultrathink" } },
+		merged: false,
+		mergeable: true,
+		mergeable_state: "clean",
+		auto_merge: null,
+		head: { sha: "abc1234", ref: "feat/test", repo: { full_name: "swcstudiospace/ultrathink" } },
 		base: { sha: "def4567", ref: "main", repo: { full_name: "swcstudiospace/ultrathink" } },
 		...overrides,
 	};
@@ -238,5 +243,97 @@ describe("createGitHubClient", () => {
 			headline: "fix(ultrathink): round 1 - F1",
 			body: "Ultrathink-Round: 1",
 		});
+	});
+
+	test("reads merge fields and detects a branch rule pinned to the App integration", async () => {
+		const client = createGitHubClient({
+			fetch: (async (input: Parameters<typeof fetch>[0]) => {
+				const url = String(input);
+				if (url.includes("/rules/branches/")) {
+					return jsonResponse([
+						{
+							type: "required_status_checks",
+							parameters: {
+								required_status_checks: [
+									{ context: "Ultrathink / Confidence Score", integration_id: 12345 },
+								],
+							},
+						},
+					]);
+				}
+				return jsonResponse(prJson({ auto_merge: { enabled_by: { login: "app" } } }));
+			}) as unknown as typeof fetch,
+		});
+		const pr = await client.getPullRequest("o/r", 9, "tok");
+		expect(pr).toMatchObject({
+			nodeId: "PR_9",
+			merged: false,
+			mergeable: true,
+			mergeableState: "clean",
+			autoMergeEnabled: true,
+			headRef: "feat/test",
+		});
+		expect(
+			await client.branchRequiresCheck(
+				"o/r",
+				"main",
+				"Ultrathink / Confidence Score",
+				12345,
+				"tok",
+			),
+		).toBe(true);
+		expect(
+			await client.branchRequiresCheck("o/r", "main", "Ultrathink / Confidence Score", 999, "tok"),
+		).toBe(false);
+
+		const noRules = createGitHubClient({
+			fetch: (async () => new Response("nope", { status: 404 })) as unknown as typeof fetch,
+		});
+		expect(
+			await noRules.branchRequiresCheck(
+				"o/r",
+				"main",
+				"Ultrathink / Confidence Score",
+				12345,
+				"tok",
+			),
+		).toBe(false);
+	});
+
+	test("auto-merge mutations and REST merge send the expected head", async () => {
+		const calls: { url: string; method: string; body: Record<string, unknown> }[] = [];
+		const client = createGitHubClient({
+			fetch: (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+				const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+				calls.push({ url: String(input), method: String(init?.method ?? "GET"), body });
+				const query = typeof body.query === "string" ? body.query : "";
+				if (query.includes("enablePullRequestAutoMerge")) {
+					return jsonResponse({
+						data: { enablePullRequestAutoMerge: { pullRequest: { id: "PR_9" } } },
+					});
+				}
+				if (query.includes("disablePullRequestAutoMerge")) {
+					return jsonResponse({
+						data: { disablePullRequestAutoMerge: { pullRequest: { id: "PR_9" } } },
+					});
+				}
+				return jsonResponse({ merged: true, sha: "merge123", message: "merged" });
+			}) as unknown as typeof fetch,
+		});
+		await client.enableAutoMerge("PR_9", "SQUASH", "tok");
+		await client.disableAutoMerge("PR_9", "tok");
+		const merged = await client.mergePullRequest(
+			"o/r",
+			9,
+			{ sha: "abc1234", mergeMethod: "SQUASH" },
+			"tok",
+		);
+		expect(merged.sha).toBe("merge123");
+		expect(calls[0]?.body.variables).toEqual({ pullRequestId: "PR_9", mergeMethod: "SQUASH" });
+		expect(calls[2]).toMatchObject({
+			method: "PUT",
+			body: { sha: "abc1234", merge_method: "squash" },
+		});
+		expect(calls[2]?.url).toContain("/pulls/9/merge");
 	});
 });

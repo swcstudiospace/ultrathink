@@ -25,6 +25,9 @@ export const TOKEN_ROLES = {
 	publisher: { contents: "read", pull_requests: "write", checks: "write" },
 	/** Control-plane fix commits (Phase 172): contents write for CAS commits. No checks scope. */
 	fixer: { contents: "write", pull_requests: "read" },
+	/** Control-plane merge step (Phase 173): branch/PR write to arm or perform a merge. It reads checks
+	 *  but cannot write them, so the role that merges still cannot forge the verdict it consumes. */
+	merger: { contents: "write", pull_requests: "write", checks: "read" },
 } as const satisfies Record<string, Record<string, "read" | "write">>;
 
 type TokenRole = keyof typeof TOKEN_ROLES;

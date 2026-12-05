@@ -82,6 +82,11 @@ describe("createTokenBroker", () => {
 			checks: "write",
 		});
 		expect(TOKEN_ROLES.fixer).toEqual({ contents: "write", pull_requests: "read" });
+		expect(TOKEN_ROLES.merger).toEqual({
+			contents: "write",
+			pull_requests: "write",
+			checks: "read",
+		});
 		// No single role can both move a branch and judge it.
 		for (const permissions of Object.values(TOKEN_ROLES)) {
 			expect(permissions).not.toMatchObject({ contents: "write", checks: "write" });
