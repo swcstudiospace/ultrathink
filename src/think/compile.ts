@@ -50,7 +50,7 @@ export interface CompileGraphInput {
 	/** FSM rework edges: annotated, excluded from waves and the critical path. */
 	loopBackEdges?: readonly LoopBackEdge[];
 	/**
-	 * Typed edges (phase 148): `blocks` edges force separate waves —
+	 * Typed edges (phase 148): `blocks` edges force separate waves ,
 	 * a blocks edge whose endpoints the untyped waves would co-locate is
 	 * retargeted into distinct waves and reported with a typed
 	 * `wave-conflict` annotation, never silently violated. All typed edges
@@ -259,7 +259,7 @@ export function compileGraph(input: CompileGraphInput): CompiledGraph {
 	// `blocks` edges force separate waves. A folded-away endpoint resolves
 	// to its surviving parent. A blocks edge the untyped levelling would
 	// violate is retargeted into distinct waves with a typed
-	// `wave-conflict` annotation — never silently violated.
+	// `wave-conflict` annotation , never silently violated.
 	const survivor = new Map<string, string>();
 	for (const n of nodes) {
 		survivor.set(n.id, n.id);
