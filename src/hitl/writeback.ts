@@ -10,6 +10,7 @@
 import { gatewayEmit } from "../gateway/substrate.ts";
 import type { ResolvedGateway } from "../gateway/settings.ts";
 import { isDecisionProvenance } from "../decisions/provenance.ts";
+import type { RecallProvenanceEntry } from "../recall/provenance.ts";
 import { shapeFingerprint } from "./shape.ts";
 
 export const WRITEBACK_KIND = "hitl.answer.writeback";
@@ -21,6 +22,10 @@ export interface AnswerWriteBackInput {
 	answer: string;
 	/** U2 provenance of the decision; when present, only `jev`/`default`/`local-rubric` write back. */
 	provenance?: unknown;
+	/** U1 recall provenance that contributed the answer; carried into the fabric write-back. */
+	recallProvenance?: readonly RecallProvenanceEntry[];
+	/** Digest of the recall policy the answer was recalled under (see recall/ledger-adapters.ts). */
+	policyVersion?: string;
 	shapeFingerprint?: string;
 	signal?: AbortSignal;
 }
@@ -50,9 +55,13 @@ export async function recordAnswerWriteBack(
 			question,
 			answer,
 			source: "hitl",
+			shape_fingerprint: input.shapeFingerprint ?? shapeFingerprint({ question }),
 		};
 		if (input.provenance !== undefined) payload.provenance = input.provenance;
-		payload.shape_fingerprint = input.shapeFingerprint ?? shapeFingerprint({ question });
+		if (input.recallProvenance !== undefined) {
+			payload.recall_provenance = input.recallProvenance.map((entry) => ({ ...entry }));
+		}
+		if (input.policyVersion?.trim()) payload.policy_version = input.policyVersion.trim();
 		const ok = await gatewayEmit(
 			gateway,
 			{
