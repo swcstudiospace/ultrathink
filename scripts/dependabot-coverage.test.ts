@@ -44,9 +44,11 @@ function scanRepo(root: string): RepoScan {
 			scan.workflowDirs.push(dir);
 		}
 		for (const entry of entries) {
-			if (entry.isDirectory() && SKIPPED_DIRS[entry.name] === undefined) {
-				visit(join(dir, entry.name));
-			}
+			if (!entry.isDirectory() || SKIPPED_DIRS[entry.name] !== undefined) continue;
+			// The vendored upstream OpenDeepWiki tree manages its own dependencies;
+			// Dependabot must never file update PRs against vendored copies.
+			if (dir === root && entry.name === "kb") continue;
+			visit(join(dir, entry.name));
 		}
 	};
 	visit(root);
