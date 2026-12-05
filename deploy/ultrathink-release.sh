@@ -310,7 +310,51 @@ smoke_test() {
 		cleanup_smoke
 		return 1
 	fi
+	if ! review_smoke_test "$release"; then
+		cleanup_smoke
+		return 1
+	fi
 	cleanup_smoke
+}
+
+# Review control-plane smoke (Phase 175): boots services/review-app/server.ts unregistered in off
+# mode against a throwaway state directory and probes /healthz and /metrics over plain loopback
+# HTTP (the review service is plaintext behind its nginx vhost). Off mode starts no broker, no
+# timers and no GitHub calls, so a release proves the entrypoint boots without any credential.
+review_smoke_test() {
+	local release="$1" port=18796 pid log attempt path
+	log="$SMOKE_STATE/review-smoke.log"
+	: >"$log"
+	chown "$SERVICE_USER": "$log"
+	mkdir "$SMOKE_STATE/review-state"
+	chown "$SERVICE_USER": "$SMOKE_STATE/review-state"
+	say "review smoke start on port $port with a throwaway state directory (mode off)"
+	(
+		cd "$release"
+		exec setpriv --reuid="$SERVICE_USER" --regid="$SERVICE_USER" --init-groups -- \
+			env -i PATH=/usr/bin:/bin HOME="$SMOKE_STATE/home" \
+			ULTRATHINK_REVIEW_MODE=off ULTRATHINK_REVIEW_PORT="$port" \
+			ULTRATHINK_REVIEW_STATE_DIR="$SMOKE_STATE/review-state" \
+			"$BUN" run services/review-app/server.ts
+	) >"$log" 2>&1 &
+	pid=$!
+	for path in /healthz /metrics; do
+		attempt=0
+		until [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$port$path" || true)" = "200" ]; do
+			attempt=$((attempt + 1))
+			if [ "$attempt" -ge 30 ]; then
+				warn "review smoke: $path did not return 200 on port $port"
+				tail -n 20 "$log" >&2 || true
+				kill "$pid" 2>/dev/null || true
+				wait "$pid" 2>/dev/null || true
+				return 1
+			fi
+			sleep 1
+		done
+		say "review smoke: $path is 200"
+	done
+	kill "$pid" 2>/dev/null || true
+	wait "$pid" 2>/dev/null || true
 }
 
 # The ancestry gate: the release commit must already be on origin/main. Runs the release workflow's check

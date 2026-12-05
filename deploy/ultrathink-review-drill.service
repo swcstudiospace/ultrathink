@@ -1,0 +1,54 @@
+# Installed as /etc/systemd/system/ultrathink-review-drill.service and started by ultrathink-review-drill.timer.
+# Monthly non-destructive kill-switch drill for the review App: proves mode=off parses, the unit can be
+# stopped, the loopback surface answers, and the newest DR snapshot carries the review database. It never
+# toggles the live mode, never restarts anything, and never calls GitHub.
+# Run by hand: systemctl start ultrathink-review-drill.service ; journalctl -u ultrathink-review-drill -n 50 --no-pager
+
+[Unit]
+Description=Ultrathink review App monthly kill-switch drill
+Documentation=file:///opt/ultrathink/current/docs/ops/runbook-review-app.md
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=ultrathink-gh
+Group=ultrathink-gh
+WorkingDirectory=/opt/ultrathink/current
+EnvironmentFile=-/etc/ultrathink/review.env
+# Invoked through bash so the unit does not depend on the executable bit surviving a release checkout.
+ExecStart=/usr/bin/bash /opt/ultrathink/current/deploy/ultrathink-review-drill.sh
+TimeoutStartSec=5min
+Nice=10
+
+UMask=0077
+MemoryMax=512M
+TasksMax=64
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ProtectHostname=true
+RemoveIPC=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+# @resources is not excluded: Bun may call setrlimit at startup (a blocked syscall kills the process with SIGSYS).
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ultrathink-review-drill
