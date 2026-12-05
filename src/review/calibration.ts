@@ -19,7 +19,7 @@
 
 export type ReviewOutcome = "accepted" | "rejected" | "patched";
 
-export const REVIEW_OUTCOMES: readonly ReviewOutcome[] = ["accepted", "rejected", "patched"];
+const REVIEW_OUTCOMES: readonly ReviewOutcome[] = ["accepted", "rejected", "patched"];
 
 /** One finding verdict in the calibration ledger. */
 export interface CalibrationRecord {
@@ -38,35 +38,35 @@ export interface CalibrationRecord {
 }
 
 /** Confidence at or above this is treated as a positive prediction. */
-export const GATE_CONFIDENCE_THRESHOLD = 0.8;
+const GATE_CONFIDENCE_THRESHOLD = 0.8;
 /** Minimum labelled samples before the gate can block. */
-export const MIN_LABELLED_SAMPLES = 20;
+const MIN_LABELLED_SAMPLES = 20;
 /** Minimum precision at the gate threshold before the gate can block. */
-export const MIN_PRECISION_AT_THRESHOLD = 0.8;
+const MIN_PRECISION_AT_THRESHOLD = 0.8;
 /** Maximum expected calibration error before the gate can block. */
-export const MAX_ECE = 0.1;
+const MAX_ECE = 0.1;
 /** Default ECE bin count. */
-export const ECE_BINS = 10;
+const ECE_BINS = 10;
 
 /** What the merge gate does with confidence: block on it, or show it only. */
 export type GateMode = "blocking" | "advisory";
 
 /** A record pairs a prediction with an outcome: the only kind metrics count. */
-export interface LabelledRecord extends CalibrationRecord {
+interface LabelledRecord extends CalibrationRecord {
 	predictedConfidence: number;
 }
 
-export function isLabelledRecord(record: CalibrationRecord): record is LabelledRecord {
+function isLabelledRecord(record: CalibrationRecord): record is LabelledRecord {
 	return record.predictedConfidence !== undefined;
 }
 
 /** The binary correctness a metric scores: accepted/patched are positive, rejected is negative. */
-export function isPositive(record: CalibrationRecord): boolean {
+function isPositive(record: CalibrationRecord): boolean {
 	return record.outcome !== "rejected";
 }
 
 /** Records carrying both a prediction and an outcome. */
-export function labelledRecords(ledger: readonly CalibrationRecord[]): LabelledRecord[] {
+function labelledRecords(ledger: readonly CalibrationRecord[]): LabelledRecord[] {
 	return ledger.filter(isLabelledRecord);
 }
 
@@ -238,7 +238,7 @@ export function parseReviewLabelArgs(
 }
 
 /** Serialize one ledger record as a single JSONL line. */
-export function serializeRecord(record: CalibrationRecord): string {
+function serializeRecord(record: CalibrationRecord): string {
 	return JSON.stringify(record);
 }
 
