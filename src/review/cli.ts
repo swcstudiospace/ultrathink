@@ -104,7 +104,7 @@ type ParseResult = { ok: true; args: ReviewArgs } | { ok: false; error: string }
 export function parseArgs(argv: readonly string[]): ParseResult {
 	const args: ReviewArgs = { strict: false, json: false };
 	let index = 0;
-	const value = (flag: string): string | undefined => {
+	const value = (): string | undefined => {
 		const eq = argv[index]?.indexOf("=");
 		if (eq !== undefined && eq >= 0) return argv[index]?.slice(eq + 1);
 		index += 1;
@@ -118,21 +118,21 @@ export function parseArgs(argv: readonly string[]): ParseResult {
 		} else if (flag === "--json") {
 			args.json = true;
 		} else if (flag === "--pr") {
-			const raw = value(flag);
+			const raw = value();
 			const prNumber = raw === undefined ? Number.NaN : Number(raw);
 			if (raw === undefined || !Number.isInteger(prNumber) || prNumber <= 0) {
 				return { ok: false, error: `--pr needs a positive integer, got: ${raw ?? "(none)"}` };
 			}
 			args.prNumber = prNumber;
 		} else if (flag === "--repo" || flag === "--head-sha" || flag === "--base" || flag === "--diff-file") {
-			const raw = value(flag);
+			const raw = value();
 			if (!raw) return { ok: false, error: `${flag} needs a value` };
 			if (flag === "--repo") args.repo = raw;
 			else if (flag === "--head-sha") args.headSha = raw;
 			else if (flag === "--base") args.baseRef = raw;
 			else args.diffFile = raw;
 		} else if (flag === "--summary-file") {
-			const raw = value(flag);
+			const raw = value();
 			if (!raw) return { ok: false, error: "--summary-file needs a value" };
 			args.summaryFile = raw;
 		} else {
