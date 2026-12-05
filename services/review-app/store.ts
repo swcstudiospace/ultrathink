@@ -1,0 +1,470 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * Durable state for the review control plane: SQLite (`bun:sqlite` WAL), same open discipline as
+ * `services/ultrathink/store/store.ts` - `quick_check` before migrations, fail fast on corruption.
+ *
+ * Phase 168 writes deliveries, installations, manifest states and queued jobs. The schema already
+ * carries the full job FSM columns and the append-only `job_events` audit table so later phases
+ * (leases, publisher, fix loop, merger) extend behavior without a migration rewrite.
+ */
+import { Database } from "bun:sqlite";
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import {
+	ACTIVE_JOB_STATES,
+	type InstallationRecord,
+	type JobState,
+	type ReviewJob,
+} from "./types.ts";
+
+/** Thrown when `PRAGMA quick_check` reports problems; passes through `openReviewStore` unchanged. */
+class QuickCheckError extends Error {}
+
+const MIGRATIONS = `
+CREATE TABLE IF NOT EXISTS installations (
+	id INTEGER PRIMARY KEY,
+	account_login TEXT NOT NULL,
+	account_type TEXT NOT NULL,
+	status TEXT NOT NULL,
+	permissions_json TEXT NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS installation_repos (
+	installation_id INTEGER NOT NULL REFERENCES installations(id),
+	repo_id INTEGER NOT NULL,
+	full_name TEXT NOT NULL,
+	PRIMARY KEY (installation_id, repo_id)
+);
+CREATE TABLE IF NOT EXISTS deliveries (
+	delivery_id TEXT PRIMARY KEY,
+	event TEXT NOT NULL,
+	action TEXT,
+	installation_id INTEGER,
+	payload_sha256 TEXT NOT NULL,
+	payload TEXT NOT NULL,
+	received_at INTEGER NOT NULL,
+	status TEXT NOT NULL,
+	attempts INTEGER NOT NULL DEFAULT 0,
+	next_attempt_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS review_jobs (
+	id TEXT PRIMARY KEY,
+	installation_id INTEGER NOT NULL,
+	repo_id INTEGER NOT NULL,
+	repo_full_name TEXT NOT NULL,
+	pr_number INTEGER NOT NULL,
+	head_sha TEXT NOT NULL,
+	base_sha TEXT,
+	round INTEGER NOT NULL,
+	state TEXT NOT NULL,
+	lease_owner TEXT,
+	lease_expires_at INTEGER,
+	attempts INTEGER NOT NULL DEFAULT 0,
+	score REAL,
+	check_run_id INTEGER,
+	review_id INTEGER,
+	terminal_reason TEXT,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	UNIQUE (repo_id, pr_number, head_sha, round)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS review_jobs_one_active_per_pr
+	ON review_jobs (repo_id, pr_number)
+	WHERE state IN (${ACTIVE_JOB_STATES.map((state) => `'${state}'`).join(", ")});
+CREATE TABLE IF NOT EXISTS job_events (
+	job_id TEXT NOT NULL REFERENCES review_jobs(id),
+	seq INTEGER NOT NULL,
+	kind TEXT NOT NULL,
+	detail_redacted TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (job_id, seq)
+);
+CREATE TABLE IF NOT EXISTS manifest_states (
+	state_hash TEXT PRIMARY KEY,
+	expires_at INTEGER NOT NULL,
+	used_at INTEGER
+);
+`;
+
+interface InstallationRow {
+	id: number;
+	account_login: string;
+	account_type: string;
+	status: InstallationRecord["status"];
+	permissions_json: string;
+	updated_at: number;
+}
+
+interface JobRow {
+	id: string;
+	installation_id: number;
+	repo_id: number;
+	repo_full_name: string;
+	pr_number: number;
+	head_sha: string;
+	base_sha: string | null;
+	round: number;
+	state: JobState;
+	lease_owner: string | null;
+	lease_expires_at: number | null;
+	attempts: number;
+	score: number | null;
+	check_run_id: number | null;
+	review_id: number | null;
+	terminal_reason: string | null;
+	created_at: number;
+	updated_at: number;
+}
+
+interface CountRow {
+	n: number;
+}
+
+interface QuickCheckRow {
+	quick_check: string;
+}
+
+function toInstallation(row: InstallationRow): InstallationRecord {
+	let permissions: Record<string, string> = {};
+	try {
+		const parsed = JSON.parse(row.permissions_json) as unknown;
+		if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+			permissions = Object.fromEntries(
+				Object.entries(parsed).filter(
+					(entry): entry is [string, string] => typeof entry[1] === "string",
+				),
+			);
+		}
+	} catch {
+		permissions = {};
+	}
+	return {
+		id: row.id,
+		accountLogin: row.account_login,
+		accountType: row.account_type,
+		status: row.status,
+		permissions,
+		updatedAt: row.updated_at,
+	};
+}
+
+function toJob(row: JobRow): ReviewJob {
+	return {
+		id: row.id,
+		installationId: row.installation_id,
+		repoId: row.repo_id,
+		repoFullName: row.repo_full_name,
+		prNumber: row.pr_number,
+		headSha: row.head_sha,
+		baseSha: row.base_sha,
+		round: row.round,
+		state: row.state,
+		leaseOwner: row.lease_owner,
+		leaseExpiresAt: row.lease_expires_at,
+		attempts: row.attempts,
+		score: row.score,
+		checkRunId: row.check_run_id,
+		reviewId: row.review_id,
+		terminalReason: row.terminal_reason,
+		createdAt: row.created_at,
+		updatedAt: row.updated_at,
+	};
+}
+
+/** A job the webhook derived from one delivery; the store assigns the id inside the transaction. */
+export interface NewReviewJob {
+	installationId: number;
+	repoId: number;
+	repoFullName: string;
+	prNumber: number;
+	headSha: string;
+	baseSha?: string;
+	round?: number;
+}
+
+/** One verified delivery to persist, with its derived job when the event starts review work. */
+export interface RecordDeliveryInput {
+	deliveryId: string;
+	event: string;
+	action?: string;
+	installationId?: number;
+	payloadSha256: string;
+	payload: string;
+	receivedAt: number;
+	status: string;
+	job?: NewReviewJob;
+}
+
+export interface ReviewStore {
+	ping(): boolean;
+	quickCheck(): { ok: true } | { ok: false; detail: string };
+	counts(): { deliveries: number; jobsQueued: number; installations: number };
+	upsertInstallation(input: {
+		id: number;
+		accountLogin: string;
+		accountType: string;
+		status: InstallationRecord["status"];
+		permissions: Record<string, string>;
+		now: number;
+	}): void;
+	getInstallation(id: number): InstallationRecord | null;
+	setInstallationRepositories(
+		installationId: number,
+		repos: readonly { id: number; fullName: string }[],
+	): void;
+	addInstallationRepositories(
+		installationId: number,
+		repos: readonly { id: number; fullName: string }[],
+	): void;
+	removeInstallationRepositories(installationId: number, repoIds: readonly number[]): void;
+	listInstallationRepositories(installationId: number): { id: number; fullName: string }[];
+	/**
+	 * Persists the delivery and its derived job in one transaction. A duplicate delivery id changes
+	 * nothing and reports `duplicate: true`. A job for a new head supersedes the PR's active job; a
+	 * job for an already-known (repo, PR, head, round) returns the existing job id.
+	 */
+	recordDelivery(input: RecordDeliveryInput): { duplicate: boolean; jobId?: string };
+	getDelivery(deliveryId: string): { status: string; event: string } | null;
+	getJob(id: string): ReviewJob | null;
+	listJobsForPr(repoId: number, prNumber: number): ReviewJob[];
+	createManifestState(stateHash: string, expiresAt: number): void;
+	/** Single-use: true exactly once, for an unexpired state. */
+	consumeManifestState(stateHash: string, now: number): boolean;
+	close(): void;
+}
+
+function quickCheck(db: Database): { ok: true } | { ok: false; detail: string } {
+	try {
+		const rows = db.query<QuickCheckRow, []>("PRAGMA quick_check(10)").all();
+		if (rows.length === 1 && rows[0]?.quick_check === "ok") return { ok: true };
+		const detail =
+			rows.length === 0
+				? "quick_check returned no rows"
+				: rows.map((row) => String(row.quick_check)).join("; ");
+		return { ok: false, detail: detail.length > 512 ? `${detail.slice(0, 511)}…` : detail };
+	} catch (error) {
+		return { ok: false, detail: error instanceof Error ? error.name : "unknown error" };
+	}
+}
+
+function createStore(db: Database): ReviewStore {
+	const insertDelivery = db.query(
+		`INSERT INTO deliveries
+			(delivery_id, event, action, installation_id, payload_sha256, payload, received_at, status, attempts, next_attempt_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)`,
+	);
+	const selectDelivery = db.query<{ status: string; event: string }, [string]>(
+		"SELECT status, event FROM deliveries WHERE delivery_id = ?",
+	);
+	const insertJob = db.query(
+		`INSERT INTO review_jobs
+			(id, installation_id, repo_id, repo_full_name, pr_number, head_sha, base_sha, round, state,
+			 lease_owner, lease_expires_at, attempts, score, check_run_id, review_id, terminal_reason,
+			 created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, NULL, 0, NULL, NULL, NULL, NULL, ?, ?)`,
+	);
+	const selectJob = db.query<JobRow, [string]>("SELECT * FROM review_jobs WHERE id = ?");
+	const selectJobByKey = db.query<JobRow, [number, number, string, number]>(
+		"SELECT * FROM review_jobs WHERE repo_id = ? AND pr_number = ? AND head_sha = ? AND round = ?",
+	);
+	const selectJobsForPr = db.query<JobRow, [number, number]>(
+		"SELECT * FROM review_jobs WHERE repo_id = ? AND pr_number = ? ORDER BY created_at, rowid",
+	);
+	const supersedeActive = db.query(
+		`UPDATE review_jobs SET state = 'superseded', terminal_reason = 'superseded_by_new_head',
+			lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
+		 WHERE repo_id = ? AND pr_number = ?
+			AND state IN (${ACTIVE_JOB_STATES.map((state) => `'${state}'`).join(", ")})`,
+	);
+	const nextEventSeq = db.query<{ next: number }, [string]>(
+		"SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM job_events WHERE job_id = ?",
+	);
+	const insertEvent = db.query(
+		"INSERT INTO job_events (job_id, seq, kind, detail_redacted, created_at) VALUES (?, ?, ?, ?, ?)",
+	);
+	const upsertInstallationRow = db.query(
+		`INSERT INTO installations (id, account_login, account_type, status, permissions_json, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT (id) DO UPDATE SET account_login = excluded.account_login,
+			account_type = excluded.account_type, status = excluded.status,
+			permissions_json = excluded.permissions_json, updated_at = excluded.updated_at`,
+	);
+	const selectInstallation = db.query<InstallationRow, [number]>(
+		"SELECT * FROM installations WHERE id = ?",
+	);
+	const deleteRepos = db.query("DELETE FROM installation_repos WHERE installation_id = ?");
+	const insertRepo = db.query(
+		"INSERT OR IGNORE INTO installation_repos (installation_id, repo_id, full_name) VALUES (?, ?, ?)",
+	);
+	const deleteRepo = db.query(
+		"DELETE FROM installation_repos WHERE installation_id = ? AND repo_id = ?",
+	);
+	const selectRepos = db.query<{ repo_id: number; full_name: string }, [number]>(
+		"SELECT repo_id, full_name FROM installation_repos WHERE installation_id = ? ORDER BY repo_id",
+	);
+
+	const recordDeliveryTx = db.transaction(
+		(input: RecordDeliveryInput): { duplicate: boolean; jobId?: string } => {
+			if (selectDelivery.get(input.deliveryId)) return { duplicate: true };
+			insertDelivery.run(
+				input.deliveryId,
+				input.event,
+				input.action ?? null,
+				input.installationId ?? null,
+				input.payloadSha256,
+				input.payload,
+				input.receivedAt,
+				input.status,
+			);
+			if (!input.job) return { duplicate: false };
+			const round = input.job.round ?? 0;
+			const existing = selectJobByKey.get(
+				input.job.repoId,
+				input.job.prNumber,
+				input.job.headSha,
+				round,
+			);
+			if (existing) return { duplicate: false, jobId: existing.id };
+			supersedeActive.run(input.receivedAt, input.job.repoId, input.job.prNumber);
+			const jobId = randomUUID();
+			insertJob.run(
+				jobId,
+				input.job.installationId,
+				input.job.repoId,
+				input.job.repoFullName,
+				input.job.prNumber,
+				input.job.headSha,
+				input.job.baseSha ?? null,
+				round,
+				input.receivedAt,
+				input.receivedAt,
+			);
+			const seq = nextEventSeq.get(jobId)?.next ?? 1;
+			insertEvent.run(
+				jobId,
+				seq,
+				"loop.queued",
+				`delivery ${input.deliveryId} event ${input.event}`,
+				input.receivedAt,
+			);
+			return { duplicate: false, jobId };
+		},
+	);
+
+	return {
+		ping(): boolean {
+			try {
+				return db.query<{ one: number }, []>("SELECT 1 AS one").get()?.one === 1;
+			} catch {
+				return false;
+			}
+		},
+		quickCheck() {
+			return quickCheck(db);
+		},
+		counts() {
+			const count = (sql: string): number => db.query<CountRow, []>(sql).get()?.n ?? 0;
+			return {
+				deliveries: count("SELECT COUNT(*) AS n FROM deliveries"),
+				jobsQueued: count("SELECT COUNT(*) AS n FROM review_jobs WHERE state = 'queued'"),
+				installations: count("SELECT COUNT(*) AS n FROM installations"),
+			};
+		},
+		upsertInstallation(input): void {
+			upsertInstallationRow.run(
+				input.id,
+				input.accountLogin,
+				input.accountType,
+				input.status,
+				JSON.stringify(input.permissions),
+				input.now,
+			);
+		},
+		getInstallation(id): InstallationRecord | null {
+			const row = selectInstallation.get(id);
+			return row ? toInstallation(row) : null;
+		},
+		setInstallationRepositories(installationId, repos): void {
+			db.transaction(() => {
+				deleteRepos.run(installationId);
+				for (const repo of repos) insertRepo.run(installationId, repo.id, repo.fullName);
+			})();
+		},
+		addInstallationRepositories(installationId, repos): void {
+			db.transaction(() => {
+				for (const repo of repos) insertRepo.run(installationId, repo.id, repo.fullName);
+			})();
+		},
+		removeInstallationRepositories(installationId, repoIds): void {
+			db.transaction(() => {
+				for (const repoId of repoIds) deleteRepo.run(installationId, repoId);
+			})();
+		},
+		listInstallationRepositories(installationId) {
+			return selectRepos
+				.all(installationId)
+				.map((row) => ({ id: row.repo_id, fullName: row.full_name }));
+		},
+		recordDelivery(input) {
+			return recordDeliveryTx.immediate(input);
+		},
+		getDelivery(deliveryId) {
+			return selectDelivery.get(deliveryId) ?? null;
+		},
+		getJob(id): ReviewJob | null {
+			const row = selectJob.get(id);
+			return row ? toJob(row) : null;
+		},
+		listJobsForPr(repoId, prNumber): ReviewJob[] {
+			return selectJobsForPr.all(repoId, prNumber).map(toJob);
+		},
+		createManifestState(stateHash, expiresAt): void {
+			db.query(
+				"INSERT INTO manifest_states (state_hash, expires_at, used_at) VALUES (?, ?, NULL)",
+			).run(stateHash, expiresAt);
+		},
+		consumeManifestState(stateHash, now): boolean {
+			const result = db
+				.query(
+					"UPDATE manifest_states SET used_at = ? WHERE state_hash = ? AND used_at IS NULL AND expires_at > ?",
+				)
+				.run(now, stateHash, now);
+			return result.changes === 1;
+		},
+		close(): void {
+			try {
+				db.exec("PRAGMA optimize;");
+			} catch {
+				// reason: statistics are a hint; a failed optimize must not keep the handle open.
+			}
+			db.close();
+		},
+	};
+}
+
+/**
+ * Opens (creating when absent) the review SQLite store in WAL mode and applies the migrations.
+ * The file is verified with `quick_check` before any migration runs, so a corrupt database fails
+ * fast instead of acking webhooks into a store that cannot hold them.
+ */
+export function openReviewStore(dbPath: string): ReviewStore {
+	mkdirSync(dirname(dbPath), { recursive: true });
+	const db = new Database(dbPath, { create: true });
+	try {
+		db.exec("PRAGMA journal_mode = WAL;");
+		db.exec("PRAGMA busy_timeout = 5000;");
+		db.exec("PRAGMA foreign_keys = ON;");
+		const check = quickCheck(db);
+		if (!check.ok) throw new QuickCheckError(`sqlite quick_check failed: ${check.detail}`);
+		db.exec(MIGRATIONS);
+	} catch (error) {
+		db.close();
+		if (error instanceof QuickCheckError) throw error;
+		throw new Error(`openReviewStore: ${error instanceof Error ? error.name : "unknown error"}`, {
+			cause: error,
+		});
+	}
+	return createStore(db);
+}

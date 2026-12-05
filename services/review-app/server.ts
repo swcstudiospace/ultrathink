@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * Review control-plane entrypoint: a plaintext loopback listener behind the review nginx vhost.
+ * Routes are closed and enumerated - health, the three GitHub App browser routes, and the webhook.
+ * Everything else is a 404. The existing MCP service (`services/ultrathink/server.ts`) is untouched.
+ */
+import { ReviewConfigError, loadReviewConfig, type ReviewAppConfig } from "./config.ts";
+import { jsonResponse } from "./http.ts";
+import {
+	manifestCallbackResponse,
+	manifestStartResponse,
+	setupResponse,
+	type ManifestDeps,
+} from "./manifest.ts";
+import { openReviewStore, type ReviewStore } from "./store.ts";
+import { handleWebhook } from "./webhook.ts";
+
+export interface ReviewApp {
+	fetch(req: Request): Promise<Response>;
+	close(): void;
+}
+
+export interface ReviewAppDeps {
+	config: ReviewAppConfig;
+	store: ReviewStore;
+	fetch?: typeof fetch;
+	now?: () => number;
+	log?: (message: string) => void;
+}
+
+/** The route table as a plain fetch handler, testable without opening a socket. */
+export function createReviewApp(deps: ReviewAppDeps): ReviewApp {
+	const { config, store } = deps;
+	const manifestDeps: ManifestDeps = {
+		config,
+		store,
+		...(deps.fetch ? { fetch: deps.fetch } : {}),
+		...(deps.now ? { now: deps.now } : {}),
+	};
+	return {
+		async fetch(req: Request): Promise<Response> {
+			const url = new URL(req.url);
+			if (req.method === "GET" && url.pathname === "/healthz") {
+				const check = store.quickCheck();
+				if (!check.ok || !store.ping()) {
+					return jsonResponse({ status: "unhealthy", mode: config.mode }, 503);
+				}
+				return jsonResponse({
+					status: "ok",
+					mode: config.mode,
+					registered: config.registered,
+					...store.counts(),
+				});
+			}
+			if (req.method === "GET" && url.pathname === "/github/manifest/start") {
+				return manifestStartResponse(manifestDeps);
+			}
+			if (req.method === "GET" && url.pathname === "/github/manifest/callback") {
+				return manifestCallbackResponse(url, manifestDeps);
+			}
+			if (req.method === "GET" && url.pathname === "/github/setup") {
+				return setupResponse();
+			}
+			if (req.method === "POST" && url.pathname === "/github/webhook") {
+				return handleWebhook(req, {
+					config,
+					store,
+					...(deps.now ? { now: deps.now } : {}),
+				});
+			}
+			return jsonResponse({ error: "not_found" }, 404);
+		},
+		close(): void {
+			store.close();
+		},
+	};
+}
+
+function loadConfigOrExit(): ReviewAppConfig {
+	try {
+		return loadReviewConfig();
+	} catch (error) {
+		if (error instanceof ReviewConfigError) {
+			process.stderr.write(`${error.message}\n`);
+			process.exit(1);
+		}
+		throw error;
+	}
+}
+
+if (import.meta.main) {
+	if (process.argv.includes("--check-config")) {
+		loadConfigOrExit();
+		process.stdout.write("config ok\n");
+		process.exit(0);
+	}
+	const config = loadConfigOrExit();
+	const store = openReviewStore(config.dbPath);
+	const app = createReviewApp({ config, store });
+	const server = Bun.serve({
+		hostname: config.host,
+		port: config.port,
+		maxRequestBodySize: config.maxBodyBytes,
+		fetch: (req) => app.fetch(req),
+	});
+	process.stderr.write(
+		`ultrathink-review listening on ${config.host}:${config.port} mode=${config.mode} registered=${config.registered}\n`,
+	);
+	let stopping = false;
+	const stop = (): void => {
+		if (stopping) return;
+		stopping = true;
+		void server.stop().finally(() => {
+			app.close();
+			process.exit(0);
+		});
+	};
+	process.on("SIGTERM", stop);
+	process.on("SIGINT", stop);
+}

@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openReviewStore, type RecordDeliveryInput } from "./store.ts";
+
+function store() {
+	const dir = mkdtempSync(join(tmpdir(), "review-store-"));
+	return openReviewStore(join(dir, "review.sqlite"));
+}
+
+function delivery(overrides: Partial<RecordDeliveryInput> = {}): RecordDeliveryInput {
+	return {
+		deliveryId: "delivery-1",
+		event: "pull_request",
+		action: "opened",
+		installationId: 7,
+		payloadSha256: "a".repeat(64),
+		payload: "{}",
+		receivedAt: 1000,
+		status: "queued",
+		job: {
+			installationId: 7,
+			repoId: 42,
+			repoFullName: "swcstudiospace/ultrathink",
+			prNumber: 9,
+			headSha: "abc1234",
+			baseSha: "def4567",
+		},
+		...overrides,
+	};
+}
+
+describe("review store", () => {
+	test("installations upsert and repositories replace, add, and remove", () => {
+		const s = store();
+		try {
+			s.upsertInstallation({
+				id: 7,
+				accountLogin: "swcstudiospace",
+				accountType: "Organization",
+				status: "active",
+				permissions: { checks: "write" },
+				now: 10,
+			});
+			s.setInstallationRepositories(7, [{ id: 42, fullName: "swcstudiospace/ultrathink" }]);
+			s.addInstallationRepositories(7, [{ id: 43, fullName: "swcstudiospace/other" }]);
+			s.removeInstallationRepositories(7, [43]);
+			expect(s.getInstallation(7)).toMatchObject({
+				accountLogin: "swcstudiospace",
+				status: "active",
+			});
+			expect(s.listInstallationRepositories(7)).toEqual([
+				{ id: 42, fullName: "swcstudiospace/ultrathink" },
+			]);
+			expect(s.counts().installations).toBe(1);
+		} finally {
+			s.close();
+		}
+	});
+
+	test("a duplicate delivery changes nothing and creates no second job", () => {
+		const s = store();
+		try {
+			const first = s.recordDelivery(delivery());
+			const second = s.recordDelivery(delivery());
+			expect(first.duplicate).toBe(false);
+			expect(first.jobId).toBeDefined();
+			expect(second).toEqual({ duplicate: true });
+			expect(s.listJobsForPr(42, 9)).toHaveLength(1);
+			expect(s.counts()).toMatchObject({ deliveries: 1, jobsQueued: 1 });
+		} finally {
+			s.close();
+		}
+	});
+
+	test("a new head supersedes the active job for the same PR", () => {
+		const s = store();
+		try {
+			const first = s.recordDelivery(delivery());
+			const second = s.recordDelivery(
+				delivery({
+					deliveryId: "delivery-2",
+					action: "synchronize",
+					receivedAt: 2000,
+					job: {
+						installationId: 7,
+						repoId: 42,
+						repoFullName: "swcstudiospace/ultrathink",
+						prNumber: 9,
+						headSha: "9999999",
+					},
+				}),
+			);
+			const jobs = s.listJobsForPr(42, 9);
+			expect(jobs).toHaveLength(2);
+			expect(s.getJob(first.jobId as string)).toMatchObject({
+				state: "superseded",
+				terminalReason: "superseded_by_new_head",
+			});
+			expect(s.getJob(second.jobId as string)).toMatchObject({
+				state: "queued",
+				headSha: "9999999",
+			});
+		} finally {
+			s.close();
+		}
+	});
+
+	test("the same head from a second delivery returns the existing job", () => {
+		const s = store();
+		try {
+			const first = s.recordDelivery(delivery());
+			const second = s.recordDelivery(delivery({ deliveryId: "delivery-again" }));
+			expect(second.jobId).toBe(first.jobId);
+			expect(s.listJobsForPr(42, 9)).toHaveLength(1);
+		} finally {
+			s.close();
+		}
+	});
+
+	test("manifest state is single-use and expires", () => {
+		const s = store();
+		try {
+			s.createManifestState("hash-1", 5000);
+			expect(s.consumeManifestState("hash-1", 4000)).toBe(true);
+			expect(s.consumeManifestState("hash-1", 4000)).toBe(false);
+			s.createManifestState("hash-2", 5000);
+			expect(s.consumeManifestState("hash-2", 5000)).toBe(false);
+			expect(s.consumeManifestState("missing", 1000)).toBe(false);
+		} finally {
+			s.close();
+		}
+	});
+});

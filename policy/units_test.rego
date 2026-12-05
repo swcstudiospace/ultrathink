@@ -9,6 +9,8 @@ web_file := "deploy/ultrathink-web.service"
 
 drift_file := "deploy/ultrathink-drift.service"
 
+review_file := "deploy/ultrathink-review.service"
+
 # The [Service] section of deploy/ultrathink-web.service as it stands today.
 hardened_service := {
 	"NoNewPrivileges": ["true"],
@@ -36,6 +38,7 @@ hardened_service := {
 units_input(web, drift) := {"units": [
 	{"file": web_file, "sections": {"Service": web}},
 	{"file": drift_file, "sections": {"Service": drift}},
+	{"file": review_file, "sections": {"Service": hardened_service}},
 ]}
 
 unit_summary(vs) := {[v.rule, v.file] | some v in vs; startswith(v.rule, "U-")}

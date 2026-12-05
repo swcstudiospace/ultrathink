@@ -1,0 +1,75 @@
+# Installed as /etc/systemd/system/ultrathink-review.service. Keep this file and the installed copy in sync:
+#   install -m 0644 deploy/ultrathink-review.service /etc/systemd/system/ && systemctl daemon-reload && systemctl restart ultrathink-review
+# Code lives in /opt/ultrathink/releases/<sha>-<utc>, with /opt/ultrathink/current pointing at the active release
+# (deploy/ultrathink-release.sh manages the symlink). Bun is installed at /opt/ultrathink/bin/bun, outside any home directory.
+# Audit the sandbox with: systemd-analyze security ultrathink-review
+# The control plane holds the GitHub App credentials under /var/lib/ultrathink-review (StateDirectory, 0700; credential
+# files 0600). It listens on 127.0.0.1:8796 only; deploy/nginx-review.swcstudio.space.conf is the public surface.
+# The user and group ultrathink-gh must exist before enable (operator step, docs/roadmap/program-vii-plan.md Phase 168).
+
+[Unit]
+Description=Ultrathink GitHub App review control plane
+Documentation=file:///opt/ultrathink/current/docs/roadmap/program-vii-plan.md
+After=network-online.target
+Wants=network-online.target
+# Systemd gives up after 5 starts in 60 s instead of looping forever on a bad release or a bad env file.
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=ultrathink-gh
+Group=ultrathink-gh
+WorkingDirectory=/opt/ultrathink/current
+EnvironmentFile=/etc/ultrathink/review.env
+Environment=HOME=/var/lib/ultrathink-review/home
+Environment=ULTRATHINK_REVIEW_STATE_DIR=/var/lib/ultrathink-review
+ExecStartPre=/usr/bin/mkdir -p /var/lib/ultrathink-review/home
+ExecStart=/opt/ultrathink/bin/bun run services/review-app/server.ts
+
+# Any exit the operator did not request through systemctl stop should bring the service back.
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+
+MemoryMax=512M
+TasksMax=256
+LimitNOFILE=4096
+
+# State: /var/lib/ultrathink-review is created and chowned by systemd, writable even under ProtectSystem=strict.
+# UMask=0077 makes the sqlite store and credential files owner-only.
+StateDirectory=ultrathink-review
+StateDirectoryMode=0700
+UMask=0077
+
+# Sandbox (same baseline as ultrathink-web.service).
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+# MemoryDenyWriteExecute is deliberately NOT set: Bun's JavaScriptCore JIT maps writable and executable memory.
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ultrathink-review
+
+[Install]
+WantedBy=multi-user.target

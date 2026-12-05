@@ -1,0 +1,27 @@
+{
+	"name": "Ultrathink by SWC Studio",
+	"url": "https://github.com/swcstudiospace/ultrathink",
+	"description": "Deterministic 5/5 code review with a bounded fix loop, from SWC Studio.",
+	"hook_attributes": {
+		"url": "https://review.swcstudio.space/github/webhook",
+		"active": true
+	},
+	"redirect_url": "https://review.swcstudio.space/github/manifest/callback",
+	"setup_url": "https://review.swcstudio.space/github/setup",
+	"public": false,
+	"request_oauth_on_install": false,
+	"redirect_on_update": true,
+	"default_permissions": {
+		"contents": "write",
+		"pull_requests": "write",
+		"checks": "write",
+		"metadata": "read"
+	},
+	"default_events": [
+		"pull_request",
+		"check_suite",
+		"check_run",
+		"installation",
+		"installation_repositories"
+	]
+}
