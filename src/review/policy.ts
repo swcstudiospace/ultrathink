@@ -102,3 +102,61 @@ export function createProviderRegistry(initial?: readonly ReviewProvider[]): Pro
 		names: () => [...map.keys()],
 	};
 }
+
+// ---------------------------------------------------------------- risk routing (Phase 166)
+
+/** Risk tiers, cheapest to most expensive. T3 is always the adversarial path. */
+export type RiskTier = "T0" | "T1" | "T2" | "T3";
+
+/** Numeric rank of a tier, for max-over-changed-files. */
+export const TIER_RANK: Record<RiskTier, number> = { T0: 0, T1: 1, T2: 2, T3: 3 };
+
+/** Per-tier compute budget caps: wall time, tokens, and LLM calls. */
+export interface TierBudget {
+	timeMs: number;
+	tokens: number;
+	llmCalls: number;
+}
+
+/** Reviewer lanes a tier runs. The blocker adversary is never degradable. */
+export type ReviewLane = "blocker-adversary" | "minor-prover" | "advisory" | "speculative";
+
+/** Budget exhaustion drops lanes in this order; "blocker-adversary" is never listed. */
+export const DEGRADATION_ORDER: readonly ReviewLane[] = ["speculative", "advisory", "minor-prover"];
+
+/** Version of the routing policy encoded in this module. */
+export const ROUTING_POLICY_VERSION = "1.0.0";
+
+export interface RoutingPolicy {
+	/** Policy version; MUST equal ROUTING_POLICY_VERSION for the default policy. */
+	version: string;
+	/** Per-tier budget caps keyed by tier. */
+	budgets: Record<RiskTier, TierBudget>;
+	/** Path substrings/regexes marking a file T3 (auth/secrets/CI) regardless of diff size. */
+	t3PathPatterns: readonly string[];
+	/** Path regexes marking a file T2 (regular source). */
+	t2PathPatterns: readonly string[];
+	/** Path regexes marking a file T1 (tests/fixtures/config). */
+	t1PathPatterns: readonly string[];
+	/** Active lanes per tier, in run order; the blocker adversary is first on T2/T3. */
+	lanesByTier: Record<RiskTier, readonly ReviewLane[]>;
+}
+
+export const DEFAULT_ROUTING_POLICY: RoutingPolicy = {
+	version: ROUTING_POLICY_VERSION,
+	budgets: {
+		T0: { timeMs: 5_000, tokens: 2_000, llmCalls: 1 },
+		T1: { timeMs: 15_000, tokens: 8_000, llmCalls: 3 },
+		T2: { timeMs: 30_000, tokens: 20_000, llmCalls: 6 },
+		T3: { timeMs: 120_000, tokens: 60_000, llmCalls: 12 },
+	},
+	t3PathPatterns: ["auth", "secret", "credential", "session", "password", ".github/workflows/", ".github/", "ci/", "/ci/", "secrets"],
+	t2PathPatterns: ["\\.tsx?$", "\\.py$", "\\.go$", "\\.rs$", "\\.java$", "\\.rb$", "/src/", "/lib/", "/services/", "/api/"],
+	t1PathPatterns: ["\\.test\\.", "\\.spec\\.", "/tests?/", "_test\\.", "/fixtures?/", "\\.json$", "\\.ya?ml$", "\\.toml$", "/config/"],
+	lanesByTier: {
+		T0: ["speculative"],
+		T1: ["speculative", "advisory"],
+		T2: ["blocker-adversary", "minor-prover", "advisory", "speculative"],
+		T3: ["blocker-adversary", "minor-prover", "advisory", "speculative"],
+	},
+};
