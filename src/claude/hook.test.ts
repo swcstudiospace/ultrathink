@@ -5487,7 +5487,9 @@ describe("defaultRecallKnowledge local-first Greptile fallback (n6)", () => {
 					onRead?.();
 					return { lookup, digest: lookup.outcome === "used" ? "# digest" : "" };
 				},
-				close() {},
+				close() {
+					// The fake reader holds no session resources to release.
+				},
 			}),
 		};
 	}
