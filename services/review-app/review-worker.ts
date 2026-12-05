@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * Review worker entrypoint (Phase 170), run as the dedicated `ultrathink-muse` user whose home
+ * holds the Muse subscription login. It serves review bundles over its Unix socket: Ember review
+ * plus the adversary through fresh Muse completers (empty scratch cwd, allowlisted child env),
+ * prover witnesses through the bubblewrap sandbox. It holds no GitHub token, no database, and no
+ * App key - bundles in, outcomes out.
+ */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createMuseCompleter } from "../../src/muse/complete.ts";
+import { MUSE_MODEL_DEFAULT } from "../../src/muse/types.ts";
+import { runReviewPipeline } from "./review-pipeline.ts";
+import { createSandboxRunner } from "./sandbox.ts";
+import { createWorkerServer } from "./worker-protocol.ts";
+
+const DEFAULT_SOCKET_PATH = "/run/ultrathink-review/worker.sock";
+const MODEL_TIMEOUT_MS = 300_000;
+
+if (import.meta.main) {
+	const socketPath = process.env.ULTRATHINK_REVIEW_WORKER_SOCKET?.trim() || DEFAULT_SOCKET_PATH;
+	const model = process.env.ULTRATHINK_REVIEW_MODEL?.trim() || MUSE_MODEL_DEFAULT;
+	// Muse runs in an empty scratch directory: the diff arrives in the bundle, never via the cwd.
+	const scratchDir = mkdtempSync(join(tmpdir(), "ultrathink-review-worker-"));
+	const completerOptions = { model, cwd: scratchDir, timeoutMs: MODEL_TIMEOUT_MS } as const;
+	const server = createWorkerServer({
+		socketPath,
+		runReview: (input) =>
+			runReviewPipeline(input, {
+				completer: createMuseCompleter(completerOptions),
+				adversaryCompleter: createMuseCompleter(completerOptions),
+				runner: createSandboxRunner(),
+				model,
+			}),
+	});
+	await server.listen();
+	process.stderr.write(`ultrathink-review-worker listening on ${socketPath} model=${model}\n`);
+	let stopping = false;
+	const stop = (): void => {
+		if (stopping) return;
+		stopping = true;
+		void server.close().finally(() => {
+			rmSync(scratchDir, { recursive: true, force: true });
+			process.exit(0);
+		});
+	};
+	process.on("SIGTERM", stop);
+	process.on("SIGINT", stop);
+}

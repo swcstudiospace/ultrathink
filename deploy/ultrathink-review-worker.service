@@ -1,0 +1,74 @@
+# Installed as /etc/systemd/system/ultrathink-review-worker.service. Keep this file and the installed copy in sync:
+#   install -m 0644 deploy/ultrathink-review-worker.service /etc/systemd/system/ && systemctl daemon-reload && systemctl restart ultrathink-review-worker
+# Runs as ultrathink-muse, the dedicated user whose HOME holds the Muse subscription login (created interactively
+# by the owner: sudo -u ultrathink-muse muse login). Nothing is copied from root's login. The worker serves review
+# bundles on /run/ultrathink-review/worker.sock and holds no GitHub token, no database, and no App key.
+# Audit the sandbox with: systemd-analyze security ultrathink-review-worker
+
+[Unit]
+Description=Ultrathink review worker (Muse review and gauntlet)
+Documentation=file:///opt/ultrathink/current/docs/roadmap/program-vii-plan.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=ultrathink-muse
+Group=ultrathink-muse
+WorkingDirectory=/opt/ultrathink/current
+EnvironmentFile=/etc/ultrathink/review.env
+Environment=HOME=/var/lib/ultrathink-muse/home
+Environment=XDG_CONFIG_HOME=/var/lib/ultrathink-muse/home/.config
+Environment=ULTRATHINK_REVIEW_WORKER_SOCKET=/run/ultrathink-review/worker.sock
+ExecStartPre=/usr/bin/mkdir -p /var/lib/ultrathink-muse/home
+ExecStart=/opt/ultrathink/bin/bun run services/review-app/review-worker.ts
+
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+
+MemoryMax=1G
+TasksMax=512
+LimitNOFILE=4096
+
+# State holds only the Muse login home. The socket lives in the runtime dir (0750, shared with the
+# control-plane user through the ultrathink-muse group membership the operator grants ultrathink-gh).
+StateDirectory=ultrathink-muse
+StateDirectoryMode=0700
+RuntimeDirectory=ultrathink-review
+RuntimeDirectoryMode=0750
+UMask=0077
+
+# Sandbox (same baseline as ultrathink-review.service). Witness execution adds bubblewrap inside.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectProc=invisible
+ProcSubset=pid
+# Bubblewrap witness execution needs exactly these namespace types; no others.
+RestrictNamespaces=user mnt pid net ipc uts
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ultrathink-review-worker
+
+[Install]
+WantedBy=multi-user.target

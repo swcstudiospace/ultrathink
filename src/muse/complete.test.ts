@@ -8,7 +8,13 @@ import { abortError, CHILD_ENV } from "../claude/complete.ts";
 import { readReport } from "../completion-report.ts";
 import { CHILD_PROMPT_SENTINEL, planningTarget } from "../uplift/skill.ts";
 import { ROUTE_DEFAULT_MODELS } from "../route-defaults.ts";
-import { buildMuseArgs, buildMusePrompt, museComplete, parseMuseJsonl } from "./complete.ts";
+import {
+	buildMuseArgs,
+	buildMuseChildEnv,
+	buildMusePrompt,
+	museComplete,
+	parseMuseJsonl,
+} from "./complete.ts";
 import { DEFAULT_MUSE_CONFIG, MUSE_MODEL_DEFAULT } from "./types.ts";
 
 const dirs: string[] = [];
@@ -22,6 +28,37 @@ function terminalLine(text: string, terminal = "completed", reason: string | nul
 		payload: { terminal, reason, text },
 	});
 }
+
+describe("buildMuseChildEnv", () => {
+	test("keeps login and locale vars, drops every credential-shaped parent var", () => {
+		const env = buildMuseChildEnv({
+			HOME: "/var/lib/ultrathink-muse/home",
+			XDG_CONFIG_HOME: "/var/lib/ultrathink-muse/home/.config",
+			PATH: "/opt/ultrathink/bin:/usr/bin",
+			LANG: "C.UTF-8",
+			META_API_KEY: "canary-meta",
+			GH_TOKEN: "canary-gh",
+			GITHUB_TOKEN: "canary-github",
+			ANTHROPIC_API_KEY: "canary-anthropic",
+			ULTRATHINK_OPENROUTER_KEY: "canary-jev",
+			SOME_RANDOM_SECRET: "canary-secret",
+		});
+		expect(env.HOME).toBe("/var/lib/ultrathink-muse/home");
+		expect(env.PATH).toBe("/opt/ultrathink/bin:/usr/bin");
+		expect(env[CHILD_ENV]).toBe("1");
+		for (const key of [
+			"META_API_KEY",
+			"GH_TOKEN",
+			"GITHUB_TOKEN",
+			"ANTHROPIC_API_KEY",
+			"ULTRATHINK_OPENROUTER_KEY",
+			"SOME_RANDOM_SECRET",
+		]) {
+			expect(env[key]).toBeUndefined();
+		}
+		expect(JSON.stringify(env)).not.toContain("canary");
+	});
+});
 
 function noiseLine(): string {
 	return JSON.stringify({ payload_type: "task.lifecycle.started", payload: { kind: "started" } });

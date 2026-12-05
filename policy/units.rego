@@ -11,6 +11,7 @@ unit_scope := {
 	"deploy/ultrathink-drift.service",
 	"deploy/ultrathink-review.service",
 	"deploy/ultrathink-review-reconcile.service",
+	"deploy/ultrathink-review-worker.service",
 }
 
 # The [Service] section of a scoped unit. Iteration runs over unit_scope, not over the input, so a scoped unit that is
@@ -34,7 +35,6 @@ required_directives := {
 	"ProtectControlGroups": ["true"],
 	"ProtectClock": ["true"],
 	"ProtectProc": ["invisible"],
-	"RestrictNamespaces": ["true"],
 	"RestrictSUIDSGID": ["true"],
 	"LockPersonality": ["true"],
 	"CapabilityBoundingSet": [""],
@@ -46,6 +46,17 @@ violations contains {"rule": "U-R1", "file": file, "detail": sprintf("Service.%s
 	some file in unit_scope
 	some key, want in required_directives
 	not scope_service(file)[key] == want
+}
+
+# U-R1 namespaces: every scoped unit restricts namespaces to `true` (none new), except the review
+# worker, whose bubblewrap witness sandbox must create exactly the listed types and no others.
+namespace_required(file) := ["user", "mnt", "pid", "net", "ipc", "uts"] if {
+	file == "deploy/ultrathink-review-worker.service"
+} else := ["true"]
+
+violations contains {"rule": "U-R1", "file": file, "detail": sprintf("Service.RestrictNamespaces must be %s", [json.marshal(namespace_required(file))])} if {
+	some file in unit_scope
+	not scope_service(file)["RestrictNamespaces"] == namespace_required(file)
 }
 
 # U-R2: the privileged system-call group is excluded from SystemCallFilter.
