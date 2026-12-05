@@ -124,7 +124,8 @@ export function escalationReasons(input: {
 }): string[] {
 	const { diff, deterministic, policy } = input;
 	const reasons: string[] = [];
-	if (!isVerySmall(diff, policy)) reasons.push(`diff is not very small (${diff.lines} lines, ${diff.files.length} files)`);
+	if (!isVerySmall(diff, policy))
+		reasons.push(`diff is not very small (${diff.lines} lines, ${diff.files.length} files)`);
 	const risky = riskyPaths(diff, policy);
 	for (const path of risky) reasons.push(`risky path: ${path}`);
 	if (deterministic.deadcodeAnomaly) reasons.push("deadcode anomaly");
@@ -142,7 +143,9 @@ function deterministicClean(d: DeterministicResults, policy: CascadePolicy): boo
 	return (
 		deterministicFails(d).length === 0 &&
 		!d.deadcodeAnomaly &&
-		!(d.coverageDeltaPoints !== undefined && d.coverageDeltaPoints < -policy.maxCoverageDropPoints) &&
+		!(
+			d.coverageDeltaPoints !== undefined && d.coverageDeltaPoints < -policy.maxCoverageDropPoints
+		) &&
 		!d.borderline
 	);
 }
@@ -158,7 +161,11 @@ export function shouldSkipLlm(input: {
 	if (riskyPaths(diff, policy).length > 0)
 		return { skip: false, reason: "risky-path hit; LLM required" };
 	const small = isTestOnly(diff, policy) || isVerySmall(diff, policy);
-	if (small) return { skip: true, reason: "test-only or very small diff with all deterministic gates passing" };
+	if (small)
+		return {
+			skip: true,
+			reason: "test-only or very small diff with all deterministic gates passing",
+		};
 	return { skip: false, reason: "diff is not test-only or very small" };
 }
 
@@ -250,14 +257,15 @@ export function loadGsdContext(rootDir: string): GsdContext {
 
 export function buildReviewPrompt(gsd: GsdContext, diff: DiffSummary): string {
 	const lines = [
-		"You are a strict code reviewer. Return ONLY JSON: {\"score\": number 0..5, \"blockingQuestions\": string[]}.",
+		'You are a strict code reviewer. Return ONLY JSON: {"score": number 0..5, "blockingQuestions": string[]}.',
 		"A score of 5 requires no blocking questions; ask a question whenever acceptance is ambiguous or a blocker is unresolved.",
 		"",
 		`GSD context: ${gsd.label}`,
 	];
 	if (gsd.goal) lines.push(`Phase goal: ${gsd.goal}`);
 	if (gsd.acceptance) lines.push(`Plan acceptance: ${gsd.acceptance}`);
-	if (gsd.requirementsRefs?.length) lines.push(`Requirements refs: ${gsd.requirementsRefs.join(", ")}`);
+	if (gsd.requirementsRefs?.length)
+		lines.push(`Requirements refs: ${gsd.requirementsRefs.join(", ")}`);
 	lines.push("", `Diff (${diff.lines} lines, ${diff.files.length} file(s)):`);
 	for (const file of diff.files) lines.push(`- ${file.path} (+${file.added} -${file.deleted})`);
 	return lines.join("\n");
@@ -272,7 +280,10 @@ export function toHitlClarifications(questions: readonly BlockingQuestion[]): Cl
 		question: q.question,
 		header: "Review".slice(0, MAX_HEADER_CHARS),
 		why: q.why || q.question,
-		options: q.options.length > 0 ? q.options.map((label) => ({ label })) : [{ label: "Proceed" }, { label: "Hold" }],
+		options:
+			q.options.length > 0
+				? q.options.map((label) => ({ label }))
+				: [{ label: "Proceed" }, { label: "Hold" }],
 		default: q.options[0],
 		blocking: true,
 	}));
@@ -301,11 +312,21 @@ function normalizeQuestions(raw: readonly string[] | undefined): BlockingQuestio
  */
 export async function runCascade(input: CascadeInput): Promise<CascadeResult> {
 	const policy = input.policy ?? DEFAULT_CASCADE_POLICY;
-	const gsd = input.gsd ?? (input.rootDir ? loadGsdContext(input.rootDir) : { present: false, label: ABSENT_LABEL });
+	const gsd =
+		input.gsd ??
+		(input.rootDir ? loadGsdContext(input.rootDir) : { present: false, label: ABSENT_LABEL });
 	const prompt = buildReviewPrompt(gsd, input.diff);
 	const failed = deterministicFails(input.deterministic);
-	const escalations = escalationReasons({ diff: input.diff, deterministic: input.deterministic, policy });
-	const { skip, reason } = shouldSkipLlm({ diff: input.diff, deterministic: input.deterministic, policy });
+	const escalations = escalationReasons({
+		diff: input.diff,
+		deterministic: input.deterministic,
+		policy,
+	});
+	const { skip, reason } = shouldSkipLlm({
+		diff: input.diff,
+		deterministic: input.deterministic,
+		policy,
+	});
 
 	// Deterministic supremacy: a gate failure fails the verdict even before any LLM call is considered.
 	if (failed.length > 0) {
@@ -363,7 +384,8 @@ export async function runCascade(input: CascadeInput): Promise<CascadeResult> {
 			hitlQuestions: [],
 			gsd,
 			prompt,
-			reason: "escalated but no review provider registered; failing closed rather than passing unreviewed",
+			reason:
+				"escalated but no review provider registered; failing closed rather than passing unreviewed",
 			escalationReasons: escalations,
 		};
 	}
@@ -442,6 +464,9 @@ export function createCountingProvider(inner: ReviewProvider): {
 }
 
 /** Resolve a provider from a registry by name; the cascade consumer never imports a concrete provider. */
-export function resolveProvider(registry: ProviderRegistry, name: string): ReviewProvider | undefined {
+export function resolveProvider(
+	registry: ProviderRegistry,
+	name: string,
+): ReviewProvider | undefined {
 	return registry.resolve(name);
 }

@@ -35,21 +35,8 @@ export const DEFAULT_CASCADE_POLICY: CascadePolicy = {
 	maxSkipFiles: 3,
 	maxCoverageDropPoints: 2,
 	minPassScore: 4,
-	riskyPathPatterns: [
-		"auth",
-		"secret",
-		".github/workflows/",
-		".github/",
-		"/ci/",
-		"docs/truth",
-	],
-	testPathPatterns: [
-		"\\.test\\.",
-		"\\.spec\\.",
-		"/tests?/",
-		"_test\\.",
-		"test\\.helpers",
-	],
+	riskyPathPatterns: ["auth", "secret", ".github/workflows/", ".github/", "/ci/", "docs/truth"],
+	testPathPatterns: ["\\.test\\.", "\\.spec\\.", "/tests?/", "_test\\.", "test\\.helpers"],
 };
 
 /**

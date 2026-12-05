@@ -18,7 +18,12 @@ import {
 	type ReviewProvider,
 } from "./policy.ts";
 
-const PASS: DeterministicResults = { check: "pass", lint: "pass", deadcode: "pass", coverage: "pass" };
+const PASS: DeterministicResults = {
+	check: "pass",
+	lint: "pass",
+	deadcode: "pass",
+	coverage: "pass",
+};
 
 const emberFive: ReviewProvider = {
 	name: "ember",
@@ -40,7 +45,11 @@ describe("deterministic supremacy", () => {
 		for (const gate of ["check", "lint", "deadcode", "coverage"] as const) {
 			const deterministic: DeterministicResults = { ...PASS, [gate]: "fail" as const };
 			const counted = createCountingProvider(emberFive);
-			const result = await runCascade({ diff: largeDiff(), deterministic, provider: counted.provider });
+			const result = await runCascade({
+				diff: largeDiff(),
+				deterministic,
+				provider: counted.provider,
+			});
 			expect(result.verdict).toBe("fail");
 			expect(result.llmScore).toBe(5);
 			expect(result.reason).toContain(gate);
@@ -77,7 +86,11 @@ describe("skip economics", () => {
 
 	test("large diff escalates to the LLM", async () => {
 		const counted = createCountingProvider(emberFive);
-		const result = await runCascade({ diff: largeDiff(), deterministic: PASS, provider: counted.provider });
+		const result = await runCascade({
+			diff: largeDiff(),
+			deterministic: PASS,
+			provider: counted.provider,
+		});
 		expect(result.skippedLlm).toBe(false);
 		expect(result.llmCalls).toBe(1);
 		expect(result.verdict).toBe("pass");
@@ -134,7 +147,12 @@ describe("GSD context", () => {
 			expect(context.phase).toContain("161");
 
 			const counted = createCountingProvider(emberFive);
-			const result = await runCascade({ diff: largeDiff(), deterministic: PASS, provider: counted.provider, rootDir: root });
+			const result = await runCascade({
+				diff: largeDiff(),
+				deterministic: PASS,
+				provider: counted.provider,
+				rootDir: root,
+			});
 			expect(result.gsd.present).toBe(true);
 			expect(result.prompt).toContain("deterministic gates always win");
 			expect(result.prompt).toContain("Phase goal");
@@ -160,7 +178,10 @@ describe("HITL surfacing", () => {
 	test("a review asking questions never silently passes; blockingQuestions route to the HITL desk shape", async () => {
 		const asking: ReviewProvider = {
 			name: "ember",
-			review: async () => ({ score: 5, blockingQuestions: ["Does the acceptance allow a score-4 pass?"] }),
+			review: async () => ({
+				score: 5,
+				blockingQuestions: ["Does the acceptance allow a score-4 pass?"],
+			}),
 		};
 		const result = await runCascade({ diff: largeDiff(), deterministic: PASS, provider: asking });
 		expect(result.verdict).toBe("needs-hitl");
@@ -177,7 +198,11 @@ describe("HITL surfacing", () => {
 
 describe("policy as versioned code + provider replaceability", () => {
 	test("result echoes the policy version", async () => {
-		const result = await runCascade({ diff: largeDiff(), deterministic: PASS, provider: emberFive });
+		const result = await runCascade({
+			diff: largeDiff(),
+			deterministic: PASS,
+			provider: emberFive,
+		});
 		expect(result.policyVersion).toBe(CASCADE_POLICY_VERSION);
 	});
 
