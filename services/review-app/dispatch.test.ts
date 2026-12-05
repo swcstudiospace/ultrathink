@@ -127,7 +127,9 @@ function fixture() {
 		},
 		async getRepoFileText(_repo: string, path: string) {
 			if (path === ".github/security-policy.json") {
-				return JSON.stringify({ requiredChecks: ["Check and test (Bun latest)"] });
+				return JSON.stringify({
+					requiredChecks: ["Check and test (Bun latest)", "Ultrathink / Confidence Score"],
+				});
 			}
 			return "const x = 1;\n";
 		},
@@ -138,6 +140,13 @@ function fixture() {
 					name: "Check and test (Bun latest)",
 					status: "completed",
 					conclusion: "success",
+					headSha: "abc1234",
+				},
+				{
+					id: 2,
+					name: "Ultrathink / Confidence Score",
+					status: "in_progress",
+					conclusion: null,
 					headSha: "abc1234",
 				},
 			];
@@ -159,6 +168,7 @@ function fixture() {
 		},
 	};
 	let cleaned = false;
+	let dispatchedGates: readonly { name: string; ran: boolean; passed: boolean }[] = [];
 	const service = createDispatchService({
 		config: { mode: "check", stateDir: dir, workerSocketPath: join(dir, "w.sock") },
 		store,
@@ -172,14 +182,25 @@ function fixture() {
 				cleaned = true;
 			},
 		}),
-		dispatch: async () => scoredOutcome(),
+		dispatch: async (input) => {
+			dispatchedGates = input.request.input.deterministicGates;
+			return scoredOutcome();
+		},
 	});
-	return { dir, store, service, jobId, published, wasCleaned: () => cleaned };
+	return {
+		dir,
+		store,
+		service,
+		jobId,
+		published,
+		wasCleaned: () => cleaned,
+		dispatchedGates: () => dispatchedGates,
+	};
 }
 
 describe("dispatch service", () => {
 	test("a verified job is dispatched, published, persisted, and gate-ready", async () => {
-		const { dir, store, service, jobId, published, wasCleaned } = fixture();
+		const { dir, store, service, jobId, published, wasCleaned, dispatchedGates } = fixture();
 		try {
 			expect(await service.runOnce()).toEqual({
 				claimed: 1,
@@ -194,6 +215,10 @@ describe("dispatch service", () => {
 				reviewId: 77,
 			});
 			expect(published).toEqual(["start", "scored:5"]);
+			// The App's own in-progress check never gates its own score.
+			expect(dispatchedGates()).toEqual([
+				{ name: "Check and test (Bun latest)", ran: true, passed: true },
+			]);
 			expect(existsSync(join(dir, "reviews", "abc1234.json"))).toBe(true);
 			expect(wasCleaned()).toBe(true);
 			expect(store.listJobEvents(jobId).at(-1)?.kind).toBe("review.completed");

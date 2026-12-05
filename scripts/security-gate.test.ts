@@ -48,6 +48,7 @@ const PLAN_CHECKS = [
 	"Analyze (javascript-typescript)",
 	"Analyze (python)",
 	"Check and test (Bun latest)",
+	"Ultrathink / Confidence Score",
 ];
 /** The release commit that the check and report tests bind their evidence to. */
 const RELEASE_SHA = "a".repeat(40);

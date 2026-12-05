@@ -11,10 +11,12 @@
  *
  * A ledger record is one finding verdict with its predicted confidence and
  * the human outcome. The review flow writes the prediction; the human-label
- * path (`ultrathink review label <headSha> <outcome>`) appends the outcome.
- * Labels are append-only: a headSha that already has a label is never edited.
- * A record only counts as a labelled sample once it carries both a
- * predicted confidence and an outcome.
+ * path (`ultrathink review label <headSha> <outcome> [--finding <id>]`) appends
+ * the outcome. Labels are append-only per (headSha, finding): a finding that
+ * already has a label is never edited, and a legacy whole-head label blocks
+ * later labels for that head. Only gate-eligible labels count as samples:
+ * fix-loop auto-labels and labels by the PR author are excluded (Phase 174);
+ * legacy records without labeler fields still parse and count.
  */
 
 export type ReviewOutcome = "accepted" | "rejected" | "patched";
@@ -23,8 +25,12 @@ const REVIEW_OUTCOMES: readonly ReviewOutcome[] = ["accepted", "rejected", "patc
 
 /** One finding verdict in the calibration ledger. */
 export interface CalibrationRecord {
-	/** Commit the finding was made at; the label-path key. */
+	/** Commit the finding was made at; part of the label-path key. */
 	headSha: string;
+	/** Stable finding key within the head (Phase 174); absent on legacy whole-head records. */
+	findingId?: string;
+	/** Finding category (security, correctness, ...), when the card carried one. */
+	category?: string;
 	/** Reviewer confidence in the finding, 0..1; written at review time. */
 	predictedConfidence?: number;
 	/** Human outcome: the finding stood, was wrong, or was fixed as suggested. */
@@ -33,6 +39,12 @@ export interface CalibrationRecord {
 	source: string;
 	/** Model that produced the finding. */
 	model: string;
+	/** Who appended the label (GitHub login), when known. */
+	labelledBy?: string;
+	/** Author of the reviewed PR (GitHub login), when known. */
+	prAuthor?: string;
+	/** How the label was produced; `auto` (fix-loop) labels never count toward eligibility. */
+	labelKind?: "human" | "merge_outcome" | "auto";
 	/** When the human label was appended (ISO). */
 	labelledAt?: string;
 }
@@ -56,8 +68,27 @@ interface LabelledRecord extends CalibrationRecord {
 	predictedConfidence: number;
 }
 
+/**
+ * True when a record may count toward gate eligibility: it pairs a prediction with an outcome,
+ * was not produced by the fix loop itself (`auto` labels are self-fulfilling), and - when both
+ * logins are known - was not labelled by the PR author. Legacy records without labeler fields
+ * count, so pre-Phase-174 ledgers keep their meaning.
+ */
+export function isGateEligibleRecord(record: CalibrationRecord): boolean {
+	if (record.predictedConfidence === undefined) return false;
+	if (record.labelKind === "auto") return false;
+	if (
+		record.labelledBy !== undefined &&
+		record.prAuthor !== undefined &&
+		record.labelledBy.toLowerCase() === record.prAuthor.toLowerCase()
+	) {
+		return false;
+	}
+	return true;
+}
+
 function isLabelledRecord(record: CalibrationRecord): record is LabelledRecord {
-	return record.predictedConfidence !== undefined;
+	return isGateEligibleRecord(record);
 }
 
 /** The binary correctness a metric scores: accepted/patched are positive, rejected is negative. */
@@ -221,20 +252,56 @@ export function evaluateConfidenceGate(
 
 // --- Human-label path ------------------------------------------------------
 
-/** Parse `ultrathink review label <headSha> <accepted|rejected|patched>`. */
-export function parseReviewLabelArgs(
-	args: readonly string[],
-): { headSha: string; outcome: ReviewOutcome } | { error: string } {
-	const [headSha, outcome] = args.map((arg) => arg.trim()).filter(Boolean);
-	if (!headSha || !outcome)
-		return { error: "Usage: ultrathink review label <headSha> <accepted|rejected|patched>" };
+const LABEL_USAGE =
+	"Usage: ultrathink review label <headSha> <accepted|rejected|patched> [--finding <id>] [--category <name>] [--by <login>] [--author <login>]";
+
+/**
+ * Parse `ultrathink review label <headSha> <outcome> [flags]`. The flags carry the per-finding
+ * key and labeler identity Phase 174 needs; positional-only invocations stay valid (legacy
+ * whole-head labels).
+ */
+export function parseReviewLabelArgs(args: readonly string[]):
+	| {
+			headSha: string;
+			outcome: ReviewOutcome;
+			findingId?: string;
+			category?: string;
+			labelledBy?: string;
+			prAuthor?: string;
+	  }
+	| { error: string } {
+	const positional: string[] = [];
+	const flags: Record<string, string> = {};
+	for (let i = 0; i < args.length; i += 1) {
+		const arg = (args[i] as string).trim();
+		if (!arg) continue;
+		if (arg === "--finding" || arg === "--category" || arg === "--by" || arg === "--author") {
+			const value = args[i + 1]?.trim();
+			if (!value || value.startsWith("--")) return { error: LABEL_USAGE };
+			flags[arg] = value;
+			i += 1;
+		} else if (arg.startsWith("--")) {
+			return { error: LABEL_USAGE };
+		} else {
+			positional.push(arg);
+		}
+	}
+	const [headSha, outcome] = positional;
+	if (!headSha || !outcome || positional.length !== 2) return { error: LABEL_USAGE };
 	if (!/^[0-9a-f]{7,40}$/i.test(headSha))
 		return { error: `headSha must be a 7-40 character hex string, got "${headSha}"` };
 	if (!REVIEW_OUTCOMES.includes(outcome.toLowerCase() as ReviewOutcome))
 		return {
 			error: `outcome must be one of ${REVIEW_OUTCOMES.join("|")}, got "${outcome}"`,
 		};
-	return { headSha: headSha.toLowerCase(), outcome: outcome.toLowerCase() as ReviewOutcome };
+	return {
+		headSha: headSha.toLowerCase(),
+		outcome: outcome.toLowerCase() as ReviewOutcome,
+		...(flags["--finding"] !== undefined ? { findingId: flags["--finding"] } : {}),
+		...(flags["--category"] !== undefined ? { category: flags["--category"] } : {}),
+		...(flags["--by"] !== undefined ? { labelledBy: flags["--by"] } : {}),
+		...(flags["--author"] !== undefined ? { prAuthor: flags["--author"] } : {}),
+	};
 }
 
 /** Serialize one ledger record as a single JSONL line. */
@@ -259,15 +326,23 @@ export function readLedger(text: string): CalibrationRecord[] {
 }
 
 /**
- * Append one label to the JSONL ledger text, returning the new text.
- * Append-only: a headSha that already has a label refuses a second write,
- * so past labels can never be edited. The returned text ends with a newline.
+ * Append one label to the JSONL ledger text, returning the new text. Append-only per finding:
+ * the same (headSha, findingId) refuses a second write, and a legacy whole-head label (no
+ * findingId on either side) blocks any later label for that head. Distinct findings on one
+ * head each get their own record. The returned text ends with a newline.
  */
 export function appendLabel(existingText: string, record: CalibrationRecord): string {
 	const existing = readLedger(existingText);
-	if (existing.some((r) => r.headSha === record.headSha))
+	const duplicate = existing.some(
+		(r) =>
+			r.headSha === record.headSha &&
+			(r.findingId === undefined ||
+				record.findingId === undefined ||
+				r.findingId === record.findingId),
+	);
+	if (duplicate)
 		throw new Error(
-			`headSha ${record.headSha} already has a label; labels are append-only and cannot be edited`,
+			`headSha ${record.headSha}${record.findingId !== undefined ? ` finding ${record.findingId}` : ""} already has a label; labels are append-only and cannot be edited`,
 		);
 	const prefix = existingText.length > 0 && !existingText.endsWith("\n") ? "\n" : "";
 	return `${existingText}${prefix}${serializeRecord(record)}\n`;

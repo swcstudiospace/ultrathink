@@ -13,11 +13,13 @@ import {
 	extractClaims,
 	fileRisk,
 	formatMetrics,
+	parseMetricSamples,
 	routeDiff,
 	routeWithBudget,
 	runMetricsCommand,
 	tierForPaths,
 	verifyDocsTruth,
+	weeklyMetrics,
 } from "./routing.ts";
 
 function tmpRoot(): string {
@@ -211,6 +213,22 @@ describe("metrics CLI", () => {
 		}
 		expect(text).toContain("REFUSED");
 		expect(text).toContain("REJECTED");
+	});
+
+	test("weeklyMetrics keeps only the trailing 7-day window", () => {
+		const nowMs = Date.parse("2026-12-08T10:00:00.000Z");
+		const weekly = weeklyMetrics(
+			[
+				...SAMPLES,
+				{ headSha: "d".repeat(40), at: "2026-11-20T10:00:00.000Z", shame: 10 },
+				{ headSha: "e".repeat(40), at: "2026-12-09T10:00:00.000Z", shame: 10 },
+				{ headSha: "f".repeat(40), at: "not-a-date", shame: 10 },
+			],
+			nowMs,
+		);
+		expect(weekly.sampleCount).toBe(3);
+		expect(parseMetricSamples("\n")).toEqual([]);
+		expect(() => parseMetricSamples("{not json}\n")).toThrow(/line 1/);
 	});
 
 	test("metrics CLI prints all five real metrics from the ledger file", async () => {
