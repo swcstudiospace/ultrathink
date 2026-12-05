@@ -11,6 +11,8 @@ allowed_write_grants := {
 	{"file": ".github/workflows/release.yml", "job": "release", "scope": "contents", "reason": "publish the GitHub release"},
 	{"file": ".github/workflows/codeql.yml", "job": "analyze", "scope": "security-events", "reason": "upload CodeQL SARIF results"},
 	{"file": ".github/workflows/security-scan.yml", "job": "semgrep", "scope": "security-events", "reason": "upload Semgrep SARIF results"},
+	{"file": ".github/workflows/ultrathink-review.yml", "job": "review", "scope": "pull-requests", "reason": "upsert the one review comment per head SHA"},
+	{"file": ".github/workflows/ultrathink-review.yml", "job": "review", "scope": "checks", "reason": "post the 5/5-gated Ultrathink review check-run"},
 }
 
 # W-R1: every `uses` ref is pinned to a full 40-hex commit SHA. Local ./ refs are rejected.

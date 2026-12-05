@@ -1,0 +1,132 @@
+name: Ultrathink review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "PR number to review (defaults to the PR that triggered the run)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its superseded review; manual
+# dispatches always finish so a re-run is never lost to a newer push.
+concurrency:
+  group: ultrathink-review-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  review:
+    name: Muse Ember review (5/5 gate)
+    # Same-repo PRs only: forks get no write fix-push and no secret access.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+      checks: write
+    env:
+      MAX_REVIEW_ATTEMPTS: "10"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Resolve PR number
+        id: pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -n "${{ github.event.pull_request.number }}" ]; then
+            echo "number=${{ github.event.pull_request.number }}" >> "$GITHUB_OUTPUT"
+          elif [ -n "${{ inputs.pr }}" ]; then
+            echo "number=${{ inputs.pr }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::No PR number: open this workflow from a pull request or pass 'pr'."
+            exit 1
+          fi
+
+      # Attempt budget: each completed review posts one marker comment per
+      # head SHA. Past the cap the loop stops posting reviews and escalates
+      # to HITL instead of burning model calls.
+      - name: Check attempt budget
+        id: budget
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bodies="$(gh api "repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments" --paginate -q '.[].body')"
+          count="$(printf '%s' "$bodies" | grep -c '<!-- ultrathink-review -->' || true)"
+          attempt=$((count + 1))
+          echo "attempt=$attempt" >> "$GITHUB_OUTPUT"
+          if [ "$attempt" -gt "$MAX_REVIEW_ATTEMPTS" ]; then
+            echo "capped=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "capped=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Escalate on exhausted budget
+        if: steps.budget.outputs.capped == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments" \
+            -f body="<!-- ultrathink-review-escalation -->$(printf '\n\n## Ultrathink review: HITL escalation\n\nFix-loop budget exhausted (attempt %s of %s) without reaching 5/5. No further automatic reviews will run on this PR until a maintainer re-runs the workflow or pushes a fix.\n\nNext action: a maintainer reviews the blocking findings, links the Linear issue and Notion row, and answers the blocking question.' "${{ steps.budget.outputs.attempt }}" "$MAX_REVIEW_ATTEMPTS")"
+          echo "::error::Review budget exhausted; escalated to HITL."
+          exit 1
+
+      # Requires the team's Muse Code subscription in CI. Provision the secret
+      # from the subscription login (see docs/ultrathink-install.md); without
+      # it the run fails closed instead of inventing a score.
+      - name: Run Ember review
+        id: review
+        env:
+          MUSE_AUTH_TOKEN: ${{ secrets.MUSE_AUTH_TOKEN }}
+        run: |
+          if [ -z "$MUSE_AUTH_TOKEN" ]; then
+            echo '{"status":"failed","reason":"MUSE_AUTH_TOKEN secret is not set; see docs/ultrathink-install.md"}' > review.json
+          else
+            bin/ultrathink-review --pr "${{ steps.pr.outputs.number }}" --repo "${{ github.repository }}" --json > review.json
+          fi
+          cat review.json
+          score="$(node -p "require('./review.json').score ?? 'null'")"
+          echo "score=$score" >> "$GITHUB_OUTPUT"
+
+      - name: Post check-run and PR comment
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          score="${{ steps.review.outputs.score }}"
+          sha="${{ github.event.pull_request.head.sha || github.sha }}"
+          if [ "$score" = "5" ]; then conclusion="success"; else conclusion="failure"; fi
+          summary="$(node -e "const r=require('./review.json'); console.log(JSON.stringify({score: r.score ?? null, confidence: r.confidence ?? null, comments: (r.comments||[]).length, reason: r.reason || r.error || null}).slice(0, 1400))")"
+          check_url="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          gh api "repos/${{ github.repository }}/check-runs" \
+            -f name="Ultrathink review" -f head_sha="$sha" -f status="completed" -f conclusion="$conclusion" \
+            -f "output[title]=Ultrathink review: $score/5" \
+            -f "output[summary]=Score $score/5 (5/5 plus green CI required to merge). Details: $check_url :: $summary" > /dev/null
+          body="$(printf '<!-- ultrathink-review -->\n\n## Ultrathink review: %s/5 (head \`%s\`, attempt %s)\n\n%s\n\nRun: %s' "$score" "${sha:0:7}" "${{ steps.budget.outputs.attempt }}" "$summary" "$check_url")"
+          existing="$(gh api "repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments" --paginate -q '.[] | select(.body | contains("<!-- ultrathink-review -->") and contains("'"${sha:0:7}"'")) | .id' | head -1)"
+          if [ -n "$existing" ]; then
+            gh api --method PATCH "repos/${{ github.repository }}/issues/comments/$existing" -f body="$body" > /dev/null
+          else
+            gh api "repos/${{ github.repository }}/issues/${{ steps.pr.outputs.number }}/comments" -f body="$body" > /dev/null
+          fi
+          if [ "$score" != "5" ]; then
+            echo "::error::Ultrathink score $score/5; push fixes to re-trigger review."
+            exit 1
+          fi
