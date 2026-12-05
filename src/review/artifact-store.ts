@@ -17,12 +17,12 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export type ReviewVerdict = "pass" | "fail" | "needs-human";
+type ReviewVerdict = "pass" | "fail" | "needs-human";
 
-export const REVIEW_VERDICTS: readonly ReviewVerdict[] = ["pass", "fail", "needs-human"];
+const REVIEW_VERDICTS: readonly ReviewVerdict[] = ["pass", "fail", "needs-human"];
 
 /** One review finding: the message is required, the location is when it is known. */
-export interface ReviewFinding {
+interface ReviewFinding {
 	message: string;
 	path?: string;
 	line?: number;
@@ -89,7 +89,7 @@ function sortValue(value: unknown): unknown {
 }
 
 /** `sha256` of a string as lowercase hex. */
-export function sha256Hex(text: string): string {
+function sha256Hex(text: string): string {
 	return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
@@ -228,7 +228,7 @@ export function parseStoredText(text: string): ReviewArtifact {
 }
 
 /** The glanceable row for one artifact. */
-export function summarize(artifact: ReviewArtifact): ArtifactSummary {
+function summarize(artifact: ReviewArtifact): ArtifactSummary {
 	return {
 		headSha: artifact.headSha,
 		score: artifact.score,
