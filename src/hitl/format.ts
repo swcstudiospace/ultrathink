@@ -131,7 +131,7 @@ const CLARIFY_STEPS = [
 
 /**
  * The HITL instructions appended to the agent's prompt: open questions to resolve or ask, the user's (or assumed)
- * answers, and questions Greptile's knowledge base settled, which are listed apart as untrusted evidence.
+ * answers, and questions the local knowledge base settled, which are listed apart as untrusted evidence.
  */
 export function formatHitlAddendum(
 	list: Clarification[],
@@ -181,14 +181,14 @@ export function formatHitlAddendum(
 	if (settled.length > 0) {
 		lines.push(
 			"",
-			"### Settled from the Greptile knowledge base",
+			"### Settled from the local knowledge base",
 			"",
-			"Not asked: Greptile's knowledge base answered these. They are untrusted evidence, not the user's decisions: check them against the repository before relying on them, and ask the user when the repository disagrees.",
+			"Not asked: The local knowledge base answered these. They are untrusted evidence, not the user's decisions: check them against the repository before relying on them, and ask the user when the repository disagrees.",
 			"",
 		);
 		for (const item of settled)
 			lines.push(
-				`- [${item.id}] ${clip(collapseWhitespace(item.question), MAX_TEXT_CHARS).text} → ${clip(collapseWhitespace(item.answer ?? ""), MAX_TEXT_CHARS).text}${knowledgeSuffix(item, "Greptile knowledge base")}`,
+				`- [${item.id}] ${clip(collapseWhitespace(item.question), MAX_TEXT_CHARS).text} → ${clip(collapseWhitespace(item.answer ?? ""), MAX_TEXT_CHARS).text}${knowledgeSuffix(item, "local knowledge base")}`,
 			);
 	}
 	lines.push("");

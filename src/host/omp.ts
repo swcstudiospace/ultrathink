@@ -76,7 +76,7 @@ import { status as authStatus } from "../mcp/oauth.ts";
 import { storePath } from "../mcp/store.ts";
 import {
 	allLaneDirs,
-	createGreptileKnowledge,
+	createLocalKnowledge,
 	digestFromAgentMessages,
 	filterSpawnable,
 	formatLaneHandles,
@@ -1791,8 +1791,8 @@ export function createOmpExtension(
 		/** Teachable Moments context source; defaults to the merged config for the session cwd. */
 		teachContext?: typeof teachContext;
 		/**
-		 * Test seam: the knowledge reader the explicit recall reads through. Defaults to the Greptile reader
-		 * (`createGreptileKnowledge`), which is undefined unless `hitl.knowledgeBase` is on.
+		 * Test seam: the knowledge reader the explicit recall reads through. Defaults to the local reader
+		 * (`createLocalKnowledge`), which is undefined unless `hitl.knowledgeBase` is on.
 		 */
 		knowledgeReader?: (config: UltrathinkConfig) => KnowledgeReader | undefined;
 		/** Detached `teach observe` launcher; defaults to `spawnObserveDetached`. */
@@ -2823,9 +2823,9 @@ export function createOmpExtension(
 		};
 		/** The fetchers the recall sources read through, for one config. The knowledge fetcher is absent when its base is off. */
 		const recallFetchers = (cwd: string, sessionId: string, config: UltrathinkConfig) => {
-			const reader = (
-				options.knowledgeReader ?? ((c: UltrathinkConfig) => createGreptileKnowledge(c))
-			)(config);
+			const reader = options.knowledgeReader
+				? options.knowledgeReader(config)
+				: createLocalKnowledge(config, { cwd });
 			const teachCtx = (options.teachContext ?? teachContext)({
 				host: "omp",
 				cwd,

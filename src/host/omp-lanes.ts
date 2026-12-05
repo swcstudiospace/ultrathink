@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * The single door from src/host/omp.ts into the cursor, ship, teach, greptile and swarm lanes.
+ * The single door from src/host/omp.ts into the cursor, ship, teach, kb and swarm lanes.
  * Each value export is a pass-through: same arguments, same return value, no logic of its own.
  * Types and constants are re-exported unchanged.
  */
 import * as activity from "../teach/activity.ts";
 import * as context from "../teach/context.ts";
 import * as digest from "../teach/digest.ts";
-import * as knowledge from "../greptile/knowledge.ts";
+import * as knowledge from "../kb/local-knowledge.ts";
 import * as mapping from "../teach/mapping.ts";
 import * as nudge from "../ship/nudge.ts";
 import * as policy from "../ship/policy.ts";
@@ -22,8 +22,8 @@ import * as state from "../ship/state.ts";
 import * as teams from "../swarm/teams.ts";
 
 export type { ShipConfig } from "../ship/types.ts";
-export type { KnowledgeLookup } from "../greptile/knowledge-probe.ts";
-export type { KnowledgeReader } from "../greptile/knowledge.ts";
+export type { KnowledgeLookup } from "../kb/knowledge-probe.ts";
+export type { KnowledgeReader } from "../kb/local-knowledge.ts";
 export type { SkillKey } from "../teach/skills.ts";
 export type { LessonsLookup, SkillsLookup, TeachContext } from "../teach/types.ts";
 export type { LaneClassify, LaneHandle, LanePlan } from "../swarm/teams.ts";
@@ -56,8 +56,8 @@ export const readActivity: typeof activity.readActivity = (...args) =>
 	activity.readActivity(...args);
 export const projectOf: typeof mapping.projectOf = (...args) => mapping.projectOf(...args);
 
-export const createGreptileKnowledge: typeof knowledge.createGreptileKnowledge = (...args) =>
-	knowledge.createGreptileKnowledge(...args);
+export const createLocalKnowledge: typeof knowledge.createLocalKnowledge = (...args) =>
+	knowledge.createLocalKnowledge(...args);
 
 export const filterSpawnable: typeof teams.filterSpawnable = (...args) =>
 	teams.filterSpawnable(...args);

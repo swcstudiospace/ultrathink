@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import type { KnowledgeStage } from "../greptile/knowledge-probe.ts";
+import type { KnowledgeStage } from "../kb/knowledge-probe.ts";
 import { visibleWidth } from "../host/omp-paint.ts";
 import type { PanelEnvelope, PanelItem } from "./panel-model.ts";
 import { type PanelRenderContext, renderPanel } from "./panel-render.ts";
 
 const T0 = 1_700_000_000_000;
 const WIDE = 400;
-const KNOWLEDGE = "Greptile knowledge base";
+const KNOWLEDGE = "Local knowledge base";
 const CTX: PanelRenderContext = {
 	label: KNOWLEDGE,
 	now: 1_000 + 65_000,
@@ -41,7 +41,7 @@ function item(id: string, over: Partial<PanelItem> = {}): PanelItem {
 		preview: "First paragraph of the document.",
 		source: { kind: "greptile_doc", ref },
 		timestamp: T0,
-		matchReason: "Routed from the Greptile knowledge base index",
+		matchReason: "Routed from the local knowledge base index",
 		itemStatus: "returned",
 		...over,
 	};
@@ -101,7 +101,7 @@ describe("renderPanel states", () => {
 	test("loading renders one skeleton line with the source name and elapsed time", () => {
 		const rows = renderPanel(LOADING, WIDE, CTX);
 		expect(rows).toHaveLength(1);
-		expect(rows[0]).toContain("[LOADING] Greptile knowledge base");
+		expect(rows[0]).toContain("[LOADING] Local knowledge base");
 		expect(rows[0]).toContain("elapsed 1:05");
 	});
 
@@ -120,7 +120,7 @@ describe("renderPanel states", () => {
 	});
 
 	test.each([
-		["knowledge", "Greptile knowledge base"],
+		["knowledge", "Local knowledge base"],
 		["lessons", "Lessons"],
 		["skills", "Skills"],
 		["substrate", "Substrate brief"],
@@ -131,13 +131,13 @@ describe("renderPanel states", () => {
 
 	test("success lists each item with its fields and score only when it carries one", () => {
 		const rows = renderPanel(SUCCESS, WIDE, HEADER);
-		expect(rows[0]).toBe("✓ [SUCCESS] Greptile knowledge base");
+		expect(rows[0]).toBe("✓ [SUCCESS] Local knowledge base");
 		const [withScore, withoutScore] = rowsStarting(rows, ITEM_ROW);
 		expect(withScore).toContain("[returned] doc:docs/a.md");
 		expect(withScore).toContain("docs/a.md · First paragraph of the document.");
 		expect(withScore).toContain("greptile_doc:docs/a.md");
 		expect(withScore).toContain(new Date(T0).toISOString());
-		expect(withScore).toContain("match: Routed from the Greptile knowledge base index");
+		expect(withScore).toContain("match: Routed from the local knowledge base index");
 		expect(withScore).toContain("score 2.50 (lexical_overlap, higher_is_better)");
 		expect(withoutScore).toContain("[injected] doc:index.md");
 		expect(withoutScore).not.toContain("score ");
@@ -145,7 +145,7 @@ describe("renderPanel states", () => {
 
 	test("empty shows the reason label, the reasons that removed results, and the stage ladder", () => {
 		const rows = renderPanel(EMPTY, WIDE, HEADER);
-		expect(rows[0]).toBe("○ [EMPTY] Greptile knowledge base");
+		expect(rows[0]).toBe("○ [EMPTY] Local knowledge base");
 		expect(rows).toContain("  reason: below_floor — every candidate scored below the floor");
 		expect(rows).toContain("  removed by: below_floor, filtered");
 		expect(rowsStarting(rows, STAGE_ROW)).toEqual([
@@ -156,7 +156,7 @@ describe("renderPanel states", () => {
 
 	test("partial shows the returned item and the remainder reason", () => {
 		const rows = renderPanel(PARTIAL, WIDE, HEADER);
-		expect(rows[0]).toBe("◐ [PARTIAL] Greptile knowledge base");
+		expect(rows[0]).toBe("◐ [PARTIAL] Local knowledge base");
 		expect(rows).toContain("  remainder: budget_cap — the budget cap stopped the lookup");
 		expect(rowsStarting(rows, ITEM_ROW)).toHaveLength(1);
 		expect(rowsStarting(rows, ITEM_ROW)[0]).toContain("[returned] doc:index.md");
@@ -164,7 +164,7 @@ describe("renderPanel states", () => {
 
 	test("error shows the class, the sanitized message, the retry state and the record reference", () => {
 		const rows = renderPanel(ERROR, WIDE, CTX);
-		expect(rows[0]).toBe("✗ [ERROR] Greptile knowledge base");
+		expect(rows[0]).toBe("✗ [ERROR] Local knowledge base");
 		expect(rows).toContain("  class: timeout");
 		expect(rows).toContain("  message: Knowledge lookup timed out after 5000 ms.");
 		expect(rows).toContain(

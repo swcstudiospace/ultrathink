@@ -9,7 +9,7 @@
  * cooldown and no per-turn cap. The caller keeps the `next` state and passes it back, so the session ceilings accumulate
  * across explicit calls; a call with no state plans from a fresh session.
  */
-import type { KnowledgeLookup } from "../greptile/knowledge-probe.ts";
+import type { KnowledgeLookup } from "../kb/knowledge-probe.ts";
 import type { LessonsLookup, SkillsLookup } from "../teach/types.ts";
 import type { RecallSettings } from "./config.ts";
 import {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import type { KnowledgeLookup, KnowledgeStage } from "../greptile/knowledge-probe.ts";
+import type { KnowledgeLookup, KnowledgeStage } from "../kb/knowledge-probe.ts";
 import {
 	knowledgeLookupToPanel,
 	type PanelBody,

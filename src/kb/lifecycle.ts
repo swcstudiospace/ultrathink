@@ -1,0 +1,565 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * Local knowledge-base lifecycle: sync generated wiki docs from a locally running kb
+ * (OpenDeepWiki) into the local KB dir (default `<cwd>/.ultrathink/kb`), and report the
+ * dir's state. The dir mirrors kb doc paths as markdown files, with an `index.md` at the
+ * root and a `kb-state.json` describing the sync that produced it.
+ *
+ * kb API (no auth attributes on WikiService; a bearer token is sent only when
+ * `ULTRATHINK_KB_TOKEN` is set):
+ *   GET {base}/api/v1/wiki/{org}/{repo}/catalog        -> WikiCatalogResponse
+ *   GET {base}/api/v1/wiki/{org}/{repo}/doc/{*path}    -> WikiDocResponse
+ * JSON is camelCase (ASP.NET web defaults); PascalCase keys are accepted too.
+ *
+ * A sync is atomic and last-known-good: docs are fetched and written into a sibling temp
+ * dir, then swapped into place. Any failure deletes the temp dir and leaves the existing
+ * KB dir byte-untouched. A `<dir>.lock` file (O_EXCL) serializes syncs.
+ */
+import { createHash } from "node:crypto";
+import {
+	closeSync,
+	existsSync,
+	mkdirSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+	writeSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import type { Run } from "../ship/types.ts";
+
+/** `kb-state.json` at the KB dir root: the sync that produced the dir. */
+export interface KbState {
+	repo: string;
+	branch: string;
+	/** Git HEAD at sync time, or "" when git was unavailable (never invented). */
+	headSha: string;
+	builtAt: string;
+	/** Base URL the docs were fetched from. */
+	source: string;
+	docCount: number;
+}
+
+/** Dir states: missing (no state file), empty (state but no docs), stale (HEAD moved), fresh. */
+export type KbStatus = "fresh" | "stale" | "missing" | "empty";
+
+export interface GitInfo {
+	branch: string;
+	headSha: string;
+}
+
+/** Minimal fetch seam: the subset of the fetch Response syncKb consumes. */
+export type KbFetch = (
+	url: string,
+	init?: { headers?: Record<string, string> },
+) => Promise<{ status: number; text: () => Promise<string> }>;
+
+/** A catalog, doc, or JSON failure against the kb service. Never carries the token. */
+export class KbFetchError extends Error {
+	readonly status: number;
+	readonly url: string;
+	constructor(status: number, url: string, detail: string) {
+		super(`kb fetch failed (HTTP ${status}) for ${url}: ${detail}`);
+		this.name = "KbFetchError";
+		this.status = status;
+		this.url = url;
+	}
+}
+
+/** Another sync holds `<dir>.lock`; the message names the holder recorded in the lock file. */
+export class KbLockError extends Error {
+	readonly lockPath: string;
+	readonly holder: string;
+	constructor(lockPath: string, holder: string) {
+		super(
+			`kb sync lock held by ${holder || "unknown holder"} (lock at ${lockPath}); ` +
+				`if no sync is running, delete the lock file and retry`,
+		);
+		this.name = "KbLockError";
+		this.lockPath = lockPath;
+		this.holder = holder;
+	}
+}
+
+/** A catalog doc path that cannot be mirrored safely (absolute, traversal, collision). */
+export class KbPathError extends Error {
+	constructor(path: string, reason: string) {
+		super(`unsafe kb doc path ${JSON.stringify(path)}: ${reason}`);
+		this.name = "KbPathError";
+	}
+}
+
+const KB_STATE_FILE = "kb-state.json";
+const KB_INDEX_FILE = "index.md";
+export const DEFAULT_KB_BASE_URL = "http://localhost:5265";
+
+const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const MAX_DOC_FETCH_CONCURRENCY = 4;
+
+/**
+ * The local KB dir: `--dir` flag > `ULTRATHINK_KB_DIR` > `knowledgeDir` (the merged
+ * config's `hitl.knowledgeDir`, passed in by the caller - this module never reads
+ * config files) > `<cwd>/.ultrathink/kb`. Empty/whitespace values fall through to
+ * the next tier, matching the knowledge reader; relative values resolve against `cwd`.
+ */
+export function resolveKbDir(
+	opts: {
+		dir?: string;
+		knowledgeDir?: string;
+		env?: Record<string, string | undefined>;
+		cwd?: string;
+	} = {},
+): string {
+	const cwd = opts.cwd ?? process.cwd();
+	const env = opts.env ?? process.env;
+	const chosen =
+		opts.dir?.trim() ||
+		env.ULTRATHINK_KB_DIR?.trim() ||
+		opts.knowledgeDir?.trim() ||
+		join(".ultrathink", "kb");
+	return resolve(cwd, chosen);
+}
+
+/** Parses `kb-state.json`; null when absent or not a usable KbState. */
+export function readState(dir: string): KbState | null {
+	let raw: string;
+	try {
+		raw = readFileSync(join(dir, KB_STATE_FILE), "utf8");
+	} catch {
+		return null;
+	}
+	try {
+		const parsed = JSON.parse(raw) as Record<string, unknown>;
+		if (
+			typeof parsed.repo !== "string" ||
+			typeof parsed.branch !== "string" ||
+			typeof parsed.headSha !== "string" ||
+			typeof parsed.builtAt !== "string" ||
+			typeof parsed.source !== "string" ||
+			typeof parsed.docCount !== "number"
+		)
+			return null;
+		return {
+			repo: parsed.repo,
+			branch: parsed.branch,
+			headSha: parsed.headSha,
+			builtAt: parsed.builtAt,
+			source: parsed.source,
+			docCount: parsed.docCount,
+		};
+	} catch {
+		return null;
+	}
+}
+
+/** Relative markdown doc paths under `dir`, excluding the generated root index. Sorted. */
+export function listLocalDocs(dir: string): string[] {
+	const docs: string[] = [];
+	const walk = (current: string, prefix: string): void => {
+		try {
+			for (const entry of readdirSync(current, { withFileTypes: true })) {
+				const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+				if (entry.isDirectory()) walk(join(current, entry.name), rel);
+				else if (entry.isFile() && entry.name.endsWith(".md") && rel !== KB_INDEX_FILE)
+					docs.push(rel);
+			}
+		} catch {
+			return;
+		}
+	};
+	walk(dir, "");
+	return docs.sort();
+}
+
+/**
+ * The dir's status against `git` (null when git is unavailable, in which case a
+ * populated dir cannot be proven fresh and reports stale).
+ */
+export function computeStatus(dir: string, git: GitInfo | null): KbStatus {
+	const state = readState(dir);
+	if (state === null) return "missing";
+	if (listLocalDocs(dir).length === 0) return "empty";
+	if (git === null || git.headSha === "" || state.headSha === "") return "stale";
+	return state.headSha === git.headSha ? "fresh" : "stale";
+}
+
+/** Current branch + HEAD sha via the injected runner; null when git cannot answer. Never throws. */
+export function readGitInfo(run: Run, cwd?: string): GitInfo | null {
+	try {
+		const sha = run(["git", "rev-parse", "HEAD"], { cwd });
+		if (sha.exitCode !== 0) return null;
+		const headSha = sha.stdout.trim();
+		if (headSha === "") return null;
+		const branchRun = run(["git", "rev-parse", "--abbrev-ref", "HEAD"], { cwd });
+		const branch =
+			branchRun.exitCode === 0 && branchRun.stdout.trim() !== ""
+				? branchRun.stdout.trim()
+				: "unknown";
+		return { branch, headSha };
+	} catch {
+		return null;
+	}
+}
+
+interface CatalogEntry {
+	title: string;
+	/** Catalog path as served by kb (used for the doc GET). */
+	path: string;
+	/** Safe relative markdown path inside the KB dir. */
+	localPath: string;
+}
+
+function field(obj: Record<string, unknown>, camel: string, pascal: string): unknown {
+	return camel in obj ? obj[camel] : obj[pascal];
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+	return typeof value === "object" && value !== null && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: null;
+}
+
+/**
+ * Validates a catalog path and returns the local markdown path: relative, `/`-separated,
+ * no empty/`.`/`..` segments, `.md` suffix enforced (appended when absent). Throws KbPathError.
+ */
+export function localDocPath(path: string): string {
+	if (typeof path !== "string" || path.trim() === "")
+		throw new KbPathError(String(path), "path is empty");
+	const trimmed = path.trim();
+	if (trimmed.startsWith("/") || trimmed.startsWith("\\") || /^[A-Za-z]:/.test(trimmed))
+		throw new KbPathError(path, "path must be relative");
+	if (trimmed.includes("\\")) throw new KbPathError(path, "path must use '/' separators");
+	if (/[\0-\x1f\x7f]/.test(trimmed))
+		throw new KbPathError(path, "path contains control characters");
+	const segments = trimmed.split("/");
+	for (const segment of segments) {
+		if (segment === "") throw new KbPathError(path, "path contains an empty segment");
+		if (segment === ".") throw new KbPathError(path, "path contains a '.' segment");
+		if (segment === "..") throw new KbPathError(path, "path contains a '..' segment");
+	}
+	const local = trimmed.endsWith(".md") ? trimmed : `${trimmed}.md`;
+	if (local === KB_INDEX_FILE)
+		throw new KbPathError(path, `path collides with the generated ${KB_INDEX_FILE}`);
+	return local;
+}
+
+/** Flattens the catalog tree to its content leaves, validating every local path up front. */
+function flattenCatalog(items: unknown, url: string, status: number): CatalogEntry[] {
+	if (!Array.isArray(items)) throw new KbFetchError(status, url, "catalog items is not an array");
+	const entries: CatalogEntry[] = [];
+	const seen = new Set<string>();
+	const visit = (nodes: unknown[]): void => {
+		for (const node of nodes) {
+			const record = asRecord(node);
+			if (record === null) throw new KbFetchError(status, url, "catalog item is not an object");
+			const childrenRaw = field(record, "children", "Children");
+			const children = Array.isArray(childrenRaw) ? childrenRaw : [];
+			const hasContent = field(record, "hasContent", "HasContent");
+			const isContentLeaf = children.length === 0 && hasContent !== false;
+			if (isContentLeaf) {
+				const pathValue = field(record, "path", "Path");
+				if (typeof pathValue !== "string")
+					throw new KbFetchError(status, url, "catalog item path is not a string");
+				const localPath = localDocPath(pathValue);
+				if (seen.has(localPath))
+					throw new KbPathError(pathValue, `duplicate local doc path ${localPath}`);
+				seen.add(localPath);
+				const titleValue = field(record, "title", "Title");
+				entries.push({
+					title: typeof titleValue === "string" ? titleValue : pathValue,
+					path: pathValue,
+					localPath,
+				});
+			}
+			if (children.length > 0) visit(children);
+		}
+	};
+	visit(items);
+	return entries;
+}
+
+async function fetchJson(
+	fetchFn: KbFetch,
+	url: string,
+	token: string | undefined,
+): Promise<{ data: Record<string, unknown>; status: number }> {
+	const headers: Record<string, string> = { accept: "application/json" };
+	if (token) headers.authorization = `Bearer ${token}`;
+	let response: { status: number; text: () => Promise<string> };
+	try {
+		response = await fetchFn(url, { headers });
+	} catch (error) {
+		// Deliberately do not echo request headers; the URL never carries the token.
+		let detail =
+			error instanceof Error
+				? (error.message.split("\n")[0]?.slice(0, 200) ?? "")
+				: "request failed";
+		if (token) detail = detail.split(token).join("***");
+		throw new KbFetchError(0, url, detail);
+	}
+	let text: string;
+	try {
+		text = await response.text();
+	} catch {
+		throw new KbFetchError(response.status, url, "could not read response body");
+	}
+	if (response.status < 200 || response.status >= 300)
+		throw new KbFetchError(response.status, url, "kb service returned a non-2xx status");
+	let data: unknown;
+	try {
+		data = JSON.parse(text);
+	} catch {
+		throw new KbFetchError(response.status, url, "response is not valid JSON");
+	}
+	const record = asRecord(data);
+	if (record === null)
+		throw new KbFetchError(response.status, url, "response JSON is not an object");
+	return { data: record, status: response.status };
+}
+
+function sha256Hex(content: string): string {
+	return createHash("sha256").update(content).digest("hex");
+}
+
+async function mapBounded<T, R>(
+	items: T[],
+	limit: number,
+	fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+	const results = new Array<R>(items.length);
+	let next = 0;
+	const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+		while (next < items.length) {
+			const index = next++;
+			results[index] = await fn(items[index] as T);
+		}
+	});
+	await Promise.all(workers);
+	return results;
+}
+
+/**
+ * The routing table the local-knowledge reader parses: one
+ * `- <description> -> [\`<path>\`](<path>)` line per doc, in catalog order, where the
+ * path is the exact relative file written. A blank title derives its description from
+ * the path (basename without `.md`, `-`/`_` as spaces) so no line routes on nothing.
+ */
+function renderIndex(repo: string, entries: CatalogEntry[]): string {
+	const lines = [`# Knowledge Base - ${repo}`, ""];
+	for (const entry of entries) {
+		const derived =
+			entry.localPath.split("/").pop()?.replace(/\.md$/, "").replace(/[-_]+/g, " ").trim() ?? "";
+		const description =
+			entry.title.replace(/\s+/g, " ").replace(/->/g, " ").trim() || derived || entry.localPath;
+		lines.push(`- ${description} -> [\`${entry.localPath}\`](${entry.localPath})`);
+	}
+	return `${lines.join("\n")}\n`;
+}
+export interface SyncKbDeps {
+	fetch: KbFetch;
+	/** Injected git runner (ship-style, never throws); used unless `git` is given. */
+	run?: Run;
+	/** Pre-read git info; when set (even null via `gitProvided` callers pass undefined to defer to `run`). */
+	git?: GitInfo | null;
+	dir: string;
+	baseUrl: string;
+	/** `org/name`. */
+	repo: string;
+	/** Branch recorded in state; defaults to the current git branch or "unknown". kb serves its default branch. */
+	branch?: string;
+	cwd?: string;
+	env?: Record<string, string | undefined>;
+	now?: () => Date;
+	pid?: number;
+}
+
+export interface SyncKbResult {
+	dir: string;
+	state: KbState;
+	docCount: number;
+	/** Local markdown paths written (or already present, when alreadyCurrent). */
+	docs: string[];
+	/** True when the existing dir already matched HEAD + fetched doc hashes; nothing was rewritten. */
+	alreadyCurrent: boolean;
+}
+
+/**
+ * Fetches the catalog + docs for `repo` from kb at `baseUrl` and mirrors them into `dir`.
+ * See the module header for the atomic/last-known-good guarantees.
+ */
+export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
+	if (!REPO_PATTERN.test(deps.repo)) throw new Error(`--repo must be org/name, got ${deps.repo}`);
+	const dir = resolve(deps.dir);
+	const baseUrl = deps.baseUrl.replace(/\/+$/, "");
+	const env = deps.env ?? process.env;
+	const token = env.ULTRATHINK_KB_TOKEN || undefined;
+	const now = deps.now ?? (() => new Date());
+	const pid = deps.pid ?? process.pid;
+	const [org, name] = deps.repo.split("/") as [string, string];
+
+	mkdirSync(dirname(dir), { recursive: true });
+	const lockPath = `${dir}.lock`;
+	let lockFd: number;
+	try {
+		lockFd = openSync(lockPath, "wx");
+	} catch (error) {
+		const errnoCode = error instanceof Error && "code" in error ? error.code : undefined;
+		if (errnoCode === "EEXIST") {
+			let holder = "";
+			try {
+				holder = readFileSync(lockPath, "utf8").trim().replace(/\s+/g, " ");
+			} catch {
+				holder = "";
+			}
+			throw new KbLockError(lockPath, holder.slice(0, 200));
+		}
+		throw error;
+	}
+	try {
+		writeSync(lockFd, `pid=${pid} startedAt=${now().toISOString()}\n`);
+	} catch {
+		// Lock is held regardless; holder info is best-effort.
+	}
+
+	const tmpDir = `${dir}.tmp-${pid}`;
+	const oldDir = `${dir}.old`;
+	try {
+		const git =
+			deps.git !== undefined ? deps.git : deps.run ? readGitInfo(deps.run, deps.cwd) : null;
+		const headSha = git?.headSha ?? "";
+		const branch = deps.branch ?? git?.branch ?? "unknown";
+
+		const catalogUrl = `${baseUrl}/api/v1/wiki/${encodeURIComponent(org)}/${encodeURIComponent(name)}/catalog`;
+		const catalog = await fetchJson(deps.fetch, catalogUrl, token);
+		const entries = flattenCatalog(
+			field(catalog.data, "items", "Items"),
+			catalogUrl,
+			catalog.status,
+		);
+		if (entries.length === 0)
+			throw new KbFetchError(catalog.status, catalogUrl, "catalog contains no documents");
+
+		const contents = await mapBounded(entries, MAX_DOC_FETCH_CONCURRENCY, async (entry) => {
+			const docUrl =
+				`${baseUrl}/api/v1/wiki/${encodeURIComponent(org)}/${encodeURIComponent(name)}` +
+				`/doc/${entry.path
+					.replace(/^\/+|\/+$/g, "")
+					.split("/")
+					.map(encodeURIComponent)
+					.join("/")}`;
+			const doc = await fetchJson(deps.fetch, docUrl, token);
+			const content = field(doc.data, "content", "Content");
+			if (typeof content !== "string")
+				throw new KbFetchError(doc.status, docUrl, "doc content is not a string");
+			return content;
+		});
+
+		// Idempotent fast path: the existing tree already equals the freshly generated
+		// one - same state identity (builtAt excluded: it legitimately differs per build,
+		// and the existing state file stays untouched), same doc bytes, same index.md
+		// bytes. Comparing the index too lets format upgrades self-heal on a re-sync.
+		const indexContent = renderIndex(deps.repo, entries);
+		const existingState = readState(dir);
+		if (
+			existingState !== null &&
+			existingState.repo === deps.repo &&
+			existingState.branch === branch &&
+			existingState.headSha === headSha &&
+			existingState.source === baseUrl &&
+			existingState.docCount === entries.length &&
+			treeMatchesExisting(dir, entries, contents, indexContent)
+		) {
+			return {
+				dir,
+				state: existingState,
+				docCount: entries.length,
+				docs: entries.map((entry) => entry.localPath),
+				alreadyCurrent: true,
+			};
+		}
+
+		rmSync(tmpDir, { recursive: true, force: true });
+		mkdirSync(tmpDir, { recursive: true });
+		entries.forEach((entry, i) => {
+			const content = contents[i] as string;
+			const target = join(tmpDir, ...entry.localPath.split("/"));
+			mkdirSync(dirname(target), { recursive: true });
+			writeFileSync(target, content);
+		});
+		writeFileSync(join(tmpDir, KB_INDEX_FILE), indexContent);
+		const state: KbState = {
+			repo: deps.repo,
+			branch,
+			headSha,
+			builtAt: now().toISOString(),
+			source: baseUrl,
+			docCount: entries.length,
+		};
+		writeFileSync(join(tmpDir, KB_STATE_FILE), `${JSON.stringify(state, null, "\t")}\n`);
+
+		swapIntoPlace(dir, tmpDir, oldDir);
+		return {
+			dir,
+			state,
+			docCount: entries.length,
+			docs: entries.map((entry) => entry.localPath),
+			alreadyCurrent: false,
+		};
+	} catch (error) {
+		rmSync(tmpDir, { recursive: true, force: true });
+		throw error;
+	} finally {
+		try {
+			closeSync(lockFd);
+		} catch {
+			// Already closed; still try to unlink below.
+		}
+		rmSync(lockPath, { force: true });
+	}
+}
+
+/** True when every doc file and index.md on disk byte-matches the freshly generated tree. */
+function treeMatchesExisting(
+	dir: string,
+	entries: CatalogEntry[],
+	contents: string[],
+	indexContent: string,
+): boolean {
+	const existing = listLocalDocs(dir);
+	const fetched = entries.map((entry) => entry.localPath).sort();
+	if (existing.length !== fetched.length) return false;
+	for (let i = 0; i < existing.length; i++) if (existing[i] !== fetched[i]) return false;
+	for (const [i, entry] of entries.entries()) {
+		const content = contents[i] as string;
+		try {
+			const onDisk = readFileSync(join(dir, ...entry.localPath.split("/")), "utf8");
+			if (sha256Hex(onDisk) !== sha256Hex(content)) return false;
+		} catch {
+			return false;
+		}
+	}
+	try {
+		return readFileSync(join(dir, KB_INDEX_FILE), "utf8") === indexContent;
+	} catch {
+		return false;
+	}
+}
+
+/** Renames `tmpDir` into `dir`, restoring the previous dir if the second rename fails. */
+function swapIntoPlace(dir: string, tmpDir: string, oldDir: string): void {
+	rmSync(oldDir, { recursive: true, force: true });
+	const hadExisting = existsSync(dir);
+	if (hadExisting) renameSync(dir, oldDir);
+	try {
+		renameSync(tmpDir, dir);
+	} catch (error) {
+		if (hadExisting && existsSync(oldDir)) renameSync(oldDir, dir);
+		throw error;
+	}
+	if (hadExisting) rmSync(oldDir, { recursive: true, force: true });
+}

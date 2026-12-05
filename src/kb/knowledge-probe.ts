@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Record and reason types of one Greptile knowledge-base lookup. The reader writes them, the hook stores them on the
+ * Record and reason types of one local knowledge-base lookup. The reader writes them, the hook stores them on the
  * session record and the Knowledge surface reads them, so every non-used outcome carries a closed reason code and the
  * stage ladder says how far the lookup got.
  */
 
-/** `used`: a digest was built; `none`: nothing matched or nothing to read; `off`: the gate or credential is absent; `error`: the lookup failed. */
-export type KnowledgeOutcome = "used" | "none" | "off" | "error";
+/** `used`: a digest was built; `none`: nothing matched or nothing to read; `off`: the gate is absent; `error`: the lookup failed. */
+type KnowledgeOutcome = "used" | "none" | "off" | "error";
 
 /** Why a lookup did not produce a digest. Closed: add a value here, never a free-form string. */
 const KNOWLEDGE_REASONS = [
@@ -63,7 +63,7 @@ export interface KnowledgeLookup {
 	/** owner/repo looked up. */
 	repo?: string;
 	namespaceId?: string;
-	/** sectionVersions.docs of the knowledge base read. */
+	/** Head SHA the local knowledge base was built at (kb-state.json), when known. */
 	version?: string;
 	/** Paths read, index.md first; [] unless outcome is "used". */
 	docs: string[];
@@ -79,6 +79,6 @@ export interface KnowledgeLookup {
 	stages?: KnowledgeStage[];
 	/** The routing query this lookup matched against: one line, secrets masked, capped; `chars` is its raw length. */
 	query?: { text: string; chars: number; truncated: boolean };
-	/** The scope the lookup ran under: whether an organization was sent, and the document cap. */
+	/** The scope the lookup ran under: whether an organization was sent (never, for the local reader), and the document cap. */
 	filters?: { organization: boolean; maxDocs: number };
 }

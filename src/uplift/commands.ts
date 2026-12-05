@@ -47,7 +47,7 @@ import { THINK_ENGINES, type ThinkEngine } from "../think/types.ts";
 import { resolveStateDir } from "../host/paths.ts";
 import { hindsightStatusLine } from "../hindsight/settings.ts";
 import { runHindsightCommand } from "../hindsight/cli.ts";
-import { hasUsableCredential } from "../mcp/client.ts";
+import { resolveKnowledgeDir } from "../kb/local-knowledge.ts";
 import { storePath } from "../mcp/store.ts";
 import { runRagflowCommand } from "../ragflow/cli.ts";
 import { runPruneCommand } from "../retention/cli.ts";
@@ -215,20 +215,20 @@ function shipLine(config: UltrathinkConfig, env: Record<string, string | undefin
 	return `Ship: on · auto-merge ${ship.autoMerge ? "on" : "off"} · delete branch ${ship.deleteBranch ? "on" : "off"}`;
 }
 
-/** The knowledge-base prefetch is opt-in and runs only with HITL on and a stored Greptile credential. */
+/** The knowledge-base prefetch is opt-in and runs only with HITL on; it reads the local KB directory only. */
 function knowledgeLine(
 	config: UltrathinkConfig,
 	state: ControlState,
 	env: Record<string, string | undefined>,
+	cwd: string,
 ): string {
 	if (!config.hitl.knowledgeBase) return "Knowledge base: off (opt-in: set hitl.knowledgeBase)";
 	if (!(state.hitlEnabled ?? config.hitl.enabled))
 		return "Knowledge base: on · not read while HITL is off";
-	if (!hasUsableCredential("greptile", storePath(env))) {
-		return "Knowledge base: on · no Greptile credential (run bin/ultrathink-mcp auth login greptile)";
-	}
-	const org = config.ship.greptileOrganization;
-	return `Knowledge base: on · Greptile${org ? ` · organization ${org}` : ""}`;
+	const dir = resolveKnowledgeDir(config, { cwd, env });
+	return existsSync(dir)
+		? `Knowledge base: on · local · ${dir}`
+		: `Knowledge base: on · local · ${dir} (not synced; run bin/ultrathink-kb sync)`;
 }
 
 /** Jev Decisions are always on and need a key; the key's source is shown, never the key. `ULTRATHINK_DECISIONS=0`
@@ -375,6 +375,7 @@ async function statusText(
 	state: ControlState,
 	stateDir: string,
 	host: HostId,
+	cwd: string,
 	live?: ModelResolution,
 	skipArmed = false,
 	phaseLoopStatus?: PhaseLoopStatus,
@@ -391,7 +392,7 @@ async function statusText(
 		...trackingLines(config, state),
 		substrateLine(config, process.env),
 		shipLine(config, process.env),
-		knowledgeLine(config, state, process.env),
+		knowledgeLine(config, state, process.env, cwd),
 		decisionsLine(config, process.env, stateDir),
 		hindsightStatusLine(config.hindsight, process.env, storePath(process.env), config.gateway),
 		ragflowStatusLine(config.ragflow, process.env, storePath(process.env), config.gateway),
@@ -460,6 +461,7 @@ async function controlText(args: string[], input: ControlInput): Promise<string>
 				state,
 				stateDir,
 				host,
+				cwd,
 				live,
 				sessionId !== undefined && readSkipOnce(stateDir, sessionId),
 				input.phaseLoopStatus,

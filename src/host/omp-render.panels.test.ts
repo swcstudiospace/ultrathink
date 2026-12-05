@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import { disabledKnowledgeLookup } from "../greptile/knowledge.ts";
+import { disabledKnowledgeLookup } from "../kb/local-knowledge.ts";
 import { type PanelEnvelope, knowledgeLookupToPanel } from "../recall/panel-model.ts";
 import { paint } from "./omp-paint.ts";
 import {

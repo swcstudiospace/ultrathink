@@ -64,7 +64,7 @@ Only features that are switched on are checked:
 
 | Feature | Provider |
 |---|---|
-| `ship.enabled` (unless `ULTRATHINK_SHIP=0`) and `hitl.knowledgeBase` | Greptile |
+| `ship.enabled` (unless `ULTRATHINK_SHIP=0`) | Greptile |
 | `notion.dataSourceUrl` set | Notion |
 | `linear.team` set | Linear |
 | `hindsight.enabled` (unless `ULTRATHINK_HINDSIGHT=0`) | Hindsight in direct mode; Desk gateway when its selected backend is gateway |

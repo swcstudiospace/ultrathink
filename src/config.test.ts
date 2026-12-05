@@ -309,6 +309,21 @@ describe("mergeConfig", () => {
 		expect(mergeConfig({ hitl: { maxQuestions: 2 } }, base).hitl.knowledgeBase).toBe(false);
 	});
 
+	test("hitl knowledgeDir accepts a non-empty string from the user layer only", () => {
+		const base = defaultConfig();
+		expect(base.hitl.knowledgeDir).toBeUndefined();
+		expect(mergeConfig({ hitl: { knowledgeDir: "/srv/kb" } }, base).hitl.knowledgeDir).toBe(
+			"/srv/kb",
+		);
+		expect(mergeConfig({ hitl: { knowledgeDir: "  " } }, base).hitl.knowledgeDir).toBeUndefined();
+		expect(mergeConfig({ hitl: { knowledgeDir: 3 } }, base).hitl.knowledgeDir).toBeUndefined();
+		const user = mergeConfig({ hitl: { knowledgeDir: "/srv/kb" } }, base);
+		expect(
+			mergeConfig({ hitl: { knowledgeDir: "/project/kb" } }, user, { project: true }).hitl
+				.knowledgeDir,
+		).toBe("/srv/kb");
+	});
+
 	test("notion dataSourceUrl and linear team accept a non-empty override, reject an empty string", () => {
 		const base = mergeConfig(
 			{ notion: { dataSourceUrl: "collection://mine" }, linear: { team: "Mine" } },

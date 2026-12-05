@@ -3,7 +3,7 @@
  * Substrate brief lookups the planner already made, mapped to panel envelopes. On by default
  * (`panels.informationPanels`), so the Omp plan card renders live rows; off only when the user sets it false. Pure: the caller passes the lookups it holds; nothing is fetched here.
  */
-import type { KnowledgeLookup } from "../greptile/knowledge.ts";
+import type { KnowledgeLookup } from "../kb/local-knowledge.ts";
 import type { LessonsLookup, SkillsLookup } from "../teach/types.ts";
 import {
 	type ProducerInvocation,
