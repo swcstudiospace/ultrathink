@@ -139,7 +139,7 @@ describe("GSD context", () => {
 			mkdirSync(phaseDir, { recursive: true });
 			writeFileSync(
 				join(phaseDir, "161-PLAN.md"),
-				"# Phase 161 — Quality cascade\n\n## Goal\nThe cascade the Arena converged on: deterministic gates always win.\n\n## Acceptance\nDeterministic-fail + Ember-5 fixture implies verdict fail.\n",
+				"# Phase 161 - Quality cascade\n\n## Goal\nThe cascade the Arena converged on: deterministic gates always win.\n\n## Acceptance\nDeterministic-fail + Ember-5 fixture implies verdict fail.\n",
 			);
 			const context = loadGsdContext(root);
 			expect(context.present).toBe(true);
