@@ -3,13 +3,13 @@
 /**
  * Prover + gauntlet (Program VI, Phase 165): the hermetic half of the Refutation
  * gauntlet. Every finding goes Adversary -> Prover: a claim that survived the
- * adversary gets a hermetic re-execution of its witness — test runs via
+ * adversary gets a hermetic re-execution of its witness, test runs via
  * `bun test <file>` in a pinned runner, type obligations via `tsc --noEmit`.
  * A refuted finding scores 0 and is shown as refuted; an unproven finding is
  * labeled as such and is never treated as clean.
  *
  * Per-PR cost/latency caps (time, adversary calls, diff slice) degrade along a
- * visible ladder — speculative first, then advisory, then minor; a blocker is
+ * visible ladder, speculative first, then advisory, then minor; a blocker is
  * never dropped. Degradation is recorded on the coverage line and in the
  * artifact, never a silent pass. All transcripts ride the Phase 162 artifact
  * shape as an extra `gauntlet` field (the validator ignores unknown fields).
@@ -215,7 +215,7 @@ export function proverCommand(witness: ProverWitness): string[] {
 /**
  * Hermetically re-executes one witness in the pinned runner. Returns
  * `proven: true` only on exit 0; a failed, timed-out, or un-runnable witness is
- * `proven: false` with a reason — never an exception and never clean.
+ * `proven: false` with a reason, never an exception and never clean.
  */
 export async function runProver(
 	witness: ProverWitness,
@@ -343,7 +343,7 @@ export async function runGauntlet(
 				signal: opts.signal,
 			});
 		} catch (error) {
-			// A transport/parse failure is labeled unproven — never a silent pass.
+			// A transport/parse failure is labeled unproven, never a silent pass.
 			results.set(index, {
 				id: finding.id,
 				claim: finding.claim,
@@ -476,7 +476,7 @@ export function formatGauntletSummary(result: GauntletResult): string {
 		lines.push(`Coverage degraded: ${result.coverage.degradedReason}`);
 	}
 	for (const finding of result.findings) {
-		const detail = finding.reason !== undefined ? ` — ${finding.reason.split("\n")[0]}` : "";
+		const detail = finding.reason !== undefined ? `, ${finding.reason.split("\n")[0]}` : "";
 		lines.push(
 			`- [${finding.status}] ${finding.id} (${finding.tier}, score ${finding.score})${detail}`,
 		);

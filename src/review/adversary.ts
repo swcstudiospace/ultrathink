@@ -2,7 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * Adversary: the Refutation gauntlet (Program VI, Phase 165). A *separate* completer
- * call — never the drafter's own reasoning — tries to refute one review finding
+ * call, never the drafter's own reasoning, tries to refute one review finding
  * claim at a time. A refuted claim scores 0 and is shown as refuted; a surviving
  * claim carries its refutation log into the prover stage (see `prover.ts`).
  *
@@ -82,7 +82,7 @@ const CLAIM_FENCE = "UNTRUSTED_FINDING_CLAIM";
 
 /**
  * Refutation instruction: one claim, no access to the drafter's reasoning, three
- * refutation routes in order, and a single JSON object back — `refuted` with a
+ * refutation routes in order, and a single JSON object back - `refuted` with a
  * counterexample, or `survived` with the log of what was tried.
  */
 export function buildAdversarySystemPrompt(): string {
@@ -140,7 +140,7 @@ const FENCE_RE = /^```(?:json)?\s*\n([\s\S]*?)\n```$/;
  * Strict parser for the adversary reply: one JSON object, optionally inside a
  * single code fence. `refuted` requires a non-empty `counterexample`; `survived`
  * requires a non-empty `refutationLog` of strings. Never invents or rescues a
- * verdict — anything else is rejected and the caller must fail, not survive.
+ * verdict, anything else is rejected and the caller must fail, not survive.
  */
 export function parseAdversaryReply(raw: string): ParsedAdversaryReply {
 	const text = raw.trim();
@@ -185,7 +185,7 @@ export function parseAdversaryReply(raw: string): ParsedAdversaryReply {
 /**
  * Runs one adversary attempt against one finding: fences the claim, calls the
  * completer, parses strictly. Throws `AdversaryError` on an empty claim,
- * transport failure, or a rejected reply — a transport or parse failure is
+ * transport failure, or a rejected reply, a transport or parse failure is
  * never reported as `survived`. Returns the verdict with its full transcript.
  */
 export async function runAdversary(
