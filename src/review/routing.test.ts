@@ -119,10 +119,11 @@ describe("docs-truth deterministic check", () => {
 
 describe("degradation ladder", () => {
 	test("budget fixture degrades visibly and never drops the blocker adversary", () => {
-		const decision = routeWithBudget(
-			["src/auth/login.ts", "src/util.ts"],
-			{ tokens: 999_999, llmCalls: 99, timeMs: 999_999 },
-		);
+		const decision = routeWithBudget(["src/auth/login.ts", "src/util.ts"], {
+			tokens: 999_999,
+			llmCalls: 99,
+			timeMs: 999_999,
+		});
 		expect(decision.tier).toBe("T3");
 		expect(decision.coverage).toBe("degraded");
 		expect(decision.dropped).toEqual(["speculative", "advisory", "minor-prover"]);

@@ -40,7 +40,12 @@ function matchesAny(path: string, patterns: readonly string[]): boolean {
 /** A docs (prose) file: markdown/rst/txt, or anything under docs/. */
 export function isDocsPath(path: string): boolean {
 	const normalized = path.replace(/^\.\//, "");
-	return /\.md$/i.test(normalized) || /\.rst$/i.test(normalized) || /^docs\//i.test(normalized) || /\.txt$/i.test(normalized);
+	return (
+		/\.md$/i.test(normalized) ||
+		/\.rst$/i.test(normalized) ||
+		/^docs\//i.test(normalized) ||
+		/\.txt$/i.test(normalized)
+	);
 }
 
 /** Risk of one changed file. Auth/secrets/CI match T3 first, whatever the diff size. */
@@ -144,7 +149,12 @@ export function degradeLanes(
 	budget: TierBudget,
 ): DegradationResult {
 	if (!budgetExhausted(spend, budget)) {
-		return { active: [...active], dropped: [], coverage: "full", reason: "budget not exhausted; all lanes active" };
+		return {
+			active: [...active],
+			dropped: [],
+			coverage: "full",
+			reason: "budget not exhausted; all lanes active",
+		};
 	}
 	const dropped = DEGRADATION_ORDER.filter((lane) => active.includes(lane));
 	const rest = active.filter((lane) => !dropped.includes(lane));
@@ -506,7 +516,8 @@ export function computeMetrics(samples: readonly MetricSample[]): QualityMetrics
 	const mid = Math.floor(shameSamples.length / 2);
 	const older = shameSamples.slice(0, mid).map((s) => s.shame!);
 	const recent = shameSamples.slice(mid).map((s) => s.shame!);
-	const mean = (xs: number[]) => (xs.length > 0 ? xs.reduce((a, b) => a + b, 0) / xs.length : undefined);
+	const mean = (xs: number[]) =>
+		xs.length > 0 ? xs.reduce((a, b) => a + b, 0) / xs.length : undefined;
 	const meanOlder = mean(older);
 	const meanRecent = mean(recent);
 	const delta =
@@ -548,7 +559,9 @@ export function computeMetrics(samples: readonly MetricSample[]): QualityMetrics
 	return {
 		sampleCount: sorted.length,
 		shameTrend,
-		blockerByCategory: [...byCategory.values()].sort((a, b) => a.category.localeCompare(b.category)),
+		blockerByCategory: [...byCategory.values()].sort((a, b) =>
+			a.category.localeCompare(b.category),
+		),
 		costPerPrUsd,
 		p95LatencyMs,
 		escapeRate,
@@ -558,7 +571,8 @@ export function computeMetrics(samples: readonly MetricSample[]): QualityMetrics
 	};
 }
 
-const PER_AUTHOR_RE = /--by-author|--author|by-author|per-author|leaderboard|author-ranking|author_ranking/i;
+const PER_AUTHOR_RE =
+	/--by-author|--author|by-author|per-author|leaderboard|author-ranking|author_ranking/i;
 
 /** Text rendering of the metrics; always names what is refused, never shows it. */
 export function formatMetrics(metrics: QualityMetrics, json = false): string {
@@ -618,7 +632,7 @@ export interface MetricsCommandDeps {
 }
 
 const METRICS_USAGE =
-	"Usage: ultrathink review metrics [--json]  (per-author rankings are refused)" ;
+	"Usage: ultrathink review metrics [--json]  (per-author rankings are refused)";
 
 /**
  * `ultrathink review metrics [--json]`: prints the harvested-truth metrics.
