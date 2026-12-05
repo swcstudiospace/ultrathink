@@ -425,7 +425,14 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 		const b = scratchWorktree();
 		const reg = scratchRegistry();
 		try {
-			const base = { registryPath: reg.path, staleMs: 400, heartbeatMs: 50 };
+			// Injected logical clock: staleness is judged against a clock that
+			// only advances when this test advances it, so a CI event-loop stall
+			// cannot make a live guard look stale. The heartbeat interval and
+			// sleeps stay real, so the beat must still land after each advance
+			// or the rival reclaims.
+			let now = 1_000_000;
+			const clock = () => now;
+			const base = { registryPath: reg.path, staleMs: 400, heartbeatMs: 50, now: clock };
 			const done = withFsmOwnership(
 				{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
 				async () => {
@@ -437,6 +444,7 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			const attempts: string[] = [];
 			// 2_400ms of rival pressure while the owner is busy (>5x staleMs total hold).
 			for (let elapsed = 0; elapsed < 2_400; elapsed += 200) {
+				now += 200;
 				await sleep(200);
 				attempts.push(
 					registerSession(
@@ -469,7 +477,7 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			// The guard beat stayed fresh the whole hold: no stale reclaim window opened.
 			const guard = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8"));
 			expect(guard.owner).toBe("owner-a");
-			expect(Date.now() - guard.lastBeat).toBeLessThan(400);
+			expect(clock() - guard.lastBeat).toBeLessThan(400);
 			const finished = await done;
 			expect(finished.status).toBe("completed");
 			// After release the slot is free for the next owner.
