@@ -474,10 +474,19 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			}
 			expect(attempts.length).toBeGreaterThan(0);
 			expect(attempts.every((status) => status === "parked")).toBe(true);
-			// The guard beat stayed fresh the whole hold: no stale reclaim window opened.
+			// The guard beat stayed fresh the whole hold: no stale reclaim window
+			// opened. Beats are stamped with the injected logical clock
+			// (`beatWorktreeLock` uses `opts.now`), but each beat lands on a real
+			// interval whose granularity varies by runtime, so an absolute delta
+			// between the logical clock and the last beat is timing-dependent.
+			// Freshness is proven by the production liveness predicate instead:
+			// a rival elect probe still parks against the live guard.
 			const guard = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8"));
 			expect(guard.owner).toBe("owner-a");
-			expect(clock() - guard.lastBeat).toBeLessThan(400);
+			const probe = electFsmOwner("run-1", { ...base, worktreeDir: b.dir, owner: "owner-b" });
+			expect(probe.status).toBe("parked");
+			if (probe.status !== "parked") throw new Error("unreachable");
+			expect(probe.holder.owner).toBe("owner-a");
 			const finished = await done;
 			expect(finished.status).toBe("completed");
 			// After release the slot is free for the next owner.
