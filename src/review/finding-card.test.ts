@@ -4,8 +4,11 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
 	deriveSeverity,
+	groundFindingCard,
+	groundFindingCards,
 	parseFindingCards,
 	snippetHash,
+	stableFindingKey,
 	verifyFindingCard,
 	type FindingCard,
 } from "./finding-card.ts";
@@ -17,6 +20,7 @@ const SNIPPET = "export function runCascade(): void {";
 function validEntry(overrides: Record<string, unknown> = {}): Record<string, unknown> {
 	return {
 		id: "F1",
+		claim: "runCascade can drop a blocker finding",
 		file: FILE,
 		lines: [...LINES],
 		snippet: SNIPPET,
@@ -48,6 +52,55 @@ describe("snippetHash", () => {
 		expect(snippetHash(`${FILE}x`, LINES, SNIPPET)).not.toBe(base);
 		expect(snippetHash(FILE, [10, 13], SNIPPET)).not.toBe(base);
 		expect(snippetHash(FILE, LINES, `${SNIPPET} `)).not.toBe(base);
+	});
+});
+
+describe("stableFindingKey", () => {
+	test("survives line drift and whitespace-only snippet changes", () => {
+		const a = stableFindingKey({ file: FILE, category: "correctness", snippet: "const x = 1;" });
+		const b = stableFindingKey({
+			file: FILE,
+			category: "correctness",
+			snippet: "  const   x\n= 1;  ",
+		});
+		expect(a).toBe(b);
+		expect(
+			stableFindingKey({ file: FILE, category: "security", snippet: "const x = 1;" }),
+		).not.toBe(a);
+	});
+});
+
+describe("groundFindingCard", () => {
+	function groundedCard(overrides: Record<string, unknown> = {}): FindingCard {
+		const parsed = parseFindingCards(
+			JSON.stringify({
+				findings: [validEntry({ lines: [2, 2], snippet: "const x = 1;", ...overrides })],
+			}),
+		);
+		if (!parsed.ok || parsed.findings.length !== 1)
+			throw new Error("grounding fixture failed to parse");
+		return parsed.findings[0] as FindingCard;
+	}
+
+	const fileText = "const a = 0;\nconst x = 1;\nconst z = 2;\n";
+
+	test("a snippet equal to the checkout lines grounds", () => {
+		expect(groundFindingCard(groundedCard(), fileText)).toEqual({ ok: true });
+		expect(groundFindingCards([groundedCard()], { [FILE]: fileText })).toEqual({ ok: true });
+	});
+
+	test("a fabricated snippet fails closed and names the card", () => {
+		const result = groundFindingCard(groundedCard({ snippet: "const y = 2;" }), fileText);
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.cardId).toBe("F1");
+			expect(result.error).toContain("does not match");
+		}
+	});
+
+	test("a missing file or out-of-range lines fail closed", () => {
+		expect(groundFindingCard(groundedCard(), undefined).ok).toBe(false);
+		expect(groundFindingCard(groundedCard({ lines: [9, 9] }), fileText).ok).toBe(false);
 	});
 });
 
@@ -167,6 +220,45 @@ describe("parseFindingCards", () => {
 		);
 		expect(parsed.ok).toBe(false);
 		if (!parsed.ok) expect(parsed.error).toContain("category");
+	});
+
+	test("a missing or blank claim is rejected", () => {
+		const parsed = parseFindingCards(JSON.stringify({ findings: [validEntry({ claim: "   " })] }));
+		expect(parsed.ok).toBe(false);
+		if (!parsed.ok) expect(parsed.error).toContain("claim");
+	});
+
+	test("witness and per-finding confidence parse when strictly shaped", () => {
+		const parsed = parseFindingCards(
+			JSON.stringify({
+				findings: [
+					validEntry({
+						claim: "  unchecked input reaches the sink  ",
+						witness: { kind: "test", file: "src/review/cascade.test.ts" },
+						confidence: 0.9,
+					}),
+				],
+			}),
+		);
+		expect(parsed.ok).toBe(true);
+		if (!parsed.ok) return;
+		const card = parsed.findings[0] as FindingCard;
+		expect(card.claim).toBe("unchecked input reaches the sink");
+		expect(card.witness).toEqual({ kind: "test", file: "src/review/cascade.test.ts" });
+		expect(card.confidence).toBe(0.9);
+	});
+
+	test("a malformed witness or out-of-range confidence is rejected", () => {
+		const badWitness = parseFindingCards(
+			JSON.stringify({ findings: [validEntry({ witness: { kind: "test" } })] }),
+		);
+		expect(badWitness.ok).toBe(false);
+		if (!badWitness.ok) expect(badWitness.error).toContain("witness");
+		const badConfidence = parseFindingCards(
+			JSON.stringify({ findings: [validEntry({ confidence: 1.5 })] }),
+		);
+		expect(badConfidence.ok).toBe(false);
+		if (!badConfidence.ok) expect(badConfidence.error).toContain("confidence");
 	});
 
 	test("malformed JSON is rejected without inventing data", () => {

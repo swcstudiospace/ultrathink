@@ -92,6 +92,20 @@ describe("validation", () => {
 		}
 	});
 
+	test("a malformed confidenceScore is named by field", () => {
+		const failures = validateArtifact({
+			...ARTIFACT,
+			confidenceScore: { version: "nope", score: 6, isFive: "yes" },
+		});
+		for (const field of [
+			"confidenceScore.version",
+			"confidenceScore.score",
+			"confidenceScore.isFive",
+		]) {
+			expect(failures.some((f) => f.startsWith(field))).toBe(true);
+		}
+	});
+
 	test("garbage file text fails validation instead of throwing", () => {
 		expect(validateStoredText("not json")).toEqual(["file: not valid JSON"]);
 		expect(validateStoredText("[]")).toEqual(["file: not an object"]);

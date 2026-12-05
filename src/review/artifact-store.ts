@@ -15,6 +15,7 @@
  */
 import { createHash } from "node:crypto";
 import type { ShameScoreResult } from "./shame-score.ts";
+import type { ConfidenceScoreResult } from "./confidence-score.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -48,6 +49,8 @@ export interface ReviewArtifact {
 	at: string;
 	/** Derived shame score (0..5, `shame_index.v1`); optional, backward compatible. */
 	shame?: ShameScoreResult;
+	/** Canonical confidence score (`confidence_score.v1`, Phase 167); optional, backward compatible. */
+	confidenceScore?: ConfidenceScoreResult;
 }
 
 /** What is on disk: the artifact plus its content address. `version` is the wrapper schema version. */
@@ -206,6 +209,23 @@ export function validateArtifact(value: unknown): string[] {
 			) {
 				failures.push("shame.score: not a number in 0..5");
 			}
+		}
+	}
+	if (value.confidenceScore !== undefined) {
+		if (!isRecord(value.confidenceScore)) failures.push("confidenceScore: not an object");
+		else {
+			if (value.confidenceScore.version !== "confidence_score.v1")
+				failures.push("confidenceScore.version: not confidence_score.v1");
+			if (
+				typeof value.confidenceScore.score !== "number" ||
+				!Number.isFinite(value.confidenceScore.score) ||
+				value.confidenceScore.score < 0 ||
+				value.confidenceScore.score > 5
+			) {
+				failures.push("confidenceScore.score: not a number in 0..5");
+			}
+			if (typeof value.confidenceScore.isFive !== "boolean")
+				failures.push("confidenceScore.isFive: not a boolean");
 		}
 	}
 	return failures;
