@@ -13,13 +13,15 @@ describe("version negotiation", () => {
 	test("unknown fabric refuses without a version", () => {
 		const result = negotiateVersion("nope", [1]);
 		expect(result.ok).toBe(false);
-		expect(result.reason).toBe("unknown_fabric");
+		if (!result.ok) expect(result.reason).toBe("unknown_fabric");
 	});
 
 	test("empty or non-integer offers are invalid, never silently defaulted", () => {
-		expect(negotiateVersion("omp", []).reason).toBe("invalid_offer");
-		expect(negotiateVersion("omp", [1.5]).reason).toBe("invalid_offer");
-		expect(negotiateVersion("omp", [0]).reason).toBe("invalid_offer");
+		for (const offered of [[], [1.5], [0]] as const) {
+			const result = negotiateVersion("omp", [...offered]);
+			expect(result.ok).toBe(false);
+			if (!result.ok) expect(result.reason).toBe("invalid_offer");
+		}
 	});
 
 	test("disjoint versions refuse and name both sets", () => {
