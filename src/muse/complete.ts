@@ -69,6 +69,10 @@ export interface MuseCompleteOptions {
 	/** Empty/whitespace omits `--model`: the CLI session default answers. */
 	model?: string;
 	reasoningEffort?: MuseEffort;
+	/** Muse preset (e.g. "empty" skips muse-internal tools so small prompts complete in one step). Empty/whitespace omits `--preset`. */
+	preset?: string;
+	/** Max model steps for one headless call. Default 1 (plain completion); reviews of large diffs need more. */
+	maxModelSteps?: number;
 	/** Default "meta". "echo" is the free local test path (omits model/effort flags). */
 	provider?: MuseProvider;
 	cwd?: string;
@@ -83,7 +87,10 @@ export type MuseCompleter = (system: string, user: string, signal?: AbortSignal)
 
 export function buildMuseArgs(
 	promptFile: string,
-	opts: Pick<MuseCompleteOptions, "model" | "reasoningEffort" | "provider"> = {},
+	opts: Pick<
+		MuseCompleteOptions,
+		"model" | "reasoningEffort" | "provider" | "preset" | "maxModelSteps"
+	> = {},
 ): string[] {
 	const echo = opts.provider === "echo";
 	const args = [
@@ -93,12 +100,13 @@ export function buildMuseArgs(
 		"--disable-write",
 		"--disable-web-tools",
 		"--max-model-steps",
-		"1",
+		String(opts.maxModelSteps && opts.maxModelSteps > 0 ? Math.floor(opts.maxModelSteps) : 1),
 	];
 	if (echo) {
 		args.push("--provider", "echo");
 	} else {
 		if (opts.model?.trim()) args.push("--model", opts.model.trim());
+		if (opts.preset?.trim()) args.push("--preset", opts.preset.trim());
 		args.push("--reasoning-effort", opts.reasoningEffort ?? DEFAULT_MUSE_CONFIG.reasoningEffort);
 	}
 	args.push("--prompt-file", promptFile);

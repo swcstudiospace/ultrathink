@@ -9,6 +9,7 @@
  */
 import { MAX_EMBER_DIFF_BYTES, runEmberReview } from "../review/muse-ember.ts";
 import { createMuseCompleter, type MuseCompleter } from "../muse/complete.ts";
+import { MUSE_MODEL_DEFAULT } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
 import { CLAUDE_REVIEW_TIMEOUT_MS } from "./claude-review.ts";
 import { defaultRun } from "./run.ts";
@@ -94,7 +95,11 @@ export async function reviewWithMuse(input: {
 	const completer =
 		input.completer ??
 		createMuseCompleter({
-			model: undefined,
+			// Explicit model: omitting --model inherits the CLI session default, which may not exist on every subscription.
+			model: MUSE_MODEL_DEFAULT,
+			// Large diffs need several model steps and no muse-internal tools: one step only completes small prompts.
+			preset: "empty",
+			maxModelSteps: 4,
 			reasoningEffort: undefined,
 			cwd: input.cwd,
 			timeoutMs: input.timeoutMs,
