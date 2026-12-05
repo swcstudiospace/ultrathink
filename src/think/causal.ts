@@ -29,18 +29,12 @@
 import { topoSort } from "./graph.ts";
 import type { ThoughtGraph } from "./types.ts";
 
-/** Edge types whose relative order is inviolate. */
-export const HARD_EDGE_TYPES = ["depends-on", "blocks"] as const;
-
-/** Edge types the reprioritizer may weigh but never invert a hard order for. */
-export const SOFT_EDGE_TYPES = ["validates", "cites"] as const;
-
 /** The only provenances a signal may carry. Live outcomes are never faked. */
-export const SIGNAL_SOURCES = ["synthetic", "replay"] as const;
-export type SignalSource = (typeof SIGNAL_SOURCES)[number];
+const SIGNAL_SOURCES = ["synthetic", "replay"] as const;
+type SignalSource = (typeof SIGNAL_SOURCES)[number];
 
 /** Why a node is held: an upstream dependency is blocked, or the node itself is. */
-export type BlockReason = "self-blocked" | "upstream-blocked";
+type BlockReason = "self-blocked" | "upstream-blocked";
 
 function freeze<T>(value: T): T {
 	return Object.freeze(value);
@@ -52,7 +46,7 @@ function isFiniteNumber(value: unknown): value is number {
 
 /* ------------------------------------------------------------------ */
 /** One edge's measured cost and confidence, as data. */
-export interface EdgeSignal {
+interface EdgeSignal {
 	edgeKey: string;
 	/** Relative execution cost (non-negative, finite). */
 	cost: number;
@@ -89,9 +83,17 @@ export function validateSignal(value: unknown): SignalValidation {
 		return { ok: false, code: "INVALID_SIGNAL", reason: "signal missing 'edgeKey'" };
 	}
 	if (!isFiniteNumber(candidate.cost) || candidate.cost < 0) {
-		return { ok: false, code: "INVALID_SIGNAL", reason: "signal 'cost' must be a non-negative finite number" };
+		return {
+			ok: false,
+			code: "INVALID_SIGNAL",
+			reason: "signal 'cost' must be a non-negative finite number",
+		};
 	}
-	if (!isFiniteNumber(candidate.confidence) || candidate.confidence < 0 || candidate.confidence > 1) {
+	if (
+		!isFiniteNumber(candidate.confidence) ||
+		candidate.confidence < 0 ||
+		candidate.confidence > 1
+	) {
 		return { ok: false, code: "INVALID_SIGNAL", reason: "signal 'confidence' must be in [0, 1]" };
 	}
 	if (!isSignalSource(candidate.source)) {
@@ -113,7 +115,7 @@ export function validateSignal(value: unknown): SignalValidation {
 }
 
 /** A node's advisory score: confidence-weighted, cost-penalized. Higher runs first. */
-export interface NodeScore {
+interface NodeScore {
 	nodeId: string;
 	/** Weighted score used for ordering; computed deterministically from signals. */
 	score: number;
@@ -242,7 +244,7 @@ export function respectsHardEdges(graph: ThoughtGraph, order: readonly string[])
 /* Blocked observatory and root-blocker analysis                       */
 /* ------------------------------------------------------------------ */
 
-export interface BlockedNode {
+interface BlockedNode {
 	nodeId: string;
 	reason: BlockReason;
 	blockedBy: readonly string[];
@@ -313,7 +315,7 @@ export function analyzeBlocked(
 /* Unblock planner                                                     */
 /* ------------------------------------------------------------------ */
 
-export interface UnblockStep {
+interface UnblockStep {
 	/** The root blocker this step clears. */
 	nodeId: string;
 	/** Steps that must land first (other root blockers ahead of it). */
@@ -335,10 +337,7 @@ export interface UnblockPlan {
  * plan cannot cover (a node with no declared path to a root blocker).
  * Emits data only — executing a step is the step-commit boundary's business.
  */
-export function planUnblock(
-	graph: ThoughtGraph,
-	report: ObservatoryReport,
-): UnblockPlan {
+export function planUnblock(graph: ThoughtGraph, report: ObservatoryReport): UnblockPlan {
 	const roots = report.rootBlockers;
 	const byId = new Map(graph.nodes.map((n) => [n.id, n] as const));
 	const rootSet = new Set(roots);
@@ -398,10 +397,12 @@ export function planUnblock(
 	const steps: UnblockStep[] = orderedRoots.map((root, i) =>
 		freeze({
 			nodeId: root,
-			requires: freeze(orderedRoots.slice(0, i).filter((prior) => {
-				const node = byId.get(root);
-				return node?.dependsOn.includes(prior) === true;
-			})),
+			requires: freeze(
+				orderedRoots.slice(0, i).filter((prior) => {
+					const node = byId.get(root);
+					return node?.dependsOn.includes(prior) === true;
+				}),
+			),
 			action: `clear root blocker ${root}`,
 		}),
 	);
@@ -413,7 +414,7 @@ export function planUnblock(
 /* Calibration ledger                                                  */
 /* ------------------------------------------------------------------ */
 
-export interface CalibrationEntry {
+interface CalibrationEntry {
 	edgeKey: string;
 	predictedConfidence: number;
 	observedConfidence: number;
@@ -541,9 +542,7 @@ export function evaluateGate(
 
 	const minEntries = options.minCalibrationEntries ?? 1;
 	if (ledger.entries.length < minEntries) {
-		reasons.push(
-			`calibration ledger has ${ledger.entries.length} entries, needs ${minEntries}`,
-		);
+		reasons.push(`calibration ledger has ${ledger.entries.length} entries, needs ${minEntries}`);
 	}
 	const maxError = options.maxCalibrationError ?? 0.5;
 	const error = calibrationError(ledger);

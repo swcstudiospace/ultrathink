@@ -52,10 +52,10 @@ import type { CombinedDriftReport } from "./combined.ts";
 import type { PendingState } from "./pending.ts";
 
 /** Schema version of the manifest payload. Bump when the hashed content changes shape. */
-export const PUBLICATION_MANIFEST_SCHEMA_VERSION = 1;
+const PUBLICATION_MANIFEST_SCHEMA_VERSION = 1;
 
 /** The allowlisted protected-path writer every manifest publishes as. */
-export const PUBLICATION_MANIFEST_WRITER = "closeout";
+const PUBLICATION_MANIFEST_WRITER = "closeout";
 
 /** The closed set of receipt slots every manifest must fill. */
 export const RECEIPT_SLOTS = [
@@ -68,16 +68,16 @@ export const RECEIPT_SLOTS = [
 ] as const;
 
 /** One named evidence slot in the manifest. */
-export type ReceiptSlot = (typeof RECEIPT_SLOTS)[number];
+type ReceiptSlot = (typeof RECEIPT_SLOTS)[number];
 
 /** The caller-supplied receipts. The `snapshot` slot is derived by the builder (see below). */
-export type CallerReceipts = Record<
+type CallerReceipts = Record<
 	"combined-drift" | "protected-paths" | "verification-edges" | "htil" | "closeout-intent",
 	string
 >;
 
 /** Every slot filled: the five caller receipts plus the derived snapshot receipt. */
-export type Receipts = Record<ReceiptSlot, string>;
+type Receipts = Record<ReceiptSlot, string>;
 
 /**
  * Pending closeout intent states that count as settled: no outstanding
@@ -97,13 +97,13 @@ export const SETTLED_CLOSEOUT_INTENT_STATES: readonly PendingState[] = [
 ];
 
 /** The closeout intent as seen by the manifest: a pending state, optionally with its invocation id. */
-export interface CloseoutIntentInput {
+interface CloseoutIntentInput {
 	state: PendingState;
 	invocationId?: string;
 }
 
 /** The claimed protected-path write the manifest publishes to. Verified by the gate, never trusted. */
-export interface ProtectedPathAttestationInput {
+interface ProtectedPathAttestationInput {
 	writer: string;
 	targetPath: string;
 }
@@ -195,7 +195,6 @@ function canonicalPayloadFromParts(parts: CanonicalParts): string {
 	});
 }
 
-
 /**
  * The closeout id of a canonical payload: SHA-256 as lowercase hex.
  * This is exactly the snapshot bus checksum of the same bytes, so a
@@ -221,26 +220,16 @@ export function buildPublicationManifest(
 		throw new Error("publication manifest requires a non-empty graphId");
 	}
 	if (Number.isNaN(Date.parse(input.publishedAt))) {
-		throw new Error(
-			`publication manifest publishedAt is not a valid date: ${input.publishedAt}`,
-		);
+		throw new Error(`publication manifest publishedAt is not a valid date: ${input.publishedAt}`);
 	}
 	if (input.phase !== undefined && input.phase.trim().length === 0) {
 		throw new Error("publication manifest phase must be non-empty when given");
 	}
 	if (input.supersedes !== undefined && !CLOSEOUT_ID_RE.test(input.supersedes)) {
-		throw new Error(
-			`publication manifest supersedes is not a closeout id: ${input.supersedes}`,
-		);
+		throw new Error(`publication manifest supersedes is not a closeout id: ${input.supersedes}`);
 	}
 	const missingReceipts = (
-		[
-			"combined-drift",
-			"protected-paths",
-			"verification-edges",
-			"htil",
-			"closeout-intent",
-		] as const
+		["combined-drift", "protected-paths", "verification-edges", "htil", "closeout-intent"] as const
 	).filter((slot) => input.receipts[slot].trim().length === 0);
 	if (missingReceipts.length > 0) {
 		throw new Error(
@@ -340,10 +329,7 @@ export function parsePublicationManifest(text: string): PublicationManifest | un
 	if (typeof candidate.closeoutId !== "string" || !CLOSEOUT_ID_RE.test(candidate.closeoutId)) {
 		return undefined;
 	}
-	if (
-		typeof candidate.canonicalPayload !== "string" ||
-		candidate.canonicalPayload.length === 0
-	) {
+	if (typeof candidate.canonicalPayload !== "string" || candidate.canonicalPayload.length === 0) {
 		return undefined;
 	}
 	if (typeof candidate.graphId !== "string" || candidate.graphId.length === 0) return undefined;
@@ -367,7 +353,7 @@ export function parsePublicationManifest(text: string): PublicationManifest | un
 }
 
 /** Fail-closed gate codes: every refusal names the check that failed. */
-export type PublicationGateCode =
+type PublicationGateCode =
 	| "INTEGRITY"
 	| "COMBINED_DRIFT"
 	| "PROTECTED_PATH"
@@ -437,10 +423,7 @@ export function evaluatePublicationGate(
 					"manifest does not verify: schemaVersion mismatch, canonical payload drift, or closeoutId mismatch",
 			});
 		}
-		if (
-			manifest.combinedDrift.clean !== true ||
-			manifest.combinedDrift.totalFindings !== 0
-		) {
+		if (manifest.combinedDrift.clean !== true || manifest.combinedDrift.totalFindings !== 0) {
 			findings.push({
 				code: "COMBINED_DRIFT",
 				detail: `combined drift is not clean: ${manifest.combinedDrift.totalFindings} finding(s)`,
@@ -518,10 +501,7 @@ export function evaluatePublicationGate(
 				detail: "snapshot receipt does not match the closeout id",
 			});
 		}
-		if (
-			manifest.snapshot !== undefined &&
-			manifest.snapshot.checksum !== manifest.closeoutId
-		) {
+		if (manifest.snapshot !== undefined && manifest.snapshot.checksum !== manifest.closeoutId) {
 			findings.push({
 				code: "RECEIPT_MISSING",
 				detail: "snapshot stamp checksum does not match the closeout id",
@@ -576,9 +556,7 @@ export function withSnapshotReceipt(
 	record: SnapshotRecord,
 ): PublicationManifest {
 	if (record.graphId !== manifest.graphId) {
-		throw new Error(
-			`snapshot record is for graph ${record.graphId}, not ${manifest.graphId}`,
-		);
+		throw new Error(`snapshot record is for graph ${record.graphId}, not ${manifest.graphId}`);
 	}
 	if (record.checksum !== manifest.closeoutId) {
 		throw new Error("snapshot record checksum does not match the closeout id");

@@ -15,7 +15,7 @@
  */
 import { getFabric, type FabricManifest } from "./fabric.ts";
 
-export const ADAPTER_MODES = ["sandbox", "recorded", "live", "null"] as const;
+const ADAPTER_MODES = ["sandbox", "recorded", "live", "null"] as const;
 export type AdapterMode = (typeof ADAPTER_MODES)[number];
 
 export const DEFAULT_ADAPTER_MODE: AdapterMode = "sandbox";
@@ -27,11 +27,16 @@ export function isAdapterMode(value: string): value is AdapterMode {
 	return (ADAPTER_MODES as readonly string[]).includes(value);
 }
 
-export type LiveGate = "env" | "allowlist";
+type LiveGate = "env" | "allowlist";
 
 export type ModeDecision =
 	| { ok: true; mode: AdapterMode; live: boolean }
-	| { ok: false; mode: AdapterMode; reason: "unknown_fabric" | "mode_unsupported" | "live_gate_closed"; missingGate?: LiveGate };
+	| {
+			ok: false;
+			mode: AdapterMode;
+			reason: "unknown_fabric" | "mode_unsupported" | "live_gate_closed";
+			missingGate?: LiveGate;
+	  };
 
 /** Parses the allowlist env value: comma-separated ids, trimmed, blanks dropped, deduped in order. */
 export function parseAllowlist(raw: string | undefined): readonly string[] {
@@ -65,8 +70,10 @@ export function resolveMode(fabricId: string, request: ModeRequest = {}): ModeDe
 	if (mode !== "live") return { ok: true, mode, live: false };
 
 	const env = request.env ?? process.env;
-	if (env[LIVE_ENV_GATE] !== "1") return { ok: false, mode, reason: "live_gate_closed", missingGate: "env" };
+	if (env[LIVE_ENV_GATE] !== "1")
+		return { ok: false, mode, reason: "live_gate_closed", missingGate: "env" };
 	const allowlist = request.allowlist ?? parseAllowlist(env[ALLOWLIST_ENV]);
-	if (!allowlist.includes(fabricId)) return { ok: false, mode, reason: "live_gate_closed", missingGate: "allowlist" };
+	if (!allowlist.includes(fabricId))
+		return { ok: false, mode, reason: "live_gate_closed", missingGate: "allowlist" };
 	return { ok: true, mode, live: true };
 }

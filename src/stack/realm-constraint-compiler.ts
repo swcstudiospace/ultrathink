@@ -16,10 +16,10 @@ import {
 import type { RealmProbe } from "./realm.ts";
 
 /** The scopes a plan may declare for Realm constraint compilation. */
-export type RealmScope = "writes" | "regulated" | "network" | "process";
+type RealmScope = "writes" | "regulated" | "network" | "process";
 
 /** What the snapshot says about one scope: provably allowed, provably forbidden, or not proven either way. */
-export type ConstraintEffect = "allowed" | "forbidden" | "conditional";
+type ConstraintEffect = "allowed" | "forbidden" | "conditional";
 
 /** One compiled constraint: the scope, its effect, and the one-line reason a plan author can act on. */
 export interface PlanAnnotation {
@@ -57,7 +57,6 @@ export function compilePlanAnnotations(
 	return scopes.map((scope) => annotate(snapshot, scope));
 }
 
-
 function annotate(snapshot: AdmissionSnapshot, scope: RealmScope): PlanAnnotation {
 	const { facts } = snapshot;
 	switch (facts.kind) {
@@ -84,7 +83,8 @@ function annotate(snapshot: AdmissionSnapshot, scope: RealmScope): PlanAnnotatio
 			return {
 				scope,
 				effect: "conditional",
-				reason: "Realm daemon is not running: admission not proven; re-probe after the daemon answers",
+				reason:
+					"Realm daemon is not running: admission not proven; re-probe after the daemon answers",
 			};
 		case "present":
 			break;
@@ -104,7 +104,8 @@ function annotate(snapshot: AdmissionSnapshot, scope: RealmScope): PlanAnnotatio
 			? {
 					scope,
 					effect: "conditional",
-					reason: "Realm advisory: writes are not contained, so this scope is admitted only conditionally",
+					reason:
+						"Realm advisory: writes are not contained, so this scope is admitted only conditionally",
 				}
 			: { scope, effect: "allowed", reason: "Realm advisory: this scope needs no containment" };
 	}

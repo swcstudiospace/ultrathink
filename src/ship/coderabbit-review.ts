@@ -47,7 +47,7 @@ function coderabbitSeverity(body: string): string | undefined {
  * comments with (the stamped form is `_⚠️ Potential issue_`, with leading emphasis tolerated). Anchored at the
  * body's start, so a prose mention of a potential issue elsewhere is not a stamped category.
  */
-const CATEGORY_HEADER = /^(?:[\s*_]*⚠️[\s*_]*|[\s*_]*[_\*]\s*)Potential issue/i;
+const CATEGORY_HEADER = /^(?:[\s*_]*⚠️[\s*_]*|[\s*_]*[_*]\s*)Potential issue/i;
 
 /** The category CodeRabbit stamped in `body`, or undefined when it stamped none. */
 function coderabbitCategory(body: string): string | undefined {

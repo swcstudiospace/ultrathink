@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import { ADMISSION_SNAPSHOT_STALE_GRACE_MS, compileAdmissionSnapshot } from "./admission-snapshot.ts";
-import { CANARY, probeFixtures, T0 } from "./admission-fixtures.ts";
 import {
-	filterDispatchable,
-	REALM_BLOCKED,
-} from "./dispatch-admission-filter.ts";
+	ADMISSION_SNAPSHOT_STALE_GRACE_MS,
+	compileAdmissionSnapshot,
+} from "./admission-snapshot.ts";
+import { CANARY, probeFixtures, T0 } from "./admission-fixtures.ts";
+import { filterDispatchable, REALM_BLOCKED } from "./dispatch-admission-filter.ts";
 
 interface Plan {
 	id: string;

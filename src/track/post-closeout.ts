@@ -54,10 +54,16 @@ import {
 import type { DriftReport } from "./reconciler.ts";
 
 /** The journaled stages of one post-closeout, in execution order. */
-export type CloseoutStage = "freeze" | "observe" | "validate" | "publish" | "seal";
+type CloseoutStage = "freeze" | "observe" | "validate" | "publish" | "seal";
 
 /** Marks stage order; `publish` is the only externally visible stage. */
-export const CLOSEOUT_STAGES: readonly CloseoutStage[] = ["freeze", "observe", "validate", "publish", "seal"];
+const CLOSEOUT_STAGES: readonly CloseoutStage[] = [
+	"freeze",
+	"observe",
+	"validate",
+	"publish",
+	"seal",
+];
 
 /**
  * Where one closeout stands. `PUBLISHED_UNSEALED` is the interruption
@@ -65,7 +71,7 @@ export const CLOSEOUT_STAGES: readonly CloseoutStage[] = ["freeze", "observe", "
  * non-sealed value is simply the last completed stage; `INVALIDATED` is
  * terminal for that closeout (a superseding closeout carries the fix).
  */
-export type CloseoutStatus =
+type CloseoutStatus =
 	| "FROZEN"
 	| "OBSERVED"
 	| "VALIDATED"
@@ -74,7 +80,7 @@ export type CloseoutStatus =
 	| "INVALIDATED";
 
 /** One journaled closeout: frozen inputs, emissions, and seal verdict. */
-export interface CloseoutRecord {
+interface CloseoutRecord {
 	readonly closeoutId: string;
 	/** Graph the closeout snapshot is published under: `closeout:<closeoutId>`. */
 	readonly graphId: string;
@@ -148,8 +154,17 @@ function reportChecksum(report: CombinedDriftReport): string {
 }
 
 /** Stage journal uses the cursor's node for the closeout, step for the stage. */
-function journalStage(store: PostCloseoutStore, closeoutId: string, stage: CloseoutStage): PostCloseoutStore {
-	const cursor: Cursor = { ...store.cursor, graphId: "post-closeout", nodeId: closeoutId, stepIndex: CLOSEOUT_STAGES.indexOf(stage) };
+function journalStage(
+	store: PostCloseoutStore,
+	closeoutId: string,
+	stage: CloseoutStage,
+): PostCloseoutStore {
+	const cursor: Cursor = {
+		...store.cursor,
+		graphId: "post-closeout",
+		nodeId: closeoutId,
+		stepIndex: CLOSEOUT_STAGES.indexOf(stage),
+	};
 	const journal = appendCheckpoint(store.journal, cursor, stage);
 	const tip = journal[journal.length - 1];
 	// appendCheckpoint stamps the checkpoint cursor with the entry seq.
@@ -221,7 +236,10 @@ export async function runPostCloseout(
 	const existing = store.closeouts.get(closeoutId);
 
 	// Terminal: sealed/invalidated closeouts replay nothing.
-	if (existing !== undefined && (existing.status === "SEALED" || existing.status === "INVALIDATED")) {
+	if (
+		existing !== undefined &&
+		(existing.status === "SEALED" || existing.status === "INVALIDATED")
+	) {
 		return { store, outcome: { record: existing, publishedNow: false, mirroredNow: false } };
 	}
 
@@ -269,7 +287,9 @@ export async function runPostCloseout(
 
 	// --- validate ---------------------------------------------------------
 	if (record.stage === "observe") {
-		if (!verifyDriftMirror(record.report, renderDriftMirror(driftEventsFromReport(record.report)))) {
+		if (
+			!verifyDriftMirror(record.report, renderDriftMirror(driftEventsFromReport(record.report)))
+		) {
 			throw errorFor(closeoutId, "frozen report failed mirror round-trip validation");
 		}
 		record = { ...record, stage: "validate", status: "VALIDATED" };
@@ -359,7 +379,10 @@ export async function resumePostCloseout(
 	}
 	const check = resumeCheck(store.journal, store.cursor);
 	if (!check.ok) {
-		throw errorFor(closeoutId, `cursor does not resume contiguously: ${check.reason ?? "unknown gap"}`);
+		throw errorFor(
+			closeoutId,
+			`cursor does not resume contiguously: ${check.reason ?? "unknown gap"}`,
+		);
 	}
 	// Re-run with frozen inputs: freeze is skipped because the record
 	// already exists, so the frozen report is reused verbatim.

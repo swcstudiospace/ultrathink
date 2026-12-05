@@ -75,7 +75,9 @@ function receipts(): BuildPublicationManifestInput["receipts"] {
 	};
 }
 
-function baseInput(over: Partial<BuildPublicationManifestInput> = {}): BuildPublicationManifestInput {
+function baseInput(
+	over: Partial<BuildPublicationManifestInput> = {},
+): BuildPublicationManifestInput {
 	return {
 		graphId: GRAPH_ID,
 		phase: "151",
@@ -213,9 +215,9 @@ describe("buildPublicationManifest", () => {
 		const next = buildPublicationManifest(baseInput({ supersedes: prior.closeoutId }));
 		expect(next.supersedes).toBe(prior.closeoutId);
 		expect(next.closeoutId).not.toBe(prior.closeoutId);
-		expect(
-			(JSON.parse(next.canonicalPayload) as Record<string, unknown>).supersedes,
-		).toBe(prior.closeoutId);
+		expect((JSON.parse(next.canonicalPayload) as Record<string, unknown>).supersedes).toBe(
+			prior.closeoutId,
+		);
 	});
 });
 
@@ -250,10 +252,7 @@ describe("verifyPublicationManifest and render/parse round-trip", () => {
 		expect(parsePublicationManifest("not json")).toBeUndefined();
 		expect(parsePublicationManifest("{}")).toBeUndefined();
 		const manifest = buildPublicationManifest(baseInput());
-		const wrongVersion = JSON.parse(renderPublicationManifest(manifest)) as Record<
-			string,
-			unknown
-		>;
+		const wrongVersion = JSON.parse(renderPublicationManifest(manifest)) as Record<string, unknown>;
 		wrongVersion.schemaVersion = 99;
 		expect(parsePublicationManifest(JSON.stringify(wrongVersion))).toBeUndefined();
 	});
@@ -327,16 +326,12 @@ describe("evaluatePublicationGate", () => {
 			manifest,
 			gateOptions({ edgeReview: { nodeIds: ["n1"] } }),
 		);
-		expect(missingNodes.findings.map((finding) => finding.code)).toContain(
-			"VERIFICATION_EDGES",
-		);
+		expect(missingNodes.findings.map((finding) => finding.code)).toContain("VERIFICATION_EDGES");
 		const withNodes = evaluatePublicationGate(
 			manifest,
 			gateOptions({ edgeReview: { nodeIds: ["n1", "ghost"] } }),
 		);
-		expect(withNodes.findings.map((finding) => finding.code)).not.toContain(
-			"VERIFICATION_EDGES",
-		);
+		expect(withNodes.findings.map((finding) => finding.code)).not.toContain("VERIFICATION_EDGES");
 	});
 
 	test("pending blocking HTIL blocks; non-blocking and answered do not", () => {
@@ -359,7 +354,15 @@ describe("evaluatePublicationGate", () => {
 	});
 
 	test("pending closeout intent blocks; settled states pass", () => {
-		for (const state of ["Invoked", "UpliftPending", "SwarmGated", "PlanReady", "Injecting", "Failed", "TimedOut"] as const) {
+		for (const state of [
+			"Invoked",
+			"UpliftPending",
+			"SwarmGated",
+			"PlanReady",
+			"Injecting",
+			"Failed",
+			"TimedOut",
+		] as const) {
 			const manifest = buildPublicationManifest(baseInput({ closeoutIntent: { state } }));
 			expect(codes(manifest)).toContain("PENDING_CLOSEOUT_INTENT");
 		}

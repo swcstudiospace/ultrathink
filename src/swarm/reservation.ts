@@ -26,14 +26,14 @@ import { commitStep } from "./step-commit.ts";
 export type ReservationClock = number | (() => number);
 
 /** Default hold TTL when none is requested: 30s (mirrors the lease default). */
-export const DEFAULT_RESERVATION_TTL_MS = 30_000;
+const DEFAULT_RESERVATION_TTL_MS = 30_000;
 /** Default capacity weight of one unit when none is requested. */
-export const DEFAULT_RESERVATION_WEIGHT = 1;
+const DEFAULT_RESERVATION_WEIGHT = 1;
 /** Default bound on fallback hops per unit: one hop, never a fallback chain. */
 export const DEFAULT_MAX_FALLBACKS = 1;
 
 /** Reservation lifecycle: a hold is `held` until exactly one terminal state. */
-export type ReservationStatus = "held" | "committed" | "released" | "expired" | "superseded";
+type ReservationStatus = "held" | "committed" | "released" | "expired" | "superseded";
 
 /** Fencing token: a positive integer, monotonically increasing per unit. */
 export type FencingToken = number;
@@ -55,10 +55,7 @@ export interface ReservationRecord {
 }
 
 /** Typed refusal codes for a reservation that cannot be committed or held. */
-export type ReservationRefusedCode =
-	| "RESERVATION_REFUSED"
-	| "FENCING_STALE"
-	| "CAPACITY_EXCEEDED";
+export type ReservationRefusedCode = "RESERVATION_REFUSED" | "FENCING_STALE" | "CAPACITY_EXCEEDED";
 
 /**
  * Typed refusal for a hold/commit that cannot be honored: committing without
@@ -87,13 +84,7 @@ export class ReservationRefusedError extends Error {
 }
 
 /** Wire message kinds for the reservation protocol, all on the pinned wire. */
-export type ReservationMessageKind =
-	| "hold"
-	| "commit"
-	| "release"
-	| "expire"
-	| "capacity"
-	| "update";
+type ReservationMessageKind = "hold" | "commit" | "release" | "expire" | "capacity" | "update";
 
 /** One reservation wire message; fields beyond the common envelope are per-kind. */
 export interface ReservationMessage {
@@ -124,10 +115,13 @@ export interface ReservationMessageOptions {
 	wireVersion?: string;
 }
 
-function msgIdFor(kind: ReservationMessageKind, unitId: string, token: FencingToken, weight: number): string {
-	return createHash("sha256")
-		.update(`${kind}\0${unitId}\0${token}\0${weight}`)
-		.digest("hex");
+function msgIdFor(
+	kind: ReservationMessageKind,
+	unitId: string,
+	token: FencingToken,
+	weight: number,
+): string {
+	return createHash("sha256").update(`${kind}\0${unitId}\0${token}\0${weight}`).digest("hex");
 }
 
 function messageEnvelope(
@@ -286,7 +280,10 @@ export function validateReservationMessage(message: unknown): readonly string[] 
 	}
 	const record = message as Record<string, unknown>;
 	const kind = record.kind as ReservationMessageKind;
-	const required = [...ENVELOPE_FIELDS, ...(KIND_REQUIRED_FIELDS[kind] ?? KIND_REQUIRED_FIELDS.hold)];
+	const required = [
+		...ENVELOPE_FIELDS,
+		...(KIND_REQUIRED_FIELDS[kind] ?? KIND_REQUIRED_FIELDS.hold),
+	];
 	return required.filter((field) => !(field in record));
 }
 
@@ -296,7 +293,9 @@ export function reservationIdFor(unitId: string, fencingToken: FencingToken): st
 }
 
 /** Parse a reservation id back into unit and fencing token (null when malformed). */
-export function parseReservationId(reservationId: string): { unitId: string; fencingToken: FencingToken } | null {
+export function parseReservationId(
+	reservationId: string,
+): { unitId: string; fencingToken: FencingToken } | null {
 	const hash = reservationId.lastIndexOf("#");
 	if (hash < 0) return null;
 	const unitId = reservationId.slice(0, hash);
@@ -306,7 +305,7 @@ export function parseReservationId(reservationId: string): { unitId: string; fen
 }
 
 /** Admission verdict: admitted now, rejected, or deferred onto a fallback route. */
-export type AdmissionVerdict = {
+type AdmissionVerdict = {
 	verdict: "admitted" | "rejected" | "deferred";
 	reason: string;
 	hold?: ReservationRecord;
@@ -372,7 +371,7 @@ export function resolveFallbackRoute(
 }
 
 /** Hold request: the unit, its worker, weight, and TTL that admission prices. */
-export interface HoldRequest {
+interface HoldRequest {
 	unitId: string;
 	workerId: string;
 	weight?: number;
@@ -397,9 +396,16 @@ export interface ReservationLedgerOptions {
  */
 export interface ReservationLedger {
 	/** Try to admit `request`; never throws for capacity pressure (a verdict does). */
-	hold(request: HoldRequest, opts?: { now?: ReservationClock; fallbackGraph?: FallbackGraph }): AdmissionVerdict;
+	hold(
+		request: HoldRequest,
+		opts?: { now?: ReservationClock; fallbackGraph?: FallbackGraph },
+	): AdmissionVerdict;
 	/** Commit one held reservation under an exact fencing token; idempotent replay. */
-	commit(reservationId: string, fencingToken: FencingToken, opts?: { now?: ReservationClock }): ReservationRecord;
+	commit(
+		reservationId: string,
+		fencingToken: FencingToken,
+		opts?: { now?: ReservationClock },
+	): ReservationRecord;
 	/** Release a held reservation; idempotent no-op on terminal records. */
 	release(reservationId: string, opts?: { now?: ReservationClock }): ReservationRecord;
 	/** Force-expire a held reservation; idempotent no-op on terminal records. */
@@ -419,7 +425,10 @@ export interface ReservationLedger {
 	readonly capacity: number;
 }
 
-function resolveNow(now: ReservationClock | undefined, fallback: ReservationClock | undefined): number {
+function resolveNow(
+	now: ReservationClock | undefined,
+	fallback: ReservationClock | undefined,
+): number {
 	const source = now ?? fallback;
 	if (typeof source === "function") return source();
 	return source ?? Date.now();
@@ -453,7 +462,10 @@ export function createReservationLedger(opts: ReservationLedgerOptions): Reserva
 		return used;
 	};
 
-	const transition = (record: ReservationRecord, patch: Partial<ReservationRecord>): ReservationRecord => {
+	const transition = (
+		record: ReservationRecord,
+		patch: Partial<ReservationRecord>,
+	): ReservationRecord => {
 		const next = Object.freeze({ ...record, ...patch });
 		records.set(record.reservationId, next);
 		return next;
@@ -500,7 +512,7 @@ export function createReservationLedger(opts: ReservationLedgerOptions): Reserva
 			const fencingToken = (lastTokenByUnit.get(unitId) ?? 0) + 1;
 			lastTokenByUnit.set(unitId, fencingToken);
 			const reservationId = reservationIdFor(unitId, fencingToken);
-			let heldRecord = Object.freeze({
+			const heldRecord = Object.freeze({
 				reservationId,
 				unitId,
 				workerId,
@@ -734,7 +746,11 @@ export async function drainWithReservations(
 			const preHeld = ledger.get(preHeldId);
 			admission =
 				preHeld && ledger.activeHoldFor(task.id, { now: nowValue })?.reservationId === preHeldId
-					? Object.freeze({ verdict: "admitted" as const, reason: `pre-held ${preHeldId}`, hold: preHeld })
+					? Object.freeze({
+							verdict: "admitted" as const,
+							reason: `pre-held ${preHeldId}`,
+							hold: preHeld,
+						})
 					: Object.freeze({
 							verdict: "rejected" as const,
 							reason: `pre-held ${preHeldId} is not a live hold for unit ${task.id}`,
@@ -797,7 +813,7 @@ export function commitStepWithReservation(
 }
 
 /** Reservation-aware resume action for one unit. */
-export type ResumeAction = "replay-committed" | "resume-with-hold" | "rehold-required";
+type ResumeAction = "replay-committed" | "resume-with-hold" | "rehold-required";
 
 /** Resume plan for one unit: replay committed work, keep a live hold, or re-hold. */
 export interface ResumePlan {
@@ -880,10 +896,12 @@ export function resumeHolds(
 			out.push(
 				Object.freeze({
 					unitId: plan.unitId,
-					reservationId: plan.reservationId ?? reservationIdFor(plan.unitId, plan.fencingToken ?? 0),
+					reservationId:
+						plan.reservationId ?? reservationIdFor(plan.unitId, plan.fencingToken ?? 0),
 					fencingToken: plan.fencingToken ?? 0,
 					admission: Object.freeze({
-						verdict: plan.action === "resume-with-hold" ? ("admitted" as const) : ("deferred" as const),
+						verdict:
+							plan.action === "resume-with-hold" ? ("admitted" as const) : ("deferred" as const),
 						reason: `resume: ${plan.action} needs no new hold`,
 					}),
 				}),
@@ -905,5 +923,3 @@ export function resumeHolds(
 	}
 	return Object.freeze(out);
 }
-
-

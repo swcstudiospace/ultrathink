@@ -16,9 +16,9 @@
 import { hasSecretShape, redactSecrets } from "../redact.ts";
 import { listFabrics, type FabricManifest } from "./fabric.ts";
 
-export type ProofLevel = "fake" | "recorded";
+type ProofLevel = "fake" | "recorded";
 
-export interface AdapterResult {
+interface AdapterResult {
 	readonly ok: boolean;
 	readonly error?: { readonly category: string; readonly message: string };
 }
@@ -31,13 +31,13 @@ export interface FabricAdapter {
 	invoke(command: string, input: unknown, correlationId: string): Promise<AdapterResult>;
 }
 
-export interface ConformanceCheck {
+interface ConformanceCheck {
 	readonly name: string;
 	readonly pass: boolean;
 	readonly detail: string;
 }
 
-export interface FabricConformance {
+interface FabricConformance {
 	readonly fabric: string;
 	readonly mode: ProofLevel;
 	readonly checks: readonly ConformanceCheck[];
@@ -71,7 +71,10 @@ export function createFakeAdapter(manifest: FabricManifest): FabricAdapter {
 				seen.set(key, false);
 				return Promise.resolve({
 					ok: false,
-					error: { category: "invalid_input", message: `unknown command for fabric ${manifest.id}` },
+					error: {
+						category: "invalid_input",
+						message: `unknown command for fabric ${manifest.id}`,
+					},
 				});
 			}
 			seen.set(key, true);
@@ -86,7 +89,10 @@ export interface RecordedTranscript {
 }
 
 /** Replay adapter: the recorded mode. Returns the recorded result for each key, or an `invalid_input` refusal. */
-export function createRecordedAdapter(manifest: FabricManifest, transcript: RecordedTranscript): FabricAdapter {
+export function createRecordedAdapter(
+	manifest: FabricManifest,
+	transcript: RecordedTranscript,
+): FabricAdapter {
 	return {
 		fabric: manifest.id,
 		mode: "recorded",
@@ -96,7 +102,10 @@ export function createRecordedAdapter(manifest: FabricManifest, transcript: Reco
 			if (!recorded) {
 				return Promise.resolve({
 					ok: false,
-					error: { category: "invalid_input", message: `no recorded result for fabric ${manifest.id}` },
+					error: {
+						category: "invalid_input",
+						message: `no recorded result for fabric ${manifest.id}`,
+					},
 				});
 			}
 			return Promise.resolve(recorded);
@@ -119,7 +128,10 @@ function leaks(message: string, credentialValues: readonly string[]): boolean {
 	return credentialValues.some((v) => v.length > 0 && message.includes(v));
 }
 
-async function runChecks(adapter: FabricAdapter, credentialValues: readonly string[]): Promise<ConformanceCheck[]> {
+async function runChecks(
+	adapter: FabricAdapter,
+	credentialValues: readonly string[],
+): Promise<ConformanceCheck[]> {
 	const checks: ConformanceCheck[] = [];
 	const probe = async (command: string, correlationId: string) =>
 		adapter.invoke(command, {}, correlationId);
@@ -134,12 +146,15 @@ async function runChecks(adapter: FabricAdapter, credentialValues: readonly stri
 	let commandsOk = true;
 	for (const command of adapter.commands) {
 		const result = await probe(command, `preflight-invoke-${command}`);
-		if (result === null || typeof result !== "object" || typeof result.ok !== "boolean") commandsOk = false;
+		if (result === null || typeof result !== "object" || typeof result.ok !== "boolean")
+			commandsOk = false;
 	}
 	checks.push({
 		name: "declared-commands-return-result",
 		pass: commandsOk,
-		detail: commandsOk ? `${adapter.commands.length} declared commands returned results` : "a declared command returned a malformed result",
+		detail: commandsOk
+			? `${adapter.commands.length} declared commands returned results`
+			: "a declared command returned a malformed result",
 	});
 
 	let idempotent = true;
@@ -152,7 +167,9 @@ async function runChecks(adapter: FabricAdapter, credentialValues: readonly stri
 	checks.push({
 		name: "idempotent-replay",
 		pass: idempotent,
-		detail: idempotent ? "same input and correlation id, same ok" : "same input and correlation id changed ok",
+		detail: idempotent
+			? "same input and correlation id, same ok"
+			: "same input and correlation id changed ok",
 	});
 
 	let leakedAt: string | undefined;
@@ -203,11 +220,15 @@ export async function runConformance(
 }
 
 /** Renders a report as text with every line passed through the report redactor. */
-export function renderConformanceReport(report: ConformanceReport, credentialValues: readonly string[] = []): string {
+export function renderConformanceReport(
+	report: ConformanceReport,
+	credentialValues: readonly string[] = [],
+): string {
 	const lines = [
 		`conformance proof=${report.proofLevel} ok=${report.ok} liveProof=false`,
 		...report.results.map(
-			(r) => `  ${r.fabric} (${r.mode}) ok=${r.ok} [${r.checks.map((c) => `${c.name}:${c.pass ? "pass" : "fail"}`).join(" ")}]`,
+			(r) =>
+				`  ${r.fabric} (${r.mode}) ok=${r.ok} [${r.checks.map((c) => `${c.name}:${c.pass ? "pass" : "fail"}`).join(" ")}]`,
 		),
 	];
 	return lines.map((l) => redactForReport(l, credentialValues)).join("\n");

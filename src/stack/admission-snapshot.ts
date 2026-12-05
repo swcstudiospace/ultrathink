@@ -26,7 +26,7 @@ export const ADMISSION_SNAPSHOT_STALE_GRACE_MS = 60_000;
 const KNOWN_FIELDS = ["kind", "state", "mode", "via", "why"] as const;
 
 /** Normalized admission facts; every field is a scalar copied from the probe, nothing else survives. */
-export interface AdmissionSnapshotFacts {
+interface AdmissionSnapshotFacts {
 	/** What the probe concluded, in the probe's own vocabulary. */
 	kind: "absent" | "unknown" | "daemon-down" | "present";
 	/** The daemon state when present. */
@@ -71,7 +71,13 @@ function contentHashOf(
 	quarantinedFields: string[],
 ): string {
 	return fingerprintOf(
-		canonicalJson({ version, facts, capturedAt, expiresAt, quarantine: { fields: quarantinedFields } }),
+		canonicalJson({
+			version,
+			facts,
+			capturedAt,
+			expiresAt,
+			quarantine: { fields: quarantinedFields },
+		}),
 	);
 }
 

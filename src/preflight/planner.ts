@@ -15,17 +15,17 @@ import { getFabric, listFabrics } from "./fabric.ts";
 import { negotiateVersion } from "./negotiate.ts";
 import { resolveMode, type AdapterMode } from "./modes.ts";
 
-export const PREFLIGHT_STEPS = ["manifest", "negotiate", "mode-gate", "conform", "leak-scan"] as const;
-export type PreflightStep = (typeof PREFLIGHT_STEPS)[number];
+const PREFLIGHT_STEPS = ["manifest", "negotiate", "mode-gate", "conform", "leak-scan"] as const;
+type PreflightStep = (typeof PREFLIGHT_STEPS)[number];
 
-export interface PreflightStepPlan {
+interface PreflightStepPlan {
 	readonly step: PreflightStep;
 	/** `planned`: the step would run. `blocked`: the step cannot run; `reason` says why. */
 	readonly status: "planned" | "blocked";
 	readonly reason?: string;
 }
 
-export interface FabricPlan {
+interface FabricPlan {
 	readonly fabric: string;
 	readonly version?: number;
 	readonly mode: AdapterMode;
@@ -95,7 +95,12 @@ function planFabric(fabricId: string, request: PreflightRequest): FabricPlan {
 		steps.push(planned("mode-gate"));
 	} else {
 		steps.push(
-			blocked("mode-gate", decision.reason === "live_gate_closed" ? `live_gate_closed:${decision.missingGate}` : decision.reason),
+			blocked(
+				"mode-gate",
+				decision.reason === "live_gate_closed"
+					? `live_gate_closed:${decision.missingGate}`
+					: decision.reason,
+			),
 		);
 	}
 
@@ -128,7 +133,9 @@ function canonicalPlan(plan: Omit<PreflightPlan, "planHash">): string {
 			fabric: f.fabric,
 			live: f.live,
 			mode: f.mode,
-			steps: f.steps.map((s) => (s.reason ? `${s.step}:${s.status}:${s.reason}` : `${s.step}:${s.status}`)),
+			steps: f.steps.map((s) =>
+				s.reason ? `${s.step}:${s.status}:${s.reason}` : `${s.step}:${s.status}`,
+			),
 			...(f.version === undefined ? {} : { version: f.version }),
 		})),
 	});

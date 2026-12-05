@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import { ADMISSION_SNAPSHOT_STALE_GRACE_MS, compileAdmissionSnapshot } from "./admission-snapshot.ts";
+import {
+	ADMISSION_SNAPSHOT_STALE_GRACE_MS,
+	compileAdmissionSnapshot,
+} from "./admission-snapshot.ts";
 import { probeFixtures, T0 } from "./admission-fixtures.ts";
 import type { PlanAnnotation } from "./realm-constraint-compiler.ts";
-import {
-	hasContradictoryRegulatedScopes,
-	pstackAdmissionMode,
-} from "./pstack-admission.ts";
+import { hasContradictoryRegulatedScopes, pstackAdmissionMode } from "./pstack-admission.ts";
 
 function snapshotOf(name: string) {
 	return compileAdmissionSnapshot(probeFixtures[name]!, { nowMs: T0 });
@@ -66,9 +66,9 @@ describe("hasContradictoryRegulatedScopes", () => {
 	});
 
 	test("a merged list giving regulated both allowed and refused contradicts", () => {
-		expect(hasContradictoryRegulatedScopes([regulated("allowed"), regulated("forbidden")], "present")).toBe(
-			true,
-		);
+		expect(
+			hasContradictoryRegulatedScopes([regulated("allowed"), regulated("forbidden")], "present"),
+		).toBe(true);
 	});
 
 	test("allowed regulated against an answer-less snapshot contradicts", () => {
@@ -79,7 +79,10 @@ describe("hasContradictoryRegulatedScopes", () => {
 	test("no regulated claim never contradicts", () => {
 		expect(hasContradictoryRegulatedScopes([], "unknown")).toBe(false);
 		expect(
-			hasContradictoryRegulatedScopes([{ scope: "writes", effect: "allowed", reason: "t" }], "unknown"),
+			hasContradictoryRegulatedScopes(
+				[{ scope: "writes", effect: "allowed", reason: "t" }],
+				"unknown",
+			),
 		).toBe(false);
 	});
 });

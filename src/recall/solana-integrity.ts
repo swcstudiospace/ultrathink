@@ -141,16 +141,12 @@ export interface ReconcileResult {
 export function isPinnedEndpoint(url: unknown): boolean {
 	if (typeof url !== "string") return false;
 	const trimmed = url.trim();
-	const normalized = trimmed.endsWith("/")
-		? trimmed.slice(0, -1)
-		: trimmed;
+	const normalized = trimmed.endsWith("/") ? trimmed.slice(0, -1) : trimmed;
 	return normalized === DEVNET_RPC_URL;
 }
 
 /** Typed verdict for an endpoint: the interlock behind every receipt. */
-export function endpointPin(
-	url: unknown,
-): { ok: true } | { ok: false; reason: string } {
+export function endpointPin(url: unknown): { ok: true } | { ok: false; reason: string } {
 	if (isPinnedEndpoint(url)) return { ok: true };
 	return {
 		ok: false,
@@ -168,7 +164,8 @@ function scaledRatio(name: string, value: number): ScaledMetric {
 	assertScalable(name, value);
 	if (value < 0 || value > 1) throw new RangeError(`metric ${name} ratio out of range (0..1)`);
 	const scaled = Math.round(value * METRIC_SCALE.ratioToBp);
-	if (!Number.isSafeInteger(scaled)) throw new RangeError(`metric ${name} overflows the integer scale`);
+	if (!Number.isSafeInteger(scaled))
+		throw new RangeError(`metric ${name} overflows the integer scale`);
 	return { name, scaled, unit: METRIC_UNITS.ratio };
 }
 
@@ -176,7 +173,8 @@ function scaledLatency(name: string, value: number): ScaledMetric {
 	assertScalable(name, value);
 	if (value < 0) throw new RangeError(`metric ${name} latency must be >= 0`);
 	const scaled = Math.round(value * METRIC_SCALE.millisToMicros);
-	if (!Number.isSafeInteger(scaled)) throw new RangeError(`metric ${name} overflows the integer scale`);
+	if (!Number.isSafeInteger(scaled))
+		throw new RangeError(`metric ${name} overflows the integer scale`);
 	return { name, scaled, unit: METRIC_UNITS.latency };
 }
 
@@ -199,10 +197,7 @@ export function scaleRecallMetrics(metrics: RecallMetrics): ScaledMetric[] {
 }
 
 function leafHash(leaf: string): string {
-	return createHash("sha256")
-		.update(LEAF_PREFIX)
-		.update(leaf, "utf8")
-		.digest("hex");
+	return createHash("sha256").update(LEAF_PREFIX).update(leaf, "utf8").digest("hex");
 }
 
 function nodeHash(left: string, right: string): string {
@@ -304,14 +299,9 @@ export interface ReceiptProofInput {
  * is checked first and fails closed: an unpinned endpoint always throws.
  * Pure: no fetch, no emit, nothing the caller did not hand in.
  */
-export function buildReceiptProof(
-	batch: MetricBatch,
-	receipt: ReceiptProofInput,
-): ReceiptProof {
+export function buildReceiptProof(batch: MetricBatch, receipt: ReceiptProofInput): ReceiptProof {
 	if (!isPinnedEndpoint(receipt.endpoint)) {
-		throw new RangeError(
-			`endpoint is not the pinned devnet endpoint (${DEVNET_RPC_URL})`,
-		);
+		throw new RangeError(`endpoint is not the pinned devnet endpoint (${DEVNET_RPC_URL})`);
 	}
 	if (!HEX_64.test(receipt.txRef) && !BASE58_TX.test(receipt.txRef)) {
 		throw new TypeError("txRef must be 64 lowercase hex or 87-88 base58 characters");
@@ -385,7 +375,10 @@ export function parseReceiptProof(value: unknown): ParsedReceipt {
 	) {
 		return bad("leafCount");
 	}
-	if (typeof value.txRef !== "string" || (!HEX_64.test(value.txRef) && !BASE58_TX.test(value.txRef))) {
+	if (
+		typeof value.txRef !== "string" ||
+		(!HEX_64.test(value.txRef) && !BASE58_TX.test(value.txRef))
+	) {
 		return bad("txRef");
 	}
 	if (typeof value.slot !== "number" || !Number.isSafeInteger(value.slot) || value.slot < 0) {
@@ -403,7 +396,11 @@ export function parseReceiptProof(value: unknown): ParsedReceipt {
 		value.units.latency !== METRIC_UNITS.latency ||
 		value.units.count !== METRIC_UNITS.count
 	) {
-		return { ok: false, verdict: "unit_mismatch", detail: "receipt units do not match METRIC_UNITS" };
+		return {
+			ok: false,
+			verdict: "unit_mismatch",
+			detail: "receipt units do not match METRIC_UNITS",
+		};
 	}
 	return {
 		ok: true,
@@ -458,22 +455,52 @@ export function reconcileBatch(
 		};
 	}
 	if (proof.anchorState === "unreachable") {
-		return { ...base, verdict: "pending", blocks: false, detail: "anchor unreachable: held, never blocking" };
+		return {
+			...base,
+			verdict: "pending",
+			blocks: false,
+			detail: "anchor unreachable: held, never blocking",
+		};
 	}
 	if (proof.graphId !== batch.graphId || proof.policyVersion !== batch.policyVersion) {
-		return { ...base, verdict: "replay", blocks: true, detail: "receipt identity does not match the batch" };
+		return {
+			...base,
+			verdict: "replay",
+			blocks: true,
+			detail: "receipt identity does not match the batch",
+		};
 	}
 	if (proof.seq !== batch.seq) {
-		return { ...base, verdict: "replay", blocks: true, detail: "receipt sequence does not match the batch" };
+		return {
+			...base,
+			verdict: "replay",
+			blocks: true,
+			detail: "receipt sequence does not match the batch",
+		};
 	}
 	if (options.lastSeq !== undefined && proof.seq <= options.lastSeq) {
-		return { ...base, verdict: "replay", blocks: true, detail: "receipt sequence already reconciled" };
+		return {
+			...base,
+			verdict: "replay",
+			blocks: true,
+			detail: "receipt sequence already reconciled",
+		};
 	}
 	if (proof.leafCount !== batch.leafCount) {
-		return { ...base, verdict: "root_mismatch", blocks: true, detail: "leaf count does not match the batch" };
+		return {
+			...base,
+			verdict: "root_mismatch",
+			blocks: true,
+			detail: "leaf count does not match the batch",
+		};
 	}
 	if (proof.root !== batch.root) {
-		return { ...base, verdict: "root_mismatch", blocks: true, detail: "receipt root does not match the batch root" };
+		return {
+			...base,
+			verdict: "root_mismatch",
+			blocks: true,
+			detail: "receipt root does not match the batch root",
+		};
 	}
 	return { ...base, verdict: "ok", blocks: false, detail: "receipt matches the batch root" };
 }
