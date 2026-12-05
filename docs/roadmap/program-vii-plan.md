@@ -181,5 +181,5 @@ From the phase worktree, after the last edit and before opening the PR - the com
 
 - `bun run check` (root `tsc`), `bun run check:services`, `bun run lint` (biome), `bun run deadcode` (knip), `bun run grep-gate`.
 - `bun test` - full suite; pre-existing failures are reported, never fixed opportunistically. The repo also exposes `npm test` / `npm run lint` per `AGENTS.md`.
-- Service/deploy phases additionally: `systemd-analyze verify` on new units, `bash policy/check.sh`, and the phase's named acceptance tests (each gate predicate negatively tested).
+- Service/deploy phases: `systemd-analyze verify` on new units, `bash policy/check.sh`, and the phase's named acceptance tests (each gate predicate negatively tested).
 - PR -> green CI -> squash-merge; merge commits are verified on `origin/main`, then local branches are deleted. Live-proof gates above are recorded with owner-observed evidence; fixture/fake-seam tests never substitute for them.
