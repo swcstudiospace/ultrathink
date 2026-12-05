@@ -207,7 +207,7 @@ describe("advisory review output", () => {
 		expect(outcome.stdout).toContain(diffHash(DIFF).slice(0, 12));
 		expect(outcome.stdout).toContain("Model: muse-test-1");
 		expect(outcome.stdout).toContain("Head: `abc123`");
-		expect(outcome.stdout).toContain("[major] a.ts:1 — off-by-one");
+		expect(outcome.stdout).toContain("[major] a.ts:1 - off-by-one");
 		expect(outcome.stdout).toContain("[minor] unused var");
 		expect(outcome.stdout).toContain("never gates merge");
 	});

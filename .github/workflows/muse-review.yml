@@ -120,13 +120,13 @@ jobs:
               summary = (
                   "## Muse Ember review (advisory)\n\n"
                   f"Skipped (neutral): {reason}\n\n"
-                  "> Advisory only — this check never gates merge.\n"
+                  "> Advisory only - this check never gates merge.\n"
               )
           elif os.environ.get("MUSE_AVAILABLE") != "true":
               summary = (
                   "## Muse Ember review (advisory)\n\n"
                   "Skipped (neutral): `muse exec` is unavailable in this environment\n\n"
-                  "> Advisory only — this check never gates merge.\n"
+                  "> Advisory only - this check never gates merge.\n"
               )
           else:
               reason = "the model step did not produce a summary (timeout or unavailable); skipped"
@@ -141,7 +141,7 @@ jobs:
               summary = (
                   "## Muse Ember review (advisory)\n\n"
                   f"Skipped (neutral): {reason}\n\n"
-                  "> Advisory only — this check never gates merge.\n"
+                  "> Advisory only - this check never gates merge.\n"
               )
           summary = summary[:65000]
           step_summary = pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"])

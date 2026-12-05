@@ -250,13 +250,13 @@ export function buildSummary(result: EmberReviewResult, hash: string): string {
 		`- Model: ${result.model ?? "unknown"}`,
 		`- Head: \`${result.headSha || "unknown"}\``,
 		"",
-		"> Advisory only — this check never gates merge.",
+		"> Advisory only - this check never gates merge.",
 	];
 	if (result.comments.length > 0) {
 		lines.push("", "### Comments");
 		for (const comment of result.comments) {
 			const location = comment.file ?? comment.path;
-			const where = location ? `${location}${comment.line ? `:${comment.line}` : ""} — ` : "";
+			const where = location ? `${location}${comment.line ? `:${comment.line}` : ""} - ` : "";
 			lines.push(`- [${commentSeverity(comment)}] ${where}${commentText(comment)}`);
 		}
 	}
@@ -353,7 +353,7 @@ export async function defaultLoadCore(): Promise<EmberReviewFn | undefined> {
 function skipOutcome(args: ReviewArgs, reason: string): ReviewCliOutcome {
 	const stdout = args.json
 		? `${JSON.stringify({ advisory: true, skipped: true, conclusion: "neutral", reason })}\n`
-		: `skipped (neutral): ${reason}\nAdvisory only — nothing here gates merge.\n`;
+		: `skipped (neutral): ${reason}\nAdvisory only - nothing here gates merge.\n`;
 	return { code: 0, stdout, stderr: "" };
 }
 
