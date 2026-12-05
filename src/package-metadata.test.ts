@@ -23,7 +23,7 @@ describe("package.json publish metadata", () => {
 
 	test("every bin target exists and is executable", () => {
 		const bin = pkg.bin ?? {};
-		expect(Object.keys(bin).sort()).toEqual(["ultrathink", "ultrathink-mcp"]);
+		expect(Object.keys(bin).sort()).toEqual(["ultrathink", "ultrathink-mcp", "ultrathink-review"]);
 		for (const target of Object.values(bin)) {
 			const path = join(ROOT, target);
 			expect(existsSync(path)).toBe(true);
