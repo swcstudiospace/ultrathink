@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Graph of Thought x Chain of Thought views of a finished plan: a structured, capped `GraphView` for tool results
+ * Graph of Thought x Tree of Thought views of a finished plan: a structured, capped `GraphView` for tool results
  * and the MCP App, a Mermaid flowchart and a plain-text wave tree for chats. Derived from `SessionRecord.graph`
  * only; there is no second reasoning model. Every string comes from a model and is untrusted: it is flattened,
  * capped and, for Mermaid, reduced to a character whitelist inside quoted labels.
@@ -23,7 +23,7 @@ export interface GraphViewNode {
 	dependsOn: string[];
 	/** 1-based dependency level. */
 	wave: number;
-	/** Chain of Thought steps in order, each at most 600 chars, at most 12 per node. */
+	/** Tree of Thought steps in order, each at most 600 chars, at most 12 per node. */
 	steps: string[];
 	/** At most 2000 chars. */
 	conclusion: string;
@@ -400,7 +400,7 @@ const TRUNCATED_NOTE =
 /** The plan-text block: heading, one instruction for the chat model, the wave tree first and the diagram second. */
 export function renderGraphBlock(view: GraphView): string {
 	return [
-		"## Graph of Thought x Chain of Thought",
+		"## Graph of Thought x Tree of Thought",
 		"Show the user the wave tree below first, unchanged, in a code block. If your interface renders Mermaid, also show the diagram after it as a mermaid code block.",
 		fenced(renderTree(view), "text"),
 		...(view.truncated === true ? [TRUNCATED_NOTE] : []),

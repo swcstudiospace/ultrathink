@@ -116,7 +116,7 @@ function headings(text: string): string[] {
 }
 
 describe("renderChatPlan", () => {
-	test("brief omits Chain of Thought steps that full includes", () => {
+	test("brief omits Tree of Thought steps that full includes", () => {
 		const brief = renderChatPlan(record(), { detail: "brief", maxChars: 40_000 });
 		const full = renderChatPlan(record(), { detail: "full", maxChars: 80_000 });
 		expect(brief.truncated).toBe(false);
@@ -264,7 +264,7 @@ describe("renderChatPlan", () => {
 		);
 		expect(out.text).toContain(hostile);
 		expect(headings(out.text)).toEqual([
-			"## Graph of Thought x Chain of Thought",
+			"## Graph of Thought x Tree of Thought",
 			"## Request",
 			"## Specification",
 			"## Graph of Thought",
@@ -374,7 +374,7 @@ describe("renderChatPlan", () => {
 		);
 		expect(spec).not.toMatch(/<RULE[^>\n]*$/m);
 		expect(headings(out.text)).toEqual([
-			"## Graph of Thought x Chain of Thought",
+			"## Graph of Thought x Tree of Thought",
 			"## Request",
 			"## Specification",
 			"## Graph of Thought",
@@ -398,7 +398,7 @@ describe("renderChatPlan", () => {
 	});
 
 	describe("graph block", () => {
-		const HEADING = "## Graph of Thought x Chain of Thought";
+		const HEADING = "## Graph of Thought x Tree of Thought";
 
 		test("leads the plan right after the header, with a fenced wave tree before a fenced mermaid diagram, in brief and full", () => {
 			for (const detail of ["brief", "full"] as const) {

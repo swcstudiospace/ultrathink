@@ -12,6 +12,7 @@ import {
 	injectGraphXml,
 	isFallbackGraph,
 	normalizeGraph,
+	parseBranchSelection,
 	parseNodeFill,
 	topoSort,
 	validateGraphEdges,
@@ -250,6 +251,30 @@ describe("graphToXml", () => {
 const FIVE_STEPS = "1. read\n2. plan\n3. build\n4. test\n5. ship";
 const FIVE_STEP_LIST = ["read", "plan", "build", "test", "ship"];
 const REJECTED = { ok: false, thinking: "", conclusion: "", steps: [] };
+
+describe("parseBranchSelection", () => {
+	test("returns the 0-based index of a valid 1-based selection", () => {
+		expect(parseBranchSelection("<selection><selected>2</selected></selection>", 3)).toBe(1);
+	});
+
+	test("rejects zero and out-of-range selections", () => {
+		expect(
+			parseBranchSelection("<selection><selected>0</selected></selection>", 3),
+		).toBeUndefined();
+		expect(
+			parseBranchSelection("<selection><selected>4</selected></selection>", 3),
+		).toBeUndefined();
+	});
+
+	test("rejects garbage and empty input", () => {
+		expect(parseBranchSelection("garbage", 3)).toBeUndefined();
+		expect(parseBranchSelection("", 3)).toBeUndefined();
+	});
+
+	test("accepts a whitespace-padded selection", () => {
+		expect(parseBranchSelection("<selection><selected> 2 </selected></selection>", 3)).toBe(1);
+	});
+});
 
 describe("parseNodeFill", () => {
 	test("accepts a closed rationale of 5 steps plus a closed conclusion", () => {

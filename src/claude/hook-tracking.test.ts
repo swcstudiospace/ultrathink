@@ -29,6 +29,9 @@ function smartComplete(): (system: string, user: string) => Promise<string> {
 	return async (_system, user) => {
 		if (user.includes("<user_request>")) return UPLIFT("add a widget");
 		if (user.startsWith("<spec>")) return JSON.stringify({ questions: [] });
+		// The per-node ToT selector payload carries <candidates>; it is part of the node fill stage.
+		if (user.includes("<candidates>"))
+			return "<selection><selected>1</selected><reason>fake</reason></selection>";
 		if (user.includes("current_node")) {
 			const id = user.match(/current_node id="([^"]+)"/)?.[1] ?? "n?";
 			const steps = Array.from({ length: 5 }, (_, i) => `${i + 1}. ${id} step ${i + 1}`).join(" ");
@@ -343,6 +346,9 @@ function modelFor(
 	const base = smartComplete();
 	return async (system, user) => {
 		onCall();
+		// The per-node ToT selector payload carries <candidates>; it is part of the node fill stage.
+		if (user.includes("<candidates>"))
+			return "<selection><selected>1</selected><reason>fake</reason></selection>";
 		if (user.includes("current_node")) {
 			const id = user.match(/current_node id="([^"]+)"/)?.[1] ?? "n?";
 			const lead = variant() === "fills" && id === "n3" ? "changed " : "";
@@ -737,6 +743,9 @@ describe("a provider that is down", () => {
 				counts.clarify += 1;
 				return JSON.stringify({ questions: [] });
 			}
+			// The per-node ToT selector payload carries <candidates>; it is part of the node fill stage.
+			if (user.includes("<candidates>"))
+				return "<selection><selected>1</selected><reason>fake</reason></selection>";
 			if (user.includes("current_node")) return smartComplete()(_system, user);
 			counts.graph += 1;
 			if (!report) return "not json at all";

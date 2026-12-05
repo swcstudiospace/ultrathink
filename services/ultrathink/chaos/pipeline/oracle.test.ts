@@ -748,9 +748,10 @@ describe("calls", () => {
 		const outcome = omp.outcomes[2]!;
 		const nodes = outcome.record!.graph!.nodes.length;
 		outcome.path = "omp";
-		outcome.calls.fill = nodes * 4 * 3;
+		// Per node: (1 attempt + 2 retries + 1 repair) attempts x (3 branches + 1 selector) calls x 3 native attempts.
+		outcome.calls.fill = nodes * 4 * 4 * 3;
 		const tight = copy();
-		tight.outcomes[2]!.calls.fill = nodes * 4 + 1;
+		tight.outcomes[2]!.calls.fill = nodes * 4 * 4 + 1;
 
 		expect(only(checkInvariants(omp, context()), "calls").passed).toBe(true);
 		expect(only(checkInvariants(tight, context()), "calls").passed).toBe(false);

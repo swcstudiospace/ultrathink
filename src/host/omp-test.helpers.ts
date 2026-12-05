@@ -331,6 +331,12 @@ export function stageAnswer(user: string): { stage: string; text: string } {
 	if (user.includes("<ISSUES>")) return { stage: "uplift", text: UPLIFT("add a widget") };
 	if (user.startsWith("<spec>"))
 		return { stage: "clarify", text: JSON.stringify({ questions: [] }) };
+	// The per-node ToT selector payload carries <candidates>; it is part of the node fill stage.
+	if (user.includes("<candidates>"))
+		return {
+			stage: "fill",
+			text: "<selection><selected>1</selected><reason>fake</reason></selection>",
+		};
 	if (user.includes("current_node")) {
 		const id = user.match(/current_node id="([^"]+)"/)?.[1] ?? "n?";
 		const steps = Array.from({ length: 5 }, (_, i) => `${i + 1}. ${id} step ${i + 1}`).join(" ");
@@ -865,11 +871,11 @@ function childLifetimeSource(
 		"	check(typeof asideContent === 'string' && asideContent.indexOf('<BUILD_PROMPT>') !== -1, 'aside missing real plan content');",
 		"	check(typeof asideContent === 'string' && asideContent.indexOf('<BUILD_PROMPT>') !== -1, 'aside missing real plan content');",
 		"	check(asideContent === response.context, 'aside content differs from the pipeline response');",
-		"	check(JSON.stringify(stages) === JSON.stringify(['uplift', 'graph', 'fill', 'fill', 'fill', 'fill', 'fill', 'fill', 'clarify', 'uplift']), 'unexpected stage sequence ' + JSON.stringify(stages));",
+		"	check(JSON.stringify(stages) === JSON.stringify(['uplift', 'graph', ...Array(24).fill('fill'), 'clarify', 'uplift']), 'unexpected stage sequence ' + JSON.stringify(stages));",
 		"	check(response.modelResolution && response.modelResolution.state === 'detected', 'model resolution not detected');",
 		"	check(response.modelResolution.source === 'ctx.model', 'model resolution lost its source');",
 		"	check(response.modelResolution.label === 'omp-native:acme/sol-1 [detected]', 'unexpected resolution label');",
-		"	check(nativeCalls === 10, 'expected ten native completions (1 graph + 6 node chains + 2 uplifts + 1 clarify), saw ' + nativeCalls);",
+		"	check(nativeCalls === 28, 'expected 28 native completions (1 graph + 6 node trees (3 branches + 1 selection each) + 2 uplifts + 1 clarify), saw ' + nativeCalls);",
 		"	check(log.resolvers.length === 1, 'resolver rebound across the cutoff');",
 		"	const snapshot = log.resolvers[0]?.model;",
 		"	check(rec.calls.every((call) => call.model === snapshot), 'a native call left the captured Model snapshot');",
@@ -886,7 +892,7 @@ function childLifetimeSource(
 		"	check(existsSync(stateDir) && readdirSync(stateDir).some((name) => name.indexOf('last-plan.s1') === 0), 'successful pipeline wrote no carrier');",
 		"	const again: unknown = await h.run('add a widget');",
 		"	check(again === undefined, 'settled reentry planned again');",
-		"	check(nativeCalls === 10, 'reentry issued a second pipeline');",
+		"	check(nativeCalls === 28, 'reentry issued a second pipeline');",
 		"	check(planMessagesOf(h.sent).length === 1, 'reentry duplicated the aside');",
 		"	check(deliverAsOf(planMessagesOf(h.sent)[0]) === 'aside', 'reentry aside missing deliverAs');",
 		"	check(h.sent.length === 2, 'reentry duplicated delivery');",

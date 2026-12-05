@@ -21,6 +21,8 @@ afterEach(() => {
 async function stubComplete(_system: string, user: string): Promise<string> {
 	if (user.includes("<user_request>")) return UPLIFT("add a widget");
 	if (user.startsWith("<spec>")) return JSON.stringify({ questions: [] });
+	if (user.includes("<candidates>"))
+		return "<selection><selected>1</selected><reason>fake</reason></selection>";
 	if (user.includes("current_node")) {
 		const id = user.match(/current_node id="([^"]+)"/)?.[1] ?? "n?";
 		const steps = Array.from({ length: 5 }, (_, i) => `${i + 1}. ${id} step ${i + 1}`).join(" ");

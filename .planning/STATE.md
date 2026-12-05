@@ -649,3 +649,4 @@ Supersedes the 2026-11-21/25 notes above: ToT/Codeblocked PRD stages removed (a2
 - No tag pushed (recent closes v1.23-v1.25 untagged). REQUIREMENTS.md still holds v1.25 DRIFT items (already closed; left untouched, next milestone starts fresh). v1.15 stays open by standing owner decision.
 
 §4 pstack gate 2026-11-30 (GSD 127 run, run v1.26::autonomous-2026-11-30): validate ok (doctor exit 0); start returned running, then liveness predicate settled degraded (stale output - zero units dispatched, no fleet in this runtime) to degraded; exact legacy vanilla loop followed. Host process stopped after recording; reconcile on resume honors recorded degraded.
+- §4 pstack gate 2026-12-05 (gsd-autonomous, after discover_phases before first discuss; graph ut-6141c0afaa-60e64e44): [pstack] degraded: doctor validate exit 0 but no live background-host session in this agent runtime (advisory phase, 0 fleet-dispatched units) → continue exact legacy loop

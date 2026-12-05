@@ -32,6 +32,7 @@ import { main as grokbotMain } from "./grokbot-cli.ts";
 import { makeTempDir } from "../../services/ultrathink/test.helpers.ts";
 import type { ModelResolution, SelectedEngine } from "./engine.ts";
 import { type PlanOptions, planPrompt } from "./plan.ts";
+import { TOT_BRANCH_SYSTEM_PROMPT, TOT_SELECTOR_SYSTEM_PROMPT } from "../think/prompts.ts";
 
 const roots: string[] = [];
 
@@ -85,12 +86,14 @@ function plannedRecord(sessionId: string, labelled: string | undefined): Session
 	};
 }
 
-/** Dispatches by payload content so one fake handles uplift, graph, CoT, and clarify calls. */
+/** Dispatches by payload content so one fake handles uplift, graph, ToT branch/selector, and clarify calls. */
 function smartComplete(): (system: string, user: string) => Promise<string> {
-	return async (_system, user) => {
+	return async (system, user) => {
+		if (system === TOT_SELECTOR_SYSTEM_PROMPT)
+			return "<selection><selected>1</selected><reason>fake</reason></selection>";
 		if (user.includes("<user_request>")) return UPLIFT("add a widget");
 		if (user.startsWith("<spec>")) return JSON.stringify({ questions: [] });
-		if (user.includes("current_node")) {
+		if (system === TOT_BRANCH_SYSTEM_PROMPT || user.includes("current_node")) {
 			const id = user.match(/current_node id="([^"]+)"/)?.[1] ?? "n?";
 			const steps = Array.from({ length: 5 }, (_, i) => `${i + 1}. ${id} step ${i + 1}`).join(" ");
 			return `<node><rationale>${steps}</rationale><conclusion>c ${id}</conclusion></node>`;

@@ -310,6 +310,8 @@ describe("writePlanCarrier", () => {
 async function stubComplete(_system: string, user: string): Promise<string> {
 	if (user.includes("<user_request>")) return UPLIFT("add a widget");
 	if (user.startsWith("<spec>")) return JSON.stringify({ questions: [] });
+	if (user.includes("<candidates>"))
+		return "<selection><selected>1</selected><reason>fake</reason></selection>";
 	if (user.includes("current_node")) {
 		const id = user.match(/current_node id="([^"]+)"/)?.[1] ?? "n?";
 		const steps = Array.from({ length: 5 }, (_, i) => `${i + 1}. ${id} step ${i + 1}`).join(" ");
@@ -514,12 +516,7 @@ describe("planPrompt", () => {
 				expect(phases).toEqual([
 					"uplift",
 					"graph",
-					"fill",
-					"fill",
-					"fill",
-					"fill",
-					"fill",
-					"fill",
+					...Array.from({ length: 24 }, () => "fill"),
 					"clarify",
 				]);
 				expect(response.modelResolution).toEqual(resolution);
@@ -1387,12 +1384,7 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 			expect(stages.map((stage) => stage.phase)).toEqual([
 				"uplift",
 				"graph",
-				"fill",
-				"fill",
-				"fill",
-				"fill",
-				"fill",
-				"fill",
+				...Array.from({ length: 24 }, () => "fill"),
 				"clarify",
 			]);
 			for (const stage of stages) {
@@ -1540,20 +1532,15 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 			expect(phases).toEqual([
 				"uplift",
 				"graph",
-				"fill",
-				"fill",
-				"fill",
-				"fill",
-				"fill",
-				"fill",
+				...Array.from({ length: 24 }, () => "fill"),
 				"clarify",
 			]);
 			// The graph and each fill consume the whole individual uplift, not a reconstructed large handoff; the prompt is sent once per call.
-			for (const call of rec.calls.slice(1, 8)) {
+			for (const call of rec.calls.slice(1, 26)) {
 				expect(userText(call)).toContain(body);
 				expect(userText(call).split("add a widget")).toHaveLength(2);
 			}
-			expect(userText(rec.calls[8]!)).toContain(body);
+			expect(userText(rec.calls[26]!)).toContain(body);
 			const record = readSession(stateDir, "large-native");
 			const spec = readFileSync(
 				sessionPath(stateDir, "large-native").replace(/\.json$/, ".xml"),
@@ -1595,7 +1582,7 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 			name: "HITL-off",
 			think: true,
 			hitl: false,
-			expected: { uplift: 1, graph: 1, fill: 6, clarify: 0 },
+			expected: { uplift: 1, graph: 1, fill: 24, clarify: 0 },
 		},
 		{
 			name: "both-off",
@@ -2111,7 +2098,7 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 					const expected = [
 						"uplift",
 						"graph",
-						...(graphFailed ? [] : fills(6)),
+						...(graphFailed ? [] : fills(failure === "ordinary-error" && at === "fill" ? 18 : 24)),
 						...(graphFailed ? [] : ["clarify"]),
 					];
 					expect(controller.signal.aborted).toBe(false);
@@ -2133,7 +2120,11 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 						expect(calls.track).toBe(at === "uplift" || at === "graph" ? 0 : 1);
 						expect(signals.every((signal) => signal?.aborted === false)).toBe(true);
 					} else {
-						expect(stages).toEqual(expected.slice(0, expected.indexOf(at) + 1));
+						expect(stages).toEqual(
+							at === "fill"
+								? ["uplift", "graph", ...fills(3)]
+								: expected.slice(0, expected.indexOf(at) + 1),
+						);
 						expect(response).toEqual({
 							context: "",
 							skipped: "aborted",
