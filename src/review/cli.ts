@@ -34,7 +34,8 @@ function list(argv: readonly string[], cwd: string): { code: number; text: strin
 	if (json) return { code: 0, text: JSON.stringify(rows, null, 2) };
 	if (rows.length === 0) return { code: 0, text: "no review artifacts" };
 	const lines = rows.map(
-		(r) => `${r.headSha.slice(0, 8)}  score ${r.score}  confidence ${r.confidence}  ${r.verdict}  ${r.at}`,
+		(r) =>
+			`${r.headSha.slice(0, 8)}  score ${r.score}  confidence ${r.confidence}  ${r.verdict}  ${r.at}`,
 	);
 	return { code: 0, text: lines.join("\n") };
 }

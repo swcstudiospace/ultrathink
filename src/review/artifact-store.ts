@@ -137,12 +137,18 @@ export function validateArtifact(value: unknown): string[] {
 	sha("headSha", value.headSha);
 	sha("baseSha", value.baseSha);
 	const hash = (field: string, v: unknown): void => {
-		if (typeof v !== "string" || !HASH_RE.test(v)) failures.push(`${field}: not a sha256 hex digest`);
+		if (typeof v !== "string" || !HASH_RE.test(v))
+			failures.push(`${field}: not a sha256 hex digest`);
 	};
 	hash("diffHash", value.diffHash);
 	hash("promptHash", value.promptHash);
 
-	if (typeof value.score !== "number" || !Number.isFinite(value.score) || value.score < 0 || value.score > 100) {
+	if (
+		typeof value.score !== "number" ||
+		!Number.isFinite(value.score) ||
+		value.score < 0 ||
+		value.score > 100
+	) {
 		failures.push("score: not a number in 0..100");
 	}
 	if (
@@ -158,7 +164,10 @@ export function validateArtifact(value: unknown): string[] {
 			failures.push(`${field}: empty`);
 		}
 	}
-	if (typeof value.verdict !== "string" || !REVIEW_VERDICTS.includes(value.verdict as ReviewVerdict)) {
+	if (
+		typeof value.verdict !== "string" ||
+		!REVIEW_VERDICTS.includes(value.verdict as ReviewVerdict)
+	) {
 		failures.push(`verdict: not one of ${REVIEW_VERDICTS.join("|")}`);
 	}
 	if (typeof value.at !== "string" || Number.isNaN(Date.parse(value.at))) {
@@ -167,14 +176,17 @@ export function validateArtifact(value: unknown): string[] {
 	if (!Array.isArray(value.findings)) {
 		failures.push("findings: not an array");
 	} else {
-	 value.findings.forEach((f, i) => {
+		value.findings.forEach((f, i) => {
 			if (!isRecord(f)) failures.push(`findings[${i}]: not an object`);
 			else if (typeof f.message !== "string" || f.message.trim().length === 0) {
 				failures.push(`findings[${i}].message: empty`);
 			}
 		});
 	}
-	if (!Array.isArray(value.hitlQuestions) || value.hitlQuestions.some((q) => typeof q !== "string")) {
+	if (
+		!Array.isArray(value.hitlQuestions) ||
+		value.hitlQuestions.some((q) => typeof q !== "string")
+	) {
 		failures.push("hitlQuestions: not an array of strings");
 	}
 	return failures;
@@ -202,7 +214,8 @@ export function validateStoredText(text: string): string[] {
 	failures.push(...validateArtifact(parsed.artifact));
 	if (failures.length === 0 && isRecord(parsed.artifact)) {
 		const expected = artifactHashFor(parsed.artifact as unknown as ReviewArtifact);
-		if (parsed.hash !== expected) failures.push("hash: content address mismatch (artifact tampered?)");
+		if (parsed.hash !== expected)
+			failures.push("hash: content address mismatch (artifact tampered?)");
 	}
 	return failures;
 }
