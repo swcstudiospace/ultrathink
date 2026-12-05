@@ -30,17 +30,17 @@ import { topoSort } from "./graph.ts";
 import type { ThoughtGraph } from "./types.ts";
 
 /** Edge types whose relative order is inviolate. */
-export const HARD_EDGE_TYPES = ["depends-on", "blocks"] as const;
+const HARD_EDGE_TYPES = ["depends-on", "blocks"] as const;
 
 /** Edge types the reprioritizer may weigh but never invert a hard order for. */
-export const SOFT_EDGE_TYPES = ["validates", "cites"] as const;
+const SOFT_EDGE_TYPES = ["validates", "cites"] as const;
 
 /** The only provenances a signal may carry. Live outcomes are never faked. */
-export const SIGNAL_SOURCES = ["synthetic", "replay"] as const;
-export type SignalSource = (typeof SIGNAL_SOURCES)[number];
+const SIGNAL_SOURCES = ["synthetic", "replay"] as const;
+type SignalSource = (typeof SIGNAL_SOURCES)[number];
 
 /** Why a node is held: an upstream dependency is blocked, or the node itself is. */
-export type BlockReason = "self-blocked" | "upstream-blocked";
+type BlockReason = "self-blocked" | "upstream-blocked";
 
 function freeze<T>(value: T): T {
 	return Object.freeze(value);
@@ -52,7 +52,7 @@ function isFiniteNumber(value: unknown): value is number {
 
 /* ------------------------------------------------------------------ */
 /** One edge's measured cost and confidence, as data. */
-export interface EdgeSignal {
+interface EdgeSignal {
 	edgeKey: string;
 	/** Relative execution cost (non-negative, finite). */
 	cost: number;
@@ -121,7 +121,7 @@ export function validateSignal(value: unknown): SignalValidation {
 }
 
 /** A node's advisory score: confidence-weighted, cost-penalized. Higher runs first. */
-export interface NodeScore {
+interface NodeScore {
 	nodeId: string;
 	/** Weighted score used for ordering; computed deterministically from signals. */
 	score: number;
@@ -250,7 +250,7 @@ export function respectsHardEdges(graph: ThoughtGraph, order: readonly string[])
 /* Blocked observatory and root-blocker analysis                       */
 /* ------------------------------------------------------------------ */
 
-export interface BlockedNode {
+interface BlockedNode {
 	nodeId: string;
 	reason: BlockReason;
 	blockedBy: readonly string[];
@@ -321,7 +321,7 @@ export function analyzeBlocked(
 /* Unblock planner                                                     */
 /* ------------------------------------------------------------------ */
 
-export interface UnblockStep {
+interface UnblockStep {
 	/** The root blocker this step clears. */
 	nodeId: string;
 	/** Steps that must land first (other root blockers ahead of it). */
@@ -420,7 +420,7 @@ export function planUnblock(graph: ThoughtGraph, report: ObservatoryReport): Unb
 /* Calibration ledger                                                  */
 /* ------------------------------------------------------------------ */
 
-export interface CalibrationEntry {
+interface CalibrationEntry {
 	edgeKey: string;
 	predictedConfidence: number;
 	observedConfidence: number;
