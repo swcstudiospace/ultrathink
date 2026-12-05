@@ -102,7 +102,7 @@ export function buildEmberReviewPrompt(input: EmberReviewInput, nonce: string): 
 
 /**
  * Score normalization to the 0..5 scale: the model reply's score as an integer 0..5, or null when it is not
- * one. Never clamps, rounds, or otherwise rescues an out-of-range score — the caller must reject it.
+ * one. Never clamps, rounds, or otherwise rescues an out-of-range score; the caller must reject it.
  */
 export function normalizeEmberScore(raw: unknown): number | null {
 	if (typeof raw !== "number" || !Number.isInteger(raw)) return null;
@@ -192,7 +192,7 @@ export function emberReviewNonce(): string {
 
 /**
  * Runs one Ember review: fences the diff, calls the completer, parses strictly. The completer is the
- * `src/muse/complete.ts` seam — production passes the Muse CLI completer, tests pass a fake (echo-style)
+ * `src/muse/complete.ts` seam: production passes the Muse CLI completer, tests pass a fake (echo-style)
  * completer with no binary. Throws EmberReviewError on oversize/empty diff, transport failure, or a
  * rejected reply; returns the normalized output otherwise.
  */
