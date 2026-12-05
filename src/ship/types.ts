@@ -34,7 +34,8 @@ export interface ShipConfig {
 	judge: JudgeMode;
 	/**
 	 * Which reviewer the ship review step uses. "greptile": the Greptile review (MCP or CLI, today's behavior).
-	 * "claude": a headless `claude -p` review of the PR diff (see claude-review.ts).
+	 * "claude": a headless `claude -p` review of the PR diff (see claude-review.ts). "muse": a headless Muse
+	 * review of the PR diff via the Muse subscription transport (see muse-review.ts + review/muse-ember.ts).
 	 * "coderabbit": CodeRabbit's native verdict from its open PR review threads (see coderabbit-review.ts); it has
 	 * no 0..5 score. "none": no review runs; stepReview records an explicit ReviewWaiver for the head instead of a
 	 * fabricated completed round, and the merge gate accepts only that waiver.
@@ -51,9 +52,9 @@ export interface ShipConfig {
 export type JudgeMode = "gate" | "advisory";
 
 /** Every reviewer `ship.reviewer` may name. */
-export type Reviewer = "greptile" | "claude" | "coderabbit" | "none";
+export type Reviewer = "greptile" | "claude" | "muse" | "coderabbit" | "none";
 
-export const REVIEWERS: readonly Reviewer[] = ["greptile", "claude", "coderabbit", "none"];
+export const REVIEWERS: readonly Reviewer[] = ["greptile", "claude", "muse", "coderabbit", "none"];
 
 export const JUDGE_MODES: readonly JudgeMode[] = ["gate", "advisory"];
 
@@ -193,6 +194,16 @@ export interface ReviewResult {
 	 * a numeric score. Absent for Greptile and Claude, which are judged by `score`.
 	 */
 	verdict?: "pass" | "fail";
+	/**
+	 * Advisory confidence in the score (0..1), from providers that report one (Muse). Recorded and shown, never
+	 * gating: Phase 160 owns calibration. Undefined for providers that report none; the gate treats undefined as
+	 * not-applicable, never as 0.
+	 */
+	confidence?: number;
+	/** Model id that produced the review (Muse: the Ember model); absent when the provider names none. */
+	model?: string;
+	/** Which review core produced this result (Muse: "muse-ember"); absent for providers without one. */
+	signalSource?: string;
 	comments: ReviewComment[];
 	headSha?: string;
 	reviewId?: string;

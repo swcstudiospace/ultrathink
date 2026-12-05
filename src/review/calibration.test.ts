@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import {
+	appendLabel,
+	brierScore,
+	eligibility,
+	evaluateConfidenceGate,
+	expectedCalibrationError,
+	gateMode,
+	isGateEligible,
+	parseReviewLabelArgs,
+	precisionAtThreshold,
+	readLedger,
+	type CalibrationRecord,
+	type ReviewOutcome,
+} from "./calibration.ts";
+
+let shaCounter = 0;
+function record(confidence: number, outcome: ReviewOutcome): CalibrationRecord {
+	shaCounter += 1;
+	return {
+		headSha: shaCounter.toString(16).padStart(7, "0"),
+		predictedConfidence: confidence,
+		outcome,
+		source: "muse",
+		model: "muse-ember-1.0",
+	};
+}
+
+/** 20 labelled samples, 18 accepted and 2 rejected at 0.9 confidence: precision 0.9, ECE 0. */
+function eligibleLedger(): CalibrationRecord[] {
+	return [
+		...Array.from({ length: 18 }, () => record(0.9, "accepted")),
+		...Array.from({ length: 2 }, () => record(0.9, "rejected")),
+	];
+}
+
+describe("metrics", () => {
+	test("precision at threshold counts accepted and patched as positive", () => {
+		const ledger = [
+			record(0.9, "accepted"),
+			record(0.9, "patched"),
+			record(0.9, "rejected"),
+			record(0.4, "accepted"),
+		];
+		expect(precisionAtThreshold(ledger, 0.8)).toBeCloseTo(2 / 3);
+	});
+
+	test("precision at threshold is 0 when nothing clears it", () => {
+		expect(precisionAtThreshold([record(0.5, "accepted")], 0.8)).toBe(0);
+	});
+
+	test("ECE is 0 when bin confidence matches bin accuracy", () => {
+		const ledger = [
+			...Array.from({ length: 9 }, () => record(0.9, "accepted")),
+			record(0.9, "rejected"),
+		];
+		expect(expectedCalibrationError(ledger)).toBeCloseTo(0);
+	});
+
+	test("ECE is the confidence-accuracy gap for a single bin", () => {
+		const ledger = Array.from({ length: 25 }, () => record(0.85, "accepted"));
+		expect(expectedCalibrationError(ledger)).toBeCloseTo(0.15);
+	});
+
+	test("Brier score averages the squared confidence-outcome gap", () => {
+		const ledger = [record(1, "accepted"), record(0, "rejected")];
+		expect(brierScore(ledger)).toBeCloseTo(0);
+		expect(brierScore([record(0.5, "accepted")])).toBeCloseTo(0.25);
+		expect(brierScore([])).toBe(0);
+	});
+});
+
+describe("gate eligibility", () => {
+	test("a calibrated ledger with enough labels is eligible and blocking", () => {
+		const ledger = eligibleLedger();
+		expect(isGateEligible(ledger)).toBe(true);
+		expect(gateMode(ledger)).toBe("blocking");
+		const check = eligibility(ledger);
+		expect(check.labelledSamples).toBe(20);
+		expect(check.precisionAtThreshold).toBeCloseTo(0.9);
+		expect(check.ece).toBeLessThanOrEqual(0.1);
+		expect(check.reasons).toEqual([]);
+	});
+
+	test("fewer than 20 labelled samples is ineligible", () => {
+		const ledger = Array.from({ length: 19 }, () => record(0.9, "accepted"));
+		expect(isGateEligible(ledger)).toBe(false);
+		expect(gateMode(ledger)).toBe("advisory");
+		expect(eligibility(ledger).reasons.join(" ")).toContain("19 labelled samples");
+	});
+
+	test("precision below 0.80 is ineligible", () => {
+		const ledger = [
+			...Array.from({ length: 15 }, () => record(0.9, "accepted")),
+			...Array.from({ length: 10 }, () => record(0.9, "rejected")),
+		];
+		expect(isGateEligible(ledger)).toBe(false);
+		expect(eligibility(ledger).precisionAtThreshold).toBeCloseTo(0.6);
+	});
+
+	test("ECE above 0.10 is ineligible even at full precision", () => {
+		const ledger = Array.from({ length: 25 }, () => record(0.85, "accepted"));
+		expect(isGateEligible(ledger)).toBe(false);
+		expect(eligibility(ledger).ece).toBeCloseTo(0.15);
+	});
+
+	test("records without a prediction never count toward eligibility", () => {
+		const ledger: CalibrationRecord[] = Array.from({ length: 30 }, () => ({
+			headSha: record(0.9, "accepted").headSha,
+			outcome: "accepted",
+			source: "muse",
+			model: "muse-ember-1.0",
+		}));
+		expect(eligibility(ledger).labelledSamples).toBe(0);
+		expect(isGateEligible(ledger)).toBe(false);
+	});
+});
+
+describe("merge gate", () => {
+	test("an ineligible ledger never blocks, even at zero confidence", () => {
+		const decision = evaluateConfidenceGate([], 0);
+		expect(decision.blocks).toBe(false);
+		expect(decision.mode).toBe("advisory");
+		expect(decision.advisory).toContain("advisory");
+	});
+
+	test("an eligible ledger blocks confidence below the gate threshold", () => {
+		const decision = evaluateConfidenceGate(eligibleLedger(), 0.5);
+		expect(decision.blocks).toBe(true);
+		expect(decision.mode).toBe("blocking");
+	});
+
+	test("an eligible ledger passes confidence at or above the threshold", () => {
+		expect(evaluateConfidenceGate(eligibleLedger(), 0.8).blocks).toBe(false);
+		expect(evaluateConfidenceGate(eligibleLedger(), 0.95).blocks).toBe(false);
+	});
+
+	test("the gate auto-demotes to advisory when eligibility decays, with no human action", () => {
+		const ledger = eligibleLedger();
+		expect(gateMode(ledger)).toBe("blocking");
+		for (let i = 0; i < 10; i++) ledger.push(record(0.9, "rejected"));
+		expect(precisionAtThreshold(ledger, 0.8)).toBeCloseTo(18 / 30);
+		expect(isGateEligible(ledger)).toBe(false);
+		expect(gateMode(ledger)).toBe("advisory");
+		expect(evaluateConfidenceGate(ledger, 0).blocks).toBe(false);
+	});
+});
+
+describe("human-label path", () => {
+	test("parses a label command", () => {
+		expect(parseReviewLabelArgs(["abc1234", "accepted"])).toEqual({
+			headSha: "abc1234",
+			outcome: "accepted",
+		});
+	});
+
+	test("rejects missing arguments, bad shas, and unknown outcomes", () => {
+		expect(parseReviewLabelArgs([])).toHaveProperty("error");
+		expect(parseReviewLabelArgs(["xyz", "accepted"])).toHaveProperty("error");
+		expect(parseReviewLabelArgs(["abc1234", "maybe"])).toHaveProperty("error");
+	});
+
+	test("appendLabel appends one JSONL line and refuses to edit a past label", () => {
+		const first = record(0.9, "accepted");
+		const text = appendLabel("", first);
+		expect(readLedger(text)).toEqual([first]);
+
+		const second = record(0.9, "rejected");
+		const grown = appendLabel(text, second);
+		expect(readLedger(grown)).toEqual([first, second]);
+		expect(grown.endsWith("\n")).toBe(true);
+
+		expect(() => appendLabel(grown, { ...first, outcome: "rejected" })).toThrow(/append-only/);
+	});
+
+	test("appendLabel writes label-only records a later prediction can join", () => {
+		const labelled = appendLabel("", {
+			headSha: "deadbee",
+			outcome: "patched",
+			source: "muse",
+			model: "muse-ember-1.0",
+			labelledAt: "2026-12-05T00:00:00Z",
+		});
+		const ledger = readLedger(labelled);
+		expect(ledger).toHaveLength(1);
+		expect(ledger[0]!.outcome).toBe("patched");
+		expect(eligibility(ledger).labelledSamples).toBe(0);
+	});
+
+	test("readLedger skips blanks and reports malformed lines", () => {
+		expect(readLedger("\n  \n")).toEqual([]);
+		expect(() => readLedger("{not json}\n")).toThrow(/line 1/);
+	});
+});
