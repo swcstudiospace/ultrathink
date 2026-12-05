@@ -26,6 +26,7 @@ import {
 	type KbFetch,
 	type KbState,
 } from "./lifecycle.ts";
+import { routeDocuments } from "./local-knowledge.ts";
 
 const SHA = "abc1234deadbeef";
 const BUILT_AT = new Date("2026-12-05T00:00:00.000Z");
@@ -213,8 +214,8 @@ describe("syncKb", () => {
 		expect(readFileSync(join(dir, "overview.md"), "utf8")).toBe("# Overview\n\nHello.\n");
 		expect(readFileSync(join(dir, "guide", "setup.md"), "utf8")).toBe("# Setup\n\nInstall it.\n");
 		const index = readFileSync(join(dir, "index.md"), "utf8");
-		expect(index).toContain("[Overview](overview.md)");
-		expect(index).toContain("[Setup](guide/setup.md)");
+		expect(index).toContain("- Overview -> [`overview.md`](overview.md)");
+		expect(index).toContain("- Setup -> [`guide/setup.md`](guide/setup.md)");
 		expect(readState(dir)).toEqual({
 			repo: "acme/widgets",
 			branch: "main",
@@ -227,6 +228,31 @@ describe("syncKb", () => {
 		expect(urls).toContain("http://localhost:5265/api/v1/wiki/acme/widgets/doc/guide/setup");
 		expect(existsSync(`${dir}.lock`)).toBe(false);
 		expect(computeStatus(dir, { branch: "main", headSha: SHA })).toBe("fresh");
+	});
+
+	test("the generated index routes through the reader's routeDocuments (producer/consumer contract)", async () => {
+		const dir = tmpKbDir();
+		// One doc carries a blank title: its routing description must derive from the path.
+		const { fetch: fetchFn } = fakeFetch({
+			catalog: catalogBody([
+				{ title: "", path: "overview", order: 0, hasContent: true, children: [] },
+				{ title: "Setup", path: "guide/setup", order: 1, hasContent: true, children: [] },
+			]),
+		});
+		const result = await syncKb(syncDeps(dir, fetchFn));
+		const index = readFileSync(join(dir, "index.md"), "utf8");
+		expect(index).toContain("- overview -> [`overview.md`](overview.md)");
+
+		const bySetup = routeDocuments({ index, paths: result.docs, topic: "setup guide", maxDocs: 3 });
+		expect(bySetup.entries).toBe(2);
+		expect(bySetup.selected).toEqual(["guide/setup.md"]);
+		const byOverview = routeDocuments({
+			index,
+			paths: result.docs,
+			topic: "overview",
+			maxDocs: 3,
+		});
+		expect(byOverview.selected).toEqual(["overview.md"]);
 	});
 
 	test("second sync at the same HEAD with same bytes is alreadyCurrent and rewrites nothing", async () => {
@@ -244,6 +270,26 @@ describe("syncKb", () => {
 		expect(statSync(join(dir, "overview.md")).mtimeMs).toBe(past.getTime());
 		expect(statSync(join(dir, "kb-state.json")).mtimeMs).toBe(past.getTime());
 		expect(readState(dir)?.builtAt).toBe(BUILT_AT.toISOString());
+	});
+
+	test("an old-format index.md at the same HEAD self-heals instead of reporting alreadyCurrent", async () => {
+		const dir = tmpKbDir();
+		await syncKb(syncDeps(dir, fakeFetch().fetch));
+		// Simulate a tree written before the routing-format index existed.
+		writeFileSync(
+			join(dir, "index.md"),
+			"# Knowledge Base — acme/widgets\n\n- [Overview](overview.md)\n- [Setup](guide/setup.md)\n",
+		);
+
+		const later = new Date("2026-12-06T00:00:00.000Z");
+		const resynced = await syncKb({ ...syncDeps(dir, fakeFetch().fetch), now: () => later });
+		expect(resynced.alreadyCurrent).toBe(false);
+		const index = readFileSync(join(dir, "index.md"), "utf8");
+		expect(index).toContain("- Overview -> [`overview.md`](overview.md)");
+		expect(index).toContain("- Setup -> [`guide/setup.md`](guide/setup.md)");
+		// The swap rewrites state with the new builtAt; doc bytes are unchanged.
+		expect(readState(dir)?.builtAt).toBe(later.toISOString());
+		expect(readFileSync(join(dir, "overview.md"), "utf8")).toBe("# Overview\n\nHello.\n");
 	});
 
 	test("a 500 mid-sync preserves the previous dir bytes and leaves no temp or lock", async () => {

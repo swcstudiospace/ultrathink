@@ -343,15 +343,23 @@ async function mapBounded<T, R>(
 	return results;
 }
 
+/**
+ * The routing table the local-knowledge reader parses: one
+ * `- <description> -> [\`<path>\`](<path>)` line per doc, in catalog order, where the
+ * path is the exact relative file written. A blank title derives its description from
+ * the path (basename without `.md`, `-`/`_` as spaces) so no line routes on nothing.
+ */
 function renderIndex(repo: string, entries: CatalogEntry[]): string {
 	const lines = [`# Knowledge Base — ${repo}`, ""];
 	for (const entry of entries) {
-		const title = entry.title.replace(/\\/g, "\\\\").replace(/\]/g, "\\]");
-		lines.push(`- [${title}](${entry.localPath})`);
+		const derived =
+			entry.localPath.split("/").pop()?.replace(/\.md$/, "").replace(/[-_]+/g, " ").trim() ?? "";
+		const description =
+			entry.title.replace(/\s+/g, " ").replace(/->/g, " ").trim() || derived || entry.localPath;
+		lines.push(`- ${description} -> [\`${entry.localPath}\`](${entry.localPath})`);
 	}
 	return `${lines.join("\n")}\n`;
 }
-
 export interface SyncKbDeps {
 	fetch: KbFetch;
 	/** Injected git runner (ship-style, never throws); used unless `git` is given. */
@@ -451,13 +459,20 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 			return content;
 		});
 
-		// Idempotent fast path: same repo at the same HEAD with identical doc bytes.
+		// Idempotent fast path: the existing tree already equals the freshly generated
+		// one — same state identity (builtAt excluded: it legitimately differs per build,
+		// and the existing state file stays untouched), same doc bytes, same index.md
+		// bytes. Comparing the index too lets format upgrades self-heal on a re-sync.
+		const indexContent = renderIndex(deps.repo, entries);
 		const existingState = readState(dir);
 		if (
 			existingState !== null &&
 			existingState.repo === deps.repo &&
+			existingState.branch === branch &&
 			existingState.headSha === headSha &&
-			docsMatchExisting(dir, entries, contents)
+			existingState.source === baseUrl &&
+			existingState.docCount === entries.length &&
+			treeMatchesExisting(dir, entries, contents, indexContent)
 		) {
 			return {
 				dir,
@@ -476,7 +491,7 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 			mkdirSync(dirname(target), { recursive: true });
 			writeFileSync(target, content);
 		});
-		writeFileSync(join(tmpDir, KB_INDEX_FILE), renderIndex(deps.repo, entries));
+		writeFileSync(join(tmpDir, KB_INDEX_FILE), indexContent);
 		const state: KbState = {
 			repo: deps.repo,
 			branch,
@@ -508,7 +523,13 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 	}
 }
 
-function docsMatchExisting(dir: string, entries: CatalogEntry[], contents: string[]): boolean {
+/** True when every doc file and index.md on disk byte-matches the freshly generated tree. */
+function treeMatchesExisting(
+	dir: string,
+	entries: CatalogEntry[],
+	contents: string[],
+	indexContent: string,
+): boolean {
 	const existing = listLocalDocs(dir);
 	const fetched = entries.map((entry) => entry.localPath).sort();
 	if (existing.length !== fetched.length) return false;
@@ -522,7 +543,11 @@ function docsMatchExisting(dir: string, entries: CatalogEntry[], contents: strin
 			return false;
 		}
 	}
-	return true;
+	try {
+		return readFileSync(join(dir, KB_INDEX_FILE), "utf8") === indexContent;
+	} catch {
+		return false;
+	}
 }
 
 /** Renames `tmpDir` into `dir`, restoring the previous dir if the second rename fails. */
