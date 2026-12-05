@@ -138,7 +138,7 @@ describe("merge gate", () => {
 	});
 
 	test("the gate auto-demotes to advisory when eligibility decays, with no human action", () => {
-		let ledger = eligibleLedger();
+		const ledger = eligibleLedger();
 		expect(gateMode(ledger)).toBe("blocking");
 		for (let i = 0; i < 10; i++) ledger.push(record(0.9, "rejected"));
 		expect(precisionAtThreshold(ledger, 0.8)).toBeCloseTo(18 / 30);

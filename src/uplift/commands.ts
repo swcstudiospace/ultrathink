@@ -61,7 +61,12 @@ import { teachStatusLine } from "../teach/status.ts";
 import { graphSketch } from "../think/graph.ts";
 import { lastSkipLine } from "./skip.ts";
 import { grokUserQuery, parseSlashCommand } from "./skill.ts";
-import { appendLabel, eligibility, parseReviewLabelArgs, readLedger } from "../review/calibration.ts";
+import {
+	appendLabel,
+	eligibility,
+	parseReviewLabelArgs,
+	readLedger,
+} from "../review/calibration.ts";
 import { nextEvents, type PhaseLifecycle, type PhaseLoopStatus } from "../workflow/phase-loop.ts";
 
 export type UltrathinkVerb = "quick" | "skip" | "off" | "on" | "track" | "status" | "skills";
