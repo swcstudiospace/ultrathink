@@ -11,12 +11,12 @@
  * score. Confidence (0..1) is advisory: recorded and shown, never gating.
  */
 import { randomBytes } from "node:crypto";
-import { createMuseCompleter, type MuseCompleter } from "../muse/complete.ts";
+import type { MuseCompleter } from "../muse/complete.ts";
 import { MUSE_MODEL_DEFAULT } from "../muse/types.ts";
 import { GREPTILE_MAX_SCORE } from "../ship/types.ts";
 
 /** Model id the Ember core records when the caller names none; the Muse route default. */
-export const EMBER_REVIEW_MODEL = MUSE_MODEL_DEFAULT;
+const EMBER_REVIEW_MODEL = MUSE_MODEL_DEFAULT;
 
 /** Largest diff sent to the model; bigger diffs fail. Mirrors the Claude reviewer's cap (claude-review.ts). */
 export const MAX_EMBER_DIFF_BYTES = 512 * 1024;
@@ -55,7 +55,7 @@ export type ParsedEmberReview =
 	| { ok: false; error: string };
 
 /** A review failure: oversize/empty diff, transport error, or a reply that fails the strict parser. */
-export class EmberReviewError extends Error {
+class EmberReviewError extends Error {
 	constructor(message: string) {
 		super(message);
 		this.name = "EmberReviewError";
@@ -223,15 +223,4 @@ export async function runEmberReview(
 	const parsed = parseEmberReview(reply, { headSha: input.headSha, model });
 	if (!parsed.ok) throw new EmberReviewError(`ember review: ${parsed.error}`);
 	return parsed.output;
-}
-
-/** Convenience: the production completer over the Muse subscription transport. */
-export function defaultEmberCompleter(
-	opts: { model?: string; timeoutMs?: number; cwd?: string } = {},
-): MuseCompleter {
-	return createMuseCompleter({
-		model: opts.model?.trim() || EMBER_REVIEW_MODEL,
-		timeoutMs: opts.timeoutMs,
-		cwd: opts.cwd,
-	});
 }

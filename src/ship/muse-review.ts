@@ -13,7 +13,6 @@ import { redactSecrets } from "../redact.ts";
 import { CLAUDE_REVIEW_TIMEOUT_MS } from "./claude-review.ts";
 import { defaultRun } from "./run.ts";
 import type { ReviewResult, Run, ShipConfig } from "./types.ts";
-export { MAX_EMBER_DIFF_BYTES };
 export const MUSE_REVIEW_TIMEOUT_MS = CLAUDE_REVIEW_TIMEOUT_MS;
 export const MUSE_REVIEW_SIGNAL = "muse-ember";
 
