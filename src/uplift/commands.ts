@@ -5,6 +5,7 @@
  * and the control actions behind the hooks, `bin/ultrathink`, and `hooks/uplift.ts --ctl`.
  * Control state lives in the host state dir, so each host toggles independently.
  */
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeConfigPaths, loadConfig, type UltrathinkConfig } from "../config.ts";
 import {
@@ -60,6 +61,12 @@ import { teachStatusLine } from "../teach/status.ts";
 import { graphSketch } from "../think/graph.ts";
 import { lastSkipLine } from "./skip.ts";
 import { grokUserQuery, parseSlashCommand } from "./skill.ts";
+import {
+	appendLabel,
+	eligibility,
+	parseReviewLabelArgs,
+	readLedger,
+} from "../review/calibration.ts";
 import { nextEvents, type PhaseLifecycle, type PhaseLoopStatus } from "../workflow/phase-loop.ts";
 
 export type UltrathinkVerb = "quick" | "skip" | "off" | "on" | "track" | "status" | "skills";
@@ -92,6 +99,7 @@ const USAGE = [
 	"  decisions probe <plan|ship|knowledge|blocking|teachable|skillworthy> <cases.json>",
 	"  hindsight check        Hindsight memory server: readiness, health, optional round trip",
 	'  ragflow check|datasets|search "<query>"   RAGFlow document search',
+	"  review label <headSha> <accepted|rejected|patched>   append a human outcome label (append-only)",
 	"  teach status|list|show|capture|recall|confirm|forget|sync|observe|promote|export   Teachable Moments",
 	"In an agent: /ultrathink-status, /ultrathink-off, /ultrathink-on, /ultrathink-skip, /ultrathink-track off|on,",
 	"and /ultrathink-quick <message> sends one message as typed (no planning, no Linear/Notion rows).",
@@ -549,6 +557,24 @@ async function controlText(args: string[], input: ControlInput): Promise<string>
 				.slice(1)
 				.join(" ");
 			return (await runSkillsPrompt(`/ultrathink-skills ${rest}`, { config, stateDir })) ?? USAGE;
+		}
+		case "review": {
+			if (verb !== "label")
+				return "Usage: ultrathink review label <headSha> <accepted|rejected|patched>";
+			const parsed = parseReviewLabelArgs(args.slice(2));
+			if ("error" in parsed) return parsed.error;
+			const ledgerPath = join(stateDir, "review-calibration.jsonl");
+			const existing = existsSync(ledgerPath) ? readFileSync(ledgerPath, "utf8") : "";
+			const updated = appendLabel(existing, {
+				headSha: parsed.headSha,
+				outcome: parsed.outcome,
+				source: "muse",
+				model: "muse",
+				labelledAt: new Date().toISOString(),
+			});
+			writeFileSync(ledgerPath, updated, "utf8");
+			const check = eligibility(readLedger(updated));
+			return `Labelled ${parsed.headSha} as ${parsed.outcome}. Confidence gate: ${check.eligible ? "blocking" : "advisory"} (${check.labelledSamples} labelled samples).`;
 		}
 		default:
 			return USAGE;
