@@ -99,4 +99,117 @@ describe("createGitHubClient", () => {
 			await missing.getRepoFileText("o/r", ".ultrathink/review.json", "def4567", "token"),
 		).toBeNull();
 	});
+
+	test("diff reads as text and check runs create/list through the write surface", async () => {
+		const seen: { url: string; method: string; body?: Record<string, unknown> }[] = [];
+		const client = createGitHubClient({
+			fetch: (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+				const url = String(input);
+				seen.push({
+					url,
+					method: init?.method ?? "GET",
+					...(init?.body ? { body: JSON.parse(String(init.body)) as Record<string, unknown> } : {}),
+				});
+				if (url.endsWith("/pulls/9"))
+					return new Response("diff --git a/a b/a\n+1\n", { status: 200 });
+				if (url.includes("/check-runs?")) {
+					return jsonResponse({
+						total_count: 1,
+						check_runs: [
+							{
+								id: 55,
+								name: "Ultrathink / Confidence Score",
+								status: "completed",
+								conclusion: "neutral",
+								head_sha: "abc1234",
+								external_id: "job:1",
+								app: { id: 12345 },
+							},
+						],
+					});
+				}
+				return jsonResponse({
+					id: 56,
+					name: "Ultrathink / Confidence Score",
+					status: "in_progress",
+					conclusion: null,
+					head_sha: "abc1234",
+					external_id: "job:1",
+					app: { id: 12345 },
+				});
+			}) as unknown as typeof fetch,
+		});
+		expect(await client.getPullRequestDiff("o/r", 9, "tok")).toContain("diff --git");
+		expect(await client.listCheckRuns("o/r", "abc1234", "tok")).toMatchObject([
+			{ id: 55, appId: 12345 },
+		]);
+		const created = await client.createCheckRun(
+			"o/r",
+			{
+				name: "Ultrathink / Confidence Score",
+				headSha: "abc1234",
+				status: "in_progress",
+				externalId: "job:1",
+			},
+			"tok",
+		);
+		expect(created.id).toBe(56);
+		expect(seen.at(-1)?.body).toMatchObject({ head_sha: "abc1234", external_id: "job:1" });
+	});
+
+	test("review threads page through GraphQL and resolve by mutation", async () => {
+		const queries: string[] = [];
+		const client = createGitHubClient({
+			fetch: (async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+				const body = JSON.parse(String(init?.body)) as {
+					query: string;
+					variables: Record<string, unknown>;
+				};
+				queries.push(body.query);
+				if (body.query.includes("resolveReviewThread")) {
+					return jsonResponse({ data: { resolveReviewThread: { thread: { id: "T1" } } } });
+				}
+				const cursor = body.variables.cursor;
+				return jsonResponse({
+					data: {
+						repository: {
+							pullRequest: {
+								reviewThreads: {
+									pageInfo: {
+										hasNextPage: cursor === null,
+										endCursor: cursor === null ? "c2" : null,
+									},
+									nodes:
+										cursor === null
+											? [
+													{
+														id: "T1",
+														isResolved: false,
+														isOutdated: false,
+														comments: {
+															nodes: [{ body: "<!-- ultrathink:finding:abc -->\nclaim" }],
+														},
+													},
+												]
+											: [
+													{
+														id: "T2",
+														isResolved: true,
+														isOutdated: true,
+														comments: { nodes: [{ body: "hi" }] },
+													},
+												],
+								},
+							},
+						},
+					},
+				});
+			}) as unknown as typeof fetch,
+		});
+		const threads = await client.listReviewThreads("o/r", 9, "tok");
+		expect(threads.map((t) => t.id)).toEqual(["T1", "T2"]);
+		expect(threads[0]?.firstCommentBody).toContain("ultrathink:finding");
+		await client.resolveReviewThread("T1", "tok");
+		expect(queries.at(-1)).toContain("resolveReviewThread");
+	});
 });

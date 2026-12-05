@@ -69,6 +69,33 @@ function fixture() {
 		async getRepoFileText() {
 			return state.configText;
 		},
+		async getPullRequestDiff() {
+			throw new Error("unused in ingestion tests");
+		},
+		async listCheckRuns() {
+			return [];
+		},
+		async createCheckRun() {
+			throw new Error("unused in ingestion tests");
+		},
+		async updateCheckRun() {
+			throw new Error("unused in ingestion tests");
+		},
+		async listPullRequestReviews() {
+			return [];
+		},
+		async createPullRequestReview() {
+			throw new Error("unused in ingestion tests");
+		},
+		async listReviewThreads() {
+			return [];
+		},
+		async resolveReviewThread() {
+			// Unused in ingestion tests; present only to satisfy the client surface.
+		},
+		async replyToReviewThread() {
+			// Unused in ingestion tests; present only to satisfy the client surface.
+		},
 	};
 	const service = createIngestionService({
 		config: { mode: "shadow" },

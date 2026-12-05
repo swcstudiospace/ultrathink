@@ -239,6 +239,24 @@ export interface ReviewStore {
 		now: number,
 		excludeIds?: readonly string[],
 	): ReviewJob | null;
+	/** Claims the oldest verified (`reviewing`) job for dispatch; expired dispatch leases reclaim. */
+	claimReviewingJob(
+		owner: string,
+		leaseMs: number,
+		now: number,
+		excludeIds?: readonly string[],
+	): ReviewJob | null;
+	/** Records a published review outcome and moves the job to `gate_ready` in one transaction. */
+	completeReviewJob(
+		jobId: string,
+		opts: {
+			score: number | null;
+			checkRunId?: number;
+			reviewId?: number;
+			now: number;
+			eventDetail: string;
+		},
+	): void;
 	/** Extends a live lease; false when the job is no longer leased to `owner`. */
 	heartbeatJob(jobId: string, owner: string, leaseMs: number, now: number): boolean;
 	/** Moves a job to `state`, clears its lease, and appends the audit event in one transaction. */
@@ -333,6 +351,16 @@ function createStore(db: Database): ReviewStore {
 		 WHERE (state = 'queued' OR (state = 'leased' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?))
 			AND id NOT IN (SELECT value FROM json_each(?))
 		 ORDER BY created_at, rowid LIMIT 1`,
+	);
+	const selectReviewCandidate = db.query<JobRow, [string, number, string]>(
+		`SELECT * FROM review_jobs
+		 WHERE (state = 'reviewing' OR (state = 'leased' AND lease_owner = ? AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?))
+			AND id NOT IN (SELECT value FROM json_each(?))
+		 ORDER BY created_at, rowid LIMIT 1`,
+	);
+	const completeReviewRow = db.query(
+		`UPDATE review_jobs SET state = 'gate_ready', score = ?, check_run_id = ?, review_id = ?,
+			lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ?`,
 	);
 	const claimJobRow = db.query(
 		`UPDATE review_jobs SET state = 'leased', lease_owner = ?, lease_expires_at = ?,
@@ -490,6 +518,31 @@ function createStore(db: Database): ReviewStore {
 					return claimed ? toJob(claimed) : null;
 				})
 				.immediate();
+		},
+		claimReviewingJob(owner, leaseMs, now, excludeIds = []): ReviewJob | null {
+			return db
+				.transaction((): ReviewJob | null => {
+					const candidate = selectReviewCandidate.get(owner, now, JSON.stringify(excludeIds));
+					if (!candidate) return null;
+					claimJobRow.run(owner, now + leaseMs, now, candidate.id);
+					appendEvent(candidate.id, "lease.acquired", `owner ${owner}`, now);
+					const claimed = selectJob.get(candidate.id);
+					return claimed ? toJob(claimed) : null;
+				})
+				.immediate();
+		},
+		completeReviewJob(jobId, opts): void {
+			db.transaction(() => {
+				const result = completeReviewRow.run(
+					opts.score,
+					opts.checkRunId ?? null,
+					opts.reviewId ?? null,
+					opts.now,
+					jobId,
+				);
+				if (result.changes === 1)
+					appendEvent(jobId, "review.completed", opts.eventDetail, opts.now);
+			}).immediate();
 		},
 		heartbeatJob(jobId, owner, leaseMs, now): boolean {
 			return heartbeatJobRow.run(now + leaseMs, now, jobId, owner).changes === 1;

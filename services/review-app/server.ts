@@ -7,9 +7,11 @@
  */
 import { loadTokenBroker } from "./app-auth.ts";
 import { ReviewConfigError, loadReviewConfig, type ReviewAppConfig } from "./config.ts";
+import { createDispatchService } from "./dispatch.ts";
 import { jsonResponse } from "./http.ts";
 import { createGitHubClient } from "./github-client.ts";
 import { createIngestionService } from "./jobs.ts";
+import { createPublisher } from "./publish.ts";
 import {
 	manifestCallbackResponse,
 	manifestStartResponse,
@@ -110,16 +112,13 @@ if (import.meta.main) {
 	process.stderr.write(
 		`ultrathink-review listening on ${config.host}:${config.port} mode=${config.mode} registered=${config.registered}\n`,
 	);
-	// Ingestion runs only with credentials in a live mode; unregistered/off boots stay HTTP-only.
+	// Ingestion and dispatch run only with credentials in a live mode; unregistered/off boots stay HTTP-only.
 	let ingestTimer: ReturnType<typeof setInterval> | undefined;
+	let dispatchTimer: ReturnType<typeof setInterval> | undefined;
 	const broker = config.mode === "off" ? undefined : loadTokenBroker(config);
 	if (broker) {
-		const ingestion = createIngestionService({
-			config,
-			store,
-			broker,
-			github: createGitHubClient(),
-		});
+		const github = createGitHubClient();
+		const ingestion = createIngestionService({ config, store, broker, github });
 		ingestTimer = setInterval(() => {
 			void ingestion.runOnce().catch((error: unknown) => {
 				process.stderr.write(
@@ -128,12 +127,32 @@ if (import.meta.main) {
 			});
 		}, 5000);
 		ingestTimer.unref();
+		const dispatch = createDispatchService({
+			config,
+			store,
+			broker,
+			github,
+			publisher: createPublisher({
+				broker,
+				github,
+				...(config.appId !== undefined ? { appId: config.appId } : {}),
+			}),
+		});
+		dispatchTimer = setInterval(() => {
+			void dispatch.runOnce().catch((error: unknown) => {
+				process.stderr.write(
+					`ultrathink-review dispatch failed: ${error instanceof Error ? error.name : "unknown error"}\n`,
+				);
+			});
+		}, 5000);
+		dispatchTimer.unref();
 	}
 	let stopping = false;
 	const stop = (): void => {
 		if (stopping) return;
 		stopping = true;
 		clearInterval(ingestTimer);
+		clearInterval(dispatchTimer);
 		void server.stop().finally(() => {
 			app.close();
 			process.exit(0);

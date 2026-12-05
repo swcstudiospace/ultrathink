@@ -71,11 +71,19 @@ describe("createTokenBroker", () => {
 		expect(calls).toBe(2);
 	});
 
-	test("every Phase 169 role is read-only and the worker role holds no checks scope", () => {
-		for (const permissions of Object.values(TOKEN_ROLES)) {
+	test("execution roles stay read-only; the publisher writes checks/reviews, never contents", () => {
+		for (const permissions of [TOKEN_ROLES.ingestion, TOKEN_ROLES.reviewWorker]) {
 			expect(Object.values(permissions)).not.toContain("write");
 		}
 		expect(TOKEN_ROLES.reviewWorker).not.toHaveProperty("checks");
+		expect(TOKEN_ROLES.publisher).toEqual({
+			contents: "read",
+			pull_requests: "write",
+			checks: "write",
+		});
+		for (const permissions of Object.values(TOKEN_ROLES)) {
+			expect(permissions).not.toMatchObject({ contents: "write" });
+		}
 	});
 
 	test("a failed mint names only the status, never the response body", async () => {

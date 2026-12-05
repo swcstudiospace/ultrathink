@@ -46,6 +46,8 @@ export interface ReviewAppConfig {
 	stateDir: string;
 	dbPath: string;
 	manifestPath: string;
+	/** Unix socket the review worker serves bundles on (Phase 170 protocol). */
+	workerSocketPath: string;
 	appOwner: string;
 	appOwnerKind: "org" | "user";
 	appId?: number;
@@ -200,6 +202,8 @@ export function loadReviewConfig(env: Env = process.env): ReviewAppConfig {
 		stateDir,
 		dbPath,
 		manifestPath,
+		workerSocketPath:
+			trimmed(env, "ULTRATHINK_REVIEW_WORKER_SOCKET") ?? "/run/ultrathink-review/worker.sock",
 		appOwner,
 		appOwnerKind: ownerKindRaw === "user" ? "user" : "org",
 		...(appId !== undefined ? { appId } : {}),
