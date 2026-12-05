@@ -16,10 +16,10 @@ import {
 import type { RealmProbe } from "./realm.ts";
 
 /** The scopes a plan may declare for Realm constraint compilation. */
-export type RealmScope = "writes" | "regulated" | "network" | "process";
+type RealmScope = "writes" | "regulated" | "network" | "process";
 
 /** What the snapshot says about one scope: provably allowed, provably forbidden, or not proven either way. */
-export type ConstraintEffect = "allowed" | "forbidden" | "conditional";
+type ConstraintEffect = "allowed" | "forbidden" | "conditional";
 
 /** One compiled constraint: the scope, its effect, and the one-line reason a plan author can act on. */
 export interface PlanAnnotation {

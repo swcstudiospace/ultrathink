@@ -22,7 +22,7 @@ import {
 import { compilePlanAnnotations, type PlanAnnotation } from "./realm-constraint-compiler.ts";
 
 /** The degraded mode the pstack loop runs in for one snapshot + declared scopes. */
-export type PstackAdmissionMode = "full" | "degraded" | "blocked" | "htil-escalated";
+type PstackAdmissionMode = "full" | "degraded" | "blocked" | "htil-escalated";
 
 /** One pstack admission decision: the degraded mode and the one-line reason that names it. */
 export interface PstackAdmissionDecision {

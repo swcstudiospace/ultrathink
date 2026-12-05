@@ -14,7 +14,7 @@ import { type PlanAnnotation, compilePlanAnnotations } from "./realm-constraint-
 export const REALM_BLOCKED = "realm-blocked";
 
 /** One plan parked by the filter: its id, the exact blocked reason, and the `realm-blocked` status. */
-export interface RealmBlockedPlan {
+interface RealmBlockedPlan {
 	id: string;
 	status: typeof REALM_BLOCKED;
 	reason: string;
