@@ -6,14 +6,12 @@
  * claim at a time. A refuted claim scores 0 and is shown as refuted; a surviving
  * claim carries its refutation log into the prover stage (see `prover.ts`).
  *
- * Transport is an injected seam (`AdversaryCompleter`), structurally the
- * `claude -p` completer from `src/claude/complete.ts`: production passes
- * `createDefaultAdversaryCompleter()`, tests pass a fake. Nothing here touches
+ * Transport is an injected seam (`AdversaryCompleter`): callers pass the
+ * production `claude -p` completer, tests pass a fake. Nothing here touches
  * git, the network, or a state store. The claim is untrusted input: it rides
  * inside a per-call nonce fence so it cannot forge the prompt contract.
  */
 import { randomBytes } from "node:crypto";
-import { createClaudeCompleter, type ClaudeCompleteOptions } from "../claude/complete.ts";
 
 /** One refutation attempt's transport: `(system, user, signal?) => reply text`. */
 export type AdversaryCompleter = (
@@ -21,16 +19,6 @@ export type AdversaryCompleter = (
 	user: string,
 	signal?: AbortSignal,
 ) => Promise<string>;
-
-/**
- * Production transport: the Claude ship completer (`claude -p`, plan login by
- * default). Tests never call this; they inject a fake `AdversaryCompleter`.
- */
-export function createDefaultAdversaryCompleter(
-	opts: Omit<ClaudeCompleteOptions, "signal"> = {},
-): AdversaryCompleter {
-	return createClaudeCompleter(opts);
-}
 
 /** Degradation-ladder tier: backers drop speculative first, blocker never. */
 export type FindingTier = "blocker" | "minor" | "advisory" | "speculative";
@@ -48,7 +36,7 @@ export interface AdversaryFinding {
 }
 
 /** Refuted: the claim is false, with the counterexample that proves it. Solid: the claim withstood every refutation attempt. */
-export type AdversaryVerdict =
+type AdversaryVerdict =
 	| { verdict: "refuted"; counterexample: string }
 	| { verdict: "survived"; refutationLog: string[] };
 
@@ -101,7 +89,7 @@ export function buildAdversarySystemPrompt(): string {
 }
 
 /** The claim between nonce delimiter lines; a `<<<UNTRUSTED_FINDING_CLAIM_` inside the claim is escaped so it cannot close the fence early. */
-export function fenceAdversaryClaim(claim: string, nonce: string): string {
+function fenceAdversaryClaim(claim: string, nonce: string): string {
 	const escaped = claim.replaceAll(`<<<${CLAIM_FENCE}_`, `< <${CLAIM_FENCE}_`);
 	return [`<<<${CLAIM_FENCE}_BEGIN_${nonce}>>>`, escaped, `<<<${CLAIM_FENCE}_END_${nonce}>>>`].join(
 		"\n",
@@ -109,7 +97,7 @@ export function fenceAdversaryClaim(claim: string, nonce: string): string {
 }
 
 /** A fresh nonce for one call's claim fence. */
-export function adversaryNonce(): string {
+function adversaryNonce(): string {
 	return randomBytes(16).toString("hex");
 }
 

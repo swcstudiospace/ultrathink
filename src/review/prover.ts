@@ -38,7 +38,7 @@ export interface GauntletFinding {
 }
 
 /** What the pinned runner ran and saw: the full transcript of the hermetic re-execution. */
-export interface ProverTranscript {
+interface ProverTranscript {
 	command: string[];
 	exitCode: number | null;
 	stdout: string;
@@ -82,7 +82,7 @@ export const DEFAULT_GAUNTLET_BUDGET: GauntletBudget = {
 };
 
 /** Proven: survived the adversary and the witness re-executed clean. Refuted: adversary produced a counterexample. Unproven: no clean re-execution. Degraded: dropped by the budget ladder, never a silent pass. */
-export type GauntletStatus = "proven" | "refuted" | "unproven" | "degraded";
+type GauntletStatus = "proven" | "refuted" | "unproven" | "degraded";
 
 export interface GauntletedFinding {
 	id: string;
@@ -96,7 +96,7 @@ export interface GauntletedFinding {
 	prover?: ProverResult;
 }
 
-export interface GauntletCoverage {
+interface GauntletCoverage {
 	total: number;
 	proven: number;
 	refuted: number;
@@ -143,7 +143,7 @@ function hermeticEnv(): Record<string, string | undefined> {
 }
 
 /** The default pinned runner: a child process in `cwd` with a scrubbed env, capped output, and a hard timeout. */
-export function createPinnedRunner(): ProverRunner {
+function createPinnedRunner(): ProverRunner {
 	return (command, opts) => {
 		const { promise, resolve } = Promise.withResolvers<ProverOutcome>();
 		const startedAt = Date.now();
