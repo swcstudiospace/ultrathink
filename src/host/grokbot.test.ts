@@ -46,6 +46,7 @@ import {
 	stageOf,
 	type Validation,
 	storeAnswer,
+	validateBranchSelection,
 	validateClarify,
 	validateGraph,
 	validateNodeFill,
@@ -76,7 +77,11 @@ import { parseDigest } from "../teach/digest.ts";
 import { mkdirSync } from "node:fs";
 import { MAX_STEPS } from "../think/types.ts";
 import { chmodSync, writeFileSync } from "node:fs";
-import { COT_SYSTEM_PROMPT, GRAPH_SYSTEM_PROMPT } from "../think/prompts.ts";
+import {
+	GRAPH_SYSTEM_PROMPT,
+	TOT_BRANCH_SYSTEM_PROMPT,
+	TOT_SELECTOR_SYSTEM_PROMPT,
+} from "../think/prompts.ts";
 import { UPLIFT_SYSTEM_PROMPT } from "../uplift/prompt.ts";
 
 const PROMPT =
@@ -182,10 +187,12 @@ function hostModel(stepsPerNode = 8) {
 	return (system: string, user: string): string => {
 		if (system === UPLIFT_SYSTEM_PROMPT) return UPLIFT(PROMPT);
 		if (system === GRAPH_SYSTEM_PROMPT) return GRAPH;
-		if (system === COT_SYSTEM_PROMPT) {
+		if (system === TOT_BRANCH_SYSTEM_PROMPT) {
 			const match = user.match(/<current_node id="([^"]+)" kind="([^"]+)"/);
 			return NODE(match?.[1] ?? "n?", match?.[2] ?? "generate", stepsPerNode);
 		}
+		if (system === TOT_SELECTOR_SYSTEM_PROMPT)
+			return "<selection><selected>1</selected><reason>fake</reason></selection>";
 		if (stageOf(system) === "clarify") return CLARIFY;
 		throw new Error(`unexpected request: ${system.slice(0, 40)}`);
 	};
@@ -198,7 +205,10 @@ async function drive(
 	sessionId = "s1",
 ) {
 	const passes: Array<Array<Pick<PendingRequest, "stage" | "nodeId">>> = [];
-	for (let pass = 0; pass < 12; pass++) {
+	// ToT journaling needs 13 needs-model passes for the scripted graph (uplift, graph, a branch pass and a selector
+	// pass per node/level, clarify); 42 keeps the pre-ToT cap's 3x slack (24 over 8 passes) and stays above the 27
+	// distinct requests that bound pass fragmentation under load.
+	for (let pass = 0; pass < 42; pass++) {
 		const result = await runGrokbotPlan({
 			sessionId,
 			prompt: PROMPT,
@@ -257,8 +267,18 @@ describe("grok-bot journal driver", () => {
 		expect(result.status).toBe("planned");
 		expect(passes[0]).toEqual([{ stage: "uplift", nodeId: undefined }]);
 		expect(passes[1]).toEqual([{ stage: "graph", nodeId: undefined }]);
-		expect(passes[2]).toEqual([{ stage: "cot", nodeId: "n1" }]);
-		expect(passes[3]?.map((p) => p.nodeId).sort()).toEqual(["n2", "n3"]);
+		expect(passes[2]).toEqual([
+			{ stage: "tot", nodeId: "n1" },
+			{ stage: "tot", nodeId: "n1" },
+			{ stage: "tot", nodeId: "n1" },
+		]);
+		expect(passes[3]).toEqual([{ stage: "tot-select", nodeId: "n1" }]);
+		// The journal engine owns the flight limiter, so a level's whole branch fan-out reaches the journal within
+		// one debounce window: sibling nodes' branch requests collect in one pass, as do their selectors.
+		expect(passes[4]?.map((p) => p.nodeId).sort()).toEqual(["n2", "n2", "n2", "n3", "n3", "n3"]);
+		expect(passes[4]?.every((p) => p.stage === "tot")).toBe(true);
+		expect(passes[5]?.map((p) => p.nodeId).sort()).toEqual(["n2", "n3"]);
+		expect(passes[5]?.every((p) => p.stage === "tot-select")).toBe(true);
 		expect(result.check?.nodes).toBe(6);
 		expect(result.check?.totalSteps).toBe(48);
 		expect(result.check?.belowBand).toBe(false);
@@ -331,7 +351,8 @@ describe("grok-bot journal driver", () => {
 		});
 		expect(again.status).toBe("planned");
 		expect(again.pending).toEqual([]);
-		expect(again.replayed).toBeGreaterThanOrEqual(7);
+		// Uplift + graph + 4 prompts (3 branches + 1 selection) for each of the 6 nodes replay at minimum.
+		expect(again.replayed).toBeGreaterThanOrEqual(26);
 	});
 
 	test("refuses a different original for the same session", async () => {
@@ -552,6 +573,15 @@ describe("grok-bot validators", () => {
 		const cutOff = UPLIFT(PROMPT).replace("</BUILD_PROMPT>", "");
 		expect(validateUplift(cutOff, PROMPT).errors.join()).toMatch(/not closed|cut off/);
 		expect(validateUplift("plain prose", PROMPT).errors.join()).toContain("root");
+	});
+	test("branch selections need a 1-based selected index within the branch count", () => {
+		expect(
+			validateBranchSelection("<selection><selected>1</selected><reason>fake</reason></selection>"),
+		).toMatchObject({ ok: true, errors: [], info: { selected: 1 } });
+		expect(validateBranchSelection("<selection><selected>3</selected></selection>").ok).toBe(true);
+		expect(validateBranchSelection("<selection><selected>4</selected></selection>").ok).toBe(false);
+		expect(validateBranchSelection("<selection><selected>0</selected></selection>").ok).toBe(false);
+		expect(validateBranchSelection("branch one, trust me").ok).toBe(false);
 	});
 	test("clarify allows at most 4 questions", () => {
 		expect(validateClarify(CLARIFY).ok).toBe(true);

@@ -8,11 +8,11 @@
     "plugin": "ultrathink",
     "marketplace": "ultrathink"
   },
-  "description": "claude-ultrathink is a cross-agent reasoning plugin providing prompt uplift, Graph of Thought, Chain of Thought and HITL clarifications. Adapters are listed from repository sources. Grok Bot is a native host: bin/ultrathink-grokbot runs the engine, the bot answers its prompts and skills replace the prompt hook; compatibility is not verified. GPT Dot remains pending and unverified.",
+  "description": "claude-ultrathink is a cross-agent reasoning plugin providing prompt uplift, Graph of Thought, Tree of Thought and HITL clarifications. Adapters are listed from repository sources. Grok Bot is a native host: bin/ultrathink-grokbot runs the engine, the bot answers its prompts and skills replace the prompt hook; compatibility is not verified. GPT Dot remains pending and unverified.",
   "capabilities": [
     "prompt-uplift",
     "graph-of-thought",
-    "chain-of-thought",
+    "tree-of-thought",
     "hitl-clarifications",
     "local-plan-artifact-handoff",
     "planning-controls",

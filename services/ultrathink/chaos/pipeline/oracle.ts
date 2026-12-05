@@ -4,7 +4,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { splitRationaleSteps } from "../../../../src/track/plan.ts";
-import type { ThoughtNode } from "../../../../src/think/types.ts";
+import { TOT_BRANCHES, type ThoughtNode } from "../../../../src/think/types.ts";
 import { ROOT_TAGS } from "../../../../src/types.ts";
 import { escapeXml, sanitizeUpliftXml } from "../../../../src/uplift/xml.ts";
 import { readHistory } from "../history.ts";
@@ -203,11 +203,14 @@ function upliftOf(outcome: PromptOutcome): string[] {
 	return [];
 }
 
-/** Per node: whether any fill call produced a usable reply (no failure, no garbage, no truncation). */
+/**
+ * Per node: whether any branch fill call produced a usable reply (no failure, no garbage, no truncation).
+ * A selector call is not a fill: it produces no rationale/conclusion, so it can never mark a node good on its own.
+ */
 function goodFills(calls: CallLog[]): Map<string, boolean> {
 	const byNode = new Map<string, boolean>();
 	for (const call of calls) {
-		if (call.stage !== "fill" || call.node === undefined) continue;
+		if (call.stage !== "fill" || call.node === undefined || call.selector === true) continue;
 		const good = call.outcome === "ok" && (call.effect === "ok" || call.effect === "delay");
 		byNode.set(call.node, (byNode.get(call.node) ?? false) || good);
 	}
@@ -334,8 +337,11 @@ function isolationOf(outcome: PromptOutcome, options: JudgeOptions): string[] {
 function budgets(outcome: PromptOutcome, options: JudgeOptions): Record<string, number> {
 	const per = outcome.path === "omp" ? NATIVE_ATTEMPTS : 1;
 	const nodes = outcome.record?.graph?.nodes.length ?? options.maxNodes ?? 8;
-	// One attempt plus fillRetries retries, plus the single repair attempt of the dependency-ordered pass.
-	const fill = nodes * ((options.fillRetries ?? DEFAULT_FILL_RETRIES) + 2) * per;
+	// Attempts per node: one attempt plus fillRetries retries, plus the single repair attempt of the
+	// dependency-ordered pass. Each attempt is a depth-1 tree: up to TOT_BRANCHES branch calls plus one
+	// selector call.
+	const fill =
+		nodes * ((options.fillRetries ?? DEFAULT_FILL_RETRIES) + 2) * (TOT_BRANCHES + 1) * per;
 	return { uplift: per, graph: per, fill, clarify: 2 * per };
 }
 

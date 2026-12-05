@@ -26,7 +26,7 @@ export function defaultGraphResources(): ResourceRegistry {
 			name: "ultrathink-graph",
 			title: "UltraThink graph",
 			description:
-				"The Graph of Thought x Chain of Thought of a plan, drawn as an interactive card.",
+				"The Graph of Thought x Tree of Thought of a plan, drawn as an interactive card.",
 			mimeType: GRAPH_APP_MIME,
 			html: graphAppHtml,
 			meta: graphAppResourceMeta(),

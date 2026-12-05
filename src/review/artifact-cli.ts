@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * `bin/ultrathink review show <sha> | list [--json] | metrics [--json]`:
+ * `bin/ultrathink review show <sha> | list [--json] | metrics [--weekly] [--json]`:
  * read-only access to the review artifact store (src/review/artifact-store.ts)
  * and harvested quality metrics (src/review/routing.ts). `show` prints one
  * artifact as pretty JSON; `list` shows recent reviews with score, confidence
  * and verdict, newest first; `metrics` prints repo-level harvested-truth
- * metrics and refuses per-author rankings. Reads only; never writes.
+ * metrics (the trailing 7-day window with `--weekly`) and refuses per-author
+ * rankings. Reads only; never writes.
  */
 import { listArtifacts, readArtifact, reviewsDir } from "./artifact-store.ts";
 import { runMetricsCommand } from "./routing.ts";
@@ -16,7 +17,7 @@ export interface ReviewCommandDeps {
 }
 
 const USAGE =
-	"Usage: ultrathink review show <sha> | ultrathink review list [--json] | ultrathink review metrics [--json]";
+	"Usage: ultrathink review show <sha> | ultrathink review list [--json] | ultrathink review metrics [--weekly] [--json]";
 const SHA_RE = /^[0-9a-f]{7,64}$/i;
 
 function show(argv: readonly string[], cwd: string): { code: number; text: string } {

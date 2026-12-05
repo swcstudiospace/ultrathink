@@ -100,7 +100,7 @@ const USAGE = [
 	"  decisions probe <plan|ship|knowledge|blocking|teachable|skillworthy> <cases.json>",
 	"  hindsight check        Hindsight memory server: readiness, health, optional round trip",
 	'  ragflow check|datasets|search "<query>"   RAGFlow document search',
-	"  review label <headSha> <accepted|rejected|patched>   append a human outcome label (append-only)",
+	"  review label <headSha> <accepted|rejected|patched> [--finding <id>] [--by <login>] [--author <login>]   append a human outcome label (append-only per finding)",
 	"  teach status|list|show|capture|recall|confirm|forget|sync|observe|promote|export   Teachable Moments",
 	"In an agent: /ultrathink-status, /ultrathink-off, /ultrathink-on, /ultrathink-skip, /ultrathink-track off|on,",
 	"and /ultrathink-quick <message> sends one message as typed (no planning, no Linear/Notion rows).",
@@ -563,16 +563,21 @@ async function controlText(args: string[], input: ControlInput): Promise<string>
 		}
 		case "review": {
 			if (verb !== "label")
-				return "Usage: ultrathink review label <headSha> <accepted|rejected|patched>";
+				return "Usage: ultrathink review label <headSha> <accepted|rejected|patched> [--finding <id>] [--category <name>] [--by <login>] [--author <login>]";
 			const parsed = parseReviewLabelArgs(args.slice(2));
 			if ("error" in parsed) return parsed.error;
 			const ledgerPath = join(stateDir, "review-calibration.jsonl");
 			const existing = existsSync(ledgerPath) ? readFileSync(ledgerPath, "utf8") : "";
 			const updated = appendLabel(existing, {
 				headSha: parsed.headSha,
+				...(parsed.findingId !== undefined ? { findingId: parsed.findingId } : {}),
+				...(parsed.category !== undefined ? { category: parsed.category } : {}),
 				outcome: parsed.outcome,
 				source: "muse",
 				model: "muse",
+				...(parsed.labelledBy !== undefined ? { labelledBy: parsed.labelledBy } : {}),
+				...(parsed.prAuthor !== undefined ? { prAuthor: parsed.prAuthor } : {}),
+				labelKind: "human",
 				labelledAt: new Date().toISOString(),
 			});
 			writeFileSync(ledgerPath, updated, "utf8");

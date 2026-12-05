@@ -603,17 +603,21 @@ export function formatMetrics(metrics: QualityMetrics, json = false): string {
 	return lines.join("\n");
 }
 
-/** Path of the harvested-metrics JSONL beside the artifact store. */
-function metricsPath(cwd: string): string {
-	return join(cwd, ".ultrathink", "review-metrics.jsonl");
+/** The same harvested-truth metrics over the trailing 7-day window ending at `nowMs`. */
+export function weeklyMetrics(samples: readonly MetricSample[], nowMs: number): QualityMetrics {
+	const windowStart = nowMs - 7 * 24 * 60 * 60 * 1000;
+	return computeMetrics(
+		samples.filter((sample) => {
+			const at = Date.parse(sample.at);
+			return Number.isFinite(at) && at >= windowStart && at <= nowMs;
+		}),
+	);
 }
 
-/** Read harvested metric samples from the metrics JSONL; [] when absent. Throws on malformed lines. */
-function readMetricSamples(cwd: string, path?: string): MetricSample[] {
-	const file = path ?? metricsPath(cwd);
-	if (!existsSync(file)) return [];
+/** Parse harvested metric samples from JSONL text. Blank lines are ignored; malformed lines throw. */
+export function parseMetricSamples(text: string): MetricSample[] {
 	const samples: MetricSample[] = [];
-	const lines = readFileSync(file, "utf8").split("\n");
+	const lines = text.split("\n");
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i]!.trim();
 		if (!line) continue;
@@ -626,13 +630,25 @@ function readMetricSamples(cwd: string, path?: string): MetricSample[] {
 	return samples;
 }
 
+/** Path of the harvested-metrics JSONL beside the artifact store. */
+function metricsPath(cwd: string): string {
+	return join(cwd, ".ultrathink", "review-metrics.jsonl");
+}
+
+/** Read harvested metric samples from the metrics JSONL; [] when absent. Throws on malformed lines. */
+function readMetricSamples(cwd: string, path?: string): MetricSample[] {
+	const file = path ?? metricsPath(cwd);
+	if (!existsSync(file)) return [];
+	return parseMetricSamples(readFileSync(file, "utf8"));
+}
+
 export interface MetricsCommandDeps {
 	cwd: string;
 	metricsFile?: string;
 }
 
 const METRICS_USAGE =
-	"Usage: ultrathink review metrics [--json]  (per-author rankings are refused)";
+	"Usage: ultrathink review metrics [--weekly] [--json]  (per-author rankings are refused)";
 
 /**
  * `ultrathink review metrics [--json]`: prints the harvested-truth metrics.
@@ -650,14 +666,16 @@ export async function runMetricsCommand(
 		};
 	}
 	const json = argv.includes("--json");
-	const unknown = argv.filter((a) => a !== "--json");
+	const weekly = argv.includes("--weekly");
+	const unknown = argv.filter((a) => a !== "--json" && a !== "--weekly");
 	if (unknown.length > 0) return { code: 2, text: METRICS_USAGE };
 	try {
 		const samples = readMetricSamples(deps.cwd, deps.metricsFile);
 		// Keep the artifact store in the loop: an empty metrics ledger beside a
 		// populated store still reports zero harvested samples, never invented ones.
 		void listArtifacts(reviewsDir(deps.cwd));
-		return { code: 0, text: formatMetrics(computeMetrics(samples), json) };
+		const metrics = weekly ? weeklyMetrics(samples, Date.now()) : computeMetrics(samples);
+		return { code: 0, text: formatMetrics(metrics, json) };
 	} catch (error) {
 		return { code: 1, text: error instanceof Error ? error.message : String(error) };
 	}

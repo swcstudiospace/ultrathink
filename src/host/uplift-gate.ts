@@ -18,7 +18,7 @@ const WAIT_EXCEEDED_MS = WAIT_BOUND_MS + 1;
 
 type UpliftWaitCode = "UPLIFT_WAIT_EXCEEDED";
 
-/** Session initiation gate phases (n2/GoT/SESSION_START_FIX/US-1). GENERATING held for entire GoT+CoT+ToT+PRD; complete XML (incl sub-PRDs) emitted only at XML_COMPLETE transition; explicit WAITING (long/hybrid 5-10min per ADR-0001, no signals/triggers/handoffs); only to ISSUED on explicit issuance. */
+/** Session initiation gate phases (n2/GoT/SESSION_START_FIX/US-1). GENERATING held for entire GoT+ToT+PRD; complete XML (incl sub-PRDs) emitted only at XML_COMPLETE transition; explicit WAITING (long/hybrid 5-10min per ADR-0001, no signals/triggers/handoffs); only to ISSUED on explicit issuance. */
 type GatePhase = "GENERATING" | "XML_COMPLETE" | "WAITING" | "ISSUED";
 
 export interface DeliverUpliftInput {

@@ -16,6 +16,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeArtifact } from "../../src/review/artifact-store.ts";
 import { readLedger, type CalibrationRecord } from "../../src/review/calibration.ts";
+import { ULTRATHINK_CHECK_NAME } from "../../src/review/confidence-score.ts";
 import { redactSecrets } from "../../src/redact.ts";
 import type { TokenBroker } from "./app-auth.ts";
 import { prepareCheckout, type GitRunner } from "./checkout.ts";
@@ -108,7 +109,11 @@ export function createDispatchService(deps: DispatchDeps): {
 						? (parsed as Record<string, unknown>).requiredChecks
 						: undefined;
 				if (Array.isArray(checks)) {
-					required = checks.filter((name): name is string => typeof name === "string");
+					// The App's own check is in progress for this very job; it can never gate its own
+					// score (the merge gate verifies it after publish instead).
+					required = checks.filter(
+						(name): name is string => typeof name === "string" && name !== ULTRATHINK_CHECK_NAME,
+					);
 				}
 			}
 		} catch {

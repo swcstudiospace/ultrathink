@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Double Uplift backend (Tdde6-be): GoT → per-node CoT → first uplift → track complete →
+ * Double Uplift backend (Tdde6-be): GoT → per-node ToT → first uplift → track complete →
  * ISSUES injection → second full uplift → final XML-tagged prompt (~500 lines, Linked-issues).
  *
  * Contracts bound: contracts/ultrathink-double-uplift.openapi.json 1.0.0 (DoubleGraph,
@@ -16,7 +16,7 @@
  * `finalPromptLanded` and `specialistsBeforeFinal` is always 0 here (there is no dispatch
  * callsite in this file).
  */
-import type { ThoughtGraph } from "./types.ts";
+import { TOT_BRANCHES, type ThoughtGraph } from "./types.ts";
 import { escapeXmlText, checkUpliftXml } from "../uplift/xml.ts";
 
 /** One gateway-returned tracker reference for a node (ISSUES injection, FR-2/AC-54). */
@@ -56,9 +56,9 @@ export interface DispatchGate {
 	final_prompt_landed: boolean;
 }
 
-/** 10th-prompt accounting (FR-4/AC-56): 1 graph + N node chains + 2 uplifts. */
+/** Prompt accounting (FR-4/AC-56): 1 graph + N node trees (TOT_BRANCHES branches + 1 selection each) + 2 uplifts. */
 export function promptAccounting(nodeCount: number): string {
-	return `1 graph + ${nodeCount} node chains + 2 uplifts = ${nodeCount + 3}`;
+	return `1 graph + ${nodeCount} node trees (${TOT_BRANCHES} branches + 1 selection each) + 2 uplifts = ${nodeCount * (TOT_BRANCHES + 1) + 3}`;
 }
 
 /** Line count of an XML string (trailing newline does not add a line). */
@@ -76,7 +76,7 @@ function textLines(text: string | undefined): number {
 }
 
 /**
- * Per-stage line counts (FR-1/AC-53): graph, per-node-cot, uplift-xml, issues-injected,
+ * Per-stage line counts (FR-1/AC-53): graph, per-node-tot, uplift-xml, issues-injected,
  * second-uplift, final. `density_loss_stage` names the stage where lines drop most
  * (largest consecutive decrease; "final" when no stage shrinks).
  */
@@ -89,7 +89,7 @@ export function buildStageMetrics(input: {
 	finalXml: string;
 }): StageMetrics {
 	const graphLines = input.graph?.nodes.length ?? 0;
-	const cotLines = (input.graph?.nodes ?? []).reduce((sum, n) => {
+	const totLines = (input.graph?.nodes ?? []).reduce((sum, n) => {
 		return sum + textLines(n.thinking) + textLines(n.conclusion);
 	}, 0);
 	const upliftLines = countXmlLines(input.upliftXml);
@@ -98,7 +98,7 @@ export function buildStageMetrics(input: {
 	const finalLines = countXmlLines(input.finalXml);
 	const stages: StageMetric[] = [
 		{ stage: "graph", lines: graphLines },
-		{ stage: "per-node-cot", lines: cotLines },
+		{ stage: "per-node-tot", lines: totLines },
 		{ stage: "uplift-xml", lines: upliftLines },
 		{ stage: "issues-injected", lines: issuesLines },
 		{ stage: "second-uplift", lines: secondLines },

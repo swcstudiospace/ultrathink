@@ -83,7 +83,7 @@ const SCENARIO_KEYS = [
 	"baselineOf",
 ];
 const PROMPTS_KEYS = ["count", "concurrency", "corpus"];
-const RULE_KEYS = ["stage", "node", "promptId", "nth", "every", "effect", "count"];
+const RULE_KEYS = ["stage", "node", "promptId", "nth", "every", "selector", "effect", "count"];
 const PRESSURE_KEYS = ["cpuWorkers", "duty", "memMB"];
 const CONFIG_KEYS = ["claudeConcurrency", "thinkMinNodes", "thinkMaxNodes", "hitl", "track"];
 const EFFECT_KEYS: Record<(typeof EFFECT_KINDS)[number], readonly string[]> = {
@@ -231,6 +231,7 @@ function parseRule(value: unknown, path: string): Rule {
 				: asInteger(fields.promptId, `${path}.promptId`, 0, MAX_PROMPTS);
 	}
 	if (fields.nth !== undefined) rule.nth = parseNth(fields.nth, `${path}.nth`);
+	if (fields.selector !== undefined) rule.selector = asBoolean(fields.selector, `${path}.selector`);
 	if (fields.every !== undefined) rule.every = asInteger(fields.every, `${path}.every`, 1, 100_000);
 	if (fields.count !== undefined) {
 		rule.count =

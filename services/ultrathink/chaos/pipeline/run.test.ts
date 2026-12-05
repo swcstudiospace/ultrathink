@@ -133,7 +133,14 @@ describe("runPipeline", () => {
 			ompPrompts: 0,
 			now: NOW,
 			providerRules: [
-				{ stage: "fill", promptId: 0, effect: { kind: "garbage", text: leak }, count: "forever" },
+				// Branch calls only: the selector must still succeed so the leaked branch is the one selected.
+				{
+					stage: "fill",
+					promptId: 0,
+					selector: false,
+					effect: { kind: "garbage", text: leak },
+					count: "forever",
+				},
 			],
 		});
 
@@ -334,7 +341,10 @@ describe("the real-provider guard", () => {
 				stateRoot,
 				now: NOW,
 				notes: (line) => notes.push(line),
-				real: { requested: true, envFlag: "1", maxCalls: 9 },
+				// A clean prompt here is 35 calls (uplift + graph + 8 trees x (3 branches + 1 selector) + clarify);
+				// 30 lands the cap in the last node's tree, as 9 did when a fill was one call, so the capped prompt
+				// degrades one node instead of retrying every remaining tree on the real backoff clock.
+				real: { requested: true, envFlag: "1", maxCalls: 30 },
 				engineSelector: async () => {
 					selections += 1;
 					return stubEngine();
@@ -343,8 +353,7 @@ describe("the real-provider guard", () => {
 		);
 
 		expect(selections).toBeGreaterThan(0);
-		expect(notes).toContain("calls made: 9 (cap 9, reached)");
-		// The probe could not run after the cap, so recovery is not judged; every other invariant is.
+		expect(notes).toContain("calls made: 30 (cap 30, reached)");
 		expect(result.hypotheses.map((hypothesis) => hypothesis.id)).not.toContain("recovery");
 		expect(result.hypotheses.length).toBe(INVARIANT_IDS.length - 1);
 		expect(readHistory(historyPath).records).toHaveLength(1);

@@ -9,9 +9,12 @@ import type { DecisionProvenance } from "../decisions/provenance.ts";
 export const MIN_NODES = 6;
 export const MAX_NODES = 8;
 
-/** Numbered rationale steps the CoT fill must produce per node; each step becomes one Sub-Issue. */
+/** Numbered rationale steps each ToT branch fill must produce per node; each step of the selected branch becomes one Sub-Issue. */
 export const MIN_STEPS = 5;
 export const MAX_STEPS = 8;
+
+/** Candidate branches generated per node before selection. */
+export const TOT_BRANCHES = 3;
 
 export type NodeKind =
 	| "understand"
@@ -49,6 +52,10 @@ export interface ThoughtNode {
 	dependsOn: string[];
 	thinking?: string;
 	conclusion?: string;
+	/** Every successful branch candidate, in branch order. */
+	branches?: Array<{ thinking: string; conclusion: string }>;
+	/** 0-based index into branches. */
+	selectedBranch?: number;
 	/** Set when every fill attempt failed: thinking and conclusion stay empty and the spec XML marks the node. */
 	degraded?: boolean;
 	/** Where the decision that shaped this node came from (`jev` / `default` / `local-rubric`), set by `attachProvenance`. Absent on nodes written before U2. */

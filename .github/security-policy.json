@@ -19,6 +19,7 @@
     "Semgrep",
     "Analyze (javascript-typescript)",
     "Analyze (python)",
-    "Check and test (Bun latest)"
+    "Check and test (Bun latest)",
+    "Ultrathink / Confidence Score"
   ]
 }

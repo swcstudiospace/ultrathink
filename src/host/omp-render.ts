@@ -1291,7 +1291,7 @@ export function fullPromptSectionRows(
 
 /** Double Uplift order banner (SCR-DispatchGate, AC-58): plain words, never colour alone. Two rows so each fits the card frame. */
 export const DOUBLE_UPLIFT_ORDER_LINES = [
-	"Order: GoT → CoT → uplift → track complete → ISSUES injected",
+	"Order: GoT → ToT → uplift → track complete → ISSUES injected",
 	"→ second uplift → final prompt → swarm",
 	"0 dispatch before the final prompt lands",
 ] as const;
@@ -1326,7 +1326,7 @@ export function stageLineCountRows(view: PlanView, p: Paint): string[] {
 	return rows;
 }
 
-/** 10-prompt accounting row (SCR-UpliftedPromptSummary / SCR-DenseGraph, AC-56): `prompts 1 graph + N node chains + 2 uplifts = N+3`. */
+/** Prompt accounting row (SCR-UpliftedPromptSummary / SCR-DenseGraph, AC-56): `prompts 1 graph + N node trees (3 branches + 1 selection each) + 2 uplifts = 4N+3`. */
 export function promptAccountingRows(view: PlanView, p: Paint): string[] {
 	if (!view.promptAccounting) return [];
 	return [`${p.fg("dim", "prompts")} ${p.fg("muted", view.promptAccounting)}`];

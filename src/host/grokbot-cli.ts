@@ -16,7 +16,11 @@ import { parseScore } from "../ship/greptile.ts";
 import { runTeachCommand } from "../teach/cli.ts";
 import { DISTILL_SYSTEM } from "../teach/observe.ts";
 import type { TeachDigest } from "../teach/types.ts";
-import { COT_SYSTEM_PROMPT, GRAPH_SYSTEM_PROMPT } from "../think/prompts.ts";
+import {
+	GRAPH_SYSTEM_PROMPT,
+	TOT_BRANCH_SYSTEM_PROMPT,
+	TOT_SELECTOR_SYSTEM_PROMPT,
+} from "../think/prompts.ts";
 import { workflowWaves } from "../think/graph.ts";
 import { readControl, sessionRecordPath, type SessionRecord } from "../claude/state.ts";
 import { writeFileAtomic } from "../claude/atomic.ts";
@@ -58,7 +62,7 @@ const USAGE = `usage: ultrathink-grokbot <command>
                                               --with-nodes adds nodes (node_id, linear_issue_id, linear_identifier, notion_page, state),
                                               steps (node_id, step, linear_sub_issue_id, notion_page, state) and edges (from_node, to_node, kind)
   review read --repo owner/name --pr N [--from-dir D]   read-only Greptile score + open threads (public GitHub API)
-  prompts [uplift|graph|cot|clarify|distill]  print the plugin's system prompts
+  prompts [uplift|graph|tot|totSelect|clarify|distill]  print the plugin's system prompts
   prompts build --session S --units units.json [--out-dir D]   cloud-agent prompts per graph node (validated; never launched)
   ctl <status|on|off|skip|last|track ..|think ..|hitl ..|grok ..>   planner controls (grok-bot state dir)
   decisions check | probe <point> <cases.json>
@@ -717,7 +721,8 @@ function cmdPrompts(rest: string[], ctx: Ctx): Out | Promise<Out> {
 	const all: Record<string, string> = {
 		uplift: UPLIFT_SYSTEM_PROMPT,
 		graph: GRAPH_SYSTEM_PROMPT,
-		cot: COT_SYSTEM_PROMPT,
+		tot: TOT_BRANCH_SYSTEM_PROMPT,
+		totSelect: TOT_SELECTOR_SYSTEM_PROMPT,
 		clarify: CLARIFY_SYSTEM_PROMPT,
 		distill: DISTILL_SYSTEM,
 	};

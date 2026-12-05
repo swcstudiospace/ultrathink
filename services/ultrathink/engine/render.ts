@@ -50,7 +50,7 @@ const SPEC_MARKER = "[specification shortened]";
 interface Unit {
 	text: string;
 	optional: boolean;
-	/** The Graph of Thought x Chain of Thought block; the closing sentence refers to it only when it is kept. */
+	/** The Graph of Thought x Tree of Thought block; the closing sentence refers to it only when it is kept. */
 	diagram?: true;
 }
 
@@ -100,7 +100,7 @@ function nodeText(node: ThoughtNode, detail: RenderOptions["detail"]): string {
 	if (conclusion) lines.push(`${INDENT}Conclusion:`, indent(conclusion, INDENT.repeat(2)));
 	const thinking = node.thinking?.trim();
 	if (detail === "full" && thinking && thinking !== conclusion) {
-		lines.push(`${INDENT}Chain of Thought:`, indent(thinking, INDENT.repeat(2)));
+		lines.push(`${INDENT}Tree of Thought:`, indent(thinking, INDENT.repeat(2)));
 	}
 	return lines.join("\n");
 }

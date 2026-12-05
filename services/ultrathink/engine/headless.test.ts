@@ -25,7 +25,11 @@ import { stageOf } from "../../../src/host/grokbot.ts";
 import { planPrompt } from "../../../src/host/plan.ts";
 import { redactText } from "../../../src/teach/redact.ts";
 import { NODE, UPLIFT } from "../../../src/test.helpers.ts";
-import { COT_SYSTEM_PROMPT, GRAPH_SYSTEM_PROMPT } from "../../../src/think/prompts.ts";
+import {
+	GRAPH_SYSTEM_PROMPT,
+	TOT_BRANCH_SYSTEM_PROMPT,
+	TOT_SELECTOR_SYSTEM_PROMPT,
+} from "../../../src/think/prompts.ts";
 import { instantThink } from "../../../src/think/test.helpers.ts";
 import { FALLBACK_GRAPH } from "../../../src/think/types.ts";
 import { attachReport, type CompletionReport } from "../../../src/completion-report.ts";
@@ -144,10 +148,12 @@ function scriptedModel(): (system: string, user: string) => string {
 	return (system, user) => {
 		if (system === UPLIFT_SYSTEM_PROMPT) return UPLIFT(PROMPT);
 		if (system === GRAPH_SYSTEM_PROMPT) return GRAPH;
-		if (system === COT_SYSTEM_PROMPT) {
+		if (system === TOT_BRANCH_SYSTEM_PROMPT) {
 			const match = user.match(/<current_node id="([^"]+)" kind="([^"]+)"/);
 			return NODE(match?.[1] ?? "n?", match?.[2] ?? "generate", 8);
 		}
+		if (system === TOT_SELECTOR_SYSTEM_PROMPT)
+			return "<selection><selected>1</selected><reason>fake</reason></selection>";
 		if (stageOf(system) === "clarify") return CLARIFY;
 		throw new Error(`unexpected request: ${system.slice(0, 40)}`);
 	};
@@ -684,7 +690,7 @@ describe("headless planner: limits and lifecycle", () => {
 	test("a thin plan without any engine error is invalid with the check reasons, capped at 300 characters", async () => {
 		const script = scriptedModel();
 		const thin: ClaudeCompleter = async (system, user) => {
-			if (system === COT_SYSTEM_PROMPT) {
+			if (system === TOT_BRANCH_SYSTEM_PROMPT) {
 				const match = user.match(/<current_node id="([^"]+)" kind="([^"]+)"/);
 				return NODE(match?.[1] ?? "n?", match?.[2] ?? "generate", 2);
 			}
@@ -933,7 +939,7 @@ describe("headless planner: client-mode fallback", () => {
 		const o = { stateDir: h.stateDir, maxPromptChars: 4000, maxAnswerChars: 200_000 };
 		const model = scriptedModel();
 		let status = "needs-model";
-		for (let pass = 0; pass < 12 && status === "needs-model"; pass++) {
+		for (let pass = 0; pass < 24 && status === "needs-model"; pass++) {
 			const plan = await startPlan(o, { prompt: PROMPT, sessionId });
 			if (!plan.ok) throw new Error(`startPlan failed: ${plan.code}`);
 			status = plan.data.status;
@@ -1544,7 +1550,7 @@ async function finishClientSession(stateDir: string, sessionId: string): Promise
 	const o = { stateDir, maxPromptChars: 4000, maxAnswerChars: 200_000 };
 	const model = scriptedModel();
 	let status = "needs-model";
-	for (let pass = 0; pass < 12 && status === "needs-model"; pass++) {
+	for (let pass = 0; pass < 24 && status === "needs-model"; pass++) {
 		const plan = await startPlan(o, { prompt: PROMPT, sessionId });
 		if (!plan.ok) throw new Error(`startPlan failed: ${plan.code}`);
 		status = plan.data.status;
@@ -1592,9 +1598,9 @@ describe("headless planner: graph view", () => {
 				expect(node.conclusion).toContain(`Answer for ${node.id}.`);
 			}
 			expect(JSON.parse(JSON.stringify(result.data)).graph).toEqual(graph);
-			expect(result.data.text).toContain("## Graph of Thought x Chain of Thought");
+			expect(result.data.text).toContain("## Graph of Thought x Tree of Thought");
 			expect(result.data.text).toContain("```mermaid\nflowchart TD\n");
-			expect(result.data.text.indexOf("## Graph of Thought x Chain of Thought")).toBeLessThan(
+			expect(result.data.text.indexOf("## Graph of Thought x Tree of Thought")).toBeLessThan(
 				result.data.text.indexOf("## Request"),
 			);
 		}
@@ -1628,7 +1634,7 @@ describe("headless planner: graph view", () => {
 		expect(result).toMatchObject({ ok: true, data: { status: "planned", mode: "server" } });
 		if (!result.ok) return;
 		expect("graph" in result.data).toBe(false);
-		expect(result.data.text).not.toContain("## Graph of Thought x Chain of Thought");
+		expect(result.data.text).not.toContain("## Graph of Thought x Tree of Thought");
 		expect(result.data.text).not.toContain("Show the wave tree first.");
 	});
 
@@ -2334,9 +2340,12 @@ const NEVER_ANSWERS: ClaudeCompleter = () => new Promise<string>(() => undefined
 const runCount = (store: Store): number =>
 	(store.db.query("SELECT COUNT(*) AS n FROM runs").get() as { n: number }).n;
 
-/** Opens a breaker with enough failures for any window rule. */
+/**
+ * Opens a breaker with enough failures for any window rule. The failure-rate rule counts the window's earlier
+ * successes too, and a ToT plan records dozens of them, so keep failing until the failures outnumber them.
+ */
 function tripBreaker(breaker: ReturnType<typeof createCircuitBreaker>): void {
-	for (let i = 0; i < 12; i++) {
+	for (let i = 0; i < 1000 && breaker.state() !== "open"; i++) {
 		const slot = breaker.tryAcquire();
 		if (!slot.ok) break;
 		slot.release("failure");

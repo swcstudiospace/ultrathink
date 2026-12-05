@@ -2,9 +2,19 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * Review control-plane entrypoint: a plaintext loopback listener behind the review nginx vhost.
- * Routes are closed and enumerated - health, the three GitHub App browser routes, and the webhook.
- * Everything else is a 404. The existing MCP service (`services/ultrathink/server.ts`) is untouched.
+ * Routes are closed and enumerated - health, metrics, the three GitHub App browser routes, and the
+ * webhook. Everything else is a 404. The existing MCP service (`services/ultrathink/server.ts`) is
+ * untouched.
  */
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { eligibility, readLedger } from "../../src/review/calibration.ts";
+import {
+	computeMetrics,
+	formatMetrics,
+	parseMetricSamples,
+	weeklyMetrics,
+} from "../../src/review/routing.ts";
 import { loadTokenBroker } from "./app-auth.ts";
 import { ReviewConfigError, loadReviewConfig, type ReviewAppConfig } from "./config.ts";
 import { createDispatchService } from "./dispatch.ts";
@@ -18,6 +28,7 @@ import {
 	setupResponse,
 	type ManifestDeps,
 } from "./manifest.ts";
+import { createMergeService } from "./merge.ts";
 import { openReviewStore, type ReviewStore } from "./store.ts";
 import { handleWebhook } from "./webhook.ts";
 
@@ -43,6 +54,19 @@ export function createReviewApp(deps: ReviewAppDeps): ReviewApp {
 		...(deps.fetch ? { fetch: deps.fetch } : {}),
 		...(deps.now ? { now: deps.now } : {}),
 	};
+	const readStateFile = (name: string): string => {
+		const path = join(config.stateDir, name);
+		return existsSync(path) ? readFileSync(path, "utf8") : "";
+	};
+	const metricsPayload = () => {
+		const samples = parseMetricSamples(readStateFile("review-metrics.jsonl"));
+		const nowMs = (deps.now ?? Date.now)();
+		return {
+			quality: computeMetrics(samples),
+			weekly: weeklyMetrics(samples, nowMs),
+			calibration: eligibility(readLedger(readStateFile("review-calibration.jsonl"))),
+		};
+	};
 	return {
 		async fetch(req: Request): Promise<Response> {
 			const url = new URL(req.url);
@@ -57,6 +81,27 @@ export function createReviewApp(deps: ReviewAppDeps): ReviewApp {
 					registered: config.registered,
 					...store.counts(),
 				});
+			}
+			if (req.method === "GET" && url.pathname === "/metrics") {
+				try {
+					return jsonResponse({
+						status: "ok",
+						mode: config.mode,
+						...store.counts(),
+						...metricsPayload(),
+					});
+				} catch {
+					return jsonResponse({ status: "error", error: "metrics_unreadable" }, 500);
+				}
+			}
+			if (req.method === "GET" && url.pathname === "/metrics/weekly") {
+				try {
+					return new Response(`${formatMetrics(metricsPayload().weekly)}\n`, {
+						headers: { "content-type": "text/plain; charset=utf-8" },
+					});
+				} catch {
+					return jsonResponse({ status: "error", error: "metrics_unreadable" }, 500);
+				}
 			}
 			if (req.method === "GET" && url.pathname === "/github/manifest/start") {
 				return manifestStartResponse(manifestDeps);
@@ -115,6 +160,7 @@ if (import.meta.main) {
 	// Ingestion and dispatch run only with credentials in a live mode; unregistered/off boots stay HTTP-only.
 	let ingestTimer: ReturnType<typeof setInterval> | undefined;
 	let dispatchTimer: ReturnType<typeof setInterval> | undefined;
+	let mergeTimer: ReturnType<typeof setInterval> | undefined;
 	const broker = config.mode === "off" ? undefined : loadTokenBroker(config);
 	if (broker) {
 		const github = createGitHubClient();
@@ -135,6 +181,7 @@ if (import.meta.main) {
 			publisher: createPublisher({
 				broker,
 				github,
+				advisory: false,
 				...(config.appId !== undefined ? { appId: config.appId } : {}),
 			}),
 		});
@@ -146,6 +193,32 @@ if (import.meta.main) {
 			});
 		}, 5000);
 		dispatchTimer.unref();
+		if (config.mode === "merge") {
+			const merge = createMergeService({ config, store, broker, github });
+			void merge
+				.verifyMergeMode()
+				.then((selfCheck) => {
+					if (!selfCheck.ok) {
+						process.stderr.write(
+							`ultrathink-review merge mode refused: ${selfCheck.failures.join("; ")}\n`,
+						);
+						return;
+					}
+					mergeTimer = setInterval(() => {
+						void merge.runOnce().catch((error: unknown) => {
+							process.stderr.write(
+								`ultrathink-review merge failed: ${error instanceof Error ? error.name : "unknown error"}\n`,
+							);
+						});
+					}, 15000);
+					mergeTimer.unref();
+				})
+				.catch((error: unknown) => {
+					process.stderr.write(
+						`ultrathink-review merge self-check failed: ${error instanceof Error ? error.name : "unknown error"}\n`,
+					);
+				});
+		}
 	}
 	let stopping = false;
 	const stop = (): void => {
@@ -153,6 +226,7 @@ if (import.meta.main) {
 		stopping = true;
 		clearInterval(ingestTimer);
 		clearInterval(dispatchTimer);
+		clearInterval(mergeTimer);
 		void server.stop().finally(() => {
 			app.close();
 			process.exit(0);

@@ -5,7 +5,7 @@ Grok Bot runs the engine through `bin/ultrathink-grokbot`, and the bot's own mod
 ## How a plan runs
 
 1. The bot writes the request byte-for-byte to `ORIGINAL.txt` and runs `ultrathink-grokbot plan --session S --prompt-file ORIGINAL.txt [--transcript turns.jsonl]`.
-2. The output lists pending requests (`stage`: uplift, graph, cot, clarify). For each, `show --session S <key>` prints the plugin's system prompt and user text; the bot writes the answer and stores it with `answer --session S <key> --file F`. Invalid answers are rejected with reasons and never stored.
+2. The output lists pending requests (`stage`: uplift, graph, tot, tot-select, clarify). For each, `show --session S <key>` prints the plugin's system prompt and user text; the bot writes the answer and stores it with `answer --session S <key> --file F`. Invalid answers are rejected with reasons and never stored.
 3. Re-running `plan` replays stored answers and asks for the next stage, until `status` is `planned`. `summary`, `status` and `deepen` report nodes, steps per node and the density band.
 4. Clarifying questions are asked in chat; `answers --session S --file answers.json` folds the replies into the session and spec (the AskUserQuestion hook's job on Claude Code).
 5. Kickoff: `track payloads` records every Linear/Notion call `createTracking` would make, with placeholders; the bot runs them through its connectors and `track record --refs refs.json` writes the real refs into the record and spec. `prompts build --units units.json` then derives validated cloud-agent prompts per node, with the unit's Linear and Notion refs.

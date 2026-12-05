@@ -940,7 +940,7 @@ export function createNativeEngineSelector(
 ): NativeEngineSelector {
 	// Match Omp's toReasoningEffort/shouldDisableReasoning convention, once for this native binding.
 	const level = request.thinkingLevel;
-	// The chain of thought is written out explicitly, and its depth follows the reasoning level the session chose. A ceiling is
+	// The tree of thought is written out explicitly, and its depth follows the reasoning level the session chose. A ceiling is
 	// opt-in (think.reasoningCeiling): a lower level makes each of the ~15 stage calls shallower. "inherit" uses the host's default.
 	const ceiling = deps.reasoningCeiling ?? PLANNING_REASONING_CEILING;
 	/** The attempt clock: the injected `deps.now`, else the real clock. */

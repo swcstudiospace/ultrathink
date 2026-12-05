@@ -11,8 +11,13 @@ import { openReviewStore, type ReviewStore } from "./store.ts";
 
 const PR: GitHubPullRequest = {
 	number: 9,
+	nodeId: "PR_9",
 	state: "open",
 	draft: false,
+	merged: false,
+	mergeable: true,
+	mergeableState: "clean",
+	autoMergeEnabled: false,
 	headSha: "abc1234",
 	baseSha: "def4567",
 	baseRef: "main",
@@ -99,6 +104,18 @@ function fixture() {
 			// Unused in ingestion tests; present only to satisfy the client surface.
 		},
 		async createCommitOnBranch() {
+			throw new Error("unused in ingestion tests");
+		},
+		async branchRequiresCheck() {
+			return false;
+		},
+		async enableAutoMerge() {
+			throw new Error("unused in ingestion tests");
+		},
+		async disableAutoMerge() {
+			throw new Error("unused in ingestion tests");
+		},
+		async mergePullRequest() {
 			throw new Error("unused in ingestion tests");
 		},
 	};

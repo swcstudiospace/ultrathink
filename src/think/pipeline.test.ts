@@ -8,7 +8,11 @@ import { attachReport } from "../completion-report.ts";
 import type { UpliftResult } from "../types.ts";
 import { dependencyLevels } from "./graph.ts";
 import { runThink } from "./pipeline.ts";
-import { COT_SYSTEM_PROMPT, GRAPH_SYSTEM_PROMPT } from "./prompts.ts";
+import {
+	GRAPH_SYSTEM_PROMPT,
+	TOT_BRANCH_SYSTEM_PROMPT,
+	TOT_SELECTOR_SYSTEM_PROMPT,
+} from "./prompts.ts";
 import { FALLBACK_GRAPH, type ThoughtNode } from "./types.ts";
 
 const uplift: UpliftResult = {
@@ -37,6 +41,15 @@ function graphJson(count = 3): string {
 /** A well-formed fill: a closed rationale of five numbered steps and a closed conclusion. */
 function fillXml(conclusion: string): string {
 	return `<node><rationale>1. read ${conclusion}\n2. plan\n3. build\n4. test\n5. ship</rationale><conclusion>${conclusion}</conclusion></node>`;
+}
+
+/** The default selector reply: candidate 2 (the robust branch, when all three survive) wins. */
+const SELECTOR_REPLY =
+	"<selection><selected>2</selected><reason>robust branch wins</reason></selection>";
+
+/** The lens a branch payload asks for; "x" when the payload names none. */
+function lensOf(user: string): string {
+	return user.match(/lens="(\w+)"/)?.[1] ?? "x";
 }
 
 function nodeId(user: string): string {
@@ -74,18 +87,21 @@ describe("runThink", () => {
 			complete: async (system, user) => {
 				calls.push({ system, user });
 				if (calls.length === 1) return graphJson(6);
-				return fillXml(`done ${nodeId(user)}`);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
 			},
 		});
 
-		expect(calls).toHaveLength(1 + 6);
+		expect(calls).toHaveLength(1 + 6 * 4);
 		expect(calls[0]?.system).toBe(GRAPH_SYSTEM_PROMPT);
 		expect(calls[0]?.user).toContain("add list");
 		expect(calls[0]?.user).toContain("<BUILD_PROMPT>");
-		expect(calls.slice(1).every((call) => call.system === COT_SYSTEM_PROMPT)).toBe(true);
-		expect(calls[2]?.user).toContain("done n1");
+		expect(calls.filter((call) => call.system === TOT_BRANCH_SYSTEM_PROMPT)).toHaveLength(18);
+		expect(calls.filter((call) => call.system === TOT_SELECTOR_SYSTEM_PROMPT)).toHaveLength(6);
+		// Calls 1-3 are n1's branches, 4 its selector, 5 the first n2 branch: it sees n1's selected conclusion.
+		expect(calls[5]?.user).toContain("done n1 robust");
 		expect(result.graph.nodes.map((node) => node.id)).toEqual(["n1", "n2", "n3", "n4", "n5", "n6"]);
-		expect(result.graph.nodes[0]?.conclusion).toBe("done n1");
+		expect(result.graph.nodes[0]?.conclusion).toBe("done n1 robust");
 		expect(result.graph.nodes[5]?.kind).toBe("synthesize");
 		expect(result.source).toBe("llm");
 		expect(result.partial).toBe(false);
@@ -100,24 +116,25 @@ describe("runThink", () => {
 		);
 	});
 
-	test("graph throw uses FALLBACK_GRAPH still fills 6 CoTs", async () => {
+	test("graph throw uses FALLBACK_GRAPH still fills 6 node trees", async () => {
 		let n = 0;
 		const result = await runThink({
 			uplift,
 			...seams,
-			complete: async () => {
+			complete: async (system) => {
 				n++;
 				if (n === 1) throw new Error("boom");
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				return fillXml(`c${n}`);
 			},
 		});
-		expect(n).toBe(1 + FALLBACK_GRAPH.nodes.length);
+		expect(n).toBe(1 + FALLBACK_GRAPH.nodes.length * 4);
 		expect(result.graph.nodes).toHaveLength(6);
 		expect(result.graph.nodes.map((node) => node.id)).toEqual(
 			FALLBACK_GRAPH.nodes.map((node) => node.id),
 		);
 		expect(result.graph.nodes.every((node) => Boolean(node.conclusion))).toBe(true);
-		expect(result.graph.nodes[0]?.conclusion).toBe("c2");
+		expect(result.graph.nodes[0]?.conclusion).toBe("c3");
 		expect(result.partial).toBe(true);
 	});
 
@@ -147,7 +164,8 @@ describe("runThink", () => {
 		const result = await runThink({
 			uplift,
 			...seams,
-			complete: async (_system, user) => {
+			complete: async (system, user) => {
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (user.includes('current_node id="n2"')) throw new Error("node boom");
 				if (!user.includes("current_node")) return graphJson(6);
 				return fillXml(`c ${nodeId(user)}`);
@@ -170,6 +188,7 @@ describe("runThink", () => {
 			},
 			...seams,
 			complete: async (system, user) => {
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (system !== GRAPH_SYSTEM_PROMPT) return fillXml(nodeId(user));
 				graphUsers.push(user);
 				return graphJson(6);
@@ -189,7 +208,11 @@ describe("runThink", () => {
 			uplift,
 			...seams,
 			complete: async (system, user) =>
-				system === GRAPH_SYSTEM_PROMPT ? "ok" : fillXml(nodeId(user)),
+				system === TOT_SELECTOR_SYSTEM_PROMPT
+					? SELECTOR_REPLY
+					: system === GRAPH_SYSTEM_PROMPT
+						? "ok"
+						: fillXml(nodeId(user)),
 		});
 		expect(result.degraded.graph).toBe(true);
 		expect(result.degraded.graphFailure).toBeUndefined();
@@ -204,6 +227,7 @@ describe("runThink", () => {
 			uplift,
 			...seams,
 			complete: async (system, user) => {
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (system !== GRAPH_SYSTEM_PROMPT) return fillXml(nodeId(user));
 				const cutOff = new Error("omp-native completion failed (truncated reply)");
 				attachReport(cutOff, { attempts: 1, cause: "truncated_reply" });
@@ -220,7 +244,11 @@ describe("runThink", () => {
 			uplift,
 			...seams,
 			complete: async (system, user) =>
-				system === GRAPH_SYSTEM_PROMPT ? graphJson(6) : fillXml(nodeId(user)),
+				system === TOT_SELECTOR_SYSTEM_PROMPT
+					? SELECTOR_REPLY
+					: system === GRAPH_SYSTEM_PROMPT
+						? graphJson(6)
+						: fillXml(nodeId(user)),
 		});
 		expect(result.degraded.graph).toBe(false);
 		expect(result.degraded.graphCause).toBeUndefined();
@@ -238,19 +266,20 @@ describe("runThink resilience", () => {
 			sleep: async (ms) => {
 				delays.push(ms);
 			},
-			complete: async (_system, user) => {
+			complete: async (system, user) => {
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (!user.includes("current_node")) return graphJson(6);
 				const id = nodeId(user);
 				const count = (attempts.get(id) ?? 0) + 1;
 				attempts.set(id, count);
-				if ((id === "n2" || id === "n3") && count === 1) throw transient();
+				if ((id === "n2" || id === "n3") && count <= 3) throw transient();
 				return fillXml(`done ${id}`);
 			},
 		});
 		expect(result.degraded).toEqual({ graph: false, fills: [] });
 		expect(result.partial).toBe(false);
-		expect(attempts.get("n2")).toBe(2);
-		expect(attempts.get("n3")).toBe(2);
+		expect(attempts.get("n2")).toBe(6);
+		expect(attempts.get("n3")).toBe(6);
 		expect(delays).toHaveLength(2);
 		expect(result.graph.nodes[1]?.conclusion).toBe("done n2");
 		expect(result.graph.nodes[2]?.conclusion).toBe("done n3");
@@ -278,8 +307,8 @@ describe("runThink resilience", () => {
 			expect(node.conclusion).toBe("");
 			expect(node.degraded).toBe(true);
 		}
-		// 1 attempt plus 2 retries; no fill succeeded, so the provider is down and the repair pass is skipped.
-		expect([...calls.values()]).toEqual([3, 3, 3, 3, 3, 3]);
+		// 3 fill attempts of 3 branches each; no fill succeeded, so the provider is down and the repair pass is skipped.
+		expect([...calls.values()]).toEqual([9, 9, 9, 9, 9, 9]);
 		expect(result.xml.match(/degraded="true"/g)).toHaveLength(6);
 	});
 
@@ -312,14 +341,15 @@ describe("runThink resilience", () => {
 				throw Object.assign(new Error("forbidden"), { status: 403 });
 			},
 		});
-		expect([...calls.values()]).toEqual([1, 1, 1, 1, 1, 1]);
+		expect([...calls.values()]).toEqual([3, 3, 3, 3, 3, 3]);
 		expect(result.degraded.fills).toHaveLength(6);
 	});
 
 	test("a provider error the completer already retried (report attempts 3) is attempted once per layer: one fill, one repair (retry amplification)", async () => {
 		const calls = new Map<string, number>();
 		const delays: number[] = [];
-		const complete = async (_system: string, user: string): Promise<string> => {
+		const complete = async (system: string, user: string): Promise<string> => {
+			if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 			if (!user.includes("current_node")) return graphJson(6);
 			const id = nodeId(user);
 			calls.set(id, (calls.get(id) ?? 0) + 1);
@@ -333,12 +363,12 @@ describe("runThink resilience", () => {
 		};
 		const result = await runThink({ uplift, random: () => 0.5, sleep, complete });
 		// The completer's three tries are its own: the fill layer neither multiplies nor sleeps them again.
-		expect([...calls.values()]).toEqual([1, 2, 2, 2, 2, 2]);
+		expect([...calls.values()]).toEqual([3, 6, 6, 6, 6, 6]);
 		expect(delays).toEqual([]);
 		expect(result.degraded.fills).toEqual(["n2", "n3", "n4", "n5", "n6"]);
 		calls.clear();
 		await runThink({ uplift, random: () => 0.5, sleep, complete, repair: false });
-		expect([...calls.values()]).toEqual([1, 1, 1, 1, 1, 1]);
+		expect([...calls.values()]).toEqual([3, 3, 3, 3, 3, 3]);
 	});
 
 	test("a failure whose report sits on its cause (PlanCompleterError, FailoverError shape) is attempted once at the fill layer", async () => {
@@ -351,7 +381,7 @@ describe("runThink resilience", () => {
 			throw new Error("completer failed", { cause: new Error("wrapper", { cause: root }) });
 		};
 		await runThink({ uplift, ...seams, complete, repair: false });
-		expect([...calls.values()]).toEqual([1, 1, 1, 1, 1, 1]);
+		expect([...calls.values()]).toEqual([3, 3, 3, 3, 3, 3]);
 	});
 
 	test("a failover chain whose every candidate failed is walked once per fill, not once per fill-layer attempt", async () => {
@@ -369,30 +399,31 @@ describe("runThink resilience", () => {
 		const chain = createFailoverCompleter([candidate("a"), candidate("b")]);
 		const result = await runThink({ uplift, ...seams, complete: chain.complete, repair: false });
 		expect(result.degraded.fills).toHaveLength(6);
-		// The first walk tries both candidates; the rest find both cooling and call nothing. Without the chain's report
-		// the fill layer would have walked it again and again.
-		expect([...calls.values()].reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(2);
+		// The first fill's parallel branches may each walk both candidates before either cools; later fills call
+		// nothing. Without the chain's report the fill layer would have walked it again and again.
+		expect([...calls.values()].reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(6);
 	});
 
 	test("a permanent 400 whose report says attempts 1 is not retried at the fill layer: dead-provider call counts (21 before the fix)", async () => {
 		let graphCalls = 0;
 		const calls = new Map<string, number>();
-		const complete = async (_system: string, user: string): Promise<string> => {
+		const complete = async (system: string, user: string): Promise<string> => {
 			if (!user.includes("current_node")) {
 				graphCalls++;
 				return graphJson(6);
 			}
 			const id = nodeId(user);
 			calls.set(id, (calls.get(id) ?? 0) + 1);
+			if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 			if (id === "n1") return fillXml("done n1");
 			const error = Object.assign(new Error("bad request"), { apiErrorStatus: 400 });
 			attachReport(error, { attempts: 1, httpStatus: 400 });
 			throw error;
 		};
 		await runThink({ uplift, ...seams, complete });
-		// graph 1 + n1 once + n2..n6 once each + one repair attempt each = 12 (the per-node 3x retry gave 18).
-		expect(graphCalls + [...calls.values()].reduce((a, b) => a + b, 0)).toBe(12);
-		expect([...calls.values()]).toEqual([1, 2, 2, 2, 2, 2]);
+		// graph 1 + n1's tree (3 branches + 1 selection) + n2..n6 one tree of 3 branches each + one repair tree each = 35.
+		expect(graphCalls + [...calls.values()].reduce((a, b) => a + b, 0)).toBe(35);
+		expect([...calls.values()]).toEqual([4, 6, 6, 6, 6, 6]);
 	});
 
 	test("a provider that fails every call costs graph 1 + one fill per node and no repair pass, and the result says so", async () => {
@@ -408,7 +439,7 @@ describe("runThink resilience", () => {
 				throw error;
 			},
 		});
-		expect(total).toBe(1 + 6);
+		expect(total).toBe(1 + 6 * 3);
 		expect(result.degraded.fills).toEqual(["n1", "n2", "n3", "n4", "n5", "n6"]);
 		expect(result.degraded.repaired).toBeUndefined();
 		for (const cause of Object.values(result.degraded.causes ?? {})) {
@@ -463,8 +494,12 @@ describe("runThink resilience", () => {
 		const unparseable = await runThink({
 			uplift,
 			...seams,
-			complete: async (_system, user) =>
-				user.includes("current_node") ? fillXml("c") : "not json at all",
+			complete: async (system, user) =>
+				system === TOT_SELECTOR_SYSTEM_PROMPT
+					? SELECTOR_REPLY
+					: user.includes("current_node")
+						? fillXml("c")
+						: "not json at all",
 		});
 		expect(unparseable.degraded.graph).toBe(true);
 		expect(unparseable.degraded.graphFailure).toBeUndefined();
@@ -502,10 +537,10 @@ describe("runThink resilience", () => {
 			return "<node><rationale>1. a\n2. b";
 		};
 		await runThink({ uplift, ...seams, complete, fillRetries: 2, repair: false });
-		expect([...calls.values()]).toEqual([3, 3, 3, 3, 3, 3]);
+		expect([...calls.values()]).toEqual([9, 9, 9, 9, 9, 9]);
 		calls.clear();
 		await runThink({ uplift, ...seams, complete, fillRetries: 1, repair: false });
-		expect([...calls.values()]).toEqual([2, 2, 2, 2, 2, 2]);
+		expect([...calls.values()]).toEqual([6, 6, 6, 6, 6, 6]);
 	});
 
 	test("a report-less provider error the kernel calls transient (HTTP 503) is retried at the fill layer", async () => {
@@ -513,19 +548,20 @@ describe("runThink resilience", () => {
 		const result = await runThink({
 			uplift,
 			...seams,
-			complete: async (_system, user) => {
+			complete: async (system, user) => {
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (!user.includes("current_node")) return graphJson(6);
 				const id = nodeId(user);
 				const count = (calls.get(id) ?? 0) + 1;
 				calls.set(id, count);
-				if (id === "n2" && count <= 2) {
+				if (id === "n2" && count <= 6) {
 					const error = Object.assign(new Error("unavailable"), { status: 503 });
 					throw error;
 				}
 				return fillXml(`done ${id}`);
 			},
 		});
-		expect(calls.get("n2")).toBe(3);
+		expect(calls.get("n2")).toBe(9);
 		expect(result.degraded).toEqual({ graph: false, fills: [] });
 	});
 
@@ -535,12 +571,13 @@ describe("runThink resilience", () => {
 			uplift,
 			...seams,
 			concurrency: 2,
-			complete: async (_system, user) => {
+			complete: async (system, user) => {
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (!user.includes("current_node")) return graphJson(6);
 				const id = nodeId(user);
 				const count = (calls.get(id) ?? 0) + 1;
 				calls.set(id, count);
-				if ((id === "n2" || id === "n3") && count === 1) {
+				if ((id === "n2" || id === "n3") && count <= 3) {
 					const error = transient();
 					// No report: a completer that did not classify the failure leaves it to the kernel's verdict (429: transient).
 					throw error;
@@ -549,8 +586,8 @@ describe("runThink resilience", () => {
 			},
 		});
 		expect(result.degraded).toEqual({ graph: false, fills: [] });
-		expect(calls.get("n2")).toBe(2);
-		expect(calls.get("n3")).toBe(2);
+		expect(calls.get("n2")).toBe(6);
+		expect(calls.get("n3")).toBe(6);
 	});
 
 	test("fillRetries and repair are honoured", async () => {
@@ -561,10 +598,10 @@ describe("runThink resilience", () => {
 			throw new Error("down");
 		};
 		await runThink({ uplift, ...seams, complete, fillRetries: 0, repair: false });
-		expect([...calls.values()]).toEqual([1, 1, 1, 1, 1, 1]);
+		expect([...calls.values()]).toEqual([3, 3, 3, 3, 3, 3]);
 		calls.clear();
 		await runThink({ uplift, ...seams, complete, fillRetries: 1, repair: false });
-		expect([...calls.values()]).toEqual([2, 2, 2, 2, 2, 2]);
+		expect([...calls.values()]).toEqual([6, 6, 6, 6, 6, 6]);
 	});
 
 	test("abort between fills stops scheduling and rethrows the AbortError (GOT-07)", async () => {
@@ -574,15 +611,16 @@ describe("runThink resilience", () => {
 			uplift,
 			...seams,
 			signal: controller.signal,
-			complete: async (_system, user) => {
+			complete: async (system, user) => {
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (!user.includes("current_node")) return graphJson(6);
 				fills++;
-				if (fills === 2) controller.abort();
+				if (fills === 4) controller.abort();
 				return fillXml("x");
 			},
 		});
 		await expect(run).rejects.toMatchObject({ name: "AbortError" });
-		expect(fills).toBe(2);
+		expect(fills).toBe(6);
 	});
 
 	test("the AbortError of an abort between two fills carries the partial graph and keeps its identity (G-5)", async () => {
@@ -592,10 +630,11 @@ describe("runThink resilience", () => {
 			uplift,
 			...seams,
 			signal: controller.signal,
-			complete: async (_system, user) => {
+			complete: async (system, user) => {
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (!user.includes("current_node")) return graphJson(6);
 				fills++;
-				if (fills === 2) controller.abort();
+				if (fills === 4) controller.abort();
 				return fillXml(`done ${nodeId(user)}`);
 			},
 		});
@@ -643,15 +682,19 @@ describe("runThink resilience", () => {
 			},
 		});
 		await expect(run).rejects.toMatchObject({ name: "AbortError" });
-		expect(fills).toBe(1);
+		expect(fills).toBe(3);
 	});
 
 	test("throwing onProgress and onEvent never fail the plan (GOT-08)", async () => {
 		const result = await runThink({
 			uplift,
 			...seams,
-			complete: async (_system, user) =>
-				user.includes("current_node") ? fillXml(`done ${nodeId(user)}`) : graphJson(6),
+			complete: async (system, user) =>
+				system === TOT_SELECTOR_SYSTEM_PROMPT
+					? SELECTOR_REPLY
+					: user.includes("current_node")
+						? fillXml(`done ${nodeId(user)}`)
+						: graphJson(6),
 			onProgress: () => {
 				throw new Error("progress sink broke");
 			},
@@ -676,25 +719,26 @@ describe("runThink resilience", () => {
 			uplift,
 			...seams,
 			fillRetries: 0,
-			complete: async (_system, user) => {
+			complete: async (system, user) => {
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (!user.includes("current_node")) return graphJson(6);
 				const id = nodeId(user);
 				const seen = prompts.get(id) ?? [];
 				seen.push(user);
 				prompts.set(id, seen);
-				if (id === "n2" && seen.length === 1) throw new Error("blip");
+				if (id === "n2" && seen.length <= 3) throw new Error("blip");
 				return fillXml(`done ${id} #${seen.length}`);
 			},
 		});
 		expect(result.degraded.fills).toEqual([]);
 		expect(result.degraded.repaired).toEqual(["n2", "n3", "n4", "n5", "n6"]);
 		expect(result.partial).toBe(false);
-		expect([...prompts.values()].map((seen) => seen.length)).toEqual([1, 2, 2, 2, 2, 2]);
+		expect([...prompts.values()].map((seen) => seen.length)).toEqual([3, 6, 6, 6, 6, 6]);
 		expect(prompts.get("n3")?.[0]).toContain("(predecessor unavailable)");
 		expect(prompts.get("n3")?.[0]).not.toContain("Q2");
-		expect(prompts.get("n3")?.[1]).toContain("done n2 #2");
-		expect(prompts.get("n3")?.[1]).not.toContain("(predecessor unavailable)");
-		expect(result.graph.nodes[2]?.conclusion).toBe("done n3 #2");
+		expect(prompts.get("n3")?.[3]).toContain("done n2 #5");
+		expect(prompts.get("n3")?.[3]).not.toContain("(predecessor unavailable)");
+		expect(result.graph.nodes[2]?.conclusion).toBe("done n3 #5");
 		expect(result.graph.nodes[1]?.degraded).toBeUndefined();
 	});
 
@@ -704,7 +748,8 @@ describe("runThink resilience", () => {
 			uplift,
 			...seams,
 			fillRetries: 0,
-			complete: async (_system, user) => {
+			complete: async (system, user) => {
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (!user.includes("current_node")) return graphJson(6);
 				const id = nodeId(user);
 				calls.set(id, (calls.get(id) ?? 0) + 1);
@@ -716,8 +761,8 @@ describe("runThink resilience", () => {
 		expect(result.degraded.causes?.n2).toContain("still down");
 		expect(result.degraded.repaired ?? []).toEqual([]);
 		expect(result.partial).toBe(true);
-		expect(calls.get("n2")).toBe(2);
-		expect(calls.get("n3")).toBe(1);
+		expect(calls.get("n2")).toBe(6);
+		expect(calls.get("n3")).toBe(3);
 		expect(result.graph.nodes[1]?.degraded).toBe(true);
 		expect(result.graph.nodes[2]?.conclusion).toBe("done n3");
 	});
@@ -732,6 +777,7 @@ describe("runThink resilience", () => {
 					attachReport(cutOff, { attempts: 1, cause: "truncated_reply" });
 					throw cutOff;
 				}
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				return fillXml(nodeId(user));
 			},
 		});
@@ -742,8 +788,12 @@ describe("runThink resilience", () => {
 		const result = await runThink({
 			uplift,
 			...seams,
-			complete: async (_system, user) =>
-				user.includes("current_node") ? fillXml("c") : "not json at all",
+			complete: async (system, user) =>
+				system === TOT_SELECTOR_SYSTEM_PROMPT
+					? SELECTOR_REPLY
+					: user.includes("current_node")
+						? fillXml("c")
+						: "not json at all",
 		});
 		expect(result.degraded.graph).toBe(true);
 		expect(result.partial).toBe(true);
@@ -767,7 +817,8 @@ describe("runThink resilience", () => {
 			minNodes: 4,
 			fillRetries: 0,
 			repair: false,
-			complete: async (_system, user) => {
+			complete: async (system, user) => {
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (!user.includes("current_node")) return JSON.stringify(diamond);
 				const id = nodeId(user);
 				if (id === "n2") {
@@ -795,7 +846,8 @@ describe("runThink resilience", () => {
 		const result = await runThink({
 			uplift,
 			...seams,
-			complete: async (_system, user) => {
+			complete: async (system, user) => {
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (!user.includes("current_node")) return graphJson(6);
 				users.push(user);
 				// The chain n1..n5: n4 is the long synthesize-style answer that n5 reads as its predecessor.
@@ -803,7 +855,7 @@ describe("runThink resilience", () => {
 			},
 		});
 		expect(result.graph.nodes[3]?.conclusion).toBe(conclusion);
-		const last = users[4] ?? "";
+		const last = users[12] ?? "";
 		const block = last.match(/<predecessor [^>]*>\n([\s\S]*?)\n<\/predecessor>/)?.[1] ?? "";
 		expect(block).toBe(conclusion);
 		expect(block.endsWith("Verify: bun test")).toBe(true);
@@ -827,7 +879,8 @@ describe("runThink resilience", () => {
 			uplift,
 			...seams,
 			throttle,
-			complete: async (_system, user) => {
+			complete: async (system, user) => {
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (!user.includes("current_node")) return graphJson(6);
 				if (nodeId(user) === "n2" && first) {
 					first = false;
@@ -837,10 +890,10 @@ describe("runThink resilience", () => {
 			},
 		});
 		expect(result.degraded.fills).toEqual([]);
-		expect(acquire).toHaveBeenCalledTimes(7);
+		expect(acquire).toHaveBeenCalledTimes(24);
 		expect(failure).toHaveBeenCalledTimes(1);
 		expect(failure).toHaveBeenCalledWith({ retryAfterMs: 1500 });
-		expect(success).toHaveBeenCalledTimes(6);
+		expect(success).toHaveBeenCalledTimes(23);
 	});
 
 	test("predecessor text and payload values are escaped and excerpted, never echoed raw (GOT-04, GOT-10)", async () => {
@@ -863,7 +916,8 @@ describe("runThink resilience", () => {
 		await runThink({
 			uplift: hostile,
 			...seams,
-			complete: async (_system, user) => {
+			complete: async (system, user) => {
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (!user.includes("current_node")) return graph;
 				users.push(user);
 				const conclusion =
@@ -873,7 +927,7 @@ describe("runThink resilience", () => {
 				return fillXml(conclusion);
 			},
 		});
-		const second = users[1] ?? "";
+		const second = users[3] ?? "";
 		expect(second).not.toContain("</predecessor><current_node");
 		expect(second).toContain("&lt;/predecessor&gt;");
 		const block = second.match(/<predecessor [^>]*>\n([\s\S]*?)\n<\/predecessor>/)?.[1] ?? "";
@@ -902,27 +956,31 @@ describe("runThink concurrency", () => {
 		let peak = 0;
 		const order: string[] = [];
 		const overlap = Promise.withResolvers<void>();
+		const started = new Set<string>();
 		const result = await runThink({
 			uplift,
 			concurrency: 4,
 			minNodes: 4,
-			complete: async (_system, user) => {
+			complete: async (system, user) => {
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (order.length === 0 && !user.includes("current_node")) return JSON.stringify(graph);
 				const id = nodeId(user);
 				active++;
 				peak = Math.max(peak, active);
+				started.add(id);
 				// The siblings hold until both are running, so the overlap is reached by events, not by a stand-in duration.
-				if (active === 2) overlap.resolve();
-				if (id !== "n1") await overlap.promise;
+				if (started.has("n2") && started.has("n3")) overlap.resolve();
+				if (id === "n2" || id === "n3") await overlap.promise;
 				order.push(id);
 				active--;
 				return fillXml(`done ${id}`);
 			},
 		});
-		expect(peak).toBe(2);
-		expect(order[0]).toBe("n1");
-		expect(order[3]).toBe("n4");
-		expect(new Set(order.slice(1, 3))).toEqual(new Set(["n2", "n3"]));
+		expect(peak).toBeGreaterThanOrEqual(4);
+		expect(order).toHaveLength(12);
+		expect(order.slice(0, 3)).toEqual(["n1", "n1", "n1"]);
+		expect(order.slice(9)).toEqual(["n4", "n4", "n4"]);
+		expect(new Set(order.slice(3, 9))).toEqual(new Set(["n2", "n3"]));
 		expect(
 			dependencyLevels(result.graph.nodes).map((level) => level.map((node) => node.id)),
 		).toEqual([["n1"], ["n2", "n3"], ["n4"]]);
@@ -930,7 +988,8 @@ describe("runThink concurrency", () => {
 });
 
 describe("runThink onEvent", () => {
-	const fillFor = async (_system: string, user: string): Promise<string> => {
+	const fillFor = async (system: string, user: string): Promise<string> => {
+		if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 		if (!user.includes("current_node")) return graphJson(6);
 		if (user.includes('current_node id="n3"')) throw new Error("node boom");
 		return fillXml("c");
@@ -964,7 +1023,8 @@ describe("runThink onEvent", () => {
 
 	test("graph nodes carry dependsOn; every done event carries the node's step titles, fallback included", async () => {
 		const events: Array<Record<string, unknown>> = [];
-		const complete = async (_system: string, user: string): Promise<string> => {
+		const complete = async (system: string, user: string): Promise<string> => {
+			if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 			if (!user.includes("current_node")) return graphJson(6);
 			if (user.includes('current_node id="n2"')) throw new Error("node boom");
 			return "<node><rationale>1. read it 2. write it 3. check it 4. fix it 5. ship it</rationale><conclusion>c</conclusion></node>";
@@ -1008,16 +1068,24 @@ describe("runThink onEvent", () => {
 	test("reports which think stages fell back: graph, failed fills, empty fills", async () => {
 		const healthy = await runThink({
 			uplift,
-			complete: async (_system, user) =>
-				user.includes("current_node") ? fillXml("c") : graphJson(6),
+			complete: async (system, user) =>
+				system === TOT_SELECTOR_SYSTEM_PROMPT
+					? SELECTOR_REPLY
+					: user.includes("current_node")
+						? fillXml("c")
+						: graphJson(6),
 		});
 		expect(healthy.degraded).toEqual({ graph: false, fills: [] });
 
 		const badGraph = await runThink({
 			uplift,
 			...seams,
-			complete: async (_system, user) =>
-				user.includes("current_node") ? fillXml("c") : "not json at all",
+			complete: async (system, user) =>
+				system === TOT_SELECTOR_SYSTEM_PROMPT
+					? SELECTOR_REPLY
+					: user.includes("current_node")
+						? fillXml("c")
+						: "not json at all",
 		});
 		expect(badGraph.graph.nodes).toHaveLength(6);
 		expect(badGraph.degraded.graph).toBe(true);
@@ -1025,7 +1093,8 @@ describe("runThink onEvent", () => {
 		const badFill = await runThink({
 			uplift,
 			...seams,
-			complete: async (_system, user) => {
+			complete: async (system, user) => {
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (!user.includes("current_node")) return graphJson(6);
 				if (user.includes('current_node id="n2"')) throw new Error("node boom");
 				if (user.includes('current_node id="n4"')) return "";
@@ -1033,5 +1102,144 @@ describe("runThink onEvent", () => {
 			},
 		});
 		expect(badFill.degraded).toMatchObject({ graph: false, fills: ["n2", "n4"] });
+	});
+});
+
+describe("runThink per-node ToT", () => {
+	test("the selector's choice becomes the node fill; every branch is kept in lens order", async () => {
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		const node = result.graph.nodes[0]!;
+		expect(node.conclusion).toBe("done n1 robust");
+		expect(node.branches?.map((branch) => branch.conclusion)).toEqual([
+			"done n1 direct",
+			"done n1 robust",
+			"done n1 complete",
+		]);
+		expect(node.selectedBranch).toBe(1);
+		expect(result.degraded).toEqual({ graph: false, fills: [] });
+	});
+
+	test("one branch rejecting with a provider error still fills the node from the two survivors", async () => {
+		let n1SelectorCalls = 0;
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) {
+					if (nodeId(user) === "n1") n1SelectorCalls++;
+					return SELECTOR_REPLY;
+				}
+				if (nodeId(user) === "n1" && lensOf(user) === "robust") {
+					throw Object.assign(new Error("provider down"), { status: 503 });
+				}
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		const node = result.graph.nodes[0]!;
+		expect(node.degraded).toBeUndefined();
+		expect(node.branches?.map((branch) => branch.conclusion)).toEqual([
+			"done n1 direct",
+			"done n1 complete",
+		]);
+		expect(n1SelectorCalls).toBe(1);
+		// Candidate 2 of the presented survivors is the complete branch.
+		expect(node.selectedBranch).toBe(1);
+		expect(node.conclusion).toBe("done n1 complete");
+		expect(result.degraded).toEqual({ graph: false, fills: [] });
+	});
+
+	test("a single surviving branch is selected with no selector call", async () => {
+		let n1SelectorCalls = 0;
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) {
+					if (nodeId(user) === "n1") n1SelectorCalls++;
+					return SELECTOR_REPLY;
+				}
+				if (nodeId(user) === "n1" && lensOf(user) !== "complete") {
+					throw new Error("branch down");
+				}
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		const node = result.graph.nodes[0]!;
+		expect(node.degraded).toBeUndefined();
+		expect(node.branches?.map((branch) => branch.conclusion)).toEqual(["done n1 complete"]);
+		expect(node.selectedBranch).toBe(0);
+		expect(node.conclusion).toBe("done n1 complete");
+		expect(n1SelectorCalls).toBe(0);
+		expect(result.degraded).toEqual({ graph: false, fills: [] });
+	});
+
+	test("a selector that never returns a selection degrades the node after the fill retries", async () => {
+		let selectorCalls = 0;
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) {
+					selectorCalls++;
+					return "the second one, probably";
+				}
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		expect(result.degraded.fills).toEqual(["n1", "n2", "n3", "n4", "n5", "n6"]);
+		// One selector call per fill attempt: 1 + 2 retries for each of the 6 nodes; nothing filled, so no repair.
+		expect(selectorCalls).toBe(18);
+		for (const node of result.graph.nodes) {
+			expect(node.degraded).toBe(true);
+			expect(node.branches).toBeUndefined();
+			expect(node.selectedBranch).toBeUndefined();
+		}
+	});
+
+	test("an abort in one branch rejects the tree without waiting for hanging sibling branches", async () => {
+		const abort = new Error("Aborted");
+		abort.name = "AbortError";
+		let selectorCalls = 0;
+		const hanging: Array<{ promise: Promise<string>; resolve: (value: string) => void }> = [];
+		const run = runThink({
+			uplift,
+			...seams,
+			complete: (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return Promise.resolve(graphJson(6));
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) {
+					selectorCalls++;
+					return Promise.resolve(SELECTOR_REPLY);
+				}
+				if (nodeId(user) === "n1" && lensOf(user) === "direct") return Promise.reject(abort);
+				if (nodeId(user) === "n1") {
+					const gate = Promise.withResolvers<string>();
+					hanging.push(gate);
+					return gate.promise;
+				}
+				return Promise.resolve(fillXml(`done ${nodeId(user)} ${lensOf(user)}`));
+			},
+		});
+		let error: unknown;
+		try {
+			// Completing at all is the proof: the hanging branches never settle until released below.
+			error = await rejection(run);
+		} finally {
+			for (const gate of hanging) gate.resolve(fillXml("released"));
+			await Promise.allSettled(hanging.map((gate) => gate.promise));
+		}
+		expect(error).toBe(abort);
+		expect(hanging).toHaveLength(2);
+		expect(selectorCalls).toBe(0);
 	});
 });

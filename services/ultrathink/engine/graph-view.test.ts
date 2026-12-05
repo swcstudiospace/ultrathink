@@ -533,7 +533,7 @@ describe("renderGraphBlock", () => {
 		const built = view(SMALL);
 		const text = renderGraphBlock(built);
 		const [heading, instruction, tree, mermaid] = text.split("\n\n");
-		expect(heading).toBe("## Graph of Thought x Chain of Thought");
+		expect(heading).toBe("## Graph of Thought x Tree of Thought");
 		expect(instruction).toBe(
 			"Show the user the wave tree below first, unchanged, in a code block. If your interface renders Mermaid, also show the diagram after it as a mermaid code block.",
 		);

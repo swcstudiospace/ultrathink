@@ -72,7 +72,8 @@ import { defaultRecallSettings, type RecallSettings } from "../recall/config.ts"
 import { FlightThrottle } from "../resilience/throttle.ts";
 import { runThink, type RunThinkOptions } from "../think/pipeline.ts";
 import { instantThink } from "../think/test.helpers.ts";
-import type { ThoughtGraph } from "../think/types.ts";
+import { TOT_BRANCHES, type ThoughtGraph } from "../think/types.ts";
+import { TOT_BRANCH_SYSTEM_PROMPT, TOT_SELECTOR_SYSTEM_PROMPT } from "../think/prompts.ts";
 
 function tempStateDir(): { dir: string; cleanup: () => void } {
 	const dir = mkdtempSync(join(tmpdir(), "ultrathink-hook-"));
@@ -82,12 +83,14 @@ function tempStateDir(): { dir: string; cleanup: () => void } {
 	};
 }
 
-/** Dispatches by payload content so one fake handles uplift, graph, CoT, and clarify calls correctly. */
+/** Dispatches by payload content so one fake handles uplift, graph, ToT branch/selector, and clarify calls correctly. */
 function smartComplete(): (system: string, user: string) => Promise<string> {
-	return async (_system, user) => {
+	return async (system, user) => {
+		if (system === TOT_SELECTOR_SYSTEM_PROMPT)
+			return "<selection><selected>1</selected><reason>fake</reason></selection>";
 		if (user.includes("<user_request>")) return UPLIFT("add a widget");
 		if (user.startsWith("<spec>")) return JSON.stringify({ questions: [] });
-		if (user.includes("current_node")) {
+		if (system === TOT_BRANCH_SYSTEM_PROMPT || user.includes("current_node")) {
 			const id = user.match(/current_node id="([^"]+)"/)?.[1] ?? "n?";
 			const steps = Array.from({ length: 5 }, (_, i) => `${i + 1}. ${id} step ${i + 1}`).join(" ");
 			return `<node><rationale>${steps}</rationale><conclusion>c ${id}</conclusion></node>`;
@@ -3621,14 +3624,16 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 	/** Hook stage of each completer call, in run order: the graph and its node fills are one stage. */
 	const STAGE = { uplift: 0, graph: 1, fill: 1, clarify: 2 } as const;
 	type Phase = keyof typeof STAGE;
-	const phaseOf = (user: string): Phase =>
-		user.includes("<user_request>")
-			? "uplift"
-			: user.startsWith("<spec>")
-				? "clarify"
-				: user.includes("current_node")
-					? "fill"
-					: "graph";
+	const phaseOf = (user: string, system?: string): Phase =>
+		system === TOT_BRANCH_SYSTEM_PROMPT || system === TOT_SELECTOR_SYSTEM_PROMPT
+			? "fill"
+			: user.includes("<user_request>")
+				? "uplift"
+				: user.startsWith("<spec>")
+					? "clarify"
+					: user.includes("current_node")
+						? "fill"
+						: "graph";
 	const noneKnowledge: KnowledgeResult = {
 		lookup: { outcome: "none", docs: [], chars: 0, ms: 1 },
 		digest: "",
@@ -3649,7 +3654,7 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 			modelResolution: RESOLUTION,
 			progress: (event) => events.push(event),
 			complete: async (system, user) => {
-				const phase = phaseOf(user);
+				const phase = phaseOf(user, system);
 				phases.push(phase);
 				// true: the provider honours the abort; false: it ignores it and answers anyway.
 				if (onPhase?.(phase, controller) === true) throw new DOMException("aborted", "AbortError");
@@ -3759,18 +3764,23 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 				() => ({}),
 				(phase) => phase === at,
 			);
+			// smartComplete's graph is graphJson(6); every node fills with TOT_BRANCHES branch calls plus one
+			// selector call, each recorded as a "fill".
+			const nodeCount = 6;
 			const phases: Phase[] = [
 				"uplift",
 				"graph",
-				"fill",
-				"fill",
-				"fill",
-				"fill",
-				"fill",
-				"fill",
+				...Array.from({ length: nodeCount * (TOT_BRANCHES + 1) }, () => "fill" as const),
 				"clarify",
 			];
-			expect(run.phases).toEqual(phases.slice(0, phases.indexOf(at) + 1));
+			// A fill abort lands in the first node's tree, whose branches all start and abort together: the run
+			// stops after those branch calls, with no selector, no later node and no clarify. Any other stage
+			// stops at its first (for clarify, its only) call.
+			const expected: Phase[] =
+				at === "fill"
+					? ["uplift", "graph", ...Array.from({ length: TOT_BRANCHES }, () => "fill" as const)]
+					: phases.slice(0, phases.indexOf(at) + 1);
+			expect(run.phases).toEqual(expected);
 			expect(run).toMatchObject({ name: "AbortError", aborted: false, tracked: 0, written: false });
 			expect(
 				run.events.some(
@@ -3874,7 +3884,7 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 				modelResolution: RESOLUTION,
 				progress: (event) => events.push(event),
 				complete: async (system, user, signal) => {
-					const phase = phaseOf(user);
+					const phase = phaseOf(user, system);
 					const id = user.match(/current_node id="([^"]+)"/)?.[1];
 					calls.push(id ?? phase);
 					if (phase === "graph") {
@@ -3889,7 +3899,9 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 							})),
 						});
 					}
-					if (id === "n1") return first.promise;
+					// Only n1's first branch hangs; its other branches succeed and free their throttle slots, so
+					// the sibling fill n2 starts (its remaining branches queue in the throttle behind it).
+					if (id === "n1" && user.includes('<branch index="1"')) return first.promise;
 					if (id === "n2") {
 						siblingSignal = signal;
 						if (honours)
@@ -3924,7 +3936,14 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 				expect(caught instanceof Error ? caught.name : caught).toBe("AbortError");
 				expect(controller.signal.aborted).toBe(false);
 				expect(siblingSignal?.aborted).toBe(true);
-				expect(calls).toEqual(["uplift", "graph", "n1", "n2"]);
+				// All of n1's branch calls started, then the sibling's first branch; no selector for either
+				// tree and no queued fill (n3 on) ever did.
+				expect(calls).toEqual([
+					"uplift",
+					"graph",
+					...Array.from({ length: TOT_BRANCHES }, () => "n1"),
+					"n2",
+				]);
 				expect(events.some((event) => event.type === "node" && event.phase === "done")).toBe(false);
 				expect(events.at(-1)).toEqual(ENDED);
 				expect(tracked).toBe(0);
@@ -4051,7 +4070,7 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 		const { deps, cleanup } = baseDeps({
 			signal: controller.signal,
 			complete: async (system, user, signal) => {
-				seen[phaseOf(user)] = signal;
+				seen[phaseOf(user, system)] = signal;
 				return complete(system, user);
 			},
 			brief: async ({ signal }) => {
@@ -4102,7 +4121,7 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 			modelResolution: RESOLUTION,
 			clarify: async () => ({ items: [] }),
 			complete: async (system, user, signal) => {
-				if (phaseOf(user) !== "graph") return complete(system, user);
+				if (phaseOf(user, system) !== "graph") return complete(system, user);
 				graphStarted.resolve();
 				// The graph call outlives the budget and honours its signal.
 				return new Promise<string>((_resolve, reject) =>
@@ -4141,7 +4160,7 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 				signal: controller.signal,
 				timers: manual.timers,
 				complete: async (system, user, signal) => {
-					const phase = phaseOf(user);
+					const phase = phaseOf(user, system);
 					phases.push(phase);
 					if (phase !== at) return complete(system, user);
 					reached.resolve();
@@ -4431,6 +4450,8 @@ describe("honest degradation (98-04)", () => {
 		const { deps, cleanup } = baseDeps({
 			complete: async (system, user) => {
 				const graphCall =
+					system !== TOT_BRANCH_SYSTEM_PROMPT &&
+					system !== TOT_SELECTOR_SYSTEM_PROMPT &&
 					!user.includes("<user_request>") &&
 					!user.startsWith("<spec>") &&
 					!user.includes("current_node");
@@ -4465,6 +4486,8 @@ describe("honest degradation (98-04)", () => {
 		const { deps, cleanup } = baseDeps({
 			complete: async (system, user) => {
 				const graphCall =
+					system !== TOT_BRANCH_SYSTEM_PROMPT &&
+					system !== TOT_SELECTOR_SYSTEM_PROMPT &&
 					!user.includes("<user_request>") &&
 					!user.startsWith("<spec>") &&
 					!user.includes("current_node");

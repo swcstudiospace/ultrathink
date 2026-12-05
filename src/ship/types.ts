@@ -33,12 +33,14 @@ export interface ShipConfig {
 	 */
 	judge: JudgeMode;
 	/**
-	 * Which reviewer the ship review step uses. "greptile": the Greptile review (MCP or CLI, today's behavior).
-	 * "claude": a headless `claude -p` review of the PR diff (see claude-review.ts). "muse": a headless Muse
-	 * review of the PR diff via the Muse subscription transport (see muse-review.ts + review/muse-ember.ts).
-	 * "coderabbit": CodeRabbit's native verdict from its open PR review threads (see coderabbit-review.ts); it has
-	 * no 0..5 score. "none": no review runs; stepReview records an explicit ReviewWaiver for the head instead of a
-	 * fabricated completed round, and the merge gate accepts only that waiver.
+	 * Which reviewer the ship review step uses. "greptile": the Greptile review (MCP or CLI, today's behavior;
+	 * deprecated once the App gate is promoted). "claude": a headless `claude -p` review of the PR diff (see
+	 * claude-review.ts). "muse": a headless Muse review of the PR diff via the Muse subscription transport
+	 * (see muse-review.ts + review/muse-ember.ts). "coderabbit": CodeRabbit's native verdict from its open PR
+	 * review threads (see coderabbit-review.ts); it has no 0..5 score. "app": the GitHub App's canonical
+	 * confidence-score artifact for this head (see app-review.ts); ship scores nothing itself. "none": no review
+	 * runs; stepReview records an explicit ReviewWaiver for the head instead of a fabricated completed round,
+	 * and the merge gate accepts only that waiver.
 	 */
 	reviewer: Reviewer;
 	/**
@@ -52,9 +54,16 @@ export interface ShipConfig {
 export type JudgeMode = "gate" | "advisory";
 
 /** Every reviewer `ship.reviewer` may name. */
-export type Reviewer = "greptile" | "claude" | "muse" | "coderabbit" | "none";
+export type Reviewer = "greptile" | "claude" | "muse" | "coderabbit" | "app" | "none";
 
-export const REVIEWERS: readonly Reviewer[] = ["greptile", "claude", "muse", "coderabbit", "none"];
+export const REVIEWERS: readonly Reviewer[] = [
+	"greptile",
+	"claude",
+	"muse",
+	"coderabbit",
+	"app",
+	"none",
+];
 
 export const JUDGE_MODES: readonly JudgeMode[] = ["gate", "advisory"];
 
