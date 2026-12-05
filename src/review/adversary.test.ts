@@ -48,10 +48,7 @@ describe("buildAdversaryPrompt", () => {
 	});
 
 	test("the full prompt is system then fenced user", () => {
-		const full = buildAdversaryPrompt(
-			{ id: "F1", claim: "claim text", tier: "minor" },
-			"n",
-		);
+		const full = buildAdversaryPrompt({ id: "F1", claim: "claim text", tier: "minor" }, "n");
 		expect(full.startsWith(buildAdversarySystemPrompt())).toBe(true);
 		expect(full).toContain("claim text");
 	});
@@ -118,16 +115,14 @@ describe("runAdversary", () => {
 
 	test("a transport failure throws, never reports survived", async () => {
 		const { completer } = fakeCompleter(new Error("claude offline"));
-		await expect(runAdversary({ ...FINDING, completer })).rejects.toBeInstanceOf(
-			AdversaryError,
-		);
+		await expect(runAdversary({ ...FINDING, completer })).rejects.toBeInstanceOf(AdversaryError);
 	});
 
 	test("an empty claim throws before any transport call", async () => {
 		const { completer, calls } = fakeCompleter('{"verdict":"survived","refutationLog":["x"]}');
-		await expect(
-			runAdversary({ ...FINDING, claim: "  ", completer }),
-		).rejects.toBeInstanceOf(AdversaryError);
+		await expect(runAdversary({ ...FINDING, claim: "  ", completer })).rejects.toBeInstanceOf(
+			AdversaryError,
+		);
 		expect(calls).toHaveLength(0);
 	});
 });

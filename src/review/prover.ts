@@ -156,7 +156,9 @@ export function createPinnedRunner(): ProverRunner {
 		let stderr = "";
 		let capped = false;
 		const timer = setTimeout(() => child.kill("SIGKILL"), opts.timeoutMs);
-		const onAbort = (): void => { child.kill("SIGKILL"); };
+		const onAbort = (): void => {
+			child.kill("SIGKILL");
+		};
 		opts.signal?.addEventListener("abort", onAbort, { once: true });
 		child.stdout.on("data", (chunk: Buffer) => {
 			if (!capped) {
@@ -290,7 +292,9 @@ export async function runGauntlet(
 	const startedAt = now();
 	const ordered = findings
 		.map((finding, index) => ({ finding, index }))
-		.sort((a, b) => TIER_PRIORITY[a.finding.tier] - TIER_PRIORITY[b.finding.tier] || a.index - b.index);
+		.sort(
+			(a, b) => TIER_PRIORITY[a.finding.tier] - TIER_PRIORITY[b.finding.tier] || a.index - b.index,
+		);
 
 	let adversaryCalls = 0;
 	let diffSliceBytes = 0;
@@ -400,8 +404,7 @@ export async function runGauntlet(
 	const count = (status: GauntletStatus): number =>
 		gauntleted.filter((f) => f.status === status).length;
 	const nonRefuted = gauntleted.filter((f) => f.status !== "refuted");
-	const score =
-		nonRefuted.length === 0 ? 100 : Math.min(...nonRefuted.map((f) => f.score));
+	const score = nonRefuted.length === 0 ? 100 : Math.min(...nonRefuted.map((f) => f.score));
 	const coverage: GauntletCoverage = {
 		total: gauntleted.length,
 		proven: count("proven"),
@@ -473,8 +476,7 @@ export function formatGauntletSummary(result: GauntletResult): string {
 		lines.push(`Coverage degraded: ${result.coverage.degradedReason}`);
 	}
 	for (const finding of result.findings) {
-		const detail =
-			finding.reason !== undefined ? ` — ${finding.reason.split("\n")[0]}` : "";
+		const detail = finding.reason !== undefined ? ` — ${finding.reason.split("\n")[0]}` : "";
 		lines.push(
 			`- [${finding.status}] ${finding.id} (${finding.tier}, score ${finding.score})${detail}`,
 		);

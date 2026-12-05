@@ -170,10 +170,34 @@ describe("runGauntlet", () => {
 		const { completer } = fakeCompleter();
 		const { runner } = fakeRunner();
 		const findings: GauntletFinding[] = [
-			{ id: "B1", claim: "solid blocker", tier: "blocker", score: 90, witness: { kind: "test", file: "passing.test.ts" } },
-			{ id: "M1", claim: "solid minor", tier: "minor", score: 70, witness: { kind: "test", file: "passing.test.ts" } },
-			{ id: "A1", claim: "solid advisory", tier: "advisory", score: 50, witness: { kind: "test", file: "passing.test.ts" } },
-			{ id: "S1", claim: "solid speculative", tier: "speculative", score: 30, witness: { kind: "test", file: "passing.test.ts" } },
+			{
+				id: "B1",
+				claim: "solid blocker",
+				tier: "blocker",
+				score: 90,
+				witness: { kind: "test", file: "passing.test.ts" },
+			},
+			{
+				id: "M1",
+				claim: "solid minor",
+				tier: "minor",
+				score: 70,
+				witness: { kind: "test", file: "passing.test.ts" },
+			},
+			{
+				id: "A1",
+				claim: "solid advisory",
+				tier: "advisory",
+				score: 50,
+				witness: { kind: "test", file: "passing.test.ts" },
+			},
+			{
+				id: "S1",
+				claim: "solid speculative",
+				tier: "speculative",
+				score: 30,
+				witness: { kind: "test", file: "passing.test.ts" },
+			},
 		];
 		const result = await runGauntlet(findings, {
 			completer,
@@ -206,7 +230,15 @@ describe("runGauntlet", () => {
 		};
 		const { runner } = fakeRunner();
 		const result = await runGauntlet(
-			[{ id: "F1", claim: "anything", tier: "blocker", score: 90, witness: { kind: "test", file: "passing.test.ts" } }],
+			[
+				{
+					id: "F1",
+					claim: "anything",
+					tier: "blocker",
+					score: 90,
+					witness: { kind: "test", file: "passing.test.ts" },
+				},
+			],
 			{ completer, cwd: CWD, runner },
 		);
 		expect(result.findings[0]?.status).toBe("unproven");

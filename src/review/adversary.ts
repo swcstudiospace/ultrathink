@@ -103,11 +103,9 @@ export function buildAdversarySystemPrompt(): string {
 /** The claim between nonce delimiter lines; a `<<<UNTRUSTED_FINDING_CLAIM_` inside the claim is escaped so it cannot close the fence early. */
 export function fenceAdversaryClaim(claim: string, nonce: string): string {
 	const escaped = claim.replaceAll(`<<<${CLAIM_FENCE}_`, `< <${CLAIM_FENCE}_`);
-	return [
-		`<<<${CLAIM_FENCE}_BEGIN_${nonce}>>>`,
-		escaped,
-		`<<<${CLAIM_FENCE}_END_${nonce}>>>`,
-	].join("\n");
+	return [`<<<${CLAIM_FENCE}_BEGIN_${nonce}>>>`, escaped, `<<<${CLAIM_FENCE}_END_${nonce}>>>`].join(
+		"\n",
+	);
 }
 
 /** A fresh nonce for one call's claim fence. */
@@ -163,7 +161,10 @@ export function parseAdversaryReply(raw: string): ParsedAdversaryReply {
 		if (typeof record.counterexample !== "string" || record.counterexample.trim().length === 0) {
 			return { ok: false, error: "refuted requires a non-empty counterexample" };
 		}
-		return { ok: true, verdict: { verdict: "refuted", counterexample: record.counterexample.trim() } };
+		return {
+			ok: true,
+			verdict: { verdict: "refuted", counterexample: record.counterexample.trim() },
+		};
 	}
 	if (record.verdict === "survived") {
 		if (!Array.isArray(record.refutationLog)) {
