@@ -102,7 +102,7 @@ const MAX_DOC_FETCH_CONCURRENCY = 4;
 
 /**
  * The local KB dir: `--dir` flag > `ULTRATHINK_KB_DIR` > `knowledgeDir` (the merged
- * config's `hitl.knowledgeDir`, passed in by the caller — this module never reads
+ * config's `hitl.knowledgeDir`, passed in by the caller - this module never reads
  * config files) > `<cwd>/.ultrathink/kb`. Empty/whitespace values fall through to
  * the next tier, matching the knowledge reader; relative values resolve against `cwd`.
  */
@@ -350,7 +350,7 @@ async function mapBounded<T, R>(
  * the path (basename without `.md`, `-`/`_` as spaces) so no line routes on nothing.
  */
 function renderIndex(repo: string, entries: CatalogEntry[]): string {
-	const lines = [`# Knowledge Base — ${repo}`, ""];
+	const lines = [`# Knowledge Base - ${repo}`, ""];
 	for (const entry of entries) {
 		const derived =
 			entry.localPath.split("/").pop()?.replace(/\.md$/, "").replace(/[-_]+/g, " ").trim() ?? "";
@@ -460,7 +460,7 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 		});
 
 		// Idempotent fast path: the existing tree already equals the freshly generated
-		// one — same state identity (builtAt excluded: it legitimately differs per build,
+		// one - same state identity (builtAt excluded: it legitimately differs per build,
 		// and the existing state file stays untouched), same doc bytes, same index.md
 		// bytes. Comparing the index too lets format upgrades self-heal on a re-sync.
 		const indexContent = renderIndex(deps.repo, entries);

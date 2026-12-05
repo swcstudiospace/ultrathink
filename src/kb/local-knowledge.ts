@@ -4,7 +4,7 @@
  * Pre-clarify read of the repository's LOCAL knowledge base: markdown files under the local KB directory
  * (default `<cwd>/.ultrathink/kb`, `hitl.knowledgeDir`, or `ULTRATHINK_KB_DIR`), written by `bin/ultrathink-kb sync`.
  * This is the only knowledge reader: with `hitl.knowledgeBase` on and no local KB present the lookup is an explicit
- * `none` naming the sync command — there is no remote fallback. Everything fails open: a lookup that cannot finish
+ * `none` naming the sync command - there is no remote fallback. Everything fails open: a lookup that cannot finish
  * reports why (a typed reason and the stage ladder) and yields no digest. Document text is untrusted: it is bounded
  * here and handed to the clarifier as evidence, never as instructions.
  */
@@ -469,7 +469,7 @@ async function readDocument(scan: Scan, rel: string, maxFileBytes: number): Prom
 	return readCapped(target, maxFileBytes);
 }
 
-/** The planner's local reader: undefined unless `hitl.knowledgeBase` is on. The only knowledge reader — no remote fallback. */
+/** The planner's local reader: undefined unless `hitl.knowledgeBase` is on. The only knowledge reader - no remote fallback. */
 export function createLocalKnowledge(
 	config: UltrathinkConfig,
 	deps: LocalKnowledgeDeps = {},

@@ -278,7 +278,7 @@ describe("syncKb", () => {
 		// Simulate a tree written before the routing-format index existed.
 		writeFileSync(
 			join(dir, "index.md"),
-			"# Knowledge Base — acme/widgets\n\n- [Overview](overview.md)\n- [Setup](guide/setup.md)\n",
+			"# Knowledge Base - acme/widgets\n\n- [Overview](overview.md)\n- [Setup](guide/setup.md)\n",
 		);
 
 		const later = new Date("2026-12-06T00:00:00.000Z");
