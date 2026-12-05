@@ -16,9 +16,9 @@
 import { hasSecretShape, redactSecrets } from "../redact.ts";
 import { listFabrics, type FabricManifest } from "./fabric.ts";
 
-export type ProofLevel = "fake" | "recorded";
+type ProofLevel = "fake" | "recorded";
 
-export interface AdapterResult {
+interface AdapterResult {
 	readonly ok: boolean;
 	readonly error?: { readonly category: string; readonly message: string };
 }
@@ -31,13 +31,13 @@ export interface FabricAdapter {
 	invoke(command: string, input: unknown, correlationId: string): Promise<AdapterResult>;
 }
 
-export interface ConformanceCheck {
+interface ConformanceCheck {
 	readonly name: string;
 	readonly pass: boolean;
 	readonly detail: string;
 }
 
-export interface FabricConformance {
+interface FabricConformance {
 	readonly fabric: string;
 	readonly mode: ProofLevel;
 	readonly checks: readonly ConformanceCheck[];

@@ -139,7 +139,7 @@ export function validateFabricManifests(manifests: readonly FabricManifest[]): v
 
 validateFabricManifests(FABRICS);
 
-export const FABRICS_BY_ID: ReadonlyMap<string, FabricManifest> = new Map(
+const FABRICS_BY_ID: ReadonlyMap<string, FabricManifest> = new Map(
 	FABRICS.map((m) => [m.id, m]),
 );
 

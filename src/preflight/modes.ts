@@ -15,7 +15,7 @@
  */
 import { getFabric, type FabricManifest } from "./fabric.ts";
 
-export const ADAPTER_MODES = ["sandbox", "recorded", "live", "null"] as const;
+const ADAPTER_MODES = ["sandbox", "recorded", "live", "null"] as const;
 export type AdapterMode = (typeof ADAPTER_MODES)[number];
 
 export const DEFAULT_ADAPTER_MODE: AdapterMode = "sandbox";
@@ -27,7 +27,7 @@ export function isAdapterMode(value: string): value is AdapterMode {
 	return (ADAPTER_MODES as readonly string[]).includes(value);
 }
 
-export type LiveGate = "env" | "allowlist";
+type LiveGate = "env" | "allowlist";
 
 export type ModeDecision =
 	| { ok: true; mode: AdapterMode; live: boolean }
