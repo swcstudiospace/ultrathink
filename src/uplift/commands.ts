@@ -47,6 +47,7 @@ import { THINK_ENGINES, type ThinkEngine } from "../think/types.ts";
 import { resolveStateDir } from "../host/paths.ts";
 import { hindsightStatusLine } from "../hindsight/settings.ts";
 import { runHindsightCommand } from "../hindsight/cli.ts";
+import { runKbBuild, type KbBuildDeps } from "../kb/build.ts";
 import { hasUsableCredential } from "../mcp/client.ts";
 import { storePath } from "../mcp/store.ts";
 import { runRagflowCommand } from "../ragflow/cli.ts";
@@ -724,6 +725,24 @@ export async function runGrokCommand(
 		};
 	}
 }
+/**
+ * `ultrathink kb [build] [--repo owner/name] [--out dir]`. Thin service wrapper over `runKbBuild`: passes `cwd`
+ * through (plus test fakes) so `bin/ultrathink kb` shares one entry point. Never throws: usage errors are exit 2,
+ * build failures are exit 1, and an unexpected throw becomes exit 1 with no secrets.
+ */
+export async function runKbCommand(
+	argv: readonly string[],
+	deps: KbBuildDeps = {},
+): Promise<{ code: number; text: string }> {
+	try {
+		return await runKbBuild(argv, deps);
+	} catch (error) {
+		return {
+			code: 1,
+			text: `kb build failed: ${redactSecrets(error instanceof Error ? error.message : String(error))}`,
+		};
+	}
+}
 
 /** `ULTRATHINK_PRUNE_NOW_MS`: a fixed epoch-ms clock for `prune` (tests); unset or not an integer means the wall clock. */
 /**
@@ -787,7 +806,7 @@ function pruneClock(env: Record<string, string | undefined>): (() => number) | u
 }
 
 // `bin/ultrathink <verb> [args…]`: the host state dir comes from ULTRATHINK_HOST, else the detected host.
-// `install`, `decisions`, `hindsight`, `ragflow`, `teach`, `doctor`, `stack`, `prune`, `review` and `grok login|check` bypass runControl, which lower-cases its args (probe takes a file path; login takes a directory; check takes a model id) and returns no exit code.
+// `install`, `decisions`, `hindsight`, `ragflow`, `teach`, `doctor`, `stack`, `prune`, `review`, `kb` and `grok login|check` bypass runControl, which lower-cases its args (probe takes a file path; login takes a directory; check takes a model id) and returns no exit code.
 if (import.meta.main) {
 	const argv = process.argv.slice(2);
 	// `--pstack-required` is the CLI alias for ULTRATHINK_PSTACK_STRICT=1 (OQ1):
@@ -820,9 +839,11 @@ if (import.meta.main) {
 											}).then(({ output, exitCode }) => ({ code: exitCode, text: output }))
 										: service === "review"
 											? runReviewCommand(argv.slice(1), { cwd: process.cwd() })
-											: service === "grok" && isGrokLaneVerb(argv[1])
-												? runGrokCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
-												: undefined;
+											: service === "kb"
+												? runKbCommand(argv.slice(1), { cwd: process.cwd() })
+												: service === "grok" && isGrokLaneVerb(argv[1])
+													? runGrokCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
+													: undefined;
 	if (command) {
 		command.then(({ code, text }) => {
 			process.stdout.write(`${text}\n`, () => process.exit(code));

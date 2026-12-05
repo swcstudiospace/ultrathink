@@ -777,7 +777,7 @@ export function createKnowledgeReader(opts: {
 	};
 }
 
-/** The planner's reader: undefined unless `hitl.knowledgeBase` is on. Organization is `ship.greptileOrganization`. */
+/** The planner's Greptile reader: undefined unless `hitl.knowledgeBase` is on. Organization is `ship.greptileOrganization`. The hook tries the local store first (`createLocalKnowledge`); this stays as the fallback when nothing is stored locally. */
 export function createGreptileKnowledge(
 	config: UltrathinkConfig,
 	deps: { storePath?: string; fetch?: typeof fetch; now?: () => number } = {},

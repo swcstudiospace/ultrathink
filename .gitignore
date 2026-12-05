@@ -22,3 +22,10 @@ ultrathink.env
 *.env
 deploy/docker/compose.yml
 .ultrathink/reviews/
+kb/**/bin/
+kb/**/obj/
+kb/**/*.db-shm
+kb/**/*.db-wal
+kb/**/node_modules/
+kb/**/TestResults/
+kb/**/.vs/

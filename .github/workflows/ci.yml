@@ -161,7 +161,9 @@ jobs:
           rsync --version | head -n 1
 
       - name: Test
-        run: bun test
+        # Routed through the package script so CI and local `npm test` share one
+        # definition (the script keeps the vendored kb/ tree out of the suite).
+        run: bun run test
         env:
           ULTRATHINK_SMOKE_SERVICE: "1"
 
