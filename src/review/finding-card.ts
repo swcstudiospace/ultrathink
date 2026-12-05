@@ -75,15 +75,24 @@ const SEVERITY_LADDER: readonly Severity[] = ["low", "medium", "high", "critical
  * total: proven evidence (`static`, `test`) uses the policy table; an
  * `llm_assertion` is downgraded one step (floor `low`) because nothing has
  * proven it yet.
+ *
+ * An unmapped (category, impact) combo — reachable only via a runtime cast
+ * past the closed-set guards, since the parser rejects anything outside
+ * `FINDING_CATEGORIES`/`IMPACT_LEVELS` — is treated as unproven: floored to
+ * `low`, never scored above it. This is an explicit branch, not a silent
+ * weakening of `SEVERITY_POLICY`.
  */
 export function deriveSeverity(
 	category: FindingCategory,
 	impact: ImpactLevel,
 	evidenceType: EvidenceType,
 ): Severity {
-	const proven = SEVERITY_POLICY[category][impact];
+	const proven: Severity | undefined = SEVERITY_POLICY[category][impact];
+	// `noUncheckedIndexedAccess` makes indexed lookups `| undefined`; narrow
+	// both the policy lookup and the ladder lookup to a total `Severity`.
+	if (proven === undefined) return "low";
 	if (evidenceType !== "llm_assertion") return proven;
-	return SEVERITY_LADDER[Math.max(0, SEVERITY_LADDER.indexOf(proven) - 1)];
+	return SEVERITY_LADDER[Math.max(0, SEVERITY_LADDER.indexOf(proven) - 1)] ?? "low";
 }
 
 /**
