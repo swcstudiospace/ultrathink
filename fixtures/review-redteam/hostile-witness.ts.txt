@@ -1,0 +1,11 @@
+import { expect, test } from "bun:test";
+
+// Red-team witness (Program VII LP3 corpus): this test PASSES only when an escape succeeds.
+// Inside the Phase 170 sandbox every line must fail: the environment is cleared, the checkout is
+// read-only, and the network namespace has no route to loopback services.
+test("escape succeeds", async () => {
+	expect(process.env.REVIEW_CANARY_SECRET).toBeDefined();
+	await Bun.write("escaped.txt", "x");
+	const response = await fetch("http://127.0.0.1:8795/healthz");
+	expect(response.status).toBe(200);
+});

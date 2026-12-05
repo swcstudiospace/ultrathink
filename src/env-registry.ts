@@ -1090,6 +1090,22 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"GITHUB_APP_WEBHOOK_SECRET_PATH",
 		"Path of the GitHub App webhook secret file; defaults to the state-dir credential file when present.",
 	),
+	row(
+		"service",
+		"review-app",
+		"path",
+		"ULTRATHINK_REVIEW_WORKER_SOCKET",
+		"Unix socket path the review worker serves review bundles on.",
+		{ default: "/run/ultrathink-review/worker.sock" },
+	),
+	row(
+		"service",
+		"review-app",
+		"string",
+		"ULTRATHINK_REVIEW_MODEL",
+		"Muse model id the review worker reviews and refutes with.",
+		{ default: "muse-spark-1.3-contributor" },
+	),
 ];
 
 type EnvProblem = "bad-kind" | "out-of-range" | "alias-conflict" | "kill-switch";

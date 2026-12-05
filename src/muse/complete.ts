@@ -10,6 +10,12 @@
  * `--system-prompt` flag, so the system rides above the user payload in the
  * prompt file. `--provider echo` is the free local test path (it rejects
  * `--model`/`--reasoning-effort`, so the completer omits both there).
+ *
+ * The child env is an allowlist (Phase 170): only the variables the Muse login
+ * and locale need survive, so a parent `GH_TOKEN`, `META_API_KEY`, or any other
+ * credential can never ride into a model child by inheritance. `META_API_KEY`
+ * matters most - the Muse takes it over the account login, so leaking it
+ * would silently leave the subscription lane this transport exists to use.
  */
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,6 +34,35 @@ import { CHILD_PROMPT_SENTINEL } from "../uplift/skill.ts";
 import { DEFAULT_MUSE_CONFIG, type MuseEffort } from "./types.ts";
 
 type MuseProvider = "meta" | "echo";
+
+/** The only parent variables a Muse child may inherit. Everything else is dropped, credentials first. */
+const MUSE_CHILD_ENV_ALLOWLIST: Record<string, true> = {
+	HOME: true,
+	XDG_CONFIG_HOME: true,
+	XDG_CACHE_HOME: true,
+	XDG_DATA_HOME: true,
+	PATH: true,
+	TMPDIR: true,
+	LANG: true,
+	LC_ALL: true,
+	TZ: true,
+};
+
+/**
+ * The env a Muse child runs with: allowlisted parent values plus the child marker. Jev keys are
+ * dropped a second time so a future allowlist widening cannot reintroduce them by accident.
+ */
+export function buildMuseChildEnv(
+	source: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+	const env: Record<string, string | undefined> = {};
+	for (const key of Object.keys(MUSE_CHILD_ENV_ALLOWLIST)) {
+		if (source[key] !== undefined) env[key] = source[key];
+	}
+	env[CHILD_ENV] = "1";
+	dropJevKeys(env);
+	return env;
+}
 
 export interface MuseCompleteOptions {
 	bin?: string;
@@ -115,11 +150,7 @@ export async function museComplete(
 ): Promise<string> {
 	if (opts.signal?.aborted) throw abortError();
 	const bin = opts.bin?.trim() || "muse";
-	const env: Record<string, string | undefined> = {
-		...(opts.env ?? process.env),
-		[CHILD_ENV]: "1",
-	};
-	dropJevKeys(env);
+	const env = buildMuseChildEnv(opts.env ?? process.env);
 	return withCompletionReport(
 		() =>
 			withTempDir("ultrathink-muse-", async (dir) => {

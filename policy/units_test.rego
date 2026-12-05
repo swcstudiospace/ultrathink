@@ -13,6 +13,8 @@ review_file := "deploy/ultrathink-review.service"
 
 reconcile_file := "deploy/ultrathink-review-reconcile.service"
 
+worker_file := "deploy/ultrathink-review-worker.service"
+
 # The [Service] section of deploy/ultrathink-web.service as it stands today.
 hardened_service := {
 	"NoNewPrivileges": ["true"],
@@ -42,6 +44,7 @@ units_input(web, drift) := {"units": [
 	{"file": drift_file, "sections": {"Service": drift}},
 	{"file": review_file, "sections": {"Service": hardened_service}},
 	{"file": reconcile_file, "sections": {"Service": hardened_service}},
+	{"file": worker_file, "sections": {"Service": object.union(hardened_service, {"RestrictNamespaces": ["user", "mnt", "pid", "net", "ipc", "uts"]})}},
 ]}
 
 unit_summary(vs) := {[v.rule, v.file] | some v in vs; startswith(v.rule, "U-")}
