@@ -297,13 +297,13 @@ describe("env checks", () => {
 			);
 		});
 
-		test("ship and the knowledge base need Greptile; one finding names both", () => {
+		test("ship needs Greptile; the local knowledge base adds no credential need", () => {
 			userConfig({ ship: { enabled: true }, hitl: { knowledgeBase: true } });
 			const greptile = byId(checkCredentials(deps), "credentials.greptile");
 			expect(greptile).toMatchObject({
 				level: "warn",
 				title: "Greptile: no credential",
-				detail: "needed for ship and knowledge base",
+				detail: "needed for ship",
 			});
 			expect(greptile.fix).toContain("bin/ultrathink-mcp auth set-key greptile --stdin");
 			expect(greptile.fix).toContain("bin/ultrathink-mcp auth login greptile");
@@ -315,11 +315,11 @@ describe("env checks", () => {
 			});
 		});
 
-		test("the knowledge base alone needs Greptile, and ULTRATHINK_SHIP=0 drops the ship need", () => {
+		test("the local knowledge base alone needs no Greptile credential, and ULTRATHINK_SHIP=0 drops the ship need", () => {
 			userConfig({ ship: { enabled: true }, hitl: { knowledgeBase: true } });
 			setEnv({ ULTRATHINK_SHIP: "0" });
-			expect(byId(checkCredentials(deps), "credentials.greptile").detail).toBe(
-				"needed for knowledge base",
+			expect(checkCredentials(deps).map((finding) => finding.id)).not.toContain(
+				"credentials.greptile",
 			);
 		});
 

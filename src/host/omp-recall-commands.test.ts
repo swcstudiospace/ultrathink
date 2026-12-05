@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { KnowledgeLookup } from "../greptile/knowledge.ts";
+import type { KnowledgeLookup } from "../kb/local-knowledge.ts";
 import { moment } from "../test.helpers.ts";
 import { projectOf } from "../teach/mapping.ts";
 import { teachContext as realTeachContext, type TeachContextOptions } from "../teach/context.ts";
@@ -160,7 +160,7 @@ describe("/ultrathink-recall and /ultrathink-skills", () => {
 			}),
 			config: () =>
 				quietConfig((config) => {
-					// The reader is injected, so no Greptile credential or network is touched. Teachable Moments stays
+					// The reader is injected, so no local knowledge base is touched. Teachable Moments stays
 					// off, as in the test above, so the lessons source answers with its gate.
 					config.hitl.knowledgeBase = true;
 					config.recallSettings.recall.enabled = true;
@@ -213,7 +213,7 @@ describe("/ultrathink-recall and /ultrathink-skills", () => {
 			}),
 			config: () =>
 				quietConfig((config) => {
-					// The reader is injected, so no Greptile credential or network is touched. Teachable Moments stays off.
+					// The reader is injected, so no local knowledge base is touched. Teachable Moments stays off.
 					config.hitl.knowledgeBase = true;
 					config.recallSettings.recall.enabled = true;
 					config.recallSettings.recall.sources.knowledge = true;

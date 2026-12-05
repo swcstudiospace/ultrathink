@@ -182,7 +182,6 @@ function featuresOn(config: UltrathinkConfig, env: DoctorDeps["env"]): Feature[]
 		wanted.set(provider, [...(wanted.get(provider) ?? []), feature]);
 	};
 	if (shipOn(config, env)) want("greptile", "ship");
-	if (config.hitl.knowledgeBase) want("greptile", "knowledge base");
 	if (config.notion.dataSourceUrl) want("notion", "Notion tracking");
 	if (config.linear.team) want("linear", "Linear tracking");
 	if (config.hindsight.enabled && env.ULTRATHINK_HINDSIGHT !== "0") {

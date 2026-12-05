@@ -18,6 +18,10 @@ export function mergeHitl(
 				: defaults.maxQuestions,
 		knowledgeBase:
 			typeof hitl.knowledgeBase === "boolean" ? hitl.knowledgeBase : defaults.knowledgeBase,
+		knowledgeDir:
+			typeof hitl.knowledgeDir === "string" && hitl.knowledgeDir.trim() !== ""
+				? hitl.knowledgeDir.trim()
+				: defaults.knowledgeDir,
 	};
 }
 

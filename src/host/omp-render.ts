@@ -1223,7 +1223,7 @@ function chatSyncRows(details: unknown, p: Paint): string[] {
 
 /** Header label of each information panel, keyed by the TurnPanels entry it is drawn from. */
 const PANEL_LABELS: Record<keyof TurnPanels, string> = {
-	knowledge: "Greptile knowledge base",
+	knowledge: "Local knowledge base",
 	lessons: "Lessons",
 	skills: "Skills",
 	moments: "Teachable moments",
