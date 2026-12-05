@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * The Claude MCP App that draws a plan's Graph of Thought x Chain of Thought: one HTML document with inline CSS and
+ * The Claude MCP App that draws a plan's Graph of Thought x Tree of Thought: one HTML document with inline CSS and
  * JavaScript, no SDK, no bundler, no network. It speaks the MCP Apps View protocol (spec 2026-01-26) over postMessage.
  * Every string it shows came from a model and is untrusted: the script only ever uses `textContent` and
  * `setAttribute` on known attributes, never HTML strings. The script is a plain string so this module imports
@@ -655,7 +655,7 @@ const SCRIPT = String.raw`
 		var t = el("div", "head-text");
 		var g = S.graph;
 		if (S.status === "planned" && g) {
-			var h = el("h1", "goal", g.goal || "Graph of Thought x Chain of Thought");
+			var h = el("h1", "goal", g.goal || "Graph of Thought x Tree of Thought");
 			if (g.goal) h.setAttribute("title", g.goal);
 			t.appendChild(h);
 			t.appendChild(el("p", "counts", plural(g.nodes.length, "node", "nodes") + " " + DOT + " " + plural(g.steps, "step", "steps") + " " + DOT + " " + plural(g.waves.length, "wave", "waves")));
@@ -904,9 +904,9 @@ const SCRIPT = String.raw`
 			D.detail.appendChild(dep);
 		}
 
-		var cot = el("div", "sec");
+		var tot = el("div", "sec");
 		var head = el("div", "sec-h");
-		head.appendChild(el("h3", null, "Chain of Thought"));
+		head.appendChild(el("h3", null, "Tree of Thought"));
 		var ol = el("ol", "steps");
 		var items = [];
 		nd.steps.forEach(function (s) {
@@ -932,10 +932,10 @@ const SCRIPT = String.raw`
 			});
 			head.appendChild(toggle);
 		}
-		cot.appendChild(head);
-		if (items.length) cot.appendChild(ol); else cot.appendChild(el("p", "muted", "No steps recorded."));
+		tot.appendChild(head);
+		if (items.length) tot.appendChild(ol); else tot.appendChild(el("p", "muted", "No steps recorded."));
 		applySteps();
-		D.detail.appendChild(cot);
+		D.detail.appendChild(tot);
 
 		var cc = section("Conclusion");
 		cc.appendChild(el("div", "concl", nd.conclusion || "-"));

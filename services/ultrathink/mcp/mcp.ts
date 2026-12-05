@@ -277,7 +277,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
 					type: "string",
 					enum: ["brief", "full"],
 					default: "brief",
-					description: "full adds the numbered Chain of Thought steps of every node.",
+					description: "full adds the numbered Tree of Thought steps of every node.",
 				},
 			},
 			required: ["sessionId"],

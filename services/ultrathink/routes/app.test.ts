@@ -8,7 +8,11 @@ import { join } from "node:path";
 import pkg from "../../../package.json";
 import { type SessionRecord, writeSession } from "../../../src/claude/state.ts";
 import { journalDir, stageOf, writeMeta } from "../../../src/host/grokbot.ts";
-import { COT_SYSTEM_PROMPT, GRAPH_SYSTEM_PROMPT } from "../../../src/think/prompts.ts";
+import {
+	GRAPH_SYSTEM_PROMPT,
+	TOT_BRANCH_SYSTEM_PROMPT,
+	TOT_SELECTOR_SYSTEM_PROMPT,
+} from "../../../src/think/prompts.ts";
 import { UPLIFT_SYSTEM_PROMPT } from "../../../src/uplift/prompt.ts";
 import { escapeXml } from "../../../src/uplift/xml.ts";
 import { type Auth, createAuth } from "../auth/auth.ts";
@@ -732,10 +736,12 @@ describe("end to end with the real planner", () => {
 	function answerFor(system: string, user: string): string {
 		if (system === UPLIFT_SYSTEM_PROMPT) return UPLIFT;
 		if (system === GRAPH_SYSTEM_PROMPT) return GRAPH;
-		if (system === COT_SYSTEM_PROMPT) {
+		if (system === TOT_BRANCH_SYSTEM_PROMPT) {
 			const match = user.match(/<current_node id="([^"]+)" kind="([^"]+)"/);
 			return NODE(match?.[1] ?? "n?", match?.[2] ?? "generate");
 		}
+		if (system === TOT_SELECTOR_SYSTEM_PROMPT)
+			return "<selection><selected>1</selected><reason>fake</reason></selection>";
 		if (stageOf(system) === "clarify") return CLARIFY;
 		throw new Error(`unexpected request: ${system.slice(0, 40)}`);
 	}

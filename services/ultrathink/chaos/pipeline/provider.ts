@@ -24,6 +24,7 @@ export type Effect =
  * One fault. A call matches when its stage, node, prompt (index or nonce), per-prompt stage ordinal (`nth`, one number
  * or an inclusive range) and `every` (prompt index is a multiple) all agree; the first matching rule with budget left
  * wins. `count` is the number of matching calls the rule may still hit (default 1, "forever" never runs out).
+ * `selector` narrows a fill fault to the ToT selector call (`true`) or to branch calls (`false`); absent matches both.
  */
 export interface Rule {
 	stage: StageName;
@@ -31,6 +32,7 @@ export interface Rule {
 	promptId?: number | string;
 	nth?: number | [number, number];
 	every?: number;
+	selector?: boolean;
 	effect: Effect;
 	count?: number | "forever";
 }
@@ -43,6 +45,8 @@ export interface CallLog {
 	/** The prompt index parsed from the nonce; absent without one. */
 	index: number | undefined;
 	node: string | undefined;
+	/** True for the ToT selector call of a fill (stage stays `fill`); absent/false for a branch fill call. */
+	selector?: boolean;
 	/** 1-based ordinal of this call among the prompt's calls of the same stage. */
 	ordinal: number;
 	effect: Effect["kind"];
@@ -106,11 +110,15 @@ function numberField(value: unknown, key: string): number | undefined {
 }
 
 /** Same sniffing as the host suites' `stageAnswer`: the payload decides the stage, nothing else does. */
-function classify(user: string): { stage: StageName; node: string | undefined } {
-	if (user.includes("<user_request>")) return { stage: "uplift", node: undefined };
-	if (user.startsWith("<spec>")) return { stage: "clarify", node: undefined };
-	if (user.includes("current_node")) return { stage: "fill", node: CURRENT_NODE.exec(user)?.[1] };
-	return { stage: "graph", node: undefined };
+function classify(user: string): { stage: StageName; node: string | undefined; selector: boolean } {
+	// The selector payload also carries <current_node>: sniff <candidates> first or it would get a branch fill reply.
+	if (user.includes("<candidates>"))
+		return { stage: "fill", node: CURRENT_NODE.exec(user)?.[1], selector: true };
+	if (user.includes("<user_request>")) return { stage: "uplift", node: undefined, selector: false };
+	if (user.startsWith("<spec>")) return { stage: "clarify", node: undefined, selector: false };
+	if (user.includes("current_node"))
+		return { stage: "fill", node: CURRENT_NODE.exec(user)?.[1], selector: false };
+	return { stage: "graph", node: undefined, selector: false };
 }
 
 /** A small deterministic integer mix: the same parts always give the same value, no `Math.random`. */
@@ -136,6 +144,7 @@ interface Reply {
 	uplift(key: string): string;
 	graph(key: string, index: number): string;
 	fill(key: string, index: number, node: string): string;
+	selection(): string;
 	clarify(key: string): string;
 }
 
@@ -167,6 +176,7 @@ function createReplies(seed: number, range: [number, number]): Reply {
 			).join("\n");
 			return `<node><rationale>\n${steps}\n</rationale><conclusion>Answer for ${node} ${key}</conclusion></node>`;
 		},
+		selection: () => `<selection><selected>1</selected><reason>mock</reason></selection>`,
 		clarify: (key) =>
 			JSON.stringify({
 				questions: [
@@ -189,9 +199,17 @@ interface RuleState {
 
 function matches(
 	rule: Rule,
-	call: { stage: StageName; node: string | undefined; key: string; index: number; ordinal: number },
+	call: {
+		stage: StageName;
+		node: string | undefined;
+		key: string;
+		index: number;
+		ordinal: number;
+		selector: boolean;
+	},
 ): boolean {
 	if (rule.stage !== call.stage) return false;
+	if (rule.selector !== undefined && rule.selector !== call.selector) return false;
 	if (rule.node !== undefined && rule.node !== call.node) return false;
 	if (rule.promptId !== undefined) {
 		const hit =
@@ -257,7 +275,13 @@ export function createScriptedProvider(rules: Rule[], seams: ProviderSeams = {})
 	let anonymous = 0;
 
 	const okReply = (
-		call: { stage: StageName; node: string | undefined; key: string; index: number },
+		call: {
+			stage: StageName;
+			node: string | undefined;
+			key: string;
+			index: number;
+			selector: boolean;
+		},
 		inner: ClaudeCompleter | undefined,
 		system: string,
 		user: string,
@@ -270,7 +294,9 @@ export function createScriptedProvider(rules: Rule[], seams: ProviderSeams = {})
 			case "graph":
 				return replies.graph(call.key, call.index);
 			case "fill":
-				return replies.fill(call.key, call.index, call.node ?? "n1");
+				return call.selector
+					? replies.selection()
+					: replies.fill(call.key, call.index, call.node ?? "n1");
 			case "clarify":
 				return replies.clarify(call.key);
 		}
@@ -316,7 +342,7 @@ export function createScriptedProvider(rules: Rule[], seams: ProviderSeams = {})
 			refused = true;
 			throw new Error(`chaos: max-calls reached (${seams.maxCalls})`);
 		}
-		const { stage, node } = classify(user);
+		const { stage, node, selector } = classify(user);
 		const nonces = [...new Set(user.match(NONCE) ?? [])];
 		const seq = log.length + 1;
 		const key = nonces[0] ?? `call-${seq}`;
@@ -327,13 +353,14 @@ export function createScriptedProvider(rules: Rule[], seams: ProviderSeams = {})
 		const ordinalKey = `${key}\0${stage}`;
 		const ordinal = (ordinals.get(ordinalKey) ?? 0) + 1;
 		ordinals.set(ordinalKey, ordinal);
-		const call = { stage, node, key, index: effectiveIndex, ordinal };
+		const call = { stage, node, key, index: effectiveIndex, ordinal, selector };
 		const entry: CallLog = {
 			seq,
 			stage,
 			key,
 			index,
 			node,
+			selector,
 			ordinal,
 			effect: "ok",
 			chain: ["ok"],

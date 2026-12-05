@@ -2051,7 +2051,7 @@ describe("native planner end to end (D-01, D-02)", () => {
 		...extra,
 	});
 
-	test("one captured Model and one auth route serve uplift, Graph, every Chain fill and HITL; only the safe record leaves", async () => {
+	test("one captured Model and one auth route serve uplift, Graph, every Tree fill and HITL; only the safe record leaves", async () => {
 		const live = fakeModel("acme", "sol-1");
 		const { runtime, log } = fakeRuntime([live]);
 		const stages: string[] = [];
@@ -2079,12 +2079,8 @@ describe("native planner end to end (D-01, D-02)", () => {
 		expect(stages).toEqual([
 			"uplift",
 			"graph",
-			"fill",
-			"fill",
-			"fill",
-			"fill",
-			"fill",
-			"fill",
+			// 6 nodes x (3 branches + 1 selection)
+			...Array.from({ length: 24 }, () => "fill"),
 			"clarify",
 		]);
 		expect(rec.calls.every((call) => call.model === live && call.options?.sessionId === "s1")).toBe(
@@ -2113,7 +2109,7 @@ describe("native planner end to end (D-01, D-02)", () => {
 		{ name: "undefined", level: undefined, capability: true, reasoning: undefined },
 		{ name: "absent capability", level: undefined, capability: false, reasoning: undefined },
 	] as const) {
-		test(`session thinking ${name} is captured once across uplift, Graph, every Chain fill and HITL`, async () => {
+		test(`session thinking ${name} is captured once across uplift, Graph, every Tree fill and HITL`, async () => {
 			const live = fakeModel("acme", "sol-1");
 			const { runtime, log } = fakeRuntime([live]);
 			const stages: string[] = [];
@@ -2151,12 +2147,8 @@ describe("native planner end to end (D-01, D-02)", () => {
 			expect(stages).toEqual([
 				"uplift",
 				"graph",
-				"fill",
-				"fill",
-				"fill",
-				"fill",
-				"fill",
-				"fill",
+				// 6 nodes x (3 branches + 1 selection)
+				...Array.from({ length: 24 }, () => "fill"),
 				"clarify",
 			]);
 			expect(reads).toBe(capability ? 1 : 0);

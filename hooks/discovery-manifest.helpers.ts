@@ -53,7 +53,7 @@ const DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema";
 const SCHEMA_POINTER = `./${SCHEMA_FILE}`;
 const SCHEMA_VERSION = "1.0.0";
 const DESCRIPTION =
-	"claude-ultrathink is a cross-agent reasoning plugin providing prompt uplift, Graph of Thought, Chain of Thought and HITL clarifications. Adapters are listed from repository sources. Grok Bot is a native host: bin/ultrathink-grokbot runs the engine, the bot answers its prompts and skills replace the prompt hook; compatibility is not verified. GPT Dot remains pending and unverified.";
+	"claude-ultrathink is a cross-agent reasoning plugin providing prompt uplift, Graph of Thought, Tree of Thought and HITL clarifications. Adapters are listed from repository sources. Grok Bot is a native host: bin/ultrathink-grokbot runs the engine, the bot answers its prompts and skills replace the prompt hook; compatibility is not verified. GPT Dot remains pending and unverified.";
 const ROOT_KEYS = [
 	"$schema",
 	"schemaVersion",
@@ -74,7 +74,7 @@ const IDENTITY = {
 const CAPABILITIES = [
 	"prompt-uplift",
 	"graph-of-thought",
-	"chain-of-thought",
+	"tree-of-thought",
 	"hitl-clarifications",
 	"local-plan-artifact-handoff",
 	"planning-controls",

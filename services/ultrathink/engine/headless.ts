@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Server-side planner: runs the plugin's own pipeline (`planPrompt`: uplift, Graph of Thought, Chain of Thought,
+ * Server-side planner: runs the plugin's own pipeline (`planPrompt`: uplift, Graph of Thought, Tree of Thought,
  * clarify) against the plan-login `claude -p` backend (with the optional `grok` fallback), as a background job with
  * long-polled results.
  *
@@ -78,7 +78,7 @@ export interface ResultView {
 	text: string;
 	truncated?: boolean;
 	questions?: ChatQuestion[];
-	/** Structured Graph of Thought x Chain of Thought of a planned session; absent for a fallback or empty graph. */
+	/** Structured Graph of Thought x Tree of Thought of a planned session; absent for a fallback or empty graph. */
 	graph?: GraphView;
 	usage?: JobUsage;
 	/** Seconds a poller should wait before asking again; present while running. */

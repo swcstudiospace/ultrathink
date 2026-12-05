@@ -282,7 +282,7 @@ export interface NodeFill {
 
 const REJECTED_FILL: NodeFill = { ok: false, thinking: "", conclusion: "", steps: [] };
 
-/** The rationale and conclusion text of one CoT completion exactly as written: unvalidated and unclipped. */
+/** The rationale and conclusion text of one node-branch completion exactly as written: unvalidated and unclipped. */
 export function readNodeText(xml: string): { thinking: string; conclusion: string } {
 	const body = extractTag(xml, "node") || xml;
 	// "rationale" is current; "thinking"/"chain_of_thought" accepted for back-compat with older completions.
@@ -295,7 +295,7 @@ export function readNodeText(xml: string): { thinking: string; conclusion: strin
 }
 
 /**
- * Reads one CoT completion. Only closed markup counts: a refusal, an error body, a truncated reply or free text is
+ * Reads one node-branch completion. Only closed markup counts: a refusal, an error body, a truncated reply or free text is
  * `ok: false` with every field empty, so a failed attempt can never flow on as a conclusion.
  */
 export function parseNodeFill(xml: string): NodeFill {
@@ -309,6 +309,15 @@ export function parseNodeFill(xml: string): NodeFill {
 		conclusion,
 		steps,
 	};
+}
+
+/** Reads a selector completion: the 1-based <selected> index as 0-based, or undefined when absent, non-numeric, or out of range. */
+export function parseBranchSelection(xml: string, branchCount: number): number | undefined {
+	if (branchCount <= 0) return undefined;
+	const raw = extractTag(xml, "selected").trim();
+	if (!/^\d+$/.test(raw)) return undefined;
+	const value = Number(raw);
+	return value >= 1 && value <= branchCount ? value - 1 : undefined;
 }
 
 function nodeXml(node: ThoughtNode, correlationId?: string): string {

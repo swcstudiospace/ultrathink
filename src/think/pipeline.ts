@@ -28,15 +28,21 @@ import {
 	isFallbackGraph,
 	type NodeFill,
 	normalizeGraph,
+	parseBranchSelection,
 	parseNodeFill,
 	topoSort,
 } from "./graph.ts";
-import { COT_SYSTEM_PROMPT, GRAPH_SYSTEM_PROMPT } from "./prompts.ts";
+import {
+	GRAPH_SYSTEM_PROMPT,
+	TOT_BRANCH_SYSTEM_PROMPT,
+	TOT_SELECTOR_SYSTEM_PROMPT,
+} from "./prompts.ts";
 import {
 	MAX_NODES,
 	MAX_STEPS,
 	MIN_NODES,
 	MIN_STEPS,
+	TOT_BRANCHES,
 	type ThoughtGraph,
 	type ThoughtNode,
 } from "./types.ts";
@@ -176,7 +182,43 @@ function graphUserPayload(uplift: UpliftResult): string {
 	return `<original>${escapeXml(uplift.original)}</original>\n\n${xmlWithoutOriginal(uplift.xml)}`;
 }
 
-function cotUserPayload(uplift: UpliftResult, graph: ThoughtGraph, node: ThoughtNode): string {
+/** The fixed branch lenses, in branch order; one per TOT_BRANCHES branch. */
+const TOT_LENSES: ReadonlyArray<{ name: string; instruction: string }> = [
+	{
+		name: "direct",
+		instruction: "Take the most direct, minimal-change path that fully answers the node.",
+	},
+	{
+		name: "robust",
+		instruction:
+			"Take the risk-first path: prioritize edge cases, failure modes, and verifiability.",
+	},
+	{
+		name: "complete",
+		instruction:
+			"Take the most complete long-term path: prioritize completeness and durable design over short-term minimalism.",
+	},
+];
+
+/** One successful branch of a node's tree: the fill plus the lens that produced it. */
+interface BranchFill {
+	fill: NodeFill;
+	lens: string;
+}
+
+/** The selected branch's fill, with every successful branch and the selected index into them. */
+interface TreeFill extends NodeFill {
+	branches: NodeFill[];
+	selectedBranch: number;
+}
+
+function totBranchUserPayload(
+	uplift: UpliftResult,
+	graph: ThoughtGraph,
+	node: ThoughtNode,
+	branchIndex: number,
+): string {
+	const lens = TOT_LENSES[branchIndex]!;
 	return [
 		`<original>${escapeXml(uplift.original)}</original>`,
 		"",
@@ -194,6 +236,38 @@ function cotUserPayload(uplift: UpliftResult, graph: ThoughtGraph, node: Thought
 		`<current_node id="${escapeXml(node.id)}" kind="${escapeXml(node.kind)}" title="${escapeXml(node.title)}">`,
 		escapeXml(node.question),
 		"</current_node>",
+		"",
+		`<branch index="${branchIndex + 1}" of="${TOT_BRANCHES}" lens="${escapeXml(lens.name)}">${escapeXml(lens.instruction)}</branch>`,
+	].join("\n");
+}
+
+function selectorUserPayload(
+	uplift: UpliftResult,
+	graph: ThoughtGraph,
+	node: ThoughtNode,
+	branches: BranchFill[],
+): string {
+	return [
+		`<original>${escapeXml(uplift.original)}</original>`,
+		"",
+		xmlWithoutOriginal(uplift.xml),
+		"",
+		`<graph_goal>${escapeXml(graph.goal)}</graph_goal>`,
+		"",
+		"<predecessors>",
+		predecessorBlock(graph, node),
+		"</predecessors>",
+		"",
+		`<current_node id="${escapeXml(node.id)}" kind="${escapeXml(node.kind)}" title="${escapeXml(node.title)}">`,
+		escapeXml(node.question),
+		"</current_node>",
+		"",
+		"<candidates>",
+		...branches.map(
+			(branch, index) =>
+				`<candidate index="${index + 1}" lens="${escapeXml(branch.lens)}"><rationale>${escapeXml(branch.fill.thinking)}</rationale><conclusion>${escapeXml(branch.fill.conclusion)}</conclusion></candidate>`,
+		),
+		"</candidates>",
 	].join("\n");
 }
 
@@ -231,26 +305,14 @@ async function buildGraph(
 	}
 }
 
-/** One model call for one node, under the flight throttle when given. Throws the raw failure; never writes the node. */
-async function attemptFill(
-	opts: RunThinkOptions,
-	graph: ThoughtGraph,
-	node: ThoughtNode,
-): Promise<NodeFill> {
+/** One raw model call under the flight throttle when given. Parsing (and noteSuccess) is the caller's, after a parseable result. */
+async function rawCompletion(opts: RunThinkOptions, system: string, user: string): Promise<string> {
 	const release = await opts.throttle?.acquire(opts.signal);
 	try {
-		const raw = await opts.complete(
-			COT_SYSTEM_PROMPT,
-			cotUserPayload(opts.uplift, graph, node),
-			opts.signal,
-		);
-		const fill = parseNodeFill(raw);
-		if (!fill.ok) throw new FillRejectedError();
-		opts.throttle?.noteSuccess();
-		return fill;
+		return await opts.complete(system, user, opts.signal);
 	} catch (error) {
-		// A malformed reply says nothing about provider load, so only real provider failures slow the flight.
-		if (opts.throttle && !(error instanceof FillRejectedError) && !isAbortError(error)) {
+		// Only a transient provider failure slows the flight; parse failures happen outside this call and never reach here.
+		if (opts.throttle && !isAbortError(error)) {
 			const verdict = isTransientFailure(error);
 			if (verdict.transient) {
 				opts.throttle.noteFailure(
@@ -262,6 +324,88 @@ async function attemptFill(
 	} finally {
 		release?.();
 	}
+}
+
+/** One branch of a node's tree: one throttled call through one lens. Throws the raw failure; never writes the node. */
+async function attemptBranch(
+	opts: RunThinkOptions,
+	graph: ThoughtGraph,
+	node: ThoughtNode,
+	branchIndex: number,
+): Promise<BranchFill> {
+	const raw = await rawCompletion(
+		opts,
+		TOT_BRANCH_SYSTEM_PROMPT,
+		totBranchUserPayload(opts.uplift, graph, node, branchIndex),
+	);
+	const fill = parseNodeFill(raw);
+	if (!fill.ok) throw new FillRejectedError();
+	opts.throttle?.noteSuccess();
+	return { fill, lens: TOT_LENSES[branchIndex]!.name };
+}
+
+/** The selector call over the surviving branches; returns the presented-order index of the chosen branch. */
+async function attemptSelection(
+	opts: RunThinkOptions,
+	graph: ThoughtGraph,
+	node: ThoughtNode,
+	branches: BranchFill[],
+): Promise<number> {
+	const raw = await rawCompletion(
+		opts,
+		TOT_SELECTOR_SYSTEM_PROMPT,
+		selectorUserPayload(opts.uplift, graph, node, branches),
+	);
+	const selected = parseBranchSelection(raw, branches.length);
+	if (selected === undefined) throw new FillRejectedError();
+	opts.throttle?.noteSuccess();
+	return selected;
+}
+
+/**
+ * One fill attempt for one node: a depth-1 tree of TOT_BRANCHES parallel branches, then a selector call when at
+ * least two survive (a single survivor is selected with no selector call). An abort in any branch wins over every
+ * other outcome and short-circuits the tree without waiting for sibling branches to settle; with no survivors the
+ * lowest-index branch failure is the attempt's failure.
+ */
+async function attemptFill(
+	opts: RunThinkOptions,
+	graph: ThoughtGraph,
+	node: ThoughtNode,
+): Promise<TreeFill> {
+	const branches = Array.from({ length: TOT_BRANCHES }, (_, branchIndex) =>
+		attemptBranch(opts, graph, node, branchIndex),
+	);
+	// The first abort rejection settles the race at once: a hanging sibling may only settle on a signal that fires
+	// after this attempt returns, so waiting for allSettled could wait forever. Non-abort rejections never settle
+	// the watcher. allSettled attaches a handler to every branch (and never rejects itself), so branches abandoned
+	// by an abort win can never surface as unhandled rejections.
+	const { promise: abortWatcher, reject: rejectOnAbort } = Promise.withResolvers<never>();
+	for (const branch of branches) {
+		void branch.then(undefined, (reason: unknown) => {
+			const root = unwrapRetryError(reason);
+			if (isAbortError(root)) rejectOnAbort(root);
+		});
+	}
+	const settled = await Promise.race([Promise.allSettled(branches), abortWatcher]);
+	for (const result of settled) {
+		if (result.status !== "rejected") continue;
+		const root = unwrapRetryError(result.reason);
+		if (isAbortError(root)) throw root;
+	}
+	const successes = settled
+		.filter((result): result is PromiseFulfilledResult<BranchFill> => result.status === "fulfilled")
+		.map((result) => result.value);
+	if (successes.length === 0) {
+		const first = settled.find(
+			(result): result is PromiseRejectedResult => result.status === "rejected",
+		)!;
+		throw first.reason;
+	}
+	const selectedBranch =
+		successes.length === 1 ? 0 : await attemptSelection(opts, graph, node, successes);
+	const selected = successes[selectedBranch]!;
+	return { ...selected.fill, branches: successes.map((branch) => branch.fill), selectedBranch };
 }
 
 /**
@@ -288,9 +432,14 @@ function describeCause(error: unknown): string {
 	return clip(oneLine || "unknown failure", CAUSE_MAX_CHARS).text;
 }
 
-function applyFill(ctx: FillContext, node: ThoughtNode, fill: NodeFill): void {
+function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 	node.thinking = fill.thinking;
 	node.conclusion = fill.conclusion;
+	node.branches = fill.branches.map((branch) => ({
+		thinking: branch.thinking,
+		conclusion: branch.conclusion,
+	}));
+	node.selectedBranch = fill.selectedBranch;
 	node.degraded = undefined;
 	ctx.failed.delete(node.id);
 	ctx.causes.delete(node.id);
@@ -301,6 +450,8 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: NodeFill): void {
 function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void {
 	node.thinking = "";
 	node.conclusion = "";
+	node.branches = undefined;
+	node.selectedBranch = undefined;
 	node.degraded = true;
 	ctx.failed.add(node.id);
 	ctx.causes.set(node.id, describeCause(error));

@@ -78,7 +78,7 @@ function sequentialInlineMarkers(text: string): Marker[] {
 }
 
 /**
- * Splits a CoT rationale into its numbered steps. One-step-per-line lists (`1.`, `2)`, `**3.**`,
+ * Splits a node rationale into its numbered steps. One-step-per-line lists (`1.`, `2)`, `**3.**`,
  * `Step 4:`) split on every line marker, even when the model skipped or repeated a number. A
  * rationale written inline (`1. … 2. … 3. …`) splits only on markers that continue the sequence
  * from 1. Unnumbered text is one step; empty text is none. A preamble before the first marker is

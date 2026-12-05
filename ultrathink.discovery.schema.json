@@ -41,7 +41,7 @@
         "enum": [
           "prompt-uplift",
           "graph-of-thought",
-          "chain-of-thought",
+          "tree-of-thought",
           "hitl-clarifications",
           "local-plan-artifact-handoff",
           "planning-controls",

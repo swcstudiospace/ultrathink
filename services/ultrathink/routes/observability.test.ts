@@ -196,8 +196,12 @@ describe("runtime-fed signals", () => {
 				return failing.complete(...args);
 			},
 		};
+		// Threshold 2 is reached by a plan's two sequential pre-fill calls (prompt uplift, then graph skeleton), before
+		// any node fill fans out into parallel ToT branches that all acquire breaker slots before one of them releases
+		// the failure that opens it. The backend-call count at the transition is therefore exactly the threshold,
+		// whatever the branch fan-out is.
 		const h = harness(
-			{ serverPlanning: true, planningModel: "claude-haiku-5-5", breakerFailures: 3 },
+			{ serverPlanning: true, planningModel: "claude-haiku-5-5", breakerFailures: 2 },
 			{ planBackend, sleep: instantBackoff },
 		);
 		const uplift = (): Promise<Response> =>
@@ -217,12 +221,13 @@ describe("runtime-fed signals", () => {
 				}),
 				PEER,
 			);
-		// No retry layer: each failing call is exactly one breaker failure.
+		// No retry layer: each failing call is exactly one breaker failure, so the first plan opens the breaker and
+		// the later uplifts are refused at the start without reaching the backend.
 		for (let i = 0; i < 3; i += 1) await uplift();
 
 		const scrape = await h.app.handle(new Request(`${ORIGIN}/metrics`), PEER);
 		expect(scrape.status).toBe(200);
-		expect(backendCalls).toBe(3);
+		expect(backendCalls).toBe(2);
 		expect(
 			sample(h, "ultrathink_upstream_breaker_transitions_total", { from: "closed", to: "open" }),
 		).toBe(1);
@@ -239,11 +244,11 @@ describe("runtime-fed signals", () => {
 		expect(body.result.isError).toBe(true);
 		expect(body.result.structuredContent.error).toBe("upstream_unavailable");
 		expect(body.result.structuredContent.errors?.[0]).toMatch(/^retry after \d+s$/);
-		expect(backendCalls).toBe(3);
+		expect(backendCalls).toBe(2);
 		expect(
 			sample(h, "ultrathink_planner_calls_total", { outcome: "upstream_unavailable" }) ?? 0,
 		).toBe(refusedBefore);
-		expect(sample(h, "ultrathink_planner_calls_total", { outcome: "upstream" })).toBe(3);
+		expect(sample(h, "ultrathink_planner_calls_total", { outcome: "upstream" })).toBe(2);
 		await h.app.shutdown();
 	});
 

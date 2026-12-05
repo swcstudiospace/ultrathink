@@ -27,16 +27,29 @@ import { type LockOptions, withFileLock, writeFileAtomic } from "../claude/atomi
 import { CLI_LOCK, readControl, sessionRecordPath, type SessionRecord } from "../claude/state.ts";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import type { DecisionsFetch } from "../decisions/client.ts";
+import { FlightThrottle } from "../resilience/throttle.ts";
 import { processIdentity } from "../swarm/lane.ts";
 import { DISTILL_SYSTEM } from "../teach/observe.ts";
 import {
 	extractJsonObject,
 	isFallbackGraph,
 	normalizeGraph,
+	parseBranchSelection,
 	readNodeText,
 } from "../think/graph.ts";
-import { COT_SYSTEM_PROMPT, GRAPH_SYSTEM_PROMPT } from "../think/prompts.ts";
-import { MAX_NODES, MAX_STEPS, MIN_NODES, MIN_STEPS, type ThoughtNode } from "../think/types.ts";
+import {
+	GRAPH_SYSTEM_PROMPT,
+	TOT_BRANCH_SYSTEM_PROMPT,
+	TOT_SELECTOR_SYSTEM_PROMPT,
+} from "../think/prompts.ts";
+import {
+	MAX_NODES,
+	MAX_STEPS,
+	MIN_NODES,
+	MIN_STEPS,
+	TOT_BRANCHES,
+	type ThoughtNode,
+} from "../think/types.ts";
 import { nodeStepTitles, splitRationaleSteps } from "../track/plan.ts";
 import { UPLIFT_SYSTEM_PROMPT } from "../uplift/prompt.ts";
 import { checkUpliftXml, escapeXml } from "../uplift/xml.ts";
@@ -85,7 +98,7 @@ export function hostResolution(): ModelResolution {
 // ---------------------------------------------------------------------------------------------------------------------
 // Journal
 
-export type Stage = "uplift" | "graph" | "cot" | "clarify" | "distill" | "other";
+export type Stage = "uplift" | "graph" | "tot" | "tot-select" | "clarify" | "distill" | "other";
 
 /** Who wrote a pending request. A request whose owner is still running belongs to a run in progress. */
 export interface PendingOwner {
@@ -159,7 +172,8 @@ export function writeMeta(dir: string, meta: JournalMeta): void {
 export function stageOf(system: string): Stage {
 	if (system === UPLIFT_SYSTEM_PROMPT) return "uplift";
 	if (system === GRAPH_SYSTEM_PROMPT) return "graph";
-	if (system === COT_SYSTEM_PROMPT) return "cot";
+	if (system === TOT_BRANCH_SYSTEM_PROMPT) return "tot";
+	if (system === TOT_SELECTOR_SYSTEM_PROMPT) return "tot-select";
 	if (system.startsWith(CLARIFY_SYSTEM_PROMPT.slice(0, 48))) return "clarify";
 	if (system === DISTILL_SYSTEM) return "distill";
 	return "other";
@@ -176,7 +190,7 @@ function describeRequest(system: string, user: string, now = Date.now()): Pendin
 		user,
 		createdAt: now,
 	};
-	if (stage === "cot") {
+	if (stage === "tot" || stage === "tot-select") {
 		const match = user.match(CURRENT_NODE_RE);
 		if (match) {
 			request.nodeId = match[1];
@@ -487,6 +501,18 @@ export function validateClarify(raw: string, maxQuestions = 4): Validation {
 	return { ok: errors.length === 0, errors, info: { questions: questions.length } };
 }
 
+export function validateBranchSelection(raw: string): Validation {
+	const selected = parseBranchSelection(raw, TOT_BRANCHES);
+	return selected === undefined
+		? {
+				ok: false,
+				errors: [
+					`answer must be <selection><selected>k</selected><reason>…</reason></selection> with k between 1 and ${TOT_BRANCHES}`,
+				],
+			}
+		: { ok: true, errors: [], info: { selected: selected + 1 } };
+}
+
 function validateDistill(raw: string): Validation {
 	const parsed = extractJsonObject(raw);
 	return parsed && typeof parsed === "object"
@@ -508,8 +534,10 @@ function validateAnswer(
 				: validateUplift(raw, original);
 		case "graph":
 			return validateGraph(raw, original ?? "");
-		case "cot":
+		case "tot":
 			return validateNodeFill(raw, request.nodeKind);
+		case "tot-select":
+			return validateBranchSelection(raw);
 		case "clarify":
 			return validateClarify(raw);
 		case "distill":
@@ -845,6 +873,13 @@ export async function runGrokbotPlan(input: GrokbotPlanInput): Promise<GrokbotPl
 					label: GROKBOT_LABEL,
 					complete: journal.complete,
 					error: () => undefined,
+					// Journal requests are offline pending-file writes whose flow control is the debounce suspension
+					// itself, not provider flights. Declaring the limiter here stops the think stage building its
+					// 3-slot provider throttle, whose queue would debounce-abort queued branch requests before they
+					// reach the journal, splitting one dependency level's collection across passes. Pipeline fan-out
+					// stays bounded by fill concurrency x TOT_BRANCHES, and MAX_NODES x TOT_BRANCHES bounds any legal
+					// graph's branch fan-out if a consumer ever acquires it.
+					throttle: new FlightThrottle({ max: MAX_NODES * TOT_BRANCHES }),
 					resolution,
 				}),
 				createTracker: () => undefined,

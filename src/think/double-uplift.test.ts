@@ -53,9 +53,13 @@ function denseXml(lines: number): string {
 }
 
 describe("promptAccounting", (): void => {
-	test("AC-56: 1 graph + 7 node chains + 2 uplifts = 10", (): void => {
-		expect(promptAccounting(7)).toBe("1 graph + 7 node chains + 2 uplifts = 10");
-		expect(promptAccounting(5)).toBe("1 graph + 5 node chains + 2 uplifts = 8");
+	test("AC-56: 1 graph + 7 node trees (3 branches + 1 selection each) + 2 uplifts = 31", (): void => {
+		expect(promptAccounting(7)).toBe(
+			"1 graph + 7 node trees (3 branches + 1 selection each) + 2 uplifts = 31",
+		);
+		expect(promptAccounting(5)).toBe(
+			"1 graph + 5 node trees (3 branches + 1 selection each) + 2 uplifts = 23",
+		);
 	});
 });
 
@@ -71,7 +75,7 @@ describe("buildStageMetrics (AC-53)", (): void => {
 		expect(m.stages).toHaveLength(6);
 		expect(m.stages.map((s) => s.stage)).toEqual([
 			"graph",
-			"per-node-cot",
+			"per-node-tot",
 			"uplift-xml",
 			"issues-injected",
 			"second-uplift",
