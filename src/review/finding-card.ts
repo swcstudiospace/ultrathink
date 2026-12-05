@@ -2,13 +2,13 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * Finding cards with snippet evidence (Phase 163): every review finding is a
- * structured, hash-verified card — file, lines, exact snippet, snippet hash,
+ * structured, hash-verified card - file, lines, exact snippet, snippet hash,
  * and impact. A card whose snippet hash does not recompute never reaches a
  * verdict: `verifyFindingCard` invalidates it.
  *
  * Severity is never a freeform string from the model: it is derived from
  * (category, impact, proof) through the typed policy table below. Proof is
- * the evidence type — `static` and `test` evidence count as proven,
+ * the evidence type - `static` and `test` evidence count as proven,
  * `llm_assertion` does not and is downgraded one step. Speculative cards are
  * still stored and shown, but separated from the scored findings so they can
  * never enter score math.
@@ -57,7 +57,7 @@ export interface FindingCard {
 
 /**
  * Severity policy for proven evidence: `SEVERITY_POLICY[category][impact]`.
- * A typed table, not a model judgment — changing it is a release change.
+ * A typed table, not a model judgment - changing it is a release change.
  */
 export const SEVERITY_POLICY: Record<FindingCategory, Record<ImpactLevel, Severity>> = {
 	correctness: { high: "critical", medium: "high", low: "medium" },
@@ -76,9 +76,9 @@ const SEVERITY_LADDER: readonly Severity[] = ["low", "medium", "high", "critical
  * `llm_assertion` is downgraded one step (floor `low`) because nothing has
  * proven it yet.
  *
- * An unmapped (category, impact) combo — reachable only via a runtime cast
+ * An unmapped (category, impact) combo - reachable only via a runtime cast
  * past the closed-set guards, since the parser rejects anything outside
- * `FINDING_CATEGORIES`/`IMPACT_LEVELS` — is treated as unproven: floored to
+ * `FINDING_CATEGORIES`/`IMPACT_LEVELS` - is treated as unproven: floored to
  * `low`, never scored above it. This is an explicit branch, not a silent
  * weakening of `SEVERITY_POLICY`.
  */
@@ -142,7 +142,7 @@ function isValidLines(value: unknown): value is [number, number] {
  * Verify a card at render time. Rejects a missing or empty snippet, an invalid
  * line range, an unknown category/impact/evidence type, an empty impact, a
  * snippet hash that does not recompute, and a severity that disagrees with the
- * policy table — a stored severity is checked, never trusted.
+ * policy table - a stored severity is checked, never trusted.
  */
 export function verifyFindingCard(card: FindingCard): CardVerification {
 	if (typeof card.file !== "string" || !card.file.trim()) {
