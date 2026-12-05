@@ -5,6 +5,9 @@ import { orderByBurn } from "./burn.ts";
 import { proposeInheritance, resolveInheritance, shapeFingerprint } from "./shape.ts";
 import { recordAnswerWriteBack, WRITEBACK_KIND } from "./writeback.ts";
 import type { ResolvedGateway } from "../gateway/settings.ts";
+import { policyVersionOf } from "../recall/ledger-adapters.ts";
+import { defaultRecallPolicy } from "../recall/policy.ts";
+import { buildProvenance } from "../recall/provenance.ts";
 
 const GATEWAY: ResolvedGateway = {
 	url: "https://gateway.example/desk",
@@ -69,6 +72,34 @@ describe("recordAnswerWriteBack", () => {
 		expect(payload.answer).toBe("Postgres");
 		expect(payload.provenance).toBe("jev");
 		expect(payload.shape_fingerprint).toBe(shapeFingerprint({ question: "Which database?" }));
+	});
+
+	test("a write-back carries the U1 recall provenance and the policy version into the fabric payload", async () => {
+		const { fetchImpl, sent } = scripted(() => toolReply({ ok: true }));
+		const provenance = buildProvenance([
+			{ source: "knowledge", state: "ok", items: 3 },
+			{ source: "hindsight", state: "timeout", items: 0 },
+		]);
+		const outcome = await recordAnswerWriteBack(
+			GATEWAY,
+			{
+				graphId: GRAPH,
+				nodeId: "node-7",
+				question: "Which database?",
+				answer: "Postgres",
+				provenance: "jev",
+				recallProvenance: provenance,
+				policyVersion: policyVersionOf(defaultRecallPolicy()),
+			},
+			fetchImpl,
+		);
+		expect(outcome).toEqual({ kind: "written" });
+		expect(sent).toHaveLength(1);
+		const args = sent[0]?.body.params?.arguments ?? {};
+		const payload = args.payload as Record<string, unknown>;
+		expect(payload.provenance).toBe("jev");
+		expect(payload.recall_provenance).toEqual(provenance);
+		expect(payload.policy_version).toBe(policyVersionOf(defaultRecallPolicy()));
 	});
 
 	test("failing open: no gateway, rejected emit, and non-participating provenance are typed absent", async () => {

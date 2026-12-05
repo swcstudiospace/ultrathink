@@ -2,13 +2,13 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * Atomic step-store commit for the single-fiber run executor: every fiber
- * step writes through ONE commit entry — `{unitId, stepSeq, payload, digest}`
- * — and a step without that commit marker refuses to advance (typed
+ * step writes through ONE commit entry , `{unitId, stepSeq, payload, digest}`
+ * , and a step without that commit marker refuses to advance (typed
  * `COMMIT_REFUSED`). Crash recovery replays from the last committed sequence
  * only: attempted-but-uncommitted work never entered the store, so it is
  * never advanced. Every entry embeds the U4 dispatch receipt (wire version
  * + idempotency key), so a committed step verifies against its wire, and
- * replaying the same commit is a no-op with the same entry — the same
+ * replaying the same commit is a no-op with the same entry , the same
  * idempotency contract as the ambient graph commit in the pool drain.
  */
 import { createHash } from "node:crypto";
@@ -210,7 +210,7 @@ export function commitStep(store: StepStore, input: StepCommitInput): StepCommit
 /**
  * Advances past one step: returns its committed entry when the commit
  * marker exists, and refuses typed ({@link CommitRefusedError}) when the
- * step was only attempted. A fiber must commit before it advances — this
+ * step was only attempted. A fiber must commit before it advances , this
  * gate is what keeps crash recovery on committed work alone.
  */
 export function advanceStep(store: StepStore, input: StepAdvanceInput): StepCommitEntry {
@@ -236,7 +236,7 @@ export function lastCommittedSeq(store: StepStore, unitId: string): number {
 
 /**
  * Crash-recovery resume point for `unitId`: replays from the last committed
- * sequence only — `nextSeq` is where the recovered fiber resumes, and any
+ * sequence only , `nextSeq` is where the recovered fiber resumes, and any
  * work attempted past it (never committed) is discarded, never advanced.
  */
 export function resumeFrom(store: StepStore, unitId: string): StepResume {
