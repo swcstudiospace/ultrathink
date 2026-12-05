@@ -1,6 +1,6 @@
 {
 	"project": ["**/*.ts"],
-	"ignore": ["plugins/**", "hosts/**", ".semgrep/**", "adapters/pstack/**"],
+	"ignore": ["plugins/**", "hosts/**", ".semgrep/**", "adapters/pstack/**", "kb/**"],
 	"entry": [
 		"src/host/omp.ts",
 		"src/uplift/commands.ts",
@@ -20,6 +20,8 @@
 		"services/ultrathink/obs/audit-cli.ts",
 		"services/ultrathink/store/snapshots-cli.ts",
 		"services/ultrathink/ui/harness/serve.ts",
+		"src/review/cli.ts",
+		"src/kb/cli.ts",
 		"**/*.test.ts"
 	]
 }
