@@ -63,10 +63,14 @@ describe("reservation wire messages", () => {
 		expect(message.wireVersion).toBe(CURRENT_WIRE_VERSION);
 		expect(message.reservationId).toBe(reservationIdFor("unit-a", 1));
 		expect(validateReservationMessage(message)).toEqual([]);
-		expect(message.msgId).toBe(newHoldMessage("unit-a", "worker-1", 1, 1, 31_000, {
-			correlationId: "corr-1",
-		}).msgId);
-		expect(message.msgId).not.toBe(newCommitMessage("unit-a", 1, { correlationId: "corr-1" }).msgId);
+		expect(message.msgId).toBe(
+			newHoldMessage("unit-a", "worker-1", 1, 1, 31_000, {
+				correlationId: "corr-1",
+			}).msgId,
+		);
+		expect(message.msgId).not.toBe(
+			newCommitMessage("unit-a", 1, { correlationId: "corr-1" }).msgId,
+		);
 	});
 
 	test("every kind conforms and non-records miss fields", () => {
@@ -120,19 +124,22 @@ describe("capacity ledger admission", () => {
 
 	test("weights price against capacity", () => {
 		const { led, now } = ledger(3);
-		expect(led.hold({ unitId: "unit-a", workerId: "w1", weight: 2 }, { now }).verdict).toBe("admitted");
-		expect(led.hold({ unitId: "unit-b", workerId: "w1", weight: 2 }, { now }).verdict).toBe("rejected");
-		expect(led.hold({ unitId: "unit-b", workerId: "w1", weight: 1 }, { now }).verdict).toBe("admitted");
+		expect(led.hold({ unitId: "unit-a", workerId: "w1", weight: 2 }, { now }).verdict).toBe(
+			"admitted",
+		);
+		expect(led.hold({ unitId: "unit-b", workerId: "w1", weight: 2 }, { now }).verdict).toBe(
+			"rejected",
+		);
+		expect(led.hold({ unitId: "unit-b", workerId: "w1", weight: 1 }, { now }).verdict).toBe(
+			"admitted",
+		);
 	});
 
 	test("full ledger with a fallback graph defers onto the bounded route", () => {
 		const { led, now } = ledger(1);
 		led.hold({ unitId: "unit-a", workerId: "w1" }, { now });
 		const graph = createFallbackGraph([{ from: "unit-b", to: "unit-standby" }]);
-		const deferred = led.hold(
-			{ unitId: "unit-b", workerId: "w1" },
-			{ now, fallbackGraph: graph },
-		);
+		const deferred = led.hold({ unitId: "unit-b", workerId: "w1" }, { now, fallbackGraph: graph });
 		expect(deferred.verdict).toBe("deferred");
 		expect(deferred.fallback).toEqual({ to: "unit-standby", hop: 1 });
 	});
@@ -164,7 +171,9 @@ describe("commit, fencing, idempotent release/expire", () => {
 		const second = led.hold({ unitId: "unit-a", workerId: "w2" }, { now });
 		expect(second.hold?.fencingToken).toBe(2);
 		expect(led.get(first.hold!.reservationId)?.status).toBe("superseded");
-		expect(() => led.commit(first.hold!.reservationId, 1, { now })).toThrow(ReservationRefusedError);
+		expect(() => led.commit(first.hold!.reservationId, 1, { now })).toThrow(
+			ReservationRefusedError,
+		);
 		try {
 			led.commit(first.hold!.reservationId, 1, { now });
 		} catch (error) {
@@ -204,7 +213,9 @@ describe("commit, fencing, idempotent release/expire", () => {
 		);
 		const swept = env.led.sweepExpired({ now: env.now });
 		expect(swept.map((r) => r.reservationId)).toEqual([held.hold!.reservationId]);
-		expect(env.led.hold({ unitId: "unit-b", workerId: "w1" }, { now: env.now }).verdict).toBe("admitted");
+		expect(env.led.hold({ unitId: "unit-b", workerId: "w1" }, { now: env.now }).verdict).toBe(
+			"admitted",
+		);
 	});
 
 	test("assertHoldForDispatch refuses a unit with no live hold", () => {
@@ -270,12 +281,11 @@ describe("reservation-aware drain", () => {
 					{ id: "unit-held", stage: "execute" },
 					{ id: "unit-unheld", stage: "execute" },
 				],
-				// biome-ignore lint/suspicious/noExplicitAny: test stub mirrors the pool seam
 				run as never,
 				{
 					ledger: led,
 					now,
-				holdFor: (task) => (task.id === "unit-held" ? { unitId: task.id, workerId: "w1" } : null),
+					holdFor: (task) => (task.id === "unit-held" ? { unitId: task.id, workerId: "w1" } : null),
 				},
 			);
 			expect(calls).toEqual(["unit-held"]);
@@ -346,7 +356,7 @@ describe("reservation-aware drain", () => {
 
 describe("reservation-aware resume", () => {
 	test("committed units replay; fresh units re-hold with a bumped fencing token", () => {
-		let now = 1_000;
+		const now = 1_000;
 		const led = createReservationLedger({ capacity: 4, now: () => now });
 		let store = createStepStore();
 		store = commitStep(store, { unitId: "unit-done", stepSeq: 1, payload: "x" }).store;
@@ -380,7 +390,7 @@ describe("reservation-aware resume", () => {
 	});
 
 	test("step commits through the ledger gate refuse without a live hold", () => {
-		let now = 1_000;
+		const now = 1_000;
 		const led = createReservationLedger({ capacity: 2, now: () => now });
 		const store = createStepStore();
 		const held = led.hold({ unitId: "unit-a", workerId: "w1" }, { now: () => now }).hold!;

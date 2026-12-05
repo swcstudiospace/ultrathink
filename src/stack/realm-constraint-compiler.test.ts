@@ -15,11 +15,11 @@ function snapshotOf(name: string) {
 
 describe("compilePlanAnnotations", () => {
 	test("enforcing Realm allows every non-regulated scope", () => {
-		const annotations = compilePlanAnnotations(snapshotOf("present-enforcing"), [
-			"writes",
-			"network",
-			"process",
-		], { nowMs: T0 });
+		const annotations = compilePlanAnnotations(
+			snapshotOf("present-enforcing"),
+			["writes", "network", "process"],
+			{ nowMs: T0 },
+		);
 		expect(annotations.map((annotation) => annotation.effect)).toEqual([
 			"allowed",
 			"allowed",
@@ -36,10 +36,11 @@ describe("compilePlanAnnotations", () => {
 	});
 
 	test("advisory Realm makes writes conditional and leaves network allowed", () => {
-		const annotations = compilePlanAnnotations(snapshotOf("present-advisory"), [
-			"writes",
-			"network",
-		], { nowMs: T0 });
+		const annotations = compilePlanAnnotations(
+			snapshotOf("present-advisory"),
+			["writes", "network"],
+			{ nowMs: T0 },
+		);
 		expect(annotations).toMatchObject([
 			{ scope: "writes", effect: "conditional" },
 			{ scope: "network", effect: "allowed" },
@@ -48,11 +49,11 @@ describe("compilePlanAnnotations", () => {
 
 	test("degraded and error Realms forbid writes and regulated, conditional on the rest", () => {
 		for (const name of ["present-degraded", "present-error"]) {
-			const annotations = compilePlanAnnotations(snapshotOf(name), [
-				"writes",
-				"regulated",
-				"network",
-			], { nowMs: T0 });
+			const annotations = compilePlanAnnotations(
+				snapshotOf(name),
+				["writes", "regulated", "network"],
+				{ nowMs: T0 },
+			);
 			expect(annotations).toMatchObject([
 				{ scope: "writes", effect: "forbidden" },
 				{ scope: "regulated", effect: "forbidden" },
@@ -70,12 +71,11 @@ describe("compilePlanAnnotations", () => {
 	});
 
 	test("unknown scopes and duplicates are dropped; order is preserved", () => {
-		const annotations = compilePlanAnnotations(snapshotOf("present-enforcing"), [
-			"network",
-			"not-a-scope",
-			"writes",
-			"network",
-		], { nowMs: T0 });
+		const annotations = compilePlanAnnotations(
+			snapshotOf("present-enforcing"),
+			["network", "not-a-scope", "writes", "network"],
+			{ nowMs: T0 },
+		);
 		expect(annotations.map((annotation) => annotation.scope)).toEqual(["network", "writes"]);
 	});
 

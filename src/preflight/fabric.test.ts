@@ -53,11 +53,15 @@ describe("fabric manifests", () => {
 		const good = FABRICS[0] as FabricManifest;
 		expect(() => validateFabricManifests([good, good])).toThrow("duplicate id");
 		expect(() => validateFabricManifests([{ ...good, id: "BAD ID" }])).toThrow("bad id");
-		expect(() => validateFabricManifests([{ ...good, supportedVersions: [] }])).toThrow("no supported versions");
-		expect(() => validateFabricManifests([{ ...good, supportedVersions: [0] }])).toThrow("bad version");
-		expect(() => validateFabricManifests([{ ...good, credentialEnvNames: ["sk-live-secret-value"] }])).toThrow(
-			"not an env name",
+		expect(() => validateFabricManifests([{ ...good, supportedVersions: [] }])).toThrow(
+			"no supported versions",
 		);
+		expect(() => validateFabricManifests([{ ...good, supportedVersions: [0] }])).toThrow(
+			"bad version",
+		);
+		expect(() =>
+			validateFabricManifests([{ ...good, credentialEnvNames: ["sk-live-secret-value"] }]),
+		).toThrow("not an env name");
 		expect(() => validateFabricManifests(FABRICS)).not.toThrow();
 	});
 });

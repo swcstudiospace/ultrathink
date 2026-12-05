@@ -32,9 +32,20 @@ export function highestCommonVersion(
 
 export function negotiateVersion(fabricId: string, offered: readonly number[]): Negotiation {
 	const fabric: FabricManifest | undefined = getFabric(fabricId);
-	if (!fabric) return { ok: false, fabric: fabricId, reason: "unknown_fabric", detail: `unknown fabric ${fabricId}` };
+	if (!fabric)
+		return {
+			ok: false,
+			fabric: fabricId,
+			reason: "unknown_fabric",
+			detail: `unknown fabric ${fabricId}`,
+		};
 	if (offered.length === 0 || offered.some((v) => !Number.isInteger(v) || v < 1)) {
-		return { ok: false, fabric: fabricId, reason: "invalid_offer", detail: "offered versions must be positive integers" };
+		return {
+			ok: false,
+			fabric: fabricId,
+			reason: "invalid_offer",
+			detail: "offered versions must be positive integers",
+		};
 	}
 	const version = highestCommonVersion(fabric.supportedVersions, offered);
 	if (version === undefined) {

@@ -46,8 +46,12 @@ describe("adapter modes", () => {
 			}),
 		).toEqual({ ok: true, mode: "live", live: true });
 		// The env gate is exact: anything but "1" stays closed.
-		expect(resolveMode("omp", { mode: "live", allowlist: ["omp"], env: { [LIVE_ENV_GATE]: "true" } }).ok).toBe(false);
-		expect(resolveMode("omp", { mode: "live", allowlist: ["omp"], env: { [LIVE_ENV_GATE]: " 1 " } }).ok).toBe(false);
+		expect(
+			resolveMode("omp", { mode: "live", allowlist: ["omp"], env: { [LIVE_ENV_GATE]: "true" } }).ok,
+		).toBe(false);
+		expect(
+			resolveMode("omp", { mode: "live", allowlist: ["omp"], env: { [LIVE_ENV_GATE]: " 1 " } }).ok,
+		).toBe(false);
 	});
 
 	test("explicit allowlist wins over the env var", () => {

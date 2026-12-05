@@ -89,9 +89,17 @@ export function validateSignal(value: unknown): SignalValidation {
 		return { ok: false, code: "INVALID_SIGNAL", reason: "signal missing 'edgeKey'" };
 	}
 	if (!isFiniteNumber(candidate.cost) || candidate.cost < 0) {
-		return { ok: false, code: "INVALID_SIGNAL", reason: "signal 'cost' must be a non-negative finite number" };
+		return {
+			ok: false,
+			code: "INVALID_SIGNAL",
+			reason: "signal 'cost' must be a non-negative finite number",
+		};
 	}
-	if (!isFiniteNumber(candidate.confidence) || candidate.confidence < 0 || candidate.confidence > 1) {
+	if (
+		!isFiniteNumber(candidate.confidence) ||
+		candidate.confidence < 0 ||
+		candidate.confidence > 1
+	) {
 		return { ok: false, code: "INVALID_SIGNAL", reason: "signal 'confidence' must be in [0, 1]" };
 	}
 	if (!isSignalSource(candidate.source)) {
@@ -335,10 +343,7 @@ export interface UnblockPlan {
  * plan cannot cover (a node with no declared path to a root blocker).
  * Emits data only — executing a step is the step-commit boundary's business.
  */
-export function planUnblock(
-	graph: ThoughtGraph,
-	report: ObservatoryReport,
-): UnblockPlan {
+export function planUnblock(graph: ThoughtGraph, report: ObservatoryReport): UnblockPlan {
 	const roots = report.rootBlockers;
 	const byId = new Map(graph.nodes.map((n) => [n.id, n] as const));
 	const rootSet = new Set(roots);
@@ -398,10 +403,12 @@ export function planUnblock(
 	const steps: UnblockStep[] = orderedRoots.map((root, i) =>
 		freeze({
 			nodeId: root,
-			requires: freeze(orderedRoots.slice(0, i).filter((prior) => {
-				const node = byId.get(root);
-				return node?.dependsOn.includes(prior) === true;
-			})),
+			requires: freeze(
+				orderedRoots.slice(0, i).filter((prior) => {
+					const node = byId.get(root);
+					return node?.dependsOn.includes(prior) === true;
+				}),
+			),
 			action: `clear root blocker ${root}`,
 		}),
 	);
@@ -541,9 +548,7 @@ export function evaluateGate(
 
 	const minEntries = options.minCalibrationEntries ?? 1;
 	if (ledger.entries.length < minEntries) {
-		reasons.push(
-			`calibration ledger has ${ledger.entries.length} entries, needs ${minEntries}`,
-		);
+		reasons.push(`calibration ledger has ${ledger.entries.length} entries, needs ${minEntries}`);
 	}
 	const maxError = options.maxCalibrationError ?? 0.5;
 	const error = calibrationError(ledger);

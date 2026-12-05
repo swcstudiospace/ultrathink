@@ -117,14 +117,18 @@ export function validateFabricManifests(manifests: readonly FabricManifest[]): v
 		if (!FABRIC_ID.test(m.id)) throw new Error(`fabric manifest: bad id ${JSON.stringify(m.id)}`);
 		if (ids.has(m.id)) throw new Error(`fabric manifest: duplicate id ${m.id}`);
 		ids.add(m.id);
-		if (m.supportedVersions.length === 0) throw new Error(`fabric manifest ${m.id}: no supported versions`);
+		if (m.supportedVersions.length === 0)
+			throw new Error(`fabric manifest ${m.id}: no supported versions`);
 		for (const v of m.supportedVersions) {
-			if (!Number.isInteger(v) || v < 1) throw new Error(`fabric manifest ${m.id}: bad version ${v}`);
+			if (!Number.isInteger(v) || v < 1)
+				throw new Error(`fabric manifest ${m.id}: bad version ${v}`);
 		}
 		if (m.adapterModes.length === 0) throw new Error(`fabric manifest ${m.id}: no adapter modes`);
 		for (const name of m.credentialEnvNames) {
 			if (!ENV_NAME.test(name)) {
-				throw new Error(`fabric manifest ${m.id}: credential entry is not an env name: ${JSON.stringify(name)}`);
+				throw new Error(
+					`fabric manifest ${m.id}: credential entry is not an env name: ${JSON.stringify(name)}`,
+				);
 			}
 		}
 		for (const c of m.conformanceCommands) {

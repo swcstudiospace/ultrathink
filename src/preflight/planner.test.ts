@@ -28,7 +28,9 @@ describe("preflight dry-run planner", () => {
 		const b = planPreflight({ fabrics: ["hermes", "omp", "omp"], env: {} });
 		expect(a.planHash).toBe(b.planHash);
 		expect(a.planHash).toMatch(/^[0-9a-f]{64}$/);
-		expect(planPreflight({ fabrics: ["omp"], mode: "live", env: {} }).planHash).not.toBe(a.planHash);
+		expect(planPreflight({ fabrics: ["omp"], mode: "live", env: {} }).planHash).not.toBe(
+			a.planHash,
+		);
 	});
 
 	test("live without gates blocks the mode-gate step and everything after it", () => {
@@ -58,7 +60,11 @@ describe("preflight dry-run planner", () => {
 
 	test("unknown fabric and disjoint versions block at their step", () => {
 		const unknown = planPreflight({ fabrics: ["nope"], env: {} });
-		expect(unknown.fabrics[0]?.steps[0]).toEqual({ step: "manifest", status: "blocked", reason: "unknown_fabric" });
+		expect(unknown.fabrics[0]?.steps[0]).toEqual({
+			step: "manifest",
+			status: "blocked",
+			reason: "unknown_fabric",
+		});
 		expect(unknown.admissible).toBe(false);
 
 		const disjoint = planPreflight({ fabrics: ["omp"], offeredVersions: [9], env: {} });

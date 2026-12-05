@@ -77,7 +77,10 @@ describe("offline conformance suite", () => {
 			commands: manifest.conformanceCommands,
 			invoke(command: string, _input: unknown, _correlationId: string) {
 				if (!manifest.conformanceCommands.includes(command)) {
-					return Promise.resolve({ ok: false, error: { category: "invalid_input", message: `bad key ${secret}` } });
+					return Promise.resolve({
+						ok: false,
+						error: { category: "invalid_input", message: `bad key ${secret}` },
+					});
 				}
 				return Promise.resolve({ ok: true });
 			},
@@ -102,19 +105,26 @@ describe("offline conformance suite", () => {
 			invoke() {
 				return Promise.resolve({
 					ok: false,
-					error: { category: "invalid_input", message: "failed with Bearer abcdef0123456789abcdef0123456789" },
+					error: {
+						category: "invalid_input",
+						message: "failed with Bearer abcdef0123456789abcdef0123456789",
+					},
 				});
 			},
 		};
 		const report = await runConformance([shaped]);
 		expect(report.ok).toBe(false);
-		expect(report.results[0]?.checks.find((c) => c.name === "no-credential-leak")?.pass).toBe(false);
+		expect(report.results[0]?.checks.find((c) => c.name === "no-credential-leak")?.pass).toBe(
+			false,
+		);
 		expect(JSON.stringify(report)).not.toContain("abcdef0123456789");
 	});
 
 	test("redactForReport masks exact values and shapes", () => {
 		expect(redactForReport("key is hunter2 ok", ["hunter2"])).not.toContain("hunter2");
-		expect(redactForReport("Bearer abcdef0123456789abcdef0123456789")).not.toContain("abcdef0123456789");
+		expect(redactForReport("Bearer abcdef0123456789abcdef0123456789")).not.toContain(
+			"abcdef0123456789",
+		);
 	});
 
 	test("fake adapter answers are deterministic per fabric", async () => {

@@ -8,7 +8,7 @@
  */
 
 import { type AdmissionSnapshot, freshnessOf } from "./admission-snapshot.ts";
-import { compilePlanAnnotations } from "./realm-constraint-compiler.ts";
+import { type PlanAnnotation, compilePlanAnnotations } from "./realm-constraint-compiler.ts";
 
 /** The parked status: a plan parked by the admission filter, never spawned. */
 export const REALM_BLOCKED = "realm-blocked";
@@ -59,7 +59,7 @@ export function filterDispatchable<T extends { readonly id: string }>(
 		const spawn: T[] = [];
 		const parked: RealmBlockedPlan[] = [];
 		for (const plan of plans) {
-			let annotations;
+			let annotations: PlanAnnotation[] | undefined;
 			try {
 				annotations = compilePlanAnnotations(snapshot, scopesOf(plan), { nowMs });
 			} catch {

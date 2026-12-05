@@ -29,7 +29,12 @@ const READ_AT = "2026-12-04T12:00:00.000Z";
 const metrics = { recallAtK: 0.8, mrr: 0.5, p50: 300, p95: 300 };
 
 function batch(seq = 1, over: Partial<typeof metrics> = {}): MetricBatch {
-	return buildMetricBatch({ graphId: GRAPH, policyVersion: POLICY, seq, metrics: { ...metrics, ...over } });
+	return buildMetricBatch({
+		graphId: GRAPH,
+		policyVersion: POLICY,
+		seq,
+		metrics: { ...metrics, ...over },
+	});
 }
 
 function receiptFor(target: MetricBatch, over: Partial<ReceiptProof> = {}): ReceiptProof {
@@ -46,7 +51,11 @@ function receiptFor(target: MetricBatch, over: Partial<ReceiptProof> = {}): Rece
 
 describe("integer-scaled metric batch", () => {
 	test("ratios become basis points and latencies become microseconds", () => {
-		expect(scaleMetric("recall_at_k", 0.8)).toEqual({ name: "recall_at_k", scaled: 8000, unit: "bp" });
+		expect(scaleMetric("recall_at_k", 0.8)).toEqual({
+			name: "recall_at_k",
+			scaled: 8000,
+			unit: "bp",
+		});
 		expect(scaleMetric("mrr", 0.5)).toEqual({ name: "mrr", scaled: 5000, unit: "bp" });
 		expect(scaleMetric("p50", 300)).toEqual({ name: "p50", scaled: 300_000, unit: "us" });
 		expect(scaleMetric("p95", 0.25)).toEqual({ name: "p95", scaled: 250, unit: "us" });
@@ -79,9 +88,15 @@ describe("integer-scaled metric batch", () => {
 		expect(() => scaleMetric("p50", -1)).toThrow(RangeError);
 		expect(() => scaleMetric("nope", 1)).toThrow(RangeError);
 		expect(() => batch(1, { mrr: Number.NaN })).toThrow();
-		expect(() => buildMetricBatch({ graphId: GRAPH, policyVersion: POLICY, seq: -1, metrics })).toThrow();
-		expect(() => buildMetricBatch({ graphId: " ", policyVersion: POLICY, seq: 0, metrics })).toThrow();
-		expect(() => buildMetricBatch({ graphId: GRAPH, policyVersion: "xyz", seq: 0, metrics })).toThrow();
+		expect(() =>
+			buildMetricBatch({ graphId: GRAPH, policyVersion: POLICY, seq: -1, metrics }),
+		).toThrow();
+		expect(() =>
+			buildMetricBatch({ graphId: " ", policyVersion: POLICY, seq: 0, metrics }),
+		).toThrow();
+		expect(() =>
+			buildMetricBatch({ graphId: GRAPH, policyVersion: "xyz", seq: 0, metrics }),
+		).toThrow();
 	});
 });
 
@@ -139,7 +154,13 @@ describe("devnet endpoint pin and safety interlocks", () => {
 		for (const needle of forbidden) expect(source.toLowerCase()).not.toContain(needle);
 		expect(source).toContain("devnet");
 		expect(source).toContain(DEVNET_RPC_URL);
-		const custody = ["private" + "Key", "mnemonic", "key" + "pair", "sign" + "ing", "seed" + "Phrase"];
+		const custody = [
+			"private" + "Key",
+			"mnemonic",
+			"key" + "pair",
+			"sign" + "ing",
+			"seed" + "Phrase",
+		];
 		for (const needle of custody) expect(source.toLowerCase()).not.toContain(needle.toLowerCase());
 		expect(source).not.toContain("fetch(");
 		expect(source).not.toContain("crypto.subtle");
@@ -148,15 +169,35 @@ describe("devnet endpoint pin and safety interlocks", () => {
 	test("receipt building rejects garbage transaction refs, slots and stamps", () => {
 		const target = batch();
 		expect(() =>
-			buildReceiptProof(target, { endpoint: DEVNET_RPC_URL, txRef: "0xzz", slot: 1, readAt: READ_AT }),
+			buildReceiptProof(target, {
+				endpoint: DEVNET_RPC_URL,
+				txRef: "0xzz",
+				slot: 1,
+				readAt: READ_AT,
+			}),
 		).toThrow(TypeError);
 		expect(() =>
-			buildReceiptProof(target, { endpoint: DEVNET_RPC_URL, txRef: BASE58, slot: 1.5, readAt: READ_AT }),
+			buildReceiptProof(target, {
+				endpoint: DEVNET_RPC_URL,
+				txRef: BASE58,
+				slot: 1.5,
+				readAt: READ_AT,
+			}),
 		).toThrow(RangeError);
 		expect(() =>
-			buildReceiptProof(target, { endpoint: DEVNET_RPC_URL, txRef: BASE58, slot: 1, readAt: "when?" }),
+			buildReceiptProof(target, {
+				endpoint: DEVNET_RPC_URL,
+				txRef: BASE58,
+				slot: 1,
+				readAt: "when?",
+			}),
 		).toThrow(TypeError);
-		const hex = buildReceiptProof(target, { endpoint: DEVNET_RPC_URL, txRef: "b".repeat(64), slot: 0, readAt: READ_AT });
+		const hex = buildReceiptProof(target, {
+			endpoint: DEVNET_RPC_URL,
+			txRef: "b".repeat(64),
+			slot: 0,
+			readAt: READ_AT,
+		});
 		expect(hex.txRef).toBe("b".repeat(64));
 	});
 });
@@ -189,7 +230,10 @@ describe("cross-ledger reconciler", () => {
 		const wrongSeq = receiptFor(target, { seq: target.seq + 1 });
 		expect(reconcileBatch(target, wrongSeq)).toMatchObject({ verdict: "replay", blocks: true });
 		const shortLeaf = receiptFor(target, { leafCount: 3 });
-		expect(reconcileBatch(target, shortLeaf)).toMatchObject({ verdict: "root_mismatch", blocks: true });
+		expect(reconcileBatch(target, shortLeaf)).toMatchObject({
+			verdict: "root_mismatch",
+			blocks: true,
+		});
 	});
 });
 
@@ -214,8 +258,14 @@ describe("weird encodings", () => {
 			expect(result.verdict).toBe("encoding_error");
 			expect(result.blocks).toBe(true);
 		}
-		expect(reconcileBatch(target, "receipt")).toMatchObject({ verdict: "encoding_error", blocks: true });
-		expect(reconcileBatch(target, [good])).toMatchObject({ verdict: "encoding_error", blocks: true });
+		expect(reconcileBatch(target, "receipt")).toMatchObject({
+			verdict: "encoding_error",
+			blocks: true,
+		});
+		expect(reconcileBatch(target, [good])).toMatchObject({
+			verdict: "encoding_error",
+			blocks: true,
+		});
 	});
 });
 
@@ -237,9 +287,7 @@ describe("replay and drill", () => {
 			{ graphId: GRAPH, policyVersion: POLICY, seq: 1, metrics },
 			{ graphId: GRAPH, policyVersion: POLICY, seq: 2, metrics: { ...metrics, mrr: 0.6 } },
 		];
-		const receipts = inputs.map((input) =>
-			receiptFor(buildMetricBatch(input), { seq: input.seq }),
-		);
+		const receipts = inputs.map((input) => receiptFor(buildMetricBatch(input), { seq: input.seq }));
 		// rebuild receipts so their roots track each batch's own seq
 		const rebuilt = inputs.map((input) => {
 			const built = buildMetricBatch(input);
@@ -254,7 +302,10 @@ describe("replay and drill", () => {
 		expect(second.footprint).toEqual(first.footprint);
 		expect(second.steps.map((step) => step.result.verdict)).toEqual(["ok", "ok"]);
 
-		const duplicated = replayDrill({ batches: [inputs[0]!, inputs[0]!], receipts: [rebuilt[0]!, rebuilt[1]!] });
+		const duplicated = replayDrill({
+			batches: [inputs[0]!, inputs[0]!],
+			receipts: [rebuilt[0]!, rebuilt[1]!],
+		});
 		expect(duplicated.steps[1]?.result.verdict).toBe("replay");
 		expect(duplicated.ok).toBe(false);
 	});

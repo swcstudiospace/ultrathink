@@ -57,7 +57,6 @@ export function compilePlanAnnotations(
 	return scopes.map((scope) => annotate(snapshot, scope));
 }
 
-
 function annotate(snapshot: AdmissionSnapshot, scope: RealmScope): PlanAnnotation {
 	const { facts } = snapshot;
 	switch (facts.kind) {
@@ -84,7 +83,8 @@ function annotate(snapshot: AdmissionSnapshot, scope: RealmScope): PlanAnnotatio
 			return {
 				scope,
 				effect: "conditional",
-				reason: "Realm daemon is not running: admission not proven; re-probe after the daemon answers",
+				reason:
+					"Realm daemon is not running: admission not proven; re-probe after the daemon answers",
 			};
 		case "present":
 			break;
@@ -104,7 +104,8 @@ function annotate(snapshot: AdmissionSnapshot, scope: RealmScope): PlanAnnotatio
 			? {
 					scope,
 					effect: "conditional",
-					reason: "Realm advisory: writes are not contained, so this scope is admitted only conditionally",
+					reason:
+						"Realm advisory: writes are not contained, so this scope is admitted only conditionally",
 				}
 			: { scope, effect: "allowed", reason: "Realm advisory: this scope needs no containment" };
 	}

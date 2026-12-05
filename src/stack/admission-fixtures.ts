@@ -43,10 +43,17 @@ export const probeFixtures: Record<string, RealmProbe> = {
 	"untrusted-socket": { kind: "unknown", why: "untrusted-socket" },
 	"daemon-down": { kind: "daemon-down", stateDir: "/run/user/1000/realm" },
 	"present-enforcing": present({}),
-	"present-advisory": present({ mode: "advisory", reason: "advisory mode: writes are not contained" }),
+	"present-advisory": present({
+		mode: "advisory",
+		reason: "advisory mode: writes are not contained",
+	}),
 	"present-degraded": present({ state: "degraded", degraded: true, reason: "containment lost" }),
 	"present-error": present({ state: "error", degraded: true, reason: "daemon fault" }),
-	"present-unbound": present({ state: "unbound", label: "realm disconnected", reason: "no workspace" }),
+	"present-unbound": present({
+		state: "unbound",
+		label: "realm disconnected",
+		reason: "no workspace",
+	}),
 };
 
 /**

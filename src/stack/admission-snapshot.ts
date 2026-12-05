@@ -71,7 +71,13 @@ function contentHashOf(
 	quarantinedFields: string[],
 ): string {
 	return fingerprintOf(
-		canonicalJson({ version, facts, capturedAt, expiresAt, quarantine: { fields: quarantinedFields } }),
+		canonicalJson({
+			version,
+			facts,
+			capturedAt,
+			expiresAt,
+			quarantine: { fields: quarantinedFields },
+		}),
 	);
 }
 

@@ -19,10 +19,7 @@ import {
 	type AdmissionSnapshot,
 	freshnessOf,
 } from "./admission-snapshot.ts";
-import {
-	compilePlanAnnotations,
-	type PlanAnnotation,
-} from "./realm-constraint-compiler.ts";
+import { compilePlanAnnotations, type PlanAnnotation } from "./realm-constraint-compiler.ts";
 
 /** The degraded mode the pstack loop runs in for one snapshot + declared scopes. */
 export type PstackAdmissionMode = "full" | "degraded" | "blocked" | "htil-escalated";
@@ -75,8 +72,7 @@ export function pstackAdmissionMode(
 		if (hasContradictoryRegulatedScopes(annotations, snapshot.facts.kind)) {
 			return {
 				mode: "htil-escalated",
-				reason:
-					"contradictory regulated scopes: escalated through HTIL; never auto-admitted",
+				reason: "contradictory regulated scopes: escalated through HTIL; never auto-admitted",
 			};
 		}
 		const regulatedRefused = annotations.some(
@@ -89,7 +85,10 @@ export function pstackAdmissionMode(
 					"regulated scope not provably admitted under this Realm snapshot: escalated through HTIL",
 			};
 		}
-		return { mode: "full", reason: "fresh admission snapshot: admitted under compiled constraints" };
+		return {
+			mode: "full",
+			reason: "fresh admission snapshot: admitted under compiled constraints",
+		};
 	} catch {
 		return {
 			mode: "blocked",

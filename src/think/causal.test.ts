@@ -35,7 +35,12 @@ function graph(): ThoughtGraph {
 
 describe("typed edge signals", () => {
 	test("validates a well-formed synthetic signal", () => {
-		const result = validateSignal({ edgeKey: "a->b", cost: 2, confidence: 0.8, source: "synthetic" });
+		const result = validateSignal({
+			edgeKey: "a->b",
+			cost: 2,
+			confidence: 0.8,
+			source: "synthetic",
+		});
 		expect(result.ok).toBe(true);
 		if (result.ok) {
 			expect(result.signal.edgeKey).toBe("a->b");
@@ -53,8 +58,12 @@ describe("typed edge signals", () => {
 	});
 
 	test("refuses out-of-range cost and confidence", () => {
-		expect(validateSignal({ edgeKey: "a->b", cost: -1, confidence: 0.5, source: "replay" }).ok).toBe(false);
-		expect(validateSignal({ edgeKey: "a->b", cost: 0, confidence: 1.5, source: "replay" }).ok).toBe(false);
+		expect(
+			validateSignal({ edgeKey: "a->b", cost: -1, confidence: 0.5, source: "replay" }).ok,
+		).toBe(false);
+		expect(validateSignal({ edgeKey: "a->b", cost: 0, confidence: 1.5, source: "replay" }).ok).toBe(
+			false,
+		);
 		expect(validateSignal({ cost: 1, confidence: 0.5, source: "replay" }).ok).toBe(false);
 	});
 });
@@ -170,7 +179,9 @@ describe("calibration ledger", () => {
 describe("execution gate", () => {
 	test("allows a trusted advisory order with calibrated signals", () => {
 		const g = graph();
-		const advisory = shadowReorder(g, [{ edgeKey: "a->b", cost: 1, confidence: 0.9, source: "replay" }]);
+		const advisory = shadowReorder(g, [
+			{ edgeKey: "a->b", cost: 1, confidence: 0.9, source: "replay" },
+		]);
 		const report = analyzeBlocked(g, []);
 		const plan = planUnblock(g, report);
 		let ledger = createCalibrationLedger();
@@ -188,7 +199,13 @@ describe("execution gate", () => {
 	test("denies when the calibration ledger is empty", () => {
 		const g = graph();
 		const advisory = shadowReorder(g, []);
-		const gate = evaluateGate(g, advisory, analyzeBlocked(g, []), planUnblock(g, analyzeBlocked(g, [])), createCalibrationLedger());
+		const gate = evaluateGate(
+			g,
+			advisory,
+			analyzeBlocked(g, []),
+			planUnblock(g, analyzeBlocked(g, [])),
+			createCalibrationLedger(),
+		);
 		expect(gate.allow).toBe(false);
 		expect(gate.reasons.some((r) => r.includes("calibration"))).toBe(true);
 	});
@@ -215,7 +232,9 @@ describe("execution gate", () => {
 describe("counterfactual shadow replay", () => {
 	test("replays a clean advisory order as synthetic-only", () => {
 		const g = graph();
-		const advisory = shadowReorder(g, [{ edgeKey: "a->c", cost: 0, confidence: 1, source: "synthetic" }]);
+		const advisory = shadowReorder(g, [
+			{ edgeKey: "a->c", cost: 0, confidence: 1, source: "synthetic" },
+		]);
 		const replay = replayCounterfactual(g, advisory, { maxMoves: 8 });
 		expect(replay.outcome).toBe("synthetic-only");
 		expect(replay.violations).toEqual([]);
