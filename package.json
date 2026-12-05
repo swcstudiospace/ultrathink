@@ -19,7 +19,8 @@
 	},
 	"bin": {
 		"ultrathink": "bin/ultrathink",
-		"ultrathink-mcp": "bin/ultrathink-mcp"
+		"ultrathink-mcp": "bin/ultrathink-mcp",
+		"ultrathink-review": "bin/ultrathink-review"
 	},
 	"files": [
 		"bin",

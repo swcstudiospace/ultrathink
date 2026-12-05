@@ -1,0 +1,193 @@
+name: Muse review (advisory)
+
+# Phase 159: advisory Ember review. Visible in CI, never gating: this check is
+# NOT a required status check and must stay that way until Phase 160 proves
+# calibration. A missing `muse` binary, a timeout, or any model/infra failure
+# posts a neutral check-run and keeps the job green; the check-run conclusion
+# is always "neutral", never "failure", for model/infra problems.
+on:
+  pull_request:
+
+# Least privilege: read the code, and write only the advisory check-run and
+# the PR comment. A higher score never unlocks anything else.
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+
+# A newer push supersedes the run for the same PR; superseded runs cancel.
+concurrency:
+  group: muse-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Muse Ember review (advisory)
+    # Same-repo PRs only: a fork PR's token is read-only, so checks/comments
+    # could not be posted anyway, and running head code from a fork with a
+    # write token would be a privilege escalation. Fork PRs get no check-run.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Head-SHA pinning starts here: every later step runs against exactly
+      # this head, and the check-run is posted to it.
+      - name: Pin head SHA
+        id: pin
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          echo "Head SHA pinned: $HEAD_SHA"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      # The review must describe the pinned head, not whatever a race moved
+      # the branch to; a mismatch is a neutral skip, not a failure.
+      - name: Verify checkout matches pinned head SHA
+        id: verify
+        env:
+          HEAD_SHA: ${{ steps.pin.outputs.head_sha }}
+        run: |
+          actual=$(git rev-parse HEAD)
+          if [ "$actual" != "$HEAD_SHA" ]; then
+            echo "mismatch=true" >> "$GITHUB_OUTPUT"
+            echo "Checkout $actual != pinned head $HEAD_SHA; review skipped (neutral)."
+          else
+            echo "mismatch=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: latest
+
+      # Subscription credential handling: the Phase 158 core shells out to
+      # `muse exec` with the runner's own subscription auth. No secret is
+      # passed here; when the binary is unavailable the job posts a neutral
+      # check-run below and stays green instead of failing.
+      - name: Check muse availability
+        id: muse
+        run: |
+          if command -v muse >/dev/null 2>&1; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            muse --version 2>/dev/null | head -n 1 || true
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The CLI runs from the pinned head tree with no `bun install`, so no
+      # lifecycle script from the PR can run in this job. `continue-on-error`
+      # plus the always() steps below keep the job green on any failure.
+      - name: Run advisory review
+        id: review
+        if: steps.verify.outputs.mismatch != 'true' && steps.muse.outputs.available == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ steps.pin.outputs.head_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set +e
+          timeout 600 bun src/review/cli.ts --pr "$PR_NUMBER" --repo "$REPO" --head-sha "$HEAD_SHA" --json --summary-file review-summary.md > review.json 2> review.err
+          echo "exit=$?" >> "$GITHUB_OUTPUT"
+          cat review.json 2>/dev/null || true
+
+      - name: Post neutral check-run
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ steps.pin.outputs.head_sha }}
+          REPO: ${{ github.repository }}
+          MUSE_AVAILABLE: ${{ steps.muse.outputs.available }}
+          HEAD_MISMATCH: ${{ steps.verify.outputs.mismatch }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          summary_path = pathlib.Path("review-summary.md")
+          if summary_path.exists():
+              summary = summary_path.read_text(encoding="utf-8")
+          elif os.environ.get("HEAD_MISMATCH") == "true":
+              reason = "checkout did not match the pinned head SHA; skipped to avoid reviewing the wrong commit"
+              summary = (
+                  "## Muse Ember review (advisory)\n\n"
+                  f"Skipped (neutral): {reason}\n\n"
+                  "> Advisory only — this check never gates merge.\n"
+              )
+          elif os.environ.get("MUSE_AVAILABLE") != "true":
+              summary = (
+                  "## Muse Ember review (advisory)\n\n"
+                  "Skipped (neutral): `muse exec` is unavailable in this environment\n\n"
+                  "> Advisory only — this check never gates merge.\n"
+              )
+          else:
+              reason = "the model step did not produce a summary (timeout or unavailable); skipped"
+              review_json = pathlib.Path("review.json")
+              if review_json.exists():
+                  try:
+                      parsed = json.loads(review_json.read_text(encoding="utf-8"))
+                      if isinstance(parsed, dict) and parsed.get("skipped"):
+                          reason = str(parsed.get("reason") or reason)
+                  except (ValueError, OSError):
+                      pass
+              summary = (
+                  "## Muse Ember review (advisory)\n\n"
+                  f"Skipped (neutral): {reason}\n\n"
+                  "> Advisory only — this check never gates merge.\n"
+              )
+          summary = summary[:65000]
+          payload = {
+              "name": "Muse Ember review (advisory)",
+              "head_sha": os.environ["HEAD_SHA"],
+              "status": "completed",
+              "conclusion": "neutral",
+              "output": {
+                  "title": "Muse Ember review (advisory)",
+                  "summary": summary,
+              },
+          }
+          pathlib.Path("check-run.json").write_text(json.dumps(payload), encoding="utf-8")
+          step_summary = pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"])
+          with step_summary.open("a", encoding="utf-8") as fh:
+              fh.write(summary)
+          PY
+          gh api "repos/$REPO/check-runs" --input check-run.json --jq '.html_url // empty'
+          echo "Neutral check-run posted for $HEAD_SHA."
+
+      - name: Update PR comment in place
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ steps.pin.outputs.head_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          summary_path = pathlib.Path("review-summary.md")
+          if summary_path.exists():
+              body = "<!-- ultrathink-review -->\n\n" + summary_path.read_text(encoding="utf-8")
+          else:
+              body = (
+                  "<!-- ultrathink-review -->\n\n"
+                  "## Muse Ember review (advisory)\n\n"
+                  "Skipped (neutral): the model step produced no summary in this run.\n\n"
+                  "> Advisory only — this check never gates merge.\n"
+              )
+          pathlib.Path("review-comment.md").write_text(body[:65000], encoding="utf-8")
+          PY
+          # One comment per PR: find the marker, update it in place; create only when absent.
+          existing=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" --jq '[.[] | select(.body | contains("<!-- ultrathink-review -->")) | .id][0] // empty' 2>/dev/null || true)
+          if [ -n "$existing" ]; then
+            echo "Updating existing review comment $existing in place."
+            gh api -X PATCH "repos/$REPO/issues/comments/$existing" -F body=@review-comment.md --jq '.html_url // empty' || echo "::warning::comment update failed; check-run already posted"
+          else
+            echo "Creating review comment."
+            gh api "repos/$REPO/issues/$PR_NUMBER/comments" -F body=@review-comment.md --jq '.html_url // empty' || echo "::warning::comment create failed; check-run already posted"
+          fi
