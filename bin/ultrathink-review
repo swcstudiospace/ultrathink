@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 SWC Studio
+# Advisory Ember review: ultrathink-review [--pr <n>] [--repo <o/r>] [--head-sha <sha>] [--base <ref>] [--diff-file <path>] [--strict] [--json] [--summary-file <path>]
+# Exit 0 on every model/infra outcome; --strict is the explicit opt-in that exits 1 below score 5.
+set -eu
+self=$0
+while [ -L "$self" ]; do
+	link=$(readlink -- "$self")
+	case $link in
+	/*) self=$link ;;
+	*) self=$(dirname -- "$self")/$link ;;
+	esac
+done
+root=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)
+ULTRATHINK_BUN_REQUIRED=1 exec "$root/bin/run-bun" "$root/src/review/cli.ts" "$@"
