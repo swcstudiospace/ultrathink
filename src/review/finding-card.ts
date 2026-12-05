@@ -20,7 +20,7 @@
 import { createHash } from "node:crypto";
 
 /** The closed set of finding categories. Anything else is rejected. */
-export const FINDING_CATEGORIES = [
+const FINDING_CATEGORIES = [
 	"correctness",
 	"security",
 	"performance",
@@ -30,15 +30,15 @@ export const FINDING_CATEGORIES = [
 export type FindingCategory = (typeof FINDING_CATEGORIES)[number];
 
 /** The closed set of severities a card can carry. */
-export const SEVERITIES = ["low", "medium", "high", "critical"] as const;
+const SEVERITIES = ["low", "medium", "high", "critical"] as const;
 export type Severity = (typeof SEVERITIES)[number];
 
 /** The closed set of impact levels: the blast radius if the finding is real. */
-export const IMPACT_LEVELS = ["low", "medium", "high"] as const;
+const IMPACT_LEVELS = ["low", "medium", "high"] as const;
 export type ImpactLevel = (typeof IMPACT_LEVELS)[number];
 
 /** How a finding is proven: static analysis, a failing test, or the model's bare assertion. */
-export const EVIDENCE_TYPES = ["static", "test", "llm_assertion"] as const;
+const EVIDENCE_TYPES = ["static", "test", "llm_assertion"] as const;
 export type EvidenceType = (typeof EVIDENCE_TYPES)[number];
 
 /** One review finding: citation + exact snippet + hash + impact, severity derived by policy. */
@@ -59,7 +59,7 @@ export interface FindingCard {
  * Severity policy for proven evidence: `SEVERITY_POLICY[category][impact]`.
  * A typed table, not a model judgment - changing it is a release change.
  */
-export const SEVERITY_POLICY: Record<FindingCategory, Record<ImpactLevel, Severity>> = {
+const SEVERITY_POLICY: Record<FindingCategory, Record<ImpactLevel, Severity>> = {
 	correctness: { high: "critical", medium: "high", low: "medium" },
 	security: { high: "critical", medium: "high", low: "medium" },
 	performance: { high: "high", medium: "medium", low: "low" },
