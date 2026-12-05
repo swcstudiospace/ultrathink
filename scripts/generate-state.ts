@@ -289,7 +289,7 @@ export function renderState(inputs: StateInputs): string {
 				)),
 		"",
 	];
-	return lines.join("\n") + "\n";
+	return `${lines.join("\n")}\n`;
 }
 
 if (import.meta.main) {
