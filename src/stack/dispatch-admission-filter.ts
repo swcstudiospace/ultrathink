@@ -45,7 +45,7 @@ export function filterDispatchable<T extends { readonly id: string }>(
 		const { nowMs, scopesOf } = opts;
 		const freshness = freshnessOf(snapshot, nowMs);
 		if (freshness === "stale" || freshness === "expired") {
-			const parked = plans.map((plan) => ({
+			const parked: RealmBlockedPlan[] = plans.map((plan) => ({
 				id: plan.id,
 				status: REALM_BLOCKED,
 				reason: `realm-blocked: admission snapshot is ${freshness}; re-probe for a fresh snapshot before retrying`,
