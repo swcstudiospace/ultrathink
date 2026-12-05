@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { computeConfidenceScore } from "../../src/review/confidence-score.ts";
+import type { TokenBroker } from "./app-auth.ts";
+import { createDispatchService } from "./dispatch.ts";
+import type { GitHubClient, GitHubPullRequest } from "./github-client.ts";
+import type { Publisher } from "./publish.ts";
+import type { ReviewPipelineOutcome } from "./review-pipeline.ts";
+import { openReviewStore } from "./store.ts";
+
+const PR: GitHubPullRequest = {
+	number: 9,
+	state: "open",
+	draft: false,
+	headSha: "abc1234",
+	baseSha: "def4567",
+	baseRef: "main",
+	headRepoFullName: "swcstudiospace/ultrathink",
+	fork: false,
+};
+
+function scoredOutcome(): Extract<ReviewPipelineOutcome, { status: "scored" }> {
+	const result = computeConfidenceScore({
+		identity: {
+			headSha: "abc1234",
+			baseSha: "def4567",
+			diffHash: "a".repeat(64),
+			currentHeadSha: "abc1234",
+			computedDiffHash: "a".repeat(64),
+		},
+		claimedScore: 5,
+		modelConfidence: 0.9,
+		model: "muse-spark-1.3-contributor",
+		findings: [],
+		coverage: {
+			filesInDiff: 1,
+			filesReviewed: 1,
+			diffBytes: 10,
+			llmSkipped: false,
+			gauntletDegraded: false,
+		},
+		deterministicGates: [{ name: "check", ran: true, passed: true }],
+		ledger: [],
+	});
+	return {
+		status: "scored",
+		result,
+		tier: "T2",
+		artifact: {
+			headSha: "abc1234",
+			baseSha: "def4567",
+			diffHash: "a".repeat(64),
+			score: result.score,
+			confidence: 0.9,
+			model: result.model,
+			policyVersion: "confidence_score.v1",
+			promptHash: "b".repeat(64),
+			findings: [],
+			hitlQuestions: [],
+			verdict: "pass",
+			at: "2026-12-05T00:00:00Z",
+			shame: result.shame,
+			confidenceScore: result,
+		},
+		gauntlet: {
+			coverage: { total: 0, proven: 0, refuted: 0, unproven: 0, degraded: 0 },
+			degraded: false,
+			findings: [],
+		},
+	};
+}
+
+function fixture() {
+	const dir = mkdtempSync(join(tmpdir(), "review-dispatch-"));
+	const store = openReviewStore(join(dir, "review.sqlite"));
+	store.upsertInstallation({
+		id: 7,
+		accountLogin: "swcstudiospace",
+		accountType: "Organization",
+		status: "active",
+		permissions: {},
+		now: 1,
+	});
+	const { jobId } = store.enqueueJob(
+		{
+			installationId: 7,
+			repoId: 42,
+			repoFullName: "swcstudiospace/ultrathink",
+			prNumber: 9,
+			headSha: "abc1234",
+			baseSha: "def4567",
+		},
+		900,
+		"test",
+	);
+	store.transitionJob(jobId, "reviewing", {
+		now: 950,
+		eventKind: "ingestion.verified",
+		eventDetail: "test",
+	});
+	const broker: TokenBroker = {
+		async mint() {
+			return { token: "tok", expiresAt: Date.now() + 3_600_000, permissions: {} };
+		},
+	};
+	const github = {
+		async getPullRequest() {
+			return PR;
+		},
+		async getPullRequestDiff() {
+			return "diff --git a/src/x.ts b/src/x.ts\n+const x = 1;\n";
+		},
+		async listPullRequestFiles() {
+			return ["src/x.ts"];
+		},
+		async getRepoFileText(_repo: string, path: string) {
+			if (path === ".github/security-policy.json") {
+				return JSON.stringify({ requiredChecks: ["Check and test (Bun latest)"] });
+			}
+			return "const x = 1;\n";
+		},
+		async listCheckRuns() {
+			return [
+				{
+					id: 1,
+					name: "Check and test (Bun latest)",
+					status: "completed",
+					conclusion: "success",
+					headSha: "abc1234",
+				},
+			];
+		},
+	} as unknown as GitHubClient;
+	const published: string[] = [];
+	const publisher: Publisher = {
+		async startCheck() {
+			published.push("start");
+			return 55;
+		},
+		async failCheck() {
+			published.push("fail");
+			return 55;
+		},
+		async publishScored(input) {
+			published.push(`scored:${input.outcome.result.score}`);
+			return { checkRunId: 55, reviewId: 77 };
+		},
+	};
+	let cleaned = false;
+	const service = createDispatchService({
+		config: { mode: "check", stateDir: dir, workerSocketPath: join(dir, "w.sock") },
+		store,
+		broker,
+		github,
+		publisher,
+		now: () => 1000,
+		prepareCheckout: async () => ({
+			dir: join(dir, "checkout"),
+			cleanup() {
+				cleaned = true;
+			},
+		}),
+		dispatch: async () => scoredOutcome(),
+	});
+	return { dir, store, service, jobId, published, wasCleaned: () => cleaned };
+}
+
+describe("dispatch service", () => {
+	test("a verified job is dispatched, published, persisted, and gate-ready", async () => {
+		const { dir, store, service, jobId, published, wasCleaned } = fixture();
+		try {
+			expect(await service.runOnce()).toEqual({
+				claimed: 1,
+				published: 1,
+				terminal: 0,
+				requeued: 0,
+			});
+			expect(store.getJob(jobId)).toMatchObject({
+				state: "gate_ready",
+				score: 5,
+				checkRunId: 55,
+				reviewId: 77,
+			});
+			expect(published).toEqual(["start", "scored:5"]);
+			expect(existsSync(join(dir, "reviews", "abc1234.json"))).toBe(true);
+			expect(wasCleaned()).toBe(true);
+			expect(store.listJobEvents(jobId).at(-1)?.kind).toBe("review.completed");
+		} finally {
+			store.close();
+		}
+	});
+
+	test("shadow mode never claims a job", async () => {
+		const { store, jobId } = fixture();
+		try {
+			const idle = createDispatchService({
+				config: { mode: "shadow", stateDir: "/tmp", workerSocketPath: "/tmp/w.sock" },
+				store,
+				broker: {
+					async mint() {
+						throw new Error("must not mint in shadow");
+					},
+				},
+				github: {} as GitHubClient,
+				publisher: {} as Publisher,
+			});
+			expect(await idle.runOnce()).toEqual({ claimed: 0, published: 0, terminal: 0, requeued: 0 });
+			expect(store.getJob(jobId)?.state).toBe("reviewing");
+		} finally {
+			store.close();
+		}
+	});
+});

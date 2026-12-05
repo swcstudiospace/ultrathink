@@ -32,10 +32,59 @@ export interface GitHubPullRequest {
 	fork: boolean;
 }
 
+/** One check run as the publisher and merge gate read it. */
+export interface CheckRunRecord {
+	id: number;
+	name: string;
+	status: string;
+	conclusion: string | null;
+	headSha: string;
+	externalId?: string;
+	appId?: number;
+}
+
+export interface CheckAnnotation {
+	path: string;
+	startLine: number;
+	endLine: number;
+	level: "notice" | "warning" | "failure";
+	message: string;
+	title?: string;
+}
+
+export interface CheckRunOutput {
+	title: string;
+	summary: string;
+	text?: string;
+	annotations?: CheckAnnotation[];
+}
+
+export interface ReviewCommentInput {
+	path: string;
+	line: number;
+	startLine?: number;
+	body: string;
+}
+
+interface PullRequestReviewRecord {
+	id: number;
+	commitId: string;
+	body: string;
+	userLogin: string;
+}
+
+interface ReviewThreadRecord {
+	id: string;
+	isResolved: boolean;
+	isOutdated: boolean;
+	firstCommentBody: string;
+}
+
 export interface GitHubClient {
 	getPullRequest(ownerRepo: string, prNumber: number, token: string): Promise<GitHubPullRequest>;
 	listOpenPullRequests(ownerRepo: string, token: string): Promise<GitHubPullRequest[]>;
 	listPullRequestFiles(ownerRepo: string, prNumber: number, token: string): Promise<string[]>;
+	getPullRequestDiff(ownerRepo: string, prNumber: number, token: string): Promise<string>;
 	listInstallationRepositories(token: string): Promise<{ id: number; fullName: string }[]>;
 	/** File text at a ref, or null when GitHub reports no such file. */
 	getRepoFileText(
@@ -44,6 +93,47 @@ export interface GitHubClient {
 		ref: string,
 		token: string,
 	): Promise<string | null>;
+	listCheckRuns(ownerRepo: string, ref: string, token: string): Promise<CheckRunRecord[]>;
+	createCheckRun(
+		ownerRepo: string,
+		input: {
+			name: string;
+			headSha: string;
+			status: "queued" | "in_progress" | "completed";
+			externalId: string;
+			conclusion?: string;
+			output?: CheckRunOutput;
+		},
+		token: string,
+	): Promise<CheckRunRecord>;
+	updateCheckRun(
+		ownerRepo: string,
+		checkRunId: number,
+		input: {
+			status: "queued" | "in_progress" | "completed";
+			conclusion?: string;
+			output?: CheckRunOutput;
+		},
+		token: string,
+	): Promise<CheckRunRecord>;
+	listPullRequestReviews(
+		ownerRepo: string,
+		prNumber: number,
+		token: string,
+	): Promise<PullRequestReviewRecord[]>;
+	createPullRequestReview(
+		ownerRepo: string,
+		prNumber: number,
+		input: { commitId: string; body: string; comments: ReviewCommentInput[] },
+		token: string,
+	): Promise<PullRequestReviewRecord>;
+	listReviewThreads(
+		ownerRepo: string,
+		prNumber: number,
+		token: string,
+	): Promise<ReviewThreadRecord[]>;
+	resolveReviewThread(threadId: string, token: string): Promise<void>;
+	replyToReviewThread(threadId: string, body: string, token: string): Promise<void>;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -103,21 +193,24 @@ export function createGitHubClient(
 	const apiBaseUrl = (deps.apiBaseUrl ?? "https://api.github.com").replace(/\/$/, "");
 	const now = deps.now ?? Date.now;
 
-	async function requestRaw(
+	async function request(
 		url: string,
 		token: string,
-	): Promise<{ value: unknown; link: string | null }> {
+		opts: { method?: string; body?: unknown; accept?: string; responseType?: "json" | "text" } = {},
+	): Promise<{ value: unknown; text: string; link: string | null }> {
 		let response: Response;
 		try {
 			response = await fetchImpl(url, {
-				method: "GET",
+				method: opts.method ?? "GET",
 				redirect: "error",
 				headers: {
 					authorization: `Bearer ${token}`,
-					accept: "application/vnd.github+json",
+					accept: opts.accept ?? "application/vnd.github+json",
 					"x-github-api-version": API_VERSION,
 					"user-agent": "ultrathink-review-app",
+					...(opts.body !== undefined ? { "content-type": "application/json" } : {}),
 				},
+				...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
 			});
 		} catch {
 			throw new GitHubApiError("github api transport failed", 0);
@@ -145,14 +238,95 @@ export function createGitHubClient(
 		if (raw.byteLength > MAX_RESPONSE_BYTES) {
 			throw new GitHubApiError("github api response too large", response.status);
 		}
+		const text = new TextDecoder().decode(raw);
+		if (opts.responseType === "text") {
+			return { value: undefined, text, link: response.headers.get("link") };
+		}
 		try {
-			return {
-				value: JSON.parse(new TextDecoder().decode(raw)),
-				link: response.headers.get("link"),
-			};
+			return { value: JSON.parse(text), text, link: response.headers.get("link") };
 		} catch {
 			throw new GitHubApiError("github api response is not JSON", response.status);
 		}
+	}
+
+	async function requestRaw(
+		url: string,
+		token: string,
+	): Promise<{ value: unknown; link: string | null }> {
+		const { value, link } = await request(url, token);
+		return { value, link };
+	}
+
+	async function graphql(
+		query: string,
+		variables: Record<string, unknown>,
+		token: string,
+	): Promise<Record<string, unknown>> {
+		const { value } = await request(`${apiBaseUrl}/graphql`, token, {
+			method: "POST",
+			body: { query, variables },
+		});
+		const record = asRecord(value);
+		if (!record || (Array.isArray(record.errors) && record.errors.length > 0)) {
+			throw new GitHubApiError("github graphql request failed", 422);
+		}
+		const data = asRecord(record.data);
+		if (!data) throw new GitHubApiError("github graphql response has no data", 422);
+		return data;
+	}
+
+	function repoPath(ownerRepo: string): string {
+		const [owner, repo] = splitOwnerRepo(ownerRepo);
+		return `${apiBaseUrl}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+	}
+
+	function toCheckRun(value: unknown): CheckRunRecord {
+		const run = asRecord(value);
+		const app = run ? asRecord(run.app) : undefined;
+		if (!run || typeof run.id !== "number" || typeof run.name !== "string") {
+			throw new GitHubApiError("check run response is malformed", 0);
+		}
+		return {
+			id: run.id,
+			name: run.name,
+			status: typeof run.status === "string" ? run.status : "",
+			conclusion: typeof run.conclusion === "string" ? run.conclusion : null,
+			headSha: typeof run.head_sha === "string" ? run.head_sha : "",
+			...(typeof run.external_id === "string" ? { externalId: run.external_id } : {}),
+			...(typeof app?.id === "number" ? { appId: app.id } : {}),
+		};
+	}
+
+	function checkRunBody(input: {
+		status: string;
+		conclusion?: string;
+		output?: CheckRunOutput;
+	}): Record<string, unknown> {
+		return {
+			status: input.status,
+			...(input.conclusion !== undefined ? { conclusion: input.conclusion } : {}),
+			...(input.output
+				? {
+						output: {
+							title: input.output.title,
+							summary: input.output.summary,
+							...(input.output.text !== undefined ? { text: input.output.text } : {}),
+							...(input.output.annotations
+								? {
+										annotations: input.output.annotations.map((annotation) => ({
+											path: annotation.path,
+											start_line: annotation.startLine,
+											end_line: annotation.endLine,
+											annotation_level: annotation.level,
+											message: annotation.message,
+											...(annotation.title !== undefined ? { title: annotation.title } : {}),
+										})),
+									}
+								: {}),
+						},
+					}
+				: {}),
+		};
 	}
 
 	async function requestPages(firstUrl: string, token: string): Promise<unknown[]> {
@@ -164,6 +338,7 @@ export function createGitHubClient(
 			else {
 				const record = asRecord(value);
 				if (record && Array.isArray(record.repositories)) items.push(...record.repositories);
+				else if (record && Array.isArray(record.check_runs)) items.push(...record.check_runs);
 				else throw new GitHubApiError("github api page is not a list", 0);
 			}
 			url = nextLink(link, apiBaseUrl);
@@ -232,6 +407,153 @@ export function createGitHubClient(
 				throw new GitHubApiError("repo file encoding is not base64", 0);
 			}
 			return Buffer.from(file.content.replace(/\s/g, ""), "base64").toString("utf8");
+		},
+		async getPullRequestDiff(ownerRepo, prNumber, token) {
+			const { text } = await request(`${repoPath(ownerRepo)}/pulls/${prNumber}`, token, {
+				accept: "application/vnd.github.diff",
+				responseType: "text",
+			});
+			return text;
+		},
+		async listCheckRuns(ownerRepo, ref, token) {
+			const items = await requestPages(
+				`${repoPath(ownerRepo)}/commits/${encodeURIComponent(ref)}/check-runs?per_page=100`,
+				token,
+			);
+			return items.map(toCheckRun);
+		},
+		async createCheckRun(ownerRepo, input, token) {
+			const { value } = await request(`${repoPath(ownerRepo)}/check-runs`, token, {
+				method: "POST",
+				body: {
+					name: input.name,
+					head_sha: input.headSha,
+					external_id: input.externalId,
+					...checkRunBody(input),
+				},
+			});
+			return toCheckRun(value);
+		},
+		async updateCheckRun(ownerRepo, checkRunId, input, token) {
+			const { value } = await request(`${repoPath(ownerRepo)}/check-runs/${checkRunId}`, token, {
+				method: "PATCH",
+				body: checkRunBody(input),
+			});
+			return toCheckRun(value);
+		},
+		async listPullRequestReviews(ownerRepo, prNumber, token) {
+			const items = await requestPages(
+				`${repoPath(ownerRepo)}/pulls/${prNumber}/reviews?per_page=100`,
+				token,
+			);
+			return items.flatMap((item) => {
+				const review = asRecord(item);
+				const user = review ? asRecord(review.user) : undefined;
+				return review && typeof review.id === "number"
+					? [
+							{
+								id: review.id,
+								commitId: typeof review.commit_id === "string" ? review.commit_id : "",
+								body: typeof review.body === "string" ? review.body : "",
+								userLogin: typeof user?.login === "string" ? user.login : "",
+							},
+						]
+					: [];
+			});
+		},
+		async createPullRequestReview(ownerRepo, prNumber, input, token) {
+			const { value } = await request(`${repoPath(ownerRepo)}/pulls/${prNumber}/reviews`, token, {
+				method: "POST",
+				body: {
+					commit_id: input.commitId,
+					body: input.body,
+					event: "COMMENT",
+					comments: input.comments.map((comment) => ({
+						path: comment.path,
+						line: comment.line,
+						...(comment.startLine !== undefined ? { start_line: comment.startLine } : {}),
+						side: "RIGHT",
+						body: comment.body,
+					})),
+				},
+			});
+			const review = asRecord(value);
+			const user = review ? asRecord(review.user) : undefined;
+			if (!review || typeof review.id !== "number") {
+				throw new GitHubApiError("pull request review response is malformed", 0);
+			}
+			return {
+				id: review.id,
+				commitId: typeof review.commit_id === "string" ? review.commit_id : input.commitId,
+				body: typeof review.body === "string" ? review.body : input.body,
+				userLogin: typeof user?.login === "string" ? user.login : "",
+			};
+		},
+		async listReviewThreads(ownerRepo, prNumber, token) {
+			const [owner, repo] = splitOwnerRepo(ownerRepo);
+			const threads: ReviewThreadRecord[] = [];
+			let cursor: string | undefined;
+			for (let page = 0; page < MAX_PAGES; page += 1) {
+				const data: Record<string, unknown> = await graphql(
+					`query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
+						repository(owner: $owner, name: $repo) {
+							pullRequest(number: $number) {
+								reviewThreads(first: 100, after: $cursor) {
+									pageInfo { hasNextPage endCursor }
+									nodes {
+										id
+										isResolved
+										isOutdated
+										comments(first: 1) { nodes { body } }
+									}
+								}
+							}
+						}
+					}`,
+					{ owner, repo, number: prNumber, cursor: cursor ?? null },
+					token,
+				);
+				const repository = asRecord(data.repository);
+				const pullRequest = repository ? asRecord(repository.pullRequest) : undefined;
+				const connection = pullRequest ? asRecord(pullRequest.reviewThreads) : undefined;
+				const nodes = Array.isArray(connection?.nodes) ? connection.nodes : [];
+				for (const node of nodes) {
+					const thread = asRecord(node);
+					if (!thread || typeof thread.id !== "string") continue;
+					const comments = asRecord(thread.comments);
+					const first = Array.isArray(comments?.nodes) ? asRecord(comments.nodes[0]) : undefined;
+					threads.push({
+						id: thread.id,
+						isResolved: thread.isResolved === true,
+						isOutdated: thread.isOutdated === true,
+						firstCommentBody: typeof first?.body === "string" ? first.body : "",
+					});
+				}
+				const pageInfo = connection ? asRecord(connection.pageInfo) : undefined;
+				if (pageInfo?.hasNextPage !== true || typeof pageInfo.endCursor !== "string") break;
+				cursor = pageInfo.endCursor;
+			}
+			return threads;
+		},
+		async resolveReviewThread(threadId, token) {
+			await graphql(
+				`mutation($threadId: ID!) {
+					resolveReviewThread(input: { threadId: $threadId }) { thread { id } }
+				}`,
+				{ threadId },
+				token,
+			);
+		},
+		async replyToReviewThread(threadId, body, token) {
+			await graphql(
+				`mutation($threadId: ID!, $body: String!) {
+					addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) {
+						comment { id }
+					}
+				}`,
+				{ threadId, body },
+				token,
+			);
 		},
 	};
 }

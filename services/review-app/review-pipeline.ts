@@ -20,7 +20,7 @@ import {
 	CONFIDENCE_SCORE_VERSION,
 	type ConfidenceScoreResult,
 } from "../../src/review/confidence-score.ts";
-import { groundFindingCards } from "../../src/review/finding-card.ts";
+import { groundFindingCards, stableFindingKey } from "../../src/review/finding-card.ts";
 import {
 	buildEmberSystemPromptV2,
 	buildEmberUserPrompt,
@@ -83,7 +83,7 @@ export type ReviewPipelineOutcome =
 			gauntlet: {
 				coverage: GauntletResult["coverage"];
 				degraded: boolean;
-				findings: { id: string; status: string; reason?: string }[];
+				findings: { id: string; stableKey: string; status: string; reason?: string }[];
 			};
 	  }
 	| { status: "failed"; failureClass: ReviewFailureClass; error: string };
@@ -243,8 +243,9 @@ export async function runReviewPipeline(
 		gauntlet: {
 			coverage: gauntlet.coverage,
 			degraded: gauntlet.degraded,
-			findings: gauntlet.findings.map((finding) => ({
+			findings: gauntlet.findings.map((finding, index) => ({
 				id: finding.id,
+				stableKey: stableFindingKey(gauntletInputs[index] as (typeof gauntletInputs)[number]),
 				status: finding.status,
 				...(finding.reason ? { reason: finding.reason } : {}),
 			})),

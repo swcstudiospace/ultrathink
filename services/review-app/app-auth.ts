@@ -6,8 +6,9 @@
  *
  * The broker is the only reader of the App private key. It mints short-lived installation tokens
  * downscoped per role and per repository, caches them in memory only, and refreshes five minutes
- * before expiry. Phase 169 roles are read-only by construction: no role can mint `checks: write` or
- * `contents: write`; write roles arrive with the phases that first need them (171-173), each gated.
+ * before expiry. Execution roles stay read-only by construction; the one write role (`publisher`,
+ * Phase 171) is minted only by the control plane's publisher and never reaches a worker: it can
+ * write checks and reviews but cannot write contents, so publication alone cannot move a branch.
  * Token values are never persisted, logged, or carried in an error message.
  */
 import { createSign } from "node:crypto";
@@ -20,6 +21,8 @@ export const TOKEN_ROLES = {
 	ingestion: { contents: "read", pull_requests: "read", checks: "read" },
 	/** Review worker checkout/read seam for Phase 170. Deliberately no `checks` at any level. */
 	reviewWorker: { contents: "read", pull_requests: "read" },
+	/** Control-plane publication (Phase 171): check runs and PR reviews. No contents write. */
+	publisher: { contents: "read", pull_requests: "write", checks: "write" },
 } as const satisfies Record<string, Record<string, "read" | "write">>;
 
 type TokenRole = keyof typeof TOKEN_ROLES;
