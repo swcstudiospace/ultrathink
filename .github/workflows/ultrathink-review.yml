@@ -120,10 +120,14 @@ jobs:
           MUSE_AUTH_TOKEN: ${{ secrets.MUSE_AUTH_TOKEN }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
         run: |
+          # Never let a reviewer crash skip the gate: a non-zero exit or
+          # non-JSON output becomes an explicit failure payload, so the post
+          # step always has a parseable verdict and the check-run records it.
           if [ -z "$MUSE_AUTH_TOKEN" ]; then
             echo '{"status":"failed","reason":"MUSE_AUTH_TOKEN secret is not set; see docs/ultrathink-install.md"}' > review.json
           else
-            bin/ultrathink-review --pr "$PR_NUMBER" --repo "${{ github.repository }}" --json > review.json
+            bin/ultrathink-review --pr "$PR_NUMBER" --repo "${{ github.repository }}" --json > review.json || true
+            node -e "try { const r=require('./review.json'); if (!r || typeof r !== 'object' || typeof r.status !== 'string') throw 0; } catch { require('fs').writeFileSync('review.json', JSON.stringify({status:'failed', reason:'review output missing or unparseable; see job log'})); }" || true
           fi
           cat review.json
           score="$(node -p "require('./review.json').score ?? 'null'")"
@@ -140,8 +144,9 @@ jobs:
         run: |
           short="${HEAD_SHA:0:7}"
           if [ -f review.json ]; then
-            summary="$(node -e "const r=require('./review.json'); console.log(JSON.stringify({score: r.score ?? null, confidence: r.confidence ?? null, comments: (r.comments||[]).length, reason: r.reason || r.error || null}).slice(0, 1400))")"
-            score="$(node -p "require('./review.json').score ?? 'null'")"
+            # try/catch: an unparseable file must still yield a failure verdict, never abort before the check-run.
+            summary="$(node -e "let r=null; try { r=require('./review.json'); } catch {} console.log(JSON.stringify({score: (r&&r.score) ?? null, confidence: (r&&r.confidence) ?? null, comments: (r&&r.comments||[]).length, reason: (r&&(r.reason||r.error)) || 'review output unparseable'}).slice(0, 1400))")"
+            score="$(node -e "let s=null; try { s=require('./review.json').score ?? null; } catch {} console.log(s === 5 || s === 4 || s === 3 || s === 2 || s === 1 || s === 0 ? s : 'null')")"
           else
             # Capped path skips the review step: report the budget state, never a score.
             summary="$(printf '{"score":null,"reason":"attempt budget exhausted (attempt %s); see HITL escalation comment"}' "$ATTEMPT")"
