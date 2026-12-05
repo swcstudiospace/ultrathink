@@ -52,10 +52,10 @@ import type { CombinedDriftReport } from "./combined.ts";
 import type { PendingState } from "./pending.ts";
 
 /** Schema version of the manifest payload. Bump when the hashed content changes shape. */
-export const PUBLICATION_MANIFEST_SCHEMA_VERSION = 1;
+const PUBLICATION_MANIFEST_SCHEMA_VERSION = 1;
 
 /** The allowlisted protected-path writer every manifest publishes as. */
-export const PUBLICATION_MANIFEST_WRITER = "closeout";
+const PUBLICATION_MANIFEST_WRITER = "closeout";
 
 /** The closed set of receipt slots every manifest must fill. */
 export const RECEIPT_SLOTS = [
@@ -68,16 +68,16 @@ export const RECEIPT_SLOTS = [
 ] as const;
 
 /** One named evidence slot in the manifest. */
-export type ReceiptSlot = (typeof RECEIPT_SLOTS)[number];
+type ReceiptSlot = (typeof RECEIPT_SLOTS)[number];
 
 /** The caller-supplied receipts. The `snapshot` slot is derived by the builder (see below). */
-export type CallerReceipts = Record<
+type CallerReceipts = Record<
 	"combined-drift" | "protected-paths" | "verification-edges" | "htil" | "closeout-intent",
 	string
 >;
 
 /** Every slot filled: the five caller receipts plus the derived snapshot receipt. */
-export type Receipts = Record<ReceiptSlot, string>;
+type Receipts = Record<ReceiptSlot, string>;
 
 /**
  * Pending closeout intent states that count as settled: no outstanding
@@ -97,13 +97,13 @@ export const SETTLED_CLOSEOUT_INTENT_STATES: readonly PendingState[] = [
 ];
 
 /** The closeout intent as seen by the manifest: a pending state, optionally with its invocation id. */
-export interface CloseoutIntentInput {
+interface CloseoutIntentInput {
 	state: PendingState;
 	invocationId?: string;
 }
 
 /** The claimed protected-path write the manifest publishes to. Verified by the gate, never trusted. */
-export interface ProtectedPathAttestationInput {
+interface ProtectedPathAttestationInput {
 	writer: string;
 	targetPath: string;
 }
@@ -353,7 +353,7 @@ export function parsePublicationManifest(text: string): PublicationManifest | un
 }
 
 /** Fail-closed gate codes: every refusal names the check that failed. */
-export type PublicationGateCode =
+type PublicationGateCode =
 	| "INTEGRITY"
 	| "COMBINED_DRIFT"
 	| "PROTECTED_PATH"

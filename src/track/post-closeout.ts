@@ -54,10 +54,10 @@ import {
 import type { DriftReport } from "./reconciler.ts";
 
 /** The journaled stages of one post-closeout, in execution order. */
-export type CloseoutStage = "freeze" | "observe" | "validate" | "publish" | "seal";
+type CloseoutStage = "freeze" | "observe" | "validate" | "publish" | "seal";
 
 /** Marks stage order; `publish` is the only externally visible stage. */
-export const CLOSEOUT_STAGES: readonly CloseoutStage[] = [
+const CLOSEOUT_STAGES: readonly CloseoutStage[] = [
 	"freeze",
 	"observe",
 	"validate",
@@ -71,7 +71,7 @@ export const CLOSEOUT_STAGES: readonly CloseoutStage[] = [
  * non-sealed value is simply the last completed stage; `INVALIDATED` is
  * terminal for that closeout (a superseding closeout carries the fix).
  */
-export type CloseoutStatus =
+type CloseoutStatus =
 	| "FROZEN"
 	| "OBSERVED"
 	| "VALIDATED"
@@ -80,7 +80,7 @@ export type CloseoutStatus =
 	| "INVALIDATED";
 
 /** One journaled closeout: frozen inputs, emissions, and seal verdict. */
-export interface CloseoutRecord {
+interface CloseoutRecord {
 	readonly closeoutId: string;
 	/** Graph the closeout snapshot is published under: `closeout:<closeoutId>`. */
 	readonly graphId: string;
