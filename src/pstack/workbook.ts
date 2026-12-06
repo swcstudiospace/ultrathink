@@ -56,6 +56,14 @@ interface WorkbookStep {
 	instructionRef: string;
 	requiredTools: string[];
 	requiredSkills: string[];
+	/**
+	 * F1 guard catalogue names this step cites (UT-6): the shared guards
+	 * the step runs under, cited by catalogue name so a consumer can
+	 * evaluate them at step time. Absent when the step cites none; an
+	 * absent field never enters the canonical JSON, so an uncited step
+	 * compiles to the same digest it did before citations existed.
+	 */
+	guards?: string[];
 	check: WorkbookCheck;
 	evidenceSlot: WorkbookEvidenceSlot;
 	exitCriteria: string;
@@ -106,6 +114,8 @@ export interface CompileWorkbookInput {
 	knownSkills?: readonly string[];
 	/** When provided, every `requiredTools` entry must appear here or compilation fails. */
 	knownTools?: readonly string[];
+	/** When provided, every guard a step cites must appear here or compilation fails. */
+	knownGuards?: readonly string[];
 }
 
 /**
@@ -181,7 +191,11 @@ export type WorkbookValidationResult =
  */
 export function validateWorkbook(
 	value: unknown,
-	options?: { knownSkills?: readonly string[]; knownTools?: readonly string[] },
+	options?: {
+		knownSkills?: readonly string[];
+		knownTools?: readonly string[];
+		knownGuards?: readonly string[];
+	},
 ): WorkbookValidationResult {
 	const errors: string[] = [];
 	if (!isRecord(value)) return { ok: false, errors: ["workbook must be a JSON object"] };
@@ -259,6 +273,16 @@ export function validateWorkbook(
 				for (const skill of step.requiredSkills) {
 					if (!options.knownSkills.includes(skill))
 						errors.push(`${at}: unknown skill ${JSON.stringify(skill)}`);
+				}
+			}
+			if (step.guards !== undefined) {
+				if (!isStringArray(step.guards)) {
+					errors.push(`${at}.guards must be an array of non-empty strings`);
+				} else if (options?.knownGuards) {
+					for (const guard of step.guards) {
+						if (!options.knownGuards.includes(guard))
+							errors.push(`${at}: unknown guard ${JSON.stringify(guard)}`);
+					}
 				}
 			}
 			const check = step.check;
@@ -352,6 +376,7 @@ export function compileWorkbook(input: CompileWorkbookInput): Workbook {
 			...step,
 			requiredTools: [...step.requiredTools],
 			requiredSkills: [...step.requiredSkills],
+			...(step.guards ? { guards: [...step.guards] } : {}),
 		})),
 		context: {
 			graphPosition: { ...input.context.graphPosition },
@@ -363,6 +388,7 @@ export function compileWorkbook(input: CompileWorkbookInput): Workbook {
 	const result = validateWorkbook(workbook, {
 		knownSkills: input.knownSkills,
 		knownTools: input.knownTools,
+		knownGuards: input.knownGuards,
 	});
 	if (!result.ok) throw new Error(`invalid workbook: ${result.errors.join("; ")}`);
 	return workbook;

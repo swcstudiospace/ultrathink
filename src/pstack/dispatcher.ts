@@ -14,6 +14,7 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
+import { guardCatalogueNames } from "../workflow/guard-catalogue.ts";
 import { playbookForStage, type SubagentFleet } from "./subagents.ts";
 import {
 	fleetStageFor,
@@ -192,6 +193,9 @@ function compileBoundWorkbook(
 				dependencies: [],
 				acceptanceCriteria: planContext ? [planContext] : [],
 			},
+			// UT-6: a step that cites a guard outside the F1 catalogue
+			// refuses compilation here, against the live catalogue.
+			knownGuards: guardCatalogueNames(),
 		});
 		if (input.workbookRegistry) {
 			try {

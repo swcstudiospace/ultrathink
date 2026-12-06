@@ -460,3 +460,16 @@ export function buildGuardCatalogue(): GuardCatalogue {
 	const digest = createHash("sha256").update(JSON.stringify(body)).digest("hex");
 	return { ...body, digest };
 }
+
+/**
+ * The catalogue's guard names, sorted: the citation vocabulary for
+ * workbook steps (UT-6). Derived from {@link buildGuardCatalogue}, so
+ * the names a step may cite can never drift from the published
+ * catalogue; a citation outside this set is refused at compile time
+ * when the caller supplies it as the workbook's `knownGuards`.
+ */
+export function guardCatalogueNames(): string[] {
+	return buildGuardCatalogue()
+		.guards.map((guard) => guard.name)
+		.sort();
+}
