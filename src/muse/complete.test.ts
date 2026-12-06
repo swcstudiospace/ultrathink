@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import { readReport } from "../completion-report.ts";
 import { CHILD_PROMPT_SENTINEL, planningTarget } from "../uplift/skill.ts";
 import { ROUTE_DEFAULT_MODELS } from "../route-defaults.ts";
 import {
+	MUSE_OAUTH_TOKEN_ENV,
 	buildMuseArgs,
 	buildMuseChildEnv,
 	buildMusePrompt,
@@ -18,8 +19,16 @@ import {
 import { DEFAULT_MUSE_CONFIG, MUSE_MODEL_DEFAULT } from "./types.ts";
 
 const dirs: string[] = [];
+const TEST_OAUTH_TOKEN = "muse-oauth-test-token-abcdef123456";
+let savedOAuthToken: string | undefined;
+beforeEach(() => {
+	savedOAuthToken = process.env[MUSE_OAUTH_TOKEN_ENV];
+	process.env[MUSE_OAUTH_TOKEN_ENV] = TEST_OAUTH_TOKEN;
+});
 afterEach(() => {
 	while (dirs.length) rmSync(dirs.pop() as string, { recursive: true, force: true });
+	if (savedOAuthToken === undefined) delete process.env[MUSE_OAUTH_TOKEN_ENV];
+	else process.env[MUSE_OAUTH_TOKEN_ENV] = savedOAuthToken;
 });
 
 function terminalLine(text: string, terminal = "completed", reason: string | null = null): string {
@@ -285,6 +294,102 @@ describe("museComplete (fake bin)", () => {
 		);
 		controller.abort();
 		expect(await pending).toBe("AbortError");
+	});
+});
+
+describe("museComplete auth (MUSE_OAUTH_TOKEN)", () => {
+	function tokenProbeBin(): { bin: string; seenPath: string } {
+		const dir = mkdtempSync(join(tmpdir(), "ultrathink-muse-token-"));
+		dirs.push(dir);
+		const bin = join(dir, "muse");
+		const seenPath = join(dir, "seen.json");
+		writeFileSync(
+			bin,
+			`#!${process.execPath}\nconst args = process.argv.slice(2);\nawait Bun.write(${JSON.stringify(seenPath)}, JSON.stringify({ args, token: process.env.${MUSE_OAUTH_TOKEN_ENV} ?? null }));\nprocess.stdout.write(${JSON.stringify(`${terminalLine("ok")}\n`)});\n`,
+			{ mode: 0o755 },
+		);
+		return { bin, seenPath };
+	}
+
+	test("passes the token through to the child env, never argv", async () => {
+		const { bin, seenPath } = tokenProbeBin();
+		const text = await museComplete("SYS", "USER", {
+			bin,
+			env: { [MUSE_OAUTH_TOKEN_ENV]: "muse-oauth-explicit-9999" },
+		});
+		expect(text).toBe("ok");
+		const got = (await Bun.file(seenPath).json()) as { args: string[]; token: string | null };
+		expect(got.token).toBe("muse-oauth-explicit-9999");
+		expect(got.args.join(" ")).not.toContain("muse-oauth-explicit-9999");
+	});
+
+	test("falls back to process.env when no explicit env is given", async () => {
+		const { bin, seenPath } = tokenProbeBin();
+		await museComplete("SYS", "USER", { bin });
+		const got = (await Bun.file(seenPath).json()) as { token: string | null };
+		expect(got.token).toBe(TEST_OAUTH_TOKEN);
+	});
+
+	test("missing/empty token still spawns with no token var (CLI login answers)", async () => {
+		const { bin, seenPath } = tokenProbeBin();
+		const saved = process.env[MUSE_OAUTH_TOKEN_ENV];
+		delete process.env[MUSE_OAUTH_TOKEN_ENV];
+		try {
+			for (const env of [
+				undefined,
+				{},
+				{ [MUSE_OAUTH_TOKEN_ENV]: "" },
+				{ [MUSE_OAUTH_TOKEN_ENV]: "   " },
+			]) {
+				const text = await museComplete("SYS", "USER", {
+					bin,
+					...(env === undefined ? {} : { env }),
+				});
+				expect(text).toBe("ok");
+				const got = (await Bun.file(seenPath).json()) as { token: string | null };
+				expect(got.token).toBeNull();
+			}
+		} finally {
+			if (saved === undefined) delete process.env[MUSE_OAUTH_TOKEN_ENV];
+			else process.env[MUSE_OAUTH_TOKEN_ENV] = saved;
+		}
+	});
+
+	test("a token echoed in child stderr is redacted from the error and the report", async () => {
+		const liveToken = "muse-oauth-live-CANARY7441-xyz987";
+		const dir = mkdtempSync(join(tmpdir(), "ultrathink-muse-redact-"));
+		dirs.push(dir);
+		const bin = join(dir, "muse");
+		writeFileSync(bin, `#!/bin/sh\necho "auth rejected for ${liveToken}" >&2\nexit 1\n`, {
+			mode: 0o755,
+		});
+		const error = await museComplete("SYS", "USER", {
+			bin,
+			env: { [MUSE_OAUTH_TOKEN_ENV]: liveToken },
+			retrySeams: noWait,
+		}).then(
+			() => new Error("should have thrown"),
+			(error: Error) => error,
+		);
+		expect(error.message).not.toContain(liveToken);
+		expect(error.message).not.toContain("CANARY7441");
+		expect(error.message).toContain("[redacted]");
+		expect(readReport(error)?.cause ?? "").not.toContain(liveToken);
+	});
+
+	test("a custom (Ember-ready) model passes through as --model with no allowlist", () => {
+		expect(
+			buildMuseArgs("/tmp/p.txt", { model: "ember-future-1", reasoningEffort: "low" }),
+		).toContain("ember-future-1");
+		const args = buildMuseArgs("/tmp/p.txt", { model: "ember-future-1" });
+		expect(args[args.indexOf("--model") + 1]).toBe("ember-future-1");
+	});
+
+	test("museComplete forwards a custom model to the child", async () => {
+		const { bin, seenPath } = tokenProbeBin();
+		await museComplete("SYS", "USER", { bin, model: "ember-future-1" });
+		const got = (await Bun.file(seenPath).json()) as { args: string[] };
+		expect(got.args[got.args.indexOf("--model") + 1]).toBe("ember-future-1");
 	});
 });
 

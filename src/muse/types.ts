@@ -21,7 +21,11 @@ export type MuseEffort = (typeof MUSE_EFFORTS)[number];
 export interface MuseConfig {
 	/** `muse` binary used for headless completions. */
 	bin: string;
-	/** Model id for the uplift and thinking calls; empty inherits the CLI session default. */
+	/**
+	 * Model id for the uplift and thinking calls; defaults to `ROUTE_DEFAULT_MODELS.muse`
+	 * (`muse-spark-1.3-contributor`). Any non-empty string is accepted (Ember-ready, no
+	 * allowlist); empty inherits the CLI session default (the completer omits `--model`).
+	 */
 	model: string;
 	/** Meta reasoning effort for child calls. */
 	reasoningEffort: MuseEffort;

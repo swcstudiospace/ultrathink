@@ -11,6 +11,19 @@
  * prompt file. `--provider echo` is the free local test path (it rejects
  * `--model`/`--reasoning-effort`, so the completer omits both there).
  *
+ * Auth is the subscription OAuth token in `MUSE_OAUTH_TOKEN`: it is read from the
+ * caller env (explicit `opts.env` first, then `process.env`), passed through to
+ * the child env only (never argv, never logs), and omitted when absent so the
+ * child falls back to the CLI-stored subscription login (planning/KB paths).
+ * Only the CI review gate fails closed without it. Error text runs through
+ * `redactSecrets` with the live token as an exact secret, so the token never
+ * surfaces in errors or reports.
+ *
+ * The model honors `muse.model` (`DEFAULT_MUSE_CONFIG.model`, the
+ * `ROUTE_DEFAULT_MODELS.muse` route default): any non-empty string is passed
+ * through as `--model` (Ember-ready, no allowlist); empty/whitespace omits the
+ * flag so the CLI session default answers.
+ *
  * The child env is an allowlist (Phase 170): only the variables the Muse login
  * and locale need survive, so a parent `GH_TOKEN`, `META_API_KEY`, or any other
  * credential can never ride into a model child by inheritance. `META_API_KEY`
@@ -27,13 +40,34 @@ import {
 	withCompletionReport,
 } from "../claude/complete.ts";
 import { redactSecrets } from "../redact.ts";
-import { runChild, withTempDir } from "../resilience/child.ts";
+import { type ChildResult, runChild, withTempDir } from "../resilience/child.ts";
 import type { RetrySeams } from "../resilience/retry.ts";
 import { dropJevKeys } from "../route-defaults.ts";
 import { CHILD_PROMPT_SENTINEL } from "../uplift/skill.ts";
 import { DEFAULT_MUSE_CONFIG, type MuseEffort } from "./types.ts";
 
 type MuseProvider = "meta" | "echo";
+/** Subscription OAuth-token variable headless `muse exec` authenticates with; CI sets it from Actions secrets. */
+export const MUSE_OAUTH_TOKEN_ENV = "MUSE_OAUTH_TOKEN";
+
+/**
+ * The live subscription OAuth token, or undefined when missing/empty (fail closed).
+ * Trims surrounding whitespace; a blank token counts as absent. Reads only the
+ * given env mapping so callers can pass an explicit `opts.env` in tests.
+ */
+function museOAuthToken(env: Record<string, string | undefined> = process.env): string | undefined {
+	const raw = env[MUSE_OAUTH_TOKEN_ENV];
+	if (typeof raw !== "string") return undefined;
+	const token = raw.trim();
+	return token ? token : undefined;
+}
+
+/** Resolves the token for one completion: explicit `opts.env` first, then `process.env`. */
+export function resolveMuseOAuthToken(
+	optsEnv?: Record<string, string | undefined>,
+): string | undefined {
+	return museOAuthToken(optsEnv ?? process.env) ?? (optsEnv ? museOAuthToken() : undefined);
+}
 
 /** The only parent variables a Muse child may inherit. Everything else is dropped, credentials first. */
 const MUSE_CHILD_ENV_ALLOWLIST: Record<string, true> = {
@@ -66,7 +100,11 @@ export function buildMuseChildEnv(
 
 export interface MuseCompleteOptions {
 	bin?: string;
-	/** Empty/whitespace omits `--model`: the CLI session default answers. */
+	/**
+	 * Model id sent as `--model`. Any non-empty string passes through (Ember-ready, no
+	 * allowlist); empty/whitespace omits `--model` so the CLI session default answers.
+	 * Callers apply `DEFAULT_MUSE_CONFIG.model` (`ROUTE_DEFAULT_MODELS.muse`) by default.
+	 */
 	model?: string;
 	reasoningEffort?: MuseEffort;
 	/** Muse preset (e.g. "empty" skips muse-internal tools so one model step suffices). Empty/whitespace omits `--preset`. */
@@ -77,6 +115,10 @@ export interface MuseCompleteOptions {
 	cwd?: string;
 	timeoutMs?: number;
 	signal?: AbortSignal;
+	/**
+	 * Explicit env for the child; defaults to `process.env`. `MUSE_OAUTH_TOKEN` is read
+	 * from here first (then `process.env`) and passed through to the child env only.
+	 */
 	env?: Record<string, string | undefined>;
 	/** Test seams for the retry backoff (sleep, random); production uses the kernel defaults. */
 	retrySeams?: RetrySeams;
@@ -116,8 +158,17 @@ export function buildMusePrompt(system: string, user: string): string {
 	return `${CHILD_PROMPT_SENTINEL}\n<system>\n${system}\n</system>\n\n<user_request>\n${user}\n</user_request>`;
 }
 
-/** Extracts the assistant text from `muse exec --json` JSONL: the last `run.terminal.completed` line's text. */
-export function parseMuseJsonl(stdout: string, stderr: string, code: number): string {
+/**
+ * Extracts the assistant text from `muse exec --json` JSONL: the last `run.terminal.completed` line's text.
+ * `exactSecrets` (the live OAuth token) is masked first via `redactSecrets`, so child stderr that echoes the
+ * token never surfaces in the thrown error.
+ */
+export function parseMuseJsonl(
+	stdout: string,
+	stderr: string,
+	code: number,
+	...exactSecrets: string[]
+): string {
 	let terminal: { terminal?: unknown; reason?: unknown; text?: unknown } | undefined;
 	for (const line of stdout.split("\n")) {
 		const trimmed = line.trim();
@@ -142,7 +193,9 @@ export function parseMuseJsonl(stdout: string, stderr: string, code: number): st
 		const reason =
 			typeof terminal?.reason === "string" && terminal.reason ? `: ${terminal.reason}` : "";
 		const detail = stderr.trim() || `muse exited ${code}`;
-		throw new Error(redactSecrets(`muse completion failed${reason} (${detail.slice(0, 300)})`));
+		throw new Error(
+			redactSecrets(`muse completion failed${reason} (${detail.slice(0, 300)})`, ...exactSecrets),
+		);
 	}
 	if (typeof terminal.text !== "string" || !terminal.text) {
 		throw truncatedReplyError("muse returned no text");
@@ -156,8 +209,14 @@ export async function museComplete(
 	opts: MuseCompleteOptions = {},
 ): Promise<string> {
 	if (opts.signal?.aborted) throw abortError();
+	// Optional passthrough: present -> child env only; absent -> the child uses
+	// the CLI-stored subscription login, no throw (planning/KB paths). The
+	// explicit env wins so tests can inject it; otherwise the process env
+	// (CI Actions secret) answers.
+	const token = resolveMuseOAuthToken(opts.env);
 	const bin = opts.bin?.trim() || "muse";
 	const env = buildMuseChildEnv(opts.env ?? process.env);
+	if (token) env[MUSE_OAUTH_TOKEN_ENV] = token;
 	return withCompletionReport(
 		() =>
 			withTempDir("ultrathink-muse-", async (dir) => {
@@ -172,18 +231,34 @@ export async function museComplete(
 						`muse prompt file failed (${error instanceof Error ? error.message : String(error)})`,
 					);
 				}
-				const result = await runChild({
-					cmd: [bin, ...buildMuseArgs(promptFile, opts)],
-					cwd: opts.cwd,
-					env,
-					...(opts.timeoutMs && opts.timeoutMs > 0 ? { timeoutMs: opts.timeoutMs } : {}),
-					signal: opts.signal,
-					maxStdoutBytes: CHILD_OUTPUT_CAP_BYTES,
-					maxStderrBytes: CHILD_OUTPUT_CAP_BYTES,
-				});
+				let result: ChildResult;
+				try {
+					result = await runChild({
+						cmd: [bin, ...buildMuseArgs(promptFile, opts)],
+						cwd: opts.cwd,
+						env,
+						...(opts.timeoutMs && opts.timeoutMs > 0 ? { timeoutMs: opts.timeoutMs } : {}),
+						signal: opts.signal,
+						maxStdoutBytes: CHILD_OUTPUT_CAP_BYTES,
+						maxStderrBytes: CHILD_OUTPUT_CAP_BYTES,
+					});
+				} catch (error) {
+					// reason: a spawn failure must never echo the child env (and its token)
+					throw new Error(
+						redactSecrets(
+							`muse spawn failed (${error instanceof Error ? error.message : String(error)})`,
+							...(token ? [token] : []),
+						),
+					);
+				}
 				if (result.aborted || opts.signal?.aborted) throw abortError();
 				if (result.timedOut) throw new Error(`muse timed out after ${opts.timeoutMs}ms`);
-				return parseMuseJsonl(result.stdout, result.stderr, result.code ?? -1);
+				return parseMuseJsonl(
+					result.stdout,
+					result.stderr,
+					result.code ?? -1,
+					...(token ? [token] : []),
+				);
 			}),
 		opts.signal,
 		opts.retrySeams,

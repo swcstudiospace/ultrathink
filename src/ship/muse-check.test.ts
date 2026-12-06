@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import {
+	MUSE_CHECK_NAME,
+	museCheckConclusion,
+	museCheckSummary,
+	parseMuseScore,
+	postMuseCheck,
+} from "./muse-check.ts";
+import type { Run } from "./types.ts";
+
+describe("parseMuseScore", () => {
+	test.each([
+		["Score: 5/5", 5],
+		["score 4/5 overall", 4],
+		["**Score:   0 / 5**", 0],
+		["Muse review score: <b>3/5</b>", 3],
+		["no score here", null],
+		["Score: 7/5", null],
+		["Score: five/5", null],
+		["", null],
+	])("%s -> %p", (body, expected) => {
+		expect(parseMuseScore(body)).toBe(expected);
+	});
+});
+
+describe("museCheckConclusion", () => {
+	test("5 maps to success, anything else to failure", () => {
+		expect(museCheckConclusion(5)).toBe("success");
+		for (const score of [0, 1, 2, 3, 4]) expect(museCheckConclusion(score)).toBe("failure");
+		expect(museCheckConclusion(null)).toBe("failure");
+	});
+});
+
+describe("museCheckSummary", () => {
+	test("embeds the score x/5 and the finding count", () => {
+		expect(museCheckSummary({ score: 5, comments: [] })).toContain("5/5");
+		expect(museCheckSummary({ score: 5, comments: [] })).toContain("0 finding");
+		const summary = museCheckSummary({ score: 4, comments: [{ body: "a" }, { body: "b" }] });
+		expect(summary).toContain("4/5");
+		expect(summary).toContain("2 finding");
+		expect(museCheckSummary({ score: 4, comments: [{ body: "a" }] })).toContain("1 finding");
+		expect(museCheckSummary({ score: null, comments: [] })).toContain("no score");
+	});
+});
+
+describe("postMuseCheck", () => {
+	function fakeRun(exitCode = 0, stderr = "") {
+		const calls: { argv: string[]; stdin?: string }[] = [];
+		const run: Run = (argv, opts) => {
+			calls.push({ argv, stdin: opts?.stdin });
+			return { exitCode, stdout: "{}", stderr };
+		};
+		return { run, calls };
+	}
+
+	test("posts success for score 5 and failure otherwise", () => {
+		const passing = fakeRun();
+		expect(
+			postMuseCheck({
+				run: passing.run,
+				cwd: "/repo",
+				repo: "acme/app",
+				headSha: "abc123",
+				review: { score: 5, comments: [] },
+			}),
+		).toEqual({ ok: true });
+		const passPayload = JSON.parse(passing.calls[0]?.stdin ?? "{}");
+		expect(passing.calls[0]?.argv).toEqual([
+			"gh",
+			"api",
+			"repos/acme/app/check-runs",
+			"--method",
+			"POST",
+			"--input",
+			"-",
+		]);
+		expect(passPayload).toMatchObject({
+			name: MUSE_CHECK_NAME,
+			head_sha: "abc123",
+			status: "completed",
+			conclusion: "success",
+		});
+		expect(passPayload.output.summary).toContain("5/5");
+
+		const failing = fakeRun();
+		expect(
+			postMuseCheck({
+				run: failing.run,
+				cwd: "/repo",
+				repo: "acme/app",
+				headSha: "abc123",
+				review: { score: 4, comments: [{ body: "race in cache write" }] },
+			}),
+		).toEqual({ ok: true });
+		const failPayload = JSON.parse(failing.calls[0]?.stdin ?? "{}");
+		expect(failPayload.conclusion).toBe("failure");
+		expect(failPayload.output.summary).toContain("4/5");
+		expect(failPayload.output.summary).toContain("1 finding");
+	});
+
+	test("a failed review (no score) posts failure", () => {
+		const { run, calls } = fakeRun();
+		expect(
+			postMuseCheck({
+				run,
+				cwd: "/repo",
+				repo: "acme/app",
+				headSha: "abc123",
+				review: { score: null, comments: [] },
+			}),
+		).toEqual({ ok: true });
+		expect(JSON.parse(calls[0]?.stdin ?? "{}").conclusion).toBe("failure");
+	});
+
+	test("a gh api failure returns ok:false", () => {
+		const { run } = fakeRun(1, "Validation Failed");
+		const result = postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [] },
+		});
+		expect(result.ok).toBe(false);
+		if (!result.ok) expect(result.error).toContain("Validation Failed");
+	});
+});
