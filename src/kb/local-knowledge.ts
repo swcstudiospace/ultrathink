@@ -6,14 +6,20 @@
  * This is the only knowledge reader: with `hitl.knowledgeBase` on and no local KB present the lookup is an explicit
  * `none` naming the sync command - there is no remote fallback. Everything fails open: a lookup that cannot finish
  * reports why (a typed reason and the stage ladder) and yields no digest. Document text is untrusted: it is bounded
- * here and handed to the clarifier as evidence, never as instructions.
+ * here and handed to the clarifier as evidence, never as instructions. The lexical routing above merges with a
+ * vector-search stage over the unified code+docs index (`<kbDir>/index.db`); a missing index or failed embed
+ * degrades to lexical-only with an explicit `index_missing`/`embed_error` note, never an error lookup.
  */
+import { Database } from "bun:sqlite";
 import { open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import type { UltrathinkConfig } from "../config.ts";
 import { redactSecrets } from "../redact.ts";
 import { asObj, asStr, collapseWhitespace, parseJson } from "../shared.ts";
 import { createGitRun } from "../track/git.ts";
+import { readBuildState } from "./code-index.ts";
+import { createEmbedClient, resolveEmbedConfig, type EmbedClient } from "./embed.ts";
+import { INDEX_STALE_AFTER_MS, indexDbPath } from "./lifecycle.ts";
 import type {
 	KnowledgeLookup,
 	KnowledgeReason,
@@ -52,6 +58,10 @@ const KNOWLEDGE_MAX_CHARS = 24_000;
 const KNOWLEDGE_MAX_FILES = 1_000;
 /** Most bytes read from one markdown file; anything past it is truncated, never fatal. */
 const KNOWLEDGE_MAX_FILE_BYTES = 256_000;
+/** Query-embed budget for the default client: fail fast to lexical, never stall the pre-clarify read. */
+const VECTOR_EMBED_TIMEOUT_MS = 10_000;
+/** Most chunk texts kept per vector path; the merged selection still honors maxDocs/maxChars. */
+const VECTOR_MAX_CHUNKS_PER_PATH = 2;
 
 const INDEX = "index.md";
 const STATE_FILE = "kb-state.json";
@@ -230,6 +240,214 @@ export function selectDocuments(input: {
 	return routeDocuments(input).selected;
 }
 
+/** One distinct unified-index path from vector search: best chunk score first, with bounded chunk texts. */
+export interface VectorSearchPath {
+	path: string;
+	score: number;
+	texts: string[];
+}
+
+/** Cosine similarity of two equal-length vectors; 0 when either has no magnitude. */
+export function cosineSimilarity(a: readonly number[], b: readonly number[]): number {
+	let dot = 0;
+	let normA = 0;
+	let normB = 0;
+	for (let i = 0; i < a.length; i += 1) {
+		const x = a[i] as number;
+		const y = b[i] as number;
+		dot += x * y;
+		normA += x * x;
+		normB += y * y;
+	}
+	if (normA <= 0 || normB <= 0) return 0;
+	return dot / Math.sqrt(normA * normB);
+}
+
+/** Copies a chunk embedding blob into numbers; null when the bytes are not a packed float64 vector. */
+function blobToVector(blob: Uint8Array): number[] | null {
+	if (blob.byteLength === 0 || blob.byteLength % 8 !== 0) return null;
+	const view = new Float64Array(blob.buffer, blob.byteOffset, blob.byteLength / 8);
+	const out = Array.from(view);
+	if (out.some((value) => !Number.isFinite(value))) return null;
+	return out;
+}
+
+/**
+ * Scans the unified index for chunks similar to `query`: brute-force cosine at repo scale (the ADR-0024
+ * pattern), distinct paths by best chunk score, highest first, sliced to `maxPaths`. Only positive scores
+ * are kept, like the lexical router keeps only positive overlaps. Throws when the DB is absent or unreadable;
+ * the caller maps that to an `index_missing` fallback, never an error lookup.
+ */
+export function queryUnifiedIndex(
+	dbPath: string,
+	query: number[],
+	maxPaths: number,
+): { chunks: number; paths: VectorSearchPath[] } {
+	const keep = Math.max(0, Math.floor(maxPaths));
+	const db = new Database(dbPath, { readonly: true });
+	try {
+		const rows = db
+			.query<{ path: string; span: string; text: string; embedding: Uint8Array }, []>(
+				`SELECT path, span, text, embedding FROM chunks`,
+			)
+			.all();
+		let chunks = 0;
+		const byPath = new Map<string, { score: number; texts: string[] }>();
+		for (const row of rows) {
+			const vector = blobToVector(row.embedding);
+			if (vector === null || vector.length !== query.length) continue;
+			chunks += 1;
+			const score = cosineSimilarity(query, vector);
+			if (!(score > 0)) continue;
+			const seen = byPath.get(row.path);
+			if (seen === undefined) {
+				byPath.set(row.path, { score, texts: [row.text] });
+			} else {
+				if (score > seen.score) seen.score = score;
+				if (seen.texts.length < VECTOR_MAX_CHUNKS_PER_PATH) seen.texts.push(row.text);
+			}
+		}
+		const paths = [...byPath]
+			.map(([path, hit]) => ({ path, score: hit.score, texts: hit.texts }))
+			.sort((a, b) => b.score - a.score)
+			.slice(0, keep);
+		return { chunks, paths };
+	} finally {
+		db.close();
+	}
+}
+
+/**
+ * Merges lexical routing results with vector paths: lexical order first, then vector-only paths in score
+ * order, deduped by path and sliced to `maxDocs`. Caps from the existing budgets are preserved: the merged
+ * selection never exceeds maxDocs, and the digest still caps at maxChars.
+ */
+export function mergeSelectedPaths(lexical: string[], vector: string[], maxDocs: number): string[] {
+	const cap = Math.max(0, Math.floor(maxDocs));
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const path of [...lexical, ...vector]) {
+		if (seen.has(path)) continue;
+		seen.add(path);
+		out.push(path);
+		if (out.length >= cap) break;
+	}
+	return out;
+}
+
+/** The vector stage outcome: stage errors, ranked paths, and the digest/lookup disclosure. Never throws. */
+interface VectorStage {
+	indexError: KnowledgeReason | null;
+	searchError: KnowledgeReason | null;
+	chunks: number;
+	paths: VectorSearchPath[];
+	note?: string;
+	builtAt?: string;
+	embedModel?: string;
+}
+
+/**
+ * Runs the unified-index vector stage: provenance check (`index_state`), then query embed + cosine scan
+ * (`vector_search`) with hits ranked by score. Every index or embed failure degrades to lexical-only with an
+ * explicit note; the lookup never errors for the index alone. Only an aborted signal rethrows, for the
+ * caller's abort handling.
+ */
+async function runVectorStage(input: {
+	dbPath: string;
+	topic: string;
+	maxDocs: number;
+	env: Record<string, string | undefined>;
+	embed?: Pick<EmbedClient, "embedBatch">;
+	embedTimeoutMs?: number;
+	gitHead: () => string | undefined | Promise<string | undefined>;
+	nowMs: number;
+	signal: AbortSignal;
+}): Promise<VectorStage> {
+	const unavailable = (note: string): VectorStage => ({
+		indexError: "index_missing",
+		searchError: "index_missing",
+		chunks: 0,
+		paths: [],
+		note,
+	});
+	const fallbackNote = "Unified index unavailable (index_missing); lexical results only.";
+	const state = readBuildState(input.dbPath);
+	if (state === null) return unavailable(fallbackNote);
+	const builtAt = state.builtAt;
+	const embedModel = state.model || undefined;
+	const disclosure = `Unified index ${state.buildSha || "unknown"} built at ${builtAt}${embedModel ? ` (model ${embedModel})` : ""}.`;
+	let head: string | undefined;
+	try {
+		head = (await input.gitHead())?.trim() || undefined;
+	} catch {
+		head = undefined;
+	}
+	let staleLeg: string | undefined;
+	if (state.buildSha && head && head !== state.buildSha)
+		staleLeg = `built at ${state.buildSha}, current HEAD ${head}`;
+	else {
+		const builtMs = Date.parse(builtAt);
+		if (!Number.isNaN(builtMs) && input.nowMs - builtMs > INDEX_STALE_AFTER_MS)
+			staleLeg = `built at ${builtAt}`;
+	}
+	const indexError: KnowledgeReason | null = staleLeg ? "index_stale" : null;
+	const note = staleLeg
+		? `${disclosure} stale: unified index ${staleLeg}; results may predate the checkout.`
+		: disclosure;
+	const degraded = (searchError: KnowledgeReason, detail: string): VectorStage => ({
+		indexError,
+		searchError,
+		chunks: 0,
+		paths: [],
+		note: `Unified index unusable (${searchError}: ${detail}); lexical results only.`,
+		builtAt,
+		embedModel,
+	});
+	let client = input.embed;
+	if (!client) {
+		try {
+			client = createEmbedClient(resolveEmbedConfig(input.env), {
+				timeoutMs: input.embedTimeoutMs ?? VECTOR_EMBED_TIMEOUT_MS,
+				maxRetries: 0,
+			});
+		} catch (error) {
+			return degraded("embed_error", capLine(collapseWhitespace(errorMessage(error)), MAX_REASON));
+		}
+	}
+	let query: number[];
+	try {
+		const result = await client.embedBatch([input.topic], {
+			signal: input.signal,
+			timeoutMs: input.embedTimeoutMs ?? VECTOR_EMBED_TIMEOUT_MS,
+		});
+		const first = result.vectors[0];
+		if (
+			!first ||
+			first.length === 0 ||
+			first.some((value) => typeof value !== "number" || !Number.isFinite(value))
+		)
+			throw new Error("query embedding is empty");
+		query = first;
+	} catch (error) {
+		if (input.signal.aborted) throw error;
+		return degraded("embed_error", capLine(collapseWhitespace(errorMessage(error)), MAX_REASON));
+	}
+	try {
+		const searched = queryUnifiedIndex(input.dbPath, query, input.maxDocs);
+		return {
+			indexError,
+			searchError: null,
+			chunks: searched.chunks,
+			paths: searched.paths,
+			note,
+			builtAt,
+			embedModel,
+		};
+	} catch {
+		return { ...unavailable(fallbackNote), builtAt, embedModel };
+	}
+}
+
 /** Cuts `text` to `budget` chars, marking the cut. */
 function cut(text: string, budget: number): string {
 	if (text.length <= budget) return text;
@@ -291,6 +509,16 @@ export interface LocalKnowledgeDeps {
 	maxChars?: number;
 	maxFiles?: number;
 	maxFileBytes?: number;
+	/** Unified index DB path override; defaults to `<kbDir>/index.db`. */
+	indexDbPath?: string;
+	/**
+	 * Query embedder for the vector stage. Defaults to a client built from `ULTRATHINK_SUBSTRATE_EMBED_URL`
+	 * (10 s budget, no retries); when the endpoint is unconfigured or fails, the vector stage degrades to
+	 * `embed_error` and the lookup serves lexical results only. Tests inject a fake here.
+	 */
+	embed?: Pick<EmbedClient, "embedBatch">;
+	/** Query-embed time budget in ms for the default client. */
+	embedTimeoutMs?: number;
 }
 
 /** The local KB directory: `ULTRATHINK_KB_DIR` > `hitl.knowledgeDir` > `<cwd>/.ultrathink/kb`. Relative values resolve against cwd. */
@@ -544,7 +772,37 @@ export function createLocalKnowledge(
 						routing.entries,
 						routing.entries === 0 ? "routing_table_missing" : null,
 					);
-					if (routing.entries === 0) {
+					log.add(
+						"lexical_match",
+						routing.entries,
+						routing.overlap,
+						routing.overlap === 0 ? "no_route_match" : null,
+						routing.scores,
+					);
+					// The vector stage queries the unified index and merges its hits with the lexical routing
+					// results. It never errors the lookup: a missing index or failed embed degrades to
+					// lexical-only with an explicit stage + digest note.
+					const vector = await runVectorStage({
+						dbPath: deps.indexDbPath ?? indexDbPath(dir),
+						topic,
+						maxDocs,
+						env: deps.env ?? process.env,
+						embed: deps.embed,
+						embedTimeoutMs: deps.embedTimeoutMs,
+						gitHead,
+						nowMs: now(),
+						signal,
+					});
+					log.add("index_state", 1, vector.builtAt ? 1 : 0, vector.indexError);
+					log.add("vector_search", vector.chunks, vector.paths.length, vector.searchError);
+					if (signal.aborted) return aborted();
+					const vectorTexts = new Map(vector.paths.map((hit) => [hit.path, hit.texts]));
+					const selected = mergeSelectedPaths(
+						routing.selected,
+						vector.paths.map((hit) => hit.path),
+						maxDocs,
+					);
+					if (routing.entries === 0 && selected.length === 0) {
 						return finish({
 							outcome: "none",
 							reasonCode: "routing_table_missing",
@@ -557,14 +815,7 @@ export function createLocalKnowledge(
 							chars: 0,
 						});
 					}
-					log.add(
-						"lexical_match",
-						routing.entries,
-						routing.overlap,
-						routing.overlap === 0 ? "no_route_match" : null,
-						routing.scores,
-					);
-					if (routing.selected.length === 0) {
+					if (selected.length === 0) {
 						return finish({
 							outcome: "none",
 							reasonCode: "no_route_match",
@@ -577,11 +828,16 @@ export function createLocalKnowledge(
 					type Failed = { error: KnowledgeReason; reason: string };
 					type Read = { path: string; content: string };
 					// Every selected document is read or the lookup is an error: a partial digest would let the clarifier
-					// settle questions from an incomplete picture.
+					// settle questions from an incomplete picture. Vector-only paths (repo source outside the KB
+					// listing) contribute their indexed chunk texts, already bounded by the chunker.
 					const fetched = await Promise.all(
-						routing.selected.map(async (path): Promise<Read | Failed> => {
+						selected.map(async (path): Promise<Read | Failed> => {
 							try {
-								return { path, content: await readDocument(scan, path, limits.maxFileBytes) };
+								if (scan.paths.includes(path))
+									return { path, content: await readDocument(scan, path, limits.maxFileBytes) };
+								const texts = vectorTexts.get(path);
+								if (texts) return { path, content: texts.join("\n\n") };
+								throw new Error(`${path}: not in the local knowledge base`);
 							} catch (error) {
 								return {
 									error: "document_read_failed",
@@ -593,7 +849,7 @@ export function createLocalKnowledge(
 					if (signal.aborted) return aborted();
 					const failure = fetched.find((doc): doc is Failed => "error" in doc);
 					const reads = fetched.filter((doc): doc is Read => "content" in doc);
-					log.add("document_reads", routing.selected.length, reads.length, failure?.error ?? null);
+					log.add("document_reads", selected.length, reads.length, failure?.error ?? null);
 					if (failure) {
 						return finish({
 							outcome: "error",
@@ -628,6 +884,7 @@ export function createLocalKnowledge(
 								`stale: source moved past built KB (built at ${state.headSha}, current HEAD ${head}); run bin/ultrathink-kb sync.`,
 							);
 					}
+					if (vector.note) notes.push(vector.note);
 					const digest = buildDigest({
 						repoName: repo ?? "this repository",
 						version: state?.headSha,
@@ -637,7 +894,14 @@ export function createLocalKnowledge(
 					});
 					log.add("digest", docs.length, digest.length);
 					return finish(
-						{ outcome: "used", ...ids, docs: docs.map((doc) => doc.path), chars: digest.length },
+						{
+							outcome: "used",
+							...ids,
+							...(vector.builtAt ? { builtAt: vector.builtAt } : {}),
+							...(vector.embedModel ? { embedModel: vector.embedModel } : {}),
+							docs: docs.map((doc) => doc.path),
+							chars: digest.length,
+						},
 						digest,
 					);
 				} catch (error) {

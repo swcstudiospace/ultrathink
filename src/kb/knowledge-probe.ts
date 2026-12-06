@@ -10,7 +10,7 @@
 type KnowledgeOutcome = "used" | "none" | "off" | "error";
 
 /** Why a lookup did not produce a digest. Closed: add a value here, never a free-form string. */
-const KNOWLEDGE_REASONS = [
+export const KNOWLEDGE_REASONS = [
 	"disabled",
 	"no_credential",
 	"needs_login",
@@ -26,11 +26,14 @@ const KNOWLEDGE_REASONS = [
 	"shape_mismatch",
 	"breaker_open",
 	"aborted",
+	"embed_error",
+	"index_missing",
+	"index_stale",
 ] as const;
 export type KnowledgeReason = (typeof KNOWLEDGE_REASONS)[number];
 
 /** The stage ladder, in the order a lookup runs them. A stage appears only when it ran. */
-const KNOWLEDGE_STAGE_NAMES = [
+export const KNOWLEDGE_STAGE_NAMES = [
 	"gate",
 	"credential",
 	"repo",
@@ -41,6 +44,8 @@ const KNOWLEDGE_STAGE_NAMES = [
 	"lexical_match",
 	"document_reads",
 	"digest",
+	"index_state",
+	"vector_search",
 ] as const;
 export type KnowledgeStageName = (typeof KNOWLEDGE_STAGE_NAMES)[number];
 
@@ -65,6 +70,10 @@ export interface KnowledgeLookup {
 	namespaceId?: string;
 	/** Head SHA the local knowledge base was built at (kb-state.json), when known. */
 	version?: string;
+	/** ISO time the serving index was built at, when known. Disclosed, never gated. */
+	builtAt?: string;
+	/** Embedding model id the serving index was built with, when known. Disclosed, never gated. */
+	embedModel?: string;
 	/** Paths read, index.md first; [] unless outcome is "used". */
 	docs: string[];
 	/** Digest length. */

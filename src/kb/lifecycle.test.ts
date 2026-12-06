@@ -15,11 +15,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Run } from "../ship/types.ts";
 import {
+	computeIndexStatus,
 	computeStatus,
+	describeKbStatus,
+	formatProvenance,
+	INDEX_STALE_AFTER_MS,
+	indexDbPath,
 	KbFetchError,
 	KbLockError,
 	KbPathError,
 	localDocPath,
+	readIndexState,
 	readState,
 	resolveKbDir,
 	syncKb,
@@ -27,6 +33,12 @@ import {
 	type KbState,
 } from "./lifecycle.ts";
 import { routeDocuments } from "./local-knowledge.ts";
+import {
+	KNOWLEDGE_REASONS,
+	KNOWLEDGE_STAGE_NAMES,
+	type KnowledgeReason,
+	type KnowledgeStageName,
+} from "./knowledge-probe.ts";
 
 const SHA = "abc1234deadbeef";
 const BUILT_AT = new Date("2026-12-05T00:00:00.000Z");
@@ -223,6 +235,9 @@ describe("syncKb", () => {
 			builtAt: BUILT_AT.toISOString(),
 			source: "http://localhost:5265",
 			docCount: 2,
+			buildSha: SHA,
+			embedModel: "",
+			chunkCount: 2,
 		});
 		expect(urls[0]).toBe("http://localhost:5265/api/v1/wiki/acme/widgets/catalog");
 		expect(urls).toContain("http://localhost:5265/api/v1/wiki/acme/widgets/doc/guide/setup");
@@ -379,5 +394,161 @@ describe("syncKb", () => {
 		expect(result.state.headSha).toBe("");
 		expect(result.state.branch).toBe("unknown");
 		expect(result.docCount).toBe(2);
+	});
+});
+
+describe("index provenance (phase 184)", () => {
+	test("state round-trips buildSha, embedModel and chunkCount", async () => {
+		const dir = tmpKbDir();
+		const result = await syncKb({
+			...syncDeps(dir, fakeFetch().fetch),
+			index: { buildSha: SHA, embedModel: "mini-1", chunkCount: 42 },
+		});
+		expect(result.state.buildSha).toBe(SHA);
+		expect(result.state.embedModel).toBe("mini-1");
+		expect(result.state.chunkCount).toBe(42);
+		expect(readState(dir)).toEqual(result.state);
+	});
+
+	test("pre-index state files backfill provenance instead of reading null", () => {
+		const dir = tmpKbDir();
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "kb-state.json"),
+			JSON.stringify({
+				repo: "acme/widgets",
+				branch: "main",
+				headSha: SHA,
+				builtAt: BUILT_AT.toISOString(),
+				source: "http://localhost:5265",
+				docCount: 2,
+			}),
+		);
+		writeFileSync(join(dir, "overview.md"), "# Overview\n");
+		const state = readState(dir);
+		expect(state?.buildSha).toBe(SHA);
+		expect(state?.embedModel).toBe("");
+		expect(state?.chunkCount).toBe(2);
+		expect(computeStatus(dir, { branch: "main", headSha: SHA })).toBe("fresh");
+	});
+
+	test("a provenance change alone defeats the alreadyCurrent fast path", async () => {
+		const dir = tmpKbDir();
+		await syncKb(syncDeps(dir, fakeFetch().fetch));
+		const resynced = await syncKb({
+			...syncDeps(dir, fakeFetch().fetch),
+			index: { buildSha: SHA, embedModel: "mini-2", chunkCount: 7 },
+		});
+		expect(resynced.alreadyCurrent).toBe(false);
+		expect(readState(dir)?.embedModel).toBe("mini-2");
+		expect(readState(dir)?.chunkCount).toBe(7);
+	});
+
+	test("disclosure lines name build SHA, time and model", async () => {
+		const dir = tmpKbDir();
+		await syncKb({
+			...syncDeps(dir, fakeFetch().fetch),
+			index: { buildSha: SHA, embedModel: "mini-1", chunkCount: 9 },
+		});
+		const state = readState(dir);
+		const line = formatProvenance(state);
+		expect(line).toContain(SHA);
+		expect(line).toContain(BUILT_AT.toISOString());
+		expect(line).toContain("mini-1");
+		const described = describeKbStatus(dir, { branch: "main", headSha: SHA });
+		expect(described.status).toBe("fresh");
+		const joined = described.lines.join("\n");
+		expect(joined).toContain(SHA);
+		expect(joined).toContain(BUILT_AT.toISOString());
+		expect(joined).toContain("mini-1");
+		expect(joined).toContain("status: fresh");
+	});
+
+	test("probe codes are additive-only: every prior reason and stage survives in order", () => {
+		const priorReasons: KnowledgeReason[] = [
+			"disabled",
+			"no_credential",
+			"needs_login",
+			"tenant_required",
+			"repo_unresolved",
+			"namespace_not_found",
+			"no_documents",
+			"routing_table_missing",
+			"no_route_match",
+			"document_read_failed",
+			"timeout",
+			"transport_error",
+			"shape_mismatch",
+			"breaker_open",
+			"aborted",
+		];
+		expect([...KNOWLEDGE_REASONS].slice(0, priorReasons.length)).toEqual(priorReasons);
+		expect(KNOWLEDGE_REASONS).toContain("embed_error");
+		expect(KNOWLEDGE_REASONS).toContain("index_missing");
+		expect(KNOWLEDGE_REASONS).toContain("index_stale");
+		const priorStages: KnowledgeStageName[] = [
+			"gate",
+			"credential",
+			"repo",
+			"namespace",
+			"document_list",
+			"index_read",
+			"routing_entries_parsed",
+			"lexical_match",
+			"document_reads",
+			"digest",
+		];
+		expect([...KNOWLEDGE_STAGE_NAMES].slice(0, priorStages.length)).toEqual(priorStages);
+	});
+
+	test("swap discipline is intact for the new artifacts: a failed resync keeps old provenance", async () => {
+		const dir = tmpKbDir();
+		await syncKb({
+			...syncDeps(dir, fakeFetch().fetch),
+			index: { buildSha: SHA, embedModel: "mini-1", chunkCount: 9 },
+		});
+		const before = readState(dir);
+		const failing = fakeFetch({ failDocPath: "guide/setup" });
+		await expect(
+			syncKb(syncDeps(dir, failing.fetch, fakeRun({ headSha: "newsha" }))),
+		).rejects.toBeInstanceOf(KbFetchError);
+		expect(readState(dir)).toEqual(before);
+		expect(readState(dir)?.embedModel).toBe("mini-1");
+		expect(existsSync(`${dir}.lock`)).toBe(false);
+		expect(readdirSync(join(dir, "..")).filter((name) => name.includes(".tmp-"))).toEqual([]);
+	});
+
+	test("index dimension: missing without artifacts, stale on SHA move or age, present otherwise", async () => {
+		const dir = tmpKbDir();
+		mkdirSync(dir, { recursive: true });
+		expect(computeIndexStatus(dir, { branch: "main", headSha: SHA })).toBe("missing");
+		expect(readIndexState(dir)).toBeNull();
+		expect(indexDbPath(dir).endsWith("index.db")).toBe(true);
+
+		// Plant a fresh builder sidecar plus an (empty) DB file.
+		writeFileSync(indexDbPath(dir), "");
+		const builtAt = new Date("2026-12-06T00:00:00.000Z").toISOString();
+		writeFileSync(
+			`${indexDbPath(dir)}.state.json`,
+			JSON.stringify({
+				buildSha: SHA,
+				builtAt,
+				model: "mini-1",
+				chunkCount: 9,
+				docCount: 2,
+				source: dir,
+				skipped: [],
+			}),
+		);
+		const freshNow = (): Date => new Date("2026-12-06T12:00:00.000Z");
+		expect(computeIndexStatus(dir, { branch: "main", headSha: SHA }, freshNow)).toBe("present");
+		expect(readIndexState(dir)?.embedModel).toBe("mini-1");
+		// SHA leg: HEAD moved past the serving build.
+		expect(computeIndexStatus(dir, { branch: "main", headSha: "different" }, freshNow)).toBe(
+			"stale",
+		);
+		// Time leg: older than INDEX_STALE_AFTER_MS even at the same SHA.
+		const oldNow = (): Date => new Date(Date.parse(builtAt) + INDEX_STALE_AFTER_MS + 1000);
+		expect(computeIndexStatus(dir, { branch: "main", headSha: SHA }, oldNow)).toBe("stale");
 	});
 });

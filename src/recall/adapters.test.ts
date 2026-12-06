@@ -2,7 +2,10 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import type { LessonRow, LessonsLookup, SkillRow, SkillsLookup } from "../teach/types.ts";
+import type { KnowledgeLookup } from "../kb/knowledge-probe.ts";
+import type { KnowledgeReader } from "../kb/local-knowledge.ts";
 import {
+	createKnowledgeFetcher,
 	lessonsLookupToPanel,
 	momentsLookupToPanel,
 	skillsLookupToPanel,
@@ -631,5 +634,42 @@ describe("skillsLookupToPanel: excluded status", () => {
 			skills([skillRow({ name: "lesson-draft", target: "drafts", injected: false })]),
 		);
 		expect(listed(panel).excluded[0]).not.toHaveProperty("status");
+	});
+});
+
+describe("createKnowledgeFetcher", () => {
+	const LOOKUP: KnowledgeLookup = {
+		outcome: "used",
+		version: "abc123",
+		docs: ["index.md"],
+		chars: 12,
+		ms: 1,
+	};
+
+	function fakeReader(seen: { closed: number; repos: (string | undefined)[] }): KnowledgeReader {
+		return {
+			start(input: { repo?: string }) {
+				seen.repos.push(input.repo);
+				return {
+					read: async () => ({ lookup: LOOKUP, digest: "digest" }),
+					close: () => {
+						seen.closed += 1;
+					},
+				};
+			},
+		};
+	}
+
+	test("routes the query through the unified reader and closes the session", async () => {
+		const seen = { closed: 0, repos: [] as (string | undefined)[] };
+		const fetch = createKnowledgeFetcher(fakeReader(seen), "acme/widgets");
+		expect(typeof fetch).toBe("function");
+		await expect(fetch!("any query")).resolves.toEqual(LOOKUP);
+		expect(seen.closed).toBe(1);
+		expect(seen.repos).toEqual(["acme/widgets"]);
+	});
+
+	test("an undefined reader yields no fetcher, so the audit records no_source", () => {
+		expect(createKnowledgeFetcher(undefined, "acme/widgets")).toBeUndefined();
 	});
 });
