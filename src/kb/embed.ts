@@ -268,7 +268,8 @@ export function createEmbedClient(
 			"Content-Type": "application/json",
 		};
 		if (token) headers.Authorization = `Bearer ${token}`;
-		const body = JSON.stringify(model ? { model, inputs: texts } : { inputs: texts });
+		// OpenAI-compatible shape for the /v1/embeddings route (`input`, not the native `inputs`).
+		const body = JSON.stringify(model ? { model, input: texts } : { input: texts });
 		const controller = new AbortController();
 		const signal = batchSignal
 			? AbortSignal.any([batchSignal, controller.signal])
