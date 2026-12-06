@@ -33,6 +33,7 @@ import type { MuseEffort } from "../muse/types.ts";
 import { ROUTE_DEFAULT_MODELS } from "../route-defaults.ts";
 import { redactSecrets } from "../redact.ts";
 import {
+	baseBranch,
 	CLAUDE_REVIEW_TIMEOUT_MS,
 	claudeReviewPrompt,
 	fenceDiff,
@@ -64,19 +65,6 @@ function shortError(text: string, ...exactSecrets: string[]): string {
 		.replace(/\s+/g, " ")
 		.trim();
 	return line.slice(0, 200) || "unknown error";
-}
-
-/** The PR's base branch from `gh pr view --json baseRefName`; undefined for anything unusable, so no name starting with "-" reaches git. */
-function baseBranch(stdout: string): string | undefined {
-	try {
-		const parsed: unknown = JSON.parse(stdout);
-		if (typeof parsed !== "object" || parsed === null || !("baseRefName" in parsed))
-			return undefined;
-		const name = typeof parsed.baseRefName === "string" ? parsed.baseRefName.trim() : "";
-		return name && !name.startsWith("-") ? name : undefined;
-	} catch {
-		return undefined;
-	}
 }
 
 /**
