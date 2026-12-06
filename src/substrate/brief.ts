@@ -23,6 +23,7 @@ import { type ResolvedGateway, resolveGateway, serviceBackend } from "../gateway
 import { SUBSTRATE_BACKEND_ENV, type GatewayConfig } from "../gateway/types.ts";
 import { readBodyPrefix } from "../net/body.ts";
 import { checkServiceUrl, type UrlCheck } from "../net/safe-url.ts";
+import { parseEmbedPlane, type EmbedPlane } from "../recall/plane.ts";
 import {
 	hostToEventSurface,
 	hostToSurface,
@@ -131,12 +132,24 @@ export interface BriefResult {
 	state: BriefState;
 	/** Set when the brief is missing, or recovered by a retry (`surface-mismatch`). Absent for an empty 200. */
 	reason?: BriefFailure;
+	/**
+	 * The embedding plane Substrate reported for this brief (UT-4): SB-2's stamp, read from the reply. Absent
+	 * when the server did not report one, which is every server today: unreported, never guessed.
+	 */
+	plane?: EmbedPlane;
 	/** One secret-free line that sharpens `reason`: surface names only, never a token. */
 	detail?: string;
 }
 
 /** The retry needs room to answer; with less budget left than this it is skipped. */
 const RETRY_MIN_REMAINING_MS = 300;
+
+/**
+ * The response header naming the embedding plane that served the brief (UT-4; SB-2's stamp, carried on the
+ * brief reply the way `x-substrate-brief` carries its state). No Substrate surface sends it yet: an absent or
+ * invalid value reads as unreported, never as a guessed plane.
+ */
+const BRIEF_PLANE_HEADER = "x-substrate-brief-plane";
 
 /** The server's refusal of a body that names a surface the bearer is not bound to (mcp.ts `surfaceClaimRefusal`). */
 const SURFACE_MISMATCH = /this token is (.+) and cannot act as (.+)/;
@@ -158,6 +171,8 @@ type Attempt =
 			kind: "reply";
 			status: number;
 			briefHeader: string | null;
+			/** The reply's plane stamp header (UT-4), unvalidated; `classify` validates it. */
+			planeHeader: string | null;
 			text: string;
 			/** The body was longer than the cap that applies; `text` is its first bytes. */
 			truncated: boolean;
@@ -204,6 +219,7 @@ async function postBrief(
 			kind: "reply",
 			status,
 			briefHeader: response.headers.get("x-substrate-brief"),
+			planeHeader: response.headers.get(BRIEF_PLANE_HEADER),
 			// A 403 past its cap is unparseable, so it reads as "" and matches no surface-mismatch.
 			text: status === 403 && !prefix.complete ? "" : prefix.text,
 			truncated: !prefix.complete,
@@ -245,9 +261,11 @@ function classify(reply: Extract<Attempt, { kind: "reply" }>, recovered?: string
 			? reply.briefHeader
 			: "complete";
 	const text = labelled(state, body, reply.truncated);
+	const plane = parseEmbedPlane(reply.planeHeader);
+	const stamped = plane !== undefined ? { plane } : {};
 	return recovered === undefined
-		? { text, state }
-		: { text, state, reason: "surface-mismatch", detail: recovered };
+		? { text, state, ...stamped }
+		: { text, state, reason: "surface-mismatch", detail: recovered, ...stamped };
 }
 
 /** The brief's Markdown with the label a degraded, snapshot or cut brief starts with; a complete brief is unchanged. */
@@ -259,13 +277,18 @@ function labelled(state: Exclude<BriefState, "none">, body: string, cut = false)
 		: `(Substrate brief is ${state}; some sources failed or the copy is a snapshot)\n\n${body}`;
 }
 
-/** A gateway reply read the way the direct path reads its body: the same label, and `none` for an empty brief. */
+/** A gateway reply read the way the direct path reads its body: the same label, the same plane stamp, and `none` for an empty brief. */
 function fromGatewayBrief(reply: {
 	text: string;
 	state: Exclude<BriefState, "none">;
+	plane?: EmbedPlane;
 }): BriefResult {
 	if (!reply.text) return { text: "", state: "none" };
-	return { text: labelled(reply.state, reply.text), state: reply.state };
+	return {
+		text: labelled(reply.state, reply.text),
+		state: reply.state,
+		...(reply.plane !== undefined ? { plane: reply.plane } : {}),
+	};
 }
 
 /**

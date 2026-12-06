@@ -587,6 +587,53 @@ describe("fetchBrief never leaks a token", () => {
 	});
 });
 
+describe("fetchBrief plane stamp (UT-4)", () => {
+	test("a reply stamped tailnet returns its brief with the tailnet plane: the local plane is down, the understudy served", async () => {
+		stubFetch(
+			() =>
+				new Response("## Substrate brief: repo", {
+					headers: { "x-substrate-brief-plane": "tailnet" },
+				}),
+		);
+		const brief = await fetchBrief({ repo: "a/b" }, env(), URL_);
+		expect(brief).toEqual({
+			text: "## Substrate brief: repo",
+			state: "complete",
+			plane: "tailnet",
+		});
+	});
+
+	test("a reply stamped local returns the local plane: the tailnet plane is down, the primary served", async () => {
+		stubFetch(
+			() =>
+				new Response("## Substrate brief: repo", {
+					headers: { "x-substrate-brief-plane": "local" },
+				}),
+		);
+		const brief = await fetchBrief({ repo: "a/b" }, env(), URL_);
+		expect(brief).toEqual({ text: "## Substrate brief: repo", state: "complete", plane: "local" });
+	});
+
+	test("an unstamped reply reports no plane", async () => {
+		stubFetch(() => new Response("## Substrate brief: repo"));
+		const brief = await fetchBrief({ repo: "a/b" }, env(), URL_);
+		expect(brief.state).toBe("complete");
+		expect(brief.plane).toBeUndefined();
+		expect("plane" in brief).toBe(false);
+	});
+
+	test("a stamp outside the closed set reports no plane, never a guess", async () => {
+		stubFetch(
+			() =>
+				new Response("## Substrate brief: repo", {
+					headers: { "x-substrate-brief-plane": "gpu" },
+				}),
+		);
+		const brief = await fetchBrief({ repo: "a/b" }, env(), URL_);
+		expect(brief.plane).toBeUndefined();
+	});
+});
+
 describe("fetchBrief through the gateway", () => {
 	const GATEWAY = { url: "https://gateway.example/desk", seat: "lead", timeoutMs: 8_000 };
 
@@ -613,6 +660,20 @@ describe("fetchBrief through the gateway", () => {
 		expect(
 			await fetchBrief({ repo: "a/b" }, env({ DESK_GATEWAY_TOKEN: "seat-token" }), "", binding),
 		).toEqual({ text: "landed the cache", state: "complete" });
+	});
+
+	test("a gateway payload naming a plane returns it on the brief", async () => {
+		const binding = {
+			backend: "gateway" as const,
+			gateway: GATEWAY,
+			fetch: (async () =>
+				gatewayReply({
+					substrate: { ok: true, brief: "landed the cache", plane: "mixed" },
+				})) as unknown as typeof fetch,
+		};
+		expect(
+			await fetchBrief({ repo: "a/b" }, env({ DESK_GATEWAY_TOKEN: "seat-token" }), "", binding),
+		).toEqual({ text: "landed the cache", state: "complete", plane: "mixed" });
 	});
 
 	test("an empty gateway answer is none with no reason, as the direct path is", async () => {

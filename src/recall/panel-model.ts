@@ -9,6 +9,7 @@
 import { createHash } from "node:crypto";
 import type { KnowledgeLookup, KnowledgeReason, KnowledgeStage } from "../kb/knowledge-probe.ts";
 import type { RecallEvent } from "./engine.ts";
+import type { EmbedPlane } from "./plane.ts";
 
 export const PREVIEW_MAX_CHARS = 280;
 const TITLE_MAX_CHARS = 160;
@@ -162,6 +163,8 @@ interface PanelMeta {
 	timing: PanelTiming;
 	/** Pointer to the stored record. Never the record's content. */
 	rawRef?: string;
+	/** The embedding plane the lookup's server reported (UT-4). Set only by producers whose answer carries the stamp; absent is unreported. */
+	plane?: EmbedPlane;
 }
 
 /**

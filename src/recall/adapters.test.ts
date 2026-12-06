@@ -368,6 +368,13 @@ describe("substrateBriefToPanel", () => {
 		});
 	});
 
+	test("a brief that reported a plane carries it on the envelope; one that did not has no plane field", () => {
+		const stamped = substrateBriefToPanel(brief({ plane: "tailnet" }));
+		expect(stamped.plane).toBe("tailnet");
+		const unstamped = substrateBriefToPanel(brief());
+		expect("plane" in unstamped).toBe(false);
+	});
+
 	test("the brief preview is escaped and capped to PREVIEW_MAX_CHARS with an ellipsis", () => {
 		const envelope = substrateBriefToPanel(brief({ text: `<b>${"a".repeat(PREVIEW_MAX_CHARS)}` }));
 		expect(envelope.status).toBe("success");
