@@ -42,8 +42,10 @@ export interface Clarification {
 export interface HitlConfig {
 	enabled: boolean;
 	maxQuestions: number;
-	/** Read the repository's Greptile knowledge base before composing questions (opt-in). */
+	/** Read the repository's local knowledge base before composing questions (opt-in). */
 	knowledgeBase: boolean;
+	/** Local knowledge-base directory; defaults to `<cwd>/.ultrathink/kb` (`ULTRATHINK_KB_DIR` overrides). */
+	knowledgeDir?: string;
 }
 
 export const MAX_QUESTIONS = 4;

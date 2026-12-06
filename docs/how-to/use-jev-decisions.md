@@ -37,7 +37,7 @@ The OpenRouter Decisions API endpoint (`https://openrouter.ai/api/alpha/decision
 |---|---|---|
 | A Jev key: an OpenRouter API key with credits | every decision is a paid request; no TypeSafe account is needed | your OpenRouter account settings |
 | Network access to `openrouter.ai` from the machine that runs the host | the requests go from your machine | `<clone>/bin/ultrathink decisions check` ([step 4](#4-check-it)) |
-| For the `knowledge` point: the Greptile knowledge base on (`hitl.knowledgeBase: true`) | it checks answers the knowledge base settled; without them there is nothing to check | [Use the Greptile knowledge base](use-greptile-knowledge-base.md) |
+| For the `knowledge` point: the local knowledge base on (`hitl.knowledgeBase: true`) | it checks answers the knowledge base settled; without them there is nothing to check | [Use the local knowledge base](use-local-knowledge-base.md) |
 | For the `ship` point: ship on (`ship.enabled: true`) | it checks the done assessment of a ship run | [Ship with Greptile](ship-with-greptile.md) |
 
 `<clone>` is the directory you cloned ultrathink into. The `plan` and `blocking` points need nothing else. `teachable` is asked only while `teach observe` is storing candidates (`teach.enabled`, capture `observe` or `auto`). `skillworthy` is asked only by `teach promote --due` and by automatic promotion (`teach.autoPromote`). An explicit `teach promote <id>` does not ask it.

@@ -30,7 +30,6 @@ import {
 	runControlResult,
 	runGrokCommand,
 	runInstallCommand,
-	runKbCommand,
 	trackingEnabled,
 	trackingOff,
 	type UltrathinkCommand,
@@ -210,6 +209,7 @@ describe("runControl", () => {
 			"ULTRATHINK_SHIP",
 			"SUBSTRATE_URL",
 			"SUBSTRATE_DISABLED",
+			"ULTRATHINK_KB_DIR",
 		] as const)
 			delete process.env[key];
 		// Neither the machine's Jev keys nor its endpoint override may reach a test.
@@ -381,38 +381,30 @@ describe("runControl", () => {
 		expect(await statusLine("Ship:")).toBe("Ship: off (ULTRATHINK_SHIP=0)");
 	});
 
-	test("status shows the knowledge base as opt-in, idle while HITL is off, missing a credential, then ready with its organization", async () => {
+	test("status shows the knowledge base as opt-in, idle while HITL is off, not synced, then ready with its local directory", async () => {
 		expect(await statusLine("Knowledge base:")).toBe(
 			"Knowledge base: off (opt-in: set hitl.knowledgeBase)",
 		);
-		// A repository file cannot opt the knowledge base in: that would send repository content to Greptile with your credential.
+		// A repository file cannot opt the knowledge base in.
 		projectConfig({ hitl: { knowledgeBase: true } });
 		expect(await statusLine("Knowledge base:")).toBe(
 			"Knowledge base: off (opt-in: set hitl.knowledgeBase)",
 		);
+		const kbDir = join(io.cwd, ".ultrathink", "kb");
 		userServices({ hitl: { knowledgeBase: true } });
 		expect(await statusLine("Knowledge base:")).toBe(
-			"Knowledge base: on · no Greptile credential (run bin/ultrathink-mcp auth login greptile)",
+			`Knowledge base: on · local · ${kbDir} (not synced; run bin/ultrathink-kb sync)`,
 		);
-		writeStore(process.env.ULTRATHINK_MCP_STORE as string, {
-			version: 1,
-			providers: { greptile: { kind: "api_key", apiKey: "test-key", updatedAt: 1 } },
-		});
-		expect(await statusLine("Knowledge base:")).toBe("Knowledge base: on · Greptile");
-		userServices({ hitl: { knowledgeBase: true }, ship: { greptileOrganization: "acme" } });
-		expect(await statusLine("Knowledge base:")).toBe(
-			"Knowledge base: on · Greptile · organization acme",
-		);
+		mkdirSync(kbDir, { recursive: true });
+		expect(await statusLine("Knowledge base:")).toBe(`Knowledge base: on · local · ${kbDir}`);
 		await runControl(["hitl", "off"], io);
 		expect(await statusLine("Knowledge base:")).toBe(
 			"Knowledge base: on · not read while HITL is off",
 		);
 		projectConfig({ hitl: { enabled: false, knowledgeBase: true } });
-		userServices({ hitl: { knowledgeBase: true }, ship: { greptileOrganization: "acme" } });
+		userServices({ hitl: { knowledgeBase: true } });
 		await runControl(["hitl", "on"], io);
-		expect(await statusLine("Knowledge base:")).toBe(
-			"Knowledge base: on · Greptile · organization acme",
-		);
+		expect(await statusLine("Knowledge base:")).toBe(`Knowledge base: on · local · ${kbDir}`);
 	});
 
 	test("status lines show the Claude route and the Grok model chain by default", async () => {
@@ -1886,60 +1878,5 @@ describe("runInstallCommand", () => {
 		});
 		expect(seen).toEqual([["--yes", "--mcp-mode", "local"]]);
 		expect(result.text).toBe("onboard: green - every piece is in place");
-	});
-});
-describe("runKbCommand (n6)", () => {
-	test("runs the build with fakes: repo areas land in the out dir", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "ut-kb-cmd-"));
-		const out = join(cwd, "kb-out");
-		try {
-			const seen: { system: string; user: string }[] = [];
-			const result = await runKbCommand(["build", "--repo", "acme/app", "--out", out], {
-				cwd,
-				completer: async (system, user) => {
-					seen.push({ system, user });
-					return `summary ${user.slice(0, 60)}`;
-				},
-				listAreas: async () => ["src"],
-			});
-			expect(result.code).toBe(0);
-			expect(result.text).toContain(out);
-			expect(existsSync(join(out, "index.md"))).toBe(true);
-			expect(existsSync(join(out, "src.md"))).toBe(true);
-			expect(seen.length).toBeGreaterThan(0);
-		} finally {
-			rmSync(cwd, { recursive: true, force: true });
-		}
-	});
-
-	test("bad flags are a usage error and never throw", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "ut-kb-cmd-"));
-		try {
-			const result = await runKbCommand(["build", "--nope"], { cwd });
-			expect(result.code).toBe(2);
-			expect(result.text).toContain("Usage: ultrathink kb build");
-		} finally {
-			rmSync(cwd, { recursive: true, force: true });
-		}
-	});
-
-	test("a build failure is exit 1 and never throws", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "ut-kb-cmd-"));
-		try {
-			const result = await runKbCommand(
-				["build", "--repo", "acme/app", "--out", join(cwd, "out")],
-				{
-					cwd,
-					completer: async () => {
-						throw new Error("muse timed out after 1ms");
-					},
-					listAreas: async () => ["src"],
-				},
-			);
-			expect(result.code).toBe(1);
-			expect(result.text).toMatch(/muse/i);
-		} finally {
-			rmSync(cwd, { recursive: true, force: true });
-		}
 	});
 });

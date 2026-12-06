@@ -20,6 +20,8 @@
 		"services/ultrathink/obs/audit-cli.ts",
 		"services/ultrathink/store/snapshots-cli.ts",
 		"services/ultrathink/ui/harness/serve.ts",
+		"src/review/cli.ts",
+		"src/kb/cli.ts",
 		"**/*.test.ts"
 	]
 }

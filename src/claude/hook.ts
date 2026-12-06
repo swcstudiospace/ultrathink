@@ -25,15 +25,14 @@ import type { UltrathinkConfig } from "../config.ts";
 import { createDecisions, type DecisionsDeps, decisionsKilled } from "../decisions/gate.ts";
 import { takeJevWarning } from "../decisions/health.ts";
 import type { DecisionRecord } from "../decisions/types.ts";
-import { createLocalKnowledge, shouldConsultGreptile } from "../kb/reader.ts";
 import {
-	createGreptileKnowledge,
+	createLocalKnowledge,
 	disabledKnowledgeLookup,
 	type KnowledgeLookup,
 	type KnowledgeReader,
 	type KnowledgeResult,
 	type KnowledgeSession,
-} from "../greptile/knowledge.ts";
+} from "../kb/local-knowledge.ts";
 import { injectClarificationsXml } from "../hitl/format.ts";
 import { normalizeQuestion, type RunClarifyOptions, runClarify } from "../hitl/pipeline.ts";
 import type { Clarification } from "../hitl/types.ts";
@@ -271,7 +270,7 @@ export interface HookDeps {
 	trackingOff?: boolean;
 	/** Structured live progress (Omp status bar); a throwing sink never breaks planning. */
 	progress?: ProgressSink;
-	/** Test seam for the knowledge-base prefetch; defaults to local-first (`createLocalKnowledge(config, { cwd }) ?? createGreptileKnowledge(config)`, undefined unless `hitl.knowledgeBase` is on). */
+	/** Test seam for the Local knowledge-base prefetch; defaults to `createLocalKnowledge(config)` (undefined unless opted in). */
 	knowledge?: KnowledgeReader;
 	/**
 	 * The whole planning lifetime (caller or flight cancellation). Combined with `config.claude.budgetMs` and passed to the
@@ -300,8 +299,8 @@ export interface HookDeps {
 	}) => Promise<SkillRecallOutcome>;
 	/**
 	 * Recall lookups for the mid-session triggers (SPE-34394). Absent, the built-in lookups run where configured: knowledge
-	 * through the local-first reader (local store, then the Greptile reader; only when `hitl.knowledgeBase` is on) and lessons
-	 * through the teachable-moments recall (only when `teach.enabled` is on). Each lookup is bounded by `recall.timeoutMs`.
+	 * through the local reader (only when `hitl.knowledgeBase` is on) and lessons through the teachable-moments recall
+	 * (only when `teach.enabled` is on). Each lookup is bounded by `recall.timeoutMs`.
 	 */
 	recallSeams?: RecallSeams;
 	/**
@@ -910,45 +909,16 @@ function recallWants(
 	return recall.enabled && recall.triggers[trigger] && recall.sources[source];
 }
 
-/** The local-first knowledge reader as a recall seam: local hit serves locally, every local miss falls through to Greptile. */
-export function defaultRecallKnowledge(
-	config: UltrathinkConfig,
-	overrides?: {
-		createLocal?: (config: UltrathinkConfig) => KnowledgeReader | undefined;
-		createGreptile?: (config: UltrathinkConfig) => KnowledgeReader | undefined;
-	},
-): RecallSeams["knowledge"] {
-	const createLocal = overrides?.createLocal ?? createLocalKnowledge;
-	const createGreptile = overrides?.createGreptile ?? createGreptileKnowledge;
-	const local = createLocal(config) ?? undefined;
-	const greptile = createGreptile(config) ?? undefined;
-	const single = local ?? greptile;
-	if (!single) return undefined;
-	if (!local || !greptile) {
-		const reader = single;
-		return async ({ query, repo, signal }) => {
-			const session = reader.start({ repo, signal });
-			try {
-				return (await session.read(query)).lookup;
-			} finally {
-				session.close();
-			}
-		};
-	}
+/** The local knowledge reader as a recall seam: one session per lookup, closed after its read. */
+function defaultRecallKnowledge(config: UltrathinkConfig, cwd?: string): RecallSeams["knowledge"] {
+	const reader = createLocalKnowledge(config, cwd === undefined ? undefined : { cwd });
+	if (!reader) return undefined;
 	return async ({ query, repo, signal }) => {
-		const localSession = local.start({ repo, signal });
-		let localLookup: KnowledgeLookup;
+		const session = reader.start({ repo, signal });
 		try {
-			localLookup = (await localSession.read(query)).lookup;
+			return (await session.read(query)).lookup;
 		} finally {
-			localSession.close();
-		}
-		if (!shouldConsultGreptile(localLookup)) return localLookup;
-		const greptileSession = greptile.start({ repo, signal });
-		try {
-			return (await greptileSession.read(query)).lookup;
-		} finally {
-			greptileSession.close();
+			session.close();
 		}
 	};
 }
@@ -1072,9 +1042,10 @@ function startRecallKnowledge(
 		parent: AbortSignal;
 		now: () => number;
 		timers: TimerPort;
+		cwd?: string;
 	},
 ): Promise<KnowledgeLookup> | undefined {
-	const run = deps.recallSeams?.knowledge ?? defaultRecallKnowledge(deps.config);
+	const run = deps.recallSeams?.knowledge ?? defaultRecallKnowledge(deps.config, input.cwd);
 	if (!run) return undefined;
 	const started = input.now();
 	return bounded(
@@ -1719,6 +1690,7 @@ export async function runPromptSubmit(
 						parent: lifetime,
 						now,
 						timers,
+						cwd,
 					})
 				: undefined;
 
@@ -1742,12 +1714,9 @@ export async function runPromptSubmit(
 				: undefined;
 
 		// The knowledge-base prefetch (find the repo, list documents, read index.md) overlaps the uplift and the
-		// Graph of Thought; the topic-specific documents are read right before clarify. Local store first, Greptile stays
-		// as the fallback when nothing is stored locally.
+		// Graph of Thought; the topic-specific documents are read right before clarify.
 		const reader = hitlOn
-			? (deps.knowledge ??
-				createLocalKnowledge(deps.config, { cwd }) ??
-				createGreptileKnowledge(deps.config))
+			? (deps.knowledge ?? createLocalKnowledge(deps.config, { cwd }))
 			: undefined;
 		// Set when clarify runs with the knowledge base gated off: the record then says so instead of showing nothing.
 		const knowledgeOff = hitlOn && reader === undefined;
@@ -1758,7 +1727,7 @@ export async function runPromptSubmit(
 				stage("knowledge", "start");
 			} catch (error) {
 				startFailure = error instanceof Error ? error.message : String(error);
-				log(`greptile knowledge base: start failed: ${startFailure}`);
+				log(`local knowledge base: start failed: ${startFailure}`);
 			}
 		}
 
@@ -2127,7 +2096,7 @@ export async function runPromptSubmit(
 			throwIfCancelled(cancellation);
 			const lookup = read.lookup;
 			log(
-				`greptile knowledge base: ${lookup.outcome}${lookup.reasonCode ? ` · ${lookup.reasonCode}` : ""}${lookup.docs.length > 0 ? ` · ${lookup.docs.join(", ")}` : ""}${lookup.reason ? ` · ${lookup.reason}` : ""} · ${lookup.ms}ms`,
+				`local knowledge base: ${lookup.outcome}${lookup.reasonCode ? ` · ${lookup.reasonCode}` : ""}${lookup.docs.length > 0 ? ` · ${lookup.docs.join(", ")}` : ""}${lookup.reason ? ` · ${lookup.reason}` : ""} · ${lookup.ms}ms`,
 			);
 			stage(
 				"knowledge",
@@ -2145,14 +2114,14 @@ export async function runPromptSubmit(
 						v: 1,
 						kind: "resource",
 						title: "Knowledge",
-						source: "greptile",
+						source: "local",
 						outcome: lookup.outcome,
 						...(lookup.reasonCode ? { detail: lookup.reasonCode } : {}),
 						count: lookup.docs.length,
 					});
 				} catch (error) {
 					log(
-						`greptile knowledge base: activity card failed: ${error instanceof Error ? error.message : String(error)}`,
+						`local knowledge base: activity card failed: ${error instanceof Error ? error.message : String(error)}`,
 					);
 				}
 			}
@@ -2223,6 +2192,7 @@ export async function runPromptSubmit(
 							parent: lifetime,
 							now,
 							timers,
+							cwd,
 						})
 					: undefined;
 			const uncertaintyKnowledge = uncertaintyLookup ? await uncertaintyLookup : undefined;

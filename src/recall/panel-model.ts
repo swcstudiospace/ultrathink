@@ -7,11 +7,7 @@
  * sanitizer before it reaches a panel, and the sanitizer escapes markup, so a renderer must not escape it again.
  */
 import { createHash } from "node:crypto";
-import type {
-	KnowledgeLookup,
-	KnowledgeReason,
-	KnowledgeStage,
-} from "../greptile/knowledge-probe.ts";
+import type { KnowledgeLookup, KnowledgeReason, KnowledgeStage } from "../kb/knowledge-probe.ts";
 import type { RecallEvent } from "./engine.ts";
 
 export const PREVIEW_MAX_CHARS = 280;
@@ -271,7 +267,7 @@ function emptyReasonForNone(reasonCode: KnowledgeReason | undefined): PanelEmpty
 	}
 }
 
-const DOC_MATCH_REASON = "Routed from the Greptile knowledge base index";
+const DOC_MATCH_REASON = "Routed from the local knowledge base index";
 
 function docItem(path: string, preview = ""): PanelItem {
 	return {

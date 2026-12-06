@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import {
+	existsSync,
+	mkdtempSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Run } from "../ship/types.ts";
+import { parseGitRemote, runKbCli, type KbCliDeps } from "./cli.ts";
+import type { KbFetch } from "./lifecycle.ts";
+
+const SHA = "abc1234deadbeef";
+const FIXED_NOW = new Date("2026-12-05T00:00:00.000Z");
+
+/** Catalog + docs in the real WikiCatalogResponse / WikiDocResponse JSON shapes. */
+const CATALOG = JSON.stringify({
+	owner: "acme",
+	repo: "widgets",
+	defaultPath: "overview",
+	items: [
+		{ title: "Overview", path: "overview", order: 0, hasContent: true, children: [] },
+		{ title: "Setup", path: "guide/setup", order: 1, hasContent: true, children: [] },
+	],
+});
+
+const DOCS: Record<string, string> = {
+	overview: "# Overview\n",
+	"guide/setup": "# Setup\n",
+};
+
+function fakeFetch(opts: { failDocPath?: string; failAll?: boolean } = {}): {
+	fetch: KbFetch;
+	calls: { url: string; headers: Record<string, string> }[];
+} {
+	const calls: { url: string; headers: Record<string, string> }[] = [];
+	const fetchFn: KbFetch = async (url, init) => {
+		calls.push({ url, headers: init?.headers ?? {} });
+		if (opts.failAll) return { status: 500, text: async () => "boom" };
+		if (url.endsWith("/catalog")) return { status: 200, text: async () => CATALOG };
+		const path = decodeURIComponent(url.slice(url.indexOf("/doc/") + "/doc/".length));
+		if (path === opts.failDocPath) return { status: 500, text: async () => "boom" };
+		const content = DOCS[path];
+		if (content === undefined) return { status: 404, text: async () => "missing" };
+		return { status: 200, text: async () => JSON.stringify({ path, title: path, content }) };
+	};
+	return { fetch: fetchFn, calls };
+}
+
+interface FakeGit {
+	branch?: string;
+	headSha?: string;
+	remote?: string | null;
+}
+
+function fakeRun(git: FakeGit = {}): Run {
+	return (argv) => {
+		const joined = argv.join(" ");
+		if (joined === "git rev-parse --abbrev-ref HEAD")
+			return { exitCode: 0, stdout: `${git.branch ?? "main"}\n`, stderr: "" };
+		if (joined === "git rev-parse HEAD")
+			return { exitCode: 0, stdout: `${git.headSha ?? SHA}\n`, stderr: "" };
+		if (joined === "git remote get-url origin") {
+			if (git.remote === null) return { exitCode: 1, stdout: "", stderr: "No such remote" };
+			return {
+				exitCode: 0,
+				stdout: `${git.remote ?? "git@github.com:acme/widgets.git"}\n`,
+				stderr: "",
+			};
+		}
+		return { exitCode: 1, stdout: "", stderr: `unexpected: ${joined}` };
+	};
+}
+
+function harness(overrides: Partial<KbCliDeps> = {}): {
+	deps: KbCliDeps;
+	output: () => string;
+	errors: () => string;
+	dir: string;
+} {
+	const chunks: string[] = [];
+	const errorChunks: string[] = [];
+	const root = mkdtempSync(join(tmpdir(), "ultrathink-kb-cli-"));
+	const dir = join(root, ".ultrathink", "kb");
+	const deps: KbCliDeps = {
+		run: fakeRun(),
+		fetch: fakeFetch().fetch,
+		stdout: (text) => chunks.push(text),
+		stderr: (text) => errorChunks.push(text),
+		cwd: root,
+		env: {},
+		now: () => FIXED_NOW,
+		...overrides,
+	};
+	return { deps, output: () => chunks.join(""), errors: () => errorChunks.join(""), dir };
+}
+
+function snapshot(dir: string): Map<string, string> {
+	const files = new Map<string, string>();
+	const walk = (current: string, prefix: string): void => {
+		for (const entry of readdirSync(current, { withFileTypes: true })) {
+			const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+			if (entry.isDirectory()) walk(join(current, entry.name), rel);
+			else files.set(rel, readFileSync(join(current, entry.name), "utf8"));
+		}
+	};
+	if (existsSync(dir)) walk(dir, "");
+	return files;
+}
+
+describe("parseGitRemote", () => {
+	test("ssh and https github forms yield org/name", () => {
+		expect(parseGitRemote("git@github.com:acme/widgets.git")).toBe("acme/widgets");
+		expect(parseGitRemote("git@github.com:acme/widgets")).toBe("acme/widgets");
+		expect(parseGitRemote("ssh://git@github.com/acme/widgets.git")).toBe("acme/widgets");
+		expect(parseGitRemote("https://github.com/acme/widgets.git")).toBe("acme/widgets");
+		expect(parseGitRemote("https://github.com/acme/widgets/")).toBe("acme/widgets");
+		expect(parseGitRemote("https://github.com/acme/widgets")).toBe("acme/widgets");
+	});
+
+	test("unusable remotes return null", () => {
+		expect(parseGitRemote("")).toBeNull();
+		expect(parseGitRemote("/local/path/only")).toBeNull();
+		expect(parseGitRemote("https://github.com/acme")).toBeNull();
+	});
+});
+
+describe("runKbCli status", () => {
+	test("missing dir reports missing and exits 0", async () => {
+		const { deps, output } = harness();
+		const code = await runKbCli(["status", "--json"], deps);
+		expect(code).toBe(0);
+		const parsed = JSON.parse(output()) as { status: string; docCount: number };
+		expect(parsed.status).toBe("missing");
+		expect(parsed.docCount).toBe(0);
+	});
+
+	test("status and sync read deps.knowledgeDir when no --dir or env is set", async () => {
+		const customDir = join(mkdtempSync(join(tmpdir(), "ultrathink-kb-config-")), "custom-kb");
+		const { deps, output, dir } = harness({ knowledgeDir: customDir });
+		expect(await runKbCli(["status", "--json"], deps)).toBe(0);
+		const missing = JSON.parse(output()) as { status: string; dir: string };
+		expect(missing.status).toBe("missing");
+		expect(missing.dir).toBe(customDir);
+
+		expect(await runKbCli(["sync", "--repo", "acme/widgets"], deps)).toBe(0);
+		expect(readFileSync(join(customDir, "overview.md"), "utf8")).toBe("# Overview\n");
+		expect(existsSync(dir)).toBe(false);
+
+		const statusChunks: string[] = [];
+		expect(
+			await runKbCli(["status", "--json"], { ...deps, stdout: (text) => statusChunks.push(text) }),
+		).toBe(0);
+		const fresh = JSON.parse(statusChunks.join("")) as { status: string; dir: string };
+		expect(fresh.status).toBe("fresh");
+		expect(fresh.dir).toBe(customDir);
+	});
+
+	test("unknown command and bad flags are usage errors (exit 2)", async () => {
+		const { deps, errors } = harness();
+		expect(await runKbCli(["bogus"], deps)).toBe(2);
+		expect(await runKbCli(["status", "--nope"], deps)).toBe(2);
+		expect(await runKbCli(["sync", "--repo", "not-a-repo"], deps)).toBe(2);
+		expect(errors()).toContain("usage: ultrathink-kb");
+	});
+});
+
+describe("runKbCli sync", () => {
+	test("syncs using the repo parsed from the ssh origin remote, then status is fresh", async () => {
+		const { deps, output, dir } = harness();
+		expect(await runKbCli(["sync"], deps)).toBe(0);
+		expect(output()).toContain("synced 2 docs for acme/widgets@");
+		expect(readFileSync(join(dir, "guide", "setup.md"), "utf8")).toBe("# Setup\n");
+
+		const statusChunks: string[] = [];
+		const code = await runKbCli(["status", "--dir", dir, "--json"], {
+			...deps,
+			stdout: (text) => statusChunks.push(text),
+		});
+		expect(code).toBe(0);
+		const statusResult = JSON.parse(statusChunks.join("")) as { status: string };
+		expect(statusResult.status).toBe("fresh");
+	});
+
+	test("second sync reports already current", async () => {
+		const { deps, output } = harness();
+		expect(await runKbCli(["sync"], deps)).toBe(0);
+		expect(await runKbCli(["sync"], deps)).toBe(0);
+		expect(output()).toContain("already current");
+	});
+
+	test("an unparseable origin remote is a usage error naming --repo", async () => {
+		const { deps, errors } = harness({ run: fakeRun({ remote: null }) });
+		expect(await runKbCli(["sync"], deps)).toBe(2);
+		expect(errors()).toContain("--repo");
+	});
+
+	test("a 500 mid-sync exits 1 and preserves the previous dir bytes", async () => {
+		const ok = harness();
+		expect(await runKbCli(["sync"], ok.deps)).toBe(0);
+		const before = snapshot(ok.dir);
+
+		const errorChunks: string[] = [];
+		const failingDeps: KbCliDeps = {
+			...ok.deps,
+			run: fakeRun({ headSha: "newsha" }),
+			fetch: fakeFetch({ failDocPath: "guide/setup" }).fetch,
+			stderr: (text) => errorChunks.push(text),
+		};
+		const code = await runKbCli(["sync", "--repo", "acme/widgets"], failingDeps);
+		expect(code).toBe(1);
+		expect(errorChunks.join("")).toContain("500");
+		expect(snapshot(ok.dir)).toEqual(before);
+	});
+
+	test("a held lock exits 1 naming the holder and writes nothing", async () => {
+		const { deps, errors, dir } = harness();
+		mkdirSync(join(dir, ".."), { recursive: true });
+		writeFileSync(`${dir}.lock`, "pid=4242 startedAt=2026-12-05T00:00:00.000Z\n");
+		// Point the CLI at this dir explicitly (harness cwd is its parent root).
+		const code = await runKbCli(["sync", "--dir", dir, "--repo", "acme/widgets"], deps);
+		expect(code).toBe(1);
+		expect(errors()).toContain("4242");
+		expect(existsSync(dir)).toBe(false);
+	});
+
+	test("token env is sent as a bearer header and never leaks into CLI error text", async () => {
+		const token = "sekret-token-value";
+		const { fetch: fetchFn, calls } = fakeFetch({ failAll: true });
+		const { deps, errors, output } = harness({
+			fetch: fetchFn,
+			env: { ULTRATHINK_KB_TOKEN: token },
+		});
+		expect(await runKbCli(["sync", "--repo", "acme/widgets"], deps)).toBe(1);
+		expect(calls[0]?.headers.authorization).toBe(`Bearer ${token}`);
+		expect(errors()).not.toContain(token);
+		expect(output()).not.toContain(token);
+	});
+});
+
+describe("runKbCli reconcile", () => {
+	test("on a feature branch it skips with exit 0 and never fetches", async () => {
+		const { fetch: fetchFn, calls } = fakeFetch();
+		const { deps, output, dir } = harness({
+			run: fakeRun({ branch: "feat/thing" }),
+			fetch: fetchFn,
+		});
+		expect(await runKbCli(["reconcile", "--repo", "acme/widgets"], deps)).toBe(0);
+		expect(output()).toContain("reconcile skipped: not on main");
+		expect(calls).toEqual([]);
+		expect(existsSync(dir)).toBe(false);
+	});
+
+	test("on main with a stale dir it syncs; once fresh it does not fetch again", async () => {
+		const { deps, output, dir } = harness();
+		expect(await runKbCli(["sync", "--repo", "acme/widgets"], deps)).toBe(0);
+
+		const moved = fakeFetch();
+		const staleDeps: KbCliDeps = {
+			...deps,
+			run: fakeRun({ branch: "main", headSha: "newsha" }),
+			fetch: moved.fetch,
+		};
+		expect(await runKbCli(["reconcile", "--repo", "acme/widgets"], staleDeps)).toBe(0);
+		expect(moved.calls.length).toBeGreaterThan(0);
+		const state = JSON.parse(readFileSync(join(dir, "kb-state.json"), "utf8")) as {
+			headSha: string;
+		};
+		expect(state.headSha).toBe("newsha");
+
+		const fresh = fakeFetch();
+		expect(
+			await runKbCli(["reconcile", "--repo", "acme/widgets"], { ...staleDeps, fetch: fresh.fetch }),
+		).toBe(0);
+		expect(fresh.calls).toEqual([]);
+		expect(output()).toContain("synced 2 docs");
+	});
+
+	test("a custom --branch is the reconcile target", async () => {
+		const { deps, output } = harness({ run: fakeRun({ branch: "release" }) });
+		expect(
+			await runKbCli(["reconcile", "--branch", "release", "--repo", "acme/widgets"], deps),
+		).toBe(0);
+		expect(output()).toContain("synced 2 docs");
+	});
+});

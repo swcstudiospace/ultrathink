@@ -9,7 +9,7 @@
  * next state returned, so a caller that keeps it carries the session ceilings across calls. Pure: no I/O, no fetch, no
  * clock reads. The caller fetches the lookups and passes them in.
  */
-import type { KnowledgeLookup } from "../greptile/knowledge-probe.ts";
+import type { KnowledgeLookup } from "../kb/knowledge-probe.ts";
 import type { LessonsLookup, SkillsLookup } from "../teach/types.ts";
 import {
 	type ProducerInvocation,

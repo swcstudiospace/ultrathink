@@ -5,13 +5,13 @@
  * record reference come in through the context. Every returned row fits within `width` terminal columns, and every
  * state carries an icon and a text label, so no state is told apart by color alone.
  */
-import type { KnowledgeStage } from "../greptile/knowledge-probe.ts";
+import type { KnowledgeStage } from "../kb/knowledge-probe.ts";
 import { formatElapsed, truncateToWidth } from "../host/omp-paint.ts";
 import { collapseWhitespace } from "../shared.ts";
 import { type PanelBody, type PanelEnvelope, type PanelItem, panelCounts } from "./panel-model.ts";
 
 export interface PanelRenderContext {
-	/** Header label of this panel's source, supplied by the caller: e.g. "Greptile knowledge base", "Lessons", "Skills". */
+	/** Header label of this panel's source, supplied by the caller: e.g. "Local knowledge base", "Lessons", "Skills". */
 	label: string;
 	/** Render time, epoch ms. A loading panel shows elapsed time from its `startedAt`; without it the elapsed time reads "unknown". */
 	now?: number;

@@ -36,7 +36,7 @@ export interface RunClarifyOptions {
 	signal?: AbortSignal;
 	maxQuestions?: number;
 	onProgress?: (message: string) => void;
-	/** Greptile knowledge-base digest (untrusted evidence) and the document paths it holds; a question it settles is asked unless the knowledge check verifies it. */
+	/** Local knowledge-base digest (untrusted evidence) and the document paths it holds; a question it settles is asked unless the knowledge check verifies it. */
 	knowledge?: { digest: string; docs: string[] };
 	/** Jev runtime for the knowledge and blocking points; absent = no checks, so every question the digest settles is asked. */
 	decisions?: Decisions;

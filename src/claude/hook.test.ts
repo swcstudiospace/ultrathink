@@ -12,13 +12,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	buildKbManifest,
-	defaultStorePath,
-	formatRoutingLine,
-	writeKnowledgeStore,
-} from "../kb/build.ts";
-import { createLocalKnowledge } from "../kb/reader.ts";
 import type {
 	DecisionAction,
 	DecisionRecord,
@@ -34,14 +27,13 @@ import { openStore, storeDir } from "../teach/store.ts";
 import { type AutoSkill, contentHashOf } from "../teach/skill-author.ts";
 import { generatedStoreDir, writeGeneratedSkill } from "../teach/skill-store.ts";
 import type { Clarification } from "../hitl/types.ts";
-import type { KnowledgeReader, KnowledgeResult } from "../greptile/knowledge.ts";
+import type { KnowledgeReader, KnowledgeResult } from "../kb/local-knowledge.ts";
 import type { RunClarifyOptions } from "../hitl/pipeline.ts";
 import type { ModelResolution } from "../host/engine.ts";
 import type { ProgressEvent } from "../host/progress.ts";
 import { HANDOFF_MAX_CHARS } from "../host/display-limits.ts";
 import { TRACKING_OFF_NOTE, UPLIFT_CONTEXT_HEADER } from "./output.ts";
 import {
-	defaultRecallKnowledge,
 	runCompactionReset,
 	runPromptSubmit,
 	runSkillsPrompt,
@@ -73,7 +65,7 @@ import type {
 	SkillRecallOutcome,
 } from "../teach/types.ts";
 import { graphJson } from "../test.helpers.ts";
-import type { KnowledgeLookup } from "../greptile/knowledge.ts";
+import type { KnowledgeLookup } from "../kb/local-knowledge.ts";
 import type { LessonsLookup } from "../teach/types.ts";
 import { claudeConfigPaths, defaultConfig, loadConfig, type UltrathinkConfig } from "../config.ts";
 import { defaultRecallSettings, type RecallSettings } from "../recall/config.ts";
@@ -2004,7 +1996,7 @@ describe("skill invocations", () => {
 	});
 });
 
-describe("Greptile knowledge base before clarify", () => {
+describe("Local knowledge base before clarify", () => {
 	/** A reader whose read() resolves `result`; records start() inputs and close() calls. */
 	function fakeReader(result: KnowledgeResult): {
 		reader: KnowledgeReader;
@@ -2087,7 +2079,7 @@ describe("Greptile knowledge base before clarify", () => {
 				settled: 1,
 			});
 			const ctx = result.output?.hookSpecificOutput.additionalContext ?? "";
-			expect(ctx).toContain("## Knowledge base");
+			expect(ctx).toContain("## Local knowledge base");
 			expect(ctx).toContain("for acme/widgets: index.md, docs/storage.md.");
 			expect(result.output?.systemMessage).toContain("Knowledge · 2 docs · 1 settled");
 			expect(closed()).toBe(1);
@@ -2124,7 +2116,7 @@ describe("Greptile knowledge base before clarify", () => {
 			expect(result.record?.knowledge).toMatchObject({ outcome: "error", settled: 0 });
 			expect(result.record?.clarifications).toEqual([open]);
 			expect(result.output?.hookSpecificOutput.additionalContext ?? "").not.toContain(
-				"## Knowledge base",
+				"## Local knowledge base",
 			);
 			expect(result.output?.systemMessage).toContain("Knowledge · error");
 		} finally {
@@ -2949,7 +2941,7 @@ describe("Jev plan gate", () => {
 describe("Jev knowledge and blocking points through the hook", () => {
 	const DOCS = ["index.md", "docs/auth.md", "docs/storage.md"];
 	const DIGEST =
-		"## Greptile knowledge base\n\n### index.md\n\nRouting table.\n\n### docs/auth.md\n\nSessions are JWTs signed with RS256.\n\n### docs/storage.md\n\nWidgets persist in the widgets table.";
+		"## Local knowledge base\n\n### index.md\n\nRouting table.\n\n### docs/auth.md\n\nSessions are JWTs signed with RS256.\n\n### docs/storage.md\n\nWidgets persist in the widgets table.";
 	const usedReader: KnowledgeReader = {
 		start: () => ({
 			read: async () => ({
@@ -5472,146 +5464,5 @@ describe("/ultrathink-skills on the Claude host", () => {
 		} finally {
 			cleanup();
 		}
-	});
-});
-
-describe("defaultRecallKnowledge local-first Greptile fallback (n6)", () => {
-	function kbOn(): UltrathinkConfig {
-		return { hitl: { knowledgeBase: true } } as UltrathinkConfig;
-	}
-
-	function fakeReader(lookup: KnowledgeLookup, onRead?: () => void): KnowledgeReader {
-		return {
-			start: () => ({
-				read: async () => {
-					onRead?.();
-					return { lookup, digest: lookup.outcome === "used" ? "# digest" : "" };
-				},
-				close() {
-					// The fake reader holds no session resources to release.
-				},
-			}),
-		};
-	}
-
-	function noneLookup(reasonCode: KnowledgeLookup["reasonCode"], reason: string): KnowledgeLookup {
-		return { outcome: "none", reasonCode, reason, docs: [], chars: 0, ms: 1 };
-	}
-
-	function errorLookup(reasonCode: KnowledgeLookup["reasonCode"], reason: string): KnowledgeLookup {
-		return { outcome: "error", reasonCode, reason, docs: [], chars: 0, ms: 1 };
-	}
-
-	test("a stale local store falls through to the Greptile lookup", async () => {
-		const signal = new AbortController().signal;
-		let greptileReads = 0;
-		const greptileLookup: KnowledgeLookup = {
-			outcome: "used",
-			docs: ["index.md"],
-			chars: 10,
-			ms: 2,
-		};
-		const run = defaultRecallKnowledge(kbOn(), {
-			createLocal: () => fakeReader(noneLookup("shape_mismatch", "local knowledge base is stale")),
-			createGreptile: () =>
-				fakeReader(greptileLookup, () => {
-					greptileReads += 1;
-				}),
-		});
-		expect(run).toBeDefined();
-		const lookup = await run?.({ query: "src overview", repo: "acme/app", signal });
-		expect(greptileReads).toBe(1);
-		expect(lookup).toEqual(greptileLookup);
-	});
-
-	test("missing-repo, corrupt and error local outcomes all fall through to Greptile", async () => {
-		const signal = new AbortController().signal;
-		const greptileLookup: KnowledgeLookup = {
-			outcome: "used",
-			docs: ["index.md"],
-			chars: 10,
-			ms: 2,
-		};
-		for (const local of [
-			noneLookup("namespace_not_found", "no local knowledge base for acme/app"),
-			errorLookup("shape_mismatch", "manifest.json: corrupt manifest"),
-			errorLookup("transport_error", "disk read failed"),
-		]) {
-			let greptileReads = 0;
-			const run = defaultRecallKnowledge(kbOn(), {
-				createLocal: () => fakeReader(local),
-				createGreptile: () =>
-					fakeReader(greptileLookup, () => {
-						greptileReads += 1;
-					}),
-			});
-			const lookup = await run?.({ query: "src overview", repo: "acme/app", signal });
-			expect(greptileReads).toBe(1);
-			expect(lookup).toEqual(greptileLookup);
-		}
-	});
-
-	test("a real stale on-disk store falls through to the Greptile lookup", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "ut-hook-kb-"));
-		try {
-			const headA = "a".repeat(40);
-			const headB = "b".repeat(40);
-			const docs = [{ area: "src", file: "src.md", content: "# src\n\nbody\n" }];
-			const index = formatRoutingLine("src overview", "src.md");
-			const manifest = buildKbManifest({
-				repo: "acme/app",
-				areas: ["src"],
-				head: headA,
-				index,
-				docs,
-			});
-			writeKnowledgeStore(
-				defaultStorePath(cwd, { owner: "acme", name: "app" }),
-				index,
-				docs,
-				manifest,
-			);
-			const greptileLookup: KnowledgeLookup = {
-				outcome: "used",
-				docs: ["index.md"],
-				chars: 10,
-				ms: 2,
-			};
-			const run = defaultRecallKnowledge(kbOn(), {
-				createLocal: (config) => createLocalKnowledge(config, { cwd, headSha: () => headB }),
-				createGreptile: () => fakeReader(greptileLookup),
-			});
-			const signal = new AbortController().signal;
-			const lookup = await run?.({ query: "src overview", repo: "acme/app", signal });
-			expect(lookup).toEqual(greptileLookup);
-		} finally {
-			rmSync(cwd, { recursive: true, force: true });
-		}
-	});
-
-	test("a local used lookup stays local: Greptile is never read", async () => {
-		const signal = new AbortController().signal;
-		const localLookup: KnowledgeLookup = {
-			outcome: "used",
-			docs: ["src.md"],
-			chars: 10,
-			ms: 1,
-		};
-		let greptileReads = 0;
-		const run = defaultRecallKnowledge(kbOn(), {
-			createLocal: () => fakeReader(localLookup),
-			createGreptile: () =>
-				fakeReader({ outcome: "used", docs: ["other.md"], chars: 1, ms: 1 }, () => {
-					greptileReads += 1;
-				}),
-		});
-		const lookup = await run?.({ query: "src", repo: "acme/app", signal });
-		expect(lookup).toEqual(localLookup);
-		expect(greptileReads).toBe(0);
-	});
-
-	test("gate off yields no seam", () => {
-		const off = { hitl: { knowledgeBase: false } } as UltrathinkConfig;
-		expect(defaultRecallKnowledge(off)).toBeUndefined();
 	});
 });
