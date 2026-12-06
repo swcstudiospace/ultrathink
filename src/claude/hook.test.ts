@@ -3772,7 +3772,10 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 			// of the first node's tree starts and aborts together.
 			const config = trackedConfig();
 			config.claude.concurrency = 8;
-			const run = await cancelledRun(() => ({ config }), (phase) => phase === at);
+			const run = await cancelledRun(
+				() => ({ config }),
+				(phase) => phase === at,
+			);
 			// smartComplete's graph is graphJson(6); every node fills with TOT_BRANCHES branch calls plus one
 			// selector call, each recorded as a "fill".
 			const nodeCount = 6;
