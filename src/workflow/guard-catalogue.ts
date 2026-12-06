@@ -18,7 +18,7 @@ import { evaluatePrecondition, PRECONDITION_REGISTRY } from "./preconditions.ts"
  */
 
 /** One refusal a guard can name: its prose template and a probe that produces it verbatim. */
-export interface GuardRefusalSpec {
+interface GuardRefusalSpec {
 	/** Refusal prose with `{placeholder}` slots for the values a probe supplies. */
 	readonly template: string;
 	/** A context whose evaluation must fail with exactly `probeReason`. */
@@ -28,7 +28,7 @@ export interface GuardRefusalSpec {
 }
 
 /** One named check within a guard (single-check guards use the check name `gate`). */
-export interface GuardCheckSpec {
+interface GuardCheckSpec {
 	readonly check: string;
 	readonly refusals: readonly GuardRefusalSpec[];
 	/** A context that passes this check. Absent only for refusal-only checks (ship-confirmation's `open-htil` fires per open entry; its pass is the absence of entries, which no single context expresses). */
@@ -36,7 +36,7 @@ export interface GuardCheckSpec {
 }
 
 /** One guard as the catalogue declares it. */
-export interface GuardSpec {
+interface GuardSpec {
 	readonly name: string;
 	readonly inputSource: string;
 	/** Where in the loop the guard is evaluated. */
@@ -47,7 +47,7 @@ export interface GuardSpec {
 const NOW = "2026-12-06T00:00:00.000Z";
 
 /** The catalogue declaration: every registry guard, every check, every refusal, each with its probe. */
-export const GUARD_CATALOGUE_SPEC: readonly GuardSpec[] = [
+const GUARD_CATALOGUE_SPEC: readonly GuardSpec[] = [
 	{
 		name: "plan-gate",
 		inputSource: "plan",
@@ -328,7 +328,7 @@ export const GUARD_CATALOGUE_SPEC: readonly GuardSpec[] = [
 ];
 
 /** One guard as published in the artefact (probes stripped; templates and scope kept). */
-export interface GuardCatalogueEntry {
+interface GuardCatalogueEntry {
 	readonly name: string;
 	readonly inputSource: string;
 	readonly scope: string;
