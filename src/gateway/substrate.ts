@@ -4,6 +4,7 @@
  * Substrate brief and events through desk_brief and desk_event_emit.
  * A failure returns the same empty brief / false the direct client uses, so planning continues.
  */
+import { parseEmbedPlane, type EmbedPlane } from "../recall/plane.ts";
 import { createGatewayClient } from "./client.ts";
 import type { ResolvedGateway } from "./settings.ts";
 import { GRAPH_ID_PATTERN } from "./types.ts";
@@ -38,10 +39,10 @@ function briefState(payload: Record<string, unknown>): "complete" | "degraded" |
 	return raw === "degraded" || raw === "snapshot" ? raw : "complete";
 }
 
-/** A gateway brief reply: `ok: false` when the call produced no reply; otherwise the brief text (empty when there is none) and the state the payload declares. */
+/** A gateway brief reply: `ok: false` when the call produced no reply; otherwise the brief text (empty when there is none), the state the payload declares, and the embedding plane it reports (UT-4; absent when it reports none). */
 export type GatewayBriefResult =
 	| { ok: false }
-	| { ok: true; text: string; state: "complete" | "degraded" | "snapshot" };
+	| { ok: true; text: string; state: "complete" | "degraded" | "snapshot"; plane?: EmbedPlane };
 
 export async function gatewayBrief(
 	gateway: ResolvedGateway,
@@ -54,7 +55,19 @@ export async function gatewayBrief(
 	if (input.graphId && GRAPH_ID_PATTERN.test(input.graphId)) args.graph_id = input.graphId;
 	const result = await client.call("desk_brief", args);
 	if (!result.ok) return { ok: false };
-	return { ok: true, text: briefText(result.value), state: briefState(result.value) };
+	const plane = briefPlane(result.value);
+	return {
+		ok: true,
+		text: briefText(result.value),
+		state: briefState(result.value),
+		...(plane !== undefined ? { plane } : {}),
+	};
+}
+
+/** The embedding plane a brief payload reports (UT-4), at `substrate.plane` or the top level; anything else reads as unreported. */
+function briefPlane(payload: Record<string, unknown>): EmbedPlane | undefined {
+	const substrate = isRecord(payload.substrate) ? payload.substrate : undefined;
+	return parseEmbedPlane(substrate?.plane ?? payload.plane);
 }
 
 export async function gatewayEmit(

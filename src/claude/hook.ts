@@ -2704,6 +2704,7 @@ export async function runPromptSubmit(
 					text: briefText,
 					state: briefResult.state,
 					reason: briefResult.reason,
+					...(briefResult.plane !== undefined ? { plane: briefResult.plane } : {}),
 					...briefRequestSummary(briefRequest),
 				},
 			},

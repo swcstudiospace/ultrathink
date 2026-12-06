@@ -22,6 +22,7 @@ import {
 	sanitizePanelText,
 	withPanelMeta,
 } from "./panel-model.ts";
+import type { EmbedPlane } from "./plane.ts";
 
 const TITLE_MAX_CHARS = 160;
 const REF_MAX_CHARS = 512;
@@ -233,6 +234,8 @@ export interface SubstrateBriefInput {
 	text: string;
 	state: "complete" | "degraded" | "snapshot" | "none";
 	reason?: string;
+	/** The embedding plane Substrate reported for the brief (UT-4); absent when it reported none. */
+	plane?: EmbedPlane;
 	/** The substrate request's query, as the caller sent it. Absent: the invocation's query, else none. */
 	query?: string | undefined;
 	/** The substrate request's filters (its repo, branch and surface scope), one label each. Absent: the invocation's. */
@@ -298,15 +301,16 @@ function briefPanel(input: SubstrateBriefInput): PanelEnvelope {
 	};
 }
 
-/** The Substrate brief's envelope, with the invocation's metadata when the caller passes one. */
+/** The Substrate brief's envelope, with the invocation's metadata when the caller passes one, and the reported plane when the brief carried one. */
 export function substrateBriefToPanel(
 	input: SubstrateBriefInput,
 	invocation?: ProducerInvocation,
 ): PanelEnvelope {
-	return withInvocation(briefPanel(input), "substrate", invocation, BRIEF_REF, {
+	const envelope = withInvocation(briefPanel(input), "substrate", invocation, BRIEF_REF, {
 		query: input.query,
 		filters: input.filters,
 	});
+	return input.plane !== undefined ? { ...envelope, plane: input.plane } : envelope;
 }
 
 /**
