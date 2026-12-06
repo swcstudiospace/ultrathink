@@ -1,0 +1,283 @@
+{
+	"contract": "loop-contract",
+	"artefact": "loop-contract",
+	"version": 1,
+	"fsmSchemaVersion": 3,
+	"phases": [
+		{
+			"name": "Discuss",
+			"lifecycle": "discussing"
+		},
+		{
+			"name": "Plan",
+			"lifecycle": "planning"
+		},
+		{
+			"name": "Execute",
+			"lifecycle": "executing"
+		},
+		{
+			"name": "Verify",
+			"lifecycle": "verifying"
+		},
+		{
+			"name": "Ship",
+			"lifecycle": "completed"
+		}
+	],
+	"lifecycles": [
+		"ready",
+		"discussing",
+		"planning",
+		"executing",
+		"verifying",
+		"awaiting-decision",
+		"blocked",
+		"paused",
+		"failed",
+		"completed",
+		"cleaned-up"
+	],
+	"transitions": [
+		{
+			"from": "ready",
+			"event": "attempt(Discuss)",
+			"to": [
+				"discussing"
+			],
+			"recorded": true
+		},
+		{
+			"from": "discussing",
+			"event": "attempt(Plan)",
+			"to": [
+				"planning"
+			],
+			"recorded": true
+		},
+		{
+			"from": "planning",
+			"event": "attempt(Execute)",
+			"to": [
+				"executing"
+			],
+			"recorded": true
+		},
+		{
+			"from": "executing",
+			"event": "attempt(Verify)",
+			"to": [
+				"verifying"
+			],
+			"recorded": true
+		},
+		{
+			"from": "verifying",
+			"event": "attempt(Execute)",
+			"to": [
+				"executing"
+			],
+			"recorded": true
+		},
+		{
+			"from": "verifying",
+			"event": "confirmShip",
+			"to": [
+				"completed"
+			],
+			"recorded": true
+		},
+		{
+			"from": "verifying",
+			"event": "recordAudit",
+			"to": [
+				"verifying"
+			],
+			"recorded": true
+		},
+		{
+			"from": "verifying",
+			"event": "open(HTIL)",
+			"to": [
+				"awaiting-decision"
+			],
+			"recorded": true
+		},
+		{
+			"from": "awaiting-decision",
+			"event": "resolve(HTIL)",
+			"to": [
+				"ready",
+				"discussing",
+				"planning",
+				"executing",
+				"verifying",
+				"blocked"
+			],
+			"requiresAnswerId": true,
+			"recorded": true
+		},
+		{
+			"from": "awaiting-decision",
+			"event": "escalate(HTIL)",
+			"to": [
+				"awaiting-decision"
+			],
+			"recorded": true
+		},
+		{
+			"from": "blocked",
+			"event": "confirmShip",
+			"to": [
+				"completed"
+			],
+			"recorded": true
+		},
+		{
+			"from": "blocked",
+			"event": "recordAudit",
+			"to": [
+				"blocked"
+			],
+			"recorded": true
+		},
+		{
+			"from": "blocked",
+			"event": "open(HTIL)",
+			"to": [
+				"awaiting-decision"
+			],
+			"recorded": true
+		},
+		{
+			"from": "paused",
+			"event": "restore",
+			"to": [
+				"ready",
+				"discussing",
+				"planning",
+				"executing",
+				"verifying",
+				"awaiting-decision",
+				"blocked"
+			],
+			"recorded": true
+		},
+		{
+			"from": "completed",
+			"event": "cleanup",
+			"to": [
+				"cleaned-up"
+			],
+			"recorded": true
+		}
+	],
+	"envelope": {
+		"fields": [
+			{
+				"name": "at",
+				"type": "string (ISO 8601)",
+				"required": true,
+				"note": "Caller-supplied timestamp of the attempt; the decision stays clock-free."
+			},
+			{
+				"name": "from",
+				"type": "PhaseLifecycle",
+				"required": true,
+				"note": "Lifecycle state the attempt was made from."
+			},
+			{
+				"name": "event",
+				"type": "string",
+				"required": true,
+				"note": "The matrix event name, for example attempt(Verify) or confirmShip."
+			},
+			{
+				"name": "to",
+				"type": "PhaseLifecycle",
+				"required": true,
+				"note": "Lifecycle state the attempt is recorded as moving to."
+			},
+			{
+				"name": "accepted",
+				"type": "boolean",
+				"required": true,
+				"note": "Whether the transition was accepted."
+			},
+			{
+				"name": "refusals",
+				"type": "string[]",
+				"required": true,
+				"note": "Refusal prose from the guard catalogue; empty on accepted records."
+			},
+			{
+				"name": "seq",
+				"type": "number",
+				"required": false,
+				"note": "Monotonic sequence within the loop, assigned on append; absent on legacy records."
+			},
+			{
+				"name": "source",
+				"type": "\"omp\" | \"ship\" | \"direct\"",
+				"required": false,
+				"note": "Origin of the call, when the caller supplied it."
+			},
+			{
+				"name": "traceId",
+				"type": "string",
+				"required": false,
+				"note": "Caller-supplied correlation id; the F4 trace joins on it."
+			},
+			{
+				"name": "refusalCodes",
+				"type": "string[]",
+				"required": false,
+				"note": "Refusal reasons as codes, on refused records recorded with recordRefusals."
+			},
+			{
+				"name": "graphPtr",
+				"type": "GraphStatePtr",
+				"required": false,
+				"note": "Snapshot pointer; present only on accepted transitions whose joint loop and graph-store commit succeeded."
+			}
+		],
+		"pointerFields": [
+			{
+				"name": "graphId",
+				"type": "string",
+				"required": true,
+				"note": "Stable graph id the transition ran against."
+			},
+			{
+				"name": "loopSeq",
+				"type": "number",
+				"required": true,
+				"note": "The loop sequence the transition was recorded under."
+			},
+			{
+				"name": "at",
+				"type": "string (ISO 8601)",
+				"required": true,
+				"note": "Caller-supplied timestamp of that transition."
+			},
+			{
+				"name": "graphDigest",
+				"type": "string",
+				"required": false,
+				"note": "Pinned graph digest; absent when the caller pinned none, and then no staleness check applies."
+			}
+		]
+	},
+	"guardCatalogue": {
+		"artefact": "guard-catalogue",
+		"digest": "a89ba67983c1887cc98eb2dc4cf3e1fae5759a7ca92d32459bc0515c3f2da1e1",
+		"guards": [
+			"plan-gate",
+			"ship-confirmation",
+			"htil-sla",
+			"quorum",
+			"workbook-complete"
+		]
+	},
+	"digest": "f4ded3c0dab0be2fa1e446b08fb9bd280c170cfb014962a2c5a3487b4d0f3470"
+}

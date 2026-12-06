@@ -168,6 +168,13 @@ jobs:
           ULTRATHINK_SMOKE_SERVICE: "1"
 
       # A stale committed manifest fails the build: regenerate with `bun run gen:manifests` and commit the result.
+      # UT-3: the Loop Contract artefacts (guard catalogue, contract semantics,
+      # conformance corpus) are generated from the FSM code; a stale committed
+      # artefact fails here with a readable diff and the regeneration commands.
+      - name: Loop contract drift
+        if: matrix.bun == 'latest'
+        run: bun run check:loop-contract
+
       - name: Manifest drift
         run: |
           bun run gen:manifests
