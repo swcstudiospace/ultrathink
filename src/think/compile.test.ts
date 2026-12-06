@@ -2,6 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import { type CompileGraphInput, compileGraph, type DurationEstimates } from "./compile.ts";
+import type { GraphHistoryRecord } from "./history.ts";
 import type { ThoughtGraph, ThoughtNode } from "./types.ts";
 
 /** A node with `steps` numbered rationale steps (line markers split deterministically). */
@@ -195,5 +196,242 @@ describe("compileGraph typed edges", () => {
 		const out = compileGraph({ graph: graph([node("a", [], 2), node("b", [], 2)]) });
 		expect(out.waves.map((w) => w.ids)).toEqual([["a", "b"]]);
 		expect(out.verifiedEdges).toEqual([]);
+	});
+});
+
+describe("compileGraph with history (UT-2)", () => {
+	function knode(id: string, kind: ThoughtNode["kind"], dependsOn: string[]): ThoughtNode {
+		return {
+			id,
+			title: `T ${id}`,
+			kind,
+			question: `q ${id}`,
+			dependsOn,
+			thinking: "1. first step\n2. second step",
+		};
+	}
+
+	/** A small production-shaped corpus: two shipped graphs sharing the fixture's wave signature. */
+	const corpus: GraphHistoryRecord[] = [
+		{
+			graphId: "g-alpha",
+			repo: "swc/alpha",
+			outcome: "shipped",
+			waves: [["u1"], ["g1", "g2"], ["s1"]],
+			nodeKinds: { u1: "understand", g1: "generate", g2: "generate", s1: "synthesize" },
+			durationsHours: { u1: 0.5, g1: 2, g2: 3, s1: 1 },
+		},
+		{
+			graphId: "g-beta",
+			repo: "swc/beta",
+			outcome: "shipped",
+			waves: [["u1"], ["g1", "g2"], ["s1"]],
+			nodeKinds: { u1: "understand", g1: "generate", g2: "generate", s1: "synthesize" },
+			durationsHours: { u1: 1.5, g1: 4, g2: 2, s1: 2 },
+		},
+		{
+			graphId: "g-gamma",
+			repo: "swc/alpha",
+			outcome: "shipped",
+			waves: [["u1"], ["g1"], ["c1"], ["s1"]],
+			nodeKinds: { u1: "understand", g1: "generate", c1: "critique", s1: "synthesize" },
+			durationsHours: { u1: 1, g1: 2.5, c1: 1, s1: 1.5 },
+		},
+	];
+
+	const fixture = () =>
+		graph([
+			knode("u", "understand", []),
+			knode("x", "generate", ["u"]),
+			knode("y", "generate", ["u"]),
+			knode("z", "synthesize", ["x", "y"]),
+		]);
+
+	test("the compiled graph cites the template graphs its wave structure learned from", () => {
+		const out = compileGraph({ graph: fixture(), history: corpus });
+		expect(out.waves.map((w) => w.ids)).toEqual([["u"], ["x", "y"], ["z"]]);
+		expect(out.templateCitations).toEqual(["g-alpha", "g-beta"]);
+		expect(out.annotations).toContainEqual({
+			type: "template",
+			graphIds: ["g-alpha", "g-beta"],
+			signature: "1,2,1",
+			distance: 0,
+		});
+	});
+
+	test("the critical path is estimated from loop-clock distributions, not point estimates", () => {
+		const out = compileGraph({ graph: fixture(), history: corpus });
+		// Path u -> x -> z at default hours. Distributions over shipped graphs: understand
+		// [0.5, 1, 1.5] p50 1 / p90 1.5; generate [2, 2, 2.5, 3, 4] p50 2.5 / p90 4;
+		// synthesize [1, 1.5, 2] p50 1.5 / p90 2.
+		expect(out.criticalPath).toEqual(["u", "x", "z"]);
+		expect(out.criticalPathEstimate).toEqual({
+			p50Hours: 5,
+			p90Hours: 7.5,
+			samples: 3,
+			details: [
+				{ id: "u", source: "history", p50: 1, p90: 1.5, samples: 3 },
+				{ id: "x", source: "history", p50: 2.5, p90: 4, samples: 5 },
+				{ id: "z", source: "history", p50: 1.5, p90: 2, samples: 3 },
+			],
+		});
+		// The point-estimate path is untouched: makespan still sums the default hours.
+		expect(out.makespan).toBe(3);
+	});
+
+	test("a caller estimate beats the distribution for its node", () => {
+		const out = compileGraph({ graph: fixture(), durations: { x: 10 }, history: corpus });
+		expect(out.criticalPathEstimate?.details).toContainEqual({
+			id: "x",
+			source: "estimate",
+			p50: 10,
+			p90: 10,
+			samples: 0,
+		});
+		expect(out.criticalPathEstimate?.p50Hours).toBe(12.5);
+	});
+
+	test("a kind under the sample bar falls back to the default, named as such", () => {
+		const out = compileGraph({
+			graph: graph([
+				knode("u", "understand", []),
+				knode("c", "critique", ["u"]),
+				knode("z", "synthesize", ["c"]),
+			]),
+			history: corpus,
+		});
+		// critique has one shipped observation (g-gamma's c1): under MIN_DISTRIBUTION_SAMPLES.
+		expect(out.criticalPathEstimate?.details).toContainEqual({
+			id: "c",
+			source: "default",
+			p50: 1,
+			p90: 1,
+			samples: 0,
+		});
+	});
+
+	test("a structure nothing matches cites no template", () => {
+		const out = compileGraph({
+			graph: graph([knode("a", "generate", []), knode("b", "generate", ["a"])]),
+			history: corpus,
+		});
+		expect(out.templateCitations).toEqual([]);
+		expect(out.annotations.some((a) => a.type === "template")).toBe(false);
+	});
+
+	test("history-free compiles carry no citation or estimate fields", () => {
+		const out = compileGraph({ graph: fixture() });
+		expect("templateCitations" in out).toBe(false);
+		expect("criticalPathEstimate" in out).toBe(false);
+	});
+});
+
+describe("wave compression equivalence properties (SPE-45164)", () => {
+	/** Deterministic generator: a small LCG so the property cases are stable across runs. */
+	function lcg(seed: number): () => number {
+		let state = seed >>> 0;
+		return () => {
+			state = (state * 1_664_525 + 1_013_904_223) >>> 0;
+			return state / 2 ** 32;
+		};
+	}
+
+	function randomDag(seed: number): ThoughtNode[] {
+		const rand = lcg(seed);
+		const count = 5 + Math.floor(rand() * 8);
+		const nodes: ThoughtNode[] = [];
+		for (let i = 0; i < count; i++) {
+			const dependsOn: string[] = [];
+			for (let j = 0; j < i; j++) if (rand() < 0.3) dependsOn.push(`n${j}`);
+			nodes.push({
+				id: `n${i}`,
+				title: `T n${i}`,
+				kind: "generate",
+				question: `q n${i}`,
+				dependsOn,
+				thinking: "1. first step\n2. second step",
+			});
+		}
+		return nodes;
+	}
+
+	function waveIndex(out: ReturnType<typeof compileGraph>): Map<string, number> {
+		const index = new Map<string, number>();
+		out.waves.forEach((wave, i) => {
+			for (const id of wave.ids) index.set(id, i + 1);
+		});
+		return index;
+	}
+
+	test("waves are legal and widest: every node sits in the earliest wave its dependencies allow", () => {
+		for (let seed = 1; seed <= 40; seed++) {
+			const nodes = randomDag(seed);
+			const out = compileGraph({ graph: graph(nodes) });
+			const index = waveIndex(out);
+			for (const node of nodes) {
+				const wave = index.get(node.id)!;
+				if (node.dependsOn.length === 0) expect(wave).toBe(1);
+				for (const dep of node.dependsOn) expect(index.get(dep)!).toBeLessThan(wave);
+				const earliest = 1 + Math.max(0, ...node.dependsOn.map((dep) => index.get(dep)!));
+				expect(wave).toBe(earliest);
+			}
+		}
+	});
+
+	test("waves are invariant under input node permutation", () => {
+		for (let seed = 1; seed <= 20; seed++) {
+			const nodes = randomDag(seed);
+			const rand = lcg(seed * 7919);
+			const shuffled = [...nodes];
+			for (let i = shuffled.length - 1; i > 0; i--) {
+				const j = Math.floor(rand() * (i + 1));
+				[shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
+			}
+			const a = compileGraph({ graph: graph(nodes) });
+			const b = compileGraph({ graph: graph(shuffled) });
+			expect(b.waves.map((w) => [...w.ids].sort())).toEqual(a.waves.map((w) => [...w.ids].sort()));
+		}
+	});
+});
+
+describe("history never re-levells (UT-2 scope decision)", () => {
+	test("a compile with history produces the same waves as the same compile without it", () => {
+		let state = 99 >>> 0;
+		const rand = () => {
+			state = (state * 1_664_525 + 1_013_904_223) >>> 0;
+			return state / 2 ** 32;
+		};
+		for (let seed = 1; seed <= 20; seed++) {
+			const count = 5 + Math.floor(rand() * 8);
+			const nodes: ThoughtNode[] = [];
+			for (let i = 0; i < count; i++) {
+				const dependsOn: string[] = [];
+				for (let j = 0; j < i; j++) if (rand() < 0.3) dependsOn.push(`n${j}`);
+				nodes.push({
+					id: `n${i}`,
+					title: `T n${i}`,
+					kind: "generate",
+					question: `q n${i}`,
+					dependsOn,
+					thinking: "1. first step\n2. second step",
+				});
+			}
+			const plain = compileGraph({ graph: graph(nodes) });
+			const withHistory = compileGraph({
+				graph: graph(nodes),
+				history: [
+					{
+						graphId: "g-prior",
+						repo: "swc/prior",
+						outcome: "shipped",
+						waves: [["n0"], ["n1"]],
+						nodeKinds: { n0: "generate", n1: "generate" },
+						durationsHours: { n0: 1, n1: 2 },
+					},
+				],
+			});
+			expect(withHistory.waves).toEqual(plain.waves);
+			expect(withHistory.criticalPath).toEqual(plain.criticalPath);
+		}
 	});
 });
