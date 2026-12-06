@@ -7,6 +7,7 @@ import {
 	SEQUENCE_VERIFIABLE_UNITS,
 	TEST_BEHAVIOUR_NOT_IMPLEMENTATION,
 	executeVerifyCommandRefusals,
+	refusalCodeForMessage,
 	shipEvidenceRefusals,
 	verifyTestCitationRefusals,
 } from "./gates.ts";
@@ -32,6 +33,21 @@ function auditWith(id: string, evidenceRef?: string): AuditRecord {
 		...(evidenceRef === undefined ? {} : { evidenceRef }),
 	};
 }
+
+describe("refusal code classification (UT-9)", () => {
+	test("budget prose maps to its stable codes, scope-cut before block", () => {
+		expect(
+			refusalCodeForMessage(
+				"budget block: Execute attempt for node node-a is blocked by open HTIL entry budget:node-a (budget block100 for node node-a); resolve budget:node-a to unblock Execute",
+			),
+		).toBe("BUDGET_BLOCKED");
+		expect(
+			refusalCodeForMessage(
+				"budget scope-cut: Execute attempt for node node-a is refused; node node-a was cut from scope by budget decision d1; a cut node does not re-enter this loop",
+			),
+		).toBe("BUDGET_SCOPE_CUT");
+	});
+});
 
 /** Drives a loop to Verify; evidence inputs use the new compliant fields. */
 function reachVerify(runtimeId: string): void {

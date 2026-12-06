@@ -371,6 +371,71 @@ describe("file phase loop store", () => {
 		expect(fileStore(stateDir).load("claude")).toEqual({ status: "found", record });
 	});
 
+	test("budget exits on HTIL entries round trip (UT-9)", () => {
+		const record: PhaseLoopRecord = {
+			...STATE,
+			humanItems: [
+				{
+					id: "budget:node-a",
+					owner: "operator",
+					state: "done",
+					evidenceId: "e1",
+					budgetExit: { kind: "extension", tokenLimit: 2000 },
+				},
+				{
+					id: "budget:node-b",
+					owner: "operator",
+					state: "done",
+					evidenceId: "e2",
+					budgetExit: { kind: "scope-cut", decisionId: "d1" },
+				},
+			],
+		};
+		fileStore(stateDir).save("claude", record);
+		expect(fileStore(stateDir).load("claude")).toEqual({ status: "found", record });
+	});
+
+	test("malformed budget exits quarantine the record (UT-9)", () => {
+		const store = fileStore(stateDir);
+		const malformed: unknown[] = [
+			[{ id: "budget:n", owner: "operator", state: "done", budgetExit: { kind: "extension" } }],
+			[
+				{
+					id: "budget:n",
+					owner: "operator",
+					state: "done",
+					budgetExit: { kind: "extension", tokenLimit: -5 },
+				},
+			],
+			[
+				{
+					id: "budget:n",
+					owner: "operator",
+					state: "done",
+					budgetExit: { kind: "extension", tokenLimit: 10, decisionId: "d1" },
+				},
+			],
+			[{ id: "budget:n", owner: "operator", state: "done", budgetExit: { kind: "scope-cut" } }],
+			[
+				{
+					id: "budget:n",
+					owner: "operator",
+					state: "done",
+					budgetExit: { kind: "scope-cut", decisionId: "  " },
+				},
+			],
+			[{ id: "budget:n", owner: "operator", state: "done", budgetExit: { kind: "refund" } }],
+		];
+		for (const humanItems of malformed) {
+			store.save("claude", STATE);
+			writeFileSync(
+				join(stateDir, nth(recordFiles(), 0)),
+				JSON.stringify({ ...STATE, humanItems }),
+			);
+			expect(store.load("claude").status).toBe("quarantined");
+		}
+	});
+
 	test("a record without humanItems, written before phase 111, loads with an empty list", () => {
 		fileStore(stateDir).save("claude", STATE);
 		writeFileSync(

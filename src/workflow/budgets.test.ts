@@ -231,3 +231,50 @@ describe("summarizeNode shapes", () => {
 		expect(summary.source).toBe("recorded");
 	});
 });
+
+describe("budget events and extensions (UT-9)", () => {
+	test("warn, block, and fallback land in the event history in order, once per crossing", () => {
+		const ledger = createBudgetLedger();
+		ledger.recordSpend("rt", "n", { inputTokens: 800 }, { tokenLimit: 1000 });
+		ledger.recordSpend("rt", "n", { inputTokens: 10 }, { tokenLimit: 1000 });
+		ledger.recordFallback("rt", "n", "grok", "timeout");
+		ledger.recordSpend("rt", "n", { inputTokens: 300 }, { tokenLimit: 1000 });
+		ledger.recordSpend("rt", "n", { inputTokens: 10 }, { tokenLimit: 1000 });
+		expect(ledger.listBudgetEvents("rt")).toEqual([
+			{ nodeId: "n", kind: "warn80", usageRatio: 0.8 },
+			{ nodeId: "n", kind: "fallback", provider: "grok", reason: "timeout" },
+			{ nodeId: "n", kind: "block100", usageRatio: 1.11 },
+		]);
+		expect(ledger.listBudgetEvents("other")).toEqual([]);
+	});
+
+	test("extendBudget raises the budget, recomputes the ratio, and records the extension", () => {
+		const ledger = createBudgetLedger();
+		ledger.recordSpend("rt", "n", { inputTokens: 1000 }, { tokenLimit: 1000 });
+		const after = ledger.extendBudget("rt", "n", { tokenLimit: 2000 });
+		expect(after.tokenLimit).toBe(2000);
+		expect(ledger.summarizeNode("rt", "n").ratio).toBeCloseTo(0.5, 10);
+		expect(ledger.listBudgetEvents("rt").at(-1)).toEqual({
+			nodeId: "n",
+			kind: "extension",
+			usageRatio: 0.5,
+		});
+	});
+
+	test("a changed limit is a new budget version: crossings of the new limit signal again", () => {
+		const ledger = createBudgetLedger();
+		expect(ledger.recordSpend("rt", "n", { inputTokens: 1000 }, { tokenLimit: 1000 }).kind).toBe(
+			"block100",
+		);
+		ledger.extendBudget("rt", "n", { tokenLimit: 2000 });
+		expect(ledger.recordSpend("rt", "n", { inputTokens: 700 }).kind).toBe("warn80");
+		expect(ledger.recordSpend("rt", "n", { inputTokens: 400 }).kind).toBe("block100");
+	});
+
+	test("an extension that changes no limit keeps the latches", () => {
+		const ledger = createBudgetLedger();
+		ledger.recordSpend("rt", "n", { inputTokens: 1000 }, { tokenLimit: 1000 });
+		ledger.extendBudget("rt", "n", { tokenLimit: 1000 });
+		expect(ledger.recordSpend("rt", "n", { inputTokens: 10 }).kind).toBe("ok");
+	});
+});

@@ -15,7 +15,7 @@ import type { OverrideDecision, PhaseName } from "./phase-loop.ts";
  */
 
 /** Which caller input a precondition reads. */
-type PreconditionInputSource = "plan" | "ship" | "htil" | "override" | "workbook";
+type PreconditionInputSource = "plan" | "ship" | "htil" | "override" | "workbook" | "budget";
 
 /** One evaluation result: pass, or fail with the refusal reason it names. */
 export type PreconditionOutcome = { ok: true } | { ok: false; reason: string };
@@ -90,6 +90,17 @@ export interface QuorumContext {
 	reported?: ReadonlySet<string>;
 }
 
+/**
+ * The budget gate context (UT-9): one check per refusal an Execute attempt
+ * can meet on budget grounds. `blocked` reads the node's open budget entry
+ * (caller-computed from the recorded human items); `scope-cut` is evaluated
+ * only when a scope-cut exit is recorded for the node, and always refuses:
+ * a cut node does not re-enter the loop.
+ */
+export type BudgetGateContext =
+	| { inputSource: "budget"; check: "blocked"; nodeId: string; entryId: string; openEntry: boolean }
+	| { inputSource: "budget"; check: "scope-cut"; nodeId: string; decisionId: string };
+
 /** The workbook-complete context: the declared workbook digest and the step ids not check-passed with evidence attached (caller-computed pure step-store read). */
 export interface WorkbookCompleteContext {
 	inputSource: "workbook";
@@ -103,7 +114,8 @@ export type PreconditionContext =
 	| ShipConfirmationContext
 	| HtilSlaContext
 	| QuorumContext
-	| WorkbookCompleteContext;
+	| WorkbookCompleteContext
+	| BudgetGateContext;
 
 /** The plan gate: the runtime must be connected, Ship starts only through `confirmShip`, and the phase must be next in the recorded walk. First failure wins, as `applyAttempt` always returned the first. */
 export const planGate: Precondition<PlanGateContext> = {
@@ -208,6 +220,28 @@ export const workbookComplete: Precondition<WorkbookCompleteContext> = {
 	},
 };
 
+/** The budget gate (UT-9): an open budget entry blocks the node's Execute; a recorded scope-cut refuses it permanently. The refusal prose is the prose `applyAttempt` has always named for the block. */
+export const budgetGate: Precondition<BudgetGateContext> = {
+	name: "budget-gate",
+	inputSource: "budget",
+	evaluate(ctx) {
+		switch (ctx.check) {
+			case "blocked":
+				return ctx.openEntry
+					? {
+							ok: false,
+							reason: `budget block: Execute attempt for node ${ctx.nodeId} is blocked by open HTIL entry ${ctx.entryId} (budget block100 for node ${ctx.nodeId}); resolve ${ctx.entryId} to unblock Execute`,
+						}
+					: { ok: true };
+			case "scope-cut":
+				return {
+					ok: false,
+					reason: `budget scope-cut: Execute attempt for node ${ctx.nodeId} is refused; node ${ctx.nodeId} was cut from scope by budget decision ${ctx.decisionId}; a cut node does not re-enter this loop`,
+				};
+		}
+	},
+};
+
 /** Every registry entry by name, for enumeration. */
 export const PRECONDITION_REGISTRY = {
 	"plan-gate": planGate,
@@ -215,6 +249,7 @@ export const PRECONDITION_REGISTRY = {
 	"htil-sla": htilSla,
 	quorum,
 	"workbook-complete": workbookComplete,
+	"budget-gate": budgetGate,
 } as const;
 
 /** Evaluates one precondition context by its input source. Pure: same context, same outcome. */
@@ -230,5 +265,7 @@ export function evaluatePrecondition(ctx: PreconditionContext): PreconditionOutc
 			return quorum.evaluate(ctx);
 		case "workbook":
 			return workbookComplete.evaluate(ctx);
+		case "budget":
+			return budgetGate.evaluate(ctx);
 	}
 }

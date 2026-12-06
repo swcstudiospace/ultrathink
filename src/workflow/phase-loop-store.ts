@@ -273,6 +273,7 @@ const HTIL_KEYS: Record<string, true> = {
 	escalatedTo: true,
 	escalationCount: true,
 	stepContext: true,
+	budgetExit: true,
 };
 
 /** Strict ISO 8601 timestamp (`YYYY-MM-DDTHH:MM[:SS[.fff]](Z|±HH[:MM])`): lenient `Date.parse` forms (date-only, prose) are rejected; the parse guard still drops regex-passing impossible dates (month 13). Mirrors `phase-loop.ts` `isIsoTime`. */
@@ -333,6 +334,42 @@ function isAttemptDelta(value: unknown): value is AttemptDelta {
 	);
 }
 
+const BUDGET_EXIT_KEYS: Record<string, true> = {
+	kind: true,
+	tokenLimit: true,
+	costLimitUsd: true,
+	decisionId: true,
+};
+
+/** The declared exit a budget entry was resolved by (UT-9): an extension naming at least one positive limit, or a scope-cut citing its decision. */
+function isBudgetExit(value: unknown): boolean {
+	if (typeof value !== "object" || value === null) return false;
+	const exit = value as Record<string, unknown>;
+	if (!Object.keys(exit).every((key) => BUDGET_EXIT_KEYS[key] === true)) return false;
+	if (exit.kind === "extension") {
+		const hasLimit = exit.tokenLimit !== undefined || exit.costLimitUsd !== undefined;
+		const limitsValid =
+			(exit.tokenLimit === undefined ||
+				(typeof exit.tokenLimit === "number" &&
+					Number.isFinite(exit.tokenLimit) &&
+					exit.tokenLimit > 0)) &&
+			(exit.costLimitUsd === undefined ||
+				(typeof exit.costLimitUsd === "number" &&
+					Number.isFinite(exit.costLimitUsd) &&
+					exit.costLimitUsd > 0));
+		return hasLimit && limitsValid && exit.decisionId === undefined;
+	}
+	if (exit.kind === "scope-cut") {
+		return (
+			typeof exit.decisionId === "string" &&
+			exit.decisionId.trim() !== "" &&
+			exit.tokenLimit === undefined &&
+			exit.costLimitUsd === undefined
+		);
+	}
+	return false;
+}
+
 function isHtilEntry(value: unknown): value is HtilEntry {
 	if (typeof value !== "object" || value === null) return false;
 	const entry = value as Record<string, unknown>;
@@ -355,7 +392,8 @@ function isHtilEntry(value: unknown): value is HtilEntry {
 		(entry.escalatedTo === undefined ||
 			(typeof entry.escalatedTo === "string" && entry.escalatedTo.trim() !== "")) &&
 		(entry.escalationCount === undefined || isCount(entry.escalationCount)) &&
-		(entry.stepContext === undefined || isHtilStepContext(entry.stepContext))
+		(entry.stepContext === undefined || isHtilStepContext(entry.stepContext)) &&
+		(entry.budgetExit === undefined || isBudgetExit(entry.budgetExit))
 	);
 }
 
