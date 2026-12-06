@@ -11,7 +11,7 @@ import { createDispatchService } from "./dispatch.ts";
 import type { GitHubClient, GitHubPullRequest } from "./github-client.ts";
 import type { Publisher } from "./publish.ts";
 import type { ReviewPipelineOutcome } from "./review-pipeline.ts";
-import { openReviewStore } from "./store.ts";
+import { openReviewStore, type ReviewStore } from "./store.ts";
 
 const PR: GitHubPullRequest = {
 	number: 9,
@@ -437,6 +437,410 @@ describe("dispatch fix loop", () => {
 			expect(store.listJobEvents(jobId).map((e) => e.kind)).toContain("fix.committed");
 		} finally {
 			store.close();
+		}
+	});
+});
+
+describe("dispatch fix loop budgets (Phase 178)", () => {
+	const BUDGET_ENV = [
+		"ULTRATHINK_REVIEW_MAX_ROUNDS",
+		"ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_PR",
+		"ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_DAY",
+	] as const;
+
+	function clearBudgetEnv(): () => void {
+		const saved = BUDGET_ENV.map((name) => [name, process.env[name]] as const);
+		for (const name of BUDGET_ENV) delete process.env[name];
+		return () => {
+			for (const [name, value] of saved) {
+				if (value === undefined) delete process.env[name];
+				else process.env[name] = value;
+			}
+		};
+	}
+
+	function subFiveOutcome(): Extract<ReviewPipelineOutcome, { status: "scored" }> {
+		const parsed = parseFindingCards(
+			JSON.stringify({
+				findings: [
+					{
+						id: "F1",
+						claim: "unchecked input reaches the sink",
+						file: "src/x.ts",
+						lines: [2, 2],
+						snippet: "sink(req.body);",
+						category: "security",
+						impact: "high",
+						evidence_type: "llm_assertion",
+						speculative: false,
+					},
+				],
+			}),
+		);
+		if (!parsed.ok) throw new Error(parsed.error);
+		const result = computeConfidenceScore({
+			identity: {
+				headSha: "abc1234",
+				baseSha: "def4567",
+				diffHash: "a".repeat(64),
+				currentHeadSha: "abc1234",
+				computedDiffHash: "a".repeat(64),
+			},
+			claimedScore: 3,
+			modelConfidence: 0.9,
+			model: "muse-spark-1.3-contributor",
+			findings: [{ card: parsed.findings[0] as never, gauntletStatus: "proven" }],
+			coverage: {
+				filesInDiff: 1,
+				filesReviewed: 1,
+				diffBytes: 10,
+				llmSkipped: false,
+				gauntletDegraded: false,
+			},
+			deterministicGates: [{ name: "Check and test (Bun latest)", ran: true, passed: true }],
+			ledger: [],
+		});
+		return {
+			status: "scored",
+			result,
+			tier: "T2",
+			artifact: {
+				headSha: "abc1234",
+				baseSha: "def4567",
+				diffHash: "a".repeat(64),
+				score: result.score,
+				confidence: 0.9,
+				model: result.model,
+				policyVersion: "confidence_score.v1",
+				promptHash: "b".repeat(64),
+				findings: [],
+				hitlQuestions: [],
+				verdict: "fail",
+				at: "2026-12-05T00:00:00Z",
+				shame: result.shame,
+				confidenceScore: result,
+			},
+			gauntlet: {
+				coverage: { total: 1, proven: 1, refuted: 0, unproven: 0, degraded: 0 },
+				degraded: false,
+				findings: [],
+			},
+		};
+	}
+
+	function startHarness(args: {
+		repoConfigJson: string | null;
+		reviewOutcome: ReviewPipelineOutcome;
+		fixBehavior: "patched" | "throw";
+		seedPrior?: { score: number; openFindings: string[] };
+	}): {
+		dir: string;
+		store: ReviewStore;
+		jobId: string;
+		service: {
+			runOnce(
+				limit?: number,
+			): Promise<{ claimed: number; published: number; terminal: number; requeued: number }>;
+		};
+		failSummaries: string[];
+		commits: unknown[];
+		fixCalls: () => number;
+	} {
+		const dir = mkdtempSync(join(tmpdir(), "review-dispatch-budget-"));
+		const store = openReviewStore(join(dir, "review.sqlite"));
+		store.upsertInstallation({
+			id: 7,
+			accountLogin: "swcstudiospace",
+			accountType: "Organization",
+			status: "active",
+			permissions: {},
+			now: 1,
+		});
+		if (args.seedPrior) {
+			const prior = store.enqueueJob(
+				{
+					installationId: 7,
+					repoId: 42,
+					repoFullName: "swcstudiospace/ultrathink",
+					prNumber: 9,
+					headSha: "oldhead1",
+					baseSha: "def4567",
+				},
+				900,
+				"test",
+			);
+			store.transitionJob(prior.jobId, "reviewing", {
+				now: 950,
+				eventKind: "ingestion.verified",
+				eventDetail: "test",
+			});
+			store.completeReviewJob(prior.jobId, {
+				score: args.seedPrior.score,
+				checkRunId: 55,
+				now: 951,
+				eventDetail: "seeded prior scored round",
+			});
+			store.appendJobEvent(
+				prior.jobId,
+				"fix.committed",
+				JSON.stringify({
+					patchHash: "p".repeat(64),
+					files: ["src/x.ts"],
+					lines: 2,
+					newHead: "abc1234",
+					openFindings: args.seedPrior.openFindings,
+				}),
+				952,
+			);
+		}
+		const { jobId } = store.enqueueJob(
+			{
+				installationId: 7,
+				repoId: 42,
+				repoFullName: "swcstudiospace/ultrathink",
+				prNumber: 9,
+				headSha: "abc1234",
+				baseSha: "def4567",
+			},
+			900,
+			"test",
+		);
+		store.transitionJob(jobId, "reviewing", {
+			now: 950,
+			eventKind: "ingestion.verified",
+			eventDetail: "test",
+		});
+		const failSummaries: string[] = [];
+		const commits: unknown[] = [];
+		let fixCalls = 0;
+		const github = {
+			async getPullRequest() {
+				return { ...PR, labels: ["ultrathink:fix"] };
+			},
+			async getPullRequestDiff() {
+				return "diff --git a/src/x.ts b/src/x.ts\n+sink(req.body);\n";
+			},
+			async listPullRequestFiles() {
+				return ["src/x.ts"];
+			},
+			async getRepoFileText(_repo: string, path: string) {
+				if (path === ".github/security-policy.json") {
+					return JSON.stringify({ requiredChecks: ["Check and test (Bun latest)"] });
+				}
+				if (path === ".ultrathink/review.json") return args.repoConfigJson;
+				return "sink(req.body);\n";
+			},
+			async listCheckRuns() {
+				return [
+					{
+						id: 1,
+						name: "Check and test (Bun latest)",
+						status: "completed",
+						conclusion: "success",
+						headSha: "abc1234",
+					},
+				];
+			},
+			async createCommitOnBranch(
+				_repo: string,
+				input: { branch: string; expectedHeadOid: string; message: string },
+			) {
+				commits.push(input);
+				return { oid: "9999999" };
+			},
+		} as unknown as GitHubClient;
+		const service = createDispatchService({
+			config: { mode: "fix", stateDir: dir, workerSocketPath: join(dir, "w.sock") },
+			store,
+			broker: {
+				async mint() {
+					return { token: "tok", expiresAt: Date.now() + 3_600_000, permissions: {} };
+				},
+			},
+			github,
+			publisher: {
+				async startCheck() {
+					return 55;
+				},
+				async failCheck(_job: unknown, input: { summary: string }) {
+					failSummaries.push(input.summary);
+					return 55;
+				},
+				async publishScored() {
+					return { checkRunId: 55, reviewId: 77 };
+				},
+			},
+			now: () => 1000,
+			prepareCheckout: async () => ({
+				dir: join(dir, "checkout"),
+				cleanup() {
+					// The fake checkout owns nothing to remove.
+				},
+			}),
+			dispatch: async () => args.reviewOutcome,
+			dispatchFix:
+				args.fixBehavior === "throw"
+					? async () => {
+							fixCalls += 1;
+							throw new Error("transport down");
+						}
+					: async () => {
+							fixCalls += 1;
+							return {
+								status: "patched" as const,
+								patch: "diff --git a/src/x.ts b/src/x.ts\n+sink(validate(req.body));\n",
+								patchHash: "c".repeat(64),
+								files: [
+									{
+										path: "src/x.ts",
+										contentsBase64: Buffer.from("sink(validate(req.body));\n").toString("base64"),
+									},
+								],
+								changedLines: 2,
+								witnesses: [{ id: "F1", proven: true }],
+								testsPassed: true,
+							};
+						},
+		});
+		return { dir, store, jobId, service, failSummaries, commits, fixCalls: () => fixCalls };
+	}
+
+	function handoffReasons(store: ReviewStore, jobId: string): string[] {
+		return store
+			.listJobEvents(jobId)
+			.filter((event) => event.kind === "fix.handoff")
+			.map((event) => event.detail);
+	}
+
+	function invocationEvents(
+		store: ReviewStore,
+		jobId: string,
+	): { phase: string; ok: boolean; error?: string }[] {
+		return store
+			.listJobEvents(jobId)
+			.filter((event) => event.kind === "model.invocation")
+			.map((event) => JSON.parse(event.detail) as { phase: string; ok: boolean; error?: string });
+	}
+
+	test("a tightened per-PR budget is respected: breach ends in HANDOFF_BUDGET with blockers, no new round", async () => {
+		const restoreEnv = clearBudgetEnv();
+		const harness = startHarness({
+			// Server default is 100; the repo tightens to 1, and the review call itself
+			// consumes it before the fix round starts.
+			repoConfigJson: JSON.stringify({ maxRounds: 3, maxInvocationsPerPr: 1 }),
+			reviewOutcome: subFiveOutcome(),
+			fixBehavior: "patched",
+		});
+		try {
+			expect(await harness.service.runOnce()).toEqual({
+				claimed: 1,
+				published: 0,
+				terminal: 1,
+				requeued: 0,
+			});
+			expect(harness.fixCalls()).toBe(0);
+			expect(harness.commits).toEqual([]);
+			expect(handoffReasons(harness.store, harness.jobId)).toEqual(["HANDOFF_BUDGET"]);
+			expect(harness.failSummaries).toHaveLength(1);
+			expect(harness.failSummaries[0]).toContain("Remaining blockers:");
+			expect(harness.failSummaries[0]).toContain("F1");
+			expect(harness.failSummaries[0]).toContain("below 5/5");
+		} finally {
+			restoreEnv();
+			harness.store.close();
+		}
+	});
+
+	test("an over-ceiling repo budget is an invalid-config handoff, never a silent min", async () => {
+		const restoreEnv = clearBudgetEnv();
+		const harness = startHarness({
+			repoConfigJson: JSON.stringify({ maxRounds: 99 }),
+			reviewOutcome: subFiveOutcome(),
+			fixBehavior: "patched",
+		});
+		try {
+			expect(await harness.service.runOnce()).toMatchObject({ claimed: 1, terminal: 1 });
+			expect(harness.fixCalls()).toBe(0);
+			expect(harness.commits).toEqual([]);
+			expect(handoffReasons(harness.store, harness.jobId)).toEqual(["invalid_repo_config"]);
+		} finally {
+			restoreEnv();
+			harness.store.close();
+		}
+	});
+
+	test("a fix transport failure is recorded as a consumed invocation and requeues while budget remains", async () => {
+		const restoreEnv = clearBudgetEnv();
+		const harness = startHarness({
+			repoConfigJson: JSON.stringify({ maxRounds: 3 }),
+			reviewOutcome: subFiveOutcome(),
+			fixBehavior: "throw",
+		});
+		try {
+			expect(await harness.service.runOnce()).toEqual({
+				claimed: 1,
+				published: 0,
+				terminal: 0,
+				requeued: 1,
+			});
+			expect(harness.fixCalls()).toBe(1);
+			expect(harness.commits).toEqual([]);
+			// Both the successful review and the failed fix count against the budgets.
+			expect(invocationEvents(harness.store, harness.jobId)).toEqual([
+				{ phase: "review", ok: true },
+				{ phase: "fix", ok: false, error: "Error: transport down" },
+			]);
+			expect(handoffReasons(harness.store, harness.jobId)).toEqual([]);
+		} finally {
+			restoreEnv();
+			harness.store.close();
+		}
+	});
+
+	test("identical score and open findings after a pushed round end in HANDOFF_NO_PROGRESS", async () => {
+		const restoreEnv = clearBudgetEnv();
+		const live = subFiveOutcome();
+		const openIds = live.result.deducting.map((finding) => finding.id);
+		expect(openIds.length).toBeGreaterThan(0);
+		const harness = startHarness({
+			repoConfigJson: JSON.stringify({ maxRounds: 3 }),
+			reviewOutcome: live,
+			fixBehavior: "patched",
+			seedPrior: { score: live.result.score, openFindings: openIds },
+		});
+		try {
+			expect(await harness.service.runOnce()).toMatchObject({ claimed: 1, terminal: 1 });
+			expect(harness.fixCalls()).toBe(0);
+			expect(harness.commits).toEqual([]);
+			expect(handoffReasons(harness.store, harness.jobId)).toEqual(["HANDOFF_NO_PROGRESS"]);
+			expect(harness.failSummaries).toHaveLength(1);
+			expect(harness.failSummaries[0]).toContain("Remaining blockers:");
+		} finally {
+			restoreEnv();
+			harness.store.close();
+		}
+	});
+
+	test("the empty-diff neutral skip consumes no budget", async () => {
+		const restoreEnv = clearBudgetEnv();
+		const harness = startHarness({
+			repoConfigJson: JSON.stringify({ maxRounds: 3 }),
+			reviewOutcome: { status: "failed", failureClass: "empty_diff", error: "diff is empty" },
+			fixBehavior: "patched",
+		});
+		try {
+			expect(await harness.service.runOnce()).toEqual({
+				claimed: 1,
+				published: 0,
+				terminal: 1,
+				requeued: 0,
+			});
+			expect(harness.fixCalls()).toBe(0);
+			expect(invocationEvents(harness.store, harness.jobId)).toEqual([]);
+			expect(harness.store.getJob(harness.jobId)).toMatchObject({ score: null });
+		} finally {
+			restoreEnv();
+			harness.store.close();
 		}
 	});
 });

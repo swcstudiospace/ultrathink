@@ -290,8 +290,8 @@ describe("reviewer selection", () => {
 		expect(usesClaudeReviewer({ reviewer: "greptile" })).toBe(false);
 	});
 
-	test("the default reviewer is greptile", () => {
-		expect(DEFAULT_SHIP_CONFIG.reviewer).toBe("greptile");
+	test("the default reviewer is muse (ADR-0022: promotion ahead of LP6/LP9 calibration)", () => {
+		expect(DEFAULT_SHIP_CONFIG.reviewer).toBe("muse");
 		expect(usesClaudeReviewer(DEFAULT_SHIP_CONFIG)).toBe(false);
 	});
 });

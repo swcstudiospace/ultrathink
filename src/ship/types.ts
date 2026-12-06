@@ -85,7 +85,15 @@ export const DEFAULT_SHIP_CONFIG: ShipConfig = {
 	reviewRetries: 3,
 	mergeTimeoutMs: 3_600_000,
 	judge: "gate",
-	reviewer: "greptile",
+	// Rollout note (ADR-0022, v1.36 phase 179): the default reviewer is "muse"
+	// ahead of the LP6/LP9 calibration and soak, by locked HITL decision
+	// (`reviewer_default = muse_default` in v1.36-CONTEXT.md). The parity claim
+	// therefore precedes measurement; the calibration fast-track (phase 181)
+	// decides whether this promotion survives. Every other reviewer stays
+	// selectable via `ship.reviewer`, and demotion is a config flip
+	// (`ship.reviewer` back to a calibrated reviewer) - no code path depends
+	// on Muse being the default.
+	reviewer: "muse",
 	owners: [],
 };
 

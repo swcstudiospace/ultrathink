@@ -13,10 +13,14 @@
  */
 import type { FindingTier } from "./adversary.ts";
 import {
-	eligibility,
+	CALIBRATION_FLOORS,
+	calibrationReport,
+	evaluateAutoDemotion,
 	evaluateConfidenceGate,
 	type CalibrationRecord,
+	type DemotionState,
 	type GateDecision,
+	type HeadScoreLabel,
 } from "./calibration.ts";
 import { stableFindingKey, type FindingCard } from "./finding-card.ts";
 import { MAX_EMBER_DIFF_BYTES } from "./muse-ember.ts";
@@ -144,6 +148,8 @@ export interface ConfidenceScoreInput {
 	ledger?: readonly CalibrationRecord[];
 	/** Set when the ledger could not be read; calibration then stays advisory at factor 1.0. */
 	ledgerWarning?: string;
+	/** Score labels attached to reviewed heads; the result echoes the ones for this head. */
+	headScoreLabels?: readonly HeadScoreLabel[];
 	/** Injected calibration predicate (tests); defaults to the ledger-derived factor. */
 	calibrationFactor?: CalibrationFactor;
 }
@@ -206,7 +212,15 @@ export interface ConfidenceScoreResult {
 	deducting: DeductingFinding[];
 	disclosures: { advisory: number; speculative: number; refuted: number };
 	duplicatesDropped: { id: string; stableKey: string; keptId: string }[];
-	calibration: GateDecision & { labelledSamples: number; warning?: string };
+	calibration: GateDecision & {
+		labelledSamples: number;
+		precisionAtThreshold: number;
+		ece: number;
+		demotion: DemotionState;
+		warning?: string;
+	};
+	/** Score labels attached to this reviewed head, in insertion order. */
+	headLabels: HeadScoreLabel[];
 	whyNotFive: string[];
 }
 
@@ -331,9 +345,13 @@ export function computeConfidenceScore(input: ConfidenceScoreInput): ConfidenceS
 		refuted: shame.lines.filter((line) => line.proof === "refuted").length,
 	};
 	const gateDecision = evaluateConfidenceGate(ledger, input.modelConfidence);
+	const report = calibrationReport(ledger);
 	const calibration = {
 		...gateDecision,
-		labelledSamples: eligibility(ledger).labelledSamples,
+		labelledSamples: report.labelledSamples,
+		precisionAtThreshold: report.precisionAtThreshold,
+		ece: report.ece,
+		demotion: evaluateAutoDemotion(ledger),
 		...(input.ledgerWarning ? { warning: input.ledgerWarning } : {}),
 	};
 	const blockingQuestions = (input.blockingQuestions ?? [])
@@ -478,6 +496,9 @@ export function computeConfidenceScore(input: ConfidenceScoreInput): ConfidenceS
 		disclosures,
 		duplicatesDropped,
 		calibration,
+		headLabels: (input.headScoreLabels ?? [])
+			.filter((label) => label.headSha === input.identity.headSha)
+			.map((label) => ({ ...label })),
 		whyNotFive,
 	};
 }
@@ -501,7 +522,9 @@ export function renderConfidenceSummary(result: ConfidenceScoreResult): string {
 				: "none reported"
 		}`,
 		`Model: ${result.model}; claimed ${result.claimedScore}/5; confidence ${result.modelConfidence.toFixed(2)}; calibration ${result.calibration.mode} (${result.calibration.labelledSamples} labelled samples): ${result.calibration.advisory}${result.calibration.warning ? `; ledger warning: ${result.calibration.warning}` : ""}`,
+		`Calibration: precision@${CALIBRATION_FLOORS.threshold.toFixed(2)} ${result.calibration.precisionAtThreshold.toFixed(2)} (floor ${CALIBRATION_FLOORS.minPrecision.toFixed(2)}); ECE ${result.calibration.ece.toFixed(3)} (ceiling ${CALIBRATION_FLOORS.maxEce.toFixed(2)})`,
 		`Identity: head ${result.headSha}; base ${result.baseSha}; diff ${result.diffHash}`,
+		`Head labels: ${result.headLabels.length > 0 ? result.headLabels.map((label) => `${label.headSha.slice(0, 7)} score ${label.score}/5`).join(", ") : "none attached"}`,
 		`Disclosures: advisory ${result.disclosures.advisory}; speculative ${result.disclosures.speculative}; refuted ${result.disclosures.refuted}; duplicates dropped ${result.duplicatesDropped.length}`,
 	];
 	if (result.blockingQuestions.length > 0) {

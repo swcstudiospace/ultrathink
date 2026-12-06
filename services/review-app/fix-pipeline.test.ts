@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProverRunner } from "../../src/review/prover.ts";
-import { runFixPipeline } from "./fix-pipeline.ts";
+import { fixBudgetCheck, runFixPipeline } from "./fix-pipeline.ts";
 
 const PATCH = [
 	"diff --git a/src/x.ts b/src/x.ts",
@@ -126,5 +126,79 @@ describe("runFixPipeline", () => {
 				runGit: fakeGit().run,
 			}),
 		).toMatchObject({ status: "failed" });
+	});
+});
+
+describe("runFixPipeline budgets (Phase 178)", () => {
+	test("an exhausted round budget rejects without calling the coder", async () => {
+		let coderCalls = 0;
+		const outcome = await runFixPipeline(
+			{
+				...input(checkout()),
+				budgets: { roundsUsed: 3, maxRounds: 3, invocationsUsed: 0, maxInvocations: 100 },
+			},
+			{
+				coder: async () => {
+					coderCalls += 1;
+					return PATCH;
+				},
+				runner: passingRunner,
+				runGit: fakeGit().run,
+			},
+		);
+		expect(outcome).toMatchObject({
+			status: "rejected",
+			reason: expect.stringContaining("budget_exhausted"),
+		});
+		expect(coderCalls).toBe(0);
+	});
+
+	test("an exhausted invocation budget rejects without calling the coder", async () => {
+		let coderCalls = 0;
+		const outcome = await runFixPipeline(
+			{
+				...input(checkout()),
+				budgets: { roundsUsed: 0, maxRounds: 10, invocationsUsed: 100, maxInvocations: 100 },
+			},
+			{
+				coder: async () => {
+					coderCalls += 1;
+					return PATCH;
+				},
+				runner: passingRunner,
+				runGit: fakeGit().run,
+			},
+		);
+		expect(outcome).toMatchObject({
+			status: "rejected",
+			reason: expect.stringContaining("budget_exhausted"),
+		});
+		expect(coderCalls).toBe(0);
+	});
+
+	test("a non-exhausted snapshot proceeds to the coder", async () => {
+		const outcome = await runFixPipeline(
+			{
+				...input(checkout()),
+				budgets: { roundsUsed: 2, maxRounds: 10, invocationsUsed: 99, maxInvocations: 100 },
+			},
+			{
+				coder: async () => PATCH,
+				runner: passingRunner,
+				runGit: fakeGit().run,
+			},
+		);
+		expect(outcome.status).toBe("patched");
+	});
+
+	test("fixBudgetCheck is total on absent or partial budgets", () => {
+		expect(fixBudgetCheck(undefined)).toBeUndefined();
+		expect(fixBudgetCheck({})).toBeUndefined();
+		expect(fixBudgetCheck({ maxRounds: 3 })).toBeUndefined();
+		expect(fixBudgetCheck({ roundsUsed: 5 })).toBeUndefined();
+		expect(fixBudgetCheck({ roundsUsed: 3, maxRounds: 3 })).toContain("round budget exhausted");
+		expect(fixBudgetCheck({ invocationsUsed: 7, maxInvocations: 7 })).toContain(
+			"invocation budget exhausted",
+		);
 	});
 });

@@ -2,18 +2,25 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import {
+	appendHeadScoreLabel,
 	appendLabel,
 	brierScore,
+	CALIBRATION_FLOORS,
+	calibrationReport,
 	eligibility,
+	evaluateAutoDemotion,
 	evaluateConfidenceGate,
 	expectedCalibrationError,
 	gateMode,
+	headScoreLabelsForHead,
 	isGateEligible,
 	isGateEligibleRecord,
 	parseReviewLabelArgs,
 	precisionAtThreshold,
 	readLedger,
+	renderCalibrationReport,
 	type CalibrationRecord,
+	type HeadScoreLabel,
 	type ReviewOutcome,
 } from "./calibration.ts";
 
@@ -274,5 +281,71 @@ describe("human-label path", () => {
 	test("readLedger skips blanks and reports malformed lines", () => {
 		expect(readLedger("\n  \n")).toEqual([]);
 		expect(() => readLedger("{not json}\n")).toThrow(/line 1/);
+	});
+});
+
+describe("phase 181 fast-track", () => {
+	function headLabel(headSha: string, score = 5): HeadScoreLabel {
+		return {
+			headSha,
+			score,
+			modelConfidence: 0.9,
+			isFive: score === 5,
+			model: "muse-ember-1.0",
+			labelledAt: "2026-12-06T00:00:00Z",
+		};
+	}
+
+	test("head score labels accumulate per head and refuse a second label for one head", () => {
+		const labels = appendHeadScoreLabel(
+			appendHeadScoreLabel([], headLabel("abc1234")),
+			headLabel("def4567", 4),
+		);
+		expect(labels).toHaveLength(2);
+		expect(headScoreLabelsForHead(labels, "abc1234")).toEqual([headLabel("abc1234")]);
+		expect(headScoreLabelsForHead(labels, "missing")).toEqual([]);
+		expect(() => appendHeadScoreLabel(labels, headLabel("abc1234", 3))).toThrow(/append-only/);
+	});
+
+	test("precision/ECE math on fixtures matches the hand-computed values", () => {
+		const ledger = eligibleLedger();
+		expect(precisionAtThreshold(ledger, 0.8)).toBeCloseTo(0.9, 10);
+		expect(expectedCalibrationError(ledger)).toBeCloseTo(0, 10);
+		const report = calibrationReport(ledger);
+		expect(report).toMatchObject({
+			labelledSamples: 20,
+			precisionAtThreshold: 0.9,
+			eligible: true,
+		});
+		expect(report.ece).toBeCloseTo(0, 10);
+		const rendered = renderCalibrationReport(ledger);
+		expect(rendered).toContain("20 labelled samples");
+		expect(rendered).toContain("precision@0.80 0.90");
+		expect(rendered).toContain(`floor ${CALIBRATION_FLOORS.minPrecision.toFixed(2)}`);
+		expect(rendered).toContain("ECE 0.000");
+	});
+
+	test("synthetic decay past the precision floor triggers a visible auto-demotion", () => {
+		const healthy = evaluateAutoDemotion(eligibleLedger());
+		expect(healthy.demoted).toBe(false);
+		expect(healthy.currentDefaultReviewer).toBe("muse");
+
+		const decayed = [
+			...eligibleLedger(),
+			...Array.from({ length: 20 }, () => record(0.95, "rejected")),
+		];
+		expect(precisionAtThreshold(decayed, 0.8)).toBeLessThan(CALIBRATION_FLOORS.minPrecision);
+		const demotion = evaluateAutoDemotion(decayed);
+		expect(demotion.demoted).toBe(true);
+		expect(demotion.reason).toContain("precision");
+		expect(demotion.reason).toContain("previous-default");
+		expect(demotion.currentDefaultReviewer).toBe("previous-default");
+	});
+
+	test("thin ledgers never demote: the default stands with a reason", () => {
+		const demotion = evaluateAutoDemotion([record(0.95, "rejected")]);
+		expect(demotion.demoted).toBe(false);
+		expect(demotion.currentDefaultReviewer).toBe("muse");
+		expect(demotion.reason).toContain("1 labelled samples");
 	});
 });

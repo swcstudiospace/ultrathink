@@ -30,6 +30,46 @@ export interface FixPipelineInput {
 	ciFailures?: readonly string[];
 	cumulativeFiles?: readonly string[];
 	cumulativeLines?: number;
+	/**
+	 * Phase 178 (ADR-0021) budget snapshot from the control plane. When the snapshot already
+	 * shows an exhausted budget the pipeline rejects without calling the coder, so a breached
+	 * run consumes no further invocation. Absent means unbounded here; the control plane
+	 * still re-checks before every push.
+	 */
+	budgets?: FixPipelineBudgets;
+}
+
+export interface FixPipelineBudgets {
+	/** Rounds already consumed on the control plane; reaching maxRounds forbids a new round. */
+	roundsUsed?: number;
+	maxRounds?: number;
+	/** Model/transport invocations already consumed; reaching maxInvocations forbids a new call. */
+	invocationsUsed?: number;
+	maxInvocations?: number;
+}
+
+/**
+ * Phase 178 (ADR-0021): round-start budget gate for the worker side. Returns a human-readable
+ * breach line when the run must not start, or undefined when the round may proceed. Partial or
+ * absent budgets never block here; the control plane re-checks before every push.
+ */
+export function fixBudgetCheck(budgets: FixPipelineBudgets | undefined): string | undefined {
+	if (!budgets) return undefined;
+	if (
+		budgets.maxRounds !== undefined &&
+		budgets.roundsUsed !== undefined &&
+		budgets.roundsUsed >= budgets.maxRounds
+	) {
+		return `round budget exhausted (${budgets.roundsUsed}/${budgets.maxRounds})`;
+	}
+	if (
+		budgets.maxInvocations !== undefined &&
+		budgets.invocationsUsed !== undefined &&
+		budgets.invocationsUsed >= budgets.maxInvocations
+	) {
+		return `invocation budget exhausted (${budgets.invocationsUsed}/${budgets.maxInvocations})`;
+	}
+	return undefined;
 }
 
 export type FixPipelineOutcome =
@@ -88,6 +128,11 @@ export async function runFixPipeline(
 	input: FixPipelineInput,
 	deps: FixPipelineDeps,
 ): Promise<FixPipelineOutcome> {
+	const exhausted = fixBudgetCheck(input.budgets);
+	if (exhausted !== undefined) {
+		// Breached before the first model call: reject without consuming an invocation.
+		return { status: "rejected", reason: `budget_exhausted: ${exhausted}` };
+	}
 	let patch: string;
 	try {
 		patch = await deps.coder({

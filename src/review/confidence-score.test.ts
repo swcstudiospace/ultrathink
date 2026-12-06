@@ -300,3 +300,78 @@ describe("computeConfidenceScore", () => {
 		expect(replayed.confidenceScore).toEqual(result);
 	});
 });
+
+describe("phase 181 fast-track reporting", () => {
+	function decayedLedger(): CalibrationRecord[] {
+		return [
+			...eligibleLedger(),
+			...Array.from(
+				{ length: 20 },
+				(_, i): CalibrationRecord => ({
+					headSha: `decay${i}`.padStart(40, "0"),
+					predictedConfidence: 0.95,
+					outcome: "rejected",
+					source: "muse",
+					model: "muse-spark-1.3-contributor",
+					labelledAt: "2026-12-06T00:00:00Z",
+				}),
+			),
+		];
+	}
+
+	test("the calibration surface reports precision/ECE and the head labels attached to the head", () => {
+		const result = computeConfidenceScore(
+			baseInput({
+				ledger: eligibleLedger(),
+				headScoreLabels: [
+					{
+						headSha: "abc1234",
+						score: 5,
+						modelConfidence: 0.9,
+						isFive: true,
+						model: "muse-spark-1.3-contributor",
+						labelledAt: "2026-12-06T00:00:00Z",
+					},
+					{
+						headSha: "other00",
+						score: 4,
+						modelConfidence: 0.7,
+						isFive: false,
+						model: "muse-spark-1.3-contributor",
+						labelledAt: "2026-12-06T00:00:00Z",
+					},
+				],
+			}),
+		);
+		expect(result.calibration.labelledSamples).toBe(20);
+		expect(result.calibration.precisionAtThreshold).toBeCloseTo(0.9, 10);
+		expect(result.calibration.ece).toBeCloseTo(0, 10);
+		expect(result.calibration.demotion.demoted).toBe(false);
+		expect(result.headLabels).toHaveLength(1);
+		expect(result.headLabels[0]?.headSha).toBe("abc1234");
+		const summary = renderConfidenceSummary(result);
+		expect(summary).toContain("Calibration: precision@0.80 0.90");
+		expect(summary).toContain("ECE 0.000");
+		expect(summary).toContain("Head labels: abc1234 score 5/5");
+	});
+
+	test("synthetic decay surfaces a demotion while the seven predicate clauses stay intact", () => {
+		// Demotion is check-visible and flips the default reviewer; it never rewrites the
+		// score, so a clean run stays 5/5 with the same seven clauses in the same order.
+		const result = computeConfidenceScore(
+			baseInput({ ledger: decayedLedger(), modelConfidence: 0.5 }),
+		);
+		expect(result.calibration.demotion.demoted).toBe(true);
+		expect(result.calibration.demotion.reason).toContain("precision");
+		expect(result.clauses.map((clause) => clause.id)).toEqual([
+			"identity",
+			"coverage",
+			"zero_deducting_cards",
+			"model_agreement",
+			"deterministic_ci",
+			"blocking_questions",
+			"calibration",
+		]);
+		expect(result.isFive).toBe(true);
+	});
+});

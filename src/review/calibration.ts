@@ -347,3 +347,190 @@ export function appendLabel(existingText: string, record: CalibrationRecord): st
 	const prefix = existingText.length > 0 && !existingText.endsWith("\n") ? "\n" : "";
 	return `${existingText}${prefix}${serializeRecord(record)}\n`;
 }
+
+// --- Per-head score labels + auto-demotion (Phase 181 fast-track) -----------------
+//
+// A head score label binds one reviewed head to the score the reviewer
+// published for it. Labels accumulate per head in an append-only list keyed
+// by `headSha`: one label per head, never edited, never removed. The
+// per-finding ledger above stays the eligibility signal; these labels are the
+// attachment the merge gate and the published check output carry so a reviewed
+// head shows the score it earned.
+//
+// Auto-demotion watches the same floors eligibility enforces. When the ledger
+// holds enough samples and precision or ECE breaches its floor, the default
+// reviewer (Muse, promoted ahead of LP6/LP9 per ADR-0022) is demoted back to
+// the previous default reviewer. Demotion is a config flip
+// (`ShipConfig.reviewer`) and is always check-visible: the state carries the
+// reason, and publishers render it into the check summary. The bar is never
+// silently lowered.
+
+/** Reviewer that takes over when the fast-track default demotes. Documented, not silent. */
+const DEMOTION_FALLBACK_REVIEWER = "previous-default" as const;
+
+/** Floors the fast-track default must hold; breaching one with enough samples demotes it. */
+export interface CalibrationFloors {
+	threshold: number;
+	minSamples: number;
+	minPrecision: number;
+	maxEce: number;
+}
+
+/** The live floors, mirroring the eligibility constants above. */
+export const CALIBRATION_FLOORS: CalibrationFloors = {
+	threshold: GATE_CONFIDENCE_THRESHOLD,
+	minSamples: MIN_LABELLED_SAMPLES,
+	minPrecision: MIN_PRECISION_AT_THRESHOLD,
+	maxEce: MAX_ECE,
+};
+
+/** One score label attached to a reviewed head. Append-only per `headSha`. */
+export interface HeadScoreLabel {
+	/** Reviewed head the score was published for. */
+	headSha: string;
+	/** Published 0..5 score for that head. */
+	score: number;
+	/** Reviewer confidence 0..1 behind the score. */
+	modelConfidence: number;
+	/** Whether the published result was 5/5. */
+	isFive: boolean;
+	/** Model that produced the score. */
+	model: string;
+	/** When the label was attached (ISO). */
+	labelledAt: string;
+}
+
+/**
+ * Append one head score label. Append-only per head: a second label for the
+ * same `headSha` throws; distinct heads accumulate in insertion order.
+ */
+export function appendHeadScoreLabel(
+	existing: readonly HeadScoreLabel[],
+	label: HeadScoreLabel,
+): HeadScoreLabel[] {
+	if (existing.some((entry) => entry.headSha === label.headSha)) {
+		throw new Error(
+			`headSha ${label.headSha} already has a score label; labels are append-only and cannot be edited`,
+		);
+	}
+	return [...existing, { ...label }];
+}
+
+/** Labels attached to one reviewed head, in insertion order. */
+export function headScoreLabelsForHead(
+	labels: readonly HeadScoreLabel[],
+	headSha: string,
+): HeadScoreLabel[] {
+	return labels.filter((entry) => entry.headSha === headSha).map((entry) => ({ ...entry }));
+}
+
+/** Structured precision/ECE report over the current ledger; the reporting surface publishers render. */
+export interface CalibrationReport {
+	labelledSamples: number;
+	threshold: number;
+	precisionAtThreshold: number;
+	ece: number;
+	brier: number;
+	eligible: boolean;
+	reasons: string[];
+}
+
+/** Precision, ECE and eligibility against the live floors, computed fresh from the ledger. */
+export function calibrationReport(ledger: readonly CalibrationRecord[]): CalibrationReport {
+	const check = eligibility(ledger);
+	return {
+		labelledSamples: check.labelledSamples,
+		threshold: CALIBRATION_FLOORS.threshold,
+		precisionAtThreshold: check.precisionAtThreshold,
+		ece: check.ece,
+		brier: check.brier,
+		eligible: check.eligible,
+		reasons: [...check.reasons],
+	};
+}
+
+/** Human-readable precision/ECE report, rendered into check output. */
+export function renderCalibrationReport(ledger: readonly CalibrationRecord[]): string {
+	const report = calibrationReport(ledger);
+	const verdict = report.eligible ? "eligible" : `not eligible (${report.reasons.join("; ")})`;
+	return (
+		`Calibration: ${report.labelledSamples} labelled samples (need ${CALIBRATION_FLOORS.minSamples}); ` +
+		`precision@${report.threshold.toFixed(2)} ${report.precisionAtThreshold.toFixed(2)} ` +
+		`(floor ${CALIBRATION_FLOORS.minPrecision.toFixed(2)}); ` +
+		`ECE ${report.ece.toFixed(3)} (ceiling ${CALIBRATION_FLOORS.maxEce.toFixed(2)}); ` +
+		`Brier ${report.brier.toFixed(3)}; gate ${verdict}`
+	);
+}
+
+/** Check-visible auto-demotion state. Demotion falls back to the previous default reviewer. */
+export interface DemotionState {
+	/** True when floors breached with enough samples: the default is demoted. */
+	demoted: boolean;
+	/** Check-visible reason: the breached floor, or why no demotion fired. */
+	reason: string;
+	/** Reviewer that was the default before demotion (Muse in this phase). */
+	previousDefaultReviewer: string;
+	/** Reviewer in effect now: the fallback when demoted, else the previous default. */
+	currentDefaultReviewer: string;
+	precisionAtThreshold: number;
+	ece: number;
+	labelledSamples: number;
+}
+
+/**
+ * Evaluate the auto-demotion rule from the current ledger. Demotion fires only
+ * with enough labelled samples and a breached precision or ECE floor; anything
+ * else stays with the current default and says why. Never silent: every state
+ * carries the reason publishers must render.
+ */
+export function evaluateAutoDemotion(
+	ledger: readonly CalibrationRecord[],
+	previousDefaultReviewer = "muse",
+): DemotionState {
+	const report = calibrationReport(ledger);
+	const base = {
+		previousDefaultReviewer,
+		precisionAtThreshold: report.precisionAtThreshold,
+		ece: report.ece,
+		labelledSamples: report.labelledSamples,
+	};
+	if (report.labelledSamples < CALIBRATION_FLOORS.minSamples) {
+		return {
+			...base,
+			demoted: false,
+			reason:
+				`no demotion: ${report.labelledSamples} labelled samples ` +
+				`(need ${CALIBRATION_FLOORS.minSamples}); default ${previousDefaultReviewer} stands`,
+			currentDefaultReviewer: previousDefaultReviewer,
+		};
+	}
+	const breaches: string[] = [];
+	if (report.precisionAtThreshold < CALIBRATION_FLOORS.minPrecision) {
+		breaches.push(
+			`precision ${report.precisionAtThreshold.toFixed(2)} below floor ${CALIBRATION_FLOORS.minPrecision.toFixed(2)}`,
+		);
+	}
+	if (report.ece > CALIBRATION_FLOORS.maxEce) {
+		breaches.push(
+			`ECE ${report.ece.toFixed(3)} above ceiling ${CALIBRATION_FLOORS.maxEce.toFixed(2)}`,
+		);
+	}
+	if (breaches.length === 0) {
+		return {
+			...base,
+			demoted: false,
+			reason:
+				`no demotion: floors hold (precision ${report.precisionAtThreshold.toFixed(2)}, ` +
+				`ECE ${report.ece.toFixed(3)}); default ${previousDefaultReviewer} stands`,
+			currentDefaultReviewer: previousDefaultReviewer,
+		};
+	}
+	return {
+		...base,
+		demoted: true,
+		reason:
+			`auto-demotion: ${breaches.join("; ")}; ` +
+			`default falls back from ${previousDefaultReviewer} to ${DEMOTION_FALLBACK_REVIEWER} (config flip, check-visible)`,
+		currentDefaultReviewer: DEMOTION_FALLBACK_REVIEWER,
+	};
+}

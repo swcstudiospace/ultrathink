@@ -14,6 +14,7 @@ import {
 	readArtifact,
 	type ReviewArtifact,
 } from "../../src/review/artifact-store.ts";
+import { headScoreLabelsForHead, type HeadScoreLabel } from "../../src/review/calibration.ts";
 import {
 	ULTRATHINK_CHECK_NAME,
 	type ConfidenceScoreResult,
@@ -64,6 +65,12 @@ export interface MergeGateInput {
 	humanApproved: boolean;
 	/** Any waiver presented to the gate: App mode has no waiver path, so this always fails. */
 	waiverPresent?: boolean;
+	/**
+	 * Score labels attached to reviewed heads. Informational only: the gate
+	 * carries them so a reviewed head shows the score it earned, but they
+	 * never change the predicate outcome.
+	 */
+	headScoreLabels?: readonly HeadScoreLabel[];
 }
 
 export interface MergeGateResult {
@@ -89,6 +96,60 @@ function normalizeRequiredChecks(
 	return normalized;
 }
 
+/** Waiver-shaped keys: any truthy value under one of these fails the gate closed. */
+const WAIVER_SHAPED_KEYS: Record<string, true> = {
+	waiver: true,
+	waivers: true,
+	waiverpresent: true,
+	override: true,
+	overrides: true,
+	overridecheck: true,
+	bypass: true,
+	bypassgate: true,
+	skipchecks: true,
+	skipgate: true,
+	force: true,
+	forcemerge: true,
+	exception: true,
+};
+
+/**
+ * True when the gate input carries any waiver shape: the documented
+ * `waiverPresent` flag or any waiver/override/bypass-shaped field with a
+ * truthy value. App mode has no waiver path, so every shape fails closed
+ * with the same `waiver_present` reason. Unknown future waiver shapes stay
+ * blocked as long as they are named like a waiver.
+ */
+export function hasWaiverShape(value: unknown): boolean {
+	if (value === null || value === undefined) return false;
+	if (typeof value !== "object") return false;
+	for (const [key, entry] of Object.entries(value)) {
+		if (entry === false || entry === undefined || entry === null || entry === "") continue;
+		const normalized = key.toLowerCase().replace(/[-_\s]/g, "");
+		if (normalized.includes("waiver") || WAIVER_SHAPED_KEYS[normalized] === true) return true;
+	}
+	return false;
+}
+
+/** Score labels attached to the reviewed head the gate judged. */
+export interface HeadLabelAttachment {
+	headSha: string;
+	labelCount: number;
+	labels: HeadScoreLabel[];
+}
+
+/**
+ * The label attachment for the reviewed head: every score label recorded for
+ * `currentHeadSha`. Informational only; the predicate outcome is unchanged
+ * whether labels are attached or not.
+ */
+export function headLabelAttachment(
+	input: Pick<MergeGateInput, "currentHeadSha" | "headScoreLabels">,
+): HeadLabelAttachment {
+	const labels = headScoreLabelsForHead(input.headScoreLabels ?? [], input.currentHeadSha);
+	return { headSha: input.currentHeadSha, labelCount: labels.length, labels };
+}
+
 /**
  * The merge predicate. Every clause from the Phase 173 contract fails closed with a named reason;
  * `ok` requires the canonical 5/5 result for the *current* head, a hash-valid artifact, complete
@@ -102,7 +163,7 @@ export function appMergeGate(input: MergeGateInput): MergeGateResult {
 		if (!reasons.includes(reason)) reasons.push(reason);
 	};
 
-	if (input.waiverPresent === true) fail("waiver_present");
+	if (hasWaiverShape(input)) fail("waiver_present");
 	const result = input.result;
 	if (result === null || !input.artifactHashValid) fail("artifact_missing_or_invalid");
 	if (result !== null) {

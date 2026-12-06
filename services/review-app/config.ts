@@ -11,8 +11,9 @@
  * is never read in this phase (Phase 169 mints tokens). No error, log line, or health reply carries a
  * secret value - names and paths only.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { SERVER_BUDGET_DEFAULTS } from "./repo-config.ts";
 import { REVIEW_MODES, type ReviewMode } from "./types.ts";
 
 /** Largest webhook body the ingress accepts; anything beyond is a 413 before any storage. */
@@ -60,6 +61,37 @@ export interface ReviewAppConfig {
 	/** True when App id, webhook secret and a private key file are all present. */
 	registered: boolean;
 	maxBodyBytes: number;
+	/**
+	 * Which BYO credential lane the installer selected (ADR-0020): the user's own auth directory
+	 * or the user's own API key. Never the owner's login. Ambiguous or absent material boots
+	 * unregistered/neutral-skip with a named reason, never a crash and never a silent pass.
+	 */
+	byo: ByoCredential;
+	/** Server budget ceilings; a repo config may only tighten below these, never loosen above. */
+	maxRounds: number;
+	maxInvocationsPerPr: number;
+	maxInvocationsPerDay: number;
+}
+
+/**
+ * Which BYO lane supplies the Muse auth material for this instance. `auth_dir` materializes the
+ * installing user's own `muse login` directory for the `muse exec` call; `api_key` uses the
+ * installing user's own key. `unregistered` means the lane concludes neutral-skip.
+ */
+type ByoLane = "auth_dir" | "api_key" | "unregistered";
+
+interface ByoCredential {
+	lane: ByoLane;
+	/** The installing user's own auth directory. Set only for the `auth_dir` lane; never logged. */
+	authDir?: string;
+	/** The installing user's own API key. Set only for the `api_key` lane; never logged. */
+	apiKey?: string;
+	/**
+	 * Stable machine-readable reason for the lane decision, always set so a neutral-skip is
+	 * never silent (e.g. `no-byo-material`, `both-byo-lanes-set`). Names variables only,
+	 * never secret values.
+	 */
+	reason: string;
 }
 
 type Env = Record<string, string | undefined>;
@@ -112,6 +144,65 @@ function parseAppId(raw: string | undefined): number | undefined {
 	if (raw === undefined) return undefined;
 	if (!/^\d+$/.test(raw)) throw new ReviewConfigError("GITHUB_APP_ID must be a decimal integer");
 	return Number(raw);
+}
+
+/**
+ * Parses one server budget key. Absent means the server default; anything else must be a
+ * positive decimal integer. Throws naming the variable (never its value), matching the
+ * fail-fast discipline of the other numeric env keys.
+ */
+function parseBudget(raw: string | undefined, name: string, fallback: number): number {
+	if (raw === undefined) return fallback;
+	if (!/^\d+$/.test(raw)) throw new ReviewConfigError(`${name} must be a positive integer`);
+	const value = Number(raw);
+	if (!Number.isSafeInteger(value) || value < 1) {
+		throw new ReviewConfigError(`${name} must be a positive integer`);
+	}
+	return value;
+}
+
+/**
+ * Selects the BYO credential lane (ADR-0020): exactly one of `ULTRATHINK_MUSE_AUTH_DIR`
+ * (the installing user's own `muse login` directory) or `ULTRATHINK_MUSE_API_KEY` (the
+ * installing user's own key). Both set is ambiguous and fails closed to neutral-skip with a
+ * named reason; neither set, or a named auth dir that is not a usable directory, boots
+ * unregistered/neutral-skip. Never throws for BYO states and never carries a secret value
+ * into an error or log line - reasons name variables only.
+ */
+function loadByoCredential(env: Env): ByoCredential {
+	const authDir = trimmed(env, "ULTRATHINK_MUSE_AUTH_DIR");
+	const apiKey = trimmed(env, "ULTRATHINK_MUSE_API_KEY");
+	if (authDir !== undefined && apiKey !== undefined) {
+		return {
+			lane: "unregistered",
+			reason:
+				"both-byo-lanes-set: ULTRATHINK_MUSE_AUTH_DIR and ULTRATHINK_MUSE_API_KEY are both set; refusing to choose between them - neutral-skip",
+		};
+	}
+	if (authDir !== undefined) {
+		let usable = false;
+		try {
+			usable = statSync(authDir).isDirectory();
+		} catch {
+			usable = false;
+		}
+		if (!usable) {
+			return {
+				lane: "unregistered",
+				reason:
+					"auth-dir-unavailable: ULTRATHINK_MUSE_AUTH_DIR names no usable directory - neutral-skip",
+			};
+		}
+		return { lane: "auth_dir", authDir, reason: "auth-dir-lane: ULTRATHINK_MUSE_AUTH_DIR" };
+	}
+	if (apiKey !== undefined) {
+		return { lane: "api_key", apiKey, reason: "api-key-lane: ULTRATHINK_MUSE_API_KEY" };
+	}
+	return {
+		lane: "unregistered",
+		reason:
+			"no-byo-material: neither ULTRATHINK_MUSE_AUTH_DIR nor ULTRATHINK_MUSE_API_KEY is set - neutral-skip",
+	};
 }
 
 interface StoredAppIdentity {
@@ -214,5 +305,21 @@ export function loadReviewConfig(env: Env = process.env): ReviewAppConfig {
 		...(webhookSecret !== undefined ? { webhookSecret } : {}),
 		registered: appId !== undefined && webhookSecret !== undefined && privateKeyPath !== undefined,
 		maxBodyBytes: MAX_WEBHOOK_BODY_BYTES,
+		byo: loadByoCredential(env),
+		maxRounds: parseBudget(
+			trimmed(env, "ULTRATHINK_REVIEW_MAX_ROUNDS"),
+			"ULTRATHINK_REVIEW_MAX_ROUNDS",
+			SERVER_BUDGET_DEFAULTS.maxRounds,
+		),
+		maxInvocationsPerPr: parseBudget(
+			trimmed(env, "ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_PR"),
+			"ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_PR",
+			SERVER_BUDGET_DEFAULTS.maxInvocationsPerPr,
+		),
+		maxInvocationsPerDay: parseBudget(
+			trimmed(env, "ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_DAY"),
+			"ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_DAY",
+			SERVER_BUDGET_DEFAULTS.maxInvocationsPerDay,
+		),
 	};
 }

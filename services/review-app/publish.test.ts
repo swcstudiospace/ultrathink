@@ -8,6 +8,7 @@ import {
 import { parseFindingCards, type FindingCard } from "../../src/review/finding-card.ts";
 import {
 	createPublisher,
+	demotionNotice,
 	extractFindingKey,
 	parseDiffHunks,
 	planThreadReconciliation,
@@ -170,5 +171,79 @@ describe("publisher service", () => {
 		} as ReviewJob;
 		expect(await publisher.startCheck(job)).toBe(55);
 		expect(calls).toEqual(["list", "update"]);
+	});
+});
+
+describe("phase 181 fast-track", () => {
+	function decayedResult(): ConfidenceScoreResult {
+		const ledger = Array.from({ length: 40 }, (_, i) => ({
+			headSha: String(i).padStart(40, "0"),
+			predictedConfidence: 0.95,
+			outcome: (i < 18 ? "accepted" : "rejected") as "accepted" | "rejected",
+			source: "muse",
+			model: "muse-spark-1.3-contributor",
+			labelledAt: "2026-12-06T00:00:00Z",
+		}));
+		return computeConfidenceScore({
+			identity: {
+				headSha: "abc1234",
+				baseSha: "def4567",
+				diffHash: "a".repeat(64),
+				currentHeadSha: "abc1234",
+				computedDiffHash: "a".repeat(64),
+			},
+			claimedScore: 5,
+			modelConfidence: 0.9,
+			model: "muse-spark-1.3-contributor",
+			findings: [],
+			coverage: {
+				filesInDiff: 1,
+				filesReviewed: 1,
+				diffBytes: 100,
+				llmSkipped: false,
+				gauntletDegraded: false,
+			},
+			deterministicGates: [{ name: "check", ran: true, passed: true }],
+			ledger,
+		});
+	}
+
+	test("a demoted default is check-visible in the published output", () => {
+		expect(demotionNotice(scoredResult())).toBeUndefined();
+		const demoted = decayedResult();
+		expect(demoted.calibration.demotion.demoted).toBe(true);
+		expect(demotionNotice(demoted)).toContain("Demotion: ACTIVE");
+		expect(demotionNotice(demoted)).toContain("precision");
+		const check = toCheckRunOutput(demoted, { advisory: true });
+		expect(check.output.summary).toContain("Demotion: ACTIVE");
+		expect(check.output.summary).toContain("Calibration: precision@");
+	});
+
+	test("the HITL blocking-question channel stays on the PR thread", () => {
+		const blocking = computeConfidenceScore({
+			identity: {
+				headSha: "abc1234",
+				baseSha: "def4567",
+				diffHash: "a".repeat(64),
+				currentHeadSha: "abc1234",
+				computedDiffHash: "a".repeat(64),
+			},
+			claimedScore: 5,
+			modelConfidence: 0.9,
+			model: "muse-spark-1.3-contributor",
+			findings: [],
+			coverage: {
+				filesInDiff: 1,
+				filesReviewed: 1,
+				diffBytes: 100,
+				llmSkipped: false,
+				gauntletDegraded: false,
+			},
+			deterministicGates: [{ name: "check", ran: true, passed: true }],
+			blockingQuestions: ["Ship it?"],
+			ledger: [],
+		});
+		expect(toCheckRunOutput(blocking, { advisory: true }).conclusion).toBe("action_required");
+		expect(toCheckRunOutput(blocking, { advisory: false }).conclusion).toBe("action_required");
 	});
 });

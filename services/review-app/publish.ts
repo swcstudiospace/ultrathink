@@ -47,6 +47,13 @@ export function extractFindingKey(body: string): string | undefined {
 	return FINDING_MARKER.exec(body)?.[1];
 }
 
+/** Check-visible auto-demotion notice for one scored result; undefined when the default stands. */
+export function demotionNotice(result: ConfidenceScoreResult): string | undefined {
+	const demotion = result.calibration.demotion;
+	if (!demotion.demoted) return undefined;
+	return `Demotion: ACTIVE - ${demotion.reason}`;
+}
+
 /** Check output for one scored result. Advisory mode never emits success/failure conclusions. */
 export function toCheckRunOutput(
 	result: ConfidenceScoreResult,
@@ -85,7 +92,11 @@ export function toCheckRunOutput(
 		conclusion,
 		output: {
 			title: `Confidence Score: ${result.score.toFixed(2)}/5`,
-			summary: truncateText(renderConfidenceSummary(result)),
+			summary: truncateText(
+				[renderConfidenceSummary(result), demotionNotice(result)]
+					.filter((part) => part !== undefined)
+					.join("\n"),
+			),
 			annotations,
 		},
 	};
