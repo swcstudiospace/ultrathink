@@ -1,0 +1,107 @@
+name: Muse Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its superseded run.
+concurrency:
+  group: muse-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  muse-review:
+    name: Ultrathink Muse Review
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: latest
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.10"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.x"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # Fail closed: the reviewer runs headless with subscription OAuth auth only.
+      # The token is read from the step env (never echoed) and the job stops here when unset.
+      - name: Require review token
+        env:
+          MUSE_OAUTH_TOKEN: ${{ secrets.MUSE_OAUTH_TOKEN }}
+        run: |
+          if [ -z "$MUSE_OAUTH_TOKEN" ]; then
+            echo "::error::MUSE_OAUTH_TOKEN secret is not set; refusing to run the Muse reviewer." >&2
+            exit 1
+          fi
+
+      - name: Run Muse review
+        id: review
+        env:
+          MUSE_OAUTH_TOKEN: ${{ secrets.MUSE_OAUTH_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          bun -e '
+          import { reviewWithMuse, MUSE_REVIEW_TIMEOUT_MS } from "./src/ship/muse-review.ts";
+          import { appendFileSync, writeFileSync } from "node:fs";
+          const result = await reviewWithMuse({
+            cwd: process.cwd(),
+            repo: String(process.env.REPO || ""),
+            prNumber: Number(process.env.PR_NUMBER),
+            headSha: String(process.env.HEAD_SHA || ""),
+            timeoutMs: MUSE_REVIEW_TIMEOUT_MS,
+          });
+          writeFileSync("muse-review.json", JSON.stringify(result, null, 2));
+          appendFileSync(String(process.env.GITHUB_OUTPUT), `score=${result.score ?? -1}\nstatus=${result.status}\n`);
+          console.log(`Ultrathink Muse Review: status=${result.status} score=${result.score}`);
+          if (result.status !== "completed" || result.score === null) {
+            console.error(`Muse review failed: ${result.error ?? "unknown error"}`);
+            process.exit(1);
+          }
+          '
+
+      - name: Post Ultrathink Muse Review check
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SCORE: ${{ steps.review.outputs.score }}
+          STATUS: ${{ steps.review.outputs.status }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          score="${SCORE:--1}"
+          if [ "${STATUS:-failed}" = "completed" ] && [ "$score" -ge 5 ] 2>/dev/null; then
+            conclusion="success"
+          else
+            conclusion="failure"
+          fi
+          gh api "repos/${{ github.repository }}/check-runs" \
+            -f name="Ultrathink Muse Review" \
+            -f head_sha="$HEAD_SHA" \
+            -f status="completed" \
+            -f conclusion="$conclusion" \
+            -f output[title]="Ultrathink Muse Review $score/5" \
+            -f output[summary]="Muse review scored $score/5 on $HEAD_SHA." > /dev/null || true
+          if [ "$conclusion" != "success" ]; then
+            echo "::error::Ultrathink Muse Review scored $score/5 (need 5/5)." >&2
+            exit 1
+          fi

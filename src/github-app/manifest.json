@@ -1,0 +1,18 @@
+{
+	"name": "Ultrathink",
+	"url": "https://github.com/swcstudiospace/claude-ultrathink",
+	"hook_attributes": {
+		"url": "https://REPLACE-WITH-YOUR-HOST/webhooks/github",
+		"active": true
+	},
+	"redirect_url": "https://github.com/swcstudiospace/claude-ultrathink",
+	"public": true,
+	"description": "Ultrathink review gate by Spectrum Web Co (swcstudiospace): scores pull requests through the existing ship review before merge.",
+	"default_permissions": {
+		"checks": "write",
+		"contents": "read",
+		"pull_requests": "read",
+		"metadata": "read"
+	},
+	"default_events": ["pull_request", "pull_request_review", "check_suite"]
+}

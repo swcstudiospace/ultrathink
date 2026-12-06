@@ -85,7 +85,7 @@ function shortError(text: string): string {
 }
 
 /** The PR's base branch from `gh pr view --json baseRefName`; undefined for anything unusable, so no name starting with "-" reaches git. */
-function baseBranch(stdout: string): string | undefined {
+export function baseBranch(stdout: string): string | undefined {
 	try {
 		const parsed: unknown = JSON.parse(stdout);
 		if (typeof parsed !== "object" || parsed === null || !("baseRefName" in parsed))
@@ -98,7 +98,7 @@ function baseBranch(stdout: string): string | undefined {
 }
 
 /** The diff between this call's delimiter lines; a `<<<UNTRUSTED_PR_DIFF_` inside the diff is escaped so it cannot close the fence early. */
-function fenceDiff(diff: string, nonce: string): string {
+export function fenceDiff(diff: string, nonce: string): string {
 	const body = diff.replace(new RegExp(`<<<(?=${DIFF_FENCE}_)`, "g"), "[escaped]");
 	const end = body.endsWith("\n") ? "" : "\n";
 	return `<<<${DIFF_FENCE}_BEGIN ${nonce}>>>\n${body}${end}<<<${DIFF_FENCE}_END ${nonce}>>>`;
@@ -198,7 +198,7 @@ export async function reviewWithClaude(input: {
 	};
 }
 
-/** The config's `reviewer` key alone decides the review step: only "claude" uses reviewWithClaude (see cli.ts stepReview for the other reviewers). */
+/** The config's `reviewer` key alone decides the review step: only "claude" uses reviewWithClaude ("muse" uses reviewWithMuse; see cli.ts stepReview for the other reviewers). */
 export function usesClaudeReviewer(config: Pick<ShipConfig, "reviewer">): boolean {
 	return config.reviewer === "claude";
 }

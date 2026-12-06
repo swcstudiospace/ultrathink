@@ -171,6 +171,12 @@ test_w_r4_semgrep_sarif_grant_passes if {
 	vs := violations with input as inp
 	wf_summary(vs) == set()
 }
+test_w_r4_muse_review_checks_grant_passes if {
+	mr := {"file": ".github/workflows/muse-review.yml", "on": ["pull_request"], "permissions": {"contents": "read"}, "jobs": {"muse-review": {"permissions": {"contents": "read", "checks": "write", "pull-requests": "read"}, "uses": []}}}
+	inp := {"workflows": [mr]}
+	vs := violations with input as inp
+	wf_summary(vs) == set()
+}
 
 test_w_r4_sarif_grant_in_other_job_fails if {
 	# The same security-events write in security-scan.yml job dependency-audit is not an allowed grant.
