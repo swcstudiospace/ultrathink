@@ -1,0 +1,83 @@
+# Installed as /etc/systemd/system/kb-daemon.service. Keep this file and the installed copy in sync:
+#   install -m 0644 deploy/kb-daemon.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now kb-daemon
+# Supervised KB sync daemon (docs/adr/0025-daemon-sync-supervision.md): the file-watcher kick
+# (<dir>.daemon.notify, written by `kb sync --daemon-notify`), the interval timer (default 15 min),
+# manual `kb sync`, and reconcile-on-startup all funnel into one single-flight build job; concurrent
+# triggers coalesce and builders never overlap. Runs as ultrathink-kb, a dedicated user holding
+# nothing but the KB state dir. The Mac Mini embedding endpoint is a network dependency, so
+# PrivateNetwork stays false and egress (AF_INET/AF_INET6) stays open; endpoint-down builds still
+# complete as lexical-capable indexes and serving falls back to last-known-good (stale, disclosed).
+# Audit the sandbox with: systemd-analyze security kb-daemon
+# The user and group ultrathink-kb must exist before enable:
+#   useradd --system --user-group --no-create-home --home-dir /var/lib/ultrathink-kb --shell /usr/sbin/nologin ultrathink-kb
+
+[Unit]
+Description=KB sync daemon (supervised unified-index builder)
+Documentation=file:///opt/ultrathink/current/docs/adr/0025-daemon-sync-supervision.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=ultrathink-kb
+Group=ultrathink-kb
+WorkingDirectory=/opt/ultrathink/current
+EnvironmentFile=/etc/ultrathink/kb.env
+Environment=HOME=/var/lib/ultrathink-kb/home
+ExecStartPre=/usr/bin/mkdir -p /var/lib/ultrathink-kb/home
+ExecStart=/opt/ultrathink/bin/bun run src/kb/cli.ts daemon start
+
+# The daemon backs off internally (30 s doubling to a 10 min ceiling, parks after 5 consecutive
+# failures with cause + resume path; a manual kick unparks). Restart only on failure so a clean
+# `daemon stop` (SIGTERM, lock released, last-known-good kept) stays stopped.
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=30
+
+MemoryMax=1G
+TasksMax=512
+LimitNOFILE=4096
+
+# State holds the KB dir (kb-state.json, index.db + sidecar, .daemon.lock, .daemon.state.json).
+# UMask=0077 keeps the lock/state files owner-only. /etc/ultrathink/kb.env must define
+# ULTRATHINK_SUBSTRATE_EMBED_URL (required, Mac Mini endpoint) and ULTRATHINK_KB_DIR
+# (default /var/lib/ultrathink-kb); optional ULTRATHINK_SUBSTRATE_EMBED_MODEL.
+StateDirectory=ultrathink-kb
+StateDirectoryMode=0700
+UMask=0077
+
+# Sandbox (same baseline as ultrathink-review-worker.service). Egress is intentional:
+# PrivateNetwork stays false and AF_INET/AF_INET6 stay allowed so the daemon can reach
+# the Mac Mini embedding endpoint. No other address families are permitted.
+PrivateNetwork=false
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=user mnt pid net ipc uts
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=kb-daemon
+
+[Install]
+WantedBy=multi-user.target
