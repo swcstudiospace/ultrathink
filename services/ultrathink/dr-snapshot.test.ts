@@ -73,6 +73,7 @@ function envFor(f: Fixture, extra: Record<string, string> = {}): Record<string, 
 	return {
 		ULTRATHINK_STATE_DIR: f.state,
 		ULTRATHINK_BACKUP_DIR: f.backup,
+		ULTRATHINK_REVIEW_STATE_DIR: join(f.base, "review"),
 		// The default floor is 1 GiB. Cases that do not test the disk guard lower it so small disks still run it.
 		ULTRATHINK_SNAPSHOT_MIN_FREE_BYTES: "1",
 		...extra,
@@ -405,6 +406,39 @@ describe.skipIf(process.platform !== "linux")("tick", () => {
 			await holder.exited;
 		}
 	});
+
+	test.skipIf(!HAS_RSYNC)("a readable review dir is staged under review/ byte for byte", () => {
+		const f = fixture(1);
+		mkdirSync(join(f.base, "review"), { recursive: true });
+		writeFileSync(join(f.base, "review", "staged.txt"), "review payload\n");
+		const r = tick(f);
+		expect(r.code).toBe(0);
+		const [tree] = treeDirs(f.ring);
+		expect(tree).toBeDefined();
+		expect(readFileSync(join(f.ring, "tree", tree!, "review", "staged.txt"))).toEqual(
+			readFileSync(join(f.base, "review", "staged.txt")),
+		);
+	});
+
+	test.skipIf(!HAS_RSYNC || process.geteuid?.() === 0)(
+		"an unreadable review dir warns and the main snapshot still succeeds",
+		() => {
+			const f = fixture(1);
+			mkdirSync(join(f.base, "review"));
+			chmodSync(join(f.base, "review"), 0o000);
+			try {
+				const r = tick(f);
+				expect(r.code).toBe(0);
+				expect(r.stderr).toContain("skipping review staging");
+				expect(snapshotFiles(f.ring).length).toBe(1);
+				const [tree] = treeDirs(f.ring);
+				expect(tree).toBeDefined();
+				expect(existsSync(join(f.ring, "tree", tree!, "review"))).toBe(false);
+			} finally {
+				chmodSync(join(f.base, "review"), 0o700);
+			}
+		},
+	);
 });
 
 // GNU date, stat and flock: the script needs them, and the stock macOS runner does not have them.

@@ -248,7 +248,7 @@ run_tests() {
 	if ! (
 		cd "$release"
 		exec setpriv --reuid="$SERVICE_USER" --regid="$SERVICE_USER" --init-groups -- \
-			env -i PATH=/usr/bin:/bin HOME="$test_home" TMPDIR="$TEST_STATE" \
+		env -i PATH="$ROOT/bin:/usr/bin:/bin" HOME="$test_home" TMPDIR="$TEST_STATE" \
 			GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@example.com GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.com \
 			"$BUN" test services/ultrathink
 	); then
@@ -273,7 +273,7 @@ security_gate() {
 	if ! (
 		cd "$release"
 		exec setpriv --reuid="$SERVICE_USER" --regid="$SERVICE_USER" --init-groups -- \
-			env -i PATH=/usr/bin:/bin HOME="$sec_home" \
+		env -i PATH="$ROOT/bin:/usr/bin:/bin" HOME="$sec_home" \
 			"$BUN" run scripts/security-gate.ts audit --root . --out "$SEC_STATE"
 	); then
 		cleanup_security
@@ -299,7 +299,7 @@ smoke_test() {
 	(
 		cd "$release"
 		exec setpriv --reuid="$SERVICE_USER" --regid="$SERVICE_USER" --init-groups -- \
-			env -i PATH=/usr/bin:/bin HOME="$smoke_home" "${ENV_ARGS[@]}" \
+		env -i PATH="$ROOT/bin:/usr/bin:/bin" HOME="$smoke_home" "${ENV_ARGS[@]}" \
 			ULTRATHINK_PORT="$SMOKE_PORT" ULTRATHINK_STATE_DIR="$SMOKE_STATE/state" \
 			"$BUN" run services/ultrathink/server.ts
 	) >"$SMOKE_LOG" 2>&1 &
@@ -332,7 +332,7 @@ review_smoke_test() {
 	(
 		cd "$release"
 		exec setpriv --reuid="$SERVICE_USER" --regid="$SERVICE_USER" --init-groups -- \
-			env -i PATH=/usr/bin:/bin HOME="$SMOKE_STATE/home" \
+		env -i PATH="$ROOT/bin:/usr/bin:/bin" HOME="$SMOKE_STATE/home" \
 			ULTRATHINK_REVIEW_MODE=off ULTRATHINK_REVIEW_PORT="$port" \
 			ULTRATHINK_REVIEW_STATE_DIR="$SMOKE_STATE/review-state" \
 			"$BUN" run services/review-app/server.ts
