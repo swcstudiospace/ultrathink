@@ -121,8 +121,8 @@ describe("runPrompts through the real hook", () => {
 		expect(clean?.degraded).toEqual([]);
 		const nodes = clean?.record?.graph?.nodes.length ?? 0;
 		expect(nodes).toBeGreaterThanOrEqual(5);
-		// Per node a clean tree is 3 branch calls plus 1 selector call, all counted as fill.
-		expect(clean?.calls).toEqual({ uplift: 1, graph: 1, fill: nodes * 4, clarify: 1 });
+		// Per node a clean tree is 5 branch calls plus 1 selector call, all counted as fill.
+		expect(clean?.calls).toEqual({ uplift: 1, graph: 1, fill: nodes * 6, clarify: 1 });
 		expect(clean?.specXml).toContain(nonceOf(7, 0));
 		expect(clean?.context).toContain(nonceOf(7, 0));
 		expect(clean?.state?.bad).toEqual([]);
@@ -152,9 +152,9 @@ describe("runPrompts through the real hook", () => {
 		expect(outcome?.record?.result.source).toBe("llm");
 		expect(outcome?.degraded).toEqual(nodes.map((node) => `fill:${node.id}`));
 		// The hook path's completer attaches no report, so each tree is tried three times (1 + 2 retries); every
-		// attempt is 3 branch calls and no selector (no branch survives), and the repair pass is skipped because
-		// no fill succeeded: 3 attempts x 3 branches per node.
-		expect(outcome?.calls.fill).toBe(nodes.length * 9);
+		// attempt is 5 branch calls and no selector (no branch survives), and the repair pass is skipped because
+		// no fill succeeded: 3 attempts x 5 branches per node.
+		expect(outcome?.calls.fill).toBe(nodes.length * 15);
 		expect(outcome?.context).toContain("Planning degraded");
 	});
 
@@ -324,10 +324,10 @@ describe("the Omp planner path", () => {
 		expect(outcome?.path).toBe("omp");
 		expect(outcome?.terminal).toBe("planned");
 		expect((outcome?.degraded ?? []).some((token) => token.startsWith("fill:"))).toBe(true);
-		// Three native attempts per branch call, 3 branches per tree and no selector (no branch survives); the
+		// Three native attempts per branch call, 5 branches per tree and no selector (no branch survives); the
 		// native completer attaches its report, so the fill layer does not retry the tree. On virtual time.
 		const fillNodes = (outcome?.degraded ?? []).filter((token) => token.startsWith("fill:"));
-		expect(outcome?.calls.fill).toBe(fillNodes.length * 9);
+		expect(outcome?.calls.fill).toBe(fillNodes.length * 15);
 		expect(clock.now()).toBeGreaterThan(0);
 	});
 
@@ -350,10 +350,10 @@ describe("the Omp planner path", () => {
 			faults: [],
 		});
 		// Each production call is logged twice here (the stub engine already wraps the provider and the Omp
-		// path wraps it again), so a clean prompt logs 2 x (uplift + graph + 8 trees x 4 + clarify) = 70 calls.
-		// 60 = 2 x (uplift + graph + 7 trees x 4) lands the cap on the last node's tree; at 12 it landed on the
+		// path wraps it again), so a clean prompt logs 2 x (uplift + graph + 8 trees x 6 + clarify) = 102 calls.
+		// 88 = 2 x (uplift + graph + 7 trees x 6) lands the cap on the last node's tree; at 16 it landed on the
 		// second tree and the seven remaining nodes' real-clock retry backoffs outran the test timeout.
-		const { deps, provider } = rig(scenario, [], { maxCalls: 60 });
+		const { deps, provider } = rig(scenario, [], { maxCalls: 88 });
 		let selections = 0;
 		const engineSelector = async (): Promise<SelectedEngine> => {
 			selections += 1;
@@ -367,7 +367,7 @@ describe("the Omp planner path", () => {
 		expect(selections).toBe(report.outcomes.length - skipped.length);
 		expect(report.outcomes.every((outcome) => outcome.path === "omp")).toBe(true);
 		expect(provider.capped()).toBe(true);
-		expect(provider.calls()).toHaveLength(60);
+		expect(provider.calls()).toHaveLength(88);
 		expect(skipped.length).toBeGreaterThan(0);
 		expect(report.outcomes.length).toBe(6);
 	});

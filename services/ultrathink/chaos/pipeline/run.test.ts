@@ -341,9 +341,9 @@ describe("the real-provider guard", () => {
 				stateRoot,
 				now: NOW,
 				notes: (line) => notes.push(line),
-				// A clean prompt here is 35 calls (uplift + graph + 8 trees x (3 branches + 1 selector) + clarify);
-				// 30 lands the cap in the last node's tree, as 9 did when a fill was one call, so the capped prompt
-				// degrades one node instead of retrying every remaining tree on the real backoff clock.
+				// A clean prompt here is 51 calls (uplift + graph + 8 trees x (5 branches + 1 selector) + clarify);
+				// 30 lands the cap inside the run, as 9 did when a fill was one call, so the capped prompt
+				// degrades instead of retrying every remaining tree on the real backoff clock.
 				real: { requested: true, envFlag: "1", maxCalls: 30 },
 				engineSelector: async () => {
 					selections += 1;
@@ -370,12 +370,12 @@ describe("the real-provider guard", () => {
 				stateRoot,
 				now: NOW,
 				notes: (line) => notes.push(line),
-				real: { requested: true, envFlag: "1", maxCalls: 100 },
+				real: { requested: true, envFlag: "1", maxCalls: 150 },
 				engineSelector: async () => stubEngine(),
 			},
 		);
 
-		expect(notes.some((line) => /^calls made: \d+ \(cap 100\)$/.test(line))).toBe(true);
+		expect(notes.some((line) => /^calls made: \d+ \(cap 150\)$/.test(line))).toBe(true);
 		expect(result.hypotheses.map((hypothesis) => hypothesis.id)).toContain("recovery");
 	});
 
