@@ -41,6 +41,9 @@
 	"scripts": {
 		"test": "sh scripts/run-tests.sh",
 		"gen:guard-catalogue": "bun run scripts/gen-guard-catalogue.ts",
+		"gen:loop-contract": "bun run scripts/gen-loop-contract.ts",
+		"gen:conformance-corpus": "bun run scripts/gen-conformance-corpus.ts",
+		"check:loop-contract": "bun run scripts/check-loop-contract.ts",
 		"check": "bunx --package typescript@5.9.3 tsc --noEmit",
 		"check:services": "bunx --package typescript@5.9.3 tsc --noEmit -p services/ultrathink/tsconfig.json && bunx --package typescript@5.9.3 tsc --noEmit -p services/review-app/tsconfig.json",
 		"lint": "biome check --error-on-warnings .",
