@@ -1777,7 +1777,7 @@ describe("FSM lifecycle, status, audit trail and cleanup", () => {
 		});
 	});
 
-	test("budget block100 auto-opens its HTIL entry once, gates that node's Execute, and resolve unblocks it", () => {
+	test("budget block100 auto-opens its HTIL entry once, gates that node's Execute, and only a declared extension unblocks it", () => {
 		const id = "budget-auto-block";
 		through(id, "Discuss");
 		through(id, "Plan");
@@ -1804,16 +1804,32 @@ describe("FSM lifecycle, status, audit trail and cleanup", () => {
 			id: "budget:node-a",
 			owner: "operator",
 		});
-		const resolved = resolve(id, "budget:node-a", {
+		// UT-9: a generic resolve is no longer an exit from the budget-exceeded
+		// state; the entry leaves only by a declared budget exit.
+		const generic = resolve(id, "budget:node-a", {
 			state: "done",
 			evidenceId: "e1",
 			resolvedBy: "operator",
 			resolvedAt: AT,
 		});
+		expect(generic.accepted).toBe(false);
+		expect(generic.refusals.join(" ")).toContain("needs a declared budget exit");
+		const resolved = resolve(id, "budget:node-a", {
+			state: "done",
+			evidenceId: "e1",
+			resolvedBy: "operator",
+			resolvedAt: AT,
+			budgetExit: { kind: "extension", tokenLimit: 2000 },
+		});
 		expect(resolved.accepted).toBe(true);
 		expect(phaseLoopStatus(resolved.state).blocker).toBeUndefined();
-		// Resolve does not clear the spend signal; the gate followed the open entry.
-		expect(phaseLoopStatus(resolved.state).signals.budget?.blocked).toEqual(["node-a"]);
+		// The extension is recorded on the entry and applied to the ledger, so
+		// the spend signal (1100 of the raised 2000) clears with the block.
+		expect(
+			resolved.state.humanItems.find((item) => item.id === "budget:node-a")?.budgetExit,
+		).toEqual({ kind: "extension", tokenLimit: 2000 });
+		expect(ledger.getBudget(id, "node-a").tokenLimit).toBe(2000);
+		expect(phaseLoopStatus(resolved.state).signals.budget).toBeUndefined();
 		const unblocked = attemptPhase(
 			id,
 			{ phase: "Execute", ...READY, ...evidenceFor("Execute"), nodeId: "node-a" },
@@ -1821,6 +1837,163 @@ describe("FSM lifecycle, status, audit trail and cleanup", () => {
 		);
 		expect(unblocked.accepted).toBe(true);
 		expect(unblocked.state.executeStarts).toBe(1);
+	});
+
+	test("UT-9 fixture: a node exhausts its budget and the FSM decides what happens next", () => {
+		const id = "budget-fixture";
+		through(id, "Discuss");
+		through(id, "Plan");
+		const ledger = budgetLedgerFor(id);
+
+		// node-a exhausts its budget: the block100 signal opens its entry and
+		// the registry budget-gate (not an exception) refuses its Execute.
+		expect(ledger.recordSpend(id, "node-a", { inputTokens: 1000 }, { tokenLimit: 1000 }).kind).toBe(
+			"block100",
+		);
+		const gated = attemptPhase(
+			id,
+			{ phase: "Execute", ...READY, ...evidenceFor("Execute"), nodeId: "node-a" },
+			CONNECTED,
+			undefined,
+			{ at: AT, recordRefusals: true },
+		);
+		expect(gated.accepted).toBe(false);
+		expect(gated.refusalCodes).toEqual(["BUDGET_BLOCKED"]);
+		expect(gated.state.executeStarts).toBe(0);
+		expect(gated.state.preconditionOutcomes?.["budget-gate"]).toEqual({
+			ok: false,
+			reason:
+				"budget block: Execute attempt for node node-a is blocked by open HTIL entry budget:node-a (budget block100 for node node-a); resolve budget:node-a to unblock Execute",
+		});
+
+		// No undeclared exits: a generic resolve and a deferral both refuse,
+		// and an extension must name a limit that raises the held budget.
+		expect(
+			resolve(id, "budget:node-a", {
+				state: "done",
+				evidenceId: "e1",
+				resolvedBy: "operator",
+				resolvedAt: AT,
+			}).accepted,
+		).toBe(false);
+		expect(
+			resolve(id, "budget:node-a", { state: "deferred", decisionId: "d1" }).refusals.join(" "),
+		).toContain("does not defer");
+		expect(
+			resolve(id, "budget:node-a", {
+				state: "done",
+				evidenceId: "e1",
+				resolvedBy: "operator",
+				resolvedAt: AT,
+				budgetExit: { kind: "extension" },
+			}).refusals.join(" "),
+		).toContain("names no raised limit");
+		expect(
+			resolve(id, "budget:node-a", {
+				state: "done",
+				evidenceId: "e1",
+				resolvedBy: "operator",
+				resolvedAt: AT,
+				budgetExit: { kind: "extension", tokenLimit: 1000 },
+			}).refusals.join(" "),
+		).toContain("does not raise the node's budget");
+
+		// The extension exit: recorded on the entry, applied to the ledger,
+		// and Execute runs again under the raised budget.
+		const extended = resolve(id, "budget:node-a", {
+			state: "done",
+			evidenceId: "e1",
+			resolvedBy: "operator",
+			resolvedAt: AT,
+			budgetExit: { kind: "extension", tokenLimit: 2000 },
+		});
+		expect(extended.accepted).toBe(true);
+		expect(
+			extended.state.humanItems.find((item) => item.id === "budget:node-a")?.budgetExit,
+		).toEqual({ kind: "extension", tokenLimit: 2000 });
+		expect(ledger.getBudget(id, "node-a").tokenLimit).toBe(2000);
+		const ran = attemptPhase(
+			id,
+			{ phase: "Execute", ...READY, ...evidenceFor("Execute"), nodeId: "node-a" },
+			CONNECTED,
+		);
+		expect(ran.accepted).toBe(true);
+		expect(ran.state.executeStarts).toBe(1);
+
+		// node-b exhausts its own budget; its exit is a scope-cut, which needs
+		// a decision recorded on the loop.
+		expect(ledger.recordSpend(id, "node-b", { inputTokens: 500 }, { tokenLimit: 500 }).kind).toBe(
+			"block100",
+		);
+		expect(
+			attemptPhase(id, { phase: "Verify", ...READY, ...evidenceFor("Verify") }, CONNECTED).accepted,
+		).toBe(true);
+		recordAudit(id, { ...PASSING_AUDIT, id: "audit-cut" });
+		expect(
+			resolve(id, "budget:node-b", {
+				state: "done",
+				evidenceId: "e2",
+				resolvedBy: "operator",
+				resolvedAt: AT,
+				budgetExit: { kind: "scope-cut", decisionId: "decision-nope" },
+			}).refusals.join(" "),
+		).toContain("needs recorded decision decision-nope");
+		const cut = resolve(id, "budget:node-b", {
+			state: "done",
+			evidenceId: "e2",
+			resolvedBy: "operator",
+			resolvedAt: AT,
+			budgetExit: { kind: "scope-cut", decisionId: "audit-cut" },
+		});
+		expect(cut.accepted).toBe(true);
+		expect(cut.state.humanItems.find((item) => item.id === "budget:node-b")?.budgetExit).toEqual({
+			kind: "scope-cut",
+			decisionId: "audit-cut",
+		});
+
+		// The cut is permanent for this loop; other nodes still run.
+		const cutAttempt = attemptPhase(
+			id,
+			{ phase: "Execute", ...READY, ...evidenceFor("Execute"), nodeId: "node-b" },
+			CONNECTED,
+		);
+		expect(cutAttempt.accepted).toBe(false);
+		expect(cutAttempt.refusalCodes).toEqual(["BUDGET_SCOPE_CUT"]);
+		const other = attemptPhase(
+			id,
+			{ phase: "Execute", ...READY, ...evidenceFor("Execute"), nodeId: "node-c" },
+			CONNECTED,
+		);
+		expect(other.accepted).toBe(true);
+		expect(other.state.executeStarts).toBe(2);
+
+		// The economics are queryable as events, and a provider fallback
+		// surfaces the same way: as a recorded event, not a surprise.
+		ledger.recordFallback(id, "node-c", "grok", "credits");
+		expect(ledger.listBudgetEvents(id).map((event) => `${event.kind}:${event.nodeId}`)).toEqual([
+			"block100:node-a",
+			"extension:node-a",
+			"block100:node-b",
+			"fallback:node-c",
+		]);
+		expect(phaseLoopStatus(other.state).signals.budget?.fallbacks).toEqual([
+			{ nodeId: "node-c", provider: "grok", reason: "credits" },
+		]);
+	});
+
+	test("a budget exit on a non-budget entry is refused", () => {
+		const id = "budget-exit-misuse";
+		through(id, "Discuss");
+		expect(open(id, { id: "h-1", owner: "operator" }).accepted).toBe(true);
+		const refused = resolve(id, "h-1", {
+			state: "done",
+			evidenceId: "e1",
+			resolvedBy: "operator",
+			resolvedAt: AT,
+			budgetExit: { kind: "extension", tokenLimit: 10 },
+		});
+		expect(refused.accepted).toBe(false);
+		expect(refused.refusals.join(" ")).toContain("is not a budget entry");
 	});
 
 	test("a recorded fallback surfaces in status without any spend", () => {

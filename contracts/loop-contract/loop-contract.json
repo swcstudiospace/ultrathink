@@ -270,14 +270,15 @@
 	},
 	"guardCatalogue": {
 		"artefact": "guard-catalogue",
-		"digest": "a89ba67983c1887cc98eb2dc4cf3e1fae5759a7ca92d32459bc0515c3f2da1e1",
+		"digest": "b0604fbfb1a04eef20b569250a29f470ce0515733a7d81deddfb74733cf61db0",
 		"guards": [
 			"plan-gate",
 			"ship-confirmation",
 			"htil-sla",
 			"quorum",
-			"workbook-complete"
+			"workbook-complete",
+			"budget-gate"
 		]
 	},
-	"digest": "f4ded3c0dab0be2fa1e446b08fb9bd280c170cfb014962a2c5a3487b4d0f3470"
+	"digest": "105f9871b50b2d228e9926a20b650eadd8fd8f68a022655b9d45162b8fd55a6e"
 }

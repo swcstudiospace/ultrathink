@@ -18,6 +18,7 @@ import {
 	createBudgetLedger,
 	type BudgetLedger,
 	type FallbackReason,
+	type NodeBudget,
 } from "./budgets.ts";
 import {
 	appendCheckpoint,
@@ -151,11 +152,32 @@ export interface HtilEntry {
 	escalationCount?: number;
 	/** Workbook and step context (manual-gate steps only): where the human answer lands. Absent on legacy records and entries without step context. */
 	stepContext?: HtilStepContext;
+	/** The declared exit a budget entry was resolved by (UT-9). Absent on non-budget entries and on budget entries resolved before the exit discipline existed. */
+	budgetExit?: BudgetExit;
 }
+
+/**
+ * How a budget entry (`budget:<nodeId>`) leaves the open set (UT-9): exactly
+ * two exits, each with its record. An `extension` is the HTIL-approved raise
+ * of the node's budget (at least one limit named; `resolve` refuses one that
+ * does not raise the budget the ledger holds). A `scope-cut` is the recorded
+ * owner decision that removes the node from the loop's scope: the node's
+ * Execute attempts refuse permanently in this loop.
+ */
+type BudgetExit =
+	| { kind: "extension"; tokenLimit?: number; costLimitUsd?: number }
+	| { kind: "scope-cut"; decisionId: string };
 
 /** How an open HTIL entry leaves the open set. Each resolution needs its record. */
 export type HtilResolution =
-	| { state: "done"; evidenceId: string; resolvedBy?: string; resolvedAt?: string }
+	| {
+			state: "done";
+			evidenceId: string;
+			resolvedBy?: string;
+			resolvedAt?: string;
+			/** The declared exit a budget entry leaves by (UT-9). Required for budget entries; refused on any other entry. */
+			budgetExit?: BudgetExit;
+	  }
 	| { state: "deferred"; decisionId: string };
 
 /** Outcome of a gated call. A refusal names every reason and changes nothing. */
@@ -548,6 +570,12 @@ export function budgetLedgerFor(runtimeId: string): BudgetLedger {
 		summarizeNode(innerRuntimeId, nodeId) {
 			return ledger.summarizeNode(innerRuntimeId, nodeId);
 		},
+		extendBudget(innerRuntimeId, nodeId, patch) {
+			return ledger.extendBudget(innerRuntimeId, nodeId, patch);
+		},
+		listBudgetEvents(innerRuntimeId) {
+			return ledger.listBudgetEvents(innerRuntimeId);
+		},
 	};
 	budgetLedgers.set(runtimeId, tracked);
 	return tracked;
@@ -769,6 +797,7 @@ function snapshot(row: PhaseLoopState): PhaseLoopState {
 		humanItems: row.humanItems.map((item) => ({
 			...item,
 			...(item.stepContext === undefined ? {} : { stepContext: { ...item.stepContext } }),
+			...(item.budgetExit === undefined ? {} : { budgetExit: { ...item.budgetExit } }),
 		})),
 		...(row.closedBy === undefined ? {} : { closedBy: { ...row.closedBy } }),
 		...(row.audits === undefined ? {} : { audits: row.audits.map((item) => ({ ...item })) }),
@@ -1641,6 +1670,13 @@ function applyAttempt(
 	if (!planned.ok) return [planned.reason];
 
 	if (input.phase === "Execute") {
+		// Budget gate (registry `budget-gate`, UT-9): an open budget entry
+		// blocks the node's Execute; a recorded scope-cut refuses it
+		// permanently. The gate engages only when budget state exists for
+		// the attempt (an open entry, a recorded cut), exactly as the
+		// workbook guard engages only when declared; the recorded-entry
+		// reads stay pure inputs, the registry owns the refusal prose, and
+		// this site maps the failing check to its stable code.
 		const budgetEntry = row.humanItems.find(
 			(item) =>
 				item.state === "open" &&
@@ -1649,13 +1685,38 @@ function applyAttempt(
 					: item.id === budgetHtilId(input.nodeId)),
 		);
 		if (budgetEntry !== undefined) {
-			const blockedNode = budgetEntry.id.slice("budget:".length);
-			return [
-				{
-					code: "BUDGET_BLOCKED",
-					message: `budget block: Execute attempt for node ${blockedNode} is blocked by open HTIL entry ${budgetEntry.id} (budget block100 for node ${blockedNode}); resolve ${budgetEntry.id} to unblock Execute`,
-				},
-			];
+			const blockedOutcome = evaluatePrecondition({
+				inputSource: "budget",
+				check: "blocked",
+				nodeId: budgetEntry.id.slice("budget:".length),
+				entryId: budgetEntry.id,
+				openEntry: true,
+			});
+			collectPreconditionOutcome(outcomes, "budget-gate", blockedOutcome);
+			if (!blockedOutcome.ok) {
+				return [{ code: "BUDGET_BLOCKED", message: blockedOutcome.reason }];
+			}
+		}
+		if (input.nodeId !== undefined) {
+			const attemptedNode = input.nodeId;
+			const cutEntry = row.humanItems.find(
+				(item) =>
+					item.id === budgetHtilId(attemptedNode) &&
+					item.state !== "open" &&
+					item.budgetExit?.kind === "scope-cut",
+			);
+			if (cutEntry?.budgetExit?.kind === "scope-cut") {
+				const cutOutcome = evaluatePrecondition({
+					inputSource: "budget",
+					check: "scope-cut",
+					nodeId: attemptedNode,
+					decisionId: cutEntry.budgetExit.decisionId,
+				});
+				collectPreconditionOutcome(outcomes, "budget-gate", cutOutcome);
+				if (!cutOutcome.ok) {
+					return [{ code: "BUDGET_SCOPE_CUT", message: cutOutcome.reason }];
+				}
+			}
 		}
 		const gatesMet = input.completeUpliftCount >= 1 && input.unansweredBlockingClarifications === 0;
 		if (!gatesMet) return ["Execute gates are unmet"];
@@ -2499,11 +2560,72 @@ export function open(
 }
 
 /**
+ * The refusal a budget entry's declared exit earns, or undefined when the
+ * exit is in order (UT-9). An extension must name a limit and, when the
+ * runtime's ledger is in process, must raise the budget the ledger holds.
+ * A scope-cut must cite a decision recorded on the loop, held to the same
+ * liveness discipline a deferral is (not revoked, not expired, quorum met).
+ */
+function budgetExitRefusal(
+	row: PhaseLoopState,
+	entry: HtilEntry,
+	exit: BudgetExit | undefined,
+	runtimeId: string,
+	at?: string,
+): string | undefined {
+	if (exit === undefined)
+		return `budget entry ${entry.id} needs a declared budget exit: HTIL-approved extension or scope-cut`;
+	const nodeId = entry.id.slice("budget:".length);
+	if (exit.kind === "extension") {
+		if (exit.tokenLimit === undefined && exit.costLimitUsd === undefined)
+			return `budget extension for ${entry.id} names no raised limit`;
+		if (
+			(exit.tokenLimit !== undefined && !(exit.tokenLimit > 0)) ||
+			(exit.costLimitUsd !== undefined && !(exit.costLimitUsd > 0))
+		)
+			return `budget extension for ${entry.id} names an invalid limit`;
+		const ledger = budgetLedgers.get(runtimeId);
+		if (ledger !== undefined) {
+			const current = ledger.getBudget(runtimeId, nodeId);
+			const raises =
+				(exit.tokenLimit !== undefined && exit.tokenLimit > current.tokenLimit) ||
+				(exit.costLimitUsd !== undefined && exit.costLimitUsd > current.costLimitUsd);
+			if (!raises)
+				return `budget extension for ${entry.id} does not raise the node's budget (tokenLimit ${current.tokenLimit}, costLimitUsd ${current.costLimitUsd})`;
+		}
+		return undefined;
+	}
+	const storedOverride = (row.overrides ?? []).find((item) => item.decisionId === exit.decisionId);
+	if (storedOverride !== undefined) {
+		if (isRevoked(storedOverride))
+			return `budget scope-cut entry ${entry.id} cites revoked override ${exit.decisionId}`;
+		if (!isDecisionLive(storedOverride, at))
+			return `budget scope-cut entry ${entry.id} cites expired override ${exit.decisionId}`;
+		if (!isQuorumMet(storedOverride)) {
+			const status = quorumStatus(storedOverride);
+			return `budget scope-cut entry ${entry.id} cites override ${exit.decisionId} without quorum (${status.have}/${status.required} approvals)`;
+		}
+		return undefined;
+	}
+	const recorded =
+		(row.audits ?? []).some((audit) => audit.id === exit.decisionId) ||
+		row.closedBy?.recordId === exit.decisionId;
+	return recorded
+		? undefined
+		: `budget scope-cut entry ${entry.id} needs recorded decision ${exit.decisionId}`;
+}
+
+/**
  * Resolve an open HTIL entry (LIFE-05). `done` needs the evidence it was resolved by, plus a
  * nonblank `resolvedBy` and `resolvedAt`; `deferred` needs the recorded owner decision that
  * defers it (an audit id or an override decisionId recorded on the loop). A missing record is
  * refused and the entry stays open. Refused once Ship is recorded, unless the entry was opened
  * on the Ship-closed loop by the merge gate's reconcile (`afterShip`).
+ *
+ * Budget entries (`budget:<nodeId>`, UT-9) resolve only by a declared exit:
+ * `deferred` is refused, `done` must carry a `budgetExit` (an HTIL-approved
+ * extension or a scope-cut) that {@link budgetExitRefusal} accepts, and an
+ * accepted extension is applied to the runtime's budget ledger.
  */
 export function resolve(
 	runtimeId: string,
@@ -2521,6 +2643,7 @@ export function resolve(
 				return [`loop is closed by Ship; HTIL entry ${entryId} is not resolved`];
 			if (entry === undefined) return [`HTIL entry ${entryId} does not exist`];
 			if (entry.state !== "open") return [`HTIL entry ${entryId} is already ${entry.state}`];
+			const isBudgetEntry = entry.id.startsWith("budget:");
 			if (resolution.state === "done") {
 				if (isBlank(resolution.evidenceId)) return [`done HTIL entry ${entryId} needs evidenceId`];
 				if (isBlank(resolution.resolvedBy)) {
@@ -2529,12 +2652,43 @@ export function resolve(
 				if (isBlank(resolution.resolvedAt)) {
 					return [`done HTIL entry ${entryId} needs resolvedAt`];
 				}
+				if (isBudgetEntry) {
+					const exitRefusal = budgetExitRefusal(
+						row,
+						entry,
+						resolution.budgetExit,
+						runtimeId,
+						opts?.at,
+					);
+					if (exitRefusal !== undefined) return [exitRefusal];
+				} else if (resolution.budgetExit !== undefined) {
+					return [
+						`budget exit is only for budget entries; HTIL entry ${entryId} is not a budget entry`,
+					];
+				}
 				entry.state = "done";
 				entry.evidenceId = resolution.evidenceId;
 				entry.resolvedBy = resolution.resolvedBy;
 				entry.resolvedAt = resolution.resolvedAt;
+				if (isBudgetEntry && resolution.budgetExit !== undefined) {
+					entry.budgetExit = { ...resolution.budgetExit };
+					if (resolution.budgetExit.kind === "extension") {
+						const patch: Partial<NodeBudget> = {};
+						if (resolution.budgetExit.tokenLimit !== undefined)
+							patch.tokenLimit = resolution.budgetExit.tokenLimit;
+						if (resolution.budgetExit.costLimitUsd !== undefined)
+							patch.costLimitUsd = resolution.budgetExit.costLimitUsd;
+						budgetLedgers
+							.get(runtimeId)
+							?.extendBudget(runtimeId, entry.id.slice("budget:".length), patch);
+					}
+				}
 				return [];
 			}
+			if (isBudgetEntry)
+				return [
+					`budget entry ${entryId} does not defer; it leaves only by HTIL-approved extension or scope-cut`,
+				];
 			if (isBlank(resolution.decisionId))
 				return [`deferred HTIL entry ${entryId} needs decisionId`];
 			const storedOverride = (row.overrides ?? []).find(

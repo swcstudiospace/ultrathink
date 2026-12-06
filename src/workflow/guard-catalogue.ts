@@ -325,6 +325,55 @@ const GUARD_CATALOGUE_SPEC: readonly GuardSpec[] = [
 			},
 		],
 	},
+	{
+		name: "budget-gate",
+		inputSource: "budget",
+		scope: "attemptPhase: Execute attempts, per node",
+		checks: [
+			{
+				check: "blocked",
+				refusals: [
+					{
+						template:
+							"budget block: Execute attempt for node {nodeId} is blocked by open HTIL entry {entryId} (budget block100 for node {nodeId}); resolve {entryId} to unblock Execute",
+						probe: {
+							inputSource: "budget",
+							check: "blocked",
+							nodeId: "node-a",
+							entryId: "budget:node-a",
+							openEntry: true,
+						},
+						probeReason:
+							"budget block: Execute attempt for node node-a is blocked by open HTIL entry budget:node-a (budget block100 for node node-a); resolve budget:node-a to unblock Execute",
+					},
+				],
+				passProbe: {
+					inputSource: "budget",
+					check: "blocked",
+					nodeId: "node-a",
+					entryId: "budget:node-a",
+					openEntry: false,
+				},
+			},
+			{
+				check: "scope-cut",
+				refusals: [
+					{
+						template:
+							"budget scope-cut: Execute attempt for node {nodeId} is refused; node {nodeId} was cut from scope by budget decision {decisionId}; a cut node does not re-enter this loop",
+						probe: {
+							inputSource: "budget",
+							check: "scope-cut",
+							nodeId: "node-a",
+							decisionId: "ov-9",
+						},
+						probeReason:
+							"budget scope-cut: Execute attempt for node node-a is refused; node node-a was cut from scope by budget decision ov-9; a cut node does not re-enter this loop",
+					},
+				],
+			},
+		],
+	},
 ];
 
 /** One guard as published in the artefact (probes stripped; templates and scope kept). */

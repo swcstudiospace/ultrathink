@@ -3,6 +3,7 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+	budgetGate,
 	evaluatePrecondition,
 	htilSla,
 	planGate,
@@ -36,8 +37,9 @@ function allQuorumReasons(decision: OverrideDecision, now?: string): string[] {
 }
 
 describe("precondition registry (E5)", () => {
-	test("registry carries the five named entries with their input sources", () => {
+	test("registry carries the six named entries with their input sources", () => {
 		expect(Object.keys(PRECONDITION_REGISTRY).sort()).toEqual([
+			"budget-gate",
 			"htil-sla",
 			"plan-gate",
 			"quorum",
@@ -53,6 +55,7 @@ describe("precondition registry (E5)", () => {
 			"htil-sla": "htil",
 			quorum: "override",
 			"workbook-complete": "workbook",
+			"budget-gate": "budget",
 		});
 	});
 
@@ -269,6 +272,48 @@ describe("precondition registry (E5)", () => {
 	});
 });
 
+describe("budget-gate (UT-9)", () => {
+	test("blocked refuses with the loop's budget-block prose while the entry is open, passes once it is not", () => {
+		expect(
+			budgetGate.evaluate({
+				inputSource: "budget",
+				check: "blocked",
+				nodeId: "node-a",
+				entryId: "budget:node-a",
+				openEntry: true,
+			}),
+		).toEqual({
+			ok: false,
+			reason:
+				"budget block: Execute attempt for node node-a is blocked by open HTIL entry budget:node-a (budget block100 for node node-a); resolve budget:node-a to unblock Execute",
+		});
+		expect(
+			budgetGate.evaluate({
+				inputSource: "budget",
+				check: "blocked",
+				nodeId: "node-a",
+				entryId: "budget:node-a",
+				openEntry: false,
+			}),
+		).toEqual({ ok: true });
+	});
+
+	test("scope-cut always refuses: a cut node does not re-enter the loop", () => {
+		expect(
+			budgetGate.evaluate({
+				inputSource: "budget",
+				check: "scope-cut",
+				nodeId: "node-a",
+				decisionId: "decision-1",
+			}),
+		).toEqual({
+			ok: false,
+			reason:
+				"budget scope-cut: Execute attempt for node node-a is refused; node node-a was cut from scope by budget decision decision-1; a cut node does not re-enter this loop",
+		});
+	});
+});
+
 describe("precondition evaluation is deterministic (property)", () => {
 	/** A fixed battery covering each entry's pass and failing branches. */
 	const battery: readonly PreconditionContext[] = [
@@ -296,6 +341,21 @@ describe("precondition evaluation is deterministic (property)", () => {
 		{ inputSource: "override", decision: { ...DECISION, quorumRequired: 2 }, now: NOW },
 		{ inputSource: "workbook", workbookDigest: "wb", incompleteStepIds: [] },
 		{ inputSource: "workbook", workbookDigest: "wb", incompleteStepIds: ["step-1"] },
+		{
+			inputSource: "budget",
+			check: "blocked",
+			nodeId: "node-a",
+			entryId: "budget:node-a",
+			openEntry: true,
+		},
+		{
+			inputSource: "budget",
+			check: "blocked",
+			nodeId: "node-a",
+			entryId: "budget:node-a",
+			openEntry: false,
+		},
+		{ inputSource: "budget", check: "scope-cut", nodeId: "node-a", decisionId: "decision-1" },
 	];
 
 	test("the same context always evaluates to the same outcome", () => {
@@ -319,7 +379,9 @@ describe("precondition evaluation is deterministic (property)", () => {
 							? htilSla.evaluate(ctx)
 							: ctx.inputSource === "override"
 								? quorum.evaluate(ctx)
-								: workbookComplete.evaluate(ctx);
+								: ctx.inputSource === "budget"
+									? budgetGate.evaluate(ctx)
+									: workbookComplete.evaluate(ctx);
 			expect(dispatched).toEqual(direct);
 		}
 	});

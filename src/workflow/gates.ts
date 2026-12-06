@@ -33,6 +33,7 @@ export const TEST_BEHAVIOUR_NOT_IMPLEMENTATION = "test-behaviour-not-implementat
 /** Stable refusal codes carried alongside refusal prose on every gate outcome. */
 export type RefusalCode =
 	| "BUDGET_BLOCKED"
+	| "BUDGET_SCOPE_CUT"
 	| "MISSING_VERIFICATION_COMMAND"
 	| "BLANK_VERIFICATION_COMMAND"
 	| "MISSING_TEST_RUN_ID"
@@ -60,6 +61,7 @@ export interface CodedRefusal {
  * generic `GATE_REFUSED`, never a copy of the prose itself.
  */
 export function refusalCodeForMessage(message: string): RefusalCode {
+	if (message.includes("budget") && message.includes("scope-cut")) return "BUDGET_SCOPE_CUT";
 	if (message.includes("budget") && message.includes("block")) return "BUDGET_BLOCKED";
 	if (message === "runtime is not connected") return "RUNTIME_NOT_CONNECTED";
 	if (message.endsWith("is not the next phase")) return "PHASE_NOT_NEXT";

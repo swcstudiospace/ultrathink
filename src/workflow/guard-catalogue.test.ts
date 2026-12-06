@@ -25,6 +25,7 @@ describe("guard catalogue (UT-1, F1)", () => {
 			"htil-sla",
 			"quorum",
 			"workbook-complete",
+			"budget-gate",
 		]);
 		expect(catalogue.digest).toMatch(/^[0-9a-f]{64}$/);
 	});
@@ -45,10 +46,16 @@ describe("guard catalogue (UT-1, F1)", () => {
 			"open-htil",
 		]);
 		expect(ship?.checks.find((check) => check.check === "open-htil")?.passable).toBe(false);
+		// UT-9: the budget gate joins the catalogue; its scope-cut check is
+		// refusal-only (its pass is the absence of a recorded cut).
+		const budget = catalogue.guards.find((guard) => guard.name === "budget-gate");
+		expect(budget?.checks.map((check) => check.check)).toEqual(["blocked", "scope-cut"]);
+		expect(budget?.checks.find((check) => check.check === "blocked")?.passable).toBe(true);
+		expect(budget?.checks.find((check) => check.check === "scope-cut")?.passable).toBe(false);
 		const refusalCount = catalogue.guards.reduce(
 			(total, guard) => total + guard.checks.reduce((sum, check) => sum + check.refusals.length, 0),
 			0,
 		);
-		expect(refusalCount).toBe(17);
+		expect(refusalCount).toBe(19);
 	});
 });

@@ -133,7 +133,28 @@
 					"passable": true
 				}
 			]
+		},
+		{
+			"name": "budget-gate",
+			"inputSource": "budget",
+			"scope": "attemptPhase: Execute attempts, per node",
+			"checks": [
+				{
+					"check": "blocked",
+					"refusals": [
+						"budget block: Execute attempt for node {nodeId} is blocked by open HTIL entry {entryId} (budget block100 for node {nodeId}); resolve {entryId} to unblock Execute"
+					],
+					"passable": true
+				},
+				{
+					"check": "scope-cut",
+					"refusals": [
+						"budget scope-cut: Execute attempt for node {nodeId} is refused; node {nodeId} was cut from scope by budget decision {decisionId}; a cut node does not re-enter this loop"
+					],
+					"passable": false
+				}
+			]
 		}
 	],
-	"digest": "a89ba67983c1887cc98eb2dc4cf3e1fae5759a7ca92d32459bc0515c3f2da1e1"
+	"digest": "b0604fbfb1a04eef20b569250a29f470ce0515733a7d81deddfb74733cf61db0"
 }
