@@ -94,7 +94,7 @@ describe("embed", () => {
 		expect(resolveEmbedConfig({ [EMBED_URL_ENV]: URL })).toEqual({ url: URL });
 	});
 
-	test("a batch posts model and inputs and returns vectors with the server model", async () => {
+	test("a batch posts model and input and returns vectors with the server model", async () => {
 		const seen = seenBox();
 		const client = createEmbedClient(
 			{ url: URL, model: "m" },
@@ -122,7 +122,7 @@ describe("embed", () => {
 			"Content-Type": "application/json",
 			Accept: "application/json",
 		});
-		expect(JSON.parse(seen.bodies[0] ?? "{}")).toEqual({ model: "m", inputs: ["a", "b"] });
+		expect(JSON.parse(seen.bodies[0] ?? "{}")).toEqual({ model: "m", input: ["a", "b"] });
 	});
 
 	test("an unset model is omitted and the server default applies", async () => {
@@ -132,7 +132,7 @@ describe("embed", () => {
 			{ fetch: fakeEmbed([jsonResponse([[0.5]], "server-default")], seen) },
 		);
 		const result = await client.embedBatch(["a"]);
-		expect(JSON.parse(seen.bodies[0] ?? "{}")).toEqual({ inputs: ["a"] });
+		expect(JSON.parse(seen.bodies[0] ?? "{}")).toEqual({ input: ["a"] });
 		expect(result.model).toBe("server-default");
 	});
 

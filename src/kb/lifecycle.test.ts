@@ -241,7 +241,7 @@ describe("syncKb", () => {
 		});
 		expect(urls[0]).toBe("http://localhost:5265/api/v1/wiki/acme/widgets/catalog");
 		expect(urls).toContain("http://localhost:5265/api/v1/wiki/acme/widgets/doc/guide/setup");
-		expect(existsSync(`${dir}.lock`)).toBe(false);
+		expect(existsSync(join(dir, ".sync.lock"))).toBe(false);
 		expect(computeStatus(dir, { branch: "main", headSha: SHA })).toBe("fresh");
 	});
 
@@ -324,7 +324,7 @@ describe("syncKb", () => {
 		});
 		expect(snapshot(dir)).toEqual(before);
 		expect(readState(dir)?.headSha).toBe(SHA);
-		expect(existsSync(`${dir}.lock`)).toBe(false);
+		expect(existsSync(join(dir, ".sync.lock"))).toBe(false);
 		expect(readdirSync(join(dir, "..")).filter((name) => name.includes(".tmp-"))).toEqual([]);
 	});
 
@@ -342,15 +342,15 @@ describe("syncKb", () => {
 	test("a held lock rejects naming the holder and writes nothing", async () => {
 		const dir = tmpKbDir();
 		mkdirSync(join(dir, ".."), { recursive: true });
-		writeFileSync(`${dir}.lock`, "pid=9999 startedAt=2026-12-05T00:00:00.000Z\n");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, ".sync.lock"), "pid=9999 startedAt=2026-12-05T00:00:00.000Z\n");
 		const promise = syncKb(syncDeps(dir, fakeFetch().fetch));
 		await expect(promise).rejects.toBeInstanceOf(KbLockError);
 		await promise.catch((error: unknown) => {
 			if (error instanceof Error) expect(error.message).toContain("9999");
 		});
-		expect(existsSync(dir)).toBe(false);
-		// The other holder's lock is left in place.
-		expect(existsSync(`${dir}.lock`)).toBe(true);
+		// Nothing added: the dir holds only the other holder's lock, left in place.
+		expect(readdirSync(dir).sort()).toEqual([".sync.lock"]);
 	});
 
 	test("a traversal path in the catalog fails without touching the existing dir", async () => {
@@ -514,7 +514,7 @@ describe("index provenance (phase 184)", () => {
 		).rejects.toBeInstanceOf(KbFetchError);
 		expect(readState(dir)).toEqual(before);
 		expect(readState(dir)?.embedModel).toBe("mini-1");
-		expect(existsSync(`${dir}.lock`)).toBe(false);
+		expect(existsSync(join(dir, ".sync.lock"))).toBe(false);
 		expect(readdirSync(join(dir, "..")).filter((name) => name.includes(".tmp-"))).toEqual([]);
 	});
 
