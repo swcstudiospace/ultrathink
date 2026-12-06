@@ -232,17 +232,21 @@ snapshot_tree() {
 	# VACUUM INTO for consistency; the GitHub App PEM and webhook secret never enter a snapshot -
 	# they live only in the offline custody copy (docs/ops/runbook-review-app.md).
 	if [ -d "$REVIEW_STATE_DIR" ]; then
-		mkdir -- "$TMP_TREE/review"
-		if [ -n "$newest" ] && [ -d "$TREE_DIR/$newest/review" ]; then
-			review_link_args=("--link-dest=$TREE_DIR/$newest/review")
-		fi
-		rsync -a -r --chmod=F600 ${review_link_args[@]+"${review_link_args[@]}"} \
-			--exclude 'review.sqlite*' --exclude 'github-app.pem' --exclude 'github-app-webhook-secret' \
-			-- "$REVIEW_STATE_DIR/" "$TMP_TREE/review/" ||
-			die "review tree copy failed; the database snapshot is kept"
-		if [ -f "$REVIEW_STATE_DIR/review.sqlite" ]; then
-			dr_bun copy "$REVIEW_STATE_DIR/review.sqlite" "$TMP_TREE/review/review.sqlite" ||
-				die "review database copy failed; the database snapshot is kept"
+		if [ -r "$REVIEW_STATE_DIR" ] && [ -x "$REVIEW_STATE_DIR" ]; then
+			mkdir -- "$TMP_TREE/review"
+			if [ -n "$newest" ] && [ -d "$TREE_DIR/$newest/review" ]; then
+				review_link_args=("--link-dest=$TREE_DIR/$newest/review")
+			fi
+			rsync -a -r --chmod=F600 ${review_link_args[@]+"${review_link_args[@]}"} \
+				--exclude 'review.sqlite*' --exclude 'github-app.pem' --exclude 'github-app-webhook-secret' \
+				-- "$REVIEW_STATE_DIR/" "$TMP_TREE/review/" ||
+				die "review tree copy failed; the database snapshot is kept"
+			if [ -f "$REVIEW_STATE_DIR/review.sqlite" ]; then
+				dr_bun copy "$REVIEW_STATE_DIR/review.sqlite" "$TMP_TREE/review/review.sqlite" ||
+					die "review database copy failed; the database snapshot is kept"
+			fi
+		else
+			warn "review state dir $REVIEW_STATE_DIR is not readable; skipping review staging, the main snapshot continues"
 		fi
 	fi
 	mv -- "$TMP_TREE" "$TREE_DIR/$NAME"
