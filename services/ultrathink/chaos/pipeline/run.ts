@@ -334,7 +334,9 @@ export async function runPipeline(scenario: Scenario, deps: PipelineDeps): Promi
 			...(scenario.resourceSlackMiB === undefined
 				? {}
 				: { resourceSlackMiB: scenario.resourceSlackMiB }),
-			maxInflight: scenario.prompts.concurrency * (config.claudeConcurrency ?? 3),
+			maxInflight:
+				scenario.prompts.concurrency *
+				(config.claudeConcurrency ?? defaultConfig().claude.concurrency),
 			...(real ? { real } : {}),
 		});
 		if (achieved !== undefined) {

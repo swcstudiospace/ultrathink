@@ -624,7 +624,7 @@ describe("runControl", () => {
 			const lines = await statusLines({ host: "claude-code" });
 			expect(lines.some((line) => line.startsWith("Model:"))).toBe(false);
 			expect(lines).toContain("Engine: claude:claude-haiku-5-5");
-			expect(lines).toContain("Engine request: auto (config) · concurrency 3");
+			expect(lines).toContain("Engine request: auto (config) · concurrency 5");
 			expect(lines.some((line) => line.startsWith("Last planned resolution:"))).toBe(false);
 		});
 
@@ -708,7 +708,7 @@ describe("runControl", () => {
 		test("standalone Omp status says the live model is not observed, never a guessed follows-session-model Claude line", async () => {
 			const lines = await statusLines({ host: "omp" });
 			expect(lines).toContain("Engine: omp-native:auto (live model not observed)");
-			expect(lines).toContain("Engine request: auto (config) · concurrency 3");
+			expect(lines).toContain("Engine request: auto (config) · concurrency 5");
 			expect(lines.join("\n")).not.toContain("follows session model");
 		});
 
@@ -736,7 +736,7 @@ describe("runControl", () => {
 			// The live record was observed for `auto`; it is not the named engine's selection.
 			const named = await statusLines({ host: "omp", modelResolution: detected });
 			expect(named).toContain("Engine: claude:claude-haiku-5-5");
-			expect(named).toContain("Engine request: claude (control, native opt-out) · concurrency 3");
+			expect(named).toContain("Engine request: claude (control, native opt-out) · concurrency 5");
 			expect(await runControl(["grok", "status"], { ...io, host: "omp" })).toStartWith(
 				"Engine: claude:claude-haiku-5-5\nClaude: ",
 			);

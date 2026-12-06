@@ -123,18 +123,19 @@ describe("runThink", () => {
 			...seams,
 			complete: async (system) => {
 				n++;
-				if (n === 1) throw new Error("boom");
+				if (n <= 2) throw new Error("boom");
 				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				return fillXml(`c${n}`);
 			},
 		});
-		expect(n).toBe(1 + FALLBACK_GRAPH.nodes.length * 6);
+		// 1 failed graph call + 1 retry (unclassified failure, no provider report) + 6 trees x 6.
+		expect(n).toBe(2 + FALLBACK_GRAPH.nodes.length * 6);
 		expect(result.graph.nodes).toHaveLength(6);
 		expect(result.graph.nodes.map((node) => node.id)).toEqual(
 			FALLBACK_GRAPH.nodes.map((node) => node.id),
 		);
 		expect(result.graph.nodes.every((node) => Boolean(node.conclusion))).toBe(true);
-		expect(result.graph.nodes[0]?.conclusion).toBe("c3");
+		expect(result.graph.nodes[0]?.conclusion).toBe("c4");
 		expect(result.partial).toBe(true);
 	});
 
@@ -491,18 +492,43 @@ describe("runThink resilience", () => {
 		});
 		expect(failing.degraded.graph).toBe(true);
 		expect(failing.degraded.graphFailure).toContain("rate limited");
+		let graphCalls = 0;
 		const unparseable = await runThink({
 			uplift,
 			...seams,
-			complete: async (system, user) =>
-				system === TOT_SELECTOR_SYSTEM_PROMPT
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) graphCalls++;
+				return system === TOT_SELECTOR_SYSTEM_PROMPT
 					? SELECTOR_REPLY
 					: user.includes("current_node")
 						? fillXml("c")
-						: "not json at all",
+						: "not json at all";
+			},
 		});
+		// One retry on the content failure, then the boilerplate fallback graph.
+		expect(graphCalls).toBe(2);
 		expect(unparseable.degraded.graph).toBe(true);
 		expect(unparseable.degraded.graphFailure).toBeUndefined();
+	});
+
+	test("a malformed graph reply retries once and a good second reply plans without fallback", async () => {
+		let graphCalls = 0;
+		const result = await runThink({
+			uplift,
+			...seams,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) {
+					graphCalls++;
+					return graphCalls === 1 ? "not json at all" : graphJson(6);
+				}
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		expect(graphCalls).toBe(2);
+		expect(result.source).toBe("llm");
+		expect(result.partial).toBe(false);
+		expect(result.graph.nodes).toHaveLength(6);
 	});
 
 	test("a graph call that failed with a provider report skips every node fill: no fill is requested and each node is marked failed", async () => {
@@ -1187,7 +1213,7 @@ describe("runThink per-node ToT", () => {
 		expect(result.degraded).toEqual({ graph: false, fills: [] });
 	});
 
-	test("a selector that never returns a selection degrades the node after the fill retries", async () => {
+	test("a selector that never returns a selection falls back to the evidence branch after the fill retries", async () => {
 		let selectorCalls = 0;
 		const result = await runThink({
 			uplift,
@@ -1201,13 +1227,15 @@ describe("runThink per-node ToT", () => {
 				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
 			},
 		});
-		expect(result.degraded.fills).toEqual(["n1", "n2", "n3", "n4", "n5", "n6"]);
-		// One selector call per fill attempt: 1 + 2 retries for each of the 6 nodes; nothing filled, so no repair.
+		expect(result.degraded.fills).toEqual([]);
+		// One selector call per fill attempt: 1 + 2 retries for each of the 6 nodes; then the fallback
+		// picks the highest-priority surviving lens (evidence, the fifth branch) instead of degrading.
 		expect(selectorCalls).toBe(18);
 		for (const node of result.graph.nodes) {
-			expect(node.degraded).toBe(true);
-			expect(node.branches).toBeUndefined();
-			expect(node.selectedBranch).toBeUndefined();
+			expect(node.degraded).toBeUndefined();
+			expect(node.branches).toHaveLength(5);
+			expect(node.selectedBranch).toBe(4);
+			expect(node.conclusion).toContain("evidence");
 		}
 	});
 

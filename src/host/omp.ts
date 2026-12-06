@@ -1314,8 +1314,8 @@ export function createNativeEnginePlanner(
 		const flightDeps: NativeEngineDeps = {
 			...native,
 			maxConcurrency: Math.min(
-				native.maxConcurrency ?? (request.config?.claude.concurrency || 3),
-				3,
+				native.maxConcurrency ?? (request.config?.claude.concurrency || TOT_BRANCHES),
+				TOT_BRANCHES,
 			),
 			...(request.isCurrent ? { isCurrent: request.isCurrent } : {}),
 			// The configured ceiling reaches every native stage of the flight; a dependency value (tests) still wins.

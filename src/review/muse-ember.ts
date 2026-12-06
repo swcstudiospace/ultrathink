@@ -408,9 +408,18 @@ export function emberReviewNonce(): string {
 	return randomBytes(16).toString("hex");
 }
 
-/** Shared transport: fence the diff, call the completer, parse strictly with the caller's parser. */
+/**
+ * Shared transport: fence the diff, call the completer, parse strictly with the caller's parser.
+ * Only a transport failure retries (bounded: 1 initial + transportRetries attempts); an empty or
+ * oversize diff and a rejected reply are deterministic and throw at once.
+ */
 async function runEmberCall<T>(
-	input: EmberReviewInput & { completer: MuseCompleter; model?: string; nonce?: string },
+	input: EmberReviewInput & {
+		completer: MuseCompleter;
+		model?: string;
+		nonce?: string;
+		transportRetries?: number;
+	},
 	system: string,
 	parse: (
 		raw: string,
@@ -426,12 +435,21 @@ async function runEmberCall<T>(
 	}
 	const model = input.model?.trim() || EMBER_REVIEW_MODEL;
 	const nonce = input.nonce ?? emberReviewNonce();
-	let reply: string;
-	try {
-		reply = await input.completer(system, buildEmberUserPrompt(input, nonce));
-	} catch (error) {
+	const retries = Math.max(0, Math.floor(input.transportRetries ?? 2));
+	let reply: string | undefined;
+	let lastError: unknown;
+	for (let attempt = 0; attempt <= retries; attempt++) {
+		try {
+			reply = await input.completer(system, buildEmberUserPrompt(input, nonce));
+			lastError = undefined;
+			break;
+		} catch (error) {
+			lastError = error;
+		}
+	}
+	if (reply === undefined) {
 		throw new EmberReviewError(
-			`ember review transport failed: ${error instanceof Error ? error.message : String(error)}`,
+			`ember review transport failed: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
 		);
 	}
 	const parsed = parse(reply, { headSha: input.headSha, model });
@@ -448,6 +466,7 @@ export async function runEmberReview(
 		completer: MuseCompleter;
 		model?: string;
 		nonce?: string;
+		transportRetries?: number;
 	},
 ): Promise<EmberReviewOutput> {
 	return runEmberCall(input, buildEmberSystemPrompt(), parseEmberReview);
@@ -463,6 +482,7 @@ export async function runEmberReviewV2(
 		completer: MuseCompleter;
 		model?: string;
 		nonce?: string;
+		transportRetries?: number;
 	},
 ): Promise<EmberReviewOutputV2> {
 	return runEmberCall(input, buildEmberSystemPromptV2(), parseEmberReviewV2);

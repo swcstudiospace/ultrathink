@@ -22,15 +22,17 @@ const INPUT = { headSha: "abc123", model: "muse-spark-1.3-contributor" };
 const DIFF = "diff --git a/src/x.ts b/src/x.ts\n+const x = 1;\n";
 
 /** An echo-style fake completer: the canned reply with no binary, capturing its calls. */
-function fakeCompleter(reply: string | Error): {
+function fakeCompleter(reply: string | Error | Array<string | Error>): {
 	completer: MuseCompleter;
 	calls: { system: string; user: string }[];
 } {
+	const queue = Array.isArray(reply) ? [...reply] : [reply];
 	const calls: { system: string; user: string }[] = [];
 	const completer: MuseCompleter = async (system, user) => {
 		calls.push({ system, user });
-		if (reply instanceof Error) throw reply;
-		return reply;
+		const next = queue.length > 1 ? queue.shift()! : queue[0]!;
+		if (next instanceof Error) throw next;
+		return next;
 	};
 	return { completer, calls };
 }
@@ -222,11 +224,28 @@ describe("runEmberReview", () => {
 		);
 	});
 
-	test("a transport failure throws a tagged error", async () => {
-		const { completer } = fakeCompleter(new Error("muse exited 1"));
+	test("a transport failure retries twice then throws a tagged error", async () => {
+		const { completer, calls } = fakeCompleter(new Error("muse exited 1"));
 		await expect(runEmberReview({ diff: DIFF, headSha: "abc123", completer })).rejects.toThrow(
 			"ember review transport failed",
 		);
+		// 1 initial + 2 retries, then the tagged error.
+		expect(calls).toHaveLength(3);
+	});
+
+	test("a transient transport failure recovers on retry", async () => {
+		const { completer, calls } = fakeCompleter([new Error("muse exited 1"), good]);
+		const output = await runEmberReview({ diff: DIFF, headSha: "abc123", completer });
+		expect(output.score).toBe(4);
+		expect(calls).toHaveLength(2);
+	});
+
+	test("transportRetries: 0 disables the retry", async () => {
+		const { completer, calls } = fakeCompleter(new Error("muse exited 1"));
+		await expect(
+			runEmberReview({ diff: DIFF, headSha: "abc123", completer, transportRetries: 0 }),
+		).rejects.toThrow("ember review transport failed");
+		expect(calls).toHaveLength(1);
 	});
 
 	test("an oversize diff (>512 KiB) throws before the completer runs", async () => {
