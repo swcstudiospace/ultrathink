@@ -236,8 +236,7 @@ export const COMMAND_OVERLAY: Readonly<Record<string, OverlayEntry>> = {
 	},
 	realm: {
 		state: "passthrough",
-		summary:
-			"shows Realm sandbox state, or attaches/detaches this workspace: run the realm CLI with the shell tool and reply with its output only",
+		summary: "shows Realm sandbox state, or attaches/detaches this workspace",
 		tools: [],
 		arguments: [],
 	},
