@@ -18,7 +18,7 @@ import {
 	type RecallSettings,
 } from "./recall/config.ts";
 import { DEFAULT_TEACH_CONFIG, type TeachConfig } from "./teach/types.ts";
-import { MAX_NODES, MIN_NODES, type ThinkConfig } from "./think/types.ts";
+import { MAX_NODES, MIN_NODES, TOT_BRANCHES, type ThinkConfig } from "./think/types.ts";
 import type { HostId } from "./host/types.ts";
 import { type LegacyRoute, ROUTE_DEFAULT_MODELS } from "./route-defaults.ts";
 import { readJson } from "./shared.ts";
@@ -61,7 +61,7 @@ export interface ClaudeConfig {
 	callTimeoutMs: number;
 	/** Whole-hook budget in ms. 0 = run until the host hook timeout; capped at `MAX_TIMER_MS`. */
 	budgetMs: number;
-	/** Parallel node-detail fills per dependency level. */
+	/** Parallel node-detail fills per dependency level. At least the per-node branch fan-out (TOT_BRANCHES) so one tree never queues behind itself. */
 	concurrency: number;
 	/** Print a one-line summary to the user after each uplift. */
 	echo: boolean;
@@ -76,7 +76,7 @@ const DEFAULT_CLAUDE_CONFIG: ClaudeConfig = {
 	settingSources: "",
 	callTimeoutMs: 300_000,
 	budgetMs: 900_000,
-	concurrency: 3,
+	concurrency: TOT_BRANCHES,
 	echo: true,
 };
 

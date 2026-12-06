@@ -339,10 +339,10 @@ function budgets(outcome: PromptOutcome, options: JudgeOptions): Record<string, 
 	const nodes = outcome.record?.graph?.nodes.length ?? options.maxNodes ?? 8;
 	// Attempts per node: one attempt plus fillRetries retries, plus the single repair attempt of the
 	// dependency-ordered pass. Each attempt is a depth-1 tree: up to TOT_BRANCHES branch calls plus one
-	// selector call.
+	// selector call. The graph call gets one retry on a content failure, so its budget admits two.
 	const fill =
 		nodes * ((options.fillRetries ?? DEFAULT_FILL_RETRIES) + 2) * (TOT_BRANCHES + 1) * per;
-	return { uplift: per, graph: per, fill, clarify: 2 * per };
+	return { uplift: per, graph: 2 * per, fill, clarify: 2 * per };
 }
 
 function callsOf(outcome: PromptOutcome, options: JudgeOptions): string[] {

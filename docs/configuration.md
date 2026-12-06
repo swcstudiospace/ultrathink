@@ -112,7 +112,7 @@ The Claude engine runs the `claude` CLI headless. It uses your Claude plan login
 | `settingSources` | string | `""` | Passed as `--setting-sources` to the planning calls. `""` loads none, which is fastest and keeps other hooks out of the child calls. |
 | `callTimeoutMs` | number, >= 0 | `0` | Timeout for one call. `0` (the default) means no timer: a call runs until it answers or the flight is cancelled. A positive value bounds each Claude CLI call and each native Omp call; a timed-out native call fails its attempt and the flight goes on. A project file can only shorten it. |
 | `budgetMs` | number, >= 0 | `0` | Budget for the whole planning pass. `0` (the default) means run until the host's hook timeout. A positive value bounds the pass: an Omp flight is bounded by it too, and delivers the plan built so far. A project file can only shorten it. |
-| `concurrency` | number, > 0 | `3` | Node fills that run in parallel within one dependency level. Rounded down, at least 1. |
+| `concurrency` | number, > 0 | `5` | Node fills that run in parallel within one dependency level. Rounded down, at least 1. At least the per-node branch fan-out (5) so one tree never queues behind itself. |
 | `echo` | boolean | `true` | Show a one-line summary to the user after each plan. |
 
 `claude.auth: "plan"` is the default because the `claude` CLI ranks credentials as: cloud provider, then `ANTHROPIC_AUTH_TOKEN`, then `ANTHROPIC_API_KEY` (always used in `-p` mode), then `apiKeyHelper`, then `CLAUDE_CODE_OAUTH_TOKEN`, then your `/login` subscription. An exported `ANTHROPIC_API_KEY` therefore always wins over your plan login in `claude -p`; when that key has no credit, every call fails with `Credit balance is too low`. With `auth: "plan"` the key never reaches the child, so the call runs on your plan and counts against its usage limits (the 5-hour session and weekly limits). Max and Team monthly API credits do not cover plan-login `claude -p`. For a headless machine, run `claude setup-token` and export `CLAUDE_CODE_OAUTH_TOKEN`; the plan mode keeps it. This applies to every `claude` CLI call: the planner, the Teachable Moments lesson distiller and the ship judge. Other tools on the machine, including an interactive `claude`, still use `ANTHROPIC_API_KEY` if it is exported. Set `auth: "api-key"` only if you really bill planning to an API key.
@@ -504,7 +504,7 @@ All keys are optional; write only the ones you change. This file shows every key
     "settingSources": "",
     "callTimeoutMs": 300000,
     "budgetMs": 900000,
-    "concurrency": 3,
+    "concurrency": 5,
     "echo": true
   },
   "grok": {

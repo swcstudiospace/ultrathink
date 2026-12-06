@@ -131,6 +131,23 @@ class FillRejectedError extends Error {
 	}
 }
 
+/** Lens priority when the selector reply is unusable after retries: evidence first, contrarian last. */
+const SELECTOR_FALLBACK_LENS_ORDER = ["evidence", "robust", "complete", "direct", "contrarian"];
+
+/**
+ * The selector reply was unusable after retries, but branches survived: carry them so the node
+ * falls back to the highest-priority surviving lens instead of degrading. Retries like any
+ * FillRejectedError (each attempt refreshes the surviving branches).
+ */
+class SelectorFailedError extends FillRejectedError {
+	readonly branches: BranchFill[];
+	constructor(branches: BranchFill[]) {
+		super();
+		this.name = "SelectorFailedError";
+		this.branches = branches;
+	}
+}
+
 interface FillContext {
 	opts: RunThinkOptions;
 	policy: RetryPolicy;
@@ -292,25 +309,42 @@ async function buildGraph(
 	minNodes: number,
 	maxNodes: number,
 ): Promise<{ graph: ThoughtGraph; fallback: boolean; failure?: string; cause?: string }> {
-	try {
+	const once = async () => {
 		const raw = await opts.complete(
 			GRAPH_SYSTEM_PROMPT,
 			graphUserPayload(opts.uplift),
 			opts.signal,
 		);
 		const graph = normalizeGraph(extractJsonObject(raw), opts.uplift.original, minNodes, maxNodes);
-		const fallback = isFallbackGraph(graph);
-		return fallback ? { graph, fallback, cause: GRAPH_REPLY_UNUSABLE } : { graph, fallback };
+		// An unusable reply throws like any content failure: the shared catch retries it once, then
+		// falls back to the boilerplate graph with GRAPH_REPLY_UNUSABLE as the cause.
+		if (isFallbackGraph(graph)) throw new Error(GRAPH_REPLY_UNUSABLE);
+		return { graph, fallback: false };
+	};
+	try {
+		return await once();
 	} catch (error) {
 		if (isAbortError(error)) throw error;
 		await ensureLive(opts.signal);
-		const reason = describeCause(error);
+		// One retry when the reply (not the provider) failed: a malformed graph JSON or an
+		// unusable reply is worth a second call, but a down provider would only repeat the failure.
+		let failure = error;
+		if (!isProviderFailure(error)) {
+			try {
+				return await once();
+			} catch (retryError) {
+				if (isAbortError(retryError)) throw retryError;
+				await ensureLive(opts.signal);
+				failure = retryError;
+			}
+		}
+		const reason = describeCause(failure);
 		return {
 			graph: normalizeGraph(null, opts.uplift.original, minNodes, maxNodes),
 			fallback: true,
 			// A report means the completer judged and retried the failure itself: the provider, not the reply, failed.
 			// A reply cut off at its token limit is the reply that failed, so the node fills still run and it is a cause.
-			...(isProviderFailure(error) ? { failure: reason } : { cause: reason }),
+			...(isProviderFailure(failure) ? { failure: reason } : { cause: reason }),
 		};
 	}
 }
@@ -412,8 +446,21 @@ async function attemptFill(
 		)!;
 		throw first.reason;
 	}
-	const selectedBranch =
-		successes.length === 1 ? 0 : await attemptSelection(opts, graph, node, successes);
+	let selectedBranch: number;
+	if (successes.length === 1) {
+		selectedBranch = 0;
+	} else {
+		try {
+			selectedBranch = await attemptSelection(opts, graph, node, successes);
+		} catch (error) {
+			// A provider failure still propagates (and still retries); only an unusable selector
+			// reply carries the survivors upward so the node can fall back after retries.
+			if (error instanceof FillRejectedError && !(error instanceof SelectorFailedError)) {
+				throw new SelectorFailedError(successes);
+			}
+			throw error;
+		}
+	}
 	const selected = successes[selectedBranch]!;
 	return { ...selected.fill, branches: successes.map((branch) => branch.fill), selectedBranch };
 }
@@ -469,6 +516,29 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 	else ctx.providerFailed.add(node.id);
 }
 
+/**
+ * The selector reply stayed unusable through retries: fill the node from the highest-priority
+ * surviving lens instead of degrading it. The branches and the fallback pick stay on the node,
+ * so a surprising fill can still be audited against the candidates it beat.
+ */
+function applySelectorFallback(ctx: FillContext, node: ThoughtNode, branches: BranchFill[]): void {
+	let selectedBranch = 0;
+	let bestRank = Number.MAX_SAFE_INTEGER;
+	for (const [index, branch] of branches.entries()) {
+		const rank = SELECTOR_FALLBACK_LENS_ORDER.indexOf(branch.lens);
+		if (rank !== -1 && rank < bestRank) {
+			bestRank = rank;
+			selectedBranch = index;
+		}
+	}
+	const selected = branches[selectedBranch]!;
+	applyFill(ctx, node, {
+		...selected.fill,
+		branches: branches.map((branch) => branch.fill),
+		selectedBranch,
+	});
+}
+
 function nodeEventBase(graph: ThoughtGraph, node: ThoughtNode) {
 	return {
 		id: node.id,
@@ -497,7 +567,8 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 		const root = unwrapRetryError(error);
 		if (isAbortError(root)) throw root;
 		await ensureLive(opts.signal);
-		degradeNode(ctx, node, root);
+		if (root instanceof SelectorFailedError) applySelectorFallback(ctx, node, root.branches);
+		else degradeNode(ctx, node, root);
 	}
 	const steps = nodeStepTitles(node);
 	ctx.emit(
@@ -576,8 +647,13 @@ async function repairPass(
 		} catch (error) {
 			if (isAbortError(error)) throw error;
 			await ensureLive(opts.signal);
-			if (ctx.failed.has(node.id)) ctx.causes.set(node.id, describeCause(error));
-			continue;
+			// The repair pass is already the second chance: a selector failure here falls back at once.
+			if (error instanceof SelectorFailedError) {
+				applySelectorFallback(ctx, node, error.branches);
+			} else {
+				if (ctx.failed.has(node.id)) ctx.causes.set(node.id, describeCause(error));
+				continue;
+			}
 		}
 		repaired.push(node.id);
 		for (const child of graph.nodes) {
