@@ -692,7 +692,7 @@ export interface TransitionOptions {
 	workbookGuard?: WorkbookGuardInput;
 	/**
 	 * Ship proof in the Stack Release Train format (UT-8): when set,
-	 * `confirmShip` additionally verifies the presented closeout against its
+	 * `confirmShip` verifies the presented closeout against its
 	 * joint-root citation (registry `train-proof`). A failed inclusion or
 	 * joint verdict refuses unless the close is by a recorded override
 	 * decision; a closeout hash that does not recompute from its record
