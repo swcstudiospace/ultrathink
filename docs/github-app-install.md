@@ -12,7 +12,7 @@ nothing here needs the command line except generating the webhook secret.
   `/webhooks/github` (for example `https://hooks.example.com/webhooks/github`).
 - The subscription OAuth token the review uses in CI (kept in Actions
   secrets; a missing or invalid token fails the review closed, never silently
-  passes — see ADR-0020).
+  passes - see ADR-0020).
 
 ## 2. Register the app
 
@@ -29,7 +29,7 @@ nothing here needs the command line except generating the webhook secret.
      the host in step 4:
      `openssl rand -hex 32`
    - **Redirect on update**: leave checked (points back at the repository).
-4. Under **Permissions**, set exactly these (ADR-0020 least privilege —
+4. Under **Permissions**, set exactly these (ADR-0020 least privilege -
    the App never writes code; fix-loop commits go through the Actions
    `GITHUB_TOKEN`, not the App):
    - **Checks**: Read and write (posts the pass/fail check run on each
@@ -60,7 +60,7 @@ disagree, the registered app wins and the manifest must be updated to match.
 1. On the webhook host, store the webhook secret from step 2 so signature
    verification reads it (for example as the `GITHUB_WEBHOOK_SECRET`
    environment variable). The host must reject any delivery whose
-   `x-hub-signature-256` does not verify — fail closed.
+   `x-hub-signature-256` does not verify - fail closed.
 2. In each gated repository, add the subscription OAuth token to **Settings →
    Secrets and variables → Actions** as a secret (the name the review
    workflow expects). CI auth is fail closed: a missing, empty, invalid, or

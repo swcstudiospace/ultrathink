@@ -25,7 +25,7 @@ removal; the rest of the ship pipeline (assess, PR body, merge strategies).
 
 ## 3. Requirements (every MUST is machine-checkable)
 
-### REQ-MR-01 — Strict 0..5 integer confidence scores
+### REQ-MR-01 - Strict 0..5 integer confidence scores
 
 MUST: the review MUST emit an integer score `s` with `0 <= s <= 5`; a score of
 5 MUST carry zero comments and any score below 5 MUST carry at least one
@@ -44,7 +44,7 @@ comment, so the score always matches the findings.
   Then the result is `status: "failed"` with a short redacted error, never a
   completed score.
 
-### REQ-MR-02 — 5/5 merge bar
+### REQ-MR-02 - 5/5 merge bar
 
 MUST: the merge gate MUST require `minScore = 5` with `requireNoComments =
 true`; any completed review below 5/5 or with open comments MUST block the
@@ -59,7 +59,7 @@ merge.
   Then the merge gate returns `ok: false` with a reason naming the score or
   the open comment count, and no merge is attempted.
 
-### REQ-MR-03 — Review-fix loop capped at 10 rounds, then merge blocked
+### REQ-MR-03 - Review-fix loop capped at 10 rounds, then merge blocked
 
 MUST: the review-fix loop MUST stop after at most 10 fix rounds; when the cap
 is reached without a passing review, the ship MUST enter `blocked` and MUST NOT
@@ -76,11 +76,11 @@ merge.
   When any further fix is proposed without a new passing review
   Then no 11th round runs and the ship stays `blocked`.
 
-### REQ-MR-04 — OAuth-token auth fail-closed
+### REQ-MR-04 - OAuth-token auth fail-closed
 
 MUST: review execution MUST authenticate with the subscription OAuth token
 from Actions secrets; a missing, empty, or invalid token MUST produce an
-explicit `failed` review and block the merge — never a silent pass, a skipped
+explicit `failed` review and block the merge - never a silent pass, a skipped
 review, or a completed score.
 
 - Given CI runs with no OAuth token configured (missing or empty secret)
@@ -97,7 +97,7 @@ review, or a completed score.
   Then the gate returns `ok: false` with reason `review failed`, regardless of
   prior passing reviews on older commits.
 
-### REQ-MR-05 — Check-run verdict posting
+### REQ-MR-05 - Check-run verdict posting
 
 MUST: every terminal review outcome (completed or failed) MUST be posted as a
 check run on the reviewed head SHA carrying the verdict (score `s/5`, pass/fail
@@ -116,7 +116,7 @@ as "verdict not published".
   When merge readiness is evaluated
   Then the verdict counts as not published and the merge is not attempted.
 
-### REQ-MR-06 — App install and permission acceptance
+### REQ-MR-06 - App install and permission acceptance
 
 MUST: the module MUST ship as an installable GitHub App whose install
 acceptance requires exactly the permissions the module uses (checks: write;

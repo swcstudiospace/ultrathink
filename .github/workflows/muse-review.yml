@@ -6,8 +6,6 @@ on:
 
 permissions:
   contents: read
-  checks: write
-  pull-requests: read
 
 # A newer push to a pull request cancels its superseded run.
 concurrency:
@@ -17,8 +15,10 @@ concurrency:
 jobs:
   muse-review:
     name: Ultrathink Muse Review
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
