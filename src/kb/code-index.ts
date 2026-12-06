@@ -550,6 +550,13 @@ export interface BuildUnifiedIndexDeps {
 	now?: () => Date;
 	/** Lock-holder label, defaulting to `process.pid`. */
 	pid?: number;
+	/**
+	 * Remote docs from the fetch-only GitHub source (`./github-source.ts`,
+	 * ADR-0026): already allowlisted, filtered, and decoded. They join the
+	 * same budgets and chunk path as walked files; when absent the build is
+	 * byte-identical to a local-only build.
+	 */
+	remoteDocs?: { path: string; text: string; bytes: number }[];
 }
 
 export interface BuildUnifiedIndexResult {
@@ -605,7 +612,20 @@ export async function buildUnifiedIndex(
 		const tmpDb = `${dbPath}.tmp-${pid}`;
 		const oldDb = `${dbPath}.old`;
 		try {
-			const walked = walkRepoSource(repoRoot, Number.POSITIVE_INFINITY);
+			// Remote GitHub-source docs (ADR-0026): already allowlisted,
+			// filtered, and decoded by `./github-source.ts`. Local paths win on
+			// collision; an absent list is a local-only build.
+			const localWalked = walkRepoSource(repoRoot, Number.POSITIVE_INFINITY);
+			const localPaths = new Set(localWalked.map((file) => file.path));
+			const remoteByPath = new Map(
+				(deps.remoteDocs ?? [])
+					.filter((doc) => !localPaths.has(doc.path))
+					.map((doc) => [doc.path, doc] as const),
+			);
+			const remoteWalked: WalkedFile[] = [...remoteByPath.values()]
+				.map((doc) => ({ path: doc.path, bytes: doc.bytes }))
+				.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+			const walked: WalkedFile[] = [...localWalked, ...remoteWalked];
 			if (walked.length > budgets.maxFiles) {
 				throw new OverBudgetError(
 					"too-many-files",
@@ -631,11 +651,16 @@ export async function buildUnifiedIndex(
 			const skipped: string[] = [];
 			for (const file of walked) {
 				let text: string;
-				try {
-					text = readFileSync(join(repoRoot, ...file.path.split("/")), "utf8");
-				} catch {
-					skipped.push(file.path);
-					continue;
+				const remote = remoteByPath.get(file.path);
+				if (remote !== undefined) {
+					text = remote.text;
+				} else {
+					try {
+						text = readFileSync(join(repoRoot, ...file.path.split("/")), "utf8");
+					} catch {
+						skipped.push(file.path);
+						continue;
+					}
 				}
 				for (const chunk of chunkFile(file.path, text)) chunks.push(chunk);
 			}

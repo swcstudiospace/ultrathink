@@ -21,6 +21,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buildKbPack } from "../review/kb-context.ts";
 import { MAX_EMBER_DIFF_BYTES, runEmberReview } from "../review/muse-ember.ts";
 import {
 	MUSE_OAUTH_TOKEN_ENV,
@@ -148,11 +149,16 @@ export async function reviewWithMuse(input: {
 	}
 	if (input.completer) {
 		try {
+			// Review-time KB pack (ADR-0027): bounded untrusted evidence queried
+			// once at review start. A no-pack degrades to the diff-only review;
+			// presence or absence never changes scoring or pass/fail.
+			const pack = await buildKbPack(diff.stdout, { cwd: input.cwd, env: input.env });
 			const output = await runEmberReview({
 				diff: diff.stdout,
 				repo: input.repo,
 				base,
 				headSha: input.headSha,
+				kb: pack.pack ?? undefined,
 				completer: input.completer,
 			});
 			return {
