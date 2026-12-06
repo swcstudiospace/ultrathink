@@ -8,7 +8,7 @@ import { evaluatePrecondition, PRECONDITION_REGISTRY } from "./preconditions.ts"
 
 /**
  * The F1 guard catalogue (UT-1): the precondition registry exported as a
- * machine-readable contract artefact — the seed Substrate's registry (SB-1)
+ * machine-readable contract artefact: the seed Substrate's registry (SB-1)
  * ingests and the F3 conformance corpus pins. Declarative: every refusal is
  * specified here as a prose template PLUS a probe context, and building the
  * catalogue evaluates each probe against the live registry, so the artefact
@@ -51,7 +51,7 @@ export const GUARD_CATALOGUE_SPEC: readonly GuardSpec[] = [
 	{
 		name: "plan-gate",
 		inputSource: "plan",
-		scope: "attemptPhase — every phase attempt",
+		scope: "attemptPhase: every phase attempt",
 		checks: [
 			{
 				check: "gate",
@@ -99,7 +99,7 @@ export const GUARD_CATALOGUE_SPEC: readonly GuardSpec[] = [
 	{
 		name: "ship-confirmation",
 		inputSource: "ship",
-		scope: "confirmShip — the Ship close",
+		scope: "confirmShip: the Ship close",
 		checks: [
 			{
 				check: "after-verify",
@@ -160,7 +160,7 @@ export const GUARD_CATALOGUE_SPEC: readonly GuardSpec[] = [
 	{
 		name: "htil-sla",
 		inputSource: "htil",
-		scope: "open — recording an HTIL entry",
+		scope: "open: recording an HTIL entry",
 		checks: [
 			{
 				check: "closed-loop",
@@ -248,7 +248,7 @@ export const GUARD_CATALOGUE_SPEC: readonly GuardSpec[] = [
 	{
 		name: "quorum",
 		inputSource: "override",
-		scope: "confirmShip — the override decisions a close cites",
+		scope: "confirmShip: the override decisions a close cites",
 		checks: [
 			{
 				check: "gate",
@@ -304,7 +304,7 @@ export const GUARD_CATALOGUE_SPEC: readonly GuardSpec[] = [
 	{
 		name: "workbook-complete",
 		inputSource: "workbook",
-		scope: "attemptPhase — loop-back attempts carrying a declared workbook",
+		scope: "attemptPhase: loop-back attempts carrying a declared workbook",
 		checks: [
 			{
 				check: "gate",
@@ -354,7 +354,7 @@ export interface GuardCatalogue {
  * Builds the catalogue from the spec, validating it against the live
  * registry: the spec must name exactly the registry's guards with matching
  * input sources, every refusal probe must produce its declared prose, and
- * every pass probe must pass. Throws on the first mismatch — a catalogue
+ * every pass probe must pass. Throws on the first mismatch: a catalogue
  * that disagrees with the code is never published.
  */
 export function buildGuardCatalogue(): GuardCatalogue {

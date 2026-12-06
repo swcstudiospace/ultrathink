@@ -12,7 +12,7 @@ import type { PhaseLoopRecord } from "./phase-loop-store.ts";
  * items (open and resolved), a checkpoint, a cited override decision,
  * loop-back history and decision provenance. The only fields the v3 layer
  * may change are named: `schemaVersion` (stamped 3), `preconditionOutcomes`
- * (starts empty — v2 recorded none) and `workbookRef` (derived from the
+ * (starts empty: v2 recorded none) and `workbookRef` (derived from the
  * latest loop-back delta's digest). Everything else must survive
  * field-by-field; the loss list is asserted empty, not eyeballed.
  */

@@ -7,7 +7,7 @@
 		{
 			"name": "plan-gate",
 			"inputSource": "plan",
-			"scope": "attemptPhase — every phase attempt",
+			"scope": "attemptPhase: every phase attempt",
 			"checks": [
 				{
 					"check": "gate",
@@ -23,7 +23,7 @@
 		{
 			"name": "ship-confirmation",
 			"inputSource": "ship",
-			"scope": "confirmShip — the Ship close",
+			"scope": "confirmShip: the Ship close",
 			"checks": [
 				{
 					"check": "after-verify",
@@ -65,7 +65,7 @@
 		{
 			"name": "htil-sla",
 			"inputSource": "htil",
-			"scope": "open — recording an HTIL entry",
+			"scope": "open: recording an HTIL entry",
 			"checks": [
 				{
 					"check": "closed-loop",
@@ -108,7 +108,7 @@
 		{
 			"name": "quorum",
 			"inputSource": "override",
-			"scope": "confirmShip — the override decisions a close cites",
+			"scope": "confirmShip: the override decisions a close cites",
 			"checks": [
 				{
 					"check": "gate",
@@ -123,7 +123,7 @@
 		{
 			"name": "workbook-complete",
 			"inputSource": "workbook",
-			"scope": "attemptPhase — loop-back attempts carrying a declared workbook",
+			"scope": "attemptPhase: loop-back attempts carrying a declared workbook",
 			"checks": [
 				{
 					"check": "gate",
@@ -135,5 +135,5 @@
 			]
 		}
 	],
-	"digest": "8e64b137e2f3c6d2a7b10dbff1352d6c0833b77533d4f1ae17b6d1392e8094f6"
+	"digest": "a89ba67983c1887cc98eb2dc4cf3e1fae5759a7ca92d32459bc0515c3f2da1e1"
 }
