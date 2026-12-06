@@ -66,7 +66,7 @@ Layer order, outermost first: `host`, `workflow`, `core`. A module may depend on
 | `omp-host` | host | `src/host/omp.ts` | Primary Omp session; planner lookups; existing Uplifted Prompt section (unchanged) |
 | `omp-view` | host | `src/host/omp-render.ts`, `src/host/view.ts`, `src/host/omp-graph.ts` | Renders plan card, second full-prompt section, panel sections |
 | `panel-projection` | host | `src/recall/turn-panels.ts`, `src/recall/panel-model.ts`, `src/recall/panel-render.ts` | Maps lookups to 5 envelopes; no fetching |
-| `think-pipeline` | workflow | `src/think/pipeline.ts`, `src/think/types.ts`, `src/think/prompts.ts` | 1 graph call + per-node ToT fills (3 branches + 1 selection) + repair; density knobs |
+| `think-pipeline` | workflow | `src/think/pipeline.ts`, `src/think/types.ts`, `src/think/prompts.ts` | 1 graph call + per-node ToT fills (5 branches + 1 selection) + repair; density knobs |
 | `greptile-knowledge` | workflow | `src/greptile/knowledge.ts` | Knowledge panel source (already queried by planner) |
 | `teach-recall` | workflow | `src/teach/*` (`recallLessons`, `recallSkills`, moments) | Lessons, Skills, Teachable Moments panel sources |
 | `substrate-brief` | workflow | `src/substrate/brief.ts` (`fetchBrief`) | Substrate panel source |

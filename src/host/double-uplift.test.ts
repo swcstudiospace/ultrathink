@@ -35,7 +35,7 @@ const theme = {
 };
 const p = paint(theme);
 
-/** A 7-node Double Uplift record: 1 graph + 7 node trees (3 branches + 1 selection each) + 2 uplifts = 31. */
+/** A 7-node Double Uplift record: 1 graph + 7 node trees (5 branches + 1 selection each) + 2 uplifts = 45. */
 function record7(): SessionRecord {
 	const nodes = Array.from({ length: 7 }, (_, i) => ({
 		id: `n${i + 1}`,
@@ -65,7 +65,7 @@ describe("buildPlanView double uplift projection", () => {
 		const view = buildPlanView(record7(), 0);
 		expect(view.nodes).toHaveLength(7);
 		expect(view.promptAccounting).toBe(
-			"1 graph + 7 node trees (3 branches + 1 selection each) + 2 uplifts = 31",
+			"1 graph + 7 node trees (5 branches + 1 selection each) + 2 uplifts = 45",
 		);
 	});
 
@@ -140,9 +140,9 @@ describe("double uplift row builders", () => {
 		expect(rows).toHaveLength(1);
 	});
 
-	test("accounting row reads 1 graph + 7 node trees (3 branches + 1 selection each) + 2 uplifts = 31 (AC-56)", () => {
+	test("accounting row reads 1 graph + 7 node trees (5 branches + 1 selection each) + 2 uplifts = 45 (AC-56)", () => {
 		expect(promptAccountingRows(view, p).join("\n")).toContain(
-			"1 graph + 7 node trees (3 branches + 1 selection each) + 2 uplifts = 31",
+			"1 graph + 7 node trees (5 branches + 1 selection each) + 2 uplifts = 45",
 		);
 	});
 
@@ -175,7 +175,7 @@ describe("double uplift row builders", () => {
 			.render(100)
 			.join("\n");
 		expect(expanded).toContain(
-			"1 graph + 7 node trees (3 branches + 1 selection each) + 2 uplifts = 31",
+			"1 graph + 7 node trees (5 branches + 1 selection each) + 2 uplifts = 45",
 		);
 		expect(expanded).toContain("[final] lines:3");
 		expect(expanded).toContain(DOUBLE_UPLIFT_ORDER_LINES[0]);

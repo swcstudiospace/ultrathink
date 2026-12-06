@@ -84,7 +84,7 @@ export interface PlanView {
 	degraded?: string[];
 	/** Per-stage line counts of the Double Uplift (contract `StageMetrics`), projected from the record when the pipeline recorded them; absent on older records. */
 	stageMetrics?: { stages: Array<{ stage: string; lines: number }>; densityLossStage?: string };
-	/** Prompt accounting line `1 graph + N node trees (3 branches + 1 selection each) + 2 uplifts = 4N+3`, derived from the node count; absent when the graph has no nodes. */
+	/** Prompt accounting line `1 graph + N node trees (5 branches + 1 selection each) + 2 uplifts = 6N+3`, derived from the node count; absent when the graph has no nodes. */
 	promptAccounting?: string;
 	/** Dispatch gate state (contract `DispatchGate`), projected from the record when recorded; derived from the final prompt otherwise. */
 	dispatchGate?: { specialistsBeforeFinal: number; finalPromptLanded: boolean };

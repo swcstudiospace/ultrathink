@@ -271,11 +271,24 @@ describe("grok-bot journal driver", () => {
 			{ stage: "tot", nodeId: "n1" },
 			{ stage: "tot", nodeId: "n1" },
 			{ stage: "tot", nodeId: "n1" },
+			{ stage: "tot", nodeId: "n1" },
+			{ stage: "tot", nodeId: "n1" },
 		]);
 		expect(passes[3]).toEqual([{ stage: "tot-select", nodeId: "n1" }]);
 		// The journal engine owns the flight limiter, so a level's whole branch fan-out reaches the journal within
 		// one debounce window: sibling nodes' branch requests collect in one pass, as do their selectors.
-		expect(passes[4]?.map((p) => p.nodeId).sort()).toEqual(["n2", "n2", "n2", "n3", "n3", "n3"]);
+		expect(passes[4]?.map((p) => p.nodeId).sort()).toEqual([
+			"n2",
+			"n2",
+			"n2",
+			"n2",
+			"n2",
+			"n3",
+			"n3",
+			"n3",
+			"n3",
+			"n3",
+		]);
 		expect(passes[4]?.every((p) => p.stage === "tot")).toBe(true);
 		expect(passes[5]?.map((p) => p.nodeId).sort()).toEqual(["n2", "n3"]);
 		expect(passes[5]?.every((p) => p.stage === "tot-select")).toBe(true);
@@ -351,8 +364,8 @@ describe("grok-bot journal driver", () => {
 		});
 		expect(again.status).toBe("planned");
 		expect(again.pending).toEqual([]);
-		// Uplift + graph + 4 prompts (3 branches + 1 selection) for each of the 6 nodes replay at minimum.
-		expect(again.replayed).toBeGreaterThanOrEqual(26);
+		// Uplift + graph + 6 prompts (5 branches + 1 selection) for each of the 6 nodes replay at minimum.
+		expect(again.replayed).toBeGreaterThanOrEqual(38);
 	});
 
 	test("refuses a different original for the same session", async () => {
@@ -578,8 +591,8 @@ describe("grok-bot validators", () => {
 		expect(
 			validateBranchSelection("<selection><selected>1</selected><reason>fake</reason></selection>"),
 		).toMatchObject({ ok: true, errors: [], info: { selected: 1 } });
-		expect(validateBranchSelection("<selection><selected>3</selected></selection>").ok).toBe(true);
-		expect(validateBranchSelection("<selection><selected>4</selected></selection>").ok).toBe(false);
+		expect(validateBranchSelection("<selection><selected>5</selected></selection>").ok).toBe(true);
+		expect(validateBranchSelection("<selection><selected>6</selected></selection>").ok).toBe(false);
 		expect(validateBranchSelection("<selection><selected>0</selected></selection>").ok).toBe(false);
 		expect(validateBranchSelection("branch one, trust me").ok).toBe(false);
 	});

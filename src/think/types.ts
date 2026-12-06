@@ -14,7 +14,7 @@ export const MIN_STEPS = 5;
 export const MAX_STEPS = 8;
 
 /** Candidate branches generated per node before selection. */
-export const TOT_BRANCHES = 3;
+export const TOT_BRANCHES = 5;
 
 export type NodeKind =
 	| "understand"

@@ -198,6 +198,16 @@ const TOT_LENSES: ReadonlyArray<{ name: string; instruction: string }> = [
 		instruction:
 			"Take the most complete long-term path: prioritize completeness and durable design over short-term minimalism.",
 	},
+	{
+		name: "contrarian",
+		instruction:
+			"Steel-man the strongest objection to the emerging answer and resolve it before concluding.",
+	},
+	{
+		name: "evidence",
+		instruction:
+			"Ground every step in observable repository evidence: name the files, commands, and checks that prove it.",
+	},
 ];
 
 /** One successful branch of a node's tree: the fill plus the lens that produced it. */
