@@ -26,6 +26,7 @@ describe("guard catalogue (UT-1, F1)", () => {
 			"quorum",
 			"workbook-complete",
 			"budget-gate",
+			"train-proof",
 		]);
 		expect(catalogue.digest).toMatch(/^[0-9a-f]{64}$/);
 	});
@@ -52,10 +53,19 @@ describe("guard catalogue (UT-1, F1)", () => {
 		expect(budget?.checks.map((check) => check.check)).toEqual(["blocked", "scope-cut"]);
 		expect(budget?.checks.find((check) => check.check === "blocked")?.passable).toBe(true);
 		expect(budget?.checks.find((check) => check.check === "scope-cut")?.passable).toBe(false);
+		// UT-8: the train-proof guard joins the catalogue; all three of its
+		// checks are passable (a presented proof can verify).
+		const train = catalogue.guards.find((guard) => guard.name === "train-proof");
+		expect(train?.checks.map((check) => check.check)).toEqual([
+			"closeout-hash",
+			"inclusion",
+			"joint-verdict",
+		]);
+		expect(train?.checks.every((check) => check.passable)).toBe(true);
 		const refusalCount = catalogue.guards.reduce(
 			(total, guard) => total + guard.checks.reduce((sum, check) => sum + check.refusals.length, 0),
 			0,
 		);
-		expect(refusalCount).toBe(19);
+		expect(refusalCount).toBe(22);
 	});
 });

@@ -10,6 +10,7 @@ import {
 	PRECONDITION_REGISTRY,
 	quorum,
 	shipConfirmation,
+	trainProof,
 	workbookComplete,
 	type PreconditionContext,
 	type PreconditionOutcome,
@@ -37,13 +38,14 @@ function allQuorumReasons(decision: OverrideDecision, now?: string): string[] {
 }
 
 describe("precondition registry (E5)", () => {
-	test("registry carries the six named entries with their input sources", () => {
+	test("registry carries the seven named entries with their input sources", () => {
 		expect(Object.keys(PRECONDITION_REGISTRY).sort()).toEqual([
 			"budget-gate",
 			"htil-sla",
 			"plan-gate",
 			"quorum",
 			"ship-confirmation",
+			"train-proof",
 			"workbook-complete",
 		]);
 		const sources = Object.fromEntries(
@@ -56,6 +58,7 @@ describe("precondition registry (E5)", () => {
 			quorum: "override",
 			"workbook-complete": "workbook",
 			"budget-gate": "budget",
+			"train-proof": "train",
 		});
 	});
 
@@ -356,6 +359,39 @@ describe("precondition evaluation is deterministic (property)", () => {
 			openEntry: false,
 		},
 		{ inputSource: "budget", check: "scope-cut", nodeId: "node-a", decisionId: "decision-1" },
+		{ inputSource: "train", check: "closeout-hash", closeoutHashValid: true },
+		{ inputSource: "train", check: "closeout-hash", closeoutHashValid: false },
+		{ inputSource: "train", check: "inclusion", inclusion: "verified", overridden: false },
+		{
+			inputSource: "train",
+			check: "inclusion",
+			inclusion: "failed",
+			inclusionReason: "the path does not reach the root",
+			overridden: false,
+		},
+		{
+			inputSource: "train",
+			check: "inclusion",
+			inclusion: "failed",
+			inclusionReason: "the path does not reach the root",
+			overridden: true,
+		},
+		{
+			inputSource: "train",
+			check: "joint-verdict",
+			jointVerdictFailed: true,
+			jointRoot: "root-b",
+			verdictAt: NOW,
+			overridden: false,
+		},
+		{
+			inputSource: "train",
+			check: "joint-verdict",
+			jointVerdictFailed: false,
+			jointRoot: "root-b",
+			verdictAt: NOW,
+			overridden: false,
+		},
 	];
 
 	test("the same context always evaluates to the same outcome", () => {
@@ -381,7 +417,9 @@ describe("precondition evaluation is deterministic (property)", () => {
 								? quorum.evaluate(ctx)
 								: ctx.inputSource === "budget"
 									? budgetGate.evaluate(ctx)
-									: workbookComplete.evaluate(ctx);
+									: ctx.inputSource === "train"
+										? trainProof.evaluate(ctx)
+										: workbookComplete.evaluate(ctx);
 			expect(dispatched).toEqual(direct);
 		}
 	});
