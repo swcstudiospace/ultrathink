@@ -1,0 +1,325 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { EmbedNetworkError } from "./embed.ts";
+import type { EmbedClient } from "./embed.ts";
+import {
+	OverBudgetError,
+	buildUnifiedIndex,
+	chunkCodeFile,
+	chunkDocsFile,
+	readBuildState,
+	walkRepoSource,
+} from "./code-index.ts";
+
+const SHA = "a".repeat(40);
+const NOW = new Date("2026-12-06T00:00:00.000Z");
+
+function sha256Hex(bytes: Buffer): string {
+	return createHash("sha256").update(bytes).digest("hex");
+}
+
+interface FakeEmbed extends EmbedClient {
+	calls: string[][];
+}
+
+function fakeEmbed(model = "mini-1"): FakeEmbed {
+	const calls: string[][] = [];
+	return {
+		config: { url: "http://mini:8080/embed", model },
+		calls,
+		embedBatch: async (texts: string[]) => {
+			calls.push(texts);
+			return {
+				vectors: texts.map((text) => [text.length % 7, 1.5, -2.25, 0]),
+				model,
+				attempts: 1,
+			};
+		},
+	};
+}
+
+function failingEmbed(): EmbedClient {
+	return {
+		config: { url: "http://mini:8080/embed" },
+		embedBatch: async () => {
+			throw new EmbedNetworkError("http://mini:8080/embed", "connection refused");
+		},
+	};
+}
+
+function writeTree(root: string, files: Record<string, string>): void {
+	for (const [rel, content] of Object.entries(files)) {
+		const full = join(root, ...rel.split("/"));
+		mkdirSync(join(full, ".."), { recursive: true });
+		writeFileSync(full, content);
+	}
+}
+
+function fixtureRoot(): string {
+	const root = mkdtempSync(join(tmpdir(), "code-index-"));
+	writeTree(root, {
+		"src/app.ts": `export function alpha(): number {\n\treturn 1;\n}\n\nexport class Beta {\n\trun(): void {}\n}\n`,
+		"src/util.ts": `export const gamma = 3;\n`,
+		"docs/guide.md": `# Guide\n\nIntro line.\n\n## Install\n\nStep one.\n\n## Usage\n\nStep two.\n`,
+		"docs/adr/0001-record.md": `# ADR 0001\n\nDecision text.\n`,
+		".ultrathink/kb/notes.md": `# Notes\n\nKept knowledge.\n`,
+		"node_modules/dep/index.js": `module.exports = 1;\n`,
+		".git/config": `[core]\n`,
+		"kb/mirror.md": `# Vendored mirror\n`,
+		"package-lock.json": `{"lockfileVersion": 3}\n`,
+		"assets/logo.png": `not-really-a-png`,
+	});
+	return root;
+}
+
+function chunkRows(
+	dbPath: string,
+): { chunk_id: string; path: string; kind: string; model: string }[] {
+	const db = new Database(dbPath, { readonly: true });
+	try {
+		return db
+			.query<{ chunk_id: string; path: string; kind: string; model: string }, []>(
+				"SELECT chunk_id, path, kind, model FROM chunks ORDER BY chunk_id",
+			)
+			.all();
+	} finally {
+		db.close();
+	}
+}
+
+describe("chunkCodeFile", () => {
+	test("splits code at symbol boundaries with stable ids and spans", () => {
+		const text = `export function alpha(): number {\n\treturn 1;\n}\n\nexport class Beta {\n\trun(): void {}\n}\n`;
+		const chunks = chunkCodeFile("src/app.ts", text, 60);
+		expect(chunks.length).toBeGreaterThan(1);
+		expect(chunks[0]?.id).toBe("src/app.ts#0");
+		expect(chunks[1]?.id).toBe("src/app.ts#1");
+		expect(chunks.map((chunk) => chunk.kind)).toEqual(chunks.map(() => "code"));
+		expect(chunks[1]?.text).toContain("class Beta");
+		expect(chunks[0]?.span).toBe("1-4");
+		for (const chunk of chunks) expect(chunk.tokens).toBeGreaterThan(0);
+	});
+
+	test("an oversized block without boundaries falls back to overlapping windows", () => {
+		const line = `const blob = "${"x".repeat(300)}";`;
+		const chunks = chunkCodeFile("src/big.ts", `${line}\n`, 120);
+		expect(chunks.length).toBeGreaterThan(1);
+		for (const [n, chunk] of chunks.entries()) {
+			expect(chunk.id).toBe(`src/big.ts#${n}`);
+			expect(chunk.text.length).toBeLessThanOrEqual(120);
+			expect(chunk.text.length).toBeGreaterThan(0);
+		}
+		const [first, second] = [chunks[0]?.text ?? "", chunks[1]?.text ?? ""];
+		expect(second.slice(0, 60)).toBe(first.slice(-60));
+	});
+});
+
+describe("chunkDocsFile", () => {
+	test("docs chunk by heading sections and ADRs classify as adr", () => {
+		const chunks = chunkDocsFile(
+			"docs/guide.md",
+			`# Guide\n\nIntro.\n\n## Install\n\nOne.\n\n## Usage\n\nTwo.\n`,
+			60,
+		);
+		expect(chunks.length).toBe(3);
+		expect(chunks.map((chunk) => chunk.kind)).toEqual(["docs", "docs", "docs"]);
+		expect(chunks[1]?.text).toContain("## Install");
+		const adr = chunkDocsFile("docs/adr/0001-record.md", `# ADR\n\nText.\n`);
+		expect(adr.map((chunk) => chunk.kind)).toEqual(["adr"]);
+	});
+});
+
+describe("walkRepoSource", () => {
+	test("excludes vendored trees, lockfiles, binaries, and oversize files deterministically", () => {
+		const root = fixtureRoot();
+		const walked = walkRepoSource(root).map((file) => file.path);
+		expect(walked).toEqual([
+			".ultrathink/kb/notes.md",
+			"docs/adr/0001-record.md",
+			"docs/guide.md",
+			"src/app.ts",
+			"src/util.ts",
+		]);
+		const again = walkRepoSource(root).map((file) => file.path);
+		expect(again).toEqual(walked);
+		const capped = walkRepoSource(root, 30).map((file) => file.path);
+		expect(capped).toEqual([".ultrathink/kb/notes.md", "docs/adr/0001-record.md", "src/util.ts"]);
+	});
+});
+
+describe("buildUnifiedIndex", () => {
+	test("indexes a fixture tree with embeddings, lexical sidecar, and state", async () => {
+		const root = fixtureRoot();
+		const dbPath = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
+		const embed = fakeEmbed("mini-1");
+		const result = await buildUnifiedIndex({
+			repoRoot: root,
+			dbPath,
+			embed,
+			gitHead: SHA,
+			now: () => NOW,
+		});
+		expect(result.chunkCount).toBeGreaterThan(0);
+		expect(result.docCount).toBe(5);
+		expect(result.state).toMatchObject({
+			buildSha: SHA,
+			builtAt: "2026-12-06T00:00:00.000Z",
+			model: "mini-1",
+			source: root,
+		});
+		expect(result.state.chunkCount).toBe(result.chunkCount);
+		expect(result.state.docCount).toBe(5);
+		expect(embed.calls.flat().length).toBe(result.chunkCount);
+
+		const rows = chunkRows(dbPath);
+		expect(rows.length).toBe(result.chunkCount);
+		expect(new Set(rows.map((row) => row.path)).size).toBe(5);
+		expect(rows.map((row) => row.model)).toEqual(rows.map(() => "mini-1"));
+		const kinds = Object.fromEntries(rows.map((row) => [row.path, row.kind]));
+		expect(kinds["src/app.ts"]).toBe("code");
+		expect(kinds["docs/guide.md"]).toBe("docs");
+		expect(kinds["docs/adr/0001-record.md"]).toBe("adr");
+
+		const db = new Database(dbPath, { readonly: true });
+		try {
+			const lexical = db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM lexical").get() as {
+				n: number;
+			};
+			expect(lexical.n).toBe(result.chunkCount);
+			const terms = db.query<{ terms: string }, []>("SELECT terms FROM lexical LIMIT 1").get() as {
+				terms: string;
+			};
+			expect(terms.terms.length).toBeGreaterThan(0);
+			const blob = db
+				.query<{ embedding: Uint8Array }, []>("SELECT embedding FROM chunks LIMIT 1")
+				.get() as { embedding: Uint8Array };
+			expect(new Float64Array(blob.embedding.buffer, blob.embedding.byteOffset, 4).length).toBe(4);
+		} finally {
+			db.close();
+		}
+
+		const reread = readBuildState(dbPath);
+		expect(reread).toMatchObject({ buildSha: SHA, model: "mini-1", chunkCount: result.chunkCount });
+	});
+
+	test("too-many-files refuses naming the reason", async () => {
+		const root = fixtureRoot();
+		const dbPath = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
+		const error = await buildUnifiedIndex({
+			repoRoot: root,
+			dbPath,
+			embed: fakeEmbed(),
+			budgets: { maxFiles: 2 },
+			gitHead: SHA,
+			now: () => NOW,
+		}).then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+		expect(error).toBeInstanceOf(OverBudgetError);
+		expect((error as OverBudgetError).reason).toBe("too-many-files");
+	});
+
+	test("too-many-bytes refuses naming the reason", async () => {
+		const root = fixtureRoot();
+		const dbPath = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
+		const error = await buildUnifiedIndex({
+			repoRoot: root,
+			dbPath,
+			embed: fakeEmbed(),
+			budgets: { maxBytes: 1 },
+			gitHead: SHA,
+			now: () => NOW,
+		}).then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+		expect(error).toBeInstanceOf(OverBudgetError);
+		expect((error as OverBudgetError).reason).toBe("too-many-bytes");
+	});
+
+	test("too-many-chunks refuses naming the reason", async () => {
+		const root = fixtureRoot();
+		const dbPath = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
+		const error = await buildUnifiedIndex({
+			repoRoot: root,
+			dbPath,
+			embed: fakeEmbed(),
+			budgets: { maxChunks: 0 },
+			gitHead: SHA,
+			now: () => NOW,
+		}).then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+		expect(error).toBeInstanceOf(OverBudgetError);
+		expect((error as OverBudgetError).reason).toBe("too-many-chunks");
+	});
+
+	test("file-too-large refuses naming the path", async () => {
+		const root = fixtureRoot();
+		const dbPath = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
+		const error = await buildUnifiedIndex({
+			repoRoot: root,
+			dbPath,
+			embed: fakeEmbed(),
+			budgets: { maxFileBytes: 30 },
+			gitHead: SHA,
+			now: () => NOW,
+		}).then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+		expect(error).toBeInstanceOf(OverBudgetError);
+		expect((error as OverBudgetError).reason).toBe("file-too-large");
+		expect((error as Error).message).toContain("docs/guide.md");
+	});
+
+	test("embed failure propagates typed and leaves the prior index byte-identical", async () => {
+		const root = fixtureRoot();
+		const dir = mkdtempSync(join(tmpdir(), "code-index-db-"));
+		const dbPath = join(dir, "index.db");
+		const good = await buildUnifiedIndex({
+			repoRoot: root,
+			dbPath,
+			embed: fakeEmbed("mini-1"),
+			gitHead: SHA,
+			now: () => NOW,
+		});
+		expect(good.chunkCount).toBeGreaterThan(0);
+		const beforeDb = readFileSync(dbPath);
+		const beforeState = readFileSync(`${dbPath}.state.json`);
+
+		writeFileSync(join(root, "src", "added.ts"), "export const extra = 1;\n");
+		const error = await buildUnifiedIndex({
+			repoRoot: root,
+			dbPath,
+			embed: failingEmbed(),
+			gitHead: SHA,
+			now: () => NOW,
+		}).then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+		expect(error).toBeInstanceOf(EmbedNetworkError);
+		expect(sha256Hex(readFileSync(dbPath))).toBe(sha256Hex(beforeDb));
+		expect(sha256Hex(readFileSync(`${dbPath}.state.json`))).toBe(sha256Hex(beforeState));
+		expect(chunkRows(dbPath).length).toBe(good.chunkCount);
+	});
+
+	test("two builds over one tree produce identical chunk identity and order", async () => {
+		const root = fixtureRoot();
+		const first = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
+		const second = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
+		const opts = { repoRoot: root, gitHead: SHA, now: () => NOW, batchSize: 2 };
+		await buildUnifiedIndex({ ...opts, dbPath: first, embed: fakeEmbed("mini-1") });
+		await buildUnifiedIndex({ ...opts, dbPath: second, embed: fakeEmbed("mini-1") });
+		expect(chunkRows(first)).toEqual(chunkRows(second));
+	});
+});

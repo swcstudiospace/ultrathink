@@ -4,8 +4,11 @@
  * Panel adapters for the Teachable Moments lookups (the lessons and skills records) and the Substrate brief, each mapped
  * onto the same envelope the knowledge lookup uses (panel-model.ts). Pure: no clock, no filesystem. The lesson relevance
  * floor is the caller's parameter. A skill reaches a panel as a pointer (name, description, target), never a body; a draft
- * is shown only as an excluded row, so the panel can say that drafts exist without ever injecting one.
+ * is shown only as an excluded row, so the panel can say that drafts exist without ever injecting one. The knowledge
+ * fetcher routes `ExplicitFetchers.knowledge` through the unified lookup reader without touching its signature.
  */
+import type { KnowledgeLookup } from "../kb/knowledge-probe.ts";
+import type { KnowledgeReader } from "../kb/local-knowledge.ts";
 import type { LessonRow, LessonsLookup, SkillsLookup } from "../teach/types.ts";
 import {
 	type PanelBody,
@@ -304,4 +307,25 @@ export function substrateBriefToPanel(
 		query: input.query,
 		filters: input.filters,
 	});
+}
+
+/**
+ * Builds the `ExplicitFetchers.knowledge` fetcher over the unified lookup: one reader session per query,
+ * closed in a finally. The signature, budgets and merge order stay the caller's (explicit.ts, policy.ts):
+ * this only routes the fetch through the unified reader, so vector+lexical results flow to recall unchanged.
+ * Undefined when there is no reader, so the audit records `no_source` instead of a fetch.
+ */
+export function createKnowledgeFetcher(
+	reader: KnowledgeReader | undefined,
+	repo?: string,
+): ((query: string) => Promise<KnowledgeLookup>) | undefined {
+	if (!reader) return undefined;
+	return async (query: string) => {
+		const session = reader.start(repo ? { repo } : {});
+		try {
+			return (await session.read(query)).lookup;
+		} finally {
+			session.close();
+		}
+	};
 }

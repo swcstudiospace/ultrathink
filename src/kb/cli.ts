@@ -1,21 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * ultrathink-kb: local knowledge-base lifecycle.
- *
  *   ultrathink-kb status [--dir <path>] [--json]
- *   ultrathink-kb sync [--dir <path>] [--base-url <url>] [--repo <org/name>] [--branch <name>]
+ *   ultrathink-kb sync [--dir <path>] [--base-url <url>] [--repo <org/name>] [--branch <name>] [--daemon-notify]
  *   ultrathink-kb reconcile [--dir <path>] [--base-url <url>] [--repo <org/name>] [--branch <name>]
+ *   ultrathink-kb daemon (start [--interval-ms <ms>] [--once] | stop | status [--json]) [--dir <path>]
  *
  * `status` reports fresh/stale/missing/empty and exits 0 whatever the state (usage errors
  * exit 2). `sync` mirrors the kb catalog + docs into the local KB dir (see lifecycle.ts);
  * fetch/lock failures exit 1 with one actionable line and leave the last-known-good dir
  * untouched. `reconcile` is the post-merge hook: it syncs only on `--branch` (default
  * main) when the dir is stale/missing/empty, and skips (exit 0) everywhere else.
+ * `sync --daemon-notify` touches the daemon's kick file after a successful sync so a
+ * running daemon rebuilds on its next poll. `daemon` supervises the unified-index
+ * builder (see daemon.ts): `start` runs the single-flight loop until SIGINT/SIGTERM
+ * (`--once` runs one supervised build and exits), `stop` SIGTERMs a live holder or
+ * reclaims a stale lock, `status` reports running/parked/last-run/next-run.
  */
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { defaultRun } from "../ship/run.ts";
 import type { Run } from "../ship/types.ts";
+import {
+	Daemon,
+	DAEMON_DEFAULT_INTERVAL_MS,
+	DaemonLockError,
+	daemonStatus,
+	defaultDaemonBuild,
+	notifyDaemon,
+	stopSupervisedDaemon,
+} from "./daemon.ts";
 import {
 	computeStatus,
 	DEFAULT_KB_BASE_URL,
@@ -32,7 +45,7 @@ import {
 } from "./lifecycle.ts";
 
 const USAGE =
-	"usage: ultrathink-kb status [--dir <path>] [--json] | ultrathink-kb sync [--dir <path>] [--base-url <url>] [--repo <org/name>] [--branch <name>] | ultrathink-kb reconcile [--dir <path>] [--base-url <url>] [--repo <org/name>] [--branch <name>]";
+	"usage: ultrathink-kb status [--dir <path>] [--json] | ultrathink-kb sync [--dir <path>] [--base-url <url>] [--repo <org/name>] [--branch <name>] [--daemon-notify] | ultrathink-kb reconcile [--dir <path>] [--base-url <url>] [--repo <org/name>] [--branch <name>] | ultrathink-kb daemon (start [--interval-ms <ms>] [--once] | stop | status [--json]) [--dir <path>]";
 
 export interface KbCliDeps {
 	/** Ship-style synchronous exec for git; never throws. */
@@ -49,11 +62,15 @@ export interface KbCliDeps {
 }
 
 interface ParsedArgs {
-	command: "status" | "sync" | "reconcile";
+	command: "status" | "sync" | "reconcile" | "daemon";
+	daemonAction?: "start" | "stop" | "status";
 	dir?: string;
 	baseUrl?: string;
 	repo?: string;
 	branch?: string;
+	intervalMs?: number;
+	daemonNotify?: boolean;
+	once?: boolean;
 	json: boolean;
 }
 
@@ -65,31 +82,65 @@ const VALUE_FLAGS: Record<string, true> = {
 	"--base-url": true,
 	"--repo": true,
 	"--branch": true,
+	"--interval-ms": true,
 };
 
 function parseArgs(argv: string[]): ParseOutcome {
 	const [command, ...rest] = argv;
-	if (command !== "status" && command !== "sync" && command !== "reconcile")
+	if (command !== "status" && command !== "sync" && command !== "reconcile" && command !== "daemon")
 		return { ok: false, error: command ? `unknown command ${command}` : "missing command" };
 	const args: ParsedArgs = { command, json: false };
-	for (let i = 0; i < rest.length; i++) {
-		const arg = rest[i] as string;
+	let flags = rest;
+	if (command === "daemon") {
+		const [action, ...actionRest] = rest;
+		if (action !== "start" && action !== "stop" && action !== "status")
+			return {
+				ok: false,
+				error: action
+					? `unknown daemon action ${action}`
+					: "daemon needs an action: start|stop|status",
+			};
+		args.daemonAction = action;
+		flags = actionRest;
+	}
+	for (let i = 0; i < flags.length; i++) {
+		const arg = flags[i] as string;
 		if (arg === "--json") {
 			args.json = true;
 			continue;
 		}
+		if (arg === "--daemon-notify") {
+			args.daemonNotify = true;
+			continue;
+		}
+		if (arg === "--once") {
+			args.once = true;
+			continue;
+		}
 		if (arg in VALUE_FLAGS) {
-			const value = rest[++i];
+			const value = flags[++i];
 			if (value === undefined || value.startsWith("--"))
 				return { ok: false, error: `${arg} needs a value` };
 			if (arg === "--dir") args.dir = value;
 			else if (arg === "--base-url") args.baseUrl = value;
 			else if (arg === "--repo") args.repo = value;
-			else args.branch = value;
+			else if (arg === "--interval-ms") {
+				const intervalMs = Number(value);
+				if (!Number.isInteger(intervalMs) || intervalMs <= 0)
+					return { ok: false, error: `--interval-ms needs a positive integer of ms, got ${value}` };
+				args.intervalMs = intervalMs;
+			} else args.branch = value;
 			continue;
 		}
 		return { ok: false, error: `unknown argument ${arg}` };
 	}
+	if (args.daemonNotify === true && args.command !== "sync")
+		return { ok: false, error: "--daemon-notify only applies to sync" };
+	const daemonStart = args.command === "daemon" && args.daemonAction === "start";
+	if (args.once === true && !daemonStart)
+		return { ok: false, error: "--once only applies to `daemon start`" };
+	if (args.intervalMs !== undefined && !daemonStart)
+		return { ok: false, error: "--interval-ms only applies to `daemon start`" };
 	if (args.repo !== undefined && !REPO_PATTERN.test(args.repo))
 		return { ok: false, error: `--repo must be org/name, got ${args.repo}` };
 	if (
@@ -229,6 +280,9 @@ async function runSync(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<
 				`synced ${result.docCount} docs for ${repo}@${result.state.headSha || "unknown"} from ${baseUrl} into ${dir}\n`,
 			);
 		}
+		// Best-effort manual-kick trigger: a running daemon rebuilds on its next
+		// poll. notifyDaemon never throws, so a kick can never fail the sync.
+		if (args.daemonNotify === true) notifyDaemon(dir, deps.now);
 		return 0;
 	} catch (error) {
 		const stderr = deps.stderr ?? deps.stdout;
@@ -247,6 +301,128 @@ async function runSync(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<
 
 const defaultFetch: KbFetch = (url, init) => fetch(url, init);
 
+function formatDaemonLastRun(
+	lastRun: {
+		at: string;
+		ok: boolean;
+		buildSha: string;
+		model: string;
+		chunkCount: number;
+		docCount: number;
+		durationMs: number;
+		error?: string;
+	} | null,
+): string {
+	if (lastRun === null) return "never";
+	if (!lastRun.ok) return `fail ${lastRun.error ?? "unknown error"} at ${lastRun.at}`;
+	return (
+		`ok ${lastRun.buildSha || "unknown"} (${lastRun.model || "unknown model"}, ` +
+		`${lastRun.chunkCount} chunks, ${lastRun.docCount} docs, ${lastRun.durationMs}ms) at ${lastRun.at}`
+	);
+}
+
+async function runDaemon(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<number> {
+	const action = args.daemonAction ?? "status";
+	if (action === "status") {
+		const report = daemonStatus(dir, { now: deps.now });
+		if (args.json) {
+			deps.stdout(
+				`${JSON.stringify({
+					daemon: {
+						running: report.running,
+						holder: report.holder,
+						parked: report.parked,
+						parkedReason: report.parkedReason,
+						lastRun: report.lastRun,
+						nextRunAt: report.nextRunAt,
+						intervalMs: report.intervalMs,
+					},
+					serving: report.serving,
+					servingLine: report.servingLine,
+				})}\n`,
+			);
+			return 0;
+		}
+		const lines = [
+			`daemon: ${report.running ? "running" : "stopped"}`,
+			`holder: ${report.holder || "-"}`,
+			`parked: ${report.parked ? `yes (${report.parkedReason})` : "no"}`,
+			`lastRun: ${formatDaemonLastRun(report.lastRun)}`,
+			`nextRun: ${report.nextRunAt ?? (report.parked ? "parked" : "-")}`,
+			`serving: ${report.servingLine}`,
+		];
+		deps.stdout(`${lines.join("\n")}\n`);
+		return 0;
+	}
+	if (action === "stop") {
+		const result = stopSupervisedDaemon(dir, { now: deps.now });
+		if (result.action === "not-running") deps.stdout(`daemon: not running (${result.lockPath})\n`);
+		else if (result.action === "stopping")
+			deps.stdout(`daemon: stopping pid ${result.pid ?? "unknown"} (${result.lockPath})\n`);
+		else
+			deps.stdout(
+				`daemon: reclaimed stale lock (pid ${result.pid ?? "unknown"}) at ${result.lockPath}\n`,
+			);
+		return 0;
+	}
+	const intervalMs = args.intervalMs ?? DAEMON_DEFAULT_INTERVAL_MS;
+	const stderr = deps.stderr ?? deps.stdout;
+	let daemon: Daemon;
+	try {
+		daemon = new Daemon({
+			dir,
+			build: () =>
+				defaultDaemonBuild(dir, {
+					repoRoot: deps.cwd ?? process.cwd(),
+					env: deps.env,
+					now: deps.now,
+				}),
+			intervalMs,
+			now: deps.now,
+			log: (event) => stderr(`${JSON.stringify(event)}\n`),
+		});
+		daemon.start({ runNow: args.once !== true });
+	} catch (error) {
+		if (error instanceof DaemonLockError) {
+			stderr(`ultrathink-kb: ${errorLine(deps, error)}\n`);
+			return 1;
+		}
+		stderr(`ultrathink-kb: daemon start failed: ${errorLine(deps, error)}\n`);
+		return 1;
+	}
+	if (args.once === true) {
+		const outcome = await daemon.runOnce();
+		daemon.stop();
+		if (outcome.outcome === "ok") {
+			deps.stdout(
+				`daemon: ran once ok ${outcome.result.buildSha || "unknown"} ` +
+					`(${outcome.result.model || "unknown model"}, ${outcome.result.chunkCount} chunks, ` +
+					`${outcome.result.docCount} docs)\n`,
+			);
+			return 0;
+		}
+		if (outcome.outcome === "skipped-locked") {
+			stderr(`ultrathink-kb: build skipped, locked by ${outcome.holder || "unknown holder"}\n`);
+			return 1;
+		}
+		const reason =
+			outcome.outcome === "failed"
+				? outcome.error
+				: outcome.outcome === "parked"
+					? outcome.reason
+					: "another build is already running";
+		stderr(`ultrathink-kb: daemon run failed: ${errorLine(deps, reason)}\n`);
+		return 1;
+	}
+	deps.stdout(`daemon: started (interval ${intervalMs}ms). Send SIGTERM to stop.\n`);
+	await new Promise<void>((resolve) => {
+		const shutdown = (): void => resolve();
+		process.once("SIGINT", shutdown);
+		process.once("SIGTERM", shutdown);
+	});
+	daemon.stop();
+	return 0;
+}
 export async function runKbCli(argv: string[], deps: KbCliDeps): Promise<number> {
 	const parsed = parseArgs(argv);
 	if (!parsed.ok) return usageError(deps, parsed.error);
@@ -258,6 +434,9 @@ export async function runKbCli(argv: string[], deps: KbCliDeps): Promise<number>
 		cwd: deps.cwd,
 	});
 
+	if (args.command === "daemon") {
+		return runDaemon(deps, args, dir);
+	}
 	if (args.command === "status") {
 		return runStatus(deps, args, dir, readGitInfo(deps.run, deps.cwd));
 	}

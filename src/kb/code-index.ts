@@ -1,0 +1,769 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * Unified code+docs+ADR index builder (ADR-0024, v1.37 phase 183).
+ *
+ * Walks repo source (plus docs/ADRs plus an existing `.ultrathink/kb` markdown
+ * tree as a chunk source), chunks it, embeds the chunks through the phase-182
+ * client (`./embed.ts`, consumed read-only), and stores everything in one
+ * sqlite DB (`bun:sqlite` WAL, `quick_check`-before-migration discipline
+ * mirrored from `services/review-app/store.ts`).
+ *
+ * Atomicity mirrors `syncKb` in `./lifecycle.ts`: the build assembles a
+ * sibling temp DB and swaps it into place; any failure deletes the temp DB
+ * and leaves the existing index byte-untouched (last-known-good). A
+ * `<dbPath>.lock` file (O_EXCL) serializes builders. Embed failures propagate
+ * as the client's typed errors, never converted or swallowed.
+ */
+import { Database } from "bun:sqlite";
+import { execFileSync } from "node:child_process";
+import {
+	closeSync,
+	existsSync,
+	mkdirSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+	writeSync,
+} from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import type { EmbedClient } from "./embed.ts";
+
+/** Chunk source kind: repo source, markdown docs, or an ADR. */
+type ChunkKind = "code" | "docs" | "adr";
+
+/** One indexed unit: stable id, source path, line span, kind, text, token estimate. */
+export interface CodeChunk {
+	/** Stable id `${path}#${index}` (index is the chunk ordinal within its file). */
+	id: string;
+	/** Repo-relative posix path of the source file. */
+	path: string;
+	/** 1-based `start-end` line span covered by the chunk. */
+	span: string;
+	kind: ChunkKind;
+	text: string;
+	/** Estimated tokens: `ceil(chars / 4)`. */
+	tokens: number;
+}
+
+/** Extended build state stored in the DB `meta` table and returned to callers. */
+export interface BuildState {
+	/** Git HEAD of the repo root at build time, or "" when git was unavailable. */
+	buildSha: string;
+	/** ISO time the build finished. */
+	builtAt: string;
+	/** Embedding model id (server-advertised, else requested, else ""). */
+	model: string;
+	chunkCount: number;
+	docCount: number;
+	/** The repo root the index was built from. */
+	source: string;
+}
+
+/** Named budget refusal reasons. */
+export type BudgetReason =
+	| "too-many-files"
+	| "too-many-bytes"
+	| "too-many-chunks"
+	| "file-too-large";
+
+/** Budgets: exceeded limits refuse with a typed error naming the reason. */
+interface BuildBudgets {
+	/** Max source files accepted into one build. */
+	maxFiles: number;
+	/** Max total source bytes accepted into one build. */
+	maxBytes: number;
+	/** Max chunks accepted into one build. */
+	maxChunks: number;
+	/** Max bytes of a single source file; larger files refuse the build. */
+	maxFileBytes: number;
+}
+
+/** Sensible defaults; callers pin their own budgets per repo scale. */
+const DEFAULT_BUDGETS: BuildBudgets = {
+	maxFiles: 20_000,
+	maxBytes: 200_000_000,
+	maxChunks: 100_000,
+	maxFileBytes: 1_000_000,
+};
+
+/** A budget was exceeded: `reason` names which one, `detail` names the file/count. */
+export class OverBudgetError extends Error {
+	readonly reason: BudgetReason;
+	constructor(reason: BudgetReason, detail: string) {
+		super(`code index over budget (${reason}): ${detail}`);
+		this.name = "OverBudgetError";
+		this.reason = reason;
+	}
+}
+
+/** Another builder holds `<dbPath>.lock`; `holder` is its best-effort content. */
+class CodeIndexLockError extends Error {
+	readonly lockPath: string;
+	readonly holder: string;
+	constructor(lockPath: string, holder: string) {
+		super(
+			holder
+				? `code index build already in progress (lock ${lockPath} held by ${holder})`
+				: `code index build already in progress (lock ${lockPath} exists)`,
+		);
+		this.name = "CodeIndexLockError";
+		this.lockPath = lockPath;
+		this.holder = holder;
+	}
+}
+
+/** Thrown when sqlite `quick_check` reports problems; the DB is left untouched. */
+class CodeIndexCorruptError extends Error {
+	constructor(dbPath: string, detail: string) {
+		super(`code index sqlite quick_check failed for ${dbPath}: ${detail}`);
+		this.name = "CodeIndexCorruptError";
+	}
+}
+
+/** Directory names never descended into at any depth. */
+const EXCLUDED_DIRS = new Set(["node_modules", ".git"]);
+/** Lockfile names never indexed. */
+const LOCKFILES = new Set([
+	"package-lock.json",
+	"bun.lock",
+	"bun.lockb",
+	"yarn.lock",
+	"pnpm-lock.yaml",
+	"Cargo.lock",
+	"Gemfile.lock",
+	"composer.lock",
+	"poetry.lock",
+	"Pipfile.lock",
+]);
+/** Binary extensions never indexed (lowercased, with leading dot). */
+const BINARY_EXTS = new Set([
+	".png",
+	".jpg",
+	".jpeg",
+	".gif",
+	".ico",
+	".bmp",
+	".pdf",
+	".zip",
+	".tar",
+	".gz",
+	".bz2",
+	".xz",
+	".7z",
+	".exe",
+	".dll",
+	".so",
+	".dylib",
+	".node",
+	".wasm",
+	".woff",
+	".woff2",
+	".ttf",
+	".otf",
+	".eot",
+	".mp4",
+	".mov",
+	".avi",
+	".mkv",
+	".mp3",
+	".ogg",
+	".flac",
+	".sqlite",
+	".db",
+	".pyc",
+	".pyo",
+	".o",
+	".a",
+	".class",
+]);
+
+const MAX_CHUNK_CHARS = 4000;
+const CHUNK_OVERLAP_CHARS = 200;
+/** A cheap symbol-boundary hint: prefer breaking before these lines. */
+const SYMBOL_BOUNDARY =
+	/^(export\s+(default\s+)?(function|class|const|interface|type|enum|async\s+function)|function\s|class\s|(#\s|##\s)|@|\s*(def\s|fn\s|func\s|pub\s|impl\s|struct\s|trait\s))/;
+
+/** Estimate tokens as `ceil(chars / 4)`. */
+function estimateTokens(text: string): number {
+	return Math.max(1, Math.ceil(text.length / 4));
+}
+
+function kindOf(rel: string): ChunkKind {
+	const lower = rel.toLowerCase();
+	if (lower === "adr" || lower.startsWith("adr/") || lower.includes("/adr/")) return "adr";
+	if (lower.endsWith(".md")) return "docs";
+	return "code";
+}
+
+/** Fixed-size overlapping windows over `lines` (fallback when no boundary applies). */
+function fixedWindows(
+	lines: string[],
+	startLine: number,
+	maxChars: number,
+	overlap: number,
+): { text: string; span: string }[] {
+	const out: { text: string; span: string }[] = [];
+	const clamped = Math.min(overlap, Math.floor(maxChars / 2));
+	let i = 0;
+	while (i < lines.length) {
+		const line = lines[i] as string;
+		if (line.length + 1 > maxChars) {
+			// A single overlong line cannot split on lines: split by characters.
+			const step = Math.max(1, maxChars - clamped);
+			for (let c = 0; c < line.length; c += step) {
+				out.push({ text: line.slice(c, c + maxChars), span: `${startLine + i}-${startLine + i}` });
+				if (c + maxChars >= line.length) break;
+			}
+			i += 1;
+			continue;
+		}
+		let size = 0;
+		let j = i;
+		while (j < lines.length && size + (lines[j] as string).length + 1 <= maxChars) {
+			size += (lines[j] as string).length + 1;
+			j += 1;
+		}
+		const text = lines.slice(i, j).join("\n");
+		// The embed client rejects empty texts, so blank-only windows are dropped.
+		if (text !== "") {
+			out.push({ text, span: `${startLine + i}-${startLine + j - 1}` });
+		}
+		if (j >= lines.length) break;
+		const step = Math.max(1, j - i - Math.ceil(clamped / 80));
+		i += step;
+	}
+	return out;
+}
+
+/**
+ * Splits code into chunks: greedily accumulates lines up to `maxChars`,
+ * preferring breaks at symbol boundaries or blank lines; a single oversized
+ * block falls back to fixed-size overlapping windows.
+ */
+export function chunkCodeFile(
+	relPath: string,
+	text: string,
+	maxChars = MAX_CHUNK_CHARS,
+): CodeChunk[] {
+	const lines = text.split("\n");
+	const kind = kindOf(relPath);
+	const chunks: CodeChunk[] = [];
+	let index = 0;
+	let start = 0;
+	let size = 0;
+	const flush = (end: number): void => {
+		if (end <= start) return;
+		const body = lines.slice(start, end).join("\n");
+		if (body.length > maxChars) {
+			for (const window of fixedWindows(
+				lines.slice(start, end),
+				start + 1,
+				maxChars,
+				CHUNK_OVERLAP_CHARS,
+			)) {
+				chunks.push({
+					id: `${relPath}#${index++}`,
+					path: relPath,
+					span: window.span,
+					kind,
+					text: window.text,
+					tokens: estimateTokens(window.text),
+				});
+			}
+		} else {
+			chunks.push({
+				id: `${relPath}#${index++}`,
+				path: relPath,
+				span: `${start + 1}-${end}`,
+				kind,
+				text: body,
+				tokens: estimateTokens(body),
+			});
+		}
+		start = end;
+		size = 0;
+	};
+	for (let i = 0; i < lines.length; i += 1) {
+		const line = lines[i] as string;
+		if (size + line.length + 1 > maxChars && i > start) {
+			let cut = -1;
+			for (let k = i; k > start; k -= 1) {
+				const candidate = lines[k] as string;
+				if (candidate.trim() === "" || SYMBOL_BOUNDARY.test(candidate)) {
+					cut = /^\s*$/.test(candidate) ? k + 1 : k;
+					break;
+				}
+			}
+			flush(cut > start ? cut : i);
+		}
+		size += line.length + 1;
+	}
+	flush(lines.length);
+	return chunks;
+}
+
+/** Splits markdown by `##+`/ `#` sections; sections over the cap use overlapping windows. */
+export function chunkDocsFile(
+	relPath: string,
+	text: string,
+	maxChars = MAX_CHUNK_CHARS,
+): CodeChunk[] {
+	const kind = kindOf(relPath);
+	const lines = text.split("\n");
+	const sections: { start: number }[] = [];
+	for (let i = 0; i < lines.length; i += 1) {
+		if (/^#{1,3}\s+\S/.test(lines[i] as string)) sections.push({ start: i });
+	}
+	const chunks: CodeChunk[] = [];
+	let index = 0;
+	const pushBody = (body: string, startLine: number, endLine: number): void => {
+		if (body.trim() === "") return;
+		if (body.length <= maxChars) {
+			chunks.push({
+				id: `${relPath}#${index++}`,
+				path: relPath,
+				span: `${startLine}-${endLine}`,
+				kind,
+				text: body,
+				tokens: estimateTokens(body),
+			});
+			return;
+		}
+		for (const window of fixedWindows(body.split("\n"), startLine, maxChars, CHUNK_OVERLAP_CHARS)) {
+			chunks.push({
+				id: `${relPath}#${index++}`,
+				path: relPath,
+				span: window.span,
+				kind,
+				text: window.text,
+				tokens: estimateTokens(window.text),
+			});
+		}
+	};
+	if (sections.length === 0) {
+		pushBody(text, 1, lines.length);
+		return chunks;
+	}
+	if (sections[0]!.start > 0)
+		pushBody(lines.slice(0, sections[0]!.start).join("\n"), 1, sections[0]!.start);
+	for (let s = 0; s < sections.length; s += 1) {
+		const from = sections[s]!.start;
+		const to = s + 1 < sections.length ? sections[s + 1]!.start : lines.length;
+		pushBody(lines.slice(from, to).join("\n"), from + 1, to);
+	}
+	return chunks;
+}
+
+/** Dispatches to docs chunking for markdown, code chunking otherwise. */
+function chunkFile(relPath: string, text: string): CodeChunk[] {
+	return kindOf(relPath) === "code" ? chunkCodeFile(relPath, text) : chunkDocsFile(relPath, text);
+}
+
+export interface WalkedFile {
+	/** Repo-relative posix path. */
+	path: string;
+	/** Raw bytes length (used for budget accounting). */
+	bytes: number;
+}
+
+/**
+ * Deterministically walks `root`, applying the exclusion set: `node_modules`,
+ * `.git`, the root-level `kb/` vendored tree, lockfiles, binary extensions, and files
+ * over `maxFileBytes`. Returns repo-relative posix paths in sorted order with
+ * per-file byte sizes. Docs trees (including `.ultrathink/kb` markdown) are
+ * descended into: they are chunk sources, not exclusions.
+ */
+export function walkRepoSource(
+	root: string,
+	maxFileBytes = DEFAULT_BUDGETS.maxFileBytes,
+): WalkedFile[] {
+	const abs = resolve(root);
+	const out: WalkedFile[] = [];
+	const visit = (dir: string): void => {
+		const entries = readdirSync(dir, { withFileTypes: true })
+			.slice()
+			.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+		for (const entry of entries) {
+			const full = join(dir, entry.name);
+			if (entry.isDirectory()) {
+				if (EXCLUDED_DIRS.has(entry.name)) continue;
+				// Root-only `kb/` vendored-tree exclusion: nested `kb` dirs (e.g.
+				// `.ultrathink/kb`) hold wiki-mirror markdown the index consumes.
+				if (entry.name === "kb" && dir === abs) continue;
+				visit(full);
+			} else if (entry.isFile()) {
+				if (LOCKFILES.has(entry.name)) continue;
+				const dot = entry.name.lastIndexOf(".");
+				if (dot >= 0 && BINARY_EXTS.has(entry.name.slice(dot).toLowerCase())) continue;
+				const rel = relative(abs, full).split(sep).join("/");
+				let bytes: number;
+				try {
+					bytes = statSync(full).size;
+				} catch {
+					continue;
+				}
+				if (bytes > maxFileBytes) continue;
+				out.push({ path: rel, bytes });
+			}
+		}
+	};
+	visit(abs);
+	return out;
+}
+
+const MIGRATIONS = `
+CREATE TABLE IF NOT EXISTS chunks (
+	chunk_id TEXT PRIMARY KEY,
+	path TEXT NOT NULL,
+	span TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	text TEXT NOT NULL,
+	tokens INTEGER NOT NULL,
+	embedding BLOB,
+	model TEXT
+);
+CREATE TABLE IF NOT EXISTS lexical (
+	chunk_id TEXT PRIMARY KEY REFERENCES chunks(chunk_id),
+	terms TEXT NOT NULL,
+	content TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meta (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+`;
+
+/** Lowercased unique whitespace/punctuation tokens for the degraded lexical path. */
+function lexicalTerms(text: string): string {
+	const terms = new Set(
+		text
+			.toLowerCase()
+			.split(/[^a-z0-9_]+/)
+			.filter((term) => term.length > 1),
+	);
+	return [...terms].sort().join(" ");
+}
+
+interface QuickCheckRow {
+	quick_check: string;
+}
+
+function quickCheck(db: Database): { ok: true } | { ok: false; detail: string } {
+	try {
+		const rows = db.query<QuickCheckRow, []>("PRAGMA quick_check(10)").all();
+		if (rows.length === 1 && rows[0]?.quick_check === "ok") return { ok: true };
+		const detail =
+			rows.length === 0
+				? "quick_check returned no rows"
+				: rows.map((row) => String(row.quick_check)).join("; ");
+		return { ok: false, detail: detail.length > 512 ? `${detail.slice(0, 511)}…` : detail };
+	} catch (error) {
+		return { ok: false, detail: error instanceof Error ? error.name : "unknown error" };
+	}
+}
+
+/** Opens `dbPath` in WAL mode, failing fast on corruption before migrations run. */
+function openIndexDb(dbPath: string): Database {
+	mkdirSync(dirname(dbPath), { recursive: true });
+	const db = new Database(dbPath, { create: true });
+	try {
+		db.exec("PRAGMA journal_mode = WAL;");
+		db.exec("PRAGMA busy_timeout = 5000;");
+		db.exec("PRAGMA foreign_keys = ON;");
+		const check = quickCheck(db);
+		if (!check.ok) throw new CodeIndexCorruptError(dbPath, check.detail);
+		db.exec(MIGRATIONS);
+	} catch (error) {
+		db.close();
+		throw error;
+	}
+	return db;
+}
+
+/** Removes a DB file plus its WAL sidecars. */
+function rmDb(dbPath: string): void {
+	for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+		rmSync(`${dbPath}${suffix}`, { force: true });
+	}
+}
+
+/**
+ * Renames `tmpDb` into `dbPath`, restoring the previous DB if the second
+ * rename fails. Mirrors `swapIntoPlace` in `./lifecycle.ts` for a single file.
+ */
+function swapDbIntoPlace(dbPath: string, tmpDb: string, oldDb: string): void {
+	rmDb(oldDb);
+	const hadExisting = existsSync(dbPath) || existsSync(`${dbPath}-wal`);
+	for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+		const live = `${dbPath}${suffix}`;
+		if (existsSync(live)) renameSync(live, `${oldDb}${suffix}`);
+	}
+	try {
+		for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+			const staged = `${tmpDb}${suffix}`;
+			if (existsSync(staged)) renameSync(staged, `${dbPath}${suffix}`);
+		}
+	} catch (error) {
+		for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+			const live = `${dbPath}${suffix}`;
+			const backup = `${oldDb}${suffix}`;
+			rmSync(live, { force: true });
+			if (existsSync(backup)) renameSync(backup, live);
+		}
+		throw error;
+	}
+	if (hadExisting) rmDb(oldDb);
+}
+
+function resolveBuildSha(repoRoot: string, override?: string): string {
+	if (override !== undefined) return override;
+	try {
+		const sha = execFileSync("git", ["rev-parse", "HEAD"], {
+			cwd: repoRoot,
+			encoding: "utf8",
+		}).trim();
+		return /^[0-9a-f]{40}$/.test(sha) ? sha : "";
+	} catch {
+		return "";
+	}
+}
+
+export interface BuildUnifiedIndexDeps {
+	/** Repo root to walk. */
+	repoRoot: string;
+	/** Destination sqlite file; built via temp + atomic swap. */
+	dbPath: string;
+	/** Phase-182 embedding client (injected; failures propagate typed). */
+	embed: EmbedClient;
+	/** Budget limits; defaults to `DEFAULT_BUDGETS`. */
+	budgets?: Partial<BuildBudgets>;
+	/** Texts per `embedBatch` call. */
+	batchSize?: number;
+	/** Overrides git HEAD discovery (tests plant a fixed SHA). */
+	gitHead?: string;
+	/** Overrides the clock (tests plant a fixed time). */
+	now?: () => Date;
+	/** Lock-holder label, defaulting to `process.pid`. */
+	pid?: number;
+}
+
+export interface BuildUnifiedIndexResult {
+	dbPath: string;
+	state: BuildState;
+	chunkCount: number;
+	docCount: number;
+	/** Files skipped by the exclusion set (deterministic, sorted). */
+	skipped: string[];
+}
+
+/**
+ * Builds the unified index: walks, chunks, embeds via the 182 client, and
+ * swaps one sqlite DB into place. Budget overruns throw `OverBudgetError`
+ * naming the reason; embed failures propagate typed; either way the temp DB
+ * is deleted and the previous index (when present) is left byte-identical.
+ */
+export async function buildUnifiedIndex(
+	deps: BuildUnifiedIndexDeps,
+): Promise<BuildUnifiedIndexResult> {
+	const repoRoot = resolve(deps.repoRoot);
+	const dbPath = resolve(deps.dbPath);
+	const budgets: BuildBudgets = { ...DEFAULT_BUDGETS, ...deps.budgets };
+	const batchSize = Math.max(1, Math.floor(deps.batchSize ?? 64));
+	const now = deps.now ?? (() => new Date());
+	const pid = deps.pid ?? process.pid;
+
+	mkdirSync(dirname(dbPath), { recursive: true });
+	const lockPath = `${dbPath}.lock`;
+	let lockFd: number;
+	try {
+		lockFd = openSync(lockPath, "wx");
+	} catch (error) {
+		const errnoCode = error instanceof Error && "code" in error ? error.code : undefined;
+		if (errnoCode === "EEXIST") {
+			let holder = "";
+			try {
+				holder = readFileSync(lockPath, "utf8").trim().replace(/\s+/g, " ");
+			} catch {
+				holder = "";
+			}
+			throw new CodeIndexLockError(lockPath, holder.slice(0, 200));
+		}
+		throw error;
+	}
+	try {
+		try {
+			writeSync(lockFd, `pid=${pid} startedAt=${now().toISOString()}\n`);
+		} catch {
+			// Lock is held regardless; holder info is best-effort.
+		}
+
+		const tmpDb = `${dbPath}.tmp-${pid}`;
+		const oldDb = `${dbPath}.old`;
+		try {
+			const walked = walkRepoSource(repoRoot, Number.POSITIVE_INFINITY);
+			if (walked.length > budgets.maxFiles) {
+				throw new OverBudgetError(
+					"too-many-files",
+					`${walked.length} files exceed maxFiles=${budgets.maxFiles}`,
+				);
+			}
+			const totalBytes = walked.reduce((sum, file) => sum + file.bytes, 0);
+			if (totalBytes > budgets.maxBytes) {
+				throw new OverBudgetError(
+					"too-many-bytes",
+					`${totalBytes} bytes exceed maxBytes=${budgets.maxBytes}`,
+				);
+			}
+			const oversized = walked.find((file) => file.bytes > budgets.maxFileBytes);
+			if (oversized) {
+				throw new OverBudgetError(
+					"file-too-large",
+					`${oversized.path} is ${oversized.bytes} bytes (maxFileBytes=${budgets.maxFileBytes})`,
+				);
+			}
+
+			const chunks: CodeChunk[] = [];
+			const skipped: string[] = [];
+			for (const file of walked) {
+				let text: string;
+				try {
+					text = readFileSync(join(repoRoot, ...file.path.split("/")), "utf8");
+				} catch {
+					skipped.push(file.path);
+					continue;
+				}
+				for (const chunk of chunkFile(file.path, text)) chunks.push(chunk);
+			}
+			if (chunks.length > budgets.maxChunks) {
+				throw new OverBudgetError(
+					"too-many-chunks",
+					`${chunks.length} chunks exceed maxChunks=${budgets.maxChunks}`,
+				);
+			}
+
+			rmDb(tmpDb);
+			const db = openIndexDb(tmpDb);
+			try {
+				const insertChunk = db.query(
+					`INSERT INTO chunks (chunk_id, path, span, kind, text, tokens, embedding, model)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				);
+				const insertLexical = db.query(
+					`INSERT INTO lexical (chunk_id, terms, content) VALUES (?, ?, ?)`,
+				);
+				let resolvedModel = "";
+				for (let i = 0; i < chunks.length; i += batchSize) {
+					const batch = chunks.slice(i, i + batchSize);
+					// Typed client errors propagate as-is; the temp DB is discarded below.
+					const result = await deps.embed.embedBatch(batch.map((chunk) => chunk.text));
+					if (result.model) resolvedModel = result.model;
+					const model = result.model ?? "";
+					for (let b = 0; b < batch.length; b += 1) {
+						const chunk = batch[b] as CodeChunk;
+						const vector = (result.vectors[b] ?? []) as number[];
+						const blob = Buffer.from(new Float64Array(vector).buffer);
+						insertChunk.run(
+							chunk.id,
+							chunk.path,
+							chunk.span,
+							chunk.kind,
+							chunk.text,
+							chunk.tokens,
+							blob,
+							model,
+						);
+						insertLexical.run(chunk.id, lexicalTerms(chunk.text), chunk.text);
+					}
+				}
+				const model: string = resolvedModel;
+				const state: BuildState = {
+					buildSha: resolveBuildSha(repoRoot, deps.gitHead),
+					builtAt: now().toISOString(),
+					model,
+					chunkCount: chunks.length,
+					docCount: new Set(chunks.map((chunk) => chunk.path)).size,
+					source: repoRoot,
+				};
+				const insertMeta = db.query(`INSERT INTO meta (key, value) VALUES (?, ?)`);
+				for (const [key, value] of Object.entries({
+					buildSha: state.buildSha,
+					builtAt: state.builtAt,
+					model: state.model,
+					chunkCount: String(state.chunkCount),
+					docCount: String(state.docCount),
+					source: state.source,
+				})) {
+					insertMeta.run(key, value);
+				}
+				db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+				db.close();
+
+				swapDbIntoPlace(dbPath, tmpDb, oldDb);
+				writeFileSync(
+					`${dbPath}.state.json`,
+					`${JSON.stringify({ ...state, skipped: skipped.slice().sort() }, null, "\t")}\n`,
+				);
+				return {
+					dbPath,
+					state,
+					chunkCount: chunks.length,
+					docCount: state.docCount,
+					skipped: skipped.slice().sort(),
+				};
+			} catch (error) {
+				try {
+					db.close();
+				} catch {
+					// Already closed; still clean the temp DB below.
+				}
+				throw error;
+			}
+		} catch (error) {
+			rmDb(tmpDb);
+			throw error;
+		}
+	} finally {
+		try {
+			closeSync(lockFd);
+		} catch {
+			// Already closed; still try to unlink below.
+		}
+		rmSync(lockPath, { force: true });
+	}
+}
+
+/** Reads the build state written beside the DB (`<dbPath>.state.json`). */
+export function readBuildState(dbPath: string): (BuildState & { skipped: string[] }) | null {
+	try {
+		const raw = readFileSync(`${resolve(dbPath)}.state.json`, "utf8");
+		const parsed = JSON.parse(raw) as Record<string, unknown>;
+		if (
+			typeof parsed.buildSha !== "string" ||
+			typeof parsed.builtAt !== "string" ||
+			typeof parsed.model !== "string" ||
+			typeof parsed.chunkCount !== "number" ||
+			typeof parsed.docCount !== "number" ||
+			typeof parsed.source !== "string"
+		) {
+			return null;
+		}
+		return {
+			buildSha: parsed.buildSha,
+			builtAt: parsed.builtAt,
+			model: parsed.model,
+			chunkCount: parsed.chunkCount,
+			docCount: parsed.docCount,
+			source: parsed.source,
+			skipped: Array.isArray(parsed.skipped)
+				? parsed.skipped.filter((entry): entry is string => typeof entry === "string")
+				: [],
+		};
+	} catch {
+		return null;
+	}
+}

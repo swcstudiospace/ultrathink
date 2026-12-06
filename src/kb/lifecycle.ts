@@ -42,6 +42,15 @@ export interface KbState {
 	/** Base URL the docs were fetched from. */
 	source: string;
 	docCount: number;
+	/**
+	 * Unified index build SHA (git HEAD at index-build time, or ""). Backfilled
+	 * from `headSha` when reading pre-index state files; never invented.
+	 */
+	buildSha?: string;
+	/** Embedding model id the unified index was built with, or "" when unknown/lexical-only. */
+	embedModel?: string;
+	/** Unified index chunk count; defaults to `docCount` when unknown. */
+	chunkCount?: number;
 }
 
 /** Dir states: missing (no state file), empty (state but no docs), stale (HEAD moved), fresh. */
@@ -143,6 +152,15 @@ export function readState(dir: string): KbState | null {
 			typeof parsed.docCount !== "number"
 		)
 			return null;
+		// New provenance fields are optional: pre-index state files predate them.
+		// `buildSha` backfills from `headSha` so disclosure keeps working; a wrong
+		// type never fails the read, it falls back to the default.
+		const buildSha = typeof parsed.buildSha === "string" ? parsed.buildSha : parsed.headSha;
+		const embedModel = typeof parsed.embedModel === "string" ? parsed.embedModel : "";
+		const chunkCount =
+			typeof parsed.chunkCount === "number" && Number.isFinite(parsed.chunkCount)
+				? parsed.chunkCount
+				: parsed.docCount;
 		return {
 			repo: parsed.repo,
 			branch: parsed.branch,
@@ -150,6 +168,9 @@ export function readState(dir: string): KbState | null {
 			builtAt: parsed.builtAt,
 			source: parsed.source,
 			docCount: parsed.docCount,
+			buildSha,
+			embedModel,
+			chunkCount,
 		};
 	} catch {
 		return null;
@@ -372,6 +393,14 @@ export interface SyncKbDeps {
 	repo: string;
 	/** Branch recorded in state; defaults to the current git branch or "unknown". kb serves its default branch. */
 	branch?: string;
+	/**
+	 * Unified index provenance to record in `kb-state.json` alongside the docs
+	 * sync (phase 184): the index builder's build SHA, embedding model id and
+	 * chunk count. Defaults track the docs sync itself (`buildSha` = `headSha`,
+	 * `chunkCount` = fetched entry count, `embedModel` = ""). The fast path
+	 * compares these too, so a provenance change rewrites state.
+	 */
+	index?: { buildSha?: string; embedModel?: string; chunkCount?: number };
 	cwd?: string;
 	env?: Record<string, string | undefined>;
 	now?: () => Date;
@@ -465,6 +494,9 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 		// bytes. Comparing the index too lets format upgrades self-heal on a re-sync.
 		const indexContent = renderIndex(deps.repo, entries);
 		const existingState = readState(dir);
+		const wantBuildSha = deps.index?.buildSha ?? headSha;
+		const wantEmbedModel = deps.index?.embedModel ?? "";
+		const wantChunkCount = deps.index?.chunkCount ?? entries.length;
 		if (
 			existingState !== null &&
 			existingState.repo === deps.repo &&
@@ -472,6 +504,9 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 			existingState.headSha === headSha &&
 			existingState.source === baseUrl &&
 			existingState.docCount === entries.length &&
+			(existingState.buildSha ?? existingState.headSha) === wantBuildSha &&
+			(existingState.embedModel ?? "") === wantEmbedModel &&
+			(existingState.chunkCount ?? existingState.docCount) === wantChunkCount &&
 			treeMatchesExisting(dir, entries, contents, indexContent)
 		) {
 			return {
@@ -499,6 +534,9 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 			builtAt: now().toISOString(),
 			source: baseUrl,
 			docCount: entries.length,
+			buildSha: wantBuildSha,
+			embedModel: wantEmbedModel,
+			chunkCount: wantChunkCount,
 		};
 		writeFileSync(join(tmpDir, KB_STATE_FILE), `${JSON.stringify(state, null, "\t")}\n`);
 
@@ -562,4 +600,160 @@ function swapIntoPlace(dir: string, tmpDir: string, oldDir: string): void {
 		throw error;
 	}
 	if (hadExisting) rmSync(oldDir, { recursive: true, force: true });
+}
+
+/**
+ * Unified index dimension (phase 184, ADR-0024). The four `KbStatus` meanings
+ * are byte-compatible and unchanged (`fresh`/`stale`/`missing`/`empty` still
+ * describe the docs tree against git only); this dimension describes the
+ * sqlite index artifact beside it. Best-effort staleness: surfaces disclose,
+ * never gate.
+ */
+
+/** Unified index sqlite file inside the KB dir. */
+const UNIFIED_INDEX_DB_FILE = "index.db";
+
+/** Sidecar the phase-183 builder writes beside the DB (`<dbPath>.state.json`). */
+const UNIFIED_INDEX_STATE_SUFFIX = ".state.json";
+
+/** `builtAt` older than this makes a present index `stale` (time leg). */
+export const INDEX_STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+
+/** Index artifact states: present (usable), missing (no state or DB), stale (SHA moved or too old). */
+export type KbIndexStatus = "present" | "missing" | "stale";
+
+/** Provenance the unified index builder records; `model` mirrors `BuildState.model`. */
+export interface KbIndexProvenance {
+	buildSha: string;
+	builtAt: string;
+	embedModel: string;
+	chunkCount: number;
+	docCount: number;
+	source: string;
+}
+
+/** Absolute path of the unified index DB for a KB dir. */
+export function indexDbPath(dir: string): string {
+	return join(resolve(dir), UNIFIED_INDEX_DB_FILE);
+}
+
+/**
+ * Reads the unified index provenance (`<dir>/index.db.state.json`, the shape
+ * `readBuildState` in `./code-index.ts` validates). Null when absent or unusable.
+ * Pure fs+JSON: no sqlite open, so status stays cheap and never corrupts the DB.
+ */
+export function readIndexState(dir: string): (KbIndexProvenance & { skipped: string[] }) | null {
+	let raw: string;
+	try {
+		raw = readFileSync(`${indexDbPath(dir)}${UNIFIED_INDEX_STATE_SUFFIX}`, "utf8");
+	} catch {
+		return null;
+	}
+	try {
+		const parsed = JSON.parse(raw) as Record<string, unknown>;
+		// `model` is the builder's key; `embedModel` is accepted for forward compatibility.
+		const model = typeof parsed.model === "string" ? parsed.model : parsed.embedModel;
+		if (
+			typeof parsed.buildSha !== "string" ||
+			typeof parsed.builtAt !== "string" ||
+			typeof model !== "string" ||
+			typeof parsed.chunkCount !== "number" ||
+			typeof parsed.docCount !== "number" ||
+			typeof parsed.source !== "string"
+		)
+			return null;
+		return {
+			buildSha: parsed.buildSha,
+			builtAt: parsed.builtAt,
+			embedModel: model,
+			chunkCount: parsed.chunkCount,
+			docCount: parsed.docCount,
+			source: parsed.source,
+			skipped: Array.isArray(parsed.skipped)
+				? parsed.skipped.filter((entry): entry is string => typeof entry === "string")
+				: [],
+		};
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The index dimension against `git` (null when git is unavailable) and `now`.
+ * `missing` when the DB or its sidecar is absent/unusable; `stale` when the
+ * serving build SHA differs from HEAD (both known) or `builtAt` is older than
+ * `INDEX_STALE_AFTER_MS`; otherwise `present`. Never throws.
+ */
+export function computeIndexStatus(
+	dir: string,
+	git: GitInfo | null,
+	now: () => Date = () => new Date(),
+): KbIndexStatus {
+	try {
+		if (!existsSync(indexDbPath(dir))) return "missing";
+		const state = readIndexState(dir);
+		if (state === null) return "missing";
+		if (
+			git !== null &&
+			git.headSha !== "" &&
+			state.buildSha !== "" &&
+			git.headSha !== state.buildSha
+		)
+			return "stale";
+		const builtMs = Date.parse(state.builtAt);
+		if (!Number.isNaN(builtMs) && now().getTime() - builtMs > INDEX_STALE_AFTER_MS) return "stale";
+		return "present";
+	} catch {
+		return "missing";
+	}
+}
+
+/**
+ * One disclosure line naming the serving build: SHA + time + model.
+ * Unknown parts render explicitly; never "" and never throws.
+ */
+export function formatProvenance(
+	state:
+		| Pick<KbState, "buildSha" | "builtAt" | "embedModel">
+		| Pick<KbIndexProvenance, "buildSha" | "builtAt" | "embedModel">
+		| null,
+): string {
+	const sha = state?.buildSha?.trim() ? state.buildSha : "unknown";
+	const at = state?.builtAt?.trim() ? state.builtAt : "unknown time";
+	const model = state?.embedModel?.trim() ? state.embedModel : "unknown model";
+	return `index build ${sha} at ${at} (model ${model})`;
+}
+
+/**
+ * Query-facing status disclosure: docs `status` plus the `index` dimension,
+ * every line naming build SHA + time + model. For `ultrathink-kb status` and
+ * the lookup record's provenance note; disclose-only, never a gate.
+ */
+export function describeKbStatus(
+	dir: string,
+	git: GitInfo | null,
+	now: () => Date = () => new Date(),
+): { status: KbStatus; index: KbIndexStatus; lines: string[] } {
+	const status = computeStatus(dir, git);
+	const index = computeIndexStatus(dir, git, now);
+	const state = readState(dir);
+	const indexState = readIndexState(dir);
+	const provenance = indexState ?? state;
+	const lines = [
+		`status: ${status}`,
+		`index: ${index}`,
+		`dir: ${resolve(dir)}`,
+		`repo: ${state?.repo ?? "-"}`,
+		`branch: ${state?.branch ?? "-"}`,
+		`headSha: ${state?.headSha || "-"}`,
+		`builtAt: ${state?.builtAt ?? "-"}`,
+		`buildSha: ${provenance?.buildSha || "-"}`,
+		`embedModel: ${provenance?.embedModel || "-"}`,
+		`chunkCount: ${typeof provenance?.chunkCount === "number" ? provenance.chunkCount : "-"}`,
+		`docCount: ${state?.docCount ?? "-"}`,
+		`source: ${state?.source ?? "-"}`,
+		formatProvenance(provenance),
+	];
+	if (git !== null) lines.push(`gitHeadSha: ${git.headSha}`);
+	return { status, index, lines };
 }
