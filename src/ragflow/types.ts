@@ -139,7 +139,7 @@ export interface RagflowResolution {
 
 type GroundStatus = "used" | "none" | "off" | "error";
 
-/** What one planner-grounding lookup did; recorded on the session like the Greptile knowledge lookup. */
+/** What one planner-grounding lookup did; recorded on the session like the local knowledge lookup. */
 export interface GroundOutcome {
 	status: GroundStatus;
 	chunks: RagflowChunk[];

@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 SWC Studio
+# Local KB lifecycle: ultrathink-kb status [--dir <path>] [--json] | sync [--base-url <url>] [--repo <org/name>] | reconcile [--branch <name>]
+set -eu
+self=$0
+while [ -L "$self" ]; do
+	link=$(readlink -- "$self")
+	case $link in
+	/*) self=$link ;;
+	*) self=$(dirname -- "$self")/$link ;;
+	esac
+done
+root=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)
+ULTRATHINK_BUN_REQUIRED=1 exec "$root/bin/run-bun" "$root/src/kb/cli.ts" "$@"

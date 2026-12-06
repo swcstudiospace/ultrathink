@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import type { KnowledgeLookup } from "../greptile/knowledge-probe.ts";
+import type { KnowledgeLookup } from "../kb/knowledge-probe.ts";
 import type { LessonRow, LessonsLookup, SkillRow, SkillsLookup } from "../teach/types.ts";
 import { defaultRecallSettings, type RecallSettings } from "./config.ts";
 import {

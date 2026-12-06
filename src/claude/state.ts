@@ -36,7 +36,7 @@ import type { ModelResolution } from "../host/engine.ts";
 import { resolveStateDir } from "../host/paths.ts";
 import type { ShipState } from "../ship/types.ts";
 import { isRecord, readJson } from "../shared.ts";
-import type { KnowledgeLookup } from "../greptile/knowledge.ts";
+import type { KnowledgeLookup } from "../kb/local-knowledge.ts";
 import type { DocsLookup } from "../ragflow/types.ts";
 import type { LessonsLookup, SkillsLookup } from "../teach/types.ts";
 import {
@@ -91,7 +91,7 @@ export interface SessionRecord {
 	skill?: { name: string; summary?: string; source: SkillInvocation["source"] };
 	/** Ship lifecycle (assess -> PR -> review -> merge) after a GSD skill run. */
 	ship?: ShipState;
-	/** Greptile knowledge-base lookup the planner ran before the HITL clarify step. */
+	/** Local knowledge-base lookup the planner ran before the HITL clarify step. */
 	knowledge?: KnowledgeLookup;
 	/** Teachable Moments lessons lookup the planner ran (no lesson text). Absent on older records and when none ran. */
 	lessons?: LessonsLookup;

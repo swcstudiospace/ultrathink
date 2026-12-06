@@ -186,6 +186,32 @@ describe("env checks", () => {
 			expect(probed).toEqual(["python3"]);
 		});
 
+		test("muse is ok when the knowledge base is on and the binary is on PATH, and is never started", () => {
+			userConfig({ hitl: { knowledgeBase: true } });
+			installed = ["git", "gh", "python3", "muse"];
+			expect(byId(checkRuntime(deps), "runtime.muse")).toMatchObject({
+				level: "ok",
+				title: "muse CLI present for local KB generation (Muse subscription)",
+			});
+			expect(probed).not.toContain("muse");
+		});
+
+		test("a missing muse is a warning when the knowledge base is on: synced reads work, generation fails", () => {
+			userConfig({ hitl: { knowledgeBase: true } });
+			expect(byId(checkRuntime(deps), "runtime.muse")).toMatchObject({
+				level: "warn",
+				title: "muse CLI not found on PATH, but hitl.knowledgeBase is on",
+				detail: expect.stringContaining("already-synced KB keep working"),
+				fix: "Install Muse and run `muse login`.",
+			});
+		});
+
+		test("no muse finding at all while the knowledge base is off, even with no binary", () => {
+			expect(checkRuntime(deps).some((finding) => finding.id === "runtime.muse")).toBe(false);
+			userConfig({ hitl: { knowledgeBase: false } });
+			expect(checkRuntime(deps).some((finding) => finding.id === "runtime.muse")).toBe(false);
+		});
+
 		test("the host follows ULTRATHINK_HOST", () => {
 			setEnv({ ULTRATHINK_HOST: "omp" });
 			expect(byId(checkRuntime(deps), "runtime.host").title).toBe("Detected host: omp");
@@ -297,13 +323,13 @@ describe("env checks", () => {
 			);
 		});
 
-		test("ship and the knowledge base need Greptile; one finding names both", () => {
+		test("ship needs Greptile; the local knowledge base adds no credential need", () => {
 			userConfig({ ship: { enabled: true }, hitl: { knowledgeBase: true } });
 			const greptile = byId(checkCredentials(deps), "credentials.greptile");
 			expect(greptile).toMatchObject({
 				level: "warn",
 				title: "Greptile: no credential",
-				detail: "needed for ship and knowledge base",
+				detail: "needed for ship",
 			});
 			expect(greptile.fix).toContain("bin/ultrathink-mcp auth set-key greptile --stdin");
 			expect(greptile.fix).toContain("bin/ultrathink-mcp auth login greptile");
@@ -315,11 +341,11 @@ describe("env checks", () => {
 			});
 		});
 
-		test("the knowledge base alone needs Greptile, and ULTRATHINK_SHIP=0 drops the ship need", () => {
+		test("the local knowledge base alone needs no Greptile credential, and ULTRATHINK_SHIP=0 drops the ship need", () => {
 			userConfig({ ship: { enabled: true }, hitl: { knowledgeBase: true } });
 			setEnv({ ULTRATHINK_SHIP: "0" });
-			expect(byId(checkCredentials(deps), "credentials.greptile").detail).toBe(
-				"needed for knowledge base",
+			expect(checkCredentials(deps).map((finding) => finding.id)).not.toContain(
+				"credentials.greptile",
 			);
 		});
 

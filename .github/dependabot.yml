@@ -38,3 +38,16 @@ updates:
     groups:
       bun-plugin-omp-token-opt:
         patterns: ["*"]
+
+  # Keeps the vendored kb service's own workflows (inert upstream CI under kb/.github) covered.
+  - package-ecosystem: github-actions
+    directory: "/kb"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci(deps)"
+    groups:
+      github-actions-kb:
+        patterns: ["*"]

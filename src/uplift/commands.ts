@@ -47,8 +47,7 @@ import { THINK_ENGINES, type ThinkEngine } from "../think/types.ts";
 import { resolveStateDir } from "../host/paths.ts";
 import { hindsightStatusLine } from "../hindsight/settings.ts";
 import { runHindsightCommand } from "../hindsight/cli.ts";
-import { runKbBuild, type KbBuildDeps } from "../kb/build.ts";
-import { hasUsableCredential } from "../mcp/client.ts";
+import { resolveKnowledgeDir } from "../kb/local-knowledge.ts";
 import { storePath } from "../mcp/store.ts";
 import { runRagflowCommand } from "../ragflow/cli.ts";
 import { runPruneCommand } from "../retention/cli.ts";
@@ -216,20 +215,20 @@ function shipLine(config: UltrathinkConfig, env: Record<string, string | undefin
 	return `Ship: on · auto-merge ${ship.autoMerge ? "on" : "off"} · delete branch ${ship.deleteBranch ? "on" : "off"}`;
 }
 
-/** The knowledge-base prefetch is opt-in and runs only with HITL on and a stored Greptile credential. */
+/** The knowledge-base prefetch is opt-in and runs only with HITL on; it reads the local KB directory only. */
 function knowledgeLine(
 	config: UltrathinkConfig,
 	state: ControlState,
 	env: Record<string, string | undefined>,
+	cwd: string,
 ): string {
 	if (!config.hitl.knowledgeBase) return "Knowledge base: off (opt-in: set hitl.knowledgeBase)";
 	if (!(state.hitlEnabled ?? config.hitl.enabled))
 		return "Knowledge base: on · not read while HITL is off";
-	if (!hasUsableCredential("greptile", storePath(env))) {
-		return "Knowledge base: on · no Greptile credential (run bin/ultrathink-mcp auth login greptile)";
-	}
-	const org = config.ship.greptileOrganization;
-	return `Knowledge base: on · Greptile${org ? ` · organization ${org}` : ""}`;
+	const dir = resolveKnowledgeDir(config, { cwd, env });
+	return existsSync(dir)
+		? `Knowledge base: on · local · ${dir}`
+		: `Knowledge base: on · local · ${dir} (not synced; run bin/ultrathink-kb sync)`;
 }
 
 /** Jev Decisions are always on and need a key; the key's source is shown, never the key. `ULTRATHINK_DECISIONS=0`
@@ -376,6 +375,7 @@ async function statusText(
 	state: ControlState,
 	stateDir: string,
 	host: HostId,
+	cwd: string,
 	live?: ModelResolution,
 	skipArmed = false,
 	phaseLoopStatus?: PhaseLoopStatus,
@@ -392,7 +392,7 @@ async function statusText(
 		...trackingLines(config, state),
 		substrateLine(config, process.env),
 		shipLine(config, process.env),
-		knowledgeLine(config, state, process.env),
+		knowledgeLine(config, state, process.env, cwd),
 		decisionsLine(config, process.env, stateDir),
 		hindsightStatusLine(config.hindsight, process.env, storePath(process.env), config.gateway),
 		ragflowStatusLine(config.ragflow, process.env, storePath(process.env), config.gateway),
@@ -461,6 +461,7 @@ async function controlText(args: string[], input: ControlInput): Promise<string>
 				state,
 				stateDir,
 				host,
+				cwd,
 				live,
 				sessionId !== undefined && readSkipOnce(stateDir, sessionId),
 				input.phaseLoopStatus,
@@ -725,24 +726,6 @@ export async function runGrokCommand(
 		};
 	}
 }
-/**
- * `ultrathink kb [build] [--repo owner/name] [--out dir]`. Thin service wrapper over `runKbBuild`: passes `cwd`
- * through (plus test fakes) so `bin/ultrathink kb` shares one entry point. Never throws: usage errors are exit 2,
- * build failures are exit 1, and an unexpected throw becomes exit 1 with no secrets.
- */
-export async function runKbCommand(
-	argv: readonly string[],
-	deps: KbBuildDeps = {},
-): Promise<{ code: number; text: string }> {
-	try {
-		return await runKbBuild(argv, deps);
-	} catch (error) {
-		return {
-			code: 1,
-			text: `kb build failed: ${redactSecrets(error instanceof Error ? error.message : String(error))}`,
-		};
-	}
-}
 
 /** `ULTRATHINK_PRUNE_NOW_MS`: a fixed epoch-ms clock for `prune` (tests); unset or not an integer means the wall clock. */
 /**
@@ -806,7 +789,7 @@ function pruneClock(env: Record<string, string | undefined>): (() => number) | u
 }
 
 // `bin/ultrathink <verb> [args…]`: the host state dir comes from ULTRATHINK_HOST, else the detected host.
-// `install`, `decisions`, `hindsight`, `ragflow`, `teach`, `doctor`, `stack`, `prune`, `review`, `kb` and `grok login|check` bypass runControl, which lower-cases its args (probe takes a file path; login takes a directory; check takes a model id) and returns no exit code.
+// `install`, `decisions`, `hindsight`, `ragflow`, `teach`, `doctor`, `stack`, `prune`, `review` and `grok login|check` bypass runControl, which lower-cases its args (probe takes a file path; login takes a directory; check takes a model id) and returns no exit code.
 if (import.meta.main) {
 	const argv = process.argv.slice(2);
 	// `--pstack-required` is the CLI alias for ULTRATHINK_PSTACK_STRICT=1 (OQ1):
@@ -839,11 +822,9 @@ if (import.meta.main) {
 											}).then(({ output, exitCode }) => ({ code: exitCode, text: output }))
 										: service === "review"
 											? runReviewCommand(argv.slice(1), { cwd: process.cwd() })
-											: service === "kb"
-												? runKbCommand(argv.slice(1), { cwd: process.cwd() })
-												: service === "grok" && isGrokLaneVerb(argv[1])
-													? runGrokCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
-													: undefined;
+											: service === "grok" && isGrokLaneVerb(argv[1])
+												? runGrokCommand(argv.slice(1), { cwd: process.cwd(), env: process.env })
+												: undefined;
 	if (command) {
 		command.then(({ code, text }) => {
 			process.stdout.write(`${text}\n`, () => process.exit(code));
