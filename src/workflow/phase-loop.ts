@@ -38,6 +38,7 @@ import {
 	type PreconditionOutcome,
 	type PreconditionOutcomeMap,
 } from "./preconditions.ts";
+import { assessTrainProof, type TrainProof } from "./train-proof.ts";
 
 export { FsmError } from "./fsm-strict.ts";
 import type {
@@ -689,6 +690,15 @@ export interface TransitionOptions {
 	 * delta and re-opens the failed steps in the store.
 	 */
 	workbookGuard?: WorkbookGuardInput;
+	/**
+	 * Ship proof in the Stack Release Train format (UT-8): when set,
+	 * `confirmShip` additionally verifies the presented closeout against its
+	 * joint-root citation (registry `train-proof`). A failed inclusion or
+	 * joint verdict refuses unless the close is by a recorded override
+	 * decision; a closeout hash that does not recompute from its record
+	 * never closes. Absent, closes behave exactly as before.
+	 */
+	trainProof?: TrainProof;
 }
 
 /** Result of a resume (LIFE-04): what was restored, and whether an unreadable record was set aside. */
@@ -2015,6 +2025,7 @@ function applyShipConfirmation(
 	now?: string,
 	guard?: WorkbookGuardInput,
 	outcomes?: PreconditionOutcomeMap,
+	trainProof?: TrainProof,
 ): readonly RefusalInput[] {
 	const refusals: RefusalInput[] = [];
 	// Ship-confirmation shape gates (registry, E5), in the order this
@@ -2067,6 +2078,42 @@ function applyShipConfirmation(
 		});
 		collectPreconditionOutcome(outcomes, "workbook-complete", workbookOutcome);
 		if (!workbookOutcome.ok) refusals.push(workbookOutcome.reason);
+	}
+	// Train proof (UT-8): a presented ship proof in the train format is
+	// assessed purely (train-proof.ts) and routed through the registry's
+	// `train-proof` declaration. Engages only when a proof is presented, so
+	// proof-free closes behave exactly as before. A close by a recorded
+	// override decision is the HTIL override that records why a failed
+	// verification shipped anyway; a malformed proof never closes.
+	if (trainProof !== undefined) {
+		const assessment = assessTrainProof(trainProof);
+		const overridden = closedBy?.kind === "override";
+		for (const ctx of [
+			{
+				inputSource: "train",
+				check: "closeout-hash",
+				closeoutHashValid: assessment.closeoutHashValid,
+			} as const,
+			{
+				inputSource: "train",
+				check: "inclusion",
+				inclusion: assessment.inclusion,
+				inclusionReason: assessment.inclusionReason,
+				overridden,
+			} as const,
+			{
+				inputSource: "train",
+				check: "joint-verdict",
+				jointVerdictFailed: assessment.jointVerdictFailed,
+				jointRoot: trainProof.citation?.jointRoot ?? "",
+				verdictAt: trainProof.citation?.verdict?.at ?? "",
+				overridden,
+			} as const,
+		]) {
+			const outcome = evaluatePrecondition(ctx);
+			collectPreconditionOutcome(outcomes, "train-proof", outcome);
+			if (!outcome.ok) refusals.push(outcome.reason);
+		}
 	}
 	for (const item of row.humanItems) {
 		if (item.state === "open") {
@@ -2370,7 +2417,10 @@ export function attemptPhase(
  * (a missing, re-recorded-fail, or snapshot-mismatched audit is refused as missing/stale), or
  * carries a complete owner override that is still live and holds its quorum (a revoked,
  * expired, quorum-short, or invalid override is refused with its reason; pass the clock as
- * `opts.at` to enforce expiry) (LIFE-02), and leaves no HTIL entry open (LIFE-05). An
+ * `opts.at` to enforce expiry) (LIFE-02), and leaves no HTIL entry open (LIFE-05). A train
+ * proof presented in `opts.trainProof` (UT-8) must verify: a failed inclusion or joint
+ * verdict refuses unless the close is by that override, and a closeout hash that does not
+ * recompute from its record never closes. An
  * accepted close records that audit or override in `closedBy` in the same save. An accepted
  * override is also kept in `overrides` with its reason, unless a decision with the same id
  * was already recorded. A refused
@@ -2398,6 +2448,7 @@ export function confirmShip(
 				opts?.at,
 				opts?.workbookGuard,
 				outcomes,
+				opts?.trainProof,
 			),
 		{
 			event: "confirmShip",

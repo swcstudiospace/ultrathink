@@ -15,7 +15,14 @@ import type { OverrideDecision, PhaseName } from "./phase-loop.ts";
  */
 
 /** Which caller input a precondition reads. */
-type PreconditionInputSource = "plan" | "ship" | "htil" | "override" | "workbook" | "budget";
+type PreconditionInputSource =
+	| "plan"
+	| "ship"
+	| "htil"
+	| "override"
+	| "workbook"
+	| "budget"
+	| "train";
 
 /** One evaluation result: pass, or fail with the refusal reason it names. */
 export type PreconditionOutcome = { ok: true } | { ok: false; reason: string };
@@ -101,6 +108,31 @@ export type BudgetGateContext =
 	| { inputSource: "budget"; check: "blocked"; nodeId: string; entryId: string; openEntry: boolean }
 	| { inputSource: "budget"; check: "scope-cut"; nodeId: string; decisionId: string };
 
+/**
+ * The train-proof context (UT-8): the pure assessment of the ship proof a
+ * close presents, computed by the caller from src/workflow/train-proof.ts.
+ * `overridden` is the close record's kind: a close by a recorded override
+ * decision (owner, reason, decidedAt) is the HTIL override that records why
+ * a failed verification shipped anyway; an audit close has no such record.
+ */
+export type TrainProofContext =
+	| { inputSource: "train"; check: "closeout-hash"; closeoutHashValid: boolean }
+	| {
+			inputSource: "train";
+			check: "inclusion";
+			inclusion: "verified" | "failed" | "not-cited";
+			inclusionReason?: string;
+			overridden: boolean;
+	  }
+	| {
+			inputSource: "train";
+			check: "joint-verdict";
+			jointVerdictFailed: boolean;
+			jointRoot: string;
+			verdictAt: string;
+			overridden: boolean;
+	  };
+
 /** The workbook-complete context: the declared workbook digest and the step ids not check-passed with evidence attached (caller-computed pure step-store read). */
 export interface WorkbookCompleteContext {
 	inputSource: "workbook";
@@ -115,7 +147,8 @@ export type PreconditionContext =
 	| HtilSlaContext
 	| QuorumContext
 	| WorkbookCompleteContext
-	| BudgetGateContext;
+	| BudgetGateContext
+	| TrainProofContext;
 
 /** The plan gate: the runtime must be connected, Ship starts only through `confirmShip`, and the phase must be next in the recorded walk. First failure wins, as `applyAttempt` always returned the first. */
 export const planGate: Precondition<PlanGateContext> = {
@@ -242,6 +275,42 @@ export const budgetGate: Precondition<BudgetGateContext> = {
 	},
 };
 
+/**
+ * The train-proof guard (UT-8): a close presenting a ship proof in the train
+ * format is verified against it. A closeout hash that does not recompute from
+ * the record it cites is a malformed proof and never closes, override or not
+ * (the LIFE-02 treatment of a snapshot-mismatched audit). A failed inclusion
+ * or joint verdict refuses unless the close is by a recorded override
+ * decision, which is the HTIL override that records why.
+ */
+export const trainProof: Precondition<TrainProofContext> = {
+	name: "train-proof",
+	inputSource: "train",
+	evaluate(ctx) {
+		switch (ctx.check) {
+			case "closeout-hash":
+				return ctx.closeoutHashValid
+					? { ok: true }
+					: {
+							ok: false,
+							reason: "train proof: closeout hash does not match the closeout record it cites",
+						};
+			case "inclusion":
+				if (ctx.inclusion !== "failed" || ctx.overridden) return { ok: true };
+				return {
+					ok: false,
+					reason: `train verification failed: the closeout hash is not included in the joint root (${ctx.inclusionReason ?? "the inclusion path does not verify"}); ship is blocked until an HTIL override records why`,
+				};
+			case "joint-verdict":
+				if (!ctx.jointVerdictFailed || ctx.overridden) return { ok: true };
+				return {
+					ok: false,
+					reason: `train verification failed: the joint anchor verification for root ${ctx.jointRoot} failed at ${ctx.verdictAt}; ship is blocked until an HTIL override records why`,
+				};
+		}
+	},
+};
+
 /** Every registry entry by name, for enumeration. */
 export const PRECONDITION_REGISTRY = {
 	"plan-gate": planGate,
@@ -250,6 +319,7 @@ export const PRECONDITION_REGISTRY = {
 	quorum,
 	"workbook-complete": workbookComplete,
 	"budget-gate": budgetGate,
+	"train-proof": trainProof,
 } as const;
 
 /** Evaluates one precondition context by its input source. Pure: same context, same outcome. */
@@ -267,5 +337,7 @@ export function evaluatePrecondition(ctx: PreconditionContext): PreconditionOutc
 			return workbookComplete.evaluate(ctx);
 		case "budget":
 			return budgetGate.evaluate(ctx);
+		case "train":
+			return trainProof.evaluate(ctx);
 	}
 }

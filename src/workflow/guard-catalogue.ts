@@ -374,6 +374,84 @@ const GUARD_CATALOGUE_SPEC: readonly GuardSpec[] = [
 			},
 		],
 	},
+	{
+		name: "train-proof",
+		inputSource: "train",
+		scope: "confirmShip: closes presenting a train proof",
+		checks: [
+			{
+				check: "closeout-hash",
+				refusals: [
+					{
+						template: "train proof: closeout hash does not match the closeout record it cites",
+						probe: {
+							inputSource: "train",
+							check: "closeout-hash",
+							closeoutHashValid: false,
+						},
+						probeReason: "train proof: closeout hash does not match the closeout record it cites",
+					},
+				],
+				passProbe: {
+					inputSource: "train",
+					check: "closeout-hash",
+					closeoutHashValid: true,
+				},
+			},
+			{
+				check: "inclusion",
+				refusals: [
+					{
+						template:
+							"train verification failed: the closeout hash is not included in the joint root ({reason}); ship is blocked until an HTIL override records why",
+						probe: {
+							inputSource: "train",
+							check: "inclusion",
+							inclusion: "failed",
+							inclusionReason:
+								"the inclusion path from the closeout hash reaches root-a, not the cited joint root root-b",
+							overridden: false,
+						},
+						probeReason:
+							"train verification failed: the closeout hash is not included in the joint root (the inclusion path from the closeout hash reaches root-a, not the cited joint root root-b); ship is blocked until an HTIL override records why",
+					},
+				],
+				passProbe: {
+					inputSource: "train",
+					check: "inclusion",
+					inclusion: "verified",
+					overridden: false,
+				},
+			},
+			{
+				check: "joint-verdict",
+				refusals: [
+					{
+						template:
+							"train verification failed: the joint anchor verification for root {jointRoot} failed at {verdictAt}; ship is blocked until an HTIL override records why",
+						probe: {
+							inputSource: "train",
+							check: "joint-verdict",
+							jointVerdictFailed: true,
+							jointRoot: "root-b",
+							verdictAt: "2026-12-07T00:00:00.000Z",
+							overridden: false,
+						},
+						probeReason:
+							"train verification failed: the joint anchor verification for root root-b failed at 2026-12-07T00:00:00.000Z; ship is blocked until an HTIL override records why",
+					},
+				],
+				passProbe: {
+					inputSource: "train",
+					check: "joint-verdict",
+					jointVerdictFailed: false,
+					jointRoot: "root-b",
+					verdictAt: "2026-12-07T00:00:00.000Z",
+					overridden: false,
+				},
+			},
+		],
+	},
 ];
 
 /** One guard as published in the artefact (probes stripped; templates and scope kept). */

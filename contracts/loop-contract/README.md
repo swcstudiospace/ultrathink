@@ -4,8 +4,8 @@ Generated from the FSM code in src/workflow/phase-loop.ts by `bun run gen:loop-c
 
 - Contract: loop-contract, artefact version 1
 - FSM schema version: 3
-- Contract digest: 105f9871b50b2d228e9926a20b650eadd8fd8f68a022655b9d45162b8fd55a6e
-- Guard catalogue digest: b0604fbfb1a04eef20b569250a29f470ce0515733a7d81deddfb74733cf61db0
+- Contract digest: aff1a038214ee141473cb8fc9ebe8eb770bc8c48a64dc14a5f60ff4d135abff3
+- Guard catalogue digest: 32e190d7d9ee3e3d684ea2da8bf9962762587bccaae6a5d9155f2f91029b91f5
 
 ## Phases
 
@@ -70,7 +70,7 @@ The graphPtr field, when present, carries a GraphStatePtr:
 
 ## Guards
 
-The guard catalogue is its own artefact (guard-catalogue.json, digest b0604fbfb1a04eef20b569250a29f470ce0515733a7d81deddfb74733cf61db0): plan-gate, ship-confirmation, htil-sla, quorum, workbook-complete, budget-gate. Regenerate it with 'bun run gen:guard-catalogue'.
+The guard catalogue is its own artefact (guard-catalogue.json, digest 32e190d7d9ee3e3d684ea2da8bf9962762587bccaae6a5d9155f2f91029b91f5): plan-gate, ship-confirmation, htil-sla, quorum, workbook-complete, budget-gate, train-proof. Regenerate it with 'bun run gen:guard-catalogue'.
 
 ## Conformance corpus
 

@@ -34,6 +34,8 @@ export const TEST_BEHAVIOUR_NOT_IMPLEMENTATION = "test-behaviour-not-implementat
 export type RefusalCode =
 	| "BUDGET_BLOCKED"
 	| "BUDGET_SCOPE_CUT"
+	| "TRAIN_PROOF_INVALID"
+	| "TRAIN_VERIFICATION_FAILED"
 	| "MISSING_VERIFICATION_COMMAND"
 	| "BLANK_VERIFICATION_COMMAND"
 	| "MISSING_TEST_RUN_ID"
@@ -61,6 +63,8 @@ export interface CodedRefusal {
  * generic `GATE_REFUSED`, never a copy of the prose itself.
  */
 export function refusalCodeForMessage(message: string): RefusalCode {
+	if (message.startsWith("train verification failed")) return "TRAIN_VERIFICATION_FAILED";
+	if (message.startsWith("train proof:")) return "TRAIN_PROOF_INVALID";
 	if (message.includes("budget") && message.includes("scope-cut")) return "BUDGET_SCOPE_CUT";
 	if (message.includes("budget") && message.includes("block")) return "BUDGET_BLOCKED";
 	if (message === "runtime is not connected") return "RUNTIME_NOT_CONNECTED";

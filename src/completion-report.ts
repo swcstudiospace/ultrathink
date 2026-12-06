@@ -2,6 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 
 import type { EvidenceAnchorState, EvidenceStatus, EvidenceVerdict } from "./gateway/evidence.ts";
+import { assessTrainProof, type Closeout, type TrainCitation } from "./workflow/train-proof.ts";
 
 /** What a completer reports about its most recent call: attempts, HTTP status, the server's retry hint and a redacted cause, never the reply text. */
 export interface CompletionReport {
@@ -13,6 +14,8 @@ export interface CompletionReport {
 	cause?: string;
 	/** Evidence section (U6): the anchored-ledger position read at report time. Absent when none was fetched. */
 	evidence?: EvidenceReport;
+	/** Train section (UT-8): this project's closeout in the F5 train format. Absent when none was built. */
+	train?: TrainReport;
 	/** Live CI receipts read at report time, one per shipped PR. */
 	ciReceipts?: CiReceipt[];
 }
@@ -163,6 +166,97 @@ export function evidenceSection(
 /** Whether this evidence section holds a ship-blocking finding: a FAILED verification with no recorded override. */
 export function evidenceBlocksShip(report: EvidenceReport | undefined): boolean {
 	return report?.blocked === true;
+}
+
+/**
+ * The train section of a completion report (UT-8): this project's closeout in
+ * the Stack Release Train format and, when the train has cited it, its
+ * position in the joint root. Beside the evidence section's per-graph anchor,
+ * this is the F5 citation: the closeout hash, and for stack milestones the
+ * joint root it joins.
+ */
+export interface TrainReport {
+	project: string;
+	milestone: string;
+	treeHash: string;
+	ciVerdictHash: string;
+	closeoutHash: string;
+	/**
+	 * `dry-run`: the closeout was computed and recorded locally and nothing
+	 * was submitted anywhere (the anchor's live leg is Substrate's SB-6, and
+	 * its first submit is owner-authorised). `cited`: a joint citation was
+	 * presented with the closeout.
+	 */
+	state: "dry-run" | "cited";
+	/** Present only in the cited state. */
+	jointRoot?: string;
+	/** Leaf position of the closeout hash in the joint tree; present only in the cited state. */
+	position?: number;
+	/** Where a verifier starts from; present only in the cited state. */
+	verificationEntryPoint?: string;
+	/** Present only when the fabric reported a verification of the joint root. */
+	jointVerdict?: EvidenceVerdict;
+	/** verified / failed when cited; not-cited in the dry-run state. */
+	inclusion: "verified" | "failed" | "not-cited";
+	/** The HTIL override recorded for a FAILED train verification, when one was given. */
+	htilOverride?: HtilOverride;
+	/** True only for a FAILED train verification with no recorded override. A dry run never blocks. */
+	blocked: boolean;
+}
+
+/**
+ * The train section for one built closeout and, when the train has one, its
+ * joint citation. The blocking discipline is the evidence section's: a FAILED
+ * verification (the inclusion path does not reach the cited root, the
+ * closeout hash does not recompute, or the joint verdict failed) blocks
+ * unless a valid HTIL override is recorded, which is then carried with its
+ * reason. Nothing is upgraded: a dry run reads as a dry run, and an
+ * unverified citation never reads as verified.
+ */
+export function trainSection(
+	closeout: Closeout,
+	citation?: TrainCitation,
+	opts: EvidenceSectionOptions = {},
+): TrainReport {
+	const base = {
+		project: closeout.record.project,
+		milestone: closeout.record.milestone,
+		treeHash: closeout.record.treeHash,
+		ciVerdictHash: closeout.record.ciVerdictHash,
+		closeoutHash: closeout.closeoutHash,
+	};
+	if (citation === undefined) {
+		return { ...base, state: "dry-run", inclusion: "not-cited", blocked: false };
+	}
+	const override = hasValidOverride(opts.htilOverride) ? opts.htilOverride : undefined;
+	const assessment = assessTrainProof({ closeout, citation });
+	const failed =
+		!assessment.closeoutHashValid ||
+		assessment.inclusion === "failed" ||
+		assessment.jointVerdictFailed;
+	return {
+		...base,
+		state: "cited",
+		jointRoot: citation.jointRoot,
+		position: citation.position,
+		verificationEntryPoint: citation.verificationEntryPoint,
+		...(citation.verdict
+			? { jointVerdict: { ok: citation.verdict.ok, at: citation.verdict.at } }
+			: {}),
+		inclusion: assessment.inclusion,
+		...(override ? { htilOverride: { reason: override.reason, at: override.at } } : {}),
+		blocked: failed && override === undefined,
+	};
+}
+
+/** Whether this train section holds a ship-blocking finding: a FAILED train verification with no recorded override. */
+export function trainBlocksShip(report: TrainReport | undefined): boolean {
+	return report?.blocked === true;
+}
+
+/** A new completion report with the train section added additively. */
+export function withTrain(report: CompletionReport, train: TrainReport): CompletionReport {
+	return { ...report, train };
 }
 
 /**
