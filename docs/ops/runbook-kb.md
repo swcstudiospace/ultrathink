@@ -52,7 +52,7 @@ Merges do not rebuild the index by themselves; freshness comes from two paths:
    # or, when the daemon is running, kick it instead of building inline:
    ultrathink-kb sync --daemon-notify --dir /var/lib/ultrathink-kb
    ```
-   `--daemon-notify` touches `<dir>.daemon.notify`; a running daemon picks it
+   `--daemon-notify` touches `<dir>/.daemon.notify`; a running daemon picks it
    up on its next 15 s poll and funnels it into the single-flight job. If the
    daemon is parked (5 consecutive failures), the kick unparks it.
 2. **Daemon interval (automatic):** every 15 min (`DAEMON_DEFAULT_INTERVAL_MS`)
@@ -116,8 +116,8 @@ Expected behavior (acceptance: stale is served and disclosed, never silent):
   `run-fail` with cause + resume path, `parked`, `skip-locked`). No secrets or
   file contents reach the log; build errors are token-free and capped to one
   line.
-- **Supervision state:** `<dir>.daemon.state.json` (failures, parked flag and
-  reason, last/next run) and `<dir>.daemon.lock` (`pid startedAt heartbeat`;
+- **Supervision state:** `<dir>/.daemon.state.json` (failures, parked flag and
+  reason, last/next run) and `<dir>/.daemon.lock` (`pid startedAt heartbeat`;
   a heartbeat older than 5 min is stale and reclaimed on start, logged).
 - **Serving state:** `<dir>/kb-state.json` (the sync that produced the dir)
   and `<dir>/index.db.state.json` (unified-index provenance: SHA, model,

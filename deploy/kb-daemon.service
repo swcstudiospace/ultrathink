@@ -1,7 +1,7 @@
 # Installed as /etc/systemd/system/kb-daemon.service. Keep this file and the installed copy in sync:
 #   install -m 0644 deploy/kb-daemon.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now kb-daemon
 # Supervised KB sync daemon (docs/adr/0025-daemon-sync-supervision.md): the file-watcher kick
-# (<dir>.daemon.notify, written by `kb sync --daemon-notify`), the interval timer (default 15 min),
+# (`<dir>/.daemon.notify`, written by `kb sync --daemon-notify`), the interval timer (default 15 min),
 # manual `kb sync`, and reconcile-on-startup all funnel into one single-flight build job; concurrent
 # triggers coalesce and builders never overlap. Runs as ultrathink-kb, a dedicated user holding
 # nothing but the KB state dir. The Mac Mini embedding endpoint is a network dependency, so

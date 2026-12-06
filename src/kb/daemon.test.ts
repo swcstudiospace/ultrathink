@@ -120,7 +120,10 @@ describe("daemon single-flight", () => {
 		const clock = mutableClock();
 		const staleAt = new Date(NOW_MS - 10 * 60 * 1000).toISOString();
 		mkdirSync(dir, { recursive: true });
-		writeFileSync(`${dir}.daemon.lock`, `pid=99999 startedAt=${staleAt} heartbeat=${staleAt}\n`);
+		writeFileSync(
+			join(dir, ".daemon.lock"),
+			`pid=99999 startedAt=${staleAt} heartbeat=${staleAt}\n`,
+		);
 		const seen = events();
 		const daemon = new Daemon({
 			dir,
