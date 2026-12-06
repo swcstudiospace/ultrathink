@@ -105,3 +105,15 @@ decomposition (`src/think/prompts.ts`, `src/think/types.ts`,
 - **Rollback:** reverting means restoring the single-completion fill;
   plans already stored with `branches` / `selectedBranch` still parse,
   since branch fills use the legacy fill XML.
+
+## Amendment: 5-branch widening
+
+Owner HITL widened the tree from 3 to 5 branches on all nodes
+(`TOT_BRANCHES = 5`): the three original lenses plus **contrarian**
+(steel-man the strongest objection and resolve it) and **evidence**
+(ground every step in observable repository evidence). The selector,
+scoring rubric, degenerate cases, and per-node retry/repair semantics
+are unchanged - only the candidate pool grows. Full-success cost rises
+from `1 + 4N` to `1 + 6N` prompts; per-node attempt budget still caps
+a failing attempt, with the repair pass as the backstop, so the extra
+cost applies to fills that succeed, not to unbounded retries.

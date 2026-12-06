@@ -53,12 +53,12 @@ function denseXml(lines: number): string {
 }
 
 describe("promptAccounting", (): void => {
-	test("AC-56: 1 graph + 7 node trees (3 branches + 1 selection each) + 2 uplifts = 31", (): void => {
+	test("AC-56: 1 graph + 7 node trees (5 branches + 1 selection each) + 2 uplifts = 45", (): void => {
 		expect(promptAccounting(7)).toBe(
-			"1 graph + 7 node trees (3 branches + 1 selection each) + 2 uplifts = 31",
+			"1 graph + 7 node trees (5 branches + 1 selection each) + 2 uplifts = 45",
 		);
 		expect(promptAccounting(5)).toBe(
-			"1 graph + 5 node trees (3 branches + 1 selection each) + 2 uplifts = 23",
+			"1 graph + 5 node trees (5 branches + 1 selection each) + 2 uplifts = 33",
 		);
 	});
 });

@@ -875,7 +875,7 @@ function childLifetimeSource(
 		"	check(response.modelResolution && response.modelResolution.state === 'detected', 'model resolution not detected');",
 		"	check(response.modelResolution.source === 'ctx.model', 'model resolution lost its source');",
 		"	check(response.modelResolution.label === 'omp-native:acme/sol-1 [detected]', 'unexpected resolution label');",
-		"	check(nativeCalls === 28, 'expected 28 native completions (1 graph + 6 node trees (3 branches + 1 selection each) + 2 uplifts + 1 clarify), saw ' + nativeCalls);",
+		"	check(nativeCalls === 28, 'expected 40 native completions (1 graph + 6 node trees (5 branches + 1 selection each) + 2 uplifts + 1 clarify), saw ' + nativeCalls);",
 		"	check(log.resolvers.length === 1, 'resolver rebound across the cutoff');",
 		"	const snapshot = log.resolvers[0]?.model;",
 		"	check(rec.calls.every((call) => call.model === snapshot), 'a native call left the captured Model snapshot');",

@@ -1326,7 +1326,7 @@ export function stageLineCountRows(view: PlanView, p: Paint): string[] {
 	return rows;
 }
 
-/** Prompt accounting row (SCR-UpliftedPromptSummary / SCR-DenseGraph, AC-56): `prompts 1 graph + N node trees (3 branches + 1 selection each) + 2 uplifts = 4N+3`. */
+/** Prompt accounting row (SCR-UpliftedPromptSummary / SCR-DenseGraph, AC-56): `prompts 1 graph + N node trees (5 branches + 1 selection each) + 2 uplifts = 6N+3`. */
 export function promptAccountingRows(view: PlanView, p: Paint): string[] {
 	if (!view.promptAccounting) return [];
 	return [`${p.fg("dim", "prompts")} ${p.fg("muted", view.promptAccounting)}`];

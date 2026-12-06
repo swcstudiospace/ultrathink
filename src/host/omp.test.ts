@@ -2079,8 +2079,8 @@ describe("native planner end to end (D-01, D-02)", () => {
 		expect(stages).toEqual([
 			"uplift",
 			"graph",
-			// 6 nodes x (3 branches + 1 selection)
-			...Array.from({ length: 24 }, () => "fill"),
+			// 6 nodes x (5 branches + 1 selection)
+			...Array.from({ length: 36 }, () => "fill"),
 			"clarify",
 		]);
 		expect(rec.calls.every((call) => call.model === live && call.options?.sessionId === "s1")).toBe(
@@ -2147,8 +2147,8 @@ describe("native planner end to end (D-01, D-02)", () => {
 			expect(stages).toEqual([
 				"uplift",
 				"graph",
-				// 6 nodes x (3 branches + 1 selection)
-				...Array.from({ length: 24 }, () => "fill"),
+				// 6 nodes x (5 branches + 1 selection)
+				...Array.from({ length: 36 }, () => "fill"),
 				"clarify",
 			]);
 			expect(reads).toBe(capability ? 1 : 0);

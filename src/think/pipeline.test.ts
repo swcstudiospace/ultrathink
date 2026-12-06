@@ -43,7 +43,7 @@ function fillXml(conclusion: string): string {
 	return `<node><rationale>1. read ${conclusion}\n2. plan\n3. build\n4. test\n5. ship</rationale><conclusion>${conclusion}</conclusion></node>`;
 }
 
-/** The default selector reply: candidate 2 (the robust branch, when all three survive) wins. */
+/** The default selector reply: candidate 2 (the robust branch, when all five survive) wins. */
 const SELECTOR_REPLY =
 	"<selection><selected>2</selected><reason>robust branch wins</reason></selection>";
 
@@ -92,14 +92,14 @@ describe("runThink", () => {
 			},
 		});
 
-		expect(calls).toHaveLength(1 + 6 * 4);
+		expect(calls).toHaveLength(1 + 6 * 6);
 		expect(calls[0]?.system).toBe(GRAPH_SYSTEM_PROMPT);
 		expect(calls[0]?.user).toContain("add list");
 		expect(calls[0]?.user).toContain("<BUILD_PROMPT>");
-		expect(calls.filter((call) => call.system === TOT_BRANCH_SYSTEM_PROMPT)).toHaveLength(18);
+		expect(calls.filter((call) => call.system === TOT_BRANCH_SYSTEM_PROMPT)).toHaveLength(30);
 		expect(calls.filter((call) => call.system === TOT_SELECTOR_SYSTEM_PROMPT)).toHaveLength(6);
-		// Calls 1-3 are n1's branches, 4 its selector, 5 the first n2 branch: it sees n1's selected conclusion.
-		expect(calls[5]?.user).toContain("done n1 robust");
+		// Calls 1-5 are n1's branches, 6 its selector, 7 the first n2 branch: it sees n1's selected conclusion.
+		expect(calls[7]?.user).toContain("done n1 robust");
 		expect(result.graph.nodes.map((node) => node.id)).toEqual(["n1", "n2", "n3", "n4", "n5", "n6"]);
 		expect(result.graph.nodes[0]?.conclusion).toBe("done n1 robust");
 		expect(result.graph.nodes[5]?.kind).toBe("synthesize");
@@ -128,7 +128,7 @@ describe("runThink", () => {
 				return fillXml(`c${n}`);
 			},
 		});
-		expect(n).toBe(1 + FALLBACK_GRAPH.nodes.length * 4);
+		expect(n).toBe(1 + FALLBACK_GRAPH.nodes.length * 6);
 		expect(result.graph.nodes).toHaveLength(6);
 		expect(result.graph.nodes.map((node) => node.id)).toEqual(
 			FALLBACK_GRAPH.nodes.map((node) => node.id),
@@ -272,14 +272,14 @@ describe("runThink resilience", () => {
 				const id = nodeId(user);
 				const count = (attempts.get(id) ?? 0) + 1;
 				attempts.set(id, count);
-				if ((id === "n2" || id === "n3") && count <= 3) throw transient();
+				if ((id === "n2" || id === "n3") && count <= 5) throw transient();
 				return fillXml(`done ${id}`);
 			},
 		});
 		expect(result.degraded).toEqual({ graph: false, fills: [] });
 		expect(result.partial).toBe(false);
-		expect(attempts.get("n2")).toBe(6);
-		expect(attempts.get("n3")).toBe(6);
+		expect(attempts.get("n2")).toBe(10);
+		expect(attempts.get("n3")).toBe(10);
 		expect(delays).toHaveLength(2);
 		expect(result.graph.nodes[1]?.conclusion).toBe("done n2");
 		expect(result.graph.nodes[2]?.conclusion).toBe("done n3");
@@ -307,8 +307,8 @@ describe("runThink resilience", () => {
 			expect(node.conclusion).toBe("");
 			expect(node.degraded).toBe(true);
 		}
-		// 3 fill attempts of 3 branches each; no fill succeeded, so the provider is down and the repair pass is skipped.
-		expect([...calls.values()]).toEqual([9, 9, 9, 9, 9, 9]);
+		// 3 fill attempts of 5 branches each; no fill succeeded, so the provider is down and the repair pass is skipped.
+		expect([...calls.values()]).toEqual([15, 15, 15, 15, 15, 15]);
 		expect(result.xml.match(/degraded="true"/g)).toHaveLength(6);
 	});
 
@@ -341,7 +341,7 @@ describe("runThink resilience", () => {
 				throw Object.assign(new Error("forbidden"), { status: 403 });
 			},
 		});
-		expect([...calls.values()]).toEqual([3, 3, 3, 3, 3, 3]);
+		expect([...calls.values()]).toEqual([5, 5, 5, 5, 5, 5]);
 		expect(result.degraded.fills).toHaveLength(6);
 	});
 
@@ -363,12 +363,12 @@ describe("runThink resilience", () => {
 		};
 		const result = await runThink({ uplift, random: () => 0.5, sleep, complete });
 		// The completer's three tries are its own: the fill layer neither multiplies nor sleeps them again.
-		expect([...calls.values()]).toEqual([3, 6, 6, 6, 6, 6]);
+		expect([...calls.values()]).toEqual([5, 10, 10, 10, 10, 10]);
 		expect(delays).toEqual([]);
 		expect(result.degraded.fills).toEqual(["n2", "n3", "n4", "n5", "n6"]);
 		calls.clear();
 		await runThink({ uplift, random: () => 0.5, sleep, complete, repair: false });
-		expect([...calls.values()]).toEqual([3, 3, 3, 3, 3, 3]);
+		expect([...calls.values()]).toEqual([5, 5, 5, 5, 5, 5]);
 	});
 
 	test("a failure whose report sits on its cause (PlanCompleterError, FailoverError shape) is attempted once at the fill layer", async () => {
@@ -381,7 +381,7 @@ describe("runThink resilience", () => {
 			throw new Error("completer failed", { cause: new Error("wrapper", { cause: root }) });
 		};
 		await runThink({ uplift, ...seams, complete, repair: false });
-		expect([...calls.values()]).toEqual([3, 3, 3, 3, 3, 3]);
+		expect([...calls.values()]).toEqual([5, 5, 5, 5, 5, 5]);
 	});
 
 	test("a failover chain whose every candidate failed is walked once per fill, not once per fill-layer attempt", async () => {
@@ -401,7 +401,7 @@ describe("runThink resilience", () => {
 		expect(result.degraded.fills).toHaveLength(6);
 		// The first fill's parallel branches may each walk both candidates before either cools; later fills call
 		// nothing. Without the chain's report the fill layer would have walked it again and again.
-		expect([...calls.values()].reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(6);
+		expect([...calls.values()].reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(10);
 	});
 
 	test("a permanent 400 whose report says attempts 1 is not retried at the fill layer: dead-provider call counts (21 before the fix)", async () => {
@@ -421,9 +421,9 @@ describe("runThink resilience", () => {
 			throw error;
 		};
 		await runThink({ uplift, ...seams, complete });
-		// graph 1 + n1's tree (3 branches + 1 selection) + n2..n6 one tree of 3 branches each + one repair tree each = 35.
-		expect(graphCalls + [...calls.values()].reduce((a, b) => a + b, 0)).toBe(35);
-		expect([...calls.values()]).toEqual([4, 6, 6, 6, 6, 6]);
+		// graph 1 + n1's tree (5 branches + 1 selection) + n2..n6 one tree of 5 branches each + one repair tree each = 57.
+		expect(graphCalls + [...calls.values()].reduce((a, b) => a + b, 0)).toBe(57);
+		expect([...calls.values()]).toEqual([6, 10, 10, 10, 10, 10]);
 	});
 
 	test("a provider that fails every call costs graph 1 + one fill per node and no repair pass, and the result says so", async () => {
@@ -439,7 +439,7 @@ describe("runThink resilience", () => {
 				throw error;
 			},
 		});
-		expect(total).toBe(1 + 6 * 3);
+		expect(total).toBe(1 + 6 * 5);
 		expect(result.degraded.fills).toEqual(["n1", "n2", "n3", "n4", "n5", "n6"]);
 		expect(result.degraded.repaired).toBeUndefined();
 		for (const cause of Object.values(result.degraded.causes ?? {})) {
@@ -537,10 +537,10 @@ describe("runThink resilience", () => {
 			return "<node><rationale>1. a\n2. b";
 		};
 		await runThink({ uplift, ...seams, complete, fillRetries: 2, repair: false });
-		expect([...calls.values()]).toEqual([9, 9, 9, 9, 9, 9]);
+		expect([...calls.values()]).toEqual([15, 15, 15, 15, 15, 15]);
 		calls.clear();
 		await runThink({ uplift, ...seams, complete, fillRetries: 1, repair: false });
-		expect([...calls.values()]).toEqual([6, 6, 6, 6, 6, 6]);
+		expect([...calls.values()]).toEqual([10, 10, 10, 10, 10, 10]);
 	});
 
 	test("a report-less provider error the kernel calls transient (HTTP 503) is retried at the fill layer", async () => {
@@ -561,7 +561,7 @@ describe("runThink resilience", () => {
 				return fillXml(`done ${id}`);
 			},
 		});
-		expect(calls.get("n2")).toBe(9);
+		expect(calls.get("n2")).toBe(10);
 		expect(result.degraded).toEqual({ graph: false, fills: [] });
 	});
 
@@ -577,7 +577,7 @@ describe("runThink resilience", () => {
 				const id = nodeId(user);
 				const count = (calls.get(id) ?? 0) + 1;
 				calls.set(id, count);
-				if ((id === "n2" || id === "n3") && count <= 3) {
+				if ((id === "n2" || id === "n3") && count <= 5) {
 					const error = transient();
 					// No report: a completer that did not classify the failure leaves it to the kernel's verdict (429: transient).
 					throw error;
@@ -586,8 +586,8 @@ describe("runThink resilience", () => {
 			},
 		});
 		expect(result.degraded).toEqual({ graph: false, fills: [] });
-		expect(calls.get("n2")).toBe(6);
-		expect(calls.get("n3")).toBe(6);
+		expect(calls.get("n2")).toBe(10);
+		expect(calls.get("n3")).toBe(10);
 	});
 
 	test("fillRetries and repair are honoured", async () => {
@@ -598,10 +598,10 @@ describe("runThink resilience", () => {
 			throw new Error("down");
 		};
 		await runThink({ uplift, ...seams, complete, fillRetries: 0, repair: false });
-		expect([...calls.values()]).toEqual([3, 3, 3, 3, 3, 3]);
+		expect([...calls.values()]).toEqual([5, 5, 5, 5, 5, 5]);
 		calls.clear();
 		await runThink({ uplift, ...seams, complete, fillRetries: 1, repair: false });
-		expect([...calls.values()]).toEqual([6, 6, 6, 6, 6, 6]);
+		expect([...calls.values()]).toEqual([10, 10, 10, 10, 10, 10]);
 	});
 
 	test("abort between fills stops scheduling and rethrows the AbortError (GOT-07)", async () => {
@@ -615,12 +615,12 @@ describe("runThink resilience", () => {
 				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (!user.includes("current_node")) return graphJson(6);
 				fills++;
-				if (fills === 4) controller.abort();
+				if (fills === 6) controller.abort();
 				return fillXml("x");
 			},
 		});
 		await expect(run).rejects.toMatchObject({ name: "AbortError" });
-		expect(fills).toBe(6);
+		expect(fills).toBe(10);
 	});
 
 	test("the AbortError of an abort between two fills carries the partial graph and keeps its identity (G-5)", async () => {
@@ -634,7 +634,7 @@ describe("runThink resilience", () => {
 				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
 				if (!user.includes("current_node")) return graphJson(6);
 				fills++;
-				if (fills === 4) controller.abort();
+				if (fills === 6) controller.abort();
 				return fillXml(`done ${nodeId(user)}`);
 			},
 		});
@@ -682,7 +682,7 @@ describe("runThink resilience", () => {
 			},
 		});
 		await expect(run).rejects.toMatchObject({ name: "AbortError" });
-		expect(fills).toBe(3);
+		expect(fills).toBe(5);
 	});
 
 	test("throwing onProgress and onEvent never fail the plan (GOT-08)", async () => {
@@ -726,19 +726,19 @@ describe("runThink resilience", () => {
 				const seen = prompts.get(id) ?? [];
 				seen.push(user);
 				prompts.set(id, seen);
-				if (id === "n2" && seen.length <= 3) throw new Error("blip");
+				if (id === "n2" && seen.length <= 5) throw new Error("blip");
 				return fillXml(`done ${id} #${seen.length}`);
 			},
 		});
 		expect(result.degraded.fills).toEqual([]);
 		expect(result.degraded.repaired).toEqual(["n2", "n3", "n4", "n5", "n6"]);
 		expect(result.partial).toBe(false);
-		expect([...prompts.values()].map((seen) => seen.length)).toEqual([3, 6, 6, 6, 6, 6]);
+		expect([...prompts.values()].map((seen) => seen.length)).toEqual([5, 10, 10, 10, 10, 10]);
 		expect(prompts.get("n3")?.[0]).toContain("(predecessor unavailable)");
 		expect(prompts.get("n3")?.[0]).not.toContain("Q2");
-		expect(prompts.get("n3")?.[3]).toContain("done n2 #5");
-		expect(prompts.get("n3")?.[3]).not.toContain("(predecessor unavailable)");
-		expect(result.graph.nodes[2]?.conclusion).toBe("done n3 #5");
+		expect(prompts.get("n3")?.[5]).toContain("done n2 #7");
+		expect(prompts.get("n3")?.[5]).not.toContain("(predecessor unavailable)");
+		expect(result.graph.nodes[2]?.conclusion).toBe("done n3 #7");
 		expect(result.graph.nodes[1]?.degraded).toBeUndefined();
 	});
 
@@ -761,8 +761,8 @@ describe("runThink resilience", () => {
 		expect(result.degraded.causes?.n2).toContain("still down");
 		expect(result.degraded.repaired ?? []).toEqual([]);
 		expect(result.partial).toBe(true);
-		expect(calls.get("n2")).toBe(6);
-		expect(calls.get("n3")).toBe(3);
+		expect(calls.get("n2")).toBe(10);
+		expect(calls.get("n3")).toBe(5);
 		expect(result.graph.nodes[1]?.degraded).toBe(true);
 		expect(result.graph.nodes[2]?.conclusion).toBe("done n3");
 	});
@@ -855,7 +855,7 @@ describe("runThink resilience", () => {
 			},
 		});
 		expect(result.graph.nodes[3]?.conclusion).toBe(conclusion);
-		const last = users[12] ?? "";
+		const last = users[20] ?? "";
 		const block = last.match(/<predecessor [^>]*>\n([\s\S]*?)\n<\/predecessor>/)?.[1] ?? "";
 		expect(block).toBe(conclusion);
 		expect(block.endsWith("Verify: bun test")).toBe(true);
@@ -890,10 +890,10 @@ describe("runThink resilience", () => {
 			},
 		});
 		expect(result.degraded.fills).toEqual([]);
-		expect(acquire).toHaveBeenCalledTimes(24);
+		expect(acquire).toHaveBeenCalledTimes(36);
 		expect(failure).toHaveBeenCalledTimes(1);
 		expect(failure).toHaveBeenCalledWith({ retryAfterMs: 1500 });
-		expect(success).toHaveBeenCalledTimes(23);
+		expect(success).toHaveBeenCalledTimes(35);
 	});
 
 	test("predecessor text and payload values are escaped and excerpted, never echoed raw (GOT-04, GOT-10)", async () => {
@@ -927,7 +927,7 @@ describe("runThink resilience", () => {
 				return fillXml(conclusion);
 			},
 		});
-		const second = users[3] ?? "";
+		const second = users[5] ?? "";
 		expect(second).not.toContain("</predecessor><current_node");
 		expect(second).toContain("&lt;/predecessor&gt;");
 		const block = second.match(/<predecessor [^>]*>\n([\s\S]*?)\n<\/predecessor>/)?.[1] ?? "";
@@ -977,10 +977,10 @@ describe("runThink concurrency", () => {
 			},
 		});
 		expect(peak).toBeGreaterThanOrEqual(4);
-		expect(order).toHaveLength(12);
-		expect(order.slice(0, 3)).toEqual(["n1", "n1", "n1"]);
-		expect(order.slice(9)).toEqual(["n4", "n4", "n4"]);
-		expect(new Set(order.slice(3, 9))).toEqual(new Set(["n2", "n3"]));
+		expect(order).toHaveLength(20);
+		expect(order.slice(0, 5)).toEqual(["n1", "n1", "n1", "n1", "n1"]);
+		expect(order.slice(15)).toEqual(["n4", "n4", "n4", "n4", "n4"]);
+		expect(new Set(order.slice(5, 15))).toEqual(new Set(["n2", "n3"]));
 		expect(
 			dependencyLevels(result.graph.nodes).map((level) => level.map((node) => node.id)),
 		).toEqual([["n1"], ["n2", "n3"], ["n4"]]);
@@ -1122,6 +1122,8 @@ describe("runThink per-node ToT", () => {
 			"done n1 direct",
 			"done n1 robust",
 			"done n1 complete",
+			"done n1 contrarian",
+			"done n1 evidence",
 		]);
 		expect(node.selectedBranch).toBe(1);
 		expect(result.degraded).toEqual({ graph: false, fills: [] });
@@ -1149,6 +1151,8 @@ describe("runThink per-node ToT", () => {
 		expect(node.branches?.map((branch) => branch.conclusion)).toEqual([
 			"done n1 direct",
 			"done n1 complete",
+			"done n1 contrarian",
+			"done n1 evidence",
 		]);
 		expect(n1SelectorCalls).toBe(1);
 		// Candidate 2 of the presented survivors is the complete branch.
@@ -1239,7 +1243,7 @@ describe("runThink per-node ToT", () => {
 			await Promise.allSettled(hanging.map((gate) => gate.promise));
 		}
 		expect(error).toBe(abort);
-		expect(hanging).toHaveLength(2);
+		expect(hanging).toHaveLength(4);
 		expect(selectorCalls).toBe(0);
 	});
 });
