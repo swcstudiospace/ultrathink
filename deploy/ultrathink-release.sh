@@ -23,7 +23,9 @@ ROOT="${ULTRATHINK_ROOT:-/opt/ultrathink}"
 ENV_FILE="${ULTRATHINK_ENV_FILE:-/etc/ultrathink/ultrathink.env}"
 UNIT="${ULTRATHINK_UNIT:-ultrathink-web}"
 SERVICE_USER="${ULTRATHINK_SERVICE_USER:-ultrathink}"
-SMOKE_PORT="${ULTRATHINK_SMOKE_PORT:-8796}"
+# 18795: the review control plane owns 8796 in production, and the review
+# smoke probe next door uses 18796 - keep all three disjoint by default.
+SMOKE_PORT="${ULTRATHINK_SMOKE_PORT:-18795}"
 KEEP="${ULTRATHINK_KEEP_RELEASES:-5}"
 TLS_DIR="${ULTRATHINK_TLS_DIR:-/etc/ultrathink/tls}"
 BUN="$ROOT/bin/bun"
