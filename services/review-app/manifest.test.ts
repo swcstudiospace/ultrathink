@@ -60,13 +60,9 @@ describe("manifest flow", () => {
 			checks: "write",
 			metadata: "read",
 		});
-		expect(manifest.default_events).toEqual([
-			"pull_request",
-			"check_suite",
-			"check_run",
-			"installation",
-			"installation_repositories",
-		]);
+		// GitHub rejects `installation` / `installation_repositories` as defaults
+		// ("Default events unsupported"): every app receives them mandatorily.
+		expect(manifest.default_events).toEqual(["pull_request", "check_suite", "check_run"]);
 	});
 
 	test("the committed manifest uses only GitHub-accepted manifest keys", () => {

@@ -20,8 +20,6 @@
 	"default_events": [
 		"pull_request",
 		"check_suite",
-		"check_run",
-		"installation",
-		"installation_repositories"
+		"check_run"
 	]
 }
