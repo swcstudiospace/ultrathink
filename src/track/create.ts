@@ -1558,3 +1558,46 @@ async function createNotionRows(
 		if (urls.some((url) => url !== undefined)) emit();
 	});
 }
+
+/** Result of the Notion tracker install routine the `ultrathink-init` CLI calls. */
+export interface NotionTrackerInstall {
+	/** The installed `collection://…` value now in config. */
+	dataSourceUrl: string;
+	/** True when config already held a value: nothing was created or written. */
+	unchanged: boolean;
+}
+
+/** Seams for {@link installNotionTracker}; the default create refuses without a Notion login. */
+export interface NotionInstallDeps {
+	/** Current configured value (`""` when unset). */
+	currentDataSourceUrl: string;
+	/** Notion parent page url-or-id for a fresh install. */
+	parent?: string;
+	/** Creates the database; receives the parent page. */
+	createDatabase?: (parent: string) => Promise<{ dataSourceUrl: string }>;
+	/** Persists the installed value; receives only the `collection://…` url, never credentials. */
+	writeConfig?: (dataSourceUrl: string) => void;
+}
+
+/**
+ * Installs the Notion task tracker for onboarding: returns the configured value untouched when one
+ * exists (idempotent re-runs create nothing), otherwise creates the database under `parent` and
+ * persists the returned `collection://…` url. Failures name their reason: `missing-parent`,
+ * `login-required`, or `empty-data-source`.
+ */
+export async function installNotionTracker(deps: NotionInstallDeps): Promise<NotionTrackerInstall> {
+	const current = deps.currentDataSourceUrl.trim();
+	if (current) return { dataSourceUrl: current, unchanged: true };
+	const parent = deps.parent?.trim() ?? "";
+	if (!parent) throw new Error("notion install needs a parent page (reason: missing-parent)");
+	const create =
+		deps.createDatabase ??
+		(async () => {
+			throw new Error("notion is not logged in (reason: login-required)");
+		});
+	const created = await create(parent);
+	const url = created.dataSourceUrl.trim();
+	if (!url) throw new Error("notion install created no data source (reason: empty-data-source)");
+	deps.writeConfig?.(url);
+	return { dataSourceUrl: url, unchanged: false };
+}

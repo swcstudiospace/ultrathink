@@ -2,7 +2,14 @@
 // Copyright (C) 2026 SWC Studio
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { createInterface } from "node:readline";
 import { claudeConfigPaths, loadConfig, type UltrathinkConfig, userConfigPath } from "../config.ts";
+import {
+	DEFAULT_LINEAR_PREFIX,
+	validateLinearPrefix,
+	writeLinearPrefixFile,
+} from "../config/tracking.ts";
+import { installNotionTracker } from "../track/create.ts";
 import { type LockOptions, withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import { CLI_LOCK, degradedNodeIds, readControl, trackingCheckpoint } from "../claude/state.ts";
 import type { SessionRecord } from "../claude/state.ts";
@@ -34,9 +41,15 @@ import {
 	MCP_PROVIDER_IDS,
 	MCP_PROVIDERS,
 	notMcpServer,
+	parseMcpEndpoint,
+	shipReviewerForInit,
 	USER_AGENT,
+	validateInitReviewer,
+	waitForMcpEndpoint,
+	writeInitReviewerFile,
+	writeMcpEndpointFile,
 } from "./providers.ts";
-import type { McpProviderId, ProviderId } from "./providers.ts";
+import type { InitReviewer, McpEndpoint, McpProviderId, ProviderId } from "./providers.ts";
 import {
 	defaultRun,
 	mountTailscale,
@@ -582,6 +595,7 @@ export async function main(argv: string[], seams: CliSeams = {}): Promise<number
 			return await trackComplete(rest.slice(1), seams);
 		if (command === "session" && rest[0] === "mark") return sessionMark(rest.slice(1));
 		if (command === "notion" && rest[0] === "init") return await notionInit(rest.slice(1), deps);
+		if (command === "init") return await initMain(rest, seams);
 		if (command === "auth") {
 			const [sub, ...args] = rest;
 			if (sub === "status") {
@@ -633,6 +647,396 @@ export async function main(argv: string[], seams: CliSeams = {}): Promise<number
 		err(`ultrathink-mcp: ${error instanceof Error ? error.message : String(error)}`);
 		return 1;
 	}
+}
+
+/** Usage for the `ultrathink-init` onboarding flow (entry: bin/ultrathink-init). */
+export const INIT_USAGE = `usage:
+  ultrathink-init [--skip-notion] [--skip-linear] [--skip-reviewer] [--skip-mcp]
+    [--notion-parent <notion page url or id>] [--prefix <PREFIX>]
+    [--reviewer <greptile|coderabbit|muse|skip>] [--mcp-local] [--mcp-url <url>]
+    [--config <path>] [--attempts <n>] [--yes]`;
+
+/** Parsed `ultrathink-init` flags; `--yes` is the non-interactive mode. */
+export interface InitArgs {
+	help: boolean;
+	skipNotion: boolean;
+	skipLinear: boolean;
+	skipReviewer: boolean;
+	skipMcp: boolean;
+	notionParent?: string;
+	prefix?: string;
+	reviewer?: string;
+	mcpLocal: boolean;
+	mcpUrl?: string;
+	configPath?: string;
+	nonInteractive: boolean;
+	attempts?: number;
+}
+
+const INIT_VALUE_FLAGS: Record<string, true> = {
+	"--notion-parent": true,
+	"--prefix": true,
+	"--reviewer": true,
+	"--mcp-url": true,
+	"--config": true,
+	"--attempts": true,
+};
+
+/** Parses `ultrathink-init` flags; never touches I/O. Unknown or valueless flags are refused. */
+export function parseInitArgs(
+	argv: string[],
+): { ok: true; args: InitArgs } | { ok: false; error: string } {
+	const args: InitArgs = {
+		help: false,
+		skipNotion: false,
+		skipLinear: false,
+		skipReviewer: false,
+		skipMcp: false,
+		mcpLocal: false,
+		nonInteractive: false,
+	};
+	let index = 0;
+	while (index < argv.length) {
+		const token = argv[index] ?? "";
+		if (token === "--help" || token === "-h") args.help = true;
+		else if (token === "--skip-notion") args.skipNotion = true;
+		else if (token === "--skip-linear") args.skipLinear = true;
+		else if (token === "--skip-reviewer") args.skipReviewer = true;
+		else if (token === "--skip-mcp") args.skipMcp = true;
+		else if (token === "--mcp-local") args.mcpLocal = true;
+		else if (token === "--yes") args.nonInteractive = true;
+		else if (INIT_VALUE_FLAGS[token] === true) {
+			const raw = argv[index + 1];
+			if (raw === undefined || raw.startsWith("--"))
+				return { ok: false, error: `${token} needs a value` };
+			if (token === "--notion-parent") args.notionParent = raw;
+			else if (token === "--prefix") args.prefix = raw;
+			else if (token === "--reviewer") args.reviewer = raw;
+			else if (token === "--mcp-url") args.mcpUrl = raw;
+			else if (token === "--config") args.configPath = raw;
+			else if (!/^\d+$/.test(raw) || Number(raw) < 1) {
+				return {
+					ok: false,
+					error: "--attempts needs a positive integer (reason: invalid-attempts)",
+				};
+			} else args.attempts = Number(raw);
+			index += 1;
+		} else return { ok: false, error: `unknown argument: ${token || "(missing)"}` };
+		index += 1;
+	}
+	if (args.mcpLocal && args.mcpUrl !== undefined) {
+		return {
+			ok: false,
+			error: "--mcp-local and --mcp-url exclude each other (reason: conflicting-endpoint)",
+		};
+	}
+	return { ok: true, args };
+}
+
+/** One onboarding surface outcome. */
+export interface InitSurface {
+	status: "configured" | "unchanged" | "skipped" | "failed";
+	detail: string;
+}
+
+/** Result of {@link runInit}: per-surface outcomes plus every printed line, in order. */
+export interface InitResult {
+	code: number;
+	surfaces: { notion: InitSurface; linear: InitSurface; reviewer: InitSurface; mcp: InitSurface };
+	lines: string[];
+}
+
+/** Seams for {@link runInit}; defaults hit stdin, the user config, and the real Notion client. */
+export interface InitSeams extends CliSeams {
+	configPath?: string;
+	prompt?: (question: string) => Promise<string>;
+	log?: (message: string) => void;
+	fetch?: typeof fetch;
+	sleep?: (ms: number) => Promise<void>;
+	attempts?: number;
+	delayMs?: number;
+	timeoutMs?: number;
+	isTTY?: boolean;
+	createNotionDatabase?: (parent: string) => Promise<{ dataSourceUrl: string }>;
+}
+
+function stdinPrompt(question: string): Promise<string> {
+	const rl = createInterface({ input: process.stdin, output: process.stdout });
+	const { promise, resolve } = Promise.withResolvers<string>();
+	rl.question(question, (answer) => {
+		rl.close();
+		resolve(answer);
+	});
+	return promise;
+}
+
+/** Display form of an MCP URL: user-info is stripped so a pasted credential never echoes. */
+function displayMcpUrl(url: string): string {
+	try {
+		const parsed = new URL(url);
+		if (parsed.username || parsed.password) {
+			parsed.username = "";
+			parsed.password = "";
+		}
+		return parsed.toString();
+	} catch {
+		return url;
+	}
+}
+
+/** The real Notion database create behind the init flow; mirrors `notion init` auth and timeouts. */
+async function defaultCreateNotionDatabase(
+	parent: string,
+	credentialStore: string,
+): Promise<{ dataSourceUrl: string }> {
+	if ((await resolveAuthHeader("notion", { storePath: credentialStore })) === undefined) {
+		throw new Error("notion is not logged in (reason: login-required)");
+	}
+	const client = createMcpClient("notion", { storePath: credentialStore, callTimeoutMs: 120_000 });
+	try {
+		return await initTaskGraphDatabase(client, { parent });
+	} finally {
+		client.close();
+	}
+}
+
+/**
+ * Runs the four-surface onboarding flow in order (Notion tracker, Linear prefix, reviewer, MCP
+ * endpoint) with skip flags per surface. Idempotent: every writer reports `unchanged` instead of
+ * rewriting an identical value. Nothing here reads or writes the credential store; only the user's
+ * own config file gains `notion.dataSourceUrl`, `linear.issuePrefix`, `ship.reviewer` and
+ * `mcp.endpoint`. Returns 1 when any surface fails, with the named reason in its detail.
+ */
+export async function runInit(initArgs: InitArgs, seams: InitSeams = {}): Promise<InitResult> {
+	const configPath = initArgs.configPath ?? seams.configPath ?? userConfigPath();
+	const lines: string[] = [];
+	const log = (message: string): void => {
+		lines.push(message);
+		(seams.log ?? out)(message);
+	};
+	const interactive = !initArgs.nonInteractive && (seams.isTTY ?? process.stdin.isTTY === true);
+	const ask = async (question: string): Promise<string | undefined> => {
+		if (!interactive) return undefined;
+		return (await (seams.prompt ?? stdinPrompt)(question)).trim();
+	};
+	const attempts = initArgs.attempts ?? seams.attempts ?? 5;
+	const credentialStore = storePath();
+	const createDatabase =
+		seams.createNotionDatabase ??
+		((parent: string) => defaultCreateNotionDatabase(parent, credentialStore));
+
+	let notion: InitSurface;
+	if (initArgs.skipNotion) {
+		notion = { status: "skipped", detail: "flag --skip-notion" };
+	} else {
+		let current = "";
+		try {
+			current = loadConfig([configPath]).notion.dataSourceUrl.trim();
+		} catch {
+			current = "";
+		}
+		if (current) {
+			notion = { status: "unchanged", detail: current };
+		} else {
+			const parent =
+				initArgs.notionParent?.trim() ||
+				(await ask("Notion parent page url or id (empty skips): ")) ||
+				"";
+			if (!parent) {
+				notion = initArgs.nonInteractive
+					? { status: "failed", detail: "needs --notion-parent (reason: missing-parent)" }
+					: { status: "skipped", detail: "no parent page given" };
+			} else {
+				try {
+					const installed = await installNotionTracker({
+						currentDataSourceUrl: "",
+						parent,
+						createDatabase,
+						writeConfig: (url) => writeNotionConfig(configPath, url),
+					});
+					notion = { status: "configured", detail: installed.dataSourceUrl };
+				} catch (error) {
+					notion = {
+						status: "failed",
+						detail: error instanceof Error ? error.message : String(error),
+					};
+				}
+			}
+		}
+	}
+
+	let linear: InitSurface;
+	if (initArgs.skipLinear) {
+		linear = { status: "skipped", detail: "flag --skip-linear" };
+	} else {
+		const answered =
+			initArgs.prefix?.trim() || (await ask(`Linear issue prefix [${DEFAULT_LINEAR_PREFIX}]: `));
+		const validated = validateLinearPrefix(answered || DEFAULT_LINEAR_PREFIX);
+		if (!validated.ok) {
+			linear = { status: "failed", detail: `invalid Linear prefix (reason: ${validated.reason})` };
+		} else {
+			try {
+				const written = writeLinearPrefixFile(configPath, validated.prefix);
+				linear = written.unchanged
+					? { status: "unchanged", detail: validated.prefix }
+					: { status: "configured", detail: validated.prefix };
+			} catch (error) {
+				linear = {
+					status: "failed",
+					detail: error instanceof Error ? error.message : String(error),
+				};
+			}
+		}
+	}
+
+	let reviewer: InitSurface;
+	if (initArgs.skipReviewer) {
+		reviewer = { status: "skipped", detail: "flag --skip-reviewer" };
+	} else {
+		const answered =
+			initArgs.reviewer?.trim() ||
+			(await ask("Reviewer (greptile/coderabbit/muse/skip; empty skips): "));
+		if (!answered) {
+			reviewer = initArgs.nonInteractive
+				? { status: "failed", detail: "needs --reviewer (reason: missing-reviewer)" }
+				: { status: "skipped", detail: "no reviewer chosen" };
+		} else {
+			const validated = validateInitReviewer(answered);
+			if (!validated.ok) {
+				reviewer = {
+					status: "failed",
+					detail: `invalid reviewer choice (reason: ${validated.reason})`,
+				};
+			} else {
+				try {
+					const persisted: InitReviewer = validated.reviewer;
+					const written = writeInitReviewerFile(configPath, persisted);
+					const detail = `ship.reviewer=${shipReviewerForInit(persisted)}`;
+					reviewer = written.unchanged
+						? { status: "unchanged", detail }
+						: { status: "configured", detail };
+				} catch (error) {
+					reviewer = {
+						status: "failed",
+						detail: error instanceof Error ? error.message : String(error),
+					};
+				}
+			}
+		}
+	}
+
+	let mcp: InitSurface;
+	if (initArgs.skipMcp) {
+		mcp = { status: "skipped", detail: "flag --skip-mcp" };
+	} else {
+		const rawEndpoint = initArgs.mcpLocal
+			? "local"
+			: (initArgs.mcpUrl ?? (await ask("MCP endpoint: local or URL [local]: ")) ?? "local");
+		const selected = rawEndpoint.trim()
+			? parseMcpEndpoint(rawEndpoint)
+			: { ok: true as const, endpoint: { kind: "local" } as McpEndpoint };
+		if (!selected.ok) {
+			mcp = { status: "failed", detail: `invalid MCP endpoint (reason: ${selected.reason})` };
+		} else if (selected.endpoint.kind === "local") {
+			try {
+				const written = writeMcpEndpointFile(configPath, { kind: "local" });
+				mcp = written.unchanged
+					? { status: "unchanged", detail: "local" }
+					: { status: "configured", detail: "local" };
+			} catch (error) {
+				mcp = { status: "failed", detail: error instanceof Error ? error.message : String(error) };
+			}
+		} else {
+			mcp = await initMcpUrlSurface(
+				selected.endpoint.url,
+				configPath,
+				attempts,
+				seams,
+				interactive,
+				ask,
+			);
+		}
+	}
+
+	const show = (surface: InitSurface): string =>
+		surface.status === "skipped" || surface.status === "failed"
+			? `${surface.status} (${surface.detail})`
+			: `${surface.status} ${surface.detail}`;
+	log(`init summary (config ${configPath}):`);
+	log(`  notion: ${show(notion)}`);
+	log(`  linear: ${show(linear)}`);
+	log(`  reviewer: ${show(reviewer)}`);
+	log(`  mcp: ${show(mcp)}`);
+	const code = [notion, linear, reviewer, mcp].some((surface) => surface.status === "failed")
+		? 1
+		: 0;
+	return { code, surfaces: { notion, linear, reviewer, mcp }, lines };
+}
+
+/** Reachability wait/confirm for a remote MCP URL, with one bounded retry round when interactive. */
+async function initMcpUrlSurface(
+	url: string,
+	configPath: string,
+	attempts: number,
+	seams: InitSeams,
+	interactive: boolean,
+	ask: (question: string) => Promise<string | undefined>,
+): Promise<InitSurface> {
+	const waitOpts = {
+		fetch: seams.fetch,
+		sleep: seams.sleep,
+		attempts,
+		delayMs: seams.delayMs ?? 1000,
+		timeoutMs: seams.timeoutMs ?? 5000,
+	};
+	const persist = (note: string): InitSurface => {
+		try {
+			const written = writeMcpEndpointFile(configPath, { kind: "url", url });
+			const detail = `${displayMcpUrl(url)} ${note}`.trim();
+			return written.unchanged ? { status: "unchanged", detail } : { status: "configured", detail };
+		} catch (error) {
+			return { status: "failed", detail: error instanceof Error ? error.message : String(error) };
+		}
+	};
+	let reach = await waitForMcpEndpoint(url, waitOpts);
+	if (reach.ok) return persist(`reachable in ${reach.attempts} attempt(s)`);
+	if (!interactive) {
+		return {
+			status: "failed",
+			detail: `MCP endpoint ${reach.reason} after ${reach.attempts} attempt(s) (reason: ${reach.reason})`,
+		};
+	}
+	const answer = (
+		(await ask(
+			`MCP ${displayMcpUrl(url)} ${reach.reason} after ${reach.attempts} attempt(s). [r]etry once, [u]se anyway, [s]kip: `,
+		)) ?? "s"
+	)
+		.trim()
+		.toLowerCase();
+	if (answer === "r" || answer === "retry") {
+		reach = await waitForMcpEndpoint(url, waitOpts);
+		if (reach.ok) return persist(`reachable in ${reach.attempts} attempt(s)`);
+		return {
+			status: "skipped",
+			detail: `still ${reach.reason} after retry (reason: ${reach.reason})`,
+		};
+	}
+	if (answer === "u" || answer === "use") return persist(`unverified (reason: ${reach.reason})`);
+	return { status: "skipped", detail: `MCP endpoint ${reach.reason} (reason: ${reach.reason})` };
+}
+
+/** Entry for `ultrathink-mcp init` and bin/ultrathink-init: parse flags, run the flow, return its code. */
+export async function initMain(argv: string[], seams: InitSeams = {}): Promise<number> {
+	const parsed = parseInitArgs(argv);
+	if (!parsed.ok) {
+		err(`ultrathink-init: ${parsed.error}\n${INIT_USAGE}`);
+		return 2;
+	}
+	if (parsed.args.help) {
+		out(INIT_USAGE);
+		return 0;
+	}
+	return (await runInit(parsed.args, seams)).code;
 }
 
 if (import.meta.main) {

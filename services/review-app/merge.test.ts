@@ -12,7 +12,13 @@ import {
 } from "../../src/review/confidence-score.ts";
 import type { TokenBroker } from "./app-auth.ts";
 import type { CheckRunRecord, GitHubClient, GitHubPullRequest } from "./github-client.ts";
-import { appMergeGate, createMergeService, type MergeGateInput } from "./merge.ts";
+import {
+	appMergeGate,
+	createMergeService,
+	hasWaiverShape,
+	headLabelAttachment,
+	type MergeGateInput,
+} from "./merge.ts";
 import { openReviewStore } from "./store.ts";
 
 const HEAD = "abc1234";
@@ -391,5 +397,53 @@ describe("merge service", () => {
 		} finally {
 			store.close();
 		}
+	});
+});
+
+describe("phase 181 fast-track", () => {
+	test("any waiver-shaped input fails closed with a named waiver_present reason", () => {
+		expect(hasWaiverShape(gateInput())).toBe(false);
+		expect(hasWaiverShape(gateInput({ waiverPresent: true }))).toBe(true);
+		for (const shaped of [
+			{ waiver: true },
+			{ waivers: ["owner-approval"] },
+			{ override: "break-glass" },
+			{ bypassGate: 1 },
+			{ skip_checks: true },
+			{ forceMerge: "yes" },
+		] as const) {
+			expect(hasWaiverShape({ ...gateInput(), ...shaped })).toBe(true);
+			expect(appMergeGate({ ...gateInput(), ...shaped }).reasons).toContain("waiver_present");
+		}
+		expect(appMergeGate(gateInput({ waiverPresent: true })).ok).toBe(false);
+	});
+
+	test("falsy waiver-shaped fields do not fail the gate", () => {
+		expect(hasWaiverShape({ ...gateInput(), waiver: false })).toBe(false);
+		expect(appMergeGate({ ...gateInput(), waiver: false } as MergeGateInput).ok).toBe(true);
+	});
+
+	test("head score labels attach to the reviewed head without changing the predicate", () => {
+		const labels = [
+			{
+				headSha: HEAD,
+				score: 5,
+				modelConfidence: 0.9,
+				isFive: true,
+				model: "muse-spark-1.3-contributor",
+				labelledAt: "2026-12-06T00:00:00Z",
+			},
+		];
+		expect(headLabelAttachment({ currentHeadSha: HEAD, headScoreLabels: labels })).toEqual({
+			headSha: HEAD,
+			labelCount: 1,
+			labels,
+		});
+		expect(headLabelAttachment({ currentHeadSha: "other00", headScoreLabels: labels })).toEqual({
+			headSha: "other00",
+			labelCount: 0,
+			labels: [],
+		});
+		expect(appMergeGate(gateInput({ headScoreLabels: labels })).ok).toBe(true);
 	});
 });

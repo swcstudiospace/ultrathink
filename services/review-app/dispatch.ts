@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Review dispatch (Phase 171) plus the bounded fix loop (Phase 172): claims one verified
- * (`reviewing`) job at a time, starts its check run, prepares the pinned checkout, sends the bundle
- * to the review worker over its Unix socket, persists the artifact, and publishes the outcome. In
+ * Review dispatch (Phase 171) plus the run-until-5/5 fix loop with budget caps (Phase 178,
+ * ADR-0021; was the VII 3-round bounded loop from Phase 172): claims one verified (`reviewing`)
+ * job at a time, starts its check run, prepares the pinned checkout, sends the bundle to the
+ * review worker over its Unix socket, persists the artifact, and publishes the outcome. In
  * `fix`/`merge` mode a sub-5/5 same-repo PR carrying the `ultrathink:fix` label then gets at most
- * one bounded fix commit per job (CAS on the expected head); the next head re-enters through the
- * webhook as a fresh job, and bot rounds, patch hashes, and cumulative churn are accounted across
- * jobs from `fix.committed` audit events. A publish or transport failure requeues the job to a
- * bounded attempt count - check adoption and review markers make the retry idempotent - and a
- * pipeline failure completes the check as `action_required` instead of inventing a score.
+ * one fix commit per job (CAS on the expected head) while rounds, per-PR invocations, and daily
+ * invocations stay within budget; the next head re-enters through the webhook as a fresh job,
+ * and bot rounds, patch hashes, and cumulative churn are accounted across jobs from
+ * `fix.committed` audit events, with every model/transport call recorded as `model.invocation`.
+ * A publish or transport failure requeues the job to a bounded attempt count - check adoption
+ * and review markers make the retry idempotent - and a pipeline failure completes the check as
+ * `action_required` instead of inventing a score. Any breached budget ends the loop in a
+ * terminal `fix.handoff` naming the remaining blockers; a breach never merges.
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -24,23 +28,216 @@ import type { ReviewAppConfig } from "./config.ts";
 import type { GitHubClient, GitHubPullRequest } from "./github-client.ts";
 import { artifactHashOf, type Publisher } from "./publish.ts";
 import { evaluatePatch } from "./patch-policy.ts";
+import type { FixPipelineOutcome } from "./fix-pipeline.ts";
 import type { ReviewStore } from "./store.ts";
+import type { ReviewPipelineOutcome } from "./review-pipeline.ts";
 import {
+	REPO_CONFIG_PATH,
 	RepoConfigError,
+	SERVER_BUDGET_DEFAULTS,
 	effectiveMode,
 	parseRepoConfig,
 	type RepoReviewConfig,
+	type ServerBudgets,
 } from "./repo-config.ts";
-import type { ReviewPipelineOutcome } from "./review-pipeline.ts";
-import type { ReviewJob, ReviewMode } from "./types.ts";
+import type { ReviewJob, ReviewMode, JobState } from "./types.ts";
 import { dispatchFixJob, dispatchReviewJob } from "./worker-protocol.ts";
 
 const DISPATCH_LEASE_MS = 20 * 60 * 1000;
 const MAX_DISPATCH_ATTEMPTS = 5;
 const WORKER_TIMEOUT_MS = 15 * 60 * 1000;
 
+type LoopBudgets = ServerBudgets;
+
+const MAX_ROUNDS_ENV = "ULTRATHINK_REVIEW_MAX_ROUNDS";
+const MAX_INVOCATIONS_PER_PR_ENV = "ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_PR";
+const MAX_INVOCATIONS_PER_DAY_ENV = "ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_DAY";
+
+/** Rolling window for the per-day invocation ceiling. */
+const INVOCATION_DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Audit event recording one model/transport call; every call decrements the budgets. */
+const MODEL_INVOCATION_EVENT = "model.invocation";
+
+/** Terminal handoff reason for an exhausted invocation budget (rounds keep HANDOFF_MAX_ROUNDS). */
+const HANDOFF_BUDGET = "HANDOFF_BUDGET";
+
+/** Every FSM state, so the per-day scan sees invocations on jobs in any state. */
+const ALL_JOB_STATES: readonly JobState[] = [
+	"queued",
+	"leased",
+	"reviewing",
+	"fixing",
+	"awaiting_ci",
+	"gate_ready",
+	"merging",
+	"merged",
+	"superseded",
+	"cancelled",
+	"needs_human",
+	"terminal_failed",
+];
+
+function asBudgetInt(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
+}
+
+/**
+ * Mirrors `parseBudget` in `config.ts`: unset or blank means the fallback; anything else must
+ * be a positive integer, naming the variable (never a value) on failure.
+ */
+function parseBudgetEnv(name: string, fallback: number): number {
+	const raw = process.env[name]?.trim();
+	if (raw === undefined || raw === "") return fallback;
+	if (!/^\d+$/.test(raw)) throw new RepoConfigError(`${name} must be a positive integer`);
+	const value = Number(raw);
+	if (!Number.isSafeInteger(value) || value < 1) {
+		throw new RepoConfigError(`${name} must be a positive integer`);
+	}
+	return value;
+}
+
+/** Live server ceilings: explicit dispatch config, then env, then canonical defaults. */
+function resolveServerBudgets(
+	input: {
+		maxRounds?: unknown;
+		maxInvocationsPerPr?: unknown;
+		maxInvocationsPerDay?: unknown;
+	} = {},
+): ServerBudgets {
+	return {
+		maxRounds:
+			asBudgetInt(input.maxRounds) ??
+			parseBudgetEnv(MAX_ROUNDS_ENV, SERVER_BUDGET_DEFAULTS.maxRounds),
+		maxInvocationsPerPr:
+			asBudgetInt(input.maxInvocationsPerPr) ??
+			parseBudgetEnv(MAX_INVOCATIONS_PER_PR_ENV, SERVER_BUDGET_DEFAULTS.maxInvocationsPerPr),
+		maxInvocationsPerDay:
+			asBudgetInt(input.maxInvocationsPerDay) ??
+			parseBudgetEnv(MAX_INVOCATIONS_PER_DAY_ENV, SERVER_BUDGET_DEFAULTS.maxInvocationsPerDay),
+	};
+}
+
+/**
+ * Resolves the effective loop ceilings. The server half comes from `resolveServerBudgets`;
+ * the repo half only tightens via min(), so a PR head can never weaken its own gate
+ * (base-branch-only rule, enforced again by `parseRepoConfig` with live ceilings).
+ */
+function resolveLoopBudgets(
+	input: {
+		server?: {
+			maxRounds?: unknown;
+			maxInvocationsPerPr?: unknown;
+			maxInvocationsPerDay?: unknown;
+		};
+		repo?: { maxRounds?: unknown; maxInvocationsPerPr?: unknown; maxInvocationsPerDay?: unknown };
+	} = {},
+): LoopBudgets {
+	const server = resolveServerBudgets(input.server ?? {});
+	const tighten = (ceiling: number, repoValue: unknown): number => {
+		const parsed = asBudgetInt(repoValue);
+		return parsed === undefined ? ceiling : Math.min(ceiling, parsed);
+	};
+	return {
+		maxRounds: tighten(server.maxRounds, input.repo?.maxRounds),
+		maxInvocationsPerPr: tighten(server.maxInvocationsPerPr, input.repo?.maxInvocationsPerPr),
+		maxInvocationsPerDay: tighten(server.maxInvocationsPerDay, input.repo?.maxInvocationsPerDay),
+	};
+}
+/**
+ * Names the first breached ceiling, or undefined when the loop may proceed. Rounds,
+ * per-PR invocations, and per-day invocations are each hard stops.
+ */
+function budgetBreach(input: {
+	budgets: LoopBudgets;
+	roundsUsed: number;
+	prUsed: number;
+	dayUsed: number;
+}): string | undefined {
+	if (input.roundsUsed >= input.budgets.maxRounds) {
+		return `round budget exhausted (${input.roundsUsed}/${input.budgets.maxRounds})`;
+	}
+	if (input.prUsed >= input.budgets.maxInvocationsPerPr) {
+		return `per-PR invocation budget exhausted (${input.prUsed}/${input.budgets.maxInvocationsPerPr})`;
+	}
+	if (input.dayUsed >= input.budgets.maxInvocationsPerDay) {
+		return `daily invocation budget exhausted (${input.dayUsed}/${input.budgets.maxInvocationsPerDay})`;
+	}
+	return undefined;
+}
+
+/** Records one model/transport call (success or failure) against the invocation budgets. */
+function recordModelInvocation(
+	store: ReviewStore,
+	jobId: string,
+	phase: "review" | "fix",
+	ok: boolean,
+	at: number,
+	error?: string,
+): void {
+	store.appendJobEvent(
+		jobId,
+		MODEL_INVOCATION_EVENT,
+		JSON.stringify({ phase, ok, ...(error ? { error } : {}) }),
+		at,
+	);
+}
+
+/** Counts recorded model/transport calls across every job for one PR (failures included). */
+function countPrInvocations(store: ReviewStore, job: ReviewJob): number {
+	let count = 0;
+	for (const prior of store.listJobsForPr(job.repoId, job.prNumber)) {
+		for (const event of store.listJobEvents(prior.id)) {
+			if (event.kind === MODEL_INVOCATION_EVENT) count += 1;
+		}
+	}
+	return count;
+}
+
+/**
+ * Counts recorded model/transport calls in the trailing 24 h across all jobs (failures
+ * included). Stops scanning once the ceiling is reached; the caller only needs to know
+ * whether the budget is breached.
+ */
+function countDayInvocations(store: ReviewStore, at: number, ceiling: number): number {
+	const cutoff = at - INVOCATION_DAY_MS;
+	let count = 0;
+	const seen = new Set<string>();
+	for (const state of ALL_JOB_STATES) {
+		for (const job of store.listJobsByState(state)) {
+			if (seen.has(job.id)) continue;
+			seen.add(job.id);
+			for (const event of store.listJobEvents(job.id)) {
+				if (event.kind === MODEL_INVOCATION_EVENT && event.createdAt >= cutoff) {
+					count += 1;
+					if (count >= ceiling) return count;
+				}
+			}
+		}
+	}
+	return count;
+}
+
+function sameIdSet(a: readonly string[], b: readonly string[]): boolean {
+	if (a.length !== b.length) return false;
+	const set = new Set(a);
+	return b.every((id) => set.has(id));
+}
+
+function capFirst(text: string): string {
+	return text.length === 0 ? text : (text[0] as string).toUpperCase() + text.slice(1);
+}
+
 export interface DispatchDeps {
-	config: Pick<ReviewAppConfig, "mode" | "stateDir" | "workerSocketPath">;
+	config: Pick<ReviewAppConfig, "mode" | "stateDir" | "workerSocketPath"> & {
+		/**
+		 * Phase 178 server-ceiling overrides (env names and plan defaults fill whatever is
+		 * absent). The base-branch repo config may still only tighten below these.
+		 */
+		maxRounds?: number;
+		maxInvocationsPerPr?: number;
+		maxInvocationsPerDay?: number;
+	};
 	store: ReviewStore;
 	broker: TokenBroker;
 	github: GitHubClient;
@@ -141,7 +338,7 @@ export function createDispatchService(deps: DispatchDeps): {
 		files: string[];
 		patchHashes: Set<string>;
 		reverted: boolean;
-		lastFix?: { job: ReviewJob; files: string[]; newHead?: string };
+		lastFix?: { job: ReviewJob; files: string[]; newHead?: string; openFindings?: string[] };
 	}
 
 	function fixHistory(job: ReviewJob): FixHistory {
@@ -164,14 +361,21 @@ export function createDispatchService(deps: DispatchDeps): {
 						files?: string[];
 						lines?: number;
 						newHead?: string;
+						openFindings?: unknown;
 					};
 					if (detail.patchHash) history.patchHashes.add(detail.patchHash);
 					for (const file of detail.files ?? []) seenFiles.add(file);
 					history.lines += detail.lines ?? 0;
+					// Pre-178 audit rows carry no open-findings list; the identical-set
+					// no-progress check simply skips those rounds.
+					const openFindings = Array.isArray(detail.openFindings)
+						? detail.openFindings.filter((id): id is string => typeof id === "string")
+						: undefined;
 					history.lastFix = {
 						job: prior,
 						files: detail.files ?? [],
 						...(detail.newHead ? { newHead: detail.newHead } : {}),
+						...(openFindings ? { openFindings } : {}),
 					};
 				} catch {
 					// A malformed audit detail still counts the round; it just carries no hash forward.
@@ -201,9 +405,13 @@ export function createDispatchService(deps: DispatchDeps): {
 	}
 
 	/**
-	 * One bounded fix attempt for a published sub-5/5 result. Returns `none` when the loop does not
-	 * engage (caller completes the job normally), `handled` when this function already recorded the
-	 * outcome, and `terminal` for handoffs. The next head re-enters through the webhook as a new job.
+	 * One run-until-5/5 fix attempt for a published sub-5/5 result (Phase 178, ADR-0021): the
+	 * 5/5 predicate, not a round count, decides when the loop ends; the three budgets decide when
+	 * it must stop trying. Returns `none` when the loop does not engage (caller completes the
+	 * job normally), `handled` when this function already recorded the outcome, and `terminal`
+	 * for handoffs. Every budget breach ends in a terminal `fix.handoff` naming the remaining
+	 * blockers, never a push and never a silent stop. The next head re-enters through the
+	 * webhook as a new job.
 	 */
 	async function maybeFix(args: {
 		job: ReviewJob;
@@ -238,11 +446,16 @@ export function createDispatchService(deps: DispatchDeps): {
 				eventDetail,
 			});
 		};
-		const handoff = async (reason: string, summary: string): Promise<"terminal"> => {
+		const handoff = async (
+			reason: string,
+			summary: string,
+			blockers: readonly string[] = [],
+		): Promise<"terminal"> => {
+			const blockerLine = blockers.length > 0 ? ` Remaining blockers: ${blockers.join("; ")}.` : "";
 			const checkRunId = await deps.publisher.failCheck(job, {
 				checkRunId: args.published.checkRunId,
 				title: "Fix loop handoff",
-				summary,
+				summary: `${summary}${blockerLine}`,
 				conclusion: "action_required",
 			});
 			deps.store.completeReviewJob(job.id, {
@@ -262,15 +475,24 @@ export function createDispatchService(deps: DispatchDeps): {
 			return "handled";
 		}
 
+		// Live server ceilings: explicit dispatch config, then the ULTRATHINK_REVIEW_* env
+		// names, then the canonical plan defaults. The repo file is judged against these, so
+		// a base-branch config that loosens any ceiling is an invalid-config handoff, never a
+		// silent min().
+		const serverBudgets = resolveServerBudgets({
+			maxRounds: deps.config.maxRounds,
+			maxInvocationsPerPr: deps.config.maxInvocationsPerPr,
+			maxInvocationsPerDay: deps.config.maxInvocationsPerDay,
+		});
 		let repoConfig: RepoReviewConfig;
 		try {
 			const text = await deps.github.getRepoFileText(
 				job.repoFullName,
-				".ultrathink/review.json",
+				REPO_CONFIG_PATH,
 				pr.baseSha,
 				args.readToken,
 			);
-			repoConfig = parseRepoConfig(text);
+			repoConfig = parseRepoConfig(text, serverBudgets);
 		} catch (error) {
 			if (error instanceof RepoConfigError) {
 				return handoff("invalid_repo_config", "The base-branch review config is invalid.");
@@ -282,6 +504,27 @@ export function createDispatchService(deps: DispatchDeps): {
 
 		const history = fixHistory(job);
 		const prior = priorScoredJob(job);
+		const budgets = resolveLoopBudgets({ server: serverBudgets, repo: repoConfig });
+		// Every terminal handoff names what still blocks 5/5: open finding IDs with their
+		// severity/proof, failing deterministic gates, and the score gap itself.
+		const blockers: string[] = [
+			...result.deducting.map((finding) => `${finding.id} (${finding.severity}, ${finding.proof})`),
+			...args.gates
+				.filter((gate) => gate.ran && !gate.passed)
+				.map((gate) => `ci:${gate.name} failing`),
+			`score ${result.score.toFixed(2)} below 5/5`,
+		];
+		// The review invocation for this head is already recorded by the caller, so these
+		// counts include it; dayUsed advances alongside prUsed below as this round records.
+		let prUsed = countPrInvocations(deps.store, job);
+		let dayUsed = countDayInvocations(deps.store, at, budgets.maxInvocationsPerDay);
+		const noteInvocation = (phase: "review" | "fix", ok: boolean, error?: string): void => {
+			recordModelInvocation(deps.store, job.id, phase, ok, at, error);
+			prUsed += 1;
+			dayUsed += 1;
+		};
+		const budgetHandoff = async (breach: string): Promise<"terminal"> =>
+			handoff(HANDOFF_BUDGET, `${capFirst(breach)}; the run stops here.`, blockers);
 		if (
 			prior !== undefined &&
 			prior.score !== null &&
@@ -324,13 +567,26 @@ export function createDispatchService(deps: DispatchDeps): {
 			return handoff(
 				"HANDOFF_REGRESSION",
 				`Score regressed from ${prior.score?.toFixed(2)} to ${result.score.toFixed(2)} after a bot fix round.`,
+				blockers,
 			);
 		}
-		if (history.rounds >= repoConfig.maxRounds) {
-			return handoff(
-				"HANDOFF_MAX_ROUNDS",
-				`Fix loop reached its ${repoConfig.maxRounds} round bound without reaching 5/5.`,
-			);
+		// Round-start budget gate: run-until-5/5 still stops at the round budget, and at either
+		// invocation ceiling. A breach here consumes no further invocation.
+		const roundBreach = budgetBreach({
+			budgets,
+			roundsUsed: history.rounds,
+			prUsed,
+			dayUsed,
+		});
+		if (roundBreach !== undefined) {
+			if (history.rounds >= budgets.maxRounds) {
+				return handoff(
+					"HANDOFF_MAX_ROUNDS",
+					`Fix loop reached its ${budgets.maxRounds} round bound without reaching 5/5.`,
+					blockers,
+				);
+			}
+			return budgetHandoff(roundBreach);
 		}
 		const unprovenBlocker = result.deducting.some(
 			(finding) =>
@@ -341,42 +597,100 @@ export function createDispatchService(deps: DispatchDeps): {
 			return handoff(
 				"HANDOFF_UNPROVEN_BLOCKER",
 				"A blocker finding could not be proven; the fix loop never guesses at those.",
+				blockers,
+			);
+		}
+		// No-progress: the same score and the same open-finding set as the round just pushed.
+		// Pre-178 audit rows carry no open-findings list, so those rounds skip this check.
+		const openIds = result.deducting.map((finding) => finding.id);
+		const lastOpen = history.lastFix?.openFindings;
+		if (
+			prior !== undefined &&
+			prior.score !== null &&
+			result.score === prior.score &&
+			history.rounds > 0 &&
+			lastOpen !== undefined &&
+			sameIdSet(lastOpen, openIds)
+		) {
+			return handoff(
+				"HANDOFF_NO_PROGRESS",
+				"Open findings and score are unchanged after a fix round.",
+				blockers,
 			);
 		}
 		const proven = result.deducting.filter((finding) => finding.proof === "supported");
 		if (proven.length === 0) return "none";
 
-		const fix = await dispatchFix({
-			socketPath: deps.config.workerSocketPath,
-			timeoutMs: WORKER_TIMEOUT_MS,
-			request: {
-				version: 1,
-				id: randomUUID(),
-				type: "fix",
-				jobId: job.id,
-				input: {
-					findings: proven.map((finding) => ({
-						id: finding.id,
-						claim: finding.claim,
-						file: finding.file,
-						lines: finding.lines,
-						snippet: snippetOf(args.fileTexts[finding.file], finding.lines),
-					})),
-					diff: args.diff,
-					files: args.fileTexts,
-					prFiles: args.files,
-					checkoutDir: args.checkoutDir,
-					...(repoConfig.testCommand ? { testCommand: repoConfig.testCommand } : {}),
-					ciFailures: args.gates
-						.filter((gate) => gate.ran && !gate.passed)
-						.map((gate) => gate.name),
-					cumulativeFiles: history.files,
-					cumulativeLines: history.lines,
+		let fix: FixPipelineOutcome;
+		try {
+			fix = await dispatchFix({
+				socketPath: deps.config.workerSocketPath,
+				timeoutMs: WORKER_TIMEOUT_MS,
+				request: {
+					version: 1,
+					id: randomUUID(),
+					type: "fix",
+					jobId: job.id,
+					input: {
+						findings: proven.map((finding) => ({
+							id: finding.id,
+							claim: finding.claim,
+							file: finding.file,
+							lines: finding.lines,
+							snippet: snippetOf(args.fileTexts[finding.file], finding.lines),
+						})),
+						diff: args.diff,
+						files: args.fileTexts,
+						prFiles: args.files,
+						checkoutDir: args.checkoutDir,
+						...(repoConfig.testCommand ? { testCommand: repoConfig.testCommand } : {}),
+						ciFailures: args.gates
+							.filter((gate) => gate.ran && !gate.passed)
+							.map((gate) => gate.name),
+						cumulativeFiles: history.files,
+						cumulativeLines: history.lines,
+						// Worker-side round-start gate: the control plane already checked, and
+						// re-checks before push; this snapshot keeps a raced worker from spending.
+						budgets: {
+							roundsUsed: history.rounds,
+							maxRounds: budgets.maxRounds,
+							invocationsUsed: prUsed,
+							maxInvocations: budgets.maxInvocationsPerPr,
+						},
+					},
 				},
-			},
-		});
-		if (fix.status === "failed") throw new Error(`fix worker failed: ${fix.error}`);
+			});
+		} catch (error) {
+			// Transport/model failures decrement the invocation budget too.
+			noteInvocation("fix", false, failureDetail(error));
+			const breach = budgetBreach({
+				budgets,
+				roundsUsed: history.rounds,
+				prUsed,
+				dayUsed,
+			});
+			if (breach !== undefined) return budgetHandoff(breach);
+			throw error;
+		}
+		noteInvocation(
+			"fix",
+			fix.status === "patched",
+			fix.status === "rejected" ? fix.reason : fix.status === "failed" ? fix.error : undefined,
+		);
+		if (fix.status === "failed") {
+			const breach = budgetBreach({
+				budgets,
+				roundsUsed: history.rounds,
+				prUsed,
+				dayUsed,
+			});
+			if (breach !== undefined) return budgetHandoff(breach);
+			throw new Error(`fix worker failed: ${fix.error}`);
+		}
 		if (fix.status === "rejected") {
+			// The worker already refused to spend on a breached snapshot; surface that as the
+			// terminal budget handoff instead of another round, never as a silent stop.
+			if (fix.reason.startsWith("budget_exhausted")) return budgetHandoff(fix.reason);
 			complete("gate_ready", "fix.rejected", fix.reason);
 			return "handled";
 		}
@@ -394,8 +708,17 @@ export function createDispatchService(deps: DispatchDeps): {
 			return handoff(
 				"HANDOFF_NO_PROGRESS",
 				"The fixer proposed a patch already pushed in an earlier round.",
+				blockers,
 			);
 		}
+		// Pre-push gate: a breach after the model call still never reaches the branch.
+		const prePushBreach = budgetBreach({
+			budgets,
+			roundsUsed: history.rounds,
+			prUsed,
+			dayUsed,
+		});
+		if (prePushBreach !== undefined) return budgetHandoff(prePushBreach);
 		const fixerToken = (
 			await deps.broker.mint({
 				installationId: job.installationId,
@@ -428,6 +751,8 @@ export function createDispatchService(deps: DispatchDeps): {
 				files: fix.files.map((file) => file.path),
 				lines: fix.changedLines,
 				newHead: commit.oid,
+				// Feeds the identical-set no-progress check on the next head.
+				openFindings: openIds,
 			}),
 		);
 		return "handled";
@@ -490,31 +815,49 @@ export function createDispatchService(deps: DispatchDeps): {
 				{ stateDir: deps.config.stateDir, ...(deps.runGit ? { runGit: deps.runGit } : {}) },
 			);
 			const { ledger, warning } = readLedgerRecords();
-			const outcome = await dispatch({
-				socketPath: deps.config.workerSocketPath,
-				timeoutMs: WORKER_TIMEOUT_MS,
-				request: {
-					version: 1,
-					id: randomUUID(),
-					type: "review",
-					jobId: job.id,
-					input: {
-						diff,
-						headSha: job.headSha,
-						baseSha: pr.baseSha,
-						repo: job.repoFullName,
-						base: pr.baseRef,
-						files,
-						fileTexts,
-						checkoutDir: checkout.dir,
-						deterministicGates: gates,
-						ledger,
-						...(warning ? { ledgerWarning: warning } : {}),
+			// Every review call decrements the invocation budget, success or failure; the
+			// empty-diff neutral skip ran no model call, so it consumes no budget.
+			let outcome: ReviewPipelineOutcome;
+			try {
+				outcome = await dispatch({
+					socketPath: deps.config.workerSocketPath,
+					timeoutMs: WORKER_TIMEOUT_MS,
+					request: {
+						version: 1,
+						id: randomUUID(),
+						type: "review",
+						jobId: job.id,
+						input: {
+							diff,
+							headSha: job.headSha,
+							baseSha: pr.baseSha,
+							repo: job.repoFullName,
+							base: pr.baseRef,
+							files,
+							fileTexts,
+							checkoutDir: checkout.dir,
+							deterministicGates: gates,
+							ledger,
+							...(warning ? { ledgerWarning: warning } : {}),
+						},
 					},
-				},
-			});
+				});
+			} catch (error) {
+				recordModelInvocation(deps.store, job.id, "review", false, at, failureDetail(error));
+				throw error;
+			}
 			if (outcome.status === "failed") {
 				const isEmpty = outcome.failureClass === "empty_diff";
+				if (!isEmpty) {
+					recordModelInvocation(
+						deps.store,
+						job.id,
+						"review",
+						false,
+						at,
+						`${outcome.failureClass}: ${outcome.error}`,
+					);
+				}
 				const failedCheckRunId = await deps.publisher.failCheck(job, {
 					checkRunId,
 					title: isEmpty ? "No changes to review" : "Review could not complete",
@@ -540,6 +883,7 @@ export function createDispatchService(deps: DispatchDeps): {
 				}
 				return "terminal";
 			}
+			recordModelInvocation(deps.store, job.id, "review", true, at);
 			writeArtifact(join(deps.config.stateDir, "reviews"), outcome.artifact);
 			const published = await deps.publisher.publishScored({
 				job,

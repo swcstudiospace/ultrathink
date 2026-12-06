@@ -60,11 +60,13 @@ export interface ManifestDeps {
 
 /**
  * `GET /github/manifest/start`: stores the hashed state and renders the auto-posting form.
- * Refuses with 409 once credentials exist, so a second App cannot be registered by accident.
+ * Every call mints a fresh single-use state, so a second installation or registration onboards
+ * without a 409 against the first: the operator flow stays untouched, and another org's BYO
+ * registration runs the same manifest flow on its own instance. Installations themselves are
+ * recorded per installation id from the installation webhook, not from this flow.
  */
 export function manifestStartResponse(deps: ManifestDeps): Response {
 	const { config, store } = deps;
-	if (config.registered) return jsonResponse({ error: "already_registered" }, 409);
 	let manifest: Record<string, unknown>;
 	try {
 		manifest = loadManifest(config.manifestPath);
@@ -103,10 +105,12 @@ function textField(record: Record<string, unknown>, key: string): string | undef
  * `GET /github/manifest/callback?code&state`: consumes the state, exchanges the code, and writes
  * the credential files. The reply names no secret value and tells the operator to restart, which is
  * what loads the new files. Any failure is a generic status with no GitHub body echoed back.
+ * No 409 against an existing registration: completing the flow replaces the operator credentials
+ * on restart (rotation or a second registration), while recorded installations stay keyed per
+ * installation id from the installation webhook and are unaffected.
  */
 export async function manifestCallbackResponse(url: URL, deps: ManifestDeps): Promise<Response> {
 	const { config, store } = deps;
-	if (config.registered) return jsonResponse({ error: "already_registered" }, 409);
 	const code = url.searchParams.get("code");
 	const state = url.searchParams.get("state");
 	if (!code || !state) return jsonResponse({ error: "bad_request" }, 400);
@@ -185,6 +189,10 @@ export function setupResponse(): Response {
 			"<body>",
 			"<h1>Ultrathink by SWC Studio</h1>",
 			"<p>Installation is recorded from GitHub's installation webhook, not from this page. If webhooks do not arrive, check the app's Recent Deliveries in GitHub and the review service journal on the host.</p>",
+			"<h2>Installations</h2>",
+			"<p>Each installation is tracked separately under its GitHub installation id: installing the app on another repository or organization adds state for that installation without affecting the ones already recorded.</p>",
+			"<h2>Bring your own credentials (other orgs)</h2>",
+			"<p>Another organization runs the reviewer on its own instance with its own credentials (BYO): register a separate app copy through the same manifest flow (<a href='/github/manifest/start'>register</a>), install it, and supply only that org's own installing-user material - either ULTRATHINK_MUSE_AUTH_DIR or ULTRATHINK_MUSE_API_KEY, never both. The owner's subscription never serves second parties. Keep secret values in your own secrets store; logs and replies never carry them.</p>",
 			"</body></html>",
 		].join("\n"),
 	);

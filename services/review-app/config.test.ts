@@ -72,3 +72,113 @@ describe("loadReviewConfig", () => {
 		expect(config.clientId).toBe("from-env");
 	});
 });
+
+describe("BYO credential lanes", () => {
+	test("no BYO material boots unregistered with a named reason", () => {
+		const config = loadReviewConfig({ ULTRATHINK_REVIEW_STATE_DIR: stateDir() });
+		expect(config.byo.lane).toBe("unregistered");
+		expect(config.byo.reason).toContain("no-byo-material");
+		expect(config.byo.authDir).toBeUndefined();
+		expect(config.byo.apiKey).toBeUndefined();
+	});
+
+	test("both BYO lanes set fails closed to neutral-skip with a named reason and no secret stored", () => {
+		const config = loadReviewConfig({
+			ULTRATHINK_REVIEW_STATE_DIR: stateDir(),
+			ULTRATHINK_MUSE_AUTH_DIR: "auth-dir-canary-value",
+			ULTRATHINK_MUSE_API_KEY: "api-key-canary-value",
+		});
+		expect(config.byo.lane).toBe("unregistered");
+		expect(config.byo.reason).toContain("both-byo-lanes-set");
+		expect(config.byo.reason).toContain("ULTRATHINK_MUSE_AUTH_DIR");
+		expect(config.byo.reason).toContain("ULTRATHINK_MUSE_API_KEY");
+		expect(config.byo.reason).not.toContain("auth-dir-canary-value");
+		expect(config.byo.reason).not.toContain("api-key-canary-value");
+		expect(config.byo.authDir).toBeUndefined();
+		expect(config.byo.apiKey).toBeUndefined();
+	});
+
+	test("auth-dir lane loads the installing user's directory; a missing dir neutral-skips without throwing", () => {
+		const dir = stateDir();
+		const config = loadReviewConfig({
+			ULTRATHINK_REVIEW_STATE_DIR: stateDir(),
+			ULTRATHINK_MUSE_AUTH_DIR: dir,
+		});
+		expect(config.byo.lane).toBe("auth_dir");
+		expect(config.byo.authDir).toBe(dir);
+		expect(config.byo.reason).toContain("auth-dir-lane");
+		const missing = loadReviewConfig({
+			ULTRATHINK_REVIEW_STATE_DIR: stateDir(),
+			ULTRATHINK_MUSE_AUTH_DIR: join(dir, "no-such-dir"),
+		});
+		expect(missing.byo.lane).toBe("unregistered");
+		expect(missing.byo.reason).toContain("auth-dir-unavailable");
+		expect(missing.byo.reason).toContain("ULTRATHINK_MUSE_AUTH_DIR");
+		expect(missing.byo.authDir).toBeUndefined();
+	});
+
+	test("api-key lane loads and no failure echoes the key", () => {
+		const canary = "byo-api-key-canary-9f8e7d";
+		const config = loadReviewConfig({
+			ULTRATHINK_REVIEW_STATE_DIR: stateDir(),
+			ULTRATHINK_MUSE_API_KEY: canary,
+		});
+		expect(config.byo.lane).toBe("api_key");
+		expect(config.byo.reason).toContain("api-key-lane");
+		try {
+			loadReviewConfig({
+				ULTRATHINK_REVIEW_STATE_DIR: stateDir(),
+				ULTRATHINK_MUSE_API_KEY: canary,
+				ULTRATHINK_REVIEW_MAX_ROUNDS: "bogus",
+			});
+			expect.unreachable("a malformed budget key must throw");
+		} catch (error) {
+			expect(error).toBeInstanceOf(ReviewConfigError);
+			expect((error as Error).message).toContain("ULTRATHINK_REVIEW_MAX_ROUNDS");
+			expect((error as Error).message).not.toContain(canary);
+			expect(String(error)).not.toContain(canary);
+		}
+	});
+});
+
+describe("server budget keys", () => {
+	test("budgets default to 10/100/500 and accept operator values", () => {
+		const defaults = loadReviewConfig({ ULTRATHINK_REVIEW_STATE_DIR: stateDir() });
+		expect(defaults.maxRounds).toBe(10);
+		expect(defaults.maxInvocationsPerPr).toBe(100);
+		expect(defaults.maxInvocationsPerDay).toBe(500);
+		const custom = loadReviewConfig({
+			ULTRATHINK_REVIEW_STATE_DIR: stateDir(),
+			ULTRATHINK_REVIEW_MAX_ROUNDS: "5",
+			ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_PR: "20",
+			ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_DAY: "50",
+		});
+		expect(custom.maxRounds).toBe(5);
+		expect(custom.maxInvocationsPerPr).toBe(20);
+		expect(custom.maxInvocationsPerDay).toBe(50);
+	});
+
+	test("malformed budgets fail fast naming the variable", () => {
+		const cases: [Record<string, string>, string][] = [
+			[{ ULTRATHINK_REVIEW_MAX_ROUNDS: "bogus" }, "ULTRATHINK_REVIEW_MAX_ROUNDS"],
+			[{ ULTRATHINK_REVIEW_MAX_ROUNDS: "0" }, "ULTRATHINK_REVIEW_MAX_ROUNDS"],
+			[
+				{ ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_PR: "-3" },
+				"ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_PR",
+			],
+			[
+				{ ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_DAY: "12x" },
+				"ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_DAY",
+			],
+		];
+		for (const [env, name] of cases) {
+			try {
+				loadReviewConfig({ ULTRATHINK_REVIEW_STATE_DIR: stateDir(), ...env });
+				expect.unreachable(`budget ${name} must throw`);
+			} catch (error) {
+				expect(error).toBeInstanceOf(ReviewConfigError);
+				expect((error as Error).message).toContain(name);
+			}
+		}
+	});
+});

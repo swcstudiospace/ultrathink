@@ -1,7 +1,7 @@
 {
 	"name": "Ultrathink by SWC Studio",
 	"url": "https://github.com/swcstudiospace/ultrathink",
-	"description": "Deterministic 5/5 code review with a bounded fix loop, from SWC Studio.",
+	"description": "Deterministic 5/5 code review with a bounded fix loop, from SWC Studio. Other orgs register their own copy of this app on their own infra with their own credentials (BYO).",
 	"hook_attributes": {
 		"url": "https://review.swcstudio.space/github/webhook",
 		"active": true

@@ -10,6 +10,7 @@
 import { MAX_EMBER_DIFF_BYTES, runEmberReview } from "../review/muse-ember.ts";
 import { createMuseCompleter, type MuseCompleter } from "../muse/complete.ts";
 import { MUSE_MODEL_DEFAULT } from "../muse/types.ts";
+import type { MuseEffort } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
 import { CLAUDE_REVIEW_TIMEOUT_MS } from "./claude-review.ts";
 import { defaultRun } from "./run.ts";
@@ -58,6 +59,14 @@ export async function reviewWithMuse(input: {
 	now?: () => number;
 	/** Transport seam: defaults to the Muse CLI completer. Tests inject a fake; no binary is run. */
 	completer?: MuseCompleter;
+	/**
+	 * BYO user config (phase 177 `muse` keys) for the production transport:
+	 * the user's own model/effort selection. Empty/undefined inherits the CLI
+	 * session default, i.e. the user's own `muse login` - never owner-held
+	 * material. Ignored when `completer` is injected.
+	 */
+	model?: string;
+	reasoningEffort?: MuseEffort;
 }): Promise<ReviewResult> {
 	const run = input.run ?? defaultRun;
 	const failed = (error: string): ReviewResult => ({
@@ -95,12 +104,12 @@ export async function reviewWithMuse(input: {
 	const completer =
 		input.completer ??
 		createMuseCompleter({
-			// Explicit model: omitting --model inherits the CLI session default, which may not exist on every subscription.
-			model: MUSE_MODEL_DEFAULT,
+			// Explicit model default (reliable across subscriptions); a user selection in input.model overrides it.
+			model: input.model ?? MUSE_MODEL_DEFAULT,
 			// Large diffs need several model steps and no muse-internal tools: one step only completes small prompts.
 			preset: "empty",
 			maxModelSteps: 4,
-			reasoningEffort: undefined,
+			reasoningEffort: input.reasoningEffort,
 			cwd: input.cwd,
 			timeoutMs: input.timeoutMs,
 		});

@@ -220,9 +220,23 @@ describe("reviewer selection", () => {
 		expect(usesMuseReviewer({ reviewer: "claude" })).toBe(false);
 	});
 
-	test("the default reviewer stays greptile", () => {
-		expect(DEFAULT_SHIP_CONFIG.reviewer).toBe("greptile");
-		expect(usesMuseReviewer(DEFAULT_SHIP_CONFIG)).toBe(false);
+	test("the default reviewer is muse (ADR-0022: promotion ahead of LP6/LP9 calibration)", () => {
+		expect(DEFAULT_SHIP_CONFIG.reviewer).toBe("muse");
+		expect(usesMuseReviewer(DEFAULT_SHIP_CONFIG)).toBe(true);
+	});
+
+	test("BYO model/effort options ride the injected-completer seam without changing the verdict", async () => {
+		const { run } = fakeRun();
+		const { completer } = fakeCompleter('{"score": 5, "confidence": 0.9, "comments": []}');
+		const result = await reviewWithMuse({
+			...input,
+			run,
+			completer,
+			model: "user-model",
+			reasoningEffort: "low",
+		});
+		expect(result.status).toBe("completed");
+		expect(result.score).toBe(5);
 	});
 
 	test("config validation accepts reviewer muse", () => {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -170,5 +171,91 @@ describe("manifest flow", () => {
 		const response = setupResponse();
 		expect(response.status).toBe(200);
 		expect(await response.text()).toContain("installation webhook");
+	});
+});
+
+describe("multi-installer onboarding", () => {
+	const hash = (state: string): string => createHash("sha256").update(state).digest("hex");
+
+	function registeredFixture() {
+		const { dir, manifestPath, store } = fixture();
+		writeFileSync(join(dir, "github-app.pem"), "pem-fixture\n");
+		writeFileSync(join(dir, "github-app-webhook-secret"), "webhook-secret-fixture\n");
+		writeFileSync(join(dir, "github-app.json"), JSON.stringify({ id: 1, clientId: "Iv1.first" }));
+		const config = loadReviewConfig({
+			ULTRATHINK_REVIEW_STATE_DIR: dir,
+			ULTRATHINK_REVIEW_MANIFEST_PATH: manifestPath,
+		});
+		expect(config.registered).toBe(true);
+		return { dir, store, config };
+	}
+
+	test("a second onboarding proceeds without 409-against-first when already registered", async () => {
+		const { store, config } = registeredFixture();
+		try {
+			const first = manifestStartResponse({
+				config,
+				store,
+				now: () => 1000,
+				randomState: () => "state-one",
+			});
+			expect(first.status).toBe(200);
+			const second = manifestStartResponse({
+				config,
+				store,
+				now: () => 1001,
+				randomState: () => "state-two",
+			});
+			expect(second.status).toBe(200);
+			// Each minted state is an independent single-use token: no singleton gate.
+			expect(store.consumeManifestState(hash("state-one"), 1002)).toBe(true);
+			expect(store.consumeManifestState(hash("state-one"), 1003)).toBe(false);
+			expect(store.consumeManifestState(hash("state-two"), 1004)).toBe(true);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("callback on a registered instance rotates credentials instead of refusing with 409", async () => {
+		const { dir, store, config } = registeredFixture();
+		try {
+			manifestStartResponse({
+				config,
+				store,
+				now: () => 1000,
+				randomState: () => "state-rotation",
+			});
+			const fakeFetch = (async () =>
+				new Response(
+					JSON.stringify({
+						id: 2,
+						client_id: "Iv1.second",
+						pem: "-----BEGIN RSA PRIVATE KEY-----\nrotated\n-----END RSA PRIVATE KEY-----",
+						webhook_secret: "webhook-secret-rotated",
+						slug: "ultrathink-by-swc-studio",
+					}),
+					{ status: 201, headers: { "content-type": "application/json" } },
+				)) as unknown as typeof fetch;
+			const response = await manifestCallbackResponse(
+				new URL("http://127.0.0.1:8796/github/manifest/callback?code=c&state=state-rotation"),
+				{ config, store, fetch: fakeFetch, now: () => 2000 },
+			);
+			expect(response.status).toBe(200);
+			expect(readFileSync(join(dir, "github-app.json"), "utf8")).toContain("2");
+			expect(readFileSync(join(dir, "github-app-webhook-secret"), "utf8")).toBe(
+				"webhook-secret-rotated\n",
+			);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("setup documents per-installation state and BYO registration for other orgs", async () => {
+		const html = await setupResponse().text();
+		expect(html).toContain("installation webhook");
+		expect(html).toContain("installation id");
+		expect(html).toContain("BYO");
+		expect(html).toContain("ULTRATHINK_MUSE_AUTH_DIR");
+		expect(html).toContain("ULTRATHINK_MUSE_API_KEY");
 	});
 });

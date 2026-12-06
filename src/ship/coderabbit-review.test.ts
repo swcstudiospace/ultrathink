@@ -316,4 +316,9 @@ describe("reviewer config and selection", () => {
 		expect(usesNoReviewer({ reviewer: "none" })).toBe(true);
 		expect(usesNoReviewer({ reviewer: "coderabbit" })).toBe(false);
 	});
+
+	test("the default reviewer is muse, so the CodeRabbit verdict path is opt-in (ADR-0022)", () => {
+		expect(DEFAULT_SHIP_CONFIG.reviewer).toBe("muse");
+		expect(usesCodeRabbitReviewer(DEFAULT_SHIP_CONFIG)).toBe(false);
+	});
 });
