@@ -47,6 +47,7 @@ import {
 	type IssueRef,
 } from "../think/double-uplift.ts";
 import { type RunThinkOptions, runThink, type ThinkResult } from "../think/pipeline.ts";
+import { TOT_BRANCHES } from "../think/types.ts";
 import type { ThoughtGraph } from "../think/types.ts";
 import {
 	type BriefFailure,
@@ -1321,8 +1322,8 @@ async function announcePlan(
 	}
 }
 
-/** Most model calls one flight lets run at once, whatever `claude.concurrency` says: a shared rate limit punishes more. */
-const MAX_FLIGHT_CONCURRENCY = 3;
+/** Most model calls one flight lets run at once, whatever `claude.concurrency` says: a shared rate limit punishes more. The floor is one node's branch fan-out: every branch of a tree must hold a slot at once. */
+const MAX_FLIGHT_CONCURRENCY = TOT_BRANCHES;
 /** Longest cause the hook records or shows for a failed stage. */
 const MAX_CAUSE_CHARS = 200;
 /** The `degraded` cause of a clarify stage that was not attempted because the provider had just failed every retry. */

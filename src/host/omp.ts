@@ -59,6 +59,7 @@ import {
 } from "../resilience/retry.ts";
 import { abortableSleep } from "../resilience/sleep.ts";
 import { FlightThrottle } from "../resilience/throttle.ts";
+import { TOT_BRANCHES } from "../think/types.ts";
 import { DEFAULT_GROK_CONFIG } from "../grok/types.ts";
 import { runExplicitRecall } from "../recall/explicit.ts";
 import type { RecallSettings } from "../recall/config.ts";
@@ -959,10 +960,11 @@ export function createNativeEngineSelector(
 		: abortableSleep;
 	// One limiter per flight (D-06): fills share it, a transient failure halves its limit. The selection returns it, so the planner
 	// knows the think stage needs no second one; this binding acquires a slot per call and feeds it every failure.
+	// The cap is the per-node branch fan-out: every branch of one node's tree must hold a slot at once.
 	const throttle =
 		deps.throttle ??
 		new FlightThrottle({
-			max: Math.min(Math.max(1, Math.floor(deps.maxConcurrency ?? 3)), 3),
+			max: Math.min(Math.max(1, Math.floor(deps.maxConcurrency ?? TOT_BRANCHES)), TOT_BRANCHES),
 			sleep: kernelSleep,
 			...(deps.now ? { now: deps.now } : {}),
 		});

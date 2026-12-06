@@ -3768,10 +3768,11 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 
 	for (const at of ["uplift", "graph", "fill", "clarify"] as const) {
 		test(`a provider AbortError during ${at} cancels planning while the caller signal stays live`, async () => {
-			const run = await cancelledRun(
-				() => ({}),
-				(phase) => phase === at,
-			);
+			// Full node concurrency so the whole branch fan-out holds a throttle slot: every branch
+			// of the first node's tree starts and aborts together.
+			const config = trackedConfig();
+			config.claude.concurrency = 8;
+			const run = await cancelledRun(() => ({ config }), (phase) => phase === at);
 			// smartComplete's graph is graphJson(6); every node fills with TOT_BRANCHES branch calls plus one
 			// selector call, each recorded as a "fill".
 			const nodeCount = 6;
@@ -4693,7 +4694,7 @@ describe("honest degradation (98-04)", () => {
 		}
 	});
 
-	test("the think stage gets the configured retries, repair, and one per-flight throttle capped at three", async () => {
+	test("the think stage gets the configured retries, repair, and one per-flight throttle capped at five", async () => {
 		const config = trackedConfig();
 		config.claude.concurrency = 8;
 		config.think.fillRetries = 4;
@@ -4712,7 +4713,7 @@ describe("honest degradation (98-04)", () => {
 			expect(seen?.fillRetries).toBe(4);
 			expect(seen?.repair).toBe(false);
 			expect(seen?.throttle).toBeInstanceOf(FlightThrottle);
-			expect(seen?.throttle?.limit).toBe(3);
+			expect(seen?.throttle?.limit).toBe(5);
 		} finally {
 			cleanup();
 		}

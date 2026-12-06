@@ -1904,7 +1904,7 @@ describe("native binding (D-01, D-02, §7)", () => {
 			expect(hinted.calls).toHaveLength(3);
 		});
 
-		test("one limiter per flight is capped at 3, exposed on the deps, shared by every fill and halved by a transient failure", async () => {
+		test("one limiter per flight is capped at 5, exposed on the deps, shared by every fill and halved by a transient failure", async () => {
 			const deps: NativeEngineDeps = { maxConcurrency: 10 };
 			let calls = 0;
 			const { engine } = await run(
@@ -1912,11 +1912,11 @@ describe("native binding (D-01, D-02, §7)", () => {
 					++calls === 1 ? failing({ errorStatus: 429 }) : reply([{ type: "text", text: "PLAN" }]),
 				deps,
 			);
-			expect(deps.throttle?.limit).toBe(3);
+			expect(deps.throttle?.limit).toBe(5);
 			// The selected engine carries the same limiter, so the planner's think stage reuses it (G-11).
 			expect(engine.throttle).toBe(deps.throttle);
 			expect(await engine.complete("s", "u")).toBe("PLAN");
-			expect(deps.throttle?.limit).toBe(1);
+			expect(deps.throttle?.limit).toBe(2);
 		});
 
 		test("concurrent fills never exceed the flight's limit", async () => {
