@@ -431,8 +431,9 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 	const pid = deps.pid ?? process.pid;
 	const [org, name] = deps.repo.split("/") as [string, string];
 
-	mkdirSync(dirname(dir), { recursive: true });
-	const lockPath = `${dir}.lock`;
+	const dirPreexisted = existsSync(dir);
+	mkdirSync(dir, { recursive: true });
+	const lockPath = join(dir, ".sync.lock");
 	let lockFd: number;
 	try {
 		lockFd = openSync(lockPath, "wx");
@@ -550,6 +551,8 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 		};
 	} catch (error) {
 		rmSync(tmpDir, { recursive: true, force: true });
+		// A failed sync must write nothing: remove the dir we created up front.
+		if (!dirPreexisted) rmSync(dir, { recursive: true, force: true });
 		throw error;
 	} finally {
 		try {

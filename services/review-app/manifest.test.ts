@@ -69,6 +69,17 @@ describe("manifest flow", () => {
 		]);
 	});
 
+	test("the committed manifest uses only GitHub-accepted manifest keys", () => {
+		const manifest = loadManifest(
+			join(import.meta.dir, "..", "..", "deploy", "github-app-manifest.json"),
+		) as Record<string, unknown>;
+		// GitHub rejects the manifest when an unknown key is present
+		// ("redirect_on_update is not a permitted key"); the update redirect
+		// is `setup_on_update`.
+		expect(manifest).not.toHaveProperty("redirect_on_update");
+		expect(manifest.setup_on_update).toBe(true);
+	});
+
 	test("start renders the org creation form and stores only the hashed state", async () => {
 		const { store, config } = fixture();
 		try {

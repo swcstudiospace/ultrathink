@@ -10,7 +10,7 @@
 	"setup_url": "https://review.swcstudio.space/github/setup",
 	"public": false,
 	"request_oauth_on_install": false,
-	"redirect_on_update": true,
+	"setup_on_update": true,
 	"default_permissions": {
 		"contents": "write",
 		"pull_requests": "write",

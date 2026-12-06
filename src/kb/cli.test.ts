@@ -221,12 +221,14 @@ describe("runKbCli sync", () => {
 	test("a held lock exits 1 naming the holder and writes nothing", async () => {
 		const { deps, errors, dir } = harness();
 		mkdirSync(join(dir, ".."), { recursive: true });
-		writeFileSync(`${dir}.lock`, "pid=4242 startedAt=2026-12-05T00:00:00.000Z\n");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, ".sync.lock"), "pid=4242 startedAt=2026-12-05T00:00:00.000Z\n");
 		// Point the CLI at this dir explicitly (harness cwd is its parent root).
 		const code = await runKbCli(["sync", "--dir", dir, "--repo", "acme/widgets"], deps);
 		expect(code).toBe(1);
 		expect(errors()).toContain("4242");
-		expect(existsSync(dir)).toBe(false);
+		// Nothing added: the dir holds only the other holder's lock, left in place.
+		expect(readdirSync(dir).sort()).toEqual([".sync.lock"]);
 	});
 
 	test("token env is sent as a bearer header and never leaks into CLI error text", async () => {
