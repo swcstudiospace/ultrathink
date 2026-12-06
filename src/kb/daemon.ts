@@ -4,12 +4,13 @@
  * Supervised sync daemon (ADR-0025, v1.37 phase 185).
  *
  * One component owns freshness end to end: an interval timer, a manual-kick
- * file (`<dir>.daemon.notify`, written by `kb sync --daemon-notify`), and the
- * reconcile-on-startup trigger all funnel into the same single-flight build
- * job. Concurrent triggers coalesce; builders never overlap.
+ * file (`.daemon.notify` inside the KB dir, written by `kb sync
+ * --daemon-notify`), and the reconcile-on-startup trigger all funnel into
+ * the same single-flight build job. Concurrent triggers coalesce; builders
+ * never overlap.
  *
- * Single-flight + lock: the daemon holds `<dir>.daemon.lock` (O_EXCL sibling
- * of the carried-over `<dir>.lock` discipline) with a heartbeat. A second
+ * Single-flight + lock: the daemon holds `.daemon.lock` inside the KB dir
+ * (O_EXCL, mirroring the `<dir>.lock` discipline) with a heartbeat. A second
  * starter whose heartbeat is fresher than `DAEMON_STALE_AFTER_MS` refuses with
  * `DaemonLockError` naming the holder; a stale lock is reclaimed and the
  * reclaim is logged. The lock file never carries secrets, only pid + times.
@@ -40,7 +41,7 @@ import {
 	writeFileSync,
 	writeSync,
 } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { buildUnifiedIndex } from "./code-index.ts";
 import { createEmbedClient, resolveEmbedConfig } from "./embed.ts";
 import { formatProvenance, indexDbPath, readIndexState } from "./lifecycle.ts";
@@ -60,7 +61,7 @@ const DAEMON_HEARTBEAT_MS = 30 * 1000;
 /** How often the loop re-checks triggers (interval due, notify file, parked). */
 const DAEMON_POLL_MS = 15 * 1000;
 
-/** Another daemon holds `<dir>.daemon.lock`; the message names the holder. */
+/** Another daemon holds `.daemon.lock`; the message names the holder. */
 export class DaemonLockError extends Error {
 	readonly lockPath: string;
 	readonly holder: string;
@@ -76,19 +77,20 @@ export class DaemonLockError extends Error {
 	}
 }
 
-/** Sibling files beside the KB dir, mirroring the `<dir>.lock` convention. */
+/** Dotfiles inside the KB dir: the sandbox (ProtectSystem=strict, StateDirectory)
+ * can only write inside the state dir, so sibling sidecars are undeployable. */
 function daemonLockPath(dir: string): string {
-	return `${resolve(dir)}.daemon.lock`;
+	return join(resolve(dir), ".daemon.lock");
 }
 
 /** JSON supervision state (failures, parked, last/next run). */
 function daemonStatePath(dir: string): string {
-	return `${resolve(dir)}.daemon.state.json`;
+	return join(resolve(dir), ".daemon.state.json");
 }
 
 /** Manual-kick trigger file, touched by `kb sync --daemon-notify`. */
 function daemonNotifyPath(dir: string): string {
-	return `${resolve(dir)}.daemon.notify`;
+	return join(resolve(dir), ".daemon.notify");
 }
 
 /** Parsed daemon lock content. Null times mean the lock is unparseable. */
