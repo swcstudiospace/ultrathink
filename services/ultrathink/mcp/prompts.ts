@@ -184,7 +184,7 @@ const REALM_INSTRUCTIONS = [
 	"",
 	"Run the realm CLI with your shell tool and reply with its output only. The workspace is this session's working directory. `realm` is on `PATH`; surface daemon errors verbatim.",
 	"",
-	"First argument `up` attaches this workspace: `realm up --workspace \"$(pwd)\"`. First argument `down` detaches it: `realm down --workspace \"$(pwd)\"`. Anything else, or no arguments, shows state: `realm status --workspace \"$(pwd)\" --raw`.",
+	'First argument `up` attaches this workspace: `realm up --workspace "$(pwd)"`. First argument `down` detaches it: `realm down --workspace "$(pwd)"`. Anything else, or no arguments, shows state: `realm status --workspace "$(pwd)" --raw`.',
 ].join("\n");
 
 /** The user message for a command the connector does not support: relay the reason and the alternative, run nothing. */
