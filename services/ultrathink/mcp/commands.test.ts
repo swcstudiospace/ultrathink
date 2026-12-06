@@ -393,6 +393,7 @@ describe("resolveCommand", () => {
 			"ultrathink-last",
 			"ultrathink-status",
 			"ultrathink-quick",
+			"realm",
 		]);
 	});
 

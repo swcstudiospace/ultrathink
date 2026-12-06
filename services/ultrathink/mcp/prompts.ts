@@ -80,6 +80,11 @@ function promptText(
 				title: "Ultrathink quick",
 				description: "Answer one message directly, with no ultrathink planning.",
 			};
+		case "realm":
+			return {
+				title: "Realm",
+				description: "Show Realm sandbox state, or attach or detach this workspace.",
+			};
 		default:
 			return { title: name, description: entry.summary ?? name };
 	}
@@ -174,6 +179,14 @@ const QUICK_INSTRUCTIONS = [
 	"Message:",
 ].join("\n");
 
+const REALM_INSTRUCTIONS = [
+	"Show Realm sandbox state, or attach or detach this workspace.",
+	"",
+	"Run the realm CLI with your shell tool and reply with its output only. The workspace is this session's working directory. `realm` is on `PATH`; surface daemon errors verbatim.",
+	"",
+	'First argument `up` attaches this workspace: `realm up --workspace "$(pwd)"`. First argument `down` detaches it: `realm down --workspace "$(pwd)"`. Anything else, or no arguments, shows state: `realm status --workspace "$(pwd)" --raw`.',
+].join("\n");
+
 /** The user message for a command the connector does not support: relay the reason and the alternative, run nothing. */
 function explanation(name: string, entry: OverlayEntry): string {
 	return [
@@ -249,6 +262,8 @@ function promptBody(
 			return STATUS_INSTRUCTIONS;
 		case "ultrathink-quick":
 			return `${QUICK_INSTRUCTIONS}\n${values.get("message") ?? ""}`;
+		case "realm":
+			return REALM_INSTRUCTIONS;
 		default:
 			return undefined;
 	}

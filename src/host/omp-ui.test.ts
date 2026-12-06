@@ -9,6 +9,7 @@ import {
 	createBarComponent,
 	createBarStore,
 	LINGER_MS,
+	parseRealmStatus,
 	parseSubstrateStatus,
 	parseTokenSavings,
 	renderBarLine,
@@ -1050,6 +1051,81 @@ describe("substrate segment", () => {
 		expect(store.get().substrate).toEqual(ok);
 		store.setSubstrate(undefined);
 		expect(store.get().substrate).toBeUndefined();
+		expect(notified).toBe(3);
+	});
+});
+
+describe("realm segment", () => {
+	const render = (realm: BarState["realm"], width = 300) => {
+		const store = createBarStore();
+		store.setRealm(realm);
+		return plain(renderBarLine(store.get(), fakeTheme(), width, 0));
+	};
+
+	test("parseRealmStatus accepts active and disconnected, rejects the rest", () => {
+		expect(parseRealmStatus({ v: 1, state: "active" })).toEqual({ state: "active" });
+		expect(parseRealmStatus({ v: 1, state: "disconnected" })).toEqual({ state: "disconnected" });
+		expect(parseRealmStatus({ v: 1, state: "active", stale: true })).toEqual({
+			state: "active",
+			stale: true,
+		});
+		expect(parseRealmStatus({ v: 2, state: "active" })).toBeUndefined();
+		expect(parseRealmStatus({ v: 1, state: "" })).toBeUndefined();
+		expect(parseRealmStatus({ v: 1, state: 42 })).toBeUndefined();
+		expect(parseRealmStatus({ v: 1, state: "active", stale: "yes" })).toBeUndefined();
+		for (const value of ["active", 42, null, undefined, [{ v: 1, state: "active" }]])
+			expect(parseRealmStatus(value)).toBeUndefined();
+	});
+
+	test("active renders plain, disconnected and stale render with emphasis", () => {
+		expect(render({ state: "active" })).toContain("realm active");
+		expect(render({ state: "disconnected" })).toContain("realm disconnected");
+		expect(render({ state: "active", stale: true })).toContain("realm stale");
+		const raw = (realm: BarState["realm"]) => {
+			const store = createBarStore();
+			store.setRealm(realm);
+			return renderBarLine(store.get(), fakeTheme(), 300, 0);
+		};
+		expect(raw({ state: "active" })).toContain("realm active");
+		expect(raw({ state: "active" })).not.toContain("<warning>realm active");
+		expect(raw({ state: "active" })).not.toContain("<error>realm active");
+		expect(raw({ state: "disconnected" })).toContain("<error>realm disconnected");
+		expect(raw({ state: "active", stale: true })).toContain("<warning>realm stale");
+	});
+
+	test("every line kind shows the realm segment when set", () => {
+		for (const state of Object.values(phaseStates())) {
+			const line = plain(
+				renderBarLine({ ...state, realm: { state: "active" } }, fakeTheme(), 300, 35_000),
+			);
+			expect(line).toContain("realm active");
+		}
+	});
+
+	test("unset realm renders nothing (no regression)", () => {
+		for (const state of Object.values(phaseStates())) {
+			for (const width of [40, 200]) {
+				expect(renderBarLine({ ...state, realm: undefined }, fakeTheme(), width, 35_000)).toBe(
+					renderBarLine(state, fakeTheme(), width, 35_000),
+				);
+			}
+		}
+	});
+
+	test("null realm renders nothing", () => {
+		expect(render(null)).not.toContain("realm");
+	});
+
+	test("setRealm sets the state, notifies listeners and survives a new planning", () => {
+		const store = createBarStore();
+		let notified = 0;
+		store.subscribe(() => notified++);
+		store.setRealm({ state: "active" });
+		expect(store.get().realm).toEqual({ state: "active" });
+		store.begin(1);
+		expect(store.get().realm).toEqual({ state: "active" });
+		store.setRealm(undefined);
+		expect(store.get().realm).toBeUndefined();
 		expect(notified).toBe(3);
 	});
 });

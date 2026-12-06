@@ -68,6 +68,8 @@ export interface BarState {
 	resolution?: ModelResolution;
 	/** Substrate status from the `substrate:status` bus channel; absent until one arrives. */
 	substrate?: SubstrateSegment;
+	/** Realm sandbox connection state; absent until a status arrives. Null clears without a status. */
+	realm?: { state: string; stale?: boolean } | null;
 	/** Measured token savings from `token-opt:savings`; absent until a valid snapshot arrives. */
 	savings?: TokenSavingsSnapshot;
 	/** Host session this bar is painting. When set, another session's savings are not shown. */
@@ -84,6 +86,7 @@ export interface BarStore {
 	failed(detail: string, now: number): void;
 	setMcp(mcp: NonNullable<BarState["mcp"]>): void;
 	setSubstrate(substrate: SubstrateSegment | undefined): void;
+	setRealm(realm: BarState["realm"]): void;
 	setSavings(snapshot: TokenSavingsSnapshot | undefined): void;
 	setLiveSession(id: string | undefined): void;
 	subscribe(listener: () => void): () => void;
@@ -381,6 +384,24 @@ export function parseSubstrateStatus(data: unknown): SubstrateSegment | undefine
 	}
 }
 
+/**
+ * The `realm:status` payload as the bar state holds it, or undefined for anything else.
+ * Only the fields the bar shows are kept: `state` names itself in text, `stale` adds emphasis.
+ */
+export function parseRealmStatus(data: unknown): NonNullable<BarState["realm"]> | undefined {
+	try {
+		if (typeof data !== "object" || data === null || Array.isArray(data)) return undefined;
+		const { v, state, stale } = data as Record<string, unknown>;
+		if (v !== 1 || typeof state !== "string" || state === "") return undefined;
+		if (stale !== undefined && typeof stale !== "boolean") return undefined;
+		const clean = firstCodePoints(state, 24);
+		if (clean === "") return undefined;
+		return stale === undefined ? { state: clean } : { state: clean, stale };
+	} catch {
+		return undefined;
+	}
+}
+
 export function createBarStore(): BarStore {
 	let state: BarState = { phase: "idle", stages: {} };
 	const listeners = new Set<() => void>();
@@ -407,6 +428,7 @@ export function createBarStore(): BarStore {
 				mcp: state.mcp,
 				last: state.last,
 				substrate: state.substrate,
+				realm: state.realm,
 				savings: state.savings,
 				liveSessionId: state.liveSessionId,
 			});
@@ -559,6 +581,9 @@ export function createBarStore(): BarStore {
 		setSubstrate(substrate) {
 			set({ ...state, substrate });
 		},
+		setRealm(realm) {
+			set({ ...state, realm });
+		},
 		setSavings(snapshot) {
 			const savings = parseTokenSavings(snapshot);
 			if (!savings) return;
@@ -638,6 +663,19 @@ function substrateSegment(p: Paint, substrate: SubstrateSegment): string {
 /** The substrate segment list: empty until a status has been published, so the bar is unchanged until then. */
 function substrateSegments(state: BarState, p: Paint): string[] {
 	return state.substrate ? [substrateSegment(p, state.substrate)] : [];
+}
+
+/** The realm segment: every state names itself in text; color only adds emphasis. */
+function realmSegment(p: Paint, realm: NonNullable<BarState["realm"]>): string {
+	if (realm.stale) return p.fg("warning", "realm stale");
+	if (realm.state === "active") return "realm active";
+	if (realm.state === "disconnected") return p.fg("error", "realm disconnected");
+	return p.fg("dim", `realm ${realm.state}`);
+}
+
+/** The realm segment list: empty until a status has been published, so the bar is unchanged until then. */
+function realmSegments(state: BarState, p: Paint): string[] {
+	return state.realm ? [realmSegment(p, state.realm)] : [];
 }
 /** Savings painted on this bar. A set live session id hides another session's snapshot so the rest of the bar is unchanged. */
 function shownSavings(state: BarState): TokenSavingsSnapshot | undefined {
@@ -731,6 +769,7 @@ function planningSegments(state: BarState, p: Paint, now: number): string[] {
 	const model = state.resolution && modelText(state);
 	if (model) segments.push(p.fg("statusLineModel", model));
 	segments.push(...substrateSegments(state, p));
+	segments.push(...realmSegments(state, p));
 	return segments;
 }
 
@@ -760,11 +799,12 @@ function lastPlanSegments(last: NonNullable<BarState["last"]>, p: Paint): string
 	return [...head, issues, formatElapsed(last.elapsedMs)];
 }
 
-/** MCP readiness and engine, trailing every non-planning line. */
+/** MCP readiness, realm sandbox state and engine, trailing every non-planning line. */
 function readinessSegments(state: BarState, p: Paint): string[] {
 	const segments: string[] = [];
 	const mcp = mcpSegment(p, state.mcp);
 	if (mcp) segments.push(mcp);
+	segments.push(...realmSegments(state, p));
 	const model = modelText(state);
 	if (model) segments.push(p.fg("statusLineModel", model));
 	return segments;

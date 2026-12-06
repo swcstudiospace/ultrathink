@@ -141,6 +141,7 @@ import {
 	type BarStore,
 	createBarComponent,
 	createBarStore,
+	parseRealmStatus,
 	parseSubstrateStatus,
 	parseTokenSavings,
 } from "./omp-ui.ts";
@@ -1947,6 +1948,15 @@ export function createOmpExtension(
 			pi.events?.emit("substrate:status-request", {});
 		} catch {
 			// reason: the substrate status channel is optional; a host without it shows no substrate state
+		}
+		try {
+			pi.events?.on("realm:status", (data) => {
+				const realm = parseRealmStatus(data);
+				if (realm !== undefined) store.setRealm(realm);
+			});
+			pi.events?.emit("realm:status-request", {});
+		} catch {
+			// reason: the realm status channel is optional; a host without it shows no realm state
 		}
 		try {
 			const live = join(homedir(), ".omp", "agent", "token-opt", "live.json");

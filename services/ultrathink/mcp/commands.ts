@@ -234,6 +234,12 @@ export const COMMAND_OVERLAY: Readonly<Record<string, OverlayEntry>> = {
 			"it runs the GSD phase loop with pstack playbook subagents; the connector has no shell or GSD runtime",
 		instead: PLUGIN_HOST,
 	},
+	realm: {
+		state: "passthrough",
+		summary: "shows Realm sandbox state, or attaches/detaches this workspace",
+		tools: [],
+		arguments: [],
+	},
 };
 
 /** The overlay entry of a name, own properties only: a name such as "constructor" is not a command. */

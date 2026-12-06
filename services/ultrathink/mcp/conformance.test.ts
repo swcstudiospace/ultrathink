@@ -378,12 +378,12 @@ function conformance(name: string, open: () => Promise<Opened>, extras?: () => v
 			record("tools/list", result);
 		});
 
-		test("prompts/list serves the six supported commands", async () => {
+		test("prompts/list serves the seven supported commands", async () => {
 			const result = resultOf(await t.rpc("prompts/list"));
 			const names = list(result.prompts).map((prompt) => obj(prompt).name);
-			expect(names).toHaveLength(6);
+			expect(names).toHaveLength(7);
 			expect(names).toContain("ultrathink-quick");
-			record("prompts/list", result);
+			expect(names).toContain("realm");
 		});
 
 		test("prompts/get renders ultrathink-quick with the user's text last", async () => {
