@@ -21,6 +21,11 @@
  *     nodes, labelled `default` in `durationProvenance`); `makespan` is the
  *     sum of its durations. A merged node's duration is the sum of its
  *     constituents' durations (its steps are preserved, so its work is too).
+ *  6. History (UT-2, optional): with a `history` input, the compiled record
+ *     also cites the shipped template graphs its wave structure matches and
+ *     estimates the critical path from loop-clock distributions (p50/p90).
+ *     History never changes the waves, the hours or the path: it annotates
+ *     and estimates only.
  *
  * Tie-breaks are lexicographic by node id, so identical input compiles to
  * identical output regardless of node order.
@@ -28,6 +33,13 @@
 import { splitRationaleSteps } from "../track/plan.ts";
 import { reviewEdges, verifyEdges, type VerifiedEdge } from "./edge-review.ts";
 import { validateEdge, type TypedEdge } from "./edge-types.ts";
+import {
+	durationDistribution,
+	extractTemplates,
+	type GraphHistoryRecord,
+	matchTemplate,
+	MIN_DISTRIBUTION_SAMPLES,
+} from "./history.ts";
 import type { ThoughtNode } from "./types.ts";
 import { dependencyLevels, type WorkflowWave } from "./graph.ts";
 
@@ -58,6 +70,14 @@ export interface CompileGraphInput {
 	 * compile exactly as before.
 	 */
 	typedEdges?: readonly TypedEdge[];
+	/**
+	 * Prior graphs to compile against (UT-2, history.ts). History cites and
+	 * estimates; it never re-levells: waves and the critical path are
+	 * computed exactly as without it, and the compiled record gains the
+	 * template citation and the distribution-based critical-path estimate.
+	 * Omit to compile exactly as before.
+	 */
+	history?: readonly GraphHistoryRecord[];
 }
 
 /** A merged node: the parent's identity plus the folded nodes' steps. */
@@ -72,13 +92,38 @@ type CompileAnnotation =
 	| { type: "folded"; nodeId: string; into: string }
 	| { type: "loopBack"; from: string; to: string }
 	| { type: "cycle"; nodes: string[] }
-	| { type: "wave-conflict"; from: string; to: string; detail: string };
+	| { type: "wave-conflict"; from: string; to: string; detail: string }
+	| { type: "template"; graphIds: string[]; signature: string; distance: number };
 
 /** One entry of the critical path with its duration and where the hours came from. */
 interface CriticalPathStep {
 	id: string;
 	hours: number;
 	source: "estimate" | "default";
+}
+
+/** One constituent of a critical-path node in the distribution estimate: its quantiles and where they came from. */
+interface CriticalPathEstimateStep {
+	id: string;
+	source: "estimate" | "default" | "history";
+	p50: number;
+	p90: number;
+	/** Observed durations behind a `history` step; 0 for estimate and default steps. */
+	samples: number;
+}
+
+/**
+ * The critical path estimated from loop-clock distributions (UT-2): per-constituent p50/p90 hours, summed
+ * along the path. A constituent with a caller estimate keeps it (both quantiles are the estimate); one with
+ * a history distribution at or over the sample bar uses the distribution; the rest use the default.
+ * `samples` is the smallest sample count among the history steps (the weakest evidence on the path), or 0
+ * when no step drew on history.
+ */
+interface CriticalPathEstimate {
+	p50Hours: number;
+	p90Hours: number;
+	samples: number;
+	details: CriticalPathEstimateStep[];
 }
 
 interface CompiledGraph {
@@ -101,6 +146,14 @@ interface CompiledGraph {
 	 * Edges with `verified: true` are consumable by U6's evidence section.
 	 */
 	verifiedEdges: VerifiedEdge[];
+	/**
+	 * Ids of the shipped history graphs whose wave structure this compile matched (UT-2): the template
+	 * citation. Present only when a history input was supplied; empty when nothing matched closely enough
+	 * to cite.
+	 */
+	templateCitations?: string[];
+	/** The critical path under loop-clock distributions (UT-2). Present only with a history input. */
+	criticalPathEstimate?: CriticalPathEstimate;
 }
 
 /** Explicit `steps` field a caller may carry on a node, else its split rationale. */
@@ -360,6 +413,73 @@ export function compileGraph(input: CompileGraphInput): CompiledGraph {
 		}
 	}
 
+	// History (UT-2): cite the template the wave structure matches, and estimate the critical path from
+	// loop-clock distributions. Neither touches waves, hours or the path itself: a compile with history and
+	// a compile without it differ only in these two additions.
+	const history = input.history;
+	let templateCitations: string[] | undefined;
+	let criticalPathEstimate: CriticalPathEstimate | undefined;
+	if (history !== undefined) {
+		const match = matchTemplate(
+			waves.map((w) => w.ids),
+			extractTemplates(history),
+		);
+		templateCitations = match ? [...match.template.graphIds] : [];
+		if (match) {
+			annotations.push({
+				type: "template",
+				graphIds: [...match.template.graphIds],
+				signature: match.template.signature,
+				distance: match.distance,
+			});
+		}
+		const kindById = new Map(input.graph.nodes.map((n) => [n.id, n.kind]));
+		const mergedById = new Map(nodes.map((n) => [n.id, n]));
+		const details: CriticalPathEstimateStep[] = [];
+		let weakest = Number.POSITIVE_INFINITY;
+		for (const id of critical.path) {
+			const node = mergedById.get(id);
+			for (const constituent of [id, ...(node?.mergedFrom ?? [])]) {
+				if (Object.hasOwn(durations, constituent)) {
+					details.push({
+						id: constituent,
+						source: "estimate",
+						p50: durations[constituent]!,
+						p90: durations[constituent]!,
+						samples: 0,
+					});
+					continue;
+				}
+				const kind = kindById.get(constituent);
+				const distribution = kind !== undefined ? durationDistribution(history, kind) : undefined;
+				if (distribution !== undefined && distribution.samples >= MIN_DISTRIBUTION_SAMPLES) {
+					details.push({
+						id: constituent,
+						source: "history",
+						p50: distribution.p50,
+						p90: distribution.p90,
+						samples: distribution.samples,
+					});
+					if (distribution.samples < weakest) weakest = distribution.samples;
+					continue;
+				}
+				details.push({
+					id: constituent,
+					source: "default",
+					p50: defaultHours,
+					p90: defaultHours,
+					samples: 0,
+				});
+			}
+		}
+		criticalPathEstimate = {
+			p50Hours: details.reduce((sum, step) => sum + step.p50, 0),
+			p90Hours: details.reduce((sum, step) => sum + step.p90, 0),
+			samples: weakest === Number.POSITIVE_INFINITY ? 0 : weakest,
+			details,
+		};
+	}
+
 	const mergedNodes = ordered.map((n) => ({
 		...n,
 		dependsOn: [...n.dependsOn],
@@ -379,5 +499,7 @@ export function compileGraph(input: CompileGraphInput): CompiledGraph {
 		durationProvenance: { ...provenance },
 		annotations,
 		verifiedEdges,
+		...(templateCitations !== undefined ? { templateCitations } : {}),
+		...(criticalPathEstimate !== undefined ? { criticalPathEstimate } : {}),
 	};
 }
