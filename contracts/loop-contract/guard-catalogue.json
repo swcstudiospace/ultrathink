@@ -1,0 +1,139 @@
+{
+	"contract": "loop-contract",
+	"artefact": "guard-catalogue",
+	"version": 1,
+	"fsmSchemaVersion": 3,
+	"guards": [
+		{
+			"name": "plan-gate",
+			"inputSource": "plan",
+			"scope": "attemptPhase: every phase attempt",
+			"checks": [
+				{
+					"check": "gate",
+					"refusals": [
+						"runtime is not connected",
+						"Ship starts only through confirmShip",
+						"{phase} is not the next phase"
+					],
+					"passable": true
+				}
+			]
+		},
+		{
+			"name": "ship-confirmation",
+			"inputSource": "ship",
+			"scope": "confirmShip: the Ship close",
+			"checks": [
+				{
+					"check": "after-verify",
+					"refusals": [
+						"confirmation is not after Verify"
+					],
+					"passable": true
+				},
+				{
+					"check": "verify-last",
+					"refusals": [
+						"Verify is not the last recorded phase"
+					],
+					"passable": true
+				},
+				{
+					"check": "runtime-connected",
+					"refusals": [
+						"runtime is not connected"
+					],
+					"passable": true
+				},
+				{
+					"check": "close-record",
+					"refusals": [
+						"no passing audit or override"
+					],
+					"passable": true
+				},
+				{
+					"check": "open-htil",
+					"refusals": [
+						"open HTIL entry {htilId}"
+					],
+					"passable": false
+				}
+			]
+		},
+		{
+			"name": "htil-sla",
+			"inputSource": "htil",
+			"scope": "open: recording an HTIL entry",
+			"checks": [
+				{
+					"check": "closed-loop",
+					"refusals": [
+						"loop is closed by Ship; HTIL entry {id} is not recorded"
+					],
+					"passable": true
+				},
+				{
+					"check": "needs-id",
+					"refusals": [
+						"HTIL entry needs an id"
+					],
+					"passable": true
+				},
+				{
+					"check": "needs-owner",
+					"refusals": [
+						"HTIL entry {id} needs an owner"
+					],
+					"passable": true
+				},
+				{
+					"check": "duplicate",
+					"refusals": [
+						"HTIL entry {id} already exists"
+					],
+					"passable": true
+				},
+				{
+					"check": "step",
+					"refusals": [
+						"step {stepId} is not in workbook {workbookDigest}",
+						"step {stepId} in workbook {workbookDigest} is not a manual check"
+					],
+					"passable": true
+				}
+			]
+		},
+		{
+			"name": "quorum",
+			"inputSource": "override",
+			"scope": "confirmShip: the override decisions a close cites",
+			"checks": [
+				{
+					"check": "gate",
+					"refusals": [
+						"override {decisionId} requires a clock to check expiry",
+						"override {decisionId} needs {required} approvals for quorum ({have} recorded)"
+					],
+					"passable": true
+				}
+			]
+		},
+		{
+			"name": "workbook-complete",
+			"inputSource": "workbook",
+			"scope": "attemptPhase: loop-back attempts carrying a declared workbook",
+			"checks": [
+				{
+					"check": "gate",
+					"refusals": [
+						"workbook {workbookDigest} is incomplete: steps {stepIds} are not check-passed with evidence attached"
+					],
+					"passable": true
+				}
+			]
+		}
+	],
+	"digest": "a89ba67983c1887cc98eb2dc4cf3e1fae5759a7ca92d32459bc0515c3f2da1e1"
+}
