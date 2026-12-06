@@ -455,6 +455,7 @@ describe("prompts", () => {
 				"ultrathink-last",
 				"ultrathink-status",
 				"ultrathink-quick",
+				"realm",
 			]);
 			expect(prompts[0]?.arguments.map((argument) => [argument.name, argument.required])).toEqual([
 				["request", true],

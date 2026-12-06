@@ -1006,6 +1006,7 @@ describe("command surface", () => {
 			"ultrathink-last",
 			"ultrathink-status",
 			"ultrathink-quick",
+			"realm",
 		]);
 
 		const quick = await call<{ messages: Array<{ content: { text: string } }> }>(h, "prompts/get", {
