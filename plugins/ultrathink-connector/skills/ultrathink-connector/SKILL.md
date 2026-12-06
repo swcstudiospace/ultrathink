@@ -36,6 +36,7 @@ The plugin carries one command file for each supported command. Where Claude nam
 - `/ultrathink-last`: `ultrathink_graph` with no arguments (newest planned session), then `ultrathink_result` with that `sessionId`.
 - `/ultrathink-status`: `ultrathink_sessions`.
 - `/ultrathink-quick <message>`: answer the message directly and call no ultrathink tool.
+- `/realm`: show Realm sandbox state, or attach or detach this workspace with the realm CLI.
 
 ## Commands the connector does not support
 

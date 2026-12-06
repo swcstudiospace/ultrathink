@@ -46,6 +46,7 @@ const SUPPORTED = [
 	"ultrathink-last",
 	"ultrathink-status",
 	"ultrathink-quick",
+	"realm",
 ];
 const UNSUPPORTED = Object.entries(COMMAND_OVERLAY)
 	.filter(([, entry]) => entry.state === "unsupported")
@@ -60,7 +61,7 @@ function textOf(render: PromptRender): string {
 }
 
 describe("promptDefinitions", () => {
-	test("lists exactly the six supported prompts in the locked order, in both modes", () => {
+	test("lists exactly the seven supported prompts in the locked order, in both modes", () => {
 		for (const options of [undefined, { serverPlanning: false }, { serverPlanning: true }]) {
 			expect(promptDefinitions(options).map((prompt) => prompt.name)).toEqual(SUPPORTED);
 		}
@@ -80,6 +81,7 @@ describe("promptDefinitions", () => {
 		expect(args("ultrathink-last")).toEqual([]);
 		expect(args("ultrathink-status")).toEqual([]);
 		expect(args("ultrathink-quick")).toEqual([["message", true]]);
+		expect(args("realm")).toEqual([]);
 	});
 
 	test("the ultrathink definition is unchanged and its description follows the planning mode", () => {
