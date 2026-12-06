@@ -17,8 +17,10 @@
  */
 import { createHash } from "node:crypto";
 import {
+	copyFileSync,
 	existsSync,
 	mkdirSync,
+	mkdtempSync,
 	readFileSync,
 	readdirSync,
 	realpathSync,
@@ -26,6 +28,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { isPlainObject } from "../src/decisions/client.ts";
@@ -859,6 +862,21 @@ function writeEvidence(out: string, file: string, value: unknown): string {
 	return path;
 }
 
+/**
+ * `bun audit` requires a writable package.json, but the trees it audits
+ * (release checkouts) are read-only artifacts. Stage the manifest and the
+ * lockfile into a throwaway dir and audit there; the tree itself is never
+ * written. The caller removes the stage dir when the audit is done.
+ */
+function stageAuditRoot(root: string): string {
+	const dir = mkdtempSync(join(tmpdir(), "ultrathink-audit-"));
+	for (const name of ["package.json", "bun.lock", "bun.lockb"]) {
+		const src = join(root, name);
+		if (existsSync(src)) copyFileSync(src, join(dir, name));
+	}
+	return dir;
+}
+
 function runAudit(options: Options, io: CliIo): number {
 	const out = need(options.out, "--out");
 	const roots = options.roots;
@@ -870,7 +888,12 @@ function runAudit(options: Options, io: CliIo): number {
 	for (const root of roots) {
 		let run: AuditRun;
 		if (options.input === undefined) {
-			run = (io.runAudit ?? runBunAudit)(root, policy.audit.level);
+			const staged = (io.runAudit ?? runBunAudit) === runBunAudit ? stageAuditRoot(root) : root;
+			try {
+				run = (io.runAudit ?? runBunAudit)(staged, policy.audit.level);
+			} finally {
+				if (staged !== root) rmSync(staged, { recursive: true, force: true });
+			}
 			if (run.exitCode !== 0 && run.exitCode !== 1) {
 				throw new Error(`bun audit exited ${run.exitCode} in ${root}: ${run.stderr.trim()}`);
 			}
