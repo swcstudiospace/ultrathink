@@ -580,7 +580,8 @@ export async function buildUnifiedIndex(
 	const repoRoot = resolve(deps.repoRoot);
 	const dbPath = resolve(deps.dbPath);
 	const budgets: BuildBudgets = { ...DEFAULT_BUDGETS, ...deps.budgets };
-	const batchSize = Math.max(1, Math.floor(deps.batchSize ?? 64));
+	// TEI max_client_batch_size is 32 (measured substrate-prod-tei /info); larger batches 422.
+	const batchSize = Math.max(1, Math.floor(deps.batchSize ?? 32));
 	const now = deps.now ?? (() => new Date());
 	const pid = deps.pid ?? process.pid;
 
