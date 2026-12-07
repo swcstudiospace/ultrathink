@@ -22,7 +22,10 @@
 #   before the first start.
 # - Log output and process resources get caps sized for a shared VPS.
 # - Extra environment keys the base file does not forward are passed through:
-#   MUSE_BIN, MUSE_TIMEOUT_SECONDS, MuseCode__Preset, GOOGLE_CLIENT_ID and
+#   WIKI_TRANSLATION_MODEL, WIKI_TRANSLATION_ENDPOINT,
+#   WIKI_TRANSLATION_API_KEY, WIKI_TRANSLATION_REQUEST_TYPE (blank keeps
+#   the upstream fall back to the content provider), MUSE_BIN,
+#   MUSE_TIMEOUT_SECONDS, MuseCode__Preset, GOOGLE_CLIENT_ID and
 #   GOOGLE_CLIENT_SECRET (MCP OAuth stays off while the Google pair is blank),
 #   SITEMAP_REVALIDATE_SECONDS (web).
 # - The upstream docs site is parked behind the "docs" profile. It is the
@@ -68,6 +71,14 @@ services:
       - Logging__RetainedFileCountLimit=7
       - WIKI_LANGUAGES=${WIKI_LANGUAGES:-en}
       - WIKI_PARALLEL_COUNT=${WIKI_PARALLEL_COUNT:-2}
+      # Translation provider. Empty stays empty on purpose: upstream
+      # GetConfig treats blank as unset, so the translation binding falls
+      # back to the content provider exactly as the base file describes.
+      # The base file only carries these as comments and forwards none.
+      - WIKI_TRANSLATION_MODEL=${WIKI_TRANSLATION_MODEL:-}
+      - WIKI_TRANSLATION_ENDPOINT=${WIKI_TRANSLATION_ENDPOINT:-}
+      - WIKI_TRANSLATION_API_KEY=${WIKI_TRANSLATION_API_KEY:-}
+      - WIKI_TRANSLATION_REQUEST_TYPE=${WIKI_TRANSLATION_REQUEST_TYPE:-}
       - MUSE_BIN=${MUSE_BIN:-muse}
       - MUSE_TIMEOUT_SECONDS=${MUSE_TIMEOUT_SECONDS:-300}
       - MuseCode__Preset=${MuseCode__Preset:-empty}
