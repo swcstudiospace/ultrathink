@@ -410,8 +410,11 @@ async function runReview(args: ReviewArgs, deps: ReviewCliDeps): Promise<ReviewC
 			);
 		}
 		diff = fetched.diff;
-		headSha ??= fetched.headSha;
-		baseRef ??= fetched.baseRef;
+		// The fetched diff defines the reviewed commit: an explicitly passed
+		// --head-sha (e.g. github.sha on workflow_dispatch) names a different
+		// commit and the core's headSha binding would reject the reply.
+		if (fetched.headSha) headSha = fetched.headSha;
+		if (fetched.baseRef) baseRef = fetched.baseRef;
 	}
 	if (!diff.trim()) return skipOutcome(args, "empty diff: nothing to review");
 
