@@ -68,6 +68,13 @@ export interface CheckRunOutput {
 	annotations?: CheckAnnotation[];
 }
 
+/** One clickable action on a check run; a top-level create/update field, never part of `output`. */
+export interface CheckRunAction {
+	label: string;
+	identifier: string;
+	description: string;
+}
+
 export interface ReviewCommentInput {
 	path: string;
 	line: number;
@@ -115,6 +122,7 @@ export interface GitHubClient {
 			externalId: string;
 			conclusion?: string;
 			output?: CheckRunOutput;
+			actions?: CheckRunAction[];
 		},
 		token: string,
 	): Promise<CheckRunRecord>;
@@ -125,6 +133,7 @@ export interface GitHubClient {
 			status: "queued" | "in_progress" | "completed";
 			conclusion?: string;
 			output?: CheckRunOutput;
+			actions?: CheckRunAction[];
 		},
 		token: string,
 	): Promise<CheckRunRecord>;
@@ -367,6 +376,7 @@ export function createGitHubClient(
 		status: string;
 		conclusion?: string;
 		output?: CheckRunOutput;
+		actions?: CheckRunAction[];
 	}): Record<string, unknown> {
 		return {
 			status: input.status,
@@ -390,6 +400,15 @@ export function createGitHubClient(
 									}
 								: {}),
 						},
+					}
+				: {}),
+			...(input.actions
+				? {
+						actions: input.actions.map((action) => ({
+							label: action.label,
+							description: action.description,
+							identifier: action.identifier,
+						})),
 					}
 				: {}),
 		};

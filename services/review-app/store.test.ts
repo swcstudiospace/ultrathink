@@ -121,6 +121,30 @@ describe("review store", () => {
 		}
 	});
 
+	test("a delivery job event lands in the same transaction as its job, once per kind", () => {
+		const s = store();
+		try {
+			const jobEvent = {
+				kind: "fix.requested",
+				detail: "check_run requested_action fix_with_claude head abc1234",
+			};
+			const first = s.recordDelivery(delivery({ jobEvent }));
+			expect(first.duplicate).toBe(false);
+			expect(s.listJobEvents(first.jobId as string).map((e) => e.kind)).toEqual([
+				"loop.queued",
+				"fix.requested",
+			]);
+			const second = s.recordDelivery(delivery({ deliveryId: "delivery-again", jobEvent }));
+			expect(second.jobId).toBe(first.jobId);
+			expect(
+				s.listJobEvents(first.jobId as string).filter((e) => e.kind === "fix.requested"),
+			).toHaveLength(1);
+			expect(s.listJobsForPr(42, 9)).toHaveLength(1);
+		} finally {
+			s.close();
+		}
+	});
+
 	test("manifest state is single-use and expires", () => {
 		const s = store();
 		try {

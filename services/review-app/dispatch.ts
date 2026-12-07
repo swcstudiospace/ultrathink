@@ -429,7 +429,15 @@ export function createDispatchService(deps: DispatchDeps): {
 		const { job, pr, outcome, at } = args;
 		const { result } = outcome;
 		if (deps.config.mode !== "fix" && deps.config.mode !== "merge") return "none";
-		if (result.isFive || pr.fork || !pr.labels.includes("ultrathink:fix")) return "none";
+		// A `fix.requested` event on THIS job is the check-run button opt-in for this exact head:
+		// the webhook records it only on the job it enqueues for that head, so a request made on an
+		// older head can never fire on a newer one, and the job completing here consumes it once.
+		const fixRequested = deps.store
+			.listJobEvents(job.id)
+			.some((event) => event.kind === "fix.requested");
+		if (result.isFive || pr.fork || (!pr.labels.includes("ultrathink:fix") && !fixRequested)) {
+			return "none";
+		}
 
 		const complete = (
 			state: "gate_ready" | "awaiting_ci" | "needs_human" | "superseded",
@@ -890,6 +898,7 @@ export function createDispatchService(deps: DispatchDeps): {
 				outcome,
 				diff,
 				checkRunId,
+				fork: pr.fork,
 			});
 			const fixOutcome = await maybeFix({
 				job,

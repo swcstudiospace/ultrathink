@@ -9,6 +9,9 @@
 export const REVIEW_MODES = ["off", "shadow", "check", "fix", "merge"] as const;
 export type ReviewMode = (typeof REVIEW_MODES)[number];
 
+/** Identifier of the one-click "Fix with Muse" action offered on a completed scored check run. */
+export const FIX_WITH_CLAUDE_ACTION_ID = "fix_with_claude";
+
 /** Job FSM states. Phase 168 creates `queued` and `superseded` rows; later phases drive the rest. */
 export type JobState =
 	| "queued"

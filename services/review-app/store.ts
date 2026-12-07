@@ -195,6 +195,11 @@ export interface RecordDeliveryInput {
 	receivedAt: number;
 	status: string;
 	job?: NewReviewJob;
+	/**
+	 * Audit event for the derived job, appended inside the same transaction (once per kind):
+	 * the delivery, its job, and this event land together or not at all.
+	 */
+	jobEvent?: { kind: string; detail: string };
 }
 
 export interface ReviewStore {
@@ -469,6 +474,12 @@ function createStore(db: Database): ReviewStore {
 				input.receivedAt,
 				`delivery ${input.deliveryId} event ${input.event}`,
 			);
+			if (
+				input.jobEvent &&
+				!selectEvents.all(inserted.jobId).some((row) => row.kind === input.jobEvent?.kind)
+			) {
+				appendEvent(inserted.jobId, input.jobEvent.kind, input.jobEvent.detail, input.receivedAt);
+			}
 			return { duplicate: false, jobId: inserted.jobId };
 		},
 	);

@@ -337,3 +337,48 @@ describe("createGitHubClient", () => {
 		expect(calls[2]?.url).toContain("/pulls/9/merge");
 	});
 });
+
+describe("check run actions", () => {
+	test("actions serialize as a top-level field only when present", async () => {
+		const bodies: Record<string, unknown>[] = [];
+		const client = createGitHubClient({
+			fetch: (async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+				bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+				return jsonResponse({
+					id: 56,
+					name: "Ultrathink / Confidence Score",
+					status: "completed",
+					conclusion: "failure",
+					head_sha: "abc1234",
+				});
+			}) as unknown as typeof fetch,
+		});
+		await client.createCheckRun(
+			"o/r",
+			{
+				name: "Ultrathink / Confidence Score",
+				headSha: "abc1234",
+				status: "completed",
+				externalId: "job:1",
+				conclusion: "failure",
+				actions: [
+					{
+						label: "Fix with Muse",
+						identifier: "fix_with_claude",
+						description: "Run one bounded fix round and re-review",
+					},
+				],
+			},
+			"tok",
+		);
+		expect(bodies[0]?.actions).toEqual([
+			{
+				label: "Fix with Muse",
+				description: "Run one bounded fix round and re-review",
+				identifier: "fix_with_claude",
+			},
+		]);
+		await client.updateCheckRun("o/r", 56, { status: "completed", conclusion: "failure" }, "tok");
+		expect("actions" in (bodies[1] ?? {})).toBe(false);
+	});
+});
