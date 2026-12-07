@@ -15,7 +15,7 @@
  *     [--base <ref>] [--diff-file <path>] [--strict] [--json]
  *     [--summary-file <path>]
  *
- * The Phase 158 core (`src/review/muse-ember.ts`, `reviewWithMuse`) is loaded
+ * The Phase 158 core (`src/review/muse-ember.ts`, `runEmberReview`) is loaded
  * defensively: when it is absent or its result does not match the expected
  * shape, this CLI prints a neutral skip and exits 0 instead of inventing a
  * score. The local types below mirror the Phase 158 plan only; they do not
@@ -26,6 +26,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defaultRun, type Run } from "../mcp/redirect.ts";
+import { createMuseCompleter } from "../muse/complete.ts";
 
 const USAGE =
 	"usage: ultrathink-review [--pr <n>] [--repo <owner/repo>] [--head-sha <sha>] [--base <ref>] [--diff-file <path>] [--strict] [--json] [--summary-file <path>]";
@@ -319,9 +320,11 @@ export function fetchViaGh(
 }
 
 /**
- * Loads the Phase 158 core from `./muse-ember.ts` next to this file, by the
- * name its acceptance criteria use (`reviewWithMuse`). Returns undefined when
- * the module is absent or exposes no usable function.
+ * Loads the Phase 158 core from `./muse-ember.ts` next to this file. The shipped
+ * core exports `runEmberReview` (which needs a caller-supplied completer); the
+ * earlier plan names (`reviewWithMuse`, `review`) are accepted too when they
+ * expose a usable function. Returns undefined when the module is absent or
+ * exposes no usable function.
  *
  * A static import cannot work here: muse-ember.ts only exists once Phase 158
  * lands on a branch, and this CLI must stay defensive (neutral skip) against a
@@ -334,6 +337,34 @@ async function defaultLoadCore(): Promise<EmberReviewFn | undefined> {
 	try {
 		const loaded: unknown = await import(path);
 		if (typeof loaded !== "object" || loaded === null) return undefined;
+		const runEmberReview: unknown =
+			"runEmberReview" in loaded && loaded.runEmberReview != null
+				? loaded.runEmberReview
+				: undefined;
+		if (typeof runEmberReview === "function") {
+			const call = runEmberReview as (
+				input: EmberReviewInput & { completer: unknown },
+			) => Promise<unknown>;
+			return async (input: EmberReviewInput) => {
+				const output = (await call({
+					...input,
+					completer: createMuseCompleter({ maxModelSteps: 25 }),
+				})) as {
+					score: number;
+					confidence?: number;
+					comments: string[];
+					model?: string;
+					headSha?: string;
+				};
+				return {
+					score: output.score,
+					confidence: output.confidence,
+					comments: output.comments.map((text) => ({ text })),
+					model: output.model,
+					headSha: output.headSha ?? input.headSha ?? "",
+				};
+			};
+		}
 		const candidate: unknown =
 			"reviewWithMuse" in loaded && loaded.reviewWithMuse != null
 				? loaded.reviewWithMuse
@@ -343,8 +374,8 @@ async function defaultLoadCore(): Promise<EmberReviewFn | undefined> {
 						? loaded.default
 						: undefined;
 		// The result shape is validated by normalizeResult at the call site.
-		const fn = candidate as EmberReviewFn;
-		return fn;
+		if (typeof candidate !== "function") return undefined;
+		return candidate as EmberReviewFn;
 	} catch {
 		return undefined;
 	}
