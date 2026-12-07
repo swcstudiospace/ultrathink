@@ -24,7 +24,7 @@ function item(id: string, itemStatus: PanelItem["itemStatus"]): PanelItem {
 		id,
 		title: id,
 		preview: "",
-		source: { kind: "greptile_doc", ref: id },
+		source: { kind: "kb_doc", ref: id },
 		timestamp: null,
 		matchReason: "fixture",
 		itemStatus,
@@ -99,7 +99,7 @@ describe("knowledgeLookupToPanel", () => {
 		if (panel.status !== "success") return;
 		expect(panel.items.map((i) => i.id)).toEqual(["doc:index.md", "doc:src/auth.md"]);
 		expect(
-			panel.items.every((i) => i.itemStatus === "returned" && i.source.kind === "greptile_doc"),
+			panel.items.every((i) => i.itemStatus === "returned" && i.source.kind === "kb_doc"),
 		).toBe(true);
 		expect(panel.stages).toBe(STAGES);
 	});

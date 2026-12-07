@@ -49,7 +49,7 @@ describe("shipNudge", () => {
 		const auto = shipNudge({ ...base, config: { ...base.config, autoMerge: true } });
 		expect(auto?.reason).toContain("keeps retrying the merge until the 5/5-reviewed PR merges");
 		expect(auto?.reason).not.toContain("manual merge");
-		expect(auto?.systemMessage).toEndWith("Greptile review, merge).");
+		expect(auto?.systemMessage).toEndWith("configured review, merge).");
 	});
 
 	test("stays silent when already nudged, merged, blocked, re-entered, off-skill, disabled (the default) or precheck fails", () => {
