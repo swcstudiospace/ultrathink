@@ -12,6 +12,7 @@ import {
 	manifestProfileForAppParam,
 	manifestStartResponse,
 	museBotManifestProfile,
+	operatorManifestProfile,
 	setupResponse,
 } from "./manifest.ts";
 import { openReviewStore } from "./store.ts";
@@ -350,6 +351,22 @@ describe("muse-bot manifest profile", () => {
 		]);
 		expect(manifest.redirect_url).toBe("https://review.swcstudio.space/github/manifest/callback");
 		expect(manifest).not.toHaveProperty("redirect_on_update");
+	});
+
+	test("the operator profile keeps the original manifest, file names and unprefixed state domain", () => {
+		const { config } = museFixture();
+		const profile = operatorManifestProfile(config);
+		expect(profile.id).toBe("operator");
+		expect(profile.stateDomain).toBe("");
+		expect(profile.manifestPath).toBe(config.manifestPath);
+		expect(profile.credentialsFile).toBe("github-app.json");
+		expect(profile.privateKeyFile).toBe("github-app.pem");
+		expect(profile.webhookSecretFile).toBe("github-app-webhook-secret");
+		const muse = museBotManifestProfile(config);
+		expect(muse.stateDomain).toBe("muse-bot");
+		expect(muse.credentialsFile).toBe("muse-bot-app.json");
+		expect(muse.privateKeyFile).toBe("muse-bot-app.pem");
+		expect(muse.webhookSecretFile).toBe("muse-bot-app-webhook-secret");
 	});
 
 	test("profile selection: absent app is the operator, muse-bot is the bot, anything else refused", () => {
