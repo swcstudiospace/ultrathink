@@ -4,6 +4,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { redactSecrets } from "../redact.ts";
 import { asObj, parseJson } from "../shared.ts";
+import { MUSE_CHECK_NAME } from "./muse-check.ts";
 import { defaultRun } from "./run.ts";
 import type { PrRef, PrStatus, Run, ShipConfig } from "./types.ts";
 
@@ -140,11 +141,35 @@ function toPrRef(value: unknown): PrRef | undefined {
 	return { number: o.number, url, head, base };
 }
 
+/** The name of the workflow every Muse Review caller runs under (`name:` in the caller template). */
+const REVIEW_WORKFLOW_NAME = "Muse Review";
+
+/**
+ * Whether a rollup entry is one of the gate's own checks. The gate produces two, both named
+ * `MUSE_CHECK_NAME`: the review job's own check (a CheckRun born by the review workflow) and the
+ * verdict check the driver posts through the Checks API (no workflow, so `workflowName` reads
+ * empty). Identity is the exact (name, workflow) pair - never a substring - so a like-named
+ * check from any other workflow still classifies as CI.
+ */
+function isGateCheck(o: Record<string, unknown>): boolean {
+	if (str(o.__typename) !== "CheckRun" || str(o.name) !== MUSE_CHECK_NAME) return false;
+	const workflow = str(o.workflowName);
+	return workflow === REVIEW_WORKFLOW_NAME || workflow === undefined;
+}
+
 export function classifyChecks(rollup: unknown): PrStatus["checks"] {
 	if (!Array.isArray(rollup) || rollup.length === 0) return "none";
 	let pending = false;
+	let sawCi = false;
 	for (const entry of rollup) {
 		const o = asObj(entry) ?? {};
+		// The gate's own checks are not CI evidence. The review job's check stays in progress
+		// for exactly as long as the driver runs, so counting it deadlocks the driver's CI wait
+		// (substrate PRs #305/#309/#311 were hand-merged past it); the verdict check restates
+		// the driver's own review, so counting it lets a head whose real CI never ran - a fixer
+		// push the push token could not trigger workflows for - read as passing (substrate #296).
+		if (isGateCheck(o)) continue;
+		sawCi = true;
 		const conclusion = str(o.conclusion)?.toUpperCase();
 		const state = str(o.state)?.toUpperCase();
 		const status = str(o.status)?.toUpperCase();
@@ -154,6 +179,7 @@ export function classifyChecks(rollup: unknown): PrStatus["checks"] {
 		const progress = status ?? state;
 		if (progress && !DONE_STATUSES[progress]) pending = true;
 	}
+	if (!sawCi) return "none";
 	return pending ? "pending" : "passing";
 }
 
