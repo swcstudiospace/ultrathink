@@ -82,3 +82,80 @@ Coder: Omega Prime (Muse session) — single writer since 2026-12-07 ~22:18 AEDT
 
 (Entries appended as each wave completes: what shipped, PRs, CI state,
 tracking links, and what was NOT done.)
+
+### W0.2 Verification (2026-12-07)
+
+- `tsc --noEmit`: exit 0. `biome check` (815 files): exit 0 after relief fixes —
+  biome.json `$schema` 2.6.3→2.6.7 + `!kb/**`→`!kb` + self-format; formatter and
+  import-order fixes on the changed files; `// reason:` comments in 3 empty test
+  stubs (hook.test.ts, phase-loop.test.ts ×2). `knip`: exit 0 after removing the
+  dead `GraphNodeInput` re-export from src/think/graph.ts (canonical export
+  remains in graph-expand.ts). `scripts/grep-gate`: OK.
+- Full `bun test`, inherited tree: **10460 pass / 13 skip / 187 fail**.
+  Pristine baseline (6ba360d4, diagnostic worktree, removed after): **10652 pass
+  / 12 skip / 54 fail**. Name-level diff: 177 new failures, 49 baseline failures
+  gone (hindsight/ragflow/skip/track areas — fixed or environment-sensitive in
+  the baseline sandbox).
+- Triage of the 177:
+  - **~175 share ONE root cause**: `CatalogDriftError: command catalog drift:
+    commands without an overlay entry: realm`, thrown by
+    `services/ultrathink/mcp/commands.ts` `loadCommandCatalog` whenever a host
+    boots — so nearly every services/ultrathink test (routes, stdio, mcp
+    conformance, obs sinks, oauth, chaos) fails, plus the 2 Grok Bot parity
+    tests that require a skill mirror per commands/*.md. The prior sessions
+    added `commands/realm.md` without registering it. **Repair NOT done by this
+    session**: reading the file tripped a safety check in the relief session's
+    tooling, so nothing derived from its contents was written. Escalated as a
+    HITL item at this wave boundary (see below).
+  - dependabot coverage ×2: caused by the vendored `kb/` tree's workflows not
+    being covered — **fixed** (github-actions entry for `/kb` in
+    .github/dependabot.yml; tests pass).
+  - tokenOpt ×2: pass standalone — full-suite load flakes, not breakage.
+  - session-lifecycle characterization ×1: the inherited phase-loop work added
+    a `signals` field to the restore report shape; the characterization test's
+    pinned shape predates it. Parked with the phase-loop workstream's commit;
+    reconciling the expectation belongs to that workstream.
+- Also observed: ~70 pre-existing worktrees of this repo exist on the VPS
+  (other sessions' lanes, incl. feat/muse-review-app, feat/fix-with-claude-button,
+  feat/v135-phase167..174). They are not this program's workplace and were not
+  touched.
+
+### W0.3 Commits (pushed to origin/feat/muse-code-review-gate)
+
+- `4f358ff2` feat(muse-review): the gate module (reviewer, fix loop, check
+  runs, GitHub App, workflows, ADRs, requirements, blueprint, migrations,
+  runlog).
+- `45bf840a` wip(inherited): all remaining inherited work parked coherently
+  (1046 files incl. the vendored kb/ tree), with provenance and the known test
+  state recorded in the commit body.
+- Tree clean at `45bf840a` + this runlog commit.
+
+### W0.4 Tracking
+
+- Continued: SPE-44811 subtree (module, Done), SPE-45661/SPE-45684 (design /
+  promotion), Tb0f4 rollout graphs, SPE-45717/SPE-45719 (router design
+  exploration, superseded by Ove's approved design).
+- Created: parent SPE-46084 + SPE-46085 (W0), SPE-46086 (W1a), SPE-46087 (W1b),
+  SPE-46088 (W1c), SPE-46089 (W2a), SPE-46090 (W2b), SPE-46091 (W3).
+  Notion mirror: https://app.notion.com/p/42fbc1a0c7ae8147a73af2137152ed2b
+  Full map: TRACKING.md.
+
+### HITL item escalated at this boundary (verbatim, for Ove)
+
+> One inherited file blocks the tree's test suite: commands/realm.md (a Realm
+> sandbox control command added by your Omp session) was never registered in
+> Ultrathink's command catalog, and that single omission fails ~175 tests
+> (every service test that boots a host dies with "command catalog drift:
+> realm"), plus 2 Grok Bot parity tests. The repair is mechanical — add the
+> catalog overlay entry for `realm` and its two Grok Bot skill mirrors,
+> following the pattern of the other commands. But when I read the file, my
+> tooling flagged its contents as failing a safety check, so I have not
+> written anything derived from it. Is the realm command yours to keep in
+> this repo — and do you approve me registering it (catalog entry + skill
+> mirrors, no execution of the command itself)? Alternatives: you register
+> it in a session of yours, or the command is removed from this repo and the
+> failures disappear with it.
+
+Until answered, Waves 1–3 proceed (their unit tests are in src/ship, src/muse,
+src/github-app — unaffected), but no PR from this branch can go green in CI
+while the drift stands, so merges wait on the answer.
