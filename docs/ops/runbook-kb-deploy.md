@@ -396,6 +396,10 @@ for i in $(seq 1 20); do curl -sS -o /dev/null -w '%{http_code} ' -X POST https:
 # the request took the general /api/ limit and the auth throttle is bypassed
 # API routing reaches the API, not the web tier (404 before any import is fine; 502/503 is not)
 curl -sS -o /dev/null -w '%{http_code}\n' https://kb.swcstudio.space/api/v1/wiki/swcstudiospace/ultrathink/catalog
+# Case-variant catalog read takes the same API route and read rate budget:
+# status and content type must match the lowercase check above (a web-tier
+# HTML 404 here means the case-insensitive wiki location is not matching)
+curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' https://kb.swcstudio.space/API/V1/WIKI/swcstudiospace/ultrathink/catalog
 # API reference and health stay off the public site
 curl -sS -o /dev/null -w '%{http_code}\n' https://kb.swcstudio.space/health
 # expect 404 from the web app
