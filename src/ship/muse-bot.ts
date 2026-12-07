@@ -129,7 +129,10 @@ export async function mintMuseBotToken(input: {
 export function botRun(base: Run, token: string): Run {
 	return (argv, opts = {}) => {
 		if (argv[0] === "gh") {
-			return base(argv, { ...opts, env: { ...withoutMuseBotSecrets(opts.env ?? {}), GH_TOKEN: token } });
+			return base(argv, {
+				...opts,
+				env: { ...withoutMuseBotSecrets(opts.env ?? {}), GH_TOKEN: token },
+			});
 		}
 		if (argv[0] === "git") {
 			return base(argv, {

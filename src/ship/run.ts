@@ -11,7 +11,10 @@ const KILLED_EXIT = 128;
 export const defaultRun: Run = (argv, opts = {}) => {
 	const timeoutMs = opts.timeoutMs ?? 120_000;
 	try {
-		const inherited: Record<string, string> = { ...process.env };
+		const inherited: Record<string, string> = {};
+		for (const [key, value] of Object.entries(process.env)) {
+			if (value !== undefined) inherited[key] = value;
+		}
 		for (const key of MUSE_BOT_SECRET_ENVS) delete inherited[key];
 		const proc = Bun.spawnSync(argv, {
 			cwd: opts.cwd,

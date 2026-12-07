@@ -27,6 +27,7 @@ import {
 	museBotAuthor,
 	MUSE_BOT_SLUG,
 	resolveMuseBotConfig,
+	scrubMuseBotSecrets,
 } from "./muse-bot.ts";
 import { postMuseCheck } from "./muse-check.ts";
 import {
@@ -371,9 +372,7 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 	// The App private key (inline or by path) must never reach model-generated
 	// `muse exec` children via `defaultRun`'s inherited env: minting above
 	// copied what it needs into `botConfig`/`bot`, so scrub the secrets here.
-	delete env.MUSE_BOT_PRIVATE_KEY;
-	delete env.MUSE_BOT_PRIVATE_KEY_PATH;
-	delete env.MUSE_BOT_APP_ID;
+	scrubMuseBotSecrets(env);
 	const outcome = await runMuseCiReview({
 		cwd: process.cwd(),
 		repo,
