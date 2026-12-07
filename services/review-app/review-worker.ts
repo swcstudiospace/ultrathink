@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMuseCompleter } from "../../src/muse/complete.ts";
 import { createMuseCoder } from "../../src/muse/coder.ts";
-import { REVIEW_MODEL_DEFAULT } from "../../src/muse/types.ts";
+import { resolveReviewModels } from "../../src/muse/types.ts";
 import { runReviewPipeline } from "./review-pipeline.ts";
 import { runFixPipeline } from "./fix-pipeline.ts";
 import { createSandboxRunner } from "./sandbox.ts";
@@ -23,7 +23,10 @@ const MODEL_TIMEOUT_MS = 300_000;
 
 if (import.meta.main) {
 	const socketPath = process.env.ULTRATHINK_REVIEW_WORKER_SOCKET?.trim() || DEFAULT_SOCKET_PATH;
-	const model = process.env.ULTRATHINK_REVIEW_MODEL?.trim() || REVIEW_MODEL_DEFAULT;
+	// Resolve at startup so an unknown ULTRATHINK_REVIEW_MODEL or
+	// ULTRATHINK_REVIEW_FALLBACK_MODEL throws here, naming the variable, and the
+	// worker never serves a review on a model outside the allowlist.
+	const { model, fallbackModel } = resolveReviewModels(process.env);
 	// Muse runs in an empty scratch directory: the diff arrives in the bundle, never via the cwd.
 	const scratchDir = mkdtempSync(join(tmpdir(), "ultrathink-review-worker-"));
 	// A real review needs more than the one-step default: the model does not
@@ -35,12 +38,24 @@ if (import.meta.main) {
 		timeoutMs: MODEL_TIMEOUT_MS,
 		maxModelSteps: 25,
 	} as const;
+	const fallback =
+		fallbackModel === undefined
+			? undefined
+			: { model: fallbackModel, options: { ...completerOptions, model: fallbackModel } };
 	const server = createWorkerServer({
 		socketPath,
 		runReview: (input) =>
 			runReviewPipeline(input, {
 				completer: createMuseCompleter(completerOptions),
+				// The adversary stays on the primary model. It refutes findings; it
+				// does not produce the review the fallback exists to rescue.
 				adversaryCompleter: createMuseCompleter(completerOptions),
+				...(fallback === undefined
+					? {}
+					: {
+							fallbackCompleter: createMuseCompleter(fallback.options),
+							fallbackModel: fallback.model,
+						}),
 				runner: createSandboxRunner(),
 				model,
 			}),

@@ -126,4 +126,53 @@ describe("runReviewPipeline", () => {
 		});
 		expect(outcome).toMatchObject({ status: "failed", failureClass: "transport_error" });
 	});
+
+	test("a primary transport failure scores via the fallback and records its model", async () => {
+		let primaryCalls = 0;
+		let fallbackCalls = 0;
+		const completer: MuseCompleter = async () => {
+			primaryCalls += 1;
+			throw new Error("muse exited 1");
+		};
+		const fallbackCompleter: MuseCompleter = async () => {
+			fallbackCalls += 1;
+			// No self-reported model in the reply, so the recorded model is the
+			// fallback label the pipeline passes to the core.
+			return envelope({ model: undefined });
+		};
+		const outcome = await runReviewPipeline(input(), {
+			completer,
+			adversaryCompleter: survived,
+			runner: provenRunner,
+			model: "muse-wonder-1.0",
+			fallbackCompleter,
+			fallbackModel: "muse-spark-1.2",
+			now: () => 0,
+		});
+		expect(outcome.status).toBe("scored");
+		if (outcome.status !== "scored") return;
+		expect(outcome.result.model).toBe("muse-spark-1.2");
+		expect(outcome.artifact.model).toBe("muse-spark-1.2");
+		// The primary spent its full transport budget (1 initial + 2 retries)
+		// before the fallback ran once.
+		expect(primaryCalls).toBe(3);
+		expect(fallbackCalls).toBe(1);
+	});
+
+	test("both transports failing keeps the transport_error failure class", async () => {
+		const completer: MuseCompleter = async () => {
+			throw new Error("muse exited 1");
+		};
+		const fallbackCompleter: MuseCompleter = async () => {
+			throw new Error("muse exited 1");
+		};
+		const outcome = await runReviewPipeline(input(), {
+			completer,
+			adversaryCompleter: survived,
+			runner: provenRunner,
+			fallbackCompleter,
+			fallbackModel: "muse-spark-1.2",
+		});
+		expect(outcome).toMatchObject({ status: "failed", failureClass: "transport_error" });
+	});
 });
