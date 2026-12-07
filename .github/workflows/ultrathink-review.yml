@@ -78,6 +78,20 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # Muse CLI for the Ember core (`muse exec` over the BYO lane). GitHub-hosted
+      # runners ship no Muse binary, so without this step the review can only
+      # neutral-skip. The official launcher (api.meta.ai, TLS) verifies the
+      # downloaded binary's sha256 against the channel manifest; no owner-held
+      # credential is fetched or stored.
+      - name: Install Muse CLI
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/muse-bin"
+          curl -fsSL https://api.meta.ai/muse-launcher.sh -o "$RUNNER_TEMP/muse-bin/muse"
+          chmod +x "$RUNNER_TEMP/muse-bin/muse"
+          MUSE_LAUNCHER_INSTALL=1 "$RUNNER_TEMP/muse-bin/muse"
+          echo "$RUNNER_TEMP/muse-bin" >> "$GITHUB_PATH"
+
       # Neutral-skip gate (ADR-0020): with no BYO credential present, or with
       # material that fails to parse, the lane concludes neutral
       # (comparison-only, no score) and exits 0. Missing gh / missing Phase 158
@@ -281,6 +295,17 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      # Same Muse CLI install as the review job (see above): the fix pass also
+      # shells out to `muse exec`, and runners ship no Muse binary.
+      - name: Install Muse CLI
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/muse-bin"
+          curl -fsSL https://api.meta.ai/muse-launcher.sh -o "$RUNNER_TEMP/muse-bin/muse"
+          chmod +x "$RUNNER_TEMP/muse-bin/muse"
+          MUSE_LAUNCHER_INSTALL=1 "$RUNNER_TEMP/muse-bin/muse"
+          echo "$RUNNER_TEMP/muse-bin" >> "$GITHUB_PATH"
 
       # One fix round, bounded by the env ceilings above: with no BYO lane the
       # step hands off neutrally (no push). Otherwise it runs one muse exec fix
