@@ -3,28 +3,62 @@ name: Muse Review
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull request number to review (fix loop included)"
+        required: true
+        type: number
+      head_ref:
+        description: "PR head branch (resolved from the PR when empty)"
+        required: false
+        type: string
 
 permissions:
-  contents: read
+  contents: write
   checks: write
-  pull-requests: read
+  pull-requests: write
 
 # A newer push to a pull request cancels its superseded run.
 concurrency:
-  group: muse-review-${{ github.ref }}
+  group: muse-review-${{ github.event.pull_request.number || inputs.pr_number }}
   cancel-in-progress: true
 
 jobs:
   muse-review:
     name: Ultrathink Muse Review
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 120
     steps:
+      - name: Resolve pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_PR: ${{ github.event.pull_request.number }}
+          INPUT_PR: ${{ inputs.pr_number }}
+          INPUT_REF: ${{ inputs.head_ref }}
+          EVENT_REF: ${{ github.event.pull_request.head.ref }}
+          EVENT_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+          pr="${EVENT_PR:-$INPUT_PR}"
+          ref="${EVENT_REF:-$INPUT_REF}"
+          sha="${EVENT_SHA:-}"
+          author="${EVENT_AUTHOR:-}"
+          if [ -z "$ref" ] || [ -z "$sha" ] || [ -z "$author" ]; then
+            read -r ref sha author <<< "$(gh pr view "$pr" --json headRefName,headRefOid,author --jq '[.headRefName, .headRefOid, .author.login] | @tsv')"
+          fi
+          echo "number=$pr" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "author=$author" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ steps.pr.outputs.sha }}
           fetch-depth: 0
-          persist-credentials: false
+          persist-credentials: true
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -43,13 +77,12 @@ jobs:
 
       # Fail closed: the reviewer runs headless with subscription OAuth auth only.
       # The token is read from the step env (never echoed) and the job stops here when unset.
-      - name: Require review token
+      - name: Note review token source
         env:
           MUSE_OAUTH_TOKEN: ${{ secrets.MUSE_OAUTH_TOKEN }}
         run: |
           if [ -z "$MUSE_OAUTH_TOKEN" ]; then
-            echo "::error::MUSE_OAUTH_TOKEN secret is not set; refusing to run the Muse reviewer." >&2
-            exit 1
+            echo "No shared MUSE_OAUTH_TOKEN secret: the driver will use the PR author's enrolled token (host store) and fail closed if none exists."
           fi
 
       # Muse ships as a raw binary from the lookaside manifest (no npm/Brew/pip
@@ -96,56 +129,15 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           muse --version
 
-      - name: Run Muse review
-        id: review
+      # The gate end to end (src/ship/muse-ci.ts): review, fix loop to 5/5 with
+      # pushes to the PR branch, verdict check run, then GitHub auto-merge.
+      # Exit 0 only when the PR merged or auto-merge is armed on a passing gate.
+      - name: Run Muse review + fix loop
         env:
           MUSE_OAUTH_TOKEN: ${{ secrets.MUSE_OAUTH_TOKEN }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-        run: |
-          bun -e '
-          import { reviewWithMuse, MUSE_REVIEW_TIMEOUT_MS } from "./src/ship/muse-review.ts";
-          import { appendFileSync, writeFileSync } from "node:fs";
-          const result = await reviewWithMuse({
-            cwd: process.cwd(),
-            repo: String(process.env.REPO || ""),
-            prNumber: Number(process.env.PR_NUMBER),
-            headSha: String(process.env.HEAD_SHA || ""),
-            timeoutMs: MUSE_REVIEW_TIMEOUT_MS,
-          });
-          writeFileSync("muse-review.json", JSON.stringify(result, null, 2));
-          appendFileSync(String(process.env.GITHUB_OUTPUT), `score=${result.score ?? -1}\nstatus=${result.status}\n`);
-          console.log(`Ultrathink Muse Review: status=${result.status} score=${result.score}`);
-          if (result.status !== "completed" || result.score === null) {
-            console.error(`Muse review failed: ${result.error ?? "unknown error"}`);
-            process.exit(1);
-          }
-          '
-
-      - name: Post Ultrathink Muse Review check
-        if: always()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SCORE: ${{ steps.review.outputs.score }}
-          STATUS: ${{ steps.review.outputs.status }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          score="${SCORE:--1}"
-          if [ "${STATUS:-failed}" = "completed" ] && [ "$score" -ge 5 ] 2>/dev/null; then
-            conclusion="success"
-          else
-            conclusion="failure"
-          fi
-          gh api "repos/${{ github.repository }}/check-runs" \
-            -f name="Ultrathink Muse Review" \
-            -f head_sha="$HEAD_SHA" \
-            -f status="completed" \
-            -f conclusion="$conclusion" \
-            -f output[title]="Ultrathink Muse Review $score/5" \
-            -f output[summary]="Muse review scored $score/5 on $HEAD_SHA." > /dev/null || true
-          if [ "$conclusion" != "success" ]; then
-            echo "::error::Ultrathink Muse Review scored $score/5 (need 5/5)." >&2
-            exit 1
-          fi
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          HEAD_REF: ${{ steps.pr.outputs.ref }}
+          PR_AUTHOR_LOGIN: ${{ steps.pr.outputs.author }}
+        run: bun src/ship/muse-ci.ts

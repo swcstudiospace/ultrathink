@@ -335,9 +335,9 @@ describe("reviewer selection", () => {
 		expect(usesLocalReviewer({ reviewer: "greptile" })).toBe(false);
 	});
 
-	test("the default reviewer is still greptile", () => {
-		expect(DEFAULT_SHIP_CONFIG.reviewer).toBe("greptile");
-		expect(usesMuseReviewer(DEFAULT_SHIP_CONFIG)).toBe(false);
-		expect(usesLocalReviewer(DEFAULT_SHIP_CONFIG)).toBe(false);
+	test("the default reviewer is muse (ADR-0020: Muse review is primary)", () => {
+		expect(DEFAULT_SHIP_CONFIG.reviewer).toBe("muse");
+		expect(usesMuseReviewer(DEFAULT_SHIP_CONFIG)).toBe(true);
+		expect(usesLocalReviewer(DEFAULT_SHIP_CONFIG)).toBe(true);
 	});
 });

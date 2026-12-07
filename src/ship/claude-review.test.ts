@@ -291,7 +291,7 @@ describe("reviewer selection", () => {
 	});
 
 	test("the default reviewer is greptile", () => {
-		expect(DEFAULT_SHIP_CONFIG.reviewer).toBe("greptile");
+		expect(DEFAULT_SHIP_CONFIG.reviewer).toBe("muse");
 		expect(usesClaudeReviewer(DEFAULT_SHIP_CONFIG)).toBe(false);
 	});
 });

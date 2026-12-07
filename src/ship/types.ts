@@ -33,9 +33,10 @@ export interface ShipConfig {
 	 */
 	judge: JudgeMode;
 	/**
-	 * Which reviewer the ship review step uses. "greptile": the Greptile review (MCP or CLI, today's behavior).
-	 * "claude": a headless `claude -p` review of the PR diff (see claude-review.ts). "muse": a headless
-	 * `muse exec` review of the PR diff (see muse-review.ts). All report the same ReviewResult.
+	 * Which reviewer the ship review step uses. "muse": a headless `muse exec` review of the PR diff
+	 * (see muse-review.ts) — the primary reviewer since the Muse Code Review gate landed (ADR-0020).
+	 * "greptile": the Greptile review (MCP or CLI), kept as legacy/fallback. "claude": a headless
+	 * `claude -p` review of the PR diff (see claude-review.ts). All report the same ReviewResult.
 	 */
 	reviewer: "greptile" | "claude" | "muse";
 	/**
@@ -68,7 +69,7 @@ export const DEFAULT_SHIP_CONFIG: ShipConfig = {
 	reviewRetries: 3,
 	mergeTimeoutMs: 3_600_000,
 	judge: "gate",
-	reviewer: "greptile",
+	reviewer: "muse",
 	owners: [],
 };
 
