@@ -300,7 +300,12 @@ describe("botRoundShas", () => {
 
 	test("counts a round committed under a zero-padded PR number", () => {
 		const log = [
-			["fff", BOT_COMMIT_NAME, BOT_COMMIT_EMAIL, "fix: ultrathink review round for #007 (head x)"].join("\0"),
+			[
+				"fff",
+				BOT_COMMIT_NAME,
+				BOT_COMMIT_EMAIL,
+				"fix: ultrathink review round for #007 (head x)",
+			].join("\0"),
 			botLine("ggg", 70),
 		].join("\n");
 		expect(botRoundShas(log, 7)).toEqual(["fff"]);
