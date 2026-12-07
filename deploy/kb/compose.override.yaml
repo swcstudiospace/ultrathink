@@ -1,0 +1,189 @@
+# Production override for the vendored OpenDeepWiki stack in kb/.
+# Layer it on the upstream file; never run kb/compose.yaml on its own here:
+#
+#   cd <repo root>
+#   docker compose -p ultrathink-kb --env-file /etc/ultrathink/kb-app.env \
+#     -f kb/compose.yaml -f deploy/kb/compose.override.yaml <command>
+#
+# Full procedure: docs/ops/runbook-kb-deploy.md. Secrets come from the env
+# file only (deploy/kb/kb.env.example is the template). This file holds none.
+#
+# What the override changes, and why:
+# - Images are built from the vendored kb/ source and tagged locally;
+#   pull_policy: never makes a registry fetch impossible, so the third-party
+#   prebuilt images named in kb/compose.yaml can never be pulled by accident.
+# - Ports bind host loopback only. nginx (deploy/nginx-kb.swcstudio.space.conf)
+#   is the only public entry point.
+# - State lives in one named volume (ultrathink-kb-data) instead of the
+#   upstream ./data bind mount: /data/db (sqlite), /data/repositories
+#   (clones), /data/graphify-artifacts, /data/logs. The API creates
+#   /data/logs itself (SerilogConfiguration) but not the sqlite directory,
+#   so the runbook creates the subdirectories and fixes ownership once
+#   before the first start.
+# - Log output and process resources get caps sized for a shared VPS.
+# - Extra environment keys the base file does not forward are passed through:
+#   MUSE_BIN, MUSE_TIMEOUT_SECONDS, MuseCode__Preset, GOOGLE_CLIENT_ID and
+#   GOOGLE_CLIENT_SECRET (MCP OAuth stays off while the Google pair is blank),
+#   SITEMAP_REVALIDATE_SECONDS (web).
+# - The upstream docs site is parked behind the "docs" profile. It is the
+#   OpenDeepWiki product documentation, not part of the KB service, and the
+#   shared VPS does not need to build or run it.
+#
+# Merge rules relied on (Compose specification): ports and volumes use
+# !override to replace list entries that would otherwise merge by target.
+# Environment is written as a list below, matching the base file, so
+# entries merge by variable name across both files. !override needs
+# Compose 2.24 or later. The runbook checks the merged result with
+# `docker compose config` before the first start; treat any published port
+# without a 127.0.0.1 host address as a stop condition.
+#
+# Relative build contexts below resolve against the project directory, which
+# Compose takes from the first -f file (kb/). Keep the -f order above.
+
+name: ultrathink-kb
+
+services:
+  opendeepwiki:
+    image: ultrathink-kb/opendeepwiki:0.0.0-local
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: src/OpenDeepWiki/Dockerfile
+    container_name: ultrathink-kb-api
+    # $APP_UID in mcr.microsoft.com/dotnet/aspnet:10.0, the value the
+    # Dockerfile selects with USER. The base file overrides it to 0:0 for
+    # its bind mount; the named volume does not need root. The runbook
+    # verifies the uid from the built image before chowning the volume.
+    user: "1654:1654"
+    ports: !override
+      - "127.0.0.1:18081:8080"
+    environment:
+      # Pinned here so the database path cannot drift from the volume
+      # layout. Keep CONNECTION_STRING in the env file set to the same
+      # value; this entry wins if the two disagree.
+      - "ConnectionStrings__Default=Data Source=/data/db/opendeepwiki.db"
+      - REPOSITORIES_DIRECTORY=/data/repositories
+      - GRAPHIFY_OUTPUT_ROOT=/data/graphify-artifacts
+      - Logging__LogDirectory=/data/logs
+      - Logging__RetainedFileCountLimit=7
+      - WIKI_LANGUAGES=${WIKI_LANGUAGES:-en}
+      - WIKI_PARALLEL_COUNT=${WIKI_PARALLEL_COUNT:-2}
+      - MUSE_BIN=${MUSE_BIN:-muse}
+      - MUSE_TIMEOUT_SECONDS=${MUSE_TIMEOUT_SECONDS:-300}
+      - MuseCode__Preset=${MuseCode__Preset:-empty}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+    volumes: !override
+      - data:/data
+      - /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
+    # Lets the API reach an optional model shim on the host (runbook,
+    # section 3) as host.docker.internal. A host service bound to
+    # 127.0.0.1 only is not reachable through this name; the shim must
+    # bind the Docker gateway address explicitly.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    tmpfs:
+      # The Muse client writes one prompt file per call under /tmp.
+      - "/tmp:rw,noexec,nosuid,size=512m"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    mem_limit: 2g
+    cpus: "2.0"
+    pids_limit: 512
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # The image installs curl (kb/src/OpenDeepWiki/Dockerfile) and the app
+    # answers GET /health (Program.cs). First start runs migrations and
+    # seeding, hence the long start period.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+
+  web:
+    image: ultrathink-kb/opendeepwiki-web:0.0.0-local
+    pull_policy: never
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    container_name: ultrathink-kb-web
+    ports: !override
+      - "127.0.0.1:8090:3000"
+    environment:
+      - NODE_ENV=production
+      - SITE_URL=${SITE_URL:-https://kb.swcstudio.space}
+      # Read at request time by kb/web/app/api/[...path]/route.ts, the
+      # oauth and .well-known proxy routes. nginx also sends /api/ to the
+      # API directly; both paths preserve the request path unchanged.
+      - API_PROXY_URL=http://opendeepwiki:8080
+      - SITEMAP_REVALIDATE_SECONDS=${SITEMAP_REVALIDATE_SECONDS:-3600}
+    depends_on:
+      opendeepwiki:
+        condition: service_healthy
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    mem_limit: 512m
+    cpus: "1.0"
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # The runner image has no curl or wget contract, so probe with node
+    # itself. Any HTTP status below 500 counts as up (the root path
+    # redirects to a locale); connection failure exits 1.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+
+  docs:
+    # Parked. Start only with: docker compose ... --profile docs up -d docs
+    profiles: ["docs"]
+    image: ultrathink-kb/opendeepwiki-docs:0.0.0-local
+    pull_policy: never
+    build:
+      context: ./docs
+      dockerfile: Dockerfile
+    container_name: ultrathink-kb-docs
+    ports: !override
+      - "127.0.0.1:8091:3000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    mem_limit: 256m
+    cpus: "0.5"
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+
+volumes:
+  data:
+    name: ultrathink-kb-data
+    driver: local
