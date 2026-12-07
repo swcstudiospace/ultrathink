@@ -262,3 +262,76 @@ origin/feat/muse-code-review-gate.
   real proof PR through the loop is W3.1's job.
 
 - Tracking-helper note (2026-12-08): the Linear MCP save_issue tool rejects a "status" argument ("Unrecognized key"); the working key is "state" (e.g. {"id": "SPE-46086", "state": "Done"}). SPE-46086/46087/46088 were set Done this way and verified via get_issue.
+
+## W2 — Model router + backup provider (SPE-46089/46090) — DONE 2026-12-08
+
+Commits: 02967d4d (W2a), 821e396d (W2b), pushed to
+origin/feat/muse-code-review-gate.
+
+- W2a router core (src/route-defaults.ts, appended to the leaf module; it
+  stays import-free so config/types keep referencing it without cycles):
+  `resolveMuseRoute` is a pure policy over { requestClass, confidence?,
+  failedRounds?, highStakes? }. Clients keep selecting the one name
+  `MUSE_CLIENT_MODEL` (Muse Ember); the router decides the serving tier.
+  Tiers: pro = `muse-wonder-full-1.0` (Wonder Full Contributor, escalation
+  only), default = `muse-ember-1.0`, budget = `muse-spark-1.3-contributor`
+  (= ROUTE_DEFAULT_MODELS.muse, one source for Spark). Subagent/background
+  requests always serve Budget (reason `request-class`). Primary work
+  escalates to Pro on the first matching signal - high-stakes, then
+  failedRounds >= 2 (`repeated-failures`), then confidence < 0.5
+  (`low-confidence`); otherwise Default (`routine`). Primary work never
+  drops to Budget, absent confidence never escalates, and invalid signals
+  (confidence outside [0, 1], negative/fractional rounds) throw RangeError,
+  matching the decisions layer's fail-closed stance on scores.
+  `routeFallbackModels` walks the tier order down only (pro -> [ember,
+  spark], default -> [spark], budget -> []). Accounting shapes are defined
+  here in UT-9's exact field vocabulary (RouteSpend / RouteSpendRecord /
+  RouteFallbackRecord / RouteAccountingSink): a host adapts a spend record
+  onto main's `BudgetLedger.recordSpend(runtimeId, nodeId, spend,
+  { modelClass: tier })` and a fallback record onto
+  `recordFallback(runtimeId, nodeId, provider, reason)`; budgets.ts itself
+  lives on origin/main (UT-9, PR #417) and is NOT on this branch, so the
+  shapes are mirrored, not imported - the merge of this branch reconciles
+  them.
+- W2b backup provider (src/muse/pro-provider.ts): `completePro` serves one
+  Pro completion across two subscription routes in order. Primary
+  `muse-subscription`: the shared MUSE_OAUTH_TOKEN when present, else the
+  host's CLI-stored Muse login (exactly what museComplete already does).
+  Backup `muse-app-subscription`: the enrolled per-user Muse app
+  subscription OAuth token from the W1c store, resolved by GitHub login and
+  passed to the child env only. Both routes are subscription-true in the
+  VPS substrate-lightrag-llm-bridge sense (a shim over the Muse CLI; the
+  route difference is which subscription's token the child carries).
+  Fallback only on availability failures, classified with the bridge
+  taxonomy mapped onto the UT-9 FallbackReason set (subscription/quota/
+  rate-limit -> credits, deadline -> timeout, spawn/CLI -> upstream);
+  aborts and truncated/empty replies are rethrown untouched. Every route
+  failure emits a RouteFallbackRecord and the serving route a
+  RouteSpendRecord through the optional accounting sink, with per-route
+  attribution. Total failure throws ProCompletionError with the classified
+  per-route failures; tokens are redacted from every surfaced error
+  (test-pinned). The provider never downgrades a Pro request to a weaker
+  tier silently - callers that may accept one apply the decision's
+  fallbackModels themselves. `proBackupRouteArmed` reports enrolment state.
+  OWNER ACTION (not code): the backup route arms only when the App host
+  store (env ULTRATHINK_APP_OAUTH_DIR) holds a `<github-login>.token` file
+  with Ove's Muse app subscription OAuth token, placed there through the
+  App host enrolment - the same Ove-only enrolment the W1c App host waits
+  on. Until then the provider serves the primary route alone, by design.
+  The Contributor training-use trade-off (Meta may use prompts/completions
+  for training on the app subscription) is documented in the module header;
+  it is why the app route is the backup, not the default.
+- Verification receipts: tsc --noEmit exit 0; biome check (full tree) exit
+  0; knip (bun run deadcode) exit 0; grep-gate OK. New tests: route-defaults
+  24 pass, pro-provider 14 pass. Full suites: src/ + services/ 9924 pass /
+  9 skip / 5 fail - exactly the recorded baseline five (omp S9 status x3,
+  session-lifecycle characterization x1, tokenOpt 5000 ms flake x1);
+  scripts+deploy+plugins+adapters+contracts+hooks 1050 pass / 3 skip, only
+  the same tokenOpt flake. No new failures.
+- Noted for the eventual merge: origin/main is 326 commits ahead of this
+  branch and carries parallel review-model work (PR #434
+  resolveReviewModels in services/review-app, PR #437 repo config, SPE-
+  45664) plus the FSM program (UT-1..UT-10). This wave deliberately builds
+  on this branch's seams per the program design; reconciling the two
+  routing layers is merge work, flagged here so it is not discovered late.
+- Next: Wave 3 (SPE-46091) rollout per ADR-0021.

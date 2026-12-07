@@ -27,9 +27,9 @@ Notion mirror: https://app.notion.com/p/42fbc1a0c7ae8147a73af2137152ed2b
 | W1a CI fix-loop wiring (review→fix→re-review→5/5 auto-merge) | SPE-46086 | done |
 | W1b Fix with Muse surface | SPE-46087 | done |
 | W1c Decoupled auth (App installation tokens + per-user Muse OAuth store) | SPE-46088 | done |
-| W2a Model router core (Pro/Default/Budget, confidence-keyed) | SPE-46089 | pending |
-| W2b Backup provider (Muse app subscription as Pro source) | SPE-46090 | pending |
-| W3 Rollout ×4 repos + Ultrathink proof | SPE-46091 | pending |
+| W2a Model router core (Pro/Default/Budget, confidence-keyed) | SPE-46089 | done |
+| W2b Backup provider (Muse app subscription as Pro source) | SPE-46090 | done |
+| W3 Rollout ×4 repos + Ultrathink proof | SPE-46091 | in progress |
 
 No project/milestone is set on the pre-existing issues (verified on SPE-44811,
 SPE-45717, SPE-45719: project None, milestone None); the continuation issues
