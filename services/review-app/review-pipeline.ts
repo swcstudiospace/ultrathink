@@ -68,9 +68,13 @@ export interface ReviewPipelineDeps {
 	completer: MuseCompleter;
 	/** Adversary transport: a separate completer so the reviewer never grades its own homework. */
 	adversaryCompleter: AdversaryCompleter;
+	/** Fallback Ember transport, used only after the primary completer's transport retries end. */
+	fallbackCompleter?: MuseCompleter;
 	/** Witness runner; the sandbox runner in production. Absent means the prover's pinned runner. */
 	runner?: ProverRunner;
 	model?: string;
+	/** Model id recorded for a fallback-produced review; paired with `fallbackCompleter`. */
+	fallbackModel?: string;
 	now?: () => number;
 }
 
@@ -138,6 +142,8 @@ export async function runReviewPipeline(
 			...(input.base ? { base: input.base } : {}),
 			completer: deps.completer,
 			...(deps.model ? { model: deps.model } : {}),
+			...(deps.fallbackCompleter ? { fallbackCompleter: deps.fallbackCompleter } : {}),
+			...(deps.fallbackModel ? { fallbackModel: deps.fallbackModel } : {}),
 			nonce,
 		});
 	} catch (error) {

@@ -10,9 +10,13 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createMuseCompleter } from "../../src/muse/complete.ts";
+import {
+	createFallbackCompleter,
+	createMuseCompleter,
+	type MuseCompleter,
+} from "../../src/muse/complete.ts";
 import { createMuseCoder } from "../../src/muse/coder.ts";
-import { MUSE_MODEL_DEFAULT } from "../../src/muse/types.ts";
+import { resolveReviewModels } from "../../src/muse/types.ts";
 import { runReviewPipeline } from "./review-pipeline.ts";
 import { runFixPipeline } from "./fix-pipeline.ts";
 import { createSandboxRunner } from "./sandbox.ts";
@@ -23,7 +27,10 @@ const MODEL_TIMEOUT_MS = 300_000;
 
 if (import.meta.main) {
 	const socketPath = process.env.ULTRATHINK_REVIEW_WORKER_SOCKET?.trim() || DEFAULT_SOCKET_PATH;
-	const model = process.env.ULTRATHINK_REVIEW_MODEL?.trim() || MUSE_MODEL_DEFAULT;
+	// Resolve at startup so an unknown ULTRATHINK_REVIEW_MODEL or
+	// ULTRATHINK_REVIEW_FALLBACK_MODEL throws here, naming the variable, and the
+	// worker never serves a review on a model outside the allowlist.
+	const { model, fallbackModel } = resolveReviewModels(process.env);
 	// Muse runs in an empty scratch directory: the diff arrives in the bundle, never via the cwd.
 	const scratchDir = mkdtempSync(join(tmpdir(), "ultrathink-review-worker-"));
 	// A real review needs more than the one-step default: the model does not
@@ -35,18 +42,38 @@ if (import.meta.main) {
 		timeoutMs: MODEL_TIMEOUT_MS,
 		maxModelSteps: 25,
 	} as const;
+	const fallback =
+		fallbackModel === undefined
+			? undefined
+			: { model: fallbackModel, options: { ...completerOptions, model: fallbackModel } };
+	// The review completer is not wrapped: runEmberReviewV2 already falls back at the core
+	// level and attributes the result to the fallback model. The adversary and the fix
+	// coder record no model label, so they ride this composite instead; findings rescued
+	// by the fallback are then refuted on a working transport instead of degrading on
+	// the failed primary.
+	const rescuedCompleter = (): MuseCompleter =>
+		createFallbackCompleter(
+			createMuseCompleter(completerOptions),
+			fallback === undefined ? undefined : createMuseCompleter(fallback.options),
+		);
 	const server = createWorkerServer({
 		socketPath,
 		runReview: (input) =>
 			runReviewPipeline(input, {
 				completer: createMuseCompleter(completerOptions),
-				adversaryCompleter: createMuseCompleter(completerOptions),
+				adversaryCompleter: rescuedCompleter(),
+				...(fallback === undefined
+					? {}
+					: {
+							fallbackCompleter: createMuseCompleter(fallback.options),
+							fallbackModel: fallback.model,
+						}),
 				runner: createSandboxRunner(),
 				model,
 			}),
 		runFix: (input) =>
 			runFixPipeline(input, {
-				coder: createMuseCoder(createMuseCompleter(completerOptions)),
+				coder: createMuseCoder(rescuedCompleter()),
 				runner: createSandboxRunner({ writableWork: true }),
 			}),
 	});

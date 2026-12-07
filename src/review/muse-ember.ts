@@ -411,12 +411,17 @@ export function emberReviewNonce(): string {
 /**
  * Shared transport: fence the diff, call the completer, parse strictly with the caller's parser.
  * Only a transport failure retries (bounded: 1 initial + transportRetries attempts); an empty or
- * oversize diff and a rejected reply are deterministic and throw at once.
+ * oversize diff and a rejected reply are deterministic and throw at once. When a fallback completer
+ * is configured, it runs only after the primary's transport retries are exhausted, with its own
+ * retry budget and its own model label so `output.model` stays honest; a rejected primary reply
+ * (parse failure, headSha mismatch) never triggers it.
  */
 async function runEmberCall<T>(
 	input: EmberReviewInput & {
 		completer: MuseCompleter;
 		model?: string;
+		fallbackCompleter?: MuseCompleter;
+		fallbackModel?: string;
 		nonce?: string;
 		transportRetries?: number;
 	},
@@ -436,25 +441,40 @@ async function runEmberCall<T>(
 	const model = input.model?.trim() || EMBER_REVIEW_MODEL;
 	const nonce = input.nonce ?? emberReviewNonce();
 	const retries = Math.max(0, Math.floor(input.transportRetries ?? 2));
-	let reply: string | undefined;
-	let lastError: unknown;
-	for (let attempt = 0; attempt <= retries; attempt++) {
-		try {
-			reply = await input.completer(system, buildEmberUserPrompt(input, nonce));
-			lastError = undefined;
-			break;
-		} catch (error) {
-			lastError = error;
+	const callCompleter = async (
+		completer: MuseCompleter,
+	): Promise<{ reply: string } | { lastError: unknown }> => {
+		let lastError: unknown;
+		for (let attempt = 0; attempt <= retries; attempt++) {
+			try {
+				return { reply: await completer(system, buildEmberUserPrompt(input, nonce)) };
+			} catch (error) {
+				lastError = error;
+			}
 		}
-	}
-	if (reply === undefined) {
+		return { lastError };
+	};
+	const parseReply = (reply: string, label: string): T => {
+		const parsed = parse(reply, { headSha: input.headSha, model: label });
+		if (!parsed.ok) throw new EmberReviewError(`ember review: ${parsed.error}`);
+		return parsed.output;
+	};
+	const transportMessage = (error: unknown): string =>
+		error instanceof Error ? error.message : String(error);
+	const primary = await callCompleter(input.completer);
+	if ("reply" in primary) return parseReply(primary.reply, model);
+	if (input.fallbackCompleter === undefined) {
 		throw new EmberReviewError(
-			`ember review transport failed: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+			`ember review transport failed: ${transportMessage(primary.lastError)}`,
 		);
 	}
-	const parsed = parse(reply, { headSha: input.headSha, model });
-	if (!parsed.ok) throw new EmberReviewError(`ember review: ${parsed.error}`);
-	return parsed.output;
+	const fallback = await callCompleter(input.fallbackCompleter);
+	if (!("reply" in fallback)) {
+		throw new EmberReviewError(
+			`ember review transport failed: ${transportMessage(primary.lastError)} (fallback: ${transportMessage(fallback.lastError)})`,
+		);
+	}
+	return parseReply(fallback.reply, input.fallbackModel?.trim() || EMBER_REVIEW_MODEL);
 }
 
 /**
@@ -465,6 +485,8 @@ export async function runEmberReview(
 	input: EmberReviewInput & {
 		completer: MuseCompleter;
 		model?: string;
+		fallbackCompleter?: MuseCompleter;
+		fallbackModel?: string;
 		nonce?: string;
 		transportRetries?: number;
 	},
@@ -481,6 +503,8 @@ export async function runEmberReviewV2(
 	input: EmberReviewInput & {
 		completer: MuseCompleter;
 		model?: string;
+		fallbackCompleter?: MuseCompleter;
+		fallbackModel?: string;
 		nonce?: string;
 		transportRetries?: number;
 	},

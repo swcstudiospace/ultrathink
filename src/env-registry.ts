@@ -1103,7 +1103,15 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"review-app",
 		"string",
 		"ULTRATHINK_REVIEW_MODEL",
-		"Muse model id the review worker reviews and refutes with.",
+		"Muse model id the review surfaces (App worker and Actions CLI) review, refute and fix with.",
+		{ default: "muse-wonder-1.0" },
+	),
+	row(
+		"service",
+		"review-app",
+		"string",
+		"ULTRATHINK_REVIEW_FALLBACK_MODEL",
+		"Muse model id used only after the review model's transport retries are exhausted; set blank to disable fallback.",
 		{ default: "muse-spark-1.3-contributor" },
 	),
 ];

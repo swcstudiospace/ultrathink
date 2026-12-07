@@ -192,6 +192,32 @@ describe("skip paths (no binary needed)", () => {
 		expect(outcome.stdout).toContain("skipped (neutral)");
 		expect(outcome.stdout).toContain("diff file unreadable");
 	});
+
+	test("an unknown ULTRATHINK_REVIEW_MODEL is a neutral skip naming the variable", async () => {
+		// No loadCore injected: the default core resolves models from deps.env
+		// and fails closed before any completer (or binary) runs.
+		const outcome = await runReviewCli(["--diff-file", "change.patch"], {
+			run: ghRun().run,
+			readFile: () => DIFF,
+			env: { ULTRATHINK_REVIEW_MODEL: "muse-nope-9.9" },
+		});
+		expect(outcome.code).toBe(0);
+		expect(outcome.stdout).toContain("skipped (neutral)");
+		expect(outcome.stdout).toContain("ULTRATHINK_REVIEW_MODEL");
+		expect(outcome.stdout).toContain("muse-nope-9.9");
+	});
+
+	test("an unknown ULTRATHINK_REVIEW_FALLBACK_MODEL is a neutral skip naming the variable", async () => {
+		const outcome = await runReviewCli(["--diff-file", "change.patch", "--json"], {
+			run: ghRun().run,
+			readFile: () => DIFF,
+			env: { ULTRATHINK_REVIEW_FALLBACK_MODEL: "gpt-99" },
+		});
+		expect(outcome.code).toBe(0);
+		const parsed = JSON.parse(outcome.stdout) as { skipped?: boolean; reason?: string };
+		expect(parsed.skipped).toBe(true);
+		expect(parsed.reason).toContain("ULTRATHINK_REVIEW_FALLBACK_MODEL");
+	});
 });
 
 describe("advisory review output", () => {

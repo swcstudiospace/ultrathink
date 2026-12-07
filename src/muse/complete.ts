@@ -268,3 +268,24 @@ export async function museComplete(
 export function createMuseCompleter(opts: Omit<MuseCompleteOptions, "signal">): MuseCompleter {
 	return (system, user, signal) => museComplete(system, user, { ...opts, signal });
 }
+
+/**
+ * Composite completer: calls `primary`, and on any throw calls `fallback` once with the same
+ * arguments. With no fallback it returns `primary` unchanged. This is a transport rescue only:
+ * it adds no retries of its own (callers and the review core own the retry budgets) and it
+ * cannot attribute its output to a model, so any caller that records a model id for scored
+ * output must keep its own attributed fallback instead of wrapping with this helper.
+ */
+export function createFallbackCompleter(
+	primary: MuseCompleter,
+	fallback?: MuseCompleter,
+): MuseCompleter {
+	if (fallback === undefined) return primary;
+	return async (system, user, signal) => {
+		try {
+			return await primary(system, user, signal);
+		} catch {
+			return fallback(system, user, signal);
+		}
+	};
+}

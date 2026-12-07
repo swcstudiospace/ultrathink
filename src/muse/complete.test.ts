@@ -13,8 +13,10 @@ import {
 	buildMuseArgs,
 	buildMuseChildEnv,
 	buildMusePrompt,
+	createFallbackCompleter,
 	museComplete,
 	parseMuseJsonl,
+	type MuseCompleter,
 } from "./complete.ts";
 import { DEFAULT_MUSE_CONFIG, MUSE_MODEL_DEFAULT } from "./types.ts";
 
@@ -549,5 +551,60 @@ describe("museComplete resilience", () => {
 		expect(error.message).toContain("fetch failed");
 		expect(readReport(error)?.attempts).toBe(3);
 		expect(stub.spawns()).toBe(3);
+	});
+});
+
+describe("createFallbackCompleter", () => {
+	test("a primary reply is returned and the fallback is never called", async () => {
+		const primaryCalls: unknown[][] = [];
+		let fallbackCalls = 0;
+		const primary: MuseCompleter = async (system, user, signal) => {
+			primaryCalls.push([system, user, signal]);
+			return "primary reply";
+		};
+		const fallback: MuseCompleter = async () => {
+			fallbackCalls += 1;
+			return "fallback reply";
+		};
+		const { signal } = new AbortController();
+		expect(await createFallbackCompleter(primary, fallback)("sys", "usr", signal)).toBe(
+			"primary reply",
+		);
+		expect(primaryCalls).toEqual([["sys", "usr", signal]]);
+		expect(fallbackCalls).toBe(0);
+	});
+
+	test("a primary throw calls the fallback once with the same arguments", async () => {
+		const fallbackCalls: unknown[][] = [];
+		const primary: MuseCompleter = async () => {
+			throw new Error("primary transport down");
+		};
+		const fallback: MuseCompleter = async (system, user, signal) => {
+			fallbackCalls.push([system, user, signal]);
+			return "fallback reply";
+		};
+		const { signal } = new AbortController();
+		expect(await createFallbackCompleter(primary, fallback)("sys", "usr", signal)).toBe(
+			"fallback reply",
+		);
+		expect(fallbackCalls).toEqual([["sys", "usr", signal]]);
+	});
+
+	test("when both throw, the fallback error propagates", async () => {
+		const primary: MuseCompleter = async () => {
+			throw new Error("primary transport down");
+		};
+		const fallback: MuseCompleter = async () => {
+			throw new Error("fallback transport down");
+		};
+		await expect(createFallbackCompleter(primary, fallback)("sys", "usr")).rejects.toThrow(
+			"fallback transport down",
+		);
+	});
+
+	test("no fallback returns the primary completer unchanged", () => {
+		const primary: MuseCompleter = async () => "reply";
+		expect(createFallbackCompleter(primary)).toBe(primary);
+		expect(createFallbackCompleter(primary, undefined)).toBe(primary);
 	});
 });
