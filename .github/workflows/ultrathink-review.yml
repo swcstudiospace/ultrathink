@@ -14,9 +14,14 @@ name: Ultrathink review
 # - No pull_request_target (W-R3). Least privilege: top-level read-only (W-R2);
 #   checks:write + pull-requests:write only on the publishing review job;
 #   contents:write only on the same-repo fix job (W-R4 minimal grants).
-# - Budgets are passed through as env with the locked defaults below; Phase 178
-#   (services/review-app/dispatch.ts, fix-pipeline.ts) owns enforcement. Every
-#   budget breach is a terminal HANDOFF, never a silent stop (ADR-0021).
+# - Budgets ride along as env with the locked defaults below. In this Actions
+#   lane the fix entrypoint (services/review-app/actions-fix.ts) enforces the
+#   round bound persistently by counting prior bot fix commits on the PR
+#   branch, and the per-PR invocation bound within its own process only;
+#   Actions runs are ephemeral, so there is no cross-run invocation ledger
+#   here. ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_DAY is enforced only by the
+#   App lane (services/review-app/dispatch.ts), never by this workflow.
+#   Every budget breach is a terminal HANDOFF, never a silent stop (ADR-0021).
 # - Check identity reuses the repo publisher path: check name
 #   ULTRATHINK_CHECK_NAME ("Ultrathink / Confidence Score",
 #   src/review/confidence-score.ts) and PR comment marker REVIEW_COMMENT_MARKER
@@ -43,10 +48,13 @@ concurrency:
   group: ultrathink-review-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
 
-# Budget ceilings passed through to the review/fix steps (Phase 178 enforces).
+# Budget ceilings passed through to the review/fix steps. Actions-lane
+# enforcement: rounds persistent via bot-commit counting, per-PR invocations
+# within the fix process only; per-day is App-lane only (see header).
 env:
   ULTRATHINK_REVIEW_MAX_ROUNDS: "10"
   ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_PR: "100"
+  # App-lane only: parsed as a config ceiling here, never enforced in Actions.
   ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_DAY: "500"
 
 jobs:
@@ -266,10 +274,10 @@ jobs:
   fix:
     name: Fix round (same-repo only)
     needs: review
-    # Fork safety + label gate + score gate + budgets: same-repo PRs only, the
+    # Fork safety + label gate + score gate: same-repo PRs only, the
     # ultrathink:fix label present, review scored below 5, and the review job
-    # did not neutral-skip. Budget ceilings ride along as env; Phase 178 owns
-    # enforcement (breach => terminal HANDOFF, never silent).
+    # did not neutral-skip. The fix entrypoint enforces the budgets in this
+    # lane (see header; breach => terminal HANDOFF, never silent).
     if: >
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
@@ -309,12 +317,24 @@ jobs:
           MUSE_LAUNCHER_INSTALL=1 "$RUNNER_TEMP/muse-bin/muse"
           echo "$RUNNER_TEMP/muse-bin" >> "$GITHUB_PATH"
 
-      # One fix round, bounded by the env ceilings above: with no BYO lane the
-      # step hands off neutrally (no push). Otherwise it runs one muse exec fix
-      # pass under the BYO lane, commits at most once, and pushes at most one
-      # commit; the push (synchronize) re-triggers the review job. An unchanged
-      # tree or a budget breach is a terminal HANDOFF with blockers listed,
-      # never a silent stop and never a force-push.
+      # The sandbox runner (services/review-app/sandbox.ts) executes prover
+      # witnesses and the base test command under bubblewrap; GitHub-hosted
+      # runners do not guarantee it is installed.
+      - name: Install bubblewrap for the sandbox runner
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap
+          bwrap --version
+
+      # One fix round through the canonical pipelines: the entrypoint
+      # (services/review-app/actions-fix.ts) re-reviews the checked-out head,
+      # fixes gauntlet-supported findings only, re-evaluates the final patch,
+      # and writes the files plus a machine-readable result. It never commits
+      # or pushes. Below, this job commits and pushes at most once and only
+      # when the result status is patched and the tree differs; the push
+      # (synchronize) re-triggers the review job. Any other result is a
+      # terminal HANDOFF, never a silent stop and never a force-push.
       - name: One bounded fix round, then push
         env:
           GH_TOKEN: ${{ github.token }}
@@ -322,6 +342,8 @@ jobs:
           BYO_API_KEY: ${{ secrets.ULTRATHINK_MUSE_API_KEY }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          REPO: ${{ github.repository }}
         run: |
           set -eu
           if [ -z "${BYO_AUTH_DIR:-}" ] && [ -z "${BYO_API_KEY:-}" ]; then
@@ -347,17 +369,27 @@ jobs:
           fi
           git config user.name "ultrathink-review"
           git config user.email "ultrathink-review@users.noreply.github.com"
-          # Single fix pass goes here (Phase 178 fix pipeline consumes the
-          # ULTRATHINK_REVIEW_* budget env and the BYO lane above). This
-          # workflow bounds the pass to one commit round: at most one commit
-          # is created and pushed below.
+          result_file="$RUNNER_TEMP/fix-result.json"
+          summary_file="$RUNNER_TEMP/fix-summary.md"
+          bun services/review-app/actions-fix.ts \
+            --repo "$REPO" --pr "$PR_NUMBER" \
+            --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" \
+            --workspace "$GITHUB_WORKSPACE" \
+            --result "$result_file" --summary "$summary_file"
+          cat "$summary_file" >>"$GITHUB_STEP_SUMMARY"
+          status="$(bun -e 'const fs=require("fs");console.log(JSON.parse(fs.readFileSync(process.argv[1],"utf8")).status)' "$result_file")"
+          if [ "$status" != "patched" ]; then
+            echo "Fix round ended as a terminal HANDOFF; nothing pushed."
+            exit 0
+          fi
+          # Patched but an unchanged tree means there is nothing pushable.
           if git diff --quiet && [ -z "$(git status --porcelain)" ]; then
             {
               echo "## Fix round: HANDOFF_NO_PROGRESS"
               echo ""
-              echo "- Tree unchanged after one fix pass; nothing to push."
-              echo "- Score and remaining blockers are on the review check run"
-              echo "  for head \`${HEAD_SHA:-unknown}\`."
+              echo "- Entrypoint reported patched but the tree is unchanged;"
+              echo "  nothing to push. Remaining blockers are on the review check"
+              echo "  run for head \`${HEAD_SHA:-unknown}\`."
             } >>"$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -367,6 +399,9 @@ jobs:
             echo "## Fix round: HANDOFF_NO_PROGRESS" >>"$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          # Subject convention is load-bearing: actions-fix.ts counts prior rounds by
+          # matching this bot identity and the "fix: ultrathink review round for
+          # #<pr> " subject prefix in the PR branch history.
           git commit -m "fix: ultrathink review round for #${PR_NUMBER:-?} (head ${HEAD_SHA:-unknown})"
           # Never force-push: the CAS-on-expected-head rule (ADR-0020) is
           # honoured by pushing only onto the PR branch ref.
