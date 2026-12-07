@@ -145,10 +145,14 @@ append `-f /etc/ultrathink/compose.kb-muse.yaml` to `COMPOSE`.
    `HOME=/home/kb-muse` and `MUSE_BIN=/usr/local/bin/muse` for the
    `opendeepwiki` service. Never mount the owner's personal home
    directory or the host Docker socket.
-3. Create the profile volume, set its ownership to the API user (uid
-   1654, verified in section 4), then log in once as that user:
+3. After the section 4 build, create the profile volume and set its
+   ownership to the API user (uid 1654, verified in section 4) with a
+   throwaway `docker run`, for the capability reason given at the volume
+   prep step in section 4. Then log in once as that user:
 
    ```sh
+   docker volume create ultrathink-kb-muse-profile
+   docker run --rm --user 0:0 -v ultrathink-kb-muse-profile:/home/kb-muse --entrypoint chown ultrathink-kb/opendeepwiki:0.0.0-local 1654:1654 /home/kb-muse
    $COMPOSE run --rm --entrypoint muse opendeepwiki login
    $COMPOSE run --rm --entrypoint muse opendeepwiki exec --help
    ```
@@ -216,10 +220,22 @@ Graphify block blank.
 
 ## 4. Build and prepare the volume
 
+Render the merged config first. The render is fully interpolated, so it
+contains the plaintext values from `/etc/ultrathink/kb-app.env`,
+`JWT_SECRET_KEY` included. Write it only into a `mktemp` file (mode
+0600), run the checks against it, and destroy it in the same step. Never
+redirect `config` output to a fixed path under `/tmp` or keep the render
+around for later reading; rerun this block instead.
+
 ```sh
-$COMPOSE config > /tmp/kb-merged.yaml
-grep -n 'aliyuncs' /tmp/kb-merged.yaml        # must print nothing
-grep -n 'published:' -B2 -A1 /tmp/kb-merged.yaml
+(
+  umask 077
+  MERGED=$(mktemp /tmp/kb-merged.XXXXXX.yaml)
+  $COMPOSE config > "$MERGED"
+  grep -n 'aliyuncs' "$MERGED"        # must print nothing
+  grep -n 'published:' -B2 -A1 "$MERGED"
+  shred -u "$MERGED" 2>/dev/null || rm -f "$MERGED"
+)
 ```
 
 Every published port in the merged config must show host address
@@ -249,8 +265,18 @@ but not the sqlite parent directory, so this step is required, not
 cosmetic:
 
 ```sh
-$COMPOSE run --rm --user 0:0 --entrypoint sh opendeepwiki -c 'mkdir -p /data/db /data/repositories /data/graphify-artifacts /data/logs && chown -R 1654:1654 /data'
+docker run --rm --user 0:0 -v ultrathink-kb-data:/data --entrypoint sh ultrathink-kb/opendeepwiki:0.0.0-local -c 'mkdir -p /data/db /data/repositories /data/graphify-artifacts /data/logs && chown -R 1654:1654 /data'
 ```
+
+This prep uses a plain throwaway `docker run`, on purpose not
+`$COMPOSE run`: the long-running service drops ALL capabilities,
+CAP_CHOWN included, so even uid 0 started through the service cannot
+chown and the command fails with EPERM. The throwaway container runs
+the same locally built image (no new image is pulled), once, with the
+Docker default capability set, and `--user 0:0` because the image
+default user is 1654. The volume name is the one pinned in the
+override, so this is the exact volume Compose mounts at first start.
+The service keeps `cap_drop: ALL`; nothing here widens it.
 
 Record the built image IDs for later rollback
 (`docker images --digests 'ultrathink-kb/*'`) in the change ticket.
@@ -434,7 +460,7 @@ stop; the web tier can keep serving the error page meanwhile):
 ```sh
 sudo install -m 0700 -d /var/backups/kb
 $COMPOSE stop opendeepwiki
-docker run --rm -v ultrathink-kb-data:/data:ro -v /var/backups/kb:/backup --entrypoint tar ultrathink-kb/opendeepwiki:0.0.0-local -czf "/backup/kb-data-$(date +%F-%H%M).tgz" -C /data .
+docker run --rm --user 0:0 -v ultrathink-kb-data:/data:ro -v /var/backups/kb:/backup --entrypoint tar ultrathink-kb/opendeepwiki:0.0.0-local -czf "/backup/kb-data-$(date +%F-%H%M).tgz" -C /data .
 $COMPOSE start opendeepwiki
 sha256sum /var/backups/kb/kb-data-*.tgz | tail -1
 curl -fsS http://127.0.0.1:18081/health
@@ -451,11 +477,17 @@ Restore:
 $COMPOSE down
 docker volume rm ultrathink-kb-data
 docker volume create ultrathink-kb-data
-docker run --rm -v ultrathink-kb-data:/data -v /var/backups/kb:/backup:ro --entrypoint tar ultrathink-kb/opendeepwiki:0.0.0-local -xzf /backup/<chosen-backup>.tgz -C /data
-$COMPOSE run --rm --user 0:0 --entrypoint sh opendeepwiki -c 'chown -R 1654:1654 /data'
+docker run --rm --user 0:0 -v ultrathink-kb-data:/data -v /var/backups/kb:/backup:ro --entrypoint tar ultrathink-kb/opendeepwiki:0.0.0-local -xzf /backup/<chosen-backup>.tgz -C /data
+docker run --rm --user 0:0 -v ultrathink-kb-data:/data --entrypoint sh ultrathink-kb/opendeepwiki:0.0.0-local -c 'chown -R 1654:1654 /data'
 $COMPOSE up -d
 curl -fsS https://kb.swcstudio.space/api/v1/wiki/swcstudiospace/ultrathink/catalog >/dev/null && echo catalog-ok
 ```
+
+The tar and chown one-offs in this section use plain `docker run` with
+`--user 0:0` for the same reason as the section 4 volume prep: they
+must not run through the cap-dropped service, and the image default
+user (1654) cannot write into the root-owned `/var/backups/kb` or a
+fresh root-owned volume.
 
 ## 10. Upgrade and rollback
 
