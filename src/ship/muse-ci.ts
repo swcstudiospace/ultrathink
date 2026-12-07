@@ -2,7 +2,8 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * CI driver for the Muse Code Review gate (ADR-0020). One run reviews a PR with
- * the Muse reviewer, runs the cap-10 fix loop when the review does not pass
+ * the Muse reviewer, runs the convergence-bounded fix loop (no round cap;
+ * owner directive 2026-12-08 - do not reintroduce a cap) when the review does not pass
  * (fixes pushed to the PR head branch, authored as github-actions[bot]),
  * publishes the terminal verdict as the `Ultrathink Muse Review` check run,
  * and hands a passing PR to GitHub auto-merge. The merge itself is GitHub's:
@@ -251,6 +252,31 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		passes: (result) => reviewPasses(config, result),
 		detail: (result) => result.error,
 	});
+	if (loop.status !== "passed") {
+		// Never a silent stop: the convergence exit is stated plainly on the PR,
+		// alongside the verdict check finish() is about to post.
+		const lastRound = loop.rounds.at(-1) ?? initial;
+		const lastScore =
+			lastRound.score === null || lastRound.score === undefined
+				? "no score"
+				: `${lastRound.score}/5`;
+		const body = [
+			`## Ultrathink Muse Review: ${lastScore} after ${loop.rounds.length} round(s) - fix loop stopped`,
+			"",
+			`The fix loop is convergence-bounded (no round cap): it iterates while a round pushes a fix commit or changes the score, and stops when a round produces neither. It stopped here: ${loop.reason ?? "the fixer had nothing further to apply"}.`,
+			"",
+			"The verdict check on the final head carries the findings. Nothing was merged or armed.",
+		].join("\n");
+		const commented = run(
+			["gh", "pr", "comment", String(input.prNumber), "--repo", input.repo, "--body", body],
+			{ cwd: input.cwd, timeoutMs },
+		);
+		if (commented.exitCode !== 0) {
+			console.error(
+				`muse-ci: could not post the loop summary comment: ${commented.stderr || commented.stdout}`,
+			);
+		}
+	}
 	return finish(loop.rounds.at(-1) ?? initial);
 }
 
@@ -280,6 +306,11 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 		prNumber,
 		...(headRef ? { headRef } : {}),
 	});
+	for (const [index, round] of outcome.rounds.entries()) {
+		const roundScore =
+			round.score === null || round.score === undefined ? "no score" : `${round.score}/5`;
+		console.log(`muse-ci: round ${index + 1}: ${roundScore} (${round.status})`);
+	}
 	const last = outcome.rounds.at(-1);
 	const score = last?.score === null || last?.score === undefined ? "no score" : `${last.score}/5`;
 	if (outcome.status === "merged" || outcome.status === "armed") {

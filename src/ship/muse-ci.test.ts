@@ -164,13 +164,22 @@ describe("runMuseCiReview", () => {
 		expect(h.armed).toEqual([7]);
 	});
 
-	test("the fix loop cap blocks the ship after 10 non-passing rounds", async () => {
-		const { run } = fixRun();
+	test("the uncapped fix loop runs past 10 rounds and stops at convergence, never arming", async () => {
+		const { run: baseRun } = fixRun();
+		let commits = 0;
+		const run: Run = (argv) => {
+			if (argv[0] === "git" && argv[1] === "rev-parse") commits++;
+			if (argv[0] === "git" && argv[1] === "status" && commits >= 12)
+				return { exitCode: 0, stdout: "", stderr: "" };
+			return baseRun(argv);
+		};
 		const fail = (headSha: string) => result({ score: 2, comments: [{ body: "wrong" }], headSha });
 		const h = harness({ reviews: [fail], statuses: [status(), status({ headSha: SHA_B })] });
 		const out = await runMuseCiReview({ ...base, run, ...h });
 		expect(out.status).toBe("blocked");
-		expect(out.rounds).toHaveLength(10);
+		// No round cap: 12 productive fix rounds ran; the loop stopped when the
+		// fixer had nothing left to commit (initial review + 12 re-reviews).
+		expect(out.rounds).toHaveLength(13);
 		expect(h.armed).toEqual([]);
 	});
 });

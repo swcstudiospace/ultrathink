@@ -565,8 +565,8 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 		};
 	}
 	// Reviewer "muse" fixes in-process: after each non-passing review the Omp-backed
-	// fixer applies the findings, commits them, and the new head is re-reviewed, up to
-	// MUSE_FIX_LOOP_MAX_ROUNDS rounds. Every other reviewer keeps today's single review.
+	// fixer applies the findings, commits them, and the new head is re-reviewed, until
+	// the loop converges (no round cap). Every other reviewer keeps today's single review.
 	let loop: MuseFixLoopOutcome | undefined;
 	if (
 		usesMuseReviewer(deps.config) &&
