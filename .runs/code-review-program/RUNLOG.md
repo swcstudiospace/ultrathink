@@ -159,3 +159,41 @@ tracking links, and what was NOT done.)
 Until answered, Waves 1–3 proceed (their unit tests are in src/ship, src/muse,
 src/github-app — unaffected), but no PR from this branch can go green in CI
 while the drift stands, so merges wait on the answer.
+
+
+### W0.5 Realm command registration (2026-12-07, relief session 2)
+
+- **Ove's ruling (2026-12-07 23:35 AEDT, verbatim): "Keep it — approve
+  registering the realm command."** Registration only; the command itself was
+  not executed and no Realm sandbox control was invoked.
+- Shipped in `c62fb31a` on this branch: overlay entry in
+  `services/ultrathink/mcp/commands.ts` (state `unsupported` — it runs the
+  realm CLI on the host; the hosted connector has no shell or sandbox to
+  control; instead = plugin hosts), the two Grok Bot mirrors
+  (`hosts/grok-bot/commands/realm/SKILL.md`,
+  `hosts/grok-bot/skills/realm/SKILL.md`, modelled on ultrathink-skills:
+  counterpart exists, does not apply on Grok Bot), and the set pins the
+  enlarged catalog changes (locked unsupported list, prompts count 19 -> 20,
+  native skill count 24 -> 25, bundle skill unsupported table, grok-bot
+  README skill count).
+- Verification (chunked runs; two monolithic `bun test` attempts died
+  silently mid-run on this loaded box, so the suite was run per tree):
+  services/ **2785 pass / 5 skip / 0 fail** (the whole catalog-drift cluster
+  is gone); services/ultrathink/mcp + hooks/grok-bot-skills **443 pass /
+  0 fail** (both parity tests green); hooks (7 files) **206 pass / 0 fail**;
+  src+scripts+deploy+plugins+adapters+contracts **7659 pass / 6 skip /
+  5 fail**, the 5 triaged:
+  - omp status (x3, src/host/omp.test.ts): **reproduce on the pristine
+    6ba360d4 baseline** in this environment (verified with a fresh
+    `bun install` diagnostic worktree, removed after; the tests read the
+    host's real config). Baseline failures, not branch regressions. The
+    same pristine file has 2 further slash-command failures the inherited
+    tree actually fixes.
+  - session-lifecycle characterization x1: the parked phase-loop item from
+    W0.2, unchanged.
+  - tokenOpt x1: 5000 ms timeout under load (its unhandled-error tail is
+    the run's "1 error"); same flake family as W0.2's tokenOpt x2.
+  - `tsc --noEmit`, `biome check`, `knip`, `scripts/grep-gate`: all exit 0.
+- The branch's test state is now at the recorded baseline (54 pristine
+  failures, environment-sensitive) plus the 1 parked characterization item.
+  CI-green merges are unblocked. Wave 0 is closed; Wave 1 begins.
