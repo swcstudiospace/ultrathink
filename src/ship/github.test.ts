@@ -196,8 +196,96 @@ describe("createGithub", () => {
 		[[{ status: "COMPLETED", conclusion: "STARTUP_FAILURE" }], "failing"],
 		[[{ state: "ERROR" }], "failing"],
 		[[{ state: "FAILURE" }], "failing"],
+		// The gate's own checks are not CI: the review job's check (born by the
+		// "Muse Review" workflow) and the API-posted verdict check (no workflow).
+		[
+			[
+				{
+					__typename: "CheckRun",
+					name: "Ultrathink Muse Review",
+					workflowName: "Muse Review",
+					status: "IN_PROGRESS",
+				},
+			],
+			"none",
+		],
+		[
+			[
+				{
+					__typename: "CheckRun",
+					name: "Ultrathink Muse Review",
+					workflowName: "",
+					status: "COMPLETED",
+					conclusion: "SUCCESS",
+				},
+			],
+			"none",
+		],
+		[
+			[
+				{
+					__typename: "CheckRun",
+					name: "Ultrathink Muse Review",
+					workflowName: "Muse Review",
+					status: "COMPLETED",
+					conclusion: "FAILURE",
+				},
+				{ status: "COMPLETED", conclusion: "SUCCESS" },
+			],
+			"passing",
+		],
+		// Identity is the exact (name, workflow) pair: a like-named check born by
+		// another workflow is CI and still gates.
+		[
+			[
+				{
+					__typename: "CheckRun",
+					name: "Ultrathink Muse Review",
+					workflowName: "Other",
+					status: "IN_PROGRESS",
+				},
+			],
+			"pending",
+		],
 	] as [unknown, PrStatus["checks"]][])("classifyChecks %j -> %s", (rollup, expected) => {
 		expect(classifyChecks(rollup)).toBe(expected);
+	});
+
+	test("classifyChecks: the review job's own in-progress check does not deadlock the CI wait", () => {
+		// The substrate #305/#309/#311 shape: every real check concluded while the
+		// review job's own check is still IN_PROGRESS - it cannot complete until
+		// the driver exits, and the driver is waiting on this very rollup.
+		const rollup = [
+			{
+				__typename: "CheckRun",
+				name: "Ultrathink Muse Review",
+				workflowName: "Muse Review",
+				status: "IN_PROGRESS",
+				conclusion: null,
+			},
+			{
+				__typename: "CheckRun",
+				name: "Typecheck, lint, tests and repo locks",
+				workflowName: "CI",
+				status: "COMPLETED",
+				conclusion: "SUCCESS",
+			},
+			{
+				__typename: "CheckRun",
+				name: "Known-vulnerability audit",
+				workflowName: "CI",
+				status: "COMPLETED",
+				conclusion: "SKIPPED",
+			},
+			{
+				__typename: "CheckRun",
+				name: "Ultrathink Muse Review",
+				workflowName: "",
+				status: "COMPLETED",
+				conclusion: "SUCCESS",
+			},
+		];
+		expect(classifyChecks(rollup)).toBe("passing");
 	});
 
 	test("prStatus parses fields and normalizes mergeable", () => {
