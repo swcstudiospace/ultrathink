@@ -15,9 +15,9 @@ on:
         type: string
 
 permissions:
-  contents: write
-  checks: write
-  pull-requests: write
+  contents: read
+  checks: read
+  pull-requests: read
 
 # A newer push to a pull request cancels its superseded run.
 concurrency:
@@ -29,6 +29,12 @@ jobs:
     name: Ultrathink Muse Review
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    # The driver's write grants, job-scoped: push fix-loop commits, post the
+    # verdict check run, arm auto-merge. Everything else stays read/none.
+    permissions:
+      contents: write
+      checks: write
+      pull-requests: write
     steps:
       - name: Resolve pull request
         id: pr
@@ -127,7 +133,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           install -m0755 muse-download "$RUNNER_TEMP/bin/muse"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          muse --version
+          "$RUNNER_TEMP/bin/muse" --version
 
       # The gate end to end (src/ship/muse-ci.ts): review, fix loop to 5/5 with
       # pushes to the PR branch, verdict check run, then GitHub auto-merge.
