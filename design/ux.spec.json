@@ -1,0 +1,224 @@
+{
+  "task_id": "Tb0f4-ux",
+  "correlation_id": "b0f4f43b-9067-4d74-b0ba-548931537b22",
+  "capability": "ux.spec",
+  "spec_version": "1.0.0",
+  "tokens_version": "0.1.0",
+  "fidelity": "lofi",
+  "provisional": true,
+  "provisional_reason": "inputs[] empty and no brand.guide supplied; Figma not available to A04. Default/hosted theme only, no brand values invented. Upstream spec recovered from docs/requirements/muse-review-rollout.md (Tb0f4-req, same correlation_id).",
+  "scope_note": "This rollout adds CI workflow files only. A02 records 0 new first-party UI surfaces (docs/requirements/muse-review-rollout.md sec.4). The only user-visible surfaces are GitHub-hosted: the PR check run, the Actions run/step log, and the GitHub App install picker. This spec bounds the content, copy, state semantics and ordering on those hosted surfaces; it designs no first-party layout and introduces no component.",
+  "token_changes": [],
+  "tokens_note": "No token file exists in this tree (glob **/tokens.json, design/**: 0 hits) and none is created: creating a palette for a GitHub-hosted surface would be a new design system / brand decision (L3). Existing code references tokens 0.1.0 (src/pstack/phase-summary.ts:5); that version is carried unchanged. GitHub Primer tokens govern the hosted surfaces. First-party mirroring of check status, if A06 adds it later, must use existing tokens 0.1.0 and measure its pairs before ship (see a11y.requirements).",
+  "components_reused": [
+    { "ref": "github-hosted/CheckRun", "props": { "name": "Ultrathink Muse Review", "hosted": true } },
+    { "ref": "github-hosted/WorkflowRunStepLog", "props": { "hosted": true } },
+    { "ref": "github-hosted/AppInstallRepositoryPicker", "props": { "hosted": true } }
+  ],
+  "screens": [
+    {
+      "screen_id": "SCR-MuseReviewCheck",
+      "host": "GitHub pull request Checks tab and merge box (hosted, not first-party)",
+      "flows": ["pr-author-awaiting-verdict", "maintainer-merge-decision"],
+      "states": ["default", "loading", "error.auth", "error.install", "error.review", "error.below-bar", "empty.absent", "success"],
+      "components": [
+        { "ref": "github-hosted/CheckRun", "props": { "name": "Ultrathink Muse Review", "title_format": "Ultrathink Muse Review {s}/5", "summary_format": "Muse review scored {s}/5 on {head_sha}." } }
+      ],
+      "copy_rules": [
+        "Check name is exactly the string Ultrathink Muse Review in all 5 repositories (AC-3). No repo-specific prefix or suffix.",
+        "Score is always rendered as s/5 with integer s in 0..5 (AC-3, REQ-MR-01). No other numeric format.",
+        "Success is the only passing state: s=5 and 0 comments. Every other terminal state reads as failure in words, never by colour or icon alone.",
+        "Copy is copied verbatim from the reference workflow in every target repository; the reference file itself does not change (AC-11).",
+        "No token value, URL with credentials, or unredacted error text appears in title, summary, or log (NFR-S2)."
+      ],
+      "state_semantics": {
+        "default": "Terminal check present on current head SHA with score s/5 and conclusion. This is the state a maintainer reads for the merge decision.",
+        "loading": "Workflow job running, terminal check not yet posted. Reading: verdict not published; merge must not be attempted (REQ-MR-05). No score is shown or implied.",
+        "error.auth": "MUSE_OAUTH_TOKEN unset or invalid. Job fails at Require review token, review step does not run, no completed score exists (AC-9). Terminal reading: failure, reason token missing, never a pass.",
+        "error.install": "Install Muse binary exits non-zero (sha256 mismatch AC-5, or 0 usable linux x86 manifest entries AC-6). Review step does not run. Terminal reading: failure, reason binary not installed or not verified.",
+        "error.review": "Review ran and failed (including invalid output per REQ-MR-01). Terminal reading: failure with short redacted error, merge blocked (REQ-MR-04, REQ-MR-05).",
+        "error.below-bar": "Review completed with s in 0..4 or comments present. Conclusion failure; annotation reads Ultrathink Muse Review scored s/5 (need 5/5).",
+        "empty.absent": "No check run and no workflow on this repository or head SHA (pre-rollout state of 4 target repos, or a stale head after a new push). Absence must never be read as a pass; it means not enrolled or not yet published.",
+        "success": "Review completed on current head SHA with 5/5 and 0 comments. Conclusion success. The only state in which the merge gate may pass."
+      },
+      "wireframe_ascii": [
+        "+- PR Checks (GitHub hosted) ----------------------------------+",
+        "| [icon] Ultrathink Muse Review                               |",
+        "|        Ultrathink Muse Review 5/5    <- title (s/5)         |",
+        "|        Muse review scored 5/5 on 0000000.  <- summary      |",
+        "|        conclusion: success | failure   (word, not colour)  |",
+        "+--------------------------------------------------------------+",
+        "loading: job spinner + job name, no score, no conclusion yet",
+        "empty.absent: row absent entirely -> read as NOT PUBLISHED",
+        "error.*: conclusion failure + reason in words; no fake score"
+      ],
+      "a11y": {
+        "target": "WCAG-2.2-AA",
+        "focus_order": ["check-name", "conclusion", "score-title", "summary", "details-link"],
+        "min_contrast": 4.5,
+        "min_contrast_measured": null,
+        "notes": "Hosted surface: order above is the required reading order for A08 to verify in the GitHub UI, not a DOM A06 controls. Status is conveyed by conclusion word + s/5 text, satisfying status-never-colour-only for our content (precedent src/pstack/phase-summary.ts:14-18)."
+      },
+      "tokens_version": "0.1.0",
+      "fidelity": "lofi",
+      "provisional": true,
+      "acceptance_refs": ["AC-3", "AC-9", "AC-11"]
+    },
+    {
+      "screen_id": "SCR-MuseInstallStepLog",
+      "host": "GitHub Actions run page, job step list and step log (hosted)",
+      "flows": ["maintainer-diagnose-failed-review", "maintainer-verify-rollout"],
+      "states": ["default", "loading", "error.sha-mismatch", "error.no-artifact", "error.auth", "empty.no-workflow", "success"],
+      "components": [
+        { "ref": "github-hosted/WorkflowRunStepLog", "props": { "job_name": "Ultrathink Muse Review", "step_name": "Install Muse binary" } }
+      ],
+      "copy_rules": [
+        "Step name is exactly Install Muse binary, exactly once per workflow file (AC-1), positioned before the step that runs the review (AC-2).",
+        "Step list order is the reading order: Require review token, Install Muse binary, Run Muse review, Post Ultrathink Muse Review check.",
+        "Success evidence in the log is the muse --version output line as the last line of the step (AC-7); pinned version 1.4.18-R8587.1 is identical in all 5 files (AC-4).",
+        "Failure evidence is a ::error:: annotation naming the cause in words (token not set / manifest has no linux x86 artifact with url+sha256) or the sha256sum mismatch output; failure is never a silent skip (AC-5, AC-6, AC-9).",
+        "Download progress line reports URL length only, never the URL or token (existing reference behaviour, NFR-S2).",
+        "Permissions block shown in the workflow file grants exactly contents: read, checks: write, pull-requests: read (AC-10)."
+      ],
+      "state_semantics": {
+        "default": "Step present in the step list with its own duration; expandable log available.",
+        "loading": "Step running (download + verify). Budget: at most 120 s at p95 (NFR-P1); the hosted spinner is the progress indicator, the step name identifies what is progressing.",
+        "error.sha-mismatch": "sha256sum -c fails; step exits non-zero; review step is skipped and visibly marked skipped, not passed (AC-5).",
+        "error.no-artifact": "Manifest has 0 linux x86 entries with url+sha256; ::error:: annotation; step exits non-zero; review step skipped (AC-6).",
+        "error.auth": "Earlier Require review token step fails; install and review steps do not run (AC-9).",
+        "empty.no-workflow": "Repository has no muse-review.yml run at all (pre-rollout). Reading: not enrolled; see SCR-GitHubAppInstall.",
+        "success": "Step exits 0 and muse --version exits 0 (AC-7); review step runs next."
+      },
+      "wireframe_ascii": [
+        "+- Actions run: Muse Review (GitHub hosted) ------------------+",
+        "| Ultrathink Muse Review            [duration]               |",
+        "|  [ok]   Require review token                               |",
+        "|  [ok]   Install Muse binary      <- expands to log          |",
+        "|         downloading muse artifact from manifest (NNN char) |",
+        "|         muse-download: OK          <- sha256sum -c          |",
+        "|         muse --version output      <- success evidence      |",
+        "|  [ok]   Run Muse review                                    |",
+        "|  [ok]   Post Ultrathink Muse Review check                   |",
+        "+--------------------------------------------------------------+",
+        "error.*: [failed] on the failing step + ::error:: line in words;",
+        "later steps show skipped, never a green/pass reading"
+      ],
+      "a11y": {
+        "target": "WCAG-2.2-AA",
+        "focus_order": ["job-name", "step-require-token", "step-install-muse-binary", "step-run-review", "step-post-check"],
+        "min_contrast": 4.5,
+        "min_contrast_measured": null,
+        "notes": "Hosted log UI. Our obligations are textual: step names unique and descriptive, errors as text annotations, skipped distinguished from passed in words."
+      },
+      "tokens_version": "0.1.0",
+      "fidelity": "lofi",
+      "provisional": true,
+      "acceptance_refs": ["AC-1", "AC-2", "AC-4", "AC-5", "AC-6", "AC-7", "AC-10"]
+    },
+    {
+      "screen_id": "SCR-GitHubAppInstall",
+      "host": "GitHub App install and permission screens for swcstudiospace (hosted, organization owner only)",
+      "flows": ["org-owner-enroll-repository", "org-owner-verify-enrolment"],
+      "states": ["default", "loading", "error.permission-missing", "error.not-owner", "empty.no-repository-selected", "success"],
+      "components": [
+        { "ref": "github-hosted/AppInstallRepositoryPicker", "props": { "selection_mode": "Only select repositories", "repository_count": 5 } }
+      ],
+      "copy_rules": [
+        "Selection mode is Only select repositories with exactly the 5 target repositories: swcstudiospace/agent-substrate, swcstudiospace/swarm, swcstudiospace/realm, swcstudiospace/ultrathink, swcstudiospace/OmpOS (AC-8, mapping per A02 sec.1).",
+        "Permissions requested are exactly Checks: Read and write, Contents: Read-only, Pull requests: Read-only; everything else No access (REQ-MR-06, docs/github-app-install.md sec.2 step 4). No permission is requested that the copy does not explain in one clause.",
+        "Install instructions remain fully textual and in visual order (docs/github-app-install.md sec.3 steps 1-3); no step is conveyed by screenshot, colour, or position alone.",
+        "This is a human organization-owner action (L3 in effect): the spec describes the expected screen state for verification; no agent performs the install."
+      ],
+      "state_semantics": {
+        "default": "Picker lists the organization repositories; the 5 targets are selectable by name (text search, not icon-only).",
+        "loading": "Hosted install submission in progress; no repo is considered enrolled until success is shown.",
+        "error.permission-missing": "A required permission was withheld or revoked after install. Effect is at review time: review fails closed naming the missing permission (REQ-MR-06); never a silent pass.",
+        "error.not-owner": "Signed-in user is not an organization owner and cannot register or install (docs/github-app-install.md sec.1). Reading: enrolment is blocked on a named human, not on tooling.",
+        "empty.no-repository-selected": "0 repositories selected = not enrolled. No checks will ever appear (see SCR-MuseReviewCheck empty.absent). Must not be presented or read as done.",
+        "success": "All 5 repositories appear in the app installation list (AC-8), and a test PR in each produces the SCR-MuseReviewCheck check (docs/github-app-install.md sec.5)."
+      },
+      "wireframe_ascii": [
+        "+- Install Ultrathink (GitHub hosted) -------------------------+",
+        "| ( ) All repositories                                         |",
+        "| (x) Only select repositories                                 |",
+        "|     [x] agent-substrate  [x] swarm  [x] realm                |",
+        "|     [x] ultrathink       [x] OmpOS            (5 of 5)       |",
+        "| Permissions: Checks RW / Contents R / Pull requests R        |",
+        "| [ Install ]                                                  |",
+        "+--------------------------------------------------------------+",
+        "empty.no-repository-selected: 0 ticked -> NOT enrolled",
+        "success: installation list shows all 5 names as text"
+      ],
+      "a11y": {
+        "target": "WCAG-2.2-AA",
+        "focus_order": ["selection-mode", "repository-picker", "permissions-summary", "install-button"],
+        "min_contrast": 4.5,
+        "min_contrast_measured": null,
+        "notes": "Hosted GitHub controls; keyboard operability and focus visibility are GitHub's. A08 verification is by manual keyboard walk of the hosted flow plus the textual checklist (AC-8 is manual per A02)."
+      },
+      "tokens_version": "0.1.0",
+      "fidelity": "lofi",
+      "provisional": true,
+      "acceptance_refs": ["AC-8", "AC-10"]
+    }
+  ],
+  "acceptance_trace": {
+    "AC-1": ["SCR-MuseInstallStepLog"],
+    "AC-2": ["SCR-MuseInstallStepLog"],
+    "AC-3": ["SCR-MuseReviewCheck"],
+    "AC-4": ["SCR-MuseInstallStepLog"],
+    "AC-5": ["SCR-MuseInstallStepLog"],
+    "AC-6": ["SCR-MuseInstallStepLog"],
+    "AC-7": ["SCR-MuseInstallStepLog"],
+    "AC-8": ["SCR-GitHubAppInstall"],
+    "AC-9": ["SCR-MuseReviewCheck", "SCR-MuseInstallStepLog"],
+    "AC-10": ["SCR-MuseInstallStepLog", "SCR-GitHubAppInstall"],
+    "AC-11": ["SCR-MuseReviewCheck"],
+    "AC-12": [],
+    "AC-12_note": "SHA pinning of uses: values has no user-visible surface; excluded from acceptance_refs deliberately (verifier A18/A08 static check, per A02 sec.6). No screen may claim it."
+  },
+  "findings": [
+    {
+      "id": "F-1",
+      "severity": "major",
+      "scope": "implementation-divergence, pre-existing in reference, out of rollout scope",
+      "evidence": ".github/workflows/muse-review.yml:119 score defaults to -1 when the review never ran; :135-147 the always() post step then titles the check Ultrathink Muse Review -1/5 with summary Muse review scored -1/5, and includes no comment count and no failure reason.",
+      "impact": "On error.auth and error.install the user-facing verdict shows a score outside 0..5 (REQ-MR-01), conflicts with AC-9 (no completed score exists) and with REQ-MR-05 (failed check reports the redacted error; completed check reports comment count). Spec target: failed-before-review states show failure + reason in words and no numeric score.",
+      "route": "A01 to A03/A05 as a follow-up task; deliberately not fixed here because A02 sec.5 puts verdict-format changes out of scope and AC-11 requires the reference file to stay byte-identical in this rollout. A04 does not edit workflows."
+    },
+    {
+      "id": "F-2",
+      "severity": "minor",
+      "scope": "error-copy usability, pre-existing",
+      "evidence": ".github/workflows/muse-review.yml:51 token-missing error names the secret but gives no next step; remediation is docs/github-app-install.md sec.4 item 2.",
+      "impact": "Maintainer hitting error.auth in a newly enrolled repo gets cause without remedy in the surface they are looking at.",
+      "route": "Same follow-up as F-1 (copy change is a verdict-format change under AC-11 parity); recommend appending the Settings path (Settings > Secrets and variables > Actions) to the annotation."
+    },
+    {
+      "id": "F-3",
+      "severity": "info",
+      "scope": "spec boundary",
+      "evidence": "A02 sec.4: a11y and i18n not applicable, 0 UI surfaces added; this spec confirms the surfaces are GitHub-hosted and confines requirements to content semantics.",
+      "impact": "A06 has no first-party UI to build for this task; A08 baseline is state/copy assertions on hosted surfaces plus static workflow reads.",
+      "route": "A01: no A06 implementation task should be spawned from this spec alone."
+    }
+  ],
+  "verification": {
+    "status": "partial",
+    "tool_access": "bash, swarm_catalog and swarm_tool_call all returned: requires approval but no interactive UI available. scripts/ux_tokens.py, scripts/ts/ux_tokens.ts twin, ux_contrast, ux_token_name_check, ux_spacing_scale_check, ux_breakpoint_order_check, ux_state_coverage_check, ux_spec_completeness_check, ux_ac_trace_check, ux_focus_contrast_check, ux_target_size_check, ux_motion_duration_check, shared_verdict, shared_handover_bundle are recorded skipped:tool-missing for this run. No script output, contrast ratio, digest, or verdict is fabricated.",
+    "hand_checks": [
+      "State coverage applied by hand: each screen declares default, loading, error.*, empty.*, success (3 of 3 screens, all 5 required families).",
+      "AC trace applied by hand: AC-1..AC-11 each mapped to at least 1 screen in acceptance_trace; AC-12 explicitly excluded with reason; 0 orphan screens (each screen has acceptance_refs).",
+      "Token checks not applicable by evidence: 0 token files in tree, 0 token changes, 0 first-party colour pairs specified; nothing for the palette gate to measure in owned artifacts.",
+      "Motion and target-size checks not applicable by evidence: 0 animations and 0 first-party interactive targets are specified; hosted GitHub controls only.",
+      "Shared-verdict rule applied by hand to owned-artifact severities (info only, F-3) per degraded-mode instructions: pass, labelled skipped:tool-missing. F-1 (major) is against pre-existing implementation, routed as follow-up, not against this spec set."
+    ],
+    "unverified": [
+      "ux_spec_completeness_check complete flag (tool blocked): completeness is hand-checked, not tool-confirmed.",
+      "All contrast ratios: none measured this run; hosted Primer contrast is GitHub's; min_contrast 4.5 is the WCAG floor, not a measurement.",
+      "Hosted GitHub DOM focus order: specified as required reading order; needs A08 browser/keyboard verification.",
+      "A-1..A-3 stakeholder assumptions inherited from A02 remain unconfirmed; this spec is PROVISIONAL until Q-1/Q-2 close.",
+      "Substrate graph_claim / handover write: not attempted; the handover channel (swarm_tool_call) is blocked by the same approval gate."
+    ]
+  }
+}

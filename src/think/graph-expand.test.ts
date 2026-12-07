@@ -19,6 +19,7 @@ import {
 	isInvalidTransitionError,
 	parseGraphXml,
 	sha256Hex,
+	validateGraphEdges,
 	type ExpandSuccess,
 } from "./graph-expand.ts";
 
@@ -461,5 +462,92 @@ describe("commitGraphPointer", () => {
 		expect(readFileSync(join(full, "manifest.json"), "utf8")).toBe(before);
 		rmSync(dir, { recursive: true, force: true });
 		rmSync(full, { recursive: true, force: true });
+	});
+});
+
+describe("validateGraphEdges", () => {
+	test("a parsed valid graph returns no refusals", () => {
+		const graph = parseGraphXml(VALID_XML, "PLANNING");
+		expect(validateGraphEdges(graph.nodes, graph.terminals, graph.edges, {})).toEqual([]);
+	});
+
+	test("flags unknown from/to, terminal-from and guard-arg refs in one pass", () => {
+		const refusals = validateGraphEdges(
+			["n1", "n2"],
+			["merged", "failed"],
+			[
+				{ from: "ghost", to: "n1" },
+				{ from: "n1", to: "nope" },
+				{ from: "merged", to: "n1" },
+				{ from: "n1", to: "n2", guard: "state_persisted(zz)" },
+			],
+			{},
+		);
+		const reasons = refusals.map((refusal) => refusal.reason);
+		expect(reasons.some((reason) => reason.includes('from="ghost"'))).toBe(true);
+		expect(reasons.some((reason) => reason.includes('to="nope"'))).toBe(true);
+		expect(reasons.some((reason) => reason.includes("starts at a terminal"))).toBe(true);
+		expect(reasons.some((reason) => reason.includes('unknown node "zz"'))).toBe(true);
+		for (const refusal of refusals) expect(refusal.ok).toBe(false);
+	});
+
+	test("names a dangling dependsOn id and a self-dependency", () => {
+		const dangling = validateGraphEdges(["n1"], [], [], { n1: ["ghost"] });
+		expect(dangling[0]?.reason).toMatch(/unknown node "ghost"/);
+		expect(dangling[0]?.nodeId).toBe("n1");
+		const self = validateGraphEdges([{ id: "n1", dependsOn: ["n1"] }], [], [], {});
+		expect(self[0]?.reason).toMatch(/depends on itself/);
+	});
+
+	test("reports the cycle path over edges plus dependsOn", () => {
+		const viaEdges = validateGraphEdges(
+			["n1", "n3"],
+			[],
+			[
+				{ from: "n1", to: "n3" },
+				{ from: "n3", to: "n1" },
+			],
+			{},
+		);
+		expect(viaEdges[0]?.reason).toMatch(/cyclic dependency/);
+		expect(viaEdges[0]?.reason).toContain("n1 -> n3 -> n1");
+		const mixed = validateGraphEdges(["n1", "n2"], [], [{ from: "n1", to: "n2" }], { n1: ["n2"] });
+		expect(mixed.some((refusal) => refusal.reason.includes("cyclic dependency"))).toBe(true);
+		const viaDependsOn = validateGraphEdges(
+			[
+				{ id: "n1", dependsOn: ["n2"] },
+				{ id: "n2", dependsOn: ["n1"] },
+			],
+			[],
+			[],
+		);
+		expect(viaDependsOn[0]?.reason).toMatch(/cyclic dependency/);
+		expect(viaDependsOn[0]?.reason).toContain(" -> ");
+	});
+
+	test("accepts a Map or node-shaped dependsOn argument", () => {
+		expect(validateGraphEdges(["n1", "n2"], [], [], new Map([["n2", ["n1"]]]))).toEqual([]);
+		expect(validateGraphEdges(["n1"], [], [], [{ id: "n1", dependsOn: ["ghost"] }])).toHaveLength(
+			1,
+		);
+	});
+
+	test("pre-write hook: cyclic XML expands to a refusal and writes nothing", () => {
+		const cyclic = mutate(
+			VALID_XML,
+			'<EDGE from="n1" to="n3" guard="state_persisted(n1)" />',
+			'<EDGE from="n3" to="n1" guard="verified" />',
+		);
+		const dir = mkdtempSync(join(tmpdir(), "graph-expand-"));
+		const result = expandGraphXml(cyclic, {
+			outDir: join(dir, "out"),
+			lifecycle: "PLANNING",
+			strict: false,
+		});
+		expect(result.ok).toBe(false);
+		if (result.ok) throw new Error("expected refusal");
+		expect(result.reason).toMatch(/cyclic dependency/);
+		expect(existsSync(join(dir, "out"))).toBe(false);
+		rmSync(dir, { recursive: true, force: true });
 	});
 });

@@ -1,0 +1,153 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Swarm-Uplift Race contract",
+    "version": "1.0.0",
+    "description": "Force-injection, order gate, bounded drain, and closed outcome ledger for the Tdfe6-arch race fix. Task Tdfe6-arch."
+  },
+  "paths": {
+    "/force-inject": {
+      "post": {
+        "operationId": "forceInject",
+        "summary": "Inject the full uplifted prompt into the session regardless of orchestration state",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["sessionId", "promptText"],
+                "properties": {
+                  "sessionId": { "type": "string" },
+                  "promptText": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Injected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["state"],
+                  "properties": {
+                    "state": { "type": "string", "enum": ["injected", "retrying", "drained", "timed-out", "dropped-with-reason"] }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/order-gate": {
+      "post": {
+        "operationId": "orderGateCheck",
+        "summary": "Check whether subagent dispatch may proceed for a prompt",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["sessionId"],
+                "properties": {
+                  "sessionId": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Gate decision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["allowed", "heldReason"],
+                  "properties": {
+                    "allowed": { "type": "boolean" },
+                    "heldReason": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/drain": {
+      "post": {
+        "operationId": "drainOrchestration",
+        "summary": "Force-stop orchestration with bounded graceful drain",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["sessionId"],
+                "properties": {
+                  "sessionId": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Drain state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["state"],
+                  "properties": {
+                    "state": { "type": "string", "enum": ["drained", "timed-out"] }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/delivery-status": {
+      "get": {
+        "operationId": "getDeliveryStatus",
+        "summary": "Query closed-set delivery outcome for a session",
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Delivery status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["state"],
+                  "properties": {
+                    "state": { "type": "string", "enum": ["injected", "retrying", "drained", "timed-out", "dropped-with-reason"] }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {}
+  }
+}

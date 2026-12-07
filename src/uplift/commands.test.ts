@@ -24,6 +24,7 @@ import {
 	runControl,
 	runControlResult,
 	runGrokCommand,
+	runKbCommand,
 	trackingEnabled,
 	trackingOff,
 	type UltrathinkCommand,
@@ -1634,5 +1635,61 @@ describe("dispatchStack", () => {
 		});
 		const { text } = await dispatchStack([], INPUT, leaky);
 		expect(text).not.toContain("CANARYCANARY");
+	});
+});
+
+describe("runKbCommand (n6)", () => {
+	test("runs the build with fakes: repo areas land in the out dir", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "ut-kb-cmd-"));
+		const out = join(cwd, "kb-out");
+		try {
+			const seen: { system: string; user: string }[] = [];
+			const result = await runKbCommand(["build", "--repo", "acme/app", "--out", out], {
+				cwd,
+				completer: async (system, user) => {
+					seen.push({ system, user });
+					return `summary ${user.slice(0, 60)}`;
+				},
+				listAreas: async () => ["src"],
+			});
+			expect(result.code).toBe(0);
+			expect(result.text).toContain(out);
+			expect(existsSync(join(out, "index.md"))).toBe(true);
+			expect(existsSync(join(out, "src.md"))).toBe(true);
+			expect(seen.length).toBeGreaterThan(0);
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
+	});
+
+	test("bad flags are a usage error and never throw", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "ut-kb-cmd-"));
+		try {
+			const result = await runKbCommand(["build", "--nope"], { cwd });
+			expect(result.code).toBe(2);
+			expect(result.text).toContain("Usage: ultrathink kb build");
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
+	});
+
+	test("a build failure is exit 1 and never throws", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "ut-kb-cmd-"));
+		try {
+			const result = await runKbCommand(
+				["build", "--repo", "acme/app", "--out", join(cwd, "out")],
+				{
+					cwd,
+					completer: async () => {
+						throw new Error("muse timed out after 1ms");
+					},
+					listAreas: async () => ["src"],
+				},
+			);
+			expect(result.code).toBe(1);
+			expect(result.text).toMatch(/muse/i);
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
 	});
 });

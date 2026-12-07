@@ -21,6 +21,7 @@ import {
 	isDecisionLive,
 	isQuorumMet,
 	nextEvents,
+	LIFECYCLE_DWELL_SLA_HOURS,
 	open,
 	type OverrideDecision,
 	type OverrideRevocation,
@@ -1847,9 +1848,23 @@ describe("override quorum, expiry, and revocation (SPE-39906)", () => {
 		expect(refused.accepted).toBe(false);
 		expect(refused.refusals).toEqual(["no passing audit or override", "override exp-1 is expired"]);
 		expect(saves()).toBe(before);
-		// Without a caller clock expiry is not enforced: the legacy path still closes.
+		// Without a caller clock an expiring decision fails closed: it never closes.
+		const noClock = confirmShip(
+			"exp-b",
+			{ afterVerify: true, override: decision },
+			CONNECTED,
+			store,
+		);
+		expect(noClock.accepted).toBe(false);
+		expect(noClock.refusals).toEqual([
+			"no passing audit or override",
+			"override exp-1 requires a clock to check expiry",
+		]);
+		// With the clock before expiry the same decision still closes.
 		expect(
-			confirmShip("exp-b", { afterVerify: true, override: decision }, CONNECTED, store).accepted,
+			confirmShip("exp-b", { afterVerify: true, override: decision }, CONNECTED, store, {
+				at: "2026-11-17T00:00:00.000Z",
+			}).accepted,
 		).toBe(true);
 		expect(isDecisionLive(decision, "2026-11-17T00:00:00.000Z")).toBe(true);
 		expect(isDecisionLive(decision, "2026-11-18T00:00:00.000Z")).toBe(false);
@@ -1872,9 +1887,10 @@ describe("override quorum, expiry, and revocation (SPE-39906)", () => {
 			revokeReason: "superseded",
 			revokedAt: AT,
 		};
-		expect(revokeDecision("claude", "decision-1", revocation, store, { at: AT }).accepted).toBe(
-			true,
-		);
+		// The loop is closed by Ship, so no further ledger writes are accepted.
+		expect(revokeDecision("claude", "decision-1", revocation, store, { at: AT }).refusals).toEqual([
+			"loop is closed by Ship; override decision-1 is not revoked",
+		]);
 		// The close already made stands.
 		expect(storedRecord(dir, "claude")?.closedBy).toEqual({
 			kind: "override",
@@ -1882,12 +1898,16 @@ describe("override quorum, expiry, and revocation (SPE-39906)", () => {
 			recordedAt: AT,
 		});
 		expect(revokeDecision("claude", "decision-1", revocation, store, { at: AT }).refusals).toEqual([
-			"override decision-1 is already revoked",
+			"loop is closed by Ship; override decision-1 is not revoked",
 		]);
 		expect(approveDecision("claude", "decision-1", "bob", store, { at: AT }).refusals).toEqual([
-			"override decision-1 is revoked",
+			"loop is closed by Ship; override decision-1 is not approved",
+		]);
+		expect(recordAudit("claude", { ...PASSING_AUDIT, id: "late-audit" }, store).refusals).toEqual([
+			"loop is closed by Ship; audit late-audit is not recorded",
 		]);
 		open("claude", { id: "h1", owner: "alice" }, store, { afterShip: true });
+		// The never-revoked decision still defers the post-ship entry.
 		const deferred = resolve(
 			"claude",
 			"h1",
@@ -1895,8 +1915,7 @@ describe("override quorum, expiry, and revocation (SPE-39906)", () => {
 			store,
 			{ at: AT },
 		);
-		expect(deferred.accepted).toBe(false);
-		expect(deferred.refusals).toEqual(["deferred HTIL entry h1 cites revoked override decision-1"]);
+		expect(deferred.accepted).toBe(true);
 		// The stored record is authoritative: the same snapshot is refused on its own loop.
 		reachVerify("claude2", store);
 		recordOverrideDecision("claude2", { ...OWNER_OVERRIDE, decisionId: "rev-2" }, store, {
@@ -2143,6 +2162,196 @@ describe("override quorum, expiry, and revocation (SPE-39906)", () => {
 			readdirSync(dir).filter((name) => name.includes("guard") || name.includes("lock")),
 		).toEqual([]);
 	});
+
+	test("approve and revoke fail closed without a clock on an expiring decision", () => {
+		const store = fileStore(dir);
+		const decision: OverrideDecision = {
+			...OWNER_OVERRIDE,
+			decisionId: "clock-1",
+			expiresAt: "2026-11-18T00:00:00.000Z",
+		};
+		expect(recordOverrideDecision("claude", decision, store, { at: AT }).accepted).toBe(true);
+		expect(approveDecision("claude", "clock-1", "alice", store).refusals).toEqual([
+			"override clock-1 requires a clock to check expiry",
+		]);
+		expect(
+			approveDecision("claude", "clock-1", "alice", store, {
+				at: "2026-11-17T00:00:00.000Z",
+			}).accepted,
+		).toBe(true);
+		expect(
+			approveDecision("claude", "clock-1", "bob", store, {
+				at: "2026-11-19T00:00:00.000Z",
+			}).refusals,
+		).toEqual(["override clock-1 is expired"]);
+		expect(
+			revokeDecision("claude", "clock-1", { revokedBy: "alice", revokeReason: "mistake" }, store)
+				.refusals,
+		).toEqual(["override clock-1 requires a clock to check expiry"]);
+		expect(
+			revokeDecision(
+				"claude",
+				"clock-1",
+				{ revokedBy: " alice ", revokeReason: "mistake" },
+				store,
+				{ at: "2026-11-17T00:00:00.000Z" },
+			).accepted,
+		).toBe(true);
+		expect(storedRecord(dir, "claude")?.overrides?.[0]?.revokedBy).toBe("alice");
+	});
+
+	test("lexically non-ISO timestamps are refused as expiry", () => {
+		const store = fileStore(dir);
+		const bad: Array<[string, string]> = [
+			["bad-1", "Jan 3 2024"],
+			["bad-2", "2026-11-18"],
+			["bad-3", "1763424000000"],
+			["bad-4", "2026-11-18T00:00:00"],
+		];
+		for (const [decisionId, expiresAt] of bad) {
+			expect(
+				recordOverrideDecision("claude", { ...OWNER_OVERRIDE, decisionId, expiresAt }, store, {
+					at: AT,
+				}).refusals,
+			).toEqual([`override ${decisionId} has an invalid expiresAt`]);
+		}
+		expect(isDecisionLive({ ...OWNER_OVERRIDE, expiresAt: "Jan 3 2024" }, AT)).toBe(false);
+		// A strict ISO time with an offset still passes.
+		expect(
+			recordOverrideDecision(
+				"claude",
+				{ ...OWNER_OVERRIDE, decisionId: "ok-1", expiresAt: "2026-11-18T00:00:00+01:00" },
+				store,
+				{ at: AT },
+			).accepted,
+		).toBe(true);
+	});
+
+	test("ids and owners are stored trimmed on the ledger write paths", () => {
+		const store = fileStore(dir);
+		recordAudit("claude", { ...PASSING_AUDIT, id: " audit-9 " }, store, {
+			at: AT,
+			traceId: " trace-9 ",
+		});
+		expect(storedRecord(dir, "claude")?.audits?.[0]?.id).toBe("audit-9");
+		expect(storedRecord(dir, "claude")?.transitions?.at(-1)?.traceId).toBe("trace-9");
+		recordOverrideDecision(
+			"claude",
+			{ ...OWNER_OVERRIDE, decisionId: " decision-9 ", owner: " alice " },
+			store,
+			{ at: AT },
+		);
+		expect(storedRecord(dir, "claude")?.overrides?.[0]).toMatchObject({
+			decisionId: "decision-9",
+			owner: "alice",
+		});
+		expect(approveDecision("claude", " decision-9 ", " bob ", store, { at: AT }).accepted).toBe(
+			true,
+		);
+		expect(storedRecord(dir, "claude")?.overrides?.[0]?.approvals).toEqual(["bob"]);
+		open("claude", { id: " h-9 ", owner: " carol " }, store, {}, { at: AT });
+		expect(storedRecord(dir, "claude")?.humanItems[0]).toMatchObject({ id: "h-9", owner: "carol" });
+		// Blanks keep refusing.
+		expect(recordAudit("claude", { ...PASSING_AUDIT, id: " " }, store).refusals).toEqual([
+			"audit record needs an id",
+		]);
+		expect(open("claude", { id: " ", owner: "carol" }, store).refusals).toEqual([
+			"HTIL entry needs an id",
+		]);
+	});
+
+	test("ledger writes on terminal loops are refused and the refusal is recorded", () => {
+		const store = fileStore(dir);
+		reachVerify("claude", store);
+		recordPassing("claude", store);
+		expect(confirmShip("claude", passing(), CONNECTED, store, { at: AT }).accepted).toBe(true);
+		const opts = { at: AT, recordRefusals: true };
+		expect(recordAudit("claude", { ...PASSING_AUDIT, id: "late" }, store, opts).refusals).toEqual([
+			"loop is closed by Ship; audit late is not recorded",
+		]);
+		expect(
+			recordOverrideDecision("claude", { ...OWNER_OVERRIDE, decisionId: "late" }, store, opts)
+				.refusals,
+		).toEqual(["loop is closed by Ship; override late is not recorded"]);
+		const transitions = storedRecord(dir, "claude")?.transitions ?? [];
+		expect(transitions.at(-1)).toMatchObject({ accepted: false });
+		expect(transitions.at(-1)?.refusals).toEqual([
+			"loop is closed by Ship; override late is not recorded",
+		]);
+		let thrown: unknown;
+		try {
+			checkpointPhaseLoop(store, "claude", "pause", AT);
+		} catch (error) {
+			thrown = error;
+		}
+		expect(thrown).toBeInstanceOf(FsmError);
+		expect((thrown as FsmError).kind).toBe("guard");
+		cleanupPhaseLoop(store, "claude", "alice", AT, { actor: "alice", reason: "done" });
+		expect(storedRecord(dir, "claude")?.cleanedUpAt).toBe(AT);
+		expect(recordAudit("claude", { ...PASSING_AUDIT, id: "later" }, store, opts).refusals).toEqual([
+			"loop is cleaned-up (terminal); audit later is not recorded",
+		]);
+		expect(approveDecision("claude", "decision-1", "bob", store, opts).refusals).toEqual([
+			"loop is cleaned-up (terminal); override decision-1 is not approved",
+		]);
+		let cleanedThrown: unknown;
+		try {
+			checkpointPhaseLoop(store, "claude", "pause", AT);
+		} catch (error) {
+			cleanedThrown = error;
+		}
+		expect(cleanedThrown).toBeInstanceOf(FsmError);
+	});
+
+	test("a snapshot of an invalid phase-order prefix errors instead of copying", () => {
+		const bad: PhaseLoopStore = {
+			load: () => ({
+				status: "found",
+				record: {
+					runtimeId: "claude",
+					phaseOrder: ["Plan"] as PhaseName[],
+					executeStarts: 0,
+					shipStarts: 0,
+					operatorConfirmations: 0,
+					humanItems: [],
+				},
+			}),
+			save: () => {
+				// reason: test stub — persistence not under test
+			},
+		};
+		let thrown: unknown;
+		try {
+			attemptPhase("claude", { phase: "Discuss", ...READY }, CONNECTED, bad);
+		} catch (error) {
+			thrown = error;
+		}
+		expect(thrown).toBeInstanceOf(PhaseLoopCorruptError);
+		// Six phases exceed the PHASE_ORDER cap (5), so the prefix check rejects it too.
+		const over: PhaseLoopStore = {
+			load: () => ({
+				status: "found",
+				record: {
+					runtimeId: "claude",
+					phaseOrder: ["Discuss", "Plan", "Execute", "Verify", "Ship", "Discuss"] as PhaseName[],
+					executeStarts: 1,
+					shipStarts: 1,
+					operatorConfirmations: 1,
+					humanItems: [],
+				},
+			}),
+			save: () => {
+				// reason: test stub — persistence not under test
+			},
+		};
+		let overThrown: unknown;
+		try {
+			restorePhaseLoop(over, "claude");
+		} catch (error) {
+			overThrown = error;
+		}
+		expect(overThrown).toBeInstanceOf(PhaseLoopCorruptError);
+	});
 });
 
 describe("FSM Slice 1 decision status surfacing (SPE-40093)", () => {
@@ -2270,5 +2479,145 @@ describe("FSM Slice 1 decision status surfacing (SPE-40093)", () => {
 			revoked: false,
 			refusals: [],
 		});
+	});
+});
+
+describe("stuck-loop detector (E6)", () => {
+	beforeEach(() => {
+		resetPhaseLoopStateForTests();
+	});
+
+	function discussingRow(extra: Partial<PhaseLoopState> = {}): PhaseLoopState {
+		return {
+			runtimeId: "e6",
+			phaseOrder: ["Discuss"],
+			executeStarts: 0,
+			shipStarts: 0,
+			operatorConfirmations: 0,
+			humanItems: [],
+			transitions: [
+				{
+					at: AT,
+					from: "ready",
+					event: "attempt(Discuss)",
+					to: "discussing",
+					accepted: true,
+					refusals: [],
+				},
+			],
+			...extra,
+		};
+	}
+
+	test("a refused attempt at +2d does not mask an untouchable loop stuck since the last accepted transition", () => {
+		const row = discussingRow({
+			transitions: [
+				{
+					at: AT,
+					from: "ready",
+					event: "attempt(Discuss)",
+					to: "discussing",
+					accepted: true,
+					refusals: [],
+				},
+				{
+					at: "2026-11-19T10:00:00.000Z",
+					from: "discussing",
+					event: "attempt(Plan)",
+					to: "planning",
+					accepted: false,
+					refusals: ["planning needs at least one blocker resolved"],
+				},
+			],
+		});
+		const status = phaseLoopStatus(row, undefined, "2026-11-21T10:00:00.000Z");
+		expect(status.signals.stuck).toEqual({ lifecycle: "discussing", since: AT });
+	});
+
+	test("paused is a valid hold and is exempt from stuck and clock-missing", () => {
+		const checkpoint = { reason: "pause" as const, at: AT };
+		const farFuture = phaseLoopStatus(discussingRow(), checkpoint, "2027-01-01T00:00:00.000Z");
+		expect(farFuture.lifecycle).toBe("paused");
+		expect(farFuture.signals.stuck).toBeUndefined();
+		expect("clockMissing" in farFuture.signals).toBe(false);
+		const noClock = phaseLoopStatus(discussingRow(), checkpoint);
+		expect(noClock.signals.stuck).toBeUndefined();
+		expect("clockMissing" in noClock.signals).toBe(false);
+	});
+
+	test("a missing or unparsable now yields clock-missing instead of silent fresh", () => {
+		const missing = phaseLoopStatus(discussingRow());
+		expect(missing.signals.stuck).toBeUndefined();
+		expect(missing.signals.clockMissing).toBe(true);
+		const unparsable = phaseLoopStatus(discussingRow(), undefined, "not-a-date");
+		expect(unparsable.signals.stuck).toBeUndefined();
+		expect(unparsable.signals.clockMissing).toBe(true);
+	});
+
+	test("the per-lifecycle dwell SLA flips the stuck verdict", () => {
+		expect(LIFECYCLE_DWELL_SLA_HOURS.discussing).toBe(24);
+		expect(LIFECYCLE_DWELL_SLA_HOURS.executing).toBe(72);
+		expect(LIFECYCLE_DWELL_SLA_HOURS.paused).toBeUndefined();
+		expect(LIFECYCLE_DWELL_SLA_HOURS.completed).toBeUndefined();
+		const executingRow: PhaseLoopState = {
+			runtimeId: "e6-exec",
+			phaseOrder: ["Discuss", "Plan", "Execute"],
+			executeStarts: 1,
+			shipStarts: 0,
+			operatorConfirmations: 0,
+			humanItems: [],
+			transitions: [
+				{
+					at: AT,
+					from: "planning",
+					event: "attempt(Execute)",
+					to: "executing",
+					accepted: true,
+					refusals: [],
+				},
+			],
+		};
+		// 25h in: past the 24h discussing SLA but inside the 72h executing SLA.
+		expect(
+			phaseLoopStatus(discussingRow(), undefined, "2026-11-18T11:00:00.000Z").signals.stuck,
+		).toEqual({
+			lifecycle: "discussing",
+			since: AT,
+		});
+		expect(
+			phaseLoopStatus(executingRow, undefined, "2026-11-18T11:00:00.000Z").signals.stuck,
+		).toBeUndefined();
+		// 73h in: past the executing SLA.
+		expect(
+			phaseLoopStatus(executingRow, undefined, "2026-11-20T11:00:00.000Z").signals.stuck,
+		).toEqual({
+			lifecycle: "executing",
+			since: AT,
+		});
+	});
+
+	test("terminal lifecycles stay exempt from stuck", () => {
+		const completedRow: PhaseLoopState = {
+			runtimeId: "e6-done",
+			phaseOrder: ["Discuss", "Plan", "Execute", "Verify", "Ship"],
+			executeStarts: 1,
+			shipStarts: 1,
+			operatorConfirmations: 1,
+			humanItems: [],
+			transitions: [
+				{
+					at: AT,
+					from: "verifying",
+					event: "confirmShip",
+					to: "completed",
+					accepted: true,
+					refusals: [],
+				},
+			],
+		};
+		const status = phaseLoopStatus(completedRow, undefined, "2026-12-17T10:00:00.000Z");
+		expect(status.lifecycle).toBe("completed");
+		expect(status.signals.stuck).toBeUndefined();
+		expect("clockMissing" in status.signals).toBe(false);
 	});
 });

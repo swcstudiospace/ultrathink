@@ -1,0 +1,163 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ultrathink Double Uplift internal contract",
+    "version": "1.0.0",
+    "description": "In-process contract for Tdde6-arch. Not a public HTTP server. Extends contracts/ultrathink-dense-uplift.openapi.json 1.0.0 without changing its paths. Requirement ids US-024..US-030 and NFR-23..NFR-27. Correlation dde6accb-e288-424f-8913-cb429e5f88ef. Sequence: GoT graph, per-node CoT, first uplift XML, tracker completion, ISSUES injection, second full uplift, final XML prompt. Prompts total 1 graph + N node chains + 2 uplifts = 10 at N=7.",
+    "x-nfr-23-ms": 1000,
+    "x-secret-scan-matches": 0,
+    "x-locale": "en-US",
+    "x-prompts-total": 10
+  },
+  "paths": {
+    "/graphs/{graphId}/double-uplift": {
+      "get": {
+        "operationId": "getDoubleUpliftGraph",
+        "summary": "Graph-of-Thought with per-node CoT steps and both uplift passes; prompts_total is 10 at 7 node chains.",
+        "parameters": [
+          { "name": "graphId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Double uplift graph",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DoubleGraph" }
+              }
+            }
+          },
+          "404": { "description": "Unknown graph" }
+        }
+      }
+    },
+    "/sessions/{sessionId}/stage-metrics": {
+      "get": {
+        "operationId": "getStageMetrics",
+        "summary": "Per-stage line counts naming the stage where density drops: graph, per-node CoT, first uplift, ISSUES injection, second uplift, final XML.",
+        "parameters": [
+          { "name": "sessionId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stage metrics",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/StageMetrics" }
+              }
+            }
+          },
+          "404": { "description": "Unknown session" }
+        }
+      }
+    },
+    "/sessions/{sessionId}/final-prompt": {
+      "get": {
+        "operationId": "getFinalPrompt",
+        "summary": "Final XML-tagged prompt at 500 or more lines carrying Linked-issues, full-prompt-beneath with 0 truncation in normal mode.",
+        "parameters": [
+          { "name": "sessionId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Final prompt",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/FinalPrompt" }
+              }
+            }
+          },
+          "404": { "description": "Unknown session" }
+        }
+      }
+    },
+    "/sessions/{sessionId}/dispatch-gate": {
+      "get": {
+        "operationId": "getDispatchGate",
+        "summary": "Dispatch gate state: 0 specialists dispatched before the final prompt lands.",
+        "parameters": [
+          { "name": "sessionId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dispatch gate",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DispatchGate" }
+              }
+            }
+          },
+          "404": { "description": "Unknown session" }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "DoubleGraph": {
+        "type": "object",
+        "required": ["nodes", "prompts_total", "uplift_passes"],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "minItems": 5,
+            "maxItems": 8,
+            "items": { "$ref": "#/components/schemas/DoubleNode" }
+          },
+          "prompts_total": { "type": "integer", "const": 10 },
+          "uplift_passes": { "type": "integer", "const": 2 },
+          "prompt_accounting": { "type": "string" }
+        }
+      },
+      "DoubleNode": {
+        "type": "object",
+        "required": ["id", "steps", "rationale", "conclusion"],
+        "properties": {
+          "id": { "type": "string" },
+          "steps": { "type": "array", "minItems": 5, "maxItems": 8, "items": { "type": "string" } },
+          "rationale": { "type": "string" },
+          "conclusion": { "type": "string" }
+        }
+      },
+      "StageMetrics": {
+        "type": "object",
+        "required": ["stages", "density_loss_stage"],
+        "properties": {
+          "stages": {
+            "type": "array",
+            "minItems": 6,
+            "items": { "$ref": "#/components/schemas/StageMetric" }
+          },
+          "density_loss_stage": { "type": "string" }
+        }
+      },
+      "StageMetric": {
+        "type": "object",
+        "required": ["stage", "lines"],
+        "properties": {
+          "stage": { "type": "string" },
+          "lines": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "FinalPrompt": {
+        "type": "object",
+        "required": ["xml", "line_count", "truncation_markers", "linked_issues"],
+        "properties": {
+          "xml": { "type": "string" },
+          "line_count": { "type": "integer", "minimum": 500 },
+          "truncation_markers": { "type": "integer", "const": 0 },
+          "linked_issues": { "type": "array", "items": { "type": "string" } },
+          "rationale_preserved_pct": { "type": "integer", "const": 100 },
+          "full_prompt_beneath": { "type": "boolean", "const": true }
+        }
+      },
+      "DispatchGate": {
+        "type": "object",
+        "required": ["specialists_before_final", "final_prompt_landed"],
+        "properties": {
+          "specialists_before_final": { "type": "integer", "const": 0 },
+          "final_prompt_landed": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

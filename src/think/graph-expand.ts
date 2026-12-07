@@ -162,6 +162,178 @@ export interface ExpandOptions {
 	/** True (default): throw on malformed XML. False: return an `ExpandRefusal`, write nothing. */
 	strict?: boolean;
 }
+/** One directed edge in the structural shape `parseGraphXml` builds: `guard`/`line` only when parsed from XML. */
+export interface GraphEdgeInput {
+	from: string;
+	to: string;
+	guard?: string;
+	line?: number;
+}
+
+/** One node for code-built graphs: id plus optional embedded `dependsOn` (the `ThoughtNode`/`ParsedNode` shape). */
+export interface GraphNodeInput {
+	id: string;
+	dependsOn?: readonly string[];
+	line?: number;
+}
+
+/** Explicit `dependsOn` alongside `nodes`: a record, a `Map`, or node-shaped entries. Merged with any embedded `dependsOn`. */
+export type GraphDependsOnInput =
+	| Readonly<Record<string, readonly string[]>>
+	| ReadonlyMap<string, readonly string[]>
+	| readonly GraphNodeInput[];
+
+/**
+ * Shared edge validator for parsed and programmatic graphs. Mirrors the
+ * `parseGraphXml` edge checks (unknown `from`/`to`, terminal `from`,
+ * guard-argument refs, unknown/self `dependsOn`) and reports the acyclicity
+ * check over edges + `dependsOn` as a named cycle path. Unlike `topoSort`,
+ * which silently ignores dangling `dependsOn` and appends cycle members at
+ * the end, every problem here is a returned `ExpandRefusal` naming the
+ * offending id (or the full cycle). Never throws, never writes.
+ */
+export function validateGraphEdges(
+	nodes: readonly (string | GraphNodeInput)[],
+	terminals: readonly string[],
+	edges: readonly GraphEdgeInput[],
+	dependsOn: GraphDependsOnInput = {},
+): ExpandRefusal[] {
+	const refusals: ExpandRefusal[] = [];
+	const nodeIds: string[] = [];
+	const nodeLine = new Map<string, number>();
+	const nodeSet = new Set<string>();
+	const depsOf = new Map<string, Set<string>>();
+	const addDep = (nodeId: string, dep: string): void => {
+		let set = depsOf.get(nodeId);
+		if (set === undefined) {
+			set = new Set<string>();
+			depsOf.set(nodeId, set);
+		}
+		set.add(dep);
+	};
+	for (const node of nodes) {
+		const id = typeof node === "string" ? node : node.id;
+		if (!nodeSet.has(id)) {
+			nodeSet.add(id);
+			nodeIds.push(id);
+		}
+		if (typeof node !== "string" && node.line !== undefined && !nodeLine.has(id)) {
+			nodeLine.set(id, node.line);
+		}
+		if (!depsOf.has(id)) depsOf.set(id, new Set<string>());
+		if (typeof node !== "string") {
+			for (const dep of node.dependsOn ?? []) addDep(id, dep);
+		}
+	}
+	if (dependsOn instanceof Map) {
+		for (const [nodeId, deps] of dependsOn) for (const dep of deps) addDep(nodeId, dep);
+	} else if (Array.isArray(dependsOn)) {
+		for (const entry of dependsOn) {
+			if (entry && typeof entry.id === "string") {
+				for (const dep of entry.dependsOn ?? []) addDep(entry.id, dep);
+			}
+		}
+	} else {
+		for (const [nodeId, deps] of Object.entries(dependsOn)) {
+			for (const dep of deps ?? []) addDep(nodeId, dep);
+		}
+	}
+	const terminalSet = new Set(terminals);
+	for (const edge of edges) {
+		if (terminalSet.has(edge.from)) {
+			refusals.push({
+				ok: false,
+				reason: `edge from="${edge.from}" starts at a terminal (edges start at nodes)`,
+				line: edge.line,
+			});
+		} else if (!nodeSet.has(edge.from)) {
+			refusals.push({
+				ok: false,
+				reason: `edge from="${edge.from}" references unknown node`,
+				line: edge.line,
+			});
+		}
+		if (!nodeSet.has(edge.to) && !terminalSet.has(edge.to)) {
+			refusals.push({
+				ok: false,
+				reason: `edge to="${edge.to}" references unknown node or terminal`,
+				line: edge.line,
+			});
+		}
+		const arg = edge.guard === undefined ? undefined : GUARD_RE.exec(edge.guard)?.[2];
+		if (arg !== undefined && !nodeSet.has(arg)) {
+			refusals.push({
+				ok: false,
+				reason: `edge guard "${edge.guard}" references unknown node "${arg}"`,
+				line: edge.line,
+			});
+		}
+	}
+	for (const nodeId of nodeIds) {
+		for (const dep of depsOf.get(nodeId) ?? []) {
+			if (dep === nodeId) {
+				refusals.push({
+					ok: false,
+					reason: `node "${nodeId}" depends on itself`,
+					nodeId,
+					line: nodeLine.get(nodeId),
+				});
+			} else if (!nodeSet.has(dep)) {
+				refusals.push({
+					ok: false,
+					reason: `<DEPENDS_ON> references unknown node "${dep}"`,
+					nodeId,
+					line: nodeLine.get(nodeId),
+				});
+			}
+		}
+	}
+	const forward = new Map<string, Set<string>>();
+	for (const id of nodeIds) forward.set(id, new Set<string>());
+	for (const edge of edges) {
+		if (nodeSet.has(edge.from) && nodeSet.has(edge.to)) {
+			forward.get(edge.from)?.add(edge.to);
+		}
+	}
+	for (const nodeId of nodeIds) {
+		for (const dep of depsOf.get(nodeId) ?? []) {
+			if (dep !== nodeId && nodeSet.has(dep)) forward.get(dep)?.add(nodeId);
+		}
+	}
+	const state = new Map<string, number>();
+	const stack: string[] = [];
+	let cycle: string[] | undefined;
+	const visit = (id: string): void => {
+		if (cycle !== undefined) return;
+		state.set(id, 1);
+		stack.push(id);
+		for (const next of [...(forward.get(id) ?? [])].sort()) {
+			if (cycle !== undefined) return;
+			const seen = state.get(next) ?? 0;
+			if (seen === 1) {
+				cycle = [...stack.slice(stack.indexOf(next)), next];
+				return;
+			}
+			if (seen === 0) visit(next);
+		}
+		stack.pop();
+		state.set(id, 2);
+	};
+	for (const id of nodeIds) {
+		if (cycle !== undefined) break;
+		if ((state.get(id) ?? 0) === 0) visit(id);
+	}
+	if (cycle !== undefined) {
+		const first = cycle[0] as string;
+		refusals.push({
+			ok: false,
+			reason: `cyclic dependency involving node "${first}": ${cycle.join(" -> ")}`,
+			nodeId: first,
+			line: nodeLine.get(first),
+		});
+	}
+	return refusals;
+}
 
 /** SHA-256 of UTF-8 bytes as lowercase hex. */
 export function sha256Hex(text: string): string {
@@ -486,86 +658,13 @@ export function parseGraphXml(xml: string, fromState = "IDLE"): ParsedGraph {
 	}
 	const terminalSet = new Set(terminals);
 
-	for (const edge of edges) {
-		if (!seen.has(edge.from)) {
-			throw new InvalidTransitionError({
-				fromState,
-				reason: `edge from="${edge.from}" references unknown node`,
-				line: edge.line,
-			});
-		}
-		if (terminalSet.has(edge.from)) {
-			throw new InvalidTransitionError({
-				fromState,
-				reason: `edge from="${edge.from}" starts at a terminal (edges start at nodes)`,
-				line: edge.line,
-			});
-		}
-		if (!seen.has(edge.to) && !terminalSet.has(edge.to)) {
-			throw new InvalidTransitionError({
-				fromState,
-				reason: `edge to="${edge.to}" references unknown node or terminal`,
-				line: edge.line,
-			});
-		}
-		const arg = GUARD_RE.exec(edge.guard)?.[2];
-		if (arg !== undefined && !seen.has(arg)) {
-			throw new InvalidTransitionError({
-				fromState,
-				reason: `edge guard "${edge.guard}" references unknown node "${arg}"`,
-				line: edge.line,
-			});
-		}
-	}
-
-	for (const node of nodes) {
-		for (const dep of node.dependsOn) {
-			if (!seen.has(dep)) {
-				throw new InvalidTransitionError({
-					fromState,
-					reason: `<DEPENDS_ON> references unknown node "${dep}"`,
-					line: node.line,
-					nodeId: node.id,
-				});
-			}
-			if (dep === node.id) {
-				throw new InvalidTransitionError({
-					fromState,
-					reason: `node "${node.id}" depends on itself`,
-					line: node.line,
-					nodeId: node.id,
-				});
-			}
-		}
-	}
-
-	// Acyclic over the union of edges (node->node) and DEPENDS_ON (dep->node).
-	const precedence = new Map<string, Set<string>>();
-	for (const node of nodes) precedence.set(node.id, new Set());
-	for (const edge of edges) {
-		if (seen.has(edge.to)) precedence.get(edge.to)?.add(edge.from);
-	}
-	for (const node of nodes) {
-		for (const dep of node.dependsOn) precedence.get(node.id)?.add(dep);
-	}
-	const ordered = topoSortIds(
-		nodes.map((n) => n.id),
-		precedence,
-	);
-	if (ordered === null) {
-		const culprit = nodes.find((n) => (precedence.get(n.id)?.size ?? 0) > 0) ?? nodes[0];
-		if (culprit === undefined) {
-			throw new InvalidTransitionError({
-				fromState,
-				reason: "graph has no <NODE>",
-				line: rootLine,
-			});
-		}
+	const firstRefusal = validateGraphEdges(nodes, terminals, edges, {})[0];
+	if (firstRefusal !== undefined) {
 		throw new InvalidTransitionError({
 			fromState,
-			reason: `cyclic dependency involving node "${culprit.id}"`,
-			line: culprit.line,
-			nodeId: culprit.id,
+			reason: firstRefusal.reason,
+			line: firstRefusal.line,
+			nodeId: firstRefusal.nodeId,
 		});
 	}
 
@@ -787,6 +886,21 @@ export function expandGraphXml(xml: string, options: ExpandOptions): ExpandSucce
 	} catch (error) {
 		if (strict || !isInvalidTransitionError(error)) throw error;
 		return { ok: false, reason: error.reason, nodeId: error.nodeId, line: error.line };
+	}
+
+	// Pre-write hook: re-validate the parsed graph's edges before any write,
+	// so a bad graph can never leave a partial expansion behind.
+	const preWrite = validateGraphEdges(graph.nodes, graph.terminals, graph.edges, {})[0];
+	if (preWrite !== undefined) {
+		if (strict) {
+			throw new InvalidTransitionError({
+				fromState: lifecycle,
+				reason: preWrite.reason,
+				line: preWrite.line,
+				nodeId: preWrite.nodeId,
+			});
+		}
+		return { ok: false, reason: preWrite.reason, nodeId: preWrite.nodeId, line: preWrite.line };
 	}
 
 	const precedence = new Map<string, Set<string>>();

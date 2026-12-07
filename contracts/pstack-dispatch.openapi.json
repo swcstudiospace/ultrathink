@@ -1,0 +1,124 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "pstack dispatch contract",
+    "version": "1.3.0",
+    "description": "Typed fleet-outcome contract for gsd-autonomous driving poteto-mode playbooks. Additive over SubagentFleet: state/fallback/playbook are new; ok/reason retained. Fail-open by default; strict flag fails closed. Task T3b18-arch."
+  },
+  "paths": {
+    "/fleet-outcome": {
+      "post": {
+        "operationId": "resolveFleetOutcome",
+        "summary": "Resolve the pstack fleet for one phase type into a typed FleetOutcome",
+        "parameters": [
+          {
+            "name": "phaseType",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string", "enum": ["discuss", "plan", "execute", "review"] }
+          },
+          {
+            "name": "strict",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "boolean", "default": false }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Typed fleet outcome; never empty",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/FleetOutcome" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/phase-dashboards": {
+      "post": {
+        "operationId": "dispatchPhasePlaybook",
+        "summary": "Dispatch one wave unit to the routed playbook via the shared fleet resolver",
+        "parameters": [
+          {
+            "name": "phaseType",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string", "enum": ["discuss", "plan", "execute", "review"] }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["unit", "planContext"],
+                "properties": {
+                  "unit": { "type": "string" },
+                  "planContext": { "type": "string" },
+                  "playbookOverride": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Per-phase dispatch record with per-unit provenance",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PhaseDispatchRecord" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "FleetOutcome": {
+        "type": "object",
+        "required": ["state", "ok", "reason", "fallback", "strict"],
+        "properties": {
+          "state": { "type": "string", "enum": ["ok", "disabled", "unresolvable", "forced-off", "blocked"] },
+          "ok": { "type": "boolean" },
+          "reason": { "type": "string" },
+          "reasonCode": { "type": "string", "enum": ["ok", "disabled", "unresolvable", "forced-off", "blocked"] },
+          "fallback": { "type": "string", "enum": ["vanilla", "blocked"] },
+          "strict": { "type": "boolean" },
+          "playbook": { "type": "string", "enum": ["investigation", "multi-phase-plan", "feature", "shipping"] },
+          "fleet": { "type": "object" },
+          "roster": { "type": ["string", "null"] },
+          "summaryLine": { "type": "string" }
+        }
+      },
+      "PhaseDispatchRecord": {
+        "type": "object",
+        "required": ["phaseType", "playbook", "state", "fallback", "strict", "reason", "units"],
+        "properties": {
+          "phaseType": { "type": "string", "enum": ["discuss", "plan", "execute", "review"] },
+          "playbook": { "type": "string" },
+          "state": { "type": "string", "enum": ["ok", "disabled", "unresolvable", "forced-off", "blocked"] },
+          "fallback": { "type": "string", "enum": ["vanilla", "blocked"] },
+          "strict": { "type": "boolean" },
+          "reason": { "type": "string" },
+          "units": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["unit", "outcome"],
+              "properties": {
+                "unit": { "type": "string" },
+                "outcome": { "type": "string", "enum": ["landed", "blocked", "failed"] },
+                "detail": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

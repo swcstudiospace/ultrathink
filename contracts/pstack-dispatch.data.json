@@ -1,0 +1,35 @@
+{
+  "contract_id": "SC-PhaseDispatchRecord",
+  "version": "1.3.0",
+  "format": "json-schema",
+  "compatibility": "BACKWARD",
+  "description": "Stored PhaseDispatchRecord + FleetOutcome provenance for gsd-autonomous pstack dispatch. Additive over the pre-T3b18 phase record: state/fallback/strict/reason/summaryLine/correlationId are new; phaseType/playbook/units retained. Runtime FleetOutcome is derived per phase by A05 (resolveFleetOutcome) and persisted only as this record; SubagentFleet payload is never stored wholesale (roster text only via summaryLine). Task T3b18-data, correlation 3b18f741-390c-4422-bdd2-4b18499c4490.",
+  "fields": [
+    { "name": "phaseType", "type": "string", "required": true, "enum": ["discuss", "plan", "execute", "review"] },
+    { "name": "playbook", "type": "string", "required": true, "enum": ["investigation", "multi-phase-plan", "feature", "shipping"] },
+    { "name": "units", "type": "array", "required": true, "items": { "unit": "string", "outcome": "landed|blocked|failed", "detail": "optional string" } },
+    { "name": "state", "type": "string", "required": false, "enum": ["ok", "disabled", "unresolvable", "forced-off", "blocked"], "note": "required on every record written post-T3b18 (matches openapi PhaseDispatchRecord); optional at read for legacy rows" },
+    { "name": "fallback", "type": "string", "required": false, "enum": ["vanilla", "blocked"], "note": "required on every record written post-T3b18; optional at read for legacy rows" },
+    { "name": "strict", "type": "boolean", "required": false, "note": "required on every record written post-T3b18; optional at read for legacy rows" },
+    { "name": "reason", "type": "string", "required": false, "note": "required on every record written post-T3b18; optional at read for legacy rows" },
+    { "name": "summaryLine", "type": "string", "required": false },
+    { "name": "correlationId", "type": "string", "required": false },
+    { "name": "taskId", "type": "string", "required": false },
+    { "name": "createdAt", "type": "string", "required": false, "format": "date-time" }
+  ],
+  "summaryLineFormat": "phase=<phaseType> playbook=<playbook> fleet=<fleet|fallback> outcome=<landed|vanilla|blocked> units=<landed>/<total> fallback=<none|vanilla|blocked>",
+  "redaction": "reason and units[].detail MUST be redacted per NFR-19 (secret-scan patterns) before persistence; 0 secrets stored.",
+  "fields_classified": {
+    "phaseType": "non-PII",
+    "playbook": "non-PII",
+    "state": "non-PII",
+    "fallback": "non-PII",
+    "strict": "non-PII",
+    "reason": "non-PII (redacted)",
+    "units": "non-PII (redacted detail)",
+    "summaryLine": "non-PII",
+    "correlationId": "non-PII",
+    "taskId": "non-PII",
+    "createdAt": "non-PII"
+  }
+}

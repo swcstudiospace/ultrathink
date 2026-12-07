@@ -11,6 +11,10 @@ import {
 	type ThoughtGraph,
 	type ThoughtNode,
 } from "./types.ts";
+import { validateGraphEdges, type ExpandRefusal, type GraphEdgeInput } from "./graph-expand.ts";
+
+export { validateGraphEdges };
+export type { ExpandRefusal, GraphEdgeInput };
 
 export function extractTag(xml: string, tag: string): string {
 	const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, "i");
@@ -205,6 +209,21 @@ export function topoSort(nodes: ThoughtNode[]): ThoughtNode[] {
 	}
 
 	return ordered;
+}
+
+/**
+ * Programmatic edge validation for `ThoughtNode` graphs: `topoSort` silently
+ * ignores a dangling `dependsOn` and appends cycle members at the end, so
+ * callers that need a refusal instead delegate to the shared
+ * `validateGraphEdges`. Embedded `dependsOn` is the dependency source;
+ * `terminals`/`edges` default to none. Empty array means valid.
+ */
+export function validateThoughtGraphEdges(
+	nodes: readonly ThoughtNode[],
+	terminals: readonly string[] = [],
+	edges: readonly GraphEdgeInput[] = [],
+): ExpandRefusal[] {
+	return validateGraphEdges(nodes, terminals, edges, {});
 }
 
 /**

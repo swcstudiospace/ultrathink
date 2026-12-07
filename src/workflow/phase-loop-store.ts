@@ -194,9 +194,11 @@ const HTIL_KEYS: Record<string, true> = {
 	escalationCount: true,
 };
 
-/** ISO 8601 time when present: a nonblank string that parses as a date. */
+/** Strict ISO 8601 date-time: requires the T separator and a zone; date-only, epoch, and natural-language strings never match. */
+const ISO_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
+/** Strict ISO 8601 time when present: matches ISO_TIME_RE and parses as a date. */
 function isIsoString(value: unknown): value is string {
-	return typeof value === "string" && value !== "" && !Number.isNaN(Date.parse(value));
+	return typeof value === "string" && ISO_TIME_RE.test(value) && !Number.isNaN(Date.parse(value));
 }
 
 function isHtilEntry(value: unknown): value is HtilEntry {

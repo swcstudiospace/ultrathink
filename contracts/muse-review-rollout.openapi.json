@@ -1,0 +1,269 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Muse review rollout workflow contract",
+    "version": "1.0.0",
+    "description": "CI workflow step contract for the muse-review rollout to Substrate, Swarm, Realm, Ultrathink and OmpOS. Not a public HTTP server: each operation models one workflow step boundary in .github/workflows/muse-review.yml for A05, A08, A11 and A18 conformance checks. ReviewResult mirrors src/ship/types.ts unchanged (REQ-MR-01..06). Correlation b0f4f43b-9067-4d74-b0ba-548931537b22. Task Tb0f4-arch.",
+    "x-muse-version": "1.4.18-R8587.1",
+    "x-reviewer-ref-policy": "40-hex commit SHA of swcstudiospace/ultrathink, identical in the 4 target caller workflows; never a branch or tag",
+    "x-target-repositories": [
+      "swcstudiospace/agent-substrate",
+      "swcstudiospace/swarm",
+      "swcstudiospace/realm",
+      "swcstudiospace/ultrathink",
+      "swcstudiospace/OmpOS"
+    ],
+    "x-install-p95-s": 120,
+    "x-job-timeout-min": 20,
+    "x-review-timeout-ms": 600000,
+    "x-sha-verification-required": true,
+    "x-token-log-occurrences": 0,
+    "x-uses-sha-pinned-pct": 100
+  },
+  "paths": {
+    "/repos/{owner}/{repo}/muse-binary-install": {
+      "post": {
+        "operationId": "installMuseBinary",
+        "summary": "Install Muse binary step: select the linux x86 manifest artifact, verify sha256, install on PATH, print version. Any failure exits non-zero and the review step does not run (AC-5, AC-6, AC-7).",
+        "parameters": [
+          { "name": "owner", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "repo", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/MuseBinaryInstallRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Binary verified and installed; version command exited 0",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MuseBinaryInstallResult" }
+              }
+            }
+          },
+          "422": {
+            "description": "Manifest has no linux x86 artifact with url+sha256, or sha256 mismatch; step failed closed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{repo}/pull-requests/{prNumber}/muse-review": {
+      "post": {
+        "operationId": "runMuseReview",
+        "summary": "Run Muse review step: reviewWithMuse from the pinned reviewer checkout, cwd = target repository. Missing or invalid MUSE_OAUTH_TOKEN yields a failed ReviewResult, never a score (AC-9, REQ-MR-04).",
+        "parameters": [
+          { "name": "owner", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "repo", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "prNumber", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/MuseReviewRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "ReviewResult written to muse-review.json; score and status emitted as step outputs",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ReviewResult" }
+              }
+            }
+          },
+          "422": {
+            "description": "Malformed request (bad head SHA or repo slug); no review spawned",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/repos/{owner}/{repo}/check-runs/muse-review": {
+      "post": {
+        "operationId": "postMuseReviewCheck",
+        "summary": "Post Ultrathink Muse Review check step (if: always()): one completed check run on the PR head SHA; success iff status completed and score = 5; the job fails otherwise (AC-3, REQ-MR-05).",
+        "parameters": [
+          { "name": "owner", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "repo", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["headSha", "status", "score"],
+                "properties": {
+                  "headSha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+                  "status": { "type": "string" },
+                  "score": { "type": "integer", "minimum": -1, "maximum": 5 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Check run posted on the head SHA",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CheckRunVerdict" }
+              }
+            }
+          },
+          "422": {
+            "description": "Malformed verdict input; no check run posted counts as verdict not published",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/muse-review-rollout/coverage": {
+      "get": {
+        "operationId": "getRolloutCoverage",
+        "summary": "Rollout coverage inventory across the 5 target repositories, read from each workflow file (AC-1, AC-4, AC-10, AC-12).",
+        "responses": {
+          "200": {
+            "description": "Per-repository coverage rows",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RolloutCoverage" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "MuseBinaryInstallRequest": {
+        "type": "object",
+        "required": ["museVersion", "runnerOs", "runnerArch"],
+        "properties": {
+          "museVersion": { "type": "string", "const": "1.4.18-R8587.1" },
+          "runnerOs": { "type": "string", "enum": ["linux"] },
+          "runnerArch": { "type": "string", "enum": ["x86_64"] }
+        }
+      },
+      "MuseBinaryInstallResult": {
+        "type": "object",
+        "required": ["museVersion", "sha256", "verified"],
+        "properties": {
+          "museVersion": { "type": "string" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "verified": { "type": "boolean", "const": true },
+          "versionOutput": { "type": "string" }
+        }
+      },
+      "MuseReviewRequest": {
+        "type": "object",
+        "required": ["repo", "prNumber", "headSha", "timeoutMs"],
+        "properties": {
+          "repo": { "type": "string", "pattern": "^[^/\\s]+/[^/\\s]+$" },
+          "prNumber": { "type": "integer", "minimum": 1 },
+          "headSha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "timeoutMs": { "type": "integer", "const": 600000 }
+        }
+      },
+      "ReviewComment": {
+        "type": "object",
+        "required": ["body"],
+        "properties": {
+          "path": { "type": "string" },
+          "line": { "type": "integer" },
+          "body": { "type": "string" },
+          "severity": { "type": "string" },
+          "securityIssue": { "type": "boolean" },
+          "threadId": { "type": "string" }
+        }
+      },
+      "ReviewResult": {
+        "type": "object",
+        "description": "Mirror of src/ship/types.ts ReviewResult. Invariants (REQ-MR-01): completed with score 5 requires comments empty; completed with score 0..4 requires comments non-empty; failed carries score null and a short redacted error.",
+        "required": ["source", "status", "score", "comments", "at"],
+        "properties": {
+          "source": { "type": "string", "enum": ["pr", "cli"] },
+          "status": { "type": "string", "enum": ["completed", "pending", "unverified", "timeout", "failed", "blocked"] },
+          "score": { "type": ["integer", "null"], "minimum": 0, "maximum": 5 },
+          "comments": { "type": "array", "items": { "$ref": "#/components/schemas/ReviewComment" } },
+          "headSha": { "type": "string" },
+          "reviewId": { "type": "string" },
+          "url": { "type": "string" },
+          "error": { "type": "string" },
+          "at": { "type": "integer" }
+        }
+      },
+      "CheckRunVerdict": {
+        "type": "object",
+        "required": ["name", "headSha", "conclusion", "score"],
+        "properties": {
+          "name": { "type": "string", "const": "Ultrathink Muse Review" },
+          "headSha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "conclusion": { "type": "string", "enum": ["success", "failure"] },
+          "score": { "type": "integer", "minimum": -1, "maximum": 5 },
+          "title": { "type": "string", "pattern": "^Ultrathink Muse Review -?[0-9]/5$" }
+        }
+      },
+      "TargetCoverage": {
+        "type": "object",
+        "required": ["repo", "workflowPresent", "installMuseBinarySteps", "permissionsExact"],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "enum": [
+              "swcstudiospace/agent-substrate",
+              "swcstudiospace/swarm",
+              "swcstudiospace/realm",
+              "swcstudiospace/ultrathink",
+              "swcstudiospace/OmpOS"
+            ]
+          },
+          "workflowPresent": { "type": "boolean" },
+          "installMuseBinarySteps": { "type": "integer", "minimum": 0 },
+          "museVersion": { "type": ["string", "null"] },
+          "reviewerRef": { "type": ["string", "null"], "pattern": "^[0-9a-f]{40}$" },
+          "permissionsExact": { "type": "boolean" },
+          "usesPinnedPct": { "type": "number", "minimum": 0, "maximum": 100 }
+        }
+      },
+      "RolloutCoverage": {
+        "type": "object",
+        "required": ["targetCount", "coveredCount", "repos"],
+        "properties": {
+          "targetCount": { "type": "integer", "const": 5 },
+          "coveredCount": { "type": "integer", "minimum": 0, "maximum": 5 },
+          "repos": { "type": "array", "items": { "$ref": "#/components/schemas/TargetCoverage" } }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": { "type": "string", "enum": ["E-INPUT", "E-DEP", "E-CONTRACT"] },
+          "message": { "type": "string" }
+        }
+      }
+    }
+  }
+}

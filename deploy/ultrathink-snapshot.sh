@@ -21,6 +21,7 @@
 #   ULTRATHINK_BACKUP_DIR                 backup directory (default /var/backups/ultrathink)
 #   ULTRATHINK_SNAPSHOT_DIR               ring directory (default $ULTRATHINK_BACKUP_DIR/ring)
 #   ULTRATHINK_SNAPSHOT_TREE              1 keeps the file layer in tree/ (default 1); 0 skips it
+#   ULTRATHINK_REVIEW_STATE_DIR          review state directory (default /var/lib/ultrathink-review)
 #   ULTRATHINK_SNAPSHOT_KEEP_HOURS        ring window in whole hours, at least 1 (default 24)
 #   ULTRATHINK_SNAPSHOT_MIN_FREE_BYTES    disk guard floor in bytes (default 1073741824)
 #   ULTRATHINK_OFFHOST_INTERVAL_SECONDS   minimum seconds between off-host pushes (default 300)
@@ -58,6 +59,7 @@ STATE_DIR="$(dr_setting ULTRATHINK_STATE_DIR /var/lib/ultrathink)"
 BACKUP_DIR="$(dr_setting ULTRATHINK_BACKUP_DIR /var/backups/ultrathink)"
 SNAPSHOT_DIR="$(dr_setting ULTRATHINK_SNAPSHOT_DIR "$BACKUP_DIR/ring")"
 SNAPSHOT_TREE="$(dr_setting ULTRATHINK_SNAPSHOT_TREE 1)"
+REVIEW_STATE_DIR="$(dr_setting ULTRATHINK_REVIEW_STATE_DIR /var/lib/ultrathink-review)"
 KEEP_HOURS="$(dr_setting ULTRATHINK_SNAPSHOT_KEEP_HOURS 24)"
 MIN_FREE="$(dr_setting ULTRATHINK_SNAPSHOT_MIN_FREE_BYTES 1073741824)"
 OFFHOST_INTERVAL="$(dr_setting ULTRATHINK_OFFHOST_INTERVAL_SECONDS 300)"
@@ -225,6 +227,14 @@ snapshot_tree() {
 		printf '%s\n' "${tree_items[@]}" |
 			rsync -a -r --chmod=F600 ${link_args[@]+"${link_args[@]}"} --files-from=- -- "$STATE_DIR/" "$TMP_TREE/" ||
 			die "tree copy failed; the database snapshot is kept"
+	fi
+	if [ -d "$REVIEW_STATE_DIR" ]; then
+		if [ -r "$REVIEW_STATE_DIR" ] && [ -x "$REVIEW_STATE_DIR" ]; then
+			rsync -a -- "$REVIEW_STATE_DIR/" "$TMP_TREE/review/" ||
+				die "review tree copy failed; the database snapshot is kept"
+		else
+			warn "review state dir $REVIEW_STATE_DIR is not readable; skipping review staging, the main snapshot continues"
+		fi
 	fi
 	mv -- "$TMP_TREE" "$TREE_DIR/$NAME"
 	TMP_TREE=""

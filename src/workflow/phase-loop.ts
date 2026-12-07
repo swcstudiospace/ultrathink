@@ -363,6 +363,8 @@ interface PhaseDecisionSignal {
 interface PhaseLoopSignals {
 	duplicateAccepted?: { event: string; count: number; at: string };
 	stuck?: { lifecycle: PhaseLifecycle; since: string };
+	/** The status clock was absent or unparsable, so stuck cannot be derived. Present only for a non-paused, non-terminal loop whose `now` is missing. */
+	clockMissing?: true;
 	/** Open entries past their SLA deadline, when `now` is supplied to `phaseLoopStatus`. */
 	overdue?: { entryId: string; owner: string; severity: HtilSeverity; dueAt: string }[];
 	/** Per-decision liveness/quorum. Present only when the loop records overrides. */
@@ -451,11 +453,26 @@ function rowFor(runtimeId: string): PhaseLoopState {
 	return row;
 }
 
+/** Whether `phaseOrder` is a prefix of the canonical PHASE_ORDER. The prefix check also caps length at PHASE_ORDER.length (5). Mirrors the store's load validation for rows that never passed through a store. */
+function isPhaseOrderPrefix(phaseOrder: readonly string[]): boolean {
+	return (
+		phaseOrder.length <= PHASE_ORDER.length &&
+		phaseOrder.every((phase, index) => phase === PHASE_ORDER[index])
+	);
+}
+
 /**
  * Copies the state fields only. Callers cannot mutate a row or a store's copy, and a checkpoint
- * is never carried into a transition.
+ * is never carried into a transition. A row whose `phaseOrder` is not a prefix of PHASE_ORDER
+ * throws PhaseLoopCorruptError, mirroring the store's quarantine of such records.
  */
 function snapshot(row: PhaseLoopState): PhaseLoopState {
+	if (!isPhaseOrderPrefix(row.phaseOrder)) {
+		throw new PhaseLoopCorruptError(
+			row.runtimeId,
+			"phaseOrder is not a prefix of the canonical phase order",
+		);
+	}
 	return {
 		runtimeId: row.runtimeId,
 		phaseOrder: [...row.phaseOrder],
@@ -545,6 +562,25 @@ export function nextEvents(lifecycle: PhaseLifecycle): readonly string[] {
 	}
 }
 
+/**
+ * Dwell SLA per lifecycle, in hours: how long a loop may sit in a non-terminal,
+ * non-paused state before `phaseLoopStatus` reports it stuck. `paused` and the
+ * terminal lifecycles (`failed`/`completed`/`cleaned-up`) are exempt and have
+ * no entry. Values derive from the existing HTIL SLA (`HTIL_SLA_HOURS`:
+ * critical 4h, high 24h, normal 72h): human-facing waits (executing,
+ * awaiting-decision) get the normal 72h; every other active state gets the
+ * high 24h.
+ */
+export const LIFECYCLE_DWELL_SLA_HOURS: Partial<Record<PhaseLifecycle, number>> = {
+	ready: 24,
+	discussing: 24,
+	planning: 24,
+	executing: 72,
+	verifying: 24,
+	"awaiting-decision": 72,
+	blocked: 24,
+};
+
 /** Operator status of a loop: current state, completed stages, active blocker, attempt counts, metrics, signals and next legal events. */
 export function phaseLoopStatus(
 	row: PhaseLoopState,
@@ -584,18 +620,28 @@ export function phaseLoopStatus(
 		});
 	}
 	const duplicate = [...acceptedByEvent.entries()].filter(([, value]) => value.count > 1).at(-1);
-	const lastAt = transitions.at(-1)?.at ?? checkpoint?.at;
+	// Dwell counts from the last ACCEPTED transition only: a refused attempt
+	// never moves the loop (state never moves without recording, E5), so it
+	// must not mask an untouchable loop. Paused is a valid hold and, like the
+	// terminal lifecycles, is exempt from stuck.
+	const lastAcceptedAt = transitions.filter((item) => item.accepted).at(-1)?.at;
 	const nowMs = now === undefined ? Number.NaN : Date.parse(now);
-	const lastMs = lastAt === undefined ? Number.NaN : Date.parse(lastAt);
+	const lastMs = lastAcceptedAt === undefined ? Number.NaN : Date.parse(lastAcceptedAt);
 	const terminal: readonly PhaseLifecycle[] = ["failed", "completed", "cleaned-up"];
+	const exemptFromStuck = lifecycle === "paused" || terminal.includes(lifecycle);
+	const dwellHours = LIFECYCLE_DWELL_SLA_HOURS[lifecycle];
 	const stuck =
+		!exemptFromStuck &&
+		dwellHours !== undefined &&
 		Number.isFinite(nowMs) &&
 		Number.isFinite(lastMs) &&
-		nowMs - lastMs > 24 * 60 * 60 * 1_000 &&
-		!terminal.includes(lifecycle) &&
-		lastAt !== undefined
-			? { lifecycle, since: lastAt }
+		nowMs - lastMs > dwellHours * 60 * 60 * 1_000 &&
+		lastAcceptedAt !== undefined
+			? { lifecycle, since: lastAcceptedAt }
 			: undefined;
+	// Without a usable clock there is no honest stuck verdict; say so instead
+	// of silently reporting a fresh loop.
+	const clockMissing = !exemptFromStuck && !Number.isFinite(nowMs) ? true : undefined;
 	const overdue =
 		now !== undefined && Number.isFinite(nowMs)
 			? row.humanItems
@@ -652,6 +698,7 @@ export function phaseLoopStatus(
 						},
 					}),
 			...(stuck === undefined ? {} : { stuck }),
+			...(clockMissing === undefined ? {} : { clockMissing }),
 			...(overdue.length === 0 ? {} : { overdue }),
 			...(decisions === undefined ? {} : { decisions }),
 		},
@@ -800,19 +847,39 @@ function isBlank(value: string | undefined): boolean {
 function isClosed(row: PhaseLoopState): boolean {
 	return row.phaseOrder[row.phaseOrder.length - 1] === "Ship";
 }
+/**
+ * The refusal for a ledger write on a terminal loop (`failed`/`cleaned-up`), or undefined when
+ * the loop is not terminal. Completed loops keep the legacy "closed by Ship" refusal at the call
+ * site; this covers the other two terminal lifecycles. `failed` is never derived from state alone,
+ * but the check stays so a failed row can never gain ledger writes.
+ */
+function terminalRefusal(row: PhaseLoopState, what: string): string | undefined {
+	const lifecycle = deriveLifecycle(row);
+	if (lifecycle === "failed" || lifecycle === "cleaned-up") {
+		return `loop is ${lifecycle} (terminal); ${what}`;
+	}
+	return undefined;
+}
 
 /** A complete override has every field set. */
 function overrideComplete(override: OverrideDecision): boolean {
 	return ![override.decisionId, override.owner, override.decidedAt, override.reason].some(isBlank);
 }
-/** ISO 8601 time: a nonblank string that parses as a date. */
+/** Strict ISO 8601 date-time: requires the T separator and a zone; date-only, epoch, and natural-language strings never match. */
+const ISO_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
+/** Strict ISO 8601 time: matches ISO_TIME_RE and parses as a date. */
 function isIsoTime(value: string): boolean {
-	return value !== "" && !Number.isNaN(Date.parse(value));
+	return ISO_TIME_RE.test(value) && !Number.isNaN(Date.parse(value));
 }
 
-/** A stored copy of a decision with its own deduplicated approvals list. */
+/** A stored copy of a decision with its own deduplicated approvals list. Id and owner are stored trimmed; approvals keep first-seen order, trimmed and deduplicated. */
 function copyDecision(decision: OverrideDecision): OverrideDecision {
-	if (decision.approvals === undefined) return { ...decision };
+	const stored: OverrideDecision = {
+		...decision,
+		decisionId: decision.decisionId.trim(),
+		owner: decision.owner.trim(),
+	};
+	if (decision.approvals === undefined) return stored;
 	const seen = new Set<string>();
 	const approvals: string[] = [];
 	for (const approver of decision.approvals) {
@@ -822,7 +889,7 @@ function copyDecision(decision: OverrideDecision): OverrideDecision {
 		seen.add(trimmed);
 		approvals.push(trimmed);
 	}
-	return { ...decision, approvals };
+	return { ...stored, approvals };
 }
 
 /** Distinct approvals counted toward quorum and the required threshold. */
@@ -853,8 +920,14 @@ function isRevoked(decision: OverrideDecision): boolean {
 /**
  * Whether the decision may still close or defer at `now`. Revoked decisions never
  * are; an unparseable `expiresAt` never is; an expired one is not once `now`
- * reaches it. Without a caller-supplied clock expiry is not checked, so callers
- * that pass no `at` keep the legacy behavior.
+ * reaches it.
+ *
+ * `now` is the caller-supplied clock. Without one (`now === undefined`) this
+ * keeps the legacy behavior for direct and preview calls (e.g. the liveness
+ * display in `phaseLoopStatus`): expiry is not checked, so an expiring
+ * decision reads as live unless revoked. Mutating paths must instead fail
+ * closed — see `decisionRefusals`, `approveDecision`, and `revokeDecision`,
+ * which refuse an expiring decision when no clock was supplied.
  */
 export function isDecisionLive(decision: OverrideDecision, now?: string): boolean {
 	if (isRevoked(decision)) return false;
@@ -877,7 +950,8 @@ export function isQuorumMet(decision: OverrideDecision): boolean {
 
 /**
  * Every reason a decision cannot close or defer: an invalid `expiresAt` or
- * `quorumRequired`, revocation, expiry against `now`, and a short quorum.
+ * `quorumRequired`, revocation, a missing clock for an expiring decision,
+ * expiry against `now`, and a short quorum.
  * None means the decision is live and holds quorum.
  */
 function decisionRefusals(decision: OverrideDecision, now?: string): string[] {
@@ -889,6 +963,8 @@ function decisionRefusals(decision: OverrideDecision, now?: string): string[] {
 	if (!status.valid) refusals.push(`override ${id} has an invalid quorumRequired`);
 	if (isRevoked(decision)) {
 		refusals.push(`override ${id} is revoked`);
+	} else if (decision.expiresAt !== undefined && now === undefined && expiryValid) {
+		refusals.push(`override ${id} requires a clock to check expiry`);
 	} else if (expiryValid && !isDecisionLive(decision, now)) {
 		refusals.push(`override ${id} is expired`);
 	}
@@ -1043,7 +1119,7 @@ function transition(
 				accepted,
 				refusals: [...refusals],
 				...(log?.source === undefined ? {} : { source: log.source }),
-				...(log?.traceId === undefined ? {} : { traceId: log.traceId }),
+				...(log?.traceId?.trim() ? { traceId: log.traceId.trim() } : {}),
 				...(accepted ? {} : { refusalCodes: [...refusals] }),
 			});
 		}
@@ -1182,13 +1258,15 @@ export function open(
 		runtimeId,
 		store,
 		(row) => {
+			const id = entry.id.trim();
+			const owner = entry.owner.trim();
 			if (isClosed(row) && options.afterShip !== true)
-				return [`loop is closed by Ship; HTIL entry ${entry.id} is not recorded`];
+				return [`loop is closed by Ship; HTIL entry ${id} is not recorded`];
 			const refusals: string[] = [];
-			if (isBlank(entry.id)) refusals.push("HTIL entry needs an id");
-			if (isBlank(entry.owner)) refusals.push(`HTIL entry ${entry.id} needs an owner`);
-			if (row.humanItems.some((item) => item.id === entry.id)) {
-				refusals.push(`HTIL entry ${entry.id} already exists`);
+			if (id === "") refusals.push("HTIL entry needs an id");
+			if (owner === "") refusals.push(`HTIL entry ${id} needs an owner`);
+			if (row.humanItems.some((item) => item.id === id)) {
+				refusals.push(`HTIL entry ${id} already exists`);
 			}
 			if (refusals.length > 0) return refusals;
 			// Ship-closed here only through the reconcile (afterShip), so this origin marks exactly those entries.
@@ -1204,8 +1282,8 @@ export function open(
 						}
 					: {};
 			row.humanItems.push({
-				id: entry.id,
-				owner: entry.owner,
+				id,
+				owner,
 				state: "open",
 				severity,
 				...timing,
@@ -1214,7 +1292,7 @@ export function open(
 			return [];
 		},
 		{
-			event: `open(HTIL ${entry.id})`,
+			event: `open(HTIL ${entry.id.trim()})`,
 			at: opts?.at,
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
@@ -1357,13 +1435,19 @@ export function recordAudit(
 		runtimeId,
 		store,
 		(row) => {
-			if (isClosed(row)) return [`loop is closed by Ship; audit ${audit.id} is not recorded`];
-			if (isBlank(audit.id)) return ["audit record needs an id"];
-			row.audits = [...(row.audits ?? []).filter((item) => item.id !== audit.id), { ...audit }];
+			const id = audit.id.trim();
+			const terminal = terminalRefusal(row, `audit ${id} is not recorded`);
+			if (terminal) return [terminal];
+			if (isClosed(row)) return [`loop is closed by Ship; audit ${id} is not recorded`];
+			if (id === "") return ["audit record needs an id"];
+			row.audits = [
+				...(row.audits ?? []).filter((item) => item.id !== id),
+				{ ...audit, id, kind: audit.kind.trim() as AuditRecord["kind"] },
+			];
 			return [];
 		},
 		{
-			event: `recordAudit(${audit.id})`,
+			event: `recordAudit(${audit.id.trim()})`,
 			at: opts?.at,
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
@@ -1386,11 +1470,13 @@ export function recordOverrideDecision(
 	store?: PhaseLoopStore,
 	opts?: TransitionOptions,
 ): GateOutcome {
-	const id = isBlank(decision.decisionId) ? "(missing id)" : decision.decisionId;
+	const id = isBlank(decision.decisionId) ? "(missing id)" : decision.decisionId.trim();
 	return transition(
 		runtimeId,
 		store,
 		(row) => {
+			const terminal = terminalRefusal(row, `override ${id} is not recorded`);
+			if (terminal) return [terminal];
 			if (isClosed(row)) return [`loop is closed by Ship; override ${id} is not recorded`];
 			if (!overrideComplete(decision)) return [`override ${id} is missing an owner decision field`];
 			if (decision.expiresAt !== undefined && !isIsoTime(decision.expiresAt))
@@ -1398,7 +1484,7 @@ export function recordOverrideDecision(
 			if (!quorumStatus(decision).valid) return [`override ${id} has an invalid quorumRequired`];
 			if (isRevoked(decision)) return [`override ${id} is revoked`];
 			if (!isDecisionLive(decision, opts?.at)) return [`override ${id} is expired`];
-			if (row.overrides?.some((item) => item.decisionId === decision.decisionId))
+			if (row.overrides?.some((item) => item.decisionId === id))
 				return [`override ${id} already exists`];
 			row.overrides = [...(row.overrides ?? []), copyDecision(decision)];
 			return [];
@@ -1416,11 +1502,12 @@ export function recordOverrideDecision(
 
 /**
  * Adds one approval to a recorded owner decision, toward its quorum. Refused when
- * the approver is blank, the decision is not recorded, or it is revoked or expired
- * against `opts.at`. An approver already recorded is accepted without duplicating
- * the entry, so retries do not inflate the quorum. An accepted approval appends an
- * `approveOverride(<decisionId>)` transition; approvals recorded after the close
- * are kept for audit but never reopen it.
+ * the approver is blank, the loop is terminal or closed by Ship, the decision is not recorded, or
+ * it is revoked or expired against `opts.at`. An expiring decision needs `opts.at` to check
+ * expiry; without a clock the approval is refused. An approver already recorded is accepted
+ * without duplicating the entry, so retries do not inflate the quorum. An accepted approval
+ * appends an `approveOverride(<decisionId>)` transition; approvals are never recorded after the
+ * close, so a close is never reopened.
  */
 export function approveDecision(
 	runtimeId: string,
@@ -1433,12 +1520,20 @@ export function approveDecision(
 		runtimeId,
 		store,
 		(row) => {
-			if (isBlank(decisionId)) return ["approval needs a decisionId"];
-			if (isBlank(approver)) return [`override ${decisionId} needs an approver`];
-			const stored = (row.overrides ?? []).find((item) => item.decisionId === decisionId);
-			if (stored === undefined) return [`override ${decisionId} is not recorded`];
-			if (isRevoked(stored)) return [`override ${decisionId} is revoked`];
-			if (!isDecisionLive(stored, opts?.at)) return [`override ${decisionId} is expired`];
+			const id = decisionId.trim();
+			if (id === "") return ["approval needs a decisionId"];
+			const terminal = terminalRefusal(row, `override ${id} is not approved`);
+			if (terminal) return [terminal];
+			if (isClosed(row)) return [`loop is closed by Ship; override ${id} is not approved`];
+			if (isBlank(approver)) return [`override ${id} needs an approver`];
+			const stored = (row.overrides ?? []).find(
+				(item) => item.decisionId === id || item.decisionId === decisionId,
+			);
+			if (stored === undefined) return [`override ${id} is not recorded`];
+			if (isRevoked(stored)) return [`override ${id} is revoked`];
+			if (stored.expiresAt !== undefined && opts?.at === undefined)
+				return [`override ${id} requires a clock to check expiry`];
+			if (!isDecisionLive(stored, opts?.at)) return [`override ${id} is expired`];
 			const trimmed = approver.trim();
 			const approvals = stored.approvals ?? [];
 			if (!approvals.some((item) => item.trim() === trimmed)) {
@@ -1447,7 +1542,7 @@ export function approveDecision(
 			return [];
 		},
 		{
-			event: `approveOverride(${decisionId})`,
+			event: `approveOverride(${decisionId.trim()})`,
 			at: opts?.at,
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
@@ -1467,9 +1562,11 @@ export interface OverrideRevocation {
 
 /**
  * Withdraws a recorded owner decision: a revoked decision never closes or defers
- * again, but a close it already made stands. Refused when the decision is not
- * recorded, is already revoked, or the revocation names no owner, reason, or
- * time. An accepted revocation appends a `revokeOverride(<decisionId>)` transition.
+ * again, but a close it already made stands. Refused when the loop is terminal or closed by Ship,
+ * the decision is not recorded, is already revoked, or the revocation names no owner, reason, or
+ * time. An expiring decision needs a clock (the revocation time or `opts.at`) to check expiry;
+ * without one the revocation is refused. An accepted revocation appends a
+ * `revokeOverride(<decisionId>)` transition.
  */
 export function revokeDecision(
 	runtimeId: string,
@@ -1482,24 +1579,31 @@ export function revokeDecision(
 		runtimeId,
 		store,
 		(row) => {
-			if (isBlank(decisionId)) return ["revocation needs a decisionId"];
-			const stored = (row.overrides ?? []).find((item) => item.decisionId === decisionId);
-			if (stored === undefined) return [`override ${decisionId} is not recorded`];
-			if (isRevoked(stored)) return [`override ${decisionId} is already revoked`];
-			if (isBlank(revocation.revokedBy))
-				return [`override ${decisionId} revocation needs revokedBy`];
+			const id = decisionId.trim();
+			if (id === "") return ["revocation needs a decisionId"];
+			const terminal = terminalRefusal(row, `override ${id} is not revoked`);
+			if (terminal) return [terminal];
+			if (isClosed(row)) return [`loop is closed by Ship; override ${id} is not revoked`];
+			const stored = (row.overrides ?? []).find(
+				(item) => item.decisionId === id || item.decisionId === decisionId,
+			);
+			if (stored === undefined) return [`override ${id} is not recorded`];
+			if (isRevoked(stored)) return [`override ${id} is already revoked`];
+			if (isBlank(revocation.revokedBy)) return [`override ${id} revocation needs revokedBy`];
 			if (isBlank(revocation.revokeReason))
-				return [`override ${decisionId} revocation needs a revokeReason`];
+				return [`override ${id} revocation needs a revokeReason`];
 			const at = revocation.revokedAt ?? opts?.at;
+			if (stored.expiresAt !== undefined && at === undefined)
+				return [`override ${id} requires a clock to check expiry`];
 			if (at === undefined || isBlank(at))
-				return [`override ${decisionId} revocation needs a revokedAt timestamp`];
+				return [`override ${id} revocation needs a revokedAt timestamp`];
 			stored.revokedAt = at.trim();
-			stored.revokedBy = revocation.revokedBy;
+			stored.revokedBy = revocation.revokedBy.trim();
 			stored.revokeReason = revocation.revokeReason;
 			return [];
 		},
 		{
-			event: `revokeOverride(${decisionId})`,
+			event: `revokeOverride(${decisionId.trim()})`,
 			at: opts?.at,
 			recordRefusals: opts?.recordRefusals,
 			source: opts?.source,
@@ -1667,7 +1771,8 @@ export function cleanupPhaseLoop(
  * Pause or catchable kill (LIFE-04): saves the current state with a checkpoint naming the reason
  * and the caller's time. With no readable record, the empty state is checkpointed. A quarantined
  * record throws PhaseLoopCorruptError: a checkpoint written over it would start from empty and
- * clear the quarantine.
+ * clear the quarantine. A terminal loop (`failed`/`completed`/`cleaned-up`) throws FsmError:
+ * checkpointing it would move state without recording.
  */
 export function checkpointPhaseLoop(
 	store: PhaseLoopStore,
@@ -1675,11 +1780,23 @@ export function checkpointPhaseLoop(
 	reason: CheckpointReason,
 	now: string,
 ): void {
-	commitStoreMutation(runtimeId, store, "checkpoint", (row) => ({
-		value: undefined,
-		shouldCommit: true,
-		record: { ...row, schemaVersion: FSM_SCHEMA_VERSION, checkpoint: { reason, at: now } },
-	}));
+	commitStoreMutation(runtimeId, store, "checkpoint", (row) => {
+		const lifecycle = deriveLifecycle(row);
+		if (lifecycle === "failed" || lifecycle === "completed" || lifecycle === "cleaned-up") {
+			throw new FsmError(
+				"guard",
+				lifecycle,
+				"checkpoint",
+				nextEvents(lifecycle),
+				`checkpoint requires a non-terminal loop; loop is ${lifecycle}`,
+			);
+		}
+		return {
+			value: undefined,
+			shouldCommit: true,
+			record: { ...row, schemaVersion: FSM_SCHEMA_VERSION, checkpoint: { reason, at: now } },
+		};
+	});
 }
 
 /**

@@ -1,0 +1,170 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Omp Host Non-blocking Prompt and Plan Delivery",
+    "version": "1.1.0",
+    "description": "Non-blocking host boundary: prompts proceed at once, plan inline-if-ready else aside, validation advisory-only, session never blocked. Corrective closeout (T8751-arch): deleted dead modules (uplift-gate, code-blocked-prd) are absent from every path; the incomplete-plan path returns advisory notes only with no STOP, hold, confirm or proceed instruction on that path; tracker-pending notices are delivered as an aside only, never in the prompt-turn message. Fatal verdicts (empty, truncated, unclosed root) stay fatal. (AC-30..AC-40, NFR-13..NFR-17; supersedes wording in 1.0.0 for the incomplete-plan path only — additive, non-breaking.)",
+    "x-nfr-bindings": {
+      "NFR-08": "POST /prompt p95 <= 5000 ms, 0 STOP texts",
+      "NFR-09": "aside delivery 0 secrets, 100% redaction",
+      "NFR-10": "0 color-only meanings, 100% dialog-free",
+      "NFR-11": "en-US, 0 locale-dependent formats",
+      "NFR-12": "0 new first-party deps, 100% AGPL",
+      "NFR-13": "POST /validate returns in <= 1000 ms with 0 blocked turns on partial verdicts",
+      "NFR-14": "POST /validate and POST /prompt 0 secrets, 100% redaction, secret scan 0 findings",
+      "NFR-15": "advisory notes plain text, 0 color-only meanings, 100% readable without a dialog",
+      "NFR-16": "en-US shipped strings, 0 locale-dependent formats",
+      "NFR-17": "0 new first-party deps, 100% AGPL retention"
+    },
+    "x-advisory-wording": {
+      "bannedOnIncompletePlanPath": ["STOP", "hold", "confirm", "proceed"],
+      "approvedTemplate": "Plan note: {detail}. The request continues as written.",
+      "trackerNoticeDelivery": "aside-only; never in the prompt-turn message",
+      "fatalPath": "fatal verdicts keep their existing unusable-plan notice; this spec does not rename fatal-path wording"
+    }
+  },
+  "paths": {
+    "/prompt": {
+      "post": {
+        "operationId": "promptSubmit",
+        "summary": "Submit a prompt; returns at once with 0 STOP texts",
+        "description": "Handler returns in <=5000 ms (NFR-08). Starts 1 turn without a confirm step (AC-16). When planning not finished, schedules 1 aside delivery and returns 0 STOP texts (AC-17). Tracker-pending notice, when present, is carried only by the aside (trackerNoticeDelivery=aside) and never appears in the prompt-turn message (AC-34, AC-35). Advisory-only: never blocks the session.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "prompt": {
+                    "type": "string"
+                  }
+                },
+                "required": ["prompt"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Prompt accepted, turn started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "turnId": {
+                      "type": "string"
+                    },
+                    "stopTexts": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 0
+                    },
+                    "asideScheduled": {
+                      "type": "boolean"
+                    },
+                    "trackerNoticeDelivery": {
+                      "type": "string",
+                      "enum": ["none", "aside"]
+                    }
+                  },
+                  "required": ["turnId", "stopTexts"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/plan": {
+      "get": {
+        "operationId": "planDelivery",
+        "summary": "Deliver plan inline or as aside",
+        "description": "Plan ready at prompt time: 1 inline message, 0 aside duplicates (AC-19). Plan finishes after turn start: 1 aside message carries plan text, turn count stays 1 (AC-18).",
+        "responses": {
+          "200": {
+            "description": "Plan delivery",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "delivery": {
+                      "type": "string",
+                      "enum": ["inline", "aside"]
+                    },
+                    "planText": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["delivery", "planText"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/validate": {
+      "post": {
+        "operationId": "validationAdvisory",
+        "summary": "Advisory validation and release",
+        "description": "Partial verdicts (rows_pending, tracking_incomplete, {name}_short, nodes_degraded, degraded): 1 advisory note using the approved template, 0 blocked turns, returns in <= 1000 ms (AC-32, NFR-13). The advisory text on this path contains none of the banned words STOP, hold, confirm, proceed (AC-33). Fatal verdicts (empty, truncated, unclosed root): session proceeds with the existing unusable-plan notice, 0 blocked turns. Pass: 1 execution context with matching hash issued to 1 worker group (AC-21).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "planText": {
+                    "type": "string"
+                  }
+                },
+                "required": ["planText"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Advisory or release outcome",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "advisory": {
+                      "type": "string"
+                    },
+                    "blockedTurns": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 0
+                    },
+                    "hash": {
+                      "type": "string"
+                    },
+                    "workerGroup": {
+                      "type": "string"
+                    },
+                    "advisoryKind": {
+                      "type": "string",
+                      "enum": ["partial", "fatal", "none"]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -31,6 +31,17 @@ Muse reports `changed since you approved it, so it needs review again` when a ho
 
 The `hooks require review before activation` warning stays after approval. It is informational.
 
+## If `/gsd-autonomous` and `/ultrathink-on` do not uplift
+
+Both symptoms mean the prompt hook is not running from boot: install alone leaves hooks at `review_needed`, so Muse shows the `/gsd-autonomous` skill and the `/ultrathink-on` command file but no prompt is ever planned. `/gsd-autonomous` is planned in code (`Run the "gsd-autonomous" skill.` via `src/uplift/skill.ts`); it only reaches that code when the approved hook fires and planning is enabled in the Muse state (`~/.config/muse/ultrathink`). The `/ultrathink-on` fallback in `commands/ultrathink-on.md` picks the `muse` host when `MUSE_PLUGIN_ID` or `MUSE_TOOL_USE_ID` is set, so it now writes the Muse state instead of the Claude state.
+
+```sh
+muse plugins inspect ultrathink
+muse plugins approve ultrathink
+```
+
+Inspect must show `status=trusted_enabled` for all three hooks (see below). Ensure `MUSE_EXPERIMENTAL_PLUGINS=1` is exported for the Muse process or launch via the `muse` wrapper that sets it. Then start a new session and run `/ultrathink-status` (or `bin/ultrathink doctor` under Muse) to confirm `Detected host: muse` and the Muse approval/experimental checks. No hook-definition change is required for this recovery; if you edited hooks after approval you must approve again.
+
 ## Verify the install
 
 ```sh

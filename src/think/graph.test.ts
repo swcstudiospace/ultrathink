@@ -13,6 +13,8 @@ import {
 	isFallbackGraph,
 	normalizeGraph,
 	parseNodeFill,
+	validateGraphEdges,
+	validateThoughtGraphEdges,
 	topoSort,
 	workflowWaves,
 } from "./graph.ts";
@@ -190,6 +192,78 @@ describe("topoSort", () => {
 			{ id: "n2", title: "B", kind: "decompose", question: "b", dependsOn: ["n1"] },
 		];
 		expect(topoSort(nodes).map((node) => node.id)).toEqual(["n1", "n2", "n3"]);
+	});
+});
+
+describe("validateGraphEdges", () => {
+	test("a valid graph returns no refusals", () => {
+		expect(validateThoughtGraphEdges(DIAMOND)).toEqual([]);
+		expect(
+			validateGraphEdges(
+				["n1", "n2"],
+				["merged", "failed"],
+				[{ from: "n1", to: "merged", guard: "verified" }],
+				{
+					n1: [],
+					n2: ["n1"],
+				},
+			),
+		).toEqual([]);
+	});
+
+	test("names a dangling dependsOn that topoSort silently ignores", () => {
+		const nodes: ThoughtNode[] = [
+			{ id: "n1", title: "A", kind: "understand", question: "a", dependsOn: ["ghost"] },
+		];
+		expect(topoSort(nodes).map((node) => node.id)).toEqual(["n1"]);
+		const refusals = validateThoughtGraphEdges(nodes);
+		expect(refusals).toHaveLength(1);
+		expect(refusals[0]?.reason).toMatch(/unknown node "ghost"/);
+		expect(refusals[0]?.nodeId).toBe("n1");
+	});
+
+	test("names the cycle path that topoSort appends at the end", () => {
+		const nodes: ThoughtNode[] = [
+			{ id: "n1", title: "A", kind: "understand", question: "a", dependsOn: ["n2"] },
+			{ id: "n2", title: "B", kind: "generate", question: "b", dependsOn: ["n1"] },
+		];
+		const refusals = validateThoughtGraphEdges(nodes);
+		expect(refusals).toHaveLength(1);
+		expect(refusals[0]?.reason).toMatch(/cyclic dependency/);
+		expect(refusals[0]?.reason).toContain("n1");
+		expect(refusals[0]?.reason).toContain("n2");
+		expect(refusals[0]?.reason).toContain(" -> ");
+	});
+
+	test("flags unknown from/to, terminal-from and guard-arg refs", () => {
+		const base = validateGraphEdges(
+			["n1", "n2"],
+			["merged", "failed"],
+			[
+				{ from: "ghost", to: "n1" },
+				{ from: "n1", to: "nope" },
+				{ from: "merged", to: "n1" },
+				{ from: "n1", to: "n2", guard: "state_persisted(zz)" },
+			],
+			{},
+		);
+		const reasons = base.map((refusal) => refusal.reason);
+		expect(reasons.some((reason) => reason.includes('from="ghost"'))).toBe(true);
+		expect(reasons.some((reason) => reason.includes('to="nope"'))).toBe(true);
+		expect(reasons.some((reason) => reason.includes("starts at a terminal"))).toBe(true);
+		expect(reasons.some((reason) => reason.includes('unknown node "zz"'))).toBe(true);
+	});
+
+	test("detects a cycle spanning edges and dependsOn, and reads the dependsOn map", () => {
+		const refusals = validateGraphEdges(
+			["n1", "n2"],
+			[],
+			[{ from: "n1", to: "n2" }],
+			new Map([["n1", ["n2"]]]),
+		);
+		expect(refusals.some((refusal) => refusal.reason.includes("cyclic dependency"))).toBe(true);
+		const dangling = validateGraphEdges(["n1"], [], [], { n1: ["missing"] });
+		expect(dangling[0]?.reason).toMatch(/unknown node "missing"/);
 	});
 });
 

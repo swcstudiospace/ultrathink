@@ -161,7 +161,38 @@ export function checkRuntime(deps: DoctorDeps): Finding[] {
 		});
 	}
 
-	add({ id: "runtime.host", level: "ok", title: `Detected host: ${detectHost(env)}` });
+	const host = detectHost(env);
+	add({ id: "runtime.host", level: "ok", title: `Detected host: ${host}` });
+	if (host === "muse") {
+		// Muse only runs the UserPromptSubmit hook after `muse plugins approve ultrathink`
+		// (inspect must show trusted_enabled for all three hooks) and the verified wrapper
+		// sets MUSE_EXPERIMENTAL_PLUGINS=1. Without either, /gsd-autonomous and
+		// /ultrathink-on reach the model unplanned. Doctor never spawns muse, so approval
+		// itself is verified by `muse plugins inspect ultrathink`, not here.
+		add({
+			id: "runtime.muse-approval",
+			level: "warn",
+			title: "Muse hooks need approval before /gsd-autonomous and /ultrathink-on uplift",
+			detail:
+				"Install alone leaves hooks at review_needed; only the experimental flag is checked here (doctor never spawns muse).",
+			fix: "Run `muse plugins inspect ultrathink` (expect trusted_enabled for all three hooks), then `muse plugins approve ultrathink` if needed; ensure MUSE_EXPERIMENTAL_PLUGINS=1.",
+		});
+		if (env.MUSE_EXPERIMENTAL_PLUGINS?.trim() !== "1") {
+			add({
+				id: "runtime.muse-experimental",
+				level: "warn",
+				title: "MUSE_EXPERIMENTAL_PLUGINS is not 1 under Muse",
+				detail: "Verified plugin runs used the muse wrapper that sets it by default.",
+				fix: "Set MUSE_EXPERIMENTAL_PLUGINS=1 for the Muse process, or use the wrapper that sets it.",
+			});
+		} else {
+			add({
+				id: "runtime.muse-experimental",
+				level: "ok",
+				title: "MUSE_EXPERIMENTAL_PLUGINS is 1",
+			});
+		}
+	}
 	return findings;
 }
 

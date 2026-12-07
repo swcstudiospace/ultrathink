@@ -139,6 +139,7 @@ import {
 	type BarStore,
 	createBarComponent,
 	createBarStore,
+	parseRealmStatus,
 	parseSubstrateStatus,
 	parseTokenSavings,
 } from "./omp-ui.ts";
@@ -1916,6 +1917,15 @@ export function createOmpExtension(
 			// reason: the substrate status channel is optional; a host without it shows no substrate state
 		}
 		try {
+			pi.events?.on("realm:status", (data) => {
+				const realm = parseRealmStatus(data);
+				if (realm !== undefined) store.setRealm(realm);
+			});
+			pi.events?.emit("realm:status-request", {});
+		} catch {
+			// reason: the realm status channel is optional; a host without it shows no realm state
+		}
+		try {
 			const live = join(homedir(), ".omp", "agent", "token-opt", "live.json");
 			if (fsPort.existsSync(live)) {
 				const savings = parseTokenSavings(JSON.parse(fsPort.readFileSync(live)));
@@ -1958,7 +1968,14 @@ export function createOmpExtension(
 					return 40;
 				}
 			};
-			const reducedMotion = flightConfig(process.cwd()).ui.reducedMotion;
+			// A bad user config must never brick the widget: fall back to the default and let the
+			// flight path surface the config error where it can be acted on.
+			let reducedMotion = false;
+			try {
+				reducedMotion = flightConfig(process.cwd()).ui.reducedMotion;
+			} catch {
+				reducedMotion = false;
+			}
 			return createBarComponent(store, theme, now, rows, reducedMotion);
 		};
 		const mountBar = () =>

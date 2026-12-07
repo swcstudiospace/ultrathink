@@ -739,7 +739,7 @@ describe("Greptile knowledge base", () => {
 		ms: 40,
 		settled: 0,
 	};
-	const heading = "## Greptile knowledge base";
+	const heading = "## Knowledge base";
 	const settledSentence =
 		'Clarifications marked "Greptile knowledge base" were settled from these documents and were not asked.';
 

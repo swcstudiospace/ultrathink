@@ -1,0 +1,366 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ultrathink plugin Tab6a internal contract",
+    "version": "1.0.0",
+    "description": "In-process contract for A05, A06, A07, and A08. Not a public HTTP server. Requirement ids US-1 to US-4 and NFR-P1, NFR-S1, NFR-A1, NFR-I1, NFR-C1 are unchanged. Correlation ab6a76d6-3e64-4867-8476-b7acb5c4dee0."
+  },
+  "paths": {
+    "/sessions/{sessionId}/uplift-wait": {
+      "get": {
+        "operationId": "getUpliftWait",
+        "summary": "Read the primary Omp session-start gate.",
+        "parameters": [
+          { "name": "sessionId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Gate status. A pending note is not a work turn.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UpliftWait" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{sessionId}/uplift-delivery": {
+      "post": {
+        "operationId": "deliverUplift",
+        "summary": "Deliver one complete uplift as the first work turn, or record the wait bound.",
+        "parameters": [
+          { "name": "sessionId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpliftDeliveryRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One delivery or a non-timeout bound record.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UpliftDelivery" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/graphs/{graphId}/nodes/{nodeId}/code-blocked-prd": {
+      "get": {
+        "operationId": "getCodeBlockedPrd",
+        "summary": "Read the Code Blocked PRD count for one node.",
+        "parameters": [
+          { "name": "graphId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "nodeId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Zero PRDs until Tree-of-Thought finishes; then one PRD.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CodeBlockedPrd" }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createCodeBlockedPrd",
+        "summary": "Attach one Code Blocked PRD after Tree-of-Thought.",
+        "parameters": [
+          { "name": "graphId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "nodeId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CodeBlockedPrdRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One PRD, or zero PRDs with PRD_NO_PRICE or PRD_NO_SELECTED_MODEL.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CodeBlockedPrd" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/plugin/connections": {
+      "get": {
+        "operationId": "listConnections",
+        "summary": "Inventory the 18 GSD-Core CLI runtime ids.",
+        "responses": {
+          "200": {
+            "description": "Eighteen lines when every required id is connected. vscode is absent.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ConnectionInventory" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/plugin/connections/{runtimeId}": {
+      "post": {
+        "operationId": "requestConnection",
+        "summary": "Request a connection. gemini returns GSD_RETIRED_RUNTIME.",
+        "parameters": [
+          { "name": "runtimeId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Connected, missing, excluded, or retired. Required set size stays 18.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ConnectionResult" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/loops/{runtimeId}": {
+      "get": {
+        "operationId": "getPhaseLoop",
+        "summary": "Read the semi-autonomous phase loop for one connected runtime.",
+        "parameters": [
+          { "name": "runtimeId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Phase order and start counts.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PhaseLoop" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/loops/{runtimeId}/phases": {
+      "post": {
+        "operationId": "attemptPhase",
+        "summary": "Attempt one phase. Execute and Ship stay at zero until their gates pass.",
+        "parameters": [
+          { "name": "runtimeId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/PhaseAttempt" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The loop after the attempt. A refused Execute or Ship does not increment its start count.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PhaseLoop" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/loops/{runtimeId}/confirmations": {
+      "post": {
+        "operationId": "confirmShip",
+        "summary": "Record the one operator confirmation after Verify.",
+        "parameters": [
+          { "name": "runtimeId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ShipConfirmation" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Ship start count becomes 1 only after Verify and this confirmation.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PhaseLoop" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ErrorCode": {
+        "type": "string",
+        "maxLength": 40,
+        "pattern": "^[A-Z0-9_]{1,40}$",
+        "enum": [
+          "UPLIFT_WAIT_EXCEEDED",
+          "PRD_NO_PRICE",
+          "PRD_NO_SELECTED_MODEL",
+          "PLUGIN_AGENT_MISSING",
+          "GSD_RETIRED_RUNTIME"
+        ],
+        "description": "NFR-I1 binds the first four codes. They stay byte-identical ASCII under locale C and locale en_US.UTF-8. GSD_RETIRED_RUNTIME is the fifth stable code required by AC-15."
+      },
+      "UpliftWait": {
+        "type": "object",
+        "required": ["elapsedMs", "workTurns", "timeoutFailureEvents", "statusText"],
+        "properties": {
+          "elapsedMs": { "type": "integer", "minimum": 0 },
+          "workTurns": { "type": "integer", "minimum": 0 },
+          "timeoutFailureEvents": { "type": "integer", "minimum": 0, "maximum": 0 },
+          "statusText": { "type": "string", "maxLength": 200 },
+          "code": { "$ref": "#/components/schemas/ErrorCode" }
+        }
+      },
+      "UpliftDeliveryRequest": {
+        "type": "object",
+        "required": ["plannable", "primarySession", "arrivedAtMs"],
+        "properties": {
+          "plannable": { "type": "boolean" },
+          "primarySession": { "type": "boolean" },
+          "arrivedAtMs": { "type": "integer", "minimum": 0 },
+          "xml": { "type": "string" }
+        }
+      },
+      "UpliftDelivery": {
+        "type": "object",
+        "required": ["delivered", "workTurns", "timeoutFailureEvents", "secretScanMatches"],
+        "properties": {
+          "delivered": { "type": "integer", "minimum": 0, "maximum": 1 },
+          "workTurns": { "type": "integer", "minimum": 0 },
+          "timeoutFailureEvents": { "type": "integer", "minimum": 0, "maximum": 0 },
+          "secretScanMatches": { "type": "integer", "minimum": 0, "maximum": 0 },
+          "code": { "$ref": "#/components/schemas/ErrorCode" }
+        },
+        "x-secret-scan-matches": 0,
+        "x-nfr": ["NFR-P1", "NFR-S1", "NFR-C1"]
+      },
+      "ModelPrice": {
+        "type": "object",
+        "required": ["modelId", "callable", "inputUsdPerMillion"],
+        "properties": {
+          "modelId": { "type": "string" },
+          "callable": { "type": "boolean" },
+          "inputUsdPerMillion": { "type": "number", "minimum": 0 }
+        }
+      },
+      "CodeBlockedPrdRequest": {
+        "type": "object",
+        "required": ["cotStepCount", "selectedModelId", "prices"],
+        "properties": {
+          "cotStepCount": { "type": "integer", "minimum": 0 },
+          "selectedModelId": { "type": "string" },
+          "treeOfThoughtFinished": { "type": "boolean" },
+          "prices": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/ModelPrice" }
+          }
+        }
+      },
+      "CodeBlockedPrd": {
+        "type": "object",
+        "required": ["count", "secretScanMatches"],
+        "properties": {
+          "count": { "type": "integer", "minimum": 0, "maximum": 1 },
+          "cotStepCount": { "type": "integer", "minimum": 0 },
+          "heading": { "type": "string", "const": "Code Blocked PRD" },
+          "blockedUntilLines": { "type": "integer", "minimum": 0 },
+          "fencedCodeBlocks": { "type": "integer", "minimum": 0 },
+          "selectedModelId": { "type": "string" },
+          "treeModelId": { "type": "string" },
+          "graphModelId": { "type": "string" },
+          "cotModelId": { "type": "string" },
+          "secretScanMatches": { "type": "integer", "minimum": 0, "maximum": 0 },
+          "code": { "$ref": "#/components/schemas/ErrorCode" }
+        },
+        "x-secret-scan-matches": 0,
+        "x-nfr": ["NFR-S1", "NFR-C1"]
+      },
+      "ConnectionLine": {
+        "type": "object",
+        "required": ["runtimeId", "status"],
+        "properties": {
+          "runtimeId": { "type": "string" },
+          "status": { "type": "string", "enum": ["connected", "missing", "excluded", "retired"] },
+          "code": { "$ref": "#/components/schemas/ErrorCode" }
+        }
+      },
+      "ConnectionInventory": {
+        "type": "object",
+        "required": ["requiredCount", "lines"],
+        "properties": {
+          "requiredCount": { "type": "integer", "const": 18 },
+          "lines": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/ConnectionLine" }
+          }
+        }
+      },
+      "ConnectionResult": {
+        "type": "object",
+        "required": ["runtimeId", "status", "requiredCount"],
+        "properties": {
+          "runtimeId": { "type": "string" },
+          "status": { "type": "string", "enum": ["connected", "missing", "excluded", "retired"] },
+          "requiredCount": { "type": "integer", "const": 18 },
+          "code": { "$ref": "#/components/schemas/ErrorCode" }
+        }
+      },
+      "PhaseName": {
+        "type": "string",
+        "enum": ["Discuss", "Plan", "Execute", "Verify", "Ship"]
+      },
+      "PhaseAttempt": {
+        "type": "object",
+        "required": ["phase", "completeUpliftCount", "unansweredBlockingClarifications"],
+        "properties": {
+          "phase": { "$ref": "#/components/schemas/PhaseName" },
+          "completeUpliftCount": { "type": "integer", "minimum": 0 },
+          "unansweredBlockingClarifications": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "ShipConfirmation": {
+        "type": "object",
+        "required": ["afterVerify"],
+        "properties": {
+          "afterVerify": { "type": "boolean" }
+        }
+      },
+      "PhaseLoop": {
+        "type": "object",
+        "required": ["runtimeId", "phaseOrder", "executeStarts", "shipStarts", "operatorConfirmations"],
+        "properties": {
+          "runtimeId": { "type": "string" },
+          "phaseOrder": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/PhaseName" }
+          },
+          "executeStarts": { "type": "integer", "minimum": 0 },
+          "shipStarts": { "type": "integer", "minimum": 0 },
+          "operatorConfirmations": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

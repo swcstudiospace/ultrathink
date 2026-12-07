@@ -1,0 +1,159 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ultrathink dense uplift and Omp panels internal contract",
+    "version": "1.0.0",
+    "description": "In-process contract for T836d-arch. Not a public HTTP server. Extends contracts/ultrathink-plugin-tab6a.openapi.json without changing its paths. Requirement ids US-018..US-022 and NFR-18..NFR-22. Correlation 836dc01d-3bcb-4957-982f-95d75b1b9593.",
+    "x-p95-ms": 3000,
+    "x-secret-scan-matches": 0
+  },
+  "paths": {
+    "/graphs/{graphId}": {
+      "get": {
+        "operationId": "getDenseGraph",
+        "summary": "Dense Graph-of-Thought plan: 6 to 8 nodes, 5 to 8 steps each, 9 prompts total.",
+        "parameters": [
+          { "name": "graphId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dense graph",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DenseGraph" }
+              }
+            }
+          },
+          "404": { "description": "Unknown graph" }
+        },
+        "x-nfr-18-ms": 3000
+      }
+    },
+    "/sessions/{sessionId}/full-prompt": {
+      "get": {
+        "operationId": "getFullPrompt",
+        "summary": "Complete uplifted prompt beneath the existing Uplifted Prompt section, with Linear and Notion links per node.",
+        "parameters": [
+          { "name": "sessionId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Full prompt",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/FullPrompt" }
+              }
+            }
+          },
+          "404": { "description": "Unknown session" }
+        }
+      }
+    },
+    "/sessions/{sessionId}/panels": {
+      "get": {
+        "operationId": "getTurnPanels",
+        "summary": "Five real-store panels: substrate, knowledge, skills, lessons, teachable moments.",
+        "parameters": [
+          { "name": "sessionId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Turn panels",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TurnPanels" }
+              }
+            }
+          },
+          "404": { "description": "Unknown session" }
+        },
+        "x-secret-scan-matches": 0
+      }
+    },
+    "/graphs/{graphId}/nodes/{nodeId}/tracker-links": {
+      "get": {
+        "operationId": "getNodeTrackerLinks",
+        "summary": "Linear issue and Notion link for one node; kickoff owns row creation.",
+        "parameters": [
+          { "name": "graphId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "nodeId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tracker links",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/NodeTrackerLinks" }
+              }
+            }
+          },
+          "404": { "description": "Unknown node" }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "DenseGraph": {
+        "type": "object",
+        "required": ["nodes", "prompts_total"],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "minItems": 6,
+            "maxItems": 8,
+            "items": { "$ref": "#/components/schemas/DenseNode" }
+          },
+          "prompts_total": { "type": "integer", "const": 9 }
+        }
+      },
+      "DenseNode": {
+        "type": "object",
+        "required": ["id", "steps"],
+        "properties": {
+          "id": { "type": "string" },
+          "steps": { "type": "array", "minItems": 5, "maxItems": 8, "items": { "type": "string" } }
+        }
+      },
+      "FullPrompt": {
+        "type": "object",
+        "required": ["xml", "truncation_markers"],
+        "properties": {
+          "xml": { "type": "string" },
+          "truncation_markers": { "type": "integer", "const": 0 },
+          "existing_section_unchanged": { "type": "boolean", "const": true }
+        }
+      },
+      "TurnPanels": {
+        "type": "object",
+        "required": ["substrate", "knowledge", "skills", "lessons", "moments"],
+        "properties": {
+          "substrate": { "$ref": "#/components/schemas/Panel" },
+          "knowledge": { "$ref": "#/components/schemas/Panel" },
+          "skills": { "$ref": "#/components/schemas/Panel" },
+          "lessons": { "$ref": "#/components/schemas/Panel" },
+          "moments": { "$ref": "#/components/schemas/Panel" }
+        }
+      },
+      "Panel": {
+        "type": "object",
+        "required": ["rows"],
+        "properties": {
+          "rows": { "type": "array", "items": { "type": "string" } },
+          "stub": { "type": "boolean", "const": false },
+          "x-secret-scan-matches": { "type": "integer", "const": 0 }
+        }
+      },
+      "NodeTrackerLinks": {
+        "type": "object",
+        "required": ["linear_url", "notion_url", "planner_creates_rows"],
+        "properties": {
+          "linear_url": { "type": "string", "format": "uri" },
+          "notion_url": { "type": "string", "format": "uri" },
+          "planner_creates_rows": { "type": "boolean", "const": false },
+          "kickoff_creates_rows": { "type": "boolean", "const": true }
+        }
+      }
+    }
+  }
+}
