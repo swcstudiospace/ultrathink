@@ -313,5 +313,5 @@ export interface ShipState {
 
 export type Run = (
 	argv: string[],
-	opts?: { cwd?: string; timeoutMs?: number; stdin?: string },
+	opts?: { cwd?: string; timeoutMs?: number; stdin?: string; env?: Record<string, string> },
 ) => { exitCode: number; stdout: string; stderr: string };

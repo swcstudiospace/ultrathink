@@ -1,16 +1,31 @@
 ---
 name: realm
 description: >-
-  Plugin hosts with a shell only. Realm sandbox control runs the realm CLI on
-  the host of the workspace, so on Grok Bot say so and do not attach, detach or
-  report sandbox state.
+  Use when Ming types /realm with up, down or no arguments: show Realm sandbox
+  state, or attach or detach this workspace with the realm CLI.
 ---
 
 # Realm
 
-This skill exists so the plugin command `realm` has a Grok Bot counterpart. It does not apply here.
+The workspace is this conversation's working directory. `realm` is on `PATH`; run it with the shell tool and reply with its output only. Surface daemon errors verbatim.
 
-Grok Bot has no shell on the host of the user's workspace and no realm CLI. Say that `/realm` runs in Claude Code, Omp, Grok Build, Hermes or Muse with the ultrathink plugin installed, where it shows Realm sandbox state and attaches or detaches the workspace. Do not attach, detach or invent sandbox state, and do not plan this command.
+First argument `up` attaches this workspace:
+
+```sh
+realm up --workspace "$(pwd)"
+```
+
+First argument `down` detaches it:
+
+```sh
+realm down --workspace "$(pwd)"
+```
+
+Anything else, or no arguments, shows state:
+
+```sh
+realm status --workspace "$(pwd)" --raw
+```
 
 ## Shared rules (every ultrathink skill on Grok Bot)
 - CLI: `/home/box/tools/claude-ultrathink/bin/ultrathink-grokbot` (abbreviated `G` below). It always runs with `ULTRATHINK_SHIP=0`; state lives in `~/.local/state/ultrathink-grokbot`.

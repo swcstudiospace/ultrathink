@@ -511,6 +511,7 @@ describe("ship review with reviewer muse", () => {
 	}): ShipDeps {
 		const github: Github = {
 			repo: () => ({ name: "o/r", defaultBranch: "master" }),
+			latestPrNumber: () => undefined,
 			push: () => ({ ok: true }),
 			findOpenPr: () => PR,
 			createPr: () => PR,

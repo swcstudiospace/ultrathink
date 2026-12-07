@@ -1,14 +1,28 @@
 ---
 name: realm
-description: Use when the user types /realm, /realm up or /realm down. Realm sandbox control runs the realm CLI on the host of the workspace.
+description: Use when the user types /realm with up, down or nothing after it. Show Realm sandbox state, or attach or detach this workspace.
 ---
 
 # /realm
 
-The argument is `up`, `down`, or nothing (status).
+Run the realm CLI for this conversation and reply with its output only. The workspace is this conversation's working directory. `realm` is on `PATH`; surface daemon errors verbatim.
 
-- On a plugin host with a shell, this command runs the realm CLI against the workspace of that session: `up` attaches it, `down` detaches it, and anything else shows the sandbox state.
-- In this conversation there is no shell and no realm CLI, so the command cannot run here. Do not invent sandbox state, and do not plan this command.
-- If the user says what their host reported, remember it for this conversation as their report, not as a reading of the sandbox.
+First argument `up` attaches this workspace:
 
-Confirm in one line what this conversation can and cannot do for /realm.
+```sh
+realm up --workspace "$(pwd)"
+```
+
+First argument `down` detaches it:
+
+```sh
+realm down --workspace "$(pwd)"
+```
+
+Anything else, or no arguments, shows state:
+
+```sh
+realm status --workspace "$(pwd)" --raw
+```
+
+Do not plan this command. Do not write a file, do not run a hook, and do not run a planner.
