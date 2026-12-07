@@ -46,7 +46,7 @@ import { readFileSync } from "node:fs";
 import { createAppJwt, createTokenBroker, type TokenBroker } from "./app-auth.ts";
 import type { ReviewAppConfig } from "./config.ts";
 import { GitHubApiError, type GitHubClient } from "./github-client.ts";
-import type { ReviewStore, StoredDelivery } from "./store.ts";
+import type { ReviewStore, StoredDelivery, WorkOrderEmission } from "./store.ts";
 
 /** The verdict check's name - the contract twin of MUSE_CHECK_NAME in `src/ship/muse-check.ts`. */
 export const MUSE_VERDICT_CHECK_NAME = "Ultrathink Muse Review";
@@ -304,10 +304,11 @@ function detectCandidate(delivery: StoredDelivery): Candidate | undefined {
 }
 
 /** The fallback issue's body: the human summary, then the order as a fenced JSON block (§7.3). */
-export function fallbackIssueBody(order: WorkOrder): string {
+export function fallbackIssueBody(order: WorkOrder, orderId: string): string {
 	const refText =
 		order.ref.kind === "pull_request" ? `PR #${order.ref.number}` : `issue #${order.ref.number}`;
 	const lines = [
+		`<!-- muse:work-order-id ${orderId} -->`,
 		"Session Lane work order - fallback transport (Substrate was unreachable or refused when this order was emitted; the queue remains the primary transport).",
 		"",
 		`**Engine:** ${order.engine} · **Trigger:** ${order.trigger.kind} · **Requester:** ${order.requester}`,
@@ -548,6 +549,7 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 	/** Opens the order as the fallback: one labelled issue in its repo, as the Muse Bot. */
 	async function openViaIssue(
 		candidate: Candidate,
+		orderId: string,
 	): Promise<{ ok: true; ref: string } | { ok: false; error: string }> {
 		const order = candidate.order;
 		const botBroker = resolveBotBroker();
@@ -564,6 +566,11 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 				...(candidate.repoId !== undefined ? { repositoryId: candidate.repoId } : {}),
 				role: "workOrder",
 			});
+			// Idempotency: an earlier attempt may have created this order's
+			// issue and died before recording it. Adopt that issue instead of
+			// opening a second one for the same order.
+			const existing = await deps.github.searchWorkOrderIssue(order.repo, orderId, token.token);
+			if (existing) return { ok: true, ref: `${order.repo}#${existing.number}` };
 			for (const label of [
 				{
 					name: WORK_ORDER_LABEL,
@@ -583,7 +590,7 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 				}
 			}
 			const title = `[muse:work-order] ${order.repo} ${order.ref.kind === "pull_request" ? "PR" : "issue"} #${order.ref.number}: ${order.trigger.kind}`;
-			const body = fallbackIssueBody(order);
+			const body = fallbackIssueBody(order, orderId);
 			try {
 				const issue = await deps.github.createIssue(
 					order.repo,
@@ -612,7 +619,7 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 		const orderId = workOrderIdFor(candidate.dedupeKey);
 		const viaSubstrate = await openViaSubstrate(candidate.order, orderId);
 		if (viaSubstrate.ok) return { transport: "substrate", orderRef: viaSubstrate.ref };
-		const viaIssue = await openViaIssue(candidate);
+		const viaIssue = await openViaIssue(candidate, orderId);
 		if (viaIssue.ok) {
 			return {
 				transport: "issue",
@@ -626,12 +633,14 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 		};
 	}
 
+	type ProcessOutcome = "emitted" | "failed" | "duplicates" | "refused" | "parked";
+
 	/** Authorises, claims, emits and records one candidate. Shared by the scan and the retry pass. */
 	async function processCandidate(
 		candidate: Candidate,
 		deliveryId: string,
 		summary: WorkOrderSummary,
-	): Promise<void> {
+	): Promise<ProcessOutcome> {
 		if (candidate.summons) {
 			const verdict = await summonsAuthorised(candidate);
 			if (verdict === "refused") {
@@ -639,7 +648,7 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 				log(
 					`ultrathink-review work-orders: summons on ${candidate.order.repo} by ${candidate.summons.sender} not authorised; ignored`,
 				);
-				return;
+				return "refused";
 			}
 			if (verdict === "unknown") {
 				// Unverifiable right now is not a refusal: park the order as a
@@ -654,7 +663,7 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 				});
 				if (!parked) {
 					summary.duplicates += 1;
-					return;
+					return "duplicates";
 				}
 				deps.store.resolveWorkOrderEmission(candidate.dedupeKey, {
 					transport: "failed",
@@ -662,7 +671,7 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 					now: now(),
 				});
 				summary.failed += 1;
-				return;
+				return "parked";
 			}
 		}
 		const claimed = deps.store.claimWorkOrderEmission({
@@ -675,7 +684,7 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 		});
 		if (!claimed) {
 			summary.duplicates += 1;
-			return;
+			return "duplicates";
 		}
 		const outcome = await emit(candidate);
 		deps.store.resolveWorkOrderEmission(candidate.dedupeKey, {
@@ -689,8 +698,40 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 			log(
 				`ultrathink-review work-orders: emission failed for ${candidate.dedupeKey}: ${outcome.detail ?? "unknown"}`,
 			);
-		} else {
-			summary.emitted += 1;
+			return "failed";
+		}
+		summary.emitted += 1;
+		return "emitted";
+	}
+
+	/**
+	 * One retry of a recorded emission (a stale `pending` left by a crashed
+	 * emitter, or a due `failed`). The row always ends resolved or re-dated:
+	 * a summons refused on retry closes as `refused` (terminal), and an
+	 * order that no longer detects re-dates its failure so it can never
+	 * head-of-line block the retry queue.
+	 */
+	async function retryEmission(
+		emission: WorkOrderEmission,
+		summary: WorkOrderSummary,
+	): Promise<void> {
+		const candidate = redetect(emission.deliveryId);
+		if (!candidate || candidate.dedupeKey !== emission.dedupeKey) {
+			deps.store.resolveWorkOrderEmission(emission.dedupeKey, {
+				transport: "failed",
+				detail: "order no longer detectable from its original delivery; retrying on backoff",
+				now: now(),
+			});
+			return;
+		}
+		summary.candidates += 1;
+		const outcome = await processCandidate(candidate, emission.deliveryId, summary);
+		if (outcome === "refused") {
+			deps.store.resolveWorkOrderEmission(emission.dedupeKey, {
+				transport: "refused",
+				detail: "summons refused on retry; terminal",
+				now: now(),
+			});
 		}
 	}
 
@@ -751,22 +792,24 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 					deps.store.recordWorkOrderScan(delivery.deliveryId, now());
 				}
 			}
-			// Retry pass: a failed emission (both transports were down, or the
-			// emitter died mid-flight) is re-detected from its original
-			// delivery and retried on its backoff until the give-up window
-			// closes - an escalation is retried, never silently dropped.
-			const due = deps.store.listDueFailedEmissions({
+			// Retry pass: stale pendings (a crashed emitter) and due failures
+			// are re-detected from their original deliveries and retried on
+			// their backoffs until the give-up window closes - an escalation
+			// is retried, never silently dropped.
+			const stalePendings = deps.store.listStalePendingEmissions({
+				now: now(),
+				reclaimMs: PENDING_RECLAIM_MS,
+				limit,
+			});
+			const dueFailures = deps.store.listDueFailedEmissions({
 				now: now(),
 				retryMs: FAILED_RETRY_MS,
 				giveUpMs: FAILED_GIVE_UP_MS,
 				limit,
 			});
-			for (const emission of due) {
+			for (const emission of [...stalePendings, ...dueFailures]) {
 				try {
-					const candidate = redetect(emission.deliveryId);
-					if (!candidate || candidate.dedupeKey !== emission.dedupeKey) continue;
-					summary.candidates += 1;
-					await processCandidate(candidate, emission.deliveryId, summary);
+					await retryEmission(emission, summary);
 				} catch (error) {
 					log(`ultrathink-review work-orders: retry error: ${oneLine(error)}`);
 				}

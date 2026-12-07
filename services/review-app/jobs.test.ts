@@ -127,6 +127,9 @@ function fixture() {
 		async getCollaboratorPermission() {
 			throw new Error("unused in ingestion tests");
 		},
+		async searchWorkOrderIssue() {
+			throw new Error("unused in ingestion tests");
+		},
 	};
 	const service = createIngestionService({
 		config: { mode: "shadow" },

@@ -111,6 +111,7 @@ function harness(
 		substrate?: "ok" | "ok-sse" | "refuse-duplicate" | "throw";
 		permission?: string | null;
 		permissionError?: boolean;
+		existingIssue?: { number: number; url: string } | null;
 		museBot?: boolean;
 		now?: number;
 	} = {},
@@ -193,6 +194,7 @@ function harness(
 			if (options.permissionError) throw new Error("github 502");
 			return options.permission ?? null;
 		},
+		searchWorkOrderIssue: async () => options.existingIssue ?? null,
 	} as unknown as GitHubClient;
 	const dir = mkdtempSync(join(tmpdir(), "review-work-orders-bot-"));
 	const pemPath = join(dir, "muse-bot-app.pem");
@@ -239,7 +241,8 @@ describe("parseWorkOrderMarker (host side of the marker contract)", () => {
 	});
 
 	test("the fallback body round-trips through the marker parser's JSON block", () => {
-		const body = fallbackIssueBody(VECTOR_ORDER);
+		const body = fallbackIssueBody(VECTOR_ORDER, "wo-test-order-id");
+		expect(body).toContain("<!-- muse:work-order-id wo-test-order-id -->");
 		const fenced = body.split("```json\n")[1]?.split("\n```")[0] ?? "";
 		expect(JSON.parse(fenced)).toEqual(VECTOR_ORDER);
 		expect(body).toContain("swcstudiospace/ultrathink PR #451");
@@ -346,6 +349,50 @@ describe("work-order service", () => {
 			expect(h.botMintCalls).toEqual([
 				{ installationId: 909, repositoryId: 42, role: "workOrder" },
 			]);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("the fallback adopts an existing issue for the same order instead of duplicating it", async () => {
+		const { store } = tempStore();
+		try {
+			record(store, markedCheckRun("d1", "created"));
+			const h = harness(store, {
+				substrate: "throw",
+				existingIssue: {
+					number: 55,
+					url: "https://github.com/swcstudiospace/ultrathink/issues/55",
+				},
+			});
+			const summary = await createWorkOrderService(h.deps).runOnce();
+			expect(summary).toMatchObject({ emitted: 1, failed: 0 });
+			expect(h.issueCalls).toHaveLength(0);
+			expect(store.getWorkOrderEmission(VECTOR_KEY)?.orderRef).toBe("swcstudiospace/ultrathink#55");
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a crashed emitter's pending claim is recovered by the retry pass", async () => {
+		const { store } = tempStore();
+		try {
+			record(store, markedCheckRun("d1", "created"));
+			// Simulate the crash: claimed, never resolved, delivery scanned.
+			const claimed = store.claimWorkOrderEmission({
+				dedupeKey: VECTOR_KEY,
+				deliveryId: "d1",
+				now: NOW,
+				pendingReclaimMs: 600_000,
+				failedRetryMs: 900_000,
+				failedGiveUpMs: 86_400_000,
+			});
+			expect(claimed).toBe(true);
+			store.recordWorkOrderScan("d1", NOW);
+			const h = harness(store, { now: NOW + 11 * 60_000 });
+			const summary = await createWorkOrderService(h.deps).runOnce();
+			expect(summary).toMatchObject({ candidates: 1, emitted: 1 });
+			expect(store.getWorkOrderEmission(VECTOR_KEY)?.transport).toBe("substrate");
 		} finally {
 			store.close();
 		}
@@ -613,6 +660,34 @@ describe("summons feed", () => {
 			const second = await createWorkOrderService(recovered.deps).runOnce();
 			expect(second).toMatchObject({ emitted: 1, refused: 0 });
 			expect(recovered.substrateCalls).toHaveLength(1);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a summons refused on retry closes the emission as refused, terminally", async () => {
+		const { store } = tempStore();
+		try {
+			store.upsertInstallation({
+				id: 7,
+				accountLogin: "swcstudiospace",
+				accountType: "Organization",
+				status: "active",
+				permissions: {},
+				now: NOW,
+			});
+			record(store, summonsDelivery("teammate"));
+			const flaky = harness(store, { permissionError: true });
+			await createWorkOrderService(flaky.deps).runOnce();
+			const refused = harness(store, { permission: null, now: NOW + 16 * 60_000 });
+			const second = await createWorkOrderService(refused.deps).runOnce();
+			expect(second).toMatchObject({ emitted: 0, refused: 1 });
+			const key = "swcstudiospace/ultrathink#451@" + "b".repeat(40) + ":summons:label";
+			expect(store.getWorkOrderEmission(key)?.transport).toBe("refused");
+			const third = await createWorkOrderService(
+				harness(store, { permission: "write", now: NOW + 32 * 60_000 }).deps,
+			).runOnce();
+			expect(third).toMatchObject({ emitted: 0, candidates: 0 });
 		} finally {
 			store.close();
 		}

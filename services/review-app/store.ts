@@ -316,6 +316,12 @@ export interface ReviewStore {
 		failedRetryMs: number;
 		failedGiveUpMs: number;
 	}): boolean;
+	/** `pending` emissions whose emitter crashed before resolving them (oldest first). */
+	listStalePendingEmissions(input: {
+		now: number;
+		reclaimMs: number;
+		limit: number;
+	}): WorkOrderEmission[];
 	/** Failed emissions due for a retry (oldest first), inside their give-up window. */
 	listDueFailedEmissions(input: {
 		now: number;
@@ -468,6 +474,13 @@ function createStore(db: Database): ReviewStore {
 		 FROM work_order_emissions
 		 WHERE transport = 'failed' AND updated_at <= ? AND created_at > ?
 		 ORDER BY updated_at ASC
+		 LIMIT ?`,
+	);
+	const selectStalePendingEmissions = db.query<WorkOrderEmissionRow, [number, number]>(
+		`SELECT dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at
+		 FROM work_order_emissions
+		 WHERE transport = 'pending' AND created_at <= ?
+		 ORDER BY created_at ASC
 		 LIMIT ?`,
 	);
 	const selectDeliveryPayload = db.query<{ payload: string }, [string]>(
@@ -749,6 +762,19 @@ function createStore(db: Database): ReviewStore {
 		listDueFailedEmissions(input) {
 			return selectDueFailedEmissions
 				.all(input.now - input.retryMs, input.now - input.giveUpMs, input.limit)
+				.map((row) => ({
+					dedupeKey: row.dedupe_key,
+					deliveryId: row.delivery_id,
+					transport: row.transport,
+					orderRef: row.order_ref,
+					detail: row.detail,
+					createdAt: row.created_at,
+					updatedAt: row.updated_at,
+				}));
+		},
+		listStalePendingEmissions(input) {
+			return selectStalePendingEmissions
+				.all(input.now - input.reclaimMs, input.limit)
 				.map((row) => ({
 					dedupeKey: row.dedupe_key,
 					deliveryId: row.delivery_id,

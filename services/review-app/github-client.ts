@@ -208,6 +208,17 @@ export interface GitHubClient {
 		input: { name: string; color: string; description?: string },
 		token: string,
 	): Promise<void>;
+	/**
+	 * Finds the fallback issue already carrying one work-order id (its body
+	 * marker), or null. The fallback's idempotency: a crashed emitter that
+	 * created the issue but died before recording it adopts the issue on
+	 * retry instead of opening a second one.
+	 */
+	searchWorkOrderIssue(
+		ownerRepo: string,
+		orderId: string,
+		token: string,
+	): Promise<{ number: number; url: string } | null>;
 	/** A user's effective collaborator permission on a repo (admin | write | read | none), or null when not a collaborator. */
 	getCollaboratorPermission(
 		ownerRepo: string,
@@ -789,6 +800,28 @@ export function createGitHubClient(
 					...(input.description !== undefined ? { description: input.description } : {}),
 				},
 			});
+		},
+		async searchWorkOrderIssue(ownerRepo, orderId, token) {
+			const query = `repo:${ownerRepo} "${orderId}"`;
+			const { value } = await request(
+				`${apiBaseUrl}/search/issues?q=${encodeURIComponent(query)}`,
+				token,
+			);
+			const record = asRecord(value);
+			const items = record && Array.isArray(record.items) ? record.items : [];
+			for (const item of items) {
+				const issue = asRecord(item);
+				if (
+					issue &&
+					typeof issue.number === "number" &&
+					typeof issue.html_url === "string" &&
+					typeof issue.body === "string" &&
+					issue.body.includes(orderId)
+				) {
+					return { number: issue.number, url: issue.html_url };
+				}
+			}
+			return null;
 		},
 		async getCollaboratorPermission(ownerRepo, username, token) {
 			const [owner, repo] = splitOwnerRepo(ownerRepo);
