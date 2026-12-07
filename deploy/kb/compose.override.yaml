@@ -88,7 +88,7 @@ services:
       - data:/data
       - /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
     # Lets the API reach an optional model shim on the host (runbook,
-    # section 3) as host.docker.internal. A host service bound to
+    # section 2) as host.docker.internal. A host service bound to
     # 127.0.0.1 only is not reachable through this name; the shim must
     # bind the Docker gateway address explicitly.
     extra_hosts:

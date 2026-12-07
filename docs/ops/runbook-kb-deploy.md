@@ -41,7 +41,7 @@ uses it:
 COMPOSE="docker compose -p ultrathink-kb --env-file /etc/ultrathink/kb-app.env -f kb/compose.yaml -f deploy/kb/compose.override.yaml"
 ```
 
-If a local muse adapter override exists (section 3), append its `-f` flag
+If a local muse adapter override exists (section 2), append its `-f` flag
 after the bundle override.
 
 ## 1. Prerequisites and stop conditions
@@ -50,7 +50,7 @@ after the bundle override.
    owner creates the record pointing at this host (the address the sibling
    vhosts listen on). Decide at the same time whether the record is
    Cloudflare-proxied: if proxied, set Cloudflare SSL to Full (strict).
-   Do not continue past section 7 until both checks pass:
+   Do not continue to section 6 until both checks pass:
 
    ```sh
    dig +short kb.swcstudio.space
