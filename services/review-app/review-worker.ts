@@ -29,7 +29,12 @@ if (import.meta.main) {
 	// A real review needs more than the one-step default: the model does not
 	// reach a terminal state within 1 step (verified against the Ember core's
 	// strict reply contract - under-budget runs fail closed to neutral).
-	const completerOptions = { model, cwd: scratchDir, timeoutMs: MODEL_TIMEOUT_MS, maxModelSteps: 25 } as const;
+	const completerOptions = {
+		model,
+		cwd: scratchDir,
+		timeoutMs: MODEL_TIMEOUT_MS,
+		maxModelSteps: 25,
+	} as const;
 	const server = createWorkerServer({
 		socketPath,
 		runReview: (input) =>
