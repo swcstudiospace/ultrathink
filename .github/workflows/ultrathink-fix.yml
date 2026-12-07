@@ -125,8 +125,11 @@ jobs:
             } >>"$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          # Canonicalize the PR number (leading zeros stripped) so the
+          # round commit subjects built from it and the budget counting
+          # in actions-fix agree on a single form.
           {
-            echo "pr_number=$PR_INPUT"
+            echo "pr_number=$((10#$PR_INPUT))"
             echo "base_sha=$base_sha"
             echo "head_sha=$head_sha"
             echo "head_ref=$head_ref"
@@ -189,7 +192,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: latest
+          bun-version: "1.4.0"
 
       # Dependencies install only in the trusted tool checkout. The target
       # workspace is never installed, so no PR-head lifecycle script can run.
@@ -297,7 +300,11 @@ jobs:
           # exactly; anything extra or missing aborts before staging.
           git -C "$ws" diff --name-only -z >"$RUNNER_TEMP/actual.nul"
           git -C "$ws" ls-files --others --exclude-standard -z >>"$RUNNER_TEMP/actual.nul"
-          if ! bun -e 'const fs=require("fs");const read=(p)=>new Set(fs.readFileSync(p).toString("utf8").split("\0").filter(Boolean));const want=read(process.argv[1]);const got=read(process.argv[2]);const extra=[...got].filter((x)=>!want.has(x));const missing=[...want].filter((x)=>!got.has(x));if(extra.length||missing.length){console.error("extra: "+JSON.stringify(extra)+" missing: "+JSON.stringify(missing));process.exit(1)}' "$changed_nul" "$RUNNER_TEMP/actual.nul"; then
+          # An evaluated file can be gitignored (a new test file under an
+          # ignored path): git then never lists it, so existence in the
+          # workspace also counts as present for the missing check. The
+          # extra check is unchanged, so nothing unlisted can slip in.
+          if ! bun -e 'const fs=require("fs");const read=(p)=>new Set(fs.readFileSync(p).toString("utf8").split("\0").filter(Boolean));const want=read(process.argv[1]);const got=read(process.argv[2]);const extra=[...got].filter((x)=>!want.has(x));const missing=[...want].filter((x)=>!got.has(x)&&!fs.existsSync(process.argv[3]+"/"+x));if(extra.length||missing.length){console.error("extra: "+JSON.stringify(extra)+" missing: "+JSON.stringify(missing));process.exit(1)}' "$changed_nul" "$RUNNER_TEMP/actual.nul" "$ws"; then
             {
               echo "## Fix round: HANDOFF (workspace changed beyond the evaluated files)"
               echo ""
@@ -308,7 +315,9 @@ jobs:
             exit 0
           fi
           # Stage exactly the evaluated files, pathspec as NUL data.
-          git -C "$ws" add --pathspec-from-file="$changed_nul" --pathspec-file-nul
+          # -f: an evaluated file may be gitignored; the evaluated list
+          # is authoritative for what this round stages.
+          git -C "$ws" add -f --pathspec-from-file="$changed_nul" --pathspec-file-nul
           git -C "$ws" diff --cached --name-only -z >"$RUNNER_TEMP/staged.nul"
           if ! bun -e 'const fs=require("fs");const read=(p)=>new Set(fs.readFileSync(p).toString("utf8").split("\0").filter(Boolean));const want=read(process.argv[1]);const got=read(process.argv[2]);const extra=[...got].filter((x)=>!want.has(x));const missing=[...want].filter((x)=>!got.has(x));if(extra.length||missing.length){console.error("extra: "+JSON.stringify(extra)+" missing: "+JSON.stringify(missing));process.exit(1)}' "$changed_nul" "$RUNNER_TEMP/staged.nul"; then
             {

@@ -194,7 +194,6 @@ function parseBudgetEnv(
  * budget, which fails closed. Exported for tests.
  */
 export function botRoundShas(logText: string, prNumber: number): string[] {
-	const subjectPrefix = `${BOT_COMMIT_SUBJECT_PREFIX}${prNumber} `;
 	const shas: string[] = [];
 	for (const line of logText.split("\n")) {
 		if (line === "") continue;
@@ -204,9 +203,13 @@ export function botRoundShas(logText: string, prNumber: number): string[] {
 			name === BOT_COMMIT_NAME &&
 			email === BOT_COMMIT_EMAIL &&
 			subject !== undefined &&
-			subject.startsWith(subjectPrefix)
+			subject.startsWith(BOT_COMMIT_SUBJECT_PREFIX)
 		) {
-			shas.push(sha);
+			// The PR number is parsed, not prefix-matched: a round pushed by
+			// a zero-padded dispatch carries "#007" in its subject, and it
+			// must still count against PR 7's budget.
+			const digits = /^(\d+) /.exec(subject.slice(BOT_COMMIT_SUBJECT_PREFIX.length));
+			if (digits && Number(digits[1]) === prNumber) shas.push(sha);
 		}
 	}
 	return shas;

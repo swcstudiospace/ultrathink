@@ -76,7 +76,7 @@ export function resolveMuseOAuthToken(
  * The API key from an explicit env mapping, or undefined when missing/empty.
  * Unlike the OAuth token there is deliberately no process.env fallback: an
  * ambient META_API_KEY must never silently reach a Muse child or override
- * the CLI-stored subscription login — the lane is materialized only by
+ * the CLI-stored subscription login; the lane is materialized only by
  * callers that pass the key through `opts.env` on purpose (the Actions BYO
  * channel). Trims whitespace; a blank key counts as absent.
  */
