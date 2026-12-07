@@ -41,7 +41,7 @@ re-implement the `ReviewResult` contract to be judged alike.
 
 The review child model is pinned through the existing `muse.model` knob,
 locked to `muse-spark-1.3-contributor` (Ember migration later, via the same
-knob - no code change at switch-over). The knob is the single place the model
+knob — no code change at switch-over). The knob is the single place the model
 is chosen; the gate never hard-codes a model string at the call site.
 
 Alternative considered: a dedicated review-model flag or per-call model
@@ -51,17 +51,17 @@ the gate model and complicates audit ("which model scored this 5/5?").
 ### 3. Vehicle now: installable GitHub App; auth fail-closed; verdicts as check runs
 
 The module ships now as an installable GitHub App (checks: write; pull
-requests: read; contents: read - least privilege). CI authenticates with the
+requests: read; contents: read — least privilege). CI authenticates with the
 subscription OAuth token stored in Actions secrets. Any auth failure (missing,
 empty, invalid, or expired token; missing permission) yields an explicit
-`failed` review that blocks the merge - never a silent pass, skipped review,
+`failed` review that blocks the merge — never a silent pass, skipped review,
 or synthesized score. Every terminal outcome is posted as a check run on the
 reviewed head SHA (score `s/5`, pass/fail vs the 5/5 bar, comment count, or the
 redacted failure error).
 
-Alternatives considered: (a) a GitHub Action only, with no App install -
+Alternatives considered: (a) a GitHub Action only, with no App install —
 rejected because check-run posting and least-privilege installs need the App
-identity; (b) fail-open on auth errors (merge anyway or skip the review) -
+identity; (b) fail-open on auth errors (merge anyway or skip the review) —
 rejected because an unauthenticated gate is no gate, and REQ-MR-04 makes
 fail-closed machine-checkable.
 

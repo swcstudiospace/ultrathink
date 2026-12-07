@@ -169,6 +169,7 @@ describe("the catalog over the real repository files", () => {
 				"ultrathink-hitl",
 				"ultrathink-cursor",
 				"poteto-autonomous",
+				"realm",
 			].sort(),
 		);
 	});

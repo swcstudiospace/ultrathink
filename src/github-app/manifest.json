@@ -12,7 +12,14 @@
 		"checks": "write",
 		"contents": "read",
 		"pull_requests": "read",
-		"metadata": "read"
+		"metadata": "read",
+		"actions": "write"
 	},
-	"default_events": ["pull_request", "pull_request_review", "check_suite"]
+	"default_events": [
+		"pull_request",
+		"pull_request_review",
+		"check_suite",
+		"check_run",
+		"issue_comment"
+	]
 }

@@ -6,13 +6,19 @@
  * "success" only for a score of 5 and "failure" otherwise, and its summary
  * embeds the score (`x/5`) and the finding count. `parseMuseScore` reads a
  * Muse review body back into a score with the same `d / 5` shape as Greptile's
- * `parseScore`; anything unparseable is null, never a guess.
+ * `parseScore`; anything unparseable is null, never a guess. A failing review
+ * with findings carries the Fix with Muse check-run action
+ * (MUSE_FIX_ACTION_ID): GitHub renders it as a button on the check, and
+ * clicking it delivers `check_run.requested_action` to the App webhook.
  */
 import { defaultRun } from "./run.ts";
 import { GREPTILE_MAX_SCORE, type ReviewResult, type Run } from "./types.ts";
 
 /** Check-run name for the Muse review verdict. */
 export const MUSE_CHECK_NAME = "Ultrathink Muse Review";
+
+/** Identifier of the Fix with Muse action offered on a failing check run. */
+export const MUSE_FIX_ACTION_ID = "fix-with-muse";
 
 const MUSE_SCORE_PATTERN = new RegExp(
 	String.raw`score\s*:?\s*(?:<[^>]*>\s*)*(\d+)\s*\/\s*${GREPTILE_MAX_SCORE}\b`,
@@ -53,6 +59,13 @@ export function postMuseCheck(input: {
 	repo: string;
 	headSha: string;
 	review: Pick<ReviewResult, "score" | "comments">;
+	/**
+	 * Session Lane escalation text (DESIGN §7): when the driver marks a work
+	 * order on this verdict, the text rides in the check output - the surface
+	 * the review host receives as check_run webhooks and turns into the
+	 * queued order. Absent for an ordinary verdict.
+	 */
+	workOrderText?: string;
 	timeoutMs?: number;
 }): { ok: true } | { ok: false; error: string } {
 	const run = input.run ?? defaultRun;
@@ -67,7 +80,22 @@ export function postMuseCheck(input: {
 		head_sha: input.headSha,
 		status: "completed",
 		conclusion,
-		output: { title, summary },
+		output: {
+			title,
+			summary,
+			...(input.workOrderText ? { text: input.workOrderText } : {}),
+		},
+		...(conclusion === "failure" && input.review.comments.length > 0
+			? {
+					actions: [
+						{
+							label: "Fix with Muse",
+							description: "Run the Muse fix loop on this PR",
+							identifier: MUSE_FIX_ACTION_ID,
+						},
+					],
+				}
+			: {}),
 	});
 	const result = run(
 		["gh", "api", `repos/${input.repo}/check-runs`, "--method", "POST", "--input", "-"],

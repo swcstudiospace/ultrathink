@@ -43,6 +43,7 @@ import {
 	usesLocalReviewer,
 	usesMuseReviewer,
 } from "./muse-review.ts";
+import { postMuseCheck } from "./muse-check.ts";
 import { runMuseFixLoop } from "./muse-fix-loop.ts";
 import type { MuseFixLoopOutcome } from "./muse-fix-loop.ts";
 import {
@@ -792,8 +793,8 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 		};
 	}
 	// Reviewer "muse" fixes in-process: after each non-passing review the Omp-backed
-	// fixer applies the findings, commits them, and the new head is re-reviewed, up to
-	// MUSE_FIX_LOOP_MAX_ROUNDS rounds. Every other reviewer keeps today's single review.
+	// fixer applies the findings, commits them, and the new head is re-reviewed, until
+	// the loop converges (no round cap). Every other reviewer keeps today's single review.
 	let loop: MuseFixLoopOutcome | undefined;
 	if (
 		usesMuseReviewer(deps.config) &&
@@ -933,6 +934,20 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 				next: "fix the phase record so it can be written, then run review again",
 			};
 	}
+	// REQ-MR-05: a terminal Muse verdict is published as a check run on the
+	// reviewed head. A failed post is reported in the result, never swallowed;
+	// the CI driver treats it as fatal, the local gate keeps its state record.
+	let checkPost: { ok: boolean; error?: string } | undefined;
+	if (usesMuseReviewer(deps.config) && !reusedRound) {
+		const posted = postMuseCheck({
+			run: deps.run,
+			cwd,
+			repo,
+			headSha: result.headSha ?? status.headSha,
+			review: result,
+		});
+		checkPost = posted.ok ? { ok: true } : { ok: false, error: posted.error };
+	}
 	let commented: boolean | undefined;
 	if (blockedReason && status.state === "OPEN" && !reusedRound && ship.phase !== "blocked") {
 		const body = stoppedComment({
@@ -972,6 +987,7 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 		maxRounds,
 		next,
 		...(commented === undefined ? {} : { commented }),
+		...(checkPost === undefined ? {} : { checkPost }),
 	};
 }
 

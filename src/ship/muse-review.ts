@@ -1,79 +1,62 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Muse review for ship's review step. A headless `muse exec` call reads the PR diff and returns a score and
- * comments. It reports the same ReviewResult as the Greptile and Claude reviews, so the merge gate
- * (reviewPasses) judges all alike; confidence is recorded and shown when the Ember transport answers,
- * never gating. The reviewer is chosen only by `ShipConfig.reviewer`; see usesMuseReviewer.
- *
- * Two transports, one gate. The default production path spawns `muse exec` through the caller's `Run`
- * (the same seam the fix loop and the workflow drive), so a fake `Run` proves the whole review with no
- * binary. When the caller injects a `MuseCompleter`, the shared Ember prompt/parser in
- * `src/review/muse-ember.ts` answers instead (advisory confidence, model, signal source).
- *
- * Unlike planning, the review gate fails closed without the subscription OAuth token in
- * `MUSE_OAUTH_TOKEN` (explicit `input.env` first, then `process.env`): CI has no CLI-stored
- * login to fall back to. The token rides the child env only (never argv, never the prompt,
- * never logs); error text runs through `redactSecrets` with the live token as an exact
- * secret, so the token never surfaces in failures.
+ * Muse review for ship's review step. A headless `muse exec` call reads the PR diff and returns a score and comments.
+ * It reports the same ReviewResult as the Greptile and Claude reviews, so the merge gate judges all three alike.
+ * The reviewer is chosen only by `ShipConfig.reviewer`; see usesMuseReviewer.
  */
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildKbPack } from "../review/kb-context.ts";
-import { MAX_EMBER_DIFF_BYTES, runEmberReview } from "../review/muse-ember.ts";
-import {
-	MUSE_OAUTH_TOKEN_ENV,
-	parseMuseJsonl,
-	resolveMuseOAuthToken,
-	type MuseCompleter,
-} from "../muse/complete.ts";
+import { MUSE_OAUTH_TOKEN_ENV, parseMuseJsonl, resolveMuseOAuthToken } from "../muse/complete.ts";
 import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
-import type { MuseEffort } from "../muse/types.ts";
 import { ROUTE_DEFAULT_MODELS } from "../route-defaults.ts";
 import { redactSecrets } from "../redact.ts";
 import {
 	baseBranch,
-	CLAUDE_REVIEW_TIMEOUT_MS,
 	claudeReviewPrompt,
 	fenceDiff,
+	MAX_DIFF_BYTES,
 	parseReview,
 } from "./claude-review.ts";
 import { defaultRun } from "./run.ts";
 import { GREPTILE_MAX_SCORE, type ReviewResult, type Run, type ShipConfig } from "./types.ts";
 
-export const MUSE_REVIEW_TIMEOUT_MS = CLAUDE_REVIEW_TIMEOUT_MS;
-export const MUSE_REVIEW_SIGNAL = "muse-ember";
-
-/**
- * Fixed model for the review child; the user's `muse.model` is for planning, not for this
- * gate. Same value as `MUSE_MODEL_DEFAULT` (`ROUTE_DEFAULT_MODELS.muse`); kept as a named
- * export for the fix loop, which pins the same model for its fixer children.
- */
+/** Fixed model for the review child; the user's `muse.model` is for planning, not for this gate. */
 export const MUSE_REVIEW_MODEL = ROUTE_DEFAULT_MODELS.muse;
 
-/** Re-export for tests/seams: the completer type the caller may inject. */
-export type { MuseCompleter };
+/**
+ * Model-step budget for the review child. With `--preset empty` and tools disabled
+ * a step is a pure generation turn, so this is only headroom for a stray extra turn
+ * before the verdict. Without the preset, large diffs died deterministically: the
+ * CLI's agent runtime spent every step exploring the repo (read tasks) and never
+ * emitted the verdict — "model did not reach a terminal state within 1 step(s)"
+ * at any small budget (reproduced on substrate PR #296's 72 KB diff, 2026-12-08;
+ * the same prompt completes at 1 step with the empty preset).
+ */
+export const MUSE_REVIEW_MAX_MODEL_STEPS = 3;
+
+/** A diff review can take minutes; the merge wait budget (`waitMs`) is for polling, not for this call. */
+export const MUSE_REVIEW_TIMEOUT_MS = 600_000;
 
 /**
- * One line of a failure message, secrets redacted, at most 200 chars. `exactSecrets`
- * (the live OAuth token) is masked first via `redactSecrets`, so a child that echoes the
- * token never surfaces it in the failure.
+ * One line of a failure message, secrets redacted, at most 200 chars. Keeps the
+ * TAIL: the muse CLI prints its fatal reason last ("run ended with Failed: ..."),
+ * after ~190 chars of workspace warnings that otherwise eat the whole budget and
+ * misread as the cause (the 2026-12-08 "workspace untrusted" misdiagnosis).
  */
 function shortError(text: string, ...exactSecrets: string[]): string {
 	const line = redactSecrets(text, ...exactSecrets)
 		.replace(/\s+/g, " ")
 		.trim();
-	return line.slice(0, 200) || "unknown error";
+	if (!line) return "unknown error";
+	return line.length <= 200 ? line : `…${line.slice(-199)}`;
 }
 
 /**
- * Reviews the PR's diff with Muse. Status is "completed" with a score and comments (plus advisory
- * confidence, model and signal source on the Ember transport), or "failed" with a short error. A
- * score of 5 requires no comments and a lower score requires at least one, so the score always
- * matches the findings. Without the subscription OAuth token the review fails closed before any
- * child runs.
+ * Reviews the PR's diff with Muse. Status is "completed" with a score and comments, or "failed" with a short error.
+ * A score of 5 requires no comments and a lower score requires at least one, so the score always matches the findings.
  */
 export async function reviewWithMuse(input: {
 	run?: Run;
@@ -92,23 +75,10 @@ export async function reviewWithMuse(input: {
 	 */
 	env?: Record<string, string | undefined>;
 	now?: () => number;
-	/**
-	 * Transport seam: when injected, the shared Ember prompt/parser answers through it
-	 * (tests inject a fake; no binary is run). When absent, `muse exec` is spawned
-	 * through `run`, so the same fake-`Run` harness proves the review end to end.
-	 */
-	completer?: MuseCompleter;
-	/**
-	 * BYO user config (phase 177 `muse` keys) for the injected-completer path: the
-	 * user's own model/effort selection. Empty/undefined inherits the CLI session
-	 * default. Ignored by the `run` transport, which pins `MUSE_REVIEW_MODEL`.
-	 */
-	model?: string;
-	reasoningEffort?: MuseEffort;
 }): Promise<ReviewResult> {
 	const run = input.run ?? defaultRun;
 	// Fail closed: CI/headless review has no CLI login to fall back to, so no
-	// subscription OAuth token means no review at all, before any child runs.
+	// subscription OAuth token means no review spawn at all.
 	const token = resolveMuseOAuthToken(input.env);
 	const failed = (error: string): ReviewResult => ({
 		source: "cli",
@@ -121,7 +91,7 @@ export async function reviewWithMuse(input: {
 	});
 	if (!token) {
 		return failed(
-			`muse auth missing: set ${MUSE_OAUTH_TOKEN_ENV} with the subscription OAuth token for headless review`,
+			`muse auth missing: set ${MUSE_OAUTH_TOKEN_ENV} with the subscription OAuth token for headless \`muse exec\``,
 		);
 	}
 	const view = run(
@@ -144,40 +114,14 @@ export async function reviewWithMuse(input: {
 	if (diff.exitCode !== 0) return failed(`git diff failed: ${diff.stderr}`);
 	if (!diff.stdout.trim()) return failed("git diff returned an empty diff");
 	const diffBytes = Buffer.byteLength(diff.stdout);
-	if (diffBytes > MAX_EMBER_DIFF_BYTES) {
-		return failed(`diff is ${diffBytes} bytes, over ${MAX_EMBER_DIFF_BYTES}`);
+	if (diffBytes > MAX_DIFF_BYTES) {
+		return failed(`diff is ${diffBytes} bytes, over ${MAX_DIFF_BYTES}`);
 	}
-	if (input.completer) {
-		try {
-			// Review-time KB pack (ADR-0027): bounded untrusted evidence queried
-			// once at review start. A no-pack degrades to the diff-only review;
-			// presence or absence never changes scoring or pass/fail.
-			const pack = await buildKbPack(diff.stdout, { cwd: input.cwd, env: input.env });
-			const output = await runEmberReview({
-				diff: diff.stdout,
-				repo: input.repo,
-				base,
-				headSha: input.headSha,
-				kb: pack.pack ?? undefined,
-				completer: input.completer,
-			});
-			return {
-				source: "cli",
-				status: "completed",
-				score: output.score,
-				confidence: output.confidence,
-				model: output.model,
-				signalSource: MUSE_REVIEW_SIGNAL,
-				comments: output.comments.map((body) => ({ body })),
-				headSha: input.headSha,
-				at: (input.now ?? Date.now)(),
-			};
-		} catch (error) {
-			return failed(error instanceof Error ? error.message : String(error));
-		}
-	}
-	// Isolated child: tools off and one model step, so the review is a plain completion. ULTRATHINK_CHILD marks
-	// it so hooks do not recurse. `muse exec` reads the prompt from a file (no stdin prompt), hence the temp dir.
+	// Isolated child: `--preset empty` plus tools off makes the review a plain
+	// completion over the fenced diff — without the preset the CLI's agent runtime
+	// explores the workspace with read tasks and a large diff never reaches a
+	// verdict inside the step budget. ULTRATHINK_CHILD marks it so hooks do not
+	// recurse. `muse exec` reads the prompt from a file (no stdin prompt), hence the temp dir.
 	const nonce = randomBytes(16).toString("hex");
 	const dir = mkdtempSync(join(tmpdir(), "ultrathink-muse-review-"));
 	const promptFile = join(dir, "prompt.txt");
@@ -202,11 +146,13 @@ export async function reviewWithMuse(input: {
 				"muse",
 				"exec",
 				"--json",
+				"--preset",
+				"empty",
 				"--disable-shell",
 				"--disable-write",
 				"--disable-web-tools",
 				"--max-model-steps",
-				"1",
+				String(MUSE_REVIEW_MAX_MODEL_STEPS),
 				"--model",
 				MUSE_REVIEW_MODEL,
 				"--reasoning-effort",
@@ -246,7 +192,7 @@ export async function reviewWithMuse(input: {
 	};
 }
 
-/** The config's `reviewer` key alone decides the review step: only "muse" uses reviewWithMuse (see cli.ts stepReview for the other reviewers). */
+/** True only for `reviewer: "muse"`. */
 export function usesMuseReviewer(config: Pick<ShipConfig, "reviewer">): boolean {
 	return config.reviewer === "muse";
 }

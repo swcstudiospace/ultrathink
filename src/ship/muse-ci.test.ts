@@ -1,0 +1,449 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import type { Github } from "./github.ts";
+import { runMuseCiReview } from "./muse-ci.ts";
+import { museBotAuthor } from "./muse-bot.ts";
+import type { postMuseCheck } from "./muse-check.ts";
+import { MUSE_VERDICT_MARKER, type upsertVerdictComment } from "./muse-verdict-comment.ts";
+import { parseWorkOrderMarker } from "./muse-work-order.ts";
+import { DEFAULT_SHIP_CONFIG, type PrStatus, type ReviewResult, type Run } from "./types.ts";
+
+const SHA_A = "a".repeat(40);
+const SHA_B = "b".repeat(40);
+
+function result(over: Partial<ReviewResult>): ReviewResult {
+	return {
+		source: "cli",
+		status: "completed",
+		score: 5,
+		comments: [],
+		headSha: SHA_A,
+		at: 1_000,
+		...over,
+	};
+}
+
+function status(over: Partial<PrStatus> = {}): PrStatus {
+	return {
+		state: "OPEN",
+		headSha: SHA_A,
+		mergeable: "MERGEABLE",
+		checks: "passing",
+		url: "u",
+		...over,
+	};
+}
+
+/** Scripted run for the fix path: muse exec ok, a dirty tree, each commit lands on a fresh sha, push ok. */
+function fixRun(): { run: Run; calls: string[][] } {
+	const calls: string[][] = [];
+	let commits = 0;
+	const run: Run = (argv) => {
+		calls.push(argv);
+		if (argv[0] === "git" && argv[1] === "status")
+			return { exitCode: 0, stdout: " M f.ts\n", stderr: "" };
+		if (argv[0] === "git" && argv[1] === "rev-parse") {
+			commits++;
+			return { exitCode: 0, stdout: `${String(commits).padStart(40, "c")}\n`, stderr: "" };
+		}
+		return { exitCode: 0, stdout: "", stderr: "" };
+	};
+	return { run, calls };
+}
+
+function harness(over: {
+	reviews: ((headSha: string) => ReviewResult)[];
+	statuses?: PrStatus[];
+	postOk?: boolean;
+	armResult?: { ok: true; merged: boolean } | { ok: false; error: string };
+	failedChecks?: string[];
+	nowFn?: () => number;
+}) {
+	const statuses = over.statuses ?? [status()];
+	let statusCalls = 0;
+	const github = {
+		prStatus: () => statuses[Math.min(statusCalls++, statuses.length - 1)],
+	} as unknown as Github;
+	let reviewCalls = 0;
+	const review = async (headSha: string) =>
+		over.reviews[Math.min(reviewCalls++, over.reviews.length - 1)]?.(headSha) as ReviewResult;
+	const posted: { headSha: string; score: number | null }[] = [];
+	const postCheck = ((input: { headSha: string; review: ReviewResult }) => {
+		posted.push({ headSha: input.headSha, score: input.review.score });
+		return over.postOk === false
+			? { ok: false as const, error: "gh api down" }
+			: { ok: true as const };
+	}) as unknown as typeof postMuseCheck;
+	const verdicts: { prNumber: number; body: string }[] = [];
+	const postVerdict = ((input: { prNumber: number; body: string }) => {
+		verdicts.push({ prNumber: input.prNumber, body: input.body });
+		return { ok: true as const, action: "created" as const, id: 1 };
+	}) as unknown as typeof upsertVerdictComment;
+	const armed: number[] = [];
+	const armAutoMerge = (input: { prNumber: number }) => {
+		armed.push(input.prNumber);
+		return over.armResult ?? { ok: true as const, merged: false };
+	};
+	const sleepMs = () => Promise.resolve();
+	const failedChecks = () => over.failedChecks ?? [];
+	const now = over.nowFn ?? Date.now;
+	return {
+		github,
+		review,
+		postCheck,
+		postVerdict,
+		armAutoMerge,
+		posted,
+		armed,
+		verdicts,
+		sleepMs,
+		failedChecks,
+		now,
+	};
+}
+
+const base = {
+	cwd: "/repo",
+	repo: "acme/app",
+	prNumber: 7,
+	headRef: "feat/x",
+	config: DEFAULT_SHIP_CONFIG,
+};
+const pass = (headSha: string) => result({ score: 5, comments: [], headSha });
+
+describe("runMuseCiReview", () => {
+	test("a first-round 5/5 posts the verdict and arms auto-merge", async () => {
+		const h = harness({ reviews: [pass] });
+		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+		expect(out.status).toBe("armed");
+		expect(h.posted).toEqual([{ headSha: SHA_A, score: 5 }]);
+		expect(h.armed).toEqual([7]);
+	});
+
+	test("an already-merged arm reports merged", async () => {
+		const h = harness({ reviews: [pass], armResult: { ok: true, merged: true } });
+		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+		expect(out.status).toBe("merged");
+	});
+
+	test("a failing round is fixed, pushed and re-reviewed to a pass", async () => {
+		const { run, calls } = fixRun();
+		const fixedSha = String(1).padStart(40, "c");
+		const h = harness({
+			reviews: [
+				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
+				(headSha) => result({ score: 5, comments: [], headSha }),
+			],
+			statuses: [status(), status({ headSha: fixedSha })],
+		});
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("armed");
+		expect(out.rounds).toHaveLength(2);
+		expect(
+			calls.some((argv) => argv[0] === "git" && argv[1] === "push" && argv[3] === "HEAD:feat/x"),
+		).toBe(true);
+		expect(h.posted).toEqual([{ headSha: fixedSha, score: 5 }]);
+	});
+
+	test("a failed review (auth) still posts its verdict and never arms", async () => {
+		const h = harness({
+			reviews: [
+				() => result({ status: "failed", score: null, error: "MUSE_OAUTH_TOKEN is not set" }),
+			],
+		});
+		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+		expect(out.status).toBe("failed");
+		if (out.status === "failed") expect(out.reason).toContain("MUSE_OAUTH_TOKEN");
+		expect(h.posted).toEqual([{ headSha: SHA_A, score: null }]);
+		expect(h.armed).toEqual([]);
+	});
+
+	test("an unpostable verdict blocks everything (REQ-MR-05)", async () => {
+		const h = harness({ reviews: [pass], postOk: false });
+		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+		expect(out.status).toBe("failed");
+		if (out.status === "failed")
+			expect(out.reason).toContain("verdict check run could not be posted");
+		expect(h.armed).toEqual([]);
+	});
+
+	test("passing review with failing CI is blocked, never armed", async () => {
+		const h = harness({
+			reviews: [pass],
+			statuses: [status(), status({ checks: "failing" })],
+		});
+		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+		expect(out.status).toBe("blocked");
+		if (out.status === "blocked") expect(out.reason).toContain("CI checks failing");
+		expect(h.armed).toEqual([]);
+	});
+
+	test("passing review waits for pending CI to conclude green, then arms", async () => {
+		const h = harness({
+			reviews: [pass],
+			statuses: [status(), status({ checks: "pending" }), status({ checks: "pending" }), status()],
+		});
+		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+		expect(out.status).toBe("armed");
+		if (out.status === "armed")
+			expect(out.reason).toContain("CI checks green (verified by the driver)");
+		expect(h.armed).toEqual([7]);
+	});
+
+	test("passing review with CI turning red while waiting is held, naming the failed checks", async () => {
+		const h = harness({
+			reviews: [pass],
+			statuses: [status(), status({ checks: "pending" }), status({ checks: "failing" })],
+			failedChecks: ["build-test"],
+		});
+		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+		expect(out.status).toBe("blocked");
+		if (out.status === "blocked") {
+			expect(out.reason).toContain("CI checks failing");
+			expect(out.reason).toContain("build-test");
+		}
+		expect(h.armed).toEqual([]);
+		expect(h.verdicts[0]?.body).toContain("build-test");
+	});
+
+	test("passing review with CI still pending at the wait budget is held, never armed", async () => {
+		let t = 0;
+		const h = harness({
+			reviews: [pass],
+			statuses: [status(), status({ checks: "pending" })],
+			nowFn: () => (t += 3_600_001),
+		});
+		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+		expect(out.status).toBe("blocked");
+		if (out.status === "blocked") expect(out.reason).toContain("still pending");
+		expect(h.armed).toEqual([]);
+	});
+
+	test("a head that moves while waiting for CI is held, never armed", async () => {
+		const h = harness({
+			reviews: [pass],
+			statuses: [status(), status({ checks: "pending" }), status({ headSha: SHA_B })],
+		});
+		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+		expect(out.status).toBe("blocked");
+		if (out.status === "blocked") expect(out.reason).toContain("head moved");
+		expect(h.armed).toEqual([]);
+	});
+
+	test("a PR with no CI checks at all arms after the registration grace", async () => {
+		let t = 0;
+		const h = harness({
+			reviews: [pass],
+			statuses: [status(), status({ checks: "none" }), status({ checks: "none" })],
+			nowFn: () => (t += 61_000),
+		});
+		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+		expect(out.status).toBe("armed");
+		if (out.status === "armed") expect(out.reason).toContain("no CI checks reported");
+		expect(h.armed).toEqual([7]);
+	});
+
+	test("the uncapped fix loop runs past 10 rounds and stops at convergence, never arming", async () => {
+		const { run: baseRun } = fixRun();
+		let commits = 0;
+		const run: Run = (argv) => {
+			if (argv[0] === "git" && argv[1] === "rev-parse") commits++;
+			if (argv[0] === "git" && argv[1] === "status" && commits >= 12)
+				return { exitCode: 0, stdout: "", stderr: "" };
+			return baseRun(argv);
+		};
+		const fail = (headSha: string) => result({ score: 2, comments: [{ body: "wrong" }], headSha });
+		const h = harness({ reviews: [fail], statuses: [status(), status({ headSha: SHA_B })] });
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("blocked");
+		// No round cap: 12 productive fix rounds ran; the loop stopped when the
+		// fixer had nothing left to commit (initial review + 12 re-reviews).
+		expect(out.rounds).toHaveLength(13);
+		expect(h.armed).toEqual([]);
+	});
+
+	test("a passing review posts the living verdict comment", async () => {
+		const h = harness({ reviews: [pass] });
+		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+		expect(out.status).toBe("armed");
+		expect(h.verdicts).toHaveLength(1);
+		expect(h.verdicts[0]?.body).toContain(MUSE_VERDICT_MARKER);
+		expect(h.verdicts[0]?.body).toContain("**Score:** 5/5");
+		expect(h.verdicts[0]?.body).toContain("auto-merge is armed");
+	});
+
+	test("a fix loop that stops without passing states the stop in the verdict comment", async () => {
+		const cleanRun: Run = () => ({ exitCode: 0, stdout: "", stderr: "" });
+		const fail = (headSha: string) => result({ score: 2, comments: [{ body: "wrong" }], headSha });
+		const h = harness({ reviews: [fail] });
+		const out = await runMuseCiReview({ ...base, run: cleanRun, ...h });
+		expect(out.status).toBe("blocked");
+		expect(h.verdicts).toHaveLength(1);
+		expect(h.verdicts[0]?.body).toContain("**Score:** 2/5");
+		expect(h.verdicts[0]?.body).toContain("**Fix loop:** stopped");
+	});
+
+	test("with a Bot identity, fix commits are authored as the Bot and git carries its token", async () => {
+		const { run: inner, calls } = fixRun();
+		const envSeen: (Record<string, string> | undefined)[] = [];
+		const run: Run = (argv, opts) => {
+			envSeen.push(opts?.env);
+			return inner(argv, opts);
+		};
+		const fixedSha = String(1).padStart(40, "c");
+		const h = harness({
+			reviews: [
+				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
+				(headSha) => result({ score: 5, comments: [], headSha }),
+			],
+			statuses: [status(), status({ headSha: fixedSha })],
+		});
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			...h,
+			bot: { token: "installation-token-fixture", author: museBotAuthor("6102545") },
+		});
+		expect(out.status).toBe("armed");
+		expect(calls.some((argv) => argv.includes("user.name=muse-code-review[bot]"))).toBe(true);
+		expect(
+			calls.some((argv) =>
+				argv.includes("user.email=6102545+muse-code-review[bot]@users.noreply.github.com"),
+			),
+		).toBe(true);
+		// The push went through the Bot-wrapped run: its env carried the token
+		// for the credential helper, and the token never appears in any argv.
+		const pushIndex = calls.findIndex((argv) => argv[0] === "git" && argv[1] === "push");
+		expect(pushIndex).toBeGreaterThanOrEqual(0);
+		expect(envSeen[pushIndex]?.MUSE_BOT_TOKEN).toBe("installation-token-fixture");
+		expect(calls.flat().join(" ")).not.toContain("installation-token-fixture");
+	});
+});
+
+describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
+	interface CapturedCheck {
+		headSha: string;
+		review: ReviewResult;
+		workOrderText?: string;
+	}
+
+	function escalationHarness(over: { reviews: ((headSha: string) => ReviewResult)[]; run: Run }) {
+		const github = { prStatus: () => status() } as unknown as Github;
+		let reviewCalls = 0;
+		const review = async (headSha: string) =>
+			over.reviews[Math.min(reviewCalls++, over.reviews.length - 1)]?.(headSha) as ReviewResult;
+		const checks: CapturedCheck[] = [];
+		const postCheck = ((input: CapturedCheck) => {
+			checks.push(input);
+			return { ok: true as const };
+		}) as unknown as typeof postMuseCheck;
+		const postVerdict = (() => ({
+			ok: true as const,
+			action: "created" as const,
+			id: 1,
+		})) as unknown as typeof upsertVerdictComment;
+		const armAutoMerge = () => ({ ok: true as const, merged: false });
+		return { github, review, postCheck, postVerdict, armAutoMerge, checks, run: over.run };
+	}
+
+	/** A run where the fixer child succeeds but the tree stays clean (nothing to commit). */
+	function cleanTreeRun(files: string[] = []): Run {
+		return (argv) => {
+			if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/files")) {
+				return { exitCode: 0, stdout: files.join("\n"), stderr: "" };
+			}
+			if (argv[0] === "git" && argv[1] === "status") {
+				return { exitCode: 0, stdout: "", stderr: "" };
+			}
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+	}
+
+	const failing = (headSha: string) =>
+		result({ score: 3, comments: [{ body: "bad thing" }], headSha });
+
+	test("a passing review marks no work order", async () => {
+		const h = escalationHarness({ reviews: [pass], run: cleanTreeRun() });
+		const out = await runMuseCiReview({ ...base, ...h });
+		expect(out.status).toBe("armed");
+		expect(h.checks).toHaveLength(1);
+		expect(h.checks[0]?.workOrderText).toBeUndefined();
+	});
+
+	test("a sub-5/5 review with no findings marks a converge_stop order", async () => {
+		const h = escalationHarness({
+			reviews: [(headSha) => result({ score: 3, comments: [], headSha })],
+			run: cleanTreeRun(),
+		});
+		await runMuseCiReview({ ...base, ...h });
+		const order = parseWorkOrderMarker(h.checks[0]?.workOrderText ?? "");
+		expect(order?.trigger.kind).toBe("converge_stop");
+		expect(order?.repo).toBe("acme/app");
+		expect(order?.ref).toEqual({ kind: "pull_request", number: 7 });
+		expect(order?.requester).toBe("system");
+	});
+
+	test("a loop the fixer cannot move marks a converge_stop order", async () => {
+		const h = escalationHarness({ reviews: [failing], run: cleanTreeRun() });
+		await runMuseCiReview({ ...base, ...h });
+		const order = parseWorkOrderMarker(h.checks[0]?.workOrderText ?? "");
+		expect(order?.trigger.kind).toBe("converge_stop");
+		expect(order?.task).toContain("3/5");
+	});
+
+	test("a workflow-file PR skips the fix loop and marks a workflow_files order", async () => {
+		let reviewsSeen = 0;
+		const h = escalationHarness({
+			reviews: [
+				(headSha) => {
+					reviewsSeen++;
+					return failing(headSha);
+				},
+			],
+			run: cleanTreeRun(["src/a.ts", ".github/workflows/ci.yml"]),
+		});
+		await runMuseCiReview({ ...base, ...h });
+		// The loop never re-reviews: the one review is the verdict the order carries.
+		expect(reviewsSeen).toBe(1);
+		const order = parseWorkOrderMarker(h.checks[0]?.workOrderText ?? "");
+		expect(order?.trigger.kind).toBe("workflow_files");
+		expect(order?.trigger.evidence).toEqual({ files: [".github/workflows/ci.yml"] });
+	});
+
+	test("the same finding surviving two fix rounds marks a cycling order", async () => {
+		let statusCalls = 0;
+		let commits = 0;
+		const run: Run = (argv) => {
+			if (argv[0] === "git" && argv[1] === "status") {
+				statusCalls++;
+				// Three productive fix rounds, then the fixer has nothing left.
+				return { exitCode: 0, stdout: statusCalls <= 3 ? " M f.ts\n" : "", stderr: "" };
+			}
+			if (argv[0] === "git" && argv[1] === "rev-parse") {
+				commits++;
+				return { exitCode: 0, stdout: `${String(commits).padStart(40, "c")}\n`, stderr: "" };
+			}
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const h = escalationHarness({ reviews: [failing], run });
+		await runMuseCiReview({ ...base, ...h });
+		const order = parseWorkOrderMarker(h.checks[0]?.workOrderText ?? "");
+		expect(order?.trigger.kind).toBe("cycling");
+		expect(order?.trigger.evidence).toMatchObject({ rounds: 4 });
+	});
+
+	test("a file-listing failure fails open: the loop runs, no workflow order", async () => {
+		const run: Run = (argv) => {
+			if (argv[0] === "gh") return { exitCode: 1, stdout: "", stderr: "api down" };
+			if (argv[0] === "git" && argv[1] === "status") {
+				return { exitCode: 0, stdout: "", stderr: "" };
+			}
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const h = escalationHarness({ reviews: [failing], run });
+		await runMuseCiReview({ ...base, ...h });
+		const order = parseWorkOrderMarker(h.checks[0]?.workOrderText ?? "");
+		expect(order?.trigger.kind).toBe("converge_stop");
+	});
+});

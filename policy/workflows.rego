@@ -13,6 +13,8 @@ allowed_write_grants := {
 	{"file": ".github/workflows/security-scan.yml", "job": "semgrep", "scope": "security-events", "reason": "upload Semgrep SARIF results"},
 	{"file": ".github/workflows/ultrathink-fix.yml", "job": "fix", "scope": "contents", "reason": "expected-head lease push of same-repo fix commits from the trusted default-branch manual workflow, never forks (owner-approved program)"},
 	{"file": ".github/workflows/muse-review.yml", "job": "muse-review", "scope": "checks", "reason": "publish the Ultrathink Muse Review check run (owner-approved 2026-12-06)"},
+	{"file": ".github/workflows/muse-review.yml", "job": "muse-review", "scope": "contents", "reason": "push Muse fix-loop commits to the PR branch"},
+	{"file": ".github/workflows/muse-review.yml", "job": "muse-review", "scope": "pull-requests", "reason": "arm GitHub auto-merge on a passing review gate"},
 }
 
 # W-R1: every `uses` ref is pinned to a full 40-hex commit SHA. Local ./ refs are rejected.
