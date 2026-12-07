@@ -654,6 +654,31 @@ describe("museComplete auth (META_API_KEY fallback lane)", () => {
 		expect(got.apiKey).toBeNull();
 	});
 
+	test("an ambient process.env API key never reaches the child", async () => {
+		const savedKey = process.env[MUSE_API_KEY_ENV];
+		process.env[MUSE_API_KEY_ENV] = "meta-api-key-ambient";
+		try {
+			const { bin, seenPath } = credentialProbeBin();
+			const savedToken = process.env[MUSE_OAUTH_TOKEN_ENV];
+			delete process.env[MUSE_OAUTH_TOKEN_ENV];
+			try {
+				await museComplete("SYS", "USER", { bin });
+			} finally {
+				if (savedToken === undefined) delete process.env[MUSE_OAUTH_TOKEN_ENV];
+				else process.env[MUSE_OAUTH_TOKEN_ENV] = savedToken;
+			}
+			const got = (await Bun.file(seenPath).json()) as {
+				token: string | null;
+				apiKey: string | null;
+			};
+			expect(got.apiKey).toBeNull();
+			expect(got.token).toBeNull();
+		} finally {
+			if (savedKey === undefined) delete process.env[MUSE_API_KEY_ENV];
+			else process.env[MUSE_API_KEY_ENV] = savedKey;
+		}
+	});
+
 	test("no configured credential spawns with neither var", async () => {
 		const got = await probe({});
 		expect(got.token).toBeNull();

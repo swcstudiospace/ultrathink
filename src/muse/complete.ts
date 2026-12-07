@@ -73,21 +73,19 @@ export function resolveMuseOAuthToken(
 }
 
 /**
- * The live API key, or undefined when missing/empty. Mirrors {@link museOAuthToken}:
- * trims whitespace and reads only the given env mapping, so the key reaches a child
- * solely through this explicit channel — never by parent-env inheritance, which the
- * child-env allowlist drops by design.
+ * The API key from an explicit env mapping, or undefined when missing/empty.
+ * Unlike the OAuth token there is deliberately no process.env fallback: an
+ * ambient META_API_KEY must never silently reach a Muse child or override
+ * the CLI-stored subscription login — the lane is materialized only by
+ * callers that pass the key through `opts.env` on purpose (the Actions BYO
+ * channel). Trims whitespace; a blank key counts as absent.
  */
-function museApiKey(env: Record<string, string | undefined> = process.env): string | undefined {
-	const raw = env[MUSE_API_KEY_ENV];
+function resolveMuseApiKey(optsEnv?: Record<string, string | undefined>): string | undefined {
+	if (!optsEnv) return undefined;
+	const raw = optsEnv[MUSE_API_KEY_ENV];
 	if (typeof raw !== "string") return undefined;
 	const key = raw.trim();
 	return key ? key : undefined;
-}
-
-/** Resolves the API key for one completion: explicit `opts.env` first, then `process.env`. */
-function resolveMuseApiKey(optsEnv?: Record<string, string | undefined>): string | undefined {
-	return museApiKey(optsEnv ?? process.env) ?? (optsEnv ? museApiKey() : undefined);
 }
 
 /** The only parent variables a Muse child may inherit. Everything else is dropped, credentials first. */
@@ -236,7 +234,8 @@ export async function museComplete(
 	// (CI Actions secret) answers.
 	const token = resolveMuseOAuthToken(opts.env);
 	// The API key is the fallback credential only: wherever a subscription
-	// OAuth token is configured it stays the child's sole credential.
+	// OAuth token is configured it stays the child's sole credential, and it
+	// is read solely from the explicit opts.env (no ambient inheritance).
 	const apiKey = token ? undefined : resolveMuseApiKey(opts.env);
 	const bin = opts.bin?.trim() || "muse";
 	const env = buildMuseChildEnv(opts.env ?? process.env);
