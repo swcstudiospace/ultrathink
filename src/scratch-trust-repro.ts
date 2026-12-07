@@ -6,5 +6,6 @@
  */
 export function clampPort(value: number): number {
 	if (value < 0) return 0;
+	if (value > 65535) return 65535;
 	return value;
 }
