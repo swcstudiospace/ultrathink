@@ -17,6 +17,18 @@
  * not the default, because its Contributor terms let Meta use prompts and
  * completions for training; the primary route carries no such term.
  *
+ * Correction (2026-12-08, owner probe): the two routes are NOT two
+ * subscription pools. A fresh device-code login probed on the VPS reports
+ * the same "Muse Code Max Usage" tier and the same Code-pool weekly
+ * allowance as the host login - the CLI always draws the Code
+ * subscription's pool, whichever enrolled credential it carries, and the
+ * Muse app (Power) allowance is spendable only inside Muse app sessions,
+ * never through a CLI-carried token. The backup route's value is
+ * credential independence (a second, separately revocable login drawing
+ * the same pool), not access to the Power allowance. The route name
+ * `muse-app-subscription` is retained for ledger continuity; read it as
+ * "the app-enrolled login".
+ *
  * Fallback discipline. Only availability failures fall back: the bridge's
  * taxonomy (rate_limited / subscription_exhausted -> `credits`, timeout ->
  * `timeout`, cli_error -> `upstream`) mapped onto the UT-9 ledger's closed
