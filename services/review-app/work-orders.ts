@@ -16,11 +16,21 @@
  *      carrying the order as a fenced JSON block.
  *
  * A `muse: wonder` label applied to a PR is the second feed: a summons from
- * an OWNER / MEMBER / COLLABORATOR (the shipped /fix-with-Muse rule,
- * checked against the API) opens the same order shape. The `@muse` comment
- * summons is NOT receivable here - the App does not subscribe to
- * `issue_comment` (changing that is an owner action in the App's GitHub
- * settings), and §7.4's drainer discovery already backstops it.
+ * an OWNER / MEMBER / COLLABORATOR (the shipped /fix-with-Muse rule)
+ * opens the same order shape. The check is the applier's effective repo
+ * permission (admin | write | maintain | triage) or the repo owner's own
+ * login. One narrowing is recorded honestly: org membership ALONE is not
+ * checkable - neither App holds the members permission, and the permission
+ * endpoint answers `read` for any GitHub user on a public repo, so a plain
+ * MEMBER whose only grant is org-base read is refused (members with team
+ * grants hold write and pass). The `@muse` comment summons is NOT
+ * receivable here - the App does not subscribe to `issue_comment` (changing
+ * that is an owner action in the App's GitHub settings), and §7.4's drainer
+ * discovery already backstops it.
+ *
+ * Enablement is a watermark, not a replay: the first tick baselines every
+ * delivery received before it as scanned-without-emitting, so turning this
+ * service on never re-fires historical labels or checks as fresh orders.
  *
  * Discipline: emission fails OPEN. Nothing in this service may throw into
  * the control plane's loops, fail a review, or block a merge - the worst
@@ -158,11 +168,14 @@ function oneLine(error: unknown): string {
 	return text.replace(/\s+/g, " ").trim().slice(0, 200) || "unknown error";
 }
 
-/** The deterministic Substrate order id for one dedupe key (the queue refuses a second open of it). */
-export function workOrderIdFor(dedupeKey: string, now: number): string {
-	const day = new Date(now).toISOString().slice(0, 10).replace(/-/g, "");
-	const digest = createHash("sha256").update(dedupeKey).digest("hex").slice(0, 16);
-	return `wo-${day}-${digest}`;
+/**
+ * The deterministic Substrate order id for one dedupe key (the queue refuses
+ * a second open of it). Derived SOLELY from the key - no date, no clock - so
+ * a retried or reclaimed emission always names the same order.
+ */
+export function workOrderIdFor(dedupeKey: string): string {
+	const digest = createHash("sha256").update(dedupeKey).digest("hex").slice(0, 32);
+	return `wo-${digest}`;
 }
 
 interface Candidate {
@@ -378,10 +391,14 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 	}
 
 	/**
-	 * The summons authorisation (DESIGN §7.2d): the label's applier must be an
-	 * OWNER, MEMBER or COLLABORATOR of the repo. Any doubt - an inactive
-	 * installation, an API failure - refuses: a summons is a human's ask, and
-	 * an unverifiable one is recorded and ignored, never acted on.
+	 * The summons authorisation (DESIGN §7.2d): the label's applier must stand
+	 * in one of the rule's relationships to the repo - its owner, or a
+	 * collaborator/member whose effective permission is admin, write,
+	 * maintain or triage (every level that itself confers label-applying
+	 * rights). `read` is refused: on a public repo the endpoint answers
+	 * `read` for ANY GitHub user, so it proves no relationship. Any doubt -
+	 * an inactive installation, an API failure - refuses: a summons is a
+	 * human's ask, and an unverifiable one is ignored, never acted on.
 	 */
 	async function summonsAuthorised(candidate: Candidate): Promise<boolean> {
 		const summons = candidate.summons;
@@ -400,9 +417,12 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 				summons.sender,
 				token.token,
 			);
-			if (permission === "admin" || permission === "write") return true;
-			const org = candidate.order.repo.split("/")[0] ?? "";
-			return await deps.github.isOrgMember(org, summons.sender, token.token);
+			return (
+				permission === "admin" ||
+				permission === "write" ||
+				permission === "maintain" ||
+				permission === "triage"
+			);
 		} catch {
 			return false;
 		}
@@ -558,7 +578,7 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 	async function emit(
 		candidate: Candidate,
 	): Promise<{ transport: string; orderRef?: string; detail?: string }> {
-		const orderId = workOrderIdFor(candidate.dedupeKey, now());
+		const orderId = workOrderIdFor(candidate.dedupeKey);
 		const viaSubstrate = await openViaSubstrate(candidate.order, orderId);
 		if (viaSubstrate.ok) return { transport: "substrate", orderRef: viaSubstrate.ref };
 		const viaIssue = await openViaIssue(candidate.order);
@@ -585,6 +605,15 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 				refused: 0,
 				failed: 0,
 			};
+			if (deps.store.getWorkOrderState("baselined") === null) {
+				const baselined = deps.store.baselineWorkOrderScans(now());
+				deps.store.setWorkOrderState("baselined", String(now()));
+				if (baselined > 0) {
+					log(
+						`ultrathink-review work-orders: baselined ${baselined} pre-enablement deliveries (scanned, not emitted)`,
+					);
+				}
+			}
 			const deliveries = deps.store.listUnscannedDeliveries(limit);
 			for (const delivery of deliveries) {
 				summary.scanned += 1;

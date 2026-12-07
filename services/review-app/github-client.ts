@@ -214,8 +214,6 @@ export interface GitHubClient {
 		username: string,
 		token: string,
 	): Promise<string | null>;
-	/** True when the user is a member of the org (the summons authorisation's MEMBER leg). */
-	isOrgMember(org: string, username: string, token: string): Promise<boolean>;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -808,19 +806,6 @@ export function createGitHubClient(
 			}
 			const record = asRecord(value);
 			return record && typeof record.permission === "string" ? record.permission : null;
-		},
-		async isOrgMember(org, username, token) {
-			try {
-				await request(
-					`${apiBaseUrl}/orgs/${encodeURIComponent(org)}/members/${encodeURIComponent(username)}`,
-					token,
-					{ responseType: "text" },
-				);
-				return true;
-			} catch (error) {
-				if (error instanceof GitHubApiError && error.status === 404) return false;
-				throw error;
-			}
 		},
 	};
 }

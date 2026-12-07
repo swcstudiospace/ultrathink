@@ -90,6 +90,10 @@ CREATE TABLE IF NOT EXISTS work_order_scans (
 	delivery_id TEXT PRIMARY KEY,
 	scanned_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS work_order_state (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS work_order_emissions (
 	dedupe_key TEXT PRIMARY KEY,
 	delivery_id TEXT NOT NULL,
@@ -288,6 +292,15 @@ export interface ReviewStore {
 	listUnscannedDeliveries(limit: number): StoredDelivery[];
 	/** Marks one delivery scanned by the work-order service, whether or not it carried an order. */
 	recordWorkOrderScan(deliveryId: string, now: number): void;
+	/** One work-order service state value (the enablement baseline flag), or null when unset. */
+	getWorkOrderState(key: string): string | null;
+	setWorkOrderState(key: string, value: string): void;
+	/**
+	 * The enablement baseline: marks every delivery received before `now` as scanned without
+	 * emitting anything, so a first deployment never replays history as fresh orders. Returns
+	 * how many deliveries were baselined.
+	 */
+	baselineWorkOrderScans(now: number): number;
 	/**
 	 * Claims one dedupe key for emission: true when this caller owns the emission. A key already
 	 * resolved (substrate | issue | failed) is never re-claimed; a `pending` claim older than
@@ -407,6 +420,17 @@ function createStore(db: Database): ReviewStore {
 	);
 	const insertWorkOrderScan = db.query(
 		"INSERT OR IGNORE INTO work_order_scans (delivery_id, scanned_at) VALUES (?, ?)",
+	);
+	const baselineScans = db.query(
+		`INSERT OR IGNORE INTO work_order_scans (delivery_id, scanned_at)
+		 SELECT delivery_id, ? FROM deliveries WHERE received_at < ?`,
+	);
+	const selectWorkOrderState = db.query<{ value: string }, [string]>(
+		"SELECT value FROM work_order_state WHERE key = ?",
+	);
+	const upsertWorkOrderState = db.query(
+		`INSERT INTO work_order_state (key, value) VALUES (?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 	);
 	const selectEmission = db.query<WorkOrderEmissionRow, [string]>(
 		"SELECT dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at FROM work_order_emissions WHERE dedupe_key = ?",
@@ -656,6 +680,15 @@ function createStore(db: Database): ReviewStore {
 		},
 		recordWorkOrderScan(deliveryId, now) {
 			insertWorkOrderScan.run(deliveryId, now);
+		},
+		getWorkOrderState(key) {
+			return selectWorkOrderState.get(key)?.value ?? null;
+		},
+		setWorkOrderState(key, value) {
+			upsertWorkOrderState.run(key, value);
+		},
+		baselineWorkOrderScans(now) {
+			return baselineScans.run(now, now).changes;
 		},
 		claimWorkOrderEmission(input) {
 			const inserted = insertEmission.run(input.dedupeKey, input.deliveryId, input.now, input.now);

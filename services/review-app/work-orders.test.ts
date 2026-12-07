@@ -108,7 +108,6 @@ function harness(
 	options: {
 		substrate?: "ok" | "ok-sse" | "refuse-duplicate" | "throw";
 		permission?: string | null;
-		orgMember?: boolean;
 		museBot?: boolean;
 	} = {},
 ): Harness {
@@ -178,7 +177,6 @@ function harness(
 			labelCalls.push(input.name);
 		},
 		getCollaboratorPermission: async () => options.permission ?? null,
-		isOrgMember: async () => options.orgMember ?? false,
 	} as unknown as GitHubClient;
 	const dir = mkdtempSync(join(tmpdir(), "review-work-orders-bot-"));
 	const pemPath = join(dir, "muse-bot-app.pem");
@@ -217,11 +215,11 @@ describe("parseWorkOrderMarker (host side of the marker contract)", () => {
 		).toBeUndefined();
 	});
 
-	test("workOrderIdFor is deterministic, dated, and pattern-valid", () => {
-		const id = workOrderIdFor(VECTOR_KEY, NOW);
-		expect(id).toMatch(/^wo-\d{8}-[0-9a-f]{16}$/);
-		expect(workOrderIdFor(VECTOR_KEY, NOW)).toBe(id);
-		expect(workOrderIdFor(`${VECTOR_KEY}:other`, NOW)).not.toBe(id);
+	test("workOrderIdFor is a pure function of the dedupe key", () => {
+		const id = workOrderIdFor(VECTOR_KEY);
+		expect(id).toMatch(/^wo-[0-9a-f]{32}$/);
+		expect(workOrderIdFor(VECTOR_KEY)).toBe(id);
+		expect(workOrderIdFor(`${VECTOR_KEY}:other`)).not.toBe(id);
 	});
 
 	test("the fallback body round-trips through the marker parser's JSON block", () => {
@@ -245,7 +243,7 @@ describe("work-order service", () => {
 			const params = call?.body.params as { name: string; arguments: Record<string, unknown> };
 			expect(params.name).toBe("actions_work_order_open");
 			expect(params.arguments).toMatchObject({
-				order_id: workOrderIdFor(VECTOR_KEY, NOW),
+				order_id: workOrderIdFor(VECTOR_KEY),
 				engine: "wonder",
 				repo: "swcstudiospace/ultrathink",
 				ref: { kind: "pull_request", number: 451 },
@@ -260,7 +258,26 @@ describe("work-order service", () => {
 			expect(trigger.evidence).toMatchObject({ rounds: 3, emitter: "ultrathink-review" });
 			const emission: WorkOrderEmission | null = store.getWorkOrderEmission(VECTOR_KEY);
 			expect(emission?.transport).toBe("substrate");
-			expect(emission?.orderRef).toBe(workOrderIdFor(VECTOR_KEY, NOW));
+			expect(emission?.orderRef).toBe(workOrderIdFor(VECTOR_KEY));
+		} finally {
+			store.close();
+		}
+	});
+
+	test("the first tick baselines pre-enablement deliveries and emits only fresh ones", async () => {
+		const { store } = tempStore();
+		try {
+			record(store, { ...markedCheckRun("old-1", "created"), receivedAt: NOW - 100_000 });
+			const h = harness(store);
+			const service = createWorkOrderService(h.deps);
+			const first = await service.runOnce();
+			expect(first).toMatchObject({ candidates: 0, emitted: 0 });
+			expect(h.substrateCalls).toHaveLength(0);
+			expect(store.listUnscannedDeliveries(10)).toHaveLength(0);
+			record(store, markedCheckRun("fresh-1", "created"));
+			const second = await service.runOnce();
+			expect(second).toMatchObject({ candidates: 1, emitted: 1 });
+			expect(h.substrateCalls).toHaveLength(1);
 		} finally {
 			store.close();
 		}
@@ -418,7 +435,7 @@ describe("summons feed", () => {
 		}
 	});
 
-	test("an org member without repo write is authorised through membership", async () => {
+	test("a collaborator with maintain is authorised; plain read is not a relationship", async () => {
 		const { store } = tempStore();
 		try {
 			store.upsertInstallation({
@@ -429,12 +446,30 @@ describe("summons feed", () => {
 				permissions: {},
 				now: NOW,
 			});
-			record(store, summonsDelivery("orgmember"));
-			const h = harness(store, { permission: "read", orgMember: true });
+			record(store, summonsDelivery("maintainer"));
+			const h = harness(store, { permission: "maintain" });
 			const summary = await createWorkOrderService(h.deps).runOnce();
 			expect(summary).toMatchObject({ emitted: 1, refused: 0 });
 		} finally {
 			store.close();
+		}
+		const second = tempStore();
+		try {
+			second.store.upsertInstallation({
+				id: 7,
+				accountLogin: "swcstudiospace",
+				accountType: "Organization",
+				status: "active",
+				permissions: {},
+				now: NOW,
+			});
+			record(second.store, summonsDelivery("passerby"));
+			const h = harness(second.store, { permission: "read" });
+			const summary = await createWorkOrderService(h.deps).runOnce();
+			expect(summary).toMatchObject({ emitted: 0, refused: 1 });
+			expect(h.substrateCalls).toHaveLength(0);
+		} finally {
+			second.store.close();
 		}
 	});
 
