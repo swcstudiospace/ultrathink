@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
 	BOT_COMMIT_EMAIL,
 	BOT_COMMIT_NAME,
@@ -105,6 +108,14 @@ interface Harness {
 	writes: Map<string, string | Uint8Array>;
 	selections: { model: string; fallbackModel?: string }[];
 	fixInputs: FixPipelineInput[];
+	leafCalls: {
+		completer: number;
+		adversary: number;
+		adversaryFallback: number;
+		coder: number;
+		coderFallback: number;
+		fallback: number;
+	};
 	reviewCalls: () => number;
 }
 
@@ -115,15 +126,29 @@ function harness(
 		configText?: string | null;
 		logText?: string;
 		numstatText?: string;
+		diffText?: string;
 		env?: Record<string, string | undefined>;
 		review?: ReviewPipelineOutcome;
+		reviewImpl?: ActionsFixDeps["reviewPipeline"];
 		fix?: FixPipelineOutcome;
+		/** Primary adversary leaf always throws (a dead primary transport). */
+		adversaryThrows?: boolean;
+		/** Use the real filesystem seams (symlink-walk proof) instead of the fakes. */
+		realFs?: boolean;
 	} = {},
 ): Harness {
 	const gitCalls: string[][] = [];
 	const writes = new Map<string, string | Uint8Array>();
 	const selections: Harness["selections"] = [];
 	const fixInputs: FixPipelineInput[] = [];
+	const leafCalls: Harness["leafCalls"] = {
+		completer: 0,
+		adversary: 0,
+		adversaryFallback: 0,
+		coder: 0,
+		coderFallback: 0,
+		fallback: 0,
+	};
 	let reviewCalls = 0;
 	const configText = over.configText === undefined ? null : over.configText;
 
@@ -149,13 +174,18 @@ function harness(
 			}
 			if (cmd === "show") return { exitCode: 0, stdout: configText ?? "", stderr: "" };
 			if (cmd === "log") return { exitCode: 0, stdout: over.logText ?? "", stderr: "" };
-			if (cmd === "diff") return { exitCode: 0, stdout: DIFF, stderr: "" };
+			if (cmd === "diff") return { exitCode: 0, stdout: over.diffText ?? DIFF, stderr: "" };
 			return { exitCode: 1, stdout: "", stderr: `unexpected git ${cmd}` };
 		},
-		readFileText: (absolutePath) => (absolutePath.endsWith("src/x.ts") ? FILE_TEXT : undefined),
-		writeFile: (absolutePath, contents) => {
-			writes.set(absolutePath, contents);
-		},
+		...(over.realFs
+			? {}
+			: {
+					readFileText: (absolutePath: string) =>
+						absolutePath.endsWith("src/x.ts") ? FILE_TEXT : undefined,
+					writeFile: (absolutePath: string, contents: string | Uint8Array) => {
+						writes.set(absolutePath, contents);
+					},
+				}),
 		makeRunner: () => async () => ({ exitCode: 0, stdout: "ok", stderr: "" }),
 		makeTransports: (args) => {
 			selections.push({
@@ -163,18 +193,48 @@ function harness(
 				...(args.fallbackModel !== undefined ? { fallbackModel: args.fallbackModel } : {}),
 			});
 			return {
-				completer: async () => "review reply",
-				adversaryCompleter: async () => "adversary reply",
+				completer: async () => {
+					leafCalls.completer += 1;
+					return "review reply";
+				},
+				adversaryCompleter: async () => {
+					leafCalls.adversary += 1;
+					if (over.adversaryThrows) throw new Error("primary adversary transport down");
+					return "adversary reply";
+				},
+				coderCompleter: async () => {
+					leafCalls.coder += 1;
+					return JSON.stringify({ patch: PATCH });
+				},
 				...(args.fallbackModel !== undefined
-					? { fallbackCompleter: async () => "fallback reply" }
+					? {
+							fallbackCompleter: async () => {
+								leafCalls.fallback += 1;
+								return "fallback reply";
+							},
+							adversaryFallbackCompleter: async () => {
+								leafCalls.adversaryFallback += 1;
+								return "adversary fallback reply";
+							},
+							coderFallbackCompleter: async () => {
+								leafCalls.coderFallback += 1;
+								return JSON.stringify({ patch: PATCH });
+							},
+						}
 					: {}),
-				coder: async () => PATCH,
 			};
 		},
-		reviewPipeline: async (_reviewInput, reviewDeps) => {
+		reviewPipeline: async (reviewInput, reviewDeps) => {
 			reviewCalls += 1;
+			if (over.reviewImpl) return over.reviewImpl(reviewInput, reviewDeps);
 			await reviewDeps.completer("sys", "usr");
-			await reviewDeps.adversaryCompleter("sys", "usr");
+			// The real gauntlet degrades on an adversary transport error instead
+			// of failing the review, so the fake swallows it the same way.
+			try {
+				await reviewDeps.adversaryCompleter("sys", "usr");
+			} catch {
+				// degraded gauntlet, review still scores
+			}
 			return (
 				over.review ??
 				scored([finding(), finding({ id: "F2", proof: "unproven", severity: "minor" })])
@@ -199,7 +259,15 @@ function harness(
 			};
 		},
 	};
-	return { deps, gitCalls, writes, selections, fixInputs, reviewCalls: () => reviewCalls };
+	return {
+		deps,
+		gitCalls,
+		writes,
+		selections,
+		fixInputs,
+		leafCalls,
+		reviewCalls: () => reviewCalls,
+	};
 }
 
 function resultOf(h: Harness): ActionsFixResult {
@@ -443,5 +511,143 @@ describe("runActionsFix", () => {
 		const outcome = await runActionsFix(input(), h.deps);
 		expect(outcome).toMatchObject({ status: "handoff", reason: "final_patch_rejected" });
 		expect(workspaceWrites(h)).toEqual([]);
+	});
+
+	test("a disabled repo refuses before model resolution or any spend", async () => {
+		const h = harness({ configText: JSON.stringify({ enabled: false }) });
+		const outcome = await runActionsFix(input(), h.deps);
+		expect(outcome).toMatchObject({ status: "handoff", reason: "mode_below_fix" });
+		expect(h.selections).toEqual([]);
+		expect(h.reviewCalls()).toBe(0);
+		expect(workspaceWrites(h)).toEqual([]);
+	});
+
+	test("a modeCeiling below fix refuses before any spend", async () => {
+		const h = harness({ configText: JSON.stringify({ modeCeiling: "check" }) });
+		const outcome = await runActionsFix(input(), h.deps);
+		expect(outcome).toMatchObject({ status: "handoff", reason: "mode_below_fix" });
+		expect(h.selections).toEqual([]);
+		expect(h.reviewCalls()).toBe(0);
+		expect(workspaceWrites(h)).toEqual([]);
+	});
+
+	test("the invocation guard stops adversary calls at the cap without touching the transport", async () => {
+		let adversaryErrors = 0;
+		const h = harness({
+			env: { ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_PR: "2" },
+			reviewImpl: async (_reviewInput, reviewDeps) => {
+				await reviewDeps.completer("sys", "usr");
+				// A gauntlet with five refutation attempts; only one fits the cap.
+				for (let i = 0; i < 5; i += 1) {
+					try {
+						await reviewDeps.adversaryCompleter("sys", "usr");
+					} catch {
+						adversaryErrors += 1;
+					}
+				}
+				return scored([finding()]);
+			},
+		});
+		const outcome = await runActionsFix(input(), h.deps);
+		expect(outcome).toMatchObject({ status: "handoff", reason: "invocation_budget_exhausted" });
+		// Completer used the first invocation, the adversary leaf saw exactly the
+		// second; the other four attempts were refused by the guard alone, and
+		// the coder never ran.
+		expect(h.leafCalls.completer).toBe(1);
+		expect(h.leafCalls.adversary).toBe(1);
+		expect(adversaryErrors).toBe(4);
+		expect(h.leafCalls.coder).toBe(0);
+		expect(h.fixInputs).toHaveLength(0);
+		expect(workspaceWrites(h)).toEqual([]);
+	});
+
+	test("a zero invocation budget refuses the first call and maps to the budget handoff", async () => {
+		const h = harness({
+			configText: JSON.stringify({ maxInvocationsPerPr: 0 }),
+			reviewImpl: async (_reviewInput, reviewDeps) => {
+				try {
+					await reviewDeps.completer("sys", "usr");
+					return scored([finding()]);
+				} catch (error) {
+					// How the canonical pipeline surfaces a transport failure.
+					return {
+						status: "failed",
+						failureClass: "transport_error",
+						error: `ember review transport failed: ${error instanceof Error ? error.message : String(error)}`,
+					} as unknown as ReviewPipelineOutcome;
+				}
+			},
+		});
+		const outcome = await runActionsFix(input(), h.deps);
+		expect(outcome).toMatchObject({ status: "handoff", reason: "invocation_budget_exhausted" });
+		expect(h.leafCalls.completer).toBe(0);
+		expect(h.leafCalls.coder).toBe(0);
+		expect(h.fixInputs).toHaveLength(0);
+		expect(workspaceWrites(h)).toEqual([]);
+	});
+
+	test("an adversary rescue counts the primary and fallback attempts separately", async () => {
+		const h = harness({ adversaryThrows: true });
+		const outcome = await runActionsFix(input(), h.deps);
+		expect(outcome.status).toBe("patched");
+		expect(h.leafCalls.adversary).toBe(1);
+		expect(h.leafCalls.adversaryFallback).toBe(1);
+		// Review completer 1 + adversary leaves 2 in the snapshot; coder adds 1 more.
+		expect(h.fixInputs[0]?.budgets?.invocationsUsed).toBe(3);
+		expect(resultOf(h).invocations).toBe(4);
+	});
+
+	test("a symlinked grandparent refuses the write and nothing lands outside (real fs)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "ultrathink-actions-fix-test-"));
+		try {
+			const ws = join(root, "ws");
+			const outside = join(root, "outside");
+			mkdirSync(ws, { recursive: true });
+			mkdirSync(outside, { recursive: true });
+			// link -> outside, and sub/ exists in neither tree.
+			symlinkSync(outside, join(ws, "link"));
+			const linkDiff = [
+				"diff --git a/link/sub/evil.ts b/link/sub/evil.ts",
+				"--- a/link/sub/evil.ts",
+				"+++ b/link/sub/evil.ts",
+				"@@ -1,1 +1,1 @@",
+				"-evil();",
+				"+evilFixed();",
+				"",
+			].join("\n");
+			const h = harness({
+				realFs: true,
+				diffText: linkDiff,
+				review: scored([finding({ file: "link/sub/evil.ts", lines: [1, 1] })]),
+				fix: {
+					status: "patched",
+					patch: linkDiff.replace("-evil();\n+evilFixed();", "-evilFixed();\n+evil();"),
+					patchHash: "hash",
+					files: [
+						{
+							path: "link/sub/evil.ts",
+							contentsBase64: Buffer.from("evil();\n").toString("base64"),
+						},
+					],
+					changedLines: 2,
+					witnesses: [],
+					testsPassed: true,
+				},
+			});
+			const outcome = await runActionsFix(
+				input({
+					workspaceDir: ws,
+					resultPath: join(root, "result.json"),
+					summaryPath: join(root, "summary.md"),
+				}),
+				h.deps,
+			);
+			expect(outcome).toMatchObject({ status: "handoff", reason: "final_patch_rejected" });
+			expect(existsSync(join(outside, "sub"))).toBe(false);
+			expect(readdirSync(outside)).toEqual([]);
+			expect(existsSync(join(root, "result.json"))).toBe(true);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });

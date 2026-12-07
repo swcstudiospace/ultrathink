@@ -11,13 +11,15 @@
  *
  * Budget honesty: prior bot rounds are counted persistently from the PR branch history (bot
  * author identity plus subject convention below), so the round bound survives ephemeral
- * runners. Model invocations are counted with wrappers inside this process only; there is no
- * cross-run invocation ledger in Actions, and the per-day ceiling stays App-lane only.
+ * runners. Model invocations are enforced by a guard on every completer leaf inside this
+ * process only (it refuses at the cap without calling the transport); there is no cross-run
+ * invocation ledger in Actions, and the per-day ceiling stays App-lane only.
  *
  * Every refusal is a typed `handoff` result with a summary and exits 0: head moved, dirty
- * workspace, unavailable git objects, invalid base config, unknown model selection, budget
- * exhaustion, review failure, an already-qualifying 5/5, no supported findings, a rejected
- * patch, or a final patch that fails re-evaluation. A handoff writes nothing to the workspace.
+ * workspace, unavailable git objects, invalid base config, a repo mode below fix, unknown
+ * model selection, budget exhaustion, review failure, an already-qualifying 5/5, no
+ * supported findings, a rejected patch, or a final patch that fails re-evaluation. A
+ * handoff writes nothing to the workspace.
  */
 import { spawn } from "node:child_process";
 import {
@@ -44,11 +46,11 @@ import {
 	type ResolvedReviewModels,
 } from "../../src/muse/types.ts";
 import { redactSecrets } from "../../src/redact.ts";
-import type { AdversaryCompleter } from "../../src/review/adversary.ts";
 import type { ProverRunner } from "../../src/review/prover.ts";
 import { runFixPipeline, type FixPipelineOutcome } from "./fix-pipeline.ts";
 import { evaluatePatch, parsePatch } from "./patch-policy.ts";
 import {
+	effectiveMode,
 	parseRepoConfig,
 	REPO_CONFIG_PATH,
 	SERVER_BUDGET_DEFAULTS,
@@ -92,17 +94,22 @@ export interface ActionsFixResult {
 	/** Gauntlet-supported deducting findings sent to the coder (0 when none were). */
 	findings: number;
 	changedFiles: string[];
-	/** Logical completer invocations counted in this process (a composite rescue counts once). */
+	/** Completer invocations in this process; one invocation is one completer call (a fallback attempt counts separately). */
 	invocations: number;
 	/** Bot rounds on the PR branch after this run (prior rounds, plus one when patched). */
 	roundsUsed: number;
 }
 
 export interface ActionsFixTransports {
+	/** Primary-model review leaf; the core's attributed fallback uses `fallbackCompleter`. */
 	completer: MuseCompleter;
-	adversaryCompleter: AdversaryCompleter;
+	/** Primary-model adversary leaf; the entrypoint composes it with `adversaryFallbackCompleter`. */
+	adversaryCompleter: MuseCompleter;
+	/** Primary-model coder leaf; the entrypoint composes it with `coderFallbackCompleter`. */
+	coderCompleter: MuseCompleter;
 	fallbackCompleter?: MuseCompleter;
-	coder: MuseCoder;
+	adversaryFallbackCompleter?: MuseCompleter;
+	coderFallbackCompleter?: MuseCompleter;
 }
 
 export interface ActionsFixDeps {
@@ -226,23 +233,45 @@ function snippetOf(text: string | undefined, lines: [number, number]): string {
 
 /**
  * The absolute write target for `path` inside the workspace, or undefined when the path is
- * absolute, contains a `..` step, or resolves outside the workspace root. Existing targets
- * (or parents) that are symlinks out of the root are refused too.
+ * absolute, contains a `..` step, or escapes the workspace root. Every existing component
+ * from the root through the target's parent (and the target itself) must be a real
+ * directory (the target may be a file) and never a symlink, so a symlinked grandparent
+ * cannot smuggle a write outside through a not-yet-existing intermediate directory;
+ * components that do not exist yet are only ever created under the deepest verified
+ * ancestor. When the workspace root itself does not exist (injected-fs test seams), only
+ * the lexical containment checks can hold and the walk is skipped.
  */
 function workspaceTarget(workspaceDir: string, path: string): string | undefined {
 	if (path.trim() === "" || isAbsolute(path) || /^[a-zA-Z]:[\\/]/.test(path)) return undefined;
-	if (path.split(/[\\/]+/).includes("..")) return undefined;
+	const segments = path.split(/[\\/]+/).filter((segment) => segment !== "" && segment !== ".");
+	if (segments.length === 0 || segments.includes("..")) return undefined;
 	const root = resolve(workspaceDir);
-	const target = resolve(join(root, path));
+	const target = resolve(join(root, ...segments));
 	if (target === root || !target.startsWith(`${root}${sep}`)) return undefined;
-	const probe = existsSync(target) ? target : dirname(target);
-	if (existsSync(probe)) {
-		if (lstatSync(probe).isSymbolicLink()) return undefined;
-		const realRoot = realpathSync(root);
-		const realProbe = realpathSync(probe);
-		if (realProbe !== realRoot && !realProbe.startsWith(`${realRoot}${sep}`)) return undefined;
+	if (!existsSync(root)) return target;
+	if (!lstatSync(root).isDirectory()) return undefined;
+	let current = root;
+	let ancestor = root;
+	for (let i = 0; i < segments.length; i += 1) {
+		current = join(current, segments[i] as string);
+		if (!existsSync(current)) break;
+		const stat = lstatSync(current);
+		if (stat.isSymbolicLink()) return undefined;
+		if (i < segments.length - 1 && !stat.isDirectory()) return undefined;
+		ancestor = current;
 	}
+	const realRoot = realpathSync(root);
+	const realAncestor = realpathSync(ancestor);
+	if (realAncestor !== realRoot && !realAncestor.startsWith(`${realRoot}${sep}`)) return undefined;
 	return target;
+}
+
+/** Thrown by the invocation guard at the cap; the wrapped transport is never called. */
+class InvocationBudgetError extends Error {
+	constructor(used: number, max: number) {
+		super(`invocation budget exhausted (${used}/${max})`);
+		this.name = "InvocationBudgetError";
+	}
 }
 
 export async function runActionsFix(
@@ -391,6 +420,17 @@ export async function runActionsFix(
 			return handoff("invalid_config", failureDetail(error));
 		}
 
+		// The label alone is not consent: a base config that disables review or
+		// caps the mode below fix (the App lane ladder) opts this repository out
+		// of fix pushes entirely, so refuse before any model resolution or spend.
+		const effective = effectiveMode("fix", repoConfig);
+		if (effective !== "fix") {
+			return handoff(
+				"mode_below_fix",
+				`Base repo config caps this repository at ${effective} mode; this lane requires fix mode, so no model call was made.`,
+			);
+		}
+
 		// Layered model selection: repo fields (already allowlist-checked by
 		// parseRepoConfig) override the env keys, then one resolver pass holds.
 		let selection: ResolvedReviewModels;
@@ -492,21 +532,17 @@ export async function runActionsFix(
 				} as const;
 				const fallbackOptions =
 					args.fallbackModel === undefined ? undefined : { ...options, model: args.fallbackModel };
-				// The review completer is not composite-wrapped: runEmberReviewV2 owns the
-				// attributed core fallback. The adversary and the coder record no model
-				// label, so they ride the composite rescue (see review-worker.ts).
-				const rescued = (): MuseCompleter =>
-					createFallbackCompleter(
-						createMuseCompleter(options),
-						fallbackOptions === undefined ? undefined : createMuseCompleter(fallbackOptions),
-					);
 				return {
 					completer: createMuseCompleter(options),
-					adversaryCompleter: rescued(),
+					adversaryCompleter: createMuseCompleter(options),
+					coderCompleter: createMuseCompleter(options),
 					...(fallbackOptions === undefined
 						? {}
-						: { fallbackCompleter: createMuseCompleter(fallbackOptions) }),
-					coder: createMuseCoder(rescued()),
+						: {
+								fallbackCompleter: createMuseCompleter(fallbackOptions),
+								adversaryFallbackCompleter: createMuseCompleter(fallbackOptions),
+								coderFallbackCompleter: createMuseCompleter(fallbackOptions),
+							}),
 				};
 			})
 		)({
@@ -514,19 +550,37 @@ export async function runActionsFix(
 			...(fallbackModel !== undefined ? { fallbackModel } : {}),
 			scratchDir,
 		});
-		// Count at the pipeline seam: one logical completer call is one invocation.
-		// createMuseCoder makes exactly one completer call per coder call, so the
-		// coder wrapper counts one per call too.
-		const counted =
+		// One invocation is one completer call at this seam. The transport retries
+		// inside a single museComplete call stay inside that one invocation (the
+		// existing transport semantics), while each core-level retry and each
+		// fallback attempt is a further completer call and counts separately. The
+		// guard wraps every leaf transport before any fallback composition, and
+		// at the cap it refuses without calling the transport, so the budget
+		// enforces during review and gauntlet, not only after them.
+		const guarded =
 			(inner: MuseCompleter): MuseCompleter =>
 			async (system, user, signal) => {
+				if (invocations >= maxInvocations) {
+					throw new InvocationBudgetError(invocations, maxInvocations);
+				}
 				invocations += 1;
 				return inner(system, user, signal);
 			};
-		const countedCoder: MuseCoder = async (request) => {
-			invocations += 1;
-			return transports.coder(request);
-		};
+		// The review completer keeps the core's attributed fallback. The adversary
+		// and the coder record no model label, so they ride the composite rescue,
+		// composed only after each leaf is guarded (see review-worker.ts).
+		const adversaryCompleter = createFallbackCompleter(
+			guarded(transports.adversaryCompleter),
+			transports.adversaryFallbackCompleter
+				? guarded(transports.adversaryFallbackCompleter)
+				: undefined,
+		);
+		const coder: MuseCoder = createMuseCoder(
+			createFallbackCompleter(
+				guarded(transports.coderCompleter),
+				transports.coderFallbackCompleter ? guarded(transports.coderFallbackCompleter) : undefined,
+			),
+		);
 		const makeRunner =
 			deps.makeRunner ??
 			((opts: { writableWork: boolean }) =>
@@ -552,10 +606,10 @@ export async function runActionsFix(
 				ledger: [],
 			},
 			{
-				completer: counted(transports.completer),
-				adversaryCompleter: counted(transports.adversaryCompleter),
+				completer: guarded(transports.completer),
+				adversaryCompleter,
 				...(transports.fallbackCompleter
-					? { fallbackCompleter: counted(transports.fallbackCompleter) }
+					? { fallbackCompleter: guarded(transports.fallbackCompleter) }
 					: {}),
 				runner: makeRunner({ writableWork: false }),
 				model,
@@ -564,6 +618,12 @@ export async function runActionsFix(
 		);
 		const outcome = await review;
 		if (outcome.status === "failed") {
+			if (outcome.error.includes("invocation budget exhausted")) {
+				return handoff(
+					"invocation_budget_exhausted",
+					`Invocation budget exhausted during review (${invocations}/${maxInvocations}); the guard refused further model calls.`,
+				);
+			}
 			return handoff(
 				"review_failed",
 				`Canonical review failed (${outcome.failureClass}): ${failureDetail(outcome.error)}`,
@@ -629,12 +689,22 @@ export async function runActionsFix(
 						maxInvocations,
 					},
 				},
-				{ coder: countedCoder, runner: makeRunner({ writableWork: true }) },
+				{ coder, runner: makeRunner({ writableWork: true }) },
 			);
 		} catch (error) {
-			return handoff("fix_failed", failureDetail(error));
+			return handoff(
+				error instanceof InvocationBudgetError ? "invocation_budget_exhausted" : "fix_failed",
+				failureDetail(error),
+			);
 		}
-		if (fix.status === "failed") return handoff("fix_failed", fix.error);
+		if (fix.status === "failed") {
+			return handoff(
+				fix.error.includes("invocation budget exhausted")
+					? "invocation_budget_exhausted"
+					: "fix_failed",
+				fix.error,
+			);
+		}
 		if (fix.status === "rejected") {
 			return handoff(
 				fix.reason.startsWith("budget_exhausted")

@@ -382,6 +382,18 @@ jobs:
             echo "Fix round ended as a terminal HANDOFF; nothing pushed."
             exit 0
           fi
+          # Cheap local re-check before committing: the round reviewed HEAD_SHA,
+          # so the fix commit must be its direct child. The lease push below is
+          # the actual race guarantee against the remote moving mid-round.
+          if [ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]; then
+            {
+              echo "## Fix round: HANDOFF (head moved during the round)"
+              echo ""
+              echo "- Local HEAD is no longer the reviewed head \`${HEAD_SHA:-unknown}\`;"
+              echo "  the stale fix is discarded, nothing pushed."
+            } >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # Patched but an unchanged tree means there is nothing pushable.
           if git diff --quiet && [ -z "$(git status --porcelain)" ]; then
             {
@@ -403,7 +415,22 @@ jobs:
           # matching this bot identity and the "fix: ultrathink review round for
           # #<pr> " subject prefix in the PR branch history.
           git commit -m "fix: ultrathink review round for #${PR_NUMBER:-?} (head ${HEAD_SHA:-unknown})"
-          # Never force-push: the CAS-on-expected-head rule (ADR-0020) is
-          # honoured by pushing only onto the PR branch ref.
-          git push origin "HEAD:${{ github.event.pull_request.head.ref }}"
+          head_ref="refs/heads/${{ github.event.pull_request.head.ref }}"
+          # CAS on the expected head (ADR-0020): the lease names the exact OID
+          # this round reviewed, so the push lands only if the remote branch
+          # still points at HEAD_SHA. A branch moved or reset during the round
+          # fails the lease and the stale fix commit is discarded, never
+          # fast-forwarded onto new history. The fix commit is a child of
+          # HEAD_SHA, so a successful lease push is a fast-forward; this is
+          # never an unqualified force push.
+          if ! git push --force-with-lease="$head_ref:$HEAD_SHA" origin "HEAD:$head_ref"; then
+            {
+              echo "## Fix round: HANDOFF (branch moved during the round)"
+              echo ""
+              echo "- The expected-head lease rejected the push: the PR branch no"
+              echo "  longer points at \`${HEAD_SHA:-unknown}\`. Nothing was pushed;"
+              echo "  review re-runs on the new head."
+            } >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           echo "Pushed one fix commit; review re-triggers on synchronize." >>"$GITHUB_STEP_SUMMARY"
