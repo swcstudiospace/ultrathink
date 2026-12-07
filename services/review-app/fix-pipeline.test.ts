@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProverRunner } from "../../src/review/prover.ts";
@@ -16,6 +17,43 @@ const PATCH = [
 	"+sink(validate(req.body));",
 	"",
 ].join("\n");
+
+const NEW_TEST_FILE_TEXT = 'test("sink is validated", () => { expect(1).toBe(1); });\n';
+
+const PATCH_WITH_NEW_TEST = [
+	"diff --git a/src/x.ts b/src/x.ts",
+	"--- a/src/x.ts",
+	"+++ b/src/x.ts",
+	"@@ -1,2 +1,2 @@",
+	" const a = 0;",
+	"-sink(req.body);",
+	"+sink(validate(req.body));",
+	"diff --git a/src/x.test.ts b/src/x.test.ts",
+	"new file mode 100644",
+	"--- /dev/null",
+	"+++ b/src/x.test.ts",
+	"@@ -0,0 +1,1 @@",
+	'+test("sink is validated", () => { expect(1).toBe(1); });',
+	"",
+].join("\n");
+
+/** Runs one real git command for the committed-checkout fixture; throws with stderr on failure. */
+function git(cwd: string, argv: string[]): void {
+	const result = spawnSync("git", argv, { cwd, encoding: "utf8" });
+	if (result.status !== 0) throw new Error(`git ${argv[0]} failed: ${result.stderr}`);
+}
+
+function committedCheckout(): string {
+	const dir = mkdtempSync(join(tmpdir(), "review-fix-real-"));
+	mkdirSync(join(dir, "src"), { recursive: true });
+	writeFileSync(join(dir, "src", "x.ts"), "const a = 0;\nsink(req.body);\n");
+	git(dir, ["init", "--quiet"]);
+	git(dir, ["config", "user.name", "fixture"]);
+	git(dir, ["config", "user.email", "fixture@example.com"]);
+	git(dir, ["add", "-A"]);
+	git(dir, ["-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "base"]);
+	return dir;
+}
 
 function checkout(): string {
 	const dir = mkdtempSync(join(tmpdir(), "review-fix-"));
@@ -79,6 +117,8 @@ describe("runFixPipeline", () => {
 		expect(Buffer.from(outcome.files[0]?.contentsBase64 ?? "", "base64").toString()).toContain(
 			"sink(",
 		);
+		// No new files in PATCH, so no intent-to-add call is made.
+		expect(git.calls.some((call) => call[0] === "add")).toBe(false);
 	});
 
 	test("an out-of-scope patch is rejected before anything applies", async () => {
@@ -126,6 +166,34 @@ describe("runFixPipeline", () => {
 				runGit: fakeGit().run,
 			}),
 		).toMatchObject({ status: "failed" });
+	});
+
+	test("a new test file survives into the final patch and files (real git)", async () => {
+		const dir = committedCheckout();
+		try {
+			const outcome = await runFixPipeline(
+				{
+					...input(dir),
+					diff: PATCH_WITH_NEW_TEST,
+					files: { "src/x.ts": "const a = 0;\nsink(req.body);\n" },
+				},
+				{ coder: async () => PATCH_WITH_NEW_TEST, runner: passingRunner },
+			);
+			expect(outcome.status).toBe("patched");
+			if (outcome.status !== "patched") return;
+			expect(outcome.patch).toContain("diff --git a/src/x.test.ts b/src/x.test.ts");
+			const byPath = new Map(
+				outcome.files.map((file) => [
+					file.path,
+					Buffer.from(file.contentsBase64, "base64").toString("utf8"),
+				]),
+			);
+			expect([...byPath.keys()].sort()).toEqual(["src/x.test.ts", "src/x.ts"]);
+			expect(byPath.get("src/x.test.ts")).toBe(NEW_TEST_FILE_TEXT);
+			expect(byPath.get("src/x.ts")).toContain("sink(validate(req.body));");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
 

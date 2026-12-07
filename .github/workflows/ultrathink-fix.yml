@@ -6,8 +6,10 @@ name: Fix with Muse
 # Trust split (load-bearing):
 # - This workflow is workflow_dispatch only and its jobs only proceed when it
 #   is dispatched from the repository default branch, so the code that runs
-#   is the default branch's copy of this file. (Bootstrap: the workflow can
-#   first be dispatched after it lands on the default branch.)
+#   is the default branch's copy of this file. A dispatch from any other
+#   branch runs only the read-only handoff job, which explains the refusal.
+#   (Bootstrap: the workflow can first be dispatched after it lands on the
+#   default branch.)
 # - Tool code executes only from the trusted checkout at github.sha
 #   (ultrathink-tool/), installed from that checkout's lockfile. The PR head
 #   is checked out separately as data (pr-workspace/): it is never installed,
@@ -130,6 +132,30 @@ jobs:
             echo "head_ref=$head_ref"
             echo "proceed=true"
           } >>"$GITHUB_OUTPUT"
+
+  handoff:
+    name: Handoff (not dispatched from the default branch)
+    # Inverse of the resolve gate: when the privileged lane must not start,
+    # the run still says so instead of ending green and silent. This job
+    # checks out nothing, receives no secrets, and cannot write.
+    if: github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      - name: Explain the default-branch requirement
+        run: |
+          {
+            echo "## Fix round: HANDOFF (dispatched from a non-default branch)"
+            echo ""
+            echo "- Fix with Muse only proceeds when dispatched from the"
+            echo "  repository default branch, so the executing tool code is the"
+            echo "  reviewed default-branch copy."
+            echo "- No fix attempted, nothing pushed. Re-dispatch this workflow"
+            echo "  from the default branch to run a round."
+          } >>"$GITHUB_STEP_SUMMARY"
+          echo "Fix with Muse must be dispatched from the default branch; nothing was pushed."
 
   fix:
     name: Fix round (one round, lease push)

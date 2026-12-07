@@ -69,9 +69,22 @@ describe("ultrathink review/fix trust split", () => {
 		const { data } = load("ultrathink-fix.yml");
 		const on = data.on as Record<string, unknown>;
 		expect(Object.keys(on)).toEqual(["workflow_dispatch"]);
-		expect(Object.keys(jobs(data)).sort()).toEqual(["fix", "resolve"]);
+		expect(Object.keys(jobs(data)).sort()).toEqual(["fix", "handoff", "resolve"]);
 		expect(jobs(data).resolve?.if ?? "").toContain("default_branch");
 		expect(String(jobs(data).fix?.if ?? "")).toContain("proceed");
+		// The inverse gate explains a non-default dispatch instead of silence:
+		// read-only, no checkout, no secrets, writes only the step summary.
+		const handoff = jobs(data).handoff as Job;
+		expect(handoff.if ?? "").toContain("!=");
+		expect(handoff.if ?? "").toContain("default_branch");
+		expect(Object.values(handoff.permissions ?? {})).not.toContain("write");
+		expect(stepsOf(handoff).every((step) => step.uses === undefined)).toBe(true);
+		expect(JSON.stringify(stepsOf(handoff))).not.toContain("secrets.");
+		const summary = stepsOf(handoff)
+			.map((step) => String(step.run ?? ""))
+			.join("\n");
+		expect(summary).toContain("HANDOFF");
+		expect(summary).toContain("GITHUB_STEP_SUMMARY");
 	});
 
 	test("the fix workflow separates trusted tool code from PR-head data", () => {
