@@ -156,3 +156,44 @@ describe("postMuseCheck", () => {
 		if (!result.ok) expect(result.error).toContain("Validation Failed");
 	});
 });
+
+describe("postMuseCheck work order text", () => {
+	function fakeRun() {
+		const calls: { argv: string[]; stdin?: string }[] = [];
+		const run: Run = (argv, opts) => {
+			calls.push({ argv, stdin: opts?.stdin });
+			return { exitCode: 0, stdout: "{}", stderr: "" };
+		};
+		return { run, calls };
+	}
+
+	test("carries the escalation text in the check output when given", () => {
+		const { run, calls } = fakeRun();
+		const posted = postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "a".repeat(40),
+			review: { score: 3, comments: [{ body: "bad" }] },
+			workOrderText: "Escalated.\n\n<!-- muse:work-order:v1 {} -->",
+		});
+		expect(posted.ok).toBe(true);
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}") as {
+			output?: { text?: string };
+		};
+		expect(payload.output?.text).toContain("muse:work-order:v1");
+	});
+
+	test("omits output text entirely without an escalation", () => {
+		const { run, calls } = fakeRun();
+		postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "a".repeat(40),
+			review: { score: 5, comments: [] },
+		});
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}") as { output?: object };
+		expect(payload.output).not.toHaveProperty("text");
+	});
+});

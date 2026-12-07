@@ -6,6 +6,7 @@ import { runMuseCiReview } from "./muse-ci.ts";
 import { museBotAuthor } from "./muse-bot.ts";
 import type { postMuseCheck } from "./muse-check.ts";
 import { MUSE_VERDICT_MARKER, type upsertVerdictComment } from "./muse-verdict-comment.ts";
+import { parseWorkOrderMarker } from "./muse-work-order.ts";
 import { DEFAULT_SHIP_CONFIG, type PrStatus, type ReviewResult, type Run } from "./types.ts";
 
 const SHA_A = "a".repeat(40);
@@ -317,5 +318,135 @@ describe("runMuseCiReview", () => {
 		expect(pushIndex).toBeGreaterThanOrEqual(0);
 		expect(envSeen[pushIndex]?.MUSE_BOT_TOKEN).toBe("installation-token-fixture");
 		expect(calls.flat().join(" ")).not.toContain("installation-token-fixture");
+	});
+});
+
+describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
+	interface CapturedCheck {
+		headSha: string;
+		review: ReviewResult;
+		workOrderText?: string;
+	}
+
+	function escalationHarness(over: {
+		reviews: ((headSha: string) => ReviewResult)[];
+		run: Run;
+	}) {
+		const github = { prStatus: () => status() } as unknown as Github;
+		let reviewCalls = 0;
+		const review = async (headSha: string) =>
+			over.reviews[Math.min(reviewCalls++, over.reviews.length - 1)]?.(headSha) as ReviewResult;
+		const checks: CapturedCheck[] = [];
+		const postCheck = ((input: CapturedCheck) => {
+			checks.push(input);
+			return { ok: true as const };
+		}) as unknown as typeof postMuseCheck;
+		const postVerdict = (() => ({
+			ok: true as const,
+			action: "created" as const,
+			id: 1,
+		})) as unknown as typeof upsertVerdictComment;
+		const armAutoMerge = () => ({ ok: true as const, merged: false });
+		return { github, review, postCheck, postVerdict, armAutoMerge, checks, run: over.run };
+	}
+
+	/** A run where the fixer child succeeds but the tree stays clean (nothing to commit). */
+	function cleanTreeRun(files: string[] = []): Run {
+		return (argv) => {
+			if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/files")) {
+				return { exitCode: 0, stdout: files.join("\n"), stderr: "" };
+			}
+			if (argv[0] === "git" && argv[1] === "status") {
+				return { exitCode: 0, stdout: "", stderr: "" };
+			}
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+	}
+
+	const failing = (headSha: string) =>
+		result({ score: 3, comments: [{ body: "bad thing" }], headSha });
+
+	test("a passing review marks no work order", async () => {
+		const h = escalationHarness({ reviews: [pass], run: cleanTreeRun() });
+		const out = await runMuseCiReview({ ...base, ...h });
+		expect(out.status).toBe("armed");
+		expect(h.checks).toHaveLength(1);
+		expect(h.checks[0]?.workOrderText).toBeUndefined();
+	});
+
+	test("a sub-5/5 review with no findings marks a converge_stop order", async () => {
+		const h = escalationHarness({
+			reviews: [(headSha) => result({ score: 3, comments: [], headSha })],
+			run: cleanTreeRun(),
+		});
+		await runMuseCiReview({ ...base, ...h });
+		const order = parseWorkOrderMarker(h.checks[0]?.workOrderText ?? "");
+		expect(order?.trigger.kind).toBe("converge_stop");
+		expect(order?.repo).toBe("acme/app");
+		expect(order?.ref).toEqual({ kind: "pull_request", number: 7 });
+		expect(order?.requester).toBe("system");
+	});
+
+	test("a loop the fixer cannot move marks a converge_stop order", async () => {
+		const h = escalationHarness({ reviews: [failing], run: cleanTreeRun() });
+		await runMuseCiReview({ ...base, ...h });
+		const order = parseWorkOrderMarker(h.checks[0]?.workOrderText ?? "");
+		expect(order?.trigger.kind).toBe("converge_stop");
+		expect(order?.task).toContain("3/5");
+	});
+
+	test("a workflow-file PR skips the fix loop and marks a workflow_files order", async () => {
+		let reviewsSeen = 0;
+		const h = escalationHarness({
+			reviews: [
+				(headSha) => {
+					reviewsSeen++;
+					return failing(headSha);
+				},
+			],
+			run: cleanTreeRun(["src/a.ts", ".github/workflows/ci.yml"]),
+		});
+		await runMuseCiReview({ ...base, ...h });
+		// The loop never re-reviews: the one review is the verdict the order carries.
+		expect(reviewsSeen).toBe(1);
+		const order = parseWorkOrderMarker(h.checks[0]?.workOrderText ?? "");
+		expect(order?.trigger.kind).toBe("workflow_files");
+		expect(order?.trigger.evidence).toEqual({ files: [".github/workflows/ci.yml"] });
+	});
+
+	test("the same finding surviving two fix rounds marks a cycling order", async () => {
+		let statusCalls = 0;
+		let commits = 0;
+		const run: Run = (argv) => {
+			if (argv[0] === "git" && argv[1] === "status") {
+				statusCalls++;
+				// Three productive fix rounds, then the fixer has nothing left.
+				return { exitCode: 0, stdout: statusCalls <= 3 ? " M f.ts\n" : "", stderr: "" };
+			}
+			if (argv[0] === "git" && argv[1] === "rev-parse") {
+				commits++;
+				return { exitCode: 0, stdout: `${String(commits).padStart(40, "c")}\n`, stderr: "" };
+			}
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const h = escalationHarness({ reviews: [failing], run });
+		await runMuseCiReview({ ...base, ...h });
+		const order = parseWorkOrderMarker(h.checks[0]?.workOrderText ?? "");
+		expect(order?.trigger.kind).toBe("cycling");
+		expect(order?.trigger.evidence).toMatchObject({ rounds: 4 });
+	});
+
+	test("a file-listing failure fails open: the loop runs, no workflow order", async () => {
+		const run: Run = (argv) => {
+			if (argv[0] === "gh") return { exitCode: 1, stdout: "", stderr: "api down" };
+			if (argv[0] === "git" && argv[1] === "status") {
+				return { exitCode: 0, stdout: "", stderr: "" };
+			}
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const h = escalationHarness({ reviews: [failing], run });
+		await runMuseCiReview({ ...base, ...h });
+		const order = parseWorkOrderMarker(h.checks[0]?.workOrderText ?? "");
+		expect(order?.trigger.kind).toBe("converge_stop");
 	});
 });
