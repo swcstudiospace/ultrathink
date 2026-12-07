@@ -192,6 +192,8 @@ export function workOrderIdFor(dedupeKey: string): string {
 interface Candidate {
 	order: WorkOrder;
 	dedupeKey: string;
+	/** The repo's GitHub id, when the delivery carried it: fallback tokens are scoped to it. */
+	repoId?: number;
 	/** Summons candidates only: what the authorisation check needs. */
 	summons?: {
 		sender: string;
@@ -224,6 +226,7 @@ function detectMarkedOrder(
 	return {
 		order: withHead,
 		dedupeKey: `${order.repo}#${order.ref.number}@${headSha ?? "nohead"}:${order.trigger.kind}`,
+		...(asId(repository.id) !== undefined ? { repoId: asId(repository.id) } : {}),
 	};
 }
 
@@ -281,6 +284,7 @@ function detectSummons(
 	return {
 		order,
 		dedupeKey: `${repoFullName}#${prNumber}@${headSha}:summons:label`,
+		repoId,
 		summons: { sender: senderLogin, installationId, repoId, repoOwner },
 	};
 }
@@ -409,16 +413,25 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 	 * collaborator/member whose effective permission is admin, write,
 	 * maintain or triage (every level that itself confers label-applying
 	 * rights). `read` is refused: on a public repo the endpoint answers
-	 * `read` for ANY GitHub user, so it proves no relationship. Any doubt -
-	 * an inactive installation, an API failure - refuses: a summons is a
-	 * human's ask, and an unverifiable one is ignored, never acted on.
+	 * `read` for ANY GitHub user, so it proves no relationship. An inactive
+	 * installation refuses outright; an API failure is `unknown`, not a
+	 * refusal - the caller retries it rather than dropping the summons.
 	 */
-	async function summonsAuthorised(candidate: Candidate): Promise<boolean> {
+	/**
+	 * The verdict is three-valued on purpose: `refused` is a verified "no"
+	 * (final - the delivery is scanned and done), while `unknown` is a
+	 * transient verification failure, which the caller records as a failed
+	 * emission so the retry pass re-checks it instead of dropping a human's
+	 * summons on a network hiccup.
+	 */
+	async function summonsAuthorised(
+		candidate: Candidate,
+	): Promise<"authorised" | "refused" | "unknown"> {
 		const summons = candidate.summons;
-		if (!summons) return false;
+		if (!summons) return "refused";
 		const installation = deps.store.getInstallation(summons.installationId);
-		if (!installation || installation.status !== "active") return false;
-		if (summons.sender === summons.repoOwner) return true;
+		if (!installation || installation.status !== "active") return "refused";
+		if (summons.sender === summons.repoOwner) return "authorised";
 		try {
 			const token = await deps.broker.mint({
 				installationId: summons.installationId,
@@ -430,14 +443,14 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 				summons.sender,
 				token.token,
 			);
-			return (
-				permission === "admin" ||
+			return permission === "admin" ||
 				permission === "write" ||
 				permission === "maintain" ||
 				permission === "triage"
-			);
+				? "authorised"
+				: "refused";
 		} catch {
-			return false;
+			return "unknown";
 		}
 	}
 
@@ -534,8 +547,9 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 
 	/** Opens the order as the fallback: one labelled issue in its repo, as the Muse Bot. */
 	async function openViaIssue(
-		order: WorkOrder,
+		candidate: Candidate,
 	): Promise<{ ok: true; ref: string } | { ok: false; error: string }> {
+		const order = candidate.order;
 		const botBroker = resolveBotBroker();
 		if (!botBroker || !deps.config.museBot) {
 			return { ok: false, error: "muse bot identity not configured" };
@@ -545,7 +559,11 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 			if (installationId === undefined) {
 				return { ok: false, error: "muse bot is not installed on the order repo" };
 			}
-			const token = await botBroker.mint({ installationId, role: "workOrder" });
+			const token = await botBroker.mint({
+				installationId,
+				...(candidate.repoId !== undefined ? { repositoryId: candidate.repoId } : {}),
+				role: "workOrder",
+			});
 			for (const label of [
 				{
 					name: WORK_ORDER_LABEL,
@@ -594,7 +612,7 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 		const orderId = workOrderIdFor(candidate.dedupeKey);
 		const viaSubstrate = await openViaSubstrate(candidate.order, orderId);
 		if (viaSubstrate.ok) return { transport: "substrate", orderRef: viaSubstrate.ref };
-		const viaIssue = await openViaIssue(candidate.order);
+		const viaIssue = await openViaIssue(candidate);
 		if (viaIssue.ok) {
 			return {
 				transport: "issue",
@@ -614,12 +632,38 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 		deliveryId: string,
 		summary: WorkOrderSummary,
 	): Promise<void> {
-		if (candidate.summons && !(await summonsAuthorised(candidate))) {
-			summary.refused += 1;
-			log(
-				`ultrathink-review work-orders: summons on ${candidate.order.repo} by ${candidate.summons.sender} not authorised; ignored`,
-			);
-			return;
+		if (candidate.summons) {
+			const verdict = await summonsAuthorised(candidate);
+			if (verdict === "refused") {
+				summary.refused += 1;
+				log(
+					`ultrathink-review work-orders: summons on ${candidate.order.repo} by ${candidate.summons.sender} not authorised; ignored`,
+				);
+				return;
+			}
+			if (verdict === "unknown") {
+				// Unverifiable right now is not a refusal: park the order as a
+				// failed emission so the retry pass re-checks the summons.
+				const parked = deps.store.claimWorkOrderEmission({
+					dedupeKey: candidate.dedupeKey,
+					deliveryId,
+					now: now(),
+					pendingReclaimMs: PENDING_RECLAIM_MS,
+					failedRetryMs: FAILED_RETRY_MS,
+					failedGiveUpMs: FAILED_GIVE_UP_MS,
+				});
+				if (!parked) {
+					summary.duplicates += 1;
+					return;
+				}
+				deps.store.resolveWorkOrderEmission(candidate.dedupeKey, {
+					transport: "failed",
+					detail: "summons authorisation unverified (transient); retry scheduled",
+					now: now(),
+				});
+				summary.failed += 1;
+				return;
+			}
 		}
 		const claimed = deps.store.claimWorkOrderEmission({
 			dedupeKey: candidate.dedupeKey,

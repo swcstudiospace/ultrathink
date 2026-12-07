@@ -343,7 +343,15 @@ export function loadReviewConfig(env: Env = process.env): ReviewAppConfig {
 	const substrateToken = substrateTokenRaw
 		? substrateTokenRaw.split(",")[0]?.trim() || undefined
 		: undefined;
-	const botStored = readStoredIdentity(stateDir, MUSE_BOT_APP_CREDENTIALS_FILE);
+	// The Bot profile is optional equipment (the work-order fallback): a
+	// malformed Bot credentials file degrades to "no fallback", never a
+	// boot failure for the whole review service.
+	let botStored: StoredAppIdentity;
+	try {
+		botStored = readStoredIdentity(stateDir, MUSE_BOT_APP_CREDENTIALS_FILE);
+	} catch {
+		botStored = {};
+	}
 	const botPrivateKeyPath = join(stateDir, MUSE_BOT_APP_PRIVATE_KEY_FILE);
 	const museBot =
 		botStored.id !== undefined && existsSync(botPrivateKeyPath)

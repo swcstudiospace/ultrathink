@@ -102,6 +102,7 @@ interface Harness {
 	substrateCalls: Array<{ url: string; body: Record<string, unknown> }>;
 	issueCalls: Array<{ repo: string; title: string; labels: string[] }>;
 	labelCalls: string[];
+	botMintCalls: Array<{ installationId: number; repositoryId?: number; role: string }>;
 }
 
 function harness(
@@ -109,6 +110,7 @@ function harness(
 	options: {
 		substrate?: "ok" | "ok-sse" | "refuse-duplicate" | "throw";
 		permission?: string | null;
+		permissionError?: boolean;
 		museBot?: boolean;
 		now?: number;
 	} = {},
@@ -117,8 +119,13 @@ function harness(
 	const issueCalls: Harness["issueCalls"] = [];
 	const labelCalls: string[] = [];
 	const mode = options.substrate ?? "ok";
-	const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
-		const url = String(input);
+	const fetchImpl = (async (input: unknown, init?: RequestInit) => {
+		const url =
+			typeof input === "string"
+				? input
+				: input instanceof URL
+					? input.href
+					: (input as { url: string }).url;
 		if (url.startsWith("http://substrate.test/")) {
 			const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
 			substrateCalls.push({ url, body });
@@ -167,8 +174,12 @@ function harness(
 	const broker = {
 		mint: async () => ({ token: "operator-token", expiresAt: NOW + 600_000 }),
 	} as unknown as TokenBroker;
+	const botMintCalls: Harness["botMintCalls"] = [];
 	const botBroker = {
-		mint: async () => ({ token: "bot-token", expiresAt: NOW + 600_000 }),
+		mint: async (input: { installationId: number; repositoryId?: number; role: string }) => {
+			botMintCalls.push(input);
+			return { token: "bot-token", expiresAt: NOW + 600_000 };
+		},
 	} as unknown as TokenBroker;
 	const github = {
 		createIssue: async (repo: string, input: { title: string; body: string; labels: string[] }) => {
@@ -178,7 +189,10 @@ function harness(
 		createLabel: async (_repo: string, input: { name: string }) => {
 			labelCalls.push(input.name);
 		},
-		getCollaboratorPermission: async () => options.permission ?? null,
+		getCollaboratorPermission: async () => {
+			if (options.permissionError) throw new Error("github 502");
+			return options.permission ?? null;
+		},
 	} as unknown as GitHubClient;
 	const dir = mkdtempSync(join(tmpdir(), "review-work-orders-bot-"));
 	const pemPath = join(dir, "muse-bot-app.pem");
@@ -197,7 +211,7 @@ function harness(
 		fetch: fetchImpl,
 		now: () => options.now ?? NOW,
 	};
-	return { deps, substrateCalls, issueCalls, labelCalls };
+	return { deps, substrateCalls, issueCalls, labelCalls, botMintCalls };
 }
 
 describe("parseWorkOrderMarker (host side of the marker contract)", () => {
@@ -329,6 +343,9 @@ describe("work-order service", () => {
 			expect(emission?.transport).toBe("issue");
 			expect(emission?.orderRef).toBe("swcstudiospace/ultrathink#77");
 			expect(emission?.detail).toContain("substrate:");
+			expect(h.botMintCalls).toEqual([
+				{ installationId: 909, repositoryId: 42, role: "workOrder" },
+			]);
 		} finally {
 			store.close();
 		}
@@ -571,6 +588,31 @@ describe("summons feed", () => {
 			const summary = await createWorkOrderService(h.deps).runOnce();
 			expect(summary).toMatchObject({ emitted: 0, refused: 1 });
 			expect(h.substrateCalls).toHaveLength(0);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("an unverifiable summons is parked as failed and retried, not refused", async () => {
+		const { store } = tempStore();
+		try {
+			store.upsertInstallation({
+				id: 7,
+				accountLogin: "swcstudiospace",
+				accountType: "Organization",
+				status: "active",
+				permissions: {},
+				now: NOW,
+			});
+			record(store, summonsDelivery("teammate"));
+			const flaky = harness(store, { permissionError: true });
+			const first = await createWorkOrderService(flaky.deps).runOnce();
+			expect(first).toMatchObject({ emitted: 0, refused: 0, failed: 1 });
+			expect(flaky.substrateCalls).toHaveLength(0);
+			const recovered = harness(store, { permission: "write", now: NOW + 16 * 60_000 });
+			const second = await createWorkOrderService(recovered.deps).runOnce();
+			expect(second).toMatchObject({ emitted: 1, refused: 0 });
+			expect(recovered.substrateCalls).toHaveLength(1);
 		} finally {
 			store.close();
 		}

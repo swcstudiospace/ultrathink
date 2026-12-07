@@ -118,6 +118,15 @@ function fixture() {
 		async mergePullRequest() {
 			throw new Error("unused in ingestion tests");
 		},
+		async createIssue() {
+			throw new Error("unused in ingestion tests");
+		},
+		async createLabel() {
+			throw new Error("unused in ingestion tests");
+		},
+		async getCollaboratorPermission() {
+			throw new Error("unused in ingestion tests");
+		},
 	};
 	const service = createIngestionService({
 		config: { mode: "shadow" },

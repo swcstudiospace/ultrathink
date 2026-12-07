@@ -222,6 +222,14 @@ describe("work-order emission config (DESIGN §7 step 2)", () => {
 		});
 	});
 
+	test("a malformed Muse Bot credentials file degrades to no fallback, never a boot failure", () => {
+		const dir = stateDir();
+		writeFileSync(join(dir, "muse-bot-app.json"), "{not json");
+		writeFileSync(join(dir, "muse-bot-app.pem"), "pem-fixture");
+		const config = loadReviewConfig({ ULTRATHINK_REVIEW_STATE_DIR: dir });
+		expect(config.museBot).toBeUndefined();
+	});
+
 	test("a Muse Bot identity without its key file stays unloaded", () => {
 		const dir = stateDir();
 		writeFileSync(join(dir, "muse-bot-app.json"), JSON.stringify({ id: 6102545 }));
