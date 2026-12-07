@@ -3,10 +3,15 @@
 /**
  * Muse fix loop for ship's review step (reviewer "muse" only). After each non-5/5
  * review the Omp-backed fixer (`muse exec` with writes on) applies the findings, the
- * fixes are committed, and the new head is re-reviewed. Hard cap
- * MUSE_FIX_LOOP_MAX_ROUNDS rounds: the 10th non-passing round blocks the ship, never
- * an 11th. Every round records one ShipAttempt for the audit trail. Commits are
- * authored as github-actions[bot] unless the caller passes another identity.
+ * fixes are committed, and the new head is re-reviewed. There is NO round-count cap
+ * (owner directive, 2026-12-08: a cap fails the objective - a PR that needs more
+ * rounds to reach 5/5 must get them). The loop is convergence-bounded instead: it
+ * iterates while rounds are productive (the fixer pushes a fix commit, or the score
+ * changes) and stops when a round produces neither - the fixer commits nothing, or
+ * a fix returns to an already-reviewed head (the loop is cycling). The only outer
+ * bound left is the platform job window (the workflow's 360-minute timeout).
+ * Every round records one ShipAttempt for the audit trail. Commits are authored
+ * as github-actions[bot] unless the caller passes another identity.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,9 +21,6 @@ import { redactSecrets } from "../redact.ts";
 import { MUSE_REVIEW_MODEL } from "./muse-review.ts";
 import { defaultRun } from "./run.ts";
 import type { ReviewComment, ReviewResult, Run, ShipAttempt } from "./types.ts";
-
-/** Hard cap on fix-loop rounds: the 10th non-passing round blocks, never an 11th. */
-export const MUSE_FIX_LOOP_MAX_ROUNDS = 10;
 
 /** Bound on each fixer child process (muse exec, git), as for the review call. */
 const MUSE_FIX_TIMEOUT_MS = 600_000;
@@ -179,8 +181,6 @@ export interface MuseFixLoopInput {
 	author?: MuseFixAuthor;
 	/** Bound on each child process (muse exec, git). */
 	timeoutMs?: number;
-	/** Wanted rounds; clamped to MUSE_FIX_LOOP_MAX_ROUNDS, never above it. */
-	maxRounds?: number;
 	now?: () => number;
 	/** Reviews one head (round 2+): the same reviewer the first round used. */
 	review: (headSha: string) => Promise<ReviewResult>;
@@ -199,25 +199,22 @@ export interface MuseFixLoopOutcome {
 	attempts: ShipAttempt[];
 	/** Head the last round reviewed. */
 	headSha: string;
-	/** "passed": a round passed; "blocked": the cap blocked the ship; "needs-fixes": anything else. */
+	/** "passed": a round passed; "blocked": the review itself blocked; "needs-fixes": the loop converged without passing. */
 	status: "passed" | "blocked" | "needs-fixes";
 	/** Why a non-passing loop stopped. */
 	reason?: string;
 }
 
 /**
- * Runs the review->fix->review loop to its end: the first passing round stops it, the
- * cap-th non-passing round blocks it, and a fixer that fails or commits nothing stops
- * it with needs-fixes. Failed or timed-out reviews carry no findings, so the fixer
- * never runs on them. Every round records one ShipAttempt for the audit trail.
+ * Runs the review->fix->review loop to its end: the first passing round stops it; a
+ * fixer that fails, commits nothing, or returns to an already-reviewed head stops it
+ * with needs-fixes (convergence - nothing left to iterate on). Failed or timed-out
+ * reviews carry no findings, so the fixer never runs on them. Every round records
+ * one ShipAttempt for the audit trail.
  */
 export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLoopOutcome> {
 	const run = input.run ?? defaultRun;
 	const now = input.now ?? Date.now;
-	const cap = Math.min(
-		Math.max(1, Math.floor(input.maxRounds ?? MUSE_FIX_LOOP_MAX_ROUNDS)),
-		MUSE_FIX_LOOP_MAX_ROUNDS,
-	);
 	const fix: MuseFix =
 		input.fix ??
 		((findings, headSha, round) =>
@@ -251,6 +248,7 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 		});
 	};
 	record(input.initial);
+	const seenHeads = new Set<string>([head]);
 	let current = input.initial;
 	for (;;) {
 		if (current.status === "completed" && input.passes(current)) {
@@ -283,15 +281,6 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 				reason: "review did not list a finding to fix",
 			};
 		}
-		if (rounds.length >= cap) {
-			return {
-				rounds,
-				attempts,
-				headSha: head,
-				status: "blocked",
-				reason: `max rounds reached: ${cap} non-passing muse reviews`,
-			};
-		}
 		const fixed = await fix(current.comments, head, rounds.length);
 		if (!fixed.ok) {
 			return { rounds, attempts, headSha: head, status: "needs-fixes", reason: fixed.error };
@@ -305,6 +294,16 @@ export async function runMuseFixLoop(input: MuseFixLoopInput): Promise<MuseFixLo
 				reason: `fixer committed no changes for round ${rounds.length}`,
 			};
 		}
+		if (seenHeads.has(fixed.headSha)) {
+			return {
+				rounds,
+				attempts,
+				headSha: head,
+				status: "needs-fixes",
+				reason: `fixer returned to already-reviewed head ${fixed.headSha}: the loop is cycling without converging`,
+			};
+		}
+		seenHeads.add(fixed.headSha);
 		head = fixed.headSha;
 		current = await input.review(head);
 		record(current);
