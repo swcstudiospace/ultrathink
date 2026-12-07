@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * Posts the Muse review verdict as a GitHub check run, so the PR shows the
+ * review next to CI. The check is named `MUSE_CHECK_NAME`; its conclusion is
+ * "success" only for a score of 5 and "failure" otherwise, and its summary
+ * embeds the score (`x/5`) and the finding count. `parseMuseScore` reads a
+ * Muse review body back into a score with the same `d / 5` shape as Greptile's
+ * `parseScore`; anything unparseable is null, never a guess.
+ */
+import { defaultRun } from "./run.ts";
+import { GREPTILE_MAX_SCORE, type ReviewResult, type Run } from "./types.ts";
+
+/** Check-run name for the Muse review verdict. */
+export const MUSE_CHECK_NAME = "Ultrathink Muse Review";
+
+const MUSE_SCORE_PATTERN = new RegExp(
+	String.raw`score\s*:?\s*(?:<[^>]*>\s*)*(\d+)\s*\/\s*${GREPTILE_MAX_SCORE}\b`,
+	"i",
+);
+
+/**
+ * Parses a Muse review body into a score 0..5. Accepts `score: 4/5`,
+ * `Score 4/5`, or bold/HTML-wrapped variants; malformed bodies are null.
+ */
+export function parseMuseScore(body: string): number | null {
+	const match = MUSE_SCORE_PATTERN.exec(body.replace(/\*\*/g, ""));
+	if (!match) return null;
+	const n = Number(match[1]);
+	return n >= 0 && n <= GREPTILE_MAX_SCORE ? n : null;
+}
+
+/** Check conclusion for a score: success only for a full 5, failure otherwise (including null). */
+export function museCheckConclusion(score: number | null): "success" | "failure" {
+	return score === GREPTILE_MAX_SCORE ? "success" : "failure";
+}
+
+/** One-line summary embedding the score (`x/5`) and the finding count. */
+export function museCheckSummary(review: Pick<ReviewResult, "score" | "comments">): string {
+	const score = review.score === null ? "no score" : `${review.score}/${GREPTILE_MAX_SCORE}`;
+	const n = review.comments.length;
+	return `Muse review: ${score}, ${n} finding${n === 1 ? "" : "s"}`;
+}
+
+/**
+ * Posts the review verdict as a completed check run on `headSha`. Fails closed:
+ * a non-zero `gh api` exit returns ok:false with the first line of stderr.
+ */
+export function postMuseCheck(input: {
+	run?: Run;
+	cwd: string;
+	/** owner/repo */
+	repo: string;
+	headSha: string;
+	review: Pick<ReviewResult, "score" | "comments">;
+	timeoutMs?: number;
+}): { ok: true } | { ok: false; error: string } {
+	const run = input.run ?? defaultRun;
+	const conclusion = museCheckConclusion(input.review.score);
+	const summary = museCheckSummary(input.review);
+	const title =
+		input.review.score === null
+			? "Muse review failed"
+			: `Muse review ${input.review.score}/${GREPTILE_MAX_SCORE}`;
+	const payload = JSON.stringify({
+		name: MUSE_CHECK_NAME,
+		head_sha: input.headSha,
+		status: "completed",
+		conclusion,
+		output: { title, summary },
+	});
+	const result = run(
+		["gh", "api", `repos/${input.repo}/check-runs`, "--method", "POST", "--input", "-"],
+		{
+			cwd: input.cwd,
+			timeoutMs: input.timeoutMs,
+			stdin: payload,
+		},
+	);
+	if (result.exitCode !== 0) {
+		const line = (result.stderr || result.stdout).replace(/\s+/g, " ").trim().slice(0, 200);
+		return { ok: false, error: line || "gh api check-runs failed" };
+	}
+	return { ok: true };
+}

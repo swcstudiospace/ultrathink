@@ -36,6 +36,14 @@ import {
 } from "../workflow/phase-loop.ts";
 import { assessDecisionJson, assessDone } from "./assess.ts";
 import { CLAUDE_REVIEW_TIMEOUT_MS, reviewWithClaude, usesClaudeReviewer } from "./claude-review.ts";
+import {
+	MUSE_REVIEW_TIMEOUT_MS,
+	reviewWithMuse,
+	usesLocalReviewer,
+	usesMuseReviewer,
+} from "./muse-review.ts";
+import { runMuseFixLoop } from "./muse-fix-loop.ts";
+import type { MuseFixLoopOutcome } from "./muse-fix-loop.ts";
 import { createGithub } from "./github.ts";
 import type { Github, ReviewThreadsOptions } from "./github.ts";
 import { openThreadComments, runReview } from "./greptile.ts";
@@ -449,20 +457,30 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 					timeoutMs: CLAUDE_REVIEW_TIMEOUT_MS,
 					now: deps.now,
 				})
-			: await deps.review({
-					config: deps.config,
-					client: deps.greptile(),
-					run: deps.run,
-					cwd,
-					repo,
-					base: pr.base,
-					prNumber: pr.number,
-					headSha: status.headSha,
-					reviewThreads: () =>
-						github.reviewThreads(pr.number, { deadlineMs: threadDeadline, now: deps.now }),
-					staleReviewIds,
-					...(restart ? { restart: true } : {}),
-				});
+			: usesLocalReviewer(deps.config)
+				? await reviewWithMuse({
+						run: deps.run,
+						cwd,
+						repo,
+						prNumber: pr.number,
+						headSha: status.headSha,
+						timeoutMs: MUSE_REVIEW_TIMEOUT_MS,
+						now: deps.now,
+					})
+				: await deps.review({
+						config: deps.config,
+						client: deps.greptile(),
+						run: deps.run,
+						cwd,
+						repo,
+						base: pr.base,
+						prNumber: pr.number,
+						headSha: status.headSha,
+						reviewThreads: () =>
+							github.reviewThreads(pr.number, { deadlineMs: threadDeadline, now: deps.now }),
+						staleReviewIds,
+						...(restart ? { restart: true } : {}),
+					});
 	if (reusedRound && result.source === "pr") {
 		// Threads resolved since the round (non-actionable findings) close without a new commit. A failed refresh must not
 		// fall back to the stored snapshot: a finding posted since then would be missed, so report not ready and persist nothing.
@@ -545,10 +563,49 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 			...(runId ? { reviewId: runId } : {}),
 		};
 	}
+	// Reviewer "muse" fixes in-process: after each non-passing review the Omp-backed
+	// fixer applies the findings, commits them, and the new head is re-reviewed, up to
+	// MUSE_FIX_LOOP_MAX_ROUNDS rounds. Every other reviewer keeps today's single review.
+	let loop: MuseFixLoopOutcome | undefined;
+	if (
+		usesMuseReviewer(deps.config) &&
+		!reusedRound &&
+		result.status === "completed" &&
+		!reviewPasses(deps.config, result) &&
+		status.state === "OPEN"
+	) {
+		loop = await runMuseFixLoop({
+			run: deps.run,
+			cwd,
+			initial: result,
+			headSha: status.headSha,
+			now: deps.now,
+			review: (headSha) =>
+				reviewWithMuse({
+					run: deps.run,
+					cwd,
+					repo,
+					prNumber: pr.number,
+					headSha,
+					timeoutMs: MUSE_REVIEW_TIMEOUT_MS,
+					now: deps.now,
+				}),
+			passes: (round) => reviewPasses(deps.config, round),
+			detail: (round) =>
+				round.error ??
+				mergeGate({
+					config: deps.config,
+					status: { ...status, headSha: round.headSha ?? status.headSha },
+					latest: round,
+				}).reason,
+		});
+		result = loop.rounds.at(-1) ?? result;
+	}
 	const now = deps.now();
+	const freshRounds = loop?.rounds ?? [result];
 	const rounds: ReviewResult[] = reusedRound
 		? [...ship.rounds.slice(0, -1), result]
-		: [...ship.rounds, result];
+		: [...ship.rounds, ...freshRounds];
 	const gate = mergeGate({ config: deps.config, status, latest: result });
 	const failedRounds = countFailedRounds(deps.config, rounds);
 	const passed = reviewPasses(deps.config, result);
@@ -565,20 +622,25 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 	const mergedPassing = status.state === "MERGED" && passed;
 	const waiting =
 		!gate.ok && status.state === "OPEN" && result.headSha === status.headSha && passed;
+	const loopBlocked =
+		loop !== undefined && loop.status === "blocked"
+			? (loop.reason ?? "muse fix loop blocked")
+			: undefined;
 	const blockedReason =
-		gate.ok || waiting || mergedPassing
+		gate.ok || waiting || mergedPassing || loop?.status === "passed"
 			? undefined
-			: status.state === "MERGED"
-				? MERGED_OUTSIDE
-				: status.state === "CLOSED"
-					? "PR closed without merge"
-					: failure
-						? used > retries
-							? `Greptile review ${failure} ${used} times on ${status.headSha.slice(0, 7)} (ship.reviewRetries ${retries})${errorSuffix}`
-							: undefined
-						: failedRounds >= maxRounds
-							? `max rounds reached: ${gate.reason}`
-							: undefined;
+			: (loopBlocked ??
+				(status.state === "MERGED"
+					? MERGED_OUTSIDE
+					: status.state === "CLOSED"
+						? "PR closed without merge"
+						: failure
+							? used > retries
+								? `Greptile review ${failure} ${used} times on ${status.headSha.slice(0, 7)} (ship.reviewRetries ${retries})${errorSuffix}`
+								: undefined
+							: failedRounds >= maxRounds
+								? `max rounds reached: ${gate.reason}`
+								: undefined));
 	const phase =
 		gate.ok || mergedPassing
 			? "ready"
@@ -589,22 +651,32 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 					: "needs-fixes";
 	let attempts = ship.attempts ?? [];
 	if (!reusedRound) {
-		const attempt: ShipAttempt = {
-			at: now,
-			step: "review",
-			headSha: status.headSha,
-			outcome:
-				result.status === "failed" || result.status === "timeout"
-					? result.status
-					: passed
-						? "passed"
-						: "needs-fixes",
-			score: result.score,
-			detail: result.error ?? gate.reason,
-		};
-		const logged = appendAttempts(statePath, [attempt], now);
+		const freshAttempts: ShipAttempt[] = loop?.attempts ?? [
+			{
+				at: now,
+				step: "review",
+				headSha: status.headSha,
+				outcome:
+					result.status === "failed" || result.status === "timeout"
+						? result.status
+						: passed
+							? "passed"
+							: "needs-fixes",
+				score: result.score,
+				detail: result.error ?? gate.reason,
+			},
+		];
+		const logged = appendAttempts(statePath, freshAttempts, now);
 		if (!logged) return { ...stateWriteFailed(), ready: false };
-		attempts = logged.attempts ?? [...attempts, attempt];
+		attempts = logged.attempts ?? [...attempts, ...freshAttempts];
+	}
+	// The loop's intermediate rounds join the state's rounds before the final round below,
+	// so every reviewed head is recorded; the final write carries the step's phase.
+	if (loop !== undefined) {
+		for (const round of loop.rounds.slice(0, -1)) {
+			if (!writeReviewRound(statePath, { result: round }, { pending: undefined }, now))
+				return { ...stateWriteFailed(), ready: false };
+		}
 	}
 	// The round is recorded before the stop comment: a failed write posts no comment for a stop the state lacks.
 	if (
@@ -621,7 +693,7 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 		const audited = recordReviewAudit(
 			deps.phaseLoopDir,
 			readRecord(statePath)?.sessionId ?? "",
-			status.headSha,
+			result.headSha ?? status.headSha,
 			passed,
 			now,
 		);
@@ -1000,8 +1072,8 @@ function mergeOnce(
 			headSha,
 		};
 	if (!gate.ok) return classifyGateReason(gate.reason, headSha);
-	// A passing Claude review never merges on its own: the operator approves the merge with --approve.
-	if (usesClaudeReviewer(config) && !approved) return { kind: "needs-approval", headSha };
+	// A passing local-CLI review (Claude or Muse) never merges on its own: the operator approves the merge with --approve.
+	if (usesLocalReviewer(config) && !approved) return { kind: "needs-approval", headSha };
 	// The phase record gates the merge: this head is confirmed there before GitHub is asked to merge.
 	const refused = confirm(headSha);
 	if (refused) return refused;

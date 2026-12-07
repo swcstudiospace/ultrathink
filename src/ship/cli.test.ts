@@ -1949,7 +1949,7 @@ describe("judgeSessionModel", () => {
 	});
 });
 
-describe("merge approval for the Claude reviewer", () => {
+describe("merge approval for the local-CLI reviewers", () => {
 	const passed = (): ReviewResult => ({
 		source: "cli",
 		status: "completed",
@@ -1978,6 +1978,18 @@ describe("merge approval for the Claude reviewer", () => {
 		const out = await merge(deps({ config: { reviewer: "claude" } }), "--approve");
 		expect(out.output).toMatchObject({ ok: true, merged: true });
 		expect(calls).toEqual(["merge:squash:abc", "delete:feat", "sync:master"]);
+	});
+
+	test("a passing Muse review never merges on its own, and merges with --approve", async () => {
+		writeShip(statePath, { pr: PR, phase: "ready", rounds: [passed()] });
+		const out = await merge(deps({ config: { reviewer: "muse" } }));
+		expect(out.code).toBe(0);
+		expect(out.output).toMatchObject({ ok: false, merged: false, reason: "needs human approval" });
+		expect(readShip(statePath)).toMatchObject({ phase: "ready" });
+		recordPassingAudit();
+		writeShip(statePath, { pr: PR, phase: "ready", rounds: [passed()] });
+		const approved = await merge(deps({ config: { reviewer: "muse" } }), "--approve");
+		expect(approved.output).toMatchObject({ ok: true, merged: true });
 	});
 
 	test("Greptile reviewer merges a passing review without any approval flag", async () => {

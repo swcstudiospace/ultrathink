@@ -1,0 +1,22 @@
+# Caller template: copy to each repo as .github/workflows/muse-review.yml
+# (substrate, swarm, realm, ultrathink, autonogrammer/OmpOS).
+# Replace d1b514a45df2ce9ada5789de53c2297ff9584e80 with the commit SHA of swcstudiospace/.github after the reusable
+# workflow lands; never pin a branch. Caller permissions must include the
+# callee's needs (checks: write) or the check-run post fails closed (REQ-MR-06).
+name: Muse Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions: { contents: read, checks: write, pull-requests: read }
+
+jobs:
+  muse-review:
+    uses: swcstudiospace/.github/.github/workflows/muse-review-reusable.yml@d1b514a45df2ce9ada5789de53c2297ff9584e80
+    with:
+      muse-version: "1.4.18-R8587.1"
+      muse-model: "muse-spark-1.3-contributor"
+      min-score: 5
+    secrets:
+      MUSE_OAUTH_TOKEN: "${{ secrets.MUSE_OAUTH_TOKEN }}"

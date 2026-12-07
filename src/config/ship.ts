@@ -9,11 +9,13 @@ import {
 } from "../ship/types.ts";
 import { positiveInt } from "./fields.ts";
 
-/** Absent keeps the lower layer's reviewer; any value other than "greptile" or "claude" is a config error, not a silent fallback. */
+/** Absent keeps the lower layer's reviewer; any value other than "greptile", "claude" or "muse" is a config error, not a silent fallback. */
 function reviewerField(value: unknown, fallback: ShipConfig["reviewer"]): ShipConfig["reviewer"] {
 	if (value === undefined) return fallback;
-	if (value === "greptile" || value === "claude") return value;
-	throw new Error(`ship.reviewer must be "greptile" or "claude", got ${JSON.stringify(value)}`);
+	if (value === "greptile" || value === "claude" || value === "muse") return value;
+	throw new Error(
+		`ship.reviewer must be "greptile", "claude" or "muse", got ${JSON.stringify(value)}`,
+	);
 }
 
 export function mergeShip(

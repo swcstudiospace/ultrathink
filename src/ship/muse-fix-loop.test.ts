@@ -1,0 +1,614 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
+import { attemptPhase, type PhaseName } from "../workflow/phase-loop.ts";
+import { fileStore } from "../workflow/phase-loop-store.ts";
+import { runShip, type ShipDeps } from "./cli.ts";
+import type { Github } from "./github.ts";
+import {
+	fixMuseFindings,
+	MUSE_FIX_BOT_AUTHOR,
+	MUSE_FIX_LOOP_MAX_ROUNDS,
+	museFixPrompt,
+	runMuseFixLoop,
+} from "./muse-fix-loop.ts";
+import { MUSE_OAUTH_TOKEN_ENV } from "../muse/complete.ts";
+import { MUSE_REVIEW_MODEL, usesMuseReviewer } from "./muse-review.ts";
+import { readShip, writeShip } from "./state.ts";
+import {
+	DEFAULT_SHIP_CONFIG,
+	type PrRef,
+	type ReviewComment,
+	type ReviewResult,
+	type Run,
+	type ShipConfig,
+} from "./types.ts";
+
+const TEST_OAUTH_TOKEN = "muse-oauth-test-token-abcdef123456";
+let savedOAuthToken: string | undefined;
+beforeEach(() => {
+	savedOAuthToken = process.env[MUSE_OAUTH_TOKEN_ENV];
+	process.env[MUSE_OAUTH_TOKEN_ENV] = TEST_OAUTH_TOKEN;
+});
+afterEach(() => {
+	if (savedOAuthToken === undefined) delete process.env[MUSE_OAUTH_TOKEN_ENV];
+	else process.env[MUSE_OAUTH_TOKEN_ENV] = savedOAuthToken;
+});
+const DIFF = "diff --git a/src/x.ts b/src/x.ts\n+const x = 1;\n";
+
+/** Wraps the review JSON the way `muse exec --json` emits it: the terminal-completed event's text. */
+const museJsonl = (reviewJson: string): string =>
+	`${JSON.stringify({ payload_type: "run.terminal.completed", payload: { terminal: "completed", text: reviewJson } })}\n`;
+
+const completed = (score: number, bodies: string[], headSha = "h0"): ReviewResult => ({
+	source: "cli",
+	status: "completed",
+	score,
+	comments: bodies.map((body) => ({ body })),
+	headSha,
+	at: 1,
+});
+
+/** The merge gate's review side with the ship defaults: 5/5 with no open comments. */
+const passes = (result: ReviewResult): boolean =>
+	result.status === "completed" && (result.score ?? 0) >= 5 && result.comments.length === 0;
+
+describe("runMuseFixLoop", () => {
+	test("returns the passing first review without fixing", async () => {
+		let fixes = 0;
+		let reviews = 0;
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(5, [], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async () => {
+				reviews++;
+				return completed(5, [], "hx");
+			},
+			fix: async () => {
+				fixes++;
+				return { ok: true, headSha: "hx", committed: true };
+			},
+			passes,
+		});
+		expect(outcome.status).toBe("passed");
+		expect(outcome.rounds).toHaveLength(1);
+		expect(outcome.attempts).toEqual([
+			{ at: 7, step: "review", headSha: "h0", outcome: "passed", score: 5 },
+		]);
+		expect(outcome.headSha).toBe("h0");
+		expect(fixes).toBe(0);
+		expect(reviews).toBe(0);
+	});
+
+	test("fixes once and stops at the first passing re-review", async () => {
+		const fixCalls: { findings: ReviewComment[]; headSha: string; round: number }[] = [];
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["src/x.ts: unchecked input"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async (headSha) => completed(5, [], headSha),
+			fix: async (findings, headSha, round) => {
+				fixCalls.push({ findings, headSha, round });
+				return { ok: true, headSha: "h1", committed: true };
+			},
+			passes,
+		});
+		expect(outcome.status).toBe("passed");
+		expect(outcome.rounds.map((round) => round.headSha)).toEqual(["h0", "h1"]);
+		expect(outcome.attempts.map((attempt) => attempt.outcome)).toEqual(["needs-fixes", "passed"]);
+		expect(outcome.headSha).toBe("h1");
+		expect(fixCalls).toHaveLength(1);
+		expect(fixCalls[0]).toMatchObject({ headSha: "h0", round: 1 });
+		expect(fixCalls[0]?.findings.map((finding) => finding.body)).toEqual([
+			"src/x.ts: unchecked input",
+		]);
+	});
+
+	test("blocks after exactly 10 non-passing rounds and never reviews an 11th", async () => {
+		const reviewCalls: string[] = [];
+		const fixCalls: string[] = [];
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["src/x.ts: still broken"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async (headSha) => {
+				reviewCalls.push(headSha);
+				return completed(4, ["src/x.ts: still broken"], headSha);
+			},
+			fix: async (_findings, headSha, round) => {
+				fixCalls.push(headSha);
+				return { ok: true, headSha: `h${round}`, committed: true };
+			},
+			passes,
+		});
+		expect(outcome.status).toBe("blocked");
+		expect(outcome.reason).toMatch(/max rounds reached/);
+		expect(outcome.rounds).toHaveLength(MUSE_FIX_LOOP_MAX_ROUNDS);
+		expect(outcome.attempts).toHaveLength(MUSE_FIX_LOOP_MAX_ROUNDS);
+		// Round 1 is `initial`; 9 re-reviews follow. No 11th review, 9 fixes.
+		expect(reviewCalls).toHaveLength(9);
+		expect(fixCalls).toHaveLength(9);
+		expect(outcome.attempts.every((attempt) => attempt.outcome === "needs-fixes")).toBe(true);
+		expect(outcome.attempts.map((attempt) => attempt.headSha ?? "")).toEqual(
+			outcome.rounds.map((round) => round.headSha ?? ""),
+		);
+	});
+
+	test("a caller maxRounds above the cap still blocks at 10", async () => {
+		let reviews = 0;
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["src/x.ts: still broken"], "h0"),
+			headSha: "h0",
+			maxRounds: 50,
+			now: () => 7,
+			review: async (headSha) => {
+				reviews++;
+				return completed(4, ["src/x.ts: still broken"], headSha);
+			},
+			fix: async (_findings, _headSha, round) => ({
+				ok: true,
+				headSha: `h${round}`,
+				committed: true,
+			}),
+			passes,
+		});
+		expect(outcome.status).toBe("blocked");
+		expect(outcome.rounds).toHaveLength(10);
+		expect(reviews).toBe(9);
+	});
+
+	test("a lower maxRounds blocks earlier", async () => {
+		let reviews = 0;
+		let fixes = 0;
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["src/x.ts: still broken"], "h0"),
+			headSha: "h0",
+			maxRounds: 3,
+			now: () => 7,
+			review: async (headSha) => {
+				reviews++;
+				return completed(4, ["src/x.ts: still broken"], headSha);
+			},
+			fix: async (_findings, _headSha, round) => {
+				fixes++;
+				return { ok: true, headSha: `h${round}`, committed: true };
+			},
+			passes,
+		});
+		expect(outcome.status).toBe("blocked");
+		expect(outcome.rounds).toHaveLength(3);
+		expect(reviews).toBe(2);
+		expect(fixes).toBe(2);
+	});
+
+	test("stops when the fixer commits nothing", async () => {
+		let fixes = 0;
+		let reviews = 0;
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["src/x.ts: unchecked input"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async () => {
+				reviews++;
+				return completed(5, [], "hx");
+			},
+			fix: async () => {
+				fixes++;
+				return { ok: true, headSha: "h0", committed: false };
+			},
+			passes,
+		});
+		expect(outcome.status).toBe("needs-fixes");
+		expect(outcome.reason).toMatch(/no changes/);
+		expect(outcome.rounds).toHaveLength(1);
+		expect(outcome.attempts).toHaveLength(1);
+		expect(fixes).toBe(1);
+		expect(reviews).toBe(0);
+	});
+
+	test("stops when the fixer fails", async () => {
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["src/x.ts: unchecked input"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async (headSha) => completed(5, [], headSha),
+			fix: async () => ({ ok: false, error: "muse fix failed (exit 1): boom" }),
+			passes,
+		});
+		expect(outcome.status).toBe("needs-fixes");
+		expect(outcome.reason).toBe("muse fix failed (exit 1): boom");
+		expect(outcome.rounds).toHaveLength(1);
+	});
+
+	test("stops when a re-review fails", async () => {
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["src/x.ts: unchecked input"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async (headSha) => ({
+				source: "cli",
+				status: "failed",
+				score: null,
+				comments: [],
+				headSha,
+				error: "git diff failed: nope",
+				at: 7,
+			}),
+			fix: async (_findings, _headSha, round) => ({
+				ok: true,
+				headSha: `h${round}`,
+				committed: true,
+			}),
+			passes,
+		});
+		expect(outcome.status).toBe("needs-fixes");
+		expect(outcome.rounds).toHaveLength(2);
+		expect(outcome.attempts.map((attempt) => attempt.outcome)).toEqual(["needs-fixes", "failed"]);
+	});
+
+	test("attempts carry one audit line per round", async () => {
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(3, ["a.ts: first"], "h0"),
+			headSha: "h0",
+			now: () => 9,
+			review: async (headSha) => completed(5, [], headSha),
+			fix: async () => ({ ok: true, headSha: "h9", committed: true }),
+			passes,
+			detail: (result) => result.error ?? `score ${result.score}/5`,
+		});
+		expect(outcome.attempts).toEqual([
+			{
+				at: 9,
+				step: "review",
+				headSha: "h0",
+				outcome: "needs-fixes",
+				score: 3,
+				detail: "score 3/5",
+			},
+			{ at: 9, step: "review", headSha: "h9", outcome: "passed", score: 5, detail: "score 5/5" },
+		]);
+	});
+});
+
+describe("museFixPrompt", () => {
+	test("names every finding, the head, and forbids committing", () => {
+		const prompt = museFixPrompt([{ body: "src/x.ts: unchecked input\nsecond line" }], "abc123", 2);
+		expect(prompt).toContain("Round 2");
+		expect(prompt).toContain("abc123");
+		expect(prompt).toContain("- src/x.ts: unchecked input");
+		expect(prompt).toContain("Do not commit");
+	});
+});
+
+describe("fixMuseFindings", () => {
+	const authorOf = (argv: string[], key: string): string | undefined =>
+		argv.find((arg) => arg.startsWith(`${key}=`))?.slice(key.length + 1);
+
+	function fixRun(opts: { statusOut: string; museExit?: number; commitExit?: number }) {
+		const calls: string[][] = [];
+		let prompt = "";
+		const run: Run = (argv) => {
+			calls.push(argv);
+			if (argv[0] === "env") {
+				const file = argv[argv.indexOf("--prompt-file") + 1] ?? "";
+				try {
+					prompt = readFileSync(file, "utf8");
+				} catch {
+					prompt = "";
+				}
+				if (opts.museExit !== undefined && opts.museExit !== 0) {
+					return { exitCode: opts.museExit, stdout: "", stderr: "boom" };
+				}
+				return { exitCode: 0, stdout: "", stderr: "" };
+			}
+			if (argv[0] === "git" && argv[1] === "status") {
+				return { exitCode: 0, stdout: opts.statusOut, stderr: "" };
+			}
+			if (argv[0] === "git" && argv[1] === "add") return { exitCode: 0, stdout: "", stderr: "" };
+			if (argv[0] === "git" && argv.includes("commit")) {
+				if (opts.commitExit !== undefined && opts.commitExit !== 0) {
+					return { exitCode: opts.commitExit, stdout: "", stderr: "hook declined" };
+				}
+				return { exitCode: 0, stdout: "[ship def4567] fix", stderr: "" };
+			}
+			if (argv[0] === "git" && argv[1] === "rev-parse") {
+				return { exitCode: 0, stdout: "def456\n", stderr: "" };
+			}
+			throw new Error(`unexpected argv ${argv.join(" ")}`);
+		};
+		return { run, calls, prompt: () => prompt };
+	}
+
+	const input = {
+		cwd: "/repo",
+		findings: [{ body: "src/x.ts: unchecked input" }],
+		headSha: "abc123",
+		round: 1,
+		timeoutMs: 1000,
+	};
+
+	test("commits fixer changes as github-actions[bot] by default", async () => {
+		const { run, calls, prompt } = fixRun({ statusOut: " M src/x.ts\n" });
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result).toEqual({ ok: true, headSha: "def456", committed: true });
+		const muse = calls.find((argv) => argv[0] === "env");
+		expect(muse?.slice(0, -1)).toEqual([
+			"env",
+			"ULTRATHINK_CHILD=1",
+			"muse",
+			"exec",
+			"--json",
+			"--disable-shell",
+			"--disable-web-tools",
+			"--disable-request-user-input",
+			"--approval-mode",
+			"never",
+			"--max-model-steps",
+			"20",
+			"--model",
+			MUSE_REVIEW_MODEL,
+			"--reasoning-effort",
+			DEFAULT_MUSE_CONFIG.reasoningEffort,
+			"--prompt-file",
+		]);
+		expect(muse).not.toContain("--disable-write");
+		expect(prompt()).toContain("src/x.ts: unchecked input");
+		expect(prompt()).toContain("abc123");
+		const commit = calls.find((argv) => argv[0] === "git" && argv.includes("commit"));
+		expect(authorOf(commit ?? [], "user.name")).toBe(MUSE_FIX_BOT_AUTHOR.name);
+		expect(authorOf(commit ?? [], "user.email")).toBe(MUSE_FIX_BOT_AUTHOR.email);
+		expect(commit?.at(-1)).toBe("ship: address muse review findings (round 1)");
+	});
+
+	test("honors a configured commit identity", async () => {
+		const { run, calls } = fixRun({ statusOut: " M src/x.ts\n" });
+		const result = await fixMuseFindings({
+			...input,
+			run,
+			author: { name: "Ada", email: "ada@example.invalid" },
+		});
+		expect(result).toEqual({ ok: true, headSha: "def456", committed: true });
+		const commit = calls.find((argv) => argv[0] === "git" && argv.includes("commit"));
+		expect(authorOf(commit ?? [], "user.name")).toBe("Ada");
+		expect(authorOf(commit ?? [], "user.email")).toBe("ada@example.invalid");
+	});
+
+	test("returns the head unchanged when the fixer changed nothing", async () => {
+		const { run, calls } = fixRun({ statusOut: "" });
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result).toEqual({ ok: true, headSha: "abc123", committed: false });
+		expect(calls.some((argv) => argv[1] === "add" || argv.includes("commit"))).toBe(false);
+	});
+
+	test("fails when the fixer exits non-zero", async () => {
+		const { run } = fixRun({ statusOut: " M src/x.ts\n", museExit: 1 });
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result).toEqual({ ok: false, error: "muse fix failed (exit 1): boom" });
+	});
+
+	test("fails when the commit is refused", async () => {
+		const { run } = fixRun({ statusOut: " M src/x.ts\n", commitExit: 1 });
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result).toEqual({ ok: false, error: "git commit failed: hook declined" });
+	});
+});
+
+describe("reviewer gating", () => {
+	test("only reviewer muse enters the fix loop", () => {
+		expect(usesMuseReviewer({ reviewer: "muse" })).toBe(true);
+		expect(usesMuseReviewer({ reviewer: "greptile" })).toBe(false);
+		expect(usesMuseReviewer({ reviewer: "claude" })).toBe(false);
+	});
+});
+
+describe("ship review with reviewer muse", () => {
+	const PR: PrRef = {
+		number: 7,
+		url: "https://github.com/o/r/pull/7",
+		head: "feat",
+		base: "master",
+	};
+	const CONFIG: ShipConfig = {
+		...DEFAULT_SHIP_CONFIG,
+		enabled: true,
+		autoMerge: true,
+		maxRounds: 5,
+		reviewer: "muse",
+		owners: [],
+	};
+
+	let dir: string;
+	let statePath: string;
+	let phaseLoopDir: string;
+	let clock: number;
+	let seen: string[][];
+	let comments: string[];
+	let head: string;
+	let reviewScores: { score: number; comments: string[] }[];
+
+	beforeEach(() => {
+		dir = mkdtempSync(join(tmpdir(), "ship-muse-fix-"));
+		statePath = join(dir, "s.json");
+		phaseLoopDir = join(dir, "phase-loop");
+		clock = 1000;
+		seen = [];
+		comments = [];
+		head = "abc";
+		reviewScores = [{ score: 4, comments: ["src/x.ts: unchecked input"] }];
+		writeFileSync(
+			statePath,
+			JSON.stringify({
+				sessionId: "s",
+				at: 1,
+				result: { original: "ship it", uplifted: "ship it" },
+				kickedOff: true,
+			}),
+		);
+		writeShip(statePath, { pr: PR }, clock);
+		const store = fileStore(phaseLoopDir);
+		for (const phase of ["Discuss", "Plan", "Execute", "Verify"] as PhaseName[]) {
+			attemptPhase(
+				"s",
+				{ phase, completeUpliftCount: 1, unansweredBlockingClarifications: 0 },
+				() => true,
+				store,
+			);
+		}
+	});
+	afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+	/** Fake `run`: gh/git for the review, `muse exec` for review and fix, git for the fix commit. */
+	function fakeRun(o: {
+		reviewScores: { score: number; comments: string[] }[];
+		failOnMuse?: boolean;
+	}): Run {
+		const scores = [...o.reviewScores];
+		return (argv) => {
+			seen.push(argv);
+			if (argv.includes("muse") && o.failOnMuse) {
+				throw new Error("muse must not run for this reviewer");
+			}
+			if (argv[0] === "git" && argv[1] === "rev-parse") {
+				return { exitCode: 0, stdout: `${head}\n`, stderr: "" };
+			}
+			if (argv[0] === "gh") return { exitCode: 0, stdout: '{"baseRefName":"master"}', stderr: "" };
+			if (argv[0] === "git" && (argv[1] === "fetch" || argv[1] === "add")) {
+				return { exitCode: 0, stdout: "", stderr: "" };
+			}
+			if (argv[0] === "git" && argv[1] === "diff") {
+				return { exitCode: 0, stdout: DIFF, stderr: "" };
+			}
+			if (argv[0] === "env") {
+				if (argv.includes("--disable-write")) {
+					const next = scores.shift() ?? { score: 5, comments: [] as string[] };
+					return { exitCode: 0, stdout: museJsonl(JSON.stringify(next)), stderr: "" };
+				}
+				return { exitCode: 0, stdout: "", stderr: "" };
+			}
+			if (argv[0] === "git" && argv[1] === "status") {
+				return { exitCode: 0, stdout: head === "abc" ? " M src/x.ts\n" : "", stderr: "" };
+			}
+			if (argv[0] === "git" && argv.includes("commit")) {
+				head = "def";
+				return { exitCode: 0, stdout: "[ship def] fix", stderr: "" };
+			}
+			throw new Error(`unexpected argv ${argv.join(" ")}`);
+		};
+	}
+
+	function deps(o: {
+		reviewer: ShipConfig["reviewer"];
+		failOnMuse?: boolean;
+		review?: Partial<ReviewResult>;
+	}): ShipDeps {
+		const github: Github = {
+			repo: () => ({ name: "o/r", defaultBranch: "master" }),
+			push: () => ({ ok: true }),
+			findOpenPr: () => PR,
+			createPr: () => PR,
+			prStatus: () => ({
+				state: "OPEN",
+				headSha: "abc",
+				mergeable: "MERGEABLE",
+				checks: "passing",
+				url: PR.url,
+			}),
+			merge: () => ({ ok: true }),
+			mergeMethods: () => [],
+			deleteRemoteBranch: () => ({ ok: true }),
+			comment: (_n, body) => (comments.push(body), { ok: true }),
+			syncBase: () => ({ ok: true }),
+			deleteLocalBranch: () => ({ ok: true }),
+			reviewThreads: () => ({ ok: false as const, error: "no threads" }),
+		};
+		return {
+			config: { ...CONFIG, reviewer: o.reviewer },
+			phaseLoopDir,
+			run: fakeRun({ reviewScores, failOnMuse: o.failOnMuse }),
+			now: () => clock,
+			github: () => github,
+			review: async (i) => ({
+				source: "cli",
+				status: "completed",
+				score: 5,
+				comments: [],
+				headSha: i.headSha,
+				at: 1,
+				...o.review,
+			}),
+			assess: async (i) => ({
+				done: true,
+				confidence: 0.9,
+				summary: "ok",
+				gaps: [],
+				signals: i.signals,
+				source: "llm",
+				at: 1,
+			}),
+			signals: () => ({
+				git: {
+					branch: "feat",
+					base: "master",
+					onBase: false,
+					ahead: 1,
+					dirty: [],
+					untracked: 0,
+					pushed: true,
+				},
+			}),
+			diff: () => ({ stat: "", log: "" }),
+			engine: async () => ({ complete: async () => "{}", label: "fake-judge" }),
+			greptile: () => undefined,
+			sleep: async () => undefined,
+		};
+	}
+
+	test("fixes, commits as the bot, re-reviews, and records every round in attempts", async () => {
+		const { output } = await runShip(
+			["review", "--state", statePath, "--cwd", dir],
+			deps({ reviewer: "muse" }),
+		);
+		expect(output.passed).toBe(true);
+		const ship = readShip(statePath);
+		expect(ship?.rounds.map((round) => round.headSha)).toEqual(["abc", "def"]);
+		expect(ship?.rounds.map((round) => round.score)).toEqual([4, 5]);
+		expect(ship?.attempts?.map((attempt) => [attempt.headSha, attempt.outcome])).toEqual([
+			["abc", "needs-fixes"],
+			["def", "passed"],
+		]);
+		const commit = seen.find((argv) => argv.includes("commit") && argv[0] === "git");
+		expect(commit).toContain("user.name=github-actions[bot]");
+		expect(commit).toContain(`user.email=${MUSE_FIX_BOT_AUTHOR.email}`);
+		expect(comments).toEqual([]);
+	});
+
+	test("reviewer greptile never invokes the muse fixer", async () => {
+		const { output } = await runShip(
+			["review", "--state", statePath, "--cwd", dir],
+			deps({
+				reviewer: "greptile",
+				failOnMuse: true,
+				review: { score: 4, comments: [{ body: "fix me" }] },
+			}),
+		);
+		expect(output.passed).toBe(false);
+		const ship = readShip(statePath);
+		expect(ship?.attempts).toHaveLength(1);
+		expect(ship?.attempts?.[0]?.outcome).toBe("needs-fixes");
+		expect(seen.some((argv) => argv.includes("muse"))).toBe(false);
+	});
+});
