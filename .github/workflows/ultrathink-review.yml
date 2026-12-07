@@ -52,7 +52,7 @@ concurrency:
 jobs:
   review:
     name: Muse review (advisory)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Least privilege: this is the only job that publishes, so it alone holds
     # the publish scopes. No contents:write here (review never pushes).
