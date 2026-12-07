@@ -8,6 +8,7 @@ import {
 	BOT_COMMIT_EMAIL,
 	BOT_COMMIT_NAME,
 	botRoundShas,
+	completerEnvFor,
 	parseActionsFixArgs,
 	runActionsFix,
 	type ActionsFixDeps,
@@ -729,5 +730,28 @@ describe("runActionsFix", () => {
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("completerEnvFor", () => {
+	test("materializes the BYO API key as META_API_KEY", () => {
+		const env = completerEnvFor({ BYO_API_KEY: "byo-key-1", HOME: "/home/runner" });
+		expect(env.META_API_KEY).toBe("byo-key-1");
+		expect(env.HOME).toBe("/home/runner");
+	});
+
+	test("an explicit META_API_KEY wins over the BYO key", () => {
+		const env = completerEnvFor({ BYO_API_KEY: "byo-key-1", META_API_KEY: "explicit-2" });
+		expect(env.META_API_KEY).toBe("explicit-2");
+	});
+
+	test("no BYO key leaves the env without an API key", () => {
+		const env = completerEnvFor({ HOME: "/home/runner" });
+		expect(env.META_API_KEY).toBeUndefined();
+	});
+
+	test("a blank BYO key does not materialize", () => {
+		const env = completerEnvFor({ BYO_API_KEY: "   " });
+		expect(env.META_API_KEY).toBeUndefined();
 	});
 });

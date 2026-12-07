@@ -50,6 +50,9 @@ type MuseProvider = "meta" | "echo";
 /** Subscription OAuth-token variable headless `muse exec` authenticates with; CI sets it from Actions secrets. */
 export const MUSE_OAUTH_TOKEN_ENV = "MUSE_OAUTH_TOKEN";
 
+/** API-key variable headless `muse exec` authenticates with when no subscription OAuth token is present. */
+export const MUSE_API_KEY_ENV = "META_API_KEY";
+
 /**
  * The live subscription OAuth token, or undefined when missing/empty (fail closed).
  * Trims surrounding whitespace; a blank token counts as absent. Reads only the
@@ -67,6 +70,26 @@ export function resolveMuseOAuthToken(
 	optsEnv?: Record<string, string | undefined>,
 ): string | undefined {
 	return museOAuthToken(optsEnv ?? process.env) ?? (optsEnv ? museOAuthToken() : undefined);
+}
+
+/**
+ * The live API key, or undefined when missing/empty. Mirrors {@link museOAuthToken}:
+ * trims whitespace and reads only the given env mapping, so the key reaches a child
+ * solely through this explicit channel — never by parent-env inheritance, which the
+ * child-env allowlist drops by design.
+ */
+function museApiKey(env: Record<string, string | undefined> = process.env): string | undefined {
+	const raw = env[MUSE_API_KEY_ENV];
+	if (typeof raw !== "string") return undefined;
+	const key = raw.trim();
+	return key ? key : undefined;
+}
+
+/** Resolves the API key for one completion: explicit `opts.env` first, then `process.env`. */
+function resolveMuseApiKey(
+	optsEnv?: Record<string, string | undefined>,
+): string | undefined {
+	return museApiKey(optsEnv ?? process.env) ?? (optsEnv ? museApiKey() : undefined);
 }
 
 /** The only parent variables a Muse child may inherit. Everything else is dropped, credentials first. */
@@ -214,9 +237,13 @@ export async function museComplete(
 	// explicit env wins so tests can inject it; otherwise the process env
 	// (CI Actions secret) answers.
 	const token = resolveMuseOAuthToken(opts.env);
+	// The API key is the fallback credential only: wherever a subscription
+	// OAuth token is configured it stays the child's sole credential.
+	const apiKey = token ? undefined : resolveMuseApiKey(opts.env);
 	const bin = opts.bin?.trim() || "muse";
 	const env = buildMuseChildEnv(opts.env ?? process.env);
 	if (token) env[MUSE_OAUTH_TOKEN_ENV] = token;
+	if (apiKey) env[MUSE_API_KEY_ENV] = apiKey;
 	return withCompletionReport(
 		() =>
 			withTempDir("ultrathink-muse-", async (dir) => {
@@ -248,6 +275,7 @@ export async function museComplete(
 						redactSecrets(
 							`muse spawn failed (${error instanceof Error ? error.message : String(error)})`,
 							...(token ? [token] : []),
+							...(apiKey ? [apiKey] : []),
 						),
 					);
 				}
@@ -258,6 +286,7 @@ export async function museComplete(
 					result.stderr,
 					result.code ?? -1,
 					...(token ? [token] : []),
+					...(apiKey ? [apiKey] : []),
 				);
 			}),
 		opts.signal,

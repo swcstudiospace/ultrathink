@@ -38,6 +38,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import {
+	MUSE_API_KEY_ENV,
 	createFallbackCompleter,
 	createMuseCompleter,
 	type MuseCompleter,
@@ -281,6 +282,28 @@ class InvocationBudgetError extends Error {
 		super(`invocation budget exhausted (${used}/${max})`);
 		this.name = "InvocationBudgetError";
 	}
+}
+
+/** Env var the Actions workflow uses to expose the caller's BYO API key. */
+const BYO_API_KEY_ENV = "BYO_API_KEY";
+
+/**
+ * The env handed to the model completers: the run env with the BYO API-key lane
+ * materialized. The workflow's presence check treats BYO_API_KEY as a usable
+ * credential, but the Muse completer only consumes an API key as META_API_KEY
+ * through its explicit credential channel, so without this mapping an
+ * API-key-only configuration checked as present while every model call ran
+ * unauthenticated and the round handed off instead of patching. An explicit
+ * META_API_KEY already in the env wins. Exported for tests.
+ */
+export function completerEnvFor(
+	env: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+	const out = { ...env };
+	if (!out[MUSE_API_KEY_ENV]?.trim() && out[BYO_API_KEY_ENV]?.trim()) {
+		out[MUSE_API_KEY_ENV] = out[BYO_API_KEY_ENV];
+	}
+	return out;
 }
 
 export async function runActionsFix(
@@ -536,6 +559,7 @@ export async function runActionsFix(
 				const options = {
 					model: args.model,
 					cwd: args.scratchDir,
+					env: completerEnvFor(env),
 					timeoutMs: MODEL_TIMEOUT_MS,
 					maxModelSteps: MAX_MODEL_STEPS,
 				} as const;
