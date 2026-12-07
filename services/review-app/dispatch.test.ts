@@ -12,6 +12,7 @@ import type { GitHubClient, GitHubPullRequest } from "./github-client.ts";
 import type { Publisher } from "./publish.ts";
 import type { ReviewPipelineOutcome } from "./review-pipeline.ts";
 import { openReviewStore, type ReviewStore } from "./store.ts";
+import type { WorkerFixRequest, WorkerReviewRequest } from "./worker-protocol.ts";
 
 const PR: GitHubPullRequest = {
 	number: 9,
@@ -131,6 +132,7 @@ function fixture() {
 					requiredChecks: ["Check and test (Bun latest)", "Ultrathink / Confidence Score"],
 				});
 			}
+			if (path === ".ultrathink/review.json") return null;
 			return "const x = 1;\n";
 		},
 		async listCheckRuns() {
@@ -545,6 +547,9 @@ describe("dispatch fix loop budgets (Phase 178)", () => {
 		failSummaries: string[];
 		commits: unknown[];
 		fixCalls: () => number;
+		reviewRequests: WorkerReviewRequest[];
+		fixRequests: WorkerFixRequest[];
+		repoConfigFetches: () => number;
 	} {
 		const dir = mkdtempSync(join(tmpdir(), "review-dispatch-budget-"));
 		const store = openReviewStore(join(dir, "review.sqlite"));
@@ -613,6 +618,9 @@ describe("dispatch fix loop budgets (Phase 178)", () => {
 		const failSummaries: string[] = [];
 		const commits: unknown[] = [];
 		let fixCalls = 0;
+		const reviewRequests: WorkerReviewRequest[] = [];
+		const fixRequests: WorkerFixRequest[] = [];
+		let repoConfigFetches = 0;
 		const github = {
 			async getPullRequest() {
 				return { ...PR, labels: ["ultrathink:fix"] };
@@ -627,7 +635,10 @@ describe("dispatch fix loop budgets (Phase 178)", () => {
 				if (path === ".github/security-policy.json") {
 					return JSON.stringify({ requiredChecks: ["Check and test (Bun latest)"] });
 				}
-				if (path === ".ultrathink/review.json") return args.repoConfigJson;
+				if (path === ".ultrathink/review.json") {
+					repoConfigFetches += 1;
+					return args.repoConfigJson;
+				}
 				return "sink(req.body);\n";
 			},
 			async listCheckRuns() {
@@ -677,15 +688,20 @@ describe("dispatch fix loop budgets (Phase 178)", () => {
 					// The fake checkout owns nothing to remove.
 				},
 			}),
-			dispatch: async () => args.reviewOutcome,
+			dispatch: async (input) => {
+				reviewRequests.push(input.request);
+				return args.reviewOutcome;
+			},
 			dispatchFix:
 				args.fixBehavior === "throw"
-					? async () => {
+					? async (input) => {
 							fixCalls += 1;
+							fixRequests.push(input.request);
 							throw new Error("transport down");
 						}
-					: async () => {
+					: async (input) => {
 							fixCalls += 1;
+							fixRequests.push(input.request);
 							return {
 								status: "patched" as const,
 								patch: "diff --git a/src/x.ts b/src/x.ts\n+sink(validate(req.body));\n",
@@ -702,7 +718,18 @@ describe("dispatch fix loop budgets (Phase 178)", () => {
 							};
 						},
 		});
-		return { dir, store, jobId, service, failSummaries, commits, fixCalls: () => fixCalls };
+		return {
+			dir,
+			store,
+			jobId,
+			service,
+			failSummaries,
+			commits,
+			fixCalls: () => fixCalls,
+			reviewRequests,
+			fixRequests,
+			repoConfigFetches: () => repoConfigFetches,
+		};
 	}
 
 	function handoffReasons(store: ReviewStore, jobId: string): string[] {
@@ -751,7 +778,7 @@ describe("dispatch fix loop budgets (Phase 178)", () => {
 		}
 	});
 
-	test("an over-ceiling repo budget is an invalid-config handoff, never a silent min", async () => {
+	test("an over-ceiling repo budget ends invalid_repo_config before any model call", async () => {
 		const restoreEnv = clearBudgetEnv();
 		const harness = startHarness({
 			repoConfigJson: JSON.stringify({ maxRounds: 99 }),
@@ -760,9 +787,89 @@ describe("dispatch fix loop budgets (Phase 178)", () => {
 		});
 		try {
 			expect(await harness.service.runOnce()).toMatchObject({ claimed: 1, terminal: 1 });
+			expect(harness.reviewRequests).toEqual([]);
 			expect(harness.fixCalls()).toBe(0);
 			expect(harness.commits).toEqual([]);
-			expect(handoffReasons(harness.store, harness.jobId)).toEqual(["invalid_repo_config"]);
+			expect(invocationEvents(harness.store, harness.jobId)).toEqual([]);
+			expect(harness.store.getJob(harness.jobId)).toMatchObject({ state: "needs_human" });
+			expect(
+				harness.store
+					.listJobEvents(harness.jobId)
+					.filter((event) => event.kind === "dispatch.terminal")
+					.map((event) => event.detail),
+			).toEqual(["invalid_repo_config"]);
+			expect(handoffReasons(harness.store, harness.jobId)).toEqual([]);
+			expect(harness.failSummaries).toHaveLength(1);
+			expect(harness.failSummaries[0]).toContain("invalid");
+		} finally {
+			restoreEnv();
+			harness.store.close();
+		}
+	});
+
+	test("repo model fields are forwarded to both worker requests from one config snapshot", async () => {
+		const restoreEnv = clearBudgetEnv();
+		const harness = startHarness({
+			repoConfigJson: JSON.stringify({
+				maxRounds: 3,
+				model: "muse-ember-1.0",
+				fallbackModel: "muse-spark-1.3",
+			}),
+			reviewOutcome: subFiveOutcome(),
+			fixBehavior: "patched",
+		});
+		try {
+			expect(await harness.service.runOnce()).toMatchObject({ claimed: 1, published: 1 });
+			const selection = { model: "muse-ember-1.0", fallbackModel: "muse-spark-1.3" };
+			expect(harness.reviewRequests).toHaveLength(1);
+			expect(harness.reviewRequests[0]?.modelSelection).toEqual(selection);
+			expect(harness.fixRequests).toHaveLength(1);
+			expect(harness.fixRequests[0]?.modelSelection).toEqual(selection);
+			expect(harness.repoConfigFetches()).toBe(1);
+		} finally {
+			restoreEnv();
+			harness.store.close();
+		}
+	});
+
+	test("absent repo model fields omit the selection envelope on both worker requests", async () => {
+		const restoreEnv = clearBudgetEnv();
+		const harness = startHarness({
+			repoConfigJson: JSON.stringify({ maxRounds: 3 }),
+			reviewOutcome: subFiveOutcome(),
+			fixBehavior: "patched",
+		});
+		try {
+			expect(await harness.service.runOnce()).toMatchObject({ claimed: 1, published: 1 });
+			expect(harness.reviewRequests).toHaveLength(1);
+			expect(Object.keys(harness.reviewRequests[0] ?? {})).not.toContain("modelSelection");
+			expect(harness.fixRequests).toHaveLength(1);
+			expect(Object.keys(harness.fixRequests[0] ?? {})).not.toContain("modelSelection");
+		} finally {
+			restoreEnv();
+			harness.store.close();
+		}
+	});
+
+	test("an unknown repo model ends invalid_repo_config with no review invocation", async () => {
+		const restoreEnv = clearBudgetEnv();
+		const harness = startHarness({
+			repoConfigJson: JSON.stringify({ model: "muse-nope-9.9" }),
+			reviewOutcome: subFiveOutcome(),
+			fixBehavior: "patched",
+		});
+		try {
+			expect(await harness.service.runOnce()).toMatchObject({ claimed: 1, terminal: 1 });
+			expect(harness.reviewRequests).toEqual([]);
+			expect(harness.fixCalls()).toBe(0);
+			expect(invocationEvents(harness.store, harness.jobId)).toEqual([]);
+			expect(harness.store.getJob(harness.jobId)).toMatchObject({ state: "needs_human" });
+			expect(
+				harness.store
+					.listJobEvents(harness.jobId)
+					.filter((event) => event.kind === "dispatch.terminal")
+					.map((event) => event.detail),
+			).toEqual(["invalid_repo_config"]);
 		} finally {
 			restoreEnv();
 			harness.store.close();
