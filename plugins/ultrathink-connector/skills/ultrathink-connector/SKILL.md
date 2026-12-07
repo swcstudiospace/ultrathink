@@ -52,6 +52,7 @@ When the user types one of these, relay the reason and the alternative in one or
 | `/ultrathink-hitl` | clarifying questions are part of every plan result | read the plan's questions |
 | `/ultrathink-cursor` | it is a Cursor host command, and the connector has no Cursor session to run it in | run it in Cursor with the ultrathink plugin installed |
 | `/poteto-autonomous` | it runs the GSD phase loop with pstack playbook subagents; the connector has no shell or GSD runtime | use it in a plugin host |
+| `/realm` | it runs the realm CLI on the host to show Realm sandbox state and attach or detach the workspace; the connector has no shell or sandbox to control | run it in Claude Code, Omp, Grok Build, Hermes or Muse with the plugin |
 
 ## What is not verified
 
