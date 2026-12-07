@@ -26,7 +26,15 @@ if (import.meta.main) {
 	const model = process.env.ULTRATHINK_REVIEW_MODEL?.trim() || MUSE_MODEL_DEFAULT;
 	// Muse runs in an empty scratch directory: the diff arrives in the bundle, never via the cwd.
 	const scratchDir = mkdtempSync(join(tmpdir(), "ultrathink-review-worker-"));
-	const completerOptions = { model, cwd: scratchDir, timeoutMs: MODEL_TIMEOUT_MS } as const;
+	// A real review needs more than the one-step default: the model does not
+	// reach a terminal state within 1 step (verified against the Ember core's
+	// strict reply contract - under-budget runs fail closed to neutral).
+	const completerOptions = {
+		model,
+		cwd: scratchDir,
+		timeoutMs: MODEL_TIMEOUT_MS,
+		maxModelSteps: 25,
+	} as const;
 	const server = createWorkerServer({
 		socketPath,
 		runReview: (input) =>
