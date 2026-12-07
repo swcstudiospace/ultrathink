@@ -14,7 +14,7 @@ import { spawn } from "node:child_process";
 import type { ProverOutcome, ProverRunner } from "../../src/review/prover.ts";
 
 const OUTPUT_CAP_BYTES = 64 * 1024;
-const SANDBOX_PATH = "/opt/ultrathink/bin:/usr/bin:/bin";
+const DEFAULT_BUN_DIR = "/opt/ultrathink/bin";
 
 export interface SandboxOptions {
 	/** Bubblewrap binary; overridable for tests and nonstandard installs. */
@@ -33,7 +33,10 @@ export function buildSandboxArgs(
 	command: readonly string[],
 	opts: SandboxOptions & { cwd: string },
 ): string[] {
-	const bunDir = opts.bunDir ?? "/opt/ultrathink/bin";
+	const bunDir = opts.bunDir ?? DEFAULT_BUN_DIR;
+	// The bound bunDir leads PATH so the pinned bare `bun` witness command
+	// resolves wherever the host keeps Bun, not only at the App-lane default.
+	const sandboxPath = `${bunDir}:/usr/bin:/bin`;
 	return [
 		"--die-with-parent",
 		"--unshare-net",
@@ -50,7 +53,7 @@ export function buildSandboxArgs(
 		"/tmp/home",
 		"--setenv",
 		"PATH",
-		SANDBOX_PATH,
+		sandboxPath,
 		"--setenv",
 		"CI",
 		"1",

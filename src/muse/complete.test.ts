@@ -9,6 +9,7 @@ import { readReport } from "../completion-report.ts";
 import { CHILD_PROMPT_SENTINEL, planningTarget } from "../uplift/skill.ts";
 import { ROUTE_DEFAULT_MODELS } from "../route-defaults.ts";
 import {
+	MUSE_API_KEY_ENV,
 	MUSE_OAUTH_TOKEN_ENV,
 	buildMuseArgs,
 	buildMuseChildEnv,
@@ -606,5 +607,81 @@ describe("createFallbackCompleter", () => {
 		const primary: MuseCompleter = async () => "reply";
 		expect(createFallbackCompleter(primary)).toBe(primary);
 		expect(createFallbackCompleter(primary, undefined)).toBe(primary);
+	});
+});
+
+describe("museComplete auth (META_API_KEY fallback lane)", () => {
+	function credentialProbeBin(): { bin: string; seenPath: string } {
+		const dir = mkdtempSync(join(tmpdir(), "ultrathink-muse-apikey-"));
+		dirs.push(dir);
+		const bin = join(dir, "muse");
+		const seenPath = join(dir, "seen.json");
+		writeFileSync(
+			bin,
+			`#!${process.execPath}\nawait Bun.write(${JSON.stringify(seenPath)}, JSON.stringify({ token: process.env.${MUSE_OAUTH_TOKEN_ENV} ?? null, apiKey: process.env.${MUSE_API_KEY_ENV} ?? null }));\nprocess.stdout.write(${JSON.stringify(`${terminalLine("ok")}\n`)});\n`,
+			{ mode: 0o755 },
+		);
+		return { bin, seenPath };
+	}
+
+	async function probe(
+		env: Record<string, string | undefined>,
+	): Promise<{ token: string | null; apiKey: string | null }> {
+		const { bin, seenPath } = credentialProbeBin();
+		const saved = process.env[MUSE_OAUTH_TOKEN_ENV];
+		delete process.env[MUSE_OAUTH_TOKEN_ENV];
+		try {
+			await museComplete("SYS", "USER", { bin, env });
+		} finally {
+			if (saved === undefined) delete process.env[MUSE_OAUTH_TOKEN_ENV];
+			else process.env[MUSE_OAUTH_TOKEN_ENV] = saved;
+		}
+		return (await Bun.file(seenPath).json()) as { token: string | null; apiKey: string | null };
+	}
+
+	test("an explicit API key reaches the child env when no OAuth token is configured", async () => {
+		const got = await probe({ [MUSE_API_KEY_ENV]: "meta-api-key-1234" });
+		expect(got.apiKey).toBe("meta-api-key-1234");
+		expect(got.token).toBeNull();
+	});
+
+	test("the OAuth token stays the sole credential when both are configured", async () => {
+		const got = await probe({
+			[MUSE_OAUTH_TOKEN_ENV]: "muse-oauth-explicit-9999",
+			[MUSE_API_KEY_ENV]: "meta-api-key-1234",
+		});
+		expect(got.token).toBe("muse-oauth-explicit-9999");
+		expect(got.apiKey).toBeNull();
+	});
+
+	test("an ambient process.env API key never reaches the child", async () => {
+		const savedKey = process.env[MUSE_API_KEY_ENV];
+		process.env[MUSE_API_KEY_ENV] = "meta-api-key-ambient";
+		try {
+			const { bin, seenPath } = credentialProbeBin();
+			const savedToken = process.env[MUSE_OAUTH_TOKEN_ENV];
+			delete process.env[MUSE_OAUTH_TOKEN_ENV];
+			try {
+				await museComplete("SYS", "USER", { bin });
+			} finally {
+				if (savedToken === undefined) delete process.env[MUSE_OAUTH_TOKEN_ENV];
+				else process.env[MUSE_OAUTH_TOKEN_ENV] = savedToken;
+			}
+			const got = (await Bun.file(seenPath).json()) as {
+				token: string | null;
+				apiKey: string | null;
+			};
+			expect(got.apiKey).toBeNull();
+			expect(got.token).toBeNull();
+		} finally {
+			if (savedKey === undefined) delete process.env[MUSE_API_KEY_ENV];
+			else process.env[MUSE_API_KEY_ENV] = savedKey;
+		}
+	});
+
+	test("no configured credential spawns with neither var", async () => {
+		const got = await probe({});
+		expect(got.token).toBeNull();
+		expect(got.apiKey).toBeNull();
 	});
 });

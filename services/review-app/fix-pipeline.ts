@@ -176,6 +176,19 @@ export async function runFixPipeline(
 			return { status: "rejected", reason: "patch_does_not_apply", evaluation };
 		}
 
+		// `git apply` leaves new files untracked, so the final `git diff` below
+		// would drop exactly the new test files the witnesses are about to run
+		// against. Intent-to-add on only the evaluated patch's new paths makes
+		// them visible to that diff, so the returned patch and files match the
+		// tree that was witnessed and tested; nothing else untracked is staged.
+		const newPaths = evaluation.files.filter((file) => file.isNew).map((file) => file.path);
+		if (newPaths.length > 0) {
+			const intent = await runGit(["add", "--intent-to-add", "--", ...newPaths], { cwd: workDir });
+			if (intent.exitCode !== 0) {
+				return { status: "failed", error: "git add --intent-to-add failed after patch" };
+			}
+		}
+
 		const runner = deps.runner ?? createSandboxRunner({ writableWork: true });
 		const witnesses: { id: string; proven: boolean }[] = [];
 		for (const finding of input.findings) {

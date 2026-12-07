@@ -1,0 +1,358 @@
+name: Fix with Muse
+
+# Manual, privileged fix lane: one bounded fix round for one PR, then at most
+# one commit pushed under an expected-head lease. No auto-merge, ever.
+#
+# Trust split (load-bearing):
+# - This workflow is workflow_dispatch only and its jobs only proceed when it
+#   is dispatched from the repository default branch, so the code that runs
+#   is the default branch's copy of this file. A dispatch from any other
+#   branch runs only the read-only handoff job, which explains the refusal.
+#   (Bootstrap: the workflow can first be dispatched after it lands on the
+#   default branch.)
+# - Tool code executes only from the trusted checkout at github.sha
+#   (ultrathink-tool/), installed from that checkout's lockfile. The PR head
+#   is checked out separately as data (pr-workspace/): it is never installed,
+#   built, or executed on the host. Its witnesses and test command run only
+#   inside the bubblewrap sandbox from the trusted entrypoint.
+# - The pull_request-triggered review lives in ultrathink-review.yml and
+#   never pushes. Merging stays a human decision on the advisory check.
+#
+# Value handling: every PR-controlled value (input, refs, SHAs) reaches a
+# shell only through a quoted env variable. No run script interpolates an
+# Actions expression for such a value, so a crafted branch name cannot
+# execute shell in this privileged job.
+#
+# Budgets ride along as env with the defaults below. The fix entrypoint
+# (services/review-app/actions-fix.ts) enforces the round bound persistently
+# by counting prior bot fix commits on the PR branch, and the per-PR
+# invocation bound within its own process only; Actions runs are ephemeral,
+# so there is no cross-run invocation ledger here.
+# ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_DAY is enforced only by the App lane
+# (services/review-app/dispatch.ts), never by this workflow. Every budget
+# breach is a terminal HANDOFF, never a silent stop (ADR-0021).
+
+"on":
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "PR number to run one bounded fix round on"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# One fix round at a time per PR; a second dispatch queues, never cancels
+# a round mid-flight.
+concurrency:
+  group: ultrathink-fix-${{ inputs.pr }}
+  cancel-in-progress: false
+
+env:
+  ULTRATHINK_REVIEW_MAX_ROUNDS: "10"
+  ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_PR: "100"
+  # App-lane only: parsed as a config ceiling by the entrypoint, never enforced in Actions.
+  ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_DAY: "500"
+
+jobs:
+  resolve:
+    name: Resolve PR (read-only)
+    # Manual fixes only proceed from the default branch, so the executing
+    # workflow definition is always the reviewed default-branch copy.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      proceed: ${{ steps.resolve.outputs.proceed }}
+      pr_number: ${{ steps.resolve.outputs.pr_number }}
+      base_sha: ${{ steps.resolve.outputs.base_sha }}
+      head_sha: ${{ steps.resolve.outputs.head_sha }}
+      head_ref: ${{ steps.resolve.outputs.head_ref }}
+    steps:
+      - name: Validate input and resolve the PR
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_INPUT: ${{ inputs.pr }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          case "$PR_INPUT" in
+            ''|*[!0-9]*)
+              echo "::error::pr input must be a positive number"
+              exit 1
+              ;;
+          esac
+          state="$(gh api "repos/$REPO/pulls/$PR_INPUT" -q '.state' 2>/dev/null || true)"
+          if [ "$state" != "open" ]; then
+            echo "proceed=false" >>"$GITHUB_OUTPUT"
+            {
+              echo "## Fix round: HANDOFF (PR is not open)"
+              echo ""
+              echo "- PR #$PR_INPUT did not resolve to an open pull request;"
+              echo "  no fix attempted, nothing pushed."
+            } >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          base_sha="$(gh api "repos/$REPO/pulls/$PR_INPUT" -q '.base.sha')"
+          head_sha="$(gh api "repos/$REPO/pulls/$PR_INPUT" -q '.head.sha')"
+          head_ref="$(gh api "repos/$REPO/pulls/$PR_INPUT" -q '.head.ref')"
+          head_repo="$(gh api "repos/$REPO/pulls/$PR_INPUT" -q '.head.repo.full_name')"
+          bad_sha=""
+          case "$base_sha" in ''|*[!0-9a-f]*) bad_sha="base" ;; esac
+          case "$head_sha" in ''|*[!0-9a-f]*) bad_sha="head" ;; esac
+          if [ -n "$bad_sha" ] || [ -z "$head_ref" ]; then
+            echo "proceed=false" >>"$GITHUB_OUTPUT"
+            {
+              echo "## Fix round: HANDOFF (unresolvable PR refs)"
+              echo ""
+              echo "- The PR base/head SHAs or head ref did not resolve to safe"
+              echo "  values; no fix attempted, nothing pushed."
+            } >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$head_repo" != "$REPO" ]; then
+            echo "proceed=false" >>"$GITHUB_OUTPUT"
+            {
+              echo "## Fix round: HANDOFF (fork PR)"
+              echo ""
+              echo "- Fix rounds run on same-repository PRs only; no fix"
+              echo "  attempted, nothing pushed."
+            } >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Canonicalize the PR number (leading zeros stripped) so the
+          # round commit subjects built from it and the budget counting
+          # in actions-fix agree on a single form.
+          {
+            echo "pr_number=$((10#$PR_INPUT))"
+            echo "base_sha=$base_sha"
+            echo "head_sha=$head_sha"
+            echo "head_ref=$head_ref"
+            echo "proceed=true"
+          } >>"$GITHUB_OUTPUT"
+
+  handoff:
+    name: Handoff (not dispatched from the default branch)
+    # Inverse of the resolve gate: when the privileged lane must not start,
+    # the run still says so instead of ending green and silent. This job
+    # checks out nothing, receives no secrets, and cannot write.
+    if: github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      - name: Explain the default-branch requirement
+        run: |
+          {
+            echo "## Fix round: HANDOFF (dispatched from a non-default branch)"
+            echo ""
+            echo "- Fix with Muse only proceeds when dispatched from the"
+            echo "  repository default branch, so the executing tool code is the"
+            echo "  reviewed default-branch copy."
+            echo "- No fix attempted, nothing pushed. Re-dispatch this workflow"
+            echo "  from the default branch to run a round."
+          } >>"$GITHUB_STEP_SUMMARY"
+          echo "Fix with Muse must be dispatched from the default branch; nothing was pushed."
+
+  fix:
+    name: Fix round (one round, lease push)
+    needs: resolve
+    if: needs.resolve.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Least privilege: this job alone can push, and only the one lease push
+    # at the end needs it.
+    permissions:
+      contents: write
+    steps:
+      - name: Check out trusted tool source (dispatched SHA)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: ultrathink-tool
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Check out PR head as data
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Detached at the exact reviewed head. No persisted credential is
+          # left in this tree (the sandbox binds it for witnesses); the push
+          # at the end supplies its token through a one-shot git config env.
+          ref: ${{ needs.resolve.outputs.head_sha }}
+          path: pr-workspace
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.0"
+
+      # Dependencies install only in the trusted tool checkout. The target
+      # workspace is never installed, so no PR-head lifecycle script can run.
+      - name: Install tool dependencies (trusted checkout only)
+        working-directory: ultrathink-tool
+        run: bun install --frozen-lockfile
+
+      # Muse CLI for the entrypoint (`muse exec` over the BYO lane). The
+      # official launcher (api.meta.ai, TLS) verifies the downloaded binary's
+      # sha256 against the channel manifest; no owner-held credential is
+      # fetched or stored.
+      - name: Install Muse CLI
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/muse-bin"
+          curl -fsSL https://api.meta.ai/muse-launcher.sh -o "$RUNNER_TEMP/muse-bin/muse"
+          chmod +x "$RUNNER_TEMP/muse-bin/muse"
+          MUSE_LAUNCHER_INSTALL=1 "$RUNNER_TEMP/muse-bin/muse"
+          echo "$RUNNER_TEMP/muse-bin" >> "$GITHUB_PATH"
+
+      # The sandbox runner (services/review-app/sandbox.ts) executes prover
+      # witnesses and the base test command under bubblewrap; GitHub-hosted
+      # runners do not guarantee it is installed.
+      - name: Install bubblewrap for the sandbox runner
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap
+          bwrap --version
+
+      # One fix round through the canonical pipelines, executed from the
+      # trusted tool checkout against the PR workspace as data. The
+      # entrypoint never commits or pushes. Below, this job stages exactly
+      # the files the entrypoint reported, verifies staged and actual sets
+      # match that list, commits once, and lease-pushes once. BYO secrets
+      # exist only on this step. The push re-triggers the advisory review;
+      # any non-patched result is a terminal HANDOFF.
+      - name: One bounded fix round, then lease-push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BYO_AUTH_DIR: ${{ secrets.ULTRATHINK_MUSE_AUTH_DIR }}
+          BYO_API_KEY: ${{ secrets.ULTRATHINK_MUSE_API_KEY }}
+          PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
+          BASE_SHA: ${{ needs.resolve.outputs.base_sha }}
+          HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+          HEAD_REF: ${{ needs.resolve.outputs.head_ref }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          ws="$GITHUB_WORKSPACE/pr-workspace"
+          tool="$GITHUB_WORKSPACE/ultrathink-tool"
+          if [ -z "${BYO_AUTH_DIR:-}" ] && [ -z "${BYO_API_KEY:-}" ]; then
+            {
+              echo "## Fix round: HANDOFF (no BYO credential)"
+              echo ""
+              echo "- No usable BYO credential; no fix attempted, nothing pushed."
+              echo "- To reach 5/5: supply ULTRATHINK_MUSE_AUTH_DIR or"
+              echo "  ULTRATHINK_MUSE_API_KEY and re-run."
+            } >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -n "${BYO_AUTH_DIR:-}" ]; then
+            mkdir -p "$RUNNER_TEMP/muse-home/.config/muse"
+            if printf '%s' "$BYO_AUTH_DIR" | base64 -d >"$RUNNER_TEMP/muse-home/.config/muse/auth.json" 2>/dev/null; then
+              :
+            else
+              printf '%s' "$BYO_AUTH_DIR" >"$RUNNER_TEMP/muse-home/.config/muse/auth.json"
+            fi
+            chmod 600 "$RUNNER_TEMP/muse-home/.config/muse/auth.json"
+            export HOME="$RUNNER_TEMP/muse-home"
+            export XDG_CONFIG_HOME="$RUNNER_TEMP/muse-home/.config"
+          fi
+          git -C "$ws" config user.name "ultrathink-review"
+          git -C "$ws" config user.email "ultrathink-review@users.noreply.github.com"
+          result_file="$RUNNER_TEMP/fix-result.json"
+          summary_file="$RUNNER_TEMP/fix-summary.md"
+          bun "$tool/services/review-app/actions-fix.ts" \
+            --repo "$REPO" --pr "$PR_NUMBER" \
+            --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" \
+            --workspace "$ws" \
+            --result "$result_file" --summary "$summary_file"
+          cat "$summary_file" >>"$GITHUB_STEP_SUMMARY"
+          # Status and the evaluated file list leave the result as NUL data,
+          # so no path is ever word-split or re-evaluated by the shell.
+          changed_nul="$RUNNER_TEMP/changed-files.nul"
+          status="$(bun -e 'const fs=require("fs");const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));fs.writeFileSync(process.argv[2],Buffer.from((r.changedFiles||[]).join("\0")));console.log(r.status)' "$result_file" "$changed_nul")"
+          if [ "$status" != "patched" ]; then
+            echo "Fix round ended as a terminal HANDOFF; nothing pushed."
+            exit 0
+          fi
+          # Cheap local re-check before committing: the round reviewed
+          # HEAD_SHA, so the fix commit must be its direct child. The lease
+          # push below is the actual race guarantee against the remote
+          # moving mid-round.
+          if [ "$(git -C "$ws" rev-parse HEAD)" != "$HEAD_SHA" ]; then
+            {
+              echo "## Fix round: HANDOFF (head moved during the round)"
+              echo ""
+              echo "- Local HEAD is no longer the reviewed head; the stale fix"
+              echo "  is discarded, nothing pushed."
+            } >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The workspace change set must equal the evaluated file list
+          # exactly; anything extra or missing aborts before staging.
+          git -C "$ws" diff --name-only -z >"$RUNNER_TEMP/actual.nul"
+          git -C "$ws" ls-files --others --exclude-standard -z >>"$RUNNER_TEMP/actual.nul"
+          # An evaluated file can be gitignored (a new test file under an
+          # ignored path): git then never lists it, so existence in the
+          # workspace also counts as present for the missing check. The
+          # extra check is unchanged, so nothing unlisted can slip in.
+          if ! bun -e 'const fs=require("fs");const read=(p)=>new Set(fs.readFileSync(p).toString("utf8").split("\0").filter(Boolean));const want=read(process.argv[1]);const got=read(process.argv[2]);const extra=[...got].filter((x)=>!want.has(x));const missing=[...want].filter((x)=>!got.has(x)&&!fs.existsSync(process.argv[3]+"/"+x));if(extra.length||missing.length){console.error("extra: "+JSON.stringify(extra)+" missing: "+JSON.stringify(missing));process.exit(1)}' "$changed_nul" "$RUNNER_TEMP/actual.nul" "$ws"; then
+            {
+              echo "## Fix round: HANDOFF (workspace changed beyond the evaluated files)"
+              echo ""
+              echo "- The workspace change set does not equal the file list the"
+              echo "  entrypoint re-evaluated and reported; the round is"
+              echo "  discarded and nothing is staged, committed, or pushed."
+            } >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Stage exactly the evaluated files, pathspec as NUL data.
+          # -f: an evaluated file may be gitignored; the evaluated list
+          # is authoritative for what this round stages.
+          git -C "$ws" add -f --pathspec-from-file="$changed_nul" --pathspec-file-nul
+          git -C "$ws" diff --cached --name-only -z >"$RUNNER_TEMP/staged.nul"
+          if ! bun -e 'const fs=require("fs");const read=(p)=>new Set(fs.readFileSync(p).toString("utf8").split("\0").filter(Boolean));const want=read(process.argv[1]);const got=read(process.argv[2]);const extra=[...got].filter((x)=>!want.has(x));const missing=[...want].filter((x)=>!got.has(x));if(extra.length||missing.length){console.error("extra: "+JSON.stringify(extra)+" missing: "+JSON.stringify(missing));process.exit(1)}' "$changed_nul" "$RUNNER_TEMP/staged.nul"; then
+            {
+              echo "## Fix round: HANDOFF (staged set differs from the evaluated files)"
+              echo ""
+              echo "- Nothing was committed or pushed."
+            } >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if git -C "$ws" diff --cached --quiet; then
+            echo "## Fix round: HANDOFF_NO_PROGRESS" >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Subject convention is load-bearing: actions-fix.ts counts prior
+          # rounds by matching this bot identity and the "fix: ultrathink
+          # review round for #<pr> " subject prefix in the PR branch history.
+          git -C "$ws" commit -m "fix: ultrathink review round for #$PR_NUMBER (head $HEAD_SHA)"
+          full_ref="refs/heads/$HEAD_REF"
+          basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          # CAS on the expected head (ADR-0020): the lease names the exact OID
+          # this round reviewed, so the push lands only if the remote branch
+          # still points at HEAD_SHA. A branch moved or reset during the round
+          # fails the lease and the stale fix commit is discarded, never
+          # fast-forwarded onto new history. The fix commit is a child of
+          # HEAD_SHA, so a successful lease push is a fast-forward; this is
+          # never an unqualified force push. The token rides a one-shot git
+          # config env pair, never argv or a persisted credential file.
+          if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic" git -C "$ws" push --force-with-lease="$full_ref:$HEAD_SHA" origin "HEAD:$full_ref"; then
+            {
+              echo "## Fix round: HANDOFF (branch moved during the round)"
+              echo ""
+              echo "- The expected-head lease rejected the push: the PR branch"
+              echo "  no longer points at the reviewed head. Nothing was"
+              echo "  pushed; review re-runs on the new head."
+            } >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "Pushed one fix commit; review re-triggers on synchronize." >>"$GITHUB_STEP_SUMMARY"

@@ -2,7 +2,17 @@ name: Ultrathink review
 
 # v1.36 Phase 176: Actions-native review workflow (advisory only, never gates merge).
 #
-# Contracts honoured (see Target / Shared interfaces):
+# Trust split (load-bearing):
+# - This workflow reviews only. It executes tool code checked out at the PR
+#   base SHA (github.sha on manual dispatch) and installs from that trusted
+#   lockfile. PR-head code is never executed here: the head arrives only as
+#   diff text fetched via gh, which the reviewer treats as untrusted data.
+# - Privileged fix rounds live in ultrathink-fix.yml (Fix with Muse), a
+#   manual workflow_dispatch that only proceeds from the default branch and
+#   executes tool code at github.sha against the PR head as data. Nothing in
+#   this workflow can push: no job here holds contents:write.
+#
+# Contracts honoured:
 # - BYO secrets only: ULTRATHINK_MUSE_AUTH_DIR (user's own muse login material,
 #   directory lane) and ULTRATHINK_MUSE_API_KEY (alternative lane). The owner's
 #   login is never referenced here; the child-env allowlist in
@@ -10,13 +20,9 @@ name: Ultrathink review
 #   deleted first) stays the inner fence, this workflow is the outer fence.
 # - Absent/unparseable BYO material => neutral-skip (comparison-only, no score),
 #   never fail-closed-red, never a silent pass (ADR-0020).
-# - Fork PRs are review-only. Any fix/push step runs on same-repo PRs only.
+# - Fork PRs are reviewed on the same terms: their head is data only.
 # - No pull_request_target (W-R3). Least privilege: top-level read-only (W-R2);
-#   checks:write + pull-requests:write only on the publishing review job;
-#   contents:write only on the same-repo fix job (W-R4 minimal grants).
-# - Budgets are passed through as env with the locked defaults below; Phase 178
-#   (services/review-app/dispatch.ts, fix-pipeline.ts) owns enforcement. Every
-#   budget breach is a terminal HANDOFF, never a silent stop (ADR-0021).
+#   checks:write + pull-requests:write only on the publishing job.
 # - Check identity reuses the repo publisher path: check name
 #   ULTRATHINK_CHECK_NAME ("Ultrathink / Confidence Score",
 #   src/review/confidence-score.ts) and PR comment marker REVIEW_COMMENT_MARKER
@@ -26,7 +32,7 @@ name: Ultrathink review
 
 "on":
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
     inputs:
       pr:
@@ -43,12 +49,6 @@ concurrency:
   group: ultrathink-review-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
 
-# Budget ceilings passed through to the review/fix steps (Phase 178 enforces).
-env:
-  ULTRATHINK_REVIEW_MAX_ROUNDS: "10"
-  ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_PR: "100"
-  ULTRATHINK_REVIEW_MAX_INVOCATIONS_PER_DAY: "500"
-
 jobs:
   review:
     name: Muse review (advisory)
@@ -60,14 +60,14 @@ jobs:
       contents: read
       checks: write
       pull-requests: write
-    outputs:
-      score: ${{ steps.review.outputs.score }}
-      fix_needed: ${{ steps.review.outputs.fix_needed }}
-      skip: ${{ steps.gate.outputs.skip }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Trusted tool source only: the PR base SHA for pull_request runs,
+          # the dispatched SHA for manual runs. The PR head is never checked
+          # out or executed in this job; it is fetched later as diff data.
           # Fork safety: untrusted PR code never receives a credential.
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
           fetch-depth: 0
 
@@ -98,7 +98,6 @@ jobs:
       # core / empty diff are the same neutral path in bin/ultrathink-review
       # (src/review/cli.ts runReview skipOutcome). Nothing here fails red.
       - name: Determine BYO lane or neutral-skip
-        id: gate
         env:
           BYO_AUTH_DIR: ${{ secrets.ULTRATHINK_MUSE_AUTH_DIR }}
           BYO_API_KEY: ${{ secrets.ULTRATHINK_MUSE_API_KEY }}
@@ -138,8 +137,6 @@ jobs:
             echo "BYO_LANE=$lane"
             echo "BYO_SKIP=$skip"
           } >>"$GITHUB_ENV"
-          echo "skip=$skip" >>"$GITHUB_OUTPUT"
-          echo "lane=$lane" >>"$GITHUB_OUTPUT"
           if [ "$skip" = "true" ]; then
             echo "Neutral skip: no usable BYO credential; comparison-only, no score."
           else
@@ -151,7 +148,6 @@ jobs:
       # headless `muse exec` under the BYO lane prepared above. Exit 0 on every
       # model/infra outcome (advisory by default; --strict is never used here).
       - name: Run advisory review (BYO lane)
-        id: review
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
@@ -161,10 +157,6 @@ jobs:
           set -eu
           if [ "${BYO_SKIP:-false}" = "true" ]; then
             echo '{"advisory":true,"conclusion":"neutral","score":null,"reason":"neutral-skip: no BYO credential"}' >"$RUNNER_TEMP/review.json"
-            {
-              echo "score=" >>"$GITHUB_OUTPUT"
-              echo "fix_needed=false" >>"$GITHUB_OUTPUT"
-            }
             {
               echo "## Muse Ember review (advisory)"
               echo ""
@@ -195,7 +187,6 @@ jobs:
             echo "::warning::no PR number (manual dispatch without pr input); neutral-skip"
             echo '{"advisory":true,"conclusion":"neutral","score":null}' >"$RUNNER_TEMP/review.json"
             echo "neutral" >"$RUNNER_TEMP/summary.md"
-            echo "fix_needed=false" >>"$GITHUB_OUTPUT"
             exit 0
           fi
           bin/ultrathink-review --pr "$PR_NUMBER" --repo "$REPO" --head-sha "$HEAD_SHA" \
@@ -207,13 +198,6 @@ jobs:
           if [ "$code" -ne 0 ]; then
             echo "::warning::review CLI exit $code; neutral-skip (no score)"
             echo '{"advisory":true,"conclusion":"neutral","score":null}' >"$RUNNER_TEMP/review.json"
-          fi
-          score="$(bun -e 'const fs=require("fs");try{const r=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+"/review.json","utf8"));console.log(typeof r.score==="number"?r.score:"")}catch{console.log("")}')"
-          echo "score=$score" >>"$GITHUB_OUTPUT"
-          if [ -n "$score" ] && [ "$score" != "null" ] && [ "$score" -lt 5 ] 2>/dev/null; then
-            echo "fix_needed=true" >>"$GITHUB_OUTPUT"
-          else
-            echo "fix_needed=false" >>"$GITHUB_OUTPUT"
           fi
 
       # Publisher path (repo convention, cf. services/review-app/publish.ts):
@@ -262,113 +246,3 @@ jobs:
             fi
           fi
           cat "$summary_file" >>"$GITHUB_STEP_SUMMARY"
-
-  fix:
-    name: Fix round (same-repo only)
-    needs: review
-    # Fork safety + label gate + score gate + budgets: same-repo PRs only, the
-    # ultrathink:fix label present, review scored below 5, and the review job
-    # did not neutral-skip. Budget ceilings ride along as env; Phase 178 owns
-    # enforcement (breach => terminal HANDOFF, never silent).
-    if: >
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      contains(github.event.pull_request.labels.*.name, 'ultrathink:fix') &&
-      needs.review.outputs.skip != 'true' &&
-      needs.review.outputs.fix_needed == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    # Least privilege: this is the only job that pushes, so it alone holds
-    # contents:write, and only on same-repo PRs per the if: above.
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Same-repo only (guarded by the job if: above): credentials are
-          # required to push the one fix commit. Fork PRs never reach here.
-          persist-credentials: true
-          fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.ref }}
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      # Same Muse CLI install as the review job (see above): the fix pass also
-      # shells out to `muse exec`, and runners ship no Muse binary.
-      - name: Install Muse CLI
-        run: |
-          set -eu
-          mkdir -p "$RUNNER_TEMP/muse-bin"
-          curl -fsSL https://api.meta.ai/muse-launcher.sh -o "$RUNNER_TEMP/muse-bin/muse"
-          chmod +x "$RUNNER_TEMP/muse-bin/muse"
-          MUSE_LAUNCHER_INSTALL=1 "$RUNNER_TEMP/muse-bin/muse"
-          echo "$RUNNER_TEMP/muse-bin" >> "$GITHUB_PATH"
-
-      # One fix round, bounded by the env ceilings above: with no BYO lane the
-      # step hands off neutrally (no push). Otherwise it runs one muse exec fix
-      # pass under the BYO lane, commits at most once, and pushes at most one
-      # commit; the push (synchronize) re-triggers the review job. An unchanged
-      # tree or a budget breach is a terminal HANDOFF with blockers listed,
-      # never a silent stop and never a force-push.
-      - name: One bounded fix round, then push
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BYO_AUTH_DIR: ${{ secrets.ULTRATHINK_MUSE_AUTH_DIR }}
-          BYO_API_KEY: ${{ secrets.ULTRATHINK_MUSE_API_KEY }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -eu
-          if [ -z "${BYO_AUTH_DIR:-}" ] && [ -z "${BYO_API_KEY:-}" ]; then
-            {
-              echo "## Fix round: HANDOFF (no BYO credential)"
-              echo ""
-              echo "- No usable BYO credential; no fix attempted, nothing pushed."
-              echo "- To reach 5/5: supply ULTRATHINK_MUSE_AUTH_DIR or"
-              echo "  ULTRATHINK_MUSE_API_KEY and re-run."
-            } >>"$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          if [ -n "${BYO_AUTH_DIR:-}" ]; then
-            mkdir -p "$RUNNER_TEMP/muse-home/.config/muse"
-            if printf '%s' "$BYO_AUTH_DIR" | base64 -d >"$RUNNER_TEMP/muse-home/.config/muse/auth.json" 2>/dev/null; then
-              :
-            else
-              printf '%s' "$BYO_AUTH_DIR" >"$RUNNER_TEMP/muse-home/.config/muse/auth.json"
-            fi
-            chmod 600 "$RUNNER_TEMP/muse-home/.config/muse/auth.json"
-            export HOME="$RUNNER_TEMP/muse-home"
-            export XDG_CONFIG_HOME="$RUNNER_TEMP/muse-home/.config"
-          fi
-          git config user.name "ultrathink-review"
-          git config user.email "ultrathink-review@users.noreply.github.com"
-          # Single fix pass goes here (Phase 178 fix pipeline consumes the
-          # ULTRATHINK_REVIEW_* budget env and the BYO lane above). This
-          # workflow bounds the pass to one commit round: at most one commit
-          # is created and pushed below.
-          if git diff --quiet && [ -z "$(git status --porcelain)" ]; then
-            {
-              echo "## Fix round: HANDOFF_NO_PROGRESS"
-              echo ""
-              echo "- Tree unchanged after one fix pass; nothing to push."
-              echo "- Score and remaining blockers are on the review check run"
-              echo "  for head \`${HEAD_SHA:-unknown}\`."
-            } >>"$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          git add -A
-          # A second, unchanged tree means the pass produced nothing pushable.
-          if git diff --cached --quiet; then
-            echo "## Fix round: HANDOFF_NO_PROGRESS" >>"$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          git commit -m "fix: ultrathink review round for #${PR_NUMBER:-?} (head ${HEAD_SHA:-unknown})"
-          # Never force-push: the CAS-on-expected-head rule (ADR-0020) is
-          # honoured by pushing only onto the PR branch ref.
-          git push origin "HEAD:${{ github.event.pull_request.head.ref }}"
-          echo "Pushed one fix commit; review re-triggers on synchronize." >>"$GITHUB_STEP_SUMMARY"
