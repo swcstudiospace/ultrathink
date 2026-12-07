@@ -1,7 +1,7 @@
 {
 	"name": "Muse",
 	"url": "https://github.com/swcstudiospace",
-	"description": "Muse Bot — Muse Code Actions: automated review and fixes; complex work escalates to a Muse session.",
+	"description": "Muse Bot - Muse Code Actions: automated review and fixes; complex work escalates to a Muse session.",
 	"hook_attributes": {
 		"url": "https://review.swcstudio.space/github/webhook",
 		"active": true
