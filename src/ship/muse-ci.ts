@@ -39,7 +39,13 @@ import {
 import { MUSE_REVIEW_TIMEOUT_MS, reviewWithMuse } from "./muse-review.ts";
 import { buildVerdictComment, upsertVerdictComment } from "./muse-verdict-comment.ts";
 import { defaultRun } from "./run.ts";
-import { DEFAULT_SHIP_CONFIG, type ReviewResult, type Run, type ShipConfig } from "./types.ts";
+import {
+	DEFAULT_SHIP_CONFIG,
+	type PrStatus,
+	type ReviewResult,
+	type Run,
+	type ShipConfig,
+} from "./types.ts";
 
 export interface MuseCiInput {
 	run?: Run;
@@ -69,6 +75,9 @@ export interface MuseCiInput {
 		prNumber: number;
 		method: ShipConfig["mergeMethod"];
 	}) => { ok: true; merged: boolean } | { ok: false; error: string };
+	/** Test seams for the CI wait; the defaults are a real timer and a `gh pr checks` query. */
+	sleepMs?: (ms: number) => Promise<void>;
+	failedChecks?: (prNumber: number) => string[];
 }
 
 export type MuseCiOutcome =
@@ -114,6 +123,79 @@ function armAutoMergeWithGh(input: {
 	}
 }
 
+/** Names of the PR's failed checks, for the merge-held message; [] when the query fails. */
+function failedCheckNamesWithGh(input: {
+	run: Run;
+	cwd: string;
+	timeoutMs?: number;
+	prNumber: number;
+}): string[] {
+	const reply = input.run(["gh", "pr", "checks", String(input.prNumber), "--json", "name,bucket"], {
+		cwd: input.cwd,
+		timeoutMs: input.timeoutMs,
+	});
+	if (reply.exitCode !== 0) return [];
+	try {
+		const rows = JSON.parse(reply.stdout) as { name?: unknown; bucket?: unknown }[];
+		return rows
+			.filter((row) => row.bucket === "fail" && typeof row.name === "string")
+			.map((row) => row.name as string);
+	} catch {
+		return [];
+	}
+}
+
+type CiWaitResult =
+	| { state: "green"; noChecks: boolean }
+	| { state: "failing" }
+	| { state: "timeout" }
+	| { state: "held"; reason: string };
+
+/**
+ * Polls the PR's check state until CI concludes, the head moves, or the merge
+ * wait budget (config.mergeTimeoutMs) runs out. "passing" is the only instant
+ * green: a "none" rollup is ambiguous (no CI vs checks not yet registered —
+ * the gap swarm PR #117 slipped through), so it counts as green only after a
+ * sustained 60 s absence, and an UNKNOWN mergeability keeps the wait going.
+ */
+async function waitForCiGreen(input: {
+	github: Github;
+	prNumber: number;
+	headSha: string;
+	config: ShipConfig;
+	now: () => number;
+	sleepMs: (ms: number) => Promise<void>;
+	initial: PrStatus;
+}): Promise<CiWaitResult> {
+	const deadline = input.now() + input.config.mergeTimeoutMs;
+	let noneSince: number | undefined;
+	let current = input.initial;
+	for (;;) {
+		if (current.headSha !== input.headSha)
+			return { state: "held", reason: "the PR head moved while waiting for CI" };
+		if (current.state !== "OPEN")
+			return {
+				state: "held",
+				reason: `the PR became ${current.state.toLowerCase()} while waiting for CI`,
+			};
+		if (current.mergeable === "CONFLICTING")
+			return { state: "held", reason: "merge conflicts appeared while waiting for CI" };
+		if (current.checks === "failing") return { state: "failing" };
+		if (current.checks === "passing" && current.mergeable === "MERGEABLE")
+			return { state: "green", noChecks: false };
+		if (current.checks === "none") {
+			if (noneSince === undefined) noneSince = input.now();
+			if (input.now() - noneSince >= 60_000) return { state: "green", noChecks: true };
+		} else {
+			noneSince = undefined;
+		}
+		if (input.now() >= deadline) return { state: "timeout" };
+		await input.sleepMs(input.config.pollMs);
+		const next = input.github.prStatus(input.prNumber);
+		if (next) current = next;
+	}
+}
+
 /**
  * Reviews the PR and drives it to a terminal outcome. The verdict check run is
  * posted before any merge step; when posting fails the outcome is `failed`
@@ -132,6 +214,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		input.armAutoMerge ??
 		(({ prNumber, method }: { prNumber: number; method: ShipConfig["mergeMethod"] }) =>
 			armAutoMergeWithGh({ run, cwd: input.cwd, timeoutMs, prNumber, method }));
+	const sleepMs =
+		input.sleepMs ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+	const failedChecks =
+		input.failedChecks ??
+		((prNumber: number) => failedCheckNamesWithGh({ run, cwd: input.cwd, timeoutMs, prNumber }));
 	const review =
 		input.review ??
 		((headSha: string) =>
@@ -197,35 +284,64 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			};
 		}
 		const gate = mergeGate({ config, status: fresh, latest });
-		if (gate.ok) {
+		const armAndReport = (reason: string): MuseCiOutcome => {
 			const armed = arm({ prNumber: input.prNumber, method: config.mergeMethod });
 			if (!armed.ok) return { status: "failed", headSha: finalHead, rounds, reason: armed.error };
 			if (armed.merged) return { status: "merged", headSha: finalHead, rounds };
-			return {
-				status: "armed",
-				headSha: finalHead,
-				rounds,
-				reason: "gate passed; GitHub auto-merge armed",
-			};
-		}
-		// The one gate failure auto-merge exists for: the review side passed but
-		// checks (this run's own included) have not concluded. GitHub holds the
-		// merge until they pass and never merges on a failure.
-		const reviewSidePassed =
+			return { status: "armed", headSha: finalHead, rounds, reason };
+		};
+		if (gate.ok && fresh.checks === "passing")
+			return armAndReport("gate passed; GitHub auto-merge armed");
+		// Owner ruling (2026-12-08): the driver itself verifies CI before any
+		// merge. No repo has required checks configured, so GitHub auto-merge
+		// does NOT hold a merge for pending or failing checks — swarm PR #117
+		// and OmpOS PR #75 merged at 5/5 over red/unfinished CI that way. When
+		// the review side has passed, wait for the checks to conclude and arm
+		// only on green; on red, hold the merge and name the failed checks.
+		const reviewOk =
 			reviewPasses(config, latest) &&
 			(latest.headSha ?? finalHead) === fresh.headSha &&
 			fresh.state === "OPEN" &&
-			fresh.mergeable !== "CONFLICTING" &&
-			fresh.checks !== "failing";
-		if (gate.reason === "CI checks pending" && reviewSidePassed) {
-			const armed = arm({ prNumber: input.prNumber, method: config.mergeMethod });
-			if (!armed.ok) return { status: "failed", headSha: finalHead, rounds, reason: armed.error };
-			if (armed.merged) return { status: "merged", headSha: finalHead, rounds };
+			fresh.mergeable !== "CONFLICTING";
+		if (reviewOk) {
+			const heldOnCi = (label: string): MuseCiOutcome => {
+				const names = failedChecks(input.prNumber);
+				return {
+					status: "blocked",
+					headSha: finalHead,
+					rounds,
+					reason: names.length > 0 ? `${label}: ${names.join(", ")}` : label,
+				};
+			};
+			if (fresh.checks === "failing") return heldOnCi("CI checks failing");
+			const wait = await waitForCiGreen({
+				github,
+				prNumber: input.prNumber,
+				headSha: fresh.headSha,
+				config,
+				now,
+				sleepMs,
+				initial: fresh,
+			});
+			if (wait.state === "green")
+				return armAndReport(
+					wait.noChecks
+						? "review passed; no CI checks reported for this PR; GitHub auto-merge armed"
+						: "review passed; CI checks green (verified by the driver); GitHub auto-merge armed",
+				);
+			if (wait.state === "failing") return heldOnCi("CI checks failing");
+			if (wait.state === "timeout")
+				return {
+					status: "blocked",
+					headSha: finalHead,
+					rounds,
+					reason: `review passed; merge held: CI checks still pending after ${Math.round(config.mergeTimeoutMs / 1000)}s`,
+				};
 			return {
-				status: "armed",
+				status: "blocked",
 				headSha: finalHead,
 				rounds,
-				reason: "review passed; GitHub auto-merge armed while checks conclude",
+				reason: `review passed; merge held: ${wait.reason}`,
 			};
 		}
 		return { status: "blocked", headSha: finalHead, rounds, reason: gate.reason };

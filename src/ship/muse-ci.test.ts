@@ -56,6 +56,8 @@ function harness(over: {
 	statuses?: PrStatus[];
 	postOk?: boolean;
 	armResult?: { ok: true; merged: boolean } | { ok: false; error: string };
+	failedChecks?: string[];
+	nowFn?: () => number;
 }) {
 	const statuses = over.statuses ?? [status()];
 	let statusCalls = 0;
@@ -82,7 +84,22 @@ function harness(over: {
 		armed.push(input.prNumber);
 		return over.armResult ?? { ok: true as const, merged: false };
 	};
-	return { github, review, postCheck, postVerdict, armAutoMerge, posted, armed, verdicts };
+	const sleepMs = () => Promise.resolve();
+	const failedChecks = () => over.failedChecks ?? [];
+	const now = over.nowFn ?? Date.now;
+	return {
+		github,
+		review,
+		postCheck,
+		postVerdict,
+		armAutoMerge,
+		posted,
+		armed,
+		verdicts,
+		sleepMs,
+		failedChecks,
+		now,
+	};
 }
 
 const base = {
@@ -161,13 +178,68 @@ describe("runMuseCiReview", () => {
 		expect(h.armed).toEqual([]);
 	});
 
-	test("passing review with pending CI arms auto-merge (GitHub holds the merge)", async () => {
+	test("passing review waits for pending CI to conclude green, then arms", async () => {
 		const h = harness({
 			reviews: [pass],
-			statuses: [status(), status({ checks: "pending" })],
+			statuses: [status(), status({ checks: "pending" }), status({ checks: "pending" }), status()],
 		});
 		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
 		expect(out.status).toBe("armed");
+		if (out.status === "armed")
+			expect(out.reason).toContain("CI checks green (verified by the driver)");
+		expect(h.armed).toEqual([7]);
+	});
+
+	test("passing review with CI turning red while waiting is held, naming the failed checks", async () => {
+		const h = harness({
+			reviews: [pass],
+			statuses: [status(), status({ checks: "pending" }), status({ checks: "failing" })],
+			failedChecks: ["build-test"],
+		});
+		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+		expect(out.status).toBe("blocked");
+		if (out.status === "blocked") {
+			expect(out.reason).toContain("CI checks failing");
+			expect(out.reason).toContain("build-test");
+		}
+		expect(h.armed).toEqual([]);
+		expect(h.verdicts[0]?.body).toContain("build-test");
+	});
+
+	test("passing review with CI still pending at the wait budget is held, never armed", async () => {
+		let t = 0;
+		const h = harness({
+			reviews: [pass],
+			statuses: [status(), status({ checks: "pending" })],
+			nowFn: () => (t += 3_600_001),
+		});
+		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+		expect(out.status).toBe("blocked");
+		if (out.status === "blocked") expect(out.reason).toContain("still pending");
+		expect(h.armed).toEqual([]);
+	});
+
+	test("a head that moves while waiting for CI is held, never armed", async () => {
+		const h = harness({
+			reviews: [pass],
+			statuses: [status(), status({ checks: "pending" }), status({ headSha: SHA_B })],
+		});
+		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+		expect(out.status).toBe("blocked");
+		if (out.status === "blocked") expect(out.reason).toContain("head moved");
+		expect(h.armed).toEqual([]);
+	});
+
+	test("a PR with no CI checks at all arms after the registration grace", async () => {
+		let t = 0;
+		const h = harness({
+			reviews: [pass],
+			statuses: [status(), status({ checks: "none" }), status({ checks: "none" })],
+			nowFn: () => (t += 61_000),
+		});
+		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+		expect(out.status).toBe("armed");
+		if (out.status === "armed") expect(out.reason).toContain("no CI checks reported");
 		expect(h.armed).toEqual([7]);
 	});
 
