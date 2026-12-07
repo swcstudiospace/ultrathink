@@ -244,6 +244,54 @@ describe("runMuseCiReview", () => {
 		expect(h.armed).toEqual([7]);
 	});
 
+	test("a fixer-pushed head with no CI of its own is held, never armed", async () => {
+		// Substrate #296: the fix loop pushed a head whose CI never ran (the push
+		// token triggered no workflows), so the only green on record was the
+		// previous head's. The verdict binds to the pushed head: with none of
+		// its own checks concluding green, the driver holds - the registration
+		// grace that arms a check-less PR must not apply to a pushed head.
+		const { run } = fixRun();
+		const fixedSha = String(1).padStart(40, "c");
+		let t = 0;
+		const h = harness({
+			reviews: [
+				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
+				(headSha) => result({ score: 5, comments: [], headSha }),
+			],
+			statuses: [status(), status({ headSha: fixedSha, checks: "none" })],
+			nowFn: () => (t += 61_000),
+		});
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("blocked");
+		if (out.status === "blocked") expect(out.reason).toContain("still pending");
+		expect(h.armed).toEqual([]);
+		expect(h.posted).toEqual([{ headSha: fixedSha, score: 5 }]);
+	});
+
+	test("a fixer-pushed head arms only once its own CI concludes green", async () => {
+		const { run } = fixRun();
+		const fixedSha = String(1).padStart(40, "c");
+		let t = 0;
+		const h = harness({
+			reviews: [
+				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
+				(headSha) => result({ score: 5, comments: [], headSha }),
+			],
+			statuses: [
+				status(),
+				status({ headSha: fixedSha, checks: "none" }),
+				status({ headSha: fixedSha, checks: "none" }),
+				status({ headSha: fixedSha, checks: "passing" }),
+			],
+			nowFn: () => (t += 61_000),
+		});
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("armed");
+		if (out.status === "armed")
+			expect(out.reason).toContain("CI checks green (verified by the driver)");
+		expect(h.armed).toEqual([7]);
+	});
+
 	test("the uncapped fix loop runs past 10 rounds and stops at convergence, never arming", async () => {
 		const { run: baseRun } = fixRun();
 		let commits = 0;
