@@ -87,6 +87,7 @@ function markedCheckRun(
 			action,
 			check_run: {
 				name: MUSE_VERDICT_CHECK_NAME,
+				app: { slug: "muse-code-review" },
 				head_sha: HEAD,
 				output: { title: "t", summary: "s", text },
 			},
@@ -109,6 +110,7 @@ function harness(
 		substrate?: "ok" | "ok-sse" | "refuse-duplicate" | "throw";
 		permission?: string | null;
 		museBot?: boolean;
+		now?: number;
 	} = {},
 ): Harness {
 	const substrateCalls: Harness["substrateCalls"] = [];
@@ -193,7 +195,7 @@ function harness(
 		broker,
 		botBroker,
 		fetch: fetchImpl,
-		now: () => NOW,
+		now: () => options.now ?? NOW,
 	};
 	return { deps, substrateCalls, issueCalls, labelCalls };
 }
@@ -347,6 +349,41 @@ describe("work-order service", () => {
 		}
 	});
 
+	test("a failed emission retries on its backoff and lands when substrate recovers", async () => {
+		const { store } = tempStore();
+		try {
+			record(store, markedCheckRun("d1", "created"));
+			const down = harness(store, { substrate: "throw", museBot: false });
+			const first = await createWorkOrderService(down.deps).runOnce();
+			expect(first).toMatchObject({ emitted: 0, failed: 1 });
+			const tooSoon = harness(store, { substrate: "ok", now: NOW + 60_000 });
+			const second = await createWorkOrderService(tooSoon.deps).runOnce();
+			expect(second).toMatchObject({ emitted: 0 });
+			expect(store.getWorkOrderEmission(VECTOR_KEY)?.transport).toBe("failed");
+			const recovered = harness(store, { substrate: "ok", now: NOW + 16 * 60_000 });
+			const third = await createWorkOrderService(recovered.deps).runOnce();
+			expect(third).toMatchObject({ candidates: 1, emitted: 1 });
+			expect(store.getWorkOrderEmission(VECTOR_KEY)?.transport).toBe("substrate");
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a marked check run from a different app is not a driver mark", async () => {
+		const { store } = tempStore();
+		try {
+			const forged = markedCheckRun("d1", "created");
+			(forged.payload.check_run as { app: { slug: string } }).app = { slug: "some-other-app" };
+			record(store, forged);
+			const h = harness(store);
+			const summary = await createWorkOrderService(h.deps).runOnce();
+			expect(summary).toMatchObject({ candidates: 0, emitted: 0 });
+			expect(h.substrateCalls).toHaveLength(0);
+		} finally {
+			store.close();
+		}
+	});
+
 	test("foreign checks, markerless checks, and repo-mismatched markers are scanned and skipped", async () => {
 		const { store } = tempStore();
 		try {
@@ -370,6 +407,7 @@ describe("work-order service", () => {
 					action: "created",
 					check_run: {
 						name: MUSE_VERDICT_CHECK_NAME,
+						app: { slug: "muse-code-review" },
 						head_sha: HEAD,
 						output: { text: VECTOR_MARKER },
 					},
@@ -485,11 +523,54 @@ describe("summons feed", () => {
 				now: NOW,
 			});
 			record(store, summonsDelivery("outsider"));
-			const h = harness(store, { permission: null, orgMember: false });
+			const h = harness(store, { permission: null });
 			const summary = await createWorkOrderService(h.deps).runOnce();
 			expect(summary).toMatchObject({ candidates: 1, emitted: 0, refused: 1 });
 			expect(h.substrateCalls).toHaveLength(0);
 			expect(store.listUnscannedDeliveries(10)).toHaveLength(0);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("two authorised summoners of the same PR head open exactly one order", async () => {
+		const { store } = tempStore();
+		try {
+			store.upsertInstallation({
+				id: 7,
+				accountLogin: "swcstudiospace",
+				accountType: "Organization",
+				status: "active",
+				permissions: {},
+				now: NOW,
+			});
+			record(store, summonsDelivery("first"));
+			record(store, { ...summonsDelivery("second"), receivedAt: NOW + 1 });
+			const h = harness(store, { permission: "write" });
+			const summary = await createWorkOrderService(h.deps).runOnce();
+			expect(summary).toMatchObject({ candidates: 2, emitted: 1, duplicates: 1 });
+			expect(h.substrateCalls).toHaveLength(1);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("the repo owner is refused while the installation is suspended", async () => {
+		const { store } = tempStore();
+		try {
+			store.upsertInstallation({
+				id: 7,
+				accountLogin: "swcstudiospace",
+				accountType: "Organization",
+				status: "suspended",
+				permissions: {},
+				now: NOW,
+			});
+			record(store, summonsDelivery("swcstudiospace"));
+			const h = harness(store, { permission: "admin" });
+			const summary = await createWorkOrderService(h.deps).runOnce();
+			expect(summary).toMatchObject({ emitted: 0, refused: 1 });
+			expect(h.substrateCalls).toHaveLength(0);
 		} finally {
 			store.close();
 		}

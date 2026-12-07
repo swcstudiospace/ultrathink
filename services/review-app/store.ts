@@ -302,16 +302,29 @@ export interface ReviewStore {
 	 */
 	baselineWorkOrderScans(now: number): number;
 	/**
-	 * Claims one dedupe key for emission: true when this caller owns the emission. A key already
-	 * resolved (substrate | issue | failed) is never re-claimed; a `pending` claim older than
-	 * `pendingReclaimMs` (a crashed emitter) is.
+	 * Claims one dedupe key for emission: true when this caller owns the emission. A key
+	 * resolved to a transport (substrate | issue) is never re-claimed. A `pending` claim older
+	 * than `pendingReclaimMs` (a crashed emitter) is; a `failed` emission is re-claimable once
+	 * it is `failedRetryMs` old, until `failedGiveUpMs` after its first attempt - a transient
+	 * dual-transport outage must not permanently drop an escalation.
 	 */
 	claimWorkOrderEmission(input: {
 		dedupeKey: string;
 		deliveryId: string;
 		now: number;
 		pendingReclaimMs: number;
+		failedRetryMs: number;
+		failedGiveUpMs: number;
 	}): boolean;
+	/** Failed emissions due for a retry (oldest first), inside their give-up window. */
+	listDueFailedEmissions(input: {
+		now: number;
+		retryMs: number;
+		giveUpMs: number;
+		limit: number;
+	}): WorkOrderEmission[];
+	/** A stored delivery's raw payload, for re-detecting a retry's order. */
+	getDeliveryPayload(deliveryId: string): string | null;
 	/** Resolves a claimed emission with its outcome. */
 	resolveWorkOrderEmission(
 		dedupeKey: string,
@@ -444,6 +457,21 @@ function createStore(db: Database): ReviewStore {
 		`UPDATE work_order_emissions
 		 SET delivery_id = ?, created_at = ?, updated_at = ?
 		 WHERE dedupe_key = ? AND transport = 'pending' AND created_at <= ?`,
+	);
+	const reclaimFailedEmission = db.query(
+		`UPDATE work_order_emissions
+		 SET delivery_id = ?, transport = 'pending', updated_at = ?
+		 WHERE dedupe_key = ? AND transport = 'failed' AND updated_at <= ? AND created_at > ?`,
+	);
+	const selectDueFailedEmissions = db.query<WorkOrderEmissionRow, [number, number, number]>(
+		`SELECT dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at
+		 FROM work_order_emissions
+		 WHERE transport = 'failed' AND updated_at <= ? AND created_at > ?
+		 ORDER BY updated_at ASC
+		 LIMIT ?`,
+	);
+	const selectDeliveryPayload = db.query<{ payload: string }, [string]>(
+		"SELECT payload FROM deliveries WHERE delivery_id = ?",
 	);
 	const resolveEmission = db.query(
 		`UPDATE work_order_emissions
@@ -694,16 +722,45 @@ function createStore(db: Database): ReviewStore {
 			const inserted = insertEmission.run(input.dedupeKey, input.deliveryId, input.now, input.now);
 			if (inserted.changes > 0) return true;
 			const row = selectEmission.get(input.dedupeKey);
-			if (!row || row.transport !== "pending") return false;
-			if (row.created_at > input.now - input.pendingReclaimMs) return false;
-			const reclaimed = reclaimEmission.run(
-				input.deliveryId,
-				input.now,
-				input.now,
-				input.dedupeKey,
-				input.now - input.pendingReclaimMs,
-			);
-			return reclaimed.changes > 0;
+			if (!row) return false;
+			if (row.transport === "pending") {
+				if (row.created_at > input.now - input.pendingReclaimMs) return false;
+				const reclaimed = reclaimEmission.run(
+					input.deliveryId,
+					input.now,
+					input.now,
+					input.dedupeKey,
+					input.now - input.pendingReclaimMs,
+				);
+				return reclaimed.changes > 0;
+			}
+			if (row.transport === "failed") {
+				const reclaimed = reclaimFailedEmission.run(
+					input.deliveryId,
+					input.now,
+					input.dedupeKey,
+					input.now - input.failedRetryMs,
+					input.now - input.failedGiveUpMs,
+				);
+				return reclaimed.changes > 0;
+			}
+			return false;
+		},
+		listDueFailedEmissions(input) {
+			return selectDueFailedEmissions
+				.all(input.now - input.retryMs, input.now - input.giveUpMs, input.limit)
+				.map((row) => ({
+					dedupeKey: row.dedupe_key,
+					deliveryId: row.delivery_id,
+					transport: row.transport,
+					orderRef: row.order_ref,
+					detail: row.detail,
+					createdAt: row.created_at,
+					updatedAt: row.updated_at,
+				}));
+		},
+		getDeliveryPayload(deliveryId) {
+			return selectDeliveryPayload.get(deliveryId)?.payload ?? null;
 		},
 		resolveWorkOrderEmission(dedupeKey, input) {
 			resolveEmission.run(

@@ -51,6 +51,13 @@ import type { ReviewStore, StoredDelivery } from "./store.ts";
 /** The verdict check's name - the contract twin of MUSE_CHECK_NAME in `src/ship/muse-check.ts`. */
 export const MUSE_VERDICT_CHECK_NAME = "Ultrathink Muse Review";
 
+/**
+ * The App that posts the verdict check. A check run with the right NAME from
+ * any other app is not a driver mark: check runs can be created by any app
+ * with checks:write, so the marker is only honoured on the Bot's own runs.
+ */
+const MUSE_BOT_APP_SLUG = "muse-code-review";
+
 /** Marker framing - the contract twin of `src/ship/muse-work-order.ts`; both sides pin the same vector in tests. */
 const MARKER_PREFIX = "<!-- muse:work-order:v1 ";
 const MARKER_SUFFIX = " -->";
@@ -63,6 +70,10 @@ export const ENGINE_LABEL = "engine:wonder";
 
 /** A `pending` emission claim older than this belonged to a crashed emitter and may be reclaimed. */
 const PENDING_RECLAIM_MS = 10 * 60 * 1000;
+/** A `failed` emission becomes retryable this long after its last attempt... */
+const FAILED_RETRY_MS = 15 * 60 * 1000;
+/** ...and stops being retried this long after its first attempt. The loop's own stop record stands thereafter. */
+const FAILED_GIVE_UP_MS = 24 * 60 * 60 * 1000;
 const SUBSTRATE_TIMEOUT_MS = 15_000;
 const API_BASE_URL = "https://api.github.com";
 
@@ -198,6 +209,8 @@ function detectMarkedOrder(
 	if (delivery.action !== "created" && delivery.action !== "completed") return undefined;
 	const checkRun = asRecord(payload.check_run);
 	if (!checkRun || asText(checkRun.name) !== MUSE_VERDICT_CHECK_NAME) return undefined;
+	const app = asRecord(checkRun.app);
+	if (!app || asText(app.slug) !== MUSE_BOT_APP_SLUG) return undefined;
 	const output = asRecord(checkRun.output);
 	const text = output ? asText(output.text) : undefined;
 	if (text === undefined) return undefined;
@@ -267,7 +280,7 @@ function detectSummons(
 	};
 	return {
 		order,
-		dedupeKey: `${repoFullName}#${prNumber}@${headSha}:summons:label:${senderLogin}`,
+		dedupeKey: `${repoFullName}#${prNumber}@${headSha}:summons:label`,
 		summons: { sender: senderLogin, installationId, repoId, repoOwner },
 	};
 }
@@ -403,9 +416,9 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 	async function summonsAuthorised(candidate: Candidate): Promise<boolean> {
 		const summons = candidate.summons;
 		if (!summons) return false;
-		if (summons.sender === summons.repoOwner) return true;
 		const installation = deps.store.getInstallation(summons.installationId);
 		if (!installation || installation.status !== "active") return false;
+		if (summons.sender === summons.repoOwner) return true;
 		try {
 			const token = await deps.broker.mint({
 				installationId: summons.installationId,
@@ -595,6 +608,70 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 		};
 	}
 
+	/** Authorises, claims, emits and records one candidate. Shared by the scan and the retry pass. */
+	async function processCandidate(
+		candidate: Candidate,
+		deliveryId: string,
+		summary: WorkOrderSummary,
+	): Promise<void> {
+		if (candidate.summons && !(await summonsAuthorised(candidate))) {
+			summary.refused += 1;
+			log(
+				`ultrathink-review work-orders: summons on ${candidate.order.repo} by ${candidate.summons.sender} not authorised; ignored`,
+			);
+			return;
+		}
+		const claimed = deps.store.claimWorkOrderEmission({
+			dedupeKey: candidate.dedupeKey,
+			deliveryId,
+			now: now(),
+			pendingReclaimMs: PENDING_RECLAIM_MS,
+			failedRetryMs: FAILED_RETRY_MS,
+			failedGiveUpMs: FAILED_GIVE_UP_MS,
+		});
+		if (!claimed) {
+			summary.duplicates += 1;
+			return;
+		}
+		const outcome = await emit(candidate);
+		deps.store.resolveWorkOrderEmission(candidate.dedupeKey, {
+			transport: outcome.transport,
+			...(outcome.orderRef ? { orderRef: outcome.orderRef } : {}),
+			...(outcome.detail ? { detail: outcome.detail } : {}),
+			now: now(),
+		});
+		if (outcome.transport === "failed") {
+			summary.failed += 1;
+			log(
+				`ultrathink-review work-orders: emission failed for ${candidate.dedupeKey}: ${outcome.detail ?? "unknown"}`,
+			);
+		} else {
+			summary.emitted += 1;
+		}
+	}
+
+	/** Re-detects the candidate a failed emission originally came from, or undefined when it no longer resolves. */
+	function redetect(deliveryId: string): Candidate | undefined {
+		const stored = deps.store.getDelivery(deliveryId);
+		const payload = deps.store.getDeliveryPayload(deliveryId);
+		if (!stored || payload === null) return undefined;
+		let action = "";
+		try {
+			const parsed: unknown = JSON.parse(payload);
+			const record = asRecord(parsed);
+			action = record ? (asText(record.action) ?? "") : "";
+		} catch {
+			return undefined;
+		}
+		return detectCandidate({
+			deliveryId,
+			event: stored.event,
+			action,
+			payload,
+			receivedAt: 0,
+		});
+	}
+
 	return {
 		async runOnce(limit = 25): Promise<WorkOrderSummary> {
 			const summary: WorkOrderSummary = {
@@ -621,44 +698,33 @@ export function createWorkOrderService(deps: WorkOrderServiceDeps): {
 					const candidate = detectCandidate(delivery);
 					if (!candidate) continue;
 					summary.candidates += 1;
-					if (candidate.summons && !(await summonsAuthorised(candidate))) {
-						summary.refused += 1;
-						log(
-							`ultrathink-review work-orders: summons on ${candidate.order.repo} by ${candidate.summons.sender} not authorised; ignored`,
-						);
-						continue;
-					}
-					const claimed = deps.store.claimWorkOrderEmission({
-						dedupeKey: candidate.dedupeKey,
-						deliveryId: delivery.deliveryId,
-						now: now(),
-						pendingReclaimMs: PENDING_RECLAIM_MS,
-					});
-					if (!claimed) {
-						summary.duplicates += 1;
-						continue;
-					}
-					const outcome = await emit(candidate);
-					deps.store.resolveWorkOrderEmission(candidate.dedupeKey, {
-						transport: outcome.transport,
-						...(outcome.orderRef ? { orderRef: outcome.orderRef } : {}),
-						...(outcome.detail ? { detail: outcome.detail } : {}),
-						now: now(),
-					});
-					if (outcome.transport === "failed") {
-						summary.failed += 1;
-						log(
-							`ultrathink-review work-orders: emission failed for ${candidate.dedupeKey}: ${outcome.detail ?? "unknown"}`,
-						);
-					} else {
-						summary.emitted += 1;
-					}
+					await processCandidate(candidate, delivery.deliveryId, summary);
 				} catch (error) {
 					// Fail open, always: a poison delivery is scanned and skipped,
 					// never a wedge in front of every later order.
 					log(`ultrathink-review work-orders: scan error: ${oneLine(error)}`);
 				} finally {
 					deps.store.recordWorkOrderScan(delivery.deliveryId, now());
+				}
+			}
+			// Retry pass: a failed emission (both transports were down, or the
+			// emitter died mid-flight) is re-detected from its original
+			// delivery and retried on its backoff until the give-up window
+			// closes - an escalation is retried, never silently dropped.
+			const due = deps.store.listDueFailedEmissions({
+				now: now(),
+				retryMs: FAILED_RETRY_MS,
+				giveUpMs: FAILED_GIVE_UP_MS,
+				limit,
+			});
+			for (const emission of due) {
+				try {
+					const candidate = redetect(emission.deliveryId);
+					if (!candidate || candidate.dedupeKey !== emission.dedupeKey) continue;
+					summary.candidates += 1;
+					await processCandidate(candidate, emission.deliveryId, summary);
+				} catch (error) {
+					log(`ultrathink-review work-orders: retry error: ${oneLine(error)}`);
 				}
 			}
 			return summary;
