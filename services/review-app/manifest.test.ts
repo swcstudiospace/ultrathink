@@ -2,14 +2,16 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadReviewConfig } from "./config.ts";
 import {
 	loadManifest,
 	manifestCallbackResponse,
+	manifestProfileForAppParam,
 	manifestStartResponse,
+	museBotManifestProfile,
 	setupResponse,
 } from "./manifest.ts";
 import { openReviewStore } from "./store.ts";
@@ -264,5 +266,188 @@ describe("multi-installer onboarding", () => {
 		expect(html).toContain("BYO");
 		expect(html).toContain("ULTRATHINK_MUSE_AUTH_DIR");
 		expect(html).toContain("ULTRATHINK_MUSE_API_KEY");
+	});
+});
+
+describe("muse-bot manifest profile", () => {
+	const MUSE_MANIFEST = {
+		name: "Muse",
+		hook_attributes: { url: "https://review.swcstudio.space/github/webhook", active: true },
+		redirect_url: "https://review.swcstudio.space/github/manifest/callback",
+		setup_url: "https://review.swcstudio.space/github/setup",
+		public: true,
+		default_permissions: {
+			actions: "write",
+			checks: "write",
+			contents: "write",
+			issues: "write",
+			metadata: "read",
+			pull_requests: "write",
+		},
+		default_events: [
+			"pull_request",
+			"pull_request_review",
+			"check_suite",
+			"check_run",
+			"issue_comment",
+		],
+	};
+
+	function museFixture() {
+		const dir = mkdtempSync(join(tmpdir(), "review-manifest-muse-"));
+		const manifestPath = join(dir, "manifest.json");
+		writeFileSync(manifestPath, JSON.stringify(MANIFEST));
+		const museManifestPath = join(dir, "muse-bot-manifest.json");
+		writeFileSync(museManifestPath, JSON.stringify(MUSE_MANIFEST));
+		const store = openReviewStore(join(dir, "review.sqlite"));
+		const config = loadReviewConfig({
+			ULTRATHINK_REVIEW_STATE_DIR: dir,
+			ULTRATHINK_REVIEW_MANIFEST_PATH: manifestPath,
+			ULTRATHINK_REVIEW_MUSE_BOT_MANIFEST_PATH: museManifestPath,
+		});
+		return { dir, store, config };
+	}
+
+	function conversionFetch(id: number, slug: string) {
+		const calls: string[] = [];
+		const fakeFetch = (async (input: Parameters<typeof fetch>[0]) => {
+			calls.push(String(input));
+			return new Response(
+				JSON.stringify({
+					id,
+					client_id: "Iv1.fixture",
+					pem: "-----BEGIN RSA PRIVATE KEY-----\nfixture\n-----END RSA PRIVATE KEY-----",
+					webhook_secret: "webhook-secret-fixture",
+					slug,
+					html_url: `https://github.com/apps/${slug}`,
+				}),
+				{ status: 201, headers: { "content-type": "application/json" } },
+			);
+		}) as unknown as typeof fetch;
+		return { calls, fakeFetch };
+	}
+
+	test("the committed muse-bot manifest carries the Muse identity, permissions and events", () => {
+		const manifest = loadManifest(
+			join(import.meta.dir, "..", "..", "deploy", "muse-bot-manifest.json"),
+		);
+		expect(manifest.name).toBe("Muse");
+		expect(manifest.public).toBe(true);
+		expect(manifest.default_permissions).toEqual({
+			actions: "write",
+			checks: "write",
+			contents: "write",
+			issues: "write",
+			metadata: "read",
+			pull_requests: "write",
+		});
+		expect(manifest.default_events).toEqual([
+			"pull_request",
+			"pull_request_review",
+			"check_suite",
+			"check_run",
+			"issue_comment",
+		]);
+		expect(manifest.redirect_url).toBe("https://review.swcstudio.space/github/manifest/callback");
+		expect(manifest).not.toHaveProperty("redirect_on_update");
+	});
+
+	test("profile selection: absent app is the operator, muse-bot is the bot, anything else refused", () => {
+		const { config } = museFixture();
+		expect(manifestProfileForAppParam(config, null)?.id).toBe("operator");
+		expect(manifestProfileForAppParam(config, "muse-bot")?.id).toBe("muse-bot");
+		expect(manifestProfileForAppParam(config, "other")).toBeUndefined();
+	});
+
+	test("muse start renders the Muse form and binds the state to the muse domain", async () => {
+		const { store, config } = museFixture();
+		try {
+			const response = manifestStartResponse(
+				{ config, store, now: () => 1000, randomState: () => "state-muse" },
+				museBotManifestProfile(config),
+			);
+			expect(response.status).toBe(200);
+			const html = await response.text();
+			expect(html).toContain("Register Muse");
+			expect(html).toContain("Muse");
+			// The operator-domain hash must not consume a muse state.
+			const operatorHash = createHash("sha256").update("state-muse").digest("hex");
+			expect(store.consumeManifestState(operatorHash, 1001)).toBe(false);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("muse callback writes muse-bot-app.* at 0600 and never the operator files", async () => {
+		const { dir, store, config } = museFixture();
+		try {
+			manifestStartResponse(
+				{ config, store, now: () => 1000, randomState: () => "state-muse" },
+				museBotManifestProfile(config),
+			);
+			const { calls, fakeFetch } = conversionFetch(67890, "muse");
+			const url = new URL(
+				"http://127.0.0.1:8796/github/manifest/callback?code=code-muse&state=state-muse",
+			);
+			const response = await manifestCallbackResponse(url, {
+				config,
+				store,
+				fetch: fakeFetch,
+				now: () => 2000,
+			});
+			expect(response.status).toBe(200);
+			expect(await response.text()).toContain("Muse app registered");
+			expect(calls).toEqual(["https://api.github.com/app-manifests/code-muse/conversions"]);
+			expect(readFileSync(join(dir, "muse-bot-app-webhook-secret"), "utf8")).toBe(
+				"webhook-secret-fixture\n",
+			);
+			expect(readFileSync(join(dir, "muse-bot-app.pem"), "utf8")).toContain("RSA PRIVATE KEY");
+			expect(readFileSync(join(dir, "muse-bot-app.json"), "utf8")).toContain("67890");
+			expect(statSync(join(dir, "muse-bot-app.pem")).mode & 0o777).toBe(0o600);
+			expect(existsSync(join(dir, "github-app.pem"))).toBe(false);
+			expect(existsSync(join(dir, "github-app.json"))).toBe(false);
+			// The Bot's files are captured for the cutover; this service does not load them.
+			expect(loadReviewConfig({ ULTRATHINK_REVIEW_STATE_DIR: dir }).appId).toBeUndefined();
+			// Single-use across the shared callback: a replay is refused before any exchange.
+			const replay = await manifestCallbackResponse(url, {
+				config,
+				store,
+				fetch: fakeFetch,
+				now: () => 2001,
+			});
+			expect(replay.status).toBe(400);
+			expect(calls).toHaveLength(1);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("operator and muse flows coexist in one store without cross-consumption", async () => {
+		const { dir, store, config } = museFixture();
+		try {
+			manifestStartResponse({ config, store, now: () => 1000, randomState: () => "state-op" });
+			manifestStartResponse(
+				{ config, store, now: () => 1000, randomState: () => "state-muse" },
+				museBotManifestProfile(config),
+			);
+			const muse = conversionFetch(67890, "muse");
+			const museResponse = await manifestCallbackResponse(
+				new URL("http://127.0.0.1:8796/github/manifest/callback?code=code-muse&state=state-muse"),
+				{ config, store, fetch: muse.fakeFetch, now: () => 2000 },
+			);
+			expect(museResponse.status).toBe(200);
+			expect(existsSync(join(dir, "muse-bot-app.pem"))).toBe(true);
+			expect(existsSync(join(dir, "github-app.pem"))).toBe(false);
+			const op = conversionFetch(12345, "ultrathink-by-swc-studio");
+			const opResponse = await manifestCallbackResponse(
+				new URL("http://127.0.0.1:8796/github/manifest/callback?code=code-op&state=state-op"),
+				{ config, store, fetch: op.fakeFetch, now: () => 2001 },
+			);
+			expect(opResponse.status).toBe(200);
+			expect(readFileSync(join(dir, "github-app.json"), "utf8")).toContain("12345");
+			expect(readFileSync(join(dir, "muse-bot-app.json"), "utf8")).toContain("67890");
+		} finally {
+			store.close();
+		}
 	});
 });

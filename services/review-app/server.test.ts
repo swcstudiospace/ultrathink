@@ -106,3 +106,58 @@ describe("review app routes", () => {
 		}
 	});
 });
+
+describe("manifest app selection", () => {
+	function appWithMuse() {
+		const dir = mkdtempSync(join(tmpdir(), "review-server-muse-"));
+		writeFileSync(join(dir, "manifest.json"), JSON.stringify({ name: "Ultrathink by SWC Studio" }));
+		writeFileSync(join(dir, "muse-bot-manifest.json"), JSON.stringify({ name: "Muse" }));
+		const store = openReviewStore(join(dir, "review.sqlite"));
+		const config = loadReviewConfig({
+			ULTRATHINK_REVIEW_STATE_DIR: dir,
+			ULTRATHINK_REVIEW_MANIFEST_PATH: join(dir, "manifest.json"),
+			ULTRATHINK_REVIEW_MUSE_BOT_MANIFEST_PATH: join(dir, "muse-bot-manifest.json"),
+		});
+		return { app: createReviewApp({ config, store }), store };
+	}
+
+	test("start without a parameter serves the operator manifest", async () => {
+		const { app: reviewApp } = appWithMuse();
+		try {
+			const response = await reviewApp.fetch(
+				new Request("http://127.0.0.1:8796/github/manifest/start"),
+			);
+			expect(response.status).toBe(200);
+			expect(await response.text()).toContain("Ultrathink by SWC Studio");
+		} finally {
+			reviewApp.close();
+		}
+	});
+
+	test("start?app=muse-bot serves the Muse manifest", async () => {
+		const { app: reviewApp } = appWithMuse();
+		try {
+			const response = await reviewApp.fetch(
+				new Request("http://127.0.0.1:8796/github/manifest/start?app=muse-bot"),
+			);
+			expect(response.status).toBe(200);
+			const html = await response.text();
+			expect(html).toContain("Register Muse");
+			expect(html).toContain("Muse");
+		} finally {
+			reviewApp.close();
+		}
+	});
+
+	test("start?app=<unknown> is refused", async () => {
+		const { app: reviewApp } = appWithMuse();
+		try {
+			const response = await reviewApp.fetch(
+				new Request("http://127.0.0.1:8796/github/manifest/start?app=nope"),
+			);
+			expect(response.status).toBe(400);
+		} finally {
+			reviewApp.close();
+		}
+	});
+});

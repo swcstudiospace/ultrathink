@@ -24,6 +24,7 @@ import { createIngestionService } from "./jobs.ts";
 import { createPublisher } from "./publish.ts";
 import {
 	manifestCallbackResponse,
+	manifestProfileForAppParam,
 	manifestStartResponse,
 	setupResponse,
 	type ManifestDeps,
@@ -104,7 +105,9 @@ export function createReviewApp(deps: ReviewAppDeps): ReviewApp {
 				}
 			}
 			if (req.method === "GET" && url.pathname === "/github/manifest/start") {
-				return manifestStartResponse(manifestDeps);
+				const profile = manifestProfileForAppParam(config, url.searchParams.get("app"));
+				if (!profile) return jsonResponse({ error: "unknown_app" }, 400);
+				return manifestStartResponse(manifestDeps, profile);
 			}
 			if (req.method === "GET" && url.pathname === "/github/manifest/callback") {
 				return manifestCallbackResponse(url, manifestDeps);

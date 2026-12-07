@@ -18,6 +18,9 @@ import {
 	APP_CREDENTIALS_FILE,
 	APP_PRIVATE_KEY_FILE,
 	APP_WEBHOOK_SECRET_FILE,
+	MUSE_BOT_APP_CREDENTIALS_FILE,
+	MUSE_BOT_APP_PRIVATE_KEY_FILE,
+	MUSE_BOT_APP_WEBHOOK_SECRET_FILE,
 	type ReviewAppConfig,
 } from "./config.ts";
 import { htmlResponse, jsonResponse } from "./http.ts";
@@ -59,29 +62,105 @@ export interface ManifestDeps {
 }
 
 /**
+ * One registrable app identity for the manifest flow. The operator profile is the original
+ * Phase 168 flow, byte for byte: same manifest path, same credential file names, and the same
+ * unprefixed state hash, so an in-flight operator registration is never disturbed. The Muse
+ * Bot profile serves a second versioned manifest and writes its conversion to
+ * `muse-bot-app.*` files in the same state dir: completing it can never overwrite the
+ * operator app's credentials, and this service never loads the Bot's files - they wait in
+ * the state dir for the Muse Bot cutover. The profile is bound into the stored state hash,
+ * so a state minted for one profile cannot be consumed as the other even though both
+ * profiles share the callback route (and therefore the manifest redirect URL).
+ */
+export interface ManifestProfile {
+	id: string;
+	manifestPath: string;
+	/** Domain separator for the stored state hash; empty for the operator profile (legacy hashes). */
+	stateDomain: string;
+	credentialsFile: string;
+	privateKeyFile: string;
+	webhookSecretFile: string;
+	startTitle: string;
+	startBlurb: string;
+	doneTitle: string;
+	doneBlurb: string;
+}
+
+export function operatorManifestProfile(config: ReviewAppConfig): ManifestProfile {
+	return {
+		id: "operator",
+		manifestPath: config.manifestPath,
+		stateDomain: "",
+		credentialsFile: APP_CREDENTIALS_FILE,
+		privateKeyFile: APP_PRIVATE_KEY_FILE,
+		webhookSecretFile: APP_WEBHOOK_SECRET_FILE,
+		startTitle: "Register Ultrathink by SWC Studio",
+		startBlurb:
+			"Continue to GitHub to create the Ultrathink by SWC Studio app from the versioned manifest.",
+		doneTitle: "Ultrathink app registered",
+		doneBlurb:
+			"GitHub App credentials are stored. Restart the ultrathink-review service to load them, then install the app on the selected repositories.",
+	};
+}
+
+export function museBotManifestProfile(config: ReviewAppConfig): ManifestProfile {
+	return {
+		id: "muse-bot",
+		manifestPath: config.museBotManifestPath,
+		stateDomain: "muse-bot",
+		credentialsFile: MUSE_BOT_APP_CREDENTIALS_FILE,
+		privateKeyFile: MUSE_BOT_APP_PRIVATE_KEY_FILE,
+		webhookSecretFile: MUSE_BOT_APP_WEBHOOK_SECRET_FILE,
+		startTitle: "Register Muse",
+		startBlurb: "Continue to GitHub to create the Muse app from the versioned manifest.",
+		doneTitle: "Muse app registered",
+		doneBlurb:
+			"Muse Bot credentials are stored on this host for the Muse Bot cutover; the running review service is unchanged. Install the app on the selected repositories to finish.",
+	};
+}
+
+/** The profile a `/github/manifest/start` call selects: no `app` parameter is the operator. */
+export function manifestProfileForAppParam(
+	config: ReviewAppConfig,
+	app: string | null,
+): ManifestProfile | undefined {
+	if (app === null) return operatorManifestProfile(config);
+	if (app === "muse-bot") return museBotManifestProfile(config);
+	return undefined;
+}
+
+function manifestStateHash(profile: ManifestProfile, state: string): string {
+	const material = profile.stateDomain ? `${profile.stateDomain}:${state}` : state;
+	return createHash("sha256").update(material).digest("hex");
+}
+
+/**
  * `GET /github/manifest/start`: stores the hashed state and renders the auto-posting form.
  * Every call mints a fresh single-use state, so a second installation or registration onboards
  * without a 409 against the first: the operator flow stays untouched, and another org's BYO
  * registration runs the same manifest flow on its own instance. Installations themselves are
  * recorded per installation id from the installation webhook, not from this flow.
  */
-export function manifestStartResponse(deps: ManifestDeps): Response {
+export function manifestStartResponse(
+	deps: ManifestDeps,
+	profile: ManifestProfile = operatorManifestProfile(deps.config),
+): Response {
 	const { config, store } = deps;
 	let manifest: Record<string, unknown>;
 	try {
-		manifest = loadManifest(config.manifestPath);
+		manifest = loadManifest(profile.manifestPath);
 	} catch {
 		return jsonResponse({ error: "manifest_unavailable" }, 503);
 	}
 	const state = deps.randomState?.() ?? randomBytes(16).toString("hex");
 	const now = (deps.now ?? Date.now)();
-	store.createManifestState(createHash("sha256").update(state).digest("hex"), now + STATE_TTL_MS);
+	store.createManifestState(manifestStateHash(profile, state), now + STATE_TTL_MS);
 	const action = escapeAttribute(appCreationUrl(config));
 	const body = [
 		"<!doctype html>",
-		'<html lang="en"><head><meta charset="utf-8"><title>Register Ultrathink by SWC Studio</title></head>',
+		`<html lang="en"><head><meta charset="utf-8"><title>${profile.startTitle}</title></head>`,
 		"<body>",
-		"<p>Continue to GitHub to create the Ultrathink by SWC Studio app from the versioned manifest.</p>",
+		`<p>${profile.startBlurb}</p>`,
 		`<form method="post" action="${action}">`,
 		`<input type="hidden" name="manifest" value="${escapeAttribute(JSON.stringify(manifest))}">`,
 		`<input type="hidden" name="state" value="${escapeAttribute(state)}">`,
@@ -107,7 +186,9 @@ function textField(record: Record<string, unknown>, key: string): string | undef
  * what loads the new files. Any failure is a generic status with no GitHub body echoed back.
  * No 409 against an existing registration: completing the flow replaces the operator credentials
  * on restart (rotation or a second registration), while recorded installations stay keyed per
- * installation id from the installation webhook and are unaffected.
+ * installation id from the installation webhook and are unaffected. Which profile a
+ * callback completes is decided by the state hash domain (see ManifestProfile): the Muse
+ * Bot profile writes `muse-bot-app.*` files and leaves the operator credentials untouched.
  */
 export async function manifestCallbackResponse(url: URL, deps: ManifestDeps): Promise<Response> {
 	const { config, store } = deps;
@@ -115,8 +196,10 @@ export async function manifestCallbackResponse(url: URL, deps: ManifestDeps): Pr
 	const state = url.searchParams.get("state");
 	if (!code || !state) return jsonResponse({ error: "bad_request" }, 400);
 	const now = (deps.now ?? Date.now)();
-	const stateHash = createHash("sha256").update(state).digest("hex");
-	if (!store.consumeManifestState(stateHash, now)) {
+	const profile = [operatorManifestProfile(config), museBotManifestProfile(config)].find(
+		(candidate) => store.consumeManifestState(manifestStateHash(candidate, state), now),
+	);
+	if (!profile) {
 		return jsonResponse({ error: "invalid_state" }, 400);
 	}
 	let conversion: Record<string, unknown>;
@@ -152,10 +235,10 @@ export async function manifestCallbackResponse(url: URL, deps: ManifestDeps): Pr
 	const writeSecret = (fileName: string, contents: string): void => {
 		writeFileSync(join(config.stateDir, fileName), contents, { mode: 0o600 });
 	};
-	writeSecret(APP_PRIVATE_KEY_FILE, pem.endsWith("\n") ? pem : `${pem}\n`);
-	writeSecret(APP_WEBHOOK_SECRET_FILE, `${webhookSecret}\n`);
+	writeSecret(profile.privateKeyFile, pem.endsWith("\n") ? pem : `${pem}\n`);
+	writeSecret(profile.webhookSecretFile, `${webhookSecret}\n`);
 	writeSecret(
-		APP_CREDENTIALS_FILE,
+		profile.credentialsFile,
 		`${JSON.stringify(
 			{
 				id,
@@ -174,8 +257,8 @@ export async function manifestCallbackResponse(url: URL, deps: ManifestDeps): Pr
 	return htmlResponse(
 		[
 			"<!doctype html>",
-			'<html lang="en"><head><meta charset="utf-8"><title>Ultrathink app registered</title></head>',
-			"<body><p>GitHub App credentials are stored. Restart the ultrathink-review service to load them, then install the app on the selected repositories.</p></body></html>",
+			`<html lang="en"><head><meta charset="utf-8"><title>${profile.doneTitle}</title></head>`,
+			`<body><p>${profile.doneBlurb}</p></body></html>`,
 		].join("\n"),
 	);
 }
