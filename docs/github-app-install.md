@@ -44,6 +44,10 @@ nothing here needs the command line except generating the webhook secret.
    - `check_suite`
 6. Choose **Only on this account** (or **Any account** if you run Ultrathink
    for others), then click **Create GitHub App**.
+7. Upload the logo on the created app's settings page: use a 512 by 512 px
+   PNG export of `brand/ultrathink-logo-dark.svg` (owner steps and variant
+   rules in [`brand/README.md`](../brand/README.md)). GitHub has no API for
+   this upload, so the organization owner does it in the App settings UI.
 
 These settings mirror `src/github-app/manifest.json`; if the two ever
 disagree, the registered app wins and the manifest must be updated to match.

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="title">
+  <title id="title">Ultrathink</title>
+  <rect width="64" height="64" rx="14" fill="#F2F4FA"/>
+  <path d="M17 13v23a15 15 0 0 0 30 0V13" fill="none" stroke="#3730A3" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="32" cy="24" r="5.5" fill="#B45309"/>
+</svg>
