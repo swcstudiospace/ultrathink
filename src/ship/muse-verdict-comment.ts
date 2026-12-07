@@ -170,5 +170,9 @@ export function upsertVerdictComment(input: {
 	if (created.exitCode !== 0) {
 		return { ok: false, error: short(created.stderr || created.stdout) };
 	}
-	return { ok: true, action: "created", id: Number(created.stdout.trim()) };
+	const createdId = Number(created.stdout.trim());
+	if (!Number.isInteger(createdId) || createdId <= 0) {
+		return { ok: false, error: short(created.stdout || created.stderr) };
+	}
+	return { ok: true, action: "created", id: createdId };
 }

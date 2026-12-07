@@ -77,4 +77,31 @@ describe("botRun", () => {
 		expect(seen[0]?.env).toBeUndefined();
 		expect(seen[1]?.env).toBeUndefined();
 	});
+
+	test("model children never carry the App secret env, even when explicitly passed", () => {
+		const { base, seen } = recorder();
+		const wrapped = botRun(base, "tok-fixture");
+		wrapped(["muse", "exec", "--json"], {
+			env: {
+				MUSE_BOT_APP_ID: "6102545",
+				MUSE_BOT_PRIVATE_KEY: PEM,
+				MUSE_BOT_PRIVATE_KEY_PATH: "/host/bot.pem",
+				MUSE_BOT_TOKEN: "installation-token-fixture",
+			},
+		});
+		expect(seen[0]?.env?.MUSE_BOT_APP_ID).toBeUndefined();
+		expect(seen[0]?.env?.MUSE_BOT_PRIVATE_KEY).toBeUndefined();
+		expect(seen[0]?.env?.MUSE_BOT_PRIVATE_KEY_PATH).toBeUndefined();
+		expect(seen[0]?.env?.MUSE_BOT_TOKEN).toBeUndefined();
+	});
+
+	test("gh and git children never carry the App private key env", () => {
+		const { base, seen } = recorder();
+		const wrapped = botRun(base, "tok-fixture");
+		wrapped(["gh", "api", "x"], { env: { MUSE_BOT_PRIVATE_KEY: PEM } });
+		wrapped(["git", "push"], { env: { MUSE_BOT_PRIVATE_KEY: PEM } });
+		expect(seen[0]?.env?.MUSE_BOT_PRIVATE_KEY).toBeUndefined();
+		expect(seen[1]?.env?.MUSE_BOT_PRIVATE_KEY).toBeUndefined();
+		expect(seen[1]?.env?.MUSE_BOT_TOKEN).toBe("tok-fixture");
+	});
 });

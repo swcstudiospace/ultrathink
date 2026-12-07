@@ -32,6 +32,32 @@ export const MUSE_BOT_SLUG = "muse-code-review";
 
 /** Env name the git credential helper reads the installation token from. */
 const BOT_TOKEN_ENV = "MUSE_BOT_TOKEN";
+
+/**
+ * Env names that must never reach a model-generated `muse exec` child: the
+ * App id and private key (inline or by path) plus the installation token.
+ * `defaultRun` strips these from the inherited `process.env` portion and
+ * `main` scrubs them from `process.env` after minting; `botRun` strips them
+ * from explicitly passed `opts.env` below. Single source for all three.
+ */
+export const MUSE_BOT_SECRET_ENVS = [
+	MUSE_BOT_APP_ID_ENV,
+	MUSE_BOT_PRIVATE_KEY_ENV,
+	MUSE_BOT_PRIVATE_KEY_PATH_ENV,
+	BOT_TOKEN_ENV,
+] as const;
+
+/** Removes the Bot secret env values from `env` in place (never logged). */
+export function scrubMuseBotSecrets(env: Record<string, string | undefined>): void {
+	for (const key of MUSE_BOT_SECRET_ENVS) delete env[key];
+}
+
+/** Copy of `env` without the Bot secret entries. */
+function withoutMuseBotSecrets(env: Record<string, string>): Record<string, string> {
+	const copy: Record<string, string> = { ...env };
+	for (const key of MUSE_BOT_SECRET_ENVS) delete copy[key];
+	return copy;
+}
 /**
  * Git credential helper that answers from the env, so the token itself never
  * appears in argv, a config file, or a remote URL.
@@ -103,13 +129,13 @@ export async function mintMuseBotToken(input: {
 export function botRun(base: Run, token: string): Run {
 	return (argv, opts = {}) => {
 		if (argv[0] === "gh") {
-			return base(argv, { ...opts, env: { ...(opts.env ?? {}), GH_TOKEN: token } });
+			return base(argv, { ...opts, env: { ...withoutMuseBotSecrets(opts.env ?? {}), GH_TOKEN: token } });
 		}
 		if (argv[0] === "git") {
 			return base(argv, {
 				...opts,
 				env: {
-					...(opts.env ?? {}),
+					...withoutMuseBotSecrets(opts.env ?? {}),
 					[BOT_TOKEN_ENV]: token,
 					GIT_CONFIG_COUNT: "1",
 					GIT_CONFIG_KEY_0: "credential.helper",
@@ -117,6 +143,7 @@ export function botRun(base: Run, token: string): Run {
 				},
 			});
 		}
-		return base(argv, opts);
+		if (opts.env === undefined) return base(argv, opts);
+		return base(argv, { ...opts, env: withoutMuseBotSecrets(opts.env) });
 	};
 }
