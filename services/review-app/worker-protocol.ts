@@ -18,12 +18,24 @@ export const WORKER_PROTOCOL_VERSION = 1;
 /** Hard cap on one protocol message; a bundle past this is refused, never partially read. */
 const MAX_WORKER_MESSAGE_BYTES = 16 * 1024 * 1024;
 
+/**
+ * Optional per-request review model selection. This is an additive field on protocol
+ * version 1: a client that predates it omits the field and keeps the worker server
+ * defaults. Values are shape-checked here; the worker re-checks them against the model
+ * allowlist before any model runs.
+ */
+export interface WorkerModelSelection {
+	model?: string;
+	fallbackModel?: string;
+}
+
 export interface WorkerReviewRequest {
 	version: typeof WORKER_PROTOCOL_VERSION;
 	id: string;
 	type: "review";
 	jobId: string;
 	input: ReviewPipelineInput;
+	modelSelection?: WorkerModelSelection;
 }
 
 export interface WorkerFixRequest {
@@ -32,6 +44,7 @@ export interface WorkerFixRequest {
 	type: "fix";
 	jobId: string;
 	input: FixPipelineInput;
+	modelSelection?: WorkerModelSelection;
 }
 
 export type WorkerRequest = WorkerReviewRequest | WorkerFixRequest;
@@ -73,6 +86,36 @@ function parseLine(line: string): Record<string, unknown> {
 	return value as Record<string, unknown>;
 }
 
+/**
+ * Shape-checks the optional model selection and trims its values. The allowlist itself is
+ * enforced by the worker, so an unknown model id is well-shaped here and still fails closed
+ * there before any model runs.
+ */
+function parseModelSelection(value: unknown): WorkerModelSelection | undefined {
+	if (value === undefined) return undefined;
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		throw new WorkerProtocolError("worker request modelSelection is malformed");
+	}
+	const record = value as Record<string, unknown>;
+	if (Object.keys(record).some((key) => key !== "model" && key !== "fallbackModel")) {
+		throw new WorkerProtocolError("worker request modelSelection is malformed");
+	}
+	const selection: WorkerModelSelection = {};
+	if (record.model !== undefined) {
+		if (typeof record.model !== "string" || record.model.trim() === "") {
+			throw new WorkerProtocolError("worker request modelSelection is malformed");
+		}
+		selection.model = record.model.trim();
+	}
+	if (record.fallbackModel !== undefined) {
+		if (typeof record.fallbackModel !== "string" || record.fallbackModel.trim() === "") {
+			throw new WorkerProtocolError("worker request modelSelection is malformed");
+		}
+		selection.fallbackModel = record.fallbackModel.trim();
+	}
+	return selection;
+}
+
 /** Validates the request envelope. Bundle contents are judged by the pipelines, never trusted here. */
 export function parseWorkerRequest(line: string): WorkerRequest {
 	const record = parseLine(line);
@@ -93,7 +136,11 @@ export function parseWorkerRequest(line: string): WorkerRequest {
 	if (typeof record.input !== "object" || record.input === null || Array.isArray(record.input)) {
 		throw new WorkerProtocolError("worker request has no input bundle");
 	}
-	return record as unknown as WorkerRequest;
+	const modelSelection = parseModelSelection(record.modelSelection);
+	return {
+		...(record as unknown as WorkerRequest),
+		...(modelSelection === undefined ? {} : { modelSelection }),
+	};
 }
 
 function parseWorkerResponse(line: string): WorkerResponse {
@@ -115,8 +162,14 @@ export interface WorkerServer {
 /** The worker side: serves review requests on `socketPath`, one connection per job. */
 export function createWorkerServer(deps: {
 	socketPath: string;
-	runReview: (input: ReviewPipelineInput) => Promise<ReviewPipelineOutcome>;
-	runFix?: (input: FixPipelineInput) => Promise<FixPipelineOutcome>;
+	runReview: (
+		input: ReviewPipelineInput,
+		modelSelection?: WorkerModelSelection,
+	) => Promise<ReviewPipelineOutcome>;
+	runFix?: (
+		input: FixPipelineInput,
+		modelSelection?: WorkerModelSelection,
+	) => Promise<FixPipelineOutcome>;
 }): WorkerServer {
 	const server: Server = createServer((socket) => {
 		let buffer = "";
@@ -147,9 +200,9 @@ export function createWorkerServer(deps: {
 					requestId = request.id;
 					const outcome =
 						request.type === "review"
-							? await deps.runReview(request.input)
+							? await deps.runReview(request.input, request.modelSelection)
 							: deps.runFix
-								? await deps.runFix(request.input)
+								? await deps.runFix(request.input, request.modelSelection)
 								: { status: "failed" as const, error: "fix_not_supported" };
 					socket.end(
 						encodeMessage({

@@ -41,7 +41,7 @@ import {
 	type ServerBudgets,
 } from "./repo-config.ts";
 import type { ReviewJob, ReviewMode, JobState } from "./types.ts";
-import { dispatchFixJob, dispatchReviewJob } from "./worker-protocol.ts";
+import { dispatchFixJob, dispatchReviewJob, type WorkerModelSelection } from "./worker-protocol.ts";
 
 const DISPATCH_LEASE_MS = 20 * 60 * 1000;
 const MAX_DISPATCH_ATTEMPTS = 5;
@@ -267,6 +267,18 @@ function modeAllowsDispatch(mode: ReviewMode): boolean {
 	return mode === "check" || mode === "fix" || mode === "merge";
 }
 
+/**
+ * The worker envelope for a repo config model selection, or undefined when the config
+ * names no model (the worker then uses its server resolution).
+ */
+function modelSelectionOf(repoConfig: RepoReviewConfig): WorkerModelSelection | undefined {
+	if (repoConfig.model === undefined && repoConfig.fallbackModel === undefined) return undefined;
+	return {
+		...(repoConfig.model !== undefined ? { model: repoConfig.model } : {}),
+		...(repoConfig.fallbackModel !== undefined ? { fallbackModel: repoConfig.fallbackModel } : {}),
+	};
+}
+
 export function createDispatchService(deps: DispatchDeps): {
 	runOnce(limit?: number): Promise<DispatchSummary>;
 } {
@@ -424,6 +436,8 @@ export function createDispatchService(deps: DispatchDeps): {
 		gates: { name: string; ran: boolean; passed: boolean }[];
 		readToken: string;
 		published: { checkRunId: number; reviewId?: number };
+		repoConfig: RepoReviewConfig;
+		serverBudgets: ServerBudgets;
 		at: number;
 	}): Promise<"none" | "handled" | "terminal"> {
 		const { job, pr, outcome, at } = args;
@@ -483,30 +497,12 @@ export function createDispatchService(deps: DispatchDeps): {
 			return "handled";
 		}
 
-		// Live server ceilings: explicit dispatch config, then the ULTRATHINK_REVIEW_* env
-		// names, then the canonical plan defaults. The repo file is judged against these, so
-		// a base-branch config that loosens any ceiling is an invalid-config handoff, never a
-		// silent min().
-		const serverBudgets = resolveServerBudgets({
-			maxRounds: deps.config.maxRounds,
-			maxInvocationsPerPr: deps.config.maxInvocationsPerPr,
-			maxInvocationsPerDay: deps.config.maxInvocationsPerDay,
-		});
-		let repoConfig: RepoReviewConfig;
-		try {
-			const text = await deps.github.getRepoFileText(
-				job.repoFullName,
-				REPO_CONFIG_PATH,
-				pr.baseSha,
-				args.readToken,
-			);
-			repoConfig = parseRepoConfig(text, serverBudgets);
-		} catch (error) {
-			if (error instanceof RepoConfigError) {
-				return handoff("invalid_repo_config", "The base-branch review config is invalid.");
-			}
-			throw error;
-		}
+		// The caller loaded this snapshot once from the base branch before the review ran
+		// (live server ceilings applied there); the fix round reuses it and never fetches
+		// or parses the repo file again.
+		const repoConfig = args.repoConfig;
+		const serverBudgets = args.serverBudgets;
+		const modelSelection = modelSelectionOf(repoConfig);
 		const effective = effectiveMode(deps.config.mode, repoConfig);
 		if (effective !== "fix" && effective !== "merge") return "none";
 
@@ -639,6 +635,7 @@ export function createDispatchService(deps: DispatchDeps): {
 					id: randomUUID(),
 					type: "fix",
 					jobId: job.id,
+					...(modelSelection === undefined ? {} : { modelSelection }),
 					input: {
 						findings: proven.map((finding) => ({
 							id: finding.id,
@@ -797,6 +794,43 @@ export function createDispatchService(deps: DispatchDeps): {
 				});
 				return "terminal";
 			}
+			// One base-branch config snapshot governs this job: it is loaded once here,
+			// before any model call, and the same snapshot drives the model selection
+			// below and the fix loop. Live server ceilings come from explicit dispatch
+			// config, then the ULTRATHINK_REVIEW_* env names, then the canonical plan
+			// defaults; the repo file is judged against these, so a base-branch config
+			// that loosens any ceiling is invalid, never a silent min().
+			const serverBudgets = resolveServerBudgets({
+				maxRounds: deps.config.maxRounds,
+				maxInvocationsPerPr: deps.config.maxInvocationsPerPr,
+				maxInvocationsPerDay: deps.config.maxInvocationsPerDay,
+			});
+			let repoConfig: RepoReviewConfig;
+			try {
+				const text = await deps.github.getRepoFileText(
+					job.repoFullName,
+					REPO_CONFIG_PATH,
+					pr.baseSha,
+					readToken,
+				);
+				repoConfig = parseRepoConfig(text, serverBudgets);
+			} catch (error) {
+				if (!(error instanceof RepoConfigError)) throw error;
+				await deps.publisher.failCheck(job, {
+					checkRunId,
+					title: "Invalid review config",
+					summary: "The base-branch review config is invalid.",
+					conclusion: "action_required",
+				});
+				deps.store.transitionJob(job.id, "needs_human", {
+					terminalReason: "invalid_repo_config",
+					now: at,
+					eventKind: "dispatch.terminal",
+					eventDetail: "invalid_repo_config",
+				});
+				return "terminal";
+			}
+			const modelSelection = modelSelectionOf(repoConfig);
 			const [diff, files, gates] = await Promise.all([
 				deps.github.getPullRequestDiff(job.repoFullName, job.prNumber, readToken),
 				deps.github.listPullRequestFiles(job.repoFullName, job.prNumber, readToken),
@@ -835,6 +869,7 @@ export function createDispatchService(deps: DispatchDeps): {
 						id: randomUUID(),
 						type: "review",
 						jobId: job.id,
+						...(modelSelection === undefined ? {} : { modelSelection }),
 						input: {
 							diff,
 							headSha: job.headSha,
@@ -911,6 +946,8 @@ export function createDispatchService(deps: DispatchDeps): {
 				gates,
 				readToken,
 				published,
+				repoConfig,
+				serverBudgets,
 				at,
 			});
 			if (fixOutcome === "terminal") return "terminal";

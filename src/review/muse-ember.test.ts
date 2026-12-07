@@ -21,6 +21,7 @@ import {
 	REVIEW_MODEL_DEFAULT,
 	REVIEW_MODEL_FALLBACK,
 	UnknownReviewModelError,
+	resolveEffectiveReviewModels,
 	resolveReviewModels,
 } from "../muse/types.ts";
 
@@ -93,6 +94,65 @@ describe("resolveReviewModels", () => {
 		);
 		expect(() => resolveReviewModels({ ULTRATHINK_REVIEW_FALLBACK_MODEL: "gpt-99" })).toThrow(
 			"ULTRATHINK_REVIEW_FALLBACK_MODEL",
+		);
+	});
+});
+
+describe("resolveEffectiveReviewModels", () => {
+	test("no requested selection keeps the server pair", () => {
+		const server = resolveReviewModels({});
+		expect(resolveEffectiveReviewModels(server)).toEqual({
+			model: "muse-wonder-1.0",
+			fallbackModel: "muse-spark-1.3-contributor",
+		});
+		expect(resolveEffectiveReviewModels(server, {})).toEqual({
+			model: "muse-wonder-1.0",
+			fallbackModel: "muse-spark-1.3-contributor",
+		});
+	});
+
+	test("a requested primary or fallback replaces only that half of the server pair", () => {
+		const server = resolveReviewModels({});
+		expect(resolveEffectiveReviewModels(server, { model: " muse-ember-1.0 " })).toEqual({
+			model: "muse-ember-1.0",
+			fallbackModel: "muse-spark-1.3-contributor",
+		});
+		expect(resolveEffectiveReviewModels(server, { fallbackModel: "muse-spark-1.2" })).toEqual({
+			model: "muse-wonder-1.0",
+			fallbackModel: "muse-spark-1.2",
+		});
+		const noFallback = resolveReviewModels({ ULTRATHINK_REVIEW_FALLBACK_MODEL: "  " });
+		expect(resolveEffectiveReviewModels(noFallback, { fallbackModel: "muse-spark-1.3" })).toEqual({
+			model: "muse-wonder-1.0",
+			fallbackModel: "muse-spark-1.3",
+		});
+	});
+
+	test("a fallback equal to the effective primary is dropped", () => {
+		const server = resolveReviewModels({});
+		expect(
+			resolveEffectiveReviewModels(server, {
+				model: "muse-ember-1.0",
+				fallbackModel: "muse-ember-1.0",
+			}),
+		).toEqual({ model: "muse-ember-1.0" });
+		// The requested primary can also collide with the inherited server fallback.
+		expect(resolveEffectiveReviewModels(server, { model: "muse-spark-1.3-contributor" })).toEqual({
+			model: "muse-spark-1.3-contributor",
+		});
+	});
+
+	test("an unknown requested model in either field throws instead of using another model", () => {
+		const server = resolveReviewModels({});
+		expect(() => resolveEffectiveReviewModels(server, { model: "muse-nope-9.9" })).toThrow(
+			UnknownReviewModelError,
+		);
+		expect(() => resolveEffectiveReviewModels(server, { model: "muse-nope-9.9" })).toThrow("model");
+		expect(() => resolveEffectiveReviewModels(server, { fallbackModel: "gpt-99" })).toThrow(
+			"fallbackModel",
+		);
+		expect(() => resolveEffectiveReviewModels(server, { model: "  " })).toThrow(
+			UnknownReviewModelError,
 		);
 	});
 });
