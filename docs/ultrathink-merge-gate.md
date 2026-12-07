@@ -33,7 +33,7 @@ Greptile review is skipped by explicit policy, never silently.
    src/review/attempts.ts.
 3. The loop is **convergence-bounded**: it iterates while rounds
    produce fixes or score movement. There is no fixed round cap (the
-   earlier cap of 10 was removed by owner ruling — a PR that needs
+   earlier cap of 10 was removed by owner ruling; a PR that needs
    more rounds to reach 5/5 must not fail the objective on a
    counter). The workflow job window (360 minutes) is the only outer
    bound.

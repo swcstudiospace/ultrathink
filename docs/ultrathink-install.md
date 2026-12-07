@@ -20,7 +20,7 @@ live in docs/ultrathink-merge-gate.md.
    workflow writes it to the runner's ~/.config/muse/auth.json (mode
    0600, masked, never uploaded as an artefact) before the review step
    and fails closed when preflight fails. A bare token environment
-   variable is NOT read by the muse CLI — that mismatch was the original
+   variable is NOT read by the muse CLI. That mismatch was the original
    "no auth on PRs" failure, and this file-based route is the fix. For
    the webhook host lane, per-user Muse subscription tokens can instead
    be enrolled in the host token store, keyed by GitHub login, with the
@@ -35,7 +35,7 @@ live in docs/ultrathink-merge-gate.md.
    (repository OWNER/MEMBER/COLLABORATOR only), and from the
    "Fix with Muse" check-run action.
 4. **Branch protection is optional.** No required checks are set by
-   default; the driver itself honours the verdict — it posts the check
+   default; the driver itself honours the verdict: it posts the check
    run before any merge step and arms auto-merge only on a passed 5/5
    verdict. An unpostable verdict fails the run and arms nothing.
 
