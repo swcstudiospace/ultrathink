@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ReviewConfigError, loadReviewConfig } from "./config.ts";
+import { ReviewConfigError, SUBSTRATE_TOKEN_FILE, loadReviewConfig } from "./config.ts";
 
 function stateDir(): string {
 	return mkdtempSync(join(tmpdir(), "review-config-"));
@@ -180,5 +180,52 @@ describe("server budget keys", () => {
 				expect((error as Error).message).toContain(name);
 			}
 		}
+	});
+});
+
+describe("work-order emission config (DESIGN §7 step 2)", () => {
+	test("substrate defaults to the loopback MCP endpoint with no token and no bot identity", () => {
+		const config = loadReviewConfig({ ULTRATHINK_REVIEW_STATE_DIR: stateDir() });
+		expect(config.substrate.url).toBe("http://127.0.0.1:7410/mcp");
+		expect(config.substrate.token).toBeUndefined();
+		expect(config.museBot).toBeUndefined();
+	});
+
+	test("the substrate token file presents the first element of a rotation pair", () => {
+		const dir = stateDir();
+		writeFileSync(join(dir, SUBSTRATE_TOKEN_FILE), "first-token,second-token\n");
+		const config = loadReviewConfig({ ULTRATHINK_REVIEW_STATE_DIR: dir });
+		expect(config.substrate.token).toBe("first-token");
+	});
+
+	test("a non-http substrate URL fails fast", () => {
+		expect(() =>
+			loadReviewConfig({
+				ULTRATHINK_REVIEW_STATE_DIR: stateDir(),
+				ULTRATHINK_REVIEW_SUBSTRATE_URL: "ftp://example.invalid/mcp",
+			}),
+		).toThrow(ReviewConfigError);
+	});
+
+	test("the Muse Bot identity loads from its state-dir files when both are present", () => {
+		const dir = stateDir();
+		writeFileSync(
+			join(dir, "muse-bot-app.json"),
+			JSON.stringify({ id: 6102545, clientId: "Iv23.fixture" }),
+		);
+		writeFileSync(join(dir, "muse-bot-app.pem"), "pem-fixture");
+		const config = loadReviewConfig({ ULTRATHINK_REVIEW_STATE_DIR: dir });
+		expect(config.museBot).toEqual({
+			appId: 6102545,
+			clientId: "Iv23.fixture",
+			privateKeyPath: join(dir, "muse-bot-app.pem"),
+		});
+	});
+
+	test("a Muse Bot identity without its key file stays unloaded", () => {
+		const dir = stateDir();
+		writeFileSync(join(dir, "muse-bot-app.json"), JSON.stringify({ id: 6102545 }));
+		const config = loadReviewConfig({ ULTRATHINK_REVIEW_STATE_DIR: dir });
+		expect(config.museBot).toBeUndefined();
 	});
 });

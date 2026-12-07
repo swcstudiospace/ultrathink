@@ -196,6 +196,26 @@ export interface GitHubClient {
 		input: { sha: string; mergeMethod: "MERGE" | "SQUASH" | "REBASE" },
 		token: string,
 	): Promise<{ sha: string }>;
+	/** Creates an issue (the Session Lane's fallback transport writes work orders through this). */
+	createIssue(
+		ownerRepo: string,
+		input: { title: string; body: string; labels: string[] },
+		token: string,
+	): Promise<{ number: number; url: string }>;
+	/** Creates one repo label; a 422 (the label already exists) is the caller's to absorb. */
+	createLabel(
+		ownerRepo: string,
+		input: { name: string; color: string; description?: string },
+		token: string,
+	): Promise<void>;
+	/** A user's effective collaborator permission on a repo (admin | write | read | none), or null when not a collaborator. */
+	getCollaboratorPermission(
+		ownerRepo: string,
+		username: string,
+		token: string,
+	): Promise<string | null>;
+	/** True when the user is a member of the org (the summons authorisation's MEMBER leg). */
+	isOrgMember(org: string, username: string, token: string): Promise<boolean>;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -750,6 +770,57 @@ export function createGitHubClient(
 				throw new GitHubApiError("merge pull request was not merged", 422);
 			}
 			return { sha: merged.sha };
+		},
+		async createIssue(ownerRepo, input, token) {
+			const { value } = await request(`${repoPath(ownerRepo)}/issues`, token, {
+				method: "POST",
+				body: { title: input.title, body: input.body, labels: input.labels },
+			});
+			const issue = asRecord(value);
+			if (!issue || typeof issue.number !== "number" || typeof issue.html_url !== "string") {
+				throw new GitHubApiError("github issue response is malformed", 0);
+			}
+			return { number: issue.number, url: issue.html_url };
+		},
+		async createLabel(ownerRepo, input, token) {
+			await request(`${repoPath(ownerRepo)}/labels`, token, {
+				method: "POST",
+				body: {
+					name: input.name,
+					color: input.color,
+					...(input.description !== undefined ? { description: input.description } : {}),
+				},
+			});
+		},
+		async getCollaboratorPermission(ownerRepo, username, token) {
+			const [owner, repo] = splitOwnerRepo(ownerRepo);
+			let value: unknown;
+			try {
+				value = (
+					await requestRaw(
+						`${apiBaseUrl}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/collaborators/${encodeURIComponent(username)}/permission`,
+						token,
+					)
+				).value;
+			} catch (error) {
+				if (error instanceof GitHubApiError && error.status === 404) return null;
+				throw error;
+			}
+			const record = asRecord(value);
+			return record && typeof record.permission === "string" ? record.permission : null;
+		},
+		async isOrgMember(org, username, token) {
+			try {
+				await request(
+					`${apiBaseUrl}/orgs/${encodeURIComponent(org)}/members/${encodeURIComponent(username)}`,
+					token,
+					{ responseType: "text" },
+				);
+				return true;
+			} catch (error) {
+				if (error instanceof GitHubApiError && error.status === 404) return false;
+				throw error;
+			}
 		},
 	};
 }

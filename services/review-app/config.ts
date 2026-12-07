@@ -37,6 +37,12 @@ export const MUSE_BOT_APP_CREDENTIALS_FILE = "muse-bot-app.json";
 export const MUSE_BOT_APP_PRIVATE_KEY_FILE = "muse-bot-app.pem";
 export const MUSE_BOT_APP_WEBHOOK_SECRET_FILE = "muse-bot-app-webhook-secret";
 
+/** State-dir file holding the Substrate bearer token for work-order emission, when enrolled. */
+export const SUBSTRATE_TOKEN_FILE = "substrate-token";
+
+/** The Substrate MCP endpoint on this host; the queue lives behind POST /mcp (JSON-RPC). */
+const DEFAULT_SUBSTRATE_URL = "http://127.0.0.1:7410/mcp";
+
 export class ReviewConfigError extends Error {
 	constructor(message: string) {
 		super(`ultrathink-review: ${message}`);
@@ -75,6 +81,20 @@ export interface ReviewAppConfig {
 	 * unregistered/neutral-skip with a named reason, never a crash and never a silent pass.
 	 */
 	byo: ByoCredential;
+	/**
+	 * Session Lane emission (DESIGN §7 step 2): the Substrate queue endpoint the work-order
+	 * service opens orders on. The token is read once from its file, like the webhook secret;
+	 * absent means the queue path is dark and emission uses the labelled-issue fallback only.
+	 * The value is never logged or serialized.
+	 */
+	substrate: { url: string; token?: string };
+	/**
+	 * The Muse Bot App identity (its manifest conversion's state-dir files), loaded when
+	 * present so the work-order service can mint fallback-issue tokens in the Bot's name.
+	 * Absent: the fallback transport is unavailable. The service never loads these files for
+	 * any other purpose.
+	 */
+	museBot?: { appId: number; clientId?: string; privateKeyPath: string };
 	/** Server budget ceilings; a repo config may only tighten below these, never loosen above. */
 	maxRounds: number;
 	maxInvocationsPerPr: number;
@@ -148,6 +168,20 @@ function parsePublicOrigin(raw: string | undefined): string {
 	return url.origin;
 }
 
+function parseSubstrateUrl(raw: string | undefined): string {
+	if (raw === undefined) return DEFAULT_SUBSTRATE_URL;
+	let url: URL;
+	try {
+		url = new URL(raw);
+	} catch {
+		throw new ReviewConfigError("ULTRATHINK_REVIEW_SUBSTRATE_URL must be a valid http(s) URL");
+	}
+	if (url.protocol !== "http:" && url.protocol !== "https:") {
+		throw new ReviewConfigError("ULTRATHINK_REVIEW_SUBSTRATE_URL must be a valid http(s) URL");
+	}
+	return url.toString();
+}
+
 function parseAppId(raw: string | undefined): number | undefined {
 	if (raw === undefined) return undefined;
 	if (!/^\d+$/.test(raw)) throw new ReviewConfigError("GITHUB_APP_ID must be a decimal integer");
@@ -219,9 +253,12 @@ interface StoredAppIdentity {
 	slug?: string;
 }
 
-/** The identity half of the manifest conversion, as written to `github-app.json`. Unreadable means absent. */
-function readStoredIdentity(stateDir: string): StoredAppIdentity {
-	const path = join(stateDir, APP_CREDENTIALS_FILE);
+/** The identity half of a manifest conversion, as written to its credentials file. Unreadable means absent. */
+function readStoredIdentity(
+	stateDir: string,
+	fileName: string = APP_CREDENTIALS_FILE,
+): StoredAppIdentity {
+	const path = join(stateDir, fileName);
 	if (!existsSync(path)) return {};
 	try {
 		const value = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
@@ -235,7 +272,7 @@ function readStoredIdentity(stateDir: string): StoredAppIdentity {
 			...(typeof value.slug === "string" && value.slug.trim() ? { slug: value.slug.trim() } : {}),
 		};
 	} catch {
-		throw new ReviewConfigError(`${APP_CREDENTIALS_FILE} in the state dir is not valid JSON`);
+		throw new ReviewConfigError(`${fileName} in the state dir is not valid JSON`);
 	}
 }
 
@@ -292,6 +329,30 @@ export function loadReviewConfig(env: Env = process.env): ReviewAppConfig {
 	);
 	const webhookSecret =
 		webhookSecretPath !== undefined ? readFileSync(webhookSecretPath, "utf8").trim() : undefined;
+	const substrateUrl = parseSubstrateUrl(trimmed(env, "ULTRATHINK_REVIEW_SUBSTRATE_URL"));
+	const substrateTokenPath = resolveCredentialPath(
+		trimmed(env, "ULTRATHINK_REVIEW_SUBSTRATE_TOKEN_FILE"),
+		"ULTRATHINK_REVIEW_SUBSTRATE_TOKEN_FILE",
+		stateDir,
+		SUBSTRATE_TOKEN_FILE,
+	);
+	// The substrate env carries comma-separated rotation pairs; either element authenticates,
+	// so the first is the one presented (the connector's discipline, mirrored).
+	const substrateTokenRaw =
+		substrateTokenPath !== undefined ? readFileSync(substrateTokenPath, "utf8").trim() : undefined;
+	const substrateToken = substrateTokenRaw
+		? substrateTokenRaw.split(",")[0]?.trim() || undefined
+		: undefined;
+	const botStored = readStoredIdentity(stateDir, MUSE_BOT_APP_CREDENTIALS_FILE);
+	const botPrivateKeyPath = join(stateDir, MUSE_BOT_APP_PRIVATE_KEY_FILE);
+	const museBot =
+		botStored.id !== undefined && existsSync(botPrivateKeyPath)
+			? {
+					appId: botStored.id,
+					...(botStored.clientId !== undefined ? { clientId: botStored.clientId } : {}),
+					privateKeyPath: botPrivateKeyPath,
+				}
+			: undefined;
 	if (webhookSecretPath !== undefined && !webhookSecret) {
 		throw new ReviewConfigError("the webhook secret file is empty");
 	}
@@ -315,6 +376,11 @@ export function loadReviewConfig(env: Env = process.env): ReviewAppConfig {
 		...(webhookSecretPath !== undefined ? { webhookSecretPath } : {}),
 		...(webhookSecret !== undefined ? { webhookSecret } : {}),
 		registered: appId !== undefined && webhookSecret !== undefined && privateKeyPath !== undefined,
+		substrate: {
+			url: substrateUrl,
+			...(substrateToken !== undefined ? { token: substrateToken } : {}),
+		},
+		...(museBot !== undefined ? { museBot } : {}),
 		maxBodyBytes: MAX_WEBHOOK_BODY_BYTES,
 		byo: loadByoCredential(env),
 		maxRounds: parseBudget(
