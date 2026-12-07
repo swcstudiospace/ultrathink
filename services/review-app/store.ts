@@ -86,6 +86,23 @@ CREATE TABLE IF NOT EXISTS manifest_states (
 	expires_at INTEGER NOT NULL,
 	used_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS work_order_scans (
+	delivery_id TEXT PRIMARY KEY,
+	scanned_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS work_order_state (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS work_order_emissions (
+	dedupe_key TEXT PRIMARY KEY,
+	delivery_id TEXT NOT NULL,
+	transport TEXT NOT NULL,
+	order_ref TEXT,
+	detail TEXT,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
 `;
 
 interface InstallationRow {
@@ -184,6 +201,44 @@ export interface NewReviewJob {
 	round?: number;
 }
 
+/** One stored delivery, as the work-order service scans it (DESIGN §7 step 2). */
+export interface StoredDelivery {
+	deliveryId: string;
+	event: string;
+	action: string | null;
+	payload: string;
+	receivedAt: number;
+}
+
+/** One work-order emission in the dedupe ledger: `pending` while in flight, then its transport. */
+export interface WorkOrderEmission {
+	dedupeKey: string;
+	deliveryId: string;
+	transport: string;
+	orderRef: string | null;
+	detail: string | null;
+	createdAt: number;
+	updatedAt: number;
+}
+
+interface WorkOrderEmissionRow {
+	dedupe_key: string;
+	delivery_id: string;
+	transport: string;
+	order_ref: string | null;
+	detail: string | null;
+	created_at: number;
+	updated_at: number;
+}
+
+interface StoredDeliveryRow {
+	delivery_id: string;
+	event: string;
+	action: string | null;
+	payload: string;
+	received_at: number;
+}
+
 /** One verified delivery to persist, with its derived job when the event starts review work. */
 export interface RecordDeliveryInput {
 	deliveryId: string;
@@ -233,6 +288,55 @@ export interface ReviewStore {
 	 */
 	recordDelivery(input: RecordDeliveryInput): { duplicate: boolean; jobId?: string };
 	getDelivery(deliveryId: string): { status: string; event: string } | null;
+	/** Deliveries the work-order service has not scanned yet, oldest first. */
+	listUnscannedDeliveries(limit: number): StoredDelivery[];
+	/** Marks one delivery scanned by the work-order service, whether or not it carried an order. */
+	recordWorkOrderScan(deliveryId: string, now: number): void;
+	/** One work-order service state value (the enablement baseline flag), or null when unset. */
+	getWorkOrderState(key: string): string | null;
+	setWorkOrderState(key: string, value: string): void;
+	/**
+	 * The enablement baseline: marks every delivery received before `now` as scanned without
+	 * emitting anything, so a first deployment never replays history as fresh orders. Returns
+	 * how many deliveries were baselined.
+	 */
+	baselineWorkOrderScans(now: number): number;
+	/**
+	 * Claims one dedupe key for emission: true when this caller owns the emission. A key
+	 * resolved to a transport (substrate | issue) is never re-claimed. A `pending` claim older
+	 * than `pendingReclaimMs` (a crashed emitter) is; a `failed` emission is re-claimable once
+	 * it is `failedRetryMs` old, until `failedGiveUpMs` after its first attempt - a transient
+	 * dual-transport outage must not permanently drop an escalation.
+	 */
+	claimWorkOrderEmission(input: {
+		dedupeKey: string;
+		deliveryId: string;
+		now: number;
+		pendingReclaimMs: number;
+		failedRetryMs: number;
+		failedGiveUpMs: number;
+	}): boolean;
+	/** `pending` emissions whose emitter crashed before resolving them (oldest first). */
+	listStalePendingEmissions(input: {
+		now: number;
+		reclaimMs: number;
+		limit: number;
+	}): WorkOrderEmission[];
+	/** Failed emissions due for a retry (oldest first), inside their give-up window. */
+	listDueFailedEmissions(input: {
+		now: number;
+		retryMs: number;
+		giveUpMs: number;
+		limit: number;
+	}): WorkOrderEmission[];
+	/** A stored delivery's raw payload, for re-detecting a retry's order. */
+	getDeliveryPayload(deliveryId: string): string | null;
+	/** Resolves a claimed emission with its outcome. */
+	resolveWorkOrderEmission(
+		dedupeKey: string,
+		input: { transport: string; orderRef?: string; detail?: string; now: number },
+	): void;
+	getWorkOrderEmission(dedupeKey: string): WorkOrderEmission | null;
 	getJob(id: string): ReviewJob | null;
 	listJobsForPr(repoId: number, prNumber: number): ReviewJob[];
 	/** Enqueues a job without a delivery (reconciler). Same supersede/existing-head rules as deliveries. */
@@ -324,6 +428,68 @@ function createStore(db: Database): ReviewStore {
 	);
 	const selectDelivery = db.query<{ status: string; event: string }, [string]>(
 		"SELECT status, event FROM deliveries WHERE delivery_id = ?",
+	);
+	const selectUnscannedDeliveries = db.query<StoredDeliveryRow, [number]>(
+		`SELECT d.delivery_id, d.event, d.action, d.payload, d.received_at
+		 FROM deliveries d
+		 LEFT JOIN work_order_scans s ON s.delivery_id = d.delivery_id
+		 WHERE s.delivery_id IS NULL
+		 ORDER BY d.received_at ASC
+		 LIMIT ?`,
+	);
+	const insertWorkOrderScan = db.query(
+		"INSERT OR IGNORE INTO work_order_scans (delivery_id, scanned_at) VALUES (?, ?)",
+	);
+	const baselineScans = db.query(
+		`INSERT OR IGNORE INTO work_order_scans (delivery_id, scanned_at)
+		 SELECT delivery_id, ? FROM deliveries WHERE received_at < ?`,
+	);
+	const selectWorkOrderState = db.query<{ value: string }, [string]>(
+		"SELECT value FROM work_order_state WHERE key = ?",
+	);
+	const upsertWorkOrderState = db.query(
+		`INSERT INTO work_order_state (key, value) VALUES (?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+	);
+	const selectEmission = db.query<WorkOrderEmissionRow, [string]>(
+		"SELECT dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at FROM work_order_emissions WHERE dedupe_key = ?",
+	);
+	const insertEmission = db.query(
+		`INSERT OR IGNORE INTO work_order_emissions
+			(dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at)
+		 VALUES (?, ?, 'pending', NULL, NULL, ?, ?)`,
+	);
+	const reclaimEmission = db.query(
+		`UPDATE work_order_emissions
+		 SET delivery_id = ?, created_at = ?, updated_at = ?
+		 WHERE dedupe_key = ? AND transport = 'pending' AND created_at <= ?`,
+	);
+	const reclaimFailedEmission = db.query(
+		`UPDATE work_order_emissions
+		 SET delivery_id = ?, transport = 'pending', updated_at = ?
+		 WHERE dedupe_key = ? AND transport = 'failed' AND updated_at <= ? AND created_at > ?`,
+	);
+	const selectDueFailedEmissions = db.query<WorkOrderEmissionRow, [number, number, number]>(
+		`SELECT dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at
+		 FROM work_order_emissions
+		 WHERE transport = 'failed' AND updated_at <= ? AND created_at > ?
+		 ORDER BY updated_at ASC
+		 LIMIT ?`,
+	);
+	const selectStalePendingEmissions = db.query<WorkOrderEmissionRow, [number, number]>(
+		`SELECT dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at
+		 FROM work_order_emissions
+		 WHERE transport = 'pending' AND created_at <= ?
+		 ORDER BY created_at ASC
+		 LIMIT ?`,
+	);
+	const selectDeliveryPayload = db.query<{ payload: string }, [string]>(
+		"SELECT payload FROM deliveries WHERE delivery_id = ?",
+	);
+	const resolveEmission = db.query(
+		`UPDATE work_order_emissions
+		 SET transport = ?, order_ref = ?, detail = ?, updated_at = ?
+		 WHERE dedupe_key = ?`,
 	);
 	const insertJob = db.query(
 		`INSERT INTO review_jobs
@@ -543,6 +709,106 @@ function createStore(db: Database): ReviewStore {
 		},
 		getDelivery(deliveryId) {
 			return selectDelivery.get(deliveryId) ?? null;
+		},
+		listUnscannedDeliveries(limit) {
+			return selectUnscannedDeliveries.all(limit).map((row) => ({
+				deliveryId: row.delivery_id,
+				event: row.event,
+				action: row.action,
+				payload: row.payload,
+				receivedAt: row.received_at,
+			}));
+		},
+		recordWorkOrderScan(deliveryId, now) {
+			insertWorkOrderScan.run(deliveryId, now);
+		},
+		getWorkOrderState(key) {
+			return selectWorkOrderState.get(key)?.value ?? null;
+		},
+		setWorkOrderState(key, value) {
+			upsertWorkOrderState.run(key, value);
+		},
+		baselineWorkOrderScans(now) {
+			return baselineScans.run(now, now).changes;
+		},
+		claimWorkOrderEmission(input) {
+			const inserted = insertEmission.run(input.dedupeKey, input.deliveryId, input.now, input.now);
+			if (inserted.changes > 0) return true;
+			const row = selectEmission.get(input.dedupeKey);
+			if (!row) return false;
+			if (row.transport === "pending") {
+				if (row.created_at > input.now - input.pendingReclaimMs) return false;
+				const reclaimed = reclaimEmission.run(
+					input.deliveryId,
+					input.now,
+					input.now,
+					input.dedupeKey,
+					input.now - input.pendingReclaimMs,
+				);
+				return reclaimed.changes > 0;
+			}
+			if (row.transport === "failed") {
+				const reclaimed = reclaimFailedEmission.run(
+					input.deliveryId,
+					input.now,
+					input.dedupeKey,
+					input.now - input.failedRetryMs,
+					input.now - input.failedGiveUpMs,
+				);
+				return reclaimed.changes > 0;
+			}
+			return false;
+		},
+		listDueFailedEmissions(input) {
+			return selectDueFailedEmissions
+				.all(input.now - input.retryMs, input.now - input.giveUpMs, input.limit)
+				.map((row) => ({
+					dedupeKey: row.dedupe_key,
+					deliveryId: row.delivery_id,
+					transport: row.transport,
+					orderRef: row.order_ref,
+					detail: row.detail,
+					createdAt: row.created_at,
+					updatedAt: row.updated_at,
+				}));
+		},
+		listStalePendingEmissions(input) {
+			return selectStalePendingEmissions
+				.all(input.now - input.reclaimMs, input.limit)
+				.map((row) => ({
+					dedupeKey: row.dedupe_key,
+					deliveryId: row.delivery_id,
+					transport: row.transport,
+					orderRef: row.order_ref,
+					detail: row.detail,
+					createdAt: row.created_at,
+					updatedAt: row.updated_at,
+				}));
+		},
+		getDeliveryPayload(deliveryId) {
+			return selectDeliveryPayload.get(deliveryId)?.payload ?? null;
+		},
+		resolveWorkOrderEmission(dedupeKey, input) {
+			resolveEmission.run(
+				input.transport,
+				input.orderRef ?? null,
+				input.detail ?? null,
+				input.now,
+				dedupeKey,
+			);
+		},
+		getWorkOrderEmission(dedupeKey) {
+			const row = selectEmission.get(dedupeKey);
+			if (!row) return null;
+			return {
+				dedupeKey: row.dedupe_key,
+				deliveryId: row.delivery_id,
+				transport: row.transport,
+				orderRef: row.order_ref,
+				detail: row.detail,
+				createdAt: row.created_at,
+				updatedAt: row.updated_at,
+			};
 		},
 		getJob(id): ReviewJob | null {
 			const row = selectJob.get(id);

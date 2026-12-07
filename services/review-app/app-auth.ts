@@ -28,6 +28,10 @@ export const TOKEN_ROLES = {
 	/** Control-plane merge step (Phase 173): branch/PR write to arm or perform a merge. It reads checks
 	 *  but cannot write them, so the role that merges still cannot forge the verdict it consumes. */
 	merger: { contents: "write", pull_requests: "write", checks: "read" },
+	/** Session Lane fallback (DESIGN §7 step 2): work-order issue writes. Minted ONLY by the Muse
+	 *  Bot broker (a separate createTokenBroker over the Bot's own credentials in work-orders.ts) -
+	 *  the operator App holds no issues permission and must never mint this role. */
+	workOrder: { issues: "write", pull_requests: "read" },
 } as const satisfies Record<string, Record<string, "read" | "write">>;
 
 type TokenRole = keyof typeof TOKEN_ROLES;

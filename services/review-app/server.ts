@@ -31,6 +31,7 @@ import {
 } from "./manifest.ts";
 import { createMergeService } from "./merge.ts";
 import { openReviewStore, type ReviewStore } from "./store.ts";
+import { createWorkOrderService } from "./work-orders.ts";
 import { handleWebhook } from "./webhook.ts";
 
 export interface ReviewApp {
@@ -164,6 +165,7 @@ if (import.meta.main) {
 	let ingestTimer: ReturnType<typeof setInterval> | undefined;
 	let dispatchTimer: ReturnType<typeof setInterval> | undefined;
 	let mergeTimer: ReturnType<typeof setInterval> | undefined;
+	let workOrderTimer: ReturnType<typeof setInterval> | undefined;
 	const broker = config.mode === "off" ? undefined : loadTokenBroker(config);
 	if (broker) {
 		const github = createGitHubClient();
@@ -223,6 +225,29 @@ if (import.meta.main) {
 					);
 				});
 		}
+		if (config.mode === "fix" || config.mode === "merge") {
+			// Session Lane emission (DESIGN §7 step 2): the work-order service
+			// scans stored deliveries on its own tick and opens orders
+			// server-side. It fails open by construction - a tick failure is a
+			// log line, never a control-plane fault.
+			const workOrders = createWorkOrderService({
+				config,
+				store,
+				broker,
+				github,
+				log: (message) => {
+					process.stderr.write(`${message}\n`);
+				},
+			});
+			workOrderTimer = setInterval(() => {
+				void workOrders.runOnce().catch((error: unknown) => {
+					process.stderr.write(
+						`ultrathink-review work-orders: tick failed: ${error instanceof Error ? error.name : "unknown error"}\n`,
+					);
+				});
+			}, 15000);
+			workOrderTimer.unref();
+		}
 	}
 	let stopping = false;
 	const stop = (): void => {
@@ -231,6 +256,7 @@ if (import.meta.main) {
 		clearInterval(ingestTimer);
 		clearInterval(dispatchTimer);
 		clearInterval(mergeTimer);
+		clearInterval(workOrderTimer);
 		void server.stop().finally(() => {
 			app.close();
 			process.exit(0);
