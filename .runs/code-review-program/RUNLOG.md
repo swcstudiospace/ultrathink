@@ -335,3 +335,196 @@ origin/feat/muse-code-review-gate.
   on this branch's seams per the program design; reconciling the two
   routing layers is merge work, flagged here so it is not discovered late.
 - Next: Wave 3 (SPE-46091) rollout per ADR-0021.
+
+## W3 — Rollout (SPE-46091) — 2026-12-08
+
+Shape (ADR-0021, unchanged): per-repo caller + reviewer imported from a
+second checkout of this repo pinned at a 40-hex REVIEWER_REF. The GLM
+session's reusable-workflow caller example was deleted; the reusable file
+it pointed at turned out to exist in the org `.github` repo (d1b514a) and
+was retired there (below).
+
+### Proof PR and the auth defect chain (three defects, all fixed in parity)
+
+- W3.1 proof PR: ultrathink #440 (base feat/muse-code-review-gate).
+  First runs failed on (1) the install step verifying `muse --version`
+  via PATH before $GITHUB_PATH applies (exit 127; fixed to the absolute
+  installed path), and (2) ultrathink's workflow policy (W-R2/W-R4):
+  permissions restructured to a read-only top level + job-scoped write
+  grants registered in policy/workflows.rego's allowlist. The caller
+  template also moved out of .github/workflows/ into
+  docs/examples/muse-review-caller.yml (as a workflow file it executed
+  itself on every PR).
+- (3) THE AUTH DEFECT behind the owner's "token isn't set" report: the
+  org secret MUSE_OAUTH_TOKEN (visibility ALL, set 2026-12-07) WAS
+  arriving in runners (driver log: "Muse token source: shared") but the
+  muse CLI does not read it - the CLI authenticates from
+  ~/.config/muse/auth.json or META_API_KEY. Proven on the VPS with a
+  dummy token + empty HOME (identical "missing meta credentials" error).
+  Interim fix materialized a schema-shaped file from the token and the
+  loop ran end-to-end (PR #440: run 47840601907, "5/5; PR #440 merged").
+  SUPERSEDED by the owner's refinement: the org secret MUSE_AUTH_JSON
+  now carries the VPS host's real `muse login` auth.json (enrolled
+  2026-12-08 via `gh secret set --org` from the VPS; names verified via
+  `gh secret list --org`, value never printed). Portability proven
+  first: a scratch-HOME copy reports the subscription tier in
+  `muse usage` ("Muse Code Max Usage", exit 0) and answers `muse exec`.
+  The credentials step materializes it at mode 0600 with a
+  `muse usage` preflight that fails the job closed. MUSE_OAUTH_TOKEN
+  remains the driver's own fail-closed gate.
+- ULTRATHINK_MUSE_AUTH_DIR (repo secret on ultrathink): NOT stale - it
+  is referenced by origin/main's ultrathink-review.yml and
+  services/review-app (config.ts/manifest.ts). It belongs to main's
+  review-app lane; left untouched.
+
+### Live review rounds (the gate reviewing its own rollout)
+
+- ultrathink #440: 5/5 round 1 -> merged (run 47840601907).
+- substrate #292: 5/5 -> merged (run 47840683457). Its repo CI carries
+  main's known cross-spawn audit failure; the PR diff is one YAML file.
+- realm #304: 5/5 -> merged (run 47840696102); repo CI fully green.
+  This installs the caller Realm lacked when PR #303 merged on the
+  green-CI fallback.
+- swarm #115: first rounds 3/5 (run 47840693668) - finding: installer
+  artifacts (manifest.json, muse-download, muse-sha.txt) not excluded
+  from fix-loop staging. Reproduced locally via reviewWithMuse (4/5,
+  same finding). Fixed everywhere; re-review 5/5 -> merged
+  (run 47845142407).
+- OmpOS #71: 2/5 (run 47840712613) - three findings (resolve step
+  discarded inputs and never validated; gh failure propagated empty
+  coordinates; bun-version floated at "latest"). All fixed (per-field
+  resolve + validation, bun pinned 1.4.0, installer artifacts excluded).
+  Re-reviews scored 1/5 then 2/5 with shifting findings, and the
+  uncapped run (47848968819) hit the platform limit below. PR remains
+  OPEN - not merged, no score faked.
+- PLATFORM LIMIT (new, structural): the fix loop cannot push fixes to
+  workflow files. GitHub refuses workflow-file creation/update from the
+  Actions App token ("refusing to allow a GitHub App to create or
+  update workflow .github/workflows/..."), so a PR whose diff touches
+  .github/workflows/* converge-stops on the fix push - the loop posts
+  its plain-language stop comment and the verdict check, and a human
+  push is required for the next round. Non-workflow PRs are unaffected
+  (see #442's bot fix commit).
+- Hardening + sync PRs, all merged by the gate at 5/5: ultrathink #441
+  (reference + template), substrate #293, realm #305, swarm #116,
+  substrate #294, realm #306 (pin/timeout syncs). OmpOS syncs ride #71.
+
+### Owner directive 2026-12-08: the round cap is removed
+
+- MUSE_FIX_LOOP_MAX_ROUNDS and the maxRounds clamp are deleted from
+  src/ship/muse-fix-loop.ts. The loop is convergence-bounded: it
+  iterates while a round is productive (a fix commit is pushed, or the
+  score changes) and stops when a round produces neither - the fixer
+  commits nothing, or a fix returns to an already-reviewed head
+  (cycling). On a convergence stop, muse-ci posts a plain-language PR
+  comment (final score, rounds taken, why it stopped) alongside the
+  verdict check, and main() prints one receipt line per round.
+- Job timeout raised 120m -> 360m (GitHub-hosted maximum) in the
+  reference workflow and every caller: the platform job window is the
+  only remaining outer bound.
+- The ship CLI's separate ship.maxRounds config (interactive, user-set)
+  is a different mechanism and is untouched.
+- Proof PR #442 (this branch's driver reviewing itself): the reviewer
+  scored the uncapping below 5/5 three times on one recurring finding -
+  an unbounded loop is a runaway risk and a cap should exist - and the
+  fixer twice reinstated the cap (bot commits 15aa5504, f0854b9c).
+  Both live runs (47848910151, 47850211483) were cancelled before any
+  merge and both bot commits reverted; a do-not-reintroduce note in
+  the module header (278cf589) did not move the reviewer. The finding
+  is a decided question, so PR #442 was merged BY HAND on the owner's
+  directive (squash; the dissent and reasoning are recorded in the PR
+  merge comment) - no 5/5 is claimed for it. Governance limit worth
+  remembering: the reviewer has no channel to weigh an owner directive
+  against its rubric, and the fixer obeys findings mechanically; on a
+  decided question the loop will revert the decision if left to run.
+  Rounds taken on #442: 1 fix round per attempt, three attempts, all
+  stopped by hand. The pin sync PRs (substrate #294, swarm #116,
+  realm #306) passed the gate cleanly at 5/5 under the uncapped
+  driver; OmpOS #71 took 1 round and converge-stopped on the
+  workflow-push platform limit (its stop comment is on the PR).
+- Tests: cap tests rewritten to convergence semantics (12 productive
+  rounds then a no-change stop; cycling stop; pass on round 12;
+  muse-ci asserts 13 rounds). tsc 0, biome 0, grep-gate OK; ship suites
+  26/26 (fix-loop + muse-ci) and 145/145 (cli). Knip exits 1
+  identically on the unmodified base (pre-existing unused adapter
+  entry points) - not introduced by this program.
+
+### Org CI/CD home (owner direction, reconciled with ADR-0021)
+
+- swcstudiospace/.github PR #2 (merged): workflow-templates/ now
+  distributes the ADR-0021 caller (GitHub offers it in every org repo);
+  README records the home's charter. PR #3, #4 (merged): template
+  syncs (hardening; uncapped pin + 360m). The GLM reusable workflow
+  file was retired there: ADR-0021 rejected that mechanism, and a code
+  search showed exactly one reference (its own header). Execution
+  shape unchanged - no ADR amendment needed: ADR-0021 rejected the
+  reusable-workflow EXECUTION mechanism, not a template home.
+
+### GitHub App enrolment (W1c host) - live proof, 2026-12-08
+
+- App: "Ultrathink by SWC Studio" (slug ultrathink-by-swc-studio, id
+  6091579). JWT built from /etc/ultrathink/github-app.pem: GET /app
+  200; GET /app/installations: 1 installation (id 190079640, account
+  swcstudiospace, repository_selection=all - the owner's all-repo
+  grant); installation token minted (201) and read
+  swcstudiospace/ultrathink (200).
+- Webhook host: ultrathink-review.service is running the review-app
+  from /opt/ultrathink/current with /etc/ultrathink/review.env;
+  /healthz reports registered:true. One defect found and fixed: the
+  host validates signatures against its state-dir secret file
+  (/var/lib/ultrathink-review/github-app-webhook-secret, written by the
+  manifest flow), which held a DIFFERENT value than the owner's
+  current App secret in review.env (both 40 chars; HMAC proof:
+  state-file value -> 202, review.env value -> 401). The state file
+  was synced from review.env (script-mediated, value never printed,
+  mode 600 preserved) and the service restarted. Isolated shadow-mode
+  instance proof after the sync: signed ping with the current secret
+  -> 202 {"status":"accepted"}; bad signature -> 401.
+- Remaining owner switch: production still runs
+  ULTRATHINK_REVIEW_MODE=off (the host 404s webhooks by design while
+  off; modes ladder off|shadow|check|fix|merge). Activation is the
+  owner's call, not taken here.
+
+### Auth follow-ups (2026-12-08, later the same night)
+
+- MUSE_AUTH_JSON re-sourced: the org secret now carries the auth.json
+  of a dedicated probe login profile on the VPS
+  (/root/probe-home/.config/muse/auth.json) instead of the owner's
+  live login file - same Code pool, but an independent,
+  separately-revocable credential that does not touch the working
+  session. Set via `gh secret set --org` from the VPS (15:09:57Z);
+  the value never transited anywhere else and was never printed.
+- CI review model confirmed: MUSE_REVIEW_MODEL =
+  ROUTE_DEFAULT_MODELS.muse = Muse Spark 1.3 Contributor - the CI
+  engine already runs on Spark per the owner's direction; Wonder is
+  not used by the gate.
+
+## Correction — W2b backup provider premise (2026-12-08, owner probe)
+
+The Wave 2 entry describes the W2b backup route (SPE-46090) as drawing
+on the Muse app (Power) subscription. An owner probe disproves the
+premise: a fresh device-code login on the VPS reports tier "Muse Code
+Max Usage" and the Code pool's weekly allowance (49%, reset in 6d 8h),
+NOT the Power pool (17%, reset Dec 13 11:28 AEDT) - one Meta account,
+two subscriptions, and the CLI always draws the Code pool; the Power
+allowance is spendable only inside Muse app sessions, never through a
+CLI-carried token. The W2b code stands (do not delete): its real
+property is a second, independent, separately-revocable Code-pool
+credential with availability fallback - not a Power route. The header
+comment in src/muse/pro-provider.ts carries the same correction. The
+SPE-46090 deliverable exists; its claimed property is corrected here.
+
+### Owner action items (not code state)
+
+1. ULTRATHINK_REVIEW_MODE: flip from off when the App-driven control
+   plane should go live (ladder: shadow -> check -> fix -> merge).
+2. OmpOS PR #71: the gate keeps scoring the caller file below 5/5 and
+   the loop cannot push workflow fixes (platform limit) - it needs a
+   human decision: accept further finding rounds via human pushes, or
+   direct a bootstrap merge.
+3. Branch protection (all repos): no required checks are configured,
+   so an armed auto-merge completes as soon as the review passes even
+   while repo CI is still running. Marking the "Ultrathink Muse
+   Review" check (and repo CI) required is a repo-settings decision.
+4. W2b app-subscription enrolment (per-user OAuth store) remains the
+   owner's step, as recorded at the Wave 2 boundary.
