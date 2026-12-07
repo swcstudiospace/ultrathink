@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMuseCompleter } from "../../src/muse/complete.ts";
 import { createMuseCoder } from "../../src/muse/coder.ts";
-import { MUSE_MODEL_DEFAULT } from "../../src/muse/types.ts";
+import { REVIEW_MODEL_DEFAULT } from "../../src/muse/types.ts";
 import { runReviewPipeline } from "./review-pipeline.ts";
 import { runFixPipeline } from "./fix-pipeline.ts";
 import { createSandboxRunner } from "./sandbox.ts";
@@ -23,7 +23,7 @@ const MODEL_TIMEOUT_MS = 300_000;
 
 if (import.meta.main) {
 	const socketPath = process.env.ULTRATHINK_REVIEW_WORKER_SOCKET?.trim() || DEFAULT_SOCKET_PATH;
-	const model = process.env.ULTRATHINK_REVIEW_MODEL?.trim() || MUSE_MODEL_DEFAULT;
+	const model = process.env.ULTRATHINK_REVIEW_MODEL?.trim() || REVIEW_MODEL_DEFAULT;
 	// Muse runs in an empty scratch directory: the diff arrives in the bundle, never via the cwd.
 	const scratchDir = mkdtempSync(join(tmpdir(), "ultrathink-review-worker-"));
 	// A real review needs more than the one-step default: the model does not

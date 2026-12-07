@@ -27,6 +27,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defaultRun, type Run } from "../mcp/redirect.ts";
 import { createMuseCompleter } from "../muse/complete.ts";
+import { resolveReviewModels, UnknownReviewModelError } from "../muse/types.ts";
 
 const USAGE =
 	"usage: ultrathink-review [--pr <n>] [--repo <owner/repo>] [--head-sha <sha>] [--base <ref>] [--diff-file <path>] [--strict] [--json] [--summary-file <path>]";
@@ -91,6 +92,8 @@ export interface ReviewCliDeps {
 	loadCore?: () => Promise<EmberReviewFn | undefined>;
 	readFile?: (path: string) => string;
 	writeFile?: (path: string, content: string) => void;
+	/** Env the default core resolves review models from; ignored when `loadCore` is injected. Default `process.env`. */
+	env?: Record<string, string | undefined>;
 }
 
 export interface ReviewCliOutcome {
@@ -331,7 +334,12 @@ export function fetchViaGh(
  * core that is absent or shaped differently, so the specifier is computed at
  * runtime and the module is loaded only when the file is present.
  */
-async function defaultLoadCore(): Promise<EmberReviewFn | undefined> {
+async function defaultLoadCore(
+	env: Record<string, string | undefined> = process.env,
+): Promise<EmberReviewFn | undefined> {
+	// Resolve first and let UnknownReviewModelError propagate: an unknown model
+	// must fail closed as a neutral skip naming the variable, never silently run.
+	const { model, fallbackModel } = resolveReviewModels(env);
 	const path = fileURLToPath(new URL("./muse-ember.ts", import.meta.url));
 	if (!existsSync(path)) return undefined;
 	try {
@@ -343,12 +351,27 @@ async function defaultLoadCore(): Promise<EmberReviewFn | undefined> {
 				: undefined;
 		if (typeof runEmberReview === "function") {
 			const call = runEmberReview as (
-				input: EmberReviewInput & { completer: unknown },
+				input: EmberReviewInput & {
+					completer: unknown;
+					model?: string;
+					fallbackCompleter?: unknown;
+					fallbackModel?: string;
+				},
 			) => Promise<unknown>;
 			return async (input: EmberReviewInput) => {
 				const output = (await call({
 					...input,
-					completer: createMuseCompleter({ maxModelSteps: 25 }),
+					completer: createMuseCompleter({ maxModelSteps: 25, model }),
+					model,
+					...(fallbackModel === undefined
+						? {}
+						: {
+								fallbackCompleter: createMuseCompleter({
+									maxModelSteps: 25,
+									model: fallbackModel,
+								}),
+								fallbackModel,
+							}),
 				})) as {
 					score: number;
 					confidence?: number;
@@ -418,11 +441,12 @@ async function runReview(args: ReviewArgs, deps: ReviewCliDeps): Promise<ReviewC
 	}
 	if (!diff.trim()) return skipOutcome(args, "empty diff: nothing to review");
 
-	const loadCore = deps.loadCore ?? defaultLoadCore;
+	const loadCore = deps.loadCore ?? (() => defaultLoadCore(deps.env));
 	let core: EmberReviewFn | undefined;
 	try {
 		core = await loadCore();
-	} catch {
+	} catch (error) {
+		if (error instanceof UnknownReviewModelError) return skipOutcome(args, error.message);
 		core = undefined;
 	}
 	if (core === undefined) return skipOutcome(args, "Phase 158 Ember core unavailable");

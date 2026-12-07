@@ -17,6 +17,12 @@ import {
 	runEmberReviewV2,
 } from "./muse-ember.ts";
 import type { MuseCompleter } from "../muse/complete.ts";
+import {
+	REVIEW_MODEL_DEFAULT,
+	REVIEW_MODEL_FALLBACK,
+	UnknownReviewModelError,
+	resolveReviewModels,
+} from "../muse/types.ts";
 
 const INPUT = { headSha: "abc123", model: "muse-spark-1.3-contributor" };
 const DIFF = "diff --git a/src/x.ts b/src/x.ts\n+const x = 1;\n";
@@ -36,6 +42,60 @@ function fakeCompleter(reply: string | Error | Array<string | Error>): {
 	};
 	return { completer, calls };
 }
+
+describe("resolveReviewModels", () => {
+	test("defaults to Wonder primary with the Spark contributor fallback", () => {
+		expect(resolveReviewModels({})).toEqual({
+			model: "muse-wonder-1.0",
+			fallbackModel: "muse-spark-1.3-contributor",
+		});
+		expect(REVIEW_MODEL_DEFAULT).toBe("muse-wonder-1.0");
+		expect(REVIEW_MODEL_FALLBACK).toBe("muse-spark-1.3-contributor");
+	});
+
+	test("explicit selection is trimmed and honoured", () => {
+		expect(
+			resolveReviewModels({
+				ULTRATHINK_REVIEW_MODEL: " muse-ember-1.0 ",
+				ULTRATHINK_REVIEW_FALLBACK_MODEL: " muse-spark-1.2 ",
+			}),
+		).toEqual({ model: "muse-ember-1.0", fallbackModel: "muse-spark-1.2" });
+	});
+
+	test("an explicitly blank fallback disables it; a blank primary defaults", () => {
+		expect(resolveReviewModels({ ULTRATHINK_REVIEW_FALLBACK_MODEL: "  " })).toEqual({
+			model: "muse-wonder-1.0",
+		});
+		expect(resolveReviewModels({ ULTRATHINK_REVIEW_MODEL: "" })).toEqual({
+			model: "muse-wonder-1.0",
+			fallbackModel: "muse-spark-1.3-contributor",
+		});
+	});
+
+	test("a fallback equal to the primary is dropped", () => {
+		expect(resolveReviewModels({ ULTRATHINK_REVIEW_MODEL: "muse-spark-1.3-contributor" })).toEqual({
+			model: "muse-spark-1.3-contributor",
+		});
+		expect(
+			resolveReviewModels({
+				ULTRATHINK_REVIEW_MODEL: "muse-wonder-1.0",
+				ULTRATHINK_REVIEW_FALLBACK_MODEL: "muse-wonder-1.0",
+			}),
+		).toEqual({ model: "muse-wonder-1.0" });
+	});
+
+	test("an unknown model in either variable throws naming that variable", () => {
+		expect(() => resolveReviewModels({ ULTRATHINK_REVIEW_MODEL: "muse-nope-9.9" })).toThrow(
+			UnknownReviewModelError,
+		);
+		expect(() => resolveReviewModels({ ULTRATHINK_REVIEW_MODEL: "muse-nope-9.9" })).toThrow(
+			"ULTRATHINK_REVIEW_MODEL",
+		);
+		expect(() => resolveReviewModels({ ULTRATHINK_REVIEW_FALLBACK_MODEL: "gpt-99" })).toThrow(
+			"ULTRATHINK_REVIEW_FALLBACK_MODEL",
+		);
+	});
+});
 
 describe("normalizeEmberScore", () => {
 	test("integers 0..5 pass through unchanged", () => {
@@ -274,6 +334,105 @@ describe("runEmberReview", () => {
 		expect(output.score).toBe(3);
 		expect(output.comments).toEqual(["bug"]);
 	});
+
+	test("exhausted primary transport falls back and records the fallback model", async () => {
+		const primary = fakeCompleter(new Error("muse exited 1"));
+		const fallback = fakeCompleter(good);
+		const output = await runEmberReview({
+			diff: DIFF,
+			headSha: "abc123",
+			completer: primary.completer,
+			model: "muse-wonder-1.0",
+			fallbackCompleter: fallback.completer,
+			fallbackModel: "muse-spark-1.3-contributor",
+			transportRetries: 1,
+		});
+		expect(output.score).toBe(4);
+		expect(output.model).toBe("muse-spark-1.3-contributor");
+		// Primary used its full budget (1 initial + 1 retry) before the fallback ran once.
+		expect(primary.calls).toHaveLength(2);
+		expect(fallback.calls).toHaveLength(1);
+	});
+
+	test("the fallback gets its own retry budget", async () => {
+		const primary = fakeCompleter(new Error("muse exited 1"));
+		const fallback = fakeCompleter([new Error("muse exited 1"), good]);
+		const output = await runEmberReview({
+			diff: DIFF,
+			headSha: "abc123",
+			completer: primary.completer,
+			fallbackCompleter: fallback.completer,
+			fallbackModel: "muse-spark-1.2",
+			transportRetries: 1,
+		});
+		expect(output.model).toBe("muse-spark-1.2");
+		expect(fallback.calls).toHaveLength(2);
+	});
+
+	test("both transports exhausted throws the tagged transport error", async () => {
+		const primary = fakeCompleter(new Error("primary down"));
+		const fallback = fakeCompleter(new Error("fallback down"));
+		await expect(
+			runEmberReview({
+				diff: DIFF,
+				headSha: "abc123",
+				completer: primary.completer,
+				fallbackCompleter: fallback.completer,
+				fallbackModel: "muse-spark-1.2",
+				transportRetries: 0,
+			}),
+		).rejects.toThrow("ember review transport failed: primary down (fallback: fallback down)");
+		expect(primary.calls).toHaveLength(1);
+		expect(fallback.calls).toHaveLength(1);
+	});
+
+	test("a rejected primary reply never calls the fallback", async () => {
+		const primary = fakeCompleter("I think it is fine.");
+		const fallback = fakeCompleter(good);
+		await expect(
+			runEmberReview({
+				diff: DIFF,
+				headSha: "abc123",
+				completer: primary.completer,
+				fallbackCompleter: fallback.completer,
+				fallbackModel: "muse-spark-1.2",
+			}),
+		).rejects.toThrow("not JSON");
+		expect(fallback.calls).toHaveLength(0);
+	});
+
+	test("a headSha mismatch never calls the fallback", async () => {
+		const primary = fakeCompleter(
+			'{"score": 4, "confidence": 0.75, "comments": ["bug"], "headSha": "def456"}',
+		);
+		const fallback = fakeCompleter(good);
+		await expect(
+			runEmberReview({
+				diff: DIFF,
+				headSha: "abc123",
+				completer: primary.completer,
+				fallbackCompleter: fallback.completer,
+				fallbackModel: "muse-spark-1.2",
+			}),
+		).rejects.toThrow("headSha does not match");
+		expect(fallback.calls).toHaveLength(0);
+	});
+
+	test("an empty diff never calls either completer", async () => {
+		const primary = fakeCompleter(good);
+		const fallback = fakeCompleter(good);
+		await expect(
+			runEmberReview({
+				diff: "  \n",
+				headSha: "abc123",
+				completer: primary.completer,
+				fallbackCompleter: fallback.completer,
+				fallbackModel: "muse-spark-1.2",
+			}),
+		).rejects.toThrow("diff is empty");
+		expect(primary.calls).toHaveLength(0);
+		expect(fallback.calls).toHaveLength(0);
+	});
 });
 
 describe("Ember envelope v2", () => {
@@ -354,6 +513,24 @@ describe("Ember envelope v2", () => {
 		expect(output.blockingQuestions).toEqual(["Ship it?"]);
 		expect(calls[0]?.system).toContain("Do not include severity or snippet_hash");
 		expect(buildEmberSystemPromptV2()).toContain("claimedScore");
+	});
+
+	test("runEmberReviewV2 falls back on transport exhaustion with the fallback model", async () => {
+		const primary = fakeCompleter(new Error("muse exited 1"));
+		const fallback = fakeCompleter(envelope({ model: undefined }));
+		const output = await runEmberReviewV2({
+			diff: DIFF,
+			headSha: "abc123",
+			completer: primary.completer,
+			model: "muse-wonder-1.0",
+			fallbackCompleter: fallback.completer,
+			fallbackModel: "muse-ember-1.0",
+			transportRetries: 0,
+		});
+		expect(output.claimedScore).toBe(3);
+		expect(output.model).toBe("muse-ember-1.0");
+		expect(primary.calls).toHaveLength(1);
+		expect(fallback.calls).toHaveLength(1);
 	});
 });
 
