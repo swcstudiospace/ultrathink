@@ -171,6 +171,9 @@ async function waitForCiGreen(input: {
 	let noneSince: number | undefined;
 	let current = input.initial;
 	for (;;) {
+		// One clock sample per iteration: the no-checks grace must measure a
+		// sustained absence across polls, not two samples within one pass.
+		const now = input.now();
 		if (current.headSha !== input.headSha)
 			return { state: "held", reason: "the PR head moved while waiting for CI" };
 		if (current.state !== "OPEN")
@@ -184,12 +187,12 @@ async function waitForCiGreen(input: {
 		if (current.checks === "passing" && current.mergeable === "MERGEABLE")
 			return { state: "green", noChecks: false };
 		if (current.checks === "none") {
-			if (noneSince === undefined) noneSince = input.now();
-			if (input.now() - noneSince >= 60_000) return { state: "green", noChecks: true };
+			if (noneSince === undefined) noneSince = now;
+			if (now - noneSince >= 60_000) return { state: "green", noChecks: true };
 		} else {
 			noneSince = undefined;
 		}
-		if (input.now() >= deadline) return { state: "timeout" };
+		if (now >= deadline) return { state: "timeout" };
 		await input.sleepMs(input.config.pollMs);
 		const next = input.github.prStatus(input.prNumber);
 		if (next) current = next;
@@ -323,12 +326,35 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				sleepMs,
 				initial: fresh,
 			});
-			if (wait.state === "green")
+			if (wait.state === "green") {
+				// The wait only polls prStatus (head/state/mergeable/checks),
+				// so re-read the PR and re-run the gate against the pre-wait
+				// review snapshot before arming: a blocking change that landed
+				// during the wait window must hold the merge, not be armed over.
+				const current = github.prStatus(input.prNumber);
+				if (!current) {
+					return {
+						status: "failed",
+						headSha: finalHead,
+						rounds,
+						reason: `could not re-read PR #${input.prNumber} status before merge`,
+					};
+				}
+				const recheck = mergeGate({ config, status: current, latest });
+				if (!recheck.ok) {
+					return {
+						status: "blocked",
+						headSha: finalHead,
+						rounds,
+						reason: `review passed; merge held: ${recheck.reason}`,
+					};
+				}
 				return armAndReport(
 					wait.noChecks
 						? "review passed; no CI checks reported for this PR; GitHub auto-merge armed"
 						: "review passed; CI checks green (verified by the driver); GitHub auto-merge armed",
 				);
+			}
 			if (wait.state === "failing") return heldOnCi("CI checks failing");
 			if (wait.state === "timeout")
 				return {
