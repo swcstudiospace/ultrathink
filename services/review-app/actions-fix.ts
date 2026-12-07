@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 /**
- * Actions fix entrypoint (W7): one bounded fix round for a same-repo, label-gated PR, run by
- * `.github/workflows/ultrathink-review.yml` after the advisory review scores below 5. Unlike the
- * App lane (dispatch.ts behind a socket and a store), everything runs in this one process
- * against the checked-out workspace: canonical review pipeline, then the fix pipeline for
- * gauntlet-supported findings only, then a final patch re-evaluation before any file is
- * written. This process never commits or pushes; the workflow does that once, only when the
- * machine-readable result says `patched`, and the push re-triggers review.
+ * Actions fix entrypoint (W7): one bounded fix round for a same-repo PR, run only by the
+ * manual `.github/workflows/ultrathink-fix.yml` workflow (Fix with Muse) from a trusted
+ * tool checkout at github.sha, against the PR head checked out as data (--workspace is
+ * never the tree this file executes from). Unlike the App lane (dispatch.ts behind a
+ * socket and a store), everything runs in this one process: canonical review pipeline,
+ * then the fix pipeline for gauntlet-supported findings only, then a final patch
+ * re-evaluation before any file is written. This process never commits or pushes; the
+ * workflow stages exactly the reported `changedFiles` and lease-pushes once, only when
+ * the machine-readable result says `patched`, and the push re-triggers review.
  *
  * Budget honesty: prior bot rounds are counted persistently from the PR branch history (bot
  * author identity plus subject convention below), so the round bound survives ephemeral
@@ -68,7 +70,7 @@ import { createSandboxRunner } from "./sandbox.ts";
 export const BOT_COMMIT_NAME = "ultrathink-review";
 export const BOT_COMMIT_EMAIL = "ultrathink-review@users.noreply.github.com";
 /** Bot commit subject prefix; the full subject is `<prefix>#<pr> (head <sha>)`. */
-export const BOT_COMMIT_SUBJECT_PREFIX = "fix: ultrathink review round for #";
+const BOT_COMMIT_SUBJECT_PREFIX = "fix: ultrathink review round for #";
 
 const MODEL_TIMEOUT_MS = 300_000;
 const MAX_MODEL_STEPS = 25;
@@ -100,7 +102,7 @@ export interface ActionsFixResult {
 	roundsUsed: number;
 }
 
-export interface ActionsFixTransports {
+interface ActionsFixTransports {
 	/** Primary-model review leaf; the core's attributed fallback uses `fallbackCompleter`. */
 	completer: MuseCompleter;
 	/** Primary-model adversary leaf; the entrypoint composes it with `adversaryFallbackCompleter`. */
