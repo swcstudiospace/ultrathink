@@ -42,6 +42,7 @@ import {
 	usesLocalReviewer,
 	usesMuseReviewer,
 } from "./muse-review.ts";
+import { postMuseCheck } from "./muse-check.ts";
 import { runMuseFixLoop } from "./muse-fix-loop.ts";
 import type { MuseFixLoopOutcome } from "./muse-fix-loop.ts";
 import { createGithub } from "./github.ts";
@@ -705,6 +706,20 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 				next: "fix the phase record so it can be written, then run review again",
 			};
 	}
+	// REQ-MR-05: a terminal Muse verdict is published as a check run on the
+	// reviewed head. A failed post is reported in the result, never swallowed;
+	// the CI driver treats it as fatal, the local gate keeps its state record.
+	let checkPost: { ok: boolean; error?: string } | undefined;
+	if (usesMuseReviewer(deps.config) && !reusedRound) {
+		const posted = postMuseCheck({
+			run: deps.run,
+			cwd,
+			repo,
+			headSha: result.headSha ?? status.headSha,
+			review: result,
+		});
+		checkPost = posted.ok ? { ok: true } : { ok: false, error: posted.error };
+	}
 	let commented: boolean | undefined;
 	if (blockedReason && status.state === "OPEN" && !reusedRound && ship.phase !== "blocked") {
 		const body = stoppedComment({
@@ -742,6 +757,7 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 		maxRounds,
 		next,
 		...(commented === undefined ? {} : { commented }),
+		...(checkPost === undefined ? {} : { checkPost }),
 	};
 }
 

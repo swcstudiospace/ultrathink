@@ -3,6 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	MUSE_CHECK_NAME,
+	MUSE_FIX_ACTION_ID,
 	museCheckConclusion,
 	museCheckSummary,
 	parseMuseScore,
@@ -98,6 +99,34 @@ describe("postMuseCheck", () => {
 		expect(failPayload.conclusion).toBe("failure");
 		expect(failPayload.output.summary).toContain("4/5");
 		expect(failPayload.output.summary).toContain("1 finding");
+	});
+
+	test("a failing review with findings offers the Fix with Muse action; a pass does not", () => {
+		const failing = fakeRun();
+		postMuseCheck({
+			run: failing.run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 4, comments: [{ body: "race in cache write" }] },
+		});
+		const failPayload = JSON.parse(failing.calls[0]?.stdin ?? "{}");
+		expect(failPayload.actions).toEqual([
+			{
+				label: "Fix with Muse",
+				description: "Run the Muse fix loop on this PR",
+				identifier: MUSE_FIX_ACTION_ID,
+			},
+		]);
+		const passing = fakeRun();
+		postMuseCheck({
+			run: passing.run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [] },
+		});
+		expect(JSON.parse(passing.calls[0]?.stdin ?? "{}").actions).toBeUndefined();
 	});
 
 	test("a failed review (no score) posts failure", () => {

@@ -6,13 +6,19 @@
  * "success" only for a score of 5 and "failure" otherwise, and its summary
  * embeds the score (`x/5`) and the finding count. `parseMuseScore` reads a
  * Muse review body back into a score with the same `d / 5` shape as Greptile's
- * `parseScore`; anything unparseable is null, never a guess.
+ * `parseScore`; anything unparseable is null, never a guess. A failing review
+ * with findings carries the Fix with Muse check-run action
+ * (MUSE_FIX_ACTION_ID): GitHub renders it as a button on the check, and
+ * clicking it delivers `check_run.requested_action` to the App webhook.
  */
 import { defaultRun } from "./run.ts";
 import { GREPTILE_MAX_SCORE, type ReviewResult, type Run } from "./types.ts";
 
 /** Check-run name for the Muse review verdict. */
 export const MUSE_CHECK_NAME = "Ultrathink Muse Review";
+
+/** Identifier of the Fix with Muse action offered on a failing check run. */
+export const MUSE_FIX_ACTION_ID = "fix-with-muse";
 
 const MUSE_SCORE_PATTERN = new RegExp(
 	String.raw`score\s*:?\s*(?:<[^>]*>\s*)*(\d+)\s*\/\s*${GREPTILE_MAX_SCORE}\b`,
@@ -68,6 +74,17 @@ export function postMuseCheck(input: {
 		status: "completed",
 		conclusion,
 		output: { title, summary },
+		...(conclusion === "failure" && input.review.comments.length > 0
+			? {
+					actions: [
+						{
+							label: "Fix with Muse",
+							description: "Run the Muse fix loop on this PR",
+							identifier: MUSE_FIX_ACTION_ID,
+						},
+					],
+				}
+			: {}),
 	});
 	const result = run(
 		["gh", "api", `repos/${input.repo}/check-runs`, "--method", "POST", "--input", "-"],

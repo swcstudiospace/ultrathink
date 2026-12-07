@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	buildWorkflowDispatch,
 	extractReviewTarget,
+	FIX_COMMENT_COMMAND,
 	handleWebhookRequest,
 	routeWebhookEvent,
 	verifyWebhookSignature,
@@ -80,6 +81,56 @@ describe("routeWebhookEvent", () => {
 		);
 	});
 
+	test("triggers on the Fix with Muse check-run action, and only that action", () => {
+		expect(
+			routeWebhookEvent({
+				event: "check_run",
+				action: "requested_action",
+				requestedActionId: "fix-with-muse",
+			}).triggerReview,
+		).toBe(true);
+		expect(
+			routeWebhookEvent({
+				event: "check_run",
+				action: "requested_action",
+				requestedActionId: "something-else",
+			}).triggerReview,
+		).toBe(false);
+		expect(routeWebhookEvent({ event: "check_run", action: "created" }).triggerReview).toBe(false);
+	});
+
+	test("the comment command is spelled exactly /fix-with-Muse", () => {
+		expect(FIX_COMMENT_COMMAND).toBe("/fix-with-Muse");
+	});
+
+	test("triggers on an authorized /fix-with-Muse PR comment only", () => {
+		const comment = { body: "/fix-with-Muse", authorAssociation: "MEMBER", isPullRequest: true };
+		expect(
+			routeWebhookEvent({ event: "issue_comment", action: "created", comment }).triggerReview,
+		).toBe(true);
+		expect(
+			routeWebhookEvent({
+				event: "issue_comment",
+				action: "created",
+				comment: { ...comment, authorAssociation: "NONE" },
+			}).triggerReview,
+		).toBe(false);
+		expect(
+			routeWebhookEvent({
+				event: "issue_comment",
+				action: "created",
+				comment: { ...comment, isPullRequest: false },
+			}).triggerReview,
+		).toBe(false);
+		expect(
+			routeWebhookEvent({
+				event: "issue_comment",
+				action: "created",
+				comment: { ...comment, body: "please /fix-with-Muse this" },
+			}).triggerReview,
+		).toBe(false);
+	});
+
 	test("ignores pull_request_review and closed PRs", () => {
 		expect(
 			routeWebhookEvent({ event: "pull_request_review", action: "submitted" }).triggerReview,
@@ -133,14 +184,37 @@ describe("review target and dispatch", () => {
 		expect(
 			extractReviewTarget({
 				repository: { full_name: "swcstudiospace/claude-ultrathink" },
-				pull_request: { number: 7, head: { sha: "abc123" } },
+				pull_request: { number: 7, head: { sha: "abc123", ref: "feat/x" } },
 			}),
 		).toEqual({
 			owner: "swcstudiospace",
 			repo: "claude-ultrathink",
 			prNumber: 7,
 			headSha: "abc123",
+			headRef: "feat/x",
 		});
+	});
+
+	test("extracts the target from a check_run payload", () => {
+		expect(
+			extractReviewTarget({
+				repository: { full_name: "acme/app" },
+				check_run: {
+					head_sha: "def456",
+					head_branch: "feat/y",
+					pull_requests: [{ number: 9 }],
+				},
+			}),
+		).toEqual({ owner: "acme", repo: "app", prNumber: 9, headSha: "def456", headRef: "feat/y" });
+	});
+
+	test("extracts the PR number from an issue_comment payload (head resolved by the workflow)", () => {
+		expect(
+			extractReviewTarget({
+				repository: { full_name: "acme/app" },
+				issue: { number: 11, pull_request: { url: "https://api.github.com/x" } },
+			}),
+		).toEqual({ owner: "acme", repo: "app", prNumber: 11, headSha: "", headRef: "" });
 	});
 
 	test("returns undefined without a PR", () => {
@@ -150,8 +224,14 @@ describe("review target and dispatch", () => {
 
 	test("dispatch points at the review workflow with the PR inputs", () => {
 		expect(
-			buildWorkflowDispatch({ owner: "o", repo: "r", prNumber: 7, headSha: "abc123" }).inputs,
-		).toEqual({ owner: "o", repo: "r", prNumber: "7", headSha: "abc123" });
+			buildWorkflowDispatch({
+				owner: "o",
+				repo: "r",
+				prNumber: 7,
+				headSha: "abc123",
+				headRef: "feat/x",
+			}).inputs,
+		).toEqual({ pr_number: "7", head_ref: "feat/x" });
 	});
 });
 
@@ -166,7 +246,14 @@ describe("manifest", () => {
 			contents: "read",
 			pull_requests: "read",
 			metadata: "read",
+			actions: "write",
 		});
-		expect(manifest.default_events).toEqual(["pull_request", "pull_request_review", "check_suite"]);
+		expect(manifest.default_events).toEqual([
+			"pull_request",
+			"pull_request_review",
+			"check_suite",
+			"check_run",
+			"issue_comment",
+		]);
 	});
 });
