@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 
-// Trust-split shape tests for the two Ultrathink review workflows: the
-// pull_request workflow must execute only base-SHA tool code and never push,
-// and the manual fix workflow must keep tool code, PR data, secrets, and
-// staging in their separate lanes. Uses the `yaml` package like the other
-// workflow tests here so the assertions run on every CI leg.
+// Trust-split shape tests for the Ultrathink review workflows: the
+// pull_request advisory workflow was retired on 2026-12-08 (superseded by
+// the Muse Code Review gate; one review voice, Spark only), so the first
+// test pins its absence, and the manual fix workflow must keep tool code,
+// PR data, secrets, and staging in their separate lanes. Uses the `yaml`
+// package like the other workflow tests here so the assertions run on
+// every CI leg.
 
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
@@ -44,20 +46,17 @@ function checkouts(data: Record<string, unknown>): Step[] {
 }
 
 describe("ultrathink review/fix trust split", () => {
-	test("the pull_request workflow reviews only, from the base SHA, and cannot push", () => {
-		const { text, data } = load("ultrathink-review.yml");
-		expect(Object.keys(jobs(data))).toEqual(["review"]);
-		expect(text).not.toContain("contents: write");
-		const checkout = checkouts(data)[0] as Step;
-		const withBlock = checkout.with as Record<string, unknown>;
-		expect(String(withBlock.ref)).toContain("base.sha");
-		expect(withBlock["persist-credentials"]).toBe(false);
+	test("the retired pull_request advisory workflow stays retired", () => {
+		// Retired 2026-12-08: the gate in src/ship is the single review voice.
+		// A per-PR advisory workflow must not reappear (it defaulted to a
+		// second model and posted a second verdict on every PR).
+		expect(existsSync(join(REPO_ROOT, ".github/workflows", "ultrathink-review.yml"))).toBe(false);
 	});
 
-	test("no run script in either workflow interpolates an Actions expression", () => {
+	test("no run script in the fix workflow interpolates an Actions expression", () => {
 		// PR-controlled values must reach shells only through quoted env vars;
 		// a `${{ }}` inside a run block is shell injection waiting for a ref name.
-		for (const name of ["ultrathink-review.yml", "ultrathink-fix.yml"]) {
+		for (const name of ["ultrathink-fix.yml"]) {
 			const { data } = load(name);
 			for (const step of allSteps(data)) {
 				if (typeof step.run === "string") expect(step.run).not.toContain("${{");
