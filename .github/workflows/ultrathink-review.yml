@@ -182,9 +182,11 @@ jobs:
           # user's own login material is visible to muse exec and nothing
           # owner-held ever reaches the runner.
           if [ "${BYO_LANE:-none}" = "auth-dir" ]; then
-            mkdir -p "$RUNNER_TEMP/muse-home"
-            cp "$RUNNER_TEMP/byo-muse-auth/material" "$RUNNER_TEMP/muse-home/auth.json"
-            chmod 600 "$RUNNER_TEMP/muse-home/auth.json"
+            # Muse resolves credentials at $XDG_CONFIG_HOME/muse/auth.json
+            # (verified: a file at $HOME root is never read).
+            mkdir -p "$RUNNER_TEMP/muse-home/.config/muse"
+            cp "$RUNNER_TEMP/byo-muse-auth/material" "$RUNNER_TEMP/muse-home/.config/muse/auth.json"
+            chmod 600 "$RUNNER_TEMP/muse-home/.config/muse/auth.json"
             export HOME="$RUNNER_TEMP/muse-home"
             export XDG_CONFIG_HOME="$RUNNER_TEMP/muse-home/.config"
           fi
@@ -333,13 +335,13 @@ jobs:
             exit 0
           fi
           if [ -n "${BYO_AUTH_DIR:-}" ]; then
-            mkdir -p "$RUNNER_TEMP/muse-home"
-            if printf '%s' "$BYO_AUTH_DIR" | base64 -d >"$RUNNER_TEMP/muse-home/auth.json" 2>/dev/null; then
+            mkdir -p "$RUNNER_TEMP/muse-home/.config/muse"
+            if printf '%s' "$BYO_AUTH_DIR" | base64 -d >"$RUNNER_TEMP/muse-home/.config/muse/auth.json" 2>/dev/null; then
               :
             else
-              printf '%s' "$BYO_AUTH_DIR" >"$RUNNER_TEMP/muse-home/auth.json"
+              printf '%s' "$BYO_AUTH_DIR" >"$RUNNER_TEMP/muse-home/.config/muse/auth.json"
             fi
-            chmod 600 "$RUNNER_TEMP/muse-home/auth.json"
+            chmod 600 "$RUNNER_TEMP/muse-home/.config/muse/auth.json"
             export HOME="$RUNNER_TEMP/muse-home"
             export XDG_CONFIG_HOME="$RUNNER_TEMP/muse-home/.config"
           fi
