@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import {
+	buildVerdictComment,
+	MUSE_VERDICT_MARKER,
+	upsertVerdictComment,
+} from "./muse-verdict-comment.ts";
+import type { ReviewResult, Run } from "./types.ts";
+
+const SHA = "a".repeat(40);
+
+function result(over: Partial<ReviewResult>): ReviewResult {
+	return {
+		source: "cli",
+		status: "completed",
+		score: 5,
+		comments: [],
+		headSha: SHA,
+		at: 1_000,
+		...over,
+	};
+}
+
+describe("buildVerdictComment", () => {
+	test("a clean pass: score, rounds, no outstanding findings, armed outcome", () => {
+		const body = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "armed", reason: "gate passed" },
+		});
+		expect(body.startsWith(MUSE_VERDICT_MARKER)).toBe(true);
+		expect(body).toContain("## Muse Code Review: 5/5");
+		expect(body).toContain("**Rounds:** 1");
+		expect(body).toContain("**Findings:** 0 addressed, 0 outstanding");
+		expect(body).toContain("auto-merge is armed");
+	});
+
+	test("findings addressed across rounds vs outstanding in the final round", () => {
+		const body = buildVerdictComment({
+			rounds: [
+				result({
+					score: 3,
+					comments: [{ body: "alpha" }, { body: "beta", path: "src/x.ts", line: 4 }],
+				}),
+				result({ score: 4, comments: [{ body: "beta", path: "src/x.ts", line: 4 }] }),
+			],
+			outcome: { status: "blocked", reason: "review did not pass" },
+		});
+		expect(body).toContain("**Findings:** 1 addressed, 1 outstanding");
+		expect(body).toContain("`src/x.ts:4`");
+		expect(body).toContain("not merged");
+	});
+
+	test("a convergence stop is stated with its note", () => {
+		const body = buildVerdictComment({
+			rounds: [result({ score: 2, comments: [{ body: "wrong" }] })],
+			outcome: { status: "blocked", reason: "gate" },
+			stopNote: "stopped at 2/5 after 3 round(s). Nothing was merged or armed.",
+		});
+		expect(body).toContain("**Fix loop:** stopped at 2/5");
+	});
+
+	test("confidence renders only when a caller supplies one", () => {
+		const withConfidence = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "merged" },
+			confidence: 0.92,
+		});
+		expect(withConfidence).toContain("**Confidence:** 0.92");
+		const without = buildVerdictComment({
+			rounds: [result({})],
+			outcome: { status: "merged" },
+		});
+		expect(without).not.toContain("Confidence");
+	});
+});
+
+describe("upsertVerdictComment", () => {
+	function fakeRun(existingId: string) {
+		const calls: { argv: string[]; stdin?: string }[] = [];
+		const run: Run = (argv, opts) => {
+			calls.push({ argv, stdin: opts?.stdin });
+			if (argv.includes("--paginate")) return { exitCode: 0, stdout: existingId, stderr: "" };
+			return { exitCode: 0, stdout: "9001", stderr: "" };
+		};
+		return { run, calls };
+	}
+
+	test("creates the comment when no marker comment exists", () => {
+		const { run, calls } = fakeRun("");
+		const out = upsertVerdictComment({
+			run,
+			cwd: "/r",
+			repo: "acme/app",
+			prNumber: 7,
+			body: `${MUSE_VERDICT_MARKER}\nbody`,
+		});
+		expect(out).toEqual({ ok: true, action: "created", id: 9001 });
+		expect(calls.some((c) => c.argv.includes("POST"))).toBe(true);
+	});
+
+	test("updates the existing marker comment in place", () => {
+		const { run, calls } = fakeRun("55\n");
+		const out = upsertVerdictComment({
+			run,
+			cwd: "/r",
+			repo: "acme/app",
+			prNumber: 7,
+			body: `${MUSE_VERDICT_MARKER}\nbody`,
+		});
+		expect(out).toEqual({ ok: true, action: "updated", id: 55 });
+		expect(calls.some((c) => c.argv.some((a) => a.endsWith("issues/comments/55")))).toBe(true);
+		expect(calls.some((c) => c.argv.includes("PATCH"))).toBe(true);
+	});
+
+	test("a gh failure is a one-line ok:false", () => {
+		const run: Run = () => ({ exitCode: 1, stdout: "", stderr: "gh exploded\nwith detail" });
+		const out = upsertVerdictComment({ run, cwd: "/r", repo: "acme/app", prNumber: 7, body: "b" });
+		expect(out.ok).toBe(false);
+	});
+});

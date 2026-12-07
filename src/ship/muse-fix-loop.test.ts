@@ -12,7 +12,6 @@ import type { Github } from "./github.ts";
 import {
 	fixMuseFindings,
 	MUSE_FIX_BOT_AUTHOR,
-	MUSE_FIX_LOOP_MAX_ROUNDS,
 	museFixPrompt,
 	runMuseFixLoop,
 } from "./muse-fix-loop.ts";
@@ -111,7 +110,7 @@ describe("runMuseFixLoop", () => {
 		]);
 	});
 
-	test("blocks after exactly 10 non-passing rounds and never reviews an 11th", async () => {
+	test("runs past 10 rounds while productive, then stops when the fixer commits nothing", async () => {
 		const reviewCalls: string[] = [];
 		const fixCalls: string[] = [];
 		const outcome = await runMuseFixLoop({
@@ -125,35 +124,55 @@ describe("runMuseFixLoop", () => {
 			},
 			fix: async (_findings, headSha, round) => {
 				fixCalls.push(headSha);
+				if (round > 12) return { ok: true, headSha, committed: false };
 				return { ok: true, headSha: `h${round}`, committed: true };
 			},
 			passes,
 		});
-		expect(outcome.status).toBe("blocked");
-		expect(outcome.reason).toMatch(/max rounds reached/);
-		expect(outcome.rounds).toHaveLength(MUSE_FIX_LOOP_MAX_ROUNDS);
-		expect(outcome.attempts).toHaveLength(MUSE_FIX_LOOP_MAX_ROUNDS);
-		// Round 1 is `initial`; 9 re-reviews follow. No 11th review, 9 fixes.
-		expect(reviewCalls).toHaveLength(9);
-		expect(fixCalls).toHaveLength(9);
+		expect(outcome.status).toBe("needs-fixes");
+		expect(outcome.reason).toMatch(/committed no changes/);
+		// No cap: 12 productive fix rounds ran (initial + 12 re-reviews).
+		expect(outcome.rounds).toHaveLength(13);
+		expect(outcome.attempts).toHaveLength(13);
+		expect(reviewCalls).toHaveLength(12);
+		expect(fixCalls).toHaveLength(13);
 		expect(outcome.attempts.every((attempt) => attempt.outcome === "needs-fixes")).toBe(true);
-		expect(outcome.attempts.map((attempt) => attempt.headSha ?? "")).toEqual(
-			outcome.rounds.map((round) => round.headSha ?? ""),
-		);
 	});
 
-	test("a caller maxRounds above the cap still blocks at 10", async () => {
-		let reviews = 0;
+	test("stops when a fix returns to an already-reviewed head (cycling)", async () => {
+		const reviewCalls: string[] = [];
 		const outcome = await runMuseFixLoop({
 			cwd: "/repo",
 			initial: completed(4, ["src/x.ts: still broken"], "h0"),
 			headSha: "h0",
-			maxRounds: 50,
 			now: () => 7,
 			review: async (headSha) => {
-				reviews++;
+				reviewCalls.push(headSha);
 				return completed(4, ["src/x.ts: still broken"], headSha);
 			},
+			fix: async (_findings, _headSha, round) => ({
+				ok: true,
+				headSha: round === 1 ? "h1" : "h0",
+				committed: true,
+			}),
+			passes,
+		});
+		expect(outcome.status).toBe("needs-fixes");
+		expect(outcome.reason).toMatch(/cycling/);
+		expect(outcome.rounds).toHaveLength(2);
+		expect(reviewCalls).toEqual(["h1"]);
+	});
+
+	test("passes on a late round: no cap on the passing path either", async () => {
+		const outcome = await runMuseFixLoop({
+			cwd: "/repo",
+			initial: completed(4, ["src/x.ts: still broken"], "h0"),
+			headSha: "h0",
+			now: () => 7,
+			review: async (headSha) =>
+				headSha === "h11"
+					? completed(5, [], headSha)
+					: completed(4, ["src/x.ts: still broken"], headSha),
 			fix: async (_findings, _headSha, round) => ({
 				ok: true,
 				headSha: `h${round}`,
@@ -161,34 +180,9 @@ describe("runMuseFixLoop", () => {
 			}),
 			passes,
 		});
-		expect(outcome.status).toBe("blocked");
-		expect(outcome.rounds).toHaveLength(10);
-		expect(reviews).toBe(9);
-	});
-
-	test("a lower maxRounds blocks earlier", async () => {
-		let reviews = 0;
-		let fixes = 0;
-		const outcome = await runMuseFixLoop({
-			cwd: "/repo",
-			initial: completed(4, ["src/x.ts: still broken"], "h0"),
-			headSha: "h0",
-			maxRounds: 3,
-			now: () => 7,
-			review: async (headSha) => {
-				reviews++;
-				return completed(4, ["src/x.ts: still broken"], headSha);
-			},
-			fix: async (_findings, _headSha, round) => {
-				fixes++;
-				return { ok: true, headSha: `h${round}`, committed: true };
-			},
-			passes,
-		});
-		expect(outcome.status).toBe("blocked");
-		expect(outcome.rounds).toHaveLength(3);
-		expect(reviews).toBe(2);
-		expect(fixes).toBe(2);
+		expect(outcome.status).toBe("passed");
+		expect(outcome.rounds).toHaveLength(12);
+		expect(outcome.headSha).toBe("h11");
 	});
 
 	test("stops when the fixer commits nothing", async () => {
@@ -517,10 +511,10 @@ describe("ship review with reviewer muse", () => {
 	}): ShipDeps {
 		const github: Github = {
 			repo: () => ({ name: "o/r", defaultBranch: "master" }),
+			latestPrNumber: () => undefined,
 			push: () => ({ ok: true }),
 			findOpenPr: () => PR,
 			createPr: () => PR,
-			latestPrNumber: () => undefined,
 			prStatus: () => ({
 				state: "OPEN",
 				headSha: "abc",

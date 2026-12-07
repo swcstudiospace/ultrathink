@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- UPLIFT: Muse Code Review gate program — continuation of the Omp sessions' work
+     on branch feat/muse-code-review-gate in swcstudiospace/ultrathink.
+     Author: Omega Prime (Muse session, relief coder) — 2026-12-07.
+     Source brief: Ove — "continue this work" (same worktree, same issues,
+     Muse primary reviewer, Fix-with-Muse surface, decoupled auth,
+     Pro/Default/Budget model router, rollout to 5 repos). -->
+<program name="muse-code-review-gate" branch="feat/muse-code-review-gate" repo="swcstudiospace/ultrathink">
+
+  <intent>
+    Make Muse Code Review the primary review engine of the Ultrathink ship gate
+    (replacing Greptile as the driver; Greptile stays as legacy/fallback), with a
+    terminating review-fix loop that merges a PR to main only at 5/5 confidence,
+    an installable GitHub App vehicle with fail-closed per-user Muse subscription
+    auth, a confidence-keyed Pro/Default/Budget model router, and rollout of the
+    gate to Ultrathink, Substrate, Swarm, Realm and OmpOS.
+  </intent>
+
+  <locked-decisions source="docs/adr/0020-muse-code-review.md (Accepted, HITL 2026-12-06)">
+    <decision id="D1">Reviewer reports the existing ReviewResult contract; the unchanged
+      mergeGate (minScore=5, requireNoComments=true) judges Muse reviews exactly
+      like the Greptile reviews they replace.</decision>
+    <decision id="D2">Fix loop hard cap 10 rounds; the 10th non-passing round blocks
+      the ship; never an 11th. Loop fixes authored as github-actions[bot].</decision>
+    <decision id="D3">CI auth = subscription OAuth token (MUSE_OAUTH_TOKEN) from
+      Actions secrets; any auth failure is an explicit failed review, never a
+      silent pass, skipped review or synthesized score (fail closed).</decision>
+    <decision id="D4">Vehicle = installable GitHub App, least privilege
+      (checks: write; pull_requests: read; contents: read). Every terminal review
+      outcome is posted as a check run on the reviewed head SHA.</decision>
+    <decision id="D5">Rollout mechanism per docs/adr/0021 (proposed): per-repo caller
+      workflow; one reviewer implementation (src/ship/muse-review.ts) grades every
+      repo — no reviewer forks (REQ-MR-01 parity).</decision>
+  </locked-decisions>
+
+  <requirements source="docs/requirements/muse-review.md">
+    <req id="REQ-MR-01">Integer score 0..5; 5 iff zero comments; below 5 requires at least one comment; malformed output parses to failed, never a completed score.</req>
+    <req id="REQ-MR-02">Merge bar: minScore=5 and requireNoComments=true; anything else blocks with a named reason.</req>
+    <req id="REQ-MR-03">Fix loop stops after at most 10 fix rounds; then ship is blocked and never merges.</req>
+    <req id="REQ-MR-04">Missing/empty/invalid OAuth token yields an explicit failed review and a blocked gate.</req>
+    <req id="REQ-MR-05">Every terminal outcome posted as a check run on the head SHA (score s/5, pass/fail vs the bar, comment count); no check run = verdict not published = no merge.</req>
+    <req id="REQ-MR-06">App install acceptance requires exactly the permissions used; an install missing any fails closed at review time.</req>
+  </requirements>
+
+  <waves>
+    <wave id="0" name="stabilise-and-tracking">
+      Resolve the interrupted stash-pop conflicts in the 4 aggregate requirements
+      docs; verify the full tree (tsc, biome, knip, bun test); commit the inherited
+      work coherently on feat/muse-code-review-gate; recover the Omp sessions'
+      Linear/Notion tracking and continue those issues.
+    </wave>
+    <wave id="1" name="review-fix-merge-loop">
+      Muse reviewer primary in the ship gate (reviewer: "muse"); fix loop wired
+      end-to-end (review, fix, re-review, cap, blocked); at 5/5 the PR merges to
+      main (CI path via ship CLI + auto-merge; local path keeps the operator
+      --approve rule). "Fix with Muse" surface: check-run action button
+      (check_run.requested_action webhook) and/or workflow_dispatch + PR comment
+      command, all entering the same fix-loop entry point. Decoupled auth:
+      GitHub App installation tokens for GitHub API writes; per-user Muse
+      subscription OAuth for model calls; the two identities never mix.
+    </wave>
+    <wave id="2" name="model-router">
+      Tiers Pro (Muse Wonder Full Contributor; escalation only), Default (Muse
+      Ember), Budget (Muse Spark 1.3 Contributor; subagents/background). Routing
+      keyed on review confidence: low score / repeated failed rounds / high-stakes
+      nodes escalate to Pro; routine work stays Default; subagent/background work
+      drops to Budget. Clients select one model name (Muse Ember); the router
+      decides per request class. Pro served by (i) Muse subscription
+      Wonder Full Contributor, (ii) Muse app subscription via the Muse OAuth
+      route (backup provider), with availability fallback and per-route usage
+      accounting feeding the budget/confidence machinery. No credential values in
+      code, samples, logs or commits — env names and paths only. Contributor
+      tiers' training-use trade-off documented where configured.
+    </wave>
+    <wave id="3" name="rollout">
+      Repos: swcstudiospace/ultrathink (reference), agent-substrate, swarm,
+      realm, OmpOS (local checkout autonogrammer). Per repo: caller workflow
+      installed (adapted from .github/workflows/muse-review-caller.example.yml),
+      App installation/config verified, one real PR driven through the loop as
+      proof — or configuration merged with the blocker named honestly.
+    </wave>
+  </waves>
+
+  <ship-rules>
+    GSD phases on the outstanding milestone; Linear issues + Notion pages via the
+    tracking gateway; blocking questions via HITL (stop the affected wave, report
+    verbatim). Merge to main via PRs; gate = Muse review iterating to 5/5 plus
+    green CI. Bootstrap PRs the loop cannot yet review merge on green CI with the
+    bootstrap exception stated in the PR body — never fake a 5/5. Greptile is not
+    the gate for this program.
+  </ship-rules>
+
+  <security>
+    No credential values in code, config samples, logs or commits (env var names
+    and file paths only). Tokens are read from env, passed to child env only,
+    redacted from all error text (existing redactSecrets discipline). Webhook
+    deliveries verified by HMAC, fail closed.
+  </security>
+</program>

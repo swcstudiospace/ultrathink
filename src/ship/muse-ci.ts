@@ -1,0 +1,653 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * CI driver for the Muse Code Review gate (ADR-0020). One run reviews a PR with
+ * the Muse reviewer, runs the convergence-bounded fix loop (no round cap;
+ * owner directive 2026-12-08 - do not reintroduce a cap) when the review does not pass
+ * (fixes pushed to the PR head branch; authored as muse-code-review[bot] when
+ * the Bot identity is configured, else github-actions[bot]), publishes the
+ * terminal verdict as the `Ultrathink Muse Review` check run plus the one
+ * living verdict comment, and hands a passing PR to GitHub auto-merge. The
+ * merge itself is GitHub's:
+ * from inside a workflow run the PR's own check is still in progress, so the
+ * unchanged mergeGate can only be satisfied once the run completes — arming
+ * auto-merge is the fail-safe form (a check that later fails simply never
+ * merges). Fail closed throughout (REQ-MR-04/05): an auth or review failure,
+ * or a check run that cannot be posted, blocks everything. Entry points: the
+ * reference workflow (.github/workflows/muse-review.yml) and the GitHub App
+ * host, both via `bun src/ship/muse-ci.ts` with REPO / PR_NUMBER / HEAD_REF
+ * in the env.
+ */
+import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
+import { createGithub, type Github } from "./github.ts";
+import { mergeGate, reviewPasses } from "./merge.ts";
+import {
+	botRun,
+	mintMuseBotToken,
+	museBotAuthor,
+	MUSE_BOT_SLUG,
+	resolveMuseBotConfig,
+	scrubMuseBotSecrets,
+} from "./muse-bot.ts";
+import { postMuseCheck } from "./muse-check.ts";
+import {
+	fixMuseFindings,
+	runMuseFixLoop,
+	type MuseFixAuthor,
+	type MuseFixLoopOutcome,
+} from "./muse-fix-loop.ts";
+import { MUSE_REVIEW_TIMEOUT_MS, reviewWithMuse } from "./muse-review.ts";
+import {
+	buildEscalationTask,
+	buildWorkOrderCheckText,
+	detectCycling,
+	workflowFilesIn,
+	type WorkOrder,
+} from "./muse-work-order.ts";
+import { buildVerdictComment, upsertVerdictComment } from "./muse-verdict-comment.ts";
+import { defaultRun } from "./run.ts";
+import {
+	DEFAULT_SHIP_CONFIG,
+	type PrStatus,
+	type ReviewResult,
+	type Run,
+	type ShipConfig,
+} from "./types.ts";
+
+export interface MuseCiInput {
+	run?: Run;
+	cwd: string;
+	/** owner/repo */
+	repo: string;
+	prNumber: number;
+	/** PR head branch; fix commits are pushed here. Required for the fix loop. */
+	headRef?: string;
+	config?: ShipConfig;
+	timeoutMs?: number;
+	now?: () => number;
+	/**
+	 * The Muse Code Review App identity (identity cutover): when present, gh
+	 * and git children carry its installation token and fix commits are
+	 * authored as the Bot. Absent, everything runs under the caller's token
+	 * exactly as before.
+	 */
+	bot?: { token: string; author: MuseFixAuthor };
+	/** Test seams; the defaults are the real modules. */
+	github?: Github;
+	review?: (headSha: string) => Promise<ReviewResult>;
+	postCheck?: typeof postMuseCheck;
+	postVerdict?: typeof upsertVerdictComment;
+	/** Arms GitHub auto-merge for the PR; the default shells out to `gh pr merge --auto`. */
+	armAutoMerge?: (input: {
+		prNumber: number;
+		method: ShipConfig["mergeMethod"];
+	}) => { ok: true; merged: boolean } | { ok: false; error: string };
+	/** Test seams for the CI wait; the defaults are a real timer and a `gh pr checks` query. */
+	sleepMs?: (ms: number) => Promise<void>;
+	failedChecks?: (prNumber: number) => string[];
+}
+
+export type MuseCiOutcome =
+	| { status: "merged"; headSha: string; rounds: ReviewResult[] }
+	| { status: "armed"; headSha: string; rounds: ReviewResult[]; reason: string }
+	| { status: "blocked"; headSha: string; rounds: ReviewResult[]; reason: string }
+	| { status: "failed"; headSha: string; rounds: ReviewResult[]; reason: string };
+
+/** One line of a failure message, at most 200 chars (postMuseCheck already redacts its own). */
+function short(text: string): string {
+	return text.replace(/\s+/g, " ").trim().slice(0, 200) || "unknown error";
+}
+
+/** Default auto-merge arming: `gh pr merge --auto`, then confirm the request is armed (or already merged). */
+function armAutoMergeWithGh(input: {
+	run: Run;
+	cwd: string;
+	timeoutMs?: number;
+	prNumber: number;
+	method: ShipConfig["mergeMethod"];
+}): { ok: true; merged: boolean } | { ok: false; error: string } {
+	const arm = input.run(
+		["gh", "pr", "merge", String(input.prNumber), "--auto", `--${input.method}`],
+		{ cwd: input.cwd, timeoutMs: input.timeoutMs },
+	);
+	if (arm.exitCode !== 0) {
+		return { ok: false, error: short(`gh pr merge --auto failed: ${arm.stderr || arm.stdout}`) };
+	}
+	const view = input.run(
+		["gh", "pr", "view", String(input.prNumber), "--json", "state,autoMergeRequest"],
+		{ cwd: input.cwd, timeoutMs: input.timeoutMs },
+	);
+	if (view.exitCode !== 0) {
+		return { ok: false, error: short(`gh pr view failed: ${view.stderr || view.stdout}`) };
+	}
+	try {
+		const parsed = JSON.parse(view.stdout) as { state?: string; autoMergeRequest?: unknown };
+		if (parsed.state === "MERGED") return { ok: true, merged: true };
+		if (parsed.autoMergeRequest) return { ok: true, merged: false };
+		return { ok: false, error: "auto-merge was not armed on the PR" };
+	} catch {
+		return { ok: false, error: "gh pr view returned unparseable output" };
+	}
+}
+
+/** Names of the PR's failed checks, for the merge-held message; [] when the query fails. */
+function failedCheckNamesWithGh(input: {
+	run: Run;
+	cwd: string;
+	timeoutMs?: number;
+	prNumber: number;
+}): string[] {
+	const reply = input.run(["gh", "pr", "checks", String(input.prNumber), "--json", "name,bucket"], {
+		cwd: input.cwd,
+		timeoutMs: input.timeoutMs,
+	});
+	if (reply.exitCode !== 0) return [];
+	try {
+		const rows = JSON.parse(reply.stdout) as { name?: unknown; bucket?: unknown }[];
+		return rows
+			.filter((row) => row.bucket === "fail" && typeof row.name === "string")
+			.map((row) => row.name as string);
+	} catch {
+		return [];
+	}
+}
+
+type CiWaitResult =
+	| { state: "green"; noChecks: boolean }
+	| { state: "failing" }
+	| { state: "timeout" }
+	| { state: "held"; reason: string };
+
+/**
+ * Polls the PR's check state until CI concludes, the head moves, or the merge
+ * wait budget (config.mergeTimeoutMs) runs out. "passing" is the only instant
+ * green: a "none" rollup is ambiguous (no CI vs checks not yet registered —
+ * the gap swarm PR #117 slipped through), so it counts as green only after a
+ * sustained 60 s absence, and an UNKNOWN mergeability keeps the wait going.
+ */
+async function waitForCiGreen(input: {
+	github: Github;
+	prNumber: number;
+	headSha: string;
+	config: ShipConfig;
+	now: () => number;
+	sleepMs: (ms: number) => Promise<void>;
+	initial: PrStatus;
+}): Promise<CiWaitResult> {
+	const deadline = input.now() + input.config.mergeTimeoutMs;
+	let noneSince: number | undefined;
+	let current = input.initial;
+	for (;;) {
+		// One clock sample per iteration: the no-checks grace must measure a
+		// sustained absence across polls, not two samples within one pass.
+		const now = input.now();
+		if (current.headSha !== input.headSha)
+			return { state: "held", reason: "the PR head moved while waiting for CI" };
+		if (current.state !== "OPEN")
+			return {
+				state: "held",
+				reason: `the PR became ${current.state.toLowerCase()} while waiting for CI`,
+			};
+		if (current.mergeable === "CONFLICTING")
+			return { state: "held", reason: "merge conflicts appeared while waiting for CI" };
+		if (current.checks === "failing") return { state: "failing" };
+		if (current.checks === "passing" && current.mergeable === "MERGEABLE")
+			return { state: "green", noChecks: false };
+		if (current.checks === "none") {
+			if (noneSince === undefined) noneSince = now;
+			if (now - noneSince >= 60_000) return { state: "green", noChecks: true };
+		} else {
+			noneSince = undefined;
+		}
+		if (now >= deadline) return { state: "timeout" };
+		await input.sleepMs(input.config.pollMs);
+		const next = input.github.prStatus(input.prNumber);
+		if (next) current = next;
+	}
+}
+
+/**
+ * Reviews the PR and drives it to a terminal outcome. The verdict check run is
+ * posted before any merge step; when posting fails the outcome is `failed`
+ * and nothing is armed (REQ-MR-05).
+ */
+export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome> {
+	const baseRun = input.run ?? defaultRun;
+	const run = input.bot ? botRun(baseRun, input.bot.token) : baseRun;
+	const config = input.config ?? DEFAULT_SHIP_CONFIG;
+	const timeoutMs = input.timeoutMs ?? MUSE_REVIEW_TIMEOUT_MS;
+	const now = input.now ?? Date.now;
+	const github = input.github ?? createGithub({ cwd: input.cwd, run });
+	const postCheck = input.postCheck ?? postMuseCheck;
+	const postVerdict = input.postVerdict ?? upsertVerdictComment;
+	const arm =
+		input.armAutoMerge ??
+		(({ prNumber, method }: { prNumber: number; method: ShipConfig["mergeMethod"] }) =>
+			armAutoMergeWithGh({ run, cwd: input.cwd, timeoutMs, prNumber, method }));
+	const sleepMs =
+		input.sleepMs ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+	const failedChecks =
+		input.failedChecks ??
+		((prNumber: number) => failedCheckNamesWithGh({ run, cwd: input.cwd, timeoutMs, prNumber }));
+	const review =
+		input.review ??
+		((headSha: string) =>
+			reviewWithMuse({
+				run,
+				cwd: input.cwd,
+				repo: input.repo,
+				prNumber: input.prNumber,
+				headSha,
+				timeoutMs,
+				now,
+			}));
+
+	const status = github.prStatus(input.prNumber);
+	if (!status) {
+		return {
+			status: "failed",
+			headSha: "",
+			rounds: [],
+			reason: `could not read PR #${input.prNumber} status`,
+		};
+	}
+	let head = status.headSha;
+	const rounds: ReviewResult[] = [];
+	let stopNote: string | undefined;
+	// The Session Lane escalation this run marks on its verdict check, when an
+	// escalation trigger fires (DESIGN §7.2). The review host turns the mark
+	// into a queued work order; the driver itself never talks to the queue.
+	let workOrder: WorkOrder | undefined;
+	const initial = await review(head);
+	rounds.push(initial);
+
+	// Terminal publication + merge hand-off for the loop's (or the single
+	// review's) final round. Defined once so every path publishes exactly once.
+	const finishOutcome = async (latest: ReviewResult): Promise<MuseCiOutcome> => {
+		const finalHead = latest.headSha ?? head;
+		const posted = postCheck({
+			run,
+			cwd: input.cwd,
+			repo: input.repo,
+			headSha: finalHead,
+			review: latest,
+			...(workOrder ? { workOrderText: buildWorkOrderCheckText(workOrder) } : {}),
+		});
+		if (!posted.ok) {
+			return {
+				status: "failed",
+				headSha: finalHead,
+				rounds,
+				reason: `verdict check run could not be posted: ${posted.error}`,
+			};
+		}
+		if (latest.status !== "completed") {
+			return {
+				status: "failed",
+				headSha: finalHead,
+				rounds,
+				reason: latest.error ?? `review ${latest.status}`,
+			};
+		}
+		const fresh = github.prStatus(input.prNumber);
+		if (!fresh) {
+			return {
+				status: "failed",
+				headSha: finalHead,
+				rounds,
+				reason: `could not re-read PR #${input.prNumber} status before merge`,
+			};
+		}
+		const gate = mergeGate({ config, status: fresh, latest });
+		const armAndReport = (reason: string): MuseCiOutcome => {
+			const armed = arm({ prNumber: input.prNumber, method: config.mergeMethod });
+			if (!armed.ok) return { status: "failed", headSha: finalHead, rounds, reason: armed.error };
+			if (armed.merged) return { status: "merged", headSha: finalHead, rounds };
+			return { status: "armed", headSha: finalHead, rounds, reason };
+		};
+		if (gate.ok && fresh.checks === "passing")
+			return armAndReport("gate passed; GitHub auto-merge armed");
+		// Owner ruling (2026-12-08): the driver itself verifies CI before any
+		// merge. No repo has required checks configured, so GitHub auto-merge
+		// does NOT hold a merge for pending or failing checks — swarm PR #117
+		// and OmpOS PR #75 merged at 5/5 over red/unfinished CI that way. When
+		// the review side has passed, wait for the checks to conclude and arm
+		// only on green; on red, hold the merge and name the failed checks.
+		const reviewOk =
+			reviewPasses(config, latest) &&
+			(latest.headSha ?? finalHead) === fresh.headSha &&
+			fresh.state === "OPEN" &&
+			fresh.mergeable !== "CONFLICTING";
+		if (reviewOk) {
+			const heldOnCi = (label: string): MuseCiOutcome => {
+				const names = failedChecks(input.prNumber);
+				return {
+					status: "blocked",
+					headSha: finalHead,
+					rounds,
+					reason: names.length > 0 ? `${label}: ${names.join(", ")}` : label,
+				};
+			};
+			if (fresh.checks === "failing") return heldOnCi("CI checks failing");
+			const wait = await waitForCiGreen({
+				github,
+				prNumber: input.prNumber,
+				headSha: fresh.headSha,
+				config,
+				now,
+				sleepMs,
+				initial: fresh,
+			});
+			if (wait.state === "green") {
+				// The wait only polls prStatus (head/state/mergeable/checks),
+				// so re-read the PR and re-run the gate against the pre-wait
+				// review snapshot before arming: a blocking change that landed
+				// during the wait window must hold the merge, not be armed over.
+				const current = github.prStatus(input.prNumber);
+				if (!current) {
+					return {
+						status: "failed",
+						headSha: finalHead,
+						rounds,
+						reason: `could not re-read PR #${input.prNumber} status before merge`,
+					};
+				}
+				const recheck = mergeGate({ config, status: current, latest });
+				if (!recheck.ok) {
+					return {
+						status: "blocked",
+						headSha: finalHead,
+						rounds,
+						reason: `review passed; merge held: ${recheck.reason}`,
+					};
+				}
+				return armAndReport(
+					wait.noChecks
+						? "review passed; no CI checks reported for this PR; GitHub auto-merge armed"
+						: "review passed; CI checks green (verified by the driver); GitHub auto-merge armed",
+				);
+			}
+			if (wait.state === "failing") return heldOnCi("CI checks failing");
+			if (wait.state === "timeout")
+				return {
+					status: "blocked",
+					headSha: finalHead,
+					rounds,
+					reason: `review passed; merge held: CI checks still pending after ${Math.round(config.mergeTimeoutMs / 1000)}s`,
+				};
+			return {
+				status: "blocked",
+				headSha: finalHead,
+				rounds,
+				reason: `review passed; merge held: ${wait.reason}`,
+			};
+		}
+		return { status: "blocked", headSha: finalHead, rounds, reason: gate.reason };
+	};
+
+	const finish = async (latest: ReviewResult): Promise<MuseCiOutcome> => {
+		const outcome = await finishOutcome(latest);
+		// The one living verdict comment (owner request, 2026-12-08): posted on
+		// every completed review, updated in place on later rounds. Best effort
+		// only - the check run inside finishOutcome is the gating artifact, so
+		// a comment failure is logged, never allowed to change the outcome.
+		if (rounds.some((round) => round.status === "completed")) {
+			const verdict = postVerdict({
+				run,
+				cwd: input.cwd,
+				repo: input.repo,
+				prNumber: input.prNumber,
+				body: buildVerdictComment({
+					rounds,
+					outcome,
+					...(stopNote ? { stopNote } : {}),
+				}),
+			});
+			if (!verdict.ok) {
+				console.error(`muse-ci: could not post the verdict comment: ${verdict.error}`);
+			}
+		}
+		return outcome;
+	};
+
+	// Builds the escalation order for one trigger from the rounds on record.
+	// Marking is best-effort by construction: it only shapes the check text
+	// finish() is about to post, and a malformed order is impossible here -
+	// every field comes from this run's own state.
+	const markEscalation = (input2: {
+		kind: WorkOrder["trigger"]["kind"];
+		reason: string;
+		rounds: ReviewResult[];
+		evidence?: Record<string, unknown>;
+	}): void => {
+		workOrder = {
+			engine: "wonder",
+			repo: input.repo,
+			ref: { kind: "pull_request", number: input.prNumber },
+			head_sha: head,
+			task: buildEscalationTask({
+				repo: input.repo,
+				prNumber: input.prNumber,
+				rounds: input2.rounds,
+				reason: input2.reason,
+				triggerKind: input2.kind,
+			}),
+			trigger: {
+				kind: input2.kind,
+				...(input2.evidence ? { evidence: input2.evidence } : {}),
+			},
+			requester: "system",
+		};
+		stopNote = `${input2.reason} Escalated to the Session Lane (Wonder): a work order is marked on the verdict check for the Muse session queue (trigger: ${input2.kind}).`;
+	};
+
+	// The PR's file list, for the workflow-files pre-check. Fail-open: a
+	// listing failure means no pre-check, and the loop runs exactly as before.
+	const listPrFiles = (): string[] => {
+		try {
+			const listed = run(
+				[
+					"gh",
+					"api",
+					`repos/${input.repo}/pulls/${input.prNumber}/files`,
+					"--paginate",
+					"--jq",
+					".[].filename",
+				],
+				{ cwd: input.cwd, timeoutMs },
+			);
+			if (listed.exitCode !== 0) return [];
+			return listed.stdout
+				.split("\n")
+				.map((line) => line.trim())
+				.filter((line) => line.length > 0);
+		} catch {
+			return [];
+		}
+	};
+
+	if (initial.status === "completed" && reviewPasses(config, initial)) return finish(initial);
+	if (initial.status !== "completed") return finish(initial);
+	if (initial.comments.length === 0) {
+		// A completed sub-5/5 review with no findings leaves the loop nothing
+		// to iterate on: the convergence stop, reached without a round.
+		markEscalation({
+			kind: "converge_stop",
+			reason: "The review scored below 5/5 and listed no finding the fix loop could apply.",
+			rounds: [initial],
+		});
+		return finish(initial);
+	}
+	if (!input.headRef) {
+		return {
+			status: "failed",
+			headSha: head,
+			rounds,
+			reason: "no head branch given: the fix loop cannot push fixes",
+		};
+	}
+	const headRef = input.headRef;
+	// HARD RULE (DESIGN §7.2c): a PR touching .github/workflows/* routes to
+	// the session lane from the start. GitHub refuses workflow-file pushes
+	// from the App token, so the fix loop could never land a fix here; it
+	// would spend rounds proving that. The review above still stands as the
+	// verdict - only the fixing changes lanes.
+	const workflowFiles = workflowFilesIn(listPrFiles());
+	if (workflowFiles.length > 0) {
+		markEscalation({
+			kind: "workflow_files",
+			reason: `The PR touches workflow files (${workflowFiles.join(", ")}), which the review App token cannot push fixes to. The fix loop was not entered.`,
+			rounds: [initial],
+			evidence: { files: workflowFiles },
+		});
+		return finish(initial);
+	}
+	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
+		run,
+		cwd: input.cwd,
+		initial,
+		headSha: head,
+		now,
+		review: async (headSha) => {
+			const result = await review(headSha);
+			rounds.push(result);
+			return result;
+		},
+		fix: async (findings, headSha, round) => {
+			const fixed = await fixMuseFindings({
+				run,
+				cwd: input.cwd,
+				findings,
+				headSha,
+				round,
+				timeoutMs,
+				...(input.bot ? { author: input.bot.author } : {}),
+			});
+			if (!fixed.ok || !fixed.committed) return fixed;
+			if (input.bot) {
+				// The checkout persisted the workflow token as an http
+				// extraheader; it would win over the Bot credential helper
+				// botRun installs, so remove it before pushing as the Bot.
+				// Best effort: a checkout without the header has nothing
+				// to remove.
+				run(["git", "config", "--local", "--unset", "http.https://github.com/.extraheader"], {
+					cwd: input.cwd,
+					timeoutMs,
+				});
+			}
+			const push = run(["git", "push", "origin", `HEAD:${headRef}`], {
+				cwd: input.cwd,
+				timeoutMs,
+			});
+			if (push.exitCode !== 0) {
+				return {
+					ok: false,
+					error: short(`git push of fix round ${round} failed: ${push.stderr || push.stdout}`),
+				};
+			}
+			head = fixed.headSha;
+			return fixed;
+		},
+		passes: (result) => reviewPasses(config, result),
+		detail: (result) => result.error,
+	});
+	if (loop.status !== "passed") {
+		// Never a silent stop: the convergence exit is stated plainly in the
+		// verdict comment finish() is about to post, next to the verdict check.
+		const lastRound = loop.rounds.at(-1) ?? initial;
+		const lastScore =
+			lastRound.score === null || lastRound.score === undefined
+				? "no score"
+				: `${lastRound.score}/5`;
+		stopNote = `stopped at ${lastScore} after ${loop.rounds.length} round(s). The loop is convergence-bounded (no round cap): it iterates while a round pushes a fix commit or changes the score, and stops when a round produces neither. It stopped here: ${loop.reason ?? "the fixer had nothing further to apply"}. Nothing was merged or armed.`;
+		// Every sub-5/5 stop escalates (DESIGN §7.2a/b): cycling when the same
+		// finding survived two or more fix attempts (or the loop's own cycle
+		// detector fired), converge-stop otherwise.
+		const cycling =
+			detectCycling(loop.rounds) ??
+			(loop.reason?.includes("cycling") ? { finding: loop.reason, recurrences: 2 } : undefined);
+		markEscalation({
+			kind: cycling ? "cycling" : "converge_stop",
+			reason: stopNote,
+			rounds: loop.rounds,
+			evidence: {
+				rounds: loop.rounds.length,
+				final_score: lastRound.score ?? null,
+				...(cycling ? { cycling_finding: cycling.finding, recurrences: cycling.recurrences } : {}),
+			},
+		});
+	}
+	return finish(loop.rounds.at(-1) ?? initial);
+}
+
+/** Env-driven entry: REPO, PR_NUMBER, HEAD_REF (the head SHA is re-read live). Exit 0 on merge/armed. */
+export async function main(env: Record<string, string | undefined>): Promise<number> {
+	const repo = env.REPO ?? "";
+	const prNumber = Number(env.PR_NUMBER ?? "");
+	const headRef = env.HEAD_REF ?? "";
+	if (!repo || !Number.isInteger(prNumber) || prNumber <= 0) {
+		console.error("muse-ci: REPO and a positive PR_NUMBER are required");
+		return 2;
+	}
+	// Decoupled auth (W1c): with no shared secret in the env, adopt the PR
+	// author's own enrolled Muse token from the host store. Fail closed when
+	// neither exists — a review never runs unauthenticated or on a guess.
+	const source = adoptAuthorMuseToken({ env, login: env.PR_AUTHOR_LOGIN });
+	if (!env.MUSE_OAUTH_TOKEN) {
+		console.error(
+			"muse-ci: no Muse OAuth token available (no MUSE_OAUTH_TOKEN secret and the PR author is not enrolled); refusing to review",
+		);
+		return 2;
+	}
+	console.log(`muse-ci: Muse token source: ${source ?? "shared"}`);
+	// Identity cutover: with the Bot's org secrets present, post and push as
+	// muse-code-review[bot]; absent, keep the workflow-token identity. A Bot
+	// that is configured but cannot mint fails closed - posting under the
+	// wrong identity silently is worse than not posting at all.
+	const botConfig = resolveMuseBotConfig(env);
+	let bot: { token: string; author: MuseFixAuthor } | undefined;
+	if (botConfig) {
+		try {
+			const minted = await mintMuseBotToken({ config: botConfig, repo });
+			bot = { token: minted.token, author: museBotAuthor(botConfig.appId) };
+			console.log(`muse-ci: posting identity: ${MUSE_BOT_SLUG}[bot] (app ${botConfig.appId})`);
+		} catch (error) {
+			console.error(
+				`muse-ci: Muse Bot identity is configured but its installation token could not be minted: ${short(error instanceof Error ? error.message : String(error))}; refusing to review`,
+			);
+			return 2;
+		}
+	} else {
+		console.log("muse-ci: posting identity: workflow token (github-actions[bot])");
+	}
+	// The App private key (inline or by path) must never reach model-generated
+	// `muse exec` children via `defaultRun`'s inherited env: minting above
+	// copied what it needs into `botConfig`/`bot`, so scrub the secrets here.
+	scrubMuseBotSecrets(env);
+	const outcome = await runMuseCiReview({
+		cwd: process.cwd(),
+		repo,
+		prNumber,
+		...(headRef ? { headRef } : {}),
+		...(bot ? { bot } : {}),
+	});
+	for (const [index, round] of outcome.rounds.entries()) {
+		const roundScore =
+			round.score === null || round.score === undefined ? "no score" : `${round.score}/5`;
+		console.log(`muse-ci: round ${index + 1}: ${roundScore} (${round.status})`);
+	}
+	const last = outcome.rounds.at(-1);
+	const score = last?.score === null || last?.score === undefined ? "no score" : `${last.score}/5`;
+	if (outcome.status === "merged" || outcome.status === "armed") {
+		console.log(
+			`Ultrathink Muse Review: ${score}; PR #${prNumber} ${outcome.status} at ${outcome.headSha}`,
+		);
+		return 0;
+	}
+	console.error(`Ultrathink Muse Review: ${score}; ${outcome.status}: ${outcome.reason}`);
+	return 1;
+}
+
+if (import.meta.main) {
+	process.exit(await main(process.env));
+}
