@@ -407,6 +407,15 @@ $COMPOSE ps   # both services healthy
 sudo tail -n 20 /var/log/nginx/kb.swcstudio.space.error.log
 ```
 
+Optional outage-shape drill (proves the API and web error shapes stay
+apart): with the site otherwise healthy, run `$COMPOSE stop web`, then
+`curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' https://kb.swcstudio.space/`
+and expect `503 text/html`. Start web again, run
+`$COMPOSE stop opendeepwiki`, then the same probe against
+`/api/v1/wiki/swcstudiospace/ultrathink/catalog` and expect
+`503 application/json`. Start the API again and confirm both return to
+their normal responses before continuing.
+
 If a muse adapter from section 2 is in place, finish with a model smoke
 test: trigger a tiny wiki generation or one chat turn in the UI and
 watch `$COMPOSE logs -f opendeepwiki` for a clean muse call (no
