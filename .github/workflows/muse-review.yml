@@ -39,6 +39,9 @@ jobs:
       - name: Resolve pull request
         id: pr
         env:
+          # No checkout exists yet at this step: gh must not shell out to git
+          # for the repo (dispatch runs died with "not a git repository").
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           EVENT_PR: ${{ github.event.pull_request.number }}
           INPUT_PR: ${{ inputs.pr_number }}
