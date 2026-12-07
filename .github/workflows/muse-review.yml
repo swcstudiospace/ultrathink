@@ -15,9 +15,9 @@ on:
         type: string
 
 permissions:
-  contents: write
-  checks: write
-  pull-requests: write
+  contents: read
+  checks: read
+  pull-requests: read
 
 # A newer push to a pull request cancels its superseded run.
 concurrency:
@@ -29,6 +29,12 @@ jobs:
     name: Ultrathink Muse Review
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    # The driver's write grants, job-scoped: push fix-loop commits, post the
+    # verdict check run, arm auto-merge. Everything else stays read/none.
+    permissions:
+      contents: write
+      checks: write
+      pull-requests: write
     steps:
       - name: Resolve pull request
         id: pr
@@ -127,7 +133,49 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           install -m0755 muse-download "$RUNNER_TEMP/bin/muse"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          muse --version
+          "$RUNNER_TEMP/bin/muse" --version
+
+      # Subscription auth for the headless CLI is its credentials FILE, not an
+      # env var: the muse CLI reads ~/.config/muse/auth.json and does not read
+      # MUSE_OAUTH_TOKEN (verified against the CLI itself on 2026-12-08: an env
+      # token with no login file gives the identical "missing meta credentials"
+      # error, and a dummy file in the CLI's own schema is accepted and taken
+      # to the subscription login path). Materialize the file here from the
+      # MUSE_OAUTH_TOKEN secret, in the schema the CLI writes itself
+      # (schema_version 1; providers.meta; mechanism "oauth" selects the login
+      # path; api_key is schema-required and carries the same token), mode
+      # 0600, runner-ephemeral. The secret stays masked and is never echoed;
+      # the file is never committed or uploaded. Without the secret the step
+      # is a no-op note and the driver still fails closed (REQ-MR-04).
+      - name: Install Muse credentials
+        env:
+          MUSE_OAUTH_TOKEN: ${{ secrets.MUSE_OAUTH_TOKEN }}
+        run: |
+          if [ -n "$MUSE_OAUTH_TOKEN" ]; then
+            mkdir -p "$HOME/.config/muse"
+            python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          token = os.environ["MUSE_OAUTH_TOKEN"]
+          auth = {
+              "schema_version": 1,
+              "providers": {
+                  "meta": {
+                      "access_token": token,
+                      "api_key": token,
+                      "mechanism": "oauth",
+                      "obtained_via": "device_code",
+                      "subs_active": True,
+                  }
+              },
+          }
+          Path(os.path.expanduser("~/.config/muse/auth.json")).write_text(json.dumps(auth))
+          PY
+            chmod 600 "$HOME/.config/muse/auth.json"
+            echo "Muse credentials file materialized from the MUSE_OAUTH_TOKEN secret."
+          else
+            echo "No MUSE_OAUTH_TOKEN secret: the review child will fail closed unless the runner already holds a Muse login."
+          fi
 
       # The gate end to end (src/ship/muse-ci.ts): review, fix loop to 5/5 with
       # pushes to the PR branch, verdict check run, then GitHub auto-merge.
