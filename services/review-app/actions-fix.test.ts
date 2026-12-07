@@ -380,8 +380,7 @@ describe("runActionsFix", () => {
 		const result = resultOf(h);
 		expect(result).toMatchObject({
 			status: "patched",
-			model: "muse-wonder-1.0",
-			fallbackModel: "muse-spark-1.3-contributor",
+			model: "muse-spark-1.3-contributor",
 			findings: 1,
 			changedFiles: ["src/x.ts"],
 			invocations: 3,
@@ -601,7 +600,10 @@ describe("runActionsFix", () => {
 	});
 
 	test("an adversary rescue counts the primary and fallback attempts separately", async () => {
-		const h = harness({ adversaryThrows: true });
+		const h = harness({
+			adversaryThrows: true,
+			env: { ULTRATHINK_REVIEW_MODEL: "muse-wonder-1.0" },
+		});
 		const outcome = await runActionsFix(input(), h.deps);
 		expect(outcome.status).toBe("patched");
 		expect(h.leafCalls.adversary).toBe(1);

@@ -5,8 +5,8 @@ import { ROUTE_DEFAULT_MODELS } from "../route-defaults.ts";
 /** The Muse route default (`ROUTE_DEFAULT_MODELS.muse`); `DEFAULT_MUSE_CONFIG.model` references it. */
 export const MUSE_MODEL_DEFAULT = ROUTE_DEFAULT_MODELS.muse;
 
-/** Review-route default model (Wonder). Review-only: the planning default `MUSE_MODEL_DEFAULT` above is untouched. */
-export const REVIEW_MODEL_DEFAULT = "muse-wonder-1.0";
+/** Review-route default model (Spark 1.3 Contributor, owner directive 2026-12-08: the review voice is Spark only). Review-only: the planning default `MUSE_MODEL_DEFAULT` above is untouched. */
+export const REVIEW_MODEL_DEFAULT = "muse-spark-1.3-contributor";
 
 /** Review-route fallback model used only after the primary's transport retries are exhausted. */
 export const REVIEW_MODEL_FALLBACK = "muse-spark-1.3-contributor";
