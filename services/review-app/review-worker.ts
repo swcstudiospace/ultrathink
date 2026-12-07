@@ -10,7 +10,11 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createMuseCompleter } from "../../src/muse/complete.ts";
+import {
+	createFallbackCompleter,
+	createMuseCompleter,
+	type MuseCompleter,
+} from "../../src/muse/complete.ts";
 import { createMuseCoder } from "../../src/muse/coder.ts";
 import { resolveReviewModels } from "../../src/muse/types.ts";
 import { runReviewPipeline } from "./review-pipeline.ts";
@@ -42,14 +46,22 @@ if (import.meta.main) {
 		fallbackModel === undefined
 			? undefined
 			: { model: fallbackModel, options: { ...completerOptions, model: fallbackModel } };
+	// The review completer is not wrapped: runEmberReviewV2 already falls back at the core
+	// level and attributes the result to the fallback model. The adversary and the fix
+	// coder record no model label, so they ride this composite instead; findings rescued
+	// by the fallback are then refuted on a working transport instead of degrading on
+	// the failed primary.
+	const rescuedCompleter = (): MuseCompleter =>
+		createFallbackCompleter(
+			createMuseCompleter(completerOptions),
+			fallback === undefined ? undefined : createMuseCompleter(fallback.options),
+		);
 	const server = createWorkerServer({
 		socketPath,
 		runReview: (input) =>
 			runReviewPipeline(input, {
 				completer: createMuseCompleter(completerOptions),
-				// The adversary stays on the primary model. It refutes findings; it
-				// does not produce the review the fallback exists to rescue.
-				adversaryCompleter: createMuseCompleter(completerOptions),
+				adversaryCompleter: rescuedCompleter(),
 				...(fallback === undefined
 					? {}
 					: {
@@ -61,7 +73,7 @@ if (import.meta.main) {
 			}),
 		runFix: (input) =>
 			runFixPipeline(input, {
-				coder: createMuseCoder(createMuseCompleter(completerOptions)),
+				coder: createMuseCoder(rescuedCompleter()),
 				runner: createSandboxRunner({ writableWork: true }),
 			}),
 	});
