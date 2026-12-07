@@ -86,9 +86,7 @@ function museApiKey(env: Record<string, string | undefined> = process.env): stri
 }
 
 /** Resolves the API key for one completion: explicit `opts.env` first, then `process.env`. */
-function resolveMuseApiKey(
-	optsEnv?: Record<string, string | undefined>,
-): string | undefined {
+function resolveMuseApiKey(optsEnv?: Record<string, string | undefined>): string | undefined {
 	return museApiKey(optsEnv ?? process.env) ?? (optsEnv ? museApiKey() : undefined);
 }
 
