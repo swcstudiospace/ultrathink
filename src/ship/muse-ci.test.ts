@@ -3,7 +3,9 @@
 import { describe, expect, test } from "bun:test";
 import type { Github } from "./github.ts";
 import { runMuseCiReview } from "./muse-ci.ts";
+import { museBotAuthor } from "./muse-bot.ts";
 import type { postMuseCheck } from "./muse-check.ts";
+import { MUSE_VERDICT_MARKER, type upsertVerdictComment } from "./muse-verdict-comment.ts";
 import { DEFAULT_SHIP_CONFIG, type PrStatus, type ReviewResult, type Run } from "./types.ts";
 
 const SHA_A = "a".repeat(40);
@@ -70,12 +72,17 @@ function harness(over: {
 			? { ok: false as const, error: "gh api down" }
 			: { ok: true as const };
 	}) as unknown as typeof postMuseCheck;
+	const verdicts: { prNumber: number; body: string }[] = [];
+	const postVerdict = ((input: { prNumber: number; body: string }) => {
+		verdicts.push({ prNumber: input.prNumber, body: input.body });
+		return { ok: true as const, action: "created" as const, id: 1 };
+	}) as unknown as typeof upsertVerdictComment;
 	const armed: number[] = [];
 	const armAutoMerge = (input: { prNumber: number }) => {
 		armed.push(input.prNumber);
 		return over.armResult ?? { ok: true as const, merged: false };
 	};
-	return { github, review, postCheck, armAutoMerge, posted, armed };
+	return { github, review, postCheck, postVerdict, armAutoMerge, posted, armed, verdicts };
 }
 
 const base = {
@@ -181,5 +188,62 @@ describe("runMuseCiReview", () => {
 		// fixer had nothing left to commit (initial review + 12 re-reviews).
 		expect(out.rounds).toHaveLength(13);
 		expect(h.armed).toEqual([]);
+	});
+
+	test("a passing review posts the living verdict comment", async () => {
+		const h = harness({ reviews: [pass] });
+		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+		expect(out.status).toBe("armed");
+		expect(h.verdicts).toHaveLength(1);
+		expect(h.verdicts[0]?.body).toContain(MUSE_VERDICT_MARKER);
+		expect(h.verdicts[0]?.body).toContain("**Score:** 5/5");
+		expect(h.verdicts[0]?.body).toContain("auto-merge is armed");
+	});
+
+	test("a fix loop that stops without passing states the stop in the verdict comment", async () => {
+		const cleanRun: Run = () => ({ exitCode: 0, stdout: "", stderr: "" });
+		const fail = (headSha: string) => result({ score: 2, comments: [{ body: "wrong" }], headSha });
+		const h = harness({ reviews: [fail] });
+		const out = await runMuseCiReview({ ...base, run: cleanRun, ...h });
+		expect(out.status).toBe("blocked");
+		expect(h.verdicts).toHaveLength(1);
+		expect(h.verdicts[0]?.body).toContain("**Score:** 2/5");
+		expect(h.verdicts[0]?.body).toContain("**Fix loop:** stopped");
+	});
+
+	test("with a Bot identity, fix commits are authored as the Bot and git carries its token", async () => {
+		const { run: inner, calls } = fixRun();
+		const envSeen: (Record<string, string> | undefined)[] = [];
+		const run: Run = (argv, opts) => {
+			envSeen.push(opts?.env);
+			return inner(argv, opts);
+		};
+		const fixedSha = String(1).padStart(40, "c");
+		const h = harness({
+			reviews: [
+				(headSha) => result({ score: 3, comments: [{ body: "fix this" }], headSha }),
+				(headSha) => result({ score: 5, comments: [], headSha }),
+			],
+			statuses: [status(), status({ headSha: fixedSha })],
+		});
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			...h,
+			bot: { token: "installation-token-fixture", author: museBotAuthor("6102545") },
+		});
+		expect(out.status).toBe("armed");
+		expect(calls.some((argv) => argv.includes("user.name=muse-code-review[bot]"))).toBe(true);
+		expect(
+			calls.some((argv) =>
+				argv.includes("user.email=6102545+muse-code-review[bot]@users.noreply.github.com"),
+			),
+		).toBe(true);
+		// The push went through the Bot-wrapped run: its env carried the token
+		// for the credential helper, and the token never appears in any argv.
+		const pushIndex = calls.findIndex((argv) => argv[0] === "git" && argv[1] === "push");
+		expect(pushIndex).toBeGreaterThanOrEqual(0);
+		expect(envSeen[pushIndex]?.MUSE_BOT_TOKEN).toBe("installation-token-fixture");
+		expect(calls.flat().join(" ")).not.toContain("installation-token-fixture");
 	});
 });

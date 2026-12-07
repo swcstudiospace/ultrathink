@@ -12,6 +12,7 @@ export const defaultRun: Run = (argv, opts = {}) => {
 	try {
 		const proc = Bun.spawnSync(argv, {
 			cwd: opts.cwd,
+			...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
 			timeout: timeoutMs,
 			stdin: opts.stdin === undefined ? "ignore" : Buffer.from(opts.stdin),
 			stdout: "pipe",

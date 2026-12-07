@@ -528,3 +528,12 @@ SPE-46090 deliverable exists; its claimed property is corrected here.
    Review" check (and repo CI) required is a repo-settings decision.
 4. W2b app-subscription enrolment (per-user OAuth store) remains the
    owner's step, as recorded at the Wave 2 boundary.
+
+## Muse Bot identity cutover (2026-12-08)
+
+- Bot verified live: App "Muse Code Review", id 6102545, slug `muse-code-review`, owner swcstudiospace; installation 190133740 on the org, repository_selection all. Credentials at /var/lib/ultrathink-review/muse-bot-app.{json,pem} (0600, ultrathink-gh).
+- Driver (src/ship/muse-ci.ts): when org secrets MUSE_BOT_APP_ID + MUSE_BOT_PRIVATE_KEY are present in its env, the driver mints a per-repo installation token (src/github-app/installation-token.ts: requestRepoInstallationToken) and posts check-runs/comments and pushes fix commits as muse-code-review[bot]. src/ship/muse-bot.ts' botRun scopes the token to gh/git children via env only: it never enters argv and never reaches `muse exec` children, whose output is model-generated. Configured-but-unmintable fails closed (exit 2). Without the secrets the driver keeps the workflow-token identity exactly as before, so pinned callers adopt the Bot only when their REVIEWER_REF advances.
+- Verdict comment (src/ship/muse-verdict-comment.ts): one living marker-tagged comment per PR, updated in place after every completed review: score, rounds taken, findings addressed vs outstanding, outcome (merged / armed / blocked / failed), and the loop's stop note when it stops. Confidence renders only when a caller supplies one; the muse lane's ReviewResult carries none, so none is shown.
+- Org secrets MUSE_BOT_APP_ID + MUSE_BOT_PRIVATE_KEY set 2026-12-07T17:02Z, visibility ALL (values piped from the VPS capture files; never printed).
+- Local gates: ship + github-app tests 552 pass / 0 fail; biome clean; tsc exit 0; knip exit 0. Full suite 10927 pass / 20 fail: the 5 recorded baselines plus 11 obs-sink transport flakes that pass standalone on both this tree and pristine 0d0a1c99.
+- Owner item: the App shows no icon until the owner sets one in the GitHub App settings (manifests cannot carry an avatar).
