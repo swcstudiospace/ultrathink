@@ -178,6 +178,38 @@ test_w_r4_muse_review_checks_grant_passes if {
 	wf_summary(vs) == set()
 }
 
+ut_fix_workflow_file := ".github/workflows/ultrathink-fix.yml"
+
+ut_review_workflow_file := ".github/workflows/ultrathink-review.yml"
+
+wf_ultrathink_fix(job_id) := {
+	"file": ut_fix_workflow_file,
+	"on": ["workflow_dispatch"],
+	"permissions": read_perms,
+	"jobs": {job_id: {"permissions": {"contents": "write"}, "uses": [pinned_checkout]}},
+}
+
+test_w_r4_ultrathink_fix_contents_grant_passes if {
+	inp := {"workflows": [wf_ultrathink_fix("fix")]}
+	vs := violations with input as inp
+	wf_summary(vs) == set()
+}
+
+test_w_r4_ultrathink_fix_contents_in_review_workflow_fails if {
+	# The retired ultrathink-review.yml fix grant must stay retired: the same
+	# contents write in the old workflow/job shape is not an allowed grant.
+	wf := {"file": ut_review_workflow_file, "on": ["pull_request"], "permissions": read_perms, "jobs": {"fix": {"permissions": {"contents": "write"}, "uses": [pinned_checkout]}}}
+	inp := {"workflows": [wf]}
+	vs := violations with input as inp
+	wf_summary(vs) == {["W-R4", ut_review_workflow_file]}
+}
+
+test_w_r4_ultrathink_fix_contents_in_other_job_fails if {
+	inp := {"workflows": [wf_ultrathink_fix("resolve")]}
+	vs := violations with input as inp
+	wf_summary(vs) == {["W-R4", ut_fix_workflow_file]}
+}
+
 test_w_r4_sarif_grant_in_other_job_fails if {
 	# The same security-events write in security-scan.yml job dependency-audit is not an allowed grant.
 	inp := {"workflows": [scan_wf("dependency-audit")]}

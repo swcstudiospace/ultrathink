@@ -650,4 +650,84 @@ describe("runActionsFix", () => {
 			rmSync(root, { recursive: true, force: true });
 		}
 	});
+
+	test("a broken symlink as an intermediate component refuses the write (real fs)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "ultrathink-actions-fix-test-"));
+		try {
+			const ws = join(root, "ws");
+			const missingOutside = join(root, "missing-outside");
+			mkdirSync(ws, { recursive: true });
+			// link points at a path that does not exist, and sub/ exists nowhere:
+			// an existsSync walk would skip the symlink and mkdir through it.
+			symlinkSync(missingOutside, join(ws, "link"));
+			const linkDiff = [
+				"diff --git a/link/sub/evil.ts b/link/sub/evil.ts",
+				"--- a/link/sub/evil.ts",
+				"+++ b/link/sub/evil.ts",
+				"@@ -1,1 +1,1 @@",
+				"-evil();",
+				"+evilFixed();",
+				"",
+			].join("\n");
+			const h = harness({
+				realFs: true,
+				diffText: linkDiff,
+				review: scored([finding({ file: "link/sub/evil.ts", lines: [1, 1] })]),
+				fix: {
+					status: "patched",
+					patch: linkDiff,
+					patchHash: "hash",
+					files: [
+						{
+							path: "link/sub/evil.ts",
+							contentsBase64: Buffer.from("evilFixed();\n").toString("base64"),
+						},
+					],
+					changedLines: 2,
+					witnesses: [],
+					testsPassed: true,
+				},
+			});
+			const outcome = await runActionsFix(
+				input({
+					workspaceDir: ws,
+					resultPath: join(root, "result.json"),
+					summaryPath: join(root, "summary.md"),
+				}),
+				h.deps,
+			);
+			expect(outcome).toMatchObject({ status: "handoff", reason: "final_patch_rejected" });
+			expect(existsSync(missingOutside)).toBe(false);
+			expect(existsSync(join(root, "result.json"))).toBe(true);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("a broken symlink as the final target refuses the write (real fs)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "ultrathink-actions-fix-test-"));
+		try {
+			const ws = join(root, "ws");
+			const stolen = join(root, "outside", "stolen.ts");
+			mkdirSync(join(ws, "src"), { recursive: true });
+			mkdirSync(join(root, "outside"), { recursive: true });
+			// src/x.ts is a dangling symlink; writeFileSync would create the
+			// outside target through it if the walk treated it as absent.
+			symlinkSync(stolen, join(ws, "src", "x.ts"));
+			const h = harness({ realFs: true });
+			const outcome = await runActionsFix(
+				input({
+					workspaceDir: ws,
+					resultPath: join(root, "result.json"),
+					summaryPath: join(root, "summary.md"),
+				}),
+				h.deps,
+			);
+			expect(outcome).toMatchObject({ status: "handoff", reason: "final_patch_rejected" });
+			expect(existsSync(stolen)).toBe(false);
+			expect(readdirSync(join(root, "outside"))).toEqual([]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
 });

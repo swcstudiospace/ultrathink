@@ -33,6 +33,7 @@ import {
 	realpathSync,
 	rmSync,
 	writeFileSync,
+	type Stats,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -235,13 +236,14 @@ function snippetOf(text: string | undefined, lines: [number, number]): string {
 
 /**
  * The absolute write target for `path` inside the workspace, or undefined when the path is
- * absolute, contains a `..` step, or escapes the workspace root. Every existing component
- * from the root through the target's parent (and the target itself) must be a real
- * directory (the target may be a file) and never a symlink, so a symlinked grandparent
- * cannot smuggle a write outside through a not-yet-existing intermediate directory;
- * components that do not exist yet are only ever created under the deepest verified
- * ancestor. When the workspace root itself does not exist (injected-fs test seams), only
- * the lexical containment checks can hold and the walk is skipped.
+ * absolute, contains a `..` step, or escapes the workspace root. Every component from the
+ * root through the target's parent (and the target itself) is probed with lstat directly:
+ * a symlink (broken or not, lstat still answers for it) or a non-directory ancestor is
+ * refused, and only an ENOENT ends the walk at the deepest verified ancestor, so a
+ * symlinked grandparent cannot smuggle a write outside through a not-yet-existing
+ * intermediate directory. Any other probe error fails closed. When the workspace root
+ * itself does not exist (injected-fs test seams), only the lexical containment checks
+ * can hold and the walk is skipped.
  */
 function workspaceTarget(workspaceDir: string, path: string): string | undefined {
 	if (path.trim() === "" || isAbsolute(path) || /^[a-zA-Z]:[\\/]/.test(path)) return undefined;
@@ -256,8 +258,13 @@ function workspaceTarget(workspaceDir: string, path: string): string | undefined
 	let ancestor = root;
 	for (let i = 0; i < segments.length; i += 1) {
 		current = join(current, segments[i] as string);
-		if (!existsSync(current)) break;
-		const stat = lstatSync(current);
+		let stat: Stats;
+		try {
+			stat = lstatSync(current);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") break;
+			return undefined;
+		}
 		if (stat.isSymbolicLink()) return undefined;
 		if (i < segments.length - 1 && !stat.isDirectory()) return undefined;
 		ancestor = current;
