@@ -53,6 +53,11 @@ describe("work order marker", () => {
 		);
 	});
 
+	test("round-trips a task containing ' -->'", () => {
+		const order: WorkOrder = { ...WORK_ORDER_VECTOR_ORDER, task: "escalate --> now" };
+		expect(parseWorkOrderMarker(buildWorkOrderMarker(order))).toEqual(order);
+	});
+
 	test("the check text carries the marker and a human line naming the trigger", () => {
 		const text = buildWorkOrderCheckText(WORK_ORDER_VECTOR_ORDER);
 		expect(text).toContain("converge_stop");

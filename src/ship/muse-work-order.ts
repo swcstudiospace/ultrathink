@@ -42,7 +42,10 @@ const MUSE_WORK_ORDER_MARKER_SUFFIX = " -->";
 
 /** Renders the marker line for one order. The JSON is compact and key-ordered by construction. */
 export function buildWorkOrderMarker(order: WorkOrder): string {
-	return `${MUSE_WORK_ORDER_MARKER_PREFIX}${JSON.stringify(order)}${MUSE_WORK_ORDER_MARKER_SUFFIX}`;
+	// Escape `-->` as `--\u003e` so a task containing " -->" cannot
+	// early-terminate the marker. JSON.parse decodes `\u003e` back to `>`,
+	// so the round-trip is lossless and payloads without `-->` are unchanged.
+	return `${MUSE_WORK_ORDER_MARKER_PREFIX}${JSON.stringify(order).replace(/-->/g, "--\\u003e")}${MUSE_WORK_ORDER_MARKER_SUFFIX}`;
 }
 
 const TRIGGER_KINDS: readonly string[] = ["converge_stop", "cycling", "workflow_files", "summons"];
@@ -56,13 +59,19 @@ export function parseWorkOrderMarker(text: string): WorkOrder | undefined {
 	const start = text.indexOf(MUSE_WORK_ORDER_MARKER_PREFIX);
 	if (start < 0) return undefined;
 	const jsonStart = start + MUSE_WORK_ORDER_MARKER_PREFIX.length;
-	const end = text.indexOf(MUSE_WORK_ORDER_MARKER_SUFFIX, jsonStart);
-	if (end < 0) return undefined;
 	let parsed: unknown;
-	try {
-		parsed = JSON.parse(text.slice(jsonStart, end));
-	} catch {
-		return undefined;
+	let searchFrom = jsonStart;
+	while (true) {
+		const end = text.indexOf(MUSE_WORK_ORDER_MARKER_SUFFIX, searchFrom);
+		if (end < 0) return undefined;
+		try {
+			parsed = JSON.parse(text.slice(jsonStart, end));
+			break;
+		} catch {
+			// The suffix occurred inside the JSON payload (e.g. a legacy
+			// unescaped " -->" in the task): try the next occurrence.
+			searchFrom = end + MUSE_WORK_ORDER_MARKER_SUFFIX.length;
+		}
 	}
 	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
 	const record = parsed as Record<string, unknown>;
