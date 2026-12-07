@@ -3,7 +3,8 @@
 
 /**
  * The Loop Contract drift check (UT-3): rebuilds the contract artefacts
- * (guard catalogue, loop contract and its README, conformance corpus)
+ * (guard catalogue, loop contract and its README, conformance corpus,
+ * program closeout)
  * from the FSM code and compares them byte for byte with the committed
  * files. On divergence it prints a readable line diff per artefact plus
  * the regeneration commands and exits 1; on agreement it prints the
@@ -16,6 +17,10 @@ import { join } from "node:path";
 import { buildConformanceCorpus } from "../src/workflow/conformance-corpus.ts";
 import { buildGuardCatalogue } from "../src/workflow/guard-catalogue.ts";
 import { buildLoopContract, renderLoopContractReadme } from "../src/workflow/loop-contract.ts";
+import {
+	buildProgramCloseoutArtefact,
+	renderProgramCloseoutArtefact,
+} from "../src/workflow/program-closeout.ts";
 
 const dir = join(import.meta.dir, "..", "contracts", "loop-contract");
 
@@ -34,6 +39,7 @@ function expectedArtefacts(): Artefact[] {
 	const catalogue = buildGuardCatalogue();
 	const contract = buildLoopContract();
 	const corpus = buildConformanceCorpus();
+	const programCloseout = buildProgramCloseoutArtefact();
 	const summary = {
 		walks: corpus.walks.length,
 		legal: corpus.walks.filter((walk) => walk.kind === "legal").length,
@@ -63,6 +69,12 @@ function expectedArtefacts(): Artefact[] {
 			content: serialise(corpus),
 			digest: corpus.digest,
 			regenerate: "bun run gen:conformance-corpus",
+		},
+		{
+			name: "program-closeout.json",
+			content: renderProgramCloseoutArtefact(programCloseout),
+			digest: programCloseout.digest,
+			regenerate: "bun run gen:program-closeout",
 		},
 	];
 }

@@ -1,0 +1,420 @@
+{
+	"contract": "loop-contract",
+	"artefact": "program-closeout",
+	"version": 1,
+	"project": "claude-ultrathink",
+	"milestone": "FSM Program \u2014 Loop Contract",
+	"struckAt": "2026-12-07T02:15:00.000Z",
+	"phases": [
+		{
+			"id": "UT-1",
+			"issue": "SPE-45160",
+			"title": "FSM schema v3: precondition registry proven, guard catalogue published",
+			"kind": "decompose",
+			"dependsOn": [],
+			"steps": [
+				"Guard catalogue artefact generated from the live registry, digest-pinned with a drift test",
+				"v2 invariants re-proven under schema v3; the v2 to v3 migration proven lossless on a production-shaped fixture"
+			],
+			"pr": 415,
+			"mergeCommit": "9b7cbc75261aedf445b2c82f5ded6b92f8bd7ec0",
+			"mergedAt": "2026-12-06T18:15:27Z",
+			"ci": "18 pass / 0 fail"
+		},
+		{
+			"id": "UT-2",
+			"issue": "SPE-45161",
+			"title": "Graph compilation against history: templates and distribution estimates",
+			"kind": "aggregate",
+			"dependsOn": [
+				"UT-1"
+			],
+			"steps": [
+				"Local-history interface: templates extracted from shipped graphs only, matched exact or near",
+				"Critical path estimated from loop-clock duration distributions (p50/p90); history cites and estimates, never re-levells"
+			],
+			"pr": 420,
+			"mergeCommit": "18c898ebdc2423e48e664ed9d5efccd603996b60",
+			"mergedAt": "2026-12-06T20:53:00Z",
+			"ci": "18 pass / 0 fail",
+			"note": "Substrate SB-7 (the cross-project corpus) had not landed; the interface and the local source are the deliverable, the dependency named on SPE-45161."
+		},
+		{
+			"id": "UT-3",
+			"issue": "SPE-45166",
+			"title": "Contract authorship tooling: the contract generated from the FSM, CI drift check",
+			"kind": "generate",
+			"dependsOn": [
+				"UT-1"
+			],
+			"steps": [
+				"buildLoopContract generates the F1 contract from the live FSM code and throws rather than publish a contract that disagrees with the code",
+				"F3 conformance corpus seeded: 130 generated walks, each executed against the reference FSM at build time",
+				"CI drift check rebuilds every contract artefact and byte-compares"
+			],
+			"pr": 416,
+			"mergeCommit": "1f08bd65c681d7dedc69d97cdc8eb430b5492efa",
+			"mergedAt": "2026-12-06T18:57:21Z",
+			"ci": "18 pass / 0 fail"
+		},
+		{
+			"id": "UT-4",
+			"issue": "SPE-45170",
+			"title": "Dual-plane recall at uplift with per-plane provenance",
+			"kind": "synthesize",
+			"dependsOn": [],
+			"steps": [
+				"Recall consumes the dual-plane reach contract-first: the plane stamp read from the brief surface, closed-set validated",
+				"Per-plane provenance ordered by recall function; degradation named per function, never guessed"
+			],
+			"pr": 419,
+			"mergeCommit": "c45ab6d84e8e555521f720d89888be44f563a68c",
+			"mergedAt": "2026-12-06T20:10:45Z",
+			"ci": "18 pass / 0 fail",
+			"note": "Consumes Substrate SB-2 (PR #273). Substrate does not stamp the brief surface yet, so production briefs read unreported until it does; the consumer is fixture-proven in both directions."
+		},
+		{
+			"id": "UT-5",
+			"issue": "SPE-45175",
+			"title": "HTIL bus reference client: shape fingerprints, inheritance, burn order",
+			"kind": "generate",
+			"dependsOn": [],
+			"steps": [
+				"Bus shape fingerprint implemented byte-for-byte against SB-4's published algorithm, conformance vectors pinned in tests",
+				"Ask, answer and queue client fail-open over the gateway; inheritance proposed from prior bus answers by fingerprint, high-impact classes refused without a lookup"
+			],
+			"pr": 421,
+			"mergeCommit": "971d74983426afee3660acc0a036b4a1a81cd01e",
+			"mergedAt": "2026-12-06T21:25:39Z",
+			"ci": "18 pass / 0 fail",
+			"note": "Built against Substrate SB-4 as landed (PR #275). The operator-confirmation leg completes when the operator answers a real bus question (the UPLIFT's hitl-at-completion default)."
+		},
+		{
+			"id": "UT-6",
+			"issue": "SPE-45180",
+			"title": "Workbooks in the contract envelope: guard citations, envelope events",
+			"kind": "generate",
+			"dependsOn": [
+				"UT-1",
+				"UT-3"
+			],
+			"steps": [
+				"Workbook steps cite F1 guards by catalogue name; uncited workbooks compile byte-identically",
+				"Step and loop transitions built as F1 envelope events and validated against the local mirror of the fabric parser"
+			],
+			"pr": 422,
+			"mergeCommit": "177b866ed8a269761085f872072ee5d4053fc764",
+			"mergedAt": "2026-12-06T22:05:17Z",
+			"ci": "18 pass / 0 fail"
+		},
+		{
+			"id": "UT-7",
+			"issue": "SPE-45185",
+			"title": "Resume-by-trace: reconciliation against the assembled trace",
+			"kind": "refine",
+			"dependsOn": [],
+			"steps": [
+				"Resume reconciles the local record against the assembled trace (the SB-5 contract); only envelope seq-space entries reconcile",
+				"Drift raises a non-blocking bus clarification under a stable id; the local record always governs"
+			],
+			"pr": 423,
+			"mergeCommit": "c70f65d7f8ab895bdc39709bec9dfa198f24efcd",
+			"mergedAt": "2026-12-06T22:41:31Z",
+			"ci": "18 pass / 0 fail",
+			"note": "Built against SB-5's contract read first-hand from the sibling branch; the live path switch is the named follow-up on SPE-45185."
+		},
+		{
+			"id": "UT-8",
+			"issue": "SPE-45193",
+			"title": "Ship proofs in the train format: closeout hash, citation, ship gate",
+			"kind": "critique",
+			"dependsOn": [],
+			"steps": [
+				"Closeout hash in the train format over project, milestone, tree hash and CI verdict hash",
+				"Train-proof precondition on ship confirmation: a failed verification refuses, a recorded override closes with its reason, a dry run never blocks"
+			],
+			"pr": 424,
+			"mergeCommit": "234f4fb6566968a05a044ef5e37b4439f672ca8a",
+			"mergedAt": "2026-12-06T23:26:49Z",
+			"ci": "18 pass / 0 fail",
+			"note": "Shipped to the gate: the machinery merged; the live leg is the train context in this artefact."
+		},
+		{
+			"id": "UT-9",
+			"issue": "SPE-45200",
+			"title": "FSM-driven token economics: budgets as registry guards",
+			"kind": "critique",
+			"dependsOn": [
+				"UT-1"
+			],
+			"steps": [
+				"Budget gate routed through the precondition registry (BUDGET_BLOCKED and BUDGET_SCOPE_CUT)",
+				"Budget exits declared: an extension must raise the ledger budget; a scope-cut refuses the node's Execute permanently in the loop"
+			],
+			"pr": 417,
+			"mergeCommit": "eb58d7d90811acf513858747303c5525392bdf22",
+			"mergedAt": "2026-12-06T19:37:39Z",
+			"ci": "18 pass / 0 fail",
+			"note": "Known limitation, disclosed at ship time: one budget entry per node per loop record; entry generations are the follow-up on SPE-45205."
+		},
+		{
+			"id": "UT-10",
+			"issue": "SPE-45211",
+			"title": "Self-hosting capstone: the program closes through its own machinery",
+			"kind": "aggregate",
+			"dependsOn": [
+				"UT-1",
+				"UT-2",
+				"UT-3",
+				"UT-4",
+				"UT-5",
+				"UT-6",
+				"UT-7",
+				"UT-8",
+				"UT-9"
+			],
+			"steps": [
+				"The program's execution record compiled as a graph and its lifecycle walked through the reference FSM",
+				"Closeout built in the train format and presented at the walk's ship confirmation; the report generated from the walk's trace"
+			],
+			"note": "The filing act: this phase's own PR is receipted by its tracking (SPE-45211 and the Notion page), not by this record - the SB-10 precedent the siblings set."
+		}
+	],
+	"runGraph": {
+		"waves": [
+			{
+				"wave": 1,
+				"parallel": true,
+				"ids": [
+					"UT-1",
+					"UT-4",
+					"UT-5",
+					"UT-7",
+					"UT-8"
+				]
+			},
+			{
+				"wave": 2,
+				"parallel": true,
+				"ids": [
+					"UT-2",
+					"UT-3",
+					"UT-9"
+				]
+			},
+			{
+				"wave": 3,
+				"parallel": false,
+				"ids": [
+					"UT-6"
+				]
+			},
+			{
+				"wave": 4,
+				"parallel": false,
+				"ids": [
+					"UT-10"
+				]
+			}
+		],
+		"criticalPath": [
+			"UT-1",
+			"UT-3",
+			"UT-6",
+			"UT-10"
+		],
+		"criticalPathDetails": [
+			{
+				"id": "UT-1",
+				"hours": 1,
+				"source": "default"
+			},
+			{
+				"id": "UT-3",
+				"hours": 1,
+				"source": "default"
+			},
+			{
+				"id": "UT-6",
+				"hours": 1,
+				"source": "default"
+			},
+			{
+				"id": "UT-10",
+				"hours": 1,
+				"source": "default"
+			}
+		],
+		"makespanHours": 4,
+		"annotations": []
+	},
+	"runTrace": {
+		"graphId": "fsm-program-loop-contract",
+		"traceId": "fsm-program:loop-contract",
+		"basis": "Closeout replay: the program graph's lifecycle walked through the reference FSM at the strike instant; the phases' real merge instants stand in the execution record. The events are the walk's recorded transitions in the F1 envelope (UT-6), each validated against the local mirror of the fabric parser. Registration of this graph in Substrate's registry (SB-1) and the five-layer assembly of this trace (SB-5) are fabric-side acts over these events and have not been performed from here.",
+		"finalLifecycle": "completed",
+		"shipAccepted": true,
+		"audit": {
+			"id": "ut-10-program-audit",
+			"evidenceRef": "ba6c22b5f2f4609b17edcf546fcdfedc73353d65c975b5d768d647eea0823382"
+		},
+		"nonTransitionRecords": [],
+		"events": [
+			{
+				"action": "loop.transition",
+				"source": "emitted",
+				"schema_version": "1",
+				"graph_id": "fsm-program-loop-contract",
+				"node_id": "program",
+				"phase": "discuss",
+				"from_state": "ready",
+				"to_state": "discussing",
+				"correlation_id": "fsm-program:loop-contract",
+				"actor": "ultrathink",
+				"evidence_refs": [],
+				"idempotency_key": "ut6.3abcedb47cffe2ec3d5e98dd5fd65b6dba005e0b1754fa50",
+				"wall_ts": "2026-12-07T02:15:00.000Z",
+				"seq": 1,
+				"event": "attempt(Discuss)",
+				"accepted": true
+			},
+			{
+				"action": "loop.transition",
+				"source": "emitted",
+				"schema_version": "1",
+				"graph_id": "fsm-program-loop-contract",
+				"node_id": "program",
+				"phase": "plan",
+				"from_state": "discussing",
+				"to_state": "planning",
+				"correlation_id": "fsm-program:loop-contract",
+				"actor": "ultrathink",
+				"evidence_refs": [],
+				"idempotency_key": "ut6.78aa66298332aeb9fb1e0dcbd0145f0f5308c3df93322ad4",
+				"wall_ts": "2026-12-07T02:15:00.000Z",
+				"seq": 2,
+				"event": "attempt(Plan)",
+				"accepted": true
+			},
+			{
+				"action": "loop.transition",
+				"source": "emitted",
+				"schema_version": "1",
+				"graph_id": "fsm-program-loop-contract",
+				"node_id": "program",
+				"phase": "execute",
+				"from_state": "planning",
+				"to_state": "executing",
+				"correlation_id": "fsm-program:loop-contract",
+				"actor": "ultrathink",
+				"evidence_refs": [],
+				"idempotency_key": "ut6.b1cea318347520a4819cded115af59b390d199cc4f2bf40a",
+				"wall_ts": "2026-12-07T02:15:00.000Z",
+				"seq": 3,
+				"event": "attempt(Execute)",
+				"accepted": true
+			},
+			{
+				"action": "loop.transition",
+				"source": "emitted",
+				"schema_version": "1",
+				"graph_id": "fsm-program-loop-contract",
+				"node_id": "program",
+				"phase": "verify",
+				"from_state": "executing",
+				"to_state": "verifying",
+				"correlation_id": "fsm-program:loop-contract",
+				"actor": "ultrathink",
+				"evidence_refs": [],
+				"idempotency_key": "ut6.57e7892d6174173a8eb147f5b8f24ec5ced0c1e822ec34c1",
+				"wall_ts": "2026-12-07T02:15:00.000Z",
+				"seq": 4,
+				"event": "attempt(Verify)",
+				"accepted": true
+			},
+			{
+				"action": "loop.transition",
+				"source": "emitted",
+				"schema_version": "1",
+				"graph_id": "fsm-program-loop-contract",
+				"node_id": "program",
+				"phase": "ship",
+				"from_state": "verifying",
+				"to_state": "completed",
+				"correlation_id": "fsm-program:loop-contract",
+				"actor": "ultrathink",
+				"evidence_refs": [],
+				"idempotency_key": "ut6.2bf8131a7e7889534907570fc43fb8a697a1ad43ad7f15b5",
+				"wall_ts": "2026-12-07T02:15:00.000Z",
+				"seq": 5,
+				"event": "confirmShip",
+				"accepted": true
+			}
+		]
+	},
+	"closeout": {
+		"record": {
+			"project": "claude-ultrathink",
+			"milestone": "FSM Program \u2014 Loop Contract",
+			"treeHash": "310805e3a4539e1d1c7624521cf77c4e3ad48ea7",
+			"ciVerdictHash": "485932af10e21ba546c63ef9098860427645675e50a540e5eb0a086c1cf46788"
+		},
+		"closeoutHash": "ba6c22b5f2f4609b17edcf546fcdfedc73353d65c975b5d768d647eea0823382"
+	},
+	"report": {
+		"train": {
+			"project": "claude-ultrathink",
+			"milestone": "FSM Program \u2014 Loop Contract",
+			"treeHash": "310805e3a4539e1d1c7624521cf77c4e3ad48ea7",
+			"ciVerdictHash": "485932af10e21ba546c63ef9098860427645675e50a540e5eb0a086c1cf46788",
+			"closeoutHash": "ba6c22b5f2f4609b17edcf546fcdfedc73353d65c975b5d768d647eea0823382",
+			"state": "dry-run",
+			"inclusion": "not-cited",
+			"blocked": false
+		}
+	},
+	"trainContext": {
+		"sb6": "Substrate SB-6 (PR #283) shipped the joint anchor machinery: closeout intake in this format with recompute-verified hashes, the joint Merkle construction under this repo's parity-walk convention, and per-project citations served by the train_citation read tool. Its runs carry submitted: false, always.",
+		"dryRun": {
+			"runId": "fsm-loop-contract-dry-run",
+			"jointRoot": "9064ac1fe1490b81fb0d77fc09efc7b3856691d31f5b53735d8d1b1959ab6067",
+			"hourlyRoot": "5f45d38dc4da611035788264aa99eca66ea50424ea4bdf56b09455252b920cbf",
+			"submitted": false,
+			"stored": false,
+			"leafForThisProject": {
+				"hash": "d4cfc7002e591b15bab2622008568cf1833ab36643cb8d6f043345bc4ed75b3e",
+				"basis": "closeout shape"
+			},
+			"note": "The dry run was built over the four programs' closeout shapes before any program had closed. Its claude-ultrathink leaf is a shape, not this closeout: this closeout is not a leaf of that root and no inclusion is claimed for it. The citation state of this closeout is dry-run (not cited), exactly as the report's train section states."
+		},
+		"gate": {
+			"questionId": "sb6-first-train-submit",
+			"issue": "SPE-45268",
+			"state": "unanswered",
+			"default": "Defer",
+			"note": "The first real Solana devnet submit of a train joint root is the owner's authorisation, carried since Prompt 4C's T3 gate and filed as a bus item with its evidence pack by Substrate's SB-10. It has been asked and not answered. Nothing in this program has signed, submitted, or read a key."
+		},
+		"siblingCloseouts": [
+			{
+				"project": "agent-substrate",
+				"closeoutHash": "b292f96132c36102bddb7ee8756cc0cdf10c5b647580fb585fa29fa595b5ba2c",
+				"filed": "its repo, .planning/fsm-loop-contract/phases/SB-10/substrate-closeout.json"
+			},
+			{
+				"project": "agent-swarm",
+				"closeoutHash": "ae17a7593e93d33b5796e40ac6e8b7cd968166856cd338ee2887d8a13fd43d04",
+				"filed": "its repo, .runs/fsm-program/SCORECARD.json (SW-10)"
+			},
+			{
+				"project": "agent-realm",
+				"closeoutHash": null,
+				"filed": "no closeout record found in agent-realm's tree at strike time; its leaf is outstanding"
+			}
+		]
+	},
+	"intake": {
+		"state": "computed-and-filed",
+		"detail": "Filed as contracts/loop-contract/program-closeout.json in this repo and as a comment on SPE-45211. The production intake is operator-run (Substrate train-run.ts intake) and has not been performed."
+	},
+	"digest": "2cd8ebc99055e3c128252f9bfbe2ffe86b493c3b07406da31afaded73de0493b"
+}
