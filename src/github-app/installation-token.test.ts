@@ -6,6 +6,7 @@ import {
 	createAppJwt,
 	InstallationTokenCache,
 	requestInstallationToken,
+	requestRepoInstallationToken,
 	resolveAppConfig,
 } from "./installation-token.ts";
 
@@ -116,5 +117,45 @@ describe("InstallationTokenCache", () => {
 		expect(await cache.get()).toBe("tok-1");
 		now = 550_000;
 		expect(await cache.get()).toBe("tok-2");
+	});
+});
+
+describe("requestRepoInstallationToken", () => {
+	test("resolves the repo installation, then mints against its id", async () => {
+		const urls: string[] = [];
+		const fetchMock = (async (url: string | URL) => {
+			urls.push(String(url));
+			if (String(url).endsWith("/installation")) {
+				return new Response(JSON.stringify({ id: 4242 }), { status: 200 });
+			}
+			return new Response(
+				JSON.stringify({ token: "fixture-token", expires_at: "2030-01-01T00:00:00Z" }),
+				{ status: 201 },
+			);
+		}) as unknown as typeof fetch;
+		const minted = await requestRepoInstallationToken({
+			appId: "123456",
+			privateKeyPem: PRIVATE_PEM,
+			repo: "acme/app",
+			fetch: fetchMock,
+		});
+		expect(minted.token).toBe("fixture-token");
+		expect(urls).toEqual([
+			"https://api.github.com/repos/acme/app/installation",
+			"https://api.github.com/app/installations/4242/access_tokens",
+		]);
+	});
+
+	test("a missing installation fails with the HTTP status, never a token", async () => {
+		const fetchMock = (async () =>
+			new Response("no installation here", { status: 404 })) as unknown as typeof fetch;
+		await expect(
+			requestRepoInstallationToken({
+				appId: "123456",
+				privateKeyPem: PRIVATE_PEM,
+				repo: "acme/app",
+				fetch: fetchMock,
+			}),
+		).rejects.toThrow("installation lookup failed (HTTP 404)");
 	});
 });

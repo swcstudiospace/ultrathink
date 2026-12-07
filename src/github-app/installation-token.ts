@@ -116,6 +116,62 @@ export async function requestInstallationToken(input: {
 	return { token: parsed.token, expiresAt: Date.parse(parsed.expires_at) };
 }
 
+/**
+ * Resolves the App's installation id for one repository
+ * (GET /repos/{owner}/{repo}/installation), so callers that know only the
+ * App identity and the repo - the CI driver above all - need no pre-shared
+ * installation id. Errors carry the HTTP status and a redacted summary.
+ */
+async function resolveRepoInstallationId(input: {
+	appId: string;
+	privateKeyPem: string;
+	/** owner/repo */
+	repo: string;
+	fetch?: Fetch;
+	now?: () => number;
+}): Promise<string> {
+	const jwt = createAppJwt({
+		appId: input.appId,
+		privateKeyPem: input.privateKeyPem,
+		now: input.now,
+	});
+	const doFetch = input.fetch ?? fetch;
+	const response = await doFetch(`https://api.github.com/repos/${input.repo}/installation`, {
+		headers: {
+			authorization: `Bearer ${jwt}`,
+			accept: "application/vnd.github+json",
+			"x-github-api-version": "2022-11-28",
+		},
+	});
+	if (!response.ok) {
+		const body = await response.text().catch(() => "");
+		const line = redactSecrets(body).replace(/\s+/g, " ").trim().slice(0, 200);
+		throw new Error(`installation lookup failed (HTTP ${response.status}): ${line}`);
+	}
+	const parsed = (await response.json()) as { id?: unknown };
+	if (typeof parsed.id !== "number" && typeof parsed.id !== "string") {
+		throw new Error("installation lookup response carried no id");
+	}
+	return String(parsed.id);
+}
+
+/** Mints an installation token for the App's installation on one repository. */
+export async function requestRepoInstallationToken(input: {
+	appId: string;
+	privateKeyPem: string;
+	/** owner/repo */
+	repo: string;
+	fetch?: Fetch;
+	now?: () => number;
+}): Promise<InstallationToken> {
+	const installationId = await resolveRepoInstallationId(input);
+	return requestInstallationToken({
+		config: { appId: input.appId, privateKeyPem: input.privateKeyPem, installationId },
+		fetch: input.fetch,
+		now: input.now,
+	});
+}
+
 /** Caches one installation token and refreshes it a minute before expiry. */
 export class InstallationTokenCache {
 	#current: InstallationToken | undefined;

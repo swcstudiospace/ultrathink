@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
+import { MUSE_BOT_SECRET_ENVS } from "./muse-bot.ts";
 import type { Run } from "./types.ts";
 
 /** Exit code of a child killed at its deadline (the GNU `timeout` convention): a failure, never a clean exit 1. */
@@ -10,8 +11,14 @@ const KILLED_EXIT = 128;
 export const defaultRun: Run = (argv, opts = {}) => {
 	const timeoutMs = opts.timeoutMs ?? 120_000;
 	try {
+		const inherited: Record<string, string> = {};
+		for (const [key, value] of Object.entries(process.env)) {
+			if (value !== undefined) inherited[key] = value;
+		}
+		for (const key of MUSE_BOT_SECRET_ENVS) delete inherited[key];
 		const proc = Bun.spawnSync(argv, {
 			cwd: opts.cwd,
+			...(opts.env ? { env: { ...inherited, ...opts.env } } : { env: inherited }),
 			timeout: timeoutMs,
 			stdin: opts.stdin === undefined ? "ignore" : Buffer.from(opts.stdin),
 			stdout: "pipe",

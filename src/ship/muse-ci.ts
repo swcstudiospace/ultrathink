@@ -4,9 +4,11 @@
  * CI driver for the Muse Code Review gate (ADR-0020). One run reviews a PR with
  * the Muse reviewer, runs the convergence-bounded fix loop (no round cap;
  * owner directive 2026-12-08 - do not reintroduce a cap) when the review does not pass
- * (fixes pushed to the PR head branch, authored as github-actions[bot]),
- * publishes the terminal verdict as the `Ultrathink Muse Review` check run,
- * and hands a passing PR to GitHub auto-merge. The merge itself is GitHub's:
+ * (fixes pushed to the PR head branch; authored as muse-code-review[bot] when
+ * the Bot identity is configured, else github-actions[bot]), publishes the
+ * terminal verdict as the `Ultrathink Muse Review` check run plus the one
+ * living verdict comment, and hands a passing PR to GitHub auto-merge. The
+ * merge itself is GitHub's:
  * from inside a workflow run the PR's own check is still in progress, so the
  * unchanged mergeGate can only be satisfied once the run completes — arming
  * auto-merge is the fail-safe form (a check that later fails simply never
@@ -19,9 +21,23 @@
 import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
 import { createGithub, type Github } from "./github.ts";
 import { mergeGate, reviewPasses } from "./merge.ts";
+import {
+	botRun,
+	mintMuseBotToken,
+	museBotAuthor,
+	MUSE_BOT_SLUG,
+	resolveMuseBotConfig,
+	scrubMuseBotSecrets,
+} from "./muse-bot.ts";
 import { postMuseCheck } from "./muse-check.ts";
-import { fixMuseFindings, runMuseFixLoop, type MuseFixLoopOutcome } from "./muse-fix-loop.ts";
+import {
+	fixMuseFindings,
+	runMuseFixLoop,
+	type MuseFixAuthor,
+	type MuseFixLoopOutcome,
+} from "./muse-fix-loop.ts";
 import { MUSE_REVIEW_TIMEOUT_MS, reviewWithMuse } from "./muse-review.ts";
+import { buildVerdictComment, upsertVerdictComment } from "./muse-verdict-comment.ts";
 import { defaultRun } from "./run.ts";
 import { DEFAULT_SHIP_CONFIG, type ReviewResult, type Run, type ShipConfig } from "./types.ts";
 
@@ -36,10 +52,18 @@ export interface MuseCiInput {
 	config?: ShipConfig;
 	timeoutMs?: number;
 	now?: () => number;
+	/**
+	 * The Muse Code Review App identity (identity cutover): when present, gh
+	 * and git children carry its installation token and fix commits are
+	 * authored as the Bot. Absent, everything runs under the caller's token
+	 * exactly as before.
+	 */
+	bot?: { token: string; author: MuseFixAuthor };
 	/** Test seams; the defaults are the real modules. */
 	github?: Github;
 	review?: (headSha: string) => Promise<ReviewResult>;
 	postCheck?: typeof postMuseCheck;
+	postVerdict?: typeof upsertVerdictComment;
 	/** Arms GitHub auto-merge for the PR; the default shells out to `gh pr merge --auto`. */
 	armAutoMerge?: (input: {
 		prNumber: number;
@@ -96,12 +120,14 @@ function armAutoMergeWithGh(input: {
  * and nothing is armed (REQ-MR-05).
  */
 export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome> {
-	const run = input.run ?? defaultRun;
+	const baseRun = input.run ?? defaultRun;
+	const run = input.bot ? botRun(baseRun, input.bot.token) : baseRun;
 	const config = input.config ?? DEFAULT_SHIP_CONFIG;
 	const timeoutMs = input.timeoutMs ?? MUSE_REVIEW_TIMEOUT_MS;
 	const now = input.now ?? Date.now;
 	const github = input.github ?? createGithub({ cwd: input.cwd, run });
 	const postCheck = input.postCheck ?? postMuseCheck;
+	const postVerdict = input.postVerdict ?? upsertVerdictComment;
 	const arm =
 		input.armAutoMerge ??
 		(({ prNumber, method }: { prNumber: number; method: ShipConfig["mergeMethod"] }) =>
@@ -130,12 +156,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	}
 	let head = status.headSha;
 	const rounds: ReviewResult[] = [];
+	let stopNote: string | undefined;
 	const initial = await review(head);
 	rounds.push(initial);
 
 	// Terminal publication + merge hand-off for the loop's (or the single
 	// review's) final round. Defined once so every path publishes exactly once.
-	const finish = async (latest: ReviewResult): Promise<MuseCiOutcome> => {
+	const finishOutcome = async (latest: ReviewResult): Promise<MuseCiOutcome> => {
 		const finalHead = latest.headSha ?? head;
 		const posted = postCheck({
 			run,
@@ -204,6 +231,31 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		return { status: "blocked", headSha: finalHead, rounds, reason: gate.reason };
 	};
 
+	const finish = async (latest: ReviewResult): Promise<MuseCiOutcome> => {
+		const outcome = await finishOutcome(latest);
+		// The one living verdict comment (owner request, 2026-12-08): posted on
+		// every completed review, updated in place on later rounds. Best effort
+		// only - the check run inside finishOutcome is the gating artifact, so
+		// a comment failure is logged, never allowed to change the outcome.
+		if (rounds.some((round) => round.status === "completed")) {
+			const verdict = postVerdict({
+				run,
+				cwd: input.cwd,
+				repo: input.repo,
+				prNumber: input.prNumber,
+				body: buildVerdictComment({
+					rounds,
+					outcome,
+					...(stopNote ? { stopNote } : {}),
+				}),
+			});
+			if (!verdict.ok) {
+				console.error(`muse-ci: could not post the verdict comment: ${verdict.error}`);
+			}
+		}
+		return outcome;
+	};
+
 	if (initial.status === "completed" && reviewPasses(config, initial)) return finish(initial);
 	if (initial.status !== "completed" || initial.comments.length === 0) return finish(initial);
 	if (!input.headRef) {
@@ -234,8 +286,20 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				headSha,
 				round,
 				timeoutMs,
+				...(input.bot ? { author: input.bot.author } : {}),
 			});
 			if (!fixed.ok || !fixed.committed) return fixed;
+			if (input.bot) {
+				// The checkout persisted the workflow token as an http
+				// extraheader; it would win over the Bot credential helper
+				// botRun installs, so remove it before pushing as the Bot.
+				// Best effort: a checkout without the header has nothing
+				// to remove.
+				run(["git", "config", "--local", "--unset", "http.https://github.com/.extraheader"], {
+					cwd: input.cwd,
+					timeoutMs,
+				});
+			}
 			const push = run(["git", "push", "origin", `HEAD:${headRef}`], {
 				cwd: input.cwd,
 				timeoutMs,
@@ -253,29 +317,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		detail: (result) => result.error,
 	});
 	if (loop.status !== "passed") {
-		// Never a silent stop: the convergence exit is stated plainly on the PR,
-		// alongside the verdict check finish() is about to post.
+		// Never a silent stop: the convergence exit is stated plainly in the
+		// verdict comment finish() is about to post, next to the verdict check.
 		const lastRound = loop.rounds.at(-1) ?? initial;
 		const lastScore =
 			lastRound.score === null || lastRound.score === undefined
 				? "no score"
 				: `${lastRound.score}/5`;
-		const body = [
-			`## Ultrathink Muse Review: ${lastScore} after ${loop.rounds.length} round(s) - fix loop stopped`,
-			"",
-			`The fix loop is convergence-bounded (no round cap): it iterates while a round pushes a fix commit or changes the score, and stops when a round produces neither. It stopped here: ${loop.reason ?? "the fixer had nothing further to apply"}.`,
-			"",
-			"The verdict check on the final head carries the findings. Nothing was merged or armed.",
-		].join("\n");
-		const commented = run(
-			["gh", "pr", "comment", String(input.prNumber), "--repo", input.repo, "--body", body],
-			{ cwd: input.cwd, timeoutMs },
-		);
-		if (commented.exitCode !== 0) {
-			console.error(
-				`muse-ci: could not post the loop summary comment: ${commented.stderr || commented.stdout}`,
-			);
-		}
+		stopNote = `stopped at ${lastScore} after ${loop.rounds.length} round(s). The loop is convergence-bounded (no round cap): it iterates while a round pushes a fix commit or changes the score, and stops when a round produces neither. It stopped here: ${loop.reason ?? "the fixer had nothing further to apply"}. Nothing was merged or armed.`;
 	}
 	return finish(loop.rounds.at(-1) ?? initial);
 }
@@ -300,11 +349,36 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 		return 2;
 	}
 	console.log(`muse-ci: Muse token source: ${source ?? "shared"}`);
+	// Identity cutover: with the Bot's org secrets present, post and push as
+	// muse-code-review[bot]; absent, keep the workflow-token identity. A Bot
+	// that is configured but cannot mint fails closed - posting under the
+	// wrong identity silently is worse than not posting at all.
+	const botConfig = resolveMuseBotConfig(env);
+	let bot: { token: string; author: MuseFixAuthor } | undefined;
+	if (botConfig) {
+		try {
+			const minted = await mintMuseBotToken({ config: botConfig, repo });
+			bot = { token: minted.token, author: museBotAuthor(botConfig.appId) };
+			console.log(`muse-ci: posting identity: ${MUSE_BOT_SLUG}[bot] (app ${botConfig.appId})`);
+		} catch (error) {
+			console.error(
+				`muse-ci: Muse Bot identity is configured but its installation token could not be minted: ${short(error instanceof Error ? error.message : String(error))}; refusing to review`,
+			);
+			return 2;
+		}
+	} else {
+		console.log("muse-ci: posting identity: workflow token (github-actions[bot])");
+	}
+	// The App private key (inline or by path) must never reach model-generated
+	// `muse exec` children via `defaultRun`'s inherited env: minting above
+	// copied what it needs into `botConfig`/`bot`, so scrub the secrets here.
+	scrubMuseBotSecrets(env);
 	const outcome = await runMuseCiReview({
 		cwd: process.cwd(),
 		repo,
 		prNumber,
 		...(headRef ? { headRef } : {}),
+		...(bot ? { bot } : {}),
 	});
 	for (const [index, round] of outcome.rounds.entries()) {
 		const roundScore =
