@@ -154,7 +154,10 @@ const REVIEW_WORKFLOW_NAME = "Muse Review";
 function isGateCheck(o: Record<string, unknown>): boolean {
 	if (str(o.__typename) !== "CheckRun" || str(o.name) !== MUSE_CHECK_NAME) return false;
 	const workflow = str(o.workflowName);
-	return workflow === REVIEW_WORKFLOW_NAME || workflow === undefined;
+	// The API-posted verdict check carries `workflowName: ""`, which `str`
+	// normalizes to undefined; match the empty string explicitly as well so
+	// the exclusion never depends on that coercion.
+	return workflow === REVIEW_WORKFLOW_NAME || workflow === undefined || o.workflowName === "";
 }
 
 export function classifyChecks(rollup: unknown): PrStatus["checks"] {
