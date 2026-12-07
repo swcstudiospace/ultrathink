@@ -164,6 +164,12 @@ type CiWaitResult =
  * green: a "none" rollup is ambiguous (no CI vs checks not yet registered —
  * the gap swarm PR #117 slipped through), so it counts as green only after a
  * sustained 60 s absence, and an UNKNOWN mergeability keeps the wait going.
+ * A head this run's own fix loop pushed gets no absence grace
+ * (`allowNoChecks: false`): checks not having registered yet is the expected
+ * state right after a push, and a push the token could not trigger workflows
+ * for would otherwise read green on absence alone - the substrate #296 shape,
+ * where the pushed head's CI never ran and the merge rode the previous
+ * head's green.
  */
 async function waitForCiGreen(input: {
 	github: Github;
@@ -173,6 +179,8 @@ async function waitForCiGreen(input: {
 	now: () => number;
 	sleepMs: (ms: number) => Promise<void>;
 	initial: PrStatus;
+	/** False for a head this run's fix loop pushed: a "none" rollup never counts as green there. */
+	allowNoChecks?: boolean;
 }): Promise<CiWaitResult> {
 	const deadline = input.now() + input.config.mergeTimeoutMs;
 	let noneSince: number | undefined;
@@ -194,8 +202,10 @@ async function waitForCiGreen(input: {
 		if (current.checks === "passing" && current.mergeable === "MERGEABLE")
 			return { state: "green", noChecks: false };
 		if (current.checks === "none") {
-			if (noneSince === undefined) noneSince = now;
-			if (now - noneSince >= 60_000) return { state: "green", noChecks: true };
+			if (input.allowNoChecks !== false) {
+				if (noneSince === undefined) noneSince = now;
+				if (now - noneSince >= 60_000) return { state: "green", noChecks: true };
+			}
 		} else {
 			noneSince = undefined;
 		}
@@ -252,6 +262,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		};
 	}
 	let head = status.headSha;
+	// The head this run started on. A different final head means the fix loop
+	// pushed during this run, and the merge decision must bind to that head's
+	// own CI - never to this head's green (substrate #296).
+	const startHead = head;
 	const rounds: ReviewResult[] = [];
 	let stopNote: string | undefined;
 	// The Session Lane escalation this run marks on its verdict check, when an
@@ -299,13 +313,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			};
 		}
 		const gate = mergeGate({ config, status: fresh, latest });
+		const pushedThisRun = finalHead !== startHead;
 		const armAndReport = (reason: string): MuseCiOutcome => {
 			const armed = arm({ prNumber: input.prNumber, method: config.mergeMethod });
 			if (!armed.ok) return { status: "failed", headSha: finalHead, rounds, reason: armed.error };
 			if (armed.merged) return { status: "merged", headSha: finalHead, rounds };
 			return { status: "armed", headSha: finalHead, rounds, reason };
 		};
-		if (gate.ok && fresh.checks === "passing")
+		if (gate.ok && fresh.checks === "passing" && !pushedThisRun)
 			return armAndReport("gate passed; GitHub auto-merge armed");
 		// Owner ruling (2026-12-08): the driver itself verifies CI before any
 		// merge. No repo has required checks configured, so GitHub auto-merge
@@ -337,6 +352,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				now,
 				sleepMs,
 				initial: fresh,
+				allowNoChecks: !pushedThisRun,
 			});
 			if (wait.state === "green") {
 				// The wait only polls prStatus (head/state/mergeable/checks),
