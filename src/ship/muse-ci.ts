@@ -37,6 +37,13 @@ import {
 	type MuseFixLoopOutcome,
 } from "./muse-fix-loop.ts";
 import { MUSE_REVIEW_TIMEOUT_MS, reviewWithMuse } from "./muse-review.ts";
+import {
+	buildEscalationTask,
+	buildWorkOrderCheckText,
+	detectCycling,
+	workflowFilesIn,
+	type WorkOrder,
+} from "./muse-work-order.ts";
 import { buildVerdictComment, upsertVerdictComment } from "./muse-verdict-comment.ts";
 import { defaultRun } from "./run.ts";
 import {
@@ -247,6 +254,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	let head = status.headSha;
 	const rounds: ReviewResult[] = [];
 	let stopNote: string | undefined;
+	// The Session Lane escalation this run marks on its verdict check, when an
+	// escalation trigger fires (DESIGN §7.2). The review host turns the mark
+	// into a queued work order; the driver itself never talks to the queue.
+	let workOrder: WorkOrder | undefined;
 	const initial = await review(head);
 	rounds.push(initial);
 
@@ -260,6 +271,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			repo: input.repo,
 			headSha: finalHead,
 			review: latest,
+			...(workOrder ? { workOrderText: buildWorkOrderCheckText(workOrder) } : {}),
 		});
 		if (!posted.ok) {
 			return {
@@ -398,8 +410,74 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		return outcome;
 	};
 
+	// Builds the escalation order for one trigger from the rounds on record.
+	// Marking is best-effort by construction: it only shapes the check text
+	// finish() is about to post, and a malformed order is impossible here -
+	// every field comes from this run's own state.
+	const markEscalation = (input2: {
+		kind: WorkOrder["trigger"]["kind"];
+		reason: string;
+		rounds: ReviewResult[];
+		evidence?: Record<string, unknown>;
+	}): void => {
+		workOrder = {
+			engine: "wonder",
+			repo: input.repo,
+			ref: { kind: "pull_request", number: input.prNumber },
+			head_sha: head,
+			task: buildEscalationTask({
+				repo: input.repo,
+				prNumber: input.prNumber,
+				rounds: input2.rounds,
+				reason: input2.reason,
+				triggerKind: input2.kind,
+			}),
+			trigger: {
+				kind: input2.kind,
+				...(input2.evidence ? { evidence: input2.evidence } : {}),
+			},
+			requester: "system",
+		};
+		stopNote = `${input2.reason} Escalated to the Session Lane (Wonder): a work order is marked on the verdict check for the Muse session queue (trigger: ${input2.kind}).`;
+	};
+
+	// The PR's file list, for the workflow-files pre-check. Fail-open: a
+	// listing failure means no pre-check, and the loop runs exactly as before.
+	const listPrFiles = (): string[] => {
+		try {
+			const listed = run(
+				[
+					"gh",
+					"api",
+					`repos/${input.repo}/pulls/${input.prNumber}/files`,
+					"--paginate",
+					"--jq",
+					".[].filename",
+				],
+				{ cwd: input.cwd, timeoutMs },
+			);
+			if (listed.exitCode !== 0) return [];
+			return listed.stdout
+				.split("\n")
+				.map((line) => line.trim())
+				.filter((line) => line.length > 0);
+		} catch {
+			return [];
+		}
+	};
+
 	if (initial.status === "completed" && reviewPasses(config, initial)) return finish(initial);
-	if (initial.status !== "completed" || initial.comments.length === 0) return finish(initial);
+	if (initial.status !== "completed") return finish(initial);
+	if (initial.comments.length === 0) {
+		// A completed sub-5/5 review with no findings leaves the loop nothing
+		// to iterate on: the convergence stop, reached without a round.
+		markEscalation({
+			kind: "converge_stop",
+			reason: "The review scored below 5/5 and listed no finding the fix loop could apply.",
+			rounds: [initial],
+		});
+		return finish(initial);
+	}
 	if (!input.headRef) {
 		return {
 			status: "failed",
@@ -409,6 +487,21 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		};
 	}
 	const headRef = input.headRef;
+	// HARD RULE (DESIGN §7.2c): a PR touching .github/workflows/* routes to
+	// the session lane from the start. GitHub refuses workflow-file pushes
+	// from the App token, so the fix loop could never land a fix here; it
+	// would spend rounds proving that. The review above still stands as the
+	// verdict - only the fixing changes lanes.
+	const workflowFiles = workflowFilesIn(listPrFiles());
+	if (workflowFiles.length > 0) {
+		markEscalation({
+			kind: "workflow_files",
+			reason: `The PR touches workflow files (${workflowFiles.join(", ")}), which the review App token cannot push fixes to. The fix loop was not entered.`,
+			rounds: [initial],
+			evidence: { files: workflowFiles },
+		});
+		return finish(initial);
+	}
 	const loop: MuseFixLoopOutcome = await runMuseFixLoop({
 		run,
 		cwd: input.cwd,
@@ -467,6 +560,22 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				? "no score"
 				: `${lastRound.score}/5`;
 		stopNote = `stopped at ${lastScore} after ${loop.rounds.length} round(s). The loop is convergence-bounded (no round cap): it iterates while a round pushes a fix commit or changes the score, and stops when a round produces neither. It stopped here: ${loop.reason ?? "the fixer had nothing further to apply"}. Nothing was merged or armed.`;
+		// Every sub-5/5 stop escalates (DESIGN §7.2a/b): cycling when the same
+		// finding survived two or more fix attempts (or the loop's own cycle
+		// detector fired), converge-stop otherwise.
+		const cycling =
+			detectCycling(loop.rounds) ??
+			(loop.reason?.includes("cycling") ? { finding: loop.reason, recurrences: 2 } : undefined);
+		markEscalation({
+			kind: cycling ? "cycling" : "converge_stop",
+			reason: stopNote,
+			rounds: loop.rounds,
+			evidence: {
+				rounds: loop.rounds.length,
+				final_score: lastRound.score ?? null,
+				...(cycling ? { cycling_finding: cycling.finding, recurrences: cycling.recurrences } : {}),
+			},
+		});
 	}
 	return finish(loop.rounds.at(-1) ?? initial);
 }

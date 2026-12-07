@@ -59,6 +59,13 @@ export function postMuseCheck(input: {
 	repo: string;
 	headSha: string;
 	review: Pick<ReviewResult, "score" | "comments">;
+	/**
+	 * Session Lane escalation text (DESIGN §7): when the driver marks a work
+	 * order on this verdict, the text rides in the check output - the surface
+	 * the review host receives as check_run webhooks and turns into the
+	 * queued order. Absent for an ordinary verdict.
+	 */
+	workOrderText?: string;
 	timeoutMs?: number;
 }): { ok: true } | { ok: false; error: string } {
 	const run = input.run ?? defaultRun;
@@ -73,7 +80,11 @@ export function postMuseCheck(input: {
 		head_sha: input.headSha,
 		status: "completed",
 		conclusion,
-		output: { title, summary },
+		output: {
+			title,
+			summary,
+			...(input.workOrderText ? { text: input.workOrderText } : {}),
+		},
 		...(conclusion === "failure" && input.review.comments.length > 0
 			? {
 					actions: [
