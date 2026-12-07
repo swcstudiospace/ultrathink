@@ -83,6 +83,35 @@ export function resolveReviewModels(
 		: { model, fallbackModel: fallback };
 }
 
+/**
+ * Applies a per-request model selection over the server models from `resolveReviewModels`.
+ * A requested primary replaces the server primary and a requested fallback replaces the
+ * server fallback; a fallback equal to the effective primary is dropped. A requested value
+ * outside `REVIEW_MODELS` (after trimming) throws `UnknownReviewModelError` naming the
+ * field, so the request never silently runs on a different model.
+ */
+export function resolveEffectiveReviewModels(
+	server: ResolvedReviewModels,
+	requested?: { model?: string; fallbackModel?: string },
+): ResolvedReviewModels {
+	const requestedModel = (field: "model" | "fallbackModel", raw: string): ReviewModel => {
+		const value = raw.trim();
+		if (!isReviewModel(value)) throw new UnknownReviewModelError(field, value);
+		return value as ReviewModel;
+	};
+	const requestedPrimary = requested?.model;
+	const model =
+		requestedPrimary === undefined ? server.model : requestedModel("model", requestedPrimary);
+	const requestedFallback = requested?.fallbackModel;
+	const fallback =
+		requestedFallback === undefined
+			? server.fallbackModel
+			: requestedModel("fallbackModel", requestedFallback);
+	return fallback === undefined || fallback === model
+		? { model }
+		: { model, fallbackModel: fallback };
+}
+
 export const MUSE_EFFORTS = [
 	"none",
 	"minimal",
