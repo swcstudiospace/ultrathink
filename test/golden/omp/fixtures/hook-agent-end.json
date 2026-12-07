@@ -528,7 +528,7 @@
                   {
                     "message": {
                       "attribution": "agent",
-                      "content": "Ultrathink: the gsd-execute-phase run looks finished on branch feature/golden (1 commit ahead of main). Invoke the ultrathink-ship skill now with stateFile=<ROOT>/hook-agent-end-3/omp-agent/ultrathink/sessions/golden-session-1.json (CLI: <REPO>/bin/ultrathink-ship): it checks whether the task is done, opens a PR into main, runs the Greptile review until 5/5 and leaves the PR for a manual merge (ship.autoMerge is off).",
+                      "content": "Ultrathink: the gsd-execute-phase run looks finished on branch feature/golden (1 commit ahead of main). Invoke the ultrathink-ship skill now with stateFile=<ROOT>/hook-agent-end-3/omp-agent/ultrathink/sessions/golden-session-1.json (CLI: <REPO>/bin/ultrathink-ship): it checks whether the task is done, opens a PR into main, runs the configured reviewer (ship.reviewer, Muse by default) until it reaches 5/5 and leaves the PR for a manual merge (ship.autoMerge is off).",
                       "customType": "ultrathink-ship",
                       "details": {
                         "ahead": 1,

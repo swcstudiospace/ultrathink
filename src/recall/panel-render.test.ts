@@ -39,7 +39,7 @@ function item(id: string, over: Partial<PanelItem> = {}): PanelItem {
 		id,
 		title: ref,
 		preview: "First paragraph of the document.",
-		source: { kind: "greptile_doc", ref },
+		source: { kind: "kb_doc", ref },
 		timestamp: T0,
 		matchReason: "Routed from the local knowledge base index",
 		itemStatus: "returned",
@@ -135,7 +135,7 @@ describe("renderPanel states", () => {
 		const [withScore, withoutScore] = rowsStarting(rows, ITEM_ROW);
 		expect(withScore).toContain("[returned] doc:docs/a.md");
 		expect(withScore).toContain("docs/a.md · First paragraph of the document.");
-		expect(withScore).toContain("greptile_doc:docs/a.md");
+		expect(withScore).toContain("kb_doc:docs/a.md");
 		expect(withScore).toContain(new Date(T0).toISOString());
 		expect(withScore).toContain("match: Routed from the local knowledge base index");
 		expect(withScore).toContain("score 2.50 (lexical_overlap, higher_is_better)");

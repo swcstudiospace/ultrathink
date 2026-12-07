@@ -41,7 +41,7 @@ type PanelExcludedReason =
 	| "trimmed_budget";
 /** Why an expected source has no item. Closed. */
 type PanelMissingReason = "index_empty" | "no_match" | "not_generated" | "source_unavailable";
-type PanelSourceKind = "greptile_doc" | "lesson" | "skill" | "substrate_brief";
+type PanelSourceKind = "kb_doc" | "lesson" | "skill" | "substrate_brief";
 type PanelScoreKind = "lexical_overlap" | "confidence";
 type PanelScoreDirection = "higher_is_better" | "lower_is_better";
 /** The surfaces a panel can belong to. Closed. */
@@ -277,7 +277,7 @@ function docItem(path: string, preview = ""): PanelItem {
 		id: `doc:${path}`,
 		title: sanitizePanelText(path, TITLE_MAX_CHARS),
 		preview: sanitizePanelText(preview, PREVIEW_MAX_CHARS),
-		source: { kind: "greptile_doc", ref: sanitizePanelText(path, REF_MAX_CHARS) },
+		source: { kind: "kb_doc", ref: sanitizePanelText(path, REF_MAX_CHARS) },
 		timestamp: null,
 		matchReason: DOC_MATCH_REASON,
 		itemStatus: "returned",
