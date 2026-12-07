@@ -23,6 +23,11 @@ const REVIEW_MODELS = [
 
 type ReviewModel = (typeof REVIEW_MODELS)[number];
 
+/** Whether `value` is an allowed review model id; the check is exact, so callers trim first. */
+export function isReviewModel(value: unknown): boolean {
+	return typeof value === "string" && (REVIEW_MODELS as readonly string[]).includes(value);
+}
+
 /** A review model env value outside `REVIEW_MODELS`; thrown so an unknown model can never silently run. */
 export class UnknownReviewModelError extends Error {
 	/** Env variable that carried the rejected value. */

@@ -56,6 +56,33 @@ describe("parseRepoConfig", () => {
 		expect(() => parseRepoConfig(JSON.stringify({ testCommand: [] }))).toThrow(RepoConfigError);
 	});
 
+	test("model and fallbackModel select from the server allowlist only", () => {
+		const config = parseRepoConfig(
+			JSON.stringify({ model: " muse-ember-1.0 ", fallbackModel: "muse-spark-1.3" }),
+		);
+		expect(config.model).toBe("muse-ember-1.0");
+		expect(config.fallbackModel).toBe("muse-spark-1.3");
+		expect(() => parseRepoConfig(JSON.stringify({ model: "not-a-model" }))).toThrow("model");
+		expect(() =>
+			parseRepoConfig(JSON.stringify({ model: "muse-ember-1.0", fallbackModel: "nope" })),
+		).toThrow("fallbackModel");
+		const same = parseRepoConfig(
+			JSON.stringify({ model: "muse-ember-1.0", fallbackModel: " muse-ember-1.0 " }),
+		);
+		expect(same.model).toBe("muse-ember-1.0");
+		expect(same.fallbackModel).toBeUndefined();
+		expect("fallbackModel" in same).toBe(false);
+		expect(() => parseRepoConfig(JSON.stringify({ model: 7 }))).toThrow(RepoConfigError);
+		expect(() => parseRepoConfig(JSON.stringify({ fallbackModel: null }))).toThrow(RepoConfigError);
+		const absent = parseRepoConfig(JSON.stringify({}));
+		expect(absent).toEqual(DEFAULT_REPO_CONFIG);
+		expect("model" in absent).toBe(false);
+		expect("fallbackModel" in absent).toBe(false);
+		expect(() => parseRepoConfig(JSON.stringify({ modle: "muse-ember-1.0" }))).toThrow(
+			"unknown key",
+		);
+	});
+
 	test("the effective mode is the lower of server mode and repo ceiling, off when disabled", () => {
 		expect(effectiveMode("merge", { ...DEFAULT_REPO_CONFIG, modeCeiling: "check" })).toBe("check");
 		expect(effectiveMode("shadow", { ...DEFAULT_REPO_CONFIG, modeCeiling: "merge" })).toBe(

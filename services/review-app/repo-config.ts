@@ -6,6 +6,7 @@
  * only lower bounds or opt out: `maxRounds` is capped at the server ceiling and `modeCeiling` can
  * only hold the ladder down, never raise it past the server mode.
  */
+import { isReviewModel } from "../../src/muse/types.ts";
 import { REVIEW_MODES, type ReviewMode } from "./types.ts";
 
 /** Config key for the per-repository review file; always read at the PR base ref, never at head. */
@@ -50,6 +51,14 @@ export interface RepoReviewConfig {
 	maxInvocationsPerDay: number;
 	sensitiveGlobs: string[];
 	modeCeiling?: ReviewMode;
+	/**
+	 * Primary review model id. Model keys select among server-allowed models only and cannot
+	 * introduce a model, so the tighten-only direction is preserved; absent lets server
+	 * resolution decide.
+	 */
+	model?: string;
+	/** Fallback review model id, from the same allowlist; dropped when equal to `model`. */
+	fallbackModel?: string;
 	/** Argv (never a shell string) run in the sandbox after a patch; from the base branch only. */
 	testCommand?: string[];
 	/** Check runs that must be green; from the base branch only. Empty means none required. */
@@ -77,6 +86,8 @@ const REPO_CONFIG_KEYS: Record<string, true> = {
 	maxInvocationsPerDay: true,
 	sensitiveGlobs: true,
 	modeCeiling: true,
+	model: true,
+	fallbackModel: true,
 	testCommand: true,
 	requiredChecks: true,
 };
@@ -164,6 +175,18 @@ export function parseRepoConfig(
 		);
 	}
 	if (
+		record.model !== undefined &&
+		(typeof record.model !== "string" || !isReviewModel(record.model.trim()))
+	) {
+		throw new RepoConfigError("repo review config model must be an allowed review model");
+	}
+	if (
+		record.fallbackModel !== undefined &&
+		(typeof record.fallbackModel !== "string" || !isReviewModel(record.fallbackModel.trim()))
+	) {
+		throw new RepoConfigError("repo review config fallbackModel must be an allowed review model");
+	}
+	if (
 		record.testCommand !== undefined &&
 		(!Array.isArray(record.testCommand) ||
 			record.testCommand.length === 0 ||
@@ -184,6 +207,9 @@ export function parseRepoConfig(
 			`repo review config requiredChecks must be at most ${MAX_REQUIRED_CHECKS} non-empty strings`,
 		);
 	}
+	const model = record.model === undefined ? undefined : (record.model as string).trim();
+	const fallbackModel =
+		record.fallbackModel === undefined ? undefined : (record.fallbackModel as string).trim();
 	const parsed: RepoReviewConfig = {
 		enabled: record.enabled ?? DEFAULT_REPO_CONFIG.enabled,
 		maxRounds: record.maxRounds ?? DEFAULT_REPO_CONFIG.maxRounds,
@@ -198,6 +224,8 @@ export function parseRepoConfig(
 			? { testCommand: [...(record.testCommand as string[])] }
 			: {}),
 		...(record.modeCeiling !== undefined ? { modeCeiling: record.modeCeiling as ReviewMode } : {}),
+		...(model !== undefined ? { model } : {}),
+		...(fallbackModel !== undefined && fallbackModel !== model ? { fallbackModel } : {}),
 	};
 	assertRepoBudgetsTighten(parsed, ceilings);
 	return parsed;
