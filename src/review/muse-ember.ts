@@ -412,8 +412,8 @@ export function emberReviewNonce(): string {
  * Shared transport: fence the diff, call the completer, parse strictly with the caller's parser.
  * Only a transport failure retries (bounded: 1 initial + transportRetries attempts); an empty or
  * oversize diff and a rejected reply are deterministic and throw at once. When a fallback completer
- * is configured it runs — with its own retry budget and its own model label, so `output.model` is
- * honest — only after the primary's transport retries are exhausted; a rejected primary reply
+ * is configured, it runs only after the primary's transport retries are exhausted, with its own
+ * retry budget and its own model label so `output.model` stays honest; a rejected primary reply
  * (parse failure, headSha mismatch) never triggers it.
  */
 async function runEmberCall<T>(
