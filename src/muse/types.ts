@@ -12,7 +12,7 @@ export const REVIEW_MODEL_DEFAULT = "muse-wonder-1.0";
 export const REVIEW_MODEL_FALLBACK = "muse-spark-1.3-contributor";
 
 /** Allowlist of Muse model ids a review run may select; anything else fails closed in `resolveReviewModels`. */
-export const REVIEW_MODELS = [
+const REVIEW_MODELS = [
 	"muse-wonder-1.0",
 	"muse-wonder-full-1.0",
 	"muse-ember-1.0",
@@ -21,7 +21,7 @@ export const REVIEW_MODELS = [
 	"muse-spark-1.2",
 ] as const;
 
-export type ReviewModel = (typeof REVIEW_MODELS)[number];
+type ReviewModel = (typeof REVIEW_MODELS)[number];
 
 /** A review model env value outside `REVIEW_MODELS`; thrown so an unknown model can never silently run. */
 export class UnknownReviewModelError extends Error {
