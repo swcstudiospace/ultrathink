@@ -260,3 +260,5 @@ origin/feat/muse-code-review-gate.
 - Next: Wave 2 (SPE-46089 router core, SPE-46090 backup provider). Wave 3
   note: repo auto-merge must be enabled per repo for the armed path, and a
   real proof PR through the loop is W3.1's job.
+
+- Tracking-helper note (2026-12-08): the Linear MCP save_issue tool rejects a "status" argument ("Unrecognized key"); the working key is "state" (e.g. {"id": "SPE-46086", "state": "Done"}). SPE-46086/46087/46088 were set Done this way and verified via get_issue.
