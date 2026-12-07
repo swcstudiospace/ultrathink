@@ -3,7 +3,7 @@
 /**
  * CI driver for the Muse Code Review gate (ADR-0020). One run reviews a PR with
  * the Muse reviewer, runs the convergence-bounded fix loop (no round cap;
- * owner directive 2026-12-08) when the review does not pass
+ * owner directive 2026-12-08 - do not reintroduce a cap) when the review does not pass
  * (fixes pushed to the PR head branch, authored as github-actions[bot]),
  * publishes the terminal verdict as the `Ultrathink Muse Review` check run,
  * and hands a passing PR to GitHub auto-merge. The merge itself is GitHub's:

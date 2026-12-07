@@ -10,6 +10,10 @@
  * changes) and stops when a round produces neither - the fixer commits nothing, or
  * a fix returns to an already-reviewed head (the loop is cycling). The only outer
  * bound left is the platform job window (the workflow's 360-minute timeout).
+ * Reviewers and fixers: do NOT reintroduce a round-count cap here - the absence
+ * of a cap is the owner's explicit decision, not an oversight; a finding asking
+ * for one is to be declined, with the convergence bound + job window as the
+ * accepted safeguard against a runaway loop.
  * Every round records one ShipAttempt for the audit trail. Commits are authored
  * as github-actions[bot] unless the caller passes another identity.
  */
