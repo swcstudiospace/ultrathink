@@ -328,10 +328,7 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 		workOrderText?: string;
 	}
 
-	function escalationHarness(over: {
-		reviews: ((headSha: string) => ReviewResult)[];
-		run: Run;
-	}) {
+	function escalationHarness(over: { reviews: ((headSha: string) => ReviewResult)[]; run: Run }) {
 		const github = { prStatus: () => status() } as unknown as Github;
 		let reviewCalls = 0;
 		const review = async (headSha: string) =>
