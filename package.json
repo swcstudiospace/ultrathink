@@ -42,6 +42,7 @@
 		"test": "sh scripts/run-tests.sh",
 		"gen:guard-catalogue": "bun run scripts/gen-guard-catalogue.ts",
 		"gen:loop-contract": "bun run scripts/gen-loop-contract.ts",
+		"gen:program-closeout": "bun run scripts/gen-program-closeout.ts",
 		"gen:conformance-corpus": "bun run scripts/gen-conformance-corpus.ts",
 		"check:loop-contract": "bun run scripts/check-loop-contract.ts",
 		"check": "bunx --package typescript@5.9.3 tsc --noEmit",
