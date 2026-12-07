@@ -24,9 +24,9 @@ Notion mirror: https://app.notion.com/p/42fbc1a0c7ae8147a73af2137152ed2b
 | Wave | Linear | Status |
 | --- | --- | --- |
 | W0 Stabilise + tracking recovery | SPE-46085 | done (incl. W0.5 realm registration, Ove's ruling 2026-12-07) |
-| W1a CI fix-loop wiring (review→fix→re-review→5/5 auto-merge) | SPE-46086 | in progress |
-| W1b Fix with Muse surface | SPE-46087 | in progress |
-| W1c Decoupled auth (App installation tokens + per-user Muse OAuth store) | SPE-46088 | in progress |
+| W1a CI fix-loop wiring (review→fix→re-review→5/5 auto-merge) | SPE-46086 | done |
+| W1b Fix with Muse surface | SPE-46087 | done |
+| W1c Decoupled auth (App installation tokens + per-user Muse OAuth store) | SPE-46088 | done |
 | W2a Model router core (Pro/Default/Budget, confidence-keyed) | SPE-46089 | pending |
 | W2b Backup provider (Muse app subscription as Pro source) | SPE-46090 | pending |
 | W3 Rollout ×4 repos + Ultrathink proof | SPE-46091 | pending |

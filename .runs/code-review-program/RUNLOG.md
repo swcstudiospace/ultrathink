@@ -197,3 +197,66 @@ while the drift stands, so merges wait on the answer.
 - The branch's test state is now at the recorded baseline (54 pristine
   failures, environment-sensitive) plus the 1 parked characterization item.
   CI-green merges are unblocked. Wave 0 is closed; Wave 1 begins.
+
+## W1 — CI loop, Fix with Muse, decoupled auth (SPE-46086/46087/46088) — DONE 2026-12-08
+
+Commits: b183c3c1 (W1a), f7b03e60 (W1b), 2ee52a29 (W1c), pushed to
+origin/feat/muse-code-review-gate.
+
+- W1a: DEFAULT_SHIP_CONFIG.reviewer flipped greptile -> muse (ADR-0020;
+  greptile stays legacy/fallback). New CI driver src/ship/muse-ci.ts
+  composes reviewWithMuse + runMuseFixLoop + postMuseCheck + mergeGate:
+  review, fix rounds push HEAD:<headRef> after each committed fix (the
+  workflow token's pushes do not retrigger workflows, so the loop is
+  in-process), the verdict check run is posted BEFORE any merge step, and an
+  unpostable verdict = failed with nothing armed (REQ-MR-05). Merge is via
+  GitHub auto-merge ARMING (gh pr merge --auto), not an immediate merge:
+  from inside the workflow the PR's own check is in-progress, so the gate's
+  checks classification can only pass once the run completes; when the only
+  gate failure is "CI checks pending" and the review side passed (5/5, no
+  comments, head matches, OPEN, not CONFLICTING, no failing checks), the
+  driver arms auto-merge and GitHub holds the merge fail-safely. Outcomes:
+  merged | armed | blocked | failed; exit 0 only on merged/armed.
+  muse-review.yml rewritten around the driver: pull_request
+  [opened/synchronize/reopened] + workflow_dispatch {pr_number, head_ref},
+  per-PR concurrency with cancel-in-progress, permissions contents: write /
+  checks: write / pull-requests: write, checkout at the head SHA with
+  persist-credentials, timeout 120 min, pinned+sha256-verified Muse binary
+  install unchanged.
+- W1b: postMuseCheck now attaches the "Fix with Muse" check-run action
+  (identifier fix-with-muse) when the verdict fails with comments, and is
+  wired into the local CLI review step too (checkPost result, failure
+  reported never swallowed). Webhook routing: check_run requested_action
+  with that identifier triggers; a /fix-with-Muse PR comment from an
+  OWNER/MEMBER/COLLABORATOR triggers; all other requested actions and
+  unauthorized comments are ignored. extractReviewTarget now also reads
+  check_run payloads and issue_comment PR numbers and carries headRef;
+  buildWorkflowDispatch inputs aligned to the real workflow inputs
+  {pr_number, head_ref}. Manifest: + actions: write (dispatch duty) and
+  events + check_run, issue_comment — the one deliberate extension of
+  ADR-0020's least-privilege set, needed for the App to dispatch at all.
+  Caught by tests mid-wave: FIX_COMMENT_COMMAND had a case slip
+  ("/fix-with-muse" vs "/fix-with-Muse") — the literal is now pinned by a
+  dedicated test.
+- W1c: src/github-app/installation-token.ts (App JWT RS256 via node:crypto,
+  installation token exchange with redacted errors, expiry cache),
+  oauth-store.ts (per-user Muse OAuth file store, dir 0700 / files 0600,
+  keyed by GitHub login; resolve order user -> shared; adoptAuthorMuseToken
+  seam), server.ts (transport-free webhook handler + createGithubDispatch +
+  Bun.serve host; refuses to start unconfigured). The CI driver adopts the
+  PR author's enrolled token when no shared secret exists and fails closed
+  (exit 2) when neither exists — the missing-token-on-PRs fix. No token ever
+  travels in workflow_dispatch inputs (visible in the Actions UI).
+  NOT done, honestly: live App enrolment (creating the App, storing its key
+  on a host, installing it on the repos) is Ove's org-owner action; the code
+  lands complete and tested, the host stays unconfigured until then.
+- Verification receipts: tsc --noEmit exit 0; biome check exit 0; knip
+  (bun run deadcode) exit 0; grep-gate exit 0. Tests: src/ship +
+  src/github-app 568 pass / 0 fail; services 2790 pass / 0 fail;
+  src+scripts+deploy+plugins+adapters+contracts 7707 tests with exactly the
+  5 recorded baseline failures (omp S9 status x3 — reproduce on pristine;
+  session-lifecycle characterization x1 — parked phase-loop item; tokenOpt
+  5000 ms timeout flake x1). No new failures.
+- Next: Wave 2 (SPE-46089 router core, SPE-46090 backup provider). Wave 3
+  note: repo auto-merge must be enabled per repo for the armed path, and a
+  real proof PR through the loop is W3.1's job.
