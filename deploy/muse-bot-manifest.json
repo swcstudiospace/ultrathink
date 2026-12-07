@@ -1,0 +1,29 @@
+{
+	"name": "Muse",
+	"url": "https://github.com/swcstudiospace",
+	"description": "Muse Bot - Muse Code Actions: automated review and fixes; complex work escalates to a Muse session.",
+	"hook_attributes": {
+		"url": "https://review.swcstudio.space/github/webhook",
+		"active": true
+	},
+	"redirect_url": "https://review.swcstudio.space/github/manifest/callback",
+	"setup_url": "https://review.swcstudio.space/github/setup",
+	"public": true,
+	"request_oauth_on_install": false,
+	"setup_on_update": true,
+	"default_permissions": {
+		"actions": "write",
+		"checks": "write",
+		"contents": "write",
+		"issues": "write",
+		"metadata": "read",
+		"pull_requests": "write"
+	},
+	"default_events": [
+		"pull_request",
+		"pull_request_review",
+		"check_suite",
+		"check_run",
+		"issue_comment"
+	]
+}

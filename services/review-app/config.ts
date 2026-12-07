@@ -24,12 +24,18 @@ const DEFAULT_PORT = 8796;
 const DEFAULT_PUBLIC_ORIGIN = "https://review.swcstudio.space";
 const DEFAULT_STATE_DIR = "/var/lib/ultrathink-review";
 const DEFAULT_MANIFEST_PATH = "deploy/github-app-manifest.json";
+const DEFAULT_MUSE_BOT_MANIFEST_PATH = "deploy/muse-bot-manifest.json";
 const DEFAULT_APP_OWNER = "swcstudiospace";
 
 /** File names the manifest conversion writes into the state dir; a restart loads them from here. */
 export const APP_CREDENTIALS_FILE = "github-app.json";
 export const APP_PRIVATE_KEY_FILE = "github-app.pem";
 export const APP_WEBHOOK_SECRET_FILE = "github-app-webhook-secret";
+
+/** File names the Muse Bot manifest conversion writes into the same state dir (never loaded by this service). */
+export const MUSE_BOT_APP_CREDENTIALS_FILE = "muse-bot-app.json";
+export const MUSE_BOT_APP_PRIVATE_KEY_FILE = "muse-bot-app.pem";
+export const MUSE_BOT_APP_WEBHOOK_SECRET_FILE = "muse-bot-app-webhook-secret";
 
 export class ReviewConfigError extends Error {
 	constructor(message: string) {
@@ -47,6 +53,8 @@ export interface ReviewAppConfig {
 	stateDir: string;
 	dbPath: string;
 	manifestPath: string;
+	/** The second manifest profile: the Muse Bot app, registered through the same flow. */
+	museBotManifestPath: string;
 	/** Unix socket the review worker serves bundles on (Phase 170 protocol). */
 	workerSocketPath: string;
 	appOwner: string;
@@ -259,6 +267,8 @@ export function loadReviewConfig(env: Env = process.env): ReviewAppConfig {
 	const stateDir = trimmed(env, "ULTRATHINK_REVIEW_STATE_DIR") ?? DEFAULT_STATE_DIR;
 	const dbPath = trimmed(env, "ULTRATHINK_REVIEW_DB_PATH") ?? join(stateDir, "review.sqlite");
 	const manifestPath = trimmed(env, "ULTRATHINK_REVIEW_MANIFEST_PATH") ?? DEFAULT_MANIFEST_PATH;
+	const museBotManifestPath =
+		trimmed(env, "ULTRATHINK_REVIEW_MUSE_BOT_MANIFEST_PATH") ?? DEFAULT_MUSE_BOT_MANIFEST_PATH;
 	const appOwner = trimmed(env, "GITHUB_APP_OWNER") ?? DEFAULT_APP_OWNER;
 	const ownerKindRaw = trimmed(env, "GITHUB_APP_OWNER_KIND")?.toLowerCase();
 	if (ownerKindRaw !== undefined && ownerKindRaw !== "org" && ownerKindRaw !== "user") {
@@ -293,6 +303,7 @@ export function loadReviewConfig(env: Env = process.env): ReviewAppConfig {
 		stateDir,
 		dbPath,
 		manifestPath,
+		museBotManifestPath,
 		workerSocketPath:
 			trimmed(env, "ULTRATHINK_REVIEW_WORKER_SOCKET") ?? "/run/ultrathink-review/worker.sock",
 		appOwner,
