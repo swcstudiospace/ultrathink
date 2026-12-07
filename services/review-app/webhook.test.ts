@@ -196,3 +196,154 @@ describe("handleWebhook", () => {
 		}
 	});
 });
+
+describe("check_run requested_action fix_with_claude", () => {
+	function seedScoredJob(store: ReviewStore): string {
+		seedInstallation(store);
+		const { jobId } = store.enqueueJob(
+			{
+				installationId: 7,
+				repoId: 42,
+				repoFullName: "swcstudiospace/ultrathink",
+				prNumber: 9,
+				headSha: "abc1234",
+				baseSha: "def4567",
+			},
+			900,
+			"test",
+		);
+		store.completeReviewJob(jobId, {
+			score: 3,
+			checkRunId: 9001,
+			reviewId: 77,
+			now: 950,
+			eventDetail: "score 3.00",
+		});
+		return jobId;
+	}
+
+	function fixPayload(opts: {
+		jobId: string;
+		appId?: number;
+		identifier?: string;
+		headSha?: string;
+		externalId?: string;
+	}): string {
+		const headSha = opts.headSha ?? "abc1234";
+		return JSON.stringify({
+			action: "requested_action",
+			requested_action: { identifier: opts.identifier ?? "fix_with_claude" },
+			installation: { id: 7 },
+			repository: { id: 42, full_name: "swcstudiospace/ultrathink" },
+			check_run: {
+				id: 9001,
+				head_sha: headSha,
+				external_id: opts.externalId ?? `job:${opts.jobId}`,
+				app: { id: opts.appId ?? 12345 },
+				pull_requests: [
+					{
+						number: 9,
+						head: { sha: headSha, repo: { full_name: "swcstudiospace/ultrathink" } },
+						base: { sha: "def4567", repo: { full_name: "swcstudiospace/ultrathink" } },
+					},
+				],
+			},
+		});
+	}
+
+	test("our button enqueues exactly one fix round; duplicate and repeat clicks enqueue none", async () => {
+		const { store, config } = fixture();
+		try {
+			const jobId = seedScoredJob(store);
+			const fixConfig = { ...config, mode: "fix" as const };
+			const first = await handleWebhook(
+				request(fixPayload({ jobId }), { event: "check_run", delivery: "d-fix-1" }),
+				{ config: fixConfig, store, now: () => 1000 },
+			);
+			expect(first.status).toBe(202);
+			const body = (await first.json()) as { status: string; jobId?: string };
+			expect(body.jobId).toBeDefined();
+			expect(body.jobId).not.toBe(jobId);
+			expect(store.getDelivery("d-fix-1")?.status).toBe("queued");
+			const jobs = store.listJobsForPr(42, 9);
+			expect(jobs).toHaveLength(2);
+			expect(store.getJob(body.jobId as string)).toMatchObject({
+				state: "queued",
+				headSha: "abc1234",
+				round: 1,
+			});
+			expect(store.getJob(jobId)?.state).toBe("superseded");
+			expect(store.listJobEvents(body.jobId as string).map((e) => e.kind)).toContain(
+				"fix.requested",
+			);
+			const duplicate = await handleWebhook(
+				request(fixPayload({ jobId }), { event: "check_run", delivery: "d-fix-1" }),
+				{ config: fixConfig, store, now: () => 1001 },
+			);
+			expect(duplicate.status).toBe(200);
+			expect(store.listJobsForPr(42, 9)).toHaveLength(2);
+			const repeat = await handleWebhook(
+				request(fixPayload({ jobId }), { event: "check_run", delivery: "d-fix-2" }),
+				{ config: fixConfig, store, now: () => 1002 },
+			);
+			expect(repeat.status).toBe(202);
+			expect(store.getDelivery("d-fix-2")?.status).toBe("ignored_job_state");
+			expect(store.listJobsForPr(42, 9)).toHaveLength(2);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a foreign app id and an unknown identifier are ignored and change nothing", async () => {
+		const { store, config } = fixture();
+		try {
+			const jobId = seedScoredJob(store);
+			const fixConfig = { ...config, mode: "fix" as const };
+			const foreign = await handleWebhook(
+				request(fixPayload({ jobId, appId: 999 }), { event: "check_run", delivery: "d-foreign" }),
+				{ config: fixConfig, store, now: () => 1000 },
+			);
+			expect(foreign.status).toBe(202);
+			expect(store.getDelivery("d-foreign")?.status).toBe("ignored_foreign_app");
+			const unknown = await handleWebhook(
+				request(fixPayload({ jobId, identifier: "merge_now" }), {
+					event: "check_run",
+					delivery: "d-unknown",
+				}),
+				{ config: fixConfig, store, now: () => 1001 },
+			);
+			expect(unknown.status).toBe(202);
+			expect(store.getDelivery("d-unknown")?.status).toBe("ignored_unknown_action");
+			expect(store.listJobsForPr(42, 9)).toHaveLength(1);
+			expect(store.getJob(jobId)?.state).toBe("gate_ready");
+		} finally {
+			store.close();
+		}
+	});
+
+	test("outside fix/merge mode and without a stored job the click is ignored", async () => {
+		const { store, config } = fixture();
+		try {
+			const jobId = seedScoredJob(store);
+			const shadow = await handleWebhook(
+				request(fixPayload({ jobId }), { event: "check_run", delivery: "d-mode" }),
+				{ config, store, now: () => 1000 },
+			);
+			expect(shadow.status).toBe(202);
+			expect(store.getDelivery("d-mode")?.status).toBe("ignored_mode");
+			const missing = await handleWebhook(
+				request(fixPayload({ jobId, headSha: "deadbeef", externalId: "job:missing" }), {
+					event: "check_run",
+					delivery: "d-missing",
+				}),
+				{ config: { ...config, mode: "fix" as const }, store, now: () => 1001 },
+			);
+			expect(missing.status).toBe(202);
+			expect(store.getDelivery("d-missing")?.status).toBe("ignored_unknown_job");
+			expect(store.listJobsForPr(42, 9)).toHaveLength(1);
+			expect(store.getJob(jobId)?.state).toBe("gate_ready");
+		} finally {
+			store.close();
+		}
+	});
+});

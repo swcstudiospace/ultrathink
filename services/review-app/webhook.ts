@@ -13,6 +13,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { ReviewAppConfig } from "./config.ts";
 import { jsonResponse } from "./http.ts";
 import type { NewReviewJob, ReviewStore } from "./store.ts";
+import { FIX_WITH_CLAUDE_ACTION_ID, type ReviewJob } from "./types.ts";
 
 /** Events the manifest subscribes to (plus `ping`, which GitHub sends on hook creation). */
 const SUPPORTED_EVENTS: Record<string, true> = {
@@ -161,6 +162,100 @@ function derivePullRequestJob(
 	};
 }
 
+/** The first PR GitHub links to a check run, when the payload names one. */
+function checkRunPullRequest(
+	checkRun: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+	const pullRequests = checkRun.pull_requests;
+	if (!Array.isArray(pullRequests)) return undefined;
+	return asRecord(pullRequests[0]);
+}
+
+/**
+ * Locates the stored job a check run belongs to: the publisher's `external_id = job:<id>`
+ * first (validated against `check_run.head_sha`), then the PR's jobs for that head.
+ */
+function locateCheckRunJob(
+	store: ReviewStore,
+	payload: Record<string, unknown>,
+	checkRun: Record<string, unknown>,
+): ReviewJob | undefined {
+	const headSha = asText(checkRun.head_sha);
+	if (headSha === undefined) return undefined;
+	const externalId = asText(checkRun.external_id);
+	if (externalId?.startsWith("job:")) {
+		const byId = store.getJob(externalId.slice("job:".length));
+		if (byId && byId.headSha === headSha) return byId;
+	}
+	const repository = asRecord(payload.repository);
+	const repoId = repository ? asId(repository.id) : undefined;
+	const pullRequest = checkRunPullRequest(checkRun);
+	const prNumber = pullRequest ? asId(pullRequest.number) : undefined;
+	if (repoId === undefined || prNumber === undefined) return undefined;
+	const checkRunId = asId(checkRun.id);
+	const byHead = store
+		.listJobsForPr(repoId, prNumber)
+		.filter((candidate) => candidate.headSha === headSha);
+	return (
+		byHead.find((candidate) => checkRunId !== undefined && candidate.checkRunId === checkRunId) ??
+		byHead.at(-1)
+	);
+}
+
+/**
+ * The fix job a `check_run` `requested_action` click starts, or the reason it starts none.
+ * Only our own App's Fix with Muse action in `fix`/`merge` mode may enqueue, and only for a
+ * scored sub-5/5 job resting at `gate_ready`: the next round for the same head supersedes it,
+ * so a second click (or a click landing mid-round) finds no `gate_ready` job and is ignored.
+ */
+function deriveRequestedFixJob(
+	store: ReviewStore,
+	payload: Record<string, unknown>,
+	installationId: number | undefined,
+	appId: number | undefined,
+	config: ReviewAppConfig,
+): { job?: NewReviewJob; status: string } {
+	if (appId === undefined || config.appId === undefined || appId !== config.appId) {
+		return { status: "ignored_foreign_app" };
+	}
+	const requested = asRecord(payload.requested_action);
+	const identifier = requested ? asText(requested.identifier) : undefined;
+	if (identifier !== FIX_WITH_CLAUDE_ACTION_ID) return { status: "ignored_unknown_action" };
+	if (config.mode !== "fix" && config.mode !== "merge") return { status: "ignored_mode" };
+	const checkRun = asRecord(payload.check_run);
+	if (!checkRun) return { status: "ignored_unknown_job" };
+	const located = locateCheckRunJob(store, payload, checkRun);
+	if (!located) return { status: "ignored_unknown_job" };
+	if (installationId !== undefined && located.installationId !== installationId) {
+		return { status: "ignored_unknown_job" };
+	}
+	const installation = store.getInstallation(located.installationId);
+	if (!installation || installation.status !== "active") {
+		return { status: "ignored_inactive_installation" };
+	}
+	const pullRequest = checkRunPullRequest(checkRun);
+	const head = pullRequest ? asRecord(pullRequest.head) : undefined;
+	const headRepo = head ? asRecord(head.repo) : undefined;
+	const headRepoName = headRepo ? asText(headRepo.full_name) : undefined;
+	if (headRepoName !== undefined && headRepoName !== located.repoFullName) {
+		return { status: "ignored_fork" };
+	}
+	if (located.state !== "gate_ready") return { status: "ignored_job_state" };
+	if (located.score === null || located.score >= 5) return { status: "ignored_not_fixable" };
+	return {
+		status: "queued",
+		job: {
+			installationId: located.installationId,
+			repoId: located.repoId,
+			repoFullName: located.repoFullName,
+			prNumber: located.prNumber,
+			headSha: located.headSha,
+			...(located.baseSha ? { baseSha: located.baseSha } : {}),
+			round: located.round + 1,
+		},
+	};
+}
+
 export interface WebhookDeps {
 	config: ReviewAppConfig;
 	store: ReviewStore;
@@ -215,6 +310,7 @@ export async function handleWebhook(req: Request, deps: WebhookDeps): Promise<Re
 
 	let status = "recorded";
 	let job: NewReviewJob | undefined;
+	let fixRequested = false;
 	try {
 		if (!SUPPORTED_EVENTS[event]) {
 			status = "ignored_unsupported";
@@ -230,7 +326,12 @@ export async function handleWebhook(req: Request, deps: WebhookDeps): Promise<Re
 			const checkRun = asRecord(payload.check_run);
 			const app = checkRun ? asRecord(checkRun.app) : undefined;
 			const appId = app ? asId(app.id) : undefined;
-			if (appId !== undefined && appId === config.appId && action !== "rerequested") {
+			if (action === "requested_action") {
+				const derived = deriveRequestedFixJob(store, payload, installationId, appId, config);
+				status = derived.status;
+				job = derived.job;
+				fixRequested = derived.job !== undefined;
+			} else if (appId !== undefined && appId === config.appId && action !== "rerequested") {
 				status = "ignored_self";
 			}
 		} else if (event === "check_suite" && action === "completed") {
@@ -250,6 +351,14 @@ export async function handleWebhook(req: Request, deps: WebhookDeps): Promise<Re
 			...(job ? { job } : {}),
 		});
 		if (recorded.duplicate) return jsonResponse({ status: "duplicate" }, 200);
+		if (fixRequested && recorded.jobId && job) {
+			store.appendJobEvent(
+				recorded.jobId,
+				"fix.requested",
+				`check_run requested_action ${FIX_WITH_CLAUDE_ACTION_ID} head ${job.headSha}`,
+				now,
+			);
+		}
 		return jsonResponse(
 			{ status: "accepted", ...(recorded.jobId ? { jobId: recorded.jobId } : {}) },
 			202,

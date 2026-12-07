@@ -17,6 +17,7 @@ import {
 } from "./publish.ts";
 import type { TokenBroker } from "./app-auth.ts";
 import type { CheckRunRecord, GitHubClient } from "./github-client.ts";
+import type { ReviewPipelineOutcome } from "./review-pipeline.ts";
 import type { ReviewJob } from "./types.ts";
 
 const DIFF = [
@@ -245,5 +246,137 @@ describe("phase 181 fast-track", () => {
 		});
 		expect(toCheckRunOutput(blocking, { advisory: true }).conclusion).toBe("action_required");
 		expect(toCheckRunOutput(blocking, { advisory: false }).conclusion).toBe("action_required");
+	});
+});
+
+describe("fix with Muse check action", () => {
+	const ACTION = [
+		{
+			label: "Fix with Muse",
+			identifier: "fix_with_claude",
+			description: "Run one bounded fix round and re-review",
+		},
+	];
+
+	function fiveResult(): ConfidenceScoreResult {
+		return computeConfidenceScore({
+			identity: {
+				headSha: "abc1234",
+				baseSha: "def4567",
+				diffHash: "a".repeat(64),
+				currentHeadSha: "abc1234",
+				computedDiffHash: "a".repeat(64),
+			},
+			claimedScore: 5,
+			modelConfidence: 0.9,
+			model: "muse-spark-1.3-contributor",
+			findings: [],
+			coverage: {
+				filesInDiff: 1,
+				filesReviewed: 1,
+				diffBytes: 100,
+				llmSkipped: false,
+				gauntletDegraded: false,
+			},
+			deterministicGates: [{ name: "check", ran: true, passed: true }],
+			ledger: [],
+		});
+	}
+
+	test("offered for a sub-5/5 same-repo result in fix or merge mode", () => {
+		expect(
+			toCheckRunOutput(scoredResult(), { advisory: false, mode: "fix", fork: false }).actions,
+		).toEqual(ACTION);
+		expect(
+			toCheckRunOutput(scoredResult(), { advisory: false, mode: "merge", fork: false }).actions,
+		).toEqual(ACTION);
+	});
+
+	test("never offered when advisory, at 5/5, in off/check/shadow, fork, or a fact is unknown", () => {
+		const subFive = scoredResult();
+		expect(subFive.score).toBeLessThan(5);
+		expect(
+			toCheckRunOutput(subFive, { advisory: true, mode: "fix", fork: false }).actions,
+		).toBeUndefined();
+		const five = fiveResult();
+		expect(five.score).toBe(5);
+		expect(
+			toCheckRunOutput(five, { advisory: false, mode: "fix", fork: false }).actions,
+		).toBeUndefined();
+		for (const mode of ["off", "check", "shadow"] as const) {
+			expect(
+				toCheckRunOutput(subFive, { advisory: false, mode, fork: false }).actions,
+			).toBeUndefined();
+		}
+		expect(
+			toCheckRunOutput(subFive, { advisory: false, mode: "fix", fork: true }).actions,
+		).toBeUndefined();
+		expect(toCheckRunOutput(subFive, { advisory: false, mode: "fix" }).actions).toBeUndefined();
+		expect(toCheckRunOutput(subFive, { advisory: false, fork: false }).actions).toBeUndefined();
+		expect(toCheckRunOutput(subFive, { advisory: false }).actions).toBeUndefined();
+	});
+
+	test("publishScored sends the action on the completing update only when permitted", async () => {
+		const updates: { actions?: unknown }[] = [];
+		const record: CheckRunRecord = {
+			id: 55,
+			name: "Ultrathink / Confidence Score",
+			status: "completed",
+			conclusion: "failure",
+			headSha: "abc1234",
+			externalId: "job:job-1",
+			appId: 12345,
+		};
+		const github = {
+			async listCheckRuns() {
+				return [record];
+			},
+			async updateCheckRun(_repo: string, _id: number, input: { actions?: unknown }) {
+				updates.push(input);
+				return record;
+			},
+			async createCheckRun() {
+				return record;
+			},
+			async listReviewThreads() {
+				return [];
+			},
+			async listPullRequestReviews() {
+				return [];
+			},
+			async createPullRequestReview() {
+				return { id: 77, commitId: "abc1234", body: "", userLogin: "app", state: "COMMENTED" };
+			},
+		} as unknown as GitHubClient;
+		const broker: TokenBroker = {
+			async mint() {
+				return { token: "tok", expiresAt: Date.now() + 3_600_000, permissions: {} };
+			},
+		};
+		const job = {
+			id: "job-1",
+			installationId: 7,
+			repoId: 42,
+			repoFullName: "o/r",
+			prNumber: 9,
+			headSha: "abc1234",
+		} as ReviewJob;
+		const outcome = {
+			status: "scored",
+			result: scoredResult(),
+			gauntlet: { findings: [] },
+		} as unknown as Extract<ReviewPipelineOutcome, { status: "scored" }>;
+		const permitted = createPublisher({
+			broker,
+			github,
+			appId: 12345,
+			advisory: false,
+			mode: "fix",
+		});
+		await permitted.publishScored({ job, outcome, diff: DIFF, checkRunId: 55, fork: false });
+		expect(updates.at(-1)?.actions).toEqual(ACTION);
+		const advisory = createPublisher({ broker, github, appId: 12345 });
+		await advisory.publishScored({ job, outcome, diff: DIFF, checkRunId: 55, fork: false });
+		expect("actions" in (updates.at(-1) ?? {})).toBe(false);
 	});
 });

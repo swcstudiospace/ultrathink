@@ -22,19 +22,27 @@ import type { TokenBroker } from "./app-auth.ts";
 import {
 	GitHubApiError,
 	type CheckAnnotation,
+	type CheckRunAction,
 	type CheckRunOutput,
 	type CheckRunRecord,
 	type GitHubClient,
 	type ReviewCommentInput,
 } from "./github-client.ts";
 import type { ReviewPipelineOutcome } from "./review-pipeline.ts";
-import type { ReviewJob } from "./types.ts";
+import { FIX_WITH_CLAUDE_ACTION_ID, type ReviewJob, type ReviewMode } from "./types.ts";
 
 /** Marker on the one summary review per round; retries find their own review by it. */
 const SUMMARY_MARKER = "<!-- ultrathink:confidence-score -->";
 const FINDING_MARKER = /<!-- ultrathink:finding:([0-9a-f]{64}) -->/;
 const GITHUB_TEXT_LIMIT = 65_535;
 const ANNOTATIONS_PER_REQUEST = 50;
+
+/** The one-click fix action offered on a completed scored check when a fix round may run. */
+const FIX_WITH_CLAUDE_ACTION: CheckRunAction = {
+	label: "Fix with Muse",
+	identifier: FIX_WITH_CLAUDE_ACTION_ID,
+	description: "Run one bounded fix round and re-review",
+};
 
 function truncateText(text: string, limit = GITHUB_TEXT_LIMIT): string {
 	if (text.length <= limit) return text;
@@ -54,11 +62,16 @@ export function demotionNotice(result: ConfidenceScoreResult): string | undefine
 	return `Demotion: ACTIVE - ${demotion.reason}`;
 }
 
-/** Check output for one scored result. Advisory mode never emits success/failure conclusions. */
+/**
+ * Check output for one scored result. Advisory mode never emits success/failure conclusions.
+ * The Fix with Muse action rides along only when a fix round may actually run: a sub-5/5
+ * score in `fix`/`merge` mode, non-advisory, on a same-repo PR (unknown mode or fork identity
+ * fails closed - no button is offered).
+ */
 export function toCheckRunOutput(
 	result: ConfidenceScoreResult,
-	opts: { advisory: boolean },
-): { title: string; conclusion: string; output: CheckRunOutput } {
+	opts: { advisory: boolean; mode?: ReviewMode; fork?: boolean },
+): { title: string; conclusion: string; output: CheckRunOutput; actions?: CheckRunAction[] } {
 	const annotations: CheckAnnotation[] = result.deducting.map((finding) => {
 		const line = result.shame.lines.find((candidate) => candidate.id === finding.stableKey);
 		const arithmetic = line
@@ -87,6 +100,12 @@ export function toCheckRunOutput(
 			: result.blockingQuestions.length > 0
 				? "action_required"
 				: "failure";
+	const fixPermitted =
+		!opts.advisory &&
+		(opts.mode === "fix" || opts.mode === "merge") &&
+		opts.fork === false &&
+		!result.isFive &&
+		result.score < 5;
 	return {
 		title: `Confidence Score: ${result.score.toFixed(2)}/5`,
 		conclusion,
@@ -99,6 +118,7 @@ export function toCheckRunOutput(
 			),
 			annotations,
 		},
+		...(fixPermitted ? { actions: [{ ...FIX_WITH_CLAUDE_ACTION }] } : {}),
 	};
 }
 
@@ -232,6 +252,8 @@ export interface PublisherDeps {
 	appId?: number;
 	/** Advisory conclusions stay `neutral`; false emits truthful success/failure (merge mode). */
 	advisory?: boolean;
+	/** Deployment mode; only `fix`/`merge` may offer the Fix with Muse check action. */
+	mode?: ReviewMode;
 }
 
 export interface Publisher {
@@ -248,6 +270,8 @@ export interface Publisher {
 		outcome: Extract<ReviewPipelineOutcome, { status: "scored" }>;
 		diff: string;
 		checkRunId?: number;
+		/** Head/base repo identity from the live PR; absent or true suppresses the fix action. */
+		fork?: boolean;
 	}): Promise<{ checkRunId: number; reviewId?: number }>;
 }
 
@@ -302,6 +326,7 @@ export function createPublisher(deps: PublisherDeps): Publisher {
 		checkRunId: number | undefined,
 		conclusion: string,
 		output: CheckRunOutput,
+		actions?: readonly CheckRunAction[],
 	): Promise<number> {
 		const annotations = output.annotations ?? [];
 		const firstBatch = annotations.slice(0, ANNOTATIONS_PER_REQUEST);
@@ -320,6 +345,7 @@ export function createPublisher(deps: PublisherDeps): Publisher {
 						externalId: `job:${job.id}`,
 						conclusion,
 						output: { ...output, annotations: firstBatch },
+						...(actions !== undefined ? { actions: [...actions] } : {}),
 					},
 					token,
 				);
@@ -331,7 +357,12 @@ export function createPublisher(deps: PublisherDeps): Publisher {
 			await deps.github.updateCheckRun(
 				job.repoFullName,
 				id as number,
-				{ status: "completed", conclusion, output: { ...output, annotations: firstBatch } },
+				{
+					status: "completed",
+					conclusion,
+					output: { ...output, annotations: firstBatch },
+					...(actions !== undefined ? { actions: [...actions] } : {}),
+				},
 				token,
 			);
 		}
@@ -366,16 +397,21 @@ export function createPublisher(deps: PublisherDeps): Publisher {
 			});
 		},
 
-		async publishScored({ job, outcome, diff, checkRunId }) {
+		async publishScored({ job, outcome, diff, checkRunId, fork }) {
 			const token = await publisherToken(job);
 			const { result } = outcome;
-			const check = toCheckRunOutput(result, { advisory: deps.advisory ?? true });
+			const check = toCheckRunOutput(result, {
+				advisory: deps.advisory ?? true,
+				...(deps.mode !== undefined ? { mode: deps.mode } : {}),
+				...(fork !== undefined ? { fork } : {}),
+			});
 			const completedCheckRunId = await completeCheck(
 				job,
 				token,
 				checkRunId,
 				check.conclusion,
 				check.output,
+				check.actions,
 			);
 
 			// Thread reconciliation against the previous round's own threads.

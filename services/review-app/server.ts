@@ -182,6 +182,7 @@ if (import.meta.main) {
 				broker,
 				github,
 				advisory: false,
+				mode: config.mode,
 				...(config.appId !== undefined ? { appId: config.appId } : {}),
 			}),
 		});
