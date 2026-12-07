@@ -385,6 +385,15 @@ curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' http://kb.swcstudio.sp
 # Registration is closed at the edge
 curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://kb.swcstudio.space/api/auth/register -H 'content-type: application/json' -d '{}'
 # expect 403
+# Case variants stay closed: upstream routing is case-insensitive, so this
+# reaches the same handler unless the case-insensitive regex catches it first
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://kb.swcstudio.space/api/auth/Register -H 'content-type: application/json' -d '{}'
+# expect 403; a 400 means the request fell through to the API and registration is open
+# Login throttle probe, case variant: run it last, it spends your own login
+# budget for up to a minute. Auth zone (10r/m burst 5) must cut in.
+for i in $(seq 1 20); do curl -sS -o /dev/null -w '%{http_code} ' -X POST https://kb.swcstudio.space/api/auth/Login -H 'content-type: application/json' -d '{"email":"nobody@example.invalid","password":"wrong"}'; done; echo
+# expect a short run of 400 (bad credentials) followed by 429; twenty 400s mean
+# the request took the general /api/ limit and the auth throttle is bypassed
 # API routing reaches the API, not the web tier (404 before any import is fine; 502/503 is not)
 curl -sS -o /dev/null -w '%{http_code}\n' https://kb.swcstudio.space/api/v1/wiki/swcstudiospace/ultrathink/catalog
 # API reference and health stay off the public site
