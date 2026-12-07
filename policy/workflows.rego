@@ -14,9 +14,6 @@ allowed_write_grants := {
 	{"file": ".github/workflows/muse-review.yml", "job": "muse-review", "scope": "contents", "reason": "push Muse fix-loop commits to the PR branch"},
 	{"file": ".github/workflows/muse-review.yml", "job": "muse-review", "scope": "checks", "reason": "post the Ultrathink Muse Review verdict check run"},
 	{"file": ".github/workflows/muse-review.yml", "job": "muse-review", "scope": "pull-requests", "reason": "arm GitHub auto-merge on a passing review gate"},
-	{"file": ".github/workflows/muse-review-caller.example.yml", "job": "muse-review", "scope": "contents", "reason": "push Muse fix-loop commits to the PR branch"},
-	{"file": ".github/workflows/muse-review-caller.example.yml", "job": "muse-review", "scope": "checks", "reason": "post the Ultrathink Muse Review verdict check run"},
-	{"file": ".github/workflows/muse-review-caller.example.yml", "job": "muse-review", "scope": "pull-requests", "reason": "arm GitHub auto-merge on a passing review gate"},
 }
 
 # W-R1: every `uses` ref is pinned to a full 40-hex commit SHA. Local ./ refs are rejected.
