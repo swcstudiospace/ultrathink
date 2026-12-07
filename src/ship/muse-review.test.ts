@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { MUSE_OAUTH_TOKEN_ENV } from "../muse/complete.ts";
 import { claudeReviewPrompt, MAX_DIFF_BYTES } from "./claude-review.ts";
 import {
+	MUSE_REVIEW_MAX_MODEL_STEPS,
 	MUSE_REVIEW_MODEL,
 	reviewWithMuse,
 	usesLocalReviewer,
@@ -110,11 +111,13 @@ describe("reviewWithMuse", () => {
 			"muse",
 			"exec",
 			"--json",
+			"--preset",
+			"empty",
 			"--disable-shell",
 			"--disable-write",
 			"--disable-web-tools",
 			"--max-model-steps",
-			"1",
+			String(MUSE_REVIEW_MAX_MODEL_STEPS),
 			"--model",
 			MUSE_REVIEW_MODEL,
 			"--reasoning-effort",
@@ -251,7 +254,13 @@ describe("reviewWithMuse", () => {
 		for (const flag of ["--disable-shell", "--disable-write", "--disable-web-tools"]) {
 			expect(argv).toContain(flag);
 		}
-		expect(argv).toEqual(expect.arrayContaining(["--max-model-steps", "1", "ULTRATHINK_CHILD=1"]));
+		expect(argv).toEqual(
+			expect.arrayContaining([
+				"--max-model-steps",
+				String(MUSE_REVIEW_MAX_MODEL_STEPS),
+				"ULTRATHINK_CHILD=1",
+			]),
+		);
 	});
 
 	test("each call fences the diff with a fresh nonce and cleans up the prompt file", async () => {
@@ -307,6 +316,19 @@ describe("reviewWithMuse", () => {
 		expect(argv.join(" ")).not.toContain(TEST_OAUTH_TOKEN);
 		expect(calls[3]?.prompt ?? "").not.toContain(explicit);
 	});
+	test("a long child stderr keeps its fatal tail, not the warning preamble", async () => {
+		// The CLI opens stderr with workspace warnings and ends with the fatal
+		// reason; a head-sliced error reads as a trust failure and hides the cause.
+		const preamble =
+			"muse: workspace root: /repo (cwd default) muse: warning: rules file at /repo/AGENTS.md exists, but the workspace is untrusted, so it is skipped for this session; restart with --trust-workspace to load project rules";
+		const fatal = "run ended with Failed: model did not reach a terminal state within 1 step(s)";
+		const { run } = fakeRun({ exitCode: 1, stdout: "", stderr: `${preamble} ${fatal}` });
+		const result = await reviewWithMuse({ ...input, run });
+		expect(result).toMatchObject({ status: "failed", score: null });
+		expect(result.error).toContain(fatal);
+		expect(result.error?.length).toBeLessThanOrEqual(200);
+	});
+
 	test("a token echoed in child stderr is redacted from the failure", async () => {
 		const liveToken = "muse-oauth-live-CANARY7441-xyz987";
 		const { run } = fakeRun({ exitCode: 1, stdout: "", stderr: `auth rejected for ${liveToken}` });

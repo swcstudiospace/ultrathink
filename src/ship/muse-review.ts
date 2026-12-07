@@ -26,15 +26,32 @@ import { GREPTILE_MAX_SCORE, type ReviewResult, type Run, type ShipConfig } from
 /** Fixed model for the review child; the user's `muse.model` is for planning, not for this gate. */
 export const MUSE_REVIEW_MODEL = ROUTE_DEFAULT_MODELS.muse;
 
+/**
+ * Model-step budget for the review child. With `--preset empty` and tools disabled
+ * a step is a pure generation turn, so this is only headroom for a stray extra turn
+ * before the verdict. Without the preset, large diffs died deterministically: the
+ * CLI's agent runtime spent every step exploring the repo (read tasks) and never
+ * emitted the verdict — "model did not reach a terminal state within 1 step(s)"
+ * at any small budget (reproduced on substrate PR #296's 72 KB diff, 2026-12-08;
+ * the same prompt completes at 1 step with the empty preset).
+ */
+export const MUSE_REVIEW_MAX_MODEL_STEPS = 3;
+
 /** A diff review can take minutes; the merge wait budget (`waitMs`) is for polling, not for this call. */
 export const MUSE_REVIEW_TIMEOUT_MS = 600_000;
 
-/** One line of a failure message, secrets redacted, at most 200 chars. */
+/**
+ * One line of a failure message, secrets redacted, at most 200 chars. Keeps the
+ * TAIL: the muse CLI prints its fatal reason last ("run ended with Failed: ..."),
+ * after ~190 chars of workspace warnings that otherwise eat the whole budget and
+ * misread as the cause (the 2026-12-08 "workspace untrusted" misdiagnosis).
+ */
 function shortError(text: string, ...exactSecrets: string[]): string {
 	const line = redactSecrets(text, ...exactSecrets)
 		.replace(/\s+/g, " ")
 		.trim();
-	return line.slice(0, 200) || "unknown error";
+	if (!line) return "unknown error";
+	return line.length <= 200 ? line : `…${line.slice(-199)}`;
 }
 
 /**
@@ -100,8 +117,11 @@ export async function reviewWithMuse(input: {
 	if (diffBytes > MAX_DIFF_BYTES) {
 		return failed(`diff is ${diffBytes} bytes, over ${MAX_DIFF_BYTES}`);
 	}
-	// Isolated child: tools off and one model step, so the review is a plain completion. ULTRATHINK_CHILD marks
-	// it so hooks do not recurse. `muse exec` reads the prompt from a file (no stdin prompt), hence the temp dir.
+	// Isolated child: `--preset empty` plus tools off makes the review a plain
+	// completion over the fenced diff — without the preset the CLI's agent runtime
+	// explores the workspace with read tasks and a large diff never reaches a
+	// verdict inside the step budget. ULTRATHINK_CHILD marks it so hooks do not
+	// recurse. `muse exec` reads the prompt from a file (no stdin prompt), hence the temp dir.
 	const nonce = randomBytes(16).toString("hex");
 	const dir = mkdtempSync(join(tmpdir(), "ultrathink-muse-review-"));
 	const promptFile = join(dir, "prompt.txt");
@@ -126,11 +146,13 @@ export async function reviewWithMuse(input: {
 				"muse",
 				"exec",
 				"--json",
+				"--preset",
+				"empty",
 				"--disable-shell",
 				"--disable-write",
 				"--disable-web-tools",
 				"--max-model-steps",
-				"1",
+				String(MUSE_REVIEW_MAX_MODEL_STEPS),
 				"--model",
 				MUSE_REVIEW_MODEL,
 				"--reasoning-effort",
