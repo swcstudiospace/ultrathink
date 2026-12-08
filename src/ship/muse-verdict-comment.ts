@@ -53,7 +53,7 @@ function ledgerFindingLine(finding: Finding): string {
 		? ` · \`${finding.location.path}${finding.location.lineStart ? `:${finding.location.lineStart}` : ""}\``
 		: "";
 	const disputed = finding.disposition.status === "disputed" ? " (disputed)" : "";
-	return `- **[${finding.id}]** ${finding.severity} · ${finding.kind}${where} — ${finding.title}${disputed}`;
+	return `- **[${finding.id}]** ${finding.severity} · ${finding.kind}${where} - ${finding.title}${disputed}`;
 }
 
 /** The shadow-score line: the driver-computed score and the counts it came from, caps disclosed. */
@@ -65,7 +65,7 @@ function driverScoreLine(driverScore: DriverScore): string {
 		`${driverScore.openNits} nit`,
 	].join(", ");
 	const caps = driverScore.caps.length > 0 ? ` Caps applied: ${driverScore.caps.join("; ")}.` : "";
-	return `**Driver score (rubric ${driverScore.rubricVersion}, shadow):** ${driverScore.score}/${GREPTILE_MAX_SCORE} — computed from open findings (${counts}).${caps} The incumbent score above decides merging until Phase 7 enforcement.`;
+	return `**Driver score (rubric ${driverScore.rubricVersion}, shadow):** ${driverScore.score}/${GREPTILE_MAX_SCORE} - computed from open findings (${counts}).${caps} The incumbent score above decides merging until Phase 7 enforcement.`;
 }
 
 /**
