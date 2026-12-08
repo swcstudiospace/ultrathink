@@ -161,5 +161,13 @@ describe("kb pack header (contract twin of services/review-app/kb-packs.ts)", ()
 		});
 		const forged: Run = () => ({ exitCode: 0, stdout: `${forgedLine}\n`, stderr: "" });
 		expect(readKbPackHeader({ run: forged, cwd: "/x", repo: "acme/app", prNumber: 7 })).toBeUndefined();
+		// A forged pack header posted by a different bot/app is ignored.
+		const otherBotLine = JSON.stringify({
+			body: `<!-- muse:kb-pack:v1 -->\n${KB_PACK_VECTOR_BLOCK}`,
+			login: "some-other-bot[bot]",
+			type: "Bot",
+		});
+		const otherBot: Run = () => ({ exitCode: 0, stdout: `${otherBotLine}\n`, stderr: "" });
+		expect(readKbPackHeader({ run: otherBot, cwd: "/x", repo: "acme/app", prNumber: 7 })).toBeUndefined();
 	});
 });

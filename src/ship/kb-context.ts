@@ -341,11 +341,12 @@ export function readKbPackHeader(input: {
 		return undefined;
 	}
 	if (found.exitCode !== 0) return undefined;
-	// Trust only Bot-authored pack comments: anyone who can comment on the
-	// PR (e.g. the PR author) could otherwise forge a pack header whose
-	// as_of/coverage/part strings are rendered verbatim into the verdict
-	// comment and stamp findings kbPackPresent. Fail open: no Bot comment
-	// with a well-formed header for this PR means "no pack on record".
+	// Trust only pack comments authored by the review app (muse-review[bot]):
+	// anyone who can comment on the PR (e.g. the PR author, or any other
+	// bot/app) could otherwise forge a pack header whose as_of/coverage/part
+	// strings are rendered verbatim into the verdict comment and stamp
+	// findings kbPackPresent. Fail open: no review-app comment with a
+	// well-formed header for this PR means "no pack on record".
 	for (const line of found.stdout.split("\n")) {
 		const trimmed = line.trim();
 		if (trimmed.length === 0) continue;
@@ -356,7 +357,7 @@ export function readKbPackHeader(input: {
 			continue;
 		}
 		if (!isRecord(entry) || typeof entry.body !== "string") continue;
-		if (entry.type !== "Bot") continue;
+		if (entry.type !== "Bot" || entry.login !== "muse-review[bot]") continue;
 		const header = parseKbPackHeader(entry.body);
 		if (!header || header.repo !== input.repo || header.pr !== input.prNumber) continue;
 		return header;
