@@ -59,6 +59,8 @@ import { MUSE_VERDICT_CHECK_NAME } from "./work-orders.ts";
 
 /** The App that posts the verdict check; the twin of the constant in work-orders.ts. */
 const MUSE_BOT_APP_SLUG = "muse-code-review";
+/** The Bot's issue-comment login (`muse-code-review[bot]`); only its comments are trusted. */
+const MUSE_BOT_LOGIN = `${MUSE_BOT_APP_SLUG}[bot]`;
 
 /** Marker framing - contract twins of `src/ship/kb-context.ts`; both sides pin the same vectors in tests. */
 const KB_REQUEST_MARKER_PREFIX = "<!-- muse:kb-request:v1 ";
@@ -814,7 +816,9 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 			};
 			const body = renderPack(request, header, frame, parts, conventions);
 			const comments = await deps.github.listIssueComments(request.repo, request.ref.number, token);
-			const existing = comments.find((comment) => comment.body.includes(KB_PACK_MARKER));
+			const existing = comments.find(
+				(comment) => comment.authorLogin === MUSE_BOT_LOGIN && comment.body.includes(KB_PACK_MARKER),
+			);
 			if (existing) {
 				await deps.github.updateIssueComment(request.repo, existing.id, body, token);
 				return { ok: true, ref: `comment ${existing.id}` };
@@ -860,8 +864,8 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 				token,
 			);
 			const verdict = comments.find(
-			(comment) => comment.authorType === "Bot" && comment.body.includes(VERDICT_MARKER),
-		);
+				(comment) => comment.authorLogin === MUSE_BOT_LOGIN && comment.body.includes(VERDICT_MARKER),
+			);
 			if (!verdict) {
 				return { ok: false, error: "verdict comment not posted yet; retrying on backoff" };
 			}
