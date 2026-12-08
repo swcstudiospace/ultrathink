@@ -132,7 +132,10 @@ function harness(
 	} = {},
 ): Harness {
 	const substrateCalls: Harness["substrateCalls"] = [];
-	const comments = new Map<number, { id: number; body: string }[]>();
+	const comments = new Map<
+		number,
+		{ id: number; body: string; authorLogin: string; authorType?: string }[]
+	>();
 	comments.set(
 		7,
 		(options.seedComments ?? []).map((comment) => ({
@@ -202,7 +205,10 @@ function harness(
 		createIssueComment: async (_repo: string, issue: number, body: string) => {
 			const id = nextCommentId++;
 			createdComments.push({ issue, body });
-			comments.set(issue, [...(comments.get(issue) ?? []), { id, body }]);
+			comments.set(issue, [
+				...(comments.get(issue) ?? []),
+				{ id, body, authorLogin: "muse-code-review[bot]", authorType: "Bot" },
+			]);
 			return { id, url: `https://example.test/comment/${id}` };
 		},
 		updateIssueComment: async (_repo: string, commentId: number, body: string) => {
