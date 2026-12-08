@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	buildKbPackHeaderBlock,
 	buildKbRequestMarker,
+	countKbOmittedFiles,
 	countKbParts,
 	deriveKbParts,
 	parseKbPackHeader,
@@ -112,6 +113,15 @@ describe("deriveKbParts", () => {
 		expect(countKbParts(files)).toBe(16);
 		const big = parts.find((p) => p.part === "big/part");
 		expect(big?.files).toHaveLength(25);
+		expect(countKbOmittedFiles(files)).toBe(5);
+	});
+
+	test("omitted_files round-trips through the request marker", () => {
+		const request: KbContextRequest = {
+			...KB_REQUEST_VECTOR_REQUEST,
+			omitted_files: 5,
+		};
+		expect(parseKbRequestMarker(buildKbRequestMarker(request))).toEqual(request);
 	});
 });
 

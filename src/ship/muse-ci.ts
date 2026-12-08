@@ -35,6 +35,7 @@ import {
 import { createGithub, type Github } from "./github.ts";
 import {
 	buildKbRequestMarker,
+	countKbOmittedFiles,
 	countKbParts,
 	deriveKbParts,
 	readKbPackHeader,
@@ -455,6 +456,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const kbParts = deriveKbParts(kbFiles);
 		kbRequestedParts = kbParts.map((entry) => entry.part);
 		const totalKbParts = countKbParts(kbFiles);
+		const omittedFiles = countKbOmittedFiles(kbFiles);
 		const kbRequest: KbContextRequest | undefined =
 			kbParts.length > 0
 				? {
@@ -465,6 +467,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						...(totalKbParts > kbParts.length
 							? { omitted_parts: totalKbParts - kbParts.length }
 							: {}),
+						...(omittedFiles > 0 ? { omitted_files: omittedFiles } : {}),
 					}
 				: undefined;
 		const posted = postCheck({

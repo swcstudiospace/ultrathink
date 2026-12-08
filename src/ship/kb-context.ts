@@ -67,6 +67,8 @@ export interface KbContextRequest {
 	parts: KbPartRequest[];
 	/** Parts dropped by the cap in deriveKbParts, when any were. */
 	omitted_parts?: number;
+	/** Files dropped by the per-part cap within retained parts, when any were. */
+	omitted_files?: number;
 }
 
 /** Marker framing: one HTML comment, prefix + JSON + ` -->`. */
@@ -141,6 +143,11 @@ export function parseKbRequestMarker(text: string): KbContextRequest | undefined
 		parsed.omitted_parts > 0
 			? { omitted_parts: parsed.omitted_parts }
 			: {}),
+		...(typeof parsed.omitted_files === "number" &&
+		Number.isInteger(parsed.omitted_files) &&
+		parsed.omitted_files > 0
+			? { omitted_files: parsed.omitted_files }
+			: {}),
 	};
 }
 
@@ -167,6 +174,14 @@ function partOf(file: string): string | undefined {
 }
 
 export function deriveKbParts(files: readonly string[]): KbPartRequest[] {
+	const parts = sortedKbPartFiles(files);
+	return parts.slice(0, KB_MAX_PARTS).map((entry) => ({
+		part: entry.part,
+		files: entry.files.slice(0, KB_MAX_FILES_PER_PART),
+	}));
+}
+
+function sortedKbPartFiles(files: readonly string[]): KbPartRequest[] {
 	const byPart = new Map<string, string[]>();
 	for (const file of files) {
 		const part = partOf(file);
@@ -175,13 +190,17 @@ export function deriveKbParts(files: readonly string[]): KbPartRequest[] {
 		list.push(file);
 		byPart.set(part, list);
 	}
-	const parts = [...byPart.entries()]
+	return [...byPart.entries()]
 		.map(([part, list]) => ({ part, files: [...new Set(list)].sort() }))
 		.sort((a, b) => b.files.length - a.files.length || a.part.localeCompare(b.part));
-	return parts.slice(0, KB_MAX_PARTS).map((entry) => ({
-		part: entry.part,
-		files: entry.files.slice(0, KB_MAX_FILES_PER_PART),
-	}));
+}
+
+/** Files deriveKbParts dropped by the per-part cap within retained parts, for the request's omitted_files record. */
+export function countKbOmittedFiles(files: readonly string[]): number {
+	const parts = sortedKbPartFiles(files).slice(0, KB_MAX_PARTS);
+	let omitted = 0;
+	for (const entry of parts) omitted += Math.max(0, entry.files.length - KB_MAX_FILES_PER_PART);
+	return omitted;
 }
 
 /** Parts deriveKbParts dropped by the cap, for the request's omitted_parts record. */
