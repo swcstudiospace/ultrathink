@@ -190,6 +190,7 @@ export function parseKbRequestMarker(text: string): KbContextRequest | undefined
 		if (typeof raw.part !== "string" || raw.part.length === 0) return undefined;
 		if (
 			!Array.isArray(raw.files) ||
+			raw.files.length === 0 ||
 			raw.files.some((f) => typeof f !== "string" || f.length === 0)
 		) {
 			return undefined;
@@ -256,9 +257,17 @@ export function parseLedgerFindings(body: string): LedgerFindingLite[] | undefin
 		if (
 			typeof raw.id !== "string" ||
 			typeof raw.title !== "string" ||
-			typeof raw.severity !== "string" ||
 			typeof raw.kind !== "string" ||
+			raw.kind.length === 0 ||
 			typeof raw.provenance !== "string"
+		) {
+			return undefined;
+		}
+		if (
+			raw.severity !== "blocker" &&
+			raw.severity !== "major" &&
+			raw.severity !== "minor" &&
+			raw.severity !== "nit"
 		) {
 			return undefined;
 		}
@@ -399,7 +408,9 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 			privateKeyPem: readFileSync(deps.config.museBot.privateKeyPath, "utf8"),
 			now: now(),
 		});
-		const [owner, repo] = repoFullName.split("/");
+		const segments = repoFullName.split("/");
+		if (segments.length !== 2 || !segments[0] || !segments[1]) return undefined;
+		const [owner, repo] = segments;
 		const response = await fetchImpl(
 			`${API_BASE_URL}/repos/${encodeURIComponent(owner ?? "")}/${encodeURIComponent(repo ?? "")}/installation`,
 			{
@@ -679,6 +690,15 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 		return { part: part.part, status, sources: part.sourcesAnswered };
 	}
 
+	/** Escapes request-controlled text for the trusted pack comment: no new sections, code-span breakouts, or comment markers. */
+	function escapePackInline(value: string): string {
+		return value
+			.replace(/\s+/g, " ")
+			.replace(/`/g, "'")
+			.replace(/<!--/g, "<​!--")
+			.replace(/--!?>/g, (end) => `${end.slice(0, -1)}​>`);
+	}
+
 	/** Renders the one living pack comment: header block first, then the human-readable pack. */
 	function renderPack(
 		request: KbContextRequest,
@@ -722,9 +742,9 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 		for (const part of parts) {
 			lines.push(
 				"",
-				`### ${part.part}`,
+				`### ${escapePackInline(part.part)}`,
 				"",
-				`Files: ${part.files.map((f) => `\`${f}\``).join(", ")}`,
+				`Files: ${part.files.map((f) => `\`${escapePackInline(f)}\``).join(", ")}`,
 			);
 			const coverage = coverageOf(part);
 			lines.push(
@@ -896,7 +916,8 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 			let written = 0;
 			for (const finding of findings) {
 				if (emitted.has(finding.id)) continue;
-				const ttlDays = WRITEBACK_TTL_DAYS[finding.severity] ?? 30;
+				const ttlDays = WRITEBACK_TTL_DAYS[finding.severity];
+			if (ttlDays === undefined) continue;
 				await emitEvent({
 					summary: `review finding ${finding.id} (${finding.severity}, ${finding.kind}) on ${candidate.repo} PR #${candidate.prNumber}: ${boundText(finding.title, 160)}`,
 					repo: candidate.repo,
@@ -966,7 +987,14 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 			if (text !== undefined) {
 				const request = parseKbRequestMarker(text);
 				// A marker naming another repo than the delivery's is not ours to serve.
-				if (request && request.repo === repoFullName) {
+				if (
+				request &&
+				request.repo === repoFullName &&
+				prNumber !== undefined &&
+				headSha !== undefined &&
+				request.ref.number === prNumber &&
+				request.head_sha.toLowerCase() === headSha.toLowerCase()
+			) {
 					candidates.push({
 						kind: "pack",
 						dedupeKey: `${request.repo}#${request.ref.number}@${request.head_sha}:kb-pack`,

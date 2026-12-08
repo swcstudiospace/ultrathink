@@ -129,6 +129,7 @@ export function parseKbRequestMarker(text: string): KbContextRequest | undefined
 		if (typeof raw.part !== "string" || raw.part.length === 0) return undefined;
 		if (
 			!Array.isArray(raw.files) ||
+			raw.files.length === 0 ||
 			raw.files.some((f) => typeof f !== "string" || f.length === 0)
 		) {
 			return undefined;
