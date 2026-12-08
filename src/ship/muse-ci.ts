@@ -33,6 +33,15 @@ import {
 	type RawFinding,
 } from "./findings.ts";
 import { createGithub, type Github } from "./github.ts";
+import {
+	buildKbRequestMarker,
+	countKbOmittedFiles,
+	countKbParts,
+	deriveKbParts,
+	readKbPackHeader,
+	type KbContextRequest,
+	type KbPackHeader,
+} from "./kb-context.ts";
 import { mergeGate, reviewPasses } from "./merge.ts";
 import {
 	botRun,
@@ -100,6 +109,13 @@ export interface MuseCiInput {
 	 * Returning undefined starts a fresh ledger.
 	 */
 	readVerdict?: () => string | undefined;
+	/**
+	 * Reads the KB context pack header on record for the PR (Greptile-Parity
+	 * Phase 3), to record in the verdict and stamp onto findings raised this
+	 * run; the default reads the host-posted pack comment via `gh`.
+	 * Returning undefined records "no pack on record".
+	 */
+	readKbPack?: () => KbPackHeader | undefined;
 	/** Posts line-level comments for located findings; the default shells out to `gh`. */
 	postLineComments?: typeof postFindingLineComments;
 	/** Arms GitHub auto-merge for the PR; the default shells out to `gh pr merge --auto`. */
@@ -313,6 +329,23 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		const prior = parseLedgerFromComment(priorVerdict);
 		if (prior && prior.repo === input.repo && prior.pr === input.prNumber) ledger = prior;
 	}
+	// KB context pack (Greptile-Parity Phase 3): the pack the review host
+	// assembled from Substrate for an earlier head of this PR, read back
+	// from its living comment. Record-only in this phase: the pack is never
+	// fed to the reviewer; its presence is recorded on the verdict and
+	// stamped onto findings raised while it was on record (kbPackPresent).
+	// Fail-open exactly like the ledger read above.
+	const readKbPack =
+		input.readKbPack ??
+		(() =>
+			readKbPackHeader({
+				run,
+				cwd: input.cwd,
+				repo: input.repo,
+				prNumber: input.prNumber,
+				timeoutMs,
+			}));
+	const kbPack = readKbPack();
 	// Folds one completed round into the ledger: assigns finding ids, stamps
 	// them back onto the round's comments (the fix loop binds to the ids),
 	// and computes the round's driver score from the ledger's open findings.
@@ -332,6 +365,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			round,
 			headSha: result.headSha ?? head,
 		});
+		// Phase 3 record: findings (re)raised while a KB pack was on record
+		// for the PR carry the mark. Co-presence only - the pack was not in
+		// the reviewer's prompt; Phase 7's ablation reads this field.
+		if (kbPack) {
+			for (const finding of raised) finding.kbPackPresent = true;
+		}
 		const byKey = new Map(
 			raised.map((finding) => [
 				findingMatchKey({
@@ -361,14 +400,76 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// escalation trigger fires (DESIGN §7.2). The review host turns the mark
 	// into a queued work order; the driver itself never talks to the queue.
 	let workOrder: WorkOrder | undefined;
+	// The parts the KB context request named on this run's verdict check,
+	// for the verdict comment's KB section (Greptile-Parity Phase 3).
+	let kbRequestedParts: string[] = [];
 	const initial = await review(head);
 	rounds.push(initial);
 	reconcile(initial, 1);
+
+	// The PR's file list, memoised: the workflow-files pre-check and the KB
+	// context request both read it, and the set does not change under the
+	// fix loop's own pushes often enough to justify a second listing.
+	// Fail-open: a listing failure returns no files, and both consumers
+	// degrade exactly as they did before (no pre-check, no KB request).
+	let prFilesCache: string[] | undefined;
+	const getPrFiles = (): string[] => {
+		if (prFilesCache !== undefined) return prFilesCache;
+		try {
+			const listed = run(
+				[
+					"gh",
+					"api",
+					`repos/${input.repo}/pulls/${input.prNumber}/files`,
+					"--paginate",
+					"--jq",
+					".[].filename",
+				],
+				{ cwd: input.cwd, timeoutMs },
+			);
+			prFilesCache =
+				listed.exitCode !== 0
+					? []
+					: listed.stdout
+							.split("\n")
+							.map((line) => line.trim())
+							.filter((line) => line.length > 0);
+		} catch {
+			prFilesCache = [];
+		}
+		return prFilesCache;
+	};
 
 	// Terminal publication + merge hand-off for the loop's (or the single
 	// review's) final round. Defined once so every path publishes exactly once.
 	const finishOutcome = async (latest: ReviewResult): Promise<MuseCiOutcome> => {
 		const finalHead = latest.headSha ?? head;
+		// KB context request (Greptile-Parity Phase 3): marked on the verdict
+		// check next to any work order, for the review host to assemble the
+		// Substrate pack from. The driver marks only - it cannot reach the
+		// VPS from a runner, the same constraint the work-order marker lives
+		// under. No file list, no request: the verdict records that honestly.
+		// Re-list here: the memoised listing predates the fix loop, while
+		// the request below promises this final head's parts.
+		prFilesCache = undefined;
+		const kbFiles = getPrFiles();
+		const kbParts = deriveKbParts(kbFiles);
+		kbRequestedParts = kbParts.map((entry) => entry.part);
+		const totalKbParts = countKbParts(kbFiles);
+		const omittedFiles = countKbOmittedFiles(kbFiles);
+		const kbRequest: KbContextRequest | undefined =
+			kbParts.length > 0
+				? {
+						repo: input.repo,
+						ref: { kind: "pull_request", number: input.prNumber },
+						head_sha: finalHead,
+						parts: kbParts,
+						...(totalKbParts > kbParts.length
+							? { omitted_parts: totalKbParts - kbParts.length }
+							: {}),
+						...(omittedFiles > 0 ? { omitted_files: omittedFiles } : {}),
+					}
+				: undefined;
 		const posted = postCheck({
 			run,
 			cwd: input.cwd,
@@ -376,6 +477,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			headSha: finalHead,
 			review: latest,
 			...(workOrder ? { workOrderText: buildWorkOrderCheckText(workOrder) } : {}),
+			...(kbRequest ? { kbRequestText: buildKbRequestMarker(kbRequest) } : {}),
 		});
 		if (!posted.ok) {
 			return {
@@ -530,6 +632,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					...(stopNote ? { stopNote } : {}),
 					ledger,
 					...(driverScore ? { driverScore } : {}),
+					kb: {
+						requestedParts: kbRequestedParts,
+						...(kbPack ? { pack: kbPack } : {}),
+					},
 				}),
 			});
 			if (!verdict.ok) {
@@ -570,31 +676,6 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		stopNote = `${input2.reason} Escalated to the Session Lane (Wonder): a work order is marked on the verdict check for the Muse session queue (trigger: ${input2.kind}).`;
 	};
 
-	// The PR's file list, for the workflow-files pre-check. Fail-open: a
-	// listing failure means no pre-check, and the loop runs exactly as before.
-	const listPrFiles = (): string[] => {
-		try {
-			const listed = run(
-				[
-					"gh",
-					"api",
-					`repos/${input.repo}/pulls/${input.prNumber}/files`,
-					"--paginate",
-					"--jq",
-					".[].filename",
-				],
-				{ cwd: input.cwd, timeoutMs },
-			);
-			if (listed.exitCode !== 0) return [];
-			return listed.stdout
-				.split("\n")
-				.map((line) => line.trim())
-				.filter((line) => line.length > 0);
-		} catch {
-			return [];
-		}
-	};
-
 	if (initial.status === "completed" && reviewPasses(config, initial)) return finish(initial);
 	if (initial.status !== "completed") return finish(initial);
 	if (initial.comments.length === 0) {
@@ -621,7 +702,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// from the App token, so the fix loop could never land a fix here; it
 	// would spend rounds proving that. The review above still stands as the
 	// verdict - only the fixing changes lanes.
-	const workflowFiles = workflowFilesIn(listPrFiles());
+	const workflowFiles = workflowFilesIn(getPrFiles());
 	if (workflowFiles.length > 0) {
 		markEscalation({
 			kind: "workflow_files",

@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test";
 import type { postFindingLineComments } from "./finding-comments.ts";
 import { createLedger, parseLedgerFromComment, reconcileRound, type Finding } from "./findings.ts";
 import type { Github } from "./github.ts";
+import { parseKbRequestMarker, type KbPackHeader } from "./kb-context.ts";
 import { runMuseCiReview } from "./muse-ci.ts";
 import { museBotAuthor } from "./muse-bot.ts";
 import type { postMuseCheck } from "./muse-check.ts";
@@ -645,5 +646,133 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 		expect(ledger?.nextId).toBe(3);
 		expect(ledger?.findings.map((f) => f.id)).toEqual(["F-1", "F-2"]);
 		expect(ledger?.findings[0]?.location?.lineStart).toBe(12);
+	});
+});
+
+describe("KB context interop (Greptile-Parity Phase 3)", () => {
+	interface CapturedKbCheck {
+		headSha: string;
+		review: ReviewResult;
+		workOrderText?: string;
+		kbRequestText?: string;
+	}
+
+	function kbHarness(over: {
+		reviews: ((headSha: string) => ReviewResult)[];
+		run: Run;
+		readKbPack?: () => KbPackHeader | undefined;
+	}) {
+		const github = { prStatus: () => status() } as unknown as Github;
+		let reviewCalls = 0;
+		const review = async (headSha: string) =>
+			over.reviews[Math.min(reviewCalls++, over.reviews.length - 1)]?.(headSha) as ReviewResult;
+		const checks: CapturedKbCheck[] = [];
+		const postCheck = ((input: CapturedKbCheck) => {
+			checks.push(input);
+			return { ok: true as const };
+		}) as unknown as typeof postMuseCheck;
+		const verdicts: { prNumber: number; body: string }[] = [];
+		const postVerdict = ((input: { prNumber: number; body: string }) => {
+			verdicts.push({ prNumber: input.prNumber, body: input.body });
+			return { ok: true as const, action: "created" as const, id: 1 };
+		}) as unknown as typeof upsertVerdictComment;
+		const armAutoMerge = () => ({ ok: true as const, merged: false });
+		return {
+			github,
+			review,
+			postCheck,
+			postVerdict,
+			armAutoMerge,
+			checks,
+			verdicts,
+			run: over.run,
+			...(over.readKbPack ? { readKbPack: over.readKbPack } : {}),
+		};
+	}
+
+	/** Serves the PR file list; every other child succeeds with empty output. */
+	function filesRun(files: string[]): Run {
+		return (argv) => {
+			if (argv[0] === "gh" && argv[1] === "api" && argv[2]?.includes("/files")) {
+				return { exitCode: 0, stdout: files.join("\n"), stderr: "" };
+			}
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+	}
+
+	test("the verdict check carries a KB request for the PR's parts, and the verdict records it", async () => {
+		const h = kbHarness({
+			reviews: [pass],
+			run: filesRun(["src/ship/muse-ci.ts", "src/ship/kb-context.ts", "README.md"]),
+		});
+		const out = await runMuseCiReview({ ...base, ...h });
+		expect(out.status).toBe("armed");
+		const request = parseKbRequestMarker(h.checks[0]?.kbRequestText ?? "");
+		expect(request?.repo).toBe("acme/app");
+		expect(request?.ref).toEqual({ kind: "pull_request", number: 7 });
+		expect(request?.head_sha).toBe(SHA_A);
+		expect(request?.parts).toEqual([
+			{ part: "src/ship", files: ["src/ship/kb-context.ts", "src/ship/muse-ci.ts"] },
+			{ part: "(repo root)", files: ["README.md"] },
+		]);
+		const body = h.verdicts[0]?.body ?? "";
+		expect(body).toContain("**KB context (shadow):** pack requested for 2 part(s)");
+		expect(body).toContain("no pack on record yet");
+		expect(body).toContain("not fed to the reviewer in Phase 3");
+	});
+
+	test("no file list, no request - and the verdict says so instead of inventing one", async () => {
+		const downRun: Run = (argv) => {
+			if (argv[0] === "gh") return { exitCode: 1, stdout: "", stderr: "api down" };
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const h = kbHarness({ reviews: [pass], run: downRun });
+		await runMuseCiReview({ ...base, ...h });
+		expect(h.checks[0]?.kbRequestText).toBeUndefined();
+		expect(h.verdicts[0]?.body ?? "").toContain(
+			"no pack requested (the PR's file list was unavailable)",
+		);
+	});
+
+	test("a pack on record is cited in the verdict and stamps the findings raised under it", async () => {
+		const pack: KbPackHeader = {
+			repo: "acme/app",
+			pr: 7,
+			head_sha: "beefbeef",
+			as_of: "2026-12-08T06:20:11.000Z",
+			corpus_manifest: 997,
+			repo_docs: 179,
+			coverage: [
+				{ part: "src/ship", status: "covered", sources: ["docs", "graph", "memory"] },
+				{ part: "(repo root)", status: "none", sources: [] },
+			],
+		};
+		const h = kbHarness({
+			reviews: [
+				(headSha) =>
+					result({
+						score: 3,
+						comments: [
+							{
+								body: "cache write races on concurrent put",
+								path: "src/ship/c.ts",
+								line: 9,
+								severity: "major",
+								kind: "correctness",
+							},
+						],
+						headSha,
+					}),
+			],
+			run: filesRun(["src/ship/c.ts"]),
+			readKbPack: () => pack,
+		});
+		await runMuseCiReview({ ...base, ...h });
+		const body = h.verdicts[0]?.body ?? "";
+		expect(body).toContain("Pack on record: assembled 2026-12-08T06:20:11.000Z for head beefbeef");
+		expect(body).toContain("corpus manifest 997, 179 docs under this repo's key");
+		expect(body).toContain("src/ship: covered (docs, graph, memory); (repo root): no coverage");
+		const ledger = parseLedgerFromComment(body);
+		expect(ledger?.findings[0]?.kbPackPresent).toBe(true);
 	});
 });

@@ -184,6 +184,23 @@ describe("postMuseCheck work order text", () => {
 		expect(payload.output?.text).toContain("muse:work-order:v1");
 	});
 
+	test("carries the KB request marker alongside the work-order text (Greptile-Parity Phase 3)", () => {
+		const { run, calls } = fakeRun();
+		const posted = postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "a".repeat(40),
+			review: { score: 5, comments: [] },
+			kbRequestText: '<!-- muse:kb-request:v1 {"repo":"acme/app"} -->',
+		});
+		expect(posted.ok).toBe(true);
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}") as {
+			output?: { text?: string };
+		};
+		expect(payload.output?.text).toContain("muse:kb-request:v1");
+	});
+
 	test("omits output text entirely without an escalation", () => {
 		const { run, calls } = fakeRun();
 		postMuseCheck({

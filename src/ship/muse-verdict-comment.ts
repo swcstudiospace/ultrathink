@@ -17,6 +17,7 @@ import {
 	type Finding,
 	type FindingLedger,
 } from "./findings.ts";
+import type { KbVerdictInfo } from "./kb-context.ts";
 import { defaultRun } from "./run.ts";
 import { GREPTILE_MAX_SCORE, type ReviewComment, type ReviewResult, type Run } from "./types.ts";
 
@@ -56,6 +57,56 @@ function ledgerFindingLine(finding: Finding): string {
 	return `- **[${finding.id}]** ${finding.severity} · ${finding.kind}${where} - ${finding.title}${disputed}`;
 }
 
+/**
+ * The KB context line (Greptile-Parity Phase 3, shadow): what pack was
+ * requested for this run, and what pack is on record for the PR - its
+ * as-of instant, the head it was assembled for, the corpus state it was
+ * assembled from, and the per-part coverage, including the parts with no
+ * coverage. The posture is stated on the line itself: recorded, not fed.
+ */
+/**
+ * Neutralises an attacker-controlled KB string before it reaches verdict
+ * markdown. Part names derive from PR file names via deriveKbParts, so a
+ * crafted name could carry commas/semicolons (fake coverage entries),
+ * newlines (extra verdict lines), or markdown/HTML (spoofed formatting).
+ * Newlines collapse to spaces; the `,`/`;` entry delimiters and markdown,
+ * HTML, and status-separator metacharacters become `_`.
+ */
+function kbToken(value: string): string {
+	return value
+		.replace(/\s+/g, " ")
+		.trim()
+		.replace(/[,;`_*[\]#|~\\<>:]/g, "_");
+}
+
+function kbContextLine(kb: KbVerdictInfo): string {
+	const requested =
+		kb.requestedParts.length > 0
+			? `pack requested for ${kb.requestedParts.length} part(s) (${kb.requestedParts.map(kbToken).join(", ")})`
+			: "no pack requested (the PR's file list was unavailable)";
+	if (!kb.pack) {
+		return `**KB context (shadow):** ${requested}; no pack on record yet - the review host assembles it from Substrate after this check posts, and later runs record it here. Recorded only: the pack is not fed to the reviewer in Phase 3.`;
+	}
+	const pack = kb.pack;
+	const corpus =
+		pack.corpus_manifest !== undefined
+			? `; corpus manifest ${pack.corpus_manifest}${pack.repo_docs === null ? ", this repo absent from the manifest" : pack.repo_docs !== undefined ? `, ${pack.repo_docs} docs under this repo's key` : ""}`
+			: "";
+	const coverage = pack.coverage
+		.map((entry) =>
+			entry.status === "none"
+				? `${kbToken(entry.part)}: no coverage${entry.sources.length > 0 ? ` (${entry.sources.map(kbToken).join(", ")})` : ""}`
+				: `${kbToken(entry.part)}: ${entry.status} (${entry.sources.map(kbToken).join(", ")})`,
+		)
+		.join("; ");
+	// as_of renders verbatim: it is an ISO instant the pack-header parser
+	// has already validated (fail-closed on whitespace/newlines), cited as
+	// data - kbToken's delimiter neutralising would only mangle its
+	// colons. Part and source names keep kbToken: those sit in delimiter
+	// positions where a crafted name could fake coverage entries.
+	return `**KB context (shadow):** ${requested}. Pack on record: assembled ${pack.as_of} for head ${pack.head_sha.slice(0, 8)}${corpus}. Coverage: ${coverage}. Recorded only: the pack is not fed to the reviewer in Phase 3.`;
+}
+
 /** The shadow-score line: the driver-computed score and the counts it came from, caps disclosed. */
 function driverScoreLine(driverScore: DriverScore): string {
 	const counts = [
@@ -92,6 +143,13 @@ export function buildVerdictComment(input: {
 	ledger?: FindingLedger;
 	/** The driver-computed shadow score for the final state, when one was computed. */
 	driverScore?: DriverScore;
+	/**
+	 * KB context record for this run (Greptile-Parity Phase 3): the parts a
+	 * context pack was requested for, and the pack header read back from
+	 * the PR when one is on record. Absent on the legacy path (no file
+	 * list): the verdict then carries no KB section at all.
+	 */
+	kb?: KbVerdictInfo;
 }): string {
 	const rounds = input.rounds;
 	const last = rounds.at(-1);
@@ -123,6 +181,7 @@ export function buildVerdictComment(input: {
 		].join(" · "),
 	];
 	if (input.driverScore) lines.push("", driverScoreLine(input.driverScore));
+	if (input.kb) lines.push("", kbContextLine(input.kb));
 	if (ledger) {
 		if (openFindings.length > 0) {
 			lines.push("", "Outstanding findings:");
