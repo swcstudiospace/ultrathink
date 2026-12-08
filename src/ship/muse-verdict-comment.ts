@@ -99,7 +99,12 @@ function kbContextLine(kb: KbVerdictInfo): string {
 				: `${kbToken(entry.part)}: ${entry.status} (${entry.sources.map(kbToken).join(", ")})`,
 		)
 		.join("; ");
-	return `**KB context (shadow):** ${requested}. Pack on record: assembled ${kbToken(pack.as_of)} for head ${pack.head_sha.slice(0, 8)}${corpus}. Coverage: ${coverage}. Recorded only: the pack is not fed to the reviewer in Phase 3.`;
+	// as_of renders verbatim: it is an ISO instant the pack-header parser
+	// has already validated (fail-closed on whitespace/newlines), cited as
+	// data - kbToken's delimiter neutralising would only mangle its
+	// colons. Part and source names keep kbToken: those sit in delimiter
+	// positions where a crafted name could fake coverage entries.
+	return `**KB context (shadow):** ${requested}. Pack on record: assembled ${pack.as_of} for head ${pack.head_sha.slice(0, 8)}${corpus}. Coverage: ${coverage}. Recorded only: the pack is not fed to the reviewer in Phase 3.`;
 }
 
 /** The shadow-score line: the driver-computed score and the counts it came from, caps disclosed. */
