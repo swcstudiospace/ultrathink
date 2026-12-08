@@ -309,9 +309,7 @@ export function runAiSecurityStage(input: {
 			},
 		);
 	} catch (error) {
-		return fail(
-			`muse exec failed (${error instanceof Error ? error.message : String(error)})`,
-		);
+		return fail(`muse exec failed (${error instanceof Error ? error.message : String(error)})`);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
