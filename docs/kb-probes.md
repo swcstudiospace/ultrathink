@@ -83,3 +83,44 @@ reviewer's prompt is a Phase 7 ablation decision, to be taken with
 these baselines on the table and re-measured after the KB programme's
 bulk drain and recall after-measurement land. The probe set is filed
 as a KB-programme input: re-run it after the drain and compare.
+
+## Live specimen: the first end-to-end run (PR #467, 2026-12-08)
+
+This document's own pull request was the interop's first live
+specimen, with both halves deployed (driver from PR #465, host from
+PR #466, review app released to aecd09ea). What production did:
+
+- The driver's verdict check carried the request marker for one part
+  (`docs`, file `docs/kb-probes.md`), and the verdict comment recorded
+  "pack requested for 1 part(s) (docs); no pack on record yet".
+- The host picked the check up, assembled a pack from Substrate, and
+  the merge of the PR emitted the index-refresh event to Substrate
+  (SPE-46287's landing form, verified in the host's emissions store).
+- The pack comment itself was refused by GitHub (403): the `kbPack`
+  token role minted `pull_requests: read`, and for an App
+  installation token a comment on a pull request rides on the
+  pull-requests permission. Fixed in PR #468 (role now mints
+  `pull_requests: write`; the Bot app's manifest already grants it)
+  and re-released the same day. The pack for PR #467 retries on the
+  host's backoff under the fixed role.
+- Findings write-back on the same PR first raced the verdict comment
+  ("not posted yet; retrying on backoff"), then completed - a 0-finding
+  verdict emits nothing, by design.
+
+The follow-up specimen (this section's own PR) exercises the fixed
+role from a cold start: request, pack, and a later verdict citing the
+pack on record.
+
+## Cold-start specimen: the fixed role (PR #469, 2026-12-08)
+
+The PR carrying the section above was the cold-start specimen for
+the fixed `kbPack` role. Its first verdict check requested a pack
+for the `docs` part; the host posted a real pack comment on the PR
+at 2026-12-08T09:48:39Z: corpus manifest 1005, 179 documents under
+this repo's key, coverage for `docs` recorded as partial (docs and
+memory answered; the graph plane degraded - it returned no readable
+connection text, and the pack says so). The excerpts the pack served
+were the KB's current quality in miniature: real, cited, and only
+loosely on-part - the baseline behaviour the probes above measure.
+This follow-up commit's review is the first verdict expected to cite
+a pack on record in its KB context line.
