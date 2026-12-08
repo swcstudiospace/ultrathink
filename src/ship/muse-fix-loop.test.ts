@@ -495,11 +495,13 @@ describe("ship review with reviewer muse", () => {
 			if (argv[0] === "git" && argv[1] === "diff") {
 				return { exitCode: 0, stdout: DIFF, stderr: "" };
 			}
+			if (argv[0] === "muse" && argv.includes("--disable-write")) {
+				// The review child (token via the env map since the gate's
+				// Phase 4 fix round; --disable-write tells it from the fixer).
+				const next = scores.shift() ?? { score: 5, comments: [] as string[] };
+				return { exitCode: 0, stdout: museJsonl(JSON.stringify(next)), stderr: "" };
+			}
 			if (argv[0] === "env") {
-				if (argv.includes("--disable-write")) {
-					const next = scores.shift() ?? { score: 5, comments: [] as string[] };
-					return { exitCode: 0, stdout: museJsonl(JSON.stringify(next)), stderr: "" };
-				}
 				return { exitCode: 0, stdout: "", stderr: "" };
 			}
 			if (argv[0] === "git" && argv[1] === "status") {

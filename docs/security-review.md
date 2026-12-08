@@ -92,8 +92,36 @@ directory's README for provenance, licence and the precision bar).
   target) fails the stage loudly with the first error; the review
   proceeds and the verdict discloses it.
 
+## Stage 3: AI chained-exploit pass (SPE-46295, landed)
+
+A second model pass (`src/ship/ai-security.ts`) in the incumbent
+reviewer's shape - headless muse exec, empty preset, tools off, same
+model route and step cap - over the diff plus the deterministic
+stages' findings, numbered D1..Dn. Its one job is exploitable chains:
+impacts no single finding shows.
+
+- **The ceiling (owner's HITL default, enforced by the driver, not by
+  asking the model nicely):** blocker is never available to this
+  stage. A claim lands at major only with corroboration the driver can
+  verify - it names a D-ref from this round, or the KB context pack is
+  on record for the PR (`corroborated_by: "kb-pack"`). Everything else
+  lands at minor with its reasoning preserved. A free-text "second
+  signal" is recorded in the finding's evidence as
+  claimed-but-unverifiable and does not lift the ceiling. Every cap and
+  demotion is written into the finding's evidence, so the adjustment
+  is auditable on the ledger.
+- **Facts stay facts:** the pass only adds findings (provenance
+  `ai-security`); deterministic findings are never read back,
+  rewritten, or re-scored by it.
+- **Proof:** the calibration harness carries a chain-shaped case whose
+  three claims exercise all three ceiling paths (capped, demoted,
+  demoted-on-unverifiable-signal); the case fails if the ceiling ever
+  leaks.
+- **Cost note:** the pass is a second model call per review round. It
+  runs every round in shadow so Phase 7 has calibration evidence;
+  `MUSE_SECURITY_AI=off` is its off-switch.
+
 ## Later stages
 
-Stage 3 (AI chained-exploit, SPE-46295) extends this document as it
-lands; the shared rule/finding schema reconciliation with the
-detections programme (P-SPE-15) is SPE-46296.
+The shared rule/finding schema reconciliation with the detections
+programme (P-SPE-15) is SPE-46296.

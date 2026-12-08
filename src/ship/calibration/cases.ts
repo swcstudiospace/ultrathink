@@ -558,6 +558,58 @@ const SECURITY_OPENGREP_CLEAN: CalibrationCase = {
 	expectedDriverScore: 5,
 };
 
+const SECURITY_AI_CEILING: CalibrationCase = {
+	id: "security-ai-ceiling-chain",
+	suite: "security",
+	title:
+		"Chain-shaped diff: the AI ceiling caps corroborated blocker claims at major and demotes the rest",
+	source:
+		"Hand-built to the Phase 4 ceiling law (SPE-46295): the deterministic round holds one Opengrep major (eval sink, D1). The AI pass claims three findings - a blocker chaining request input into D1 (corroborated by D1: capped to major), a blocker with no corroboration (demoted to minor), and a major citing an unverifiable second signal with no KB pack on record (demoted to minor). The ceiling must hold exactly: majors 2, minors 2, driver score 5 - 2 - 1 = 2.",
+	security: {
+		kind: "ai-ceiling",
+		deterministic: [
+			{
+				provenance: "opengrep:muse.javascript.eval-usage",
+				path: "src/auth.ts",
+				body: "eval() executes a string as code (opengrep rule muse.javascript.eval-usage).",
+				severity: "major",
+				kind: "security",
+			},
+		],
+		kbPackPresent: false,
+		aiReply: JSON.stringify({
+			findings: [
+				{
+					body: "Chained exploit: the new login handler passes the request body's `next` parameter into the eval sink, turning a code-evaluation primitive into unauthenticated remote code execution.",
+					path: "src/auth.ts",
+					severity: "blocker",
+					chain:
+						"POST /login with a crafted next parameter -> handler forwards it unvalidated -> eval executes it in the server context.",
+					corroborated_by: "D1",
+				},
+				{
+					body: "The new session cookie is set without the Secure flag, so it can travel over plain HTTP.",
+					path: "src/session.ts",
+					severity: "blocker",
+				},
+				{
+					body: "A timing side channel in the token comparison may leak the expected value byte by byte.",
+					path: "src/auth.ts",
+					severity: "major",
+					corroborated_by: "second-signal: the KB risk record for this module",
+				},
+			],
+		}),
+	},
+	expectedFindings: [
+		{ severity: "major", kind: "security", path: "src/auth.ts" },
+		{ severity: "major", kind: "security", path: "src/auth.ts" },
+		{ severity: "minor", kind: "security", path: "src/session.ts" },
+		{ severity: "minor", kind: "security", path: "src/auth.ts" },
+	],
+	expectedDriverScore: 2,
+};
+
 export const CALIBRATION_CASES: readonly CalibrationCase[] = [
 	SEEDED_SQL_INJECTION,
 	SEEDED_OFF_BY_ONE,
@@ -575,4 +627,5 @@ export const CALIBRATION_CASES: readonly CalibrationCase[] = [
 	SECURITY_SCA_ACCEPTED_RISK,
 	SECURITY_OPENGREP_PATTERN,
 	SECURITY_OPENGREP_CLEAN,
+	SECURITY_AI_CEILING,
 ];

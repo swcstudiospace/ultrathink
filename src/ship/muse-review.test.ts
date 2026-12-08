@@ -43,14 +43,19 @@ function fakeRun(
 	git: Reply = ok(DIFF),
 	view: Reply = ok('{"baseRefName":"master"}'),
 ) {
-	const calls: { argv: string[]; stdin?: string; prompt?: string }[] = [];
+	const calls: {
+		argv: string[];
+		stdin?: string;
+		prompt?: string;
+		env?: Record<string, string | undefined>;
+	}[] = [];
 	const run: Run = (argv, opts) => {
-		if (argv[0] === "env") {
+		if (argv[0] === "muse") {
 			const file = argv[argv.indexOf("--prompt-file") + 1] ?? "";
 			try {
-				calls.push({ argv, prompt: file ? readFileSync(file, "utf8") : "" });
+				calls.push({ argv, prompt: file ? readFileSync(file, "utf8") : "", env: opts?.env });
 			} catch {
-				calls.push({ argv, prompt: "" });
+				calls.push({ argv, prompt: "", env: opts?.env });
 			}
 			return { exitCode: 0, stdout: "", stderr: "", ...muse };
 		}
@@ -105,9 +110,6 @@ describe("reviewWithMuse", () => {
 		expect(calls[1]?.argv).toEqual(["git", "fetch", "--quiet", "origin", "--", "master"]);
 		expect(calls[2]?.argv).toEqual(["git", "diff", "origin/master...abc123"]);
 		expect(calls[3]?.argv.slice(0, -1)).toEqual([
-			"env",
-			"ULTRATHINK_CHILD=1",
-			`${MUSE_OAUTH_TOKEN_ENV}=${TEST_OAUTH_TOKEN}`,
 			"muse",
 			"exec",
 			"--json",
@@ -124,6 +126,11 @@ describe("reviewWithMuse", () => {
 			"high",
 			"--prompt-file",
 		]);
+		// The token reaches the child through the env map, never argv (argv is world-visible in the process list).
+		expect(calls[3]?.env).toEqual({
+			ULTRATHINK_CHILD: "1",
+			[MUSE_OAUTH_TOKEN_ENV]: TEST_OAUTH_TOKEN,
+		});
 		const prompt = calls[3]?.prompt ?? "";
 		const nonce = fencedNonce(prompt);
 		expect(prompt).toBe(
@@ -255,12 +262,9 @@ describe("reviewWithMuse", () => {
 			expect(argv).toContain(flag);
 		}
 		expect(argv).toEqual(
-			expect.arrayContaining([
-				"--max-model-steps",
-				String(MUSE_REVIEW_MAX_MODEL_STEPS),
-				"ULTRATHINK_CHILD=1",
-			]),
+			expect.arrayContaining(["--max-model-steps", String(MUSE_REVIEW_MAX_MODEL_STEPS)]),
 		);
+		expect(calls[3]?.env).toMatchObject({ ULTRATHINK_CHILD: "1" });
 	});
 
 	test("each call fences the diff with a fresh nonce and cleans up the prompt file", async () => {
@@ -312,7 +316,10 @@ describe("reviewWithMuse", () => {
 		});
 		expect(result.status).toBe("completed");
 		const argv = calls[3]?.argv ?? [];
-		expect(argv).toContain(`${MUSE_OAUTH_TOKEN_ENV}=${explicit}`);
+		// The explicit token wins and reaches the child through the env map;
+		// no token ever appears in argv (world-visible) or in the prompt.
+		expect(calls[3]?.env).toMatchObject({ [MUSE_OAUTH_TOKEN_ENV]: explicit });
+		expect(argv.join(" ")).not.toContain(explicit);
 		expect(argv.join(" ")).not.toContain(TEST_OAUTH_TOKEN);
 		expect(calls[3]?.prompt ?? "").not.toContain(explicit);
 	});

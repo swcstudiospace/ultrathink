@@ -17,6 +17,7 @@
  * with the reason. Disabling is a disclosure, not a silence: the
  * verdict's stage line names the switch that turned the stage off.
  */
+import { AI_SECURITY_STAGE, runAiSecurityStage } from "./ai-security.ts";
 import { baseBranch } from "./claude-review.ts";
 import type { RawFinding, StageRun } from "./findings.ts";
 import { OPENGREP_STAGE, runOpengrepStage } from "./opengrep.ts";
@@ -41,6 +42,7 @@ export function securityStageEnabled(
 const STAGE_ENV_VARS: Readonly<Record<string, string>> = {
 	[SCA_STAGE]: "MUSE_SECURITY_SCA",
 	[OPENGREP_STAGE]: "MUSE_SECURITY_OPENGREP",
+	[AI_SECURITY_STAGE]: "MUSE_SECURITY_AI",
 };
 
 /** The PR diff plus the per-file added-line map the diff-scoped stages filter by. */
@@ -165,6 +167,8 @@ export function runSecurityStages(input: {
 	headSha: string;
 	timeoutMs: number;
 	env?: Record<string, string | undefined>;
+	/** Whether the KB context pack is on record for this PR (AI-pass corroboration). */
+	kbPackPresent?: boolean;
 	/** Test seam: replaces the diff computation. */
 	diff?: PrDiff | { error: string };
 }): SecurityOutcome {
@@ -174,14 +178,16 @@ export function runSecurityStages(input: {
 	const waivers: ScaWaiver[] = [];
 	const scaEnabled = securityStageEnabled(env, STAGE_ENV_VARS[SCA_STAGE] as string);
 	const opengrepEnabled = securityStageEnabled(env, STAGE_ENV_VARS[OPENGREP_STAGE] as string);
+	const aiEnabled = securityStageEnabled(env, STAGE_ENV_VARS[AI_SECURITY_STAGE] as string);
 	const skipped = (stage: string): StageRun => ({
 		stage,
 		status: "skipped",
 		detail: `disabled by ${STAGE_ENV_VARS[stage]}`,
 	});
-	if (!scaEnabled && !opengrepEnabled) {
+	if (!scaEnabled && !opengrepEnabled && !aiEnabled) {
 		if (!scaEnabled) stageRuns.push(skipped(SCA_STAGE));
 		if (!opengrepEnabled) stageRuns.push(skipped(OPENGREP_STAGE));
+		if (!aiEnabled) stageRuns.push(skipped(AI_SECURITY_STAGE));
 		return { stageRuns, raws, waivers };
 	}
 	const diff = input.diff ?? getPrDiff(input);
@@ -191,6 +197,9 @@ export function runSecurityStages(input: {
 		if (opengrepEnabled)
 			stageRuns.push({ stage: OPENGREP_STAGE, status: "failed", detail: diff.error });
 		else stageRuns.push(skipped(OPENGREP_STAGE));
+		if (aiEnabled)
+			stageRuns.push({ stage: AI_SECURITY_STAGE, status: "failed", detail: diff.error });
+		else stageRuns.push(skipped(AI_SECURITY_STAGE));
 		return { stageRuns, raws, waivers };
 	}
 	if (!scaEnabled) {
@@ -221,6 +230,23 @@ export function runSecurityStages(input: {
 		});
 		stageRuns.push(opengrep.run);
 		raws.push(...opengrep.raws);
+	}
+	if (!aiEnabled) {
+		stageRuns.push(skipped(AI_SECURITY_STAGE));
+	} else {
+		// The AI pass runs last, over the deterministic stages' findings
+		// collected so far; it only adds findings, never edits theirs.
+		const ai = runAiSecurityStage({
+			run: input.run,
+			cwd: input.cwd,
+			diff,
+			deterministic: raws,
+			kbPackPresent: input.kbPackPresent ?? false,
+			env,
+			timeoutMs: input.timeoutMs,
+		});
+		stageRuns.push(ai.run);
+		raws.push(...ai.raws);
 	}
 	return { stageRuns, raws, waivers };
 }
