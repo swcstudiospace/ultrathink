@@ -103,6 +103,23 @@ CREATE TABLE IF NOT EXISTS work_order_emissions (
 	created_at INTEGER NOT NULL,
 	updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS kb_pack_scans (
+	delivery_id TEXT PRIMARY KEY,
+	scanned_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS kb_pack_state (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS kb_pack_emissions (
+	dedupe_key TEXT PRIMARY KEY,
+	delivery_id TEXT NOT NULL,
+	transport TEXT NOT NULL,
+	order_ref TEXT,
+	detail TEXT,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
 `;
 
 interface InstallationRow {
@@ -209,6 +226,9 @@ export interface StoredDelivery {
 	payload: string;
 	receivedAt: number;
 }
+
+/** One KB-pack emission in its dedupe ledger; the same shape as a work-order emission. */
+export type KbPackEmission = WorkOrderEmission;
 
 /** One work-order emission in the dedupe ledger: `pending` while in flight, then its transport. */
 export interface WorkOrderEmission {
@@ -337,6 +357,43 @@ export interface ReviewStore {
 		input: { transport: string; orderRef?: string; detail?: string; now: number },
 	): void;
 	getWorkOrderEmission(dedupeKey: string): WorkOrderEmission | null;
+	/** Deliveries the KB-pack service has not scanned yet, oldest first (its own watermark). */
+	listKbUnscannedDeliveries(limit: number): StoredDelivery[];
+	/** Marks one delivery scanned by the KB-pack service, whether or not it carried work. */
+	recordKbPackScan(deliveryId: string, now: number): void;
+	/** One KB-pack service state value (the enablement baseline flag, write-back sets), or null. */
+	getKbPackState(key: string): string | null;
+	setKbPackState(key: string, value: string): void;
+	/** The KB-pack enablement baseline, mirroring baselineWorkOrderScans. */
+	baselineKbPackScans(now: number): number;
+	/** Claims one KB dedupe key for emission; the same claim/reclaim contract as work orders. */
+	claimKbPackEmission(input: {
+		dedupeKey: string;
+		deliveryId: string;
+		now: number;
+		pendingReclaimMs: number;
+		failedRetryMs: number;
+		failedGiveUpMs: number;
+	}): boolean;
+	/** `pending` KB emissions whose assembler crashed before resolving them (oldest first). */
+	listStalePendingKbEmissions(input: {
+		now: number;
+		reclaimMs: number;
+		limit: number;
+	}): KbPackEmission[];
+	/** Failed KB emissions due for a retry (oldest first), inside their give-up window. */
+	listDueFailedKbEmissions(input: {
+		now: number;
+		retryMs: number;
+		giveUpMs: number;
+		limit: number;
+	}): KbPackEmission[];
+	/** Resolves a claimed KB emission with its outcome. */
+	resolveKbPackEmission(
+		dedupeKey: string,
+		input: { transport: string; orderRef?: string; detail?: string; now: number },
+	): void;
+	getKbPackEmission(dedupeKey: string): KbPackEmission | null;
 	getJob(id: string): ReviewJob | null;
 	listJobsForPr(repoId: number, prNumber: number): ReviewJob[];
 	/** Enqueues a job without a delivery (reconciler). Same supersede/existing-head rules as deliveries. */
@@ -488,6 +545,65 @@ function createStore(db: Database): ReviewStore {
 	);
 	const resolveEmission = db.query(
 		`UPDATE work_order_emissions
+		 SET transport = ?, order_ref = ?, detail = ?, updated_at = ?
+		 WHERE dedupe_key = ?`,
+	);
+	const selectKbUnscannedDeliveries = db.query<StoredDeliveryRow, [number]>(
+		`SELECT d.delivery_id, d.event, d.action, d.payload, d.received_at
+		 FROM deliveries d
+		 LEFT JOIN kb_pack_scans s ON s.delivery_id = d.delivery_id
+		 WHERE s.delivery_id IS NULL
+		 ORDER BY d.received_at ASC
+		 LIMIT ?`,
+	);
+	const insertKbPackScan = db.query(
+		"INSERT OR IGNORE INTO kb_pack_scans (delivery_id, scanned_at) VALUES (?, ?)",
+	);
+	const baselineKbScans = db.query(
+		`INSERT OR IGNORE INTO kb_pack_scans (delivery_id, scanned_at)
+		 SELECT delivery_id, ? FROM deliveries WHERE received_at < ?`,
+	);
+	const selectKbPackState = db.query<{ value: string }, [string]>(
+		"SELECT value FROM kb_pack_state WHERE key = ?",
+	);
+	const upsertKbPackState = db.query(
+		`INSERT INTO kb_pack_state (key, value) VALUES (?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+	);
+	const selectKbEmission = db.query<WorkOrderEmissionRow, [string]>(
+		"SELECT dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at FROM kb_pack_emissions WHERE dedupe_key = ?",
+	);
+	const insertKbEmission = db.query(
+		`INSERT OR IGNORE INTO kb_pack_emissions
+			(dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at)
+		 VALUES (?, ?, 'pending', NULL, NULL, ?, ?)`,
+	);
+	const reclaimKbEmission = db.query(
+		`UPDATE kb_pack_emissions
+		 SET delivery_id = ?, created_at = ?, updated_at = ?
+		 WHERE dedupe_key = ? AND transport = 'pending' AND created_at <= ?`,
+	);
+	const reclaimFailedKbEmission = db.query(
+		`UPDATE kb_pack_emissions
+		 SET delivery_id = ?, transport = 'pending', updated_at = ?
+		 WHERE dedupe_key = ? AND transport = 'failed' AND updated_at <= ? AND created_at > ?`,
+	);
+	const selectDueFailedKbEmissions = db.query<WorkOrderEmissionRow, [number, number, number]>(
+		`SELECT dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at
+		 FROM kb_pack_emissions
+		 WHERE transport = 'failed' AND updated_at <= ? AND created_at > ?
+		 ORDER BY updated_at ASC
+		 LIMIT ?`,
+	);
+	const selectStalePendingKbEmissions = db.query<WorkOrderEmissionRow, [number, number]>(
+		`SELECT dedupe_key, delivery_id, transport, order_ref, detail, created_at, updated_at
+		 FROM kb_pack_emissions
+		 WHERE transport = 'pending' AND created_at <= ?
+		 ORDER BY created_at ASC
+		 LIMIT ?`,
+	);
+	const resolveKbEmission = db.query(
+		`UPDATE kb_pack_emissions
 		 SET transport = ?, order_ref = ?, detail = ?, updated_at = ?
 		 WHERE dedupe_key = ?`,
 	);
@@ -799,6 +915,108 @@ function createStore(db: Database): ReviewStore {
 		},
 		getWorkOrderEmission(dedupeKey) {
 			const row = selectEmission.get(dedupeKey);
+			if (!row) return null;
+			return {
+				dedupeKey: row.dedupe_key,
+				deliveryId: row.delivery_id,
+				transport: row.transport,
+				orderRef: row.order_ref,
+				detail: row.detail,
+				createdAt: row.created_at,
+				updatedAt: row.updated_at,
+			};
+		},
+		listKbUnscannedDeliveries(limit) {
+			return selectKbUnscannedDeliveries.all(limit).map((row) => ({
+				deliveryId: row.delivery_id,
+				event: row.event,
+				action: row.action,
+				payload: row.payload,
+				receivedAt: row.received_at,
+			}));
+		},
+		recordKbPackScan(deliveryId, now) {
+			insertKbPackScan.run(deliveryId, now);
+		},
+		getKbPackState(key) {
+			return selectKbPackState.get(key)?.value ?? null;
+		},
+		setKbPackState(key, value) {
+			upsertKbPackState.run(key, value);
+		},
+		baselineKbPackScans(now) {
+			return baselineKbScans.run(now, now).changes;
+		},
+		claimKbPackEmission(input) {
+			const inserted = insertKbEmission.run(
+				input.dedupeKey,
+				input.deliveryId,
+				input.now,
+				input.now,
+			);
+			if (inserted.changes > 0) return true;
+			const row = selectKbEmission.get(input.dedupeKey);
+			if (!row) return false;
+			if (row.transport === "pending") {
+				if (row.created_at > input.now - input.pendingReclaimMs) return false;
+				const reclaimed = reclaimKbEmission.run(
+					input.deliveryId,
+					input.now,
+					input.now,
+					input.dedupeKey,
+					input.now - input.pendingReclaimMs,
+				);
+				return reclaimed.changes > 0;
+			}
+			if (row.transport === "failed") {
+				const reclaimed = reclaimFailedKbEmission.run(
+					input.deliveryId,
+					input.now,
+					input.dedupeKey,
+					input.now - input.failedRetryMs,
+					input.now - input.failedGiveUpMs,
+				);
+				return reclaimed.changes > 0;
+			}
+			return false;
+		},
+		listDueFailedKbEmissions(input) {
+			return selectDueFailedKbEmissions
+				.all(input.now - input.retryMs, input.now - input.giveUpMs, input.limit)
+				.map((row) => ({
+					dedupeKey: row.dedupe_key,
+					deliveryId: row.delivery_id,
+					transport: row.transport,
+					orderRef: row.order_ref,
+					detail: row.detail,
+					createdAt: row.created_at,
+					updatedAt: row.updated_at,
+				}));
+		},
+		listStalePendingKbEmissions(input) {
+			return selectStalePendingKbEmissions
+				.all(input.now - input.reclaimMs, input.limit)
+				.map((row) => ({
+					dedupeKey: row.dedupe_key,
+					deliveryId: row.delivery_id,
+					transport: row.transport,
+					orderRef: row.order_ref,
+					detail: row.detail,
+					createdAt: row.created_at,
+					updatedAt: row.updated_at,
+				}));
+		},
+		resolveKbPackEmission(dedupeKey, input) {
+			resolveKbEmission.run(
+				input.transport,
+				input.orderRef ?? null,
+				input.detail ?? null,
+				input.now,
+				dedupeKey,
+			);
+		},
+		getKbPackEmission(dedupeKey) {
+			const row = selectKbEmission.get(dedupeKey);
 			if (!row) return null;
 			return {
 				dedupeKey: row.dedupe_key,

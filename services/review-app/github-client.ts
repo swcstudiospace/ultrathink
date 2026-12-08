@@ -225,6 +225,26 @@ export interface GitHubClient {
 		username: string,
 		token: string,
 	): Promise<string | null>;
+	/** Issue/PR comments on one issue or PR, oldest first (KB packs live in these). */
+	listIssueComments(
+		ownerRepo: string,
+		issueNumber: number,
+		token: string,
+	): Promise<{ id: number; body: string; authorLogin: string; authorType?: string }[]>;
+	/** Creates one issue/PR comment; returns its id (the KB pack's living comment is born here). */
+	createIssueComment(
+		ownerRepo: string,
+		issueNumber: number,
+		body: string,
+		token: string,
+	): Promise<{ id: number; url: string }>;
+	/** Updates one issue/PR comment in place (the KB pack is one living comment per PR). */
+	updateIssueComment(
+		ownerRepo: string,
+		commentId: number,
+		body: string,
+		token: string,
+	): Promise<void>;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -822,6 +842,48 @@ export function createGitHubClient(
 				}
 			}
 			return null;
+		},
+		async listIssueComments(ownerRepo, issueNumber, token) {
+			const [owner, repo] = splitOwnerRepo(ownerRepo);
+			const items = await requestPages(
+				`${apiBaseUrl}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${issueNumber}/comments?per_page=100`,
+				token,
+			);
+			return items.flatMap((item) => {
+				const comment = asRecord(item);
+				const user = comment ? asRecord(comment.user) : undefined;
+				return comment && typeof comment.id === "number" && typeof comment.body === "string"
+					? [
+							{
+								id: comment.id,
+								body: comment.body,
+								authorLogin: typeof user?.login === "string" ? user.login : "",
+								...(typeof user?.type === "string" ? { authorType: user.type } : {}),
+							},
+						]
+					: [];
+			});
+		},
+		async createIssueComment(ownerRepo, issueNumber, body, token) {
+			const { value } = await request(
+				`${repoPath(ownerRepo)}/issues/${issueNumber}/comments`,
+				token,
+				{
+					method: "POST",
+					body: { body },
+				},
+			);
+			const comment = asRecord(value);
+			if (!comment || typeof comment.id !== "number" || typeof comment.html_url !== "string") {
+				throw new GitHubApiError("github comment response is malformed", 0);
+			}
+			return { id: comment.id, url: comment.html_url };
+		},
+		async updateIssueComment(ownerRepo, commentId, body, token) {
+			await request(`${repoPath(ownerRepo)}/issues/comments/${commentId}`, token, {
+				method: "PATCH",
+				body: { body },
+			});
 		},
 		async getCollaboratorPermission(ownerRepo, username, token) {
 			const [owner, repo] = splitOwnerRepo(ownerRepo);

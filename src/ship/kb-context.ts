@@ -129,6 +129,7 @@ export function parseKbRequestMarker(text: string): KbContextRequest | undefined
 		if (typeof raw.part !== "string" || raw.part.length === 0) return undefined;
 		if (
 			!Array.isArray(raw.files) ||
+			raw.files.length === 0 ||
 			raw.files.some((f) => typeof f !== "string" || f.length === 0)
 		) {
 			return undefined;
@@ -255,7 +256,7 @@ const KB_PACK_HEADER_SUFFIX = " -->";
 
 /** Renders the header block for a pack comment. Same escaping discipline as the request marker. */
 export function buildKbPackHeaderBlock(header: KbPackHeader): string {
-	const json = JSON.stringify(header).replace(/--!?>/g, (end) => `${end.slice(0, -1)}\\u003e`);
+	const json = JSON.stringify(header).replace(/--!?>/g, (end) => `${end.slice(0, -1)}${"\\"}u003e`);
 	return `${KB_PACK_HEADER_PREFIX}${json}${KB_PACK_HEADER_SUFFIX}`;
 }
 

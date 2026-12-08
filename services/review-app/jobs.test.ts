@@ -130,6 +130,15 @@ function fixture() {
 		async searchWorkOrderIssue() {
 			throw new Error("unused in ingestion tests");
 		},
+		async listIssueComments() {
+			throw new Error("unused in ingestion tests");
+		},
+		async createIssueComment() {
+			throw new Error("unused in ingestion tests");
+		},
+		async updateIssueComment() {
+			throw new Error("unused in ingestion tests");
+		},
 	};
 	const service = createIngestionService({
 		config: { mode: "shadow" },
