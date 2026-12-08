@@ -993,7 +993,8 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 				prNumber !== undefined &&
 				headSha !== undefined &&
 				request.ref.number === prNumber &&
-				request.head_sha.toLowerCase() === headSha.toLowerCase()
+				(headSha.toLowerCase().startsWith(request.head_sha.toLowerCase()) ||
+					request.head_sha.toLowerCase().startsWith(headSha.toLowerCase()))
 			) {
 					candidates.push({
 						kind: "pack",
