@@ -88,7 +88,7 @@ describe("reviewWithMuse", () => {
 			source: "cli",
 			status: "completed",
 			score: 4,
-			comments: [{ body: "src/x.ts: unchecked input" }],
+			comments: [{ body: "src/x.ts: unchecked input", severity: "major", kind: "correctness" }],
 			headSha: "abc123",
 			at: 42,
 		});

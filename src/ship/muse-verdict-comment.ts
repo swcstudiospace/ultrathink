@@ -10,6 +10,13 @@
  * `Ultrathink Muse Review` check run; this comment is the human-readable
  * summary next to it.
  */
+import {
+	isOpenForScoring,
+	ledgerCommentBlock,
+	type DriverScore,
+	type Finding,
+	type FindingLedger,
+} from "./findings.ts";
 import { defaultRun } from "./run.ts";
 import { GREPTILE_MAX_SCORE, type ReviewComment, type ReviewResult, type Run } from "./types.ts";
 
@@ -40,12 +47,40 @@ function outcomeLine(outcome: VerdictOutcome): string {
 	}
 }
 
+/** One outstanding finding's summary line in the ledger rendering: id, severity, kind, location, title. */
+function ledgerFindingLine(finding: Finding): string {
+	const where = finding.location?.path
+		? ` · \`${finding.location.path}${finding.location.lineStart ? `:${finding.location.lineStart}` : ""}\``
+		: "";
+	const disputed = finding.disposition.status === "disputed" ? " (disputed)" : "";
+	return `- **[${finding.id}]** ${finding.severity} · ${finding.kind}${where} - ${finding.title}${disputed}`;
+}
+
+/** The shadow-score line: the driver-computed score and the counts it came from, caps disclosed. */
+function driverScoreLine(driverScore: DriverScore): string {
+	const counts = [
+		`${driverScore.openBlockers} blocker`,
+		`${driverScore.openMajors} major`,
+		`${driverScore.openMinors} minor`,
+		`${driverScore.openNits} nit`,
+	].join(", ");
+	const caps = driverScore.caps.length > 0 ? ` Caps applied: ${driverScore.caps.join("; ")}.` : "";
+	return `**Driver score (rubric ${driverScore.rubricVersion}, shadow):** ${driverScore.score}/${GREPTILE_MAX_SCORE} - computed from open findings (${counts}).${caps} The incumbent score above decides merging until Phase 7 enforcement.`;
+}
+
 /**
  * Builds the verdict comment body from the review rounds and the terminal
- * outcome. Findings raised in earlier rounds and absent from the final round
- * count as addressed; the final round's findings are the outstanding ones.
- * `confidence` renders only when a caller actually has one to report (the
- * muse lane's ReviewResult carries none today) - never a fabricated number.
+ * outcome. Without a ledger (the legacy path), findings raised in earlier
+ * rounds and absent from the final round count as addressed, and the final
+ * round's findings are the outstanding ones, rendered truncated as before.
+ * With a ledger (Greptile-Parity Phase 2), the findings section renders
+ * from the records instead: addressed/outstanding come from dispositions,
+ * outstanding findings render by id with full titles (no 140-char cut),
+ * the driver-computed shadow score is shown next to the incumbent score,
+ * and the ledger itself is embedded at the foot of the comment as the
+ * durable store. `confidence` renders only when a caller actually has one
+ * to report (the muse lane's ReviewResult carries none today) - never a
+ * fabricated number.
  */
 export function buildVerdictComment(input: {
 	rounds: readonly ReviewResult[];
@@ -53,19 +88,29 @@ export function buildVerdictComment(input: {
 	/** Why the fix loop stopped, when it stopped short of passing. */
 	stopNote?: string;
 	confidence?: number;
+	/** The PR's findings ledger; when present, the findings section renders from it. */
+	ledger?: FindingLedger;
+	/** The driver-computed shadow score for the final state, when one was computed. */
+	driverScore?: DriverScore;
 }): string {
 	const rounds = input.rounds;
 	const last = rounds.at(-1);
 	const score = !last || last.score === null ? "no score" : `${last.score}/${GREPTILE_MAX_SCORE}`;
+	const ledger = input.ledger;
 	const finalFindings = last?.comments ?? [];
 	const finalKeys = new Set(finalFindings.map(findingKey));
-	const addressed = new Set(
+	const legacyAddressed = new Set(
 		rounds
 			.slice(0, -1)
 			.flatMap((round) => round.comments)
 			.map(findingKey)
 			.filter((key) => !finalKeys.has(key)),
 	).size;
+	const openFindings = ledger ? ledger.findings.filter(isOpenForScoring) : [];
+	const addressedCount = ledger
+		? ledger.findings.filter((f) => f.disposition.status === "addressed").length
+		: legacyAddressed;
+	const outstandingCount = ledger ? openFindings.length : finalFindings.length;
 	const lines = [
 		MUSE_VERDICT_MARKER,
 		`## Muse Code Review: ${score}`,
@@ -74,10 +119,19 @@ export function buildVerdictComment(input: {
 			`**Score:** ${score}`,
 			...(input.confidence === undefined ? [] : [`**Confidence:** ${input.confidence.toFixed(2)}`]),
 			`**Rounds:** ${rounds.length}`,
-			`**Findings:** ${addressed} addressed, ${finalFindings.length} outstanding`,
+			`**Findings:** ${addressedCount} addressed, ${outstandingCount} outstanding`,
 		].join(" · "),
 	];
-	if (finalFindings.length > 0) {
+	if (input.driverScore) lines.push("", driverScoreLine(input.driverScore));
+	if (ledger) {
+		if (openFindings.length > 0) {
+			lines.push("", "Outstanding findings:");
+			for (const finding of openFindings.slice(0, 50)) lines.push(ledgerFindingLine(finding));
+			if (openFindings.length > 50) {
+				lines.push(`- … and ${openFindings.length - 50} more (full text in the ledger below)`);
+			}
+		}
+	} else if (finalFindings.length > 0) {
 		lines.push("", "Outstanding findings:");
 		for (const finding of finalFindings.slice(0, 10)) {
 			const where = finding.path
@@ -94,7 +148,38 @@ export function buildVerdictComment(input: {
 		"",
 		"<sub>One living comment, updated in place after every review by Muse Code Review. The gating artifact is the `Ultrathink Muse Review` check run.</sub>",
 	);
+	if (ledger) lines.push("", ledgerCommentBlock(ledger));
 	return lines.join("\n");
+}
+
+/**
+ * Reads the current verdict comment's body, for the driver to recover the
+ * findings ledger a previous run left there. Fail-open: any `gh` failure or
+ * a missing comment returns undefined and the caller starts a fresh ledger.
+ */
+export function readVerdictCommentBody(input: {
+	run?: Run;
+	cwd: string;
+	/** owner/repo */
+	repo: string;
+	prNumber: number;
+	timeoutMs?: number;
+}): string | undefined {
+	const run = input.run ?? defaultRun;
+	const found = run(
+		[
+			"gh",
+			"api",
+			`repos/${input.repo}/issues/${input.prNumber}/comments`,
+			"--paginate",
+			"--jq",
+			`.[] | select(.body | contains("${MUSE_VERDICT_MARKER}")) | .body`,
+		],
+		{ cwd: input.cwd, timeoutMs: input.timeoutMs },
+	);
+	if (found.exitCode !== 0) return undefined;
+	const body = found.stdout.replace(/\n$/, "");
+	return body.length > 0 ? body : undefined;
 }
 
 /** One line of a failure message, at most 200 chars. */

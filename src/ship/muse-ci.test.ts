@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
+import type { postFindingLineComments } from "./finding-comments.ts";
+import { createLedger, parseLedgerFromComment, reconcileRound, type Finding } from "./findings.ts";
 import type { Github } from "./github.ts";
 import { runMuseCiReview } from "./muse-ci.ts";
 import { museBotAuthor } from "./muse-bot.ts";
 import type { postMuseCheck } from "./muse-check.ts";
-import { MUSE_VERDICT_MARKER, type upsertVerdictComment } from "./muse-verdict-comment.ts";
+import {
+	buildVerdictComment,
+	MUSE_VERDICT_MARKER,
+	type upsertVerdictComment,
+} from "./muse-verdict-comment.ts";
 import { parseWorkOrderMarker } from "./muse-work-order.ts";
 import { DEFAULT_SHIP_CONFIG, type PrStatus, type ReviewResult, type Run } from "./types.ts";
 
@@ -59,6 +65,8 @@ function harness(over: {
 	armResult?: { ok: true; merged: boolean } | { ok: false; error: string };
 	failedChecks?: string[];
 	nowFn?: () => number;
+	/** Prior verdict comment body the driver's ledger seeding reads; undefined = no prior run. */
+	priorVerdict?: string;
 }) {
 	const statuses = over.statuses ?? [status()];
 	let statusCalls = 0;
@@ -88,6 +96,12 @@ function harness(over: {
 	const sleepMs = () => Promise.resolve();
 	const failedChecks = () => over.failedChecks ?? [];
 	const now = over.nowFn ?? Date.now;
+	const readVerdict = () => over.priorVerdict;
+	const lineCalls: { headSha: string; findings: readonly Finding[] }[] = [];
+	const postLineComments = ((input: { headSha: string; findings: readonly Finding[] }) => {
+		lineCalls.push({ headSha: input.headSha, findings: input.findings });
+		return { posted: 0, failed: 0 };
+	}) as unknown as typeof postFindingLineComments;
 	return {
 		github,
 		review,
@@ -100,6 +114,9 @@ function harness(over: {
 		sleepMs,
 		failedChecks,
 		now,
+		readVerdict,
+		postLineComments,
+		lineCalls,
 	};
 }
 
@@ -493,5 +510,140 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 		await runMuseCiReview({ ...base, ...h });
 		const order = parseWorkOrderMarker(h.checks[0]?.workOrderText ?? "");
 		expect(order?.trigger.kind).toBe("converge_stop");
+	});
+});
+
+describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
+	test("rounds reconcile into the ledger: ids bind to comments, the driver score is recorded, the gate still uses the incumbent score", async () => {
+		const { run } = fixRun();
+		const fixedSha = String(1).padStart(40, "c");
+		const h = harness({
+			reviews: [
+				(headSha) =>
+					result({
+						score: 3,
+						comments: [
+							{
+								body: "cache write races on concurrent put",
+								path: "src/c.ts",
+								line: 9,
+								severity: "major",
+								kind: "correctness",
+							},
+						],
+						headSha,
+					}),
+				(headSha) => result({ score: 5, comments: [], headSha }),
+			],
+			statuses: [status(), status({ headSha: fixedSha })],
+		});
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("armed");
+		// The finding got its ledger id, and the fix loop's round bound to it.
+		expect(out.rounds[0]?.comments[0]?.findingId).toBe("F-1");
+		// Driver score for round 1: one open major = 4/5, where the incumbent said 3/5.
+		expect(out.rounds[0]?.driverScore?.score).toBe(4);
+		expect(out.rounds[0]?.score).toBe(3);
+		// Round 2 raised nothing: the finding is addressed and the driver score is a clean 5/5.
+		expect(out.rounds[1]?.driverScore?.score).toBe(5);
+		const body = h.verdicts[0]?.body ?? "";
+		expect(body).toContain("**Driver score (rubric v1, shadow):** 5/5");
+		expect(body).toContain("**Findings:** 1 addressed, 0 outstanding");
+		const ledger = parseLedgerFromComment(body);
+		expect(ledger?.findings).toHaveLength(1);
+		expect(ledger?.findings[0]?.id).toBe("F-1");
+		expect(ledger?.findings[0]?.disposition.status).toBe("addressed");
+		// The line-comment poster was handed the ledger's findings at the final head.
+		expect(h.lineCalls).toHaveLength(1);
+		expect(h.lineCalls[0]?.headSha).toBe(fixedSha);
+		expect(h.lineCalls[0]?.findings.map((f) => f.id)).toEqual(["F-1"]);
+	});
+
+	test("the driver score never gates in shadow: a nit-only review the driver scores 5/5 still stops on the incumbent 2/5", async () => {
+		const cleanRun: Run = () => ({ exitCode: 0, stdout: "", stderr: "" });
+		const h = harness({
+			reviews: [
+				(headSha) =>
+					result({
+						score: 2,
+						comments: [
+							{
+								body: "name shadows the outer binding",
+								path: "src/c.ts",
+								line: 3,
+								severity: "nit",
+								kind: "simplification",
+							},
+						],
+						headSha,
+					}),
+			],
+		});
+		const out = await runMuseCiReview({ ...base, run: cleanRun, ...h });
+		expect(out.rounds[0]?.driverScore?.score).toBe(5);
+		expect(out.rounds[0]?.driverScore?.openNits).toBe(1);
+		expect(out.status).toBe("blocked");
+		expect(h.armed).toEqual([]);
+	});
+
+	test("a later run seeds from the prior verdict's ledger: ids continue and a re-raised finding keeps its id", async () => {
+		const priorLedger = createLedger("acme/app", 7);
+		reconcileRound(
+			priorLedger,
+			[
+				{
+					body: "cache write races on concurrent put",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4 })],
+			outcome: { status: "blocked", reason: "held" },
+			ledger: priorLedger,
+		});
+		const { run } = fixRun();
+		const fixedSha = String(1).padStart(40, "c");
+		const h = harness({
+			priorVerdict,
+			reviews: [
+				(headSha) =>
+					result({
+						score: 3,
+						comments: [
+							{
+								body: "cache write races on concurrent put",
+								path: "src/c.ts",
+								line: 12,
+								severity: "major",
+								kind: "correctness",
+							},
+							{
+								body: "missing await on the flush",
+								path: "src/d.ts",
+								line: 20,
+								severity: "minor",
+								kind: "correctness",
+							},
+						],
+						headSha,
+					}),
+				(headSha) => result({ score: 5, comments: [], headSha }),
+			],
+			statuses: [status(), status({ headSha: fixedSha })],
+		});
+		const out = await runMuseCiReview({ ...base, run, ...h });
+		expect(out.status).toBe("armed");
+		// The re-raised finding kept F-1 (at its moved line); the new one took F-2 - no id is ever reused.
+		expect(out.rounds[0]?.comments.map((c) => c.findingId)).toEqual(["F-1", "F-2"]);
+		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
+		expect(ledger?.nextId).toBe(3);
+		expect(ledger?.findings.map((f) => f.id)).toEqual(["F-1", "F-2"]);
+		expect(ledger?.findings[0]?.location?.lineStart).toBe(12);
 	});
 });

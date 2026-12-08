@@ -2,8 +2,15 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import {
+	computeDriverScore,
+	createLedger,
+	parseLedgerFromComment,
+	reconcileRound,
+} from "./findings.ts";
+import {
 	buildVerdictComment,
 	MUSE_VERDICT_MARKER,
+	readVerdictCommentBody,
 	upsertVerdictComment,
 } from "./muse-verdict-comment.ts";
 import type { ReviewResult, Run } from "./types.ts";
@@ -58,6 +65,63 @@ describe("buildVerdictComment", () => {
 			stopNote: "stopped at 2/5 after 3 round(s). Nothing was merged or armed.",
 		});
 		expect(body).toContain("**Fix loop:** stopped at 2/5");
+	});
+
+	test("with a ledger: findings render by id with dispositions, the shadow score shows, and the ledger round-trips", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(
+			ledger,
+			[
+				{
+					body: "query built by string concat: the id reaches SQL unsanitised",
+					path: "src/db.ts",
+					line: 41,
+					severity: "blocker",
+					kind: "security",
+					provenance: "incumbent",
+				},
+				{
+					body: "cache write races",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA },
+		);
+		reconcileRound(
+			ledger,
+			[
+				{
+					body: "query built by string concat: the id reaches SQL unsanitised",
+					path: "src/db.ts",
+					line: 41,
+					severity: "blocker",
+					kind: "security",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 2, headSha: SHA },
+		);
+		const driverScore = computeDriverScore(ledger.findings, [
+			{ stage: "incumbent", status: "ran" },
+		]);
+		const body = buildVerdictComment({
+			rounds: [result({ score: 2 }), result({ score: 2 })],
+			outcome: { status: "blocked", reason: "review did not pass" },
+			ledger,
+			driverScore,
+		});
+		expect(body).toContain("**Findings:** 1 addressed, 1 outstanding");
+		expect(body).toContain("**[F-1]** blocker · security · `src/db.ts:41`");
+		expect(body).not.toContain("[F-2]");
+		expect(body).toContain("**Driver score (rubric v1, shadow):** 2/5");
+		expect(body).toContain("incumbent score above decides merging");
+		const recovered = parseLedgerFromComment(body);
+		expect(recovered?.findings.map((f) => f.id)).toEqual(["F-1", "F-2"]);
+		expect(recovered?.findings[1]?.disposition.status).toBe("addressed");
 	});
 
 	test("confidence renders only when a caller supplies one", () => {
@@ -117,5 +181,29 @@ describe("upsertVerdictComment", () => {
 		const run: Run = () => ({ exitCode: 1, stdout: "", stderr: "gh exploded\nwith detail" });
 		const out = upsertVerdictComment({ run, cwd: "/r", repo: "acme/app", prNumber: 7, body: "b" });
 		expect(out.ok).toBe(false);
+	});
+});
+
+describe("readVerdictCommentBody", () => {
+	test("returns the marker comment's body", () => {
+		const run: Run = () => ({
+			exitCode: 0,
+			stdout: `${MUSE_VERDICT_MARKER}\n## Muse Code Review: 5/5\n`,
+			stderr: "",
+		});
+		expect(readVerdictCommentBody({ run, cwd: "/r", repo: "acme/app", prNumber: 7 })).toContain(
+			"## Muse Code Review: 5/5",
+		);
+	});
+
+	test("fails open to undefined on a gh failure or no comment", () => {
+		const failing: Run = () => ({ exitCode: 1, stdout: "", stderr: "nope" });
+		expect(
+			readVerdictCommentBody({ run: failing, cwd: "/r", repo: "acme/app", prNumber: 7 }),
+		).toBeUndefined();
+		const empty: Run = () => ({ exitCode: 0, stdout: "", stderr: "" });
+		expect(
+			readVerdictCommentBody({ run: empty, cwd: "/r", repo: "acme/app", prNumber: 7 }),
+		).toBeUndefined();
 	});
 });

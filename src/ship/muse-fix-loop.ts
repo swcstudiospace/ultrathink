@@ -66,7 +66,16 @@ function shortError(text: string): string {
  * the child must not (no shell), must not push, and must keep the diff minimal.
  */
 export function museFixPrompt(findings: ReviewComment[], headSha: string, round: number): string {
-	const lines = findings.map((finding) => `- ${finding.body.split("\n")[0]}`.replace(/ +/g, " "));
+	// Findings carry their ledger ids (Greptile-Parity Phase 2): the fixer is
+	// handed the ids it must address, so the round binds to records, not to
+	// comment text. A finding without an id (a provider outside the ledger
+	// path) renders as before.
+	const lines = findings.map((finding) =>
+		`- ${finding.findingId ? `[${finding.findingId}] ` : ""}${finding.body.split("\n")[0]}`.replace(
+			/ +/g,
+			" ",
+		),
+	);
 	return [
 		"You are fixing review findings in this repository checkout. The review scored below 5/5.",
 		`Round ${round}: apply every finding below to the files it names, with the smallest edit that resolves it, then stop.`,

@@ -5,6 +5,7 @@ import {
 	CLAUDE_REVIEW_MODEL,
 	MAX_DIFF_BYTES,
 	claudeReviewPrompt,
+	type ParsedComment,
 	parseReview,
 	reviewWithClaude,
 	usesClaudeReviewer,
@@ -55,8 +56,67 @@ describe("parseReview", () => {
 		expect(parseReview('{"score": 4, "comments": [" null check missing ", ""]}')).toEqual({
 			ok: true,
 			score: 4,
-			comments: ["null check missing"],
+			comments: [{ body: "null check missing", severity: "major", kind: "correctness" }],
 		});
+	});
+
+	test("structured comment objects keep their location, severity and kind", () => {
+		const parsed = parseReview(
+			JSON.stringify({
+				score: 2,
+				comments: [
+					{
+						body: "query built by string concat",
+						path: "src/db.ts",
+						line: 41,
+						severity: "blocker",
+						kind: "security",
+					},
+				],
+			}),
+		);
+		const comments: ParsedComment[] = parsed.ok ? parsed.comments : [];
+		expect(comments).toEqual([
+			{
+				body: "query built by string concat",
+				path: "src/db.ts",
+				line: 41,
+				severity: "blocker",
+				kind: "security",
+			},
+		]);
+		const reply = JSON.stringify({
+			score: 2,
+			comments: [
+				{
+					body: "query built by string concat",
+					path: "src/db.ts",
+					line: 41,
+					severity: "blocker",
+					kind: "security",
+				},
+				{ body: "no severity supplied", path: "src/a.ts" },
+			],
+		});
+		expect(parseReview(reply)).toEqual({
+			ok: true,
+			score: 2,
+			comments: [
+				{
+					body: "query built by string concat",
+					path: "src/db.ts",
+					line: 41,
+					severity: "blocker",
+					kind: "security",
+				},
+				{ body: "no severity supplied", path: "src/a.ts", severity: "major", kind: "correctness" },
+			],
+		});
+	});
+
+	test("an unusable comment entry fails the parse instead of entering the ledger half-read", () => {
+		expect(parseReview('{"score": 3, "comments": [{"line": 4}]}').ok).toBe(false);
+		expect(parseReview('{"score": 3, "comments": [null]}').ok).toBe(false);
 	});
 
 	test("a single code fence around the JSON is accepted", () => {
@@ -86,7 +146,7 @@ describe("parseReview", () => {
 		expect(parseReview(reply).ok).toBe(false);
 	});
 
-	test("comments must be a list of strings", () => {
+	test("comments must be a list of strings or finding objects", () => {
 		expect(parseReview('{"score": 3, "comments": [1]}').ok).toBe(false);
 		expect(parseReview('{"score": 3, "comments": "bad"}').ok).toBe(false);
 	});
@@ -100,7 +160,7 @@ describe("reviewWithClaude", () => {
 			source: "cli",
 			status: "completed",
 			score: 4,
-			comments: [{ body: "src/x.ts: unchecked input" }],
+			comments: [{ body: "src/x.ts: unchecked input", severity: "major", kind: "correctness" }],
 			headSha: "abc123",
 			at: 42,
 		});
