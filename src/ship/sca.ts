@@ -15,7 +15,7 @@
  * ids as citations, an accepted-risk allow list with reasons and expiry)
  * from a release gate into the review loop's findings model. Accepted
  * risks are read from the reviewed repo's own registry,
- * .github/audit-accepted-risk.json at the PR head (the substrate
+ * .github/audit-accepted-risk.json at the base (origin/<base>), never the PR head (the substrate
  * precedent's shape: id, package, version, severity, reason, owner,
  * review_by): a matching introduction is still recorded as a finding,
  * then waived with the registry's reason - never silently skipped.
@@ -374,7 +374,7 @@ export interface ScaStageResult {
 	waivers: ScaWaiver[];
 }
 
-const DEPENDENCY_FILE = /(^|\/)(package\.json|bun\.lock|bun\.lockb|package-lock\.json)$/;
+const DEPENDENCY_FILE = /(^|\/)(package\.json|bun\.lock|package-lock\.json)$/;
 
 /** True when the PR's changed files include a dependency manifest or lockfile anywhere in the tree. */
 export function touchesDependencyFiles(changedFiles: readonly string[]): boolean {
@@ -415,7 +415,8 @@ function runAudit(input: {
 	const dir = mkdtempSync(join(tmpdir(), "ultrathink-sca-"));
 	try {
 		writeFileSync(join(dir, "package.json"), input.manifest, "utf8");
-		writeFileSync(join(dir, input.tree.lockfile), input.lockfileText, "utf8");
+		const lockBasename = input.tree.lockfile.slice(input.tree.lockfile.lastIndexOf("/") + 1);
+		writeFileSync(join(dir, lockBasename), input.lockfileText, "utf8");
 		const reply =
 			input.tree.ecosystem === "bun"
 				? input.run(["bun", "audit", "--json"], { cwd: dir, timeoutMs: input.timeoutMs })
@@ -469,19 +470,27 @@ export function runScaStage(input: {
 	}
 	const today = input.today ?? new Date().toISOString().slice(0, 10);
 	try {
-		const headManifest = gitShow(run, input.cwd, input.headSha, "package.json", input.timeoutMs);
-		if (headManifest === undefined) {
-			return {
-				run: { stage: SCA_STAGE, status: "ran", detail: "no package.json at the PR head" },
-				raws: [],
-				waivers: [],
-			};
-		}
+		const dirs = [
+			...new Set(
+				input.changedFiles.filter((f) => DEPENDENCY_FILE.test(f)).map((f) => {
+					const slash = f.lastIndexOf("/");
+					return slash === -1 ? "" : f.slice(0, slash);
+				}),
+			),
+		];
+		const at = (dir: string, file: string): string => (dir === "" ? file : `${dir}/${file}`);
 		const trees: AuditTree[] = [];
-		if (gitShow(run, input.cwd, input.headSha, "bun.lock", input.timeoutMs) !== undefined)
-			trees.push({ ecosystem: "bun", lockfile: "bun.lock" });
-		if (gitShow(run, input.cwd, input.headSha, "package-lock.json", input.timeoutMs) !== undefined)
-			trees.push({ ecosystem: "npm", lockfile: "package-lock.json" });
+		for (const dir of dirs) {
+			if (gitShow(run, input.cwd, input.headSha, at(dir, "package.json"), input.timeoutMs) === undefined)
+				continue;
+			if (gitShow(run, input.cwd, input.headSha, at(dir, "bun.lock"), input.timeoutMs) !== undefined)
+				trees.push({ ecosystem: "bun", lockfile: at(dir, "bun.lock") });
+			if (
+				gitShow(run, input.cwd, input.headSha, at(dir, "package-lock.json"), input.timeoutMs) !==
+				undefined
+			)
+				trees.push({ ecosystem: "npm", lockfile: at(dir, "package-lock.json") });
+		}
 		if (trees.length === 0) {
 			return {
 				run: {
@@ -497,7 +506,7 @@ export function runScaStage(input: {
 		const acceptedText = gitShow(
 			run,
 			input.cwd,
-			input.headSha,
+			`origin/${input.base}`,
 			".github/audit-accepted-risk.json",
 			input.timeoutMs,
 		);
@@ -508,6 +517,12 @@ export function runScaStage(input: {
 		for (const tree of trees) {
 			const headLock = gitShow(run, input.cwd, input.headSha, tree.lockfile, input.timeoutMs);
 			if (headLock === undefined) continue;
+			const manifestPath =
+				tree.lockfile.lastIndexOf("/") === -1
+					? "package.json"
+					: `${tree.lockfile.slice(0, tree.lockfile.lastIndexOf("/"))}/package.json`;
+			const headManifest = gitShow(run, input.cwd, input.headSha, manifestPath, input.timeoutMs);
+			if (headManifest === undefined) continue;
 			const head = runAudit({
 				run,
 				ref: "head",
@@ -520,7 +535,7 @@ export function runScaStage(input: {
 				run,
 				input.cwd,
 				`origin/${input.base}`,
-				"package.json",
+				manifestPath,
 				input.timeoutMs,
 			);
 			const baseLock = gitShow(
