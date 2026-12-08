@@ -58,9 +58,42 @@ Every stage names its off-switch (set to `off`, `0`, `false` or `no`):
 A disabled stage records "skipped" on the verdict with the switch
 named - disabling is a disclosure, not a silence.
 
+## Stage 2: Opengrep (SPE-46294, landed)
+
+Deterministic SAST pattern scanning of the diff, in
+`src/ship/opengrep.ts`, with Opengrep 2.1.0 (the open-source Semgrep
+fork) and a vendored rule corpus authored for this estate
+(`src/ship/opengrep-rules/`, corpus version 1: seven rules - eval and
+Function-constructor, shell-exec and SQL template interpolation,
+innerHTML assignment, AWS key ids, PEM private keys; see that
+directory's README for provenance, licence and the precision bar).
+
+- **Method:** the diff's changed files are materialised at the PR head
+  and scanned; only matches on lines the diff **adds** become findings.
+  A match on pre-existing code is not this PR's finding.
+- **Pinning:** the engine version is pinned in code; on the gate's
+  platform (linux-x64) the release binary's SHA-256 is verified before
+  it executes, on every use. Resolution order: `OPENGREP_BIN`, an
+  `opengrep` on PATH, then the pinned download into a cache directory.
+  A platform with no pinned build records the stage as failed with the
+  reason.
+- **Severity:** set per rule by its author in the rule's
+  `metadata.muse_severity` (all seven rules: major); the engine's
+  ERROR/WARNING/INFO scale is only a fallback for a rule that omits it.
+- **Provenance / location:** `opengrep:<rule-id>`; the finding locates
+  at the matched file and line, so it posts as a line comment.
+- **Precision gates:** the calibration harness carries, per corpus
+  change, a must-match case (a real engine capture whose match lands
+  on an added line, and whose twin on a context line is filtered out)
+  and a must-not-match case (the clean fixture: parameterised queries,
+  textContent, argv-array execFile - zero results from the full
+  corpus).
+- **Failure posture:** an engine error (broken rule, unparseable
+  target) fails the stage loudly with the first error; the review
+  proceeds and the verdict discloses it.
+
 ## Later stages
 
-Stage 2 (Opengrep, SPE-46294) and stage 3 (AI chained-exploit,
-SPE-46295) extend this document as they land; the shared rule/finding
-schema reconciliation with the detections programme (P-SPE-15) is
-SPE-46296.
+Stage 3 (AI chained-exploit, SPE-46295) extends this document as it
+lands; the shared rule/finding schema reconciliation with the
+detections programme (P-SPE-15) is SPE-46296.

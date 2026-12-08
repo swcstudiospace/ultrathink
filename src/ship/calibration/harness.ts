@@ -24,12 +24,14 @@ import {
 	type RawFinding,
 	type StageRun,
 } from "../findings.ts";
+import { opengrepFindingsFromOutput } from "../opengrep.ts";
 import {
 	applyScaWaivers,
 	parseAcceptedRisk,
 	parseBunAudit,
 	scaFindingsFromAudits,
 } from "../sca.ts";
+import { parseDiffAddedLines } from "../security.ts";
 import {
 	CALIBRATION_CASES,
 	type CalibrationCase,
@@ -79,6 +81,12 @@ function scoreFromSecurityCase(
 			});
 			reconcileRound(ledger, core.raws, { round: 1, headSha: "calibration" });
 			applyScaWaivers(ledger, core.waivers, 1);
+		} else if (payload.kind === "opengrep") {
+			const { raws } = opengrepFindingsFromOutput(
+				payload.opengrepJson,
+				parseDiffAddedLines(payload.diff),
+			);
+			reconcileRound(ledger, raws, { round: 1, headSha: "calibration" });
 		} else {
 			return { error: `security payload kind "${payload.kind}" is not wired into the harness yet` };
 		}

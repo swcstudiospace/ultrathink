@@ -19,6 +19,7 @@
  */
 import { baseBranch } from "./claude-review.ts";
 import type { RawFinding, StageRun } from "./findings.ts";
+import { OPENGREP_STAGE, runOpengrepStage } from "./opengrep.ts";
 import { runScaStage, SCA_STAGE, type ScaWaiver } from "./sca.ts";
 import { defaultRun } from "./run.ts";
 import type { Run } from "./types.ts";
@@ -39,6 +40,7 @@ export function securityStageEnabled(
 /** The off-switch env var per stage name, for skip details that name the switch. */
 const STAGE_ENV_VARS: Readonly<Record<string, string>> = {
 	[SCA_STAGE]: "MUSE_SECURITY_SCA",
+	[OPENGREP_STAGE]: "MUSE_SECURITY_OPENGREP",
 };
 
 /** The PR diff plus the per-file added-line map the diff-scoped stages filter by. */
@@ -171,29 +173,54 @@ export function runSecurityStages(input: {
 	const raws: RawFinding[] = [];
 	const waivers: ScaWaiver[] = [];
 	const scaEnabled = securityStageEnabled(env, STAGE_ENV_VARS[SCA_STAGE] as string);
-	if (!scaEnabled) {
-		stageRuns.push({
-			stage: SCA_STAGE,
-			status: "skipped",
-			detail: `disabled by ${STAGE_ENV_VARS[SCA_STAGE]}`,
-		});
+	const opengrepEnabled = securityStageEnabled(env, STAGE_ENV_VARS[OPENGREP_STAGE] as string);
+	const skipped = (stage: string): StageRun => ({
+		stage,
+		status: "skipped",
+		detail: `disabled by ${STAGE_ENV_VARS[stage]}`,
+	});
+	if (!scaEnabled && !opengrepEnabled) {
+		if (!scaEnabled) stageRuns.push(skipped(SCA_STAGE));
+		if (!opengrepEnabled) stageRuns.push(skipped(OPENGREP_STAGE));
 		return { stageRuns, raws, waivers };
 	}
 	const diff = input.diff ?? getPrDiff(input);
 	if ("error" in diff) {
-		stageRuns.push({ stage: SCA_STAGE, status: "failed", detail: diff.error });
+		if (scaEnabled) stageRuns.push({ stage: SCA_STAGE, status: "failed", detail: diff.error });
+		else stageRuns.push(skipped(SCA_STAGE));
+		if (opengrepEnabled)
+			stageRuns.push({ stage: OPENGREP_STAGE, status: "failed", detail: diff.error });
+		else stageRuns.push(skipped(OPENGREP_STAGE));
 		return { stageRuns, raws, waivers };
 	}
-	const sca = runScaStage({
-		run: input.run,
-		cwd: input.cwd,
-		base: diff.base,
-		headSha: input.headSha,
-		changedFiles: diff.changedFiles,
-		timeoutMs: input.timeoutMs,
-	});
-	stageRuns.push(sca.run);
-	raws.push(...sca.raws);
-	waivers.push(...sca.waivers);
+	if (!scaEnabled) {
+		stageRuns.push(skipped(SCA_STAGE));
+	} else {
+		const sca = runScaStage({
+			run: input.run,
+			cwd: input.cwd,
+			base: diff.base,
+			headSha: input.headSha,
+			changedFiles: diff.changedFiles,
+			timeoutMs: input.timeoutMs,
+		});
+		stageRuns.push(sca.run);
+		raws.push(...sca.raws);
+		waivers.push(...sca.waivers);
+	}
+	if (!opengrepEnabled) {
+		stageRuns.push(skipped(OPENGREP_STAGE));
+	} else {
+		const opengrep = runOpengrepStage({
+			run: input.run,
+			cwd: input.cwd,
+			headSha: input.headSha,
+			diff,
+			timeoutMs: input.timeoutMs,
+			env,
+		});
+		stageRuns.push(opengrep.run);
+		raws.push(...opengrep.raws);
+	}
 	return { stageRuns, raws, waivers };
 }

@@ -1,0 +1,13 @@
+rules:
+  - id: muse.javascript.sql-template-injection
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "A query/execute call whose SQL is a template literal with interpolated values builds SQL by string composition: interpolated input is SQL injection. Use bound parameters ($1, ?) so values never become SQL text."
+    metadata:
+      category: security
+      cwe: "CWE-89: Improper Neutralization of Special Elements used in an SQL Command"
+      muse_severity: major
+      provenance: "Authored for Muse Review, Greptile-Parity Phase 4 (SPE-46294). Original pattern; AGPL-3.0-or-later."
+    pattern-either:
+      - pattern-regex: "\\.query\\s*\\(\\s*`[^`]*\\$\\{"
+      - pattern-regex: "\\.execute\\s*\\(\\s*`[^`]*\\$\\{"

@@ -1,0 +1,11 @@
+rules:
+  - id: muse.generic.aws-access-key-id
+    languages: [generic]
+    severity: ERROR
+    message: "An AWS access key id (AKIA...) appears in the tree. Credentials in source are compromised credentials: rotate the key and move it to the secret store."
+    metadata:
+      category: security
+      cwe: "CWE-798: Use of Hard-coded Credentials"
+      muse_severity: major
+      provenance: "Authored for Muse Review, Greptile-Parity Phase 4 (SPE-46294). Original pattern; AGPL-3.0-or-later."
+    pattern-regex: "AKIA[0-9A-Z]{16}"

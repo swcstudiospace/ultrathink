@@ -1,0 +1,13 @@
+rules:
+  - id: muse.javascript.child-process-exec-interpolation
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an argument array (execFile/spawn) instead."
+    metadata:
+      category: security
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command"
+      muse_severity: major
+      provenance: "Authored for Muse Review, Greptile-Parity Phase 4 (SPE-46294). Original pattern; AGPL-3.0-or-later."
+    pattern-either:
+      - pattern-regex: "exec\\s*\\(\\s*`[^`]*\\$\\{"
+      - pattern-regex: "execSync\\s*\\(\\s*`[^`]*\\$\\{"
