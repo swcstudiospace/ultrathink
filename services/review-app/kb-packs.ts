@@ -488,12 +488,12 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 		}
 		if (!message) throw new Error("substrate reply unparseable");
 		if (message.error) {
-		const rpcError = asRecord(message.error);
-		const rpcMessage =
-			asText(message.error) ?? asText(rpcError?.message) ?? JSON.stringify(message.error);
-		const rpcCode = typeof rpcError?.code === "number" ? ` (code ${rpcError.code})` : "";
-		throw new Error(`substrate rpc error: ${oneLine(rpcMessage)}${rpcCode}`);
-	}
+			const rpcError = asRecord(message.error);
+			const rpcMessage =
+				asText(message.error) ?? asText(rpcError?.message) ?? JSON.stringify(message.error);
+			const rpcCode = typeof rpcError?.code === "number" ? ` (code ${rpcError.code})` : "";
+			throw new Error(`substrate rpc error: ${oneLine(rpcMessage)}${rpcCode}`);
+		}
 		const result = asRecord(message.result);
 		if (!result) throw new Error("substrate reply has no result");
 		const content = Array.isArray(result.content) ? result.content : [];
@@ -843,7 +843,8 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 			const body = renderPack(request, header, frame, parts, conventions);
 			const comments = await deps.github.listIssueComments(request.repo, request.ref.number, token);
 			const existing = comments.find(
-				(comment) => comment.authorLogin === MUSE_BOT_LOGIN && comment.body.includes(KB_PACK_MARKER),
+				(comment) =>
+					comment.authorLogin === MUSE_BOT_LOGIN && comment.body.includes(KB_PACK_MARKER),
 			);
 			if (existing) {
 				await deps.github.updateIssueComment(request.repo, existing.id, body, token);
@@ -890,7 +891,8 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 				token,
 			);
 			const verdict = comments.find(
-				(comment) => comment.authorLogin === MUSE_BOT_LOGIN && comment.body.includes(VERDICT_MARKER),
+				(comment) =>
+					comment.authorLogin === MUSE_BOT_LOGIN && comment.body.includes(VERDICT_MARKER),
 			);
 			if (!verdict) {
 				return { ok: false, error: "verdict comment not posted yet; retrying on backoff" };
@@ -917,7 +919,7 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 			for (const finding of findings) {
 				if (emitted.has(finding.id)) continue;
 				const ttlDays = WRITEBACK_TTL_DAYS[finding.severity];
-			if (ttlDays === undefined) continue;
+				if (ttlDays === undefined) continue;
 				await emitEvent({
 					summary: `review finding ${finding.id} (${finding.severity}, ${finding.kind}) on ${candidate.repo} PR #${candidate.prNumber}: ${boundText(finding.title, 160)}`,
 					repo: candidate.repo,
@@ -988,14 +990,14 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 				const request = parseKbRequestMarker(text);
 				// A marker naming another repo than the delivery's is not ours to serve.
 				if (
-				request &&
-				request.repo === repoFullName &&
-				prNumber !== undefined &&
-				headSha !== undefined &&
-				request.ref.number === prNumber &&
-				(headSha.toLowerCase().startsWith(request.head_sha.toLowerCase()) ||
-					request.head_sha.toLowerCase().startsWith(headSha.toLowerCase()))
-			) {
+					request &&
+					request.repo === repoFullName &&
+					prNumber !== undefined &&
+					headSha !== undefined &&
+					request.ref.number === prNumber &&
+					(headSha.toLowerCase().startsWith(request.head_sha.toLowerCase()) ||
+						request.head_sha.toLowerCase().startsWith(headSha.toLowerCase()))
+				) {
 					candidates.push({
 						kind: "pack",
 						dedupeKey: `${request.repo}#${request.ref.number}@${request.head_sha}:kb-pack`,
