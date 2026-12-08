@@ -121,7 +121,82 @@ impacts no single finding shows.
   runs every round in shadow so Phase 7 has calibration evidence;
   `MUSE_SECURITY_AI=off` is its off-switch.
 
-## Later stages
+## Reconciliation with the detections programme (P-SPE-15, SPE-46296)
 
-The shared rule/finding schema reconciliation with the detections
-programme (P-SPE-15) is SPE-46296.
+Two programmes in this org now produce security findings with rules:
+this review stack (per-PR, code-side) and the detections programme
+(`swcstudiospace/detections`, log-side, Sigma). This section records
+where they share one schema, where they deliberately differ, and the
+mapping between them - so a reader moving between the two never has to
+guess what a severity or a citation means.
+
+### The shared layer is the finding record, not the rule file
+
+Both worlds converge on the same finding shape - the ledger model in
+`docs/review-rubric.md`: a stable id, a kind, a severity on a shared
+four-step scale (below), a provenance that names the producing rule or
+advisory, evidence, and a disposition with an author and a reason. The
+detections evaluator's verdicts are recorded against the same concepts
+(rule id, severity, disposition) in Substrate. Rule FILES legitimately
+differ, because the engines and targets differ:
+
+| | Review side (this repo) | Detections side (detections repo) |
+| --- | --- | --- |
+| Rule format | Opengrep YAML (`src/ship/opengrep-rules/`) | Sigma YAML (spec v2.1.0) |
+| Target | Source code in a PR diff | Log/telemetry events |
+| Engine | Opengrep 2.1.0, pinned + hash-verified | pySigma evaluator on the VPS (bindings manifest, shadow/live modes) |
+| Rule id | Dotted authoring id (`muse.javascript.eval-usage`) | Stable UUID + title |
+| Lifecycle | Corpus version in the corpus README | `status`: experimental, test, stable, deprecated |
+| Fixtures | Must-match + must-not-match calibration cases | Event fixtures with expected match counts, both directions |
+
+Forcing one rule format on both would buy nothing: a Sigma rule cannot
+express an AST pattern over a diff, and an Opengrep rule cannot express
+a log correlation. What must not differ is what a FINDING means once
+either engine produces one.
+
+### Severity mapping
+
+| Review (this rubric) | Sigma `level` | Meaning |
+| --- | --- | --- |
+| blocker | critical | Act now; the score caps at 2 / the detection pages a human |
+| major | high | Real defect or exposure; deducts / deploys live |
+| minor | medium, low | Recorded with reasoning; volume-capped in scoring |
+| nit | informational | Counted, never scored |
+
+The AI chained-exploit ceiling has no detections-side analogue yet; if
+the detections programme adds an AI triage lane, this ceiling is the
+precedent: model-derived severity never exceeds the corroborated cap.
+
+### Provenance and citation conventions (shared)
+
+- Every finding cites its producer in one token: review side
+  `sca:<GHSA-id>`, `opengrep:<rule-id>`, `ai-security`, `incumbent`;
+  detections side the rule UUID. Citations are never paraphrased away.
+- Both sides cite the shared weakness vocabulary where one applies:
+  CWE on code-side rules, MITRE ATT&CK tags mandatory on Sigma rules;
+  an Opengrep rule SHOULD name its ATT&CK technique in metadata when
+  one clearly applies (the v1 corpus names CWEs; ATT&CK tags are a
+  corpus-v2 candidate, not a retrofit).
+- Vendoring discipline is one discipline in both repos: pinned
+  upstream versions, verbatim-or-authored provenance recorded at the
+  corpus (review: corpus README, all rules authored in-house under
+  AGPL-3.0-or-later; detections: VENDORING.md, SigmaHQ rules under the
+  Detection Rule License 1.1 at a pinned commit), and fixtures proving
+  both directions before a rule counts as live.
+- Accepted risk is one concept in both: a recorded disposition with an
+  owner, a reason, and a review-by date - on the review side a waived
+  ledger finding sourced from the base branch's
+  `.github/audit-accepted-risk.json`; on the detections side a binding
+  held at shadow with its reason in the bindings manifest. Neither
+  side silently skips.
+
+### What stays separate, deliberately
+
+- Deployment: review rules ship with the driver (REVIEWER_REF pin
+  discipline); detection rules ship through the bindings manifest and
+  the evaluator. A rule existing in a repo is not a rule live anywhere
+  - both programmes report built / wired / live separately.
+- Identity: review findings are per-PR (`F-<n>`, never reused within
+  the PR); detection findings are per-event against a persistent rule
+  UUID. The ledger model is the bridge if the two ever join in one
+  report.
