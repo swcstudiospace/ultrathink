@@ -6,12 +6,17 @@
  * scoring and prints one line per case. Offline and deterministic - no
  * network, no model call. Exit 1 when any case fails.
  *
- * Usage: bun scripts/run-calibration.ts [--suite seeded|known-clean|greptile-replay]
+ * Usage: bun scripts/run-calibration.ts [--suite seeded|known-clean|greptile-replay|security]
  */
 import { runCalibration, summariseCalibration } from "../src/ship/calibration/harness.ts";
 import type { CalibrationSuite } from "../src/ship/calibration/cases.ts";
 
-const SUITES: readonly CalibrationSuite[] = ["seeded", "known-clean", "greptile-replay"];
+const SUITES: readonly CalibrationSuite[] = [
+	"seeded",
+	"known-clean",
+	"greptile-replay",
+	"security",
+];
 
 export function main(argv: string[]): number {
 	let suite: CalibrationSuite | undefined;

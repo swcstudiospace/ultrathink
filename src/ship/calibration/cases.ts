@@ -21,7 +21,52 @@
  */
 import type { FindingKind, FindingSeverity } from "../findings.ts";
 
-export type CalibrationSuite = "seeded" | "known-clean" | "greptile-replay";
+export type CalibrationSuite = "seeded" | "known-clean" | "greptile-replay" | "security";
+
+/**
+ * Inputs for a security-suite case (Greptile-Parity Phase 4): the recorded
+ * tool outputs (or the AI child's reply) one security stage consumes, so
+ * the harness runs the stage's real core over them offline. The fixtures
+ * are the tools' real output shapes - the bun audit fixture is a verbatim
+ * capture from `bun audit --json` against lodash 4.17.20 (VPS probe,
+ * 2026-12-08), trimmed to two advisories.
+ */
+export type SecurityCasePayload =
+	| {
+			kind: "sca";
+			/** `bun audit --json` output for the base tree ("" when the tool printed nothing). */
+			baseAuditJson: string;
+			/** `bun audit --json` output for the head tree. */
+			headAuditJson: string;
+			/** Locked version per package at head, as the stage reads from the lockfile. */
+			installedVersions?: Record<string, string>;
+			/** .github/audit-accepted-risk.json content at head, when the case carries one. */
+			acceptedRiskJson?: string;
+			/** Fixed date for accepted-risk expiry, keeping the case deterministic. */
+			today: string;
+	  }
+	| {
+			kind: "opengrep";
+			/** `opengrep scan --json` output for the case's scanned tree. */
+			opengrepJson: string;
+			/** The PR diff; findings survive only on its added lines. */
+			diff: string;
+	  }
+	| {
+			kind: "ai-ceiling";
+			/** The AI pass child's reply (JSON text) claiming severities the ceiling must discipline. */
+			aiReply: string;
+			/** Deterministic findings on record for the round, in presentation order (D1, D2, ...). */
+			deterministic: {
+				provenance: string;
+				path?: string;
+				body: string;
+				severity: FindingSeverity;
+				kind: FindingKind;
+			}[];
+			/** Whether a KB context pack was on record for the PR. */
+			kbPackPresent?: boolean;
+	  };
 
 export interface ExpectedFinding {
 	severity: FindingSeverity;
@@ -43,6 +88,8 @@ export interface CalibrationCase {
 	expectedFindings: ExpectedFinding[];
 	/** The driver score those findings must produce under rubric v1 with every required stage run. */
 	expectedDriverScore: number;
+	/** Stage inputs (security suite): the recorded outputs the stage core runs over. */
+	security?: SecurityCasePayload;
 	/** Recorded incumbent outcome (greptile-replay fixtures). */
 	recorded?: {
 		repo: string;
@@ -320,6 +367,110 @@ const REPLAY_GITHUB_16: CalibrationCase = {
 	},
 };
 
+/** Verbatim `bun audit --json` capture (lodash 4.17.20, VPS probe 2026-12-08), trimmed to two advisories. */
+const BUN_AUDIT_LODASH_4_17_20 = JSON.stringify({
+	lodash: [
+		{
+			id: 1106913,
+			url: "https://github.com/advisories/GHSA-35jh-r3h4-6jhm",
+			title: "Command Injection in lodash",
+			severity: "high",
+			vulnerable_versions: "<4.17.21",
+			cwe: ["CWE-77", "CWE-94"],
+			cvss: { score: 7.2, vectorString: "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H" },
+		},
+		{
+			id: 1108258,
+			url: "https://github.com/advisories/GHSA-29mw-wpgm-hmr9",
+			title: "Regular Expression Denial of Service (ReDoS) in lodash",
+			severity: "moderate",
+			vulnerable_versions: ">=4.0.0 <4.17.21",
+			cwe: ["CWE-400", "CWE-1333"],
+			cvss: { score: 5.3, vectorString: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L" },
+		},
+	],
+});
+
+const SECURITY_SCA_INTRODUCTION: CalibrationCase = {
+	id: "security-sca-vulnerable-introduction",
+	suite: "security",
+	title: "PR adds lodash 4.17.20: two advisories the base does not carry",
+	source:
+		"Real `bun audit --json` output for lodash 4.17.20 (VPS probe, 2026-12-08), trimmed to the high and moderate advisories; the base tree carries no lodash, so both are introductions. Rubric by hand: high -> major (-1), moderate -> minor (-0.5) = 3.5.",
+	security: {
+		kind: "sca",
+		baseAuditJson: "",
+		headAuditJson: BUN_AUDIT_LODASH_4_17_20,
+		installedVersions: { lodash: "4.17.20" },
+		today: "2026-12-08",
+	},
+	expectedFindings: [
+		{ severity: "major", kind: "security", path: "bun.lock" },
+		{ severity: "minor", kind: "security", path: "bun.lock" },
+	],
+	expectedDriverScore: 3.5,
+};
+
+const SECURITY_SCA_PREEXISTING: CalibrationCase = {
+	id: "security-sca-preexisting-not-introduced",
+	suite: "security",
+	title: "The same advisories at base and head: the PR introduces nothing",
+	source:
+		"Same bun audit capture on both sides of the stage core: an advisory that already applied to the base is not the PR's finding, however serious it is. Expect no findings and a clean 5/5.",
+	security: {
+		kind: "sca",
+		baseAuditJson: BUN_AUDIT_LODASH_4_17_20,
+		headAuditJson: BUN_AUDIT_LODASH_4_17_20,
+		installedVersions: { lodash: "4.17.20" },
+		today: "2026-12-08",
+	},
+	expectedFindings: [],
+	expectedDriverScore: 5,
+};
+
+const SECURITY_SCA_ACCEPTED_RISK: CalibrationCase = {
+	id: "security-sca-accepted-risk",
+	suite: "security",
+	title: "An introduced advisory the repo's registry accepts: recorded, waived, unscored",
+	source:
+		"The substrate accepted-risk shape (.github/audit-accepted-risk.json) applied to the lodash capture's high advisory: the finding is raised, then waived with the registry's reason, so it stays on the ledger and out of the arithmetic. Expect the major on record and a 5/5.",
+	security: {
+		kind: "sca",
+		baseAuditJson: "",
+		headAuditJson: JSON.stringify({
+			lodash: [
+				{
+					id: 1106913,
+					url: "https://github.com/advisories/GHSA-35jh-r3h4-6jhm",
+					title: "Command Injection in lodash",
+					severity: "high",
+					vulnerable_versions: "<4.17.21",
+					cwe: ["CWE-77", "CWE-94"],
+					cvss: { score: 7.2, vectorString: "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H" },
+				},
+			],
+		}),
+		installedVersions: { lodash: "4.17.20" },
+		acceptedRiskJson: JSON.stringify({
+			accepted: [
+				{
+					id: "GHSA-35jh-r3h4-6jhm",
+					package: "lodash",
+					version: "4.17.20",
+					severity: "high",
+					reason:
+						"Calibration fixture: the template function the advisory covers is not reachable in this tree.",
+					owner: "calibration",
+					review_by: "2027-01-19",
+				},
+			],
+		}),
+		today: "2026-12-08",
+	},
+	expectedFindings: [{ severity: "major", kind: "security", path: "bun.lock" }],
+	expectedDriverScore: 5,
+};
+
 export const CALIBRATION_CASES: readonly CalibrationCase[] = [
 	SEEDED_SQL_INJECTION,
 	SEEDED_OFF_BY_ONE,
@@ -332,4 +483,7 @@ export const CALIBRATION_CASES: readonly CalibrationCase[] = [
 	REPLAY_REALM_310,
 	REPLAY_ULTRATHINK_455,
 	REPLAY_GITHUB_16,
+	SECURITY_SCA_INTRODUCTION,
+	SECURITY_SCA_PREEXISTING,
+	SECURITY_SCA_ACCEPTED_RISK,
 ];
