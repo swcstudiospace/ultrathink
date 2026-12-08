@@ -110,3 +110,17 @@ PR #466, review app released to aecd09ea). What production did:
 The follow-up specimen (this section's own PR) exercises the fixed
 role from a cold start: request, pack, and a later verdict citing the
 pack on record.
+
+## Cold-start specimen: the fixed role (PR #469, 2026-12-08)
+
+The PR carrying the section above was the cold-start specimen for
+the fixed `kbPack` role. Its first verdict check requested a pack
+for the `docs` part; the host posted a real pack comment on the PR
+at 2026-12-08T09:48:39Z: corpus manifest 1005, 179 documents under
+this repo's key, coverage for `docs` recorded as partial (docs and
+memory answered; the graph plane degraded - it returned no readable
+connection text, and the pack says so). The excerpts the pack served
+were the KB's current quality in miniature: real, cited, and only
+loosely on-part - the baseline behaviour the probes above measure.
+This follow-up commit's review is the first verdict expected to cite
+a pack on record in its KB context line.
