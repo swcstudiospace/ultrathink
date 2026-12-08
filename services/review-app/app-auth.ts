@@ -33,10 +33,14 @@ export const TOKEN_ROLES = {
 	 *  the operator App holds no issues permission and must never mint this role. */
 	workOrder: { issues: "write", pull_requests: "read" },
 	/** KB context packs (Greptile-Parity Phase 3): the pack comment's create/update on PRs and the
-	 *  verdict comment read for findings write-back. Same permission shape as `workOrder`, its own
-	 *  role so the two session-lane writers stay distinguishable in token audits. Minted ONLY by
-	 *  the Muse Bot broker, like `workOrder`. */
-	kbPack: { issues: "write", pull_requests: "read" },
+	 *  verdict comment read for findings write-back. Its own role so the two session-lane writers
+	 *  stay distinguishable in token audits. Minted ONLY by the Muse Bot broker, like `workOrder`.
+	 *  pull_requests is write, not read: for an App installation token, commenting on a pull
+	 *  request through the issues endpoint rides on the pull-requests permission - proven live on
+	 *  PR #467 (2026-12-08), where this role's issues-write token was refused (403) on the pack
+	 *  comment while the same broker's issue creation (PR #458) and the CI publisher role's PR
+	 *  verdict comments (pull_requests write, no issues scope) both succeed. */
+	kbPack: { issues: "write", pull_requests: "write" },
 } as const satisfies Record<string, Record<string, "read" | "write">>;
 
 type TokenRole = keyof typeof TOKEN_ROLES;

@@ -87,6 +87,11 @@ describe("createTokenBroker", () => {
 			pull_requests: "write",
 			checks: "read",
 		});
+		// The Bot-broker session-lane writers: work orders create plain issues
+		// (issues write suffices); KB packs comment on pull requests, which for
+		// an App token rides on pull_requests write (PR #467's 403, app-auth.ts).
+		expect(TOKEN_ROLES.workOrder).toEqual({ issues: "write", pull_requests: "read" });
+		expect(TOKEN_ROLES.kbPack).toEqual({ issues: "write", pull_requests: "write" });
 		// No single role can both move a branch and judge it.
 		for (const permissions of Object.values(TOKEN_ROLES)) {
 			expect(permissions).not.toMatchObject({ contents: "write", checks: "write" });

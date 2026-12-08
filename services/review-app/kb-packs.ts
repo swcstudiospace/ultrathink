@@ -152,6 +152,15 @@ function oneLine(error: unknown): string {
 	return text.replace(/\s+/g, " ").trim().slice(0, 200) || "unknown error";
 }
 
+/** Runs one named step of a multi-call flow, rethrowing any failure prefixed with the step name. */
+async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
+	try {
+		return await run();
+	} catch (error) {
+		throw new Error(`${name}: ${oneLine(error)}`);
+	}
+}
+
 /**
  * Parses the first well-formed KB request marker out of a text. Malformed
  * or foreign text is undefined, never a guess. Contract twin of the parser
@@ -846,20 +855,24 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 				coverage: parts.map(coverageOf),
 			};
 			const body = renderPack(request, header, frame, parts, conventions);
-			const comments = await deps.github.listIssueComments(request.repo, request.ref.number, token);
+			// The step names ride into the recorded failure: a 403 on create
+			// (permission shape) and a failure on list (read path) are
+			// different incidents and the emissions row must say which.
+			const comments = await step("list comments", () =>
+				deps.github.listIssueComments(request.repo, request.ref.number, token),
+			);
 			const existing = comments.find(
 				(comment) =>
 					comment.authorLogin === MUSE_BOT_LOGIN && comment.body.includes(KB_PACK_MARKER),
 			);
 			if (existing) {
-				await deps.github.updateIssueComment(request.repo, existing.id, body, token);
+				await step("update pack comment", () =>
+					deps.github.updateIssueComment(request.repo, existing.id, body, token),
+				);
 				return { ok: true, ref: `comment ${existing.id}` };
 			}
-			const created = await deps.github.createIssueComment(
-				request.repo,
-				request.ref.number,
-				body,
-				token,
+			const created = await step("create pack comment", () =>
+				deps.github.createIssueComment(request.repo, request.ref.number, body, token),
 			);
 			return { ok: true, ref: `comment ${created.id}` };
 		} catch (error) {
