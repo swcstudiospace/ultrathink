@@ -149,6 +149,57 @@ describe("kb pack header (contract twin of services/review-app/kb-packs.ts)", ()
 		).toBeUndefined();
 	});
 
+	test("fail-closed: newline as_of, bad counts, empty coverage/sources are undefined", () => {
+		const base =
+			'<!-- muse:kb-pack-header:v1 {"repo":"acme/app","pr":7,"head_sha":"a45ec5ee",';
+		const goodCoverage =
+			'"coverage":[{"part":"src","status":"covered","sources":["docs"]}]} -->';
+		expect(
+			parseKbPackHeader(`${base}"as_of":"2026-12-08\\nINJECTED",${goodCoverage}`),
+		).toBeUndefined();
+		expect(parseKbPackHeader(`${base}"as_of":"",${goodCoverage}`)).toBeUndefined();
+		expect(
+			parseKbPackHeader(
+				`${base}"as_of":"2026-12-08T06:20:11.000Z","corpus_manifest":-1,${goodCoverage}`,
+			),
+		).toBeUndefined();
+		expect(
+			parseKbPackHeader(
+				`${base}"as_of":"2026-12-08T06:20:11.000Z","corpus_manifest":1.5,${goodCoverage}`,
+			),
+		).toBeUndefined();
+		expect(
+			parseKbPackHeader(
+				`${base}"as_of":"2026-12-08T06:20:11.000Z","repo_docs":-2,${goodCoverage}`,
+			),
+		).toBeUndefined();
+		expect(
+			parseKbPackHeader(
+				`${base}"as_of":"2026-12-08T06:20:11.000Z","repo_docs":2.5,${goodCoverage}`,
+			),
+		).toBeUndefined();
+		expect(
+			parseKbPackHeader(
+				`${base}"as_of":"2026-12-08T06:20:11.000Z","repo_docs":"179",${goodCoverage}`,
+			),
+		).toBeUndefined();
+		expect(
+			parseKbPackHeader(
+				'<!-- muse:kb-pack-header:v1 {"repo":"acme/app","pr":7,"head_sha":"a45ec5ee","as_of":"2026-12-08T06:20:11.000Z","coverage":[]} -->',
+			),
+		).toBeUndefined();
+		expect(
+			parseKbPackHeader(
+				'<!-- muse:kb-pack-header:v1 {"repo":"acme/app","pr":7,"head_sha":"a45ec5ee","as_of":"2026-12-08T06:20:11.000Z","coverage":[{"part":"src","status":"covered","sources":[""]}]} -->',
+			),
+		).toBeUndefined();
+		expect(
+			parseKbPackHeader(
+				'<!-- muse:kb-pack-header:v1 {"repo":"acme/app","pr":7,"head_sha":"a45ec5ee","as_of":"2026-12-08T06:20:11.000Z","coverage":[{"part":"src","status":"covered","sources":["docs"]}]} -->',
+			),
+		).toBeDefined();
+	});
+
 	test("readKbPackHeader reads the pack comment via gh and fails open", () => {
 		const comment = `<!-- muse:kb-pack:v1 -->\n${KB_PACK_VECTOR_BLOCK}`;
 		const botLine = JSON.stringify({

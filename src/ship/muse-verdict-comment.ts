@@ -99,7 +99,7 @@ function kbContextLine(kb: KbVerdictInfo): string {
 				: `${kbToken(entry.part)}: ${entry.status} (${entry.sources.map(kbToken).join(", ")})`,
 		)
 		.join("; ");
-	return `**KB context (shadow):** ${requested}. Pack on record: assembled ${pack.as_of} for head ${pack.head_sha.slice(0, 8)}${corpus}. Coverage: ${coverage}. Recorded only: the pack is not fed to the reviewer in Phase 3.`;
+	return `**KB context (shadow):** ${requested}. Pack on record: assembled ${kbToken(pack.as_of)} for head ${pack.head_sha.slice(0, 8)}${corpus}. Coverage: ${coverage}. Recorded only: the pack is not fed to the reviewer in Phase 3.`;
 }
 
 /** The shadow-score line: the driver-computed score and the counts it came from, caps disclosed. */

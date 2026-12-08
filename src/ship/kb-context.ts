@@ -287,8 +287,13 @@ export function parseKbPackHeader(text: string): KbPackHeader | undefined {
 	if (typeof parsed.head_sha !== "string" || !/^[0-9a-f]{7,64}$/i.test(parsed.head_sha)) {
 		return undefined;
 	}
-	if (typeof parsed.as_of !== "string" || parsed.as_of.length === 0) return undefined;
-	if (!Array.isArray(parsed.coverage)) return undefined;
+	if (
+		typeof parsed.as_of !== "string" ||
+		parsed.as_of.length === 0 ||
+		/[\r\n]/.test(parsed.as_of)
+	)
+		return undefined;
+	if (!Array.isArray(parsed.coverage) || parsed.coverage.length === 0) return undefined;
 	const coverage: KbPartCoverage[] = [];
 	for (const raw of parsed.coverage) {
 		if (!isRecord(raw)) return undefined;
@@ -296,7 +301,10 @@ export function parseKbPackHeader(text: string): KbPackHeader | undefined {
 		if (typeof raw.status !== "string" || !KB_COVERAGE_STATUSES.includes(raw.status)) {
 			return undefined;
 		}
-		if (!Array.isArray(raw.sources) || raw.sources.some((s) => typeof s !== "string")) {
+		if (
+			!Array.isArray(raw.sources) ||
+			raw.sources.some((s) => typeof s !== "string" || s.length === 0)
+		) {
 			return undefined;
 		}
 		if (raw.status === "none" ? raw.sources.length > 0 : raw.sources.length === 0) {
@@ -308,6 +316,27 @@ export function parseKbPackHeader(text: string): KbPackHeader | undefined {
 			sources: raw.sources as string[],
 		});
 	}
+	if (
+		"corpus_manifest" in parsed &&
+		parsed.corpus_manifest !== undefined &&
+		!(
+			typeof parsed.corpus_manifest === "number" &&
+			Number.isInteger(parsed.corpus_manifest) &&
+			parsed.corpus_manifest >= 0
+		)
+	)
+		return undefined;
+	if (
+		"repo_docs" in parsed &&
+		parsed.repo_docs !== undefined &&
+		!(
+			parsed.repo_docs === null ||
+			(typeof parsed.repo_docs === "number" &&
+				Number.isInteger(parsed.repo_docs) &&
+				parsed.repo_docs >= 0)
+		)
+	)
+		return undefined;
 	return {
 		repo: parsed.repo,
 		pr: parsed.pr,
