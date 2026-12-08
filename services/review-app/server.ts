@@ -29,6 +29,7 @@ import {
 	setupResponse,
 	type ManifestDeps,
 } from "./manifest.ts";
+import { createKbPackService } from "./kb-packs.ts";
 import { createMergeService } from "./merge.ts";
 import { openReviewStore, type ReviewStore } from "./store.ts";
 import { createWorkOrderService } from "./work-orders.ts";
@@ -166,6 +167,7 @@ if (import.meta.main) {
 	let dispatchTimer: ReturnType<typeof setInterval> | undefined;
 	let mergeTimer: ReturnType<typeof setInterval> | undefined;
 	let workOrderTimer: ReturnType<typeof setInterval> | undefined;
+	let kbPackTimer: ReturnType<typeof setInterval> | undefined;
 	const broker = config.mode === "off" ? undefined : loadTokenBroker(config);
 	if (broker) {
 		const github = createGitHubClient();
@@ -247,6 +249,26 @@ if (import.meta.main) {
 				});
 			}, 15000);
 			workOrderTimer.unref();
+			// KB context packs (Greptile-Parity Phase 3): the pack service
+			// scans the same stored deliveries on its own tick and watermark,
+			// assembles Substrate packs onto PRs, emits merge index-refresh
+			// events, and writes findings back. Fails open like work orders.
+			const kbPacks = createKbPackService({
+				config,
+				store,
+				github,
+				log: (message) => {
+					process.stderr.write(`${message}\n`);
+				},
+			});
+			kbPackTimer = setInterval(() => {
+				void kbPacks.runOnce().catch((error: unknown) => {
+					process.stderr.write(
+						`ultrathink-review kb-packs: tick failed: ${error instanceof Error ? error.name : "unknown error"}\n`,
+					);
+				});
+			}, 15000);
+			kbPackTimer.unref();
 		}
 	}
 	let stopping = false;
@@ -257,6 +279,7 @@ if (import.meta.main) {
 		clearInterval(dispatchTimer);
 		clearInterval(mergeTimer);
 		clearInterval(workOrderTimer);
+		clearInterval(kbPackTimer);
 		void server.stop().finally(() => {
 			app.close();
 			process.exit(0);

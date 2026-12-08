@@ -32,6 +32,11 @@ export const TOKEN_ROLES = {
 	 *  Bot broker (a separate createTokenBroker over the Bot's own credentials in work-orders.ts) -
 	 *  the operator App holds no issues permission and must never mint this role. */
 	workOrder: { issues: "write", pull_requests: "read" },
+	/** KB context packs (Greptile-Parity Phase 3): the pack comment's create/update on PRs and the
+	 *  verdict comment read for findings write-back. Same permission shape as `workOrder`, its own
+	 *  role so the two session-lane writers stay distinguishable in token audits. Minted ONLY by
+	 *  the Muse Bot broker, like `workOrder`. */
+	kbPack: { issues: "write", pull_requests: "read" },
 } as const satisfies Record<string, Record<string, "read" | "write">>;
 
 type TokenRole = keyof typeof TOKEN_ROLES;
