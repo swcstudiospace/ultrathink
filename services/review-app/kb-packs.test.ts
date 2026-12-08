@@ -10,11 +10,15 @@ import type { GitHubClient } from "./github-client.ts";
 import {
 	buildKbPackHeaderBlock,
 	createKbPackService,
+	KB_PACK_MARKER,
 	parseKbRequestMarker,
 	parseLedgerFindings,
 	type KbContextRequest,
 	type KbPackHeader,
 	type KbPackServiceDeps,
+	type KbPartCoverage,
+	type KbPartRequest,
+	type KbPartCoverageStatus,
 } from "./kb-packs.ts";
 import { openReviewStore, type ReviewStore } from "./store.ts";
 import { MUSE_VERDICT_CHECK_NAME } from "./work-orders.ts";
@@ -28,17 +32,22 @@ const REPO = "acme/app";
  * strings on the driver side, so a framing change on either side fails the
  * other side's suite instead of silently desynchronising the two halves.
  */
+const VECTOR_PARTS: KbPartRequest[] = [
+	{ part: "src/ship", files: ["src/ship/muse-ci.ts", "src/ship/kb-context.ts"] },
+	{ part: "(repo root)", files: ["README.md"] },
+];
 const VECTOR_REQUEST: KbContextRequest = {
 	repo: "acme/app",
 	ref: { kind: "pull_request", number: 7 },
 	head_sha: "a45ec5ee",
-	parts: [
-		{ part: "src/ship", files: ["src/ship/muse-ci.ts", "src/ship/kb-context.ts"] },
-		{ part: "(repo root)", files: ["README.md"] },
-	],
+	parts: VECTOR_PARTS,
 };
 const VECTOR_MARKER =
 	'<!-- muse:kb-request:v1 {"repo":"acme/app","ref":{"kind":"pull_request","number":7},"head_sha":"a45ec5ee","parts":[{"part":"src/ship","files":["src/ship/muse-ci.ts","src/ship/kb-context.ts"]},{"part":"(repo root)","files":["README.md"]}]} -->';
+const VECTOR_COVERAGE: KbPartCoverage[] = [
+	{ part: "src/ship", status: "covered", sources: ["docs", "graph", "memory"] },
+	{ part: "(repo root)", status: "none", sources: [] },
+];
 const VECTOR_HEADER: KbPackHeader = {
 	repo: "acme/app",
 	pr: 7,
@@ -46,10 +55,7 @@ const VECTOR_HEADER: KbPackHeader = {
 	as_of: "2026-12-08T06:20:11.000Z",
 	corpus_manifest: 997,
 	repo_docs: 179,
-	coverage: [
-		{ part: "src/ship", status: "covered", sources: ["docs", "graph", "memory"] },
-		{ part: "(repo root)", status: "none", sources: [] },
-	],
+	coverage: VECTOR_COVERAGE,
 };
 const VECTOR_HEADER_BLOCK =
 	'<!-- muse:kb-pack-header:v1 {"repo":"acme/app","pr":7,"head_sha":"a45ec5ee","as_of":"2026-12-08T06:20:11.000Z","corpus_manifest":997,"repo_docs":179,"coverage":[{"part":"src/ship","status":"covered","sources":["docs","graph","memory"]},{"part":"(repo root)","status":"none","sources":[]}]} -->';
@@ -228,6 +234,8 @@ function harness(
 describe("kb marker contract twins", () => {
 	test("parses the driver's pinned request vector and builds the pinned header block", () => {
 		expect(parseKbRequestMarker(`check text\n${VECTOR_MARKER}\nmore`)).toEqual(VECTOR_REQUEST);
+		const statuses: KbPartCoverageStatus[] = VECTOR_COVERAGE.map((entry) => entry.status);
+		expect(statuses).toEqual(["covered", "none"]);
 		expect(buildKbPackHeaderBlock(VECTOR_HEADER)).toBe(VECTOR_HEADER_BLOCK);
 	});
 
@@ -297,7 +305,7 @@ describe("createKbPackService", () => {
 			expect(second.assembled).toBe(1);
 			expect(h.createdComments).toHaveLength(1);
 			const body = h.createdComments[0]?.body ?? "";
-			expect(body).toContain("<!-- muse:kb-pack:v1 -->");
+			expect(body).toContain(KB_PACK_MARKER);
 			expect(body).toContain('"corpus_manifest":997');
 			expect(body).toContain('"repo_docs":179');
 			expect(body).toContain("### src/ship");

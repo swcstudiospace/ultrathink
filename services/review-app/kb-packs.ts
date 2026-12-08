@@ -214,7 +214,8 @@ export function parseKbRequestMarker(text: string): KbContextRequest | undefined
 
 /** Renders the pack header block for a pack comment. Contract twin of kb-context.ts. */
 export function buildKbPackHeaderBlock(header: KbPackHeader): string {
-	return `${KB_PACK_HEADER_PREFIX}${JSON.stringify(header).replace(/-->/g, "--\\u003e")}${KB_MARKER_SUFFIX}`;
+	const json = JSON.stringify(header).replace(/--!?>/g, (end) => `${end.slice(0, -1)}\\u003e`);
+	return `${KB_PACK_HEADER_PREFIX}${json}${KB_MARKER_SUFFIX}`;
 }
 
 /** The minimal finding shape write-back reads out of a verdict comment's ledger. */
@@ -274,7 +275,7 @@ export function parseLedgerFindings(body: string): LedgerFindingLite[] | undefin
 }
 
 /** Flattens a KB text blob to one bounded line of prose: whitespace collapsed, LightRAG's reference-list preamble stripped when present. */
-export function boundText(text: string, maxChars: number): string {
+function boundText(text: string, maxChars: number): string {
 	let cleaned = text.replace(/\s+/g, " ").trim();
 	const preamble = "Document Chunks (Each entry has a reference_id";
 	if (cleaned.startsWith(preamble)) {
