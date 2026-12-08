@@ -64,10 +64,22 @@ function ledgerFindingLine(finding: Finding): string {
  * assembled from, and the per-part coverage, including the parts with no
  * coverage. The posture is stated on the line itself: recorded, not fed.
  */
+/**
+ * Neutralises an attacker-controlled KB string before it reaches verdict
+ * markdown. Part names derive from PR file names via deriveKbParts, so a
+ * crafted name could carry commas/semicolons (fake coverage entries),
+ * newlines (extra verdict lines), or markdown/HTML (spoofed formatting).
+ * Newlines collapse to spaces; the `,`/`;` entry delimiters and markdown,
+ * HTML, and status-separator metacharacters become `_`.
+ */
+function kbToken(value: string): string {
+	return value.replace(/\s+/g, " ").trim().replace(/[,;`_*\[\]#|~\\<>:]/g, "_");
+}
+
 function kbContextLine(kb: KbVerdictInfo): string {
 	const requested =
 		kb.requestedParts.length > 0
-			? `pack requested for ${kb.requestedParts.length} part(s) (${kb.requestedParts.join(", ")})`
+			? `pack requested for ${kb.requestedParts.length} part(s) (${kb.requestedParts.map(kbToken).join(", ")})`
 			: "no pack requested (the PR's file list was unavailable)";
 	if (!kb.pack) {
 		return `**KB context (shadow):** ${requested}; no pack on record yet - the review host assembles it from Substrate after this check posts, and later runs record it here. Recorded only: the pack is not fed to the reviewer in Phase 3.`;
@@ -80,8 +92,8 @@ function kbContextLine(kb: KbVerdictInfo): string {
 	const coverage = pack.coverage
 		.map((entry) =>
 			entry.status === "none"
-				? `${entry.part}: no coverage`
-				: `${entry.part}: ${entry.status} (${entry.sources.join(", ")})`,
+				? `${kbToken(entry.part)}: no coverage${entry.sources.length > 0 ? ` (${entry.sources.map(kbToken).join(", ")})` : ""}`
+				: `${kbToken(entry.part)}: ${entry.status} (${entry.sources.map(kbToken).join(", ")})`,
 		)
 		.join("; ");
 	return `**KB context (shadow):** ${requested}. Pack on record: assembled ${pack.as_of} for head ${pack.head_sha.slice(0, 8)}${corpus}. Coverage: ${coverage}. Recorded only: the pack is not fed to the reviewer in Phase 3.`;

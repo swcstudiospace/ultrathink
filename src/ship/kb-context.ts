@@ -299,6 +299,9 @@ export function parseKbPackHeader(text: string): KbPackHeader | undefined {
 		if (!Array.isArray(raw.sources) || raw.sources.some((s) => typeof s !== "string")) {
 			return undefined;
 		}
+		if (raw.status === "none" ? raw.sources.length > 0 : raw.sources.length === 0) {
+			return undefined;
+		}
 		coverage.push({
 			part: raw.part,
 			status: raw.status as KbPartCoverageStatus,
