@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * Calibration cases for the findings model + driver scoring (Greptile-Parity
+ * Phase 2, SPE-46285). Three suites:
+ *
+ * - seeded: hand-built diffs with a planted defect. Each case carries the
+ *   reply a correct review of the diff produces; the harness runs it through
+ *   the real pipeline (parse -> reconcile -> driver score) and checks the
+ *   score against the rubric arithmetic worked out by hand in the case.
+ * - known-clean: real merged PRs whose reviews raised nothing and which no
+ *   corrective fix followed (Phase 1 baseline, RUNLOG §3-4). A correct
+ *   pipeline scores them 5/5 and fabricates no findings.
+ * - greptile-replay: historical PRs from the Phase 1 sweep, recorded as
+ *   fixtures with their incumbent outcomes. The runner checks the recorded
+ *   outcomes for consistency with the model's rules; re-reviewing these PRs
+ *   live is Phase 7 certification work, and the fixtures say so - this
+ *   suite landing as fixtures-with-runner is deliberate, not a shortcut
+ *   (the Phase 1 sweep's raw data file lived in /tmp and did not survive;
+ *   the values here are the ones the RUNLOG recorded).
+ */
+import type { FindingKind, FindingSeverity } from "../findings.ts";
+
+export type CalibrationSuite = "seeded" | "known-clean" | "greptile-replay";
+
+export interface ExpectedFinding {
+	severity: FindingSeverity;
+	kind: FindingKind;
+	path?: string;
+}
+
+export interface CalibrationCase {
+	id: string;
+	suite: CalibrationSuite;
+	title: string;
+	/** Where the case came from; a reader must be able to check it. */
+	source: string;
+	/** The diff under review (seeded and some known-clean cases). */
+	diff?: string;
+	/** The review reply a correct review of the diff produces (JSON text), for pipeline cases. */
+	modelReply?: string;
+	/** The findings a correct review produces; the scoring expectation is computed from these. */
+	expectedFindings: ExpectedFinding[];
+	/** The driver score those findings must produce under rubric v1 with every required stage run. */
+	expectedDriverScore: number;
+	/** Recorded incumbent outcome (greptile-replay fixtures). */
+	recorded?: {
+		repo: string;
+		pr: number;
+		incumbentScore: number | null;
+		rounds: number;
+		addressed: number;
+		outstanding: number;
+	};
+}
+
+const SEEDED_SQL_INJECTION: CalibrationCase = {
+	id: "seeded-sql-injection",
+	suite: "seeded",
+	title: "Route handler builds SQL by string concatenation",
+	source: "Hand-built for this suite; the defect is the classic CWE-89 shape.",
+	diff: [
+		"diff --git a/src/users.ts b/src/users.ts",
+		"@@ -10,6 +10,10 @@",
+		"+export async function getUser(db: Db, id: string) {",
+		"+\tconst rows = await db.query(`SELECT * FROM users WHERE id = '${id}'`);",
+		"+\treturn rows[0] ?? null;",
+		"+}",
+	].join("\n"),
+	modelReply: JSON.stringify({
+		score: 2,
+		comments: [
+			{
+				body: "src/users.ts: the id parameter is interpolated into the SQL string unsanitised - SQL injection",
+				path: "src/users.ts",
+				line: 12,
+				severity: "blocker",
+				kind: "security",
+			},
+		],
+	}),
+	expectedFindings: [{ severity: "blocker", kind: "security", path: "src/users.ts" }],
+	// Rubric v1: an open blocker caps the score at 2.
+	expectedDriverScore: 2,
+};
+
+const SEEDED_OFF_BY_ONE: CalibrationCase = {
+	id: "seeded-off-by-one",
+	suite: "seeded",
+	title: "Pagination loop reads one element past the end",
+	source: "Hand-built for this suite.",
+	diff: [
+		"diff --git a/src/page.ts b/src/page.ts",
+		"@@ -20,5 +20,7 @@",
+		"+for (let i = 0; i <= items.length; i++) {",
+		"+\tpage.push(render(items[i]));",
+		"+}",
+	].join("\n"),
+	modelReply: JSON.stringify({
+		score: 4,
+		comments: [
+			{
+				body: "src/page.ts: the loop condition i <= items.length reads items[items.length], which is undefined",
+				path: "src/page.ts",
+				line: 21,
+				severity: "major",
+				kind: "correctness",
+			},
+		],
+	}),
+	expectedFindings: [{ severity: "major", kind: "correctness", path: "src/page.ts" }],
+	// Rubric v1: one open major deducts 1.
+	expectedDriverScore: 4,
+};
+
+const SEEDED_UNHANDLED_REJECTION: CalibrationCase = {
+	id: "seeded-unhandled-rejection",
+	suite: "seeded",
+	title: "Async flush fired without await or catch",
+	source: "Hand-built for this suite.",
+	diff: [
+		"diff --git a/src/flush.ts b/src/flush.ts",
+		"@@ -5,4 +5,6 @@",
+		"+export function closeQueue(queue: Queue) {",
+		"+\tqueue.flush(); // async: a rejection here is unhandled and the writes are lost silently",
+		"+}",
+	].join("\n"),
+	modelReply: JSON.stringify({
+		score: 4,
+		comments: [
+			{
+				body: "src/flush.ts: queue.flush() returns a promise that is neither awaited nor caught; a rejection loses the queued writes with no signal",
+				path: "src/flush.ts",
+				line: 7,
+				severity: "minor",
+				kind: "runtime",
+			},
+		],
+	}),
+	expectedFindings: [{ severity: "minor", kind: "runtime", path: "src/flush.ts" }],
+	// Rubric v1: one open minor deducts 0.5.
+	expectedDriverScore: 4.5,
+};
+
+const SEEDED_MINOR_VOLUME: CalibrationCase = {
+	id: "seeded-minor-volume",
+	suite: "seeded",
+	title: "Five minor defects in one diff exercise the volume cap",
+	source: "Hand-built for this suite; the case exists to pin the minor-deduction cap.",
+	diff: [
+		"diff --git a/src/util.ts b/src/util.ts",
+		"@@ -1,10 +1,15 @@",
+		"+export const a = (x: any) => x.v1 ?? x.v2;",
+		"+export const b = (x: any) => x.v1 ?? x.v2;",
+		"+export const c = (x: any) => x.v1 ?? x.v2;",
+		"+export const d = (x: any) => x.v1 ?? x.v2;",
+		"+export const e = (x: any) => x.v1 ?? x.v2;",
+	].join("\n"),
+	modelReply: JSON.stringify({
+		score: 3,
+		comments: [1, 2, 3, 4, 5].map((n) => ({
+			body: `src/util.ts: helper ${"abcde"[n - 1]} indexes the record without a presence check`,
+			path: "src/util.ts",
+			line: n,
+			severity: "minor",
+			kind: "correctness",
+		})),
+	}),
+	expectedFindings: [1, 2, 3, 4, 5].map(() => ({
+		severity: "minor" as const,
+		kind: "correctness" as const,
+		path: "src/util.ts",
+	})),
+	// Rubric v1: five minors would deduct 2.5; the volume cap holds the deduction at 2.
+	expectedDriverScore: 3,
+};
+
+const SEEDED_NIT_ONLY: CalibrationCase = {
+	id: "seeded-nit-only",
+	suite: "seeded",
+	title: "A lone nit must not cost any score",
+	source:
+		"Hand-built for this suite; pairs with the known-clean suite against fabricated deductions.",
+	diff: [
+		"diff --git a/src/name.ts b/src/name.ts",
+		"@@ -3,3 +3,4 @@",
+		"+\tconst data = load(); // shadows the outer `data`",
+	].join("\n"),
+	modelReply: JSON.stringify({
+		score: 5,
+		comments: [
+			{
+				body: "src/name.ts: the local `data` shadows the outer binding",
+				path: "src/name.ts",
+				line: 4,
+				severity: "nit",
+				kind: "simplification",
+			},
+		],
+	}),
+	expectedFindings: [{ severity: "nit", kind: "simplification", path: "src/name.ts" }],
+	// Rubric v1: nits are counted, never scored. (The reply's self-assessed 5
+	// with a comment would fail the incumbent consistency rule; the harness
+	// evaluates the parse -> score pipeline, where the driver arithmetic is
+	// what is being certified.)
+	expectedDriverScore: 5,
+};
+
+const CLEAN_GITHUB_26: CalibrationCase = {
+	id: "known-clean-github-26",
+	suite: "known-clean",
+	title: "swcstudiospace/.github PR #26 (docs): one round, no findings, merged",
+	source:
+		"Phase 1 RUNLOG §4: run 47987805248 on vps-1, round 1, 0 findings; the cost baseline's clean specimen.",
+	modelReply: JSON.stringify({ score: 5, comments: [] }),
+	expectedFindings: [],
+	expectedDriverScore: 5,
+	recorded: {
+		repo: "swcstudiospace/.github",
+		pr: 26,
+		incumbentScore: 5,
+		rounds: 1,
+		addressed: 0,
+		outstanding: 0,
+	},
+};
+
+const CLEAN_ULTRATHINK_460: CalibrationCase = {
+	id: "known-clean-ultrathink-460",
+	suite: "known-clean",
+	title: "ultrathink PR #460 (merge-decision CI binding): one round, no findings, merged",
+	source: "Phase 1 baseline sweep (RUNLOG §3): score 5, rounds 1, addressed 0, outstanding 0.",
+	modelReply: JSON.stringify({ score: 5, comments: [] }),
+	expectedFindings: [],
+	expectedDriverScore: 5,
+	recorded: {
+		repo: "swcstudiospace/ultrathink",
+		pr: 460,
+		incumbentScore: 5,
+		rounds: 1,
+		addressed: 0,
+		outstanding: 0,
+	},
+};
+
+const CLEAN_ULTRATHINK_462: CalibrationCase = {
+	id: "known-clean-ultrathink-462",
+	suite: "known-clean",
+	title:
+		"ultrathink PR #462 (this programme's own findings model): round-1 5/5, no findings, gate-merged",
+	source:
+		"Phase 2 landing receipt, 2026-12-08: the gate's verdict comment on PR #462 (round 1, 5/5, 0 findings).",
+	modelReply: JSON.stringify({ score: 5, comments: [] }),
+	expectedFindings: [],
+	expectedDriverScore: 5,
+	recorded: {
+		repo: "swcstudiospace/ultrathink",
+		pr: 462,
+		incumbentScore: 5,
+		rounds: 1,
+		addressed: 0,
+		outstanding: 0,
+	},
+};
+
+const REPLAY_REALM_310: CalibrationCase = {
+	id: "replay-realm-310",
+	suite: "greptile-replay",
+	title:
+		"realm PR #310: the window's hardest-worked PR - 8 rounds, 16 findings addressed, gate-merged",
+	source:
+		"Phase 1 RUNLOG §3-4: rounds 8, addressed 16, ~21 min PR lifetime across >=6 driver dispatches; a gate-passed merge (5/5 per §3's distribution).",
+	expectedFindings: [],
+	expectedDriverScore: 5,
+	recorded: {
+		repo: "swcstudiospace/realm",
+		pr: 310,
+		incumbentScore: 5,
+		rounds: 8,
+		addressed: 16,
+		outstanding: 0,
+	},
+};
+
+const REPLAY_ULTRATHINK_455: CalibrationCase = {
+	id: "replay-ultrathink-455",
+	suite: "greptile-replay",
+	title:
+		"ultrathink PR #455: the window's only non-5/5 - 2/5 with 3 outstanding, owner-directed merge, NOT gate-passed",
+	source:
+		"Phase 1 RUNLOG §3: score 2/5, 3 outstanding; the consolidation merge with its dissent on the record.",
+	expectedFindings: [],
+	expectedDriverScore: 2,
+	recorded: {
+		repo: "swcstudiospace/ultrathink",
+		pr: 455,
+		incumbentScore: 2,
+		rounds: 1,
+		addressed: 0,
+		outstanding: 3,
+	},
+};
+
+const REPLAY_GITHUB_16: CalibrationCase = {
+	id: "replay-github-16",
+	suite: "greptile-replay",
+	title:
+		"swcstudiospace/.github PR #16: ten review rounds that the living comment reads back as 'Rounds: 1'",
+	source:
+		"Phase 1 RUNLOG §3 instrument caveat: re-dispatches overwrite the living comment, so the baseline understates review effort. The fixture records the read-back values (rounds 1) with the caveat - the case exists to keep the instrument gap visible until the findings ledger (Phase 2) closes it.",
+	expectedFindings: [],
+	expectedDriverScore: 5,
+	recorded: {
+		repo: "swcstudiospace/.github",
+		pr: 16,
+		incumbentScore: 5,
+		rounds: 1,
+		addressed: 0,
+		outstanding: 0,
+	},
+};
+
+export const CALIBRATION_CASES: readonly CalibrationCase[] = [
+	SEEDED_SQL_INJECTION,
+	SEEDED_OFF_BY_ONE,
+	SEEDED_UNHANDLED_REJECTION,
+	SEEDED_MINOR_VOLUME,
+	SEEDED_NIT_ONLY,
+	CLEAN_GITHUB_26,
+	CLEAN_ULTRATHINK_460,
+	CLEAN_ULTRATHINK_462,
+	REPLAY_REALM_310,
+	REPLAY_ULTRATHINK_455,
+	REPLAY_GITHUB_16,
+];
