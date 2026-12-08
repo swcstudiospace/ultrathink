@@ -15,9 +15,9 @@ describe("calibration harness (Phase 2 skeleton)", () => {
 		expect(
 			CALIBRATION_CASES.filter((c) => c.suite === "greptile-replay").length,
 		).toBeGreaterThanOrEqual(3);
-		expect(
-			CALIBRATION_CASES.filter((c) => c.suite === "security").length,
-		).toBeGreaterThanOrEqual(3);
+		expect(CALIBRATION_CASES.filter((c) => c.suite === "security").length).toBeGreaterThanOrEqual(
+			3,
+		);
 	});
 
 	test("every case passes its evaluation", () => {
