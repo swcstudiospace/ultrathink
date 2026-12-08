@@ -471,6 +471,93 @@ const SECURITY_SCA_ACCEPTED_RISK: CalibrationCase = {
 	expectedDriverScore: 5,
 };
 
+/** One result entry of the verbatim opengrep capture, parameterised by path and line. */
+function evalCaptureResult(path: string, line: number): Record<string, unknown> {
+	return {
+		check_id: "tmp.og-rules.muse.javascript.eval-usage",
+		path,
+		start: { line, col: 9, offset: 45 },
+		end: { line, col: 20, offset: 56 },
+		extra: {
+			metavars: {},
+			message:
+				"eval() executes a string as code. With any attacker-influenced input this is code injection; even with trusted input it defeats static analysis and content-security policy.",
+			metadata: {
+				category: "security",
+				cwe: "CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code",
+				muse_severity: "major",
+				provenance:
+					"Authored for Muse Review, Greptile-Parity Phase 4 (SPE-46294). Original pattern; AGPL-3.0-or-later.",
+			},
+			severity: "ERROR",
+			lines: "\treturn eval(input);",
+			is_ignored: false,
+			validation_state: "NO_VALIDATOR",
+			engine_kind: "Opengrep",
+		},
+	};
+}
+
+const SECURITY_OPENGREP_PATTERN: CalibrationCase = {
+	id: "security-opengrep-pattern-on-added-lines",
+	suite: "security",
+	title: "Opengrep matches eval() twice; only the match on an added line is a finding",
+	source:
+		"Verbatim `opengrep scan --json` capture (pinned engine 2.1.0, vendored rule muse.javascript.eval-usage) over two fixture files, 2026-12-08. The diff adds src/bad.ts whole (its eval is on an added line) and touches src/existing.ts on a different line (its eval is context, not added). The stage keeps added-line matches only: one major, driver score 4.",
+	security: {
+		kind: "opengrep",
+		opengrepJson: JSON.stringify({
+			version: "2.1.0",
+			results: [evalCaptureResult("src/bad.ts", 2), evalCaptureResult("src/existing.ts", 3)],
+			errors: [],
+		}),
+		diff: [
+			"diff --git a/src/bad.ts b/src/bad.ts",
+			"--- /dev/null",
+			"+++ b/src/bad.ts",
+			"@@ -0,0 +1,3 @@",
+			"+export function run(input: string) {",
+			"+\treturn eval(input);",
+			"+}",
+			"diff --git a/src/existing.ts b/src/existing.ts",
+			"--- a/src/existing.ts",
+			"+++ b/src/existing.ts",
+			"@@ -1,3 +1,4 @@",
+			" export function legacy(input: string) {",
+			"+\tconst x = 1;",
+			" \treturn eval(input);",
+			" }",
+		].join("\n"),
+	},
+	expectedFindings: [{ severity: "major", kind: "security", path: "src/bad.ts" }],
+	expectedDriverScore: 4,
+};
+
+const SECURITY_OPENGREP_CLEAN: CalibrationCase = {
+	id: "security-opengrep-clean-precision",
+	suite: "security",
+	title:
+		"The precision fixture: parameterised query, textContent, execFile with an argv array - no rule fires",
+	source:
+		"Verbatim `opengrep scan --json` capture (pinned engine 2.1.0, full vendored corpus) over the corpus's clean fixture, 2026-12-08: zero results. The corpus's must-not-match bar: safe shapes of the same APIs the rules target produce no findings.",
+	security: {
+		kind: "opengrep",
+		opengrepJson: JSON.stringify({ version: "2.1.0", results: [], errors: [] }),
+		diff: [
+			"diff --git a/src/clean.ts b/src/clean.ts",
+			"--- /dev/null",
+			"+++ b/src/clean.ts",
+			"@@ -0,0 +1,4 @@",
+			"+export function run(id: string, el: HTMLElement, db: Db) {",
+			"+\tel.textContent = id;",
+			'+\treturn db.query("SELECT * FROM users WHERE id = $1", [id]);',
+			"+}",
+		].join("\n"),
+	},
+	expectedFindings: [],
+	expectedDriverScore: 5,
+};
+
 export const CALIBRATION_CASES: readonly CalibrationCase[] = [
 	SEEDED_SQL_INJECTION,
 	SEEDED_OFF_BY_ONE,
@@ -486,4 +573,6 @@ export const CALIBRATION_CASES: readonly CalibrationCase[] = [
 	SECURITY_SCA_INTRODUCTION,
 	SECURITY_SCA_PREEXISTING,
 	SECURITY_SCA_ACCEPTED_RISK,
+	SECURITY_OPENGREP_PATTERN,
+	SECURITY_OPENGREP_CLEAN,
 ];

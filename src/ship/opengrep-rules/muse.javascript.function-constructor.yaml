@@ -1,0 +1,12 @@
+rules:
+  - id: muse.javascript.function-constructor
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "The Function constructor compiles a string into code at runtime, which is eval() by another name: code injection when the string is influenced by input."
+    metadata:
+      category: security
+      cwe: "CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code"
+      muse_severity: major
+      provenance: "Authored for Muse Review, Greptile-Parity Phase 4 (SPE-46294). Original pattern; AGPL-3.0-or-later."
+    patterns:
+      - pattern: new Function(...)

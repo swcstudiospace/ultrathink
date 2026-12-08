@@ -52,17 +52,18 @@ describe("securityStageEnabled", () => {
 });
 
 describe("runSecurityStages", () => {
-	test("a disabled stage records skipped with the switch named, and computes no diff", () => {
+	test("disabled stages record skipped with the switches named, and compute no diff", () => {
 		const outcome = runSecurityStages({
 			cwd: "/tmp",
 			repo: "owner/repo",
 			prNumber: 1,
 			headSha: "abc",
 			timeoutMs: 1000,
-			env: { MUSE_SECURITY_SCA: "off" },
+			env: { MUSE_SECURITY_SCA: "off", MUSE_SECURITY_OPENGREP: "off" },
 		});
 		expect(outcome.stageRuns).toEqual([
 			{ stage: "sca", status: "skipped", detail: "disabled by MUSE_SECURITY_SCA" },
+			{ stage: "opengrep", status: "skipped", detail: "disabled by MUSE_SECURITY_OPENGREP" },
 		]);
 		expect(outcome.raws).toEqual([]);
 	});
@@ -79,6 +80,7 @@ describe("runSecurityStages", () => {
 		});
 		expect(outcome.stageRuns).toEqual([
 			{ stage: "sca", status: "failed", detail: "git diff failed: boom" },
+			{ stage: "opengrep", status: "failed", detail: "git diff failed: boom" },
 		]);
 	});
 
