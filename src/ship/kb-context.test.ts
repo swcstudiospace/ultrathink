@@ -133,7 +133,11 @@ describe("kb pack header (contract twin of services/review-app/kb-packs.ts)", ()
 
 	test("readKbPackHeader reads the pack comment via gh and fails open", () => {
 		const comment = `<!-- muse:kb-pack:v1 -->\n${KB_PACK_VECTOR_BLOCK}`;
-		const botLine = JSON.stringify({ body: comment, login: "muse-review[bot]", type: "Bot" });
+		const botLine = JSON.stringify({
+			body: comment,
+			login: "muse-code-review[bot]",
+			type: "Bot",
+		});
 		const run: Run = (argv) => {
 			if (argv[0] === "gh") return { exitCode: 0, stdout: `${botLine}\n`, stderr: "" };
 			return { exitCode: 1, stdout: "", stderr: "" };
@@ -160,7 +164,9 @@ describe("kb pack header (contract twin of services/review-app/kb-packs.ts)", ()
 			type: "User",
 		});
 		const forged: Run = () => ({ exitCode: 0, stdout: `${forgedLine}\n`, stderr: "" });
-		expect(readKbPackHeader({ run: forged, cwd: "/x", repo: "acme/app", prNumber: 7 })).toBeUndefined();
+		expect(
+			readKbPackHeader({ run: forged, cwd: "/x", repo: "acme/app", prNumber: 7 }),
+		).toBeUndefined();
 		// A forged pack header posted by a different bot/app is ignored.
 		const otherBotLine = JSON.stringify({
 			body: `<!-- muse:kb-pack:v1 -->\n${KB_PACK_VECTOR_BLOCK}`,
@@ -168,6 +174,21 @@ describe("kb pack header (contract twin of services/review-app/kb-packs.ts)", ()
 			type: "Bot",
 		});
 		const otherBot: Run = () => ({ exitCode: 0, stdout: `${otherBotLine}\n`, stderr: "" });
-		expect(readKbPackHeader({ run: otherBot, cwd: "/x", repo: "acme/app", prNumber: 7 })).toBeUndefined();
+		expect(
+			readKbPackHeader({ run: otherBot, cwd: "/x", repo: "acme/app", prNumber: 7 }),
+		).toBeUndefined();
+		// The near-miss login is also ignored: the pack poster is the Muse
+		// Bot (muse-code-review[bot], the App id in its commit addresses);
+		// "muse-review[bot]" authors nothing on GitHub (search-verified
+		// 2026-12-08), so accepting it would silently disable pack reading.
+		const nearMissLine = JSON.stringify({
+			body: `<!-- muse:kb-pack:v1 -->\n${KB_PACK_VECTOR_BLOCK}`,
+			login: "muse-review[bot]",
+			type: "Bot",
+		});
+		const nearMiss: Run = () => ({ exitCode: 0, stdout: `${nearMissLine}\n`, stderr: "" });
+		expect(
+			readKbPackHeader({ run: nearMiss, cwd: "/x", repo: "acme/app", prNumber: 7 }),
+		).toBeUndefined();
 	});
 });
