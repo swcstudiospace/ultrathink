@@ -7,11 +7,16 @@ import {
 	countKbOmittedFiles,
 	countKbParts,
 	deriveKbParts,
+	KB_MAX_FILES_PER_PART,
+	KB_MAX_PARTS,
+	KB_PACK_MARKER,
 	parseKbPackHeader,
 	parseKbRequestMarker,
 	readKbPackHeader,
 	type KbContextRequest,
 	type KbPackHeader,
+	type KbPartCoverage,
+	type KbPartCoverageStatus,
 } from "./kb-context.ts";
 import type { Run } from "./types.ts";
 
@@ -33,6 +38,10 @@ export const KB_REQUEST_VECTOR_REQUEST: KbContextRequest = {
 export const KB_REQUEST_VECTOR_MARKER =
 	'<!-- muse:kb-request:v1 {"repo":"acme/app","ref":{"kind":"pull_request","number":7},"head_sha":"a45ec5ee","parts":[{"part":"src/ship","files":["src/ship/muse-ci.ts","src/ship/kb-context.ts"]},{"part":"(repo root)","files":["README.md"]}]} -->';
 
+export const KB_PACK_VECTOR_COVERAGE: KbPartCoverage[] = [
+	{ part: "src/ship", status: "covered", sources: ["docs", "graph", "memory"] },
+	{ part: "(repo root)", status: "none", sources: [] },
+];
 export const KB_PACK_VECTOR_HEADER: KbPackHeader = {
 	repo: "acme/app",
 	pr: 7,
@@ -40,10 +49,7 @@ export const KB_PACK_VECTOR_HEADER: KbPackHeader = {
 	as_of: "2026-12-08T06:20:11.000Z",
 	corpus_manifest: 997,
 	repo_docs: 179,
-	coverage: [
-		{ part: "src/ship", status: "covered", sources: ["docs", "graph", "memory"] },
-		{ part: "(repo root)", status: "none", sources: [] },
-	],
+	coverage: KB_PACK_VECTOR_COVERAGE,
 };
 export const KB_PACK_VECTOR_BLOCK =
 	'<!-- muse:kb-pack-header:v1 {"repo":"acme/app","pr":7,"head_sha":"a45ec5ee","as_of":"2026-12-08T06:20:11.000Z","corpus_manifest":997,"repo_docs":179,"coverage":[{"part":"src/ship","status":"covered","sources":["docs","graph","memory"]},{"part":"(repo root)","status":"none","sources":[]}]} -->';
@@ -109,10 +115,10 @@ describe("deriveKbParts", () => {
 		for (let p = 0; p < 15; p++) files.push(`mod${p}/sub/file.ts`);
 		for (let f = 0; f < 30; f++) files.push(`big/part/f${f}.ts`);
 		const parts = deriveKbParts(files);
-		expect(parts).toHaveLength(12);
+		expect(parts).toHaveLength(KB_MAX_PARTS);
 		expect(countKbParts(files)).toBe(16);
 		const big = parts.find((p) => p.part === "big/part");
-		expect(big?.files).toHaveLength(25);
+		expect(big?.files).toHaveLength(KB_MAX_FILES_PER_PART);
 		expect(countKbOmittedFiles(files)).toBe(5);
 	});
 
@@ -127,8 +133,10 @@ describe("deriveKbParts", () => {
 
 describe("kb pack header (contract twin of services/review-app/kb-packs.ts)", () => {
 	test("builds the pinned vector exactly and parses it back", () => {
+		const statuses: KbPartCoverageStatus[] = KB_PACK_VECTOR_COVERAGE.map((entry) => entry.status);
+		expect(statuses).toEqual(["covered", "none"]);
 		expect(buildKbPackHeaderBlock(KB_PACK_VECTOR_HEADER)).toBe(KB_PACK_VECTOR_BLOCK);
-		const comment = `<!-- muse:kb-pack:v1 -->\n# KB context pack\n${KB_PACK_VECTOR_BLOCK}\nbody`;
+		const comment = `${KB_PACK_MARKER}\n# KB context pack\n${KB_PACK_VECTOR_BLOCK}\nbody`;
 		expect(parseKbPackHeader(comment)).toEqual(KB_PACK_VECTOR_HEADER);
 	});
 
