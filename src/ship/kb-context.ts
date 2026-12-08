@@ -256,7 +256,7 @@ const KB_PACK_HEADER_SUFFIX = " -->";
 
 /** Renders the header block for a pack comment. Same escaping discipline as the request marker. */
 export function buildKbPackHeaderBlock(header: KbPackHeader): string {
-	const json = JSON.stringify(header).replace(/--!?>/g, (end) => `${end.slice(0, -1)}\\u003e`);
+	const json = JSON.stringify(header).replace(/--!?>/g, (end) => `${end.slice(0, -1)}${"\\"}u003e`);
 	return `${KB_PACK_HEADER_PREFIX}${json}${KB_PACK_HEADER_SUFFIX}`;
 }
 

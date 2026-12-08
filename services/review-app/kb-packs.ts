@@ -218,7 +218,7 @@ export function parseKbRequestMarker(text: string): KbContextRequest | undefined
 
 /** Renders the pack header block for a pack comment. Contract twin of kb-context.ts. */
 export function buildKbPackHeaderBlock(header: KbPackHeader): string {
-	const json = JSON.stringify(header).replace(/--!?>/g, (end) => `${end.slice(0, -1)}\\u003e`);
+	const json = JSON.stringify(header).replace(/--!?>/g, (end) => `${end.slice(0, -1)}${"\\"}u003e`);
 	return `${KB_PACK_HEADER_PREFIX}${json}${KB_MARKER_SUFFIX}`;
 }
 
@@ -761,17 +761,19 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 				lines.push("", "**Documentation**");
 				for (const doc of part.docs) {
 					lines.push(
-						`- ${doc.heading} - ${doc.source}${doc.commit ? ` @ ${doc.commit.slice(0, 12)}` : ""}: ${doc.snippet}`,
+						`- ${escapePackInline(doc.heading)} - ${escapePackInline(doc.source)}${doc.commit ? ` @ ${escapePackInline(doc.commit.slice(0, 12))}` : ""}: ${escapePackInline(doc.snippet)}`,
 					);
 				}
 			}
 			if (part.connections) {
-				lines.push("", "**Connections**", "", part.connections);
+				lines.push("", "**Connections**", "", escapePackInline(part.connections));
 			}
 			if (part.bugs.length > 0) {
 				lines.push("", "**Known bugs & risks**");
 				for (const bug of part.bugs) {
-					lines.push(`- [${bug.bank}] ${bug.text}${bug.asOf ? ` (as of ${bug.asOf})` : ""}`);
+					lines.push(
+						`- [${escapePackInline(bug.bank)}] ${escapePackInline(bug.text)}${bug.asOf ? ` (as of ${escapePackInline(bug.asOf)})` : ""}`,
+					);
 				}
 			}
 			if (coverage.status === "none" && !part.notQueried) {
@@ -787,7 +789,9 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 		if (conventions.length > 0) {
 			lines.push("", "### Conventions (repo level)", "");
 			for (const doc of conventions) {
-				lines.push(`- ${doc.heading} - ${doc.source}: ${boundText(doc.snippet, CONVENTION_CHARS)}`);
+				lines.push(
+					`- ${escapePackInline(doc.heading)} - ${escapePackInline(doc.source)}: ${escapePackInline(boundText(doc.snippet, CONVENTION_CHARS))}`,
+				);
 			}
 		}
 		lines.push(
