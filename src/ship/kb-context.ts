@@ -287,11 +287,7 @@ export function parseKbPackHeader(text: string): KbPackHeader | undefined {
 	if (typeof parsed.head_sha !== "string" || !/^[0-9a-f]{7,64}$/i.test(parsed.head_sha)) {
 		return undefined;
 	}
-	if (
-		typeof parsed.as_of !== "string" ||
-		parsed.as_of.length === 0 ||
-		/[\r\n]/.test(parsed.as_of)
-	)
+	if (typeof parsed.as_of !== "string" || parsed.as_of.length === 0 || /[\r\n]/.test(parsed.as_of))
 		return undefined;
 	if (!Array.isArray(parsed.coverage) || parsed.coverage.length === 0) return undefined;
 	const coverage: KbPartCoverage[] = [];

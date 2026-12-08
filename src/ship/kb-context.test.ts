@@ -150,10 +150,8 @@ describe("kb pack header (contract twin of services/review-app/kb-packs.ts)", ()
 	});
 
 	test("fail-closed: newline as_of, bad counts, empty coverage/sources are undefined", () => {
-		const base =
-			'<!-- muse:kb-pack-header:v1 {"repo":"acme/app","pr":7,"head_sha":"a45ec5ee",';
-		const goodCoverage =
-			'"coverage":[{"part":"src","status":"covered","sources":["docs"]}]} -->';
+		const base = '<!-- muse:kb-pack-header:v1 {"repo":"acme/app","pr":7,"head_sha":"a45ec5ee",';
+		const goodCoverage = '"coverage":[{"part":"src","status":"covered","sources":["docs"]}]} -->';
 		expect(
 			parseKbPackHeader(`${base}"as_of":"2026-12-08\\nINJECTED",${goodCoverage}`),
 		).toBeUndefined();
@@ -169,9 +167,7 @@ describe("kb pack header (contract twin of services/review-app/kb-packs.ts)", ()
 			),
 		).toBeUndefined();
 		expect(
-			parseKbPackHeader(
-				`${base}"as_of":"2026-12-08T06:20:11.000Z","repo_docs":-2,${goodCoverage}`,
-			),
+			parseKbPackHeader(`${base}"as_of":"2026-12-08T06:20:11.000Z","repo_docs":-2,${goodCoverage}`),
 		).toBeUndefined();
 		expect(
 			parseKbPackHeader(
