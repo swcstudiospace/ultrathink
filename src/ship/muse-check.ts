@@ -66,6 +66,14 @@ export function postMuseCheck(input: {
 	 * queued order. Absent for an ordinary verdict.
 	 */
 	workOrderText?: string;
+	/**
+	 * KB context request text (Greptile-Parity Phase 3): the
+	 * `muse:kb-request:v1` marker line rides in the same check output as
+	 * the work-order text - the surface the review host receives as
+	 * check_run webhooks and assembles the Substrate context pack from.
+	 * Absent when the run could not list the PR's files.
+	 */
+	kbRequestText?: string;
 	timeoutMs?: number;
 }): { ok: true } | { ok: false; error: string } {
 	const run = input.run ?? defaultRun;
@@ -75,6 +83,9 @@ export function postMuseCheck(input: {
 		input.review.score === null
 			? "Muse review failed"
 			: `Muse review ${input.review.score}/${GREPTILE_MAX_SCORE}`;
+	const checkText = [input.workOrderText, input.kbRequestText]
+		.filter((text) => text !== undefined && text.length > 0)
+		.join("\n");
 	const payload = JSON.stringify({
 		name: MUSE_CHECK_NAME,
 		head_sha: input.headSha,
@@ -83,7 +94,7 @@ export function postMuseCheck(input: {
 		output: {
 			title,
 			summary,
-			...(input.workOrderText ? { text: input.workOrderText } : {}),
+			...(checkText.length > 0 ? { text: checkText } : {}),
 		},
 		...(conclusion === "failure" && input.review.comments.length > 0
 			? {

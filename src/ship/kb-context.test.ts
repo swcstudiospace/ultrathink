@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import {
+	buildKbPackHeaderBlock,
+	buildKbRequestMarker,
+	countKbParts,
+	deriveKbParts,
+	parseKbPackHeader,
+	parseKbRequestMarker,
+	readKbPackHeader,
+	type KbContextRequest,
+	type KbPackHeader,
+} from "./kb-context.ts";
+import type { Run } from "./types.ts";
+
+/**
+ * The shared contract vectors: services/review-app/kb-packs.test.ts pins
+ * these EXACT strings on the host side, so a framing change on either side
+ * fails the other side's suite instead of silently desynchronising the
+ * driver and the host.
+ */
+export const KB_REQUEST_VECTOR_REQUEST: KbContextRequest = {
+	repo: "acme/app",
+	ref: { kind: "pull_request", number: 7 },
+	head_sha: "a45ec5ee",
+	parts: [
+		{ part: "src/ship", files: ["src/ship/muse-ci.ts", "src/ship/kb-context.ts"] },
+		{ part: "(repo root)", files: ["README.md"] },
+	],
+};
+export const KB_REQUEST_VECTOR_MARKER =
+	'<!-- muse:kb-request:v1 {"repo":"acme/app","ref":{"kind":"pull_request","number":7},"head_sha":"a45ec5ee","parts":[{"part":"src/ship","files":["src/ship/muse-ci.ts","src/ship/kb-context.ts"]},{"part":"(repo root)","files":["README.md"]}]} -->';
+
+export const KB_PACK_VECTOR_HEADER: KbPackHeader = {
+	repo: "acme/app",
+	pr: 7,
+	head_sha: "a45ec5ee",
+	as_of: "2026-12-08T06:20:11.000Z",
+	corpus_manifest: 997,
+	repo_docs: 179,
+	coverage: [
+		{ part: "src/ship", status: "covered", sources: ["docs", "graph", "memory"] },
+		{ part: "(repo root)", status: "none", sources: [] },
+	],
+};
+export const KB_PACK_VECTOR_BLOCK =
+	'<!-- muse:kb-pack-header:v1 {"repo":"acme/app","pr":7,"head_sha":"a45ec5ee","as_of":"2026-12-08T06:20:11.000Z","corpus_manifest":997,"repo_docs":179,"coverage":[{"part":"src/ship","status":"covered","sources":["docs","graph","memory"]},{"part":"(repo root)","status":"none","sources":[]}]} -->';
+
+describe("kb request marker (contract twin of services/review-app/kb-packs.ts)", () => {
+	test("builds the pinned vector exactly", () => {
+		expect(buildKbRequestMarker(KB_REQUEST_VECTOR_REQUEST)).toBe(KB_REQUEST_VECTOR_MARKER);
+	});
+
+	test("parses the pinned vector back", () => {
+		expect(parseKbRequestMarker(`check text\n${KB_REQUEST_VECTOR_MARKER}\nmore`)).toEqual(
+			KB_REQUEST_VECTOR_REQUEST,
+		);
+	});
+
+	test("a file name containing --> cannot break the marker", () => {
+		const request: KbContextRequest = {
+			repo: "acme/app",
+			ref: { kind: "pull_request", number: 7 },
+			head_sha: "a45ec5ee",
+			parts: [{ part: "src/x-->", files: ["src/x-->/a.ts"] }],
+		};
+		const marker = buildKbRequestMarker(request);
+		expect(marker.endsWith(" -->")).toBe(true);
+		expect(parseKbRequestMarker(marker)).toEqual(request);
+	});
+
+	test("malformed and foreign text parses to undefined, never a guess", () => {
+		expect(parseKbRequestMarker("no marker here")).toBeUndefined();
+		expect(parseKbRequestMarker("<!-- muse:kb-request:v1 {not json} -->")).toBeUndefined();
+		expect(
+			parseKbRequestMarker(
+				'<!-- muse:kb-request:v1 {"repo":"acme/app","ref":{"kind":"issue","number":7},"head_sha":"a45ec5ee","parts":[{"part":"src","files":["src/a.ts"]}]} -->',
+			),
+		).toBeUndefined();
+		expect(
+			parseKbRequestMarker(
+				'<!-- muse:kb-request:v1 {"repo":"acme/app","ref":{"kind":"pull_request","number":7},"head_sha":"a45ec5ee","parts":[]} -->',
+			),
+		).toBeUndefined();
+	});
+});
+
+describe("deriveKbParts", () => {
+	test("groups by two-segment part, root files under (repo root), deterministic order", () => {
+		const parts = deriveKbParts([
+			"src/ship/muse-ci.ts",
+			"README.md",
+			"src/ship/kb-context.ts",
+			"packages/mcp-server/src/corpus/store.ts",
+			"src/review.ts",
+		]);
+		expect(parts).toEqual([
+			{ part: "src/ship", files: ["src/ship/kb-context.ts", "src/ship/muse-ci.ts"] },
+			{ part: "(repo root)", files: ["README.md"] },
+			{ part: "packages/mcp-server", files: ["packages/mcp-server/src/corpus/store.ts"] },
+			{ part: "src", files: ["src/review.ts"] },
+		]);
+	});
+
+	test("caps parts and files per part; countKbParts reports the uncapped total", () => {
+		const files: string[] = [];
+		for (let p = 0; p < 15; p++) files.push(`mod${p}/sub/file.ts`);
+		for (let f = 0; f < 30; f++) files.push(`big/part/f${f}.ts`);
+		const parts = deriveKbParts(files);
+		expect(parts).toHaveLength(12);
+		expect(countKbParts(files)).toBe(16);
+		const big = parts.find((p) => p.part === "big/part");
+		expect(big?.files).toHaveLength(25);
+	});
+});
+
+describe("kb pack header (contract twin of services/review-app/kb-packs.ts)", () => {
+	test("builds the pinned vector exactly and parses it back", () => {
+		expect(buildKbPackHeaderBlock(KB_PACK_VECTOR_HEADER)).toBe(KB_PACK_VECTOR_BLOCK);
+		const comment = `<!-- muse:kb-pack:v1 -->\n# KB context pack\n${KB_PACK_VECTOR_BLOCK}\nbody`;
+		expect(parseKbPackHeader(comment)).toEqual(KB_PACK_VECTOR_HEADER);
+	});
+
+	test("a corrupt or foreign header parses to undefined", () => {
+		expect(parseKbPackHeader("nothing")).toBeUndefined();
+		expect(
+			parseKbPackHeader(
+				'<!-- muse:kb-pack-header:v1 {"repo":"acme/app","pr":7,"head_sha":"a45ec5ee","as_of":"2026-12-08T06:20:11.000Z","coverage":[{"part":"src","status":"rich","sources":[]}]} -->',
+			),
+		).toBeUndefined();
+	});
+
+	test("readKbPackHeader reads the pack comment via gh and fails open", () => {
+		const comment = `<!-- muse:kb-pack:v1 -->\n${KB_PACK_VECTOR_BLOCK}`;
+		const run: Run = (argv) => {
+			if (argv[0] === "gh") return { exitCode: 0, stdout: `${comment}\n`, stderr: "" };
+			return { exitCode: 1, stdout: "", stderr: "" };
+		};
+		expect(readKbPackHeader({ run, cwd: "/x", repo: "acme/app", prNumber: 7 })).toEqual(
+			KB_PACK_VECTOR_HEADER,
+		);
+		const down: Run = () => ({ exitCode: 1, stdout: "", stderr: "api down" });
+		expect(
+			readKbPackHeader({ run: down, cwd: "/x", repo: "acme/app", prNumber: 7 }),
+		).toBeUndefined();
+		// A pack for a different PR is not this PR's record.
+		expect(readKbPackHeader({ run, cwd: "/x", repo: "acme/app", prNumber: 8 })).toBeUndefined();
+	});
+});

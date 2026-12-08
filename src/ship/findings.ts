@@ -106,6 +106,14 @@ export interface Finding {
 	rubricVersion: string;
 	/** GitHub line-comment id once the finding has been posted at its location. */
 	lineCommentId?: number;
+	/**
+	 * True when a Substrate KB context pack was on record for the PR in the
+	 * round that (re)raised this finding (Greptile-Parity Phase 3). In
+	 * Phase 3 the pack is recorded, never fed to the reviewer, so this
+	 * marks co-presence, not causation; it exists so the Phase 7 feeding
+	 * ablation can compare rounds with and without a pack on record.
+	 */
+	kbPackPresent?: boolean;
 }
 
 /** A raw finding as one review round produces it, before ledger reconciliation assigns identity. */
