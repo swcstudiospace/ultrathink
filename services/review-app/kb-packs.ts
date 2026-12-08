@@ -859,7 +859,9 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 				candidate.prNumber,
 				token,
 			);
-			const verdict = comments.find((comment) => comment.body.includes(VERDICT_MARKER));
+			const verdict = comments.find(
+			(comment) => comment.authorType === "Bot" && comment.body.includes(VERDICT_MARKER),
+		);
 			if (!verdict) {
 				return { ok: false, error: "verdict comment not posted yet; retrying on backoff" };
 			}

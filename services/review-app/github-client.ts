@@ -230,7 +230,7 @@ export interface GitHubClient {
 		ownerRepo: string,
 		issueNumber: number,
 		token: string,
-	): Promise<{ id: number; body: string }[]>;
+	): Promise<{ id: number; body: string; authorLogin: string; authorType?: string }[]>;
 	/** Creates one issue/PR comment; returns its id (the KB pack's living comment is born here). */
 	createIssueComment(
 		ownerRepo: string,
@@ -851,8 +851,16 @@ export function createGitHubClient(
 			);
 			return items.flatMap((item) => {
 				const comment = asRecord(item);
+				const user = comment ? asRecord(comment.user) : undefined;
 				return comment && typeof comment.id === "number" && typeof comment.body === "string"
-					? [{ id: comment.id, body: comment.body }]
+					? [
+							{
+								id: comment.id,
+								body: comment.body,
+								authorLogin: typeof user?.login === "string" ? user.login : "",
+								...(typeof user?.type === "string" ? { authorType: user.type } : {}),
+							},
+						]
 					: [];
 			});
 		},
