@@ -1,0 +1,84 @@
+# Muse Review rubric and findings model
+
+Status: rubric **v1**, in force from the Greptile-Parity Phase 2 landing.
+The rubric is versioned in code (`RUBRIC_V1` in `src/ship/findings.ts`). **Rubric changes are owner-only**: any change to a
+value in this document or in `RUBRIC_V1` is a rubric change, lands as its
+own PR, and bumps the version. No change may be made to make a specific
+review pass.
+
+## Findings
+
+A finding is a record, not a sentence in a comment. Fields:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Stable per PR (`F-1`, `F-2`, ...), allocated by the driver, never reused within the PR. |
+| `repo`, `pr`, `head_sha` | Where the finding lives and the head it was most recently raised against. |
+| `kind` | `correctness`, `security`, `runtime`, `optimisation`, `simplification`, `pattern-consistency`, `test-quality`. |
+| `severity` | `blocker`, `major`, `minor`, `nit`. |
+| `provenance` | The stage that produced it: `incumbent`, `panel:<lens>`, `opengrep:<rule-id>`, `sca:<advisory-id>`, `ai-security`, `trex`, `human`. |
+| `location` | `path`, `line_start`, `line_end`, `side`, when the producer can point at code. |
+| `title`, `body` | A one-line title and the full text. The full text is stored in the record; summary renderings never replace it. |
+| `evidence` | Code citation, rule match, advisory, reproduction, or reasoning chain, when the producer has one. |
+| `disposition` | `open`, `addressed` (with the round, and the fix commit when known), `disputed`, `waived` (with owner and reason), `false-positive` (with evidence). |
+| `round_raised`, `round_resolved` | The review rounds that raised and resolved the finding. |
+| `rubric_version` | The rubric the finding is scored under. |
+
+Fix rounds bind to finding ids: the fixer is handed the ids it must
+address, and a finding counts as addressed only when a later round,
+reviewing the fixed head, no longer raises it. Identity across rounds is
+path + kind + the finding's opening text (the line number is not part of
+identity; fixes move lines). A disputed finding is not auto-addressed by
+disappearing from a later round; a dispute is settled by a human
+disposition, not by silence.
+
+The ledger of a PR's findings is stored in the PR's living verdict
+comment (base64 JSON in an HTML comment at the foot of the comment), so it
+persists across driver runs with no separate store. Located findings are
+also posted as line-level review comments; the ledger records the comment
+id so a finding is never posted twice.
+
+Defaults when a producer supplies no usable value: severity `major`, kind
+`correctness`. The incumbent reviewer is prompted for both on every
+finding, so the defaults are a fallback.
+
+A deterministic-layer finding (Opengrep, SCA) cannot be deleted or
+downgraded by the AI layer; the AI layer may only annotate it. (Phase 4
+builds those layers; the rule is recorded here because the model enforces
+it: dispositions are recorded with their author, and the driver never
+rewrites a finding's severity.)
+
+## Scoring (driver-computed, rubric v1)
+
+The score is computed by the driver from the open findings. The reviewer's
+own score is recorded as data and is never an input to this arithmetic.
+
+- Start at 5.
+- Each open **major**: −1.
+- Each open **minor**: −0.5, with the total minor deduction capped at −2
+  (the volume cap: the fifth open minor and beyond cost nothing further).
+- Any open **blocker**: the result is capped at 2.
+- **Nits** are counted and listed, never scored.
+- Stage completeness: 5/5 requires every required stage to have actually
+  run. A required stage that did not run caps the result at 4 and is
+  disclosed on the verdict. Rubric v1's required stage list is
+  `incumbent` (the only stage that exists); later phases add stages to the
+  list by rubric amendment.
+- The result is floored at 0.
+- Findings counted are those open for scoring: disposition `open` or
+  `disputed`, plus `waived` / `false-positive` dispositions recorded
+  without a reason (an unreasoned waiver does not resolve a finding).
+
+It follows that 5/5 requires zero open findings at minor-or-above and all
+required stages run. Any reader can recompute a verdict's driver score
+from the finding list on the same comment; the verdict shows the counts
+and any caps applied.
+
+## Shadow mode
+
+From the Phase 2 landing, the driver score is computed and recorded on
+every review, and shown on the verdict comment next to the incumbent
+score. Merge decisions stay on the incumbent rule (the reviewer's
+self-assessed score, as before) until Phase 7 flips enforcement per
+stage, on calibration-harness evidence. Reports and verdicts must always
+say which score decided.

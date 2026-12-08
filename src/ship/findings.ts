@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * First-class review findings and driver-computed scoring (Greptile-Parity
+ * Phase 2, SPE-46282/SPE-46284). Until now a review finding was a prose
+ * string inside a ReviewResult: no stable identity, no severity the driver
+ * could read, and the score was the review child's self-assessment. This
+ * module is the replacement record: a finding is a located, severity-typed
+ * record with a stable per-PR id and a disposition lifecycle, kept in a
+ * per-PR ledger; the score is computed HERE, by the driver, from the open
+ * findings under rubric v1 (docs/review-rubric.md) - never asserted by the
+ * reviewer. The reviewer's own number survives only as recorded data
+ * (ReviewResult.score keeps its incumbent meaning during shadow; see
+ * DriverScore for the computed one).
+ *
+ * The ledger's durable home is the PR itself: it serialises into the one
+ * living verdict comment (base64 JSON in an HTML comment), so it survives
+ * across driver runs and rounds with no new store. Within a run the driver
+ * reconciles each round's raw findings against the ledger: fix rounds bind
+ * to finding ids, and a finding counts as addressed only when a later
+ * round, reviewing the fixed head, no longer raises it.
+ */
+import { GREPTILE_MAX_SCORE } from "./types.ts";
+
+/** Rubric version stamped on every finding and computed score. Changes are owner-only. */
+export const RUBRIC_VERSION = "v1";
+
+export const FINDING_SEVERITIES = ["blocker", "major", "minor", "nit"] as const;
+export type FindingSeverity = (typeof FINDING_SEVERITIES)[number];
+
+export const FINDING_KINDS = [
+	"correctness",
+	"security",
+	"runtime",
+	"optimisation",
+	"simplification",
+	"pattern-consistency",
+	"test-quality",
+] as const;
+export type FindingKind = (typeof FINDING_KINDS)[number];
+
+/**
+ * Severity for a finding whose producer supplied none (or an unusable one):
+ * "major", the middle of the scale. The incumbent reviewer is prompted for
+ * a severity on every finding, so this default is a fallback, not the norm;
+ * it is part of rubric v1 and recorded in docs/review-rubric.md.
+ */
+export const DEFAULT_FINDING_SEVERITY: FindingSeverity = "major";
+
+/** Kind for a finding whose producer supplied none: the review prompt's primary lens. */
+export const DEFAULT_FINDING_KIND: FindingKind = "correctness";
+
+/** Provenance of the incumbent single-reviewer stage (the only stage in Phase 2). */
+export const INCUMBENT_PROVENANCE = "incumbent";
+
+/** Disposition lifecycle: open -> addressed / disputed / waived / false-positive. */
+export type FindingDispositionStatus =
+	| "open"
+	| "addressed"
+	| "disputed"
+	| "waived"
+	| "false-positive";
+
+export interface FindingDisposition {
+	status: FindingDispositionStatus;
+	/** Round the disposition was recorded in, when a round recorded it. */
+	round?: number;
+	/** Fix commit that addressed the finding, when known. */
+	fixSha?: string;
+	/** Who recorded a waived / false-positive disposition. */
+	by?: string;
+	/** Why; a waived or false-positive disposition without a reason does not resolve the finding for scoring. */
+	reason?: string;
+}
+
+export interface FindingLocation {
+	path: string;
+	lineStart?: number;
+	lineEnd?: number;
+	side?: "LEFT" | "RIGHT";
+}
+
+/** One located, first-class finding record. The full text lives in `body`; nothing truncates it. */
+export interface Finding {
+	/** Stable per PR ("F-1", "F-2", ...), never reused within the PR. */
+	id: string;
+	/** owner/repo */
+	repo: string;
+	pr: number;
+	/** Head the finding was most recently raised against. */
+	headSha: string;
+	kind: FindingKind;
+	severity: FindingSeverity;
+	/** Which stage produced it: "incumbent", "panel:<lens>", "opengrep:<rule-id>", "sca:<advisory-id>", "ai-security", "trex", "human". */
+	provenance: string;
+	location?: FindingLocation;
+	/** First line of the body, for summary rendering. */
+	title: string;
+	/** The full finding text. */
+	body: string;
+	/** Code citation, rule match, advisory, reproduction or reasoning chain, when the producer has one. */
+	evidence?: string;
+	disposition: FindingDisposition;
+	roundRaised: number;
+	roundResolved?: number;
+	rubricVersion: string;
+	/** GitHub line-comment id once the finding has been posted at its location. */
+	lineCommentId?: number;
+}
+
+/** A raw finding as one review round produces it, before ledger reconciliation assigns identity. */
+export interface RawFinding {
+	body: string;
+	path?: string;
+	line?: number;
+	severity: FindingSeverity;
+	kind: FindingKind;
+	provenance: string;
+	evidence?: string;
+}
+
+/** One review stage's run record, for the rubric's stage-completeness condition. */
+export interface StageRun {
+	stage: string;
+	status: "ran" | "skipped" | "failed";
+	detail?: string;
+}
+
+/**
+ * Rubric v1, as published in docs/review-rubric.md. The arithmetic: start at
+ * the maximum; each open major deducts 1; each open minor deducts 0.5 with
+ * the total minor deduction capped at 2 (the volume cap); any open blocker
+ * caps the result at 2; a required stage that did not run caps the result
+ * at 4 and is disclosed; nits are counted, never scored. It follows that
+ * 5/5 requires zero open findings at minor-or-above AND every required
+ * stage run. Owner-only: changing any value here is a rubric change.
+ */
+export const RUBRIC_V1 = {
+	version: RUBRIC_VERSION,
+	base: GREPTILE_MAX_SCORE,
+	blockerCap: 2,
+	majorDeduction: 1,
+	minorDeduction: 0.5,
+	minorDeductionCap: 2,
+	missingStageCap: 4,
+	requiredStages: ["incumbent"] as readonly string[],
+} as const;
+
+/** The driver's computed score for one PR state, with the arithmetic exposed for recomputation. */
+export interface DriverScore {
+	score: number;
+	rubricVersion: string;
+	openBlockers: number;
+	openMajors: number;
+	openMinors: number;
+	openNits: number;
+	/** The minor deduction actually applied, after the volume cap. */
+	minorDeduction: number;
+	/** Human-readable cap explanations, in application order; empty when no cap applied. */
+	caps: string[];
+	/** Required stages with no "ran" record. */
+	missingStages: string[];
+	stagesComplete: boolean;
+}
+
+/** True when the disposition leaves the finding counting against the score. */
+export function isOpenForScoring(finding: Finding): boolean {
+	const d = finding.disposition;
+	if (d.status === "open" || d.status === "disputed") return true;
+	// A waived / false-positive disposition resolves the finding only with a
+	// recorded reason; without one it is an assertion, not a disposition.
+	if (d.status === "waived" || d.status === "false-positive")
+		return !(d.reason && d.reason.trim().length > 0);
+	return false; // addressed
+}
+
+/**
+ * Computes the score from the ledger's findings and the stages that ran.
+ * Pure arithmetic over the records: any reader can recompute the result
+ * from the verdict's finding list, which is the point of the exercise.
+ */
+export function computeDriverScore(
+	findings: readonly Finding[],
+	stageRuns: readonly StageRun[],
+): DriverScore {
+	const open = findings.filter(isOpenForScoring);
+	const openBlockers = open.filter((f) => f.severity === "blocker").length;
+	const openMajors = open.filter((f) => f.severity === "major").length;
+	const openMinors = open.filter((f) => f.severity === "minor").length;
+	const openNits = open.filter((f) => f.severity === "nit").length;
+	const minorDeduction = Math.min(
+		openMinors * RUBRIC_V1.minorDeduction,
+		RUBRIC_V1.minorDeductionCap,
+	);
+	let score = RUBRIC_V1.base - openMajors * RUBRIC_V1.majorDeduction - minorDeduction;
+	const caps: string[] = [];
+	if (openBlockers > 0 && score > RUBRIC_V1.blockerCap) {
+		score = RUBRIC_V1.blockerCap;
+		caps.push(
+			`${openBlockers} open blocker(s): capped at ${RUBRIC_V1.blockerCap}/${RUBRIC_V1.base}`,
+		);
+	}
+	const ranStages = new Set(stageRuns.filter((s) => s.status === "ran").map((s) => s.stage));
+	const missingStages = RUBRIC_V1.requiredStages.filter((stage) => !ranStages.has(stage));
+	if (missingStages.length > 0 && score > RUBRIC_V1.missingStageCap) {
+		score = RUBRIC_V1.missingStageCap;
+		caps.push(
+			`required stage(s) did not run (${missingStages.join(", ")}): capped at ${RUBRIC_V1.missingStageCap}/${RUBRIC_V1.base} until run or owner-waived`,
+		);
+	}
+	score = Math.max(0, Math.round(score * 2) / 2);
+	return {
+		score,
+		rubricVersion: RUBRIC_V1.version,
+		openBlockers,
+		openMajors,
+		openMinors,
+		openNits,
+		minorDeduction,
+		caps,
+		missingStages: [...missingStages],
+		stagesComplete: missingStages.length === 0,
+	};
+}
+
+/** A producer-supplied severity, or the rubric default when absent/unusable. */
+export function normaliseSeverity(value: unknown): FindingSeverity {
+	return typeof value === "string" && (FINDING_SEVERITIES as readonly string[]).includes(value)
+		? (value as FindingSeverity)
+		: DEFAULT_FINDING_SEVERITY;
+}
+
+/** A producer-supplied kind, or the rubric default when absent/unusable. */
+export function normaliseKind(value: unknown): FindingKind {
+	return typeof value === "string" && (FINDING_KINDS as readonly string[]).includes(value)
+		? (value as FindingKind)
+		: DEFAULT_FINDING_KIND;
+}
+
+/** Display title for a finding body: its first non-empty line. */
+export function findingTitle(body: string): string {
+	const line = body
+		.split("\n")
+		.map((l) => l.trim())
+		.find((l) => l.length > 0);
+	return (line ?? "untitled finding").slice(0, 200);
+}
+
+/**
+ * A finding's identity across rounds: where it is (path), what lens raised
+ * it (kind) and what it says first. The line number is deliberately NOT
+ * part of the key - a fix round shifts lines, and the same finding
+ * re-raised at a moved line is the same finding. This replaces the old
+ * fuzzy key (path:line + body prefix) used by the verdict comment.
+ */
+export function findingMatchKey(input: { path?: string; kind: FindingKind; body: string }): string {
+	const body = input.body.replace(/\s+/g, " ").trim().slice(0, 120);
+	return `${input.path ?? ""}|${input.kind}|${body}`;
+}
+
+/** The per-PR ledger of finding records. */
+export interface FindingLedger {
+	/** owner/repo */
+	repo: string;
+	pr: number;
+	rubricVersion: string;
+	/** Next id number to allocate; ids are never reused within the PR. */
+	nextId: number;
+	findings: Finding[];
+}
+
+export function createLedger(repo: string, pr: number): FindingLedger {
+	return { repo, pr, rubricVersion: RUBRIC_VERSION, nextId: 1, findings: [] };
+}
+
+export interface ReconcileResult {
+	/** Findings this round raised (new records plus re-raised open ones), in round order. */
+	raised: Finding[];
+	/** Findings this round resolved (open before, absent now), in ledger order. */
+	addressed: Finding[];
+}
+
+/**
+ * Folds one round's raw findings into the ledger. A raw finding matching an
+ * open ledger finding (same match key) re-raises it: location and head move
+ * to the new round's values, identity and disposition stay. An unmatched
+ * raw finding becomes a new record with the next id. An open finding from
+ * an earlier round that this round does not raise counts as addressed -
+ * the fix landed, and the re-review of the fixed head no longer sees it.
+ * Disputed findings are exempt from that auto-transition: a dispute is a
+ * human stance, and disappearance alone does not settle it.
+ */
+export function reconcileRound(
+	ledger: FindingLedger,
+	raws: readonly RawFinding[],
+	input: { round: number; headSha: string },
+): ReconcileResult {
+	const openByKey = new Map<string, Finding>();
+	for (const finding of ledger.findings) {
+		if (finding.disposition.status === "open" || finding.disposition.status === "disputed") {
+			openByKey.set(
+				findingMatchKey({
+					path: finding.location?.path,
+					kind: finding.kind,
+					body: finding.body,
+				}),
+				finding,
+			);
+		}
+	}
+	const raised: Finding[] = [];
+	const seen = new Set<string>();
+	for (const raw of raws) {
+		const key = findingMatchKey(raw);
+		const existing = openByKey.get(key);
+		if (existing) {
+			if (seen.has(existing.id)) continue; // the round raised it twice; one record stands
+			existing.headSha = input.headSha;
+			if (raw.path) {
+				existing.location = {
+					path: raw.path,
+					...(raw.line ? { lineStart: raw.line, side: "RIGHT" as const } : {}),
+				};
+			}
+			raised.push(existing);
+			seen.add(existing.id);
+			continue;
+		}
+		const finding: Finding = {
+			id: `F-${ledger.nextId++}`,
+			repo: ledger.repo,
+			pr: ledger.pr,
+			headSha: input.headSha,
+			kind: raw.kind,
+			severity: raw.severity,
+			provenance: raw.provenance,
+			...(raw.path
+				? {
+						location: {
+							path: raw.path,
+							...(raw.line ? { lineStart: raw.line, side: "RIGHT" as const } : {}),
+						},
+					}
+				: {}),
+			title: findingTitle(raw.body),
+			body: raw.body,
+			...(raw.evidence ? { evidence: raw.evidence } : {}),
+			disposition: { status: "open", round: input.round },
+			roundRaised: input.round,
+			rubricVersion: ledger.rubricVersion,
+		};
+		ledger.findings.push(finding);
+		openByKey.set(key, finding);
+		raised.push(finding);
+		seen.add(finding.id);
+	}
+	const addressed: Finding[] = [];
+	for (const finding of ledger.findings) {
+		if (
+			finding.disposition.status === "open" &&
+			finding.roundRaised < input.round &&
+			!seen.has(finding.id)
+		) {
+			finding.disposition = { status: "addressed", round: input.round };
+			finding.roundResolved = input.round;
+			addressed.push(finding);
+		}
+	}
+	return { raised, addressed };
+}
+
+/** HTML-comment marker carrying the serialised ledger inside the verdict comment. */
+export const FINDINGS_LEDGER_MARKER = "muse-findings-ledger";
+
+/**
+ * Serialises the ledger for embedding: base64 JSON, so finding text can
+ * never break out of the HTML comment (a body containing "-->" would
+ * otherwise end the comment early and corrupt the record).
+ */
+export function serialiseLedger(ledger: FindingLedger): string {
+	return Buffer.from(JSON.stringify(ledger), "utf8").toString("base64");
+}
+
+/** The HTML comment block carrying the ledger; appended to the verdict comment body. */
+export function ledgerCommentBlock(ledger: FindingLedger): string {
+	return `<!-- ${FINDINGS_LEDGER_MARKER}:${ledger.rubricVersion} ${serialiseLedger(ledger)} -->`;
+}
+
+const LEDGER_BLOCK_PATTERN = new RegExp(
+	`<!--\\s*${FINDINGS_LEDGER_MARKER}:(\\S+)\\s+(\\S+)\\s*-->`,
+);
+
+/**
+ * Reads a ledger back out of a verdict comment body. Returns undefined for
+ * anything unusable (no block, bad base64/JSON, wrong shape) - callers
+ * start a fresh ledger rather than trusting a corrupt record.
+ */
+export function parseLedgerFromComment(body: string): FindingLedger | undefined {
+	const match = LEDGER_BLOCK_PATTERN.exec(body);
+	if (!match) return undefined;
+	try {
+		const parsed: unknown = JSON.parse(Buffer.from(match[2] as string, "base64").toString("utf8"));
+		if (typeof parsed !== "object" || parsed === null) return undefined;
+		const ledger = parsed as Partial<FindingLedger>;
+		if (
+			typeof ledger.repo !== "string" ||
+			typeof ledger.pr !== "number" ||
+			typeof ledger.nextId !== "number" ||
+			!Array.isArray(ledger.findings)
+		) {
+			return undefined;
+		}
+		return {
+			repo: ledger.repo,
+			pr: ledger.pr,
+			rubricVersion:
+				typeof ledger.rubricVersion === "string" ? ledger.rubricVersion : RUBRIC_VERSION,
+			nextId: ledger.nextId,
+			findings: ledger.findings as Finding[],
+		};
+	} catch {
+		return undefined;
+	}
+}
