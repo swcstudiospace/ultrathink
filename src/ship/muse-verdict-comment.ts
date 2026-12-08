@@ -73,7 +73,10 @@ function ledgerFindingLine(finding: Finding): string {
  * HTML, and status-separator metacharacters become `_`.
  */
 function kbToken(value: string): string {
-	return value.replace(/\s+/g, " ").trim().replace(/[,;`_*\[\]#|~\\<>:]/g, "_");
+	return value
+		.replace(/\s+/g, " ")
+		.trim()
+		.replace(/[,;`_*[\]#|~\\<>:]/g, "_");
 }
 
 function kbContextLine(kb: KbVerdictInfo): string {

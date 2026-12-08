@@ -346,7 +346,7 @@ export function readKbPackHeader(input: {
 	timeoutMs?: number;
 }): KbPackHeader | undefined {
 	const run = input.run ?? defaultRun;
-	let found;
+	let found: ReturnType<Run>;
 	try {
 		found = run(
 			[
