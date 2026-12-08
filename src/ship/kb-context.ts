@@ -77,10 +77,12 @@ const KB_REQUEST_MARKER_SUFFIX = " -->";
 
 /** Renders the marker line for one request. The JSON is compact and key-ordered by construction. */
 export function buildKbRequestMarker(request: KbContextRequest): string {
-	// Escape `-->` as `--\u003e` so a file name containing "-->" cannot
-	// early-terminate the marker; JSON.parse decodes it back losslessly
-	// (the same discipline as the work-order marker).
-	return `${KB_REQUEST_MARKER_PREFIX}${JSON.stringify(request).replace(/-->/g, "--\\u003e")}${KB_REQUEST_MARKER_SUFFIX}`;
+	// Escape both HTML comment end tags (`-->` and `--!>`) in the JSON so
+	// a file name containing one cannot early-terminate the marker;
+	// JSON.parse decodes the \u003e escapes back losslessly (the same
+	// discipline as the work-order marker).
+	const json = JSON.stringify(request).replace(/--!>/g, "--!\\u003e").replace(/-->/g, "--\\u003e");
+	return `${KB_REQUEST_MARKER_PREFIX}${json}${KB_REQUEST_MARKER_SUFFIX}`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -253,7 +255,8 @@ const KB_PACK_HEADER_SUFFIX = " -->";
 
 /** Renders the header block for a pack comment. Same escaping discipline as the request marker. */
 export function buildKbPackHeaderBlock(header: KbPackHeader): string {
-	return `${KB_PACK_HEADER_PREFIX}${JSON.stringify(header).replace(/-->/g, "--\\u003e")}${KB_PACK_HEADER_SUFFIX}`;
+	const json = JSON.stringify(header).replace(/--!>/g, "--!\\u003e").replace(/-->/g, "--\\u003e");
+	return `${KB_PACK_HEADER_PREFIX}${json}${KB_PACK_HEADER_SUFFIX}`;
 }
 
 const KB_COVERAGE_STATUSES: readonly string[] = ["covered", "partial", "none"];

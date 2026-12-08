@@ -122,6 +122,17 @@ describe("deriveKbParts", () => {
 		expect(countKbOmittedFiles(files)).toBe(5);
 	});
 
+	test("both HTML comment end tags are escaped in marker payloads and round-trip", () => {
+		const request: KbContextRequest = {
+			...KB_REQUEST_VECTOR_REQUEST,
+			parts: [{ part: "weird--!>part", files: ["weird--!>part/a-->b.ts"] }],
+		};
+		const marker = buildKbRequestMarker(request);
+		expect(marker.includes("--!>")).toBe(false);
+		expect(marker.includes("a-->b")).toBe(false);
+		expect(parseKbRequestMarker(marker)).toEqual(request);
+	});
+
 	test("omitted_files round-trips through the request marker", () => {
 		const request: KbContextRequest = {
 			...KB_REQUEST_VECTOR_REQUEST,
