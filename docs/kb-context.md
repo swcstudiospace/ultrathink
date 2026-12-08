@@ -1,4 +1,4 @@
-# KB context packs — Muse Code Review × Substrate (Greptile-Parity Phase 3)
+# KB context packs - Muse Code Review × Substrate (Greptile-Parity Phase 3)
 
 The review gate works with codebase knowledge served from the estate's own
 knowledge base (Substrate), in the shape Greptile's KB gave its reviewer:
@@ -8,12 +8,12 @@ review records about it.
 
 ## The three artefacts
 
-The CI driver runs on a GitHub runner and cannot reach the VPS, so — like
-the Session Lane work orders — the interop is carried by markers on
+The CI driver runs on a GitHub runner and cannot reach the VPS, so - like
+the Session Lane work orders - the interop is carried by markers on
 artefacts the review host already receives.
 
 1. **Request.** The driver derives the parts a PR touches from its file
-   list (`src/ship/kb-context.ts`: `deriveKbParts` — a part is the file's
+   list (`src/ship/kb-context.ts`: `deriveKbParts` - a part is the file's
    directory capped at two segments; caps: 12 parts, 25 files per part,
    omissions counted on the request) and marks the verdict check run's
    output text:
@@ -24,8 +24,8 @@ artefacts the review host already receives.
 
 2. **Pack.** The review host (`services/review-app/kb-packs.ts`) receives
    the check as a `check_run` webhook, assembles the pack against the
-   Substrate MCP surface at webhook time — the KB's state *at review
-   time*, never a snapshot — and posts it as **one living PR comment**
+   Substrate MCP surface at webhook time - the KB's state *at review
+   time*, never a snapshot - and posts it as **one living PR comment**
    (marker `<!-- muse:kb-pack:v1 -->`), updated in place per head.
 
 3. **Record.** The driver reads the pack's header block back at the start
@@ -39,7 +39,7 @@ artefacts the review host already receives.
 
 Derived from the hand-assembly experiment (SPE-46289): three real PRs
 whose escapes were reconstructed by hand from the KB before this schema
-was fixed — substrate #307 (escape: #309, a lint-class defect in a
+was fixed - substrate #307 (escape: #309, a lint-class defect in a
 newly-landed test file), ultrathink #463 (the `src/ship` gate), OmpOS #79
 (the CA1031 escape class). The schema is what the hand assembly needed:
 
@@ -49,7 +49,7 @@ pack
 │                     corpus manifest version, repo_docs (documents under
 │                     the repo's own manifest key; null = repo absent)
 ├── coverage[]        per part: covered | partial | none, and the sources
-│                     that answered (docs | graph | memory) — stated per
+│                     that answered (docs | graph | memory) - stated per
 │                     part, never summarised away
 ├── parts[]
 │   ├── docs[]        documentation chunks for the part: heading path,
@@ -58,7 +58,7 @@ pack
 │   │                 plane), bounded text + citation
 │   └── bugs_risks[]  lessons/teachable moments for the part (memory
 │                     plane), each with its as-of
-└── conventions[]     repo-level lint/style/runbook knowledge — the
+└── conventions[]     repo-level lint/style/runbook knowledge - the
                       section the #307→#309 escape belongs to
 ```
 
@@ -81,14 +81,14 @@ pack, never silently aliased into the PR repo's count.
 The pack is **not** fed to the reviewer child's prompt in this phase.
 Three reasons, in order of weight:
 
-1. The pack arrives asynchronously — the host assembles it after the
-   verdict check posts — so feeding could only affect later runs of the
+1. The pack arrives asynchronously - the host assembles it after the
+   verdict check posts - so feeding could only affect later runs of the
    same PR, never round 1: round-1-without vs round-2-with would
    confound the Phase 7 calibration that decides feeding on evidence.
 2. Shadow discipline: Phase 2's driver score is recorded-not-enforced for
    the same reason. One variable at a time.
 3. Pack quality is unmeasured until this phase's review-shaped probes
-   run, and the KB is mid-drain with partial coverage — feeding
+   run, and the KB is mid-drain with partial coverage - feeding
    unmeasured context risks polluting the estate's only gate.
 
 `kbPackPresent` therefore marks **co-presence, not causation**. Feeding
@@ -99,13 +99,13 @@ pack specimens this phase's dossier records in the programme RUNLOG.
 
 - **Freshness** is query-at-review-time by construction. Merge-triggered
   index refresh is requested through the Substrate event ledger
-  (`note` events with `payload.action = "index_refresh"` — the closed
+  (`note` events with `payload.action = "index_refresh"` - the closed
   `EVENT_KINDS` law routes new concepts through `payload.action`); the
   work-order queue's trigger kinds are a closed enum that does not admit
   an index-refresh kind, and admitting one is a substrate-side change
   owned by the KB programme (filed there as an input, SPE-46287).
 - **Write-back** (SPE-46291): review findings are written back to the KB
-  as tiered, expirable annotations — `note` events with
+  as tiered, expirable annotations - `note` events with
   `payload.action = "review_finding"`, the finding's tier (its rubric
   severity) and an expiry carried in the payload, so stale review
   knowledge ages out instead of accumulating as fact.
