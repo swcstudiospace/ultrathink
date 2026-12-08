@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import {
+	parseDiffAddedLines,
+	parseDiffChangedFiles,
+	runSecurityStages,
+	securityStageEnabled,
+} from "./security.ts";
+
+const DIFF = [
+	"diff --git a/src/a.ts b/src/a.ts",
+	"--- a/src/a.ts",
+	"+++ b/src/a.ts",
+	"@@ -1,3 +1,4 @@",
+	" const one = 1;",
+	"-const two = 2;",
+	"+const two = 20;",
+	"+const three = 3;",
+	" const four = 4;",
+	"diff --git a/bun.lock b/bun.lock",
+	"--- a/bun.lock",
+	"+++ b/bun.lock",
+	"@@ -10,1 +10,2 @@",
+	' "lodash": ["lodash@4.17.20"],',
+	'+  "newdep": ["newdep@1.0.0"],',
+].join("\n");
+
+describe("parseDiffChangedFiles", () => {
+	test("lists the b-side paths", () => {
+		expect(parseDiffChangedFiles(DIFF)).toEqual(["src/a.ts", "bun.lock"]);
+	});
+});
+
+describe("parseDiffAddedLines", () => {
+	test("tracks RIGHT-side line numbers of added lines per file", () => {
+		const added = parseDiffAddedLines(DIFF);
+		expect([...(added.get("src/a.ts") ?? [])].sort((a, b) => a - b)).toEqual([2, 3]);
+		expect([...(added.get("bun.lock") ?? [])]).toEqual([11]);
+	});
+});
+
+describe("securityStageEnabled", () => {
+	test("unset means on; off / 0 / false / no mean off", () => {
+		expect(securityStageEnabled({}, "MUSE_SECURITY_SCA")).toBe(true);
+		expect(securityStageEnabled({ MUSE_SECURITY_SCA: "on" }, "MUSE_SECURITY_SCA")).toBe(true);
+		expect(securityStageEnabled({ MUSE_SECURITY_SCA: "off" }, "MUSE_SECURITY_SCA")).toBe(false);
+		expect(securityStageEnabled({ MUSE_SECURITY_SCA: "0" }, "MUSE_SECURITY_SCA")).toBe(false);
+		expect(securityStageEnabled({ MUSE_SECURITY_SCA: " FALSE " }, "MUSE_SECURITY_SCA")).toBe(false);
+		expect(securityStageEnabled({ MUSE_SECURITY_SCA: "no" }, "MUSE_SECURITY_SCA")).toBe(false);
+	});
+});
+
+describe("runSecurityStages", () => {
+	test("a disabled stage records skipped with the switch named, and computes no diff", () => {
+		const outcome = runSecurityStages({
+			cwd: "/tmp",
+			repo: "owner/repo",
+			prNumber: 1,
+			headSha: "abc",
+			timeoutMs: 1000,
+			env: { MUSE_SECURITY_SCA: "off" },
+		});
+		expect(outcome.stageRuns).toEqual([
+			{ stage: "sca", status: "skipped", detail: "disabled by MUSE_SECURITY_SCA" },
+		]);
+		expect(outcome.raws).toEqual([]);
+	});
+
+	test("a diff failure fails the enabled stages with the reason", () => {
+		const outcome = runSecurityStages({
+			cwd: "/tmp",
+			repo: "owner/repo",
+			prNumber: 1,
+			headSha: "abc",
+			timeoutMs: 1000,
+			env: {},
+			diff: { error: "git diff failed: boom" },
+		});
+		expect(outcome.stageRuns).toEqual([
+			{ stage: "sca", status: "failed", detail: "git diff failed: boom" },
+		]);
+	});
+
+	test("a diff with no dependency changes runs SCA clean", () => {
+		const outcome = runSecurityStages({
+			run: () => ({ exitCode: 127, stdout: "", stderr: "no git calls expected" }),
+			cwd: "/tmp",
+			repo: "owner/repo",
+			prNumber: 1,
+			headSha: "abc",
+			timeoutMs: 1000,
+			env: {},
+			diff: {
+				base: "main",
+				diff: DIFF,
+				changedFiles: ["src/a.ts"],
+				addedLines: new Map(),
+			},
+		});
+		expect(outcome.stageRuns[0]).toMatchObject({ stage: "sca", status: "ran" });
+		expect(outcome.raws).toEqual([]);
+	});
+});

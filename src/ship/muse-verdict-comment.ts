@@ -16,6 +16,7 @@ import {
 	type DriverScore,
 	type Finding,
 	type FindingLedger,
+	type StageRun,
 } from "./findings.ts";
 import type { KbVerdictInfo } from "./kb-context.ts";
 import { defaultRun } from "./run.ts";
@@ -107,6 +108,31 @@ function kbContextLine(kb: KbVerdictInfo): string {
 	return `**KB context (shadow):** ${requested}. Pack on record: assembled ${pack.as_of} for head ${pack.head_sha.slice(0, 8)}${corpus}. Coverage: ${coverage}. Recorded only: the pack is not fed to the reviewer in Phase 3.`;
 }
 
+/**
+ * The security-stage line (Greptile-Parity Phase 4, shadow): every stage's
+ * run record for the final round - ran, skipped or failed, with its detail -
+ * and the count of its findings still open for scoring in the ledger. A
+ * stage that did not run is named here with its reason; absence from this
+ * line means the driver predates the stages, never that they silently ran.
+ */
+function securityStagesLine(stages: readonly StageRun[], ledger?: FindingLedger): string {
+	const openForStage = (stage: string): number =>
+		(ledger?.findings ?? []).filter(
+			(finding) =>
+				isOpenForScoring(finding) &&
+				(finding.provenance === stage || finding.provenance.startsWith(`${stage}:`)),
+		).length;
+	const parts = stages.map((stageRun) => {
+		const detail = stageRun.detail
+			? ` (${kbToken(stageRun.detail.replace(/\s+/g, " ").trim().slice(0, 140))})`
+			: "";
+		const open = openForStage(stageRun.stage);
+		const findings = stageRun.status === "ran" ? `, ${open} open` : "";
+		return `${stageRun.stage}: ${stageRun.status}${findings}${detail}`;
+	});
+	return `**Security stages (shadow):** ${parts.join(" · ")}. Deterministic findings are recorded as raised; the incumbent score above still decides merging until Phase 7 enforcement.`;
+}
+
 /** The shadow-score line: the driver-computed score and the counts it came from, caps disclosed. */
 function driverScoreLine(driverScore: DriverScore): string {
 	const counts = [
@@ -150,6 +176,13 @@ export function buildVerdictComment(input: {
 	 * list): the verdict then carries no KB section at all.
 	 */
 	kb?: KbVerdictInfo;
+	/**
+	 * Security-stage run records for the final round (Greptile-Parity
+	 * Phase 4): rendered as the stage line under the driver score. Absent
+	 * when no round reconciled (the run failed before any review
+	 * completed): the verdict then carries no stage line at all.
+	 */
+	stages?: readonly StageRun[];
 }): string {
 	const rounds = input.rounds;
 	const last = rounds.at(-1);
@@ -181,6 +214,8 @@ export function buildVerdictComment(input: {
 		].join(" · "),
 	];
 	if (input.driverScore) lines.push("", driverScoreLine(input.driverScore));
+	if (input.stages && input.stages.length > 0)
+		lines.push("", securityStagesLine(input.stages, ledger));
 	if (input.kb) lines.push("", kbContextLine(input.kb));
 	if (ledger) {
 		if (openFindings.length > 0) {

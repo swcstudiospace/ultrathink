@@ -31,6 +31,7 @@ import {
 	reconcileRound,
 	type FindingLedger,
 	type RawFinding,
+	type StageRun,
 } from "./findings.ts";
 import { createGithub, type Github } from "./github.ts";
 import {
@@ -72,6 +73,8 @@ import {
 	upsertVerdictComment,
 } from "./muse-verdict-comment.ts";
 import { defaultRun } from "./run.ts";
+import { applyScaWaivers } from "./sca.ts";
+import { runSecurityStages } from "./security.ts";
 import {
 	DEFAULT_SHIP_CONFIG,
 	type PrStatus,
@@ -118,6 +121,14 @@ export interface MuseCiInput {
 	readKbPack?: () => KbPackHeader | undefined;
 	/** Posts line-level comments for located findings; the default shells out to `gh`. */
 	postLineComments?: typeof postFindingLineComments;
+	/**
+	 * Runs the security stages for a round (Greptile-Parity Phase 4); the
+	 * default is the real stage fan-out. Tests inject a stub so the
+	 * incumbent pipeline's fixtures stay deterministic.
+	 */
+	securityStages?: typeof runSecurityStages;
+	/** Env for the security stages' off-switches; defaults to process.env. */
+	env?: Record<string, string | undefined>;
 	/** Arms GitHub auto-merge for the PR; the default shells out to `gh pr merge --auto`. */
 	armAutoMerge?: (input: {
 		prNumber: number;
@@ -346,6 +357,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				timeoutMs,
 			}));
 	const kbPack = readKbPack();
+	// The most recent round's security-stage run records, for the verdict's
+	// stage line (Greptile-Parity Phase 4). Empty until a round reconciles.
+	let lastStageRuns: StageRun[] = [];
 	// Folds one completed round into the ledger: assigns finding ids, stamps
 	// them back onto the round's comments (the fix loop binds to the ids),
 	// and computes the round's driver score from the ledger's open findings.
@@ -361,10 +375,30 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			kind: normaliseKind(comment.kind),
 			provenance: INCUMBENT_PROVENANCE,
 		}));
+		// Security stages (Greptile-Parity Phase 4): run for the same head,
+		// their findings folded into the SAME reconciliation as the
+		// incumbent's, so one round's identity and disposition rules govern
+		// every producer. A stage failure never fails the round - it
+		// records a failed run and contributes no findings.
+		const security = (input.securityStages ?? runSecurityStages)({
+			run,
+			cwd: input.cwd,
+			repo: input.repo,
+			prNumber: input.prNumber,
+			headSha: result.headSha ?? head,
+			timeoutMs,
+			env: input.env ?? process.env,
+		});
+		raws.push(...security.raws);
+		lastStageRuns = security.stageRuns;
 		const { raised } = reconcileRound(ledger, raws, {
 			round,
 			headSha: result.headSha ?? head,
 		});
+		// Accepted-risk waivers (Phase 4, SCA): applied to the reconciled
+		// records before scoring, so a waived introduction is on the ledger
+		// with its reason and out of the arithmetic - recorded, not skipped.
+		applyScaWaivers(ledger, security.waivers, round);
 		// Phase 3 record: findings (re)raised while a KB pack was on record
 		// for the PR carry the mark. Co-presence only - the pack was not in
 		// the reviewer's prompt; Phase 7's ablation reads this field.
@@ -393,6 +427,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 		result.driverScore = computeDriverScore(ledger.findings, [
 			{ stage: "incumbent", status: "ran" },
+			...security.stageRuns,
 		]);
 	};
 	let stopNote: string | undefined;
@@ -632,6 +667,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					...(stopNote ? { stopNote } : {}),
 					ledger,
 					...(driverScore ? { driverScore } : {}),
+					...(lastStageRuns.length > 0 ? { stages: lastStageRuns } : {}),
 					kb: {
 						requestedParts: kbRequestedParts,
 						...(kbPack ? { pack: kbPack } : {}),

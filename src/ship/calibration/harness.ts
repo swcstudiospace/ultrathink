@@ -22,8 +22,20 @@ import {
 	reconcileRound,
 	type Finding,
 	type RawFinding,
+	type StageRun,
 } from "../findings.ts";
-import { CALIBRATION_CASES, type CalibrationCase, type CalibrationSuite } from "./cases.ts";
+import {
+	applyScaWaivers,
+	parseAcceptedRisk,
+	parseBunAudit,
+	scaFindingsFromAudits,
+} from "../sca.ts";
+import {
+	CALIBRATION_CASES,
+	type CalibrationCase,
+	type CalibrationSuite,
+	type SecurityCasePayload,
+} from "./cases.ts";
 
 export interface CaseResult {
 	id: string;
@@ -33,6 +45,51 @@ export interface CaseResult {
 }
 
 const STAGES_RAN = [{ stage: "incumbent", status: "ran" as const }];
+
+/** Every stage the driver runs, recorded as ran: the security cases score against the full stage roster. */
+const ALL_STAGES_RAN: readonly StageRun[] = [
+	{ stage: "incumbent", status: "ran" },
+	{ stage: "sca", status: "ran" },
+	{ stage: "opengrep", status: "ran" },
+	{ stage: "ai-security", status: "ran" },
+];
+
+/**
+ * Runs a security case's recorded stage inputs through the stage's real
+ * core (Greptile-Parity Phase 4): the same pure functions the CI driver
+ * calls, over fixtures in the tools' real output shapes. The findings are
+ * reconciled into a ledger (waivers applied for SCA) and scored with
+ * every stage recorded as ran.
+ */
+function scoreFromSecurityCase(
+	calibrationCase: CalibrationCase,
+): { score: number; findings: Finding[] } | { error: string } {
+	const payload: SecurityCasePayload | undefined = calibrationCase.security;
+	if (!payload) return { error: "security case carries no stage payload" };
+	const ledger = createLedger("calibration/harness", 1);
+	try {
+		if (payload.kind === "sca") {
+			const core = scaFindingsFromAudits({
+				base: parseBunAudit(payload.baseAuditJson),
+				head: parseBunAudit(payload.headAuditJson),
+				lockfile: "bun.lock",
+				installedVersions: new Map(Object.entries(payload.installedVersions ?? {})),
+				acceptedRisks: parseAcceptedRisk(payload.acceptedRiskJson ?? ""),
+				today: payload.today,
+			});
+			reconcileRound(ledger, core.raws, { round: 1, headSha: "calibration" });
+			applyScaWaivers(ledger, core.waivers, 1);
+		} else {
+			return { error: `security payload kind "${payload.kind}" is not wired into the harness yet` };
+		}
+	} catch (error) {
+		return { error: error instanceof Error ? error.message : String(error) };
+	}
+	return {
+		score: computeDriverScore(ledger.findings, ALL_STAGES_RAN).score,
+		findings: ledger.findings,
+	};
+}
 
 /** Scores a case's expected findings directly (no reply to parse). */
 function scoreFromExpected(calibrationCase: CalibrationCase): {
@@ -121,9 +178,12 @@ export function evaluateCase(calibrationCase: CalibrationCase): CaseResult {
 			detail: `recorded outcome consistent (${recorded.repo}#${recorded.pr}: score ${recorded.incumbentScore}/5, rounds ${recorded.rounds}, addressed ${recorded.addressed}, outstanding ${recorded.outstanding}); live re-review is Phase 7 work`,
 		};
 	}
-	const scored = calibrationCase.modelReply
-		? scoreFromReply(calibrationCase)
-		: scoreFromExpected(calibrationCase);
+	const scored =
+		calibrationCase.suite === "security"
+			? scoreFromSecurityCase(calibrationCase)
+			: calibrationCase.modelReply
+				? scoreFromReply(calibrationCase)
+				: scoreFromExpected(calibrationCase);
 	if ("error" in scored) return fail(scored.error);
 	if (!findingsMatch(scored.findings, calibrationCase)) {
 		return fail(
@@ -158,7 +218,7 @@ export function summariseCalibration(results: readonly CaseResult[]): string {
 	);
 	const passed = results.filter((r) => r.ok).length;
 	lines.push(
-		`calibration: ${passed}/${results.length} cases pass (suites: seeded, known-clean, greptile-replay fixtures)`,
+		`calibration: ${passed}/${results.length} cases pass (suites: seeded, known-clean, greptile-replay fixtures, security)`,
 	);
 	return lines.join("\n");
 }
