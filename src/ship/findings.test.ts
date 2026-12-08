@@ -4,15 +4,27 @@ import { describe, expect, test } from "bun:test";
 import {
 	computeDriverScore,
 	createLedger,
+	DEFAULT_FINDING_KIND,
+	DEFAULT_FINDING_SEVERITY,
+	FINDING_KINDS,
+	FINDING_SEVERITIES,
+	FINDINGS_LEDGER_MARKER,
 	findingMatchKey,
 	findingTitle,
+	INCUMBENT_PROVENANCE,
 	isOpenForScoring,
 	ledgerCommentBlock,
 	normaliseKind,
 	normaliseSeverity,
 	parseLedgerFromComment,
 	reconcileRound,
+	RUBRIC_V1,
+	RUBRIC_VERSION,
+	serialiseLedger,
 	type Finding,
+	type FindingDisposition,
+	type FindingDispositionStatus,
+	type FindingLocation,
 	type RawFinding,
 	type StageRun,
 } from "./findings.ts";
@@ -26,7 +38,7 @@ function raw(over: Partial<RawFinding>): RawFinding {
 		line: 12,
 		severity: "major",
 		kind: "correctness",
-		provenance: "incumbent",
+		provenance: INCUMBENT_PROVENANCE,
 		...over,
 	};
 }
@@ -108,6 +120,8 @@ describe("computeDriverScore (rubric v1)", () => {
 	});
 
 	test("a waived finding resolves only with a reason", () => {
+		const waived: FindingDispositionStatus = "waived";
+		expect(waived).toBe("waived");
 		expect(
 			computeDriverScore([finding({ disposition: { status: "waived", by: "ove" } })], RAN).score,
 		).toBe(4);
@@ -127,12 +141,30 @@ describe("computeDriverScore (rubric v1)", () => {
 
 describe("normalisation defaults (rubric v1)", () => {
 	test("unusable severity falls back to major; unusable kind to correctness", () => {
+		expect(DEFAULT_FINDING_SEVERITY).toBe("major");
+		expect(DEFAULT_FINDING_KIND).toBe("correctness");
 		expect(normaliseSeverity("blocker")).toBe("blocker");
-		expect(normaliseSeverity("critical")).toBe("major");
-		expect(normaliseSeverity(undefined)).toBe("major");
+		expect(normaliseSeverity("critical")).toBe(DEFAULT_FINDING_SEVERITY);
+		expect(normaliseSeverity(undefined)).toBe(DEFAULT_FINDING_SEVERITY);
 		expect(normaliseKind("security")).toBe("security");
-		expect(normaliseKind("style")).toBe("correctness");
-		expect(normaliseKind(42)).toBe("correctness");
+		expect(normaliseKind("style")).toBe(DEFAULT_FINDING_KIND);
+		expect(normaliseKind(42)).toBe(DEFAULT_FINDING_KIND);
+	});
+
+	test("every declared severity and kind normalises to itself", () => {
+		for (const severity of FINDING_SEVERITIES) expect(normaliseSeverity(severity)).toBe(severity);
+		for (const kind of FINDING_KINDS) expect(normaliseKind(kind)).toBe(kind);
+	});
+
+	test("the rubric constants are the published v1 values", () => {
+		expect(RUBRIC_VERSION).toBe("v1");
+		expect(RUBRIC_V1.version).toBe(RUBRIC_VERSION);
+		expect(RUBRIC_V1.blockerCap).toBe(2);
+		expect(RUBRIC_V1.majorDeduction).toBe(1);
+		expect(RUBRIC_V1.minorDeduction).toBe(0.5);
+		expect(RUBRIC_V1.minorDeductionCap).toBe(2);
+		expect(RUBRIC_V1.missingStageCap).toBe(4);
+		expect(createLedger("acme/app", 7).rubricVersion).toBe(RUBRIC_VERSION);
 	});
 });
 
@@ -217,12 +249,21 @@ describe("ledger serialisation", () => {
 	test("unusable blocks parse to undefined, never a partial ledger", () => {
 		expect(parseLedgerFromComment("no block here")).toBeUndefined();
 		expect(
-			parseLedgerFromComment("<!-- muse-findings-ledger:v1 !!!not-base64-json!!! -->"),
+			parseLedgerFromComment(`<!-- ${FINDINGS_LEDGER_MARKER}:v1 !!!not-base64-json!!! -->`),
 		).toBeUndefined();
 		const wrongShape = Buffer.from(JSON.stringify({ repo: 3 }), "utf8").toString("base64");
 		expect(
-			parseLedgerFromComment(`<!-- muse-findings-ledger:v1 ${wrongShape} -->`),
+			parseLedgerFromComment(`<!-- ${FINDINGS_LEDGER_MARKER}:v1 ${wrongShape} -->`),
 		).toBeUndefined();
+	});
+
+	test("serialiseLedger is the base64 JSON the block carries", () => {
+		const ledger = createLedger("acme/app", 7);
+		const decoded: unknown = JSON.parse(
+			Buffer.from(serialiseLedger(ledger), "base64").toString("utf8"),
+		);
+		expect(decoded).toEqual(JSON.parse(JSON.stringify(ledger)));
+		expect(ledgerCommentBlock(ledger)).toContain(FINDINGS_LEDGER_MARKER);
 	});
 });
 
@@ -233,8 +274,16 @@ describe("findingTitle / isOpenForScoring", () => {
 	});
 
 	test("addressed is closed; open and disputed are open", () => {
+		const addressed: FindingDisposition = { status: "addressed", round: 2 };
+		const disputed: FindingDisposition = { status: "disputed" };
 		expect(isOpenForScoring(finding({}))).toBe(true);
-		expect(isOpenForScoring(finding({ disposition: { status: "addressed" } }))).toBe(false);
-		expect(isOpenForScoring(finding({ disposition: { status: "disputed" } }))).toBe(true);
+		expect(isOpenForScoring(finding({ disposition: addressed }))).toBe(false);
+		expect(isOpenForScoring(finding({ disposition: disputed }))).toBe(true);
+	});
+
+	test("a finding's location is a path with an optional line range", () => {
+		const location: FindingLocation = { path: "src/a.ts", lineStart: 3, lineEnd: 9, side: "RIGHT" };
+		const located = finding({ location });
+		expect(located.location).toEqual(location);
 	});
 });
