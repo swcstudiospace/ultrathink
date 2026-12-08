@@ -448,6 +448,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// Substrate pack from. The driver marks only - it cannot reach the
 		// VPS from a runner, the same constraint the work-order marker lives
 		// under. No file list, no request: the verdict records that honestly.
+		// Re-list here: the memoised listing predates the fix loop, while
+		// the request below promises this final head's parts.
+		prFilesCache = undefined;
 		const kbFiles = getPrFiles();
 		const kbParts = deriveKbParts(kbFiles);
 		kbRequestedParts = kbParts.map((entry) => entry.part);

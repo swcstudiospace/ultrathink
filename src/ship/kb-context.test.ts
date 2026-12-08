@@ -133,8 +133,9 @@ describe("kb pack header (contract twin of services/review-app/kb-packs.ts)", ()
 
 	test("readKbPackHeader reads the pack comment via gh and fails open", () => {
 		const comment = `<!-- muse:kb-pack:v1 -->\n${KB_PACK_VECTOR_BLOCK}`;
+		const botLine = JSON.stringify({ body: comment, login: "muse-review[bot]", type: "Bot" });
 		const run: Run = (argv) => {
-			if (argv[0] === "gh") return { exitCode: 0, stdout: `${comment}\n`, stderr: "" };
+			if (argv[0] === "gh") return { exitCode: 0, stdout: `${botLine}\n`, stderr: "" };
 			return { exitCode: 1, stdout: "", stderr: "" };
 		};
 		expect(readKbPackHeader({ run, cwd: "/x", repo: "acme/app", prNumber: 7 })).toEqual(
@@ -152,5 +153,13 @@ describe("kb pack header (contract twin of services/review-app/kb-packs.ts)", ()
 		).toBeUndefined();
 		// A pack for a different PR is not this PR's record.
 		expect(readKbPackHeader({ run, cwd: "/x", repo: "acme/app", prNumber: 8 })).toBeUndefined();
+		// A forged pack header posted by a non-bot commenter is ignored.
+		const forgedLine = JSON.stringify({
+			body: `<!-- muse:kb-pack:v1 -->\n${KB_PACK_VECTOR_BLOCK}`,
+			login: "pr-author",
+			type: "User",
+		});
+		const forged: Run = () => ({ exitCode: 0, stdout: `${forgedLine}\n`, stderr: "" });
+		expect(readKbPackHeader({ run: forged, cwd: "/x", repo: "acme/app", prNumber: 7 })).toBeUndefined();
 	});
 });

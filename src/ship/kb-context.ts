@@ -333,7 +333,7 @@ export function readKbPackHeader(input: {
 				`repos/${input.repo}/issues/${input.prNumber}/comments`,
 				"--paginate",
 				"--jq",
-				`.[] | select(.body | contains("muse:kb-pack-header:v1")) | .body`,
+				`.[] | select(.body | contains("muse:kb-pack-header:v1")) | {body, login: .user.login, type: .user.type} | @json`,
 			],
 			{ cwd: input.cwd, timeoutMs: input.timeoutMs },
 		);
@@ -341,9 +341,25 @@ export function readKbPackHeader(input: {
 		return undefined;
 	}
 	if (found.exitCode !== 0) return undefined;
-	const body = found.stdout.replace(/\n$/, "");
-	if (body.length === 0) return undefined;
-	const header = parseKbPackHeader(body);
-	if (!header || header.repo !== input.repo || header.pr !== input.prNumber) return undefined;
-	return header;
+	// Trust only Bot-authored pack comments: anyone who can comment on the
+	// PR (e.g. the PR author) could otherwise forge a pack header whose
+	// as_of/coverage/part strings are rendered verbatim into the verdict
+	// comment and stamp findings kbPackPresent. Fail open: no Bot comment
+	// with a well-formed header for this PR means "no pack on record".
+	for (const line of found.stdout.split("\n")) {
+		const trimmed = line.trim();
+		if (trimmed.length === 0) continue;
+		let entry: unknown;
+		try {
+			entry = JSON.parse(trimmed);
+		} catch {
+			continue;
+		}
+		if (!isRecord(entry) || typeof entry.body !== "string") continue;
+		if (entry.type !== "Bot") continue;
+		const header = parseKbPackHeader(entry.body);
+		if (!header || header.repo !== input.repo || header.pr !== input.prNumber) continue;
+		return header;
+	}
+	return undefined;
 }
