@@ -324,17 +324,22 @@ export function readKbPackHeader(input: {
 	timeoutMs?: number;
 }): KbPackHeader | undefined {
 	const run = input.run ?? defaultRun;
-	const found = run(
-		[
-			"gh",
-			"api",
-			`repos/${input.repo}/issues/${input.prNumber}/comments`,
-			"--paginate",
-			"--jq",
-			`.[] | select(.body | contains("muse:kb-pack-header:v1")) | .body`,
-		],
-		{ cwd: input.cwd, timeoutMs: input.timeoutMs },
-	);
+	let found;
+	try {
+		found = run(
+			[
+				"gh",
+				"api",
+				`repos/${input.repo}/issues/${input.prNumber}/comments`,
+				"--paginate",
+				"--jq",
+				`.[] | select(.body | contains("muse:kb-pack-header:v1")) | .body`,
+			],
+			{ cwd: input.cwd, timeoutMs: input.timeoutMs },
+		);
+	} catch {
+		return undefined;
+	}
 	if (found.exitCode !== 0) return undefined;
 	const body = found.stdout.replace(/\n$/, "");
 	if (body.length === 0) return undefined;

@@ -144,6 +144,12 @@ describe("kb pack header (contract twin of services/review-app/kb-packs.ts)", ()
 		expect(
 			readKbPackHeader({ run: down, cwd: "/x", repo: "acme/app", prNumber: 7 }),
 		).toBeUndefined();
+		const throwing: Run = () => {
+			throw new Error("gh crashed");
+		};
+		expect(
+			readKbPackHeader({ run: throwing, cwd: "/x", repo: "acme/app", prNumber: 7 }),
+		).toBeUndefined();
 		// A pack for a different PR is not this PR's record.
 		expect(readKbPackHeader({ run, cwd: "/x", repo: "acme/app", prNumber: 8 })).toBeUndefined();
 	});
