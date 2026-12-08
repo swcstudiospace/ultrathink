@@ -47,7 +47,12 @@ export interface CaseResult {
 	detail: string;
 }
 
-const STAGES_RAN = [{ stage: "incumbent", status: "ran" as const }];
+const STAGES_RAN: readonly StageRun[] = [
+	{ stage: "incumbent", status: "ran" },
+	{ stage: "sca", status: "ran" },
+	{ stage: "opengrep", status: "ran" },
+	{ stage: "ai-security", status: "ran" },
+];
 
 /** Every stage the driver runs, recorded as ran: the security cases score against the full stage roster. */
 const ALL_STAGES_RAN: readonly StageRun[] = [
@@ -222,7 +227,7 @@ export function evaluateCase(calibrationCase: CalibrationCase): CaseResult {
 	}
 	if (scored.score !== calibrationCase.expectedDriverScore) {
 		return fail(
-			`driver score ${scored.score}/5, expected ${calibrationCase.expectedDriverScore}/5 under rubric v1`,
+			`driver score ${scored.score}/5, expected ${calibrationCase.expectedDriverScore}/5 under rubric v2`,
 		);
 	}
 	return {

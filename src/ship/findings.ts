@@ -23,7 +23,7 @@
 import { GREPTILE_MAX_SCORE } from "./types.ts";
 
 /** Rubric version stamped on every finding and computed score. Changes are owner-only. */
-export const RUBRIC_VERSION = "v1";
+export const RUBRIC_VERSION = "v2";
 
 export const FINDING_SEVERITIES = ["blocker", "major", "minor", "nit"] as const;
 export type FindingSeverity = (typeof FINDING_SEVERITIES)[number];
@@ -135,15 +135,20 @@ export interface StageRun {
 }
 
 /**
- * Rubric v1, as published in docs/review-rubric.md. The arithmetic: start at
- * the maximum; each open major deducts 1; each open minor deducts 0.5 with
- * the total minor deduction capped at 2 (the volume cap); any open blocker
- * caps the result at 2; a required stage that did not run caps the result
- * at 4 and is disclosed; nits are counted, never scored. It follows that
- * 5/5 requires zero open findings at minor-or-above AND every required
- * stage run. Owner-only: changing any value here is a rubric change.
+ * Rubric v2, as published in docs/review-rubric.md. The arithmetic is
+ * v1's, unchanged: start at the maximum; each open major deducts 1; each
+ * open minor deducts 0.5 with the total minor deduction capped at 2 (the
+ * volume cap); any open blocker caps the result at 2; a required stage
+ * that did not run caps the result at 4 and is disclosed; nits are
+ * counted, never scored. It follows that 5/5 requires zero open findings
+ * at minor-or-above AND every required stage run. The v2 amendment
+ * (Greptile-Parity Phase 4) extends the required-stage roster with the
+ * three security stages now running in the driver - sca, opengrep,
+ * ai-security - so a degraded security stage caps the driver score like
+ * any other missing stage. Owner-only: changing any value here is a
+ * rubric change.
  */
-export const RUBRIC_V1 = {
+export const RUBRIC_V2 = {
 	version: RUBRIC_VERSION,
 	base: GREPTILE_MAX_SCORE,
 	blockerCap: 2,
@@ -151,7 +156,7 @@ export const RUBRIC_V1 = {
 	minorDeduction: 0.5,
 	minorDeductionCap: 2,
 	missingStageCap: 4,
-	requiredStages: ["incumbent"] as readonly string[],
+	requiredStages: ["incumbent", "sca", "opengrep", "ai-security"] as readonly string[],
 } as const;
 
 /** The driver's computed score for one PR state, with the arithmetic exposed for recomputation. */
@@ -197,29 +202,29 @@ export function computeDriverScore(
 	const openMinors = open.filter((f) => f.severity === "minor").length;
 	const openNits = open.filter((f) => f.severity === "nit").length;
 	const minorDeduction = Math.min(
-		openMinors * RUBRIC_V1.minorDeduction,
-		RUBRIC_V1.minorDeductionCap,
+		openMinors * RUBRIC_V2.minorDeduction,
+		RUBRIC_V2.minorDeductionCap,
 	);
-	let score = RUBRIC_V1.base - openMajors * RUBRIC_V1.majorDeduction - minorDeduction;
+	let score = RUBRIC_V2.base - openMajors * RUBRIC_V2.majorDeduction - minorDeduction;
 	const caps: string[] = [];
-	if (openBlockers > 0 && score > RUBRIC_V1.blockerCap) {
-		score = RUBRIC_V1.blockerCap;
+	if (openBlockers > 0 && score > RUBRIC_V2.blockerCap) {
+		score = RUBRIC_V2.blockerCap;
 		caps.push(
-			`${openBlockers} open blocker(s): capped at ${RUBRIC_V1.blockerCap}/${RUBRIC_V1.base}`,
+			`${openBlockers} open blocker(s): capped at ${RUBRIC_V2.blockerCap}/${RUBRIC_V2.base}`,
 		);
 	}
 	const ranStages = new Set(stageRuns.filter((s) => s.status === "ran").map((s) => s.stage));
-	const missingStages = RUBRIC_V1.requiredStages.filter((stage) => !ranStages.has(stage));
-	if (missingStages.length > 0 && score > RUBRIC_V1.missingStageCap) {
-		score = RUBRIC_V1.missingStageCap;
+	const missingStages = RUBRIC_V2.requiredStages.filter((stage) => !ranStages.has(stage));
+	if (missingStages.length > 0 && score > RUBRIC_V2.missingStageCap) {
+		score = RUBRIC_V2.missingStageCap;
 		caps.push(
-			`required stage(s) did not run (${missingStages.join(", ")}): capped at ${RUBRIC_V1.missingStageCap}/${RUBRIC_V1.base} until run or owner-waived`,
+			`required stage(s) did not run (${missingStages.join(", ")}): capped at ${RUBRIC_V2.missingStageCap}/${RUBRIC_V2.base} until run or owner-waived`,
 		);
 	}
 	score = Math.max(0, Math.round(score * 2) / 2);
 	return {
 		score,
-		rubricVersion: RUBRIC_V1.version,
+		rubricVersion: RUBRIC_V2.version,
 		openBlockers,
 		openMajors,
 		openMinors,

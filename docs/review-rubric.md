@@ -1,10 +1,19 @@
 # Muse Review rubric and findings model
 
-Status: rubric **v1**, in force from the Greptile-Parity Phase 2 landing.
-The rubric is versioned in code (`RUBRIC_V1` in `src/ship/findings.ts`). **Rubric changes are owner-only**: any change to a
-value in this document or in `RUBRIC_V1` is a rubric change, lands as its
-own PR, and bumps the version. No change may be made to make a specific
-review pass.
+Status: rubric **v2**, in force from the Greptile-Parity Phase 4
+amendment. The rubric is versioned in code (`RUBRIC_V2` in
+`src/ship/findings.ts`). **Rubric changes are owner-only**: any change
+to a value in this document or in `RUBRIC_V2` is a rubric change, lands
+as its own PR, and bumps the version. No change may be made to make a
+specific review pass.
+
+Amendment history: **v1** (Phase 2) defined the arithmetic and the
+findings model with `incumbent` as the only required stage. **v2**
+(Phase 4) changes no arithmetic value; it extends the required-stage
+roster to the stages that now run in the driver - `incumbent`, `sca`,
+`opengrep`, `ai-security` - so a security stage that did not run caps
+the driver score at 4 and is disclosed, exactly like any other required
+stage.
 
 ## Findings
 
@@ -48,7 +57,7 @@ builds those layers; the rule is recorded here because the model enforces
 it: dispositions are recorded with their author, and the driver never
 rewrites a finding's severity.)
 
-## Scoring (driver-computed, rubric v1)
+## Scoring (driver-computed, rubric v2)
 
 The score is computed by the driver from the open findings. The reviewer's
 own score is recorded as data and is never an input to this arithmetic.
@@ -61,9 +70,9 @@ own score is recorded as data and is never an input to this arithmetic.
 - **Nits** are counted and listed, never scored.
 - Stage completeness: 5/5 requires every required stage to have actually
   run. A required stage that did not run caps the result at 4 and is
-  disclosed on the verdict. Rubric v1's required stage list is
-  `incumbent` (the only stage that exists); later phases add stages to the
-  list by rubric amendment.
+  disclosed on the verdict. Rubric v2's required stage list is
+  `incumbent`, `sca`, `opengrep`, `ai-security` (v1 required only
+  `incumbent`; the roster grows by rubric amendment as stages land).
 - The result is floored at 0.
 - Findings counted are those open for scoring: disposition `open` or
   `disputed`, plus `waived` / `false-positive` dispositions recorded
