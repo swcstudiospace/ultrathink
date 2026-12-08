@@ -476,7 +476,13 @@ export function createKbPackService(deps: KbPackServiceDeps): {
 			}
 		}
 		if (!message) throw new Error("substrate reply unparseable");
-		if (message.error) throw new Error(`substrate rpc error: ${oneLine(message.error)}`);
+		if (message.error) {
+		const rpcError = asRecord(message.error);
+		const rpcMessage =
+			asText(message.error) ?? asText(rpcError?.message) ?? JSON.stringify(message.error);
+		const rpcCode = typeof rpcError?.code === "number" ? ` (code ${rpcError.code})` : "";
+		throw new Error(`substrate rpc error: ${oneLine(rpcMessage)}${rpcCode}`);
+	}
 		const result = asRecord(message.result);
 		if (!result) throw new Error("substrate reply has no result");
 		const content = Array.isArray(result.content) ? result.content : [];
