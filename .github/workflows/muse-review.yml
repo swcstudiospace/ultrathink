@@ -1,3 +1,24 @@
+# Self-hosted migration (2026-12-08): the review job runs on
+# [self-hosted, vps] - GitHub-hosted runners are budget-blocked on this
+# account. The VPS runner is primary because the gate must not depend on
+# the weakest machine in the estate.
+#
+# Muse Review caller (ADR-0021 rollout): this repository runs the one
+# reviewer implementation from swcstudiospace/ultrathink, imported from a
+# second checkout pinned at REVIEWER_REF - no reviewer fork, no reusable
+# workflow (ADR-0021 rejected both). REVIEWER_REF bumps are deliberate,
+# identical edits in every caller repo.
+#
+# Mechanics follow the W1 reference workflow in ultrathink (the CI driver
+# src/ship/muse-ci.ts: review, cap-10 fix loop, verdict check run, GitHub
+# auto-merge), which supersedes the pre-W1 blueprint step list in two named
+# ways: the driver's write grants (contents: write for fix pushes, checks:
+# write for the verdict, pull-requests: write for merge arming) sit at job
+# level under a read-only top level - the shape ultrathink's workflow
+# policy (W-R2/W-R4) requires - instead of the blueprint's single read-only
+# set, and the token gate is the reference's note-plus-fail-closed driver
+# (the driver adopts the PR author's enrolled token when no shared secret
+# exists, and exits 2 before any review when neither exists, REQ-MR-04).
 name: Muse Review
 
 on:
@@ -27,7 +48,7 @@ concurrency:
 jobs:
   muse-review:
     name: Ultrathink Muse Review
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, vps]
     timeout-minutes: 360
     # The driver's write grants, job-scoped: push fix-loop commits, post the
     # verdict check run, arm auto-merge. Everything else stays read/none.
@@ -35,13 +56,14 @@ jobs:
       contents: write
       checks: write
       pull-requests: write
+    env:
+      # Pinned reviewer source: a 40-hex commit of swcstudiospace/ultrathink
+      # whose src/ship/muse-ci.ts grades this repository. Never a branch.
+      REVIEWER_REF: "9925625cdf0559091a2beccf32ba45c1f5d238f3"
     steps:
       - name: Resolve pull request
         id: pr
         env:
-          # No checkout exists yet at this step: gh must not shell out to git
-          # for the repo (dispatch runs died with "not a git repository").
-          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           EVENT_PR: ${{ github.event.pull_request.number }}
           INPUT_PR: ${{ inputs.pr_number }}
@@ -58,7 +80,11 @@ jobs:
           sha="${EVENT_SHA:-$INPUT_SHA}"
           author="${EVENT_AUTHOR:-$INPUT_AUTHOR}"
           if [ -z "$ref" ] || [ -z "$sha" ] || [ -z "$author" ]; then
-            if ! pr_tsv="$(gh pr view "$pr" --json headRefName,headRefOid,author --jq '[.headRefName, .headRefOid, .author.login] | @tsv')"; then
+            # No checkout exists yet at this step, so gh cannot infer the repo
+            # from a git remote: name it explicitly (the runner always sets
+            # GITHUB_REPOSITORY) or the call dies with "not a git repository"
+            # on workflow_dispatch runs that rely on this fallback.
+            if ! pr_tsv="$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json headRefName,headRefOid,author --jq '[.headRefName, .headRefOid, .author.login] | @tsv')"; then
               echo "could not resolve PR #$pr with gh" >&2
               exit 1
             fi
@@ -93,9 +119,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.x"
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
 
       # Fail closed: the reviewer runs headless with subscription OAuth auth only.
       # The token is read from the step env (never echoed) and the job stops here when unset.
@@ -151,6 +174,29 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/bin/muse" --version
 
+      # The reviewer source: a second checkout of swcstudiospace/ultrathink at
+      # the pinned ref. The repo is public, so the default token reads it; if
+      # it ever goes private, provision a read-only contents token as a repo
+      # secret and pass it as this step's `token:` input (ADR-0021 gate).
+      - name: Checkout reviewer source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: swcstudiospace/ultrathink
+          ref: ${{ env.REVIEWER_REF }}
+          path: .muse-reviewer
+          persist-credentials: false
+
+      # The fix loop stages with `git add -A`: the reviewer checkout and the
+      # driver's verdict file must never be swept into a fix commit or counted
+      # as fixer changes, so both are excluded from this clone's git status.
+      - name: Exclude reviewer artifacts from the target tree
+        run: |
+          printf '.muse-reviewer/\nmuse-review.json\nmanifest.json\nmuse-download\nmuse-sha.txt\n' >> .git/info/exclude
+
+      - name: Install reviewer dependencies
+        working-directory: .muse-reviewer
+        run: bun install --frozen-lockfile
+
       # Subscription auth for the headless CLI is its credentials FILE: the
       # muse CLI reads ~/.config/muse/auth.json and does not read
       # MUSE_OAUTH_TOKEN (verified against the CLI itself on 2026-12-08). The
@@ -180,13 +226,10 @@ jobs:
             echo "No MUSE_AUTH_JSON secret: the review child will fail closed unless the runner already holds a Muse login."
           fi
 
-      # The gate end to end (src/ship/muse-ci.ts): review, fix loop to 5/5 with
-      # pushes to the PR branch, verdict check run, then GitHub auto-merge.
-      # Exit 0 only when the PR merged or auto-merge is armed on a passing gate.
-      - name: Exclude reviewer artifacts from the target tree
-        run: |
-          printf '.muse-reviewer/\nmuse-review.json\nmanifest.json\nmuse-download\nmuse-sha.txt\n' >> .git/info/exclude
-
+      # The gate end to end (reviewer checkout's src/ship/muse-ci.ts, run with
+      # cwd = this repository's root): review, fix loop to 5/5 with pushes to
+      # the PR branch, verdict check run, then GitHub auto-merge. Exit 0 only
+      # when the PR merged or auto-merge is armed on a passing gate.
       - name: Run Muse review + fix loop
         env:
           MUSE_OAUTH_TOKEN: ${{ secrets.MUSE_OAUTH_TOKEN }}
@@ -202,4 +245,4 @@ jobs:
           # can land before the secrets do.
           MUSE_BOT_APP_ID: ${{ secrets.MUSE_BOT_APP_ID }}
           MUSE_BOT_PRIVATE_KEY: ${{ secrets.MUSE_BOT_PRIVATE_KEY }}
-        run: bun src/ship/muse-ci.ts
+        run: bun ./.muse-reviewer/src/ship/muse-ci.ts

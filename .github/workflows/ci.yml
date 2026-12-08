@@ -18,7 +18,7 @@ jobs:
   test:
     name: Check and test (Bun ${{ matrix.bun }})
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, vps]
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -203,7 +203,7 @@ jobs:
   conformance:
     name: Conformance (${{ matrix.adapter }})
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, vps]
     timeout-minutes: 20
     strategy:
       fail-fast: false

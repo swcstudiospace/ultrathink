@@ -20,7 +20,7 @@ permissions:
 jobs:
   verify:
     name: Verify ${{ github.ref_name }}
-    runs-on: [self-hosted, linux, x64, omega-ci]
+    runs-on: [self-hosted, vps]
     timeout-minutes: 30
     permissions:
       contents: read
@@ -134,7 +134,7 @@ jobs:
   release:
     name: Release ${{ github.ref_name }}
     needs: verify
-    runs-on: [self-hosted, linux, x64, omega-ci]
+    runs-on: [self-hosted, vps]
     timeout-minutes: 10
     permissions:
       contents: write

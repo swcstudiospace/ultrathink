@@ -22,7 +22,7 @@ jobs:
     name: Analyze (${{ matrix.language }})
     # pull_request permits CodeQL uploads with fork read-only tokens; never run untrusted code via pull_request_target.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, vps]
     timeout-minutes: 30
     permissions:
       contents: read

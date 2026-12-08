@@ -29,7 +29,7 @@ concurrency:
 jobs:
   reconcile:
     name: Nightly reconcile
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, vps]
     timeout-minutes: 15
     # Least privilege: contents: read only, at both the top and job level;
     # no GitHub write grants anywhere. Filing writes to Linear through
