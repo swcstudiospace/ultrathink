@@ -59,11 +59,16 @@ describe("runSecurityStages", () => {
 			prNumber: 1,
 			headSha: "abc",
 			timeoutMs: 1000,
-			env: { MUSE_SECURITY_SCA: "off", MUSE_SECURITY_OPENGREP: "off" },
+			env: {
+				MUSE_SECURITY_SCA: "off",
+				MUSE_SECURITY_OPENGREP: "off",
+				MUSE_SECURITY_AI: "off",
+			},
 		});
 		expect(outcome.stageRuns).toEqual([
 			{ stage: "sca", status: "skipped", detail: "disabled by MUSE_SECURITY_SCA" },
 			{ stage: "opengrep", status: "skipped", detail: "disabled by MUSE_SECURITY_OPENGREP" },
+			{ stage: "ai-security", status: "skipped", detail: "disabled by MUSE_SECURITY_AI" },
 		]);
 		expect(outcome.raws).toEqual([]);
 	});
@@ -81,6 +86,7 @@ describe("runSecurityStages", () => {
 		expect(outcome.stageRuns).toEqual([
 			{ stage: "sca", status: "failed", detail: "git diff failed: boom" },
 			{ stage: "opengrep", status: "failed", detail: "git diff failed: boom" },
+			{ stage: "ai-security", status: "failed", detail: "git diff failed: boom" },
 		]);
 	});
 

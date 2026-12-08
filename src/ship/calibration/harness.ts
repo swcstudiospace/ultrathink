@@ -15,6 +15,7 @@
  * Run it via `bun scripts/run-calibration.ts` (report + exit code) or from
  * the test suite (harness.test.ts), which fails on any case failure.
  */
+import { enforceAiCeiling, parseAiReply } from "../ai-security.ts";
 import { parseReview } from "../claude-review.ts";
 import {
 	computeDriverScore,
@@ -87,8 +88,29 @@ function scoreFromSecurityCase(
 				parseDiffAddedLines(payload.diff),
 			);
 			reconcileRound(ledger, raws, { round: 1, headSha: "calibration" });
+		} else if (payload.kind === "ai-ceiling") {
+			const parsed = parseAiReply(payload.aiReply);
+			if (!parsed.ok) return { error: parsed.error };
+			const deterministicRaws: RawFinding[] = payload.deterministic.map((d) => ({
+				body: d.body,
+				...(d.path ? { path: d.path } : {}),
+				severity: d.severity,
+				kind: d.kind,
+				provenance: d.provenance,
+			}));
+			const outcome = enforceAiCeiling(parsed.findings, {
+				deterministicRefs: new Set(payload.deterministic.map((_, i) => `D${i + 1}`)),
+				kbPackPresent: payload.kbPackPresent ?? false,
+			});
+			reconcileRound(ledger, [...deterministicRaws, ...outcome.raws], {
+				round: 1,
+				headSha: "calibration",
+			});
 		} else {
-			return { error: `security payload kind "${payload.kind}" is not wired into the harness yet` };
+			// Unreachable while SecurityCasePayload has three kinds; kept so a
+			// future fourth kind fails the case loudly instead of scoring it.
+			const kind: string = (payload as { kind: string }).kind;
+			return { error: `security payload kind "${kind}" is not wired into the harness yet` };
 		}
 	} catch (error) {
 		return { error: error instanceof Error ? error.message : String(error) };
