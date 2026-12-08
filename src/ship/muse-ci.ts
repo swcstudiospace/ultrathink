@@ -19,6 +19,19 @@
  * in the env.
  */
 import { adoptAuthorMuseToken } from "../github-app/oauth-store.ts";
+import { postFindingLineComments } from "./finding-comments.ts";
+import {
+	computeDriverScore,
+	createLedger,
+	findingMatchKey,
+	INCUMBENT_PROVENANCE,
+	normaliseKind,
+	normaliseSeverity,
+	parseLedgerFromComment,
+	reconcileRound,
+	type FindingLedger,
+	type RawFinding,
+} from "./findings.ts";
 import { createGithub, type Github } from "./github.ts";
 import { mergeGate, reviewPasses } from "./merge.ts";
 import {
@@ -44,7 +57,11 @@ import {
 	workflowFilesIn,
 	type WorkOrder,
 } from "./muse-work-order.ts";
-import { buildVerdictComment, upsertVerdictComment } from "./muse-verdict-comment.ts";
+import {
+	buildVerdictComment,
+	readVerdictCommentBody,
+	upsertVerdictComment,
+} from "./muse-verdict-comment.ts";
 import { defaultRun } from "./run.ts";
 import {
 	DEFAULT_SHIP_CONFIG,
@@ -77,6 +94,14 @@ export interface MuseCiInput {
 	review?: (headSha: string) => Promise<ReviewResult>;
 	postCheck?: typeof postMuseCheck;
 	postVerdict?: typeof upsertVerdictComment;
+	/**
+	 * Reads the existing verdict comment body, to recover the findings
+	 * ledger a previous run embedded there; the default shells out to `gh`.
+	 * Returning undefined starts a fresh ledger.
+	 */
+	readVerdict?: () => string | undefined;
+	/** Posts line-level comments for located findings; the default shells out to `gh`. */
+	postLineComments?: typeof postFindingLineComments;
 	/** Arms GitHub auto-merge for the PR; the default shells out to `gh pr merge --auto`. */
 	armAutoMerge?: (input: {
 		prNumber: number;
@@ -267,6 +292,70 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// own CI - never to this head's green (substrate #296).
 	const startHead = head;
 	const rounds: ReviewResult[] = [];
+	// Findings ledger (Greptile-Parity Phase 2): seeded from the ledger the
+	// previous run embedded in the verdict comment, so finding ids stay
+	// stable across runs of this PR. Fail-open like the workflow-file
+	// pre-check: no readable prior verdict means a fresh ledger, and the run
+	// proceeds exactly as before apart from the records it now keeps.
+	let ledger: FindingLedger = createLedger(input.repo, input.prNumber);
+	const readVerdict =
+		input.readVerdict ??
+		(() =>
+			readVerdictCommentBody({
+				run,
+				cwd: input.cwd,
+				repo: input.repo,
+				prNumber: input.prNumber,
+				timeoutMs,
+			}));
+	const priorVerdict = readVerdict();
+	if (priorVerdict) {
+		const prior = parseLedgerFromComment(priorVerdict);
+		if (prior && prior.repo === input.repo && prior.pr === input.prNumber) ledger = prior;
+	}
+	// Folds one completed round into the ledger: assigns finding ids, stamps
+	// them back onto the round's comments (the fix loop binds to the ids),
+	// and computes the round's driver score from the ledger's open findings.
+	// The driver score is recorded on the round and rendered on the verdict
+	// as the shadow score; no gate path reads it (Phase 7 owns the flip).
+	const reconcile = (result: ReviewResult, round: number): void => {
+		if (result.status !== "completed") return;
+		const raws: RawFinding[] = result.comments.map((comment) => ({
+			body: comment.body,
+			...(comment.path ? { path: comment.path } : {}),
+			...(comment.line ? { line: comment.line } : {}),
+			severity: normaliseSeverity(comment.severity),
+			kind: normaliseKind(comment.kind),
+			provenance: INCUMBENT_PROVENANCE,
+		}));
+		const { raised } = reconcileRound(ledger, raws, {
+			round,
+			headSha: result.headSha ?? head,
+		});
+		const byKey = new Map(
+			raised.map((finding) => [
+				findingMatchKey({
+					path: finding.location?.path,
+					kind: finding.kind,
+					body: finding.body,
+				}),
+				finding.id,
+			]),
+		);
+		for (const comment of result.comments) {
+			const id = byKey.get(
+				findingMatchKey({
+					path: comment.path,
+					kind: normaliseKind(comment.kind),
+					body: comment.body,
+				}),
+			);
+			if (id) comment.findingId = id;
+		}
+		result.driverScore = computeDriverScore(ledger.findings, [
+			{ stage: "incumbent", status: "ran" },
+		]);
+	};
 	let stopNote: string | undefined;
 	// The Session Lane escalation this run marks on its verdict check, when an
 	// escalation trigger fires (DESIGN §7.2). The review host turns the mark
@@ -274,6 +363,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	let workOrder: WorkOrder | undefined;
 	const initial = await review(head);
 	rounds.push(initial);
+	reconcile(initial, 1);
 
 	// Terminal publication + merge hand-off for the loop's (or the single
 	// review's) final round. Defined once so every path publishes exactly once.
@@ -408,6 +498,27 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// only - the check run inside finishOutcome is the gating artifact, so
 		// a comment failure is logged, never allowed to change the outcome.
 		if (rounds.some((round) => round.status === "completed")) {
+			// Line-level comments for the ledger's located findings, posted
+			// before the verdict so the ledger embedded in it already carries
+			// their comment ids. Best effort, like the verdict itself: a line
+			// GitHub rejects (not in the diff) is a rendering loss, logged
+			// here, never an outcome change.
+			const postLines = input.postLineComments ?? postFindingLineComments;
+			const lineResult = postLines({
+				run,
+				cwd: input.cwd,
+				repo: input.repo,
+				prNumber: input.prNumber,
+				headSha: outcome.headSha,
+				findings: ledger.findings,
+				timeoutMs,
+			});
+			if (lineResult.failed > 0) {
+				console.error(
+					`muse-ci: ${lineResult.failed} finding line comment(s) could not be posted (line not in the diff or gh failure); the ledger in the verdict comment remains canonical`,
+				);
+			}
+			const driverScore = [...rounds].reverse().find((round) => round.driverScore)?.driverScore;
 			const verdict = postVerdict({
 				run,
 				cwd: input.cwd,
@@ -417,6 +528,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					rounds,
 					outcome,
 					...(stopNote ? { stopNote } : {}),
+					ledger,
+					...(driverScore ? { driverScore } : {}),
 				}),
 			});
 			if (!verdict.ok) {
@@ -527,6 +640,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		review: async (headSha) => {
 			const result = await review(headSha);
 			rounds.push(result);
+			reconcile(result, rounds.length);
 			return result;
 		},
 		fix: async (findings, headSha, round) => {

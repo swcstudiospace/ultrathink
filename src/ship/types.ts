@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import type { DecisionRecord, DecisionsErrorKind } from "../decisions/types.ts";
+import type { DriverScore } from "./findings.ts";
 
 /** Greptile's confidence scale: scores run 0..5 and 5 ("5/5") is the maximum. */
 export const GREPTILE_MAX_SCORE = 5;
@@ -188,6 +189,14 @@ export interface ReviewComment {
 	line?: number;
 	body: string;
 	severity?: string;
+	/** Finding kind (findings.ts FINDING_KINDS) the reviewer stamped; absent for providers that do not classify. */
+	kind?: string;
+	/**
+	 * Ledger id of the finding this comment was reconciled into (Greptile-Parity
+	 * Phase 2), stamped by the CI driver after the round; absent outside the
+	 * muse CI path. Fix rounds bind to this id, never to the comment text.
+	 */
+	findingId?: string;
 	securityIssue?: boolean;
 	/** GitHub review thread id (PR mode), for replying to and resolving the finding. */
 	threadId?: string;
@@ -217,6 +226,16 @@ export interface ReviewResult {
 	 * not-applicable, never as 0.
 	 */
 	confidence?: number;
+	/**
+	 * Driver-computed score (Greptile-Parity Phase 2, rubric in findings.ts):
+	 * computed by the CI driver from the round's reconciled findings, recorded
+	 * on every completed muse review and shown on the verdict as the shadow
+	 * score. NOT a gate input during shadow - `reviewPasses`/`mergeGate` keep
+	 * judging `score` (the reviewer's self-assessment) until the Phase 7
+	 * enforcement flip. Absent for providers and paths that do not reconcile
+	 * findings.
+	 */
+	driverScore?: DriverScore;
 	/** Model id that produced the review (Muse: the Ember model); absent when the provider names none. */
 	model?: string;
 	/** Which review core produced this result (Muse: "muse-ember"); absent for providers without one. */

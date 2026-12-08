@@ -186,7 +186,13 @@ export async function reviewWithMuse(input: {
 		source: "cli",
 		status: "completed",
 		score: parsed.score,
-		comments: parsed.comments.map((body) => ({ body })),
+		comments: parsed.comments.map((comment) => ({
+			body: comment.body,
+			...(comment.path ? { path: comment.path } : {}),
+			...(comment.line ? { line: comment.line } : {}),
+			severity: comment.severity,
+			kind: comment.kind,
+		})),
 		headSha: input.headSha,
 		at: (input.now ?? Date.now)(),
 	};

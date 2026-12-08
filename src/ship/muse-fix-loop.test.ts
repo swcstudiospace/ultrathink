@@ -286,6 +286,15 @@ describe("museFixPrompt", () => {
 		expect(prompt).toContain("- src/x.ts: unchecked input");
 		expect(prompt).toContain("Do not commit");
 	});
+
+	test("findings with ledger ids are handed to the fixer by id", () => {
+		const prompt = museFixPrompt(
+			[{ body: "src/x.ts: unchecked input", findingId: "F-3" }],
+			"abc123",
+			2,
+		);
+		expect(prompt).toContain("- [F-3] src/x.ts: unchecked input");
+	});
 });
 
 describe("fixMuseFindings", () => {
