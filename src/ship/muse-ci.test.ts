@@ -155,7 +155,7 @@ describe("runMuseCiReview", () => {
 			],
 			statuses: [status(), status({ headSha: fixedSha })],
 		});
-		const out = await runMuseCiReview({ ...base, run, ...h });
+		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
 		expect(out.status).toBe("armed");
 		expect(out.rounds).toHaveLength(2);
 		expect(
@@ -303,7 +303,7 @@ describe("runMuseCiReview", () => {
 			],
 			nowFn: () => (t += 61_000),
 		});
-		const out = await runMuseCiReview({ ...base, run, ...h });
+		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
 		expect(out.status).toBe("armed");
 		if (out.status === "armed")
 			expect(out.reason).toContain("CI checks green (verified by the driver)");
@@ -514,6 +514,16 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 	});
 });
 
+const ALL_SECURITY_RAN = () => ({
+	stageRuns: [
+		{ stage: "sca", status: "ran" as const },
+		{ stage: "opengrep", status: "ran" as const },
+		{ stage: "ai-security", status: "ran" as const },
+	],
+	raws: [],
+	waivers: [],
+});
+
 describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 	test("rounds reconcile into the ledger: ids bind to comments, the driver score is recorded, the gate still uses the incumbent score", async () => {
 		const { run } = fixRun();
@@ -538,7 +548,7 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 			],
 			statuses: [status(), status({ headSha: fixedSha })],
 		});
-		const out = await runMuseCiReview({ ...base, run, ...h });
+		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
 		expect(out.status).toBe("armed");
 		// The finding got its ledger id, and the fix loop's round bound to it.
 		expect(out.rounds[0]?.comments[0]?.findingId).toBe("F-1");
@@ -548,7 +558,7 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 		// Round 2 raised nothing: the finding is addressed and the driver score is a clean 5/5.
 		expect(out.rounds[1]?.driverScore?.score).toBe(5);
 		const body = h.verdicts[0]?.body ?? "";
-		expect(body).toContain("**Driver score (rubric v1, shadow):** 5/5");
+		expect(body).toContain("**Driver score (rubric v2, shadow):** 5/5");
 		expect(body).toContain("**Findings:** 1 addressed, 0 outstanding");
 		const ledger = parseLedgerFromComment(body);
 		expect(ledger?.findings).toHaveLength(1);
@@ -580,7 +590,12 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 					}),
 			],
 		});
-		const out = await runMuseCiReview({ ...base, run: cleanRun, ...h });
+		const out = await runMuseCiReview({
+			...base,
+			run: cleanRun,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+		});
 		expect(out.rounds[0]?.driverScore?.score).toBe(5);
 		expect(out.rounds[0]?.driverScore?.openNits).toBe(1);
 		expect(out.status).toBe("blocked");
@@ -638,7 +653,7 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 			],
 			statuses: [status(), status({ headSha: fixedSha })],
 		});
-		const out = await runMuseCiReview({ ...base, run, ...h });
+		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
 		expect(out.status).toBe("armed");
 		// The re-raised finding kept F-1 (at its moved line); the new one took F-2 - no id is ever reused.
 		expect(out.rounds[0]?.comments.map((c) => c.findingId)).toEqual(["F-1", "F-2"]);

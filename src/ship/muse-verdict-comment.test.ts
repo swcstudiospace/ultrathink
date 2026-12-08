@@ -117,7 +117,7 @@ describe("buildVerdictComment", () => {
 		expect(body).toContain("**Findings:** 1 addressed, 1 outstanding");
 		expect(body).toContain("**[F-1]** blocker · security · `src/db.ts:41`");
 		expect(body).not.toContain("[F-2]");
-		expect(body).toContain("**Driver score (rubric v1, shadow):** 2/5");
+		expect(body).toContain("**Driver score (rubric v2, shadow):** 2/5");
 		expect(body).toContain("incumbent score above decides merging");
 		const recovered = parseLedgerFromComment(body);
 		expect(recovered?.findings.map((f) => f.id)).toEqual(["F-1", "F-2"]);

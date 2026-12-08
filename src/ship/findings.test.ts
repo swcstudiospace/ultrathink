@@ -18,7 +18,7 @@ import {
 	normaliseSeverity,
 	parseLedgerFromComment,
 	reconcileRound,
-	RUBRIC_V1,
+	RUBRIC_V2,
 	RUBRIC_VERSION,
 	serialiseLedger,
 	type Finding,
@@ -29,7 +29,12 @@ import {
 	type StageRun,
 } from "./findings.ts";
 
-const RAN: StageRun[] = [{ stage: "incumbent", status: "ran" }];
+const RAN: StageRun[] = [
+	{ stage: "incumbent", status: "ran" },
+	{ stage: "sca", status: "ran" },
+	{ stage: "opengrep", status: "ran" },
+	{ stage: "ai-security", status: "ran" },
+];
 
 function raw(over: Partial<RawFinding>): RawFinding {
 	return {
@@ -56,12 +61,12 @@ function finding(over: Partial<Finding>): Finding {
 		body: "b",
 		disposition: { status: "open" },
 		roundRaised: 1,
-		rubricVersion: "v1",
+		rubricVersion: RUBRIC_VERSION,
 		...over,
 	};
 }
 
-describe("computeDriverScore (rubric v1)", () => {
+describe("computeDriverScore (rubric v2)", () => {
 	test("no findings and every stage ran is a full 5/5", () => {
 		const score = computeDriverScore([], RAN);
 		expect(score.score).toBe(5);
@@ -102,11 +107,25 @@ describe("computeDriverScore (rubric v1)", () => {
 	});
 
 	test("a required stage that did not run caps at 4 and is disclosed", () => {
-		const score = computeDriverScore([], [{ stage: "incumbent", status: "skipped" }]);
+		const score = computeDriverScore(
+			[],
+			RAN.map((r) => (r.stage === "incumbent" ? { ...r, status: "skipped" as const } : r)),
+		);
 		expect(score.score).toBe(4);
 		expect(score.missingStages).toEqual(["incumbent"]);
 		expect(score.stagesComplete).toBe(false);
 		expect(score.caps[0]).toContain("did not run");
+	});
+
+	test("a security stage that did not run caps at 4 under the v2 roster", () => {
+		const score = computeDriverScore(
+			[],
+			RAN.map((r) => (r.stage === "opengrep" ? { ...r, status: "failed" as const } : r)),
+		);
+		expect(score.score).toBe(4);
+		expect(score.missingStages).toEqual(["opengrep"]);
+		expect(score.stagesComplete).toBe(false);
+		expect(score.caps[0]).toContain("opengrep");
 	});
 
 	test("addressed findings do not count; disputed ones still do", () => {
@@ -139,7 +158,7 @@ describe("computeDriverScore (rubric v1)", () => {
 	});
 });
 
-describe("normalisation defaults (rubric v1)", () => {
+describe("normalisation defaults (rubric v2)", () => {
 	test("unusable severity falls back to major; unusable kind to correctness", () => {
 		expect(DEFAULT_FINDING_SEVERITY).toBe("major");
 		expect(DEFAULT_FINDING_KIND).toBe("correctness");
@@ -157,13 +176,14 @@ describe("normalisation defaults (rubric v1)", () => {
 	});
 
 	test("the rubric constants are the published v1 values", () => {
-		expect(RUBRIC_VERSION).toBe("v1");
-		expect(RUBRIC_V1.version).toBe(RUBRIC_VERSION);
-		expect(RUBRIC_V1.blockerCap).toBe(2);
-		expect(RUBRIC_V1.majorDeduction).toBe(1);
-		expect(RUBRIC_V1.minorDeduction).toBe(0.5);
-		expect(RUBRIC_V1.minorDeductionCap).toBe(2);
-		expect(RUBRIC_V1.missingStageCap).toBe(4);
+		expect(RUBRIC_VERSION).toBe("v2");
+		expect(RUBRIC_V2.version).toBe(RUBRIC_VERSION);
+		expect(RUBRIC_V2.requiredStages).toEqual(["incumbent", "sca", "opengrep", "ai-security"]);
+		expect(RUBRIC_V2.blockerCap).toBe(2);
+		expect(RUBRIC_V2.majorDeduction).toBe(1);
+		expect(RUBRIC_V2.minorDeduction).toBe(0.5);
+		expect(RUBRIC_V2.minorDeductionCap).toBe(2);
+		expect(RUBRIC_V2.missingStageCap).toBe(4);
 		expect(createLedger("acme/app", 7).rubricVersion).toBe(RUBRIC_VERSION);
 	});
 });

@@ -86,7 +86,7 @@ export interface CalibrationCase {
 	modelReply?: string;
 	/** The findings a correct review produces; the scoring expectation is computed from these. */
 	expectedFindings: ExpectedFinding[];
-	/** The driver score those findings must produce under rubric v1 with every required stage run. */
+	/** The driver score those findings must produce under rubric v2 with every required stage run. */
 	expectedDriverScore: number;
 	/** Stage inputs (security suite): the recorded outputs the stage core runs over. */
 	security?: SecurityCasePayload;
