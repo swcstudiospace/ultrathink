@@ -170,12 +170,12 @@ describe("runAiSecurityStage", () => {
 		})}\n`;
 
 	test("runs the child, enforces the ceiling, and reports the adjustments", () => {
-		const fakeRun: Run = (argv) => {
-			expect((argv as string[]).slice(0, 3)).toEqual([
-				"env",
-				"ULTRATHINK_CHILD=1",
-				"MUSE_OAUTH_TOKEN=test-token",
-			]);
+		const fakeRun: Run = (argv, opts) => {
+			expect(argv.slice(0, 2)).toEqual(["muse", "exec"]);
+			expect(opts?.env).toMatchObject({
+				ULTRATHINK_CHILD: "1",
+				MUSE_OAUTH_TOKEN: "test-token",
+			});
 			return {
 				exitCode: 0,
 				stdout: replyJsonl(
