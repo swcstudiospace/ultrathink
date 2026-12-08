@@ -255,7 +255,14 @@ export function runAiSecurityStage(input: {
 		);
 	const refs = deterministicRefs(input.deterministic);
 	const nonce = randomBytes(16).toString("hex");
-	const dir = mkdtempSync(join(tmpdir(), "ultrathink-ai-security-"));
+	let dir: string;
+	try {
+		dir = mkdtempSync(join(tmpdir(), "ultrathink-ai-security-"));
+	} catch (error) {
+		return fail(
+			`muse prompt file failed (${error instanceof Error ? error.message : String(error)})`,
+		);
+	}
 	const promptFile = join(dir, "prompt.txt");
 	try {
 		writeFileSync(
@@ -278,9 +285,6 @@ export function runAiSecurityStage(input: {
 	try {
 		reply = run(
 			[
-				"env",
-				"ULTRATHINK_CHILD=1",
-				`${MUSE_OAUTH_TOKEN_ENV}=${token}`,
 				"muse",
 				"exec",
 				"--json",
@@ -298,7 +302,15 @@ export function runAiSecurityStage(input: {
 				"--prompt-file",
 				promptFile,
 			],
-			{ cwd: input.cwd, timeoutMs: input.timeoutMs },
+			{
+				cwd: input.cwd,
+				timeoutMs: input.timeoutMs,
+				env: { ULTRATHINK_CHILD: "1", [MUSE_OAUTH_TOKEN_ENV]: token },
+			},
+		);
+	} catch (error) {
+		return fail(
+			`muse exec failed (${error instanceof Error ? error.message : String(error)})`,
 		);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });

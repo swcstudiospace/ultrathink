@@ -140,9 +140,6 @@ export async function reviewWithMuse(input: {
 	try {
 		reply = run(
 			[
-				"env",
-				"ULTRATHINK_CHILD=1",
-				`${MUSE_OAUTH_TOKEN_ENV}=${token}`,
 				"muse",
 				"exec",
 				"--json",
@@ -160,7 +157,11 @@ export async function reviewWithMuse(input: {
 				"--prompt-file",
 				promptFile,
 			],
-			{ cwd: input.cwd, timeoutMs: input.timeoutMs },
+			{
+				cwd: input.cwd,
+				timeoutMs: input.timeoutMs,
+				env: { ULTRATHINK_CHILD: "1", [MUSE_OAUTH_TOKEN_ENV]: token },
+			},
 		);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
