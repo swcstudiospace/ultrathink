@@ -81,7 +81,7 @@ export function buildKbRequestMarker(request: KbContextRequest): string {
 	// a file name containing one cannot early-terminate the marker;
 	// JSON.parse decodes the \u003e escapes back losslessly (the same
 	// discipline as the work-order marker).
-	const json = JSON.stringify(request).replace(/--!>/g, "--!\\u003e").replace(/-->/g, "--\\u003e");
+	const json = JSON.stringify(request).replace(/--!?>/g, (end) => `${end.slice(0, -1)}\\u003e`);
 	return `${KB_REQUEST_MARKER_PREFIX}${json}${KB_REQUEST_MARKER_SUFFIX}`;
 }
 
@@ -255,7 +255,7 @@ const KB_PACK_HEADER_SUFFIX = " -->";
 
 /** Renders the header block for a pack comment. Same escaping discipline as the request marker. */
 export function buildKbPackHeaderBlock(header: KbPackHeader): string {
-	const json = JSON.stringify(header).replace(/--!>/g, "--!\\u003e").replace(/-->/g, "--\\u003e");
+	const json = JSON.stringify(header).replace(/--!?>/g, (end) => `${end.slice(0, -1)}\\u003e`);
 	return `${KB_PACK_HEADER_PREFIX}${json}${KB_PACK_HEADER_SUFFIX}`;
 }
 
