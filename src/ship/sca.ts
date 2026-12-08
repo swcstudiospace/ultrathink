@@ -472,18 +472,25 @@ export function runScaStage(input: {
 	try {
 		const dirs = [
 			...new Set(
-				input.changedFiles.filter((f) => DEPENDENCY_FILE.test(f)).map((f) => {
-					const slash = f.lastIndexOf("/");
-					return slash === -1 ? "" : f.slice(0, slash);
-				}),
+				input.changedFiles
+					.filter((f) => DEPENDENCY_FILE.test(f))
+					.map((f) => {
+						const slash = f.lastIndexOf("/");
+						return slash === -1 ? "" : f.slice(0, slash);
+					}),
 			),
 		];
 		const at = (dir: string, file: string): string => (dir === "" ? file : `${dir}/${file}`);
 		const trees: AuditTree[] = [];
 		for (const dir of dirs) {
-			if (gitShow(run, input.cwd, input.headSha, at(dir, "package.json"), input.timeoutMs) === undefined)
+			if (
+				gitShow(run, input.cwd, input.headSha, at(dir, "package.json"), input.timeoutMs) ===
+				undefined
+			)
 				continue;
-			if (gitShow(run, input.cwd, input.headSha, at(dir, "bun.lock"), input.timeoutMs) !== undefined)
+			if (
+				gitShow(run, input.cwd, input.headSha, at(dir, "bun.lock"), input.timeoutMs) !== undefined
+			)
 				trees.push({ ecosystem: "bun", lockfile: at(dir, "bun.lock") });
 			if (
 				gitShow(run, input.cwd, input.headSha, at(dir, "package-lock.json"), input.timeoutMs) !==
@@ -497,7 +504,7 @@ export function runScaStage(input: {
 					stage: SCA_STAGE,
 					status: "ran",
 					detail:
-						"dependency files changed but no supported root lockfile (bun.lock / package-lock.json)",
+						"dependency files changed but no supported lockfile (bun.lock / package-lock.json) in the changed directories",
 				},
 				raws: [],
 				waivers: [],

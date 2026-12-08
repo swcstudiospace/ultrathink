@@ -36,11 +36,17 @@ review loop.
 - **Provenance / location:** `sca:<GHSA id>`; the finding locates
   against the lockfile (`bun.lock` / `package-lock.json`), no line.
 - **Accepted risks:** the reviewed repo's `.github/audit-accepted-risk.json`
-  at the PR head (substrate precedent shape: `id`, `package`, `version`,
-  `severity`, `reason`, `owner`, `review_by`) is honoured. A matching
-  introduction is still raised as a finding, then waived with the
-  registry's reason and owner - recorded, never silently skipped. An
-  acceptance whose `review_by` date has passed covers nothing.
+  **on the base branch** (substrate precedent shape: `id`, `package`,
+  `version`, `severity`, `reason`, `owner`, `review_by`) is honoured.
+  The registry is read from the base, never the PR head: a PR cannot
+  waive its own introductions by adding acceptances in the same change -
+  an acceptance must land on the base first, through its own review. A
+  matching introduction is still raised as a finding, then waived with
+  the registry's reason and owner - recorded, never silently skipped.
+  An acceptance whose `review_by` date has passed covers nothing.
+- **Scope:** audits run per directory whose manifest or lockfile the
+  diff touches (the repo root and any workspace/plugin roots alike),
+  each against its own base tree.
 - **Failure posture:** a tool or git failure records the stage as
   "failed" with the reason; the review proceeds and the verdict
   discloses the degradation.
