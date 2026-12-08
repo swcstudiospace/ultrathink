@@ -158,19 +158,20 @@ function oneLine(error: unknown): string {
  * in `src/ship/kb-context.ts`.
  */
 export function parseKbRequestMarker(text: string): KbContextRequest | undefined {
-	const start = text.indexOf(KB_REQUEST_MARKER_PREFIX);
-	if (start < 0) return undefined;
-	const jsonStart = start + KB_REQUEST_MARKER_PREFIX.length;
+	let from = 0;
 	let parsed: unknown;
-	let searchFrom = jsonStart;
-	while (true) {
-		const end = text.indexOf(KB_MARKER_SUFFIX, searchFrom);
+	let found = false;
+	while (!found) {
+		const start = text.indexOf(KB_REQUEST_MARKER_PREFIX, from);
+		if (start < 0) return undefined;
+		const jsonStart = start + KB_REQUEST_MARKER_PREFIX.length;
+		const end = text.indexOf(KB_MARKER_SUFFIX, jsonStart);
 		if (end < 0) return undefined;
 		try {
 			parsed = JSON.parse(text.slice(jsonStart, end));
-			break;
+			found = true;
 		} catch {
-			searchFrom = end + KB_MARKER_SUFFIX.length;
+			from = start + KB_REQUEST_MARKER_PREFIX.length;
 		}
 	}
 	if (!isRecord(parsed)) return undefined;
