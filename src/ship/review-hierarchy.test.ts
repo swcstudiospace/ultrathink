@@ -165,6 +165,49 @@ describe("reviewWithHierarchy", () => {
 		expect(qwen.calls).toHaveLength(1);
 		expect(openrouter.calls).toHaveLength(1);
 	});
+	test("a fence-wrapped JSON reply from the omp leg completes with the parsed score", async () => {
+		const { run } = diffRun();
+		const fence = String.fromCharCode(96).repeat(3);
+		const openrouter = fakeCompleter(
+			`${fence}json\n{"score": 4, "comments": [{"body": "bug in x"}]}\n${fence}`,
+		);
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				museReview: failedMuse(),
+				providers: {
+					qwen: fakeCompleter(new Error("qwen boom")).complete,
+					openrouter: openrouter.complete,
+				},
+			}),
+		);
+		expect(result.status).toBe("completed");
+		expect(result.score).toBe(4);
+		expect(result.comments[0]?.body).toBe("bug in x");
+		expect(result.signalSource).toBe("omp-openrouter");
+		expect(openrouter.calls).toHaveLength(1);
+		expect(openrouter.calls[0]?.system).toContain(
+			"Reply with ONLY a single JSON object and nothing else",
+		);
+	});
+
+	test("completer legs receive a JSON-only system instruction", async () => {
+		const { run } = diffRun();
+		const qwen = fakeCompleter('{"score": 5, "comments": []}');
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				museReview: failedMuse(),
+				providers: { qwen: qwen.complete },
+			}),
+		);
+		expect(result.status).toBe("completed");
+		expect(qwen.calls).toHaveLength(1);
+		expect(qwen.calls[0]?.system).toContain("You review a GitHub pull request diff");
+		expect(qwen.calls[0]?.system).toContain(
+			"Reply with ONLY a single JSON object and nothing else: no markdown code fences, no commentary before or after it.",
+		);
+	});
 
 	test("a score/findings mismatch fails the leg instead of fabricating consistency", async () => {
 		const { run } = diffRun();

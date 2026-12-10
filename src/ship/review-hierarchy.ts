@@ -217,6 +217,18 @@ function acquireDiff(
 	return { ok: true, diff: diff.stdout };
 }
 
+/** Drops a leading markdown fence line and a trailing fence line, if present, from a completer reply. */
+function stripCodeFence(text: string): string {
+	const fence = String.fromCharCode(96).repeat(3);
+	const trimmed = text.trim();
+	const lines = trimmed.split("\n");
+	const first = (lines[0] ?? "").trim();
+	if (!first.startsWith(fence) || /[^a-z0-9_-]/i.test(first.slice(fence.length))) return trimmed;
+	lines.shift();
+	if ((lines[lines.length - 1] ?? "").trim() === fence) lines.pop();
+	return lines.join("\n").trim();
+}
+
 /** One completer leg (qwen/openrouter): acquire the diff, fence it with a fresh nonce, complete, then judge the reply exactly as the muse leg does. */
 async function runCompleterLeg(
 	leg: Exclude<HierarchyLeg, "muse">,
@@ -252,14 +264,15 @@ async function runCompleterLeg(
 	let text: string;
 	try {
 		const nonce = randomBytes(16).toString("hex");
-		const system = input.promptPrefix
+		const baseSystem = input.promptPrefix
 			? `${input.promptPrefix}\n\n${claudeReviewPrompt(nonce)}`
 			: claudeReviewPrompt(nonce);
+		const system = `${baseSystem}\n\nReply with ONLY a single JSON object and nothing else: no markdown code fences, no commentary before or after it.`;
 		text = await completer(system, fenceDiff(acquired.diff, nonce));
 	} catch (error) {
 		return { leg, ok: false, error: error instanceof Error ? error.message : String(error) };
 	}
-	const parsed = parseReview(text);
+	const parsed = parseReview(stripCodeFence(text));
 	if (!parsed.ok) return { leg, ok: false, error: parsed.error };
 	if (parsed.score === GREPTILE_MAX_SCORE && parsed.comments.length > 0) {
 		return {
