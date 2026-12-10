@@ -57,6 +57,11 @@ describe("shouldEngagePanel", () => {
 		expect(shouldEngagePanel({ tier: "T3" }, config)).toBe(true);
 	});
 
+	test("tiered fail-closes to engaged on an unknown runtime tier", () => {
+		const config = { mode: "tiered" as const, tierThreshold: "T3" as const };
+		expect(shouldEngagePanel({ tier: "nope" as never }, config)).toBe(true);
+	});
+
 	test("driver-triggered engages below the trigger and fail-closes without a score", () => {
 		const config = { mode: "driver-triggered" as const, minScoreTrigger: 4 };
 		expect(shouldEngagePanel({ tier: "T0" }, config, 3.5)).toBe(true);
@@ -84,11 +89,14 @@ describe("ablateEngagement", () => {
 		expect(always?.meanPrecision).toBeCloseTo((0.9 + 0.5 + 0.8) / 3);
 		expect(tiered).toMatchObject({ policy: "tiered>=T2", engaged: 1, skipped: 2, totalCost: 100 });
 		expect(triggered).toMatchObject({ policy: "driver<4", engaged: 2, skipped: 1 });
+		expect(tiered).toMatchObject({ coverage: 1 / 3 });
+		expect(always).toMatchObject({ coverage: 1 });
+		expect(triggered).toMatchObject({ coverage: 2 / 3 });
 	});
 
 	test("empty engagement scores perfect precision at zero cost", () => {
 		const [row] = ablateEngagement([], [{ mode: "tiered", tierThreshold: "T3" as const }]);
-		expect(row).toMatchObject({ engaged: 0, meanPrecision: 1, totalCost: 0 });
+		expect(row).toMatchObject({ engaged: 0, meanPrecision: 1, totalCost: 0, coverage: 1 });
 	});
 
 	test("errors carry the engagement kind", () => {

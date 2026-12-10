@@ -7,7 +7,7 @@
  * the panel on for every PR (`mode: "always"`); the tiered and
  * driver-triggered modes exist so Phase 7 can promote ablation winners
  * without a rewrite. `ablateEngagement` replays shadow reports under each
- * candidate policy and reports projected precision, recall, and cost, so
+ * candidate policy and reports projected precision, coverage, and cost, so
  * the forced-on default carries quantified evidence instead of an
  * assertion.
  */
@@ -82,6 +82,7 @@ export function shouldEngagePanel(
 ): boolean {
 	if (config.mode === "always") return true;
 	if (config.mode === "tiered" && config.tierThreshold) {
+		if (!(input.tier in TIER_RANK)) return true;
 		return TIER_RANK[input.tier] >= TIER_RANK[config.tierThreshold];
 	}
 	if (config.mode === "driver-triggered" && config.minScoreTrigger !== undefined) {
@@ -108,13 +109,17 @@ export interface AblationRow {
 	policy: string;
 	engaged: number;
 	skipped: number;
+	/** Fraction of observations the policy engages. */
+	coverage: number;
 	meanPrecision: number;
 	totalCost: number;
 }
 
 /**
- * Replays observations under each candidate policy. `driver-triggered`
- * without a known driver score engages (fail-closed toward signal).
+ * Replays observations under each candidate policy, reporting precision,
+ * coverage, and cost. `driver-triggered` without a known driver score
+ * engages (fail-closed toward signal). An engaged-nothing row reports
+ * precision 1 at zero cost with coverage 0: vacuous, never a good score.
  */
 export function ablateEngagement(
 	observations: readonly AblationObservation[],
@@ -129,6 +134,7 @@ export function ablateEngagement(
 			policy: describePolicy(policy),
 			engaged: engaged.length,
 			skipped,
+			coverage: observations.length === 0 ? 1 : engaged.length / observations.length,
 			meanPrecision:
 				engaged.length === 0
 					? 1
