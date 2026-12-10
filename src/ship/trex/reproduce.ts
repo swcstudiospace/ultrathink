@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * Swarm TREX reproduce-before-posting (Greptile-Parity Phase 6, SPE-46308).
+ *
+ * The discipline: a finding is posted only with a reproduction behind
+ * it. `runRepro` executes a run plan's steps on a sandbox handle and
+ * reports whether every step exited 0 with its required artifacts on
+ * record. `evidenceComments` renders postable comment bodies carrying the
+ * command, exit code, and bounded output excerpt - never bare claims.
+ * An unreproduced run yields exactly one summary comment, never findings.
+ */
+import { dryRun, type RepoRunPlan, type PrClass } from "./plans.ts";
+import type { SandboxHandle, SandboxHost } from "./host.ts";
+
+/** One executed reproduction step. */
+export interface ReproStep {
+	cmd: readonly string[];
+	exitCode: number | null;
+	timedOut: boolean;
+	/** Output excerpt, bounded at capture. */
+	output: string;
+	artifactsFound: readonly string[];
+	artifactsMissing: readonly string[];
+}
+
+/** The full reproduction record for one plan run. */
+export interface ReproReport {
+	repo: string;
+	cls: string;
+	reproduced: boolean;
+	steps: ReproStep[];
+}
+
+/** A comment body ready to post, with its provenance. */
+export interface EvidenceComment {
+	body: string;
+	findingId?: string;
+}
+
+/** Checks which artifact paths exist under the handle workdir. Injected: the echo host has no filesystem. */
+export type ArtifactChecker = (workdir: string, paths: readonly string[]) => readonly string[];
+
+/** Maximum output excerpt chars per evidence comment. */
+export const EVIDENCE_EXCERPT_CHARS = 2_000;
+
+export interface RunReproOptions {
+	cls: PrClass;
+	timeoutMs?: number;
+	maxBytes?: number;
+	artifactChecker?: ArtifactChecker;
+	now?: number | (() => number);
+}
+
+/**
+ * Runs every planned step on a fresh handle and reports reproduction.
+ * The handle is always yielded, even when a step fails. Missing
+ * artifacts fail the reproduction - a claim without its artifact is
+ * not evidence.
+ */
+export async function runRepro(
+	plan: RepoRunPlan,
+	host: SandboxHost,
+	workdir: string,
+	options: RunReproOptions,
+): Promise<ReproReport> {
+	const checkArtifacts = options.artifactChecker ?? (() => []);
+	const listed = dryRun(plan, options.cls);
+	const handle: SandboxHandle = host.acquire(workdir, { now: options.now });
+	try {
+		const steps: ReproStep[] = [];
+		for (const step of listed.steps) {
+			const result = await host.run(handle, step.cmd, {
+				timeoutMs: options.timeoutMs ?? plan.timeoutMs,
+				...(plan.maxBytes !== undefined ? { maxBytes: plan.maxBytes } : {}),
+				now: options.now,
+			});
+			const required =
+				plan.steps.find((candidate) => candidate.cmd === step.cmd)?.requiredArtifacts ?? [];
+			const found = new Set(checkArtifacts(workdir, required));
+			const missing = required.filter((artifact) => !found.has(artifact));
+			steps.push({
+				cmd: step.cmd,
+				exitCode: result.exitCode,
+				timedOut: result.timedOut,
+				output: [result.stdout, result.stderr]
+					.filter((part) => part.length > 0)
+					.join("\n")
+					.slice(0, EVIDENCE_EXCERPT_CHARS),
+				artifactsFound: [...found],
+				artifactsMissing: missing,
+			});
+		}
+		const reproduced = steps.every(
+			(step) => step.exitCode === 0 && !step.timedOut && step.artifactsMissing.length === 0,
+		);
+		return { repo: plan.repo, cls: options.cls, reproduced, steps };
+	} finally {
+		host.yield(handle);
+	}
+}
+
+/**
+ * Renders postable evidence comments. Reproduced runs yield one comment
+ * per step; unreproduced runs yield exactly one summary and no findings.
+ */
+export function evidenceComments(report: ReproReport, findingId?: string): EvidenceComment[] {
+	if (!report.reproduced) {
+		return [
+			{
+				body: [
+					`TREX could not reproduce this on \`${report.repo}\` (${report.cls}).`,
+					...report.steps.map(
+						(step, index) =>
+							`Step ${index + 1} \`${step.cmd.join(" ")}\`: exit ${String(step.exitCode)}${step.timedOut ? " (timed out)" : ""}${step.artifactsMissing.length > 0 ? `; missing artifacts: ${step.artifactsMissing.join(", ")}` : ""}`,
+					),
+					"No findings posted without a reproduction.",
+				].join("\n"),
+			},
+		];
+	}
+	return report.steps.map((step, index) => ({
+		body: [
+			`TREX reproduced on \`${report.repo}\` (${report.cls}), step ${index + 1}/${report.steps.length}.`,
+			`Command: \`${step.cmd.join(" ")}\` (exit ${String(step.exitCode)})`,
+			"Output:",
+			"```",
+			step.output || "(empty)",
+			"```",
+		].join("\n"),
+		findingId,
+	}));
+}

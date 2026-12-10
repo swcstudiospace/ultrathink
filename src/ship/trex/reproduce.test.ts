@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import { createEchoSandboxHost } from "./host.ts";
+import { parseRunPlan } from "./plans.ts";
+import {
+	type ArtifactChecker,
+	EVIDENCE_EXCERPT_CHARS,
+	evidenceComments,
+	type ReproStep,
+	runRepro,
+} from "./reproduce.ts";
+
+function plan() {
+	return parseRunPlan({
+		repo: "o/r",
+		steps: [{ cmd: ["bun", "test"], requiredArtifacts: ["junit.xml"] }],
+		timeoutMs: 60_000,
+		rehearsalRequired: false,
+	});
+}
+
+describe("runRepro", () => {
+	test("reproduces when steps pass with artifacts on record", async () => {
+		const host = createEchoSandboxHost({
+			onRun: () => ({ exitCode: 0, stdout: "ok", stderr: "", timedOut: false }),
+		});
+		const checker: ArtifactChecker = () => ["junit.xml"];
+		const report = await runRepro(plan(), host, "/w/1", {
+			cls: "standard",
+			artifactChecker: checker,
+			now: 0,
+		});
+		expect(report.reproduced).toBe(true);
+		expect(report.steps).toHaveLength(1);
+		expect(host.liveHandles(10)).toBe(0);
+	});
+
+	test("fails the reproduction on missing artifacts", async () => {
+		const host = createEchoSandboxHost({
+			onRun: () => ({ exitCode: 0, stdout: "ok", stderr: "", timedOut: false }),
+		});
+		const report = await runRepro(plan(), host, "/w/1", { cls: "standard", now: 0 });
+		expect(report.reproduced).toBe(false);
+		const first: ReproStep | undefined = report.steps[0];
+		expect(first?.artifactsMissing).toEqual(["junit.xml"]);
+		expect(host.liveHandles(10)).toBe(0);
+	});
+
+	test("fails the reproduction on nonzero exit and always yields", async () => {
+		const host = createEchoSandboxHost({
+			onRun: () => ({ exitCode: 1, stdout: "boom", stderr: "", timedOut: false }),
+		});
+		const report = await runRepro(
+			parseRunPlan({
+				repo: "o/r",
+				steps: [{ cmd: ["bun", "test"] }],
+				timeoutMs: 60_000,
+				rehearsalRequired: false,
+			}),
+			host,
+			"/w/1",
+			{ cls: "light", now: 0 },
+		);
+		expect(report.reproduced).toBe(false);
+		expect(host.liveHandles(10)).toBe(0);
+	});
+});
+
+describe("evidenceComments", () => {
+	test("posts one comment per step with command, exit, and output", async () => {
+		const host = createEchoSandboxHost({
+			onRun: () => ({ exitCode: 0, stdout: "1 pass", stderr: "", timedOut: false }),
+		});
+		const report = await runRepro(plan(), host, "/w/1", {
+			cls: "standard",
+			artifactChecker: () => ["junit.xml"],
+			now: 0,
+		});
+		const comments = evidenceComments(report, "F-1");
+		expect(comments).toHaveLength(1);
+		expect(comments[0]?.body).toContain("bun test");
+		expect(comments[0]?.body).toContain("exit 0");
+		expect(comments[0]?.body).toContain("1 pass");
+		expect(comments[0]?.findingId).toBe("F-1");
+	});
+
+	test("unreproduced runs post exactly one summary and no findings", async () => {
+		const host = createEchoSandboxHost({
+			onRun: () => ({ exitCode: 1, stdout: "", stderr: "nope", timedOut: false }),
+		});
+		const report = await runRepro(plan(), host, "/w/1", { cls: "light", now: 0 });
+		const comments = evidenceComments(report, "F-9");
+		expect(comments).toHaveLength(1);
+		expect(comments[0]?.body).toContain("could not reproduce");
+		expect(comments[0]?.findingId).toBeUndefined();
+	});
+
+	test("bounds output excerpts to the excerpt budget", async () => {
+		expect(EVIDENCE_EXCERPT_CHARS).toBeGreaterThan(0);
+		const host = createEchoSandboxHost({
+			onRun: () => ({
+				exitCode: 0,
+				stdout: "x".repeat(EVIDENCE_EXCERPT_CHARS + 100),
+				stderr: "",
+				timedOut: false,
+			}),
+		});
+		const report = await runRepro(plan(), host, "/w/1", {
+			cls: "standard",
+			artifactChecker: () => ["junit.xml"],
+			now: 0,
+		});
+		expect(report.steps[0]?.output).toHaveLength(EVIDENCE_EXCERPT_CHARS);
+	});
+});
