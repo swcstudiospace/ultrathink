@@ -8,7 +8,7 @@
  * interface: injected seams only (completer, run, diff), no ambient
  * subprocess, no network, no fabricated evidence. A lens that cannot run
  * returns a failed {@link StageRun} instead of throwing past the runner's
- * isolation — except transport misuse, which the runner also isolates.
+ * isolation - except transport misuse, which the runner also isolates.
  */
 import type { MuseCompleter } from "../../muse/complete.ts";
 import { runEmberReview } from "../../review/muse-ember.ts";
