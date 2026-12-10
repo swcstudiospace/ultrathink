@@ -10,7 +10,7 @@
  * command, exit code, and bounded output excerpt - never bare claims.
  * An unreproduced run yields exactly one summary comment, never findings.
  */
-import { dryRun, type RepoRunPlan, type PrClass } from "./plans.ts";
+import { dryRun, stepsForClass, type RepoRunPlan, type PrClass } from "./plans.ts";
 import type { SandboxHandle, SandboxHost } from "./host.ts";
 
 /** One executed reproduction step. */
@@ -67,17 +67,17 @@ export async function runRepro(
 	const checkArtifacts = options.artifactChecker ?? (() => []);
 	const maxBytes = options.maxBytes ?? plan.maxBytes;
 	const listed = dryRun(plan, options.cls);
+	const classSteps = stepsForClass(plan, options.cls);
 	const handle: SandboxHandle = host.acquire(workdir, { now: options.now });
 	try {
 		const steps: ReproStep[] = [];
-		for (const step of listed.steps) {
+		for (const [index, step] of listed.steps.entries()) {
 			const result = await host.run(handle, step.cmd, {
 				timeoutMs: options.timeoutMs ?? plan.timeoutMs,
 				...(maxBytes !== undefined ? { maxBytes } : {}),
 				now: options.now,
 			});
-			const required =
-				plan.steps.find((candidate) => candidate.cmd === step.cmd)?.requiredArtifacts ?? [];
+			const required = classSteps[index]?.requiredArtifacts ?? [];
 			const found = new Set(checkArtifacts(workdir, required));
 			const missing = required.filter((artifact) => !found.has(artifact));
 			steps.push({
@@ -88,7 +88,7 @@ export async function runRepro(
 					.filter((part) => part.length > 0)
 					.join("\n")
 					.slice(0, EVIDENCE_EXCERPT_CHARS),
-				artifactsFound: [...found],
+				artifactsFound: required.filter((artifact) => found.has(artifact)),
 				artifactsMissing: missing,
 			});
 		}

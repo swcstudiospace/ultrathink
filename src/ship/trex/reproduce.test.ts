@@ -47,6 +47,46 @@ describe("runRepro", () => {
 		expect(host.liveHandles(10)).toBe(0);
 	});
 
+	test("keeps per-step artifacts when two steps share the same command", async () => {
+		const host = createEchoSandboxHost({
+			onRun: () => ({ exitCode: 0, stdout: "ok", stderr: "", timedOut: false }),
+		});
+		const dup = parseRunPlan({
+			repo: "o/r",
+			steps: [
+				{ cmd: ["bun", "test"], requiredArtifacts: ["first.xml"] },
+				{ cmd: ["bun", "test"], requiredArtifacts: ["second.xml"] },
+			],
+			timeoutMs: 60_000,
+			rehearsalRequired: false,
+		});
+		const report = await runRepro(dup, host, "/w/1", {
+			cls: "standard",
+			artifactChecker: (_workdir, paths) => paths.filter((path) => path === "first.xml"),
+			now: 0,
+		});
+		expect(report.reproduced).toBe(false);
+		expect(report.steps[0]?.artifactsFound).toEqual(["first.xml"]);
+		expect(report.steps[0]?.artifactsMissing).toEqual([]);
+		expect(report.steps[1]?.artifactsFound).toEqual([]);
+		expect(report.steps[1]?.artifactsMissing).toEqual(["second.xml"]);
+		expect(host.liveHandles(10)).toBe(0);
+	});
+
+	test("reports only required artifacts even when the checker returns extras", async () => {
+		const host = createEchoSandboxHost({
+			onRun: () => ({ exitCode: 0, stdout: "ok", stderr: "", timedOut: false }),
+		});
+		const report = await runRepro(plan(), host, "/w/1", {
+			cls: "standard",
+			artifactChecker: () => ["junit.xml", "unrelated.log"],
+			now: 0,
+		});
+		expect(report.steps[0]?.artifactsFound).toEqual(["junit.xml"]);
+		expect(report.steps[0]?.artifactsMissing).toEqual([]);
+		expect(host.liveHandles(10)).toBe(0);
+	});
+
 	test("fails the reproduction on nonzero exit and always yields", async () => {
 		const host = createEchoSandboxHost({
 			onRun: () => ({ exitCode: 1, stdout: "boom", stderr: "", timedOut: false }),
