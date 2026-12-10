@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * OpenRouter review transport via the omp CLI: the hierarchy reviewer's third
+ * bot (Muse > Qwen > OpenRouter, replacing on any failure). One headless
+ * `omp -p --mode json` call per completion, behind the shared
+ * {@link MuseCompleter} seam.
+ *
+ * The OpenRouter key is required before any spawn: `OPENROUTER_API_KEY` in the
+ * call env wins, else `ULTRATHINK_OPENROUTER_KEY` (the same fallback variable
+ * the HTTP transport resolves). The resolved key reaches the child only through
+ * its env, never argv, and is redacted from every thrown error. A missing key
+ * or an invalid model id fails closed pre-spawn; the hierarchy caller turns
+ * that throw into its next-bot replacement.
+ */
+import { abortError, CHILD_ENV } from "../claude/complete.ts";
+import { buildMuseChildEnv, buildMusePrompt, type MuseCompleter } from "../muse/complete.ts";
+import { OPENROUTER_REVIEW_MODEL, isOpenRouterModelId } from "../muse/types.ts";
+import { redactSecrets } from "../redact.ts";
+import { defaultRun } from "../ship/run.ts";
+import type { Run, RunResult } from "../ship/types.ts";
+
+/** Default OpenRouter model for the omp bot (the hierarchy's third bot). */
+export const OMP_OPENROUTER_DEFAULT_MODEL = OPENROUTER_REVIEW_MODEL;
+
+export interface OmpOpenRouterCompleterOptions {
+	/** omp binary; defaults to `"omp"`. */
+	bin?: string;
+	/** OpenRouter model id (`<vendor/model>[:variant]`); an `openrouter/` prefix is stripped. */
+	model: string;
+	/** omp thinking level (`--thinking`); defaults to `"max"`. */
+	thinking?: string;
+	/** Env the key and child env resolve from; defaults to `process.env`. */
+	env?: Record<string, string | undefined>;
+	/** Working directory for the child. */
+	cwd?: string;
+	/** Kill deadline for one call; defaults to 300s. */
+	timeoutMs?: number;
+	/** Process seam; defaults to {@link defaultRun}. Tests inject a fake. */
+	run?: Run;
+}
+
+/** Headless omp argv: print mode, JSON output, no session/tools, pinned model + thinking. */
+export function buildOmpArgs(prompt: string, model: string, thinking: string): string[] {
+	return [
+		"-p",
+		prompt,
+		"--mode",
+		"json",
+		"--no-session",
+		"--no-tools",
+		"--model",
+		`openrouter/${model}`,
+		"--thinking",
+		thinking,
+		"--approval-mode",
+		"yolo",
+	];
+}
+
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+/** The text of one parsed JSON value: a string, or the `text`/`result`/`message` field. */
+function replyText(parsed: unknown): string | undefined {
+	if (typeof parsed === "string") return parsed;
+	if (parsed === null || typeof parsed !== "object") return undefined;
+	for (const field of ["text", "result", "message"] as const) {
+		if (!(field in parsed)) continue;
+		const value = parsed[field];
+		if (typeof value === "string" && value.trim()) return value;
+		if (value !== null && typeof value === "object" && "content" in value) {
+			const content: unknown = value.content;
+			if (typeof content === "string" && content.trim()) return content;
+		}
+	}
+	return undefined;
+}
+
+/**
+ * Extracts the reply from `omp --mode json` stdout: one JSON value carrying
+ * `text`/`result`/`message`, or a JSONL stream whose last such value wins.
+ * Anything else (including empty output) fails closed.
+ */
+export function parseOmpReply(stdout: string, ...exactSecrets: string[]): string {
+	const text = stdout.trim();
+	if (!text) {
+		throw new Error("omp openrouter review returned no completion text: empty reply");
+	}
+	try {
+		const whole = replyText(JSON.parse(text));
+		if (whole !== undefined) return whole;
+	} catch {
+		// Not one JSON value: fall through to the JSONL scan.
+	}
+	let last: string | undefined;
+	for (const line of text.split("\n")) {
+		const trimmed = line.trim();
+		if (!trimmed) continue;
+		try {
+			const candidate = replyText(JSON.parse(trimmed));
+			if (candidate !== undefined) last = candidate;
+		} catch {
+			// Non-JSON lines carry no reply text; the scan keeps looking.
+		}
+	}
+	if (last !== undefined) return last;
+	throw new Error(
+		redactSecrets(
+			`omp openrouter review returned no completion text: ${text.slice(0, 300)}`,
+			...exactSecrets,
+		),
+	);
+}
+
+/** Strips an optional `openrouter/` provider prefix so the pinned `--model` never doubles it. */
+function bareModelId(model: string): string {
+	const trimmed = model.trim();
+	return trimmed.startsWith("openrouter/") ? trimmed.slice("openrouter/".length) : trimmed;
+}
+
+/**
+ * Builds a completer that runs one headless omp call per completion on an
+ * OpenRouter model. Any transport failure (missing key, invalid model, spawn
+ * failure, non-zero exit, empty reply) throws a redacted plain `Error`; the
+ * hierarchy caller replaces this bot on any throw.
+ */
+export function createOmpOpenRouterCompleter(opts: OmpOpenRouterCompleterOptions): MuseCompleter {
+	const bin = opts.bin?.trim() || "omp";
+	const thinking = opts.thinking?.trim() || "max";
+	const run = opts.run ?? defaultRun;
+	const timeoutMs = opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : 300_000;
+	return async (system, user, signal) => {
+		if (signal?.aborted) throw abortError();
+		const model = bareModelId(opts.model ?? "");
+		if (!isOpenRouterModelId(model)) {
+			throw new Error(
+				`omp openrouter review: invalid OpenRouter model id ${JSON.stringify(opts.model)} (expected <vendor/model>[:variant])`,
+			);
+		}
+		const source = opts.env ?? process.env;
+		const key = source.OPENROUTER_API_KEY?.trim() || source.ULTRATHINK_OPENROUTER_KEY?.trim();
+		if (!key) {
+			throw new Error(
+				"omp openrouter review: OPENROUTER_API_KEY is not set (or ULTRATHINK_OPENROUTER_KEY); the OpenRouter bot cannot run",
+			);
+		}
+		const env = buildMuseChildEnv(source);
+		env[CHILD_ENV] = "1";
+		env.OPENROUTER_API_KEY = key;
+		if (source.OPENROUTER_BASE_URL) env.OPENROUTER_BASE_URL = source.OPENROUTER_BASE_URL;
+		let result: RunResult;
+		try {
+			result = await run(
+				[bin, ...buildOmpArgs(buildMusePrompt(system, user), model, thinking)],
+				{ cwd: opts.cwd, timeoutMs, env },
+			);
+		} catch (error) {
+			throw new Error(
+				redactSecrets(`omp openrouter review spawn failed: ${errorText(error)}`, key),
+			);
+		}
+		if (signal?.aborted) throw abortError();
+		if (result.exitCode !== 0) {
+			const detail = (result.stderr || result.stdout).trim().slice(0, 300);
+			throw new Error(
+				redactSecrets(`omp openrouter review failed: exit ${result.exitCode} ${detail}`, key),
+			);
+		}
+		return parseOmpReply(result.stdout, key);
+	};
+}

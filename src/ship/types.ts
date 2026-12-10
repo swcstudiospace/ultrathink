@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import type { DecisionRecord, DecisionsErrorKind } from "../decisions/types.ts";
+import { OPENROUTER_REVIEW_MODEL } from "../muse/types.ts";
 import type { DriverScore } from "./findings.ts";
 
 /** Greptile's confidence scale: scores run 0..5 and 5 ("5/5") is the maximum. */
@@ -49,13 +50,22 @@ export interface ShipConfig {
 	 * Which reviewer the ship review step uses. "greptile": the Greptile review (MCP or CLI, today's behavior;
 	 * deprecated once the App gate is promoted). "claude": a headless `claude -p` review of the PR diff (see
 	 * claude-review.ts). "muse": a headless Muse review of the PR diff via the Muse subscription transport
-	 * (see muse-review.ts + review/muse-ember.ts). "coderabbit": CodeRabbit's native verdict from its open PR
+	 * (see muse-review.ts + review/muse-ember.ts). "hierarchy": the three-bot chain Muse > Qwen >
+	 * OpenRouter, each bot replacing the previous on ANY transport failure, sticky for the run (see
+	 * review/qwen.ts + review/omp-openrouter.ts). "coderabbit": CodeRabbit's native verdict from its open PR
 	 * review threads (see coderabbit-review.ts); it has no 0..5 score. "app": the GitHub App's canonical
 	 * confidence-score artifact for this head (see app-review.ts); ship scores nothing itself. "none": no review
 	 * runs; stepReview records an explicit ReviewWaiver for the head instead of a fabricated completed round,
 	 * and the merge gate accepts only that waiver.
 	 */
 	reviewer: Reviewer;
+	/**
+	 * OpenRouter model id (`<vendor/model>[:variant]`) the hierarchy reviewer's third bot runs;
+	 * validated by `isOpenRouterModelId` in config parsing. `ULTRATHINK_REVIEW_MODEL` still
+	 * overrides it for a run (see `resolveReviewModels`); `review model` in chat edits it in the
+	 * user config only. A project layer cannot set it (see `tightenShip`).
+	 */
+	openrouterModel: string;
 	/**
 	 * Names allowed to make an owner decision (`ultrathink-ship resolve --owner`, `--owner-override`). User files only; a
 	 * project layer is ignored. Empty means no owner decision is accepted.
@@ -73,13 +83,14 @@ export interface ShipConfig {
 /** How the pre-PR LLM done-judge takes part in `assess`; see ShipConfig.judge. */
 export type JudgeMode = "gate" | "advisory";
 
-/** Every reviewer `ship.reviewer` may name. */
-export type Reviewer = "greptile" | "claude" | "muse" | "coderabbit" | "app" | "none";
+/** Every reviewer `ship.reviewer` may name. `"hierarchy"` is the three-bot chain: Muse (primary) > Qwen > OpenRouter (via omp), each replacing the previous on any failure. */
+export type Reviewer = "greptile" | "claude" | "muse" | "hierarchy" | "coderabbit" | "app" | "none";
 
 export const REVIEWERS: readonly Reviewer[] = [
 	"greptile",
 	"claude",
 	"muse",
+	"hierarchy",
 	"coderabbit",
 	"app",
 	"none",
@@ -114,6 +125,7 @@ export const DEFAULT_SHIP_CONFIG: ShipConfig = {
 	// (`ship.reviewer` back to a calibrated reviewer) - no code path depends
 	// on Muse being the default.
 	reviewer: "muse",
+	openrouterModel: OPENROUTER_REVIEW_MODEL,
 	owners: [],
 };
 
@@ -349,7 +361,14 @@ export interface ShipState {
 	updatedAt: number;
 }
 
+/** One synchronous child-process result, as returned by every {@link Run} seam. */
+export interface RunResult {
+	exitCode: number;
+	stdout: string;
+	stderr: string;
+}
+
 export type Run = (
 	argv: string[],
 	opts?: { cwd?: string; timeoutMs?: number; stdin?: string; env?: Record<string, string> },
-) => { exitCode: number; stdout: string; stderr: string };
+) => RunResult;
