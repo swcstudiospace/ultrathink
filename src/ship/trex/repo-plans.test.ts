@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createEchoSandboxHost } from "./host.ts";
+import { fsArtifactChecker, loadRepoRunPlan, resolveTrexHost } from "./repo-plans.ts";
+
+function tmpRepo(): string {
+	return mkdtempSync(join(tmpdir(), "trex-plans-"));
+}
+
+const PLAN = {
+	repo: "acme/app",
+	steps: [{ cmd: ["bun", "test"] }],
+	timeoutMs: 1000,
+	rehearsalRequired: false,
+};
+
+describe("loadRepoRunPlan", () => {
+	test("absent plan records plan-missing and never throws", () => {
+		const loaded = loadRepoRunPlan(tmpRepo());
+		expect(loaded.plan).toBeUndefined();
+		expect(loaded.reason).toBe("plan-missing");
+	});
+
+	test("malformed JSON records plan-malformed", () => {
+		const loaded = loadRepoRunPlan("/repo", { readFile: () => "{not json" });
+		expect(loaded.plan).toBeUndefined();
+		expect(loaded.reason).toContain("plan-malformed");
+	});
+
+	test("a plan that fails validation records plan-malformed with the parser detail", () => {
+		const loaded = loadRepoRunPlan("/repo", {
+			readFile: () => JSON.stringify({ repo: "acme/app", steps: [], timeoutMs: 0 }),
+		});
+		expect(loaded.plan).toBeUndefined();
+		expect(loaded.reason).toContain("plan-malformed");
+	});
+
+	test("a valid .muse/repro-plan.json loads through the real filesystem", () => {
+		const cwd = tmpRepo();
+		mkdirSync(join(cwd, ".muse"), { recursive: true });
+		writeFileSync(join(cwd, ".muse", "repro-plan.json"), JSON.stringify(PLAN));
+		const loaded = loadRepoRunPlan(cwd);
+		expect(loaded.reason).toBe("plan-loaded");
+		expect(loaded.plan?.repo).toBe("acme/app");
+		expect(loaded.plan?.steps[0]?.cmd).toEqual(["bun", "test"]);
+	});
+});
+
+describe("fsArtifactChecker", () => {
+	test("only artifacts that exist under the workdir count as found", () => {
+		const cwd = tmpRepo();
+		writeFileSync(join(cwd, "out.txt"), "evidence");
+		expect(fsArtifactChecker(cwd, ["out.txt", "missing.txt"])).toEqual(["out.txt"]);
+	});
+});
+
+describe("resolveTrexHost", () => {
+	test("no transport configured resolves realm-transport-missing", async () => {
+		const resolved = await resolveTrexHost({});
+		expect(resolved.host).toBeUndefined();
+		expect(resolved.reason).toBe("realm-transport-missing");
+	});
+
+	test("REALM_SOCKET without a bundled daemon client still resolves transport-missing (never echo)", async () => {
+		const resolved = await resolveTrexHost({ REALM_SOCKET: "/tmp/realm.sock" });
+		expect(resolved.host).toBeUndefined();
+		expect(resolved.reason).toContain("realm-transport-missing");
+	});
+
+	test("an injected Realm transport builds a live host that executes through it", async () => {
+		const calls: string[][] = [];
+		const resolved = await resolveTrexHost(
+			{},
+			{
+				realmTransport: {
+					up: async () => {},
+					exec: async (_workdir, argv) => {
+						calls.push([...argv]);
+						return { outcome: "done", exitCode: 0, stdout: "ok", stderr: "" };
+					},
+				},
+			},
+		);
+		expect(resolved.reason).toBe("injected-transport");
+		const host = resolved.host;
+		if (!host) throw new Error("expected a host");
+		const handle = host.acquire("/repo");
+		const result = await host.run(handle, ["bun", "test"], { timeoutMs: 1000 });
+		expect(result.exitCode).toBe(0);
+		expect(calls).toEqual([["bun", "test"]]);
+		host.yield(handle);
+		await resolved.drain?.();
+	});
+
+	test("an injected sandbox host is labelled injected-host, never a live claim", async () => {
+		const resolved = await resolveTrexHost({}, { sandboxHost: createEchoSandboxHost() });
+		expect(resolved.reason).toBe("injected-host");
+		expect(resolved.host).toBeDefined();
+	});
+});

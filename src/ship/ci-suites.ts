@@ -1,0 +1,869 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * CI wiring for the five Greptile-Parity suites (panel, TREX,
+ * enforcement, calibration, KB feeding) plus the CI uplift/substrate
+ * seams, invoked from the Muse CI driver's reconcile step.
+ *
+ * Posture: every suite here is shadow/advisory. Nothing in this module
+ * gates, blocks, or alters the incumbent review outcome or the merge
+ * decision (`merge.ts` is untouched and reads none of this). Absent
+ * inputs record a skipped/advisory stage with its reason and the run
+ * proceeds exactly as before; no failure in this module may throw into
+ * the driver.
+ *
+ * Environment read here (registered in `src/env-registry.ts` by its
+ * owning lane; documented here so operators find them in one place):
+ * - `MUSE_PANEL_SECRET` — panel HMAC secret, >= 16 chars; absent/short
+ *   skips the panel (`secret-missing`) instead of crashing the review.
+ * - `MUSE_CALIBRATION_CERTIFICATE` — calibration certificate JSON file
+ *   path (or inline JSON) for the enforcement decision.
+ * - `MUSE_CALIBRATION_LEDGER` — calibration ledger JSONL file path (or
+ *   inline JSONL) feeding enforcement and the confidence gate.
+ * - `MUSE_PILOT_EVIDENCE` — pilot evidence JSON file path (or inline
+ *   JSON) bound to the certificate hash for enforcement.
+ * - `MUSE_CALIBRATION_BUILD=on` — build + write a fresh certificate to
+ *   `.muse-review-artifacts/certificate.json` when none is supplied
+ *   (recorded only; never gates this run).
+ * - `MUSE_KB_FEED=on` — build a KB pack for the diff and feed it to the
+ *   panel ember lens through `runEmberReview`'s `kb` input.
+ * - `REALM_SOCKET` — Realm daemon socket for TREX live reproduction
+ *   (see `trex/repo-plans.ts`; echo host is never a live substitute).
+ * - `ULTRATHINK_CI_UPLIFT=on` — enables the `ci-uplift` prompt prefix.
+ * - `SUBSTRATE_URL`, `SUBSTRATE_TOKEN` — forwarded (token presence
+ *   only, never its value) to the substrate session seam.
+ * Stage toggles (`MUSE_PANEL`, `MUSE_TREX`, ...) are resolved by their
+ * owning modules from the driver-supplied stages config + this env.
+ *
+ * Artifacts (best-effort writes under `.muse-review-artifacts/`):
+ * `shadow-<round>.json`, `trex-<round>.json`, `certificate.json`.
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createMuseCompleter, type MuseCompleter } from "../muse/complete.ts";
+import { redactSecrets } from "../redact.ts";
+import {
+	evaluateConfidenceGate,
+	readLedger,
+	type CalibrationRecord,
+} from "../review/calibration.ts";
+import { buildKbPack, type KbPackResult } from "../review/kb-context.ts";
+import { runEmberReview, type EmberKbContext } from "../review/muse-ember.ts";
+import { tierForPaths } from "../review/routing.ts";
+import { buildCalibrationCertificate, type CalibrationCertificate } from "./calibration/certificate.ts";
+import { runCalibration } from "./calibration/harness.ts";
+import {
+	buildCiUpliftPrefix,
+	isCiUpliftEnabled,
+} from "./ci-uplift.ts";
+import {
+	closeCiSession as closeSubstrateSession,
+	registerCiSession as registerSubstrateSession,
+	type RegisterCiSessionInput,
+} from "./ci-substrate.ts";
+import {
+	decideEnforcement,
+	type EnforcementDecision,
+	type PilotEvidenceRecord,
+} from "./enforcement.ts";
+import type { RawFinding, StageRun } from "./findings.ts";
+import { MUSE_REVIEW_MODEL } from "./muse-review.ts";
+import {
+	adversaryAdapter,
+	claudeAdapter,
+	emberAdapter,
+	kbAdapter,
+	LENS_TOKEN_ESTIMATES,
+	securityAdapter,
+} from "./panel/adapters.ts";
+import { PANEL_LENSES, parsePanelBrief, type PanelBrief } from "./panel/brief.ts";
+import { runShadow, type IncumbentRunner } from "./panel/shadow.ts";
+import { parseEngagementConfig, shouldEngagePanel } from "./panel/threshold.ts";
+import type { LensAdapter } from "./panel/waves.ts";
+import { defaultRun } from "./run.ts";
+import { stageRunForResolution, resolveStageToggle } from "./stage-toggles.ts";
+import { createLadder } from "./trex/ladder.ts";
+import { dryRun, prClassForTier } from "./trex/plans.ts";
+import type { RealmTransport } from "./trex/realm-host.ts";
+import {
+	fsArtifactChecker,
+	loadRepoRunPlan,
+	resolveTrexHost,
+	type TrexHostSeams,
+} from "./trex/repo-plans.ts";
+import { evidenceComments, runRepro } from "./trex/reproduce.ts";
+import type { SandboxHost } from "./trex/host.ts";
+import type { Run, ShipStageToggles } from "./types.ts";
+
+/** Default per-PR panel token ceiling recorded on the brief. */
+export const DEFAULT_PANEL_TOKEN_CEILING = 100_000;
+
+/** One recorded suite state for the verdict comment. */
+export interface CiSuitesStageInfo {
+	status: "ran" | "skipped" | "failed";
+	detail: string;
+}
+
+/** A seam status that is neither a stage run nor a score (uplift/substrate). */
+export interface CiSuitesNote {
+	status: string;
+	detail: string;
+}
+
+/** Everything the verdict comment records about this wiring, per round. */
+export interface CiSuitesVerdictInfo {
+	panel: CiSuitesStageInfo & {
+		score?: number;
+		panelComplete?: boolean;
+		gateEligible?: boolean;
+		stageRuns?: StageRun[];
+	};
+	trex: CiSuitesStageInfo & {
+		reproduced?: boolean;
+		/** TREX evidence comment bodies (`evidenceComments`), appended to the verdict before posting. */
+		evidence?: string[];
+	};
+	enforcement: {
+		stages: { stage: string; mode: string; reasons: string[] }[];
+		loadErrors?: string[];
+	};
+	calibration: CiSuitesNote;
+	kbFed: boolean;
+	kbReason?: string;
+	uplift: CiSuitesNote;
+	substrate: CiSuitesNote;
+}
+
+/** Context handed to the uplift/substrate lane seams. */
+export interface CiSessionContext {
+	repo: string;
+	prNumber: number;
+	cwd: string;
+	env: Record<string, string | undefined>;
+	runId: string;
+	headSha?: string;
+	changedFiles?: readonly string[];
+	substrateUrl?: string;
+	/** Presence only; the token value itself is never recorded or forwarded in records. */
+	substrateTokenPresent: boolean;
+}
+
+/** Deterministic test seams; production defaults are the real modules. */
+export interface CiSuitesSeams {
+	completer?: MuseCompleter;
+	panelAdapters?: readonly LensAdapter[];
+	sandboxHost?: SandboxHost;
+	realmTransport?: RealmTransport;
+	realmClientForWorkdir?: TrexHostSeams["realmClientForWorkdir"];
+	kbBuilder?: (diff: string) => Promise<KbPackResult>;
+	fetchDiff?: (input: {
+		headSha: string;
+	}) => Promise<{ diff: string; base: string }> | { diff: string; base: string };
+	buildCertificate?: () => CalibrationCertificate;
+	writeArtifact?: (name: string, data: unknown) => void;
+	registerCiSession?: (input: CiSessionContext) => unknown | Promise<unknown>;
+	closeCiSession?: (session: unknown, input: CiSessionContext) => void | Promise<void>;
+	upliftPrefix?: (input: CiSessionContext) => string | undefined | Promise<string | undefined>;
+}
+
+export interface CiSuitesSessionOptions {
+	cwd: string;
+	repo: string;
+	prNumber: number;
+	env: Record<string, string | undefined>;
+	/** Initial PR head at session creation (substrate registration keys on it). */
+	headSha?: string;
+	stages?: ShipStageToggles;
+	timeoutMs: number;
+	now?: () => number;
+	run?: Run;
+	seams?: CiSuitesSeams;
+}
+
+export interface CiSuitesRoundInput {
+	round: number;
+	headSha: string;
+	changedFiles: readonly string[];
+	/** Incumbent + security raws for this round, as the shadow incumbent runner returns them. */
+	incumbentRaws: readonly RawFinding[];
+	incumbentStageRuns: readonly StageRun[];
+	confidence?: number;
+}
+
+export interface CiSuitesRoundOutcome {
+	verdictInfo: CiSuitesVerdictInfo;
+	panelStageRun: StageRun;
+	trexStageRun: StageRun;
+}
+
+export interface CiSuitesSession {
+	enforcement: EnforcementDecision;
+	/** Builds the uplift prompt prefix for one review/fix spawn; undefined when disabled. */
+	prefixFor: (input: { headSha: string; changedFiles: readonly string[] }) => Promise<string | undefined>;
+	uplift: CiSuitesNote;
+	substrate: CiSuitesNote;
+	runRound: (input: CiSuitesRoundInput) => Promise<CiSuitesRoundOutcome>;
+	verdictInfo: () => CiSuitesVerdictInfo;
+	close: () => Promise<void>;
+}
+
+/** One line of a failure message, at most 200 chars, secrets masked. */
+function shortDetail(error: unknown, secrets: readonly string[]): string {
+	const message = error instanceof Error ? error.message : String(error);
+	return (
+		redactSecrets(message, ...secrets).replace(/\s+/g, " ").trim().slice(0, 200) ||
+		"unknown error"
+	);
+}
+
+function isOn(value: string | undefined): boolean {
+	return value?.trim().toLowerCase() === "on";
+}
+
+interface EnforcementInputs {
+	certificate?: CalibrationCertificate;
+	ledger?: CalibrationRecord[];
+	pilot?: PilotEvidenceRecord;
+	errors: string[];
+}
+
+function readEnvProducerValue(
+	label: string,
+	value: string | undefined,
+	cwd: string,
+	secrets: readonly string[],
+	errors: string[],
+): string | undefined {
+	if (value === undefined || value.trim() === "") return undefined;
+	const trimmed = value.trim();
+	// Inline JSON / JSONL: a value opening with "{" or spanning lines is
+	// content, not a path. Anything else is a path under the checkout.
+	if (trimmed.startsWith("{") || trimmed.includes("\n")) return trimmed;
+	const path = trimmed.startsWith("/") ? trimmed : join(cwd, trimmed);
+	try {
+		return readFileSync(path, "utf8");
+	} catch (error) {
+		errors.push(`${label}: ${shortDetail(error, secrets)}`);
+		return undefined;
+	}
+}
+
+/** Loads the optional enforcement inputs; every failure records a reason and yields undefined. */
+function loadEnforcementInputs(
+	cwd: string,
+	env: Record<string, string | undefined>,
+	secrets: readonly string[],
+): EnforcementInputs {
+	const errors: string[] = [];
+	let certificate: CalibrationCertificate | undefined;
+	const certText = readEnvProducerValue(
+		"MUSE_CALIBRATION_CERTIFICATE",
+		env.MUSE_CALIBRATION_CERTIFICATE,
+		cwd,
+		secrets,
+		errors,
+	);
+	if (certText !== undefined) {
+		try {
+			certificate = JSON.parse(certText) as CalibrationCertificate;
+		} catch (error) {
+			errors.push(`MUSE_CALIBRATION_CERTIFICATE: ${shortDetail(error, secrets)}`);
+		}
+	}
+	let ledger: CalibrationRecord[] | undefined;
+	const ledgerText = readEnvProducerValue(
+		"MUSE_CALIBRATION_LEDGER",
+		env.MUSE_CALIBRATION_LEDGER,
+		cwd,
+		secrets,
+		errors,
+	);
+	if (ledgerText !== undefined) {
+		try {
+			ledger = readLedger(ledgerText);
+		} catch (error) {
+			errors.push(`MUSE_CALIBRATION_LEDGER: ${shortDetail(error, secrets)}`);
+		}
+	}
+	let pilot: PilotEvidenceRecord | undefined;
+	const pilotText = readEnvProducerValue(
+		"MUSE_PILOT_EVIDENCE",
+		env.MUSE_PILOT_EVIDENCE,
+		cwd,
+		secrets,
+		errors,
+	);
+	if (pilotText !== undefined) {
+		try {
+			pilot = JSON.parse(pilotText) as PilotEvidenceRecord;
+		} catch (error) {
+			errors.push(`MUSE_PILOT_EVIDENCE: ${shortDetail(error, secrets)}`);
+		}
+	}
+	return {
+		...(certificate !== undefined ? { certificate } : {}),
+		...(ledger !== undefined ? { ledger } : {}),
+		...(pilot !== undefined ? { pilot } : {}),
+		errors,
+	};
+}
+
+/**
+ * Adversary finding cap that keeps the default adapters' summed token
+ * estimates inside the brief ceiling: the pre-flight degrades to
+ * ember-only when the estimate exceeds it, so the cap is derived from
+ * the remaining budget instead of silently degrading every run.
+ */
+export function adversaryFindingsCap(perPrTokenCeiling: number): number {
+	const others =
+		LENS_TOKEN_ESTIMATES.ember +
+		LENS_TOKEN_ESTIMATES.claude +
+		LENS_TOKEN_ESTIMATES.security +
+		LENS_TOKEN_ESTIMATES["kb-context"];
+	const remaining = Math.max(0, perPrTokenCeiling - others);
+	return Math.max(1, Math.floor(remaining / LENS_TOKEN_ESTIMATES.adversary));
+}
+
+/**
+ * Ember lens adapter that feeds a built KB pack through
+ * `runEmberReview`'s `kb` input - the same call path as the stock
+ * `emberAdapter`, with the pack attached. Exported for tests.
+ */
+export function emberAdapterWithKb(
+	completer: MuseCompleter,
+	kb: EmberKbContext,
+	estimatedTokens = LENS_TOKEN_ESTIMATES.ember,
+): LensAdapter {
+	return {
+		lens: "ember",
+		estimatedTokens,
+		async run(ctx) {
+			const output = await runEmberReview({
+				diff: ctx.diff,
+				headSha: ctx.headSha,
+				repo: ctx.brief.repo,
+				base: ctx.brief.base,
+				completer,
+				kb,
+			});
+			return {
+				stageRuns: [
+					{
+						stage: "ember",
+						status: "ran",
+						detail: `score ${output.score} confidence ${output.confidence} (kb-fed)`,
+					},
+				],
+				raws: output.comments,
+			};
+		},
+	};
+}
+
+/** Default PR diff + base fetch, mirroring the incumbent review's git reads. Fail-open to an empty diff. */
+function fetchPrDiff(input: {
+	run: Run;
+	cwd: string;
+	prNumber: number;
+	headSha: string;
+	timeoutMs: number;
+}): { diff: string; base: string } {
+	let base = "main";
+	try {
+		const view = input.run(
+			["gh", "pr", "view", String(input.prNumber), "--json", "baseRefName", "--jq", ".baseRefName"],
+			{ cwd: input.cwd, timeoutMs: input.timeoutMs },
+		);
+		if (view.exitCode === 0 && view.stdout.trim()) base = view.stdout.trim();
+	} catch {
+		// Base stays "main"; the diff read below fails open the same way.
+	}
+	try {
+		input.run(["git", "fetch", "origin", base], { cwd: input.cwd, timeoutMs: input.timeoutMs });
+	} catch {
+		// A failed fetch surfaces as an empty/failed diff below.
+	}
+	try {
+		const diffRun = input.run(["git", "diff", `origin/${base}...${input.headSha}`], {
+			cwd: input.cwd,
+			timeoutMs: input.timeoutMs,
+		});
+		return { diff: diffRun.exitCode === 0 ? diffRun.stdout : "", base };
+	} catch {
+		return { diff: "", base };
+	}
+}
+
+/**
+ * Creates the per-run five-suite session: loads enforcement inputs,
+ * decides enforcement once, optionally builds a calibration
+ * certificate, resolves the CI uplift prefix, and registers the CI
+ * substrate session. Every step fails open into a recorded note; this
+ * factory never throws.
+ */
+export async function createCiSuitesSession(
+	options: CiSuitesSessionOptions,
+): Promise<CiSuitesSession> {
+	const { cwd, env } = options;
+	const now = options.now ?? Date.now;
+	const run = options.run ?? defaultRun;
+	const seams = options.seams ?? {};
+	const secrets = [
+		...(env.MUSE_PANEL_SECRET ? [env.MUSE_PANEL_SECRET] : []),
+		...(env.SUBSTRATE_TOKEN ? [env.SUBSTRATE_TOKEN] : []),
+		...(env.MUSE_OAUTH_TOKEN ? [env.MUSE_OAUTH_TOKEN] : []),
+	];
+	const runId = `ci-${options.repo}-${options.prNumber}`;
+	const context: CiSessionContext = {
+		repo: options.repo,
+		prNumber: options.prNumber,
+		cwd,
+		env,
+		runId,
+		substrateTokenPresent: Boolean(env.SUBSTRATE_TOKEN?.trim()),
+		...(env.SUBSTRATE_URL?.trim() ? { substrateUrl: env.SUBSTRATE_URL.trim() } : {}),
+	};
+
+	const writeArtifact =
+		seams.writeArtifact ??
+		((name: string, data: unknown): void => {
+			try {
+				const dir = join(cwd, ".muse-review-artifacts");
+				mkdirSync(dir, { recursive: true });
+				writeFileSync(join(dir, name), `${JSON.stringify(data, null, 2)}\n`);
+			} catch {
+				// Artifacts are evidence, never a reason to fail the review.
+			}
+		});
+
+	const loaded = loadEnforcementInputs(cwd, env, secrets);
+	const enforcement = decideEnforcement({
+		...(loaded.certificate !== undefined ? { certificate: loaded.certificate } : {}),
+		...(loaded.ledger !== undefined ? { ledger: loaded.ledger } : {}),
+		...(loaded.pilot !== undefined ? { pilot: loaded.pilot } : {}),
+		now: now(),
+	});
+
+	// Calibration build (opt-in): recorded only, deliberately after the
+	// enforcement decision so a certificate built this run cannot gate it.
+	let certificateBuildDetail: string | undefined;
+	if (isOn(env.MUSE_CALIBRATION_BUILD) && loaded.certificate === undefined) {
+		try {
+			const certificate = (
+				seams.buildCertificate ??
+				(() => buildCalibrationCertificate(runCalibration(), loaded.ledger ?? []))
+			)();
+			writeArtifact("certificate.json", certificate);
+			certificateBuildDetail = "certificate built to .muse-review-artifacts/certificate.json";
+		} catch (error) {
+			certificateBuildDetail = `certificate build failed: ${shortDetail(error, secrets)}`;
+		}
+	}
+
+	// CI uplift prefix: built per review/fix spawn from the head and
+	// changed files of that spawn (`buildCiUpliftPrefix` is pure).
+	// The seam override exists for tests; production uses the lane module.
+	let uplift: CiSuitesNote = isCiUpliftEnabled(env)
+		? { status: "ready", detail: "ci-uplift enabled; prefix built per spawn" }
+		: { status: "off", detail: "ULTRATHINK_CI_UPLIFT off" };
+	const prefixFor = async (input: {
+		headSha: string;
+		changedFiles: readonly string[];
+	}): Promise<string | undefined> => {
+		if (!isCiUpliftEnabled(env)) return undefined;
+		try {
+			const prefix: unknown = seams.upliftPrefix
+				? await seams.upliftPrefix({
+						...context,
+						headSha: input.headSha,
+						changedFiles: input.changedFiles,
+					})
+				: buildCiUpliftPrefix({
+						repo: options.repo,
+						prNumber: options.prNumber,
+						headSha: input.headSha,
+						changedFiles: input.changedFiles,
+					});
+			if (typeof prefix === "string" && prefix.trim()) {
+				uplift = { status: "ready", detail: "prefix from ci-uplift" };
+				return prefix;
+			}
+			uplift = { status: "unavailable", detail: "ci-uplift returned no prefix" };
+			return undefined;
+		} catch (error) {
+			uplift = { status: "unavailable", detail: shortDetail(error, secrets) };
+			return undefined;
+		}
+	};
+
+	// Substrate CI session: register at run start, close at finish.
+	// The lane module is fail-open itself (no SUBSTRATE_URL configured
+	// resolves `{ registered: false }`, contacting nothing).
+	const substrateInput: RegisterCiSessionInput = {
+		repo: options.repo,
+		prNumber: options.prNumber,
+		headSha: options.headSha ?? "",
+		runId,
+		env,
+		now: now(),
+	};
+	let substrate: CiSuitesNote = {
+		status: "unavailable",
+		detail: "ci-substrate session not registered",
+	};
+	let substrateSession: unknown;
+	try {
+		if (seams.registerCiSession) {
+			substrateSession = await seams.registerCiSession(context);
+			substrate =
+				substrateSession === undefined
+					? { status: "unavailable", detail: "ci-substrate registered no session" }
+					: { status: "registered", detail: "ci session registered with substrate" };
+		} else {
+			const result = await registerSubstrateSession(substrateInput);
+			substrate = result.registered
+				? { status: "registered", detail: "ci session registered with substrate" }
+				: {
+						status: "unavailable",
+						detail: result.reason ?? "ci-substrate did not register",
+					};
+		}
+	} catch (error) {
+		substrate = { status: "unavailable", detail: shortDetail(error, secrets) };
+	}
+
+	let closed = false;
+	const close = async (): Promise<void> => {
+		if (closed) return;
+		closed = true;
+		try {
+			if (seams.closeCiSession) {
+				await seams.closeCiSession(substrateSession, context);
+			} else {
+				await closeSubstrateSession(substrateInput);
+			}
+		} catch {
+			// Closing a session must never fail the review outcome.
+		}
+	};
+
+	const enforcementInfo: CiSuitesVerdictInfo["enforcement"] = {
+		stages: enforcement.stages.map((stage) => ({
+			stage: stage.stage,
+			mode: stage.mode,
+			reasons: stage.reasons.map((reason) => reason.code),
+		})),
+		...(loaded.errors.length > 0 ? { loadErrors: loaded.errors } : {}),
+	};
+
+	const calibrationFor = (confidence: number | undefined): CiSuitesNote => {
+		if (loaded.ledger === undefined) {
+			return {
+				status: "skipped",
+				detail:
+					certificateBuildDetail ??
+					"no calibration ledger (MUSE_CALIBRATION_LEDGER unset); confidence stays advisory",
+			};
+		}
+		if (typeof confidence !== "number" || !Number.isFinite(confidence)) {
+			return {
+				status: "advisory",
+				detail: "reviewer reported no confidence; calibration gate not applicable",
+			};
+		}
+		try {
+			const gate = evaluateConfidenceGate(loaded.ledger, confidence);
+			return {
+				status: gate.blocks ? "blocking-recorded" : "advisory",
+				detail: `${redactSecrets(gate.advisory, ...secrets).replace(/\s+/g, " ").trim().slice(0, 200)} (recorded only; does not block in shadow wiring)`,
+			};
+		} catch (error) {
+			return { status: "advisory", detail: shortDetail(error, secrets) };
+		}
+	};
+
+	let lastInfo: CiSuitesVerdictInfo | undefined;
+
+	const runRound = async (input: CiSuitesRoundInput): Promise<CiSuitesRoundOutcome> => {
+		const tier = tierForPaths([...input.changedFiles]);
+		const calibration = calibrationFor(input.confidence);
+
+		// ---- Panel (shadow) ----
+		let panel: CiSuitesVerdictInfo["panel"] = {
+			status: "skipped",
+			detail: "secret-missing: MUSE_PANEL_SECRET absent or shorter than 16 chars",
+		};
+		let kbFed = false;
+		let kbReason: string | undefined;
+		const secret = env.MUSE_PANEL_SECRET ?? "";
+		if (secret.length >= 16) {
+			try {
+				if (!shouldEngagePanel({ tier }, parseEngagementConfig({ mode: "always" }))) {
+					panel = { status: "skipped", detail: "not-engaged by panel threshold" };
+					kbReason = "panel not engaged";
+				} else {
+					const fetched = seams.fetchDiff
+						? await seams.fetchDiff({ headSha: input.headSha })
+						: fetchPrDiff({
+								run,
+								cwd,
+								prNumber: options.prNumber,
+								headSha: input.headSha,
+								timeoutMs: options.timeoutMs,
+							});
+					if (!fetched.diff) {
+						panel = { status: "skipped", detail: "diff-unavailable" };
+						kbReason = "no diff to build a KB pack from";
+					} else {
+						let brief: PanelBrief | undefined;
+						try {
+							brief = parsePanelBrief({
+								repo: options.repo,
+								pr: options.prNumber,
+								headSha: input.headSha,
+								base: fetched.base,
+								tier,
+								lenses: [...PANEL_LENSES],
+								perPrTokenCeiling: DEFAULT_PANEL_TOKEN_CEILING,
+								runId: `ci-${options.repo}-${options.prNumber}-${input.headSha.slice(0, 12)}`,
+							});
+						} catch (error) {
+							panel = {
+								status: "skipped",
+								detail: `brief-invalid: ${shortDetail(error, secrets)}`,
+							};
+							kbReason = "panel brief invalid";
+						}
+						if (brief) {
+							// KB feeding (opt-in): build the pack for this diff and
+							// attach it to the default ember lens only. Injected
+							// adapters own their prompts, so feeding is reported
+							// honestly as not fed on that path.
+							let kbContext: EmberKbContext | undefined;
+							if (!isOn(env.MUSE_KB_FEED)) {
+								kbReason = "MUSE_KB_FEED off";
+							} else if (seams.panelAdapters) {
+								kbReason = "panel adapters injected; KB feed applies to the default ember adapter";
+							} else {
+								try {
+									const built = await (
+										seams.kbBuilder ?? ((diff: string) => buildKbPack(diff, { cwd, env }))
+									)(fetched.diff);
+									if (built.pack) {
+										kbContext = built.pack;
+										kbFed = true;
+									} else {
+										kbReason = built.cause
+											? redactSecrets(built.cause.detail, ...secrets)
+													.replace(/\s+/g, " ")
+													.trim()
+													.slice(0, 200)
+											: "KB pack unavailable";
+									}
+								} catch (error) {
+									kbReason = shortDetail(error, secrets);
+								}
+							}
+
+							const completer: MuseCompleter =
+								seams.completer ??
+								createMuseCompleter({
+									model: MUSE_REVIEW_MODEL,
+									reasoningEffort: "max",
+									cwd,
+									timeoutMs: options.timeoutMs,
+									env,
+								});
+							const adapters: readonly LensAdapter[] =
+								seams.panelAdapters ??
+								[
+									kbContext
+										? emberAdapterWithKb(completer, kbContext)
+										: emberAdapter(completer),
+									claudeAdapter({ run }),
+									securityAdapter({ run, env, stages: options.stages }),
+									kbAdapter(),
+									adversaryAdapter(
+										completer,
+										LENS_TOKEN_ESTIMATES.adversary,
+										adversaryFindingsCap(DEFAULT_PANEL_TOKEN_CEILING),
+									),
+								];
+							const incumbent: IncumbentRunner = async () => ({
+								stageRuns: [...input.incumbentStageRuns],
+								raws: [...input.incumbentRaws],
+							});
+							const report = await runShadow(brief, adapters, incumbent, fetched.diff, [
+								...input.changedFiles,
+							], {
+								secret,
+								round: input.round,
+								enforcement,
+								cwd,
+								timeoutMs: options.timeoutMs,
+								env,
+								stages: options.stages,
+								now: now(),
+							});
+							writeArtifact(`shadow-${input.round}.json`, report);
+							const toggledOff =
+								report.verdict.stageRuns.length === 1 &&
+								report.verdict.stageRuns[0]?.stage === "panel" &&
+								report.verdict.stageRuns[0]?.status !== "ran";
+							if (toggledOff) {
+								const stageRun = report.verdict.stageRuns[0];
+								panel = {
+									status: "skipped",
+									detail: stageRun?.detail ?? "panel toggle off",
+									stageRuns: report.verdict.stageRuns,
+								};
+							} else {
+								panel = {
+									status: "ran",
+									detail: `shadow complete=${report.verdict.panelComplete} gate-eligible=${report.verdict.gateEligible}`,
+									score: report.verdict.score.score,
+									panelComplete: report.verdict.panelComplete,
+									gateEligible: report.verdict.gateEligible,
+									stageRuns: report.verdict.stageRuns,
+								};
+							}
+						}
+					}
+				}
+			} catch (error) {
+				panel = { status: "failed", detail: shortDetail(error, secrets) };
+			}
+		} else {
+			kbReason = "panel skipped (secret-missing)";
+		}
+
+		// ---- TREX (shadow) ----
+		let trex: CiSuitesVerdictInfo["trex"] = { status: "skipped", detail: "no plan" };
+		try {
+			const loadedPlan = loadRepoRunPlan(cwd);
+			if (!loadedPlan.plan) {
+				trex = { status: "skipped", detail: loadedPlan.reason };
+			} else {
+				const plan = loadedPlan.plan;
+				const cls = prClassForTier(tier);
+				const resolution = resolveStageToggle("trex", { stages: options.stages, env });
+				if (!resolution.enabled) {
+					const stageRun = stageRunForResolution(resolution);
+					trex = {
+						status: "skipped",
+						detail: stageRun?.detail ?? "trex toggle off",
+					};
+				} else if (plan.rehearsalRequired && dryRun(plan, cls).steps.length === 0) {
+					trex = { status: "skipped", detail: "rehearsal-failed: plan lists no steps" };
+				} else {
+					const hostResolution = await resolveTrexHost(env, {
+						...(seams.sandboxHost ? { sandboxHost: seams.sandboxHost } : {}),
+						...(seams.realmTransport ? { realmTransport: seams.realmTransport } : {}),
+						...(seams.realmClientForWorkdir
+							? { realmClientForWorkdir: seams.realmClientForWorkdir }
+							: {}),
+					});
+					if (!hostResolution.host) {
+						trex = { status: "skipped", detail: hostResolution.reason };
+					} else {
+						let ladderLevel: string | undefined;
+						try {
+							const ladder = createLadder({
+								host: hostResolution.host,
+								runId: `ci-${options.repo}-${options.prNumber}-trex-r${input.round}`,
+							});
+							ladderLevel = ladder.level();
+						} catch (error) {
+							trex = {
+								status: "failed",
+								detail: `ladder-error: ${shortDetail(error, secrets)}`,
+							};
+						}
+						if (ladderLevel === undefined && trex.status === "failed") {
+							// Ladder refused the host shape; TREX stays skipped, never fatal.
+						} else if (ladderLevel === "static-only") {
+							trex = { status: "skipped", detail: "ladder-static-only" };
+						} else {
+							const report = await runRepro(plan, hostResolution.host, cwd, {
+								cls,
+								stages: options.stages,
+								env,
+								timeoutMs: options.timeoutMs,
+								artifactChecker: fsArtifactChecker,
+							});
+							const evidence = evidenceComments(report);
+							writeArtifact(`trex-${input.round}.json`, { report, evidence });
+							try {
+								await hostResolution.drain?.();
+							} catch {
+								// Teardown drain is best-effort evidence hygiene.
+							}
+							if (report.stageRun) {
+								trex = {
+									status: report.stageRun.status === "ran" ? "ran" : report.stageRun.status,
+									detail: report.stageRun.detail ?? "trex stage did not run",
+									reproduced: report.reproduced,
+									evidence: evidence.map((entry) => entry.body),
+								};
+							} else {
+								trex = {
+									status: "ran",
+									detail: `${report.steps.length} step(s) reproduced=${report.reproduced} ladder=${ladderLevel ?? "full"}`,
+									reproduced: report.reproduced,
+									evidence: evidence.map((entry) => entry.body),
+								};
+							}
+						}
+					}
+				}
+			}
+		} catch (error) {
+			trex = { status: "failed", detail: shortDetail(error, secrets) };
+		}
+
+		const verdictInfo: CiSuitesVerdictInfo = {
+			panel,
+			trex,
+			enforcement: enforcementInfo,
+			calibration,
+			kbFed,
+			...(kbReason ? { kbReason } : {}),
+			uplift,
+			substrate,
+		};
+		lastInfo = verdictInfo;
+		return {
+			verdictInfo,
+			panelStageRun: {
+				stage: "panel",
+				status: panel.status,
+				detail: panel.detail,
+			},
+			trexStageRun: {
+				stage: "trex",
+				status: trex.status,
+				detail: trex.detail,
+			},
+		};
+	};
+
+	return {
+		enforcement,
+		prefixFor,
+		uplift,
+		substrate,
+		runRound,
+		verdictInfo: (): CiSuitesVerdictInfo =>
+			lastInfo ?? {
+				panel: { status: "skipped", detail: "no completed round" },
+				trex: { status: "skipped", detail: "no completed round" },
+				enforcement: enforcementInfo,
+				calibration: calibrationFor(undefined),
+				kbFed: false,
+				kbReason: "no completed round",
+				uplift,
+				substrate,
+			},
+		close,
+	};
+}

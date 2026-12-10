@@ -60,6 +60,7 @@ import {
 	type MuseFixLoopOutcome,
 } from "./muse-fix-loop.ts";
 import { MUSE_REVIEW_TIMEOUT_MS, reviewWithMuse } from "./muse-review.ts";
+import { createCiSuitesSession, type CiSuitesSeams, type CiSuitesSession, type CiSuitesVerdictInfo } from "./ci-suites.ts";
 import {
 	anyHierarchyLegCredentialed,
 	createHierarchySession,
@@ -135,6 +136,12 @@ export interface MuseCiInput {
 	securityStages?: typeof runSecurityStages;
 	/** Env for the security stages' off-switches; defaults to process.env. */
 	env?: Record<string, string | undefined>;
+	/**
+	 * Seams for the five-suite shadow wiring (panel/TREX/enforcement/
+	 * calibration/KB feed); defaults are the real modules. Advisory
+	 * only: no seam here can gate or alter the merge decision.
+	 */
+	ciSuites?: CiSuitesSeams;
 	/** Arms GitHub auto-merge for the PR; the default shells out to `gh pr merge --auto`. */
 	armAutoMerge?: (input: {
 		prNumber: number;
@@ -301,10 +308,19 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// across this run's rounds, unless ULTRATHINK_REVIEW_HIERARCHY=off pins
 	// the single Muse reviewer exactly as before.
 	const hierarchySession = createHierarchySession();
+	// Five-suite session (assigned below, after the PR status read and
+	// before the first review): the review closure forwards its
+	// per-spawn uplift prefix when ULTRATHINK_CI_UPLIFT is on. Absent
+	// prefix = no behaviour change.
+	let ciSuites: CiSuitesSession;
 	const review =
 		input.review ??
-		((headSha: string) =>
-			hierarchyEnabled(process.env)
+		(async (headSha: string) => {
+			const promptPrefix = await ciSuites.prefixFor({ headSha, changedFiles: getPrFiles() });
+			const upliftExtra: { promptPrefix?: string } = promptPrefix
+				? { promptPrefix }
+				: {};
+			return hierarchyEnabled(process.env)
 				? reviewWithHierarchy({
 						run,
 						cwd: input.cwd,
@@ -316,6 +332,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						openrouterModel: config.openrouterModel,
 						session: hierarchySession,
 						now,
+						...upliftExtra,
 					})
 				: reviewWithMuse({
 						run,
@@ -325,7 +342,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						headSha,
 						timeoutMs,
 						now,
-					}));
+						...upliftExtra,
+					});
+		});
 
 	const status = github.prStatus(input.prNumber);
 	if (!status) {
@@ -342,6 +361,22 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// own CI - never to this head's green (substrate #296).
 	const startHead = head;
 	const rounds: ReviewResult[] = [];
+	// Five-suite shadow wiring (panel/TREX/enforcement/calibration/KB
+	// feed + uplift/substrate seams): created once per run, fail-open
+	// throughout. Its per-round outcome is recorded on the verdict;
+	// it never gates, blocks, or throws into this driver.
+	ciSuites = await createCiSuitesSession({
+		cwd: input.cwd,
+		repo: input.repo,
+		prNumber: input.prNumber,
+		env: input.env ?? process.env,
+		headSha: head,
+		stages: config.stages,
+		timeoutMs,
+		now,
+		run,
+		seams: input.ciSuites,
+	});
 	// Findings ledger (Greptile-Parity Phase 2): seeded from the ledger the
 	// previous run embedded in the verdict comment, so finding ids stay
 	// stable across runs of this PR. Fail-open like the workflow-file
@@ -380,15 +415,50 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				timeoutMs,
 			}));
 	const kbPack = readKbPack();
+	// The PR's file list, memoised: the workflow-files pre-check and the KB
+	// context request both read it, and the set does not change under the
+	// fix loop's own pushes often enough to justify a second listing.
+	// Fail-open: a listing failure returns no files, and both consumers
+	// degrade exactly as they did before (no pre-check, no KB request).
+	let prFilesCache: string[] | undefined;
+	const getPrFiles = (): string[] => {
+		if (prFilesCache !== undefined) return prFilesCache;
+		try {
+			const listed = run(
+				[
+					"gh",
+					"api",
+					`repos/${input.repo}/pulls/${input.prNumber}/files`,
+					"--paginate",
+					"--jq",
+					".[].filename",
+				],
+				{ cwd: input.cwd, timeoutMs },
+			);
+			prFilesCache =
+				listed.exitCode !== 0
+					? []
+					: listed.stdout
+							.split("\n")
+							.map((line) => line.trim())
+							.filter((line) => line.length > 0);
+		} catch {
+			prFilesCache = [];
+		}
+		return prFilesCache;
+	};
 	// The most recent round's security-stage run records, for the verdict's
 	// stage line (Greptile-Parity Phase 4). Empty until a round reconciles.
 	let lastStageRuns: StageRun[] = [];
+	// The most recent round's five-suite record, for the verdict's
+	// shadow section. Empty until a round reconciles.
+	let lastCiSuitesInfo: CiSuitesVerdictInfo | undefined;
 	// Folds one completed round into the ledger: assigns finding ids, stamps
 	// them back onto the round's comments (the fix loop binds to the ids),
 	// and computes the round's driver score from the ledger's open findings.
 	// The driver score is recorded on the round and rendered on the verdict
 	// as the shadow score; no gate path reads it (Phase 7 owns the flip).
-	const reconcile = (result: ReviewResult, round: number): void => {
+	const reconcile = async (result: ReviewResult, round: number): Promise<void> => {
 		if (result.status !== "completed") return;
 		const raws: RawFinding[] = result.comments.map((comment) => ({
 			body: comment.body,
@@ -415,6 +485,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			kbPackPresent: kbPack !== undefined,
 		});
 		raws.push(...security.raws);
+		// Incumbent + security raws, captured for the panel shadow's
+		// incumbent runner (the panel compares against this round's own
+		// reconcile inputs; it never re-runs them).
+		const shadowRaws: RawFinding[] = [...raws];
 		lastStageRuns = security.stageRuns;
 		const { raised } = reconcileRound(ledger, raws, {
 			round,
@@ -454,6 +528,24 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			{ stage: "incumbent", status: "ran" },
 			...security.stageRuns,
 		]);
+		// Five-suite shadow wiring: panel/TREX/enforcement/calibration/
+		// KB feed for this round, recorded on the verdict only. The
+		// session records its own failures as skipped/failed stages;
+		// this catch is the last-resort guard so advisory wiring can
+		// never break the round it shadows.
+		try {
+			const suites = await ciSuites.runRound({
+				round,
+				headSha: result.headSha ?? head,
+				changedFiles: getPrFiles(),
+				incumbentRaws: shadowRaws,
+				incumbentStageRuns: [{ stage: "incumbent", status: "ran" }, ...security.stageRuns],
+				confidence: result.confidence,
+			});
+			lastCiSuitesInfo = suites.verdictInfo;
+		} catch {
+			// Recorded inside the session where possible; never fatal here.
+		}
 	};
 	let stopNote: string | undefined;
 	// The Session Lane escalation this run marks on its verdict check, when an
@@ -465,40 +557,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	let kbRequestedParts: string[] = [];
 	const initial = await review(head);
 	rounds.push(initial);
-	reconcile(initial, 1);
+	await reconcile(initial, 1);
 
-	// The PR's file list, memoised: the workflow-files pre-check and the KB
-	// context request both read it, and the set does not change under the
-	// fix loop's own pushes often enough to justify a second listing.
-	// Fail-open: a listing failure returns no files, and both consumers
-	// degrade exactly as they did before (no pre-check, no KB request).
-	let prFilesCache: string[] | undefined;
-	const getPrFiles = (): string[] => {
-		if (prFilesCache !== undefined) return prFilesCache;
-		try {
-			const listed = run(
-				[
-					"gh",
-					"api",
-					`repos/${input.repo}/pulls/${input.prNumber}/files`,
-					"--paginate",
-					"--jq",
-					".[].filename",
-				],
-				{ cwd: input.cwd, timeoutMs },
-			);
-			prFilesCache =
-				listed.exitCode !== 0
-					? []
-					: listed.stdout
-							.split("\n")
-							.map((line) => line.trim())
-							.filter((line) => line.length > 0);
-		} catch {
-			prFilesCache = [];
-		}
-		return prFilesCache;
-	};
 
 	// Terminal publication + merge hand-off for the loop's (or the single
 	// review's) final round. Defined once so every path publishes exactly once.
@@ -693,6 +753,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					ledger,
 					...(driverScore ? { driverScore } : {}),
 					...(lastStageRuns.length > 0 ? { stages: lastStageRuns } : {}),
+					...(lastCiSuitesInfo ? { ciSuites: lastCiSuitesInfo } : {}),
 					kb: {
 						requestedParts: kbRequestedParts,
 						...(kbPack ? { pack: kbPack } : {}),
@@ -703,6 +764,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				console.error(`muse-ci: could not post the verdict comment: ${verdict.error}`);
 			}
 		}
+		// Substrate session close (fail-open inside the session): the
+		// terminal publication above is this run's last word.
+		await ciSuites.close();
 		return outcome;
 	};
 
@@ -750,6 +814,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		return finish(initial);
 	}
 	if (!input.headRef) {
+		await ciSuites.close();
 		return {
 			status: "failed",
 			headSha: head,
@@ -782,10 +847,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		review: async (headSha) => {
 			const result = await review(headSha);
 			rounds.push(result);
-			reconcile(result, rounds.length);
+			await reconcile(result, rounds.length);
 			return result;
 		},
 		fix: async (findings, headSha, round) => {
+			const promptPrefix = await ciSuites.prefixFor({ headSha, changedFiles: getPrFiles() });
 			const fixed = await fixMuseFindings({
 				run,
 				cwd: input.cwd,
@@ -794,6 +860,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				round,
 				timeoutMs,
 				...(input.bot ? { author: input.bot.author } : {}),
+				...(promptPrefix ? { promptPrefix } : {}),
 			});
 			if (!fixed.ok || !fixed.committed) return fixed;
 			if (input.bot) {

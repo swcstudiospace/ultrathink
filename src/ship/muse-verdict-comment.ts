@@ -20,6 +20,7 @@ import {
 } from "./findings.ts";
 import type { KbVerdictInfo } from "./kb-context.ts";
 import { defaultRun } from "./run.ts";
+import type { CiSuitesVerdictInfo } from "./ci-suites.ts";
 import { GREPTILE_MAX_SCORE, type ReviewComment, type ReviewResult, type Run } from "./types.ts";
 
 /** Stable marker keying the one verdict comment per PR. */
@@ -146,6 +147,68 @@ function driverScoreLine(driverScore: DriverScore): string {
 }
 
 /**
+ * The five-suite wiring lines (shadow/advisory): panel, TREX,
+ * enforcement, calibration, KB feed, plus uplift/substrate notes when
+ * they were attempted. Additive section - present only when the
+ * driver passes `ciSuites`; legacy paths render no such lines. Every
+ * interpolated value is token-sanitised; TREX evidence bodies are the
+ * escaped `evidenceComments` output, capped per body.
+ */
+function ciSuitesLines(info: CiSuitesVerdictInfo): string[] {
+	const lines: string[] = [];
+	const panelScore =
+		info.panel.score === undefined
+			? ""
+			: ` score ${info.panel.score}/${GREPTILE_MAX_SCORE} complete=${info.panel.panelComplete === true ? "yes" : "no"} gate-eligible=${info.panel.gateEligible === true ? "yes" : "no"};`;
+	lines.push(
+		`**Panel (shadow):** ${info.panel.status}${panelScore} ${kbToken(info.panel.detail)}.`,
+	);
+	const trexReproduced =
+		info.trex.reproduced === undefined ? "" : ` reproduced=${info.trex.reproduced ? "yes" : "no"};`;
+	lines.push(
+		`**TREX (shadow):** ${info.trex.status}${trexReproduced} ${kbToken(info.trex.detail)}.`,
+	);
+	if (info.trex.evidence && info.trex.evidence.length > 0) {
+		lines.push("", "**TREX evidence (shadow):**");
+		for (const body of info.trex.evidence.slice(0, 3)) {
+			lines.push(body.replace(/\s+/g, " ").trim().slice(0, 500));
+		}
+		if (info.trex.evidence.length > 3) {
+			lines.push(`… and ${info.trex.evidence.length - 3} more (full text in .muse-review-artifacts/)`);
+		}
+	}
+	const enforcementStages = info.enforcement.stages
+		.map((stage) => `${kbToken(stage.stage)} ${kbToken(stage.mode)}`)
+		.join(", ");
+	lines.push(`**Enforcement:** ${enforcementStages} (advisory unless a stage reads enforcing).`);
+	if (info.enforcement.loadErrors && info.enforcement.loadErrors.length > 0) {
+		lines.push(
+			`**Enforcement inputs:** ${info.enforcement.loadErrors.map(kbToken).join("; ")}.`,
+		);
+	}
+	lines.push(
+		`**Calibration (shadow):** ${kbToken(info.calibration.status)} - ${kbToken(info.calibration.detail)}.`,
+		kbFeedLine(info),
+	);
+	if (info.uplift.status !== "off") {
+		lines.push(`**CI uplift:** ${kbToken(info.uplift.status)} - ${kbToken(info.uplift.detail)}.`);
+	}
+	if (info.substrate.status !== "off") {
+		lines.push(
+			`**Substrate session:** ${kbToken(info.substrate.status)} - ${kbToken(info.substrate.detail)}.`,
+		);
+	}
+	return lines;
+}
+
+/** The KB-feed line: fed to the panel ember lens, or not fed with its reason. */
+function kbFeedLine(info: CiSuitesVerdictInfo): string {
+	return info.kbFed
+		? "**KB feed:** fed to the panel ember lens."
+		: `**KB feed:** not fed (${kbToken(info.kbReason ?? "unavailable")}).`;
+}
+
+/**
  * Builds the verdict comment body from the review rounds and the terminal
  * outcome. Without a ledger (the legacy path), findings raised in earlier
  * rounds and absent from the final round count as addressed, and the final
@@ -183,6 +246,12 @@ export function buildVerdictComment(input: {
 	 * completed): the verdict then carries no stage line at all.
 	 */
 	stages?: readonly StageRun[];
+	/**
+	 * Five-suite wiring record for this run (panel/TREX/enforcement/
+	 * calibration/KB feed, shadow/advisory). Absent on legacy paths:
+	 * the verdict then carries no five-suite section at all.
+	 */
+	ciSuites?: CiSuitesVerdictInfo;
 }): string {
 	const rounds = input.rounds;
 	const last = rounds.at(-1);
@@ -217,6 +286,7 @@ export function buildVerdictComment(input: {
 	if (input.stages && input.stages.length > 0)
 		lines.push("", securityStagesLine(input.stages, ledger));
 	if (input.kb) lines.push("", kbContextLine(input.kb));
+	if (input.ciSuites) lines.push("", ...ciSuitesLines(input.ciSuites));
 	if (ledger) {
 		if (openFindings.length > 0) {
 			lines.push("", "Outstanding findings:");
