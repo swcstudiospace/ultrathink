@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * Swarm TREX sandbox host contract (Greptile-Parity Phase 6, SPE-46306).
+ *
+ * The host-agnostic lifecycle every TREX sandbox honours: bounded slots,
+ * explicit yield, and no preemption. A holder can only ever affect its
+ * own handle; `killAll` is the separate, explicit kill switch (SPE-46309)
+ * and never part of normal lifecycle. Expiry is clock-injected (the
+ * `src/swarm/lease.ts` pattern), so every path is deterministic in tests.
+ *
+ * The Realm sandbox adapter implements this interface when the sibling
+ * Realm programme delivers it; until then the echo host stands in for
+ * tests and rehearsal. Nothing here invents the Realm API.
+ */
+export interface SandboxLimits {
+	/** Maximum concurrent holders. */
+	slots: number;
+	/** Default handle lease in ms. */
+	leaseMs: number;
+}
+
+export interface SandboxHandle {
+	slot: number;
+	/** Opaque holder token; presented on every operation. */
+	token: string;
+	workdir: string;
+	issuedAt: number;
+	expiresAt: number;
+}
+
+export interface SandboxRunResult {
+	exitCode: number | null;
+	stdout: string;
+	stderr: string;
+	timedOut: boolean;
+}
+
+export type SandboxErrorKind =
+	| "no-slots"
+	| "unknown-handle"
+	| "expired"
+	| "bad-command"
+	| "bad-limits";
+
+export class SandboxError extends Error {
+	readonly retryAfterMs?: number;
+	constructor(
+		readonly kind: SandboxErrorKind,
+		detail: string,
+		retryAfterMs?: number,
+	) {
+		super(`sandbox ${kind}: ${detail}`);
+		this.retryAfterMs = retryAfterMs;
+	}
+}
+
+/** Minimal clock: epoch milliseconds, evaluated per call. */
+export type SandboxClock = () => number;
+
+export interface AcquireOptions {
+	leaseMs?: number;
+	now?: number | SandboxClock;
+}
+
+export interface RunOptions {
+	timeoutMs: number;
+	maxBytes?: number;
+	now?: number | SandboxClock;
+}
+
+/** The host contract. Implementations never preempt another holder's handle. */
+export interface SandboxHost {
+	readonly limits: SandboxLimits;
+	acquire(workdir: string, options?: AcquireOptions): SandboxHandle;
+	heartbeat(
+		handle: SandboxHandle,
+		options?: { leaseMs?: number; now?: number | SandboxClock },
+	): SandboxHandle;
+	yield(handle: SandboxHandle): void;
+	run(
+		handle: SandboxHandle,
+		cmd: readonly string[],
+		options: RunOptions,
+	): Promise<SandboxRunResult>;
+	kill(handle: SandboxHandle): void;
+	/** Explicit kill switch: terminates every live handle. Never implicit. */
+	killAll(): number;
+	/** Live handle count, for caps and ladders. */
+	liveHandles(): number;
+}
+
+function resolveNow(now: number | SandboxClock | undefined): number {
+	if (typeof now === "function") return now();
+	return now ?? Date.now();
+}
+
+function checkedLease(leaseMs: number | undefined, fallback: number): number {
+	const resolved = leaseMs ?? fallback;
+	if (!Number.isFinite(resolved) || resolved <= 0) {
+		throw new SandboxError("bad-limits", "expected a finite leaseMs > 0");
+	}
+	return resolved;
+}
+
+export interface EchoHostOptions {
+	limits?: Partial<SandboxLimits>;
+	/** Scripted responder; defaults to a clean empty run. */
+	onRun?: (cmd: readonly string[]) => SandboxRunResult | Promise<SandboxRunResult>;
+}
+
+interface LiveHandle extends SandboxHandle {
+	killed: boolean;
+}
+
+/**
+ * In-memory host for tests and rehearsal. Enforces slots, leases, and
+ * no-preemption exactly like a real host; runs nothing, responds from
+ * the scripted responder.
+ */
+export function createEchoSandboxHost(options: EchoHostOptions = {}): SandboxHost {
+	const limits: SandboxLimits = {
+		slots: options.limits?.slots ?? 2,
+		leaseMs: options.limits?.leaseMs ?? 60_000,
+	};
+	if (!Number.isInteger(limits.slots) || limits.slots <= 0) {
+		throw new SandboxError("bad-limits", "expected a positive integer slot count");
+	}
+	checkedLease(limits.leaseMs, 1);
+	const live = new Map<number, LiveHandle>();
+	const onRun = options.onRun ?? (() => ({ exitCode: 0, stdout: "", stderr: "", timedOut: false }));
+	let tokenCounter = 0;
+
+	function liveValid(handle: SandboxHandle, now: number): LiveHandle {
+		const record = live.get(handle.slot);
+		if (!record || record.token !== handle.token || record.killed) {
+			throw new SandboxError("unknown-handle", "no live handle for this slot and token");
+		}
+		if (now >= record.expiresAt) {
+			live.delete(handle.slot);
+			throw new SandboxError("expired", "handle lease has expired");
+		}
+		return record;
+	}
+
+	function sweep(now: number): void {
+		for (const [slot, record] of live) {
+			if (now >= record.expiresAt) live.delete(slot);
+		}
+	}
+
+	return {
+		limits,
+		acquire(workdir: string, acquireOptions: AcquireOptions = {}): SandboxHandle {
+			if (typeof workdir !== "string" || workdir.length === 0) {
+				throw new SandboxError("bad-limits", "expected a non-empty workdir");
+			}
+			const now = resolveNow(acquireOptions.now);
+			sweep(now);
+			const free = Array.from({ length: limits.slots }, (_, slot) => slot).find(
+				(slot) => !live.has(slot),
+			);
+			if (free === undefined) {
+				const earliest = Math.min(...[...live.values()].map((record) => record.expiresAt));
+				throw new SandboxError(
+					"no-slots",
+					"all sandbox slots are held",
+					Math.max(earliest - now, 0),
+				);
+			}
+			const leaseMs = checkedLease(acquireOptions.leaseMs, limits.leaseMs);
+			tokenCounter += 1;
+			const handle: LiveHandle = {
+				slot: free,
+				token: `echo-${tokenCounter}`,
+				workdir,
+				issuedAt: now,
+				expiresAt: now + leaseMs,
+				killed: false,
+			};
+			live.set(free, handle);
+			const { killed: _killed, ...publicHandle } = handle;
+			return publicHandle;
+		},
+		heartbeat(handle: SandboxHandle, heartbeatOptions = {}): SandboxHandle {
+			const now = resolveNow(heartbeatOptions.now);
+			const record = liveValid(handle, now);
+			const leaseMs = checkedLease(heartbeatOptions.leaseMs, record.expiresAt - record.issuedAt);
+			record.expiresAt = now + leaseMs;
+			record.issuedAt = now;
+			const { killed: _killed, ...publicHandle } = { ...record };
+			return publicHandle;
+		},
+		yield(handle: SandboxHandle): void {
+			const record = live.get(handle.slot);
+			if (!record || record.token !== handle.token) return;
+			live.delete(handle.slot);
+		},
+		async run(
+			handle: SandboxHandle,
+			cmd: readonly string[],
+			runOptions: RunOptions,
+		): Promise<SandboxRunResult> {
+			if (!Array.isArray(cmd) || cmd.length === 0 || cmd.some((part) => typeof part !== "string")) {
+				throw new SandboxError("bad-command", "expected a non-empty string command");
+			}
+			if (!Number.isFinite(runOptions.timeoutMs) || runOptions.timeoutMs <= 0) {
+				throw new SandboxError("bad-command", "expected a finite timeoutMs > 0");
+			}
+			liveValid(handle, resolveNow(runOptions.now));
+			return onRun(cmd);
+		},
+		kill(handle: SandboxHandle): void {
+			const record = live.get(handle.slot);
+			if (!record || record.token !== handle.token) return;
+			record.killed = true;
+			live.delete(handle.slot);
+		},
+		killAll(): number {
+			const count = live.size;
+			live.clear();
+			return count;
+		},
+		liveHandles(): number {
+			return live.size;
+		},
+	};
+}
