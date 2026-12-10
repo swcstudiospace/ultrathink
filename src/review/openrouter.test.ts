@@ -191,7 +191,7 @@ describe("completerForReviewSelection + muse argv (session means no pin)", () =>
 		globalThis.fetch = (async () =>
 			new Response(JSON.stringify({ choices: [{ message: { content: "or-ok" } }] }), {
 				status: 200,
-			})) as typeof fetch;
+			})) as unknown as typeof fetch;
 		const completer = completerForReviewSelection(
 			{ provider: "openrouter", model: OPENROUTER_REVIEW_MODEL },
 			{ env: { ULTRATHINK_OPENROUTER_KEY: KEY } },
