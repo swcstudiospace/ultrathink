@@ -36,7 +36,7 @@
       "branch": "main",
       "language": "TypeScript",
       "tier": "product",
-      "description": "Katalyst — React framework (EMP/Rspack + TanStack + Rstack, Deno runtime, napi-rs multithreading)",
+      "description": "Katalyst - React framework (EMP/Rspack + TanStack + Rstack, Deno runtime, napi-rs multithreading)",
       "pushedAt": "2026-12-10T07:45:53Z"
     },
     {
@@ -144,7 +144,7 @@
       "branch": "main",
       "language": "Python",
       "tier": "core",
-      "description": "Programming Desk — six-bot ownership, verification receipts, and quality gates",
+      "description": "Programming Desk - six-bot ownership, verification receipts, and quality gates",
       "pushedAt": "2026-11-07T06:14:25Z"
     },
     {
