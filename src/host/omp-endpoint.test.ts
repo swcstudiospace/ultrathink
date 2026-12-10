@@ -114,12 +114,9 @@ describe("named legacy flight identity (REV15-005)", () => {
 		const signals: AbortSignal[] = [];
 		const plan: OmpPlanner = async (request, signal) => {
 			signals.push(signal);
-			const selection = await selectEngine(
-				request.config!,
-				request.control ?? {},
-				request.cwd,
-				{ host: "omp" },
-			);
+			const selection = await selectEngine(request.config!, request.control ?? {}, request.cwd, {
+				host: "omp",
+			});
 			const { resolution } = selection;
 			resolutions.push(resolution);
 			// A skipped selection plans nothing (empty context, relaunched); a selected one carries plan text
@@ -164,7 +161,9 @@ describe("named legacy flight identity (REV15-005)", () => {
 			const pinned = engine === "muse" ? ROUTE_DEFAULT_MODELS.muse : config[engine].model;
 			const planner = selecting();
 			const { run } = setup(planner.plan, 1_000, { config: () => config, stateDir: root });
-			expect(await run()).toMatchObject({ message: { content: engine === "muse" ? "PLAN" : pinned } });
+			expect(await run()).toMatchObject({
+				message: { content: engine === "muse" ? "PLAN" : pinned },
+			});
 			expect(planner.resolutions[0]).toMatchObject(
 				engine === "muse"
 					? { state: "default", source: "cli-default" }

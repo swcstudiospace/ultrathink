@@ -603,9 +603,9 @@ describe("runActionsFix", () => {
 		const h = harness({
 			adversaryThrows: true,
 			env: {
-			ULTRATHINK_REVIEW_MODEL: "muse-wonder-1.0",
-			ULTRATHINK_REVIEW_FALLBACK_MODEL: "muse-spark-1.2",
-		},
+				ULTRATHINK_REVIEW_MODEL: "muse-wonder-1.0",
+				ULTRATHINK_REVIEW_FALLBACK_MODEL: "muse-spark-1.2",
+			},
 		});
 		const outcome = await runActionsFix(input(), h.deps);
 		expect(outcome.status).toBe("patched");
