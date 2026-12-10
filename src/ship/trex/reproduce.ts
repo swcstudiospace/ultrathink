@@ -65,6 +65,7 @@ export async function runRepro(
 	options: RunReproOptions,
 ): Promise<ReproReport> {
 	const checkArtifacts = options.artifactChecker ?? (() => []);
+	const maxBytes = options.maxBytes ?? plan.maxBytes;
 	const listed = dryRun(plan, options.cls);
 	const handle: SandboxHandle = host.acquire(workdir, { now: options.now });
 	try {
@@ -72,7 +73,7 @@ export async function runRepro(
 		for (const step of listed.steps) {
 			const result = await host.run(handle, step.cmd, {
 				timeoutMs: options.timeoutMs ?? plan.timeoutMs,
-				...(plan.maxBytes !== undefined ? { maxBytes: plan.maxBytes } : {}),
+				...(maxBytes !== undefined ? { maxBytes } : {}),
 				now: options.now,
 			});
 			const required =
@@ -91,13 +92,25 @@ export async function runRepro(
 				artifactsMissing: missing,
 			});
 		}
-		const reproduced = steps.every(
-			(step) => step.exitCode === 0 && !step.timedOut && step.artifactsMissing.length === 0,
-		);
+		const reproduced =
+			steps.length > 0 &&
+			steps.every(
+				(step) => step.exitCode === 0 && !step.timedOut && step.artifactsMissing.length === 0,
+			);
 		return { repo: plan.repo, cls: options.cls, reproduced, steps };
 	} finally {
 		host.yield(handle);
 	}
+}
+
+/** Renders untrusted text safe for an inline-code span by breaking backticks. */
+function escapeInlineCode(value: string): string {
+	return value.replace(/`/g, "'");
+}
+
+/** Renders untrusted output safe inside a ``` fence by breaking fence runs. */
+function escapeFence(value: string): string {
+	return value.replace(/```/g, "``'");
 }
 
 /**
@@ -112,7 +125,7 @@ export function evidenceComments(report: ReproReport, findingId?: string): Evide
 					`TREX could not reproduce this on \`${report.repo}\` (${report.cls}).`,
 					...report.steps.map(
 						(step, index) =>
-							`Step ${index + 1} \`${step.cmd.join(" ")}\`: exit ${String(step.exitCode)}${step.timedOut ? " (timed out)" : ""}${step.artifactsMissing.length > 0 ? `; missing artifacts: ${step.artifactsMissing.join(", ")}` : ""}`,
+							`Step ${index + 1} \`${escapeInlineCode(step.cmd.join(" "))}\`: exit ${String(step.exitCode)}${step.timedOut ? " (timed out)" : ""}${step.artifactsMissing.length > 0 ? `; missing artifacts: ${step.artifactsMissing.join(", ")}` : ""}`,
 					),
 					"No findings posted without a reproduction.",
 				].join("\n"),
@@ -122,10 +135,10 @@ export function evidenceComments(report: ReproReport, findingId?: string): Evide
 	return report.steps.map((step, index) => ({
 		body: [
 			`TREX reproduced on \`${report.repo}\` (${report.cls}), step ${index + 1}/${report.steps.length}.`,
-			`Command: \`${step.cmd.join(" ")}\` (exit ${String(step.exitCode)})`,
+			`Command: \`${escapeInlineCode(step.cmd.join(" "))}\` (exit ${String(step.exitCode)})`,
 			"Output:",
 			"```",
-			step.output || "(empty)",
+			escapeFence(step.output) || "(empty)",
 			"```",
 		].join("\n"),
 		findingId,
