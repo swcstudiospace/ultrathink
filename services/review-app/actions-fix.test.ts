@@ -378,9 +378,10 @@ describe("runActionsFix", () => {
 			maxInvocations: 100,
 		});
 		const result = resultOf(h);
+		// Phase 168: the unpinned selection (model "") ran on the Muse session and is labeled honestly.
 		expect(result).toMatchObject({
 			status: "patched",
-			model: "muse-spark-1.3-contributor",
+			model: "session-default",
 			findings: 1,
 			changedFiles: ["src/x.ts"],
 			invocations: 3,
@@ -602,7 +603,11 @@ describe("runActionsFix", () => {
 	test("an adversary rescue counts the primary and fallback attempts separately", async () => {
 		const h = harness({
 			adversaryThrows: true,
-			env: { ULTRATHINK_REVIEW_MODEL: "muse-wonder-1.0" },
+			// Phase 168: an unset fallback disables the fallback, so the rescue needs an explicit one.
+			env: {
+				ULTRATHINK_REVIEW_MODEL: "muse-wonder-1.0",
+				ULTRATHINK_REVIEW_FALLBACK_MODEL: "muse-spark-1.3-contributor",
+			},
 		});
 		const outcome = await runActionsFix(input(), h.deps);
 		expect(outcome.status).toBe("patched");

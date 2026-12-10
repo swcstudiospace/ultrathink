@@ -121,7 +121,10 @@ describe("named legacy flight identity (REV15-005)", () => {
 				{ host: "omp" },
 			);
 			resolutions.push(resolution);
-			return { context: resolution.modelId ?? "", modelResolution: resolution };
+			// A cli-default legacy choice (Phase 168 Muse: no pin) still plans in the CLI session; the label is its observable plan identity. Unresolved routes (no modelId, other sources) plan nothing.
+			const context =
+				resolution.modelId ?? (resolution.source === "cli-default" ? resolution.label : "");
+			return { context, modelResolution: resolution };
 		};
 		return { plan, resolutions, signals };
 	}
@@ -158,6 +161,37 @@ describe("named legacy flight identity (REV15-005)", () => {
 			const model = config[engine].model;
 			const planner = selecting();
 			const { run } = setup(planner.plan, 1_000, { config: () => config, stateDir: root });
+			// Phase 168: the Muse default is unpinned ("") and resolves cli-default with no
+			// modelId — the session answers. Its observable plan identity is the label.
+			if (engine === "muse") {
+				expect(await run()).toMatchObject({
+					message: { content: "muse:CLI default (model unobserved)" },
+				});
+				expect(planner.resolutions[0]).toMatchObject({
+					state: "default",
+					source: "cli-default",
+					reason: "cli-delegation",
+					modelKnown: false,
+				});
+				expect(planner.resolutions[0]).not.toHaveProperty("modelId");
+				// An equal-valued blank pin flips provenance to explicit-blank; the wire
+				// choice stays cli-default, but flight identity includes provenance, so
+				// the settled flight is still invalidated and replanned.
+				config = mergeConfig({ muse: { model } }, config);
+				expect(config.modelProvenance.muse).toBe("explicit-blank");
+				expect(await run()).toMatchObject({
+					message: { content: "muse:CLI default (model unobserved)" },
+				});
+				expect(planner.resolutions).toHaveLength(2);
+				expect(planner.resolutions[1]).toMatchObject({
+					state: "default",
+					source: "cli-default",
+					reason: "cli-delegation",
+					modelKnown: false,
+				});
+				expect(planner.signals[0]?.aborted).toBe(true);
+				return;
+			}
 			expect(await run()).toMatchObject({ message: { content: model } });
 			expect(planner.resolutions[0]).toMatchObject({
 				state: "default",
