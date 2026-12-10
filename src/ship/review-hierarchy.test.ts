@@ -191,6 +191,68 @@ describe("reviewWithHierarchy", () => {
 		);
 	});
 
+	test("a prose preamble before the JSON object still completes on the completer leg", async () => {
+		const { run } = diffRun();
+		const reply = `Reviewing the diff for correctness... findings.${JSON.stringify({ score: 3, comments: [{ body: "bug in x" }] })}`;
+		const openrouter = fakeCompleter(reply);
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				museReview: failedMuse(),
+				providers: {
+					qwen: fakeCompleter(new Error("qwen boom")).complete,
+					openrouter: openrouter.complete,
+				},
+			}),
+		);
+		expect(result.status).toBe("completed");
+		expect(result.score).toBe(3);
+		expect(result.comments[0]?.body).toBe("bug in x");
+		expect(result.signalSource).toBe("omp-openrouter");
+		expect(openrouter.calls).toHaveLength(1);
+	});
+
+	test("braces inside JSON string values do not truncate extraction", async () => {
+		const { run } = diffRun();
+		const body = 'opens { and closes } with "quoted } text"';
+		const reply = `Findings follow: ${JSON.stringify({ score: 4, comments: [{ body }] })}`;
+		const openrouter = fakeCompleter(reply);
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				museReview: failedMuse(),
+				providers: {
+					qwen: fakeCompleter(new Error("qwen boom")).complete,
+					openrouter: openrouter.complete,
+				},
+			}),
+		);
+		expect(result.status).toBe("completed");
+		expect(result.score).toBe(4);
+		expect(result.comments[0]?.body).toBe(body);
+	});
+
+	test("pure prose without braces still fails the completer legs", async () => {
+		const { run } = diffRun();
+		const qwen = fakeCompleter("no findings here, all good in prose");
+		const openrouter = fakeCompleter("still only prose, no score at all");
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				museReview: failedMuse(),
+				providers: { qwen: qwen.complete, openrouter: openrouter.complete },
+			}),
+		);
+		expect(result.status).toBe("failed");
+		expect(result.score).toBeNull();
+		expect(result.comments).toEqual([]);
+		expect(result.error).toContain("qwen:");
+		expect(result.error).toContain("openrouter:");
+		expect(result.error).toContain("review reply is not JSON");
+		expect(qwen.calls).toHaveLength(1);
+		expect(openrouter.calls).toHaveLength(1);
+	});
+
 	test("completer legs receive a JSON-only system instruction", async () => {
 		const { run } = diffRun();
 		const qwen = fakeCompleter('{"score": 5, "comments": []}');
