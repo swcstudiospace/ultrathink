@@ -116,12 +116,14 @@ export function perLensPrecision(
 	const incumbentKeys = new Set(incumbent.map(keyOf));
 	const denominator = Math.max(incumbentKeys.size, 1);
 	return [...lensRaws.entries()].map(([lens, raws]) => {
-		const matched = raws.filter((raw) => incumbentKeys.has(keyOf(raw))).length;
+		const lensKeys = new Set(raws.map(keyOf));
+		const matched = [...lensKeys].filter((key) => incumbentKeys.has(key)).length;
+		const raised = lensKeys.size;
 		return {
 			lens,
-			raised: raws.length,
+			raised,
 			matched,
-			precision: raws.length === 0 ? 1 : matched / raws.length,
+			precision: raised === 0 ? 1 : matched / raised,
 			recall: matched / denominator,
 		};
 	});
