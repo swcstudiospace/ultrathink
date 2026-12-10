@@ -9,9 +9,10 @@
  * record with a stable per-PR id and a disposition lifecycle, kept in a
  * per-PR ledger; the score is computed HERE, by the driver, from the open
  * findings under rubric v1 (docs/review-rubric.md) - never asserted by the
- * reviewer. The reviewer's own number survives only as recorded data
- * (ReviewResult.score keeps its incumbent meaning during shadow; see
- * DriverScore for the computed one).
+ * reviewer. The reviewer's own number survives as recorded data
+ * (ReviewResult.score); since the Wave 2 flip (SPE-47511) the computed
+ * DriverScore is what the merge gate judges by default, with shadow mode
+ * (MUSE_DRIVER_SCORE_SHADOW=on) as the one-release rollback.
  *
  * The ledger's durable home is the PR itself: it serialises into the one
  * living verdict comment (base64 JSON in an HTML comment), so it survives

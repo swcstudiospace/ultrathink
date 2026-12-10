@@ -78,7 +78,26 @@ export interface ShipConfig {
 	 * naming this switch (or the env switch when env disabled it).
 	 */
 	stages?: ShipStageToggles;
+	/**
+	 * Driver-score gate mode (Wave 2 folded fix F1, SPE-47511).
+	 * "gate" (the DEFAULT): when a round carries a driver-computed score
+	 * (`ReviewResult.driverScore`, from `computeDriverScore`), the merge
+	 * gate (`reviewPasses`/`mergeGate`) judges THAT score against
+	 * `minScore` instead of the reviewer's self-assessed `score`.
+	 * "shadow": one-release rollback mode — both scores are logged, but
+	 * the gate keeps judging the reviewer's self-assessed score (the
+	 * pre-flip behaviour). The env var `MUSE_DRIVER_SCORE_SHADOW=on`
+	 * forces "shadow" for a run regardless of this field (see merge.ts);
+	 * a project config layer cannot set this field (user-only, see
+	 * `tightenShip`). Rounds with no driver score (providers/paths that
+	 * do not reconcile findings) keep judging the self-assessed score
+	 * in both modes.
+	 */
+	driverScoreGate?: DriverScoreGateMode;
 }
+
+/** How the driver-computed score takes part in the merge gate; see `ShipConfig.driverScoreGate`. */
+export type DriverScoreGateMode = "gate" | "shadow";
 
 /** How the pre-PR LLM done-judge takes part in `assess`; see ShipConfig.judge. */
 export type JudgeMode = "gate" | "advisory";
@@ -127,6 +146,9 @@ export const DEFAULT_SHIP_CONFIG: ShipConfig = {
 	reviewer: "muse",
 	openrouterModel: OPENROUTER_REVIEW_MODEL,
 	owners: [],
+	// Wave 2 flip (SPE-47511): the driver-computed score gates by default;
+	// "shadow" is the one-release rollback (config or MUSE_DRIVER_SCORE_SHADOW=on).
+	driverScoreGate: "gate",
 };
 
 export interface GitSignals {
@@ -259,12 +281,14 @@ export interface ReviewResult {
 	confidence?: number;
 	/**
 	 * Driver-computed score (Greptile-Parity Phase 2, rubric in findings.ts):
-	 * computed by the CI driver from the round's reconciled findings, recorded
-	 * on every completed muse review and shown on the verdict as the shadow
-	 * score. NOT a gate input during shadow - `reviewPasses`/`mergeGate` keep
-	 * judging `score` (the reviewer's self-assessment) until the Phase 7
-	 * enforcement flip. Absent for providers and paths that do not reconcile
-	 * findings.
+	 * computed by the CI driver from the round's reconciled findings and
+	 * recorded on every completed muse review. Since the Wave 2 enforcement
+	 * flip (SPE-47511) it IS the gate input by default: `reviewPasses`/
+	 * `mergeGate` judge this score instead of `score` (the reviewer's
+	 * self-assessment), unless shadow mode is engaged via
+	 * `ShipConfig.driverScoreGate: "shadow"` or `MUSE_DRIVER_SCORE_SHADOW=on`.
+	 * Absent for providers and paths that do not reconcile findings; those
+	 * keep judging `score` in both modes.
 	 */
 	driverScore?: DriverScore;
 	/** Model id that produced the review (Muse: the Ember model); absent when the provider names none. */

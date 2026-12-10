@@ -86,7 +86,7 @@ function fakeCompleter(reply: string | Error) {
 }
 
 describe("reviewWithHierarchy", () => {
-	test("muse leg runs pinned: muse-ember-1.0 at max effort, stamped on the result", async () => {
+	test("muse leg runs pinned: muse-ember-1.1 at max effort, stamped on the result", async () => {
 		const seen: string[][] = [];
 		const run: Run = (argv) => {
 			seen.push(argv);
@@ -113,10 +113,10 @@ describe("reviewWithHierarchy", () => {
 		expect(result.status).toBe("completed");
 		expect(result.score).toBe(5);
 		expect(result.model).toBe(MUSE_REVIEW_MODEL);
-		expect(result.model).toBe("muse-ember-1.0");
+		expect(result.model).toBe("muse-ember-1.1");
 		expect(result.signalSource).toBe("muse-ember");
 		const museArgv = seen.find((argv) => argv[0] === "muse") ?? [];
-		expect(museArgv[museArgv.indexOf("--model") + 1]).toBe("muse-ember-1.0");
+		expect(museArgv[museArgv.indexOf("--model") + 1]).toBe("muse-ember-1.1");
 		expect(museArgv[museArgv.indexOf("--reasoning-effort") + 1]).toBe(MUSE_REVIEW_EFFORT);
 		expect(museArgv[museArgv.indexOf("--reasoning-effort") + 1]).toBe("max");
 		expect(openrouter.calls).toHaveLength(0);

@@ -1,12 +1,93 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import {
+	type DriverScoreGateMode,
 	GREPTILE_MAX_SCORE,
 	type PrStatus,
 	type ReviewResult,
 	type ReviewWaiver,
 	type ShipConfig,
 } from "./types.ts";
+
+/**
+ * Env var that forces driver-score SHADOW mode for a run (Wave 2, SPE-47511):
+ * `MUSE_DRIVER_SCORE_SHADOW=on` (also 1/true/yes/shadow) logs both scores but
+ * gates on the reviewer's self-assessed score — the pre-flip behaviour, kept
+ * for one release as the rollback. `off` (also 0/false/no/gate) forces gating
+ * on the driver score. Unset or malformed falls back to
+ * `ShipConfig.driverScoreGate`, whose default is "gate".
+ */
+export const DRIVER_SCORE_SHADOW_ENV = "MUSE_DRIVER_SCORE_SHADOW";
+
+const SHADOW_ON_VALUES: { [value: string]: boolean } = {
+	on: true,
+	"1": true,
+	true: true,
+	yes: true,
+	shadow: true,
+};
+const SHADOW_OFF_VALUES: { [value: string]: boolean } = {
+	off: true,
+	"0": true,
+	false: true,
+	no: true,
+	gate: true,
+};
+
+/**
+ * The effective driver-score gate mode: the env shadow switch wins when it
+ * carries a recognised value, then the config field, then the "gate" default.
+ */
+export function driverScoreGateMode(
+	config: Pick<ShipConfig, "driverScoreGate">,
+	env: Record<string, string | undefined> = process.env,
+): DriverScoreGateMode {
+	const raw = env[DRIVER_SCORE_SHADOW_ENV]?.trim().toLowerCase();
+	if (raw !== undefined && raw !== "") {
+		if (SHADOW_ON_VALUES[raw] === true) return "shadow";
+		if (SHADOW_OFF_VALUES[raw] === true) return "gate";
+	}
+	return config.driverScoreGate ?? "gate";
+}
+
+/**
+ * The score the gate judges for a review: the driver-computed score when one
+ * was recorded and the mode is "gate"; otherwise the reviewer's self-assessed
+ * score. A score-less native verdict (CodeRabbit) is never judged by score —
+ * callers check `verdict` before consulting this.
+ */
+export function gatingScore(
+	config: Pick<ShipConfig, "driverScoreGate">,
+	review: Pick<ReviewResult, "score" | "driverScore">,
+	env: Record<string, string | undefined> = process.env,
+): number | null {
+	if (driverScoreGateMode(config, env) === "gate" && review.driverScore !== undefined) {
+		return review.driverScore.score;
+	}
+	return review.score;
+}
+
+/**
+ * One log line naming BOTH scores and the mode that judged them. Emitted by
+ * the CI driver per reconciled round, so shadow mode's "log both scores"
+ * contract (and the gate mode's audit trail) is on the run log either way.
+ */
+export function gateScoreLogLine(
+	config: Pick<ShipConfig, "driverScoreGate">,
+	review: Pick<ReviewResult, "score" | "driverScore">,
+	env: Record<string, string | undefined> = process.env,
+): string {
+	const mode = driverScoreGateMode(config, env);
+	const selfAssessed =
+		review.score === null || review.score === undefined
+			? "none"
+			: `${review.score}/${GREPTILE_MAX_SCORE}`;
+	const driver =
+		review.driverScore === undefined ? "none" : `${review.driverScore.score}/${GREPTILE_MAX_SCORE}`;
+	const judged =
+		mode === "gate" && review.driverScore !== undefined ? "driver" : "reviewer self-assessed";
+	return `driver-score gate [${mode}]: reviewer self-assessed ${selfAssessed}, driver-computed ${driver}; gating on ${judged}`;
+}
 
 /** True when `waiver` is an explicit reviewer-"none" waiver (only honoured while the config still says "none"). */
 export function isReviewWaiver(
@@ -22,7 +103,10 @@ export function isReviewWaiver(
 }
 
 /**
- * The review side of the gate: a completed review at or above minScore with no open comments (when required).
+ * The review side of the gate: a completed review whose GATING score (see
+ * `gatingScore`: the driver-computed score by default, the reviewer's
+ * self-assessed score in shadow mode or when no driver score was recorded)
+ * is at or above minScore, with no open comments (when required).
  * A score-less native verdict (CodeRabbit) is judged by its verdict, never by a synthesized score. An explicit
  * reviewer-"none" waiver for the review's head (or, with no review, for the gated head) also passes this side;
  * without a review or a waiver it fails.
@@ -37,7 +121,8 @@ export function reviewPasses(
 	if (review.verdict !== undefined) {
 		return review.verdict === "pass" && (!config.requireNoComments || review.comments.length === 0);
 	}
-	if (review.score === null || review.score < config.minScore) return false;
+	const score = gatingScore(config, review);
+	if (score === null || score < config.minScore) return false;
 	return !config.requireNoComments || review.comments.length === 0;
 }
 
@@ -69,10 +154,14 @@ export function mergeGate(input: {
 				return fail(`${latest.comments.length} open review comment(s)`);
 			}
 		} else {
-			if (latest.score === null) return fail("review has no score");
-			if (latest.score < config.minScore) {
+			const score = gatingScore(config, latest);
+			if (score === null) return fail("review has no score");
+			if (score < config.minScore) {
+				const onDriver = driverScoreGateMode(config) === "gate" && latest.driverScore !== undefined;
 				return fail(
-					`review score ${latest.score}/${GREPTILE_MAX_SCORE} is below ${config.minScore}/${GREPTILE_MAX_SCORE}`,
+					onDriver
+						? `driver score ${score}/${GREPTILE_MAX_SCORE} is below ${config.minScore}/${GREPTILE_MAX_SCORE} (reviewer self-assessed ${latest.score}/${GREPTILE_MAX_SCORE})`
+						: `review score ${score}/${GREPTILE_MAX_SCORE} is below ${config.minScore}/${GREPTILE_MAX_SCORE}`,
 				);
 			}
 			if (config.requireNoComments && latest.comments.length > 0) {
