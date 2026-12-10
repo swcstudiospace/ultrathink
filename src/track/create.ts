@@ -1113,7 +1113,7 @@ export async function createTracking(
 
 /**
  * D17: register the graph with Agent Substrate (`graph_register`, idempotent by graph id) once tracking rows exist.
- * Best-effort: no substrate caller, no rows yet, or any call failure only logs — registration never fails tracking.
+ * Best-effort: no substrate caller, no rows yet, or any call failure only logs; registration never fails tracking.
  * Fields mirror the substrate schema and the grokbot track path's payload builder; absent refs are left out.
  */
 async function registerWithSubstrate(
