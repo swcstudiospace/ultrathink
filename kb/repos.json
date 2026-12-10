@@ -1,0 +1,322 @@
+{
+  "generated": "2026-12-10",
+  "source": "gh repo list swcstudiospace",
+  "filter": "visibility=PUBLIC pushedAt>=2026-01-01 archived=false",
+  "repos": [
+    {
+      "repo": "swcstudiospace/ultrathink",
+      "url": "https://github.com/swcstudiospace/ultrathink",
+      "branch": "main",
+      "language": "TypeScript",
+      "tier": "core",
+      "description": "Plans every prompt into a spec + Graph of Thought, tracks it in Linear/Notion, and ships finished work through a Greptile-gated PR. One plugin for Claude Code, Grok Build, Hermes Agent, Muse and Omp.",
+      "pushedAt": "2026-12-10T08:43:11Z"
+    },
+    {
+      "repo": "swcstudiospace/gsd-pstack",
+      "url": "https://github.com/swcstudiospace/gsd-pstack",
+      "branch": "main",
+      "language": "Shell",
+      "tier": "product",
+      "description": "",
+      "pushedAt": "2026-12-10T08:41:19Z"
+    },
+    {
+      "repo": "swcstudiospace/substrate",
+      "url": "https://github.com/swcstudiospace/substrate",
+      "branch": "main",
+      "language": "TypeScript",
+      "tier": "core",
+      "description": "",
+      "pushedAt": "2026-12-10T08:16:05Z"
+    },
+    {
+      "repo": "swcstudiospace/katalyst",
+      "url": "https://github.com/swcstudiospace/katalyst",
+      "branch": "main",
+      "language": "TypeScript",
+      "tier": "product",
+      "description": "Katalyst - React framework (EMP/Rspack + TanStack + Rstack, Deno runtime, napi-rs multithreading)",
+      "pushedAt": "2026-12-10T07:45:53Z"
+    },
+    {
+      "repo": "swcstudiospace/realm",
+      "url": "https://github.com/swcstudiospace/realm",
+      "branch": "main",
+      "language": "TypeScript",
+      "tier": "core",
+      "description": "Realm, the home of AI Generated Code: the agent sandbox for the GSD-Core USSR Stack. Docs: https://swcstudiospace.github.io/realm/",
+      "pushedAt": "2026-12-10T05:16:16Z"
+    },
+    {
+      "repo": "swcstudiospace/aimeecodes",
+      "url": "https://github.com/swcstudiospace/aimeecodes",
+      "branch": "main",
+      "language": "Rust",
+      "tier": "product",
+      "description": "Loop Engineering TUI for Design Engineers & Backend Engineers",
+      "pushedAt": "2026-12-09T13:44:32Z"
+    },
+    {
+      "repo": "swcstudiospace/PumpGrok",
+      "url": "https://github.com/swcstudiospace/PumpGrok",
+      "branch": "main",
+      "language": "Python",
+      "tier": "product",
+      "description": "Memecoin & Crypto Trading Desk for Grok Bot",
+      "pushedAt": "2026-12-08T13:28:34Z"
+    },
+    {
+      "repo": "swcstudiospace/.github",
+      "url": "https://github.com/swcstudiospace/.github",
+      "branch": "main",
+      "language": "Python",
+      "tier": "org-meta",
+      "description": "Software Engineering Firm - Our mission is to makes Australian Enterprises great again, 1 Kube Cluster at a time",
+      "pushedAt": "2026-12-08T07:27:45Z"
+    },
+    {
+      "repo": "swcstudiospace/spectrumwebco-marketing",
+      "url": "https://github.com/swcstudiospace/spectrumwebco-marketing",
+      "branch": "main",
+      "language": "TypeScript",
+      "tier": "product",
+      "description": "",
+      "pushedAt": "2026-12-08T06:12:46Z"
+    },
+    {
+      "repo": "swcstudiospace/catalogue-scratch",
+      "url": "https://github.com/swcstudiospace/catalogue-scratch",
+      "branch": "main",
+      "language": "JavaScript",
+      "tier": "scratch",
+      "description": "Scratch surface for Muse Code Actions catalogue proofs (.github Upgrade Programme, P-SPE-15). Not a product repo.",
+      "pushedAt": "2026-12-08T05:30:05Z"
+    },
+    {
+      "repo": "swcstudiospace/detections",
+      "url": "https://github.com/swcstudiospace/detections",
+      "branch": "main",
+      "language": null,
+      "tier": "product",
+      "description": "Detection-as-Code: Sigma rules, fixtures, bindings and coverage for the Spectrum Web Co estate (DESIGN.md section 12)",
+      "pushedAt": "2026-12-08T04:49:52Z"
+    },
+    {
+      "repo": "swcstudiospace/Omega-Prime",
+      "url": "https://github.com/swcstudiospace/Omega-Prime",
+      "branch": "main",
+      "language": "Python",
+      "tier": "product",
+      "description": "",
+      "pushedAt": "2026-12-08T04:44:59Z"
+    },
+    {
+      "repo": "swcstudiospace/swarm",
+      "url": "https://github.com/swcstudiospace/swarm",
+      "branch": "main",
+      "language": "Python",
+      "tier": "core",
+      "description": "Fifteen SDLC subagents for Claude Code and Grok Build, kicked autonomously after Prompt Uplift",
+      "pushedAt": "2026-12-08T04:44:57Z"
+    },
+    {
+      "repo": "swcstudiospace/OmpOS",
+      "url": "https://github.com/swcstudiospace/OmpOS",
+      "branch": "main",
+      "language": "C#",
+      "tier": "product",
+      "description": "Web, Desktop & Android agent workspace on the Omp Engine using GSD-Core's USSR Stack. An ADE harness, Cursor-like. AGPL-3.0-or-later.",
+      "pushedAt": "2026-12-08T04:44:04Z"
+    },
+    {
+      "repo": "swcstudiospace/auctioning",
+      "url": "https://github.com/swcstudiospace/auctioning",
+      "branch": "main",
+      "language": "Rust",
+      "tier": "product",
+      "description": "Created by Ultrathink ship",
+      "pushedAt": "2026-11-30T01:28:50Z"
+    },
+    {
+      "repo": "swcstudiospace/programming-desk",
+      "url": "https://github.com/swcstudiospace/programming-desk",
+      "branch": "main",
+      "language": "Python",
+      "tier": "core",
+      "description": "Programming Desk - six-bot ownership, verification receipts, and quality gates",
+      "pushedAt": "2026-11-07T06:14:25Z"
+    },
+    {
+      "repo": "swcstudiospace/purple-team",
+      "url": "https://github.com/swcstudiospace/purple-team",
+      "branch": "main",
+      "language": "TypeScript",
+      "tier": "product",
+      "description": "A Hacking AI for Red, Blue, Black & White Hat Teaming using Claude, GLM, GPT or Grok",
+      "pushedAt": "2026-10-28T14:15:17Z"
+    },
+    {
+      "repo": "swcstudiospace/supercompute",
+      "url": "https://github.com/swcstudiospace/supercompute",
+      "branch": "main",
+      "language": "Java",
+      "tier": "product",
+      "description": "Knowledge Engineering is the most advanced Prompt Engineering strategy for Enterprise AI Systems and builds on and far surpasses traditional Context Engineering principles. Following the same Quantum Physics meta framework under a more refined narrative. Knowledge is a garden; Propagate, Manipulate, Facilitate.",
+      "pushedAt": "2026-10-26T04:09:04Z"
+    },
+    {
+      "repo": "swcstudiospace/SuperNuxt",
+      "url": "https://github.com/swcstudiospace/SuperNuxt",
+      "branch": "main",
+      "language": "TypeScript",
+      "tier": "product",
+      "description": "The TypeScript Framework for Vue, Tanstack & Rstack",
+      "pushedAt": "2026-10-15T07:53:06Z"
+    },
+    {
+      "repo": "swcstudiospace/motion-playbook",
+      "url": "https://github.com/swcstudiospace/motion-playbook",
+      "branch": "main",
+      "language": "JavaScript",
+      "tier": "product",
+      "description": "",
+      "pushedAt": "2026-10-02T00:48:55Z"
+    },
+    {
+      "repo": "swcstudiospace/grokrouter",
+      "url": "https://github.com/swcstudiospace/grokrouter",
+      "branch": "main",
+      "language": "JavaScript",
+      "tier": "product",
+      "description": "",
+      "pushedAt": "2026-10-01T05:32:17Z"
+    },
+    {
+      "repo": "swcstudiospace/clippyos",
+      "url": "https://github.com/swcstudiospace/clippyos",
+      "branch": "main",
+      "language": "TypeScript",
+      "tier": "product",
+      "description": "The Autonomous Operating System for Clipping",
+      "pushedAt": "2026-09-28T08:39:46Z"
+    },
+    {
+      "repo": "swcstudiospace/plugin",
+      "url": "https://github.com/swcstudiospace/plugin",
+      "branch": "main",
+      "language": "Python",
+      "tier": "product",
+      "description": "OMP all-in-one plugin: Prompt Uplift expands sparse prompts into nested XML specs",
+      "pushedAt": "2026-09-17T00:11:48Z"
+    },
+    {
+      "repo": "swcstudiospace/hypergrok-autonomous-desk",
+      "url": "https://github.com/swcstudiospace/hypergrok-autonomous-desk",
+      "branch": "main",
+      "language": "Python",
+      "tier": "product",
+      "description": "",
+      "pushedAt": "2026-09-07T08:49:50Z"
+    },
+    {
+      "repo": "swcstudiospace/qwen-gitops",
+      "url": "https://github.com/swcstudiospace/qwen-gitops",
+      "branch": null,
+      "language": null,
+      "tier": "product",
+      "description": "",
+      "pushedAt": "2026-09-03T15:14:53Z"
+    },
+    {
+      "repo": "swcstudiospace/swc-studio-heavy",
+      "url": "https://github.com/swcstudiospace/swc-studio-heavy",
+      "branch": "main",
+      "language": null,
+      "tier": "product",
+      "description": "",
+      "pushedAt": "2026-09-03T10:56:07Z"
+    },
+    {
+      "repo": "swcstudiospace/omp-telegram",
+      "url": "https://github.com/swcstudiospace/omp-telegram",
+      "branch": "feat/multi-session-channel",
+      "language": "TypeScript",
+      "tier": "product",
+      "description": "",
+      "pushedAt": "2026-08-28T22:30:03Z"
+    },
+    {
+      "repo": "swcstudiospace/deno-aimee-codes",
+      "url": "https://github.com/swcstudiospace/deno-aimee-codes",
+      "branch": "main",
+      "language": "TypeScript",
+      "tier": "dist",
+      "description": "Deno/JSR launcher for Aimee Codes - deno run jsr:@swcstudiospace/aimee",
+      "pushedAt": "2026-08-24T14:16:13Z"
+    },
+    {
+      "repo": "swcstudiospace/nix-aimee-codes",
+      "url": "https://github.com/swcstudiospace/nix-aimee-codes",
+      "branch": "main",
+      "language": "Nix",
+      "tier": "dist",
+      "description": "Nix flake for Aimee Codes - nix run github:swcstudiospace/nix-aimee-codes",
+      "pushedAt": "2026-08-24T14:15:13Z"
+    },
+    {
+      "repo": "swcstudiospace/npm-aimee-codes",
+      "url": "https://github.com/swcstudiospace/npm-aimee-codes",
+      "branch": "main",
+      "language": "JavaScript",
+      "tier": "dist",
+      "description": "npm distribution for Aimee Codes - npm install @swcstudiospace/aimee",
+      "pushedAt": "2026-08-24T14:15:13Z"
+    },
+    {
+      "repo": "swcstudiospace/homebrew-aimee-codes",
+      "url": "https://github.com/swcstudiospace/homebrew-aimee-codes",
+      "branch": "main",
+      "language": "Shell",
+      "tier": "dist",
+      "description": "Homebrew tap for Aimee Codes - brew install swcstudiospace/aimee-codes/aimee",
+      "pushedAt": "2026-08-24T10:19:25Z"
+    },
+    {
+      "repo": "swcstudiospace/ai-agency",
+      "url": "https://github.com/swcstudiospace/ai-agency",
+      "branch": "main",
+      "language": "Python",
+      "tier": "product",
+      "description": "This is an AI Agency for Dropshipping",
+      "pushedAt": "2026-08-24T02:35:29Z"
+    },
+    {
+      "repo": "swcstudiospace/clipping-dashboard",
+      "url": "https://github.com/swcstudiospace/clipping-dashboard",
+      "branch": null,
+      "language": null,
+      "tier": "product",
+      "description": "Our Autonomous AI Clipping Dashboard allows you to setup and configure a workflow",
+      "pushedAt": "2026-08-21T14:30:58Z"
+    },
+    {
+      "repo": "swcstudiospace/CognitiveOSx",
+      "url": "https://github.com/swcstudiospace/CognitiveOSx",
+      "branch": "main",
+      "language": "Svelte",
+      "tier": "product",
+      "description": "This is the Cognitive Operating System used by @swcstudio' & @GovAntarctica' which has all programming paradigms indexed into a Knowledge Nexus' its natively supported by the X social media platform. ",
+      "pushedAt": "2026-01-15T05:52:15Z"
+    },
+    {
+      "repo": "swcstudiospace/fsl-continuum",
+      "url": "https://github.com/swcstudiospace/fsl-continuum",
+      "branch": "main",
+      "language": "Python",
+      "tier": "product",
+      "description": "Flow State Looping Continuum's default product specification for Spec-Driven & Test-Driven Development at terminal velocity. The spec is built with Greptile, GitHub Copilot, Droid & Droid exec, WikiDocs, POL, ICP & EXPchains, it required a self-hosted runner, it is triggered via a Terminal. Integrated into Backstages Docs",
+      "pushedAt": "2026-01-14T06:03:28Z"
+    }
+  ]
+}
