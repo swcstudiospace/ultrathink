@@ -55,6 +55,10 @@ export const platformTimers: TimerPort = {
 export interface CreateTrackingDeps {
 	linear?: ToolCaller;
 	notion?: ToolCaller;
+	/** Agent Substrate MCP caller; unset = no graph_register call (the kickoff skill's manual step stays manual). */
+	substrate?: ToolCaller;
+	/** Surface named on the substrate registration; unset = the substrate server's caller surface. */
+	substrateSurface?: string;
 	/** Linear team; unset = Linear not configured: no Linear calls, and its rows do not count toward `status`. */
 	linearTeam?: string;
 	/** Notion data source uuid, without the `collection://` prefix; unset = Notion not configured, like `linearTeam`. */
@@ -1103,7 +1107,60 @@ export async function createTracking(
 	if (refs.pendingLinks && Object.keys(refs.pendingLinks).length === 0) delete refs.pendingLinks;
 	refs.status = trackingStatus(plan, refs, !!deps.linearTeam, !!deps.notionDataSource);
 	refs.updatedAt = now();
+	await registerWithSubstrate(plan, refs, deps);
 	return refs;
+}
+
+/**
+ * D17: register the graph with Agent Substrate (`graph_register`, idempotent by graph id) once tracking rows exist.
+ * Best-effort: no substrate caller, no rows yet, or any call failure only logs; registration never fails tracking.
+ * Fields mirror the substrate schema and the grokbot track path's payload builder; absent refs are left out.
+ */
+async function registerWithSubstrate(
+	plan: TrackPlan,
+	refs: TrackingRefs,
+	deps: CreateTrackingDeps,
+): Promise<void> {
+	if (deps.substrate === undefined) return;
+	const hasRows =
+		refs.notion.taskUrl !== undefined ||
+		Object.keys(refs.linear.nodes).length > 0 ||
+		Object.keys(refs.notion.nodes).length > 0;
+	if (!hasRows) return;
+	const clean = (o: Record<string, unknown>) =>
+		Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== ""));
+	const payload: Record<string, unknown> = clean({
+		graph_id: plan.graphId,
+		notion_task_page: refs.notion.taskUrl,
+		repo: plan.task.repo,
+		branch: plan.task.branch,
+		surface: deps.substrateSurface,
+		status: plan.task.status || refs.status,
+		nodes: plan.linearIssues.map((issue) => {
+			const ref = refs.linear.nodes[issue.nodeId];
+			return clean({
+				node_id: issue.nodeId,
+				linear_issue_id: ref?.id,
+				linear_identifier: ref?.identifier,
+				notion_page: refs.notion.nodes[issue.nodeId],
+			});
+		}),
+		steps: plan.linearSubIssues.map((sub) => {
+			const key = stepKey(sub.nodeId, sub.step);
+			const ref = refs.linear.steps[key];
+			return clean({
+				node_id: sub.nodeId,
+				step: sub.step,
+				linear_sub_issue_id: ref?.id,
+				notion_page: refs.notion.steps[key],
+			});
+		}),
+	});
+	try {
+		await deps.substrate.call("graph_register", payload);
+	} catch (error) {
+		deps.log?.(`tracker: substrate graph_register failed: ${shortError(error)}`);
+	}
 }
 
 /** Unconfigured providers count as done: their rows are never created, so they are not missing. */

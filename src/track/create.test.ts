@@ -139,6 +139,64 @@ function deps(
 	};
 }
 
+describe("createTracking substrate registration (D17)", () => {
+	function fakeSubstrate(calls: Call[], fail = false): ToolCaller {
+		return {
+			async call(name, args) {
+				calls.push({ name, args });
+				if (fail) throw new Error("substrate down");
+				return { registered: true };
+			},
+		};
+	}
+
+	test("registers graph_register with rows after tracking completes", async () => {
+		const calls: Call[] = [];
+		const result = await createTracking(
+			makePlan(),
+			GRAPH,
+			undefined,
+			deps({ linear: fakeLinear(), notion: fakeNotion(), substrate: fakeSubstrate(calls) }),
+		);
+		expect(result.status).toBe("complete");
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.name).toBe("graph_register");
+		const args = calls[0]?.args as Record<string, unknown>;
+		expect(args.graph_id).toBe("g-1");
+		expect(args.notion_task_page).toBe(result.notion.taskUrl);
+		const nodes = args.nodes as Array<Record<string, unknown>>;
+		expect(nodes).toHaveLength(3);
+		expect(nodes[0]?.node_id).toBe("n1");
+		expect(nodes[0]?.linear_issue_id).toBeDefined();
+		const steps = args.steps as Array<Record<string, unknown>>;
+		expect(steps).toHaveLength(6);
+	});
+
+	test("a failing substrate call is logged and never fails tracking", async () => {
+		const calls: Call[] = [];
+		const logs: string[] = [];
+		const result = await createTracking(
+			makePlan(),
+			GRAPH,
+			undefined,
+			deps({
+				linear: fakeLinear(),
+				notion: fakeNotion(),
+				substrate: fakeSubstrate(calls, true),
+				log: (m) => logs.push(m),
+			}),
+		);
+		expect(result.status).toBe("complete");
+		expect(logs.some((l) => l.includes("graph_register failed"))).toBe(true);
+	});
+
+	test("no rows means no registration", async () => {
+		const calls: Call[] = [];
+		await createTracking(makePlan(), GRAPH, undefined, deps({ substrate: fakeSubstrate(calls) }));
+		expect(calls).toHaveLength(0);
+	});
+});
+
 describe("createTracking onRef checkpoint (G5)", () => {
 	test("is called after each created row with every ref made so far, and a throwing callback never stops tracking", async () => {
 		const snapshots: TrackingRefs[] = [];

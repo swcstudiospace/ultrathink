@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { defaultConfig, type UltrathinkConfig } from "../config.ts";
 import { resolveAuthHeader } from "../mcp/oauth.ts";
 import { writeStore } from "../mcp/store.ts";
-import { createGatewayTracker, shellArg, trackCommand } from "./gateway.ts";
+import { createGatewayTracker, shellArg, substrateCaller, trackCommand } from "./gateway.ts";
 import type { TrackPlan } from "./types.ts";
 
 let dir: string;
@@ -342,5 +342,35 @@ describe("createGatewayTracker", () => {
 		for (let call = 0; call < 1000; call++)
 			await tracker({ plan: emptyPlan, signal: controller.signal });
 		expect(added.mock.calls.length - removed.mock.calls.length).toBe(0);
+	});
+});
+
+describe("substrateCaller (D17)", () => {
+	test("initialize then tools/call; SSE result resolves", async () => {
+		const methods: string[] = [];
+		const fetchFn = (async (_url: unknown, init?: RequestInit) => {
+			const body = JSON.parse(String(init?.body)) as { method: string; id?: number };
+			methods.push(body.method);
+			const payload =
+				body.id === 2
+					? `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: 2, result: { content: [{ type: "text", text: "{}" }] } })}\n\n`
+					: JSON.stringify({ jsonrpc: "2.0", id: body.id ?? null, result: {} });
+			return new Response(payload, {
+				status: 200,
+				headers: { "content-type": "text/event-stream" },
+			});
+		}) as typeof fetch;
+		const caller = substrateCaller("http://127.0.0.1:7410/mcp", fetchFn);
+		const out = (await caller.call("graph_register", { graph_id: "g-1" })) as {
+			content: unknown[];
+		};
+		expect(methods).toEqual(["initialize", "notifications/initialized", "tools/call"]);
+		expect(out.content).toHaveLength(1);
+	});
+
+	test("http error throws", async () => {
+		const fetchFn = (async () => new Response("no", { status: 503 })) as unknown as typeof fetch;
+		const caller = substrateCaller("http://127.0.0.1:7410/mcp", fetchFn);
+		await expect(caller.call("graph_register", { graph_id: "g-1" })).rejects.toThrow("503");
 	});
 });
