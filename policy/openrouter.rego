@@ -42,6 +42,7 @@
 #   src/ship/review-hierarchy.ts env, provider      Three-bot chain: leg credential checks and OpenRouter model resolution (owner decision 2026-12-10)
 #   src/stack/decisions.ts       env               stack probe: reports a retired OPENROUTER_API_KEY export; no request unless `live`
 #   src/uplift/commands.ts       provider, symbol  status line for the Jev provider and its key source
+#   .github/workflows/muse-review.yml env, symbol  Local caller passes OPENROUTER_API_KEY + ULTRATHINK_OPENROUTER_MODEL to the hierarchy driver (owner decision 2026-12-10)
 package ultrathink.policy
 
 import rego.v1
@@ -67,6 +68,7 @@ openrouter_allowed := {
 	"src/ship/review-hierarchy.ts": "Three-bot chain: openrouter leg credential check and model resolution (owner decision 2026-12-10)",
 	"src/stack/decisions.ts": "Jev: stack probe names the Jev key variables and the retired OPENROUTER_API_KEY export",
 	"src/uplift/commands.ts": "Jev: status line for the provider and its key source",
+	".github/workflows/muse-review.yml": "Three-bot hierarchy caller env: OPENROUTER_API_KEY secret and ULTRATHINK_OPENROUTER_MODEL variable for the omp OpenRouter leg (owner decision 2026-12-10)",
 }
 
 # O-R1: a file that references OpenRouter and is not on the allow-list.

@@ -180,6 +180,20 @@ jobs:
             echo "No MUSE_AUTH_JSON secret: the review child will fail closed unless the runner already holds a Muse login."
           fi
 
+      # Three-bot hierarchy installs (org composites, SHA-pinned): Qwen is
+      # fallback bot #2, Omp is the runtime for OpenRouter bot #3. Qwen auth
+      # is soft-fail: absent secret = the qwen leg skips, Muse-only runs work.
+      - name: Install Qwen CLI (hierarchy bot #2)
+        uses: swcstudiospace/.github/actions/install-qwen-cli@436e8087d165134a1289e5d53c3d236951e64e52
+
+      - name: Install Omp CLI (hierarchy bot #3 runtime)
+        uses: swcstudiospace/.github/actions/install-omp-cli@436e8087d165134a1289e5d53c3d236951e64e52
+
+      - name: Install Qwen credentials (soft-fail)
+        uses: swcstudiospace/.github/actions/qwen-auth@436e8087d165134a1289e5d53c3d236951e64e52
+        with:
+          qwen-auth-json: ${{ secrets.QWEN_AUTH_JSON }}
+
       # The gate end to end (src/ship/muse-ci.ts): review, fix loop to 5/5 with
       # pushes to the PR branch, verdict check run, then GitHub auto-merge.
       # Exit 0 only when the PR merged or auto-merge is armed on a passing gate.
@@ -202,4 +216,12 @@ jobs:
           # can land before the secrets do.
           MUSE_BOT_APP_ID: ${{ secrets.MUSE_BOT_APP_ID }}
           MUSE_BOT_PRIVATE_KEY: ${{ secrets.MUSE_BOT_PRIVATE_KEY }}
+          # Three-bot hierarchy: Muse > Qwen > OpenRouter (via omp), each
+          # replacing the previous on any failure. A leg whose secret is
+          # absent skips cleanly; the Muse leg is unchanged.
+          ULTRATHINK_REVIEW_HIERARCHY: "on"
+          ULTRATHINK_CI_UPLIFT: "on"
+          ULTRATHINK_OPENROUTER_MODEL: ${{ vars.ULTRATHINK_OPENROUTER_MODEL || 'meta/muse-ember-1.1:free' }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          MUSE_PANEL_SECRET: ${{ secrets.MUSE_PANEL_SECRET }}
         run: bun src/ship/muse-ci.ts
