@@ -60,6 +60,11 @@ describe("shouldEngagePanel", () => {
 	test("tiered fail-closes to engaged on an unknown runtime tier", () => {
 		const config = { mode: "tiered" as const, tierThreshold: "T3" as const };
 		expect(shouldEngagePanel({ tier: "nope" as never }, config)).toBe(true);
+		expect(shouldEngagePanel({ tier: "toString" as never }, config)).toBe(true);
+		expect(shouldEngagePanel({ tier: "constructor" as never }, config)).toBe(true);
+		expect(() => parseEngagementConfig({ mode: "tiered", tierThreshold: "toString" })).toThrow(
+			"missing-threshold",
+		);
 	});
 
 	test("driver-triggered engages below the trigger and fail-closes without a score", () => {

@@ -19,6 +19,10 @@ export type EngagementMode = (typeof ENGAGEMENT_MODES)[number];
 /** Owner-decided default (Phase 5 HITL, 2026-12-10): the full panel engages on every PR. */
 export const DEFAULT_ENGAGEMENT: EngagementConfig = { mode: "always" };
 
+/** Explicit tier check: never the prototype chain. */
+function isRiskTier(value: string): value is RiskTier {
+	return value === "T0" || value === "T1" || value === "T2" || value === "T3";
+}
 export interface EngagementConfig {
 	mode: EngagementMode;
 	/** Tiered mode: engage at or above this tier. Required when mode is tiered. */
@@ -52,7 +56,7 @@ export function parseEngagementConfig(input: {
 		throw new EngagementError("bad-mode", "expected one of always, tiered, driver-triggered");
 	}
 	if (mode === "tiered") {
-		if (typeof tierThreshold !== "string" || !(tierThreshold in TIER_RANK)) {
+		if (typeof tierThreshold !== "string" || !isRiskTier(tierThreshold)) {
 			throw new EngagementError("missing-threshold", "tiered mode needs a tierThreshold of T0..T3");
 		}
 		return { mode, tierThreshold: tierThreshold as RiskTier };
@@ -82,7 +86,7 @@ export function shouldEngagePanel(
 ): boolean {
 	if (config.mode === "always") return true;
 	if (config.mode === "tiered" && config.tierThreshold) {
-		if (!(input.tier in TIER_RANK)) return true;
+		if (!isRiskTier(input.tier)) return true;
 		return TIER_RANK[input.tier] >= TIER_RANK[config.tierThreshold];
 	}
 	if (config.mode === "driver-triggered" && config.minScoreTrigger !== undefined) {
