@@ -103,9 +103,9 @@ export async function runRepro(
 	}
 }
 
-/** Renders untrusted text safe for an inline-code span by breaking backticks. */
+/** Renders untrusted text safe for a single-line inline-code span: backticks broken, line splits flattened. */
 function escapeInlineCode(value: string): string {
-	return value.replace(/`/g, "'");
+	return value.replace(/`/g, "'").replace(/[\r\n]+/g, " ");
 }
 
 /** Renders untrusted output safe inside a ``` fence by breaking fence runs. */
@@ -122,7 +122,7 @@ export function evidenceComments(report: ReproReport, findingId?: string): Evide
 		return [
 			{
 				body: [
-					`TREX could not reproduce this on \`${report.repo}\` (${report.cls}).`,
+					`TREX could not reproduce this on \`${escapeInlineCode(report.repo)}\` (${report.cls}).`,
 					...report.steps.map(
 						(step, index) =>
 							`Step ${index + 1} \`${escapeInlineCode(step.cmd.join(" "))}\`: exit ${String(step.exitCode)}${step.timedOut ? " (timed out)" : ""}${step.artifactsMissing.length > 0 ? `; missing artifacts: ${step.artifactsMissing.map(escapeInlineCode).join(", ")}` : ""}`,
@@ -134,7 +134,7 @@ export function evidenceComments(report: ReproReport, findingId?: string): Evide
 	}
 	return report.steps.map((step, index) => ({
 		body: [
-			`TREX reproduced on \`${report.repo}\` (${report.cls}), step ${index + 1}/${report.steps.length}.`,
+			`TREX reproduced on \`${escapeInlineCode(report.repo)}\` (${report.cls}), step ${index + 1}/${report.steps.length}.`,
 			`Command: \`${escapeInlineCode(step.cmd.join(" "))}\` (exit ${String(step.exitCode)})`,
 			"Output:",
 			"```",

@@ -198,3 +198,25 @@ test("escapes artifact names in the unreproduced summary", async () => {
 	expect(comment?.body).not.toContain("```");
 	expect(comment?.body).toContain("a'b");
 });
+
+test("flattens newlines and escapes repo in summaries", async () => {
+	const hostile = {
+		repo: "o/r`\nINJECTED",
+		cls: "light",
+		reproduced: false,
+		steps: [
+			{
+				cmd: ["x\ny"],
+				exitCode: 1,
+				timedOut: false,
+				output: "",
+				artifactsFound: [],
+				artifactsMissing: [],
+			},
+		],
+	};
+	const [comment] = evidenceComments(hostile as never);
+	expect(comment?.body).not.toContain("```");
+	expect(comment?.body).not.toContain("INJECTED\n");
+	expect(comment?.body).toContain("o/r'");
+});
