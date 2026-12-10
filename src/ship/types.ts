@@ -84,7 +84,7 @@ export interface ShipConfig {
 	 * (`ReviewResult.driverScore`, from `computeDriverScore`), the merge
 	 * gate (`reviewPasses`/`mergeGate`) judges THAT score against
 	 * `minScore` instead of the reviewer's self-assessed `score`.
-	 * "shadow": one-release rollback mode — both scores are logged, but
+	 * "shadow": one-release rollback mode - both scores are logged, but
 	 * the gate keeps judging the reviewer's self-assessed score (the
 	 * pre-flip behaviour). The env var `MUSE_DRIVER_SCORE_SHADOW=on`
 	 * forces "shadow" for a run regardless of this field (see merge.ts);

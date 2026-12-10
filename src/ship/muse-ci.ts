@@ -461,7 +461,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// and computes the round's driver score from the ledger's open findings.
 	// The driver score is recorded on the round and rendered on the verdict;
 	// since the Wave 2 flip (SPE-47511) the gate path reads it by default
-	// (see `gatingScore` in merge.ts) — shadow mode
+	// (see `gatingScore` in merge.ts) - shadow mode
 	// (`MUSE_DRIVER_SCORE_SHADOW=on` or `ship.driverScoreGate: "shadow"`)
 	// is the one-release rollback that gates on the self-assessed score.
 	const reconcile = async (result: ReviewResult, round: number): Promise<void> => {

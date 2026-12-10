@@ -460,7 +460,7 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 			run: cleanTreeRun(),
 		});
 		// Wave 2 flip: the gate reads the DRIVER score, so a no-findings review
-		// only stays sub-5/5 when the driver score is too — here a required
+		// only stays sub-5/5 when the driver score is too - here a required
 		// security stage did not run, capping the driver score at 4/5.
 		const oneStageMissing = () => ({
 			stageRuns: [

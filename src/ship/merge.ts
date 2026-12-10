@@ -12,7 +12,7 @@ import {
 /**
  * Env var that forces driver-score SHADOW mode for a run (Wave 2, SPE-47511):
  * `MUSE_DRIVER_SCORE_SHADOW=on` (also 1/true/yes/shadow) logs both scores but
- * gates on the reviewer's self-assessed score — the pre-flip behaviour, kept
+ * gates on the reviewer's self-assessed score - the pre-flip behaviour, kept
  * for one release as the rollback. `off` (also 0/false/no/gate) forces gating
  * on the driver score. Unset or malformed falls back to
  * `ShipConfig.driverScoreGate`, whose default is "gate".
@@ -53,7 +53,7 @@ export function driverScoreGateMode(
 /**
  * The score the gate judges for a review: the driver-computed score when one
  * was recorded and the mode is "gate"; otherwise the reviewer's self-assessed
- * score. A score-less native verdict (CodeRabbit) is never judged by score —
+ * score. A score-less native verdict (CodeRabbit) is never judged by score -
  * callers check `verdict` before consulting this.
  */
 export function gatingScore(
