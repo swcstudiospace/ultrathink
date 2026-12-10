@@ -15,6 +15,11 @@ import {
 } from "./muse-verdict-comment.ts";
 import { parseWorkOrderMarker } from "./muse-work-order.ts";
 import { DEFAULT_SHIP_CONFIG, type PrStatus, type ReviewResult, type Run } from "./types.ts";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { LensAdapter } from "./panel/waves.ts";
+import { createEchoSandboxHost } from "./trex/host.ts";
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
@@ -789,5 +794,174 @@ describe("KB context interop (Greptile-Parity Phase 3)", () => {
 		expect(body).toContain("src/ship: covered (docs, graph, memory); (repo root): no coverage");
 		const ledger = parseLedgerFromComment(body);
 		expect(ledger?.findings[0]?.kbPackPresent).toBe(true);
+	});
+});
+
+/** Fake panel adapters: every lens ran, the security lens with its trio stages. */
+function fakePanelAdapters(): LensAdapter[] {
+	const securityRuns = [
+		{ stage: "security", status: "ran" as const },
+		{ stage: "sca", status: "ran" as const },
+		{ stage: "opengrep", status: "ran" as const },
+		{ stage: "ai-security", status: "ran" as const },
+	];
+	const mk = (lens: LensAdapter["lens"]): LensAdapter => ({
+		lens,
+		estimatedTokens: 10,
+		run: async () => ({
+			stageRuns: lens === "security" ? securityRuns : [{ stage: lens, status: "ran" as const }],
+			raws: [],
+		}),
+	});
+	return [mk("ember"), mk("claude"), mk("security"), mk("kb-context"), mk("adversary")];
+}
+
+describe("five-suite shadow wiring (panel/TREX/enforcement/calibration/KB)", () => {
+	test("panel skipped without a secret: the review still completes and records it", async () => {
+		const { run } = fixRun();
+		const h = harness({ reviews: [pass] });
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			securityStages: ALL_SECURITY_RAN,
+			env: {},
+			...h,
+		});
+		expect(out.status).toBe("armed");
+		const body = h.verdicts[0]?.body ?? "";
+		expect(body).toContain("**Panel (shadow):** skipped");
+		expect(body).toContain("secret-missing");
+	});
+
+	test("panel runs with injected adapters and a secret; merge behaviour is unchanged", async () => {
+		const { run } = fixRun();
+		const artifacts: string[] = [];
+		const h = harness({ reviews: [pass] });
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			securityStages: ALL_SECURITY_RAN,
+			env: { MUSE_PANEL_SECRET: "panel-secret-1234567890" },
+			ciSuites: {
+				panelAdapters: fakePanelAdapters(),
+				fetchDiff: () => ({ diff: "diff --git a/f.ts b/f.ts\n+hi\n", base: "main" }),
+				writeArtifact: (name) => artifacts.push(name),
+			},
+			...h,
+		});
+		expect(out.status).toBe("armed");
+		expect(h.armed).toEqual([7]);
+		const body = h.verdicts[0]?.body ?? "";
+		expect(body).toContain("**Panel (shadow):** ran");
+		expect(artifacts).toContain("shadow-1.json");
+	});
+
+	test("TREX skipped without a Realm transport, then runs against an injected host", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "muse-ci-trex-"));
+		mkdirSync(join(cwd, ".muse"), { recursive: true });
+		writeFileSync(
+			join(cwd, ".muse", "repro-plan.json"),
+			JSON.stringify({
+				repo: "acme/app",
+				steps: [{ cmd: ["bun", "test"] }],
+				timeoutMs: 1000,
+				rehearsalRequired: false,
+			}),
+		);
+		const { run } = fixRun();
+		const skippedHarness = harness({ reviews: [pass] });
+		const skipped = await runMuseCiReview({
+			...base,
+			cwd,
+			run,
+			securityStages: ALL_SECURITY_RAN,
+			env: {},
+			...skippedHarness,
+		});
+		expect(skipped.status).toBe("armed");
+		expect(skippedHarness.verdicts[0]?.body ?? "").toContain("realm-transport-missing");
+
+		const artifacts: string[] = [];
+		const liveHarness = harness({ reviews: [pass] });
+		const live = await runMuseCiReview({
+			...base,
+			cwd,
+			run,
+			securityStages: ALL_SECURITY_RAN,
+			env: {},
+			ciSuites: {
+				sandboxHost: createEchoSandboxHost(),
+				writeArtifact: (name) => artifacts.push(name),
+			},
+			...liveHarness,
+		});
+		expect(live.status).toBe("armed");
+		const body = liveHarness.verdicts[0]?.body ?? "";
+		expect(body).toContain("**TREX (shadow):** ran");
+		expect(body).toContain("reproduced=yes");
+		expect(body).toContain("**TREX evidence (shadow):**");
+		expect(artifacts).toContain("trex-1.json");
+	});
+
+	test("calibration gate is recorded and never blocks, even when it would block", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "muse-ci-cal-"));
+		const ledgerPath = join(cwd, "ledger.jsonl");
+		let counter = 0;
+		const lines = [
+			...Array.from({ length: 18 }, () => ({
+				headSha: (++counter).toString(16).padStart(7, "0"),
+				predictedConfidence: 0.9,
+				outcome: "accepted",
+				source: "muse",
+				model: "muse-ember-1.0",
+			})),
+			...Array.from({ length: 2 }, () => ({
+				headSha: (++counter).toString(16).padStart(7, "0"),
+				predictedConfidence: 0.9,
+				outcome: "rejected",
+				source: "muse",
+				model: "muse-ember-1.0",
+			})),
+		].map((record) => JSON.stringify(record));
+		writeFileSync(ledgerPath, lines.join("\n"));
+		const { run } = fixRun();
+		const h = harness({
+			reviews: [(headSha) => result({ score: 5, comments: [], confidence: 0.5, headSha })],
+		});
+		const out = await runMuseCiReview({
+			...base,
+			cwd,
+			run,
+			securityStages: ALL_SECURITY_RAN,
+			env: { MUSE_CALIBRATION_LEDGER: ledgerPath },
+			...h,
+		});
+		// Eligible ledger + confidence 0.5 would block under a live gate; shadow wiring only records it.
+		expect(out.status).toBe("armed");
+		const body = h.verdicts[0]?.body ?? "";
+		expect(body).toContain("**Calibration (shadow):** blocking-recorded");
+		expect(body).toContain("does not block");
+		expect(body).toContain("**Enforcement:**");
+	});
+
+	test("KB feed opt-in records not-fed with injected adapters", async () => {
+		const { run } = fixRun();
+		const h = harness({ reviews: [pass] });
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			securityStages: ALL_SECURITY_RAN,
+			env: { MUSE_PANEL_SECRET: "panel-secret-1234567890", MUSE_KB_FEED: "on" },
+			ciSuites: {
+				panelAdapters: fakePanelAdapters(),
+				fetchDiff: () => ({ diff: "diff --git a/f.ts b/f.ts\n+hi\n", base: "main" }),
+				writeArtifact: () => {},
+			},
+			...h,
+		});
+		expect(out.status).toBe("armed");
+		const body = h.verdicts[0]?.body ?? "";
+		expect(body).toContain("**KB feed:** not fed");
+		expect(body).toContain("injected");
 	});
 });
