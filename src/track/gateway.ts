@@ -52,6 +52,73 @@ function lookupError(error: unknown): string {
 	return text.replace(/\s+/g, " ").trim().slice(0, 160) || "error";
 }
 
+/** D17: minimal stateless streamable-HTTP MCP caller for a local Agent Substrate endpoint (no OAuth, loopback). */
+export function substrateCaller(url: string, fetchFn: typeof fetch): ToolCaller {
+	const rpc = async (body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> => {
+		const res = await fetchFn(url, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify(body),
+			...(signal ? { signal } : {}),
+		});
+		if (!res.ok) throw new Error(`substrate mcp http ${res.status}`);
+		const text = await res.text();
+		const parsed = parseRpcBody(text);
+		if (parsed === undefined) throw new Error("substrate mcp: unparseable response");
+		const record = parsed as { error?: { message?: string }; result?: { isError?: boolean } };
+		if (record.error) throw new Error(record.error.message ?? "substrate mcp error");
+		if (record.result?.isError) throw new Error("substrate mcp tool error");
+		return record.result;
+	};
+	return {
+		async call(name, args, signal) {
+			await rpc(
+				{
+					jsonrpc: "2.0",
+					id: 1,
+					method: "initialize",
+					params: {
+						protocolVersion: "2025-03-26",
+						capabilities: {},
+						clientInfo: { name: "ultrathink-kickoff", version: "1" },
+					},
+				},
+				signal,
+			);
+			await rpc({ jsonrpc: "2.0", method: "notifications/initialized" }, signal).catch(
+				() => undefined,
+			);
+			return rpc(
+				{ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } },
+				signal,
+			);
+		},
+	};
+}
+
+function parseRpcBody(text: string): unknown {
+	const trimmed = text.trim();
+	if (trimmed.startsWith("{")) {
+		try {
+			return JSON.parse(trimmed) as unknown;
+		} catch {
+			return undefined;
+		}
+	}
+	let last: unknown;
+	for (const line of trimmed.split("\n")) {
+		if (!line.startsWith("data:")) continue;
+		try {
+			last = JSON.parse(line.slice(5).trim()) as unknown;
+		} catch {
+			// keep scanning: a split data line is not fatal
+		}
+	}
+	return last;
+}
 /**
  * Undefined when neither `linear.team` nor `notion.dataSourceUrl` is configured; an unconfigured provider is never
  * contacted and never reported. For a configured one, a credential lookup that fails (corrupt store, lock, refresh) is
@@ -66,6 +133,10 @@ export function createGatewayTracker(
 		log?: (message: string) => void;
 		/** Graph-level correlation id for this uplift (ADR-0018); forwarded to `CreateTrackingDeps.correlationId` when well-formed. */
 		correlationId?: string;
+		/** Agent Substrate MCP endpoint (D17); defaults to ULTRATHINK_SUBSTRATE_MCP_URL. Unset = no graph_register. */
+		substrateUrl?: string;
+		/** Surface named on the substrate registration; unset = the substrate server's caller surface. */
+		substrateSurface?: string;
 	} = {},
 ): Tracker | undefined {
 	const linearTeam = config.linear.team.trim();
@@ -76,7 +147,8 @@ export function createGatewayTracker(
 	const notionDataSource = NOTION_DATA_SOURCE_ID.test(dataSource) ? dataSource : "";
 	if (dataSource !== "" && notionDataSource === "")
 		log("tracker: notion.dataSourceUrl is not a Notion data source id; Notion tracking is off");
-	if (!linearTeam && !notionDataSource) return undefined;
+	const substrateUrl = (deps.substrateUrl ?? process.env.ULTRATHINK_SUBSTRATE_MCP_URL ?? "").trim();
+	if (!linearTeam && !notionDataSource && !substrateUrl) return undefined;
 	return async ({ plan, graph, existing, degradedNodes, signal, progress, onRef }) => {
 		if (signal?.aborted) return undefined;
 		const clientDeps = { storePath: deps.storePath ?? defaultStorePath(), fetch: deps.fetch };
@@ -139,7 +211,15 @@ export function createGatewayTracker(
 					log(`tracker: ${provider} login required`);
 				}
 			}
-			if (linearAuth?.header === undefined && notionAuth?.header === undefined) return undefined;
+			const substrate = substrateUrl
+				? substrateCaller(substrateUrl, deps.fetch ?? fetch)
+				: undefined;
+			if (
+				linearAuth?.header === undefined &&
+				notionAuth?.header === undefined &&
+				substrate === undefined
+			)
+				return undefined;
 			const linear =
 				linearAuth?.header === undefined ? undefined : createMcpClient("linear", clientDeps);
 			const notion =
@@ -151,6 +231,8 @@ export function createGatewayTracker(
 				notion,
 				...(linearTeam ? { linearTeam } : {}),
 				...(notionDataSource ? { notionDataSource } : {}),
+				...(substrate ? { substrate } : {}),
+				...(deps.substrateSurface ? { substrateSurface: deps.substrateSurface } : {}),
 				...(degradedNodes ? { degradedNodes } : {}),
 				...(isCorrelationId(deps.correlationId) ? { correlationId: deps.correlationId } : {}),
 				...(credentialErrors.linear !== undefined || credentialErrors.notion !== undefined
