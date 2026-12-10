@@ -148,6 +148,12 @@ describe("verifyVerdict", () => {
 		const run = runWith(b, []);
 		const verdict = synthesizePanel(b, run, { secret: SECRET, now: 100 });
 		expect(() => verifyVerdict(null as never, b, { secret: SECRET })).toThrow("bad-verdict");
+		expect(() =>
+			verifyVerdict({ ...verdict, score: null as never }, b, { secret: SECRET }),
+		).toThrow("bad-verdict");
+		expect(() =>
+			verifyVerdict({ ...verdict, score: { score: Number.NaN } as never }, b, { secret: SECRET }),
+		).toThrow("bad-verdict");
 		expect(() => verifyVerdict(verdict, b, { secret: "short" })).toThrow("bad-secret");
 		expect(() => synthesizePanel(b, run, { secret: "short", now: 100 })).toThrow("bad-secret");
 		expect(verifyVerdict(verdict, b, { secret: SECRET })).toBe(true);

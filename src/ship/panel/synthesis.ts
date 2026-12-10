@@ -186,7 +186,11 @@ export function verifyVerdict(
 		typeof verdict.briefHash !== "string" ||
 		typeof verdict.signature !== "string" ||
 		!Array.isArray(verdict.findings) ||
-		!Array.isArray(verdict.stageRuns)
+		!Array.isArray(verdict.stageRuns) ||
+		typeof verdict.score !== "object" ||
+		verdict.score === null ||
+		typeof verdict.score.score !== "number" ||
+		!Number.isFinite(verdict.score.score)
 	) {
 		throw new VerdictError("bad-verdict", "expected a complete verdict record");
 	}
