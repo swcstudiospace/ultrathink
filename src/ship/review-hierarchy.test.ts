@@ -232,6 +232,26 @@ describe("reviewWithHierarchy", () => {
 		expect(result.comments[0]?.body).toBe(body);
 	});
 
+	test("an emoji inside a JSON string value does not drift extraction", async () => {
+		const { run } = diffRun();
+		const body = "emoji \u{1F600} before the closing brace";
+		const reply = `Findings follow: ${JSON.stringify({ score: 4, comments: [{ body }] })}`;
+		const openrouter = fakeCompleter(reply);
+		const result = await reviewWithHierarchy(
+			baseInput({
+				run,
+				museReview: failedMuse(),
+				providers: {
+					qwen: fakeCompleter(new Error("qwen boom")).complete,
+					openrouter: openrouter.complete,
+				},
+			}),
+		);
+		expect(result.status).toBe("completed");
+		expect(result.score).toBe(4);
+		expect(result.comments[0]?.body).toBe(body);
+	});
+
 	test("pure prose without braces still fails the completer legs", async () => {
 		const { run } = diffRun();
 		const qwen = fakeCompleter("no findings here, all good in prose");

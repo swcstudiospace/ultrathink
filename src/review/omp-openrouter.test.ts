@@ -216,6 +216,28 @@ describe("createOmpOpenRouterCompleter", () => {
 		expect(await completer("s", "u")).toBe("hello");
 	});
 
+	test("top-level thinking records never surface as a reply", async () => {
+		for (const stdout of [
+			JSON.stringify({ type: "thinking", text: "inner monologue" }),
+			JSON.stringify({ type: "thinking", result: "inner monologue" }),
+		]) {
+			const { run } = fakeRun(ok(stdout));
+			const completer = createOmpOpenRouterCompleter({
+				model: MODEL,
+				env: { OPENROUTER_API_KEY: KEY },
+				run,
+			});
+			await expect(completer("s", "u")).rejects.toThrow(/no completion text/);
+		}
+		const { run } = fakeRun(ok(JSON.stringify({ role: "assistant", text: "hello" })));
+		const completer = createOmpOpenRouterCompleter({
+			model: MODEL,
+			env: { OPENROUTER_API_KEY: KEY },
+			run,
+		});
+		expect(await completer("s", "u")).toBe("hello");
+	});
+
 	test("non-zero exit fails with the exit code and never echoes the key", async () => {
 		const { run } = fakeRun({ exitCode: 3, stdout: "", stderr: `boom ${KEY}` });
 		const completer = createOmpOpenRouterCompleter({

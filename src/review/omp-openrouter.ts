@@ -92,6 +92,7 @@ function replyText(parsed: unknown): string | undefined {
 	if (parsed === null || typeof parsed !== "object") return undefined;
 	const record = parsed as Record<string, unknown>;
 	if (record.role === "user") return undefined;
+	if (record.type === "thinking") return undefined;
 	for (const field of ["text", "result", "message", "content"] as const) {
 		if (!(field in record)) continue;
 		const candidate = messageText(record[field]);

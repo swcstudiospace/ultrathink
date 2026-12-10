@@ -236,10 +236,8 @@ function extractFirstJsonObject(text: string): string {
 	let depth = 0;
 	let inString = false;
 	let escaped = false;
-	let i = start;
-	for (const ch of text.slice(start)) {
-		const at = i;
-		i++;
+	for (let i = start; i < text.length; i++) {
+		const ch = text[i] as string;
 		if (inString) {
 			if (escaped) escaped = false;
 			else if (ch === "\\") escaped = true;
@@ -250,7 +248,7 @@ function extractFirstJsonObject(text: string): string {
 		else if (ch === "{") depth++;
 		else if (ch === "}") {
 			depth--;
-			if (depth === 0) return text.slice(start, at + 1);
+			if (depth === 0) return text.slice(start, i + 1);
 		}
 	}
 	return text;
