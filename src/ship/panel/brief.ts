@@ -48,6 +48,7 @@ export interface PanelBrief {
 }
 
 export type PanelBriefErrorKind =
+	| "bad-input"
 	| "bad-repo"
 	| "bad-pr"
 	| "bad-head-sha"
@@ -80,6 +81,9 @@ function isPanelLens(value: unknown): value is PanelLens {
  * get a deterministic error per input).
  */
 export function parsePanelBrief(input: PanelBriefInput): PanelBrief {
+	if (typeof input !== "object" || input === null) {
+		throw new PanelBriefError("bad-input", "expected a brief object");
+	}
 	if (typeof input.repo !== "string" || !REPO_PATTERN.test(input.repo)) {
 		throw new PanelBriefError("bad-repo", "expected owner/name");
 	}
@@ -165,6 +169,7 @@ export type AssignmentErrorKind =
 	| "bad-worker"
 	| "bad-secret"
 	| "bad-lease"
+	| "bad-clock"
 	| "bad-assignment"
 	| "brief-mismatch"
 	| "bad-signature"
@@ -187,6 +192,16 @@ export interface IssueAssignmentOptions {
 function resolveNow(now: number | PanelClock | undefined): number {
 	if (typeof now === "function") return now();
 	return now ?? Date.now();
+}
+function resolveCheckedNow(
+	now: number | PanelClock | undefined,
+	where: "issue" | "verify",
+): number {
+	const resolved = resolveNow(now);
+	if (typeof resolved !== "number" || !Number.isFinite(resolved)) {
+		throw new AssignmentError("bad-clock", `expected a finite clock at ${where}`);
+	}
+	return resolved;
 }
 
 function signPayload(secret: string, payload: string): string {
@@ -227,7 +242,7 @@ export function issueAssignment(
 	if (typeof leaseMs !== "number" || !Number.isFinite(leaseMs) || leaseMs <= 0) {
 		throw new AssignmentError("bad-lease", "expected a finite leaseMs > 0");
 	}
-	const issuedAt = resolveNow(options.now);
+	const issuedAt = resolveCheckedNow(options.now, "issue");
 	const unsigned = {
 		briefHash: briefHash(brief),
 		lens,
@@ -271,6 +286,9 @@ export function verifyAssignment(
 	if (assignment.briefHash !== briefHash(brief)) {
 		throw new AssignmentError("brief-mismatch", "assignment was issued for another brief");
 	}
+	if (!brief.lenses.includes(assignment.lens as PanelLens)) {
+		throw new AssignmentError("unknown-lens", `${assignment.lens} is not on this brief`);
+	}
 	if (typeof secret !== "string" || secret.length < 16) {
 		throw new AssignmentError("bad-secret", "expected a secret of at least 16 chars");
 	}
@@ -280,7 +298,7 @@ export function verifyAssignment(
 	if (supplied.length !== wanted.length || !timingSafeEqual(supplied, wanted)) {
 		throw new AssignmentError("bad-signature", "signature does not match");
 	}
-	if (resolveNow(options.now) >= assignment.expiresAt) {
+	if (resolveCheckedNow(options.now, "verify") >= assignment.expiresAt) {
 		throw new AssignmentError("expired", "assignment lease has expired");
 	}
 	return true;

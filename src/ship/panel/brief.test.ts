@@ -178,3 +178,61 @@ describe("review findings round 2", () => {
 		}
 	});
 });
+
+describe("review findings round 3", () => {
+	test("parsePanelBrief maps null input to a typed error", () => {
+		for (const input of [null, undefined, 42, "brief"]) {
+			let caught: unknown;
+			try {
+				parsePanelBrief(input as never);
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught).toBeInstanceOf(PanelBriefError);
+			expect((caught as PanelBriefError).kind).toBe("bad-input");
+		}
+	});
+
+	test("issueAssignment fails at issue time on a bad clock", () => {
+		const brief = validBrief();
+		for (const now of [Number.NaN, Number.POSITIVE_INFINITY, () => Number.NaN]) {
+			let caught: unknown;
+			try {
+				issueAssignment(brief, "ember", "w", SECRET, { now: now as never });
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught).toBeInstanceOf(AssignmentError);
+			expect((caught as AssignmentError).kind).toBe("bad-clock");
+		}
+	});
+
+	test("verifyAssignment fails closed on a bad clock, even when expired", () => {
+		const brief = validBrief();
+		const assignment = issueAssignment(brief, "ember", "w", SECRET, { now: 0, leaseMs: 100 });
+		let caught: unknown;
+		try {
+			verifyAssignment(assignment, brief, SECRET, { now: Number.NaN });
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toBeInstanceOf(AssignmentError);
+		expect((caught as AssignmentError).kind).toBe("bad-clock");
+	});
+
+	test("verifyAssignment rejects an off-brief lens despite a valid signature", () => {
+		const brief = validBrief();
+		const full = parsePanelBrief({ ...validInput(), lenses: [...PANEL_LENSES] });
+		const assignment = issueAssignment(full, "adversary", "w", SECRET, { now: 0 });
+		const rebound = { ...assignment, briefHash: briefHash(brief) };
+		let caught: unknown;
+		try {
+			verifyAssignment({ ...assignment, briefHash: briefHash(brief) }, brief, SECRET, { now: 0 });
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toBeInstanceOf(AssignmentError);
+		expect((caught as AssignmentError).kind).toBe("unknown-lens");
+		expect(rebound.lens).toBe("adversary");
+	});
+});
