@@ -78,9 +78,9 @@ describe("resolveReviewModels (Phase 168: no default model)", () => {
 		expect(() => resolveReviewModels({ ULTRATHINK_REVIEW_MODEL: "muse-nope-9.9" })).toThrow(
 			"ULTRATHINK_REVIEW_MODEL",
 		);
-		expect(() =>
-			resolveReviewModels({ ULTRATHINK_REVIEW_MODEL: "openrouter:noslash" }),
-		).toThrow(UnknownReviewModelError);
+		expect(() => resolveReviewModels({ ULTRATHINK_REVIEW_MODEL: "openrouter:noslash" })).toThrow(
+			UnknownReviewModelError,
+		);
 		expect(() => resolveReviewModels({ ULTRATHINK_REVIEW_FALLBACK_MODEL: "gpt-99" })).toThrow(
 			"ULTRATHINK_REVIEW_FALLBACK_MODEL",
 		);

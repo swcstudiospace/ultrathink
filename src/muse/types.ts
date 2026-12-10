@@ -88,7 +88,10 @@ interface ParsedReviewModel {
  * `/` resolve to the OpenRouter provider; allowlisted `muse-*` ids resolve
  * pinned on the Muse provider; anything else throws (fail closed).
  */
-function parseReviewModelValue(variable: string, raw: string | undefined): ParsedReviewModel | undefined {
+function parseReviewModelValue(
+	variable: string,
+	raw: string | undefined,
+): ParsedReviewModel | undefined {
 	const value = raw?.trim();
 	if (value === undefined || value === "") return undefined;
 	if (value.startsWith(OPENROUTER_REVIEW_PREFIX)) {

@@ -599,9 +599,9 @@ export async function runActionsFix(
 					...(args.fallbackModel === undefined
 						? {}
 						: {
-							fallbackCompleter: fallback(),
-							adversaryFallbackCompleter: fallback(),
-							coderFallbackCompleter: fallback(),
+								fallbackCompleter: fallback(),
+								adversaryFallbackCompleter: fallback(),
+								coderFallbackCompleter: fallback(),
 							}),
 				};
 			})
