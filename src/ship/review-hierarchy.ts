@@ -181,6 +181,8 @@ export interface HierarchyReviewInput {
 	/** Sticky session shared across rounds of one run; absent = stateless per call. */
 	session?: HierarchySession;
 	now?: () => number;
+	/** CI uplift prefix (trusted, our own text) prepended to every leg's prompt; absent = unchanged. */
+	promptPrefix?: string;
 }
 
 type LegOutcome =
@@ -253,7 +255,10 @@ async function runCompleterLeg(
 	let text: string;
 	try {
 		const nonce = randomBytes(16).toString("hex");
-		text = await completer(claudeReviewPrompt(nonce), fenceDiff(acquired.diff, nonce));
+		const system = input.promptPrefix
+			? `${input.promptPrefix}\n\n${claudeReviewPrompt(nonce)}`
+			: claudeReviewPrompt(nonce);
+		text = await completer(system, fenceDiff(acquired.diff, nonce));
 	} catch (error) {
 		return { leg, ok: false, error: error instanceof Error ? error.message : String(error) };
 	}
@@ -299,6 +304,7 @@ async function runMuseLeg(input: HierarchyReviewInput, env: EnvMap): Promise<Leg
 		timeoutMs: input.timeoutMs,
 		env,
 		...(input.now ? { now: input.now } : {}),
+		...(input.promptPrefix ? { promptPrefix: input.promptPrefix } : {}),
 	});
 	if (result.status !== "completed" || result.score === null) {
 		return {

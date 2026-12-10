@@ -36,7 +36,10 @@
 #   src/mcp/providers.ts         provider, symbol  key-provider registry: id "openrouter" and the Jev key variable
 #   src/muse/types.ts            provider          Phase 168 review selection: ReviewProvider union and openrouter: prefix grammar
 #   src/review/openrouter.ts     host, provider, symbol  Phase 168 opt-in OpenRouter review transport (owner decision 2026-12-10)
+#   src/review/omp-openrouter.ts env, symbol      Three-bot hierarchy OpenRouter leg via omp CLI (owner decision 2026-12-10)
+#   src/review/qwen.ts           env               Qwen completer: OpenRouter key passthrough for OpenAI-compatible routes (owner decision 2026-12-10)
 #   src/route-defaults.ts        env, symbol       scrub list: the Jev key variables never reach model-CLI children
+#   src/ship/review-hierarchy.ts env, provider      Three-bot chain: leg credential checks and OpenRouter model resolution (owner decision 2026-12-10)
 #   src/stack/decisions.ts       env               stack probe: reports a retired OPENROUTER_API_KEY export; no request unless `live`
 #   src/uplift/commands.ts       provider, symbol  status line for the Jev provider and its key source
 package ultrathink.policy
@@ -58,7 +61,10 @@ openrouter_allowed := {
 	"src/mcp/providers.ts": "Jev key: provider registry entry and key variable",
 	"src/muse/types.ts": "Phase 168 review selection: ReviewProvider union and the openrouter: prefix grammar (owner decision 2026-12-10)",
 	"src/review/openrouter.ts": "Phase 168 opt-in OpenRouter review transport: chat-completions host, completer symbols, Jev key resolver reuse (owner decision 2026-12-10)",
+	"src/review/omp-openrouter.ts": "Three-bot hierarchy OpenRouter leg via omp CLI: OPENROUTER_API_KEY env and completer symbols (owner decision 2026-12-10)",
+	"src/review/qwen.ts": "Qwen completer: OPENROUTER_API_KEY passthrough for OpenAI-compatible routes (owner decision 2026-12-10)",
 	"src/route-defaults.ts": "Scrub list: the Jev key variables are dropped from model-CLI child envs",
+	"src/ship/review-hierarchy.ts": "Three-bot chain: openrouter leg credential check and model resolution (owner decision 2026-12-10)",
 	"src/stack/decisions.ts": "Jev: stack probe names the Jev key variables and the retired OPENROUTER_API_KEY export",
 	"src/uplift/commands.ts": "Jev: status line for the provider and its key source",
 }

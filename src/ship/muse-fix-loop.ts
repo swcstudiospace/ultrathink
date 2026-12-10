@@ -108,6 +108,8 @@ export async function fixMuseFindings(input: {
 	/** Bound on each child process (muse exec, git). */
 	timeoutMs?: number;
 	now?: () => number;
+	/** CI uplift prefix (trusted, our own text) prepended to the fix prompt; absent = unchanged. */
+	promptPrefix?: string;
 }): Promise<MuseFixResult> {
 	const run = input.run ?? defaultRun;
 	const timeoutMs = input.timeoutMs ?? MUSE_FIX_TIMEOUT_MS;
@@ -118,7 +120,7 @@ export async function fixMuseFindings(input: {
 	// both with writes allowed so the fallback can actually edit files.
 	// ULTRATHINK_CHILD=1 marks every fixer child so hooks do not recurse.
 	// Git handling below is unchanged whichever fixer applied the edits.
-	const prompt = museFixPrompt(input.findings, input.headSha, input.round);
+	const prompt = `${input.promptPrefix ? `${input.promptPrefix}\n\n` : ""}${museFixPrompt(input.findings, input.headSha, input.round)}`;
 	const dir = mkdtempSync(join(tmpdir(), "ultrathink-muse-fix-"));
 	const promptFile = join(dir, "prompt.txt");
 	try {

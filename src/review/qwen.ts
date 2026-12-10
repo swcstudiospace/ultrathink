@@ -10,14 +10,18 @@
  * `model.reasoningEffort` in its settings file. Each call therefore writes a
  * scratch settings dir (mode 0700, file 0600, removed after the call) holding
  * only `{ model: { name, reasoningEffort } }` and points the child at it via
- * `QWEN_CONFIG_DIR`. That scratch dir replaces the user's `~/.qwen`, so auth
- * comes from the environment (`QWEN_*` / `OPENAI_*` / `OPENROUTER_API_KEY`
- * when present), never from copied credential files: a copied subscription
- * refresh token would race the host's own rotation. Every failure is a throw
- * with secrets redacted, which the hierarchy treats as "replace this bot".
+ * `QWEN_CONFIG_DIR`. That scratch dir replaces the user's `~/.qwen` for
+ * settings, but subscription auth lives in `~/.qwen/subscription_credentials.json`
+ * (the CI qwen-auth step materializes it there), so when the caller did not
+ * pin their own `QWEN_CONFIG_DIR` the credentials file is copied into the
+ * scratch dir (best-effort, mode 0600); env auth (`QWEN_*` / `OPENAI_*` /
+ * `OPENROUTER_API_KEY`) passes through either way. Note the copied refresh
+ * token can race the host's own rotation; on failure the call throws and the
+ * hierarchy replaces this bot. Every failure is a throw with secrets
+ * redacted, which the hierarchy treats as "replace this bot".
  */
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { abortError, CHILD_ENV } from "../claude/complete.ts";
 import { buildMuseChildEnv, buildMusePrompt, type MuseCompleter } from "../muse/complete.ts";
@@ -156,6 +160,21 @@ export function createQwenCompleter(opts: QwenCompleterOptions = {}): MuseComple
 				throw new Error(
 					redactSecrets(`qwen review settings failed: ${errorText(error)}`),
 				);
+			}
+			// Subscription auth files live under the real ~/.qwen (CI materializes
+			// them there); the scratch config dir would hide them, so copy the
+			// credentials file in unless the caller pinned their own config dir.
+			if (!source.QWEN_CONFIG_DIR?.trim()) {
+				const home = source.HOME?.trim() || homedir();
+				const credsSource = join(home, ".qwen", "subscription_credentials.json");
+				if (existsSync(credsSource)) {
+					try {
+						copyFileSync(credsSource, join(configDir, "subscription_credentials.json"));
+						chmodSync(join(configDir, "subscription_credentials.json"), 0o600);
+					} catch {
+						// Best effort only; env auth may still apply.
+					}
+				}
 			}
 			const { env, secrets } = buildQwenChildEnv(source, configDir);
 			let result: RunResult;
