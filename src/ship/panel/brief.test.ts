@@ -140,3 +140,41 @@ describe("issueAssignment + verifyAssignment", () => {
 		expect(() => verifyAssignment(assignment, brief, SECRET, { now: 500 })).toThrow("expired");
 	});
 });
+
+describe("review findings round 2", () => {
+	test("rejects non-finite and non-positive leaseMs", () => {
+		const brief = validBrief();
+		for (const leaseMs of [Number.NaN, Number.POSITIVE_INFINITY, -1, 0]) {
+			let caught: unknown;
+			try {
+				issueAssignment(brief, "ember", "w", SECRET, { now: 0, leaseMs });
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught).toBeInstanceOf(AssignmentError);
+			expect((caught as AssignmentError).kind).toBe("bad-lease");
+		}
+	});
+
+	test("rejects malformed assignments with a typed error, never a TypeError", () => {
+		const brief = validBrief();
+		const good = issueAssignment(brief, "ember", "w", SECRET, { now: 0 });
+		const malformed = [
+			null,
+			undefined,
+			{ ...good, signature: undefined },
+			{ ...good, signature: 42 },
+			{ ...good, issuedAt: Number.NaN },
+		];
+		for (const candidate of malformed) {
+			let caught: unknown;
+			try {
+				verifyAssignment(candidate as never, brief, SECRET, { now: 0 });
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught).toBeInstanceOf(AssignmentError);
+			expect((caught as AssignmentError).kind).toBe("bad-assignment");
+		}
+	});
+});

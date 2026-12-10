@@ -164,6 +164,8 @@ export type AssignmentErrorKind =
 	| "unknown-lens"
 	| "bad-worker"
 	| "bad-secret"
+	| "bad-lease"
+	| "bad-assignment"
 	| "brief-mismatch"
 	| "bad-signature"
 	| "expired";
@@ -222,6 +224,9 @@ export function issueAssignment(
 		throw new AssignmentError("bad-secret", "expected a secret of at least 16 chars");
 	}
 	const leaseMs = options.leaseMs ?? DEFAULT_ASSIGNMENT_LEASE_MS;
+	if (typeof leaseMs !== "number" || !Number.isFinite(leaseMs) || leaseMs <= 0) {
+		throw new AssignmentError("bad-lease", "expected a finite leaseMs > 0");
+	}
 	const issuedAt = resolveNow(options.now);
 	const unsigned = {
 		briefHash: briefHash(brief),
@@ -249,6 +254,20 @@ export function verifyAssignment(
 	secret: string,
 	options: VerifyAssignmentOptions = {},
 ): true {
+	if (
+		typeof assignment !== "object" ||
+		assignment === null ||
+		typeof assignment.briefHash !== "string" ||
+		typeof assignment.lens !== "string" ||
+		typeof assignment.workerId !== "string" ||
+		typeof assignment.signature !== "string" ||
+		typeof assignment.issuedAt !== "number" ||
+		!Number.isFinite(assignment.issuedAt) ||
+		typeof assignment.expiresAt !== "number" ||
+		!Number.isFinite(assignment.expiresAt)
+	) {
+		throw new AssignmentError("bad-assignment", "expected a complete assignment record");
+	}
 	if (assignment.briefHash !== briefHash(brief)) {
 		throw new AssignmentError("brief-mismatch", "assignment was issued for another brief");
 	}
