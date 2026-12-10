@@ -297,7 +297,7 @@ describe("reviewWithHierarchy", () => {
 
 	test("a sticky leg that then fails falls through the rest of the chain", async () => {
 		const { run } = diffRun();
-		const session = createHierarchySession({ leg: "qwen" });
+		const session = createHierarchySession("qwen");
 		const qwen = fakeCompleter(new Error("qwen now down"));
 		const openrouter = fakeCompleter('{"score": 5, "comments": []}');
 		const result = await reviewWithHierarchy(

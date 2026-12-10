@@ -10,7 +10,7 @@ import {
 	calibrationCertificateHash,
 	type CalibrationCertificate,
 } from "./calibration/certificate.ts";
-import { createCiSuitesSession, type CiSuitesSeams } from "./ci-suites.ts";
+import { createCiSuitesSession, type CiSuitesRoundInput, type CiSuitesSeams } from "./ci-suites.ts";
 import {
 	isStageEnforcing,
 	PILOT_EVIDENCE_SCHEMA,
@@ -20,7 +20,7 @@ import type { CaseResult } from "./calibration/harness.ts";
 import type { LensAdapter } from "./panel/waves.ts";
 import { SHIP_STAGE_KEYS } from "./stage-toggles.ts";
 import { createEchoSandboxHost } from "./trex/host.ts";
-import { createCiSuitesSession, type CiSuitesRoundInput, type CiSuitesSeams } from "./ci-suites.ts";
+import type { Run } from "./types.ts";
 
 const SHA_A = "a".repeat(40);
 const NOW = Date.parse("2026-12-10T00:00:00.000Z");

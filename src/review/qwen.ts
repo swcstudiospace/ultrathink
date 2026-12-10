@@ -76,8 +76,11 @@ function errorText(error: unknown): string {
 function buildQwenChildEnv(
 	source: Record<string, string | undefined>,
 	configDir: string,
-): { env: Record<string, string | undefined>; secrets: string[] } {
-	const env = buildMuseChildEnv(source);
+): { env: Record<string, string>; secrets: string[] } {
+	const env: Record<string, string> = {};
+	for (const [name, value] of Object.entries(buildMuseChildEnv(source))) {
+		if (value !== undefined) env[name] = value;
+	}
 	const secrets: string[] = [];
 	for (const [name, value] of Object.entries(source)) {
 		if (value === undefined) continue;
@@ -111,9 +114,10 @@ export function parseQwenReply(stdout: string, ...exactSecrets: string[]): strin
 	if (typeof parsed === "string") {
 		if (parsed.trim()) return parsed;
 	} else if (parsed !== null && typeof parsed === "object") {
+		const record = parsed as Record<string, unknown>;
 		for (const field of ["result", "response"] as const) {
-			if (!(field in parsed)) continue;
-			const value: unknown = parsed[field];
+			if (!(field in record)) continue;
+			const value: unknown = record[field];
 			if (typeof value === "string" && value.trim()) return value;
 		}
 	}

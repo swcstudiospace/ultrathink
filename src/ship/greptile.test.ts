@@ -19,6 +19,7 @@ const config: ShipConfig = {
 	autoMerge: true,
 	judge: "gate",
 	reviewer: "greptile",
+	openrouterModel: "meta/muse-ember-1.1:free",
 	skills: ["gsd-"],
 	minScore: 5,
 	requireNoComments: true,

@@ -148,7 +148,7 @@ async function loadBundledRealmClientFactory(): Promise<
 			if (!isRecord(client) || typeof client.up !== "function" || typeof client.call !== "function") {
 				throw new Error("bundled Realm client has no up()/call()");
 			}
-			return client as RealmDaemonClientLike;
+			return client as unknown as RealmDaemonClientLike;
 		};
 	} catch {
 		return undefined;

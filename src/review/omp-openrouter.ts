@@ -66,9 +66,10 @@ function errorText(error: unknown): string {
 function replyText(parsed: unknown): string | undefined {
 	if (typeof parsed === "string") return parsed;
 	if (parsed === null || typeof parsed !== "object") return undefined;
+	const record = parsed as Record<string, unknown>;
 	for (const field of ["text", "result", "message"] as const) {
-		if (!(field in parsed)) continue;
-		const value = parsed[field];
+		if (!(field in record)) continue;
+		const value = record[field];
 		if (typeof value === "string" && value.trim()) return value;
 		if (value !== null && typeof value === "object" && "content" in value) {
 			const content: unknown = value.content;
@@ -150,11 +151,15 @@ export function createOmpOpenRouterCompleter(opts: OmpOpenRouterCompleterOptions
 		env[CHILD_ENV] = "1";
 		env.OPENROUTER_API_KEY = key;
 		if (source.OPENROUTER_BASE_URL) env.OPENROUTER_BASE_URL = source.OPENROUTER_BASE_URL;
+		const childEnv: Record<string, string> = {};
+		for (const [name, value] of Object.entries(env)) {
+			if (value !== undefined) childEnv[name] = value;
+		}
 		let result: RunResult;
 		try {
 			result = await run(
 				[bin, ...buildOmpArgs(buildMusePrompt(system, user), model, thinking)],
-				{ cwd: opts.cwd, timeoutMs, env },
+				{ cwd: opts.cwd, timeoutMs, env: childEnv },
 			);
 		} catch (error) {
 			throw new Error(
