@@ -1289,6 +1289,8 @@ describe("headless planner: upstream breaker", () => {
 		expect(boom.planner.upstream()).toEqual({ state: "closed", failures: 0 });
 	});
 
+	// 13 sequential starts through the real store/ledger IO path exceed the 5 s default on a slow host (the preload
+	// default timeout is discarded after the first test file — see src/test.setup.ts), so this test keeps an explicit budget.
 	test("refused calls leave the daily budget untouched, so planning works again once the breaker closes", async () => {
 		let clock = 1_000_000;
 		const tripped = createCircuitBreaker({ ...COUNT_BREAKER, now: () => clock });
@@ -1320,7 +1322,7 @@ describe("headless planner: upstream breaker", () => {
 			data: { status: "planned" },
 		});
 		expect(h.planner.upstream()).toEqual({ state: "closed", failures: 0 });
-	});
+	}, 30_000);
 
 	test("a call that reached the backend and failed keeps its estimate counted while the refused ones add nothing", async () => {
 		const breaker = createCircuitBreaker(COUNT_BREAKER);
@@ -2567,6 +2569,8 @@ describe("headless planner: cancel, queue and drain", () => {
 			expect(settled).toMatchObject({ ok: true, data: { status: "planned" } });
 	});
 
+	// 14 concurrent starts and 10 full plan pipelines through the real store/ledger exceed the 5 s default on a slow
+	// host (same preload-default discard as the upstream-breaker test above), so this test keeps an explicit budget.
 	test("saturation queues within a bound, answers busy with a retry hint, and still admits another principal", async () => {
 		const gate = Promise.withResolvers<void>();
 		const h = setup({ maxConcurrentPlans: 4 }, { completer: fakeModel(gate.promise).complete });
@@ -2598,7 +2602,7 @@ describe("headless planner: cancel, queue and drain", () => {
 		gate.resolve();
 		const settled = await Promise.all(starts);
 		expect(settled.filter((reply) => reply.ok)).toHaveLength(10);
-	});
+	}, 30_000);
 
 	test("a queued start that waits out the queue answers busy with a retry hint", async () => {
 		const gate = Promise.withResolvers<void>();
