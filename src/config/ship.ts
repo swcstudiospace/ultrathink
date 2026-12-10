@@ -8,6 +8,7 @@ import {
 	REVIEWERS,
 	type ShipConfig,
 } from "../ship/types.ts";
+import { parseShipStageToggles, SHIP_STAGE_KEYS } from "../ship/stage-toggles.ts";
 import { positiveInt } from "./fields.ts";
 
 /** Absent keeps the lower layer's reviewer; any value outside REVIEWERS is a config error, not a silent fallback. */
@@ -39,6 +40,7 @@ export function mergeShip(
 				),
 			]
 		: defaults.owners;
+	const parsedStages = parseShipStageToggles(ship.stages, defaults.stages);
 	return {
 		enabled: typeof ship.enabled === "boolean" ? ship.enabled : defaults.enabled,
 		autoMerge: typeof ship.autoMerge === "boolean" ? ship.autoMerge : defaults.autoMerge,
@@ -79,6 +81,7 @@ export function mergeShip(
 			? (ship.judge as JudgeMode)
 			: defaults.judge,
 		reviewer: reviewerField(ship.reviewer, defaults.reviewer),
+		stages: Object.keys(parsedStages).length > 0 ? parsedStages : defaults.stages,
 	};
 }
 
@@ -95,6 +98,15 @@ export function tightenShip(
 ): ShipConfig {
 	if (!ship) return base;
 	const minScore = ship.minScore;
+	const projectStages = parseShipStageToggles(ship.stages, base.stages);
+	const tightenedStages = { ...(base.stages ?? {}) };
+	let stagesChanged = false;
+	for (const stageKey of SHIP_STAGE_KEYS) {
+		if (projectStages[stageKey] === false && tightenedStages[stageKey] !== false) {
+			tightenedStages[stageKey] = false;
+			stagesChanged = true;
+		}
+	}
 	return {
 		...base,
 		enabled: ship.enabled === false ? false : base.enabled,
@@ -111,5 +123,6 @@ export function tightenShip(
 			minScore <= GREPTILE_MAX_SCORE
 				? minScore
 				: base.minScore,
+		stages: stagesChanged ? tightenedStages : base.stages,
 	};
 }

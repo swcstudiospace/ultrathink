@@ -16,7 +16,8 @@ import { runAdversary, type AdversaryCompleter, type FindingTier } from "../../r
 import { reviewWithClaude } from "../claude-review.ts";
 import { deriveKbParts } from "../kb-context.ts";
 import { parseDiffAddedLines, runSecurityStages } from "../security.ts";
-import type { Run } from "../types.ts";
+import type { StageToggleEnv } from "../stage-toggles.ts";
+import type { Run, ShipStageToggles } from "../types.ts";
 import type { FindingSeverity, RawFinding } from "../findings.ts";
 import type { LensAdapter, LensContext, LensRun } from "./waves.ts";
 
@@ -99,7 +100,7 @@ export function claudeAdapter(
 
 /** Security lens: the composed SCA + Opengrep + AI chained-exploit stages. */
 export function securityAdapter(
-	seams: { run?: Run; env?: Record<string, string | undefined> } = {},
+	seams: { run?: Run; env?: StageToggleEnv; stages?: ShipStageToggles } = {},
 	estimatedTokens = LENS_TOKEN_ESTIMATES.security,
 ): LensAdapter {
 	return {
@@ -114,6 +115,7 @@ export function securityAdapter(
 				headSha: ctx.headSha,
 				timeoutMs: ctx.timeoutMs,
 				env: seams.env ?? ctx.env,
+				stages: seams.stages,
 				diff: {
 					base: ctx.brief.base,
 					diff: ctx.diff,

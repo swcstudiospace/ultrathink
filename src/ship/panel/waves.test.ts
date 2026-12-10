@@ -169,4 +169,32 @@ describe("runPanel", () => {
 		expect(run.estimatedTokens).toBe(100);
 		expect(run.results.map((r) => r.lens)).toEqual(["ember", "claude"]);
 	});
+
+	test("disabled panel records a skipped stage run and runs no lens", async () => {
+		let ran = false;
+		const adapter: LensAdapter = {
+			lens: "ember",
+			estimatedTokens: 10,
+			run: async () => {
+				ran = true;
+				return { stageRuns: [{ stage: "ember", status: "ran" }], raws: [] };
+			},
+		};
+		const run = await runPanel(brief(["ember"]), [adapter], "diff", [], {
+			stages: { panel: false },
+			env: {},
+		});
+		expect(ran).toBe(false);
+		expect(run.results).toEqual([]);
+		expect(run.stageRuns).toEqual([
+			{ stage: "panel", status: "skipped", detail: "disabled by ship.stages.panel" },
+		]);
+	});
+	test("malformed MUSE_PANEL fails closed without running a lens", async () => {
+		const run = await runPanel(brief(["ember"]), [echo("ember")], "diff", [], {
+			env: { MUSE_PANEL: "banana" },
+		});
+		expect(run.results).toEqual([]);
+		expect(run.stageRuns[0]).toMatchObject({ stage: "panel", status: "failed" });
+	});
 });

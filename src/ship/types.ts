@@ -6,6 +6,18 @@ import type { DriverScore } from "./findings.ts";
 /** Greptile's confidence scale: scores run 0..5 and 5 ("5/5") is the maximum. */
 export const GREPTILE_MAX_SCORE = 5;
 
+/**
+ * Per-stage engagement toggles (SPE-46314): each key absent means the
+ * stage engages subject to its env switch, then defaults on. A present
+ * boolean beats the env switch. See stage-toggles.ts for resolution.
+ */
+export interface ShipStageToggles {
+	sca?: boolean;
+	opengrep?: boolean;
+	aiSecurity?: boolean;
+	trex?: boolean;
+	panel?: boolean;
+}
 export interface ShipConfig {
 	/** Ship is opt-in: false means a skill run never pushes, opens a PR or merges. */
 	enabled: boolean;
@@ -49,6 +61,13 @@ export interface ShipConfig {
 	 * project layer is ignored. Empty means no owner decision is accepted.
 	 */
 	owners: readonly string[];
+	/**
+	 * Per-stage engagement toggles (SPE-46314). Undefined or an absent
+	 * key leaves the stage on subject to its env switch; a present
+	 * boolean wins over env. Disabled stages record skipped StageRuns
+	 * naming this switch (or the env switch when env disabled it).
+	 */
+	stages?: ShipStageToggles;
 }
 
 /** How the pre-PR LLM done-judge takes part in `assess`; see ShipConfig.judge. */

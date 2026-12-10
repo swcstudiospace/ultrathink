@@ -24,6 +24,7 @@ import type { createLedger as createCostLedger } from "../../../services/ultrath
 import type { PanelBrief } from "./brief.ts";
 import { synthesizePanel, type PanelVerdict, type SynthesizeOptions } from "./synthesis.ts";
 import { runPanel, type LensAdapter } from "./waves.ts";
+import type { ShipStageToggles } from "../types.ts";
 
 /** The incumbent single-reviewer run the panel shadows. Injected: the muse-ci reconcile path in production, a stub in tests. */
 export interface ShadowIncumbent {
@@ -82,6 +83,7 @@ export interface ShadowOptions {
 	cwd?: string;
 	timeoutMs?: number;
 	env?: Record<string, string | undefined>;
+	stages?: ShipStageToggles;
 	secret: string;
 	round?: number;
 	now?: number | (() => number);
@@ -175,6 +177,7 @@ export async function runShadow(
 			cwd,
 			timeoutMs,
 			env: options.env,
+			stages: options.stages,
 		});
 		let incumbentRun: ShadowIncumbent;
 		try {

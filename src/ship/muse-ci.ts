@@ -388,6 +388,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			headSha: result.headSha ?? head,
 			timeoutMs,
 			env: input.env ?? process.env,
+			stages: config.stages,
 			kbPackPresent: kbPack !== undefined,
 		});
 		raws.push(...security.raws);

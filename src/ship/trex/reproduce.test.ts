@@ -36,6 +36,31 @@ describe("runRepro", () => {
 		expect(host.liveHandles(10)).toBe(0);
 	});
 
+	test("disabled trex records a skipped stage run and acquires no handle", async () => {
+		let runs = 0;
+		const host = createEchoSandboxHost({
+			onRun: () => {
+				runs += 1;
+				return { exitCode: 0, stdout: "ok", stderr: "", timedOut: false };
+			},
+		});
+		const report = await runRepro(plan(), host, "/w/1", {
+			cls: "standard",
+			now: 0,
+			stages: { trex: false },
+			env: { MUSE_TREX: "on" },
+		});
+		expect(runs).toBe(0);
+		expect(report).toEqual({
+			repo: "o/r",
+			cls: "standard",
+			reproduced: false,
+			steps: [],
+			stageRun: { stage: "trex", status: "skipped", detail: "disabled by ship.stages.trex" },
+		});
+		expect(host.liveHandles(10)).toBe(0);
+	});
+
 	test("fails the reproduction on missing artifacts", async () => {
 		const host = createEchoSandboxHost({
 			onRun: () => ({ exitCode: 0, stdout: "ok", stderr: "", timedOut: false }),
