@@ -10,6 +10,7 @@ import {
 	STOP_TIMEOUT_MS,
 	makeRunId,
 	type HostHandle,
+	type PstackOutcome,
 	type HostStatus,
 } from "./background-host.ts";
 import type { SubagentFleet } from "./subagents.ts";
@@ -24,7 +25,7 @@ function harness(
 		now?: () => number;
 		thresholdMs?: number;
 		stopTimeoutMs?: number;
-		onOutcome?: (outcome: { runId: string; status: string; reason?: string; at: number }) => void;
+		onOutcome?: (outcome: PstackOutcome) => void;
 	} = {},
 ) {
 	const lines: string[] = [];
