@@ -121,7 +121,13 @@ export function securityAdapter(
 					addedLines: parseDiffAddedLines(ctx.diff),
 				},
 			});
-			return { stageRuns: outcome.stageRuns, raws: outcome.raws };
+			const failed = outcome.stageRuns.some((stage) => stage.status === "failed");
+			const lensRun = {
+				stage: "security",
+				status: failed ? ("failed" as const) : ("ran" as const),
+				detail: `${outcome.raws.length} trio findings`,
+			};
+			return { stageRuns: [lensRun, ...outcome.stageRuns], raws: outcome.raws };
 		},
 	};
 }
