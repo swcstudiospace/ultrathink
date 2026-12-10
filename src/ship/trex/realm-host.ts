@@ -36,8 +36,8 @@
  * Timeouts: the Realm dispatcher bounds every tool call at
  * {@link REALM_TOOL_CALL_TIMEOUT_MS} with the runner killed at
  * {@link REALM_EXEC_RUNNER_TIMEOUT_MS}; a refusal with code `TOOL_TIMEOUT`
- * therefore maps to a `timedOut` result. The adapter additionally races
- * the transport against the caller's `timeoutMs`, so a transport that
+ * maps to a `timedOut` result. The adapter also races the transport
+ * against the caller's `timeoutMs`, so a transport that
  * ignores its deadline still resolves `timedOut` locally. The race bounds
  * the wait only: killing the in-sandbox workload is the daemon watchdog's
  * job, and no Realm surface cancels a single exec on demand.
