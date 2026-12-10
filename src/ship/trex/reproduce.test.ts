@@ -181,3 +181,20 @@ describe("evidenceComments", () => {
 		expect(timeouts).toEqual([5]);
 	});
 });
+
+test("escapes artifact names in the unreproduced summary", async () => {
+	const host = createEchoSandboxHost({
+		onRun: () => ({ exitCode: 0, stdout: "ok", stderr: "", timedOut: false }),
+	});
+	const evil = parseRunPlan({
+		repo: "o/r",
+		steps: [{ cmd: ["x"], requiredArtifacts: ["a`b\nc```d"] }],
+		timeoutMs: 60_000,
+		rehearsalRequired: false,
+	});
+	const report = await runRepro(evil, host, "/w/1", { cls: "light", now: 0 });
+	const [comment] = evidenceComments(report);
+	expect(report.reproduced).toBe(false);
+	expect(comment?.body).not.toContain("```");
+	expect(comment?.body).toContain("a'b");
+});

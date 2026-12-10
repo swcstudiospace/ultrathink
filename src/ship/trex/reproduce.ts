@@ -125,7 +125,7 @@ export function evidenceComments(report: ReproReport, findingId?: string): Evide
 					`TREX could not reproduce this on \`${report.repo}\` (${report.cls}).`,
 					...report.steps.map(
 						(step, index) =>
-							`Step ${index + 1} \`${escapeInlineCode(step.cmd.join(" "))}\`: exit ${String(step.exitCode)}${step.timedOut ? " (timed out)" : ""}${step.artifactsMissing.length > 0 ? `; missing artifacts: ${step.artifactsMissing.join(", ")}` : ""}`,
+							`Step ${index + 1} \`${escapeInlineCode(step.cmd.join(" "))}\`: exit ${String(step.exitCode)}${step.timedOut ? " (timed out)" : ""}${step.artifactsMissing.length > 0 ? `; missing artifacts: ${step.artifactsMissing.map(escapeInlineCode).join(", ")}` : ""}`,
 					),
 					"No findings posted without a reproduction.",
 				].join("\n"),
