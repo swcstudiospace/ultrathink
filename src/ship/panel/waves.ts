@@ -52,7 +52,7 @@ export interface LensResult {
 	droppedInvalid: number;
 }
 
-type PanelRunErrorKind = "lens-not-on-brief" | "no-lenses";
+type PanelRunErrorKind = "lens-not-on-brief" | "missing-lens" | "no-lenses";
 
 export class PanelRunError extends Error {
 	constructor(
@@ -198,11 +198,15 @@ export async function runPanel(
 		};
 	}
 	const ordered = [...WAVE_A, ...WAVE_B].filter((lens) => brief.lenses.includes(lens));
-	const results: LensResult[] = [];
-	let priorRaws: RawFinding[] = [];
+	const planned: LensAdapter[] = [];
 	for (const lens of ordered) {
 		const adapter = byLens.get(lens);
-		if (!adapter) continue;
+		if (!adapter) throw new PanelRunError("missing-lens", `no adapter for brief lens ${lens}`);
+		planned.push(adapter);
+	}
+	const results: LensResult[] = [];
+	let priorRaws: RawFinding[] = [];
+	for (const adapter of planned) {
 		const result = await runLens(adapter, ctx, priorRaws);
 		results.push(result);
 		priorRaws = [...priorRaws, ...result.raws];

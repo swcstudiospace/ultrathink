@@ -147,7 +147,7 @@ export function adversaryAdapter(
 ): LensAdapter {
 	return {
 		lens: "adversary",
-		estimatedTokens: perFindingTokens,
+		estimatedTokens: perFindingTokens * maxFindings,
 		async run(_ctx: LensContext, priorRaws: readonly RawFinding[]): Promise<LensRun> {
 			const targets = priorRaws.slice(0, maxFindings);
 			const raws: RawFinding[] = [];

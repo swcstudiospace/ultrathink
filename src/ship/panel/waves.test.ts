@@ -127,6 +127,26 @@ describe("runPanel", () => {
 		expect((caught as PanelRunError).kind).toBe("lens-not-on-brief");
 		expect(ran).toBe(false);
 	});
+	test("fails when a brief lens has no adapter, running nothing", async () => {
+		let ran = false;
+		const only: LensAdapter = {
+			lens: "ember",
+			estimatedTokens: 10,
+			run: async () => {
+				ran = true;
+				return { stageRuns: [], raws: [] };
+			},
+		};
+		let caught: unknown;
+		try {
+			await runPanel(brief(["ember", "claude"]), [only], "diff", []);
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toBeInstanceOf(PanelRunError);
+		expect((caught as PanelRunError).kind).toBe("missing-lens");
+		expect(ran).toBe(false);
+	});
 	test("degrades to ember-only when the estimate exceeds the ceiling", async () => {
 		const run = await runPanel(
 			brief(["ember", "claude", "adversary"], 150),

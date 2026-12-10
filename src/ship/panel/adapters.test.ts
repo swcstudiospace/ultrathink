@@ -117,6 +117,14 @@ describe("adversary cap", () => {
 		expect(out.stageRuns[0]?.detail).toContain("over cap skipped");
 	});
 });
+describe("adversary estimate", () => {
+	test("estimates the capped worst case, not one finding", () => {
+		const adapter = adversaryAdapter(async () =>
+			JSON.stringify({ verdict: "survived", refutationLog: ["x"] }),
+		);
+		expect(adapter.estimatedTokens).toBe(LENS_TOKEN_ESTIMATES.adversary * MAX_ADVERSARY_FINDINGS);
+	});
+});
 describe("lens estimates", () => {
 	test("every lens carries a positive default estimate", () => {
 		for (const estimate of Object.values(LENS_TOKEN_ESTIMATES)) {
