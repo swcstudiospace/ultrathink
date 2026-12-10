@@ -109,6 +109,8 @@ describe("reviewWithMuse", () => {
 		]);
 		expect(calls[1]?.argv).toEqual(["git", "fetch", "--quiet", "origin", "--", "master"]);
 		expect(calls[2]?.argv).toEqual(["git", "diff", "origin/master...abc123"]);
+		// Phase 168: no model pin — MUSE_REVIEW_MODEL is "" and `--model` is omitted so the session answers.
+		expect(MUSE_REVIEW_MODEL).toBe("");
 		expect(calls[3]?.argv.slice(0, -1)).toEqual([
 			"muse",
 			"exec",
@@ -120,8 +122,6 @@ describe("reviewWithMuse", () => {
 			"--disable-web-tools",
 			"--max-model-steps",
 			String(MUSE_REVIEW_MAX_MODEL_STEPS),
-			"--model",
-			MUSE_REVIEW_MODEL,
 			"--reasoning-effort",
 			"high",
 			"--prompt-file",
