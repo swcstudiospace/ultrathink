@@ -24,6 +24,7 @@ function harness(
 		now?: () => number;
 		thresholdMs?: number;
 		stopTimeoutMs?: number;
+		onOutcome?: (outcome: { runId: string; status: string; reason?: string; at: number }) => void;
 	} = {},
 ) {
 	const lines: string[] = [];
@@ -42,6 +43,7 @@ function harness(
 		reap: overrides.reap,
 		thresholdMs: overrides.thresholdMs,
 		stopTimeoutMs: overrides.stopTimeoutMs,
+		onOutcome: overrides.onOutcome,
 	});
 	return {
 		host,
@@ -190,6 +192,25 @@ describe("background host", () => {
 		host.start(runId);
 		expect(host.stop(runId).status).toBe("stopped");
 		expect(host.instanceCount(runId)).toBe(0);
+	});
+
+	test("D18: onOutcome fires once at terminal stop, never on start", () => {
+		const seen: Array<{ runId: string; status: string; at: number }> = [];
+		const { host } = harness({ onOutcome: (o) => seen.push(o) });
+		const runId = makeRunId("M-18", "s18");
+		host.start(runId);
+		expect(seen).toHaveLength(0);
+		host.stop(runId);
+		expect(seen).toEqual([{ runId, status: "stopped", at: 1_000_000 }]);
+		host.stop(runId);
+		expect(seen).toHaveLength(1);
+	});
+
+	test("D18: a throwing onOutcome never breaks the stop", () => {
+		const { host } = harness({ onOutcome: () => { throw new Error("bridge down"); } });
+		const runId = makeRunId("M-18b", "s18b");
+		host.start(runId);
+		expect(host.stop(runId).status).toBe("stopped");
 	});
 
 	// ★ re-entry during active marker → logged no-op, no restart (R-01)

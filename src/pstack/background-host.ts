@@ -91,6 +91,16 @@ export interface HostHandle {
 	output: string;
 }
 
+/** D18: one terminal outcome notification (reason already redacted). */
+export interface PstackOutcome {
+	runId: string;
+	status: Extract<HostStatus, "completed" | "skipped" | "blocked" | "stopped" | "orphaned">;
+	reason?: string;
+	at: number;
+}
+
+const TERMINAL_STATUSES: Partial<Record<HostStatus, true>> = { completed: true, skipped: true, blocked: true, stopped: true, orphaned: true };
+
 export interface HostDeps {
 	/** Fleet validation; defaults to the one resolver. Tests inject a stub. */
 	fleetResolver?: () => SubagentFleet;
@@ -108,6 +118,8 @@ export interface HostDeps {
 	intervalMs?: number;
 	thresholdMs?: number;
 	stopTimeoutMs?: number;
+	/** D18: notified once per run at a terminal status (completed/skipped/blocked/stopped/orphaned); the bridge to substrate events_emit lives with the embedder. A throw is logged, never fatal. */
+	onOutcome?: (outcome: PstackOutcome) => void;
 }
 
 export interface StartResult {
@@ -156,6 +168,7 @@ interface RunState {
 	reason?: string;
 	attempts: number;
 	restarts: number;
+	outcomeNotified?: boolean;
 }
 
 function makeHandle(runId: string, instanceId: number, now: number): HostHandle {
@@ -204,6 +217,19 @@ export class BackgroundHost {
 	private emit(run: RunState): string {
 		const line = run.reason ? `[pstack] ${run.status}: ${run.reason}` : `[pstack] ${run.status}`;
 		this.log(line);
+		if (this.deps.onOutcome !== undefined && run.outcomeNotified !== true && TERMINAL_STATUSES[run.status] === true) {
+			run.outcomeNotified = true;
+			try {
+				this.deps.onOutcome({
+					runId: run.runId,
+					status: run.status as PstackOutcome["status"],
+					...(run.reason !== undefined ? { reason: redactSecrets(run.reason) } : {}),
+					at: this.now(),
+				});
+			} catch (cause) {
+				this.log(`[pstack] outcome hook failed: ${String(cause)}`);
+			}
+		}
 		return line;
 	}
 
