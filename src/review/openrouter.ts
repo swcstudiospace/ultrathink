@@ -14,6 +14,7 @@
  * into their existing neutral-skip/fallback handling. The key is redacted
  * from every error this module throws.
  */
+import { type DecisionsFetch } from "../decisions/client.ts";
 import { resolveOpenRouterKey } from "../decisions/gate.ts";
 import { storePath as defaultStorePath } from "../mcp/store.ts";
 import {
@@ -34,8 +35,8 @@ export interface OpenRouterCompleterOptions {
 	env?: Record<string, string | undefined>;
 	/** Credential store path; defaults to `storePath(env)`. */
 	storePath?: string;
-	/** Fetch implementation; defaults to the global `fetch` at call time. */
-	fetchFn?: typeof fetch;
+	/** Fetch implementation; defaults to the global `fetch` at call time. Only the call signature is needed (DecisionsFetch), so a test double needs no `preconnect` member. */
+	fetchFn?: DecisionsFetch;
 }
 
 function errorText(error: unknown): string {
