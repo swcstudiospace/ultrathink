@@ -20,6 +20,7 @@ import {
 	type RawFinding,
 	type StageRun,
 } from "../findings.ts";
+import type { EnforcementDecision } from "../enforcement.ts";
 import type { createLedger as createCostLedger } from "../../../services/ultrathink/cost/ledger.ts";
 import type { PanelBrief } from "./brief.ts";
 import { synthesizePanel, type PanelVerdict, type SynthesizeOptions } from "./synthesis.ts";
@@ -87,6 +88,8 @@ export interface ShadowOptions {
 	secret: string;
 	round?: number;
 	now?: number | (() => number);
+	/** Per-stage enforcement decision passed to synthesis; omitted keeps the historical gate rule. */
+	enforcement?: EnforcementDecision;
 	cost?: { ledger: CostLedger; runId: string; phase?: string };
 }
 
@@ -201,6 +204,7 @@ export async function runShadow(
 			round: options.round ?? 1,
 		};
 		if (options.now !== undefined) synthesizeOptions.now = options.now;
+		if (options.enforcement !== undefined) synthesizeOptions.enforcement = options.enforcement;
 		const verdict = synthesizePanel(brief, panel, synthesizeOptions);
 		const byLens = new Map<string, RawFinding[]>();
 		for (const result of panel.results) byLens.set(result.lens, [...result.raws]);
