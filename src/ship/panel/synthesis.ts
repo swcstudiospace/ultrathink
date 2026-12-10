@@ -26,6 +26,8 @@ import {
 	type RawFinding,
 	type StageRun,
 } from "../findings.ts";
+import { isRecord } from "../../shared.ts";
+import { isStageEnforcing, type EnforcementDecision } from "../enforcement.ts";
 import { briefHash, type PanelBrief } from "./brief.ts";
 import type { PanelRun } from "./waves.ts";
 /** Adversary body prefix, matched exactly. */
@@ -46,6 +48,8 @@ export interface PanelVerdict {
 	stageRuns: StageRun[];
 	panelComplete: boolean;
 	gateEligible: boolean;
+	/** Per-stage enforcement decision recorded at synthesis; `null` when none was supplied. */
+	enforcement: EnforcementDecision | null;
 	synthesisAt: number;
 	signature: string;
 }
@@ -65,6 +69,12 @@ export interface SynthesizeOptions {
 	round?: number;
 	now?: number | (() => number);
 	secret: string;
+	/**
+	 * Per-stage enforcement decision (SPE-46313). When supplied, the panel
+	 * stage must be `enforcing` for `gateEligible` to hold; when omitted,
+	 * the historical gateEligible rule applies unchanged.
+	 */
+	enforcement?: EnforcementDecision;
 }
 
 /** Deterministic JSON: sorted keys at every level, no whitespace. */
@@ -88,6 +98,7 @@ function verdictPayload(unsigned: Omit<PanelVerdict, "signature">): string {
 		briefHash: unsigned.briefHash,
 		findings: unsigned.findings,
 		gateEligible: unsigned.gateEligible,
+		enforcement: unsigned.enforcement ?? null,
 		headSha: unsigned.headSha,
 		panelComplete: unsigned.panelComplete,
 		pr: unsigned.pr,
@@ -148,8 +159,11 @@ export function synthesizePanel(
 	);
 	const panelComplete = brief.lenses.every((lens) => ranStages.has(lens));
 	const score = computeDriverScore(ledger.findings, run.stageRuns);
+	const enforcement = options.enforcement ?? null;
 	const gateEligible =
-		panelComplete && score.missingStages.every((stage) => stage === PANEL_REPLACED_STAGE);
+		panelComplete &&
+		score.missingStages.every((stage) => stage === PANEL_REPLACED_STAGE) &&
+		(enforcement === null || isStageEnforcing(enforcement, "panel"));
 	const synthesisAt = resolveSynthesisAt(options.now);
 	const unsigned = {
 		briefHash: run.briefHash,
@@ -162,6 +176,7 @@ export function synthesizePanel(
 		stageRuns: run.stageRuns,
 		panelComplete,
 		gateEligible,
+		enforcement,
 		synthesisAt,
 	};
 	return { ...unsigned, signature: signVerdictPayload(options.secret, verdictPayload(unsigned)) };
@@ -199,6 +214,14 @@ export function verifyVerdict(
 	}
 	if (typeof options.secret !== "string" || options.secret.length < 16) {
 		throw new VerdictError("bad-secret", "expected a secret of at least 16 chars");
+	}
+	const recordedEnforcement: unknown = verdict.enforcement;
+	if (
+		recordedEnforcement !== null &&
+		recordedEnforcement !== undefined &&
+		(!isRecord(recordedEnforcement) || !Array.isArray(recordedEnforcement.stages))
+	) {
+		throw new VerdictError("bad-verdict", "expected a complete enforcement record");
 	}
 	const { signature, ...unsigned } = verdict;
 	const expected = signVerdictPayload(

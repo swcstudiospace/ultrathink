@@ -10,6 +10,7 @@ import {
 	verifyVerdict,
 	VerdictError,
 } from "./synthesis.ts";
+import type { EnforcementDecision } from "../enforcement.ts";
 import type { PanelRun } from "./waves.ts";
 
 const HEAD = "e".repeat(40);
@@ -43,6 +44,31 @@ function runWith(
 		})),
 		estimatedTokens: 100,
 		droppedInvalid: 0,
+	};
+}
+
+function gateReadyRun(b: PanelBrief): PanelRun {
+	return {
+		...runWith(b, []),
+		stageRuns: [
+			{ stage: "ember", status: "ran" as const },
+			{ stage: "security", status: "ran" as const },
+			{ stage: "sca", status: "ran" as const },
+			{ stage: "opengrep", status: "ran" as const },
+			{ stage: "ai-security", status: "ran" as const },
+		],
+	};
+}
+
+function panelDecision(mode: string): EnforcementDecision {
+	return {
+		stages: [
+			{
+				stage: "panel",
+				mode: mode as EnforcementDecision["stages"][number]["mode"],
+				reasons: [{ code: "all-gates-satisfied", detail: "seam test" }],
+			},
+		],
 	};
 }
 
@@ -110,6 +136,49 @@ describe("synthesizePanel", () => {
 		expect(VERDICT_REQUIRED_STAGES).toContain("incumbent");
 		expect(verdict.panelComplete).toBe(true);
 		expect(verdict.gateEligible).toBe(true);
+	});
+
+	test("without an enforcement decision the historical gate rule applies", () => {
+		const b = brief(["ember", "security"]);
+		const verdict = synthesizePanel(b, gateReadyRun(b), { secret: SECRET, now: 100 });
+		expect(verdict.enforcement).toBeNull();
+		expect(verdict.gateEligible).toBe(true);
+		expect(verifyVerdict(verdict, b, { secret: SECRET })).toBe(true);
+	});
+
+	test("an enforcing panel decision keeps gateEligible and is signed into the verdict", () => {
+		const b = brief(["ember", "security"]);
+		const decision = panelDecision("enforcing");
+		const verdict = synthesizePanel(b, gateReadyRun(b), {
+			secret: SECRET,
+			now: 100,
+			enforcement: decision,
+		});
+		expect(verdict.gateEligible).toBe(true);
+		expect(verdict.enforcement).toEqual(decision);
+		expect(verifyVerdict(verdict, b, { secret: SECRET })).toBe(true);
+	});
+
+	test("an advisory panel decision demotes gateEligible fail-closed", () => {
+		const b = brief(["ember", "security"]);
+		const verdict = synthesizePanel(b, gateReadyRun(b), {
+			secret: SECRET,
+			now: 100,
+			enforcement: panelDecision("advisory"),
+		});
+		expect(verdict.panelComplete).toBe(true);
+		expect(verdict.gateEligible).toBe(false);
+		expect(verifyVerdict(verdict, b, { secret: SECRET })).toBe(true);
+	});
+
+	test("a decision without a panel entry demotes gateEligible fail-closed", () => {
+		const b = brief(["ember", "security"]);
+		const verdict = synthesizePanel(b, gateReadyRun(b), {
+			secret: SECRET,
+			now: 100,
+			enforcement: { stages: [] },
+		});
+		expect(verdict.gateEligible).toBe(false);
 	});
 });
 
