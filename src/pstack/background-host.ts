@@ -99,7 +99,13 @@ export interface PstackOutcome {
 	at: number;
 }
 
-const TERMINAL_STATUSES: Partial<Record<HostStatus, true>> = { completed: true, skipped: true, blocked: true, stopped: true, orphaned: true };
+const TERMINAL_STATUSES: Partial<Record<HostStatus, true>> = {
+	completed: true,
+	skipped: true,
+	blocked: true,
+	stopped: true,
+	orphaned: true,
+};
 
 export interface HostDeps {
 	/** Fleet validation; defaults to the one resolver. Tests inject a stub. */
@@ -217,7 +223,11 @@ export class BackgroundHost {
 	private emit(run: RunState): string {
 		const line = run.reason ? `[pstack] ${run.status}: ${run.reason}` : `[pstack] ${run.status}`;
 		this.log(line);
-		if (this.deps.onOutcome !== undefined && run.outcomeNotified !== true && TERMINAL_STATUSES[run.status] === true) {
+		if (
+			this.deps.onOutcome !== undefined &&
+			run.outcomeNotified !== true &&
+			TERMINAL_STATUSES[run.status] === true
+		) {
 			run.outcomeNotified = true;
 			try {
 				this.deps.onOutcome({

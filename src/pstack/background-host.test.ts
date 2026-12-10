@@ -207,7 +207,11 @@ describe("background host", () => {
 	});
 
 	test("D18: a throwing onOutcome never breaks the stop", () => {
-		const { host } = harness({ onOutcome: () => { throw new Error("bridge down"); } });
+		const { host } = harness({
+			onOutcome: () => {
+				throw new Error("bridge down");
+			},
+		});
 		const runId = makeRunId("M-18b", "s18b");
 		host.start(runId);
 		expect(host.stop(runId).status).toBe("stopped");
