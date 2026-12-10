@@ -6,7 +6,6 @@ import { MUSE_OAUTH_TOKEN_ENV } from "../muse/complete.ts";
 import { claudeReviewPrompt, MAX_DIFF_BYTES } from "./claude-review.ts";
 import {
 	MUSE_REVIEW_MAX_MODEL_STEPS,
-	MUSE_REVIEW_MODEL,
 	reviewWithMuse,
 	usesLocalReviewer,
 	usesMuseReviewer,
