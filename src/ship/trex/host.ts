@@ -9,9 +9,9 @@
  * and never part of normal lifecycle. Expiry is clock-injected (the
  * `src/swarm/lease.ts` pattern), so every path is deterministic in tests.
  *
- * The Realm sandbox adapter implements this interface when the sibling
- * Realm programme delivers it; until then the echo host stands in for
- * tests and rehearsal. Nothing here invents the Realm API.
+ * The Realm sandbox adapter (`realm-host.ts`, SPE-46304) implements this
+ * interface over the sibling Realm daemon; the echo host below stands in
+ * for tests and rehearsal. Nothing here invents the Realm API.
  */
 export interface SandboxLimits {
 	/** Maximum concurrent holders. */
@@ -42,7 +42,8 @@ export type SandboxErrorKind =
 	| "expired"
 	| "bad-command"
 	| "bad-limits"
-	| "bad-clock";
+	| "bad-clock"
+	| "transport";
 
 export class SandboxError extends Error {
 	readonly retryAfterMs?: number;
