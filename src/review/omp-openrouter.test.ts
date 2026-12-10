@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mergeShip, tightenShip } from "../config/ship.ts";
+import { userConfigPath } from "../config.ts";
+import { buildMusePrompt } from "../muse/complete.ts";
+import { OPENROUTER_REVIEW_MODEL, isOpenRouterModelId } from "../muse/types.ts";
+import { DEFAULT_SHIP_CONFIG, REVIEWERS, type Run, type RunResult } from "../ship/types.ts";
+import { runControl } from "../uplift/commands.ts";
+import { OMP_OPENROUTER_DEFAULT_MODEL, createOmpOpenRouterCompleter } from "./omp-openrouter.ts";
+
+const KEY = "sk-or-v1-testkey";
+const MODEL = "meta/muse-ember-1.1:free";
+
+function fakeRun(reply: RunResult): {
+	run: Run;
+	calls: { argv: string[]; env: Record<string, string | undefined> }[];
+} {
+	const calls: { argv: string[]; env: Record<string, string | undefined> }[] = [];
+	const run: Run = (argv, opts) => {
+		calls.push({ argv, env: opts?.env ?? {} });
+		return reply;
+	};
+	return { run, calls };
+}
+
+const ok = (stdout: string): RunResult => ({ exitCode: 0, stdout, stderr: "" });
+
+describe("createOmpOpenRouterCompleter", () => {
+	test("pins openrouter/<model> and --thinking max in argv and parses {text}", async () => {
+		const { run, calls } = fakeRun(ok(JSON.stringify({ text: "omp-ok" })));
+		const completer = createOmpOpenRouterCompleter({
+			model: MODEL,
+			env: { OPENROUTER_API_KEY: KEY },
+			run,
+		});
+		expect(await completer("sys", "usr")).toBe("omp-ok");
+		expect(calls).toHaveLength(1);
+		const call = calls[0] as { argv: string[]; env: Record<string, string | undefined> };
+		expect(call.argv).toEqual([
+			"omp",
+			"-p",
+			buildMusePrompt("sys", "usr"),
+			"--mode",
+			"json",
+			"--no-session",
+			"--no-tools",
+			"--model",
+			`openrouter/${MODEL}`,
+			"--thinking",
+			"max",
+			"--approval-mode",
+			"yolo",
+		]);
+		expect(call.env.OPENROUTER_API_KEY).toBe(KEY);
+		expect(call.env.ULTRATHINK_CHILD).toBe("1");
+	});
+
+	test("{result}/{message} replies and JSONL streams parse (last wins)", async () => {
+		for (const [stdout, expected] of [
+			[JSON.stringify({ result: "r-ok" }), "r-ok"],
+			[JSON.stringify({ message: "m-ok" }), "m-ok"],
+			[`${JSON.stringify({ text: "first" })}\n${JSON.stringify({ text: "last" })}\n`, "last"],
+		] as const) {
+			const { run } = fakeRun(ok(stdout));
+			const completer = createOmpOpenRouterCompleter({
+				model: MODEL,
+				env: { OPENROUTER_API_KEY: KEY },
+				run,
+			});
+			expect(await completer("s", "u")).toBe(expected);
+		}
+	});
+
+	test("a missing or blank key fails before any spawn", async () => {
+		for (const env of [{}, { OPENROUTER_API_KEY: "   " }, { ULTRATHINK_OPENROUTER_KEY: "" }]) {
+			const { run, calls } = fakeRun(ok(JSON.stringify({ text: "never" })));
+			const completer = createOmpOpenRouterCompleter({ model: MODEL, env, run });
+			await expect(completer("s", "u")).rejects.toThrow(/OPENROUTER_API_KEY/);
+			expect(calls).toHaveLength(0);
+		}
+	});
+
+	test("ULTRATHINK_OPENROUTER_KEY is passed to the child as OPENROUTER_API_KEY", async () => {
+		const { run, calls } = fakeRun(ok(JSON.stringify({ text: "ok" })));
+		const completer = createOmpOpenRouterCompleter({
+			model: MODEL,
+			env: { ULTRATHINK_OPENROUTER_KEY: KEY },
+			run,
+		});
+		expect(await completer("s", "u")).toBe("ok");
+		expect((calls[0] as { env: Record<string, string | undefined> }).env.OPENROUTER_API_KEY).toBe(
+			KEY,
+		);
+	});
+
+	test("an invalid model id fails closed before any spawn", async () => {
+		const { run, calls } = fakeRun(ok(JSON.stringify({ text: "never" })));
+		const completer = createOmpOpenRouterCompleter({
+			model: "not-a-model",
+			env: { OPENROUTER_API_KEY: KEY },
+			run,
+		});
+		await expect(completer("s", "u")).rejects.toThrow(/invalid OpenRouter model id/);
+		expect(calls).toHaveLength(0);
+	});
+
+	test("empty or unparseable replies fail closed", async () => {
+		for (const stdout of ["", "plain text, not json", JSON.stringify({ other: 1 })]) {
+			const { run } = fakeRun(ok(stdout));
+			const completer = createOmpOpenRouterCompleter({
+				model: MODEL,
+				env: { OPENROUTER_API_KEY: KEY },
+				run,
+			});
+			await expect(completer("s", "u")).rejects.toThrow(/no completion text/);
+		}
+	});
+
+	test("non-zero exit fails with the exit code and never echoes the key", async () => {
+		const { run } = fakeRun({ exitCode: 3, stdout: "", stderr: `boom ${KEY}` });
+		const completer = createOmpOpenRouterCompleter({
+			model: MODEL,
+			env: { OPENROUTER_API_KEY: KEY },
+			run,
+		});
+		const error = await completer("s", "u").catch((e: unknown) => e);
+		expect(error).toBeInstanceOf(Error);
+		const message = (error as Error).message;
+		expect(message).toContain("exit 3");
+		expect(message).not.toContain(KEY);
+	});
+
+	test("the default model matches the ship default and the shared review default", () => {
+		expect(OMP_OPENROUTER_DEFAULT_MODEL).toBe(MODEL);
+		expect(OMP_OPENROUTER_DEFAULT_MODEL).toBe(OPENROUTER_REVIEW_MODEL);
+		expect(DEFAULT_SHIP_CONFIG.openrouterModel).toBe(MODEL);
+		expect(isOpenRouterModelId(MODEL)).toBe(true);
+	});
+});
+
+describe("ship.openrouterModel config", () => {
+	test("mergeShip accepts a valid id, defaults when absent, rejects invalid ids", () => {
+		expect(
+			mergeShip({ openrouterModel: "other-vendor/other-model:fast" }, DEFAULT_SHIP_CONFIG)
+				.openrouterModel,
+		).toBe("other-vendor/other-model:fast");
+		expect(mergeShip({}, DEFAULT_SHIP_CONFIG).openrouterModel).toBe(MODEL);
+		expect(mergeShip(undefined, DEFAULT_SHIP_CONFIG).openrouterModel).toBe(MODEL);
+		expect(() => mergeShip({ openrouterModel: "not-a-model" }, DEFAULT_SHIP_CONFIG)).toThrow(
+			/ship\.openrouterModel/,
+		);
+		expect(() => mergeShip({ openrouterModel: 42 }, DEFAULT_SHIP_CONFIG)).toThrow(
+			/ship\.openrouterModel/,
+		);
+		expect(() => mergeShip({ openrouterModel: "  " }, DEFAULT_SHIP_CONFIG)).toThrow(
+			/ship\.openrouterModel/,
+		);
+	});
+
+	test("mergeShip accepts the hierarchy reviewer and rejects unknown reviewers", () => {
+		expect(REVIEWERS).toContain("hierarchy");
+		expect(mergeShip({ reviewer: "hierarchy" }, DEFAULT_SHIP_CONFIG).reviewer).toBe("hierarchy");
+		expect(() => mergeShip({ reviewer: "bogus" }, DEFAULT_SHIP_CONFIG)).toThrow(/ship\.reviewer/);
+	});
+
+	test("tightenShip keeps the user value: a project layer cannot redirect the model", () => {
+		const base = { ...DEFAULT_SHIP_CONFIG, openrouterModel: "user-vendor/user-model" };
+		expect(
+			tightenShip({ openrouterModel: "project-vendor/project-model" }, base).openrouterModel,
+		).toBe("user-vendor/user-model");
+		expect(tightenShip(undefined, base).openrouterModel).toBe("user-vendor/user-model");
+	});
+});
+
+describe("review model chat command", () => {
+	let root: string;
+	let cwd: string;
+	let stateDir: string;
+	let savedEnv: Record<string, string | undefined>;
+
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "ultrathink-review-model-"));
+		cwd = join(root, "repo");
+		stateDir = join(root, "state");
+		savedEnv = {
+			XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
+			CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
+			ULTRATHINK_REVIEW_MODEL: process.env.ULTRATHINK_REVIEW_MODEL,
+		};
+		process.env.XDG_CONFIG_HOME = join(root, "xdg");
+		process.env.CLAUDE_CONFIG_DIR = join(root, "claude-home");
+		delete process.env.ULTRATHINK_REVIEW_MODEL;
+	});
+
+	afterEach(() => {
+		for (const [name, value] of Object.entries(savedEnv)) {
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+		}
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	test("no argument prints the current model", async () => {
+		const text = await runControl(["review", "model"], { stateDir, cwd });
+		expect(text).toContain(MODEL);
+		expect(text).toContain("Effective:");
+	});
+
+	test("a valid argument persists to the user config only, preserving other keys", async () => {
+		const path = userConfigPath(process.env);
+		mkdirSync(join(path, ".."), { recursive: true });
+		writeFileSync(path, JSON.stringify({ keep: 1, ship: { enabled: true } }));
+		const text = await runControl(["review", "model", "Other-Vendor/Model:Fast"], {
+			stateDir,
+			cwd,
+		});
+		expect(text).toContain(`${MODEL} -> Other-Vendor/Model:Fast`);
+		const saved = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+		expect(saved.keep).toBe(1);
+		expect(saved.ship).toEqual({ enabled: true, openrouterModel: "Other-Vendor/Model:Fast" });
+		expect(existsSync(join(cwd, ".claude", "ultrathink.json"))).toBe(false);
+	});
+
+	test("an invalid argument is rejected and nothing is written", async () => {
+		const text = await runControl(["review", "model", "not-a-model"], { stateDir, cwd });
+		expect(text).toContain("Usage: review model");
+		expect(text).toContain("nothing was changed");
+		expect(existsSync(userConfigPath(process.env))).toBe(false);
+	});
+
+	test("extra arguments are a usage error and nothing is written", async () => {
+		const text = await runControl(["review", "model", MODEL, "extra"], { stateDir, cwd });
+		expect(text).toBe("Usage: review model [<vendor/model[:variant]>]");
+		expect(existsSync(userConfigPath(process.env))).toBe(false);
+	});
+
+	test("ULTRATHINK_REVIEW_MODEL is noted as the effective override", async () => {
+		process.env.ULTRATHINK_REVIEW_MODEL = "openrouter:env-vendor/env-model:free";
+		const text = await runControl(["review", "model"], { stateDir, cwd });
+		expect(text).toContain(MODEL);
+		expect(text).toContain("env-vendor/env-model:free");
+		expect(text).toContain("ULTRATHINK_REVIEW_MODEL overrides");
+	});
+});

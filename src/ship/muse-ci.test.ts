@@ -5,7 +5,7 @@ import type { postFindingLineComments } from "./finding-comments.ts";
 import { createLedger, parseLedgerFromComment, reconcileRound, type Finding } from "./findings.ts";
 import type { Github } from "./github.ts";
 import { parseKbRequestMarker, type KbPackHeader } from "./kb-context.ts";
-import { runMuseCiReview } from "./muse-ci.ts";
+import { main, runMuseCiReview } from "./muse-ci.ts";
 import { museBotAuthor } from "./muse-bot.ts";
 import type { postMuseCheck } from "./muse-check.ts";
 import {
@@ -15,6 +15,11 @@ import {
 } from "./muse-verdict-comment.ts";
 import { parseWorkOrderMarker } from "./muse-work-order.ts";
 import { DEFAULT_SHIP_CONFIG, type PrStatus, type ReviewResult, type Run } from "./types.ts";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { LensAdapter } from "./panel/waves.ts";
+import { createEchoSandboxHost } from "./trex/host.ts";
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
@@ -789,5 +794,277 @@ describe("KB context interop (Greptile-Parity Phase 3)", () => {
 		expect(body).toContain("src/ship: covered (docs, graph, memory); (repo root): no coverage");
 		const ledger = parseLedgerFromComment(body);
 		expect(ledger?.findings[0]?.kbPackPresent).toBe(true);
+	});
+});
+
+describe("runMuseCiReview default review closure (hierarchy)", () => {
+	const museJsonl = (reviewJson: string): string =>
+		`${JSON.stringify({
+			payload_type: "run.terminal.completed",
+			payload: { terminal: "completed", reason: "completed", text: reviewJson },
+		})}\n`;
+
+	/** Runs the driver with NO injected review seam: the default closure under test. Records the posted review. */
+	async function runWithClosureEnv() {
+		const posted: ReviewResult[] = [];
+		const github = { prStatus: () => status() } as unknown as Github;
+		const postCheck = ((input: { review: ReviewResult }) => {
+			posted.push(input.review);
+			return { ok: true as const };
+		}) as unknown as typeof postMuseCheck;
+		const postVerdict = (() => ({
+			ok: true as const,
+			action: "created" as const,
+			id: 1,
+		})) as unknown as typeof upsertVerdictComment;
+		const run: Run = (argv) => {
+			if (argv[0] === "muse") {
+				return { exitCode: 0, stdout: museJsonl('{"score": 5, "comments": []}'), stderr: "" };
+			}
+			if (argv[0] === "gh") return { exitCode: 0, stdout: '{"baseRefName":"master"}', stderr: "" };
+			if (argv[0] === "git" && argv[1] === "diff")
+				return { exitCode: 0, stdout: "diff --git a/f.ts b/f.ts\n+x\n", stderr: "" };
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const outcome = await runMuseCiReview({
+			...base,
+			run,
+			github,
+			postCheck,
+			postVerdict,
+			armAutoMerge: () => ({ ok: true as const, merged: false }),
+			sleepMs: () => Promise.resolve(),
+			failedChecks: () => [],
+			readVerdict: () => undefined,
+			readKbPack: () => undefined,
+			postLineComments: (() => ({ posted: 0, failed: 0 })) as never,
+			now: () => 1_000,
+		});
+		return { outcome, posted };
+	}
+
+	/** Pins process.env to muse-token-only hierarchy conditions for one run, then restores it. */
+	async function withClosureEnv<T>(
+		hierarchy: string | undefined,
+		fn: () => Promise<T>,
+	): Promise<T> {
+		const keys = [
+			"MUSE_OAUTH_TOKEN",
+			"ULTRATHINK_REVIEW_HIERARCHY",
+			"ULTRATHINK_OPENROUTER_KEY",
+			"OPENROUTER_API_KEY",
+			"QWEN_API_KEY",
+			"HOME",
+		] as const;
+		const saved = new Map(keys.map((key) => [key, process.env[key]]));
+		process.env.MUSE_OAUTH_TOKEN = "muse-token-test";
+		process.env.HOME = "/nonexistent-ci-home";
+		delete process.env.ULTRATHINK_OPENROUTER_KEY;
+		delete process.env.OPENROUTER_API_KEY;
+		delete process.env.QWEN_API_KEY;
+		if (hierarchy === undefined) delete process.env.ULTRATHINK_REVIEW_HIERARCHY;
+		else process.env.ULTRATHINK_REVIEW_HIERARCHY = hierarchy;
+		try {
+			return await fn();
+		} finally {
+			for (const key of keys) {
+				const value = saved.get(key);
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		}
+	}
+
+	test("hierarchy on (default): the default closure stamps the winning muse leg", async () => {
+		const { outcome, posted } = await withClosureEnv(undefined, runWithClosureEnv);
+		expect(outcome.status).toBe("armed");
+		expect(posted[0]?.model).toBe("muse-ember-1.0");
+		expect(posted[0]?.signalSource).toBe("muse-ember");
+	});
+
+	test("ULTRATHINK_REVIEW_HIERARCHY=off pins the single muse reviewer (no stamp)", async () => {
+		const { outcome, posted } = await withClosureEnv("off", runWithClosureEnv);
+		expect(outcome.status).toBe("armed");
+		expect(posted[0]?.model).toBeUndefined();
+		expect(posted[0]?.signalSource).toBeUndefined();
+	});
+
+	test("main exits 2 when no hierarchy leg has credentials (and when hierarchy is off)", async () => {
+		const env: Record<string, string | undefined> = {
+			REPO: "acme/app",
+			PR_NUMBER: "7",
+			HEAD_REF: "feat/x",
+			HOME: "/nonexistent-ci-home",
+		};
+		expect(await main(env)).toBe(2);
+		expect(await main({ ...env, ULTRATHINK_REVIEW_HIERARCHY: "off" })).toBe(2);
+	});
+});
+/** Fake panel adapters: every lens ran, the security lens with its trio stages. */
+function fakePanelAdapters(): LensAdapter[] {
+	const securityRuns = [
+		{ stage: "security", status: "ran" as const },
+		{ stage: "sca", status: "ran" as const },
+		{ stage: "opengrep", status: "ran" as const },
+		{ stage: "ai-security", status: "ran" as const },
+	];
+	const mk = (lens: LensAdapter["lens"]): LensAdapter => ({
+		lens,
+		estimatedTokens: 10,
+		run: async () => ({
+			stageRuns: lens === "security" ? securityRuns : [{ stage: lens, status: "ran" as const }],
+			raws: [],
+		}),
+	});
+	return [mk("ember"), mk("claude"), mk("security"), mk("kb-context"), mk("adversary")];
+}
+
+describe("five-suite shadow wiring (panel/TREX/enforcement/calibration/KB)", () => {
+	test("panel skipped without a secret: the review still completes and records it", async () => {
+		const { run } = fixRun();
+		const h = harness({ reviews: [pass] });
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			securityStages: ALL_SECURITY_RAN,
+			env: {},
+			...h,
+		});
+		expect(out.status).toBe("armed");
+		const body = h.verdicts[0]?.body ?? "";
+		expect(body).toContain("**Panel (shadow):** skipped");
+		expect(body).toContain("secret-missing");
+	});
+
+	test("panel runs with injected adapters and a secret; merge behaviour is unchanged", async () => {
+		const { run } = fixRun();
+		const artifacts: string[] = [];
+		const h = harness({ reviews: [pass] });
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			securityStages: ALL_SECURITY_RAN,
+			env: { MUSE_PANEL_SECRET: "panel-secret-1234567890" },
+			ciSuites: {
+				panelAdapters: fakePanelAdapters(),
+				fetchDiff: () => ({ diff: "diff --git a/f.ts b/f.ts\n+hi\n", base: "main" }),
+				writeArtifact: (name) => artifacts.push(name),
+			},
+			...h,
+		});
+		expect(out.status).toBe("armed");
+		expect(h.armed).toEqual([7]);
+		const body = h.verdicts[0]?.body ?? "";
+		expect(body).toContain("**Panel (shadow):** ran");
+		expect(artifacts).toContain("shadow-1.json");
+	});
+
+	test("TREX skipped without a Realm transport, then runs against an injected host", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "muse-ci-trex-"));
+		mkdirSync(join(cwd, ".muse"), { recursive: true });
+		writeFileSync(
+			join(cwd, ".muse", "repro-plan.json"),
+			JSON.stringify({
+				repo: "acme/app",
+				steps: [{ cmd: ["bun", "test"] }],
+				timeoutMs: 1000,
+				rehearsalRequired: false,
+			}),
+		);
+		const { run } = fixRun();
+		const skippedHarness = harness({ reviews: [pass] });
+		const skipped = await runMuseCiReview({
+			...base,
+			cwd,
+			run,
+			securityStages: ALL_SECURITY_RAN,
+			env: {},
+			...skippedHarness,
+		});
+		expect(skipped.status).toBe("armed");
+		expect(skippedHarness.verdicts[0]?.body ?? "").toContain("realm-transport-missing");
+
+		const artifacts: string[] = [];
+		const liveHarness = harness({ reviews: [pass] });
+		const live = await runMuseCiReview({
+			...base,
+			cwd,
+			run,
+			securityStages: ALL_SECURITY_RAN,
+			env: {},
+			ciSuites: {
+				sandboxHost: createEchoSandboxHost(),
+				writeArtifact: (name) => artifacts.push(name),
+			},
+			...liveHarness,
+		});
+		expect(live.status).toBe("armed");
+		const body = liveHarness.verdicts[0]?.body ?? "";
+		expect(body).toContain("**TREX (shadow):** ran");
+		expect(body).toContain("reproduced=yes");
+		expect(body).toContain("**TREX evidence (shadow):**");
+		expect(artifacts).toContain("trex-1.json");
+	});
+
+	test("calibration gate is recorded and never blocks, even when it would block", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "muse-ci-cal-"));
+		const ledgerPath = join(cwd, "ledger.jsonl");
+		let counter = 0;
+		const lines = [
+			...Array.from({ length: 18 }, () => ({
+				headSha: (++counter).toString(16).padStart(7, "0"),
+				predictedConfidence: 0.9,
+				outcome: "accepted",
+				source: "muse",
+				model: "muse-ember-1.0",
+			})),
+			...Array.from({ length: 2 }, () => ({
+				headSha: (++counter).toString(16).padStart(7, "0"),
+				predictedConfidence: 0.9,
+				outcome: "rejected",
+				source: "muse",
+				model: "muse-ember-1.0",
+			})),
+		].map((record) => JSON.stringify(record));
+		writeFileSync(ledgerPath, lines.join("\n"));
+		const { run } = fixRun();
+		const h = harness({
+			reviews: [(headSha) => result({ score: 5, comments: [], confidence: 0.5, headSha })],
+		});
+		const out = await runMuseCiReview({
+			...base,
+			cwd,
+			run,
+			securityStages: ALL_SECURITY_RAN,
+			env: { MUSE_CALIBRATION_LEDGER: ledgerPath },
+			...h,
+		});
+		// Eligible ledger + confidence 0.5 would block under a live gate; shadow wiring only records it.
+		expect(out.status).toBe("armed");
+		const body = h.verdicts[0]?.body ?? "";
+		expect(body).toContain("**Calibration (shadow):** blocking-recorded");
+		expect(body).toContain("does not block");
+		expect(body).toContain("**Enforcement:**");
+	});
+
+	test("KB feed opt-in records not-fed with injected adapters", async () => {
+		const { run } = fixRun();
+		const h = harness({ reviews: [pass] });
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			securityStages: ALL_SECURITY_RAN,
+			env: { MUSE_PANEL_SECRET: "panel-secret-1234567890", MUSE_KB_FEED: "on" },
+			ciSuites: {
+				panelAdapters: fakePanelAdapters(),
+				fetchDiff: () => ({ diff: "diff --git a/f.ts b/f.ts\n+hi\n", base: "main" }),
+				writeArtifact: () => undefined,
+			},
+			...h,
+		});
+		expect(out.status).toBe("armed");
+		const body = h.verdicts[0]?.body ?? "";
+		expect(body).toContain("**KB feed:** not fed");
+		expect(body).toContain("injected");
 	});
 });

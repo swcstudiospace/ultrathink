@@ -85,9 +85,7 @@ describe("selectEngine explicit pins", () => {
 
 	test("control state engine wins over config", async () => {
 		const config = configWith({ think: { ...defaultConfig().think, engine: "claude" } });
-		expect(await labelOf(config, { engine: "muse" }, "claude-code")).toBe(
-			"muse:session default",
-		);
+		expect(await labelOf(config, { engine: "muse" }, "claude-code")).toBe("muse:session default");
 		expect((await resolutionOf(config, { engine: "muse" }, "claude-code")).engineSelection).toEqual(
 			{ engine: "muse", source: "control", nativeOptOut: false },
 		);
@@ -191,9 +189,7 @@ describe("engineLabel", () => {
 		expect(engineLabel(config, {}, "muse")).toBe("muse:session default");
 		expect(engineLabel(config, {}, "claude-code")).toBe("claude:claude-haiku-5-5");
 		expect(engineLabel(config, {}, "grok-build")).toBe("grok-build-0.1");
-		expect(engineLabel(config, { engine: "muse" }, "claude-code")).toBe(
-			"muse:session default",
-		);
+		expect(engineLabel(config, { engine: "muse" }, "claude-code")).toBe("muse:session default");
 		// A models.hosts wire model replaces the route's engine model, as selection does; a provider constraint has no
 		// legacy binding and shows unresolved; a disabled Grok route keeps Claude's own model, never the host override.
 		const wire = mergeConfig(

@@ -682,7 +682,7 @@ describe("summons feed", () => {
 			const refused = harness(store, { permission: null, now: NOW + 16 * 60_000 });
 			const second = await createWorkOrderService(refused.deps).runOnce();
 			expect(second).toMatchObject({ emitted: 0, refused: 1 });
-			const key = "swcstudiospace/ultrathink#451@" + "b".repeat(40) + ":summons:label";
+			const key = `swcstudiospace/ultrathink#451@${"b".repeat(40)}:summons:label`;
 			expect(store.getWorkOrderEmission(key)?.transport).toBe("refused");
 			const third = await createWorkOrderService(
 				harness(store, { permission: "write", now: NOW + 32 * 60_000 }).deps,

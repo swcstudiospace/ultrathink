@@ -14,7 +14,7 @@
  * into their existing neutral-skip/fallback handling. The key is redacted
  * from every error this module throws.
  */
-import { type DecisionsFetch } from "../decisions/client.ts";
+import type { DecisionsFetch } from "../decisions/client.ts";
 import { resolveOpenRouterKey } from "../decisions/gate.ts";
 import { storePath as defaultStorePath } from "../mcp/store.ts";
 import {

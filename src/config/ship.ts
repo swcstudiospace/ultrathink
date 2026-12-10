@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
+import { isOpenRouterModelId } from "../muse/types.ts";
 import {
 	GREPTILE_MAX_SCORE,
 	JUDGE_MODES,
@@ -18,6 +19,16 @@ function reviewerField(value: unknown, fallback: ShipConfig["reviewer"]): ShipCo
 		return value as ShipConfig["reviewer"];
 	throw new Error(
 		`ship.reviewer must be one of ${REVIEWERS.map((r) => JSON.stringify(r)).join(", ")}, got ${JSON.stringify(value)}`,
+	);
+}
+
+/** Absent keeps the lower layer's OpenRouter model; a value outside the OpenRouter id grammar is a config error, not a silent fallback. */
+function openrouterModelField(value: unknown, fallback: string): string {
+	if (value === undefined) return fallback;
+	const trimmed = typeof value === "string" ? value.trim() : "";
+	if (isOpenRouterModelId(trimmed)) return trimmed;
+	throw new Error(
+		`ship.openrouterModel must be an OpenRouter model id (<vendor/model>[:variant]), got ${JSON.stringify(value)}`,
 	);
 }
 
@@ -81,6 +92,7 @@ export function mergeShip(
 			? (ship.judge as JudgeMode)
 			: defaults.judge,
 		reviewer: reviewerField(ship.reviewer, defaults.reviewer),
+		openrouterModel: openrouterModelField(ship.openrouterModel, defaults.openrouterModel),
 		stages: Object.keys(parsedStages).length > 0 ? parsedStages : defaults.stages,
 	};
 }
@@ -90,7 +102,8 @@ export function mergeShip(
  * lets a project move a key toward the safer side and nothing else. `ship.greptileOrganization` is the one other key a
  * project file fills: only where no earlier file sets it. It names an organization the user's own Greptile account
  * already belongs to, and the repository's code goes to Greptile for review either way. Notion and Linear are user-only
- * (see `mergeConfig`). Think is user-only. `ship.owners` is user-only, so the base list passes through unchanged.
+ * (see `mergeConfig`). Think is user-only. `ship.owners` and `ship.openrouterModel` are user-only, so the base value
+ * passes through unchanged: a repository must never redirect the hierarchy reviewer's OpenRouter bot to its own model.
  */
 export function tightenShip(
 	ship: Record<string, unknown> | undefined,

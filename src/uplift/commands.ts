@@ -5,9 +5,9 @@
  * and the control actions behind the hooks, `bin/ultrathink`, and `hooks/uplift.ts --ctl`.
  * Control state lives in the host state dir, so each host toggles independently.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { claudeConfigPaths, loadConfig, type UltrathinkConfig } from "../config.ts";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { claudeConfigPaths, loadConfig, type UltrathinkConfig, userConfigPath } from "../config.ts";
 import {
 	defaultOnboardDeps,
 	defaultOptions as onboardDefaultOptions,
@@ -17,7 +17,7 @@ import {
 	renderVerify,
 } from "../../scripts/onboard.ts";
 import { displayId, formatModelSelection, OPAQUE_MODEL } from "../claude/output.ts";
-import { LockTimeoutError, type LockOptions } from "../claude/atomic.ts";
+import { LockTimeoutError, type LockOptions, writeFileAtomic } from "../claude/atomic.ts";
 import { runSkillsPrompt } from "../claude/hook.ts";
 import {
 	armSkipOnce,
@@ -38,6 +38,7 @@ import { type GrokCheckOptions, runGrokCheck } from "../grok/check.ts";
 import { type GrokLoginOptions, runGrokLogin } from "../grok/login.ts";
 import { grokWireEffort } from "../grok/types.ts";
 import { redactSecrets } from "../redact.ts";
+import { isOpenRouterModelId, resolveReviewModels } from "../muse/types.ts";
 import { formatHitlEcho } from "../hitl/format.ts";
 import { detectHost } from "../host/detect.ts";
 import { engineLabel, type ModelResolution } from "../host/engine.ts";
@@ -101,6 +102,7 @@ const USAGE = [
 	"  hindsight check        Hindsight memory server: readiness, health, optional round trip",
 	'  ragflow check|datasets|search "<query>"   RAGFlow document search',
 	"  review label <headSha> <accepted|rejected|patched> [--finding <id>] [--by <login>] [--author <login>]   append a human outcome label (append-only per finding)",
+	"  review model [<vendor/model[:variant]>]   show or set the hierarchy reviewer's OpenRouter model (user config only; ULTRATHINK_REVIEW_MODEL still overrides)",
 	"  teach status|list|show|capture|recall|confirm|forget|sync|observe|promote|export   Teachable Moments",
 	"In an agent: /ultrathink-status, /ultrathink-off, /ultrathink-on, /ultrathink-skip, /ultrathink-track off|on,",
 	"and /ultrathink-quick <message> sends one message as typed (no planning, no Linear/Notion rows).",
@@ -419,6 +421,97 @@ async function statusText(
 	return lines.join("\n");
 }
 
+const REVIEW_MODEL_USAGE = "Usage: review model [<vendor/model[:variant]>]";
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** The `review model` status lines: the configured model, plus the env override when one is set. */
+function reviewModelStatusText(
+	config: UltrathinkConfig,
+	env: Record<string, string | undefined>,
+): string[] {
+	const configured = config.ship.openrouterModel;
+	const lines = [`Review OpenRouter model (config): ${configured}`];
+	const raw = env.ULTRATHINK_REVIEW_MODEL?.trim();
+	if (!raw) {
+		lines.push(`Effective: ${configured}`);
+		return lines;
+	}
+	try {
+		const resolved = resolveReviewModels(env);
+		if (resolved.provider === "openrouter") {
+			lines.push(
+				`Effective: ${resolved.model} (ULTRATHINK_REVIEW_MODEL overrides the config value)`,
+			);
+		} else {
+			lines.push(
+				`ULTRATHINK_REVIEW_MODEL is set (${raw}) and overrides the configured OpenRouter model for review runs`,
+			);
+		}
+	} catch (error) {
+		lines.push(
+			`ULTRATHINK_REVIEW_MODEL is set but invalid (${error instanceof Error ? error.message : String(error)}); review runs fail closed until it is fixed`,
+		);
+	}
+	return lines;
+}
+
+/**
+ * Sets `ship.openrouterModel` in the user config file and nothing else: other
+ * keys, file mode and the trailing newline survive, and the write is atomic.
+ * Never writes a project config. Throws (without writing) when the file is not
+ * a JSON object or `ship` is not an object.
+ */
+function writeUserOpenRouterModel(model: string): string {
+	const path = userConfigPath(process.env);
+	let root: Record<string, unknown> = {};
+	let mode = 0o600;
+	let trailingNewline = true;
+	if (existsSync(path)) {
+		const raw = readFileSync(path, "utf8");
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(raw);
+		} catch {
+			throw new Error(`${path} is not valid JSON; fix or remove it, then retry`);
+		}
+		if (!isRecordValue(parsed)) throw new Error(`${path} is not a JSON object; fix it, then retry`);
+		root = parsed;
+		mode = statSync(path).mode & 0o777;
+		trailingNewline = raw.endsWith("\n");
+	}
+	const ship = root.ship;
+	if (ship !== undefined && !isRecordValue(ship))
+		throw new Error(`${path}: "ship" is not an object; fix it, then retry`);
+	root.ship = { ...(ship ?? {}), openrouterModel: model };
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileAtomic(path, `${JSON.stringify(root, null, 2)}${trailingNewline ? "\n" : ""}`, { mode });
+	return path;
+}
+
+/** `review model`: no argument shows the model; one valid argument persists it to the user config. */
+function reviewModelText(
+	config: UltrathinkConfig,
+	env: Record<string, string | undefined>,
+	modelArg: string | undefined,
+	extraArgs: readonly string[],
+): string {
+	if (extraArgs.length > 0) return REVIEW_MODEL_USAGE;
+	if (modelArg === undefined) return reviewModelStatusText(config, env).join("\n");
+	if (!isOpenRouterModelId(modelArg)) {
+		return `${REVIEW_MODEL_USAGE}\n${JSON.stringify(modelArg)} is not an OpenRouter model id (<vendor/model>[:variant]); nothing was changed`;
+	}
+	const previous = config.ship.openrouterModel;
+	const path = writeUserOpenRouterModel(modelArg);
+	const lines = [`Review OpenRouter model: ${previous} -> ${modelArg} (saved to ${path})`];
+	if (env.ULTRATHINK_REVIEW_MODEL?.trim()) {
+		lines.push("ULTRATHINK_REVIEW_MODEL is still set and overrides this value for review runs");
+	}
+	return lines.join("\n");
+}
+
 /** What `runControl` needs: the state and working directories, the host, and the session the command is for. */
 interface ControlInput {
 	stateDir: string;
@@ -562,8 +655,13 @@ async function controlText(args: string[], input: ControlInput): Promise<string>
 			return (await runSkillsPrompt(`/ultrathink-skills ${rest}`, { config, stateDir })) ?? USAGE;
 		}
 		case "review": {
+			// Raw args keep the model id's case; `verb`/`value` above are lower-cased.
+			const rawTokens = args.map((arg) => arg.trim()).filter(Boolean);
+			if (verb === "model") {
+				return reviewModelText(config, process.env, rawTokens[2], rawTokens.slice(3));
+			}
 			if (verb !== "label")
-				return "Usage: ultrathink review label <headSha> <accepted|rejected|patched> [--finding <id>] [--category <name>] [--by <login>] [--author <login>]";
+				return "Usage: ultrathink review label <headSha> <accepted|rejected|patched> [--finding <id>] [--category <name>] [--by <login>] [--author <login>] | ultrathink review model [<vendor/model[:variant]>]";
 			const parsed = parseReviewLabelArgs(args.slice(2));
 			if ("error" in parsed) return parsed.error;
 			const ledgerPath = join(stateDir, "review-calibration.jsonl");

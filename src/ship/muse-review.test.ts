@@ -6,6 +6,7 @@ import { MUSE_OAUTH_TOKEN_ENV } from "../muse/complete.ts";
 import { claudeReviewPrompt, MAX_DIFF_BYTES } from "./claude-review.ts";
 import {
 	MUSE_REVIEW_MAX_MODEL_STEPS,
+	MUSE_REVIEW_EFFORT,
 	MUSE_REVIEW_MODEL,
 	reviewWithMuse,
 	usesLocalReviewer,
@@ -109,6 +110,8 @@ describe("reviewWithMuse", () => {
 		]);
 		expect(calls[1]?.argv).toEqual(["git", "fetch", "--quiet", "origin", "--", "master"]);
 		expect(calls[2]?.argv).toEqual(["git", "diff", "origin/master...abc123"]);
+		// v1.41 hierarchy pin (owner ember10_max): MUSE_REVIEW_MODEL is "muse-ember-1.0" at max reasoning effort.
+		expect(MUSE_REVIEW_MODEL).toBe("muse-ember-1.0");
 		expect(calls[3]?.argv.slice(0, -1)).toEqual([
 			"muse",
 			"exec",
@@ -123,7 +126,7 @@ describe("reviewWithMuse", () => {
 			"--model",
 			MUSE_REVIEW_MODEL,
 			"--reasoning-effort",
-			"high",
+			MUSE_REVIEW_EFFORT,
 			"--prompt-file",
 		]);
 		// The token reaches the child through the env map, never argv (argv is world-visible in the process list).
@@ -361,6 +364,7 @@ describe("reviewer selection", () => {
 	test("local-CLI reviewers need approval; Greptile does not", () => {
 		expect(usesLocalReviewer({ reviewer: "muse" })).toBe(true);
 		expect(usesLocalReviewer({ reviewer: "claude" })).toBe(true);
+		expect(usesLocalReviewer({ reviewer: "hierarchy" })).toBe(true);
 		expect(usesLocalReviewer({ reviewer: "greptile" })).toBe(false);
 	});
 

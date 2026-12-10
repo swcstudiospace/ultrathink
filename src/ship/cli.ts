@@ -43,6 +43,7 @@ import {
 	usesLocalReviewer,
 	usesMuseReviewer,
 } from "./muse-review.ts";
+import { reviewWithHierarchy, usesHierarchyReviewer } from "./review-hierarchy.ts";
 import { postMuseCheck } from "./muse-check.ts";
 import { runMuseFixLoop } from "./muse-fix-loop.ts";
 import type { MuseFixLoopOutcome } from "./muse-fix-loop.ts";
@@ -81,6 +82,8 @@ export interface ShipDeps {
 	review: typeof runReview;
 	/** Muse reviewer for `ship.reviewer: "muse"`; defaults to `reviewWithMuse`. Tests inject a fake (no Muse binary). */
 	museReview?: typeof reviewWithMuse;
+	/** Hierarchy reviewer for `ship.reviewer: "hierarchy"`; defaults to `reviewWithHierarchy`. Tests inject a fake. */
+	hierarchyReview?: typeof reviewWithHierarchy;
 	assess: typeof assessDone;
 	signals: typeof collectSignals;
 	diff: typeof gatherDiff;
@@ -674,31 +677,42 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 							timeoutMs: MUSE_REVIEW_TIMEOUT_MS,
 							now: deps.now,
 						})
-					: usesCodeRabbitReviewer(deps.config)
-						? await reviewWithCodeRabbit({
-								headSha: status.headSha,
-								reviewThreads: () =>
-									github.reviewThreads(pr.number, {
-										deadlineMs: threadDeadline,
-										now: deps.now,
-										provider: "coderabbit",
-									}),
-								now: deps.now,
-							})
-						: await deps.review({
-								config: deps.config,
-								client: deps.greptile(),
+					: usesHierarchyReviewer(deps.config)
+						? await (deps.hierarchyReview ?? reviewWithHierarchy)({
 								run: deps.run,
 								cwd,
 								repo,
-								base: pr.base,
 								prNumber: pr.number,
 								headSha: status.headSha,
-								reviewThreads: () =>
-									github.reviewThreads(pr.number, { deadlineMs: threadDeadline, now: deps.now }),
-								staleReviewIds,
-								...(restart ? { restart: true } : {}),
-							});
+								timeoutMs: MUSE_REVIEW_TIMEOUT_MS,
+								openrouterModel: deps.config.openrouterModel,
+								now: deps.now,
+							})
+						: usesCodeRabbitReviewer(deps.config)
+							? await reviewWithCodeRabbit({
+									headSha: status.headSha,
+									reviewThreads: () =>
+										github.reviewThreads(pr.number, {
+											deadlineMs: threadDeadline,
+											now: deps.now,
+											provider: "coderabbit",
+										}),
+									now: deps.now,
+								})
+							: await deps.review({
+									config: deps.config,
+									client: deps.greptile(),
+									run: deps.run,
+									cwd,
+									repo,
+									base: pr.base,
+									prNumber: pr.number,
+									headSha: status.headSha,
+									reviewThreads: () =>
+										github.reviewThreads(pr.number, { deadlineMs: threadDeadline, now: deps.now }),
+									staleReviewIds,
+									...(restart ? { restart: true } : {}),
+								});
 	if (reusedRound && result.source === "pr") {
 		// Threads resolved since the round (non-actionable findings) close without a new commit. A failed refresh must not
 		// fall back to the stored snapshot: a finding posted since then would be missed, so report not ready and persist nothing.
@@ -2099,6 +2113,7 @@ async function main(): Promise<number> {
 		github: (dir) => createGithub({ cwd: dir, run: defaultRun }),
 		review: runReview,
 		museReview: reviewWithMuse,
+		hierarchyReview: reviewWithHierarchy,
 		assess: assessDone,
 		signals: collectSignals,
 		diff: gatherDiff,
