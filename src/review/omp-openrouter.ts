@@ -62,18 +62,44 @@ function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-/** The text of one parsed JSON value: a string, or the `text`/`result`/`message` field. */
+/** Joins the `type:"text"` parts of a content array/string, in order; other part types (e.g. thinking) never contribute. */
+function textFromContent(content: unknown): string | undefined {
+	if (typeof content === "string") return content.trim() ? content : undefined;
+	if (!Array.isArray(content)) return undefined;
+	let joined = "";
+	for (const part of content) {
+		if (part === null || typeof part !== "object") continue;
+		const record = part as Record<string, unknown>;
+		if (record.type === "text" && typeof record.text === "string") joined += record.text;
+	}
+	return joined.trim() ? joined : undefined;
+}
+
+/** Text of one message-shaped value: a string, a content-parts array, or an object carrying `content`. User echoes are never a reply. */
+function messageText(value: unknown): string | undefined {
+	if (typeof value === "string") return value.trim() ? value : undefined;
+	if (Array.isArray(value)) return textFromContent(value);
+	if (value === null || typeof value !== "object") return undefined;
+	const record = value as Record<string, unknown>;
+	if (record.role === "user") return undefined;
+	return "content" in record ? textFromContent(record.content) : undefined;
+}
+
+/** The text of one parsed JSON value: a string, the `text`/`result`/`message`/`content` field, or the last reply in a `messages` array (`agent_end`). */
 function replyText(parsed: unknown): string | undefined {
 	if (typeof parsed === "string") return parsed;
+	if (Array.isArray(parsed)) return textFromContent(parsed);
 	if (parsed === null || typeof parsed !== "object") return undefined;
 	const record = parsed as Record<string, unknown>;
-	for (const field of ["text", "result", "message"] as const) {
+	for (const field of ["text", "result", "message", "content"] as const) {
 		if (!(field in record)) continue;
-		const value = record[field];
-		if (typeof value === "string" && value.trim()) return value;
-		if (value !== null && typeof value === "object" && "content" in value) {
-			const content: unknown = value.content;
-			if (typeof content === "string" && content.trim()) return content;
+		const candidate = messageText(record[field]);
+		if (candidate !== undefined) return candidate;
+	}
+	if (Array.isArray(record.messages)) {
+		for (let i = record.messages.length - 1; i >= 0; i--) {
+			const candidate = messageText(record.messages[i]);
+			if (candidate !== undefined) return candidate;
 		}
 	}
 	return undefined;

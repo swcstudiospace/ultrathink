@@ -75,6 +75,80 @@ describe("createOmpOpenRouterCompleter", () => {
 		}
 	});
 
+	test("real omp --mode json nesting: assistant text parts win over user echo and thinking", async () => {
+		const reply = '{"score":5,"comments":[]}';
+		const userEcho = { role: "user", content: [{ type: "text", text: "USER PROMPT ECHO" }] };
+		const assistant = {
+			role: "assistant",
+			content: [
+				{ type: "thinking", thinking: "SECRET THINKING", text: "SECRET THINKING" },
+				{ type: "text", text: reply },
+			],
+		};
+		const lines = [
+			{ type: "message_start", message: userEcho },
+			{ type: "message_end", message: assistant },
+			{ type: "turn_end", message: assistant },
+			{ type: "agent_end", messages: [userEcho, assistant] },
+		];
+		const stdout = `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`;
+		const { run } = fakeRun(ok(stdout));
+		const completer = createOmpOpenRouterCompleter({
+			model: MODEL,
+			env: { OPENROUTER_API_KEY: KEY },
+			run,
+		});
+		const result = await completer("s", "u");
+		expect(result).toBe(reply);
+		expect(result).not.toContain("USER PROMPT ECHO");
+		expect(result).not.toContain("SECRET THINKING");
+	});
+
+	test("agent_end-only streams and split text parts parse; thinking-only fails closed", async () => {
+		const userEcho = { role: "user", content: [{ type: "text", text: "USER PROMPT ECHO" }] };
+		const split = {
+			type: "agent_end",
+			messages: [
+				userEcho,
+				{
+					role: "assistant",
+					content: [
+						{ type: "text", text: '{"score":' },
+						{ type: "thinking", thinking: "SECRET THINKING", text: "SECRET THINKING" },
+						{ type: "text", text: '5,"comments":[]}' },
+					],
+				},
+			],
+		};
+		{
+			const { run } = fakeRun(ok(JSON.stringify(split)));
+			const completer = createOmpOpenRouterCompleter({
+				model: MODEL,
+				env: { OPENROUTER_API_KEY: KEY },
+				run,
+			});
+			// A single JSON value (not JSONL): exercises the messages scan on the whole-value path too.
+			expect(await completer("s", "u")).toBe('{"score":5,"comments":[]}');
+		}
+		const thinkingOnly = {
+			type: "agent_end",
+			messages: [
+				userEcho,
+				{
+					role: "assistant",
+					content: [{ type: "thinking", thinking: "SECRET THINKING", text: "SECRET THINKING" }],
+				},
+			],
+		};
+		const { run } = fakeRun(ok(`${JSON.stringify(thinkingOnly)}\n`));
+		const completer = createOmpOpenRouterCompleter({
+			model: MODEL,
+			env: { OPENROUTER_API_KEY: KEY },
+			run,
+		});
+		await expect(completer("s", "u")).rejects.toThrow(/no completion text/);
+	});
+
 	test("a missing or blank key fails before any spawn", async () => {
 		for (const env of [{}, { OPENROUTER_API_KEY: "   " }, { ULTRATHINK_OPENROUTER_KEY: "" }]) {
 			const { run, calls } = fakeRun(ok(JSON.stringify({ text: "never" })));
