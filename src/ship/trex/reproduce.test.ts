@@ -153,4 +153,31 @@ describe("evidenceComments", () => {
 		});
 		expect(report.steps[0]?.output).toHaveLength(EVIDENCE_EXCERPT_CHARS);
 	});
+
+	test("honors per-step timeouts over the plan default", async () => {
+		const timeouts: (number | undefined)[] = [];
+		const host = createEchoSandboxHost({
+			onRun: () => ({ exitCode: 0, stdout: "ok", stderr: "", timedOut: false }),
+		});
+		const withTimeout = parseRunPlan({
+			repo: "o/r",
+			steps: [{ cmd: ["bun", "test"], timeoutMs: 5 }],
+			timeoutMs: 60_000,
+			rehearsalRequired: false,
+		});
+		const proxied = {
+			acquire: host.acquire.bind(host),
+			yield: host.yield.bind(host),
+			kill: host.kill.bind(host),
+			killAll: host.killAll.bind(host),
+			liveHandles: host.liveHandles.bind(host),
+			limits: host.limits,
+			async run(handle: never, cmd: readonly string[], options: { timeoutMs?: number }) {
+				timeouts.push(options.timeoutMs);
+				return host.run(handle, cmd, { timeoutMs: 1_000, now: 0 });
+			},
+		};
+		await runRepro(withTimeout, proxied as never, "/w/1", { cls: "light", now: 0 });
+		expect(timeouts).toEqual([5]);
+	});
 });

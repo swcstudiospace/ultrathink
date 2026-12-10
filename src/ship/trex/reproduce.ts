@@ -73,7 +73,7 @@ export async function runRepro(
 		const steps: ReproStep[] = [];
 		for (const [index, step] of listed.steps.entries()) {
 			const result = await host.run(handle, step.cmd, {
-				timeoutMs: options.timeoutMs ?? plan.timeoutMs,
+				timeoutMs: options.timeoutMs ?? classSteps[index]?.timeoutMs ?? plan.timeoutMs,
 				...(maxBytes !== undefined ? { maxBytes } : {}),
 				now: options.now,
 			});
