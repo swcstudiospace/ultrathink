@@ -44,7 +44,7 @@ describe("acquire", () => {
 		expect(caught).toBeInstanceOf(SandboxError);
 		expect((caught as SandboxError).kind).toBe("no-slots");
 		expect((caught as SandboxError).retryAfterMs).toBe(1_000);
-		expect(sandbox.liveHandles()).toBe(2);
+		expect(sandbox.liveHandles(0)).toBe(2);
 	});
 
 	test("reclaims expired slots on acquire", () => {
@@ -113,9 +113,9 @@ describe("run and kill", () => {
 		const first = sandbox.acquire("/w/1", { now: 0 });
 		const second = sandbox.acquire("/w/2", { now: 0 });
 		sandbox.kill(first);
-		expect(sandbox.liveHandles()).toBe(1);
+		expect(sandbox.liveHandles(10)).toBe(1);
 		expect(sandbox.killAll()).toBe(1);
-		expect(sandbox.liveHandles()).toBe(0);
+		expect(sandbox.liveHandles(10)).toBe(0);
 		expect(() => sandbox.heartbeat(second, { now: 10 })).toThrow("unknown-handle");
 	});
 
@@ -135,5 +135,33 @@ describe("run and kill", () => {
 		expect(isHandle(handle)).toBe(true);
 		const result = await sandbox.run(handle, ["echo"], runOptions(10));
 		expect(result.exitCode).toBe(0);
+	});
+
+	test("a non-finite clock fails closed on every clocked path", () => {
+		const sandbox = host();
+		expect(() => sandbox.acquire("/w/1", { now: Number.NaN })).toThrow("bad-clock");
+		const handle = sandbox.acquire("/w/1", { now: 0 });
+		expect(() => sandbox.heartbeat(handle, { now: () => Number.NaN })).toThrow("bad-clock");
+		expect(() => sandbox.liveHandles(Number.NaN)).toThrow("bad-clock");
+	});
+
+	test("maxBytes is validated and truncates responder output", async () => {
+		const sandbox = createEchoSandboxHost({
+			onRun: () => ({ exitCode: 0, stdout: "0123456789", stderr: "abcdef", timedOut: false }),
+		});
+		const handle = sandbox.acquire("/w/1", { now: 0 });
+		const capped = await sandbox.run(handle, ["x"], { timeoutMs: 1_000, now: 10, maxBytes: 4 });
+		expect(capped.stdout).toBe("0123");
+		expect(capped.stderr).toBe("abcd");
+		await expect(
+			sandbox.run(handle, ["x"], { timeoutMs: 1_000, now: 10, maxBytes: 0 }),
+		).rejects.toThrow("bad-command");
+	});
+
+	test("liveHandles sweeps expired leases before counting", () => {
+		const sandbox = host();
+		sandbox.acquire("/w/1", { now: 0 });
+		expect(sandbox.liveHandles(500)).toBe(1);
+		expect(sandbox.liveHandles(1_000)).toBe(0);
 	});
 });

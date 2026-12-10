@@ -41,7 +41,8 @@ export type SandboxErrorKind =
 	| "unknown-handle"
 	| "expired"
 	| "bad-command"
-	| "bad-limits";
+	| "bad-limits"
+	| "bad-clock";
 
 export class SandboxError extends Error {
 	readonly retryAfterMs?: number;
@@ -86,8 +87,8 @@ export interface SandboxHost {
 	kill(handle: SandboxHandle): void;
 	/** Explicit kill switch: terminates every live handle. Never implicit. */
 	killAll(): number;
-	/** Live handle count, for caps and ladders. */
-	liveHandles(): number;
+	/** Live handle count, for caps and ladders. Sweeps expired leases first. */
+	liveHandles(now?: number | SandboxClock): number;
 }
 
 function resolveNow(now: number | SandboxClock | undefined): number {
@@ -95,6 +96,13 @@ function resolveNow(now: number | SandboxClock | undefined): number {
 	return now ?? Date.now();
 }
 
+function resolveCheckedNow(now: number | SandboxClock | undefined, where: string): number {
+	const resolved = resolveNow(now);
+	if (typeof resolved !== "number" || !Number.isFinite(resolved)) {
+		throw new SandboxError("bad-clock", `expected a finite clock at ${where}`);
+	}
+	return resolved;
+}
 function checkedLease(leaseMs: number | undefined, fallback: number): number {
 	const resolved = leaseMs ?? fallback;
 	if (!Number.isFinite(resolved) || resolved <= 0) {
@@ -155,7 +163,7 @@ export function createEchoSandboxHost(options: EchoHostOptions = {}): SandboxHos
 			if (typeof workdir !== "string" || workdir.length === 0) {
 				throw new SandboxError("bad-limits", "expected a non-empty workdir");
 			}
-			const now = resolveNow(acquireOptions.now);
+			const now = resolveCheckedNow(acquireOptions.now, "acquire");
 			sweep(now);
 			const free = Array.from({ length: limits.slots }, (_, slot) => slot).find(
 				(slot) => !live.has(slot),
@@ -183,7 +191,7 @@ export function createEchoSandboxHost(options: EchoHostOptions = {}): SandboxHos
 			return publicHandle;
 		},
 		heartbeat(handle: SandboxHandle, heartbeatOptions = {}): SandboxHandle {
-			const now = resolveNow(heartbeatOptions.now);
+			const now = resolveCheckedNow(heartbeatOptions.now, "heartbeat");
 			const record = liveValid(handle, now);
 			const leaseMs = checkedLease(heartbeatOptions.leaseMs, record.expiresAt - record.issuedAt);
 			record.expiresAt = now + leaseMs;
@@ -207,8 +215,17 @@ export function createEchoSandboxHost(options: EchoHostOptions = {}): SandboxHos
 			if (!Number.isFinite(runOptions.timeoutMs) || runOptions.timeoutMs <= 0) {
 				throw new SandboxError("bad-command", "expected a finite timeoutMs > 0");
 			}
-			liveValid(handle, resolveNow(runOptions.now));
-			return onRun(cmd);
+			const maxBytes = runOptions.maxBytes;
+			if (maxBytes !== undefined && (!Number.isFinite(maxBytes) || maxBytes <= 0)) {
+				throw new SandboxError("bad-command", "expected a finite maxBytes > 0");
+			}
+			liveValid(handle, resolveCheckedNow(runOptions.now, "run"));
+			const result = await onRun(cmd);
+			return {
+				...result,
+				stdout: maxBytes === undefined ? result.stdout : result.stdout.slice(0, maxBytes),
+				stderr: maxBytes === undefined ? result.stderr : result.stderr.slice(0, maxBytes),
+			};
 		},
 		kill(handle: SandboxHandle): void {
 			const record = live.get(handle.slot);
@@ -221,7 +238,8 @@ export function createEchoSandboxHost(options: EchoHostOptions = {}): SandboxHos
 			live.clear();
 			return count;
 		},
-		liveHandles(): number {
+		liveHandles(now?: number | SandboxClock): number {
+			sweep(resolveCheckedNow(now, "liveHandles"));
 			return live.size;
 		},
 	};
