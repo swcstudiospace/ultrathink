@@ -108,7 +108,7 @@ const SWARM_SURFACE_DIRS: readonly string[] = [
 /**
  * Fail-open detection of the gsd-pstack swarm command surface: checks the
  * plugin/skill directories under `$HOME` (from `env.HOME`) through the
- * injected existence seam. Any error — no HOME, a throwing seam — reads as
+ * injected existence seam. Any error (no HOME, a throwing seam) reads as
  * unavailable, never as a throw: CI must not fail because detection did.
  */
 export function ciSwarmCommandAvailable(

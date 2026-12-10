@@ -1028,10 +1028,11 @@ describe("runControl", () => {
 		expect(usage[probe + 1]).toStartWith("  hindsight check");
 		expect(usage[probe + 2]).toStartWith("  ragflow check|datasets|search");
 		expect(usage[probe + 3]).toStartWith("  review label");
-		expect(usage[probe + 4]).toStartWith(
+		expect(usage[probe + 4]).toStartWith("  review model");
+		expect(usage[probe + 5]).toStartWith(
 			"  teach status|list|show|capture|recall|confirm|forget|sync|observe|promote|export",
 		);
-		expect(usage[probe + 5]).toStartWith("In an agent:");
+		expect(usage[probe + 6]).toStartWith("In an agent:");
 	});
 
 	test("status shows Hindsight and RAGFlow as opt-in and Teach on by default right after the Decisions line on a fresh install", async () => {

@@ -75,8 +75,8 @@ default); caller identity rides in `payload.host`.
 
 ### Fail-open contract
 
-Registration is observability, never a gate. Both functions resolve — they
-never throw — with a typed `reason` on failure:
+Registration is observability, never a gate. Both functions resolve: they
+never throw, with a typed `reason` on failure:
 
 | Situation | Result |
 | --- | --- |

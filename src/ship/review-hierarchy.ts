@@ -2,7 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 /**
  * Three-bot review hierarchy (hubot chain: Muse > Qwen > OpenRouter-via-omp):
- * each bot REPLACES the previous one on any failure — never a parallel vote.
+ * each bot REPLACES the previous one on any failure: never a parallel vote.
  * The first bot to return a completed, score-consistent review wins; its
  * model id and signal source stamp the result so the gate record always
  * names which bot actually reviewed. Any transport failure (spawn error,
@@ -366,7 +366,7 @@ export async function reviewWithHierarchy(input: HierarchyReviewInput): Promise<
 		comments: [],
 		headSha: input.headSha,
 		// Each leg segment is already capped; the composed error may run longer so every leg stays named.
-		error: shortError(`all hierarchy review legs failed — ${failures.join("; ")}`, 600),
+		error: shortError(`all hierarchy review legs failed: ${failures.join("; ")}`, 600),
 		at: now(),
 	};
 }

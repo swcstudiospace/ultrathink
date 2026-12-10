@@ -148,6 +148,15 @@ Read only by the hosted service (`services/ultrathink`) at start. A bad value st
 | `ULTRATHINK_REVIEW_WORKER_SOCKET` | — | no | path | `/run/ultrathink-review/worker.sock` | Unix socket path the review worker serves review bundles on. |
 | `ULTRATHINK_REVIEW_MODEL` | — | no | string | — | Review model for the review surfaces (App worker and Actions CLI): unset or blank runs unpinned on the Muse session model; a Muse model id pins it; openrouter:<vendor/model> or a bare <vendor/model> id selects OpenRouter (for example openrouter:meta/muse-ember-1.1:free). |
 | `ULTRATHINK_REVIEW_FALLBACK_MODEL` | — | no | string | — | Fallback review model used only after the review model's transport retries are exhausted; unset or blank disables fallback. Same selection grammar as ULTRATHINK_REVIEW_MODEL. |
+| `ULTRATHINK_REVIEW_HIERARCHY` | — | no | string | — | Three-bot review hierarchy for the CI driver (Muse > Qwen > OpenRouter via omp, each replacing the previous on any failure): unset or any value other than "off" keeps the hierarchy on; "off" pins the single Muse reviewer exactly as before. |
+| `MUSE_PANEL_SECRET` | — | yes | string | — | HMAC secret (at least 16 chars) signing panel lens assignments in the CI driver; absent skips the panel stage (advisory, never blocks the review). |
+| `MUSE_CALIBRATION_CERTIFICATE` | — | no | string | — | Path to (or inline JSON of) the calibration certificate the CI driver feeds to enforcement; absent decides advisory. |
+| `MUSE_CALIBRATION_LEDGER` | — | no | string | — | Path to (or inline JSONL of) the calibration label ledger read by the CI driver. |
+| `MUSE_PILOT_EVIDENCE` | — | no | string | — | Path to (or inline JSON of) hash-bound pilot evidence for enforcement flips; absent keeps every stage advisory. |
+| `MUSE_CALIBRATION_BUILD` | — | no | string | — | Set to on to build and write a calibration certificate from the ledger in CI (recorded, never gates). |
+| `MUSE_KB_FEED` | — | no | string | — | Set to on to feed KB pack chunks to the ember review adapter in CI. |
+| `REALM_SOCKET` | — | no | string | — | Realm daemon socket path enabling live TREX sandbox execution in CI; absent records trex skipped. |
+| `ULTRATHINK_CI_UPLIFT` | — | no | string | — | Set to on to prepend the Ultrathink CI uplift prefix to review/fix prompts (no tracker writes from CI). |
 
 ## Stack variables
 
