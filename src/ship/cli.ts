@@ -688,31 +688,31 @@ async function stepReview(ctx: Ctx): Promise<Output & { ready: boolean }> {
 								openrouterModel: deps.config.openrouterModel,
 								now: deps.now,
 							})
-					: usesCodeRabbitReviewer(deps.config)
-						? await reviewWithCodeRabbit({
-								headSha: status.headSha,
-								reviewThreads: () =>
-									github.reviewThreads(pr.number, {
-										deadlineMs: threadDeadline,
-										now: deps.now,
-										provider: "coderabbit",
-									}),
-								now: deps.now,
-							})
-						: await deps.review({
-								config: deps.config,
-								client: deps.greptile(),
-								run: deps.run,
-								cwd,
-								repo,
-								base: pr.base,
-								prNumber: pr.number,
-								headSha: status.headSha,
-								reviewThreads: () =>
-									github.reviewThreads(pr.number, { deadlineMs: threadDeadline, now: deps.now }),
-								staleReviewIds,
-								...(restart ? { restart: true } : {}),
-							});
+						: usesCodeRabbitReviewer(deps.config)
+							? await reviewWithCodeRabbit({
+									headSha: status.headSha,
+									reviewThreads: () =>
+										github.reviewThreads(pr.number, {
+											deadlineMs: threadDeadline,
+											now: deps.now,
+											provider: "coderabbit",
+										}),
+									now: deps.now,
+								})
+							: await deps.review({
+									config: deps.config,
+									client: deps.greptile(),
+									run: deps.run,
+									cwd,
+									repo,
+									base: pr.base,
+									prNumber: pr.number,
+									headSha: status.headSha,
+									reviewThreads: () =>
+										github.reviewThreads(pr.number, { deadlineMs: threadDeadline, now: deps.now }),
+									staleReviewIds,
+									...(restart ? { restart: true } : {}),
+								});
 	if (reusedRound && result.source === "pr") {
 		// Threads resolved since the round (non-actionable findings) close without a new commit. A failed refresh must not
 		// fall back to the stored snapshot: a finding posted since then would be missed, so report not ready and persist nothing.

@@ -1117,7 +1117,7 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"review-app",
 		"string",
 		"ULTRATHINK_REVIEW_HIERARCHY",
-		"Three-bot review hierarchy for the CI driver (Muse > Qwen > OpenRouter via omp, each replacing the previous on any failure): unset or any value other than \"off\" keeps the hierarchy on; \"off\" pins the single Muse reviewer exactly as before.",
+		'Three-bot review hierarchy for the CI driver (Muse > Qwen > OpenRouter via omp, each replacing the previous on any failure): unset or any value other than "off" keeps the hierarchy on; "off" pins the single Muse reviewer exactly as before.',
 	),
 	row(
 		"service",
@@ -1175,14 +1175,6 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"string",
 		"ULTRATHINK_CI_UPLIFT",
 		"Set to on to prepend the Ultrathink CI uplift prefix to review/fix prompts (no tracker writes from CI).",
-	),
-	row(
-		"service",
-		"review-app",
-		"string",
-		"SUBSTRATE_TOKEN",
-		"Bearer token for short-lived CI session registration with Agent Substrate.",
-		{ secret: true },
 	),
 ];
 

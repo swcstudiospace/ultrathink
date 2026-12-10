@@ -234,14 +234,14 @@ describe("enforcement wiring", () => {
 			seams: {
 				panelAdapters: fakePanelAdapters(),
 				fetchDiff: () => ({ diff: "diff --git a/f.ts b/f.ts\n+hi\n", base: "main" }),
-				writeArtifact: () => {},
+				writeArtifact: () => undefined,
 			},
 		});
 		expect(isStageEnforcing(s.enforcement, "panel")).toBe(true);
 		const outcome = await s.runRound(roundInput());
-		expect(outcome.verdictInfo.enforcement.stages.find((stage) => stage.stage === "panel")?.mode).toBe(
-			"enforcing",
-		);
+		expect(
+			outcome.verdictInfo.enforcement.stages.find((stage) => stage.stage === "panel")?.mode,
+		).toBe("enforcing");
 		// Enforcing + complete panel: synthesis now reports gate-eligible (recorded, still advisory
 		// in the driver - merge remains incumbent-gated).
 		expect(outcome.verdictInfo.panel.gateEligible).toBe(true);
@@ -287,17 +287,14 @@ describe("calibration wiring", () => {
 describe("KB feeding", () => {
 	const failingRun: Run = () => ({ exitCode: 1, stdout: "", stderr: "no" });
 
-	function kbSession(over: {
-		kbBuilder: CiSuitesSeams["kbBuilder"];
-		prompts: string[];
-	}) {
+	function kbSession(over: { kbBuilder: CiSuitesSeams["kbBuilder"]; prompts: string[] }) {
 		return session({
 			env: { MUSE_PANEL_SECRET: SECRET, MUSE_KB_FEED: "on" },
 			run: failingRun,
 			seams: {
 				kbBuilder: over.kbBuilder,
 				fetchDiff: () => ({ diff: "diff --git a/f.ts b/f.ts\n+hi\n", base: "main" }),
-				writeArtifact: () => {},
+				writeArtifact: () => undefined,
 				completer: async (_system, user) => {
 					over.prompts.push(user);
 					return JSON.stringify({ score: 5, confidence: 0.9, comments: [] });

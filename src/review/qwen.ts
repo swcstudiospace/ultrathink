@@ -126,7 +126,10 @@ export function parseQwenReply(stdout: string, ...exactSecrets: string[]): strin
 		}
 	}
 	throw new Error(
-		redactSecrets(`qwen review returned no completion text: ${text.slice(0, 300)}`, ...exactSecrets),
+		redactSecrets(
+			`qwen review returned no completion text: ${text.slice(0, 300)}`,
+			...exactSecrets,
+		),
 	);
 }
 
@@ -157,9 +160,7 @@ export function createQwenCompleter(opts: QwenCompleterOptions = {}): MuseComple
 					mode: 0o600,
 				});
 			} catch (error) {
-				throw new Error(
-					redactSecrets(`qwen review settings failed: ${errorText(error)}`),
-				);
+				throw new Error(redactSecrets(`qwen review settings failed: ${errorText(error)}`));
 			}
 			// Subscription auth files live under the real ~/.qwen (CI materializes
 			// them there); the scratch config dir would hide them, so copy the
@@ -185,9 +186,7 @@ export function createQwenCompleter(opts: QwenCompleterOptions = {}): MuseComple
 					env,
 				});
 			} catch (error) {
-				throw new Error(
-					redactSecrets(`qwen review spawn failed: ${errorText(error)}`, ...secrets),
-				);
+				throw new Error(redactSecrets(`qwen review spawn failed: ${errorText(error)}`, ...secrets));
 			}
 			if (signal?.aborted) throw abortError();
 			if (result.exitCode !== 0) {

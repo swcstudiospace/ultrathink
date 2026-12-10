@@ -89,10 +89,7 @@ export function loadRepoRunPlan(cwd: string, seams: RepoPlanSeams = {}): RepoPla
  * artifact counts only when it exists under the reproduction workdir.
  * (The default checker in `runRepro` finds nothing, fail-closed.)
  */
-export function fsArtifactChecker(
-	workdir: string,
-	paths: readonly string[],
-): readonly string[] {
+export function fsArtifactChecker(workdir: string, paths: readonly string[]): readonly string[] {
 	return paths.filter((path) => {
 		try {
 			return existsSync(join(workdir, path));
@@ -121,7 +118,6 @@ export interface TrexHostResolution {
 	drain?: () => Promise<void>;
 }
 
-
 /**
  * Loads the bundled Realm daemon client factory when this checkout
  * vendors one at `src/daemon/client.ts` (sibling agent-realm layout).
@@ -145,7 +141,11 @@ async function loadBundledRealmClientFactory(): Promise<
 		}
 		return (socketPath: string, workdir: string): RealmDaemonClientLike => {
 			const client: unknown = connectDaemon(socketPath, selectionOf(workdir));
-			if (!isRecord(client) || typeof client.up !== "function" || typeof client.call !== "function") {
+			if (
+				!isRecord(client) ||
+				typeof client.up !== "function" ||
+				typeof client.call !== "function"
+			) {
 				throw new Error("bundled Realm client has no up()/call()");
 			}
 			return client as unknown as RealmDaemonClientLike;
@@ -171,8 +171,7 @@ export async function resolveTrexHost(
 	}
 	const socket = env.REALM_SOCKET?.trim();
 	if (!socket) return { reason: "realm-transport-missing" };
-	const clientForWorkdir =
-		seams.realmClientForWorkdir ?? (await loadBundledRealmClientFactory());
+	const clientForWorkdir = seams.realmClientForWorkdir ?? (await loadBundledRealmClientFactory());
 	if (!clientForWorkdir) {
 		return {
 			reason:

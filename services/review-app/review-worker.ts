@@ -10,10 +10,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	createFallbackCompleter,
-	type MuseCompleter,
-} from "../../src/muse/complete.ts";
+import { createFallbackCompleter, type MuseCompleter } from "../../src/muse/complete.ts";
 import { createMuseCoder } from "../../src/muse/coder.ts";
 import { resolveEffectiveReviewModels, resolveReviewModels } from "../../src/muse/types.ts";
 import { completerForReviewSelection } from "../../src/review/openrouter.ts";

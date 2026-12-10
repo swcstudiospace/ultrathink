@@ -5,11 +5,7 @@ import { MUSE_OAUTH_TOKEN_ENV } from "../muse/complete.ts";
 import type { MuseCompleter } from "../muse/complete.ts";
 import { OMP_OPENROUTER_DEFAULT_MODEL } from "../review/omp-openrouter.ts";
 import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
-import {
-	MUSE_REVIEW_EFFORT,
-	MUSE_REVIEW_MODEL,
-	type reviewWithMuse,
-} from "./muse-review.ts";
+import { MUSE_REVIEW_EFFORT, MUSE_REVIEW_MODEL, type reviewWithMuse } from "./muse-review.ts";
 import {
 	anyHierarchyLegCredentialed,
 	createHierarchySession,
@@ -37,10 +33,8 @@ function diffRun() {
 	const run: Run = (argv) => {
 		calls.push(argv);
 		if (argv[0] === "gh") return { exitCode: 0, stdout: '{"baseRefName":"master"}', stderr: "" };
-		if (argv[0] === "git" && argv[1] === "fetch")
-			return { exitCode: 0, stdout: "", stderr: "" };
-		if (argv[0] === "git" && argv[1] === "diff")
-			return { exitCode: 0, stdout: DIFF, stderr: "" };
+		if (argv[0] === "git" && argv[1] === "fetch") return { exitCode: 0, stdout: "", stderr: "" };
+		if (argv[0] === "git" && argv[1] === "diff") return { exitCode: 0, stdout: DIFF, stderr: "" };
 		throw new Error(`unexpected argv ${argv.join(" ")}`);
 	};
 	return { run, calls };
@@ -108,10 +102,8 @@ describe("reviewWithHierarchy", () => {
 				return { exitCode: 0, stdout: `${text}\n`, stderr: "" };
 			}
 			if (argv[0] === "gh") return { exitCode: 0, stdout: '{"baseRefName":"master"}', stderr: "" };
-			if (argv[0] === "git" && argv[1] === "fetch")
-				return { exitCode: 0, stdout: "", stderr: "" };
-			if (argv[0] === "git" && argv[1] === "diff")
-				return { exitCode: 0, stdout: DIFF, stderr: "" };
+			if (argv[0] === "git" && argv[1] === "fetch") return { exitCode: 0, stdout: "", stderr: "" };
+			if (argv[0] === "git" && argv[1] === "diff") return { exitCode: 0, stdout: DIFF, stderr: "" };
 			throw new Error(`unexpected argv ${argv.join(" ")}`);
 		};
 		const openrouter = fakeCompleter("{}");
@@ -334,9 +326,9 @@ describe("reviewWithHierarchy", () => {
 describe("hierarchy helpers", () => {
 	test("anyHierarchyLegCredentialed is true when exactly one leg is credentialed", () => {
 		expect(anyHierarchyLegCredentialed({ HOME: NO_HOME })).toBe(false);
-		expect(
-			anyHierarchyLegCredentialed({ HOME: NO_HOME, [MUSE_OAUTH_TOKEN_ENV]: "tok" }),
-		).toBe(true);
+		expect(anyHierarchyLegCredentialed({ HOME: NO_HOME, [MUSE_OAUTH_TOKEN_ENV]: "tok" })).toBe(
+			true,
+		);
 		expect(anyHierarchyLegCredentialed({ HOME: NO_HOME, QWEN_API_KEY: "k" })).toBe(true);
 		expect(
 			anyHierarchyLegCredentialed({ HOME: NO_HOME, ULTRATHINK_OPENROUTER_KEY: "sk-or-x" }),
@@ -344,7 +336,7 @@ describe("hierarchy helpers", () => {
 		expect(anyHierarchyLegCredentialed({ HOME: NO_HOME, OPENROUTER_API_KEY: "k" })).toBe(true);
 	});
 
-	test("hierarchyEnabled defaults on and only \"off\" disables", () => {
+	test('hierarchyEnabled defaults on and only "off" disables', () => {
 		expect(hierarchyEnabled({})).toBe(true);
 		expect(hierarchyEnabled({ ULTRATHINK_REVIEW_HIERARCHY: "off" })).toBe(false);
 		expect(hierarchyEnabled({ ULTRATHINK_REVIEW_HIERARCHY: " OFF " })).toBe(false);
@@ -354,21 +346,15 @@ describe("hierarchy helpers", () => {
 	test("resolveHierarchyOpenRouterModel precedence: env selection > configured > default", () => {
 		expect(resolveHierarchyOpenRouterModel({}, undefined)).toBe(OMP_OPENROUTER_DEFAULT_MODEL);
 		expect(resolveHierarchyOpenRouterModel({}, "acme/m")).toBe("acme/m");
+		expect(resolveHierarchyOpenRouterModel({ ULTRATHINK_REVIEW_MODEL: "env/m" }, "acme/m")).toBe(
+			"env/m",
+		);
 		expect(
-			resolveHierarchyOpenRouterModel({ ULTRATHINK_REVIEW_MODEL: "env/m" }, "acme/m"),
-		).toBe("env/m");
-		expect(
-			resolveHierarchyOpenRouterModel(
-				{ ULTRATHINK_REVIEW_MODEL: "openrouter:env/m" },
-				"acme/m",
-			),
+			resolveHierarchyOpenRouterModel({ ULTRATHINK_REVIEW_MODEL: "openrouter:env/m" }, "acme/m"),
 		).toBe("env/m");
 		// A muse-shaped env selection is not an OpenRouter override.
 		expect(
-			resolveHierarchyOpenRouterModel(
-				{ ULTRATHINK_REVIEW_MODEL: "muse-ember-1.0" },
-				"acme/m",
-			),
+			resolveHierarchyOpenRouterModel({ ULTRATHINK_REVIEW_MODEL: "muse-ember-1.0" }, "acme/m"),
 		).toBe("acme/m");
 	});
 

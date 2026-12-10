@@ -174,7 +174,9 @@ function ciSuitesLines(info: CiSuitesVerdictInfo): string[] {
 			lines.push(body.replace(/\s+/g, " ").trim().slice(0, 500));
 		}
 		if (info.trex.evidence.length > 3) {
-			lines.push(`… and ${info.trex.evidence.length - 3} more (full text in .muse-review-artifacts/)`);
+			lines.push(
+				`… and ${info.trex.evidence.length - 3} more (full text in .muse-review-artifacts/)`,
+			);
 		}
 	}
 	const enforcementStages = info.enforcement.stages
@@ -182,9 +184,7 @@ function ciSuitesLines(info: CiSuitesVerdictInfo): string[] {
 		.join(", ");
 	lines.push(`**Enforcement:** ${enforcementStages} (advisory unless a stage reads enforcing).`);
 	if (info.enforcement.loadErrors && info.enforcement.loadErrors.length > 0) {
-		lines.push(
-			`**Enforcement inputs:** ${info.enforcement.loadErrors.map(kbToken).join("; ")}.`,
-		);
+		lines.push(`**Enforcement inputs:** ${info.enforcement.loadErrors.map(kbToken).join("; ")}.`);
 	}
 	lines.push(
 		`**Calibration (shadow):** ${kbToken(info.calibration.status)} - ${kbToken(info.calibration.detail)}.`,

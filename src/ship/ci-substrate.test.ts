@@ -37,7 +37,12 @@ const BASE = {
 describe("registerCiSession", () => {
 	test("posts the real /events session.start shape to the substrate base", async () => {
 		const { calls, fetchFn } = recordingFetch();
-		const result = await registerCiSession({ ...BASE, url: "https://substrate.test/", fetchFn, env: {} });
+		const result = await registerCiSession({
+			...BASE,
+			url: "https://substrate.test/",
+			fetchFn,
+			env: {},
+		});
 		expect(result).toEqual({ registered: true });
 		expect(calls).toHaveLength(1);
 		const call = calls[0]!;
@@ -86,7 +91,9 @@ describe("registerCiSession", () => {
 
 	test("fails open on a 500 with the status in the reason", async () => {
 		const { fetchFn } = recordingFetch(500);
-		await expect(registerCiSession({ ...BASE, url: "https://substrate.test", fetchFn, env: {} })).resolves.toEqual({
+		await expect(
+			registerCiSession({ ...BASE, url: "https://substrate.test", fetchFn, env: {} }),
+		).resolves.toEqual({
 			registered: false,
 			reason: "substrate-http-500",
 		});
@@ -96,7 +103,9 @@ describe("registerCiSession", () => {
 		const fetchFn: CiSubstrateFetchFn = async () => {
 			throw Object.assign(new Error("The operation timed out"), { name: "TimeoutError" });
 		};
-		await expect(registerCiSession({ ...BASE, url: "https://substrate.test", fetchFn, env: {} })).resolves.toEqual({
+		await expect(
+			registerCiSession({ ...BASE, url: "https://substrate.test", fetchFn, env: {} }),
+		).resolves.toEqual({
 			registered: false,
 			reason: "substrate-timeout",
 		});
@@ -122,13 +131,23 @@ describe("registerCiSession", () => {
 			// eslint-disable-next-line no-throw-literal
 			throw "boom";
 		};
-		const failed = await registerCiSession({ ...BASE, url: "https://substrate.test", fetchFn: throwing, env: {} });
+		const failed = await registerCiSession({
+			...BASE,
+			url: "https://substrate.test",
+			fetchFn: throwing,
+			env: {},
+		});
 		expect(failed.registered).toBe(false);
 		await expect(
 			registerCiSession({ ...BASE, url: "ftp://substrate.test", fetchFn: throwing, env: {} }),
 		).resolves.toEqual({ registered: false, reason: "invalid-substrate-url" });
 		await expect(
-			registerCiSession({ ...BASE, url: "https://user:pw@substrate.test", fetchFn: throwing, env: {} }),
+			registerCiSession({
+				...BASE,
+				url: "https://user:pw@substrate.test",
+				fetchFn: throwing,
+				env: {},
+			}),
 		).resolves.toEqual({ registered: false, reason: "invalid-substrate-url" });
 	});
 });
@@ -136,7 +155,12 @@ describe("registerCiSession", () => {
 describe("closeCiSession", () => {
 	test("posts session.end under the same ci:<runId> session id", async () => {
 		const { calls, fetchFn } = recordingFetch();
-		const result = await closeCiSession({ ...BASE, url: "https://substrate.test", fetchFn, env: {} });
+		const result = await closeCiSession({
+			...BASE,
+			url: "https://substrate.test",
+			fetchFn,
+			env: {},
+		});
 		expect(result).toEqual({ closed: true });
 		const body = JSON.parse(calls[0]?.init.body ?? "{}") as Record<string, unknown>;
 		expect(body.kind).toBe("session.end");
@@ -146,7 +170,9 @@ describe("closeCiSession", () => {
 
 	test("is best-effort: failures resolve closed:false instead of throwing", async () => {
 		const { fetchFn } = recordingFetch(503);
-		await expect(closeCiSession({ ...BASE, url: "https://substrate.test", fetchFn, env: {} })).resolves.toEqual({
+		await expect(
+			closeCiSession({ ...BASE, url: "https://substrate.test", fetchFn, env: {} }),
+		).resolves.toEqual({
 			closed: false,
 			reason: "substrate-http-503",
 		});

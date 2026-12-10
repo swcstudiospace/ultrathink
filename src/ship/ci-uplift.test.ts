@@ -48,7 +48,9 @@ describe("buildCiUpliftPrefix", () => {
 			...INPUT,
 			changedFiles: ["src/a.ts", "", "  ", "src/a.ts", "src/b.ts"],
 		});
-		const lines = prefix.split("\n").filter((line) => line === "- src/a.ts" || line === "- src/b.ts");
+		const lines = prefix
+			.split("\n")
+			.filter((line) => line === "- src/a.ts" || line === "- src/b.ts");
 		expect(lines).toEqual(["- src/a.ts", "- src/b.ts"]);
 	});
 

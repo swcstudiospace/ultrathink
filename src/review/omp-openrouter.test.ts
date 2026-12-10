@@ -8,12 +8,7 @@ import { mergeShip, tightenShip } from "../config/ship.ts";
 import { userConfigPath } from "../config.ts";
 import { buildMusePrompt } from "../muse/complete.ts";
 import { OPENROUTER_REVIEW_MODEL, isOpenRouterModelId } from "../muse/types.ts";
-import {
-	DEFAULT_SHIP_CONFIG,
-	REVIEWERS,
-	type Run,
-	type RunResult,
-} from "../ship/types.ts";
+import { DEFAULT_SHIP_CONFIG, REVIEWERS, type Run, type RunResult } from "../ship/types.ts";
 import { runControl } from "../uplift/commands.ts";
 import { OMP_OPENROUTER_DEFAULT_MODEL, createOmpOpenRouterCompleter } from "./omp-openrouter.ts";
 
@@ -97,7 +92,9 @@ describe("createOmpOpenRouterCompleter", () => {
 			run,
 		});
 		expect(await completer("s", "u")).toBe("ok");
-		expect((calls[0] as { env: Record<string, string | undefined> }).env.OPENROUTER_API_KEY).toBe(KEY);
+		expect((calls[0] as { env: Record<string, string | undefined> }).env.OPENROUTER_API_KEY).toBe(
+			KEY,
+		);
 	});
 
 	test("an invalid model id fails closed before any spawn", async () => {
@@ -147,16 +144,21 @@ describe("createOmpOpenRouterCompleter", () => {
 
 describe("ship.openrouterModel config", () => {
 	test("mergeShip accepts a valid id, defaults when absent, rejects invalid ids", () => {
-		expect(mergeShip({ openrouterModel: "other-vendor/other-model:fast" }, DEFAULT_SHIP_CONFIG).openrouterModel).toBe(
-			"other-vendor/other-model:fast",
-		);
+		expect(
+			mergeShip({ openrouterModel: "other-vendor/other-model:fast" }, DEFAULT_SHIP_CONFIG)
+				.openrouterModel,
+		).toBe("other-vendor/other-model:fast");
 		expect(mergeShip({}, DEFAULT_SHIP_CONFIG).openrouterModel).toBe(MODEL);
 		expect(mergeShip(undefined, DEFAULT_SHIP_CONFIG).openrouterModel).toBe(MODEL);
 		expect(() => mergeShip({ openrouterModel: "not-a-model" }, DEFAULT_SHIP_CONFIG)).toThrow(
 			/ship\.openrouterModel/,
 		);
-		expect(() => mergeShip({ openrouterModel: 42 }, DEFAULT_SHIP_CONFIG)).toThrow(/ship\.openrouterModel/);
-		expect(() => mergeShip({ openrouterModel: "  " }, DEFAULT_SHIP_CONFIG)).toThrow(/ship\.openrouterModel/);
+		expect(() => mergeShip({ openrouterModel: 42 }, DEFAULT_SHIP_CONFIG)).toThrow(
+			/ship\.openrouterModel/,
+		);
+		expect(() => mergeShip({ openrouterModel: "  " }, DEFAULT_SHIP_CONFIG)).toThrow(
+			/ship\.openrouterModel/,
+		);
 	});
 
 	test("mergeShip accepts the hierarchy reviewer and rejects unknown reviewers", () => {
@@ -167,9 +169,9 @@ describe("ship.openrouterModel config", () => {
 
 	test("tightenShip keeps the user value: a project layer cannot redirect the model", () => {
 		const base = { ...DEFAULT_SHIP_CONFIG, openrouterModel: "user-vendor/user-model" };
-		expect(tightenShip({ openrouterModel: "project-vendor/project-model" }, base).openrouterModel).toBe(
-			"user-vendor/user-model",
-		);
+		expect(
+			tightenShip({ openrouterModel: "project-vendor/project-model" }, base).openrouterModel,
+		).toBe("user-vendor/user-model");
 		expect(tightenShip(undefined, base).openrouterModel).toBe("user-vendor/user-model");
 	});
 });
@@ -212,7 +214,10 @@ describe("review model chat command", () => {
 		const path = userConfigPath(process.env);
 		mkdirSync(join(path, ".."), { recursive: true });
 		writeFileSync(path, JSON.stringify({ keep: 1, ship: { enabled: true } }));
-		const text = await runControl(["review", "model", "Other-Vendor/Model:Fast"], { stateDir, cwd });
+		const text = await runControl(["review", "model", "Other-Vendor/Model:Fast"], {
+			stateDir,
+			cwd,
+		});
 		expect(text).toContain(`${MODEL} -> Other-Vendor/Model:Fast`);
 		const saved = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
 		expect(saved.keep).toBe(1);

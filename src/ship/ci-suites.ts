@@ -50,12 +50,12 @@ import {
 import { buildKbPack, type KbPackResult } from "../review/kb-context.ts";
 import { runEmberReview, type EmberKbContext } from "../review/muse-ember.ts";
 import { tierForPaths } from "../review/routing.ts";
-import { buildCalibrationCertificate, type CalibrationCertificate } from "./calibration/certificate.ts";
-import { runCalibration } from "./calibration/harness.ts";
 import {
-	buildCiUpliftPrefix,
-	isCiUpliftEnabled,
-} from "./ci-uplift.ts";
+	buildCalibrationCertificate,
+	type CalibrationCertificate,
+} from "./calibration/certificate.ts";
+import { runCalibration } from "./calibration/harness.ts";
+import { buildCiUpliftPrefix, isCiUpliftEnabled } from "./ci-uplift.ts";
 import {
 	closeCiSession as closeSubstrateSession,
 	registerCiSession as registerSubstrateSession,
@@ -199,7 +199,10 @@ export interface CiSuitesRoundOutcome {
 export interface CiSuitesSession {
 	enforcement: EnforcementDecision;
 	/** Builds the uplift prompt prefix for one review/fix spawn; undefined when disabled. */
-	prefixFor: (input: { headSha: string; changedFiles: readonly string[] }) => Promise<string | undefined>;
+	prefixFor: (input: {
+		headSha: string;
+		changedFiles: readonly string[];
+	}) => Promise<string | undefined>;
 	uplift: CiSuitesNote;
 	substrate: CiSuitesNote;
 	runRound: (input: CiSuitesRoundInput) => Promise<CiSuitesRoundOutcome>;
@@ -211,8 +214,10 @@ export interface CiSuitesSession {
 function shortDetail(error: unknown, secrets: readonly string[]): string {
 	const message = error instanceof Error ? error.message : String(error);
 	return (
-		redactSecrets(message, ...secrets).replace(/\s+/g, " ").trim().slice(0, 200) ||
-		"unknown error"
+		redactSecrets(message, ...secrets)
+			.replace(/\s+/g, " ")
+			.trim()
+			.slice(0, 200) || "unknown error"
 	);
 }
 
@@ -575,7 +580,10 @@ export async function createCiSuitesSession(
 			const gate = evaluateConfidenceGate(loaded.ledger, confidence);
 			return {
 				status: gate.blocks ? "blocking-recorded" : "advisory",
-				detail: `${redactSecrets(gate.advisory, ...secrets).replace(/\s+/g, " ").trim().slice(0, 200)} (recorded only; does not block in shadow wiring)`,
+				detail: `${redactSecrets(gate.advisory, ...secrets)
+					.replace(/\s+/g, " ")
+					.trim()
+					.slice(0, 200)} (recorded only; does not block in shadow wiring)`,
 			};
 		} catch (error) {
 			return { status: "advisory", detail: shortDetail(error, secrets) };
@@ -674,37 +682,38 @@ export async function createCiSuitesSession(
 									timeoutMs: options.timeoutMs,
 									env,
 								});
-							const adapters: readonly LensAdapter[] =
-								seams.panelAdapters ??
-								[
-									kbContext
-										? emberAdapterWithKb(completer, kbContext)
-										: emberAdapter(completer),
-									claudeAdapter({ run }),
-									securityAdapter({ run, env, stages: options.stages }),
-									kbAdapter(),
-									adversaryAdapter(
-										completer,
-										LENS_TOKEN_ESTIMATES.adversary,
-										adversaryFindingsCap(DEFAULT_PANEL_TOKEN_CEILING),
-									),
-								];
+							const adapters: readonly LensAdapter[] = seams.panelAdapters ?? [
+								kbContext ? emberAdapterWithKb(completer, kbContext) : emberAdapter(completer),
+								claudeAdapter({ run }),
+								securityAdapter({ run, env, stages: options.stages }),
+								kbAdapter(),
+								adversaryAdapter(
+									completer,
+									LENS_TOKEN_ESTIMATES.adversary,
+									adversaryFindingsCap(DEFAULT_PANEL_TOKEN_CEILING),
+								),
+							];
 							const incumbent: IncumbentRunner = async () => ({
 								stageRuns: [...input.incumbentStageRuns],
 								raws: [...input.incumbentRaws],
 							});
-							const report = await runShadow(brief, adapters, incumbent, fetched.diff, [
-								...input.changedFiles,
-							], {
-								secret,
-								round: input.round,
-								enforcement,
-								cwd,
-								timeoutMs: options.timeoutMs,
-								env,
-								stages: options.stages,
-								now: now(),
-							});
+							const report = await runShadow(
+								brief,
+								adapters,
+								incumbent,
+								fetched.diff,
+								[...input.changedFiles],
+								{
+									secret,
+									round: input.round,
+									enforcement,
+									cwd,
+									timeoutMs: options.timeoutMs,
+									env,
+									stages: options.stages,
+									now: now(),
+								},
+							);
 							writeArtifact(`shadow-${input.round}.json`, report);
 							const toggledOff =
 								report.verdict.stageRuns.length === 1 &&

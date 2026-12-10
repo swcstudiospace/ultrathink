@@ -120,7 +120,11 @@ describe("createQwenCompleter", () => {
 	});
 
 	test("non-zero exit fails with the exit code and never echoes a secret", async () => {
-		const { run } = fakeRun({ exitCode: 1, stdout: "", stderr: `boom ${SECRET} and ghp_1234567890abcdefghijklmn` });
+		const { run } = fakeRun({
+			exitCode: 1,
+			stdout: "",
+			stderr: `boom ${SECRET} and ghp_1234567890abcdefghijklmn`,
+		});
 		const completer = createQwenCompleter({ run, env: { QWEN_API_KEY: SECRET } });
 		const error = await completer("s", "u").catch((e: unknown) => e);
 		expect(error).toBeInstanceOf(Error);

@@ -157,10 +157,11 @@ export function createOmpOpenRouterCompleter(opts: OmpOpenRouterCompleterOptions
 		}
 		let result: RunResult;
 		try {
-			result = await run(
-				[bin, ...buildOmpArgs(buildMusePrompt(system, user), model, thinking)],
-				{ cwd: opts.cwd, timeoutMs, env: childEnv },
-			);
+			result = await run([bin, ...buildOmpArgs(buildMusePrompt(system, user), model, thinking)], {
+				cwd: opts.cwd,
+				timeoutMs,
+				env: childEnv,
+			});
 		} catch (error) {
 			throw new Error(
 				redactSecrets(`omp openrouter review spawn failed: ${errorText(error)}`, key),

@@ -812,7 +812,11 @@ describe("runMuseCiReview default review closure (hierarchy)", () => {
 			posted.push(input.review);
 			return { ok: true as const };
 		}) as unknown as typeof postMuseCheck;
-		const postVerdict = (() => ({ ok: true as const, action: "created" as const, id: 1 })) as unknown as typeof upsertVerdictComment;
+		const postVerdict = (() => ({
+			ok: true as const,
+			action: "created" as const,
+			id: 1,
+		})) as unknown as typeof upsertVerdictComment;
 		const run: Run = (argv) => {
 			if (argv[0] === "muse") {
 				return { exitCode: 0, stdout: museJsonl('{"score": 5, "comments": []}'), stderr: "" };
@@ -840,7 +844,10 @@ describe("runMuseCiReview default review closure (hierarchy)", () => {
 	}
 
 	/** Pins process.env to muse-token-only hierarchy conditions for one run, then restores it. */
-	async function withClosureEnv<T>(hierarchy: string | undefined, fn: () => Promise<T>): Promise<T> {
+	async function withClosureEnv<T>(
+		hierarchy: string | undefined,
+		fn: () => Promise<T>,
+	): Promise<T> {
 		const keys = [
 			"MUSE_OAUTH_TOKEN",
 			"ULTRATHINK_REVIEW_HIERARCHY",
@@ -1051,7 +1058,7 @@ describe("five-suite shadow wiring (panel/TREX/enforcement/calibration/KB)", () 
 			ciSuites: {
 				panelAdapters: fakePanelAdapters(),
 				fetchDiff: () => ({ diff: "diff --git a/f.ts b/f.ts\n+hi\n", base: "main" }),
-				writeArtifact: () => {},
+				writeArtifact: () => undefined,
 			},
 			...h,
 		});

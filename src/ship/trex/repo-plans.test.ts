@@ -77,7 +77,7 @@ describe("resolveTrexHost", () => {
 			{},
 			{
 				realmTransport: {
-					up: async () => {},
+					up: async () => undefined,
 					exec: async (_workdir, argv) => {
 						calls.push([...argv]);
 						return { outcome: "done", exitCode: 0, stdout: "ok", stderr: "" };

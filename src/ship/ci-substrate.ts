@@ -128,7 +128,9 @@ async function postSessionEvent(
 				pr_number: input.prNumber,
 				head_sha: input.headSha,
 				run_id: input.runId,
-				...(kind === "session.start" ? { registered_at: now.toISOString() } : { ended_at: now.toISOString() }),
+				...(kind === "session.start"
+					? { registered_at: now.toISOString() }
+					: { ended_at: now.toISOString() }),
 			},
 		};
 		const doFetch = input.fetchFn ?? (fetch as unknown as CiSubstrateFetchFn);
@@ -145,7 +147,10 @@ async function postSessionEvent(
 	} catch (cause) {
 		if (isTimeout(cause)) return { ok: false, reason: "substrate-timeout" };
 		const message = cause instanceof Error ? cause.message : String(cause);
-		return { ok: false, reason: `substrate-request-failed: ${redactSecrets(message, ...(token ? [token] : [])).slice(0, 200)}` };
+		return {
+			ok: false,
+			reason: `substrate-request-failed: ${redactSecrets(message, ...(token ? [token] : [])).slice(0, 200)}`,
+		};
 	}
 }
 

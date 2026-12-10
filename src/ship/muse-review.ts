@@ -133,10 +133,14 @@ export async function reviewWithMuse(input: {
 	const dir = mkdtempSync(join(tmpdir(), "ultrathink-muse-review-"));
 	const promptFile = join(dir, "prompt.txt");
 	try {
-		writeFileSync(promptFile, `${input.promptPrefix ? `${input.promptPrefix}\n\n` : ""}${claudeReviewPrompt(nonce)}\n\n${fenceDiff(diff.stdout, nonce)}`, {
-			encoding: "utf8",
-			mode: 0o600,
-		});
+		writeFileSync(
+			promptFile,
+			`${input.promptPrefix ? `${input.promptPrefix}\n\n` : ""}${claudeReviewPrompt(nonce)}\n\n${fenceDiff(diff.stdout, nonce)}`,
+			{
+				encoding: "utf8",
+				mode: 0o600,
+			},
+		);
 	} catch (error) {
 		rmSync(dir, { recursive: true, force: true });
 		return failed(
@@ -212,5 +216,7 @@ export function usesMuseReviewer(config: Pick<ShipConfig, "reviewer">): boolean 
 
 /** True for any headless-CLI reviewer (`claude`, `muse`, or the `hierarchy` chain); each needs an explicit `--approve` to merge. */
 export function usesLocalReviewer(config: Pick<ShipConfig, "reviewer">): boolean {
-	return config.reviewer === "claude" || config.reviewer === "muse" || config.reviewer === "hierarchy";
+	return (
+		config.reviewer === "claude" || config.reviewer === "muse" || config.reviewer === "hierarchy"
+	);
 }

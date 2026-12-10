@@ -428,7 +428,10 @@ function isRecordValue(value: unknown): value is Record<string, unknown> {
 }
 
 /** The `review model` status lines: the configured model, plus the env override when one is set. */
-function reviewModelStatusText(config: UltrathinkConfig, env: Record<string, string | undefined>): string[] {
+function reviewModelStatusText(
+	config: UltrathinkConfig,
+	env: Record<string, string | undefined>,
+): string[] {
 	const configured = config.ship.openrouterModel;
 	const lines = [`Review OpenRouter model (config): ${configured}`];
 	const raw = env.ULTRATHINK_REVIEW_MODEL?.trim();
@@ -439,7 +442,9 @@ function reviewModelStatusText(config: UltrathinkConfig, env: Record<string, str
 	try {
 		const resolved = resolveReviewModels(env);
 		if (resolved.provider === "openrouter") {
-			lines.push(`Effective: ${resolved.model} (ULTRATHINK_REVIEW_MODEL overrides the config value)`);
+			lines.push(
+				`Effective: ${resolved.model} (ULTRATHINK_REVIEW_MODEL overrides the config value)`,
+			);
 		} else {
 			lines.push(
 				`ULTRATHINK_REVIEW_MODEL is set (${raw}) and overrides the configured OpenRouter model for review runs`,

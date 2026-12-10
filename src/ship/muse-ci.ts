@@ -60,7 +60,12 @@ import {
 	type MuseFixLoopOutcome,
 } from "./muse-fix-loop.ts";
 import { MUSE_REVIEW_TIMEOUT_MS, reviewWithMuse } from "./muse-review.ts";
-import { createCiSuitesSession, type CiSuitesSeams, type CiSuitesSession, type CiSuitesVerdictInfo } from "./ci-suites.ts";
+import {
+	createCiSuitesSession,
+	type CiSuitesSeams,
+	type CiSuitesSession,
+	type CiSuitesVerdictInfo,
+} from "./ci-suites.ts";
 import {
 	anyHierarchyLegCredentialed,
 	createHierarchySession,
@@ -317,9 +322,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		input.review ??
 		(async (headSha: string) => {
 			const promptPrefix = await ciSuites.prefixFor({ headSha, changedFiles: getPrFiles() });
-			const upliftExtra: { promptPrefix?: string } = promptPrefix
-				? { promptPrefix }
-				: {};
+			const upliftExtra: { promptPrefix?: string } = promptPrefix ? { promptPrefix } : {};
 			return hierarchyEnabled(process.env)
 				? reviewWithHierarchy({
 						run,
@@ -558,7 +561,6 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const initial = await review(head);
 	rounds.push(initial);
 	await reconcile(initial, 1);
-
 
 	// Terminal publication + merge hand-off for the loop's (or the single
 	// review's) final round. Defined once so every path publishes exactly once.

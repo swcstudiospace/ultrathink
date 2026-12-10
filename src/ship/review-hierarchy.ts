@@ -134,10 +134,7 @@ function skipReason(leg: HierarchyLeg, env: EnvMap): string | undefined {
  * then the configured `ship.openrouterModel`, then the omp default. An
  * invalid configured id is passed through so the leg fails naming it.
  */
-export function resolveHierarchyOpenRouterModel(
-	env: EnvMap,
-	configured?: string,
-): string {
+export function resolveHierarchyOpenRouterModel(env: EnvMap, configured?: string): string {
 	const raw = env.ULTRATHINK_REVIEW_MODEL?.trim();
 	if (raw) {
 		const bare = raw.startsWith(OPENROUTER_REVIEW_PREFIX)
@@ -265,10 +262,18 @@ async function runCompleterLeg(
 	const parsed = parseReview(text);
 	if (!parsed.ok) return { leg, ok: false, error: parsed.error };
 	if (parsed.score === GREPTILE_MAX_SCORE && parsed.comments.length > 0) {
-		return { leg, ok: false, error: `review scored ${GREPTILE_MAX_SCORE}/${GREPTILE_MAX_SCORE} but listed issues` };
+		return {
+			leg,
+			ok: false,
+			error: `review scored ${GREPTILE_MAX_SCORE}/${GREPTILE_MAX_SCORE} but listed issues`,
+		};
 	}
 	if (parsed.score < GREPTILE_MAX_SCORE && parsed.comments.length === 0) {
-		return { leg, ok: false, error: `review scored ${parsed.score}/${GREPTILE_MAX_SCORE} but listed no issue` };
+		return {
+			leg,
+			ok: false,
+			error: `review scored ${parsed.score}/${GREPTILE_MAX_SCORE} but listed no issue`,
+		};
 	}
 	return {
 		leg,
@@ -365,4 +370,3 @@ export async function reviewWithHierarchy(input: HierarchyReviewInput): Promise<
 		at: now(),
 	};
 }
-
