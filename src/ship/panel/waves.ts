@@ -13,6 +13,8 @@
 import { normaliseKind, normaliseSeverity, type RawFinding, type StageRun } from "../findings.ts";
 import type { PanelBrief, PanelLens } from "./brief.ts";
 import { briefHash } from "./brief.ts";
+import { resolveStageToggle, stageRunForResolution } from "../stage-toggles.ts";
+import type { ShipStageToggles } from "../types.ts";
 
 /** Fixed execution order; the adversary always runs last over prior findings. */
 export const WAVE_A: readonly PanelLens[] = ["kb-context", "ember", "claude", "security"];
@@ -130,6 +132,7 @@ export interface RunPanelOptions {
 	cwd?: string;
 	timeoutMs?: number;
 	env?: Record<string, string | undefined>;
+	stages?: ShipStageToggles;
 }
 
 const DEFAULT_PANEL_TIMEOUT_MS = 600_000;
@@ -146,6 +149,21 @@ export async function runPanel(
 	changedFiles: readonly string[],
 	options: RunPanelOptions = {},
 ): Promise<PanelRun> {
+	const panelResolution = resolveStageToggle("panel", {
+		stages: options.stages,
+		env: options.env ?? process.env,
+	});
+	if (!panelResolution.enabled) {
+		const stageRun = stageRunForResolution(panelResolution);
+		return {
+			briefHash: briefHash(brief),
+			results: [],
+			stageRuns: stageRun ? [stageRun] : [],
+			raws: [],
+			estimatedTokens: 0,
+			droppedInvalid: 0,
+		};
+	}
 	if (brief.lenses.length === 0) throw new PanelRunError("no-lenses", "brief carries no lenses");
 	for (const adapter of adapters) {
 		if (!brief.lenses.includes(adapter.lens)) {

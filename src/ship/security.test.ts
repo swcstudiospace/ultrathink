@@ -48,6 +48,7 @@ describe("securityStageEnabled", () => {
 		expect(securityStageEnabled({ MUSE_SECURITY_SCA: "0" }, "MUSE_SECURITY_SCA")).toBe(false);
 		expect(securityStageEnabled({ MUSE_SECURITY_SCA: " FALSE " }, "MUSE_SECURITY_SCA")).toBe(false);
 		expect(securityStageEnabled({ MUSE_SECURITY_SCA: "no" }, "MUSE_SECURITY_SCA")).toBe(false);
+		expect(securityStageEnabled({ MUSE_SECURITY_SCA: "banana" }, "MUSE_SECURITY_SCA")).toBe(false);
 	});
 });
 
@@ -108,5 +109,71 @@ describe("runSecurityStages", () => {
 		});
 		expect(outcome.stageRuns[0]).toMatchObject({ stage: "sca", status: "ran" });
 		expect(outcome.raws).toEqual([]);
+	});
+
+	test("config disables a stage naming ship.stages, beating env on", () => {
+		const outcome = runSecurityStages({
+			run: () => ({ exitCode: 127, stdout: "", stderr: "boom" }),
+			cwd: "/tmp",
+			repo: "owner/repo",
+			prNumber: 1,
+			headSha: "abc",
+			timeoutMs: 1000,
+			env: { MUSE_SECURITY_SCA: "on", MUSE_SECURITY_OPENGREP: "off", MUSE_SECURITY_AI: "off" },
+			stages: { sca: false },
+			diff: {
+				base: "main",
+				diff: DIFF,
+				changedFiles: ["src/a.ts"],
+				addedLines: new Map(),
+			},
+		});
+		expect(outcome.stageRuns).toEqual([
+			{ stage: "sca", status: "skipped", detail: "disabled by ship.stages.sca" },
+			{ stage: "opengrep", status: "skipped", detail: "disabled by MUSE_SECURITY_OPENGREP" },
+			{ stage: "ai-security", status: "skipped", detail: "disabled by MUSE_SECURITY_AI" },
+		]);
+	});
+	test("config true beats env off and the stage runs", () => {
+		const outcome = runSecurityStages({
+			run: () => ({ exitCode: 127, stdout: "", stderr: "boom" }),
+			cwd: "/tmp",
+			repo: "owner/repo",
+			prNumber: 1,
+			headSha: "abc",
+			timeoutMs: 1000,
+			env: { MUSE_SECURITY_SCA: "off", MUSE_SECURITY_OPENGREP: "off", MUSE_SECURITY_AI: "off" },
+			stages: { sca: true },
+			diff: {
+				base: "main",
+				diff: DIFF,
+				changedFiles: ["src/a.ts"],
+				addedLines: new Map(),
+			},
+		});
+		expect(outcome.stageRuns[0]).toMatchObject({ stage: "sca", status: "ran" });
+	});
+	test("malformed env fails closed and computes no diff", () => {
+		const outcome = runSecurityStages({
+			run: () => {
+				throw new Error("run must not be called");
+			},
+			cwd: "/tmp",
+			repo: "owner/repo",
+			prNumber: 1,
+			headSha: "abc",
+			timeoutMs: 1000,
+			env: { MUSE_SECURITY_SCA: "banana", MUSE_SECURITY_OPENGREP: "off", MUSE_SECURITY_AI: "off" },
+		});
+		expect(outcome.stageRuns).toEqual([
+			{
+				stage: "sca",
+				status: "failed",
+				detail:
+					'malformed value "banana" for MUSE_SECURITY_SCA (expected on/off, 1/0, true/false, yes/no)',
+			},
+			{ stage: "opengrep", status: "skipped", detail: "disabled by MUSE_SECURITY_OPENGREP" },
+			{ stage: "ai-security", status: "skipped", detail: "disabled by MUSE_SECURITY_AI" },
+		]);
 	});
 });

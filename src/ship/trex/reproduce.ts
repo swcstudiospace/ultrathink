@@ -12,6 +12,13 @@
  */
 import { dryRun, stepsForClass, type RepoRunPlan, type PrClass } from "./plans.ts";
 import type { SandboxHandle, SandboxHost } from "./host.ts";
+import {
+	resolveStageToggle,
+	stageRunForResolution,
+	type StageToggleEnv,
+} from "../stage-toggles.ts";
+import type { StageRun } from "../findings.ts";
+import type { ShipStageToggles } from "../types.ts";
 
 /** One executed reproduction step. */
 export interface ReproStep {
@@ -30,6 +37,8 @@ export interface ReproReport {
 	cls: string;
 	reproduced: boolean;
 	steps: ReproStep[];
+	/** Present only when the trex stage was disabled or malformed (SPE-46314). */
+	stageRun?: StageRun;
 }
 
 /** A comment body ready to post, with its provenance. */
@@ -50,6 +59,8 @@ export interface RunReproOptions {
 	maxBytes?: number;
 	artifactChecker?: ArtifactChecker;
 	now?: number | (() => number);
+	stages?: ShipStageToggles;
+	env?: StageToggleEnv;
 }
 
 /**
@@ -64,6 +75,20 @@ export async function runRepro(
 	workdir: string,
 	options: RunReproOptions,
 ): Promise<ReproReport> {
+	const trexResolution = resolveStageToggle("trex", {
+		stages: options.stages,
+		env: options.env ?? process.env,
+	});
+	if (!trexResolution.enabled) {
+		const stageRun = stageRunForResolution(trexResolution);
+		return {
+			repo: plan.repo,
+			cls: options.cls,
+			reproduced: false,
+			steps: [],
+			...(stageRun ? { stageRun } : {}),
+		};
+	}
 	const checkArtifacts = options.artifactChecker ?? (() => []);
 	const maxBytes = options.maxBytes ?? plan.maxBytes;
 	const listed = dryRun(plan, options.cls);

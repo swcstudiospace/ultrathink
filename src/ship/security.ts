@@ -16,6 +16,8 @@
  * to off / 0 / false, disable the stage, which then records "skipped"
  * with the reason. Disabling is a disclosure, not a silence: the
  * verdict's stage line names the switch that turned the stage off.
+ * Per-repo config (ship.stages, SPE-46314) beats the env switch;
+ * malformed env values fail closed as a failed stage run.
  */
 import { AI_SECURITY_STAGE, runAiSecurityStage } from "./ai-security.ts";
 import { baseBranch } from "./claude-review.ts";
@@ -23,27 +25,23 @@ import type { RawFinding, StageRun } from "./findings.ts";
 import { OPENGREP_STAGE, runOpengrepStage } from "./opengrep.ts";
 import { runScaStage, SCA_STAGE, type ScaWaiver } from "./sca.ts";
 import { defaultRun } from "./run.ts";
-import type { Run } from "./types.ts";
+import type { Run, ShipStageToggles } from "./types.ts";
+import {
+	parseStageToggleEnv,
+	resolveStageToggle,
+	stageRunForResolution,
+	type StageToggleEnv,
+} from "./stage-toggles.ts";
 
-/** Env switches that disable a stage; any other value (including unset) leaves it on. */
-const DISABLE_VALUES: ReadonlySet<string> = new Set(["off", "0", "false", "no"]);
-
-/** True when the stage's off-switch env var is set to a disabling value. */
-export function securityStageEnabled(
-	env: Record<string, string | undefined>,
-	envVar: string,
-): boolean {
-	const value = env[envVar];
-	if (value === undefined) return true;
-	return !DISABLE_VALUES.has(value.trim().toLowerCase());
+/**
+ * True when the stage's env switch leaves it on. Unset and on-values
+ * enable; off-values and malformed values fail closed (disabled).
+ * Run-level resolution (config beats env) lives in stage-toggles.ts.
+ */
+export function securityStageEnabled(env: StageToggleEnv, envVar: string): boolean {
+	const parsed = parseStageToggleEnv(env[envVar]);
+	return parsed.state === "unset" || parsed.state === "on";
 }
-
-/** The off-switch env var per stage name, for skip details that name the switch. */
-const STAGE_ENV_VARS: Readonly<Record<string, string>> = {
-	[SCA_STAGE]: "MUSE_SECURITY_SCA",
-	[OPENGREP_STAGE]: "MUSE_SECURITY_OPENGREP",
-	[AI_SECURITY_STAGE]: "MUSE_SECURITY_AI",
-};
 
 /** The PR diff plus the per-file added-line map the diff-scoped stages filter by. */
 export interface PrDiff {
@@ -167,6 +165,8 @@ export function runSecurityStages(input: {
 	headSha: string;
 	timeoutMs: number;
 	env?: Record<string, string | undefined>;
+	/** Per-repo stage toggles (SPE-46314); beats env switches when present. */
+	stages?: ShipStageToggles;
 	/** Whether the KB context pack is on record for this PR (AI-pass corroboration). */
 	kbPackPresent?: boolean;
 	/** Test seam: replaces the diff computation. */
@@ -176,34 +176,36 @@ export function runSecurityStages(input: {
 	const stageRuns: StageRun[] = [];
 	const raws: RawFinding[] = [];
 	const waivers: ScaWaiver[] = [];
-	const scaEnabled = securityStageEnabled(env, STAGE_ENV_VARS[SCA_STAGE] as string);
-	const opengrepEnabled = securityStageEnabled(env, STAGE_ENV_VARS[OPENGREP_STAGE] as string);
-	const aiEnabled = securityStageEnabled(env, STAGE_ENV_VARS[AI_SECURITY_STAGE] as string);
-	const skipped = (stage: string): StageRun => ({
-		stage,
-		status: "skipped",
-		detail: `disabled by ${STAGE_ENV_VARS[stage]}`,
-	});
+	const scaResolution = resolveStageToggle("sca", { stages: input.stages, env });
+	const opengrepResolution = resolveStageToggle("opengrep", { stages: input.stages, env });
+	const aiResolution = resolveStageToggle("aiSecurity", { stages: input.stages, env });
+	const scaEnabled = scaResolution.enabled;
+	const opengrepEnabled = opengrepResolution.enabled;
+	const aiEnabled = aiResolution.enabled;
+	const recordDisabled = (resolution: typeof scaResolution): void => {
+		const run = stageRunForResolution(resolution);
+		if (run) stageRuns.push(run);
+	};
 	if (!scaEnabled && !opengrepEnabled && !aiEnabled) {
-		if (!scaEnabled) stageRuns.push(skipped(SCA_STAGE));
-		if (!opengrepEnabled) stageRuns.push(skipped(OPENGREP_STAGE));
-		if (!aiEnabled) stageRuns.push(skipped(AI_SECURITY_STAGE));
+		recordDisabled(scaResolution);
+		recordDisabled(opengrepResolution);
+		recordDisabled(aiResolution);
 		return { stageRuns, raws, waivers };
 	}
 	const diff = input.diff ?? getPrDiff(input);
 	if ("error" in diff) {
 		if (scaEnabled) stageRuns.push({ stage: SCA_STAGE, status: "failed", detail: diff.error });
-		else stageRuns.push(skipped(SCA_STAGE));
+		else recordDisabled(scaResolution);
 		if (opengrepEnabled)
 			stageRuns.push({ stage: OPENGREP_STAGE, status: "failed", detail: diff.error });
-		else stageRuns.push(skipped(OPENGREP_STAGE));
+		else recordDisabled(opengrepResolution);
 		if (aiEnabled)
 			stageRuns.push({ stage: AI_SECURITY_STAGE, status: "failed", detail: diff.error });
-		else stageRuns.push(skipped(AI_SECURITY_STAGE));
+		else recordDisabled(aiResolution);
 		return { stageRuns, raws, waivers };
 	}
 	if (!scaEnabled) {
-		stageRuns.push(skipped(SCA_STAGE));
+		recordDisabled(scaResolution);
 	} else {
 		const sca = runScaStage({
 			run: input.run,
@@ -218,7 +220,7 @@ export function runSecurityStages(input: {
 		waivers.push(...sca.waivers);
 	}
 	if (!opengrepEnabled) {
-		stageRuns.push(skipped(OPENGREP_STAGE));
+		recordDisabled(opengrepResolution);
 	} else {
 		const opengrep = runOpengrepStage({
 			run: input.run,
@@ -232,7 +234,7 @@ export function runSecurityStages(input: {
 		raws.push(...opengrep.raws);
 	}
 	if (!aiEnabled) {
-		stageRuns.push(skipped(AI_SECURITY_STAGE));
+		recordDisabled(aiResolution);
 	} else {
 		// The AI pass runs last, over the deterministic stages' findings
 		// collected so far; it only adds findings, never edits theirs.
