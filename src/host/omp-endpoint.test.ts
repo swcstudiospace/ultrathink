@@ -21,7 +21,7 @@ import { createDecisions } from "../decisions/gate.ts";
 import { DEFAULT_GROK_CONFIG } from "../grok/types.ts";
 import { storePath } from "../mcp/store.ts";
 import type { GroundOutcome } from "../ragflow/types.ts";
-import type { LegacyRoute } from "../route-defaults.ts";
+import { ROUTE_DEFAULT_MODELS, type LegacyRoute } from "../route-defaults.ts";
 import type { TrackPlan } from "../track/types.ts";
 import { selectEngine } from "./engine.ts";
 import type { ModelResolution } from "./engine.ts";
@@ -114,14 +114,20 @@ describe("named legacy flight identity (REV15-005)", () => {
 		const signals: AbortSignal[] = [];
 		const plan: OmpPlanner = async (request, signal) => {
 			signals.push(signal);
-			const { resolution } = await selectEngine(
+			const selection = await selectEngine(
 				request.config!,
 				request.control ?? {},
 				request.cwd,
 				{ host: "omp" },
 			);
+			const { resolution } = selection;
 			resolutions.push(resolution);
-			return { context: resolution.modelId ?? "", modelResolution: resolution };
+			// A skipped selection plans nothing (empty context, relaunched); a selected one carries plan text
+			// (the wire model, or "PLAN" for a cli-default resolution with no observable model id).
+			return {
+				context: "skipped" in selection ? "" : (resolution.modelId ?? "PLAN"),
+				modelResolution: resolution,
+			};
 		};
 		return { plan, resolutions, signals };
 	}
@@ -155,22 +161,22 @@ describe("named legacy flight identity (REV15-005)", () => {
 		test(`an equal-valued ${engine} file pin invalidates route-default provenance`, async () => {
 			let config = configured(engine);
 			if (engine === "grok") grokLogin(config);
-			const model = config[engine].model;
+			const pinned = engine === "muse" ? ROUTE_DEFAULT_MODELS.muse : config[engine].model;
 			const planner = selecting();
 			const { run } = setup(planner.plan, 1_000, { config: () => config, stateDir: root });
-			expect(await run()).toMatchObject({ message: { content: model } });
-			expect(planner.resolutions[0]).toMatchObject({
-				state: "default",
-				source: "route-default",
-				modelId: model,
-			});
-			config = mergeConfig({ [engine]: { model } }, config);
-			expect(await run()).toMatchObject({ message: { content: model } });
+			expect(await run()).toMatchObject({ message: { content: engine === "muse" ? "PLAN" : pinned } });
+			expect(planner.resolutions[0]).toMatchObject(
+				engine === "muse"
+					? { state: "default", source: "cli-default" }
+					: { state: "default", source: "route-default", modelId: pinned },
+			);
+			config = mergeConfig({ [engine]: { model: pinned } }, config);
+			expect(await run()).toMatchObject({ message: { content: pinned } });
 			expect(planner.resolutions).toHaveLength(2);
 			expect(planner.resolutions[1]).toMatchObject({
 				state: "override",
 				source: "engine-model",
-				modelId: model,
+				modelId: pinned,
 			});
 			expect(planner.signals[0]?.aborted).toBe(true);
 		});

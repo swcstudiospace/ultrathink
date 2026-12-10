@@ -120,8 +120,6 @@ describe("reviewWithMuse", () => {
 			"--disable-web-tools",
 			"--max-model-steps",
 			String(MUSE_REVIEW_MAX_MODEL_STEPS),
-			"--model",
-			MUSE_REVIEW_MODEL,
 			"--reasoning-effort",
 			"high",
 			"--prompt-file",

@@ -128,10 +128,10 @@ describe("mergeConfig", () => {
 		);
 	});
 
-	test("muse defaults are the Muse route default @ high with a 300 s child timeout", () => {
+	test("muse defaults carry no model pin (session default) @ high with a 300 s child timeout", () => {
 		const muse = defaultConfig().muse;
 		expect(muse.bin).toBe("muse");
-		expect(muse.model).toBe(ROUTE_DEFAULT_MODELS.muse);
+		expect(muse.model).toBe("");
 		expect(muse.reasoningEffort).toBe("high");
 		expect(muse.callTimeoutMs).toBe(300_000);
 	});
