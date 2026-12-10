@@ -34,8 +34,8 @@ const { tempDir, emptyHome, grokLogin, cleanup } = createEngineFixtures();
 afterEach(cleanup);
 
 describe("selectEngine host defaults (think.engine auto)", () => {
-	test("muse host inherits the muse engine at muse-spark-1.3-contributor", async () => {
-		expect(await labelOf(configWith({}), {}, "muse")).toBe("muse:muse-spark-1.3-contributor");
+	test("muse host inherits the muse engine at the session default", async () => {
+		expect(await labelOf(configWith({}), {}, "muse")).toBe("muse:session default");
 	});
 
 	test("claude-code and hermes hosts route to Claude at its route default", async () => {
@@ -66,7 +66,7 @@ describe("selectEngine explicit pins", () => {
 	test("explicit think.engine wins over every host default", async () => {
 		const config = configWith({ think: { ...defaultConfig().think, engine: "muse" } });
 		for (const host of ["claude-code", "grok-build", "hermes", "muse", "omp"] as const) {
-			expect(await labelOf(config, {}, host)).toBe("muse:muse-spark-1.3-contributor");
+			expect(await labelOf(config, {}, host)).toBe("muse:session default");
 		}
 		const claude = configWith({ think: { ...defaultConfig().think, engine: "claude" } });
 		expect(await labelOf(claude, {}, "muse")).toBe("claude:claude-haiku-5-5");
@@ -86,7 +86,7 @@ describe("selectEngine explicit pins", () => {
 	test("control state engine wins over config", async () => {
 		const config = configWith({ think: { ...defaultConfig().think, engine: "claude" } });
 		expect(await labelOf(config, { engine: "muse" }, "claude-code")).toBe(
-			"muse:muse-spark-1.3-contributor",
+			"muse:session default",
 		);
 		expect((await resolutionOf(config, { engine: "muse" }, "claude-code")).engineSelection).toEqual(
 			{ engine: "muse", source: "control", nativeOptOut: false },
@@ -188,11 +188,11 @@ describe("HOST_DEFAULT_ENGINES", () => {
 describe("engineLabel", () => {
 	test("mirrors selection without auth checks", () => {
 		const config = defaultConfig();
-		expect(engineLabel(config, {}, "muse")).toBe("muse:muse-spark-1.3-contributor");
+		expect(engineLabel(config, {}, "muse")).toBe("muse:session default");
 		expect(engineLabel(config, {}, "claude-code")).toBe("claude:claude-haiku-5-5");
 		expect(engineLabel(config, {}, "grok-build")).toBe("grok-build-0.1");
 		expect(engineLabel(config, { engine: "muse" }, "claude-code")).toBe(
-			"muse:muse-spark-1.3-contributor",
+			"muse:session default",
 		);
 		// A models.hosts wire model replaces the route's engine model, as selection does; a provider constraint has no
 		// legacy binding and shows unresolved; a disabled Grok route keeps Claude's own model, never the host override.
@@ -363,7 +363,7 @@ describe("selectEngine with only a Vercel key present (JEV-03)", () => {
 				omp: await labelOf(configWith({}), {}, "omp"),
 			};
 			expect(labels).toEqual({
-				muse: "muse:muse-spark-1.3-contributor",
+				muse: "muse:session default",
 				grokBuild: `skipped:${GROK_LOGIN_REQUIRED}`,
 				claudeCode: "claude:claude-haiku-5-5",
 				hermes: "claude:claude-haiku-5-5",
@@ -425,7 +425,7 @@ describe("selectEngine session-model routing (Hermes only, AD-3)", () => {
 			"claude:claude-haiku-5-5",
 		);
 		expect(await labelOf(config, {}, "hermes", "muse-spark-1.3-contributor")).toBe(
-			"muse:muse-spark-1.3-contributor",
+			"muse:session default",
 		);
 	});
 
@@ -449,7 +449,7 @@ describe("selectEngine session-model routing (Hermes only, AD-3)", () => {
 			"claude:claude-haiku-5-5",
 		);
 		expect(await labelOf(configWith({}), {}, "muse", "xai-oauth/grok-4.6")).toBe(
-			"muse:muse-spark-1.3-contributor",
+			"muse:session default",
 		);
 	});
 });

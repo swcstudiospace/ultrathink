@@ -66,19 +66,18 @@ describe("route defaults (AD-1, AC-15-042)", () => {
 		});
 	});
 
-	test("unpinned Muse plans on the Muse entry", async () => {
+	test("unpinned Muse plans on the CLI session default", async () => {
 		const resolution = await resolutionOf(defaultConfig(), {}, "muse");
 		expect(resolution).toEqual({
 			version: "1.0.0",
 			state: "default",
 			host: "muse",
 			transport: "muse-cli",
-			source: "route-default",
-			reason: "route-default-model",
+			source: "cli-default",
+			reason: "cli-delegation",
 			engineSelection: AUTO,
-			modelId: ROUTE_DEFAULT_MODELS.muse,
-			modelKnown: true,
-			label: "muse:muse-spark-1.3-contributor [route default]",
+			modelKnown: false,
+			label: "muse:CLI default (model unobserved)",
 		});
 	});
 
@@ -152,7 +151,6 @@ describe("route defaults (AD-1, AC-15-042)", () => {
 	test("Hermes plans on its routed engine's route default and is never detected", async () => {
 		for (const [sessionModel, transport, modelId] of [
 			["claude-sonnet-4-5", "claude-cli", ROUTE_DEFAULT_MODELS.claude],
-			["meta/Muse-Spark", "muse-cli", ROUTE_DEFAULT_MODELS.muse],
 			["kimi-k2", "claude-cli", ROUTE_DEFAULT_MODELS.claude],
 		] as const) {
 			const resolution = await resolutionOf(defaultConfig(), {}, "hermes", { sessionModel });
@@ -164,6 +162,20 @@ describe("route defaults (AD-1, AC-15-042)", () => {
 				engineSelection: AUTO,
 			});
 		}
+		// The Muse route carries no pin by default (Phase 168): Hermes on a Muse
+		// session delegates to the Muse CLI session default, model unobserved.
+		const muse = await resolutionOf(defaultConfig(), {}, "hermes", {
+			sessionModel: "meta/Muse-Spark",
+		});
+		expect(muse).toMatchObject({
+			state: "default",
+			transport: "muse-cli",
+			source: "cli-default",
+			reason: "cli-delegation",
+			modelKnown: false,
+			engineSelection: AUTO,
+		});
+		expect("modelId" in muse).toBe(false);
 	});
 
 	test("provider defaults are never consumed on a legacy route: the eligible set is empty", async () => {
@@ -190,8 +202,10 @@ describe("route defaults (AD-1, AC-15-042)", () => {
 			modelId: ROUTE_DEFAULT_MODELS.grok,
 		});
 		expect(await resolutionOf(config, {}, "muse")).toMatchObject({
-			source: "route-default",
-			modelId: ROUTE_DEFAULT_MODELS.muse,
+			state: "default",
+			source: "cli-default",
+			reason: "cli-delegation",
+			modelKnown: false,
 		});
 	});
 });

@@ -12,11 +12,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	createFallbackCompleter,
-	createMuseCompleter,
 	type MuseCompleter,
 } from "../../src/muse/complete.ts";
 import { createMuseCoder } from "../../src/muse/coder.ts";
 import { resolveEffectiveReviewModels, resolveReviewModels } from "../../src/muse/types.ts";
+import { completerForReviewSelection } from "../../src/review/openrouter.ts";
 import { runReviewPipeline } from "./review-pipeline.ts";
 import { runFixPipeline } from "./fix-pipeline.ts";
 import { createSandboxRunner } from "./sandbox.ts";
@@ -40,42 +40,56 @@ if (import.meta.main) {
 	// the fallback model. The adversary and the fix coder record no model label, so they
 	// ride the rescued composite instead; findings rescued by the fallback are then refuted
 	// on a working transport instead of degrading on the failed primary.
+	// Phase 168: completers are built by resolved provider — an unset selection
+	// (model "") runs unpinned on the Muse session, an openrouter: selection
+	// runs on OpenRouter and is never pinned onto the muse CLI.
 	const transportsFor = (selection?: WorkerModelSelection) => {
 		const effective = resolveEffectiveReviewModels(serverModels, selection);
 		// A real review needs more than the one-step default: the model does not
 		// reach a terminal state within 1 step (verified against the Ember core's
 		// strict reply contract - under-budget runs fail closed to neutral).
-		const completerOptions = {
-			model: effective.model,
+		const museOptions = {
 			cwd: scratchDir,
 			timeoutMs: MODEL_TIMEOUT_MS,
 			maxModelSteps: 25,
 		} as const;
+		const primaryCompleter = (): MuseCompleter =>
+			completerForReviewSelection(
+				{ provider: effective.provider, model: effective.model },
+				museOptions,
+			);
 		const fallback =
 			effective.fallbackModel === undefined
 				? undefined
 				: {
 						model: effective.fallbackModel,
-						options: { ...completerOptions, model: effective.fallbackModel },
+						completer: (): MuseCompleter =>
+							completerForReviewSelection(
+								{
+									provider: effective.fallbackProvider ?? "muse",
+									model: effective.fallbackModel as string,
+								},
+								museOptions,
+							),
 					};
 		const rescuedCompleter = (): MuseCompleter =>
 			createFallbackCompleter(
-				createMuseCompleter(completerOptions),
-				fallback === undefined ? undefined : createMuseCompleter(fallback.options),
+				primaryCompleter(),
+				fallback === undefined ? undefined : fallback.completer(),
 			);
-		return { effective, completerOptions, fallback, rescuedCompleter };
+		return { effective, primaryCompleter, fallback, rescuedCompleter };
 	};
 	const server = createWorkerServer({
 		socketPath,
 		runReview: (input, selection) => {
 			const transports = transportsFor(selection);
 			return runReviewPipeline(input, {
-				completer: createMuseCompleter(transports.completerOptions),
+				completer: transports.primaryCompleter(),
 				adversaryCompleter: transports.rescuedCompleter(),
 				...(transports.fallback === undefined
 					? {}
 					: {
-							fallbackCompleter: createMuseCompleter(transports.fallback.options),
+							fallbackCompleter: transports.fallback.completer(),
 							fallbackModel: transports.fallback.model,
 						}),
 				runner: createSandboxRunner(),
@@ -90,7 +104,7 @@ if (import.meta.main) {
 	});
 	await server.listen();
 	process.stderr.write(
-		`ultrathink-review-worker listening on ${socketPath} model=${serverModels.model}\n`,
+		`ultrathink-review-worker listening on ${socketPath} model=${serverModels.model || "session-default"}\n`,
 	);
 	let stopping = false;
 	const stop = (): void => {

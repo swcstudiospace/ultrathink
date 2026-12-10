@@ -11,7 +11,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MUSE_OAUTH_TOKEN_ENV, parseMuseJsonl, resolveMuseOAuthToken } from "../muse/complete.ts";
 import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
-import { ROUTE_DEFAULT_MODELS } from "../route-defaults.ts";
 import { redactSecrets } from "../redact.ts";
 import {
 	baseBranch,
@@ -23,8 +22,12 @@ import {
 import { defaultRun } from "./run.ts";
 import { GREPTILE_MAX_SCORE, type ReviewResult, type Run, type ShipConfig } from "./types.ts";
 
-/** Fixed model for the review child; the user's `muse.model` is for planning, not for this gate. */
-export const MUSE_REVIEW_MODEL = ROUTE_DEFAULT_MODELS.muse;
+/**
+ * Model pin for the review child; the user's `muse.model` is for planning, not for this gate.
+ * Empty (Phase 168): no `--model` is sent, so the Muse session itself answers —
+ * selecting no model is the default; this review just generates.
+ */
+export const MUSE_REVIEW_MODEL = "";
 
 /**
  * Model-step budget for the review child. With `--preset empty` and tools disabled
@@ -150,8 +153,7 @@ export async function reviewWithMuse(input: {
 				"--disable-web-tools",
 				"--max-model-steps",
 				String(MUSE_REVIEW_MAX_MODEL_STEPS),
-				"--model",
-				MUSE_REVIEW_MODEL,
+				...(MUSE_REVIEW_MODEL ? ["--model", MUSE_REVIEW_MODEL] : []),
 				"--reasoning-effort",
 				DEFAULT_MUSE_CONFIG.reasoningEffort,
 				"--prompt-file",

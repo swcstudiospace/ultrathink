@@ -146,8 +146,8 @@ Read only by the hosted service (`services/ultrathink`) at start. A bad value st
 | `GITHUB_APP_PRIVATE_KEY_PATH` | — | no | path | — | Path of the GitHub App private key PEM; defaults to the state-dir credential file when present. |
 | `GITHUB_APP_WEBHOOK_SECRET_PATH` | — | no | path | — | Path of the GitHub App webhook secret file; defaults to the state-dir credential file when present. |
 | `ULTRATHINK_REVIEW_WORKER_SOCKET` | — | no | path | `/run/ultrathink-review/worker.sock` | Unix socket path the review worker serves review bundles on. |
-| `ULTRATHINK_REVIEW_MODEL` | — | no | string | `muse-spark-1.3-contributor` | Muse model id the review surfaces (App worker and Actions CLI) review, refute and fix with. |
-| `ULTRATHINK_REVIEW_FALLBACK_MODEL` | — | no | string | `muse-spark-1.3-contributor` | Muse model id used only after the review model's transport retries are exhausted; set blank to disable fallback. |
+| `ULTRATHINK_REVIEW_MODEL` | — | no | string | — | Review model for the review surfaces (App worker and Actions CLI): unset or blank runs unpinned on the Muse session model; a Muse model id pins it; openrouter:<vendor/model> or a bare <vendor/model> id selects OpenRouter (for example openrouter:meta/muse-ember-1.1:free). |
+| `ULTRATHINK_REVIEW_FALLBACK_MODEL` | — | no | string | — | Fallback review model used only after the review model's transport retries are exhausted; unset or blank disables fallback. Same selection grammar as ULTRATHINK_REVIEW_MODEL. |
 
 ## Stack variables
 

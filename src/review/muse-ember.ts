@@ -18,8 +18,8 @@ import { MUSE_MODEL_DEFAULT } from "../muse/types.ts";
 import { parseFindingCards, type FindingCard } from "./finding-card.ts";
 import { GREPTILE_MAX_SCORE } from "../ship/types.ts";
 
-/** Model id the Ember core records when the caller names none; the Muse route default. */
-const EMBER_REVIEW_MODEL = MUSE_MODEL_DEFAULT;
+/** Model label recorded when the caller names none: the Muse config default, or (Phase 168) `session-default` when no model is pinned — the session answered, and the label says so honestly. */
+const EMBER_REVIEW_MODEL = MUSE_MODEL_DEFAULT || "session-default";
 
 /** Largest diff sent to the model; bigger diffs fail. Mirrors the Claude reviewer's cap (claude-review.ts). */
 export const MAX_EMBER_DIFF_BYTES = 512 * 1024;
@@ -249,8 +249,8 @@ function emberModel(value: unknown, fallback: string | undefined): string | null
 
 /**
  * Strict parser for the model reply: one JSON object, optionally inside a single code fence. Rejects
- * malformed replies, a missing/invalid score or confidence, non-string comments, a mismatched headSha, and
- * score/findings mismatches (5 with comments, or <5 with none). Never invents or clamps a value.
+ * malformed replies, a missing/invalid score or confidence, non-string comments, a mismatched headSha,
+ * and score/findings mismatches (5 with comments, or <5 with none). Never invents or clamps a value.
  */
 export function parseEmberReview(
 	raw: string,
