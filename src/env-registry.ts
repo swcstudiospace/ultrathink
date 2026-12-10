@@ -1103,16 +1103,14 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"review-app",
 		"string",
 		"ULTRATHINK_REVIEW_MODEL",
-		"Muse model id the review surfaces (App worker and Actions CLI) review, refute and fix with.",
-		{ default: "muse-spark-1.3-contributor" },
+		"Review model for the review surfaces (App worker and Actions CLI): unset or blank runs unpinned on the Muse session model; a Muse model id pins it; openrouter:<vendor/model> or a bare <vendor/model> id selects OpenRouter (for example openrouter:meta/muse-ember-1.1:free).",
 	),
 	row(
 		"service",
 		"review-app",
 		"string",
 		"ULTRATHINK_REVIEW_FALLBACK_MODEL",
-		"Muse model id used only after the review model's transport retries are exhausted; set blank to disable fallback.",
-		{ default: "muse-spark-1.3-contributor" },
+		"Fallback review model used only after the review model's transport retries are exhausted; unset or blank disables fallback. Same selection grammar as ULTRATHINK_REVIEW_MODEL.",
 	),
 ];
 

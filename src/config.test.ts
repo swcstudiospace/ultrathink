@@ -1967,12 +1967,12 @@ describe("teach config", () => {
 });
 
 describe("route defaults (AD-1)", () => {
-	test("unconfigured routes retain their legacy targets and route-default provenance", () => {
+	test("unconfigured Claude/Grok retain legacy targets; Muse carries no default pin (session model)", () => {
 		const config = defaultConfig();
 		expect([config.claude.model, config.grok.model, config.muse.model]).toEqual([
 			"claude-haiku-5-5",
 			"grok-build-0.1",
-			"muse-spark-1.3-contributor",
+			"",
 		]);
 		expect(config.modelProvenance).toEqual({
 			claude: "route-default",

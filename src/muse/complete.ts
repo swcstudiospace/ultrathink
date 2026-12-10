@@ -19,10 +19,10 @@
  * `redactSecrets` with the live token as an exact secret, so the token never
  * surfaces in errors or reports.
  *
- * The model honors `muse.model` (`DEFAULT_MUSE_CONFIG.model`, the
- * `ROUTE_DEFAULT_MODELS.muse` route default): any non-empty string is passed
- * through as `--model` (Ember-ready, no allowlist); empty/whitespace omits the
- * flag so the CLI session default answers.
+ * The model honors `muse.model` (`DEFAULT_MUSE_CONFIG.model`, empty by
+ * default since Phase 168): any non-empty string is passed through as
+ * `--model` (Ember-ready, no allowlist); empty/whitespace omits the flag so
+ * the CLI session default answers.
  *
  * The child env is an allowlist (Phase 170): only the variables the Muse login
  * and locale need survive, so a parent `GH_TOKEN`, `META_API_KEY`, or any other
@@ -122,7 +122,7 @@ export interface MuseCompleteOptions {
 	/**
 	 * Model id sent as `--model`. Any non-empty string passes through (Ember-ready, no
 	 * allowlist); empty/whitespace omits `--model` so the CLI session default answers.
-	 * Callers apply `DEFAULT_MUSE_CONFIG.model` (`ROUTE_DEFAULT_MODELS.muse`) by default.
+	 * Callers apply `DEFAULT_MUSE_CONFIG.model` ("" — no pin, session default) by default.
 	 */
 	model?: string;
 	reasoningEffort?: MuseEffort;

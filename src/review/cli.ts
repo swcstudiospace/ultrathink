@@ -26,8 +26,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defaultRun, type Run } from "../mcp/redirect.ts";
-import { createMuseCompleter } from "../muse/complete.ts";
 import { resolveReviewModels, UnknownReviewModelError } from "../muse/types.ts";
+import { completerForReviewSelection } from "./openrouter.ts";
 
 const USAGE =
 	"usage: ultrathink-review [--pr <n>] [--repo <owner/repo>] [--head-sha <sha>] [--base <ref>] [--diff-file <path>] [--strict] [--json] [--summary-file <path>]";
@@ -339,7 +339,9 @@ async function defaultLoadCore(
 ): Promise<EmberReviewFn | undefined> {
 	// Resolve first and let UnknownReviewModelError propagate: an unknown model
 	// must fail closed as a neutral skip naming the variable, never silently run.
-	const { model, fallbackModel } = resolveReviewModels(env);
+	// No env selection means no pin (model ""): the Muse session answers, and an
+	// explicit openrouter: selection runs on OpenRouter (Phase 168).
+	const resolved = resolveReviewModels(env);
 	const path = fileURLToPath(new URL("./muse-ember.ts", import.meta.url));
 	if (!existsSync(path)) return undefined;
 	try {
@@ -361,16 +363,22 @@ async function defaultLoadCore(
 			return async (input: EmberReviewInput) => {
 				const output = (await call({
 					...input,
-					completer: createMuseCompleter({ maxModelSteps: 25, model }),
-					model,
-					...(fallbackModel === undefined
+					completer: completerForReviewSelection(
+						{ provider: resolved.provider, model: resolved.model },
+						{ maxModelSteps: 25, env },
+					),
+					model: resolved.model,
+					...(resolved.fallbackModel === undefined
 						? {}
 						: {
-								fallbackCompleter: createMuseCompleter({
-									maxModelSteps: 25,
-									model: fallbackModel,
-								}),
-								fallbackModel,
+								fallbackCompleter: completerForReviewSelection(
+									{
+										provider: resolved.fallbackProvider ?? "muse",
+										model: resolved.fallbackModel,
+									},
+									{ maxModelSteps: 25, env },
+								),
+								fallbackModel: resolved.fallbackModel,
 							}),
 				})) as {
 					score: number;

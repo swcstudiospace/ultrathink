@@ -18,8 +18,6 @@ import {
 } from "./muse-ember.ts";
 import type { MuseCompleter } from "../muse/complete.ts";
 import {
-	REVIEW_MODEL_DEFAULT,
-	REVIEW_MODEL_FALLBACK,
 	UnknownReviewModelError,
 	resolveEffectiveReviewModels,
 	resolveReviewModels,
@@ -45,12 +43,8 @@ function fakeCompleter(reply: string | Error | Array<string | Error>): {
 }
 
 describe("resolveReviewModels", () => {
-	test("defaults to the Spark contributor primary; the equal fallback is dropped", () => {
-		expect(resolveReviewModels({})).toEqual({
-			model: "muse-spark-1.3-contributor",
-		});
-		expect(REVIEW_MODEL_DEFAULT).toBe("muse-spark-1.3-contributor");
-		expect(REVIEW_MODEL_FALLBACK).toBe("muse-spark-1.3-contributor");
+	test("defaults to the Muse session with no pin and no fallback (Phase 168)", () => {
+		expect(resolveReviewModels({})).toEqual({ provider: "muse", model: "" });
 	});
 
 	test("explicit selection is trimmed and honoured", () => {
@@ -59,20 +53,28 @@ describe("resolveReviewModels", () => {
 				ULTRATHINK_REVIEW_MODEL: " muse-ember-1.0 ",
 				ULTRATHINK_REVIEW_FALLBACK_MODEL: " muse-spark-1.2 ",
 			}),
-		).toEqual({ model: "muse-ember-1.0", fallbackModel: "muse-spark-1.2" });
+		).toEqual({
+			provider: "muse",
+			model: "muse-ember-1.0",
+			fallbackProvider: "muse",
+			fallbackModel: "muse-spark-1.2",
+		});
 	});
 
-	test("an explicitly blank fallback disables it; a blank primary defaults", () => {
+	test("an explicitly blank fallback disables it; a blank primary defaults to the session", () => {
 		expect(resolveReviewModels({ ULTRATHINK_REVIEW_FALLBACK_MODEL: "  " })).toEqual({
-			model: "muse-spark-1.3-contributor",
+			provider: "muse",
+			model: "",
 		});
 		expect(resolveReviewModels({ ULTRATHINK_REVIEW_MODEL: "" })).toEqual({
-			model: "muse-spark-1.3-contributor",
+			provider: "muse",
+			model: "",
 		});
 	});
 
 	test("a fallback equal to the primary is dropped", () => {
 		expect(resolveReviewModels({ ULTRATHINK_REVIEW_MODEL: "muse-spark-1.3-contributor" })).toEqual({
+			provider: "muse",
 			model: "muse-spark-1.3-contributor",
 		});
 		expect(
@@ -80,7 +82,7 @@ describe("resolveReviewModels", () => {
 				ULTRATHINK_REVIEW_MODEL: "muse-wonder-1.0",
 				ULTRATHINK_REVIEW_FALLBACK_MODEL: "muse-wonder-1.0",
 			}),
-		).toEqual({ model: "muse-wonder-1.0" });
+		).toEqual({ provider: "muse", model: "muse-wonder-1.0" });
 	});
 
 	test("an unknown model in either variable throws naming that variable", () => {
@@ -99,27 +101,27 @@ describe("resolveReviewModels", () => {
 describe("resolveEffectiveReviewModels", () => {
 	test("no requested selection keeps the server selection", () => {
 		const server = resolveReviewModels({});
-		expect(resolveEffectiveReviewModels(server)).toEqual({
-			model: "muse-spark-1.3-contributor",
-		});
-		expect(resolveEffectiveReviewModels(server, {})).toEqual({
-			model: "muse-spark-1.3-contributor",
-		});
+		expect(resolveEffectiveReviewModels(server)).toEqual({ provider: "muse", model: "" });
+		expect(resolveEffectiveReviewModels(server, {})).toEqual({ provider: "muse", model: "" });
 	});
 
 	test("a requested primary or fallback replaces only that half of the server pair", () => {
 		const server = resolveReviewModels({ ULTRATHINK_REVIEW_MODEL: "muse-wonder-1.0" });
 		expect(resolveEffectiveReviewModels(server, { model: " muse-ember-1.0 " })).toEqual({
+			provider: "muse",
 			model: "muse-ember-1.0",
-			fallbackModel: "muse-spark-1.3-contributor",
 		});
 		expect(resolveEffectiveReviewModels(server, { fallbackModel: "muse-spark-1.2" })).toEqual({
+			provider: "muse",
 			model: "muse-wonder-1.0",
+			fallbackProvider: "muse",
 			fallbackModel: "muse-spark-1.2",
 		});
 		const noFallback = resolveReviewModels({ ULTRATHINK_REVIEW_FALLBACK_MODEL: "  " });
 		expect(resolveEffectiveReviewModels(noFallback, { fallbackModel: "muse-spark-1.3" })).toEqual({
-			model: "muse-spark-1.3-contributor",
+			provider: "muse",
+			model: "",
+			fallbackProvider: "muse",
 			fallbackModel: "muse-spark-1.3",
 		});
 	});
@@ -131,11 +133,14 @@ describe("resolveEffectiveReviewModels", () => {
 				model: "muse-ember-1.0",
 				fallbackModel: "muse-ember-1.0",
 			}),
-		).toEqual({ model: "muse-ember-1.0" });
+		).toEqual({ provider: "muse", model: "muse-ember-1.0" });
 		// The requested primary can also collide with the inherited server fallback.
-		expect(resolveEffectiveReviewModels(server, { model: "muse-spark-1.3-contributor" })).toEqual({
-			model: "muse-spark-1.3-contributor",
+		const withFallback = resolveReviewModels({
+			ULTRATHINK_REVIEW_FALLBACK_MODEL: "muse-spark-1.3-contributor",
 		});
+		expect(
+			resolveEffectiveReviewModels(withFallback, { model: "muse-spark-1.3-contributor" }),
+		).toEqual({ provider: "muse", model: "muse-spark-1.3-contributor" });
 	});
 
 	test("an unknown requested model in either field throws instead of using another model", () => {
@@ -317,7 +322,7 @@ describe("runEmberReview", () => {
 			score: 4,
 			confidence: 0.75,
 			comments: ["src/x.ts: unchecked input"],
-			model: "muse-spark-1.3-contributor",
+			model: "session-default",
 			headSha: "abc123",
 		});
 		expect(calls).toHaveLength(1);

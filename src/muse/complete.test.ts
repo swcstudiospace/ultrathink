@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { abortError, CHILD_ENV } from "../claude/complete.ts";
 import { readReport } from "../completion-report.ts";
 import { CHILD_PROMPT_SENTINEL, planningTarget } from "../uplift/skill.ts";
-import { ROUTE_DEFAULT_MODELS } from "../route-defaults.ts";
 import {
 	MUSE_API_KEY_ENV,
 	MUSE_OAUTH_TOKEN_ENV,
@@ -97,14 +96,14 @@ describe("buildMuseArgs", () => {
 		]);
 	});
 
-	test("the unpinned default sends the Muse route default from the central map (muse-spark-1.3-contributor)", () => {
-		expect(MUSE_MODEL_DEFAULT).toBe(ROUTE_DEFAULT_MODELS.muse);
+	test("the unpinned default sends no --model: the CLI session answers (Phase 168)", () => {
+		expect(MUSE_MODEL_DEFAULT).toBe("");
+		expect(DEFAULT_MUSE_CONFIG.model).toBe("");
 		const args = buildMuseArgs("/tmp/p.txt", {
 			model: DEFAULT_MUSE_CONFIG.model,
 			reasoningEffort: DEFAULT_MUSE_CONFIG.reasoningEffort,
 		});
-		expect(args[args.indexOf("--model") + 1]).toBe(ROUTE_DEFAULT_MODELS.muse);
-		expect(args[args.indexOf("--model") + 1]).toBe("muse-spark-1.3-contributor");
+		expect(args).not.toContain("--model");
 	});
 
 	test("the default reasoning effort is DEFAULT_MUSE_CONFIG.reasoningEffort", () => {

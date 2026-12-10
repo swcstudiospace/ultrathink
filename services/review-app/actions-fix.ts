@@ -40,7 +40,6 @@ import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import {
 	MUSE_API_KEY_ENV,
 	createFallbackCompleter,
-	createMuseCompleter,
 	type MuseCompleter,
 } from "../../src/muse/complete.ts";
 import { createMuseCoder, type MuseCoder } from "../../src/muse/coder.ts";
@@ -48,8 +47,10 @@ import {
 	resolveReviewModels,
 	UnknownReviewModelError,
 	type ResolvedReviewModels,
+	type ReviewProvider,
 } from "../../src/muse/types.ts";
 import { redactSecrets } from "../../src/redact.ts";
+import { completerForReviewSelection } from "../../src/review/openrouter.ts";
 import type { ProverRunner } from "../../src/review/prover.ts";
 import { runFixPipeline, type FixPipelineOutcome } from "./fix-pipeline.ts";
 import { evaluatePatch, parsePatch } from "./patch-policy.ts";
@@ -128,10 +129,12 @@ export interface ActionsFixDeps {
 		deps: ReviewPipelineDeps,
 	) => Promise<ReviewPipelineOutcome>;
 	fixPipeline?: typeof runFixPipeline;
-	/** Builds the model transports for the resolved selection; default uses fresh Muse completers. */
+	/** Builds the model transports for the resolved selection; default uses fresh provider-matched completers (Muse session when unpinned, OpenRouter for openrouter: selections). */
 	makeTransports?: (args: {
 		model: string;
+		provider?: ReviewProvider;
 		fallbackModel?: string;
+		fallbackProvider?: ReviewProvider;
 		scratchDir: string;
 	}) => ActionsFixTransports;
 	/** Sandbox runner seam; default binds the running Bun binary directory into bubblewrap. */
@@ -340,7 +343,13 @@ export async function runActionsFix(
 		result: Omit<ActionsFixResult, "invocations" | "roundsUsed">,
 		detail: string,
 	): ActionsFixResult => {
-		const full: ActionsFixResult = { ...result, invocations, roundsUsed };
+		// An unpinned selection (model "") ran on the Muse session; label it honestly.
+		const full: ActionsFixResult = {
+			...result,
+			model: result.model || "session-default",
+			invocations,
+			roundsUsed,
+		};
 		writeFile(input.resultPath, `${JSON.stringify(full, null, 2)}\n`);
 		const lines = [
 			full.status === "patched"
@@ -556,34 +565,52 @@ export async function runActionsFix(
 			deps.makeTransports ??
 			((args: {
 				model: string;
+				provider?: ReviewProvider;
 				fallbackModel?: string;
+				fallbackProvider?: ReviewProvider;
 				scratchDir: string;
 			}): ActionsFixTransports => {
-				const options = {
-					model: args.model,
+				// Built by resolved provider (Phase 168): an unpinned Muse selection
+				// (model "") runs on the Muse session with no --model pin; an
+				// openrouter: selection runs on OpenRouter, never the muse CLI.
+				const museOptions = {
 					cwd: args.scratchDir,
 					env: completerEnvFor(env),
 					timeoutMs: MODEL_TIMEOUT_MS,
 					maxModelSteps: MAX_MODEL_STEPS,
 				} as const;
-				const fallbackOptions =
-					args.fallbackModel === undefined ? undefined : { ...options, model: args.fallbackModel };
+				const primary = (): MuseCompleter =>
+					completerForReviewSelection(
+						{ provider: args.provider ?? "muse", model: args.model },
+						museOptions,
+					);
+				const fallback = (): MuseCompleter =>
+					completerForReviewSelection(
+						{
+							provider: args.fallbackProvider ?? "muse",
+							model: args.fallbackModel as string,
+						},
+						museOptions,
+					);
 				return {
-					completer: createMuseCompleter(options),
-					adversaryCompleter: createMuseCompleter(options),
-					coderCompleter: createMuseCompleter(options),
-					...(fallbackOptions === undefined
+					completer: primary(),
+					adversaryCompleter: primary(),
+					coderCompleter: primary(),
+					...(args.fallbackModel === undefined
 						? {}
 						: {
-								fallbackCompleter: createMuseCompleter(fallbackOptions),
-								adversaryFallbackCompleter: createMuseCompleter(fallbackOptions),
-								coderFallbackCompleter: createMuseCompleter(fallbackOptions),
+							fallbackCompleter: fallback(),
+							adversaryFallbackCompleter: fallback(),
+							coderFallbackCompleter: fallback(),
 							}),
 				};
 			})
 		)({
 			model,
-			...(fallbackModel !== undefined ? { fallbackModel } : {}),
+			provider: selection.provider,
+			...(fallbackModel !== undefined
+				? { fallbackModel, fallbackProvider: selection.fallbackProvider ?? "muse" }
+				: {}),
 			scratchDir,
 		});
 		// One invocation is one completer call at this seam. The transport retries
