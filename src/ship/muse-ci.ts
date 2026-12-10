@@ -61,6 +61,12 @@ import {
 } from "./muse-fix-loop.ts";
 import { MUSE_REVIEW_TIMEOUT_MS, reviewWithMuse } from "./muse-review.ts";
 import {
+	anyHierarchyLegCredentialed,
+	createHierarchySession,
+	hierarchyEnabled,
+	reviewWithHierarchy,
+} from "./review-hierarchy.ts";
+import {
 	buildEscalationTask,
 	buildWorkOrderCheckText,
 	detectCycling,
@@ -291,18 +297,35 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const failedChecks =
 		input.failedChecks ??
 		((prNumber: number) => failedCheckNamesWithGh({ run, cwd: input.cwd, timeoutMs, prNumber }));
+	// Hierarchy default (owner decision): Muse > Qwen > OpenRouter, sticky
+	// across this run's rounds, unless ULTRATHINK_REVIEW_HIERARCHY=off pins
+	// the single Muse reviewer exactly as before.
+	const hierarchySession = createHierarchySession();
 	const review =
 		input.review ??
 		((headSha: string) =>
-			reviewWithMuse({
-				run,
-				cwd: input.cwd,
-				repo: input.repo,
-				prNumber: input.prNumber,
-				headSha,
-				timeoutMs,
-				now,
-			}));
+			hierarchyEnabled(process.env)
+				? reviewWithHierarchy({
+						run,
+						cwd: input.cwd,
+						repo: input.repo,
+						prNumber: input.prNumber,
+						headSha,
+						timeoutMs,
+						env: process.env,
+						openrouterModel: config.openrouterModel,
+						session: hierarchySession,
+						now,
+					})
+				: reviewWithMuse({
+						run,
+						cwd: input.cwd,
+						repo: input.repo,
+						prNumber: input.prNumber,
+						headSha,
+						timeoutMs,
+						now,
+					}));
 
 	const status = github.prStatus(input.prNumber);
 	if (!status) {
@@ -840,15 +863,26 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 	}
 	// Decoupled auth (W1c): with no shared secret in the env, adopt the PR
 	// author's own enrolled Muse token from the host store. Fail closed when
-	// neither exists — a review never runs unauthenticated or on a guess.
+	// no leg of the active reviewer can run: with the hierarchy on (the
+	// default) that means NO leg credentialed (Muse token, qwen auth, or an
+	// OpenRouter key); with it off, the Muse token alone decides, as before.
 	const source = adoptAuthorMuseToken({ env, login: env.PR_AUTHOR_LOGIN });
-	if (!env.MUSE_OAUTH_TOKEN) {
+	if (hierarchyEnabled(env)) {
+		if (!anyHierarchyLegCredentialed(env)) {
+			console.error(
+				"muse-ci: no review credentials available for any hierarchy leg (no MUSE_OAUTH_TOKEN, no qwen auth, and no OpenRouter key); refusing to review",
+			);
+			return 2;
+		}
+	} else if (!env.MUSE_OAUTH_TOKEN) {
 		console.error(
 			"muse-ci: no Muse OAuth token available (no MUSE_OAUTH_TOKEN secret and the PR author is not enrolled); refusing to review",
 		);
 		return 2;
 	}
-	console.log(`muse-ci: Muse token source: ${source ?? "shared"}`);
+	if (env.MUSE_OAUTH_TOKEN) {
+		console.log(`muse-ci: Muse token source: ${source ?? "shared"}`);
+	}
 	// Identity cutover: with the Bot's org secrets present, post and push as
 	// muse-code-review[bot]; absent, keep the workflow-token identity. A Bot
 	// that is configured but cannot mint fails closed - posting under the

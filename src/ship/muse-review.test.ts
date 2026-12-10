@@ -6,6 +6,7 @@ import { MUSE_OAUTH_TOKEN_ENV } from "../muse/complete.ts";
 import { claudeReviewPrompt, MAX_DIFF_BYTES } from "./claude-review.ts";
 import {
 	MUSE_REVIEW_MAX_MODEL_STEPS,
+	MUSE_REVIEW_EFFORT,
 	MUSE_REVIEW_MODEL,
 	reviewWithMuse,
 	usesLocalReviewer,
@@ -123,7 +124,7 @@ describe("reviewWithMuse", () => {
 			"--model",
 			MUSE_REVIEW_MODEL,
 			"--reasoning-effort",
-			"high",
+			MUSE_REVIEW_EFFORT,
 			"--prompt-file",
 		]);
 		// The token reaches the child through the env map, never argv (argv is world-visible in the process list).
@@ -361,6 +362,7 @@ describe("reviewer selection", () => {
 	test("local-CLI reviewers need approval; Greptile does not", () => {
 		expect(usesLocalReviewer({ reviewer: "muse" })).toBe(true);
 		expect(usesLocalReviewer({ reviewer: "claude" })).toBe(true);
+		expect(usesLocalReviewer({ reviewer: "hierarchy" })).toBe(true);
 		expect(usesLocalReviewer({ reviewer: "greptile" })).toBe(false);
 	});
 

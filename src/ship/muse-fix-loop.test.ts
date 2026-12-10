@@ -301,7 +301,13 @@ describe("fixMuseFindings", () => {
 	const authorOf = (argv: string[], key: string): string | undefined =>
 		argv.find((arg) => arg.startsWith(`${key}=`))?.slice(key.length + 1);
 
-	function fixRun(opts: { statusOut: string; museExit?: number; commitExit?: number }) {
+	function fixRun(opts: {
+		statusOut: string;
+		museExit?: number;
+		ompExit?: number;
+		qwenExit?: number;
+		commitExit?: number;
+	}) {
 		const calls: string[][] = [];
 		let prompt = "";
 		const run: Run = (argv) => {
@@ -313,8 +319,11 @@ describe("fixMuseFindings", () => {
 				} catch {
 					prompt = "";
 				}
-				if (opts.museExit !== undefined && opts.museExit !== 0) {
-					return { exitCode: opts.museExit, stdout: "", stderr: "boom" };
+				const binary = ["muse", "omp", "qwen"].find((name) => argv.includes(name));
+				const exit =
+					binary === "omp" ? opts.ompExit : binary === "qwen" ? opts.qwenExit : opts.museExit;
+				if (exit !== undefined && exit !== 0) {
+					return { exitCode: exit, stdout: "", stderr: "boom" };
 				}
 				return { exitCode: 0, stdout: "", stderr: "" };
 			}
@@ -347,7 +356,7 @@ describe("fixMuseFindings", () => {
 	test("commits fixer changes as github-actions[bot] by default", async () => {
 		const { run, calls, prompt } = fixRun({ statusOut: " M src/x.ts\n" });
 		const result = await fixMuseFindings({ ...input, run });
-		expect(result).toEqual({ ok: true, headSha: "def456", committed: true });
+		expect(result).toEqual({ ok: true, headSha: "def456", committed: true, fixer: "muse" });
 		const muse = calls.find((argv) => argv[0] === "env");
 		expect(muse?.slice(0, -1)).toEqual([
 			"env",
@@ -384,7 +393,7 @@ describe("fixMuseFindings", () => {
 			run,
 			author: { name: "Ada", email: "ada@example.invalid" },
 		});
-		expect(result).toEqual({ ok: true, headSha: "def456", committed: true });
+		expect(result).toEqual({ ok: true, headSha: "def456", committed: true, fixer: "muse" });
 		const commit = calls.find((argv) => argv[0] === "git" && argv.includes("commit"));
 		expect(authorOf(commit ?? [], "user.name")).toBe("Ada");
 		expect(authorOf(commit ?? [], "user.email")).toBe("ada@example.invalid");
@@ -393,14 +402,40 @@ describe("fixMuseFindings", () => {
 	test("returns the head unchanged when the fixer changed nothing", async () => {
 		const { run, calls } = fixRun({ statusOut: "" });
 		const result = await fixMuseFindings({ ...input, run });
-		expect(result).toEqual({ ok: true, headSha: "abc123", committed: false });
+		expect(result).toEqual({ ok: true, headSha: "abc123", committed: false, fixer: "muse" });
 		expect(calls.some((argv) => argv[1] === "add" || argv.includes("commit"))).toBe(false);
 	});
 
-	test("fails when the fixer exits non-zero", async () => {
-		const { run } = fixRun({ statusOut: " M src/x.ts\n", museExit: 1 });
+	test("falls back to omp when the muse fixer exits non-zero", async () => {
+		const { run, calls } = fixRun({ statusOut: " M src/x.ts\n", museExit: 1 });
 		const result = await fixMuseFindings({ ...input, run });
-		expect(result).toEqual({ ok: false, error: "muse fix failed (exit 1): boom" });
+		expect(result).toEqual({ ok: true, headSha: "def456", committed: true, fixer: "omp" });
+		const omp = calls.find((argv) => argv.includes("omp"));
+		expect(omp?.[0]).toBe("env");
+		expect(omp).toContain("ULTRATHINK_CHILD=1");
+		expect(omp).toContain("--approval-mode");
+		expect(omp?.at(-1)).toBe("yolo");
+		expect(omp?.join(" ")).toContain("src/x.ts: unchecked input");
+	});
+
+	test("falls back to qwen when muse and omp both fail", async () => {
+		const { run, calls } = fixRun({ statusOut: " M src/x.ts\n", museExit: 1, ompExit: 1 });
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result).toEqual({ ok: true, headSha: "def456", committed: true, fixer: "qwen" });
+		const qwen = calls.find((argv) => argv.includes("qwen"));
+		expect(qwen).toContain("ULTRATHINK_CHILD=1");
+		expect(qwen?.[qwen.indexOf("--approval-mode") + 1]).toBe("auto-edit");
+	});
+
+	test("fails naming every fixer when all transports exit non-zero", async () => {
+		const { run } = fixRun({ statusOut: " M src/x.ts\n", museExit: 1, ompExit: 1, qwenExit: 1 });
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.error).toContain("muse fix failed (exit 1): boom");
+			expect(result.error).toContain("omp fix failed (exit 1): boom");
+			expect(result.error).toContain("qwen fix failed (exit 1): boom");
+		}
 	});
 
 	test("fails when the commit is refused", async () => {

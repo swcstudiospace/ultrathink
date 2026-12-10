@@ -1112,6 +1112,13 @@ export const ENV_REGISTRY: readonly EnvVarDef[] = [
 		"ULTRATHINK_REVIEW_FALLBACK_MODEL",
 		"Fallback review model used only after the review model's transport retries are exhausted; unset or blank disables fallback. Same selection grammar as ULTRATHINK_REVIEW_MODEL.",
 	),
+	row(
+		"service",
+		"review-app",
+		"string",
+		"ULTRATHINK_REVIEW_HIERARCHY",
+		"Three-bot review hierarchy for the CI driver (Muse > Qwen > OpenRouter via omp, each replacing the previous on any failure): unset or any value other than \"off\" keeps the hierarchy on; \"off\" pins the single Muse reviewer exactly as before.",
+	),
 ];
 
 type EnvProblem = "bad-kind" | "out-of-range" | "alias-conflict" | "kill-switch";

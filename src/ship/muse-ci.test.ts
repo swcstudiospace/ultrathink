@@ -5,7 +5,7 @@ import type { postFindingLineComments } from "./finding-comments.ts";
 import { createLedger, parseLedgerFromComment, reconcileRound, type Finding } from "./findings.ts";
 import type { Github } from "./github.ts";
 import { parseKbRequestMarker, type KbPackHeader } from "./kb-context.ts";
-import { runMuseCiReview } from "./muse-ci.ts";
+import { main, runMuseCiReview } from "./muse-ci.ts";
 import { museBotAuthor } from "./muse-bot.ts";
 import type { postMuseCheck } from "./muse-check.ts";
 import {
@@ -789,5 +789,102 @@ describe("KB context interop (Greptile-Parity Phase 3)", () => {
 		expect(body).toContain("src/ship: covered (docs, graph, memory); (repo root): no coverage");
 		const ledger = parseLedgerFromComment(body);
 		expect(ledger?.findings[0]?.kbPackPresent).toBe(true);
+	});
+});
+
+describe("runMuseCiReview default review closure (hierarchy)", () => {
+	const museJsonl = (reviewJson: string): string =>
+		`${JSON.stringify({
+			payload_type: "run.terminal.completed",
+			payload: { terminal: "completed", reason: "completed", text: reviewJson },
+		})}\n`;
+
+	/** Runs the driver with NO injected review seam: the default closure under test. Records the posted review. */
+	async function runWithClosureEnv() {
+		const posted: ReviewResult[] = [];
+		const github = { prStatus: () => status() } as unknown as Github;
+		const postCheck = ((input: { review: ReviewResult }) => {
+			posted.push(input.review);
+			return { ok: true as const };
+		}) as unknown as typeof postMuseCheck;
+		const postVerdict = (() => ({ ok: true as const, action: "created" as const, id: 1 })) as unknown as typeof upsertVerdictComment;
+		const run: Run = (argv) => {
+			if (argv[0] === "muse") {
+				return { exitCode: 0, stdout: museJsonl('{"score": 5, "comments": []}'), stderr: "" };
+			}
+			if (argv[0] === "gh") return { exitCode: 0, stdout: '{"baseRefName":"master"}', stderr: "" };
+			if (argv[0] === "git" && argv[1] === "diff")
+				return { exitCode: 0, stdout: "diff --git a/f.ts b/f.ts\n+x\n", stderr: "" };
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const outcome = await runMuseCiReview({
+			...base,
+			run,
+			github,
+			postCheck,
+			postVerdict,
+			armAutoMerge: () => ({ ok: true as const, merged: false }),
+			sleepMs: () => Promise.resolve(),
+			failedChecks: () => [],
+			readVerdict: () => undefined,
+			readKbPack: () => undefined,
+			postLineComments: (() => ({ posted: 0, failed: 0 })) as never,
+			now: () => 1_000,
+		});
+		return { outcome, posted };
+	}
+
+	/** Pins process.env to muse-token-only hierarchy conditions for one run, then restores it. */
+	async function withClosureEnv<T>(hierarchy: string | undefined, fn: () => Promise<T>): Promise<T> {
+		const keys = [
+			"MUSE_OAUTH_TOKEN",
+			"ULTRATHINK_REVIEW_HIERARCHY",
+			"ULTRATHINK_OPENROUTER_KEY",
+			"OPENROUTER_API_KEY",
+			"QWEN_API_KEY",
+			"HOME",
+		] as const;
+		const saved = new Map(keys.map((key) => [key, process.env[key]]));
+		process.env.MUSE_OAUTH_TOKEN = "muse-token-test";
+		process.env.HOME = "/nonexistent-ci-home";
+		delete process.env.ULTRATHINK_OPENROUTER_KEY;
+		delete process.env.OPENROUTER_API_KEY;
+		delete process.env.QWEN_API_KEY;
+		if (hierarchy === undefined) delete process.env.ULTRATHINK_REVIEW_HIERARCHY;
+		else process.env.ULTRATHINK_REVIEW_HIERARCHY = hierarchy;
+		try {
+			return await fn();
+		} finally {
+			for (const key of keys) {
+				const value = saved.get(key);
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		}
+	}
+
+	test("hierarchy on (default): the default closure stamps the winning muse leg", async () => {
+		const { outcome, posted } = await withClosureEnv(undefined, runWithClosureEnv);
+		expect(outcome.status).toBe("armed");
+		expect(posted[0]?.model).toBe("muse-ember-1.0");
+		expect(posted[0]?.signalSource).toBe("muse-ember");
+	});
+
+	test("ULTRATHINK_REVIEW_HIERARCHY=off pins the single muse reviewer (no stamp)", async () => {
+		const { outcome, posted } = await withClosureEnv("off", runWithClosureEnv);
+		expect(outcome.status).toBe("armed");
+		expect(posted[0]?.model).toBeUndefined();
+		expect(posted[0]?.signalSource).toBeUndefined();
+	});
+
+	test("main exits 2 when no hierarchy leg has credentials (and when hierarchy is off)", async () => {
+		const env: Record<string, string | undefined> = {
+			REPO: "acme/app",
+			PR_NUMBER: "7",
+			HEAD_REF: "feat/x",
+			HOME: "/nonexistent-ci-home",
+		};
+		expect(await main(env)).toBe(2);
+		expect(await main({ ...env, ULTRATHINK_REVIEW_HIERARCHY: "off" })).toBe(2);
 	});
 });

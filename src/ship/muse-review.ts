@@ -10,7 +10,6 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MUSE_OAUTH_TOKEN_ENV, parseMuseJsonl, resolveMuseOAuthToken } from "../muse/complete.ts";
-import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
 import {
 	baseBranch,
@@ -24,10 +23,13 @@ import { GREPTILE_MAX_SCORE, type ReviewResult, type Run, type ShipConfig } from
 
 /**
  * Model pin for the review child; the user's `muse.model` is for planning, not for this gate.
- * Empty (Phase 168): no `--model` is sent, so the Muse session itself answers —
- * selecting no model is the default; this review just generates.
+ * Pinned (owner decision ember10_max): `muse-ember-1.0`, an allowlisted review model
+ * (`REVIEW_MODELS` in src/muse/types.ts) — never the session model, so the gate is stable.
  */
-export const MUSE_REVIEW_MODEL = "";
+export const MUSE_REVIEW_MODEL = "muse-ember-1.0";
+
+/** Reasoning effort for the review child (owner decision ember10_max); `DEFAULT_MUSE_CONFIG` stays untouched. */
+export const MUSE_REVIEW_EFFORT = "max";
 
 /**
  * Model-step budget for the review child. With `--preset empty` and tools disabled
@@ -155,7 +157,7 @@ export async function reviewWithMuse(input: {
 				String(MUSE_REVIEW_MAX_MODEL_STEPS),
 				...(MUSE_REVIEW_MODEL ? ["--model", MUSE_REVIEW_MODEL] : []),
 				"--reasoning-effort",
-				DEFAULT_MUSE_CONFIG.reasoningEffort,
+				MUSE_REVIEW_EFFORT,
 				"--prompt-file",
 				promptFile,
 			],
@@ -206,7 +208,7 @@ export function usesMuseReviewer(config: Pick<ShipConfig, "reviewer">): boolean 
 	return config.reviewer === "muse";
 }
 
-/** True for either headless-CLI reviewer (`claude` or `muse`); both need an explicit `--approve` to merge. */
+/** True for any headless-CLI reviewer (`claude`, `muse`, or the `hierarchy` chain); each needs an explicit `--approve` to merge. */
 export function usesLocalReviewer(config: Pick<ShipConfig, "reviewer">): boolean {
-	return config.reviewer === "claude" || config.reviewer === "muse";
+	return config.reviewer === "claude" || config.reviewer === "muse" || config.reviewer === "hierarchy";
 }

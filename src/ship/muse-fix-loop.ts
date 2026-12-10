@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
+import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
 import { MUSE_REVIEW_MODEL } from "./muse-review.ts";
 import { defaultRun } from "./run.ts";
 import type { ReviewComment, ReviewResult, Run, ShipAttempt } from "./types.ts";
@@ -44,8 +45,11 @@ export interface MuseFixAuthor {
 	email: string;
 }
 
+/** Which fixer transport applied (or attempted) the round's fixes. */
+export type MuseFixer = "muse" | "omp" | "qwen";
+
 export type MuseFixResult =
-	| { ok: true; headSha: string; committed: boolean }
+	| { ok: true; headSha: string; committed: boolean; fixer?: MuseFixer }
 	| { ok: false; error: string };
 
 /** Applies findings and commits; the loop's default is the headless `muse exec` fixer. */
@@ -108,27 +112,27 @@ export async function fixMuseFindings(input: {
 	const run = input.run ?? defaultRun;
 	const timeoutMs = input.timeoutMs ?? MUSE_FIX_TIMEOUT_MS;
 	const failed = (error: string): MuseFixResult => ({ ok: false, error: shortError(error) });
-	// Isolated child: ULTRATHINK_CHILD marks it so hooks do not recurse. Writes stay on
-	// (the fixer edits files) while shell, web tools and interactive input stay off; the
-	// approval mode is never, so a headless run cannot hang on a prompt. `muse exec`
-	// reads the prompt from a file, hence the temp dir.
+	// Fixer chain (hierarchy): the pinned muse fixer first; on ANY spawn
+	// failure (throw or non-zero exit) the same fix prompt retries through
+	// omp (`--approval-mode yolo`), then qwen (`--approval-mode auto-edit`),
+	// both with writes allowed so the fallback can actually edit files.
+	// ULTRATHINK_CHILD=1 marks every fixer child so hooks do not recurse.
+	// Git handling below is unchanged whichever fixer applied the edits.
+	const prompt = museFixPrompt(input.findings, input.headSha, input.round);
 	const dir = mkdtempSync(join(tmpdir(), "ultrathink-muse-fix-"));
 	const promptFile = join(dir, "prompt.txt");
 	try {
-		writeFileSync(promptFile, museFixPrompt(input.findings, input.headSha, input.round), {
-			encoding: "utf8",
-			mode: 0o600,
-		});
+		writeFileSync(promptFile, prompt, { encoding: "utf8", mode: 0o600 });
 	} catch (error) {
 		rmSync(dir, { recursive: true, force: true });
 		return failed(
 			`muse fix prompt file failed (${error instanceof Error ? error.message : String(error)})`,
 		);
 	}
-	let reply: { exitCode: number; stdout: string; stderr: string };
-	try {
-		reply = run(
-			[
+	const attempts: { fixer: MuseFixer; argv: string[] }[] = [
+		{
+			fixer: "muse",
+			argv: [
 				"env",
 				"ULTRATHINK_CHILD=1",
 				"muse",
@@ -148,17 +152,55 @@ export async function fixMuseFindings(input: {
 				"--prompt-file",
 				promptFile,
 			],
-			{ cwd: input.cwd, timeoutMs },
-		);
+		},
+		{
+			fixer: "omp",
+			argv: ["env", "ULTRATHINK_CHILD=1", "omp", "-p", prompt, "--approval-mode", "yolo"],
+		},
+		{
+			fixer: "qwen",
+			argv: [
+				"env",
+				"ULTRATHINK_CHILD=1",
+				"qwen",
+				"-p",
+				prompt,
+				"--approval-mode",
+				"auto-edit",
+				"-m",
+				QWEN_REVIEW_MODEL,
+			],
+		},
+	];
+	let fixer: MuseFixer | undefined;
+	const failures: string[] = [];
+	try {
+		for (const attempt of attempts) {
+			let reply: { exitCode: number; stdout: string; stderr: string };
+			try {
+				reply = run(attempt.argv, { cwd: input.cwd, timeoutMs });
+			} catch (error) {
+				failures.push(
+					`${attempt.fixer} spawn failed: ${error instanceof Error ? error.message : String(error)}`,
+				);
+				continue;
+			}
+			if (reply.exitCode !== 0) {
+				failures.push(`${attempt.fixer} fix failed (exit ${reply.exitCode}): ${reply.stderr}`);
+				continue;
+			}
+			fixer = attempt.fixer;
+			break;
+		}
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
-	if (reply.exitCode !== 0) {
-		return failed(`muse fix failed (exit ${reply.exitCode}): ${reply.stderr}`);
+	if (!fixer) {
+		return failed(`fixer failed on all transports: ${failures.join("; ")}`);
 	}
 	const status = run(["git", "status", "--porcelain"], { cwd: input.cwd, timeoutMs });
 	if (status.exitCode !== 0) return failed(`git status failed: ${status.stderr}`);
-	if (!status.stdout.trim()) return { ok: true, headSha: input.headSha, committed: false };
+	if (!status.stdout.trim()) return { ok: true, headSha: input.headSha, committed: false, fixer };
 	const author: MuseFixAuthor = input.author ?? MUSE_FIX_BOT_AUTHOR;
 	const add = run(["git", "add", "-A"], { cwd: input.cwd, timeoutMs });
 	if (add.exitCode !== 0) return failed(`git add failed: ${add.stderr}`);
@@ -180,7 +222,7 @@ export async function fixMuseFindings(input: {
 	if (head.exitCode !== 0 || !head.stdout.trim()) {
 		return failed(`git rev-parse HEAD failed: ${head.stderr}`);
 	}
-	return { ok: true, headSha: head.stdout.trim(), committed: true };
+	return { ok: true, headSha: head.stdout.trim(), committed: true, fixer };
 }
 
 export interface MuseFixLoopInput {
