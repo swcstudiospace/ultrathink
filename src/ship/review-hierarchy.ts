@@ -59,7 +59,7 @@ const LEG_SIGNAL_SOURCE: Record<HierarchyLeg, string> = {
 /**
  * Sticky per-run session: once a leg wins, later calls in the same session
  * try that leg first (a bot that just answered is likelier to answer again,
- * and a dead bot is not retried first every round). Stateless when absent —
+ * and a dead bot is not retried first every round). Stateless when absent:
  * every call starts the chain from Muse.
  */
 export interface HierarchySession {
@@ -103,7 +103,7 @@ function openrouterCredentialed(env: EnvMap): boolean {
 
 /**
  * Whether any leg could run under `env`. The CI driver refuses to start only
- * when this is false — one credentialed bot is enough to attempt a review.
+ * when this is false: one credentialed bot is enough to attempt a review.
  */
 export function anyHierarchyLegCredentialed(env: EnvMap = process.env): boolean {
 	return (

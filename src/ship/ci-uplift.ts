@@ -39,8 +39,8 @@ export interface CiSwarmAvailability {
 
 /**
  * Whether the CI uplift is enabled in `env`. Truthy values are "1", "true",
- * and "on" (case-insensitive, trimmed); anything else — including a missing
- * or malformed value — is off. This never throws.
+ * and "on" (case-insensitive, trimmed); anything else (including a missing
+ * or malformed value) is off. This never throws.
  */
 export function isCiUpliftEnabled(env: Record<string, string | undefined>): boolean {
 	const value = env[ULTRATHINK_CI_UPLIFT_ENV]?.trim().toLowerCase();

@@ -24,7 +24,7 @@ import { GREPTILE_MAX_SCORE, type ReviewResult, type Run, type ShipConfig } from
 /**
  * Model pin for the review child; the user's `muse.model` is for planning, not for this gate.
  * Pinned (owner decision ember10_max): `muse-ember-1.0`, an allowlisted review model
- * (`REVIEW_MODELS` in src/muse/types.ts) — never the session model, so the gate is stable.
+ * (`REVIEW_MODELS` in src/muse/types.ts), never the session model, so the gate is stable.
  */
 export const MUSE_REVIEW_MODEL = "muse-ember-1.0";
 

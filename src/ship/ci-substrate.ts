@@ -9,7 +9,7 @@
  * is the `session.start` event kind and expiry is `session.end`, both from
  * Substrate's closed `EVENT_KINDS` vocabulary (`types.ts`), keyed on
  * `session_id: "ci:<runId>"` so close addresses the same session register
- * opened — no session id is returned, held, or needed back.
+ * opened: no session id is returned, held, or needed back.
  *
  * Fail-open by contract: every failure (no URL, bad URL, HTTP error, timeout,
  * network throw, token-shaped error text) resolves to
@@ -118,7 +118,7 @@ async function postSessionEvent(
 					? `ultrathink CI session for ${input.repo}#${input.prNumber} @ ${input.headSha.slice(0, 12)} (run ${input.runId})`
 					: `ultrathink CI session for ${input.repo}#${input.prNumber} @ ${input.headSha.slice(0, 12)} (run ${input.runId}) ${verb}`,
 			// No `surface`: the /events route attributes it (token surface, else
-			// its default) — see src/substrate/surface.ts (D-06). The caller
+			// its default); see src/substrate/surface.ts (D-06). The caller
 			// identity rides in the payload instead, like the prime-agent host.
 			session_id: ciSessionId(input.runId),
 			repo: input.repo,

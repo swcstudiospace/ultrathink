@@ -162,7 +162,7 @@ describe("named legacy flight identity (REV15-005)", () => {
 			const planner = selecting();
 			const { run } = setup(planner.plan, 1_000, { config: () => config, stateDir: root });
 			// Phase 168: the Muse default is unpinned ("") and resolves cli-default with no
-			// modelId — the session answers. Its observable plan identity is the label.
+			// modelId: the session answers. Its observable plan identity is the label.
 			if (engine === "muse") {
 				expect(await run()).toMatchObject({
 					message: { content: "muse:CLI default (model unobserved)" },

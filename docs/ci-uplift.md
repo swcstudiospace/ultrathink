@@ -1,12 +1,12 @@
 # CI uplift, swarm, and Substrate session registration
 
 Review and fix sessions that run in GitHub Actions (`src/ship/muse-ci.ts` and
-its fallbacks) are *uplifted* the way a host session is — swarm decomposition
-and indexed codebase context — but they never write tracker rows. Two modules
+its fallbacks) are *uplifted* the way a host session is (swarm decomposition
+and indexed codebase context), but they never write tracker rows. Two modules
 in `src/ship/` provide this:
 
-- `ci-uplift.ts` — the deterministic prompt prefix and swarm detection.
-- `ci-substrate.ts` — best-effort registration of the short-lived CI session
+- `ci-uplift.ts`: the deterministic prompt prefix and swarm detection.
+- `ci-substrate.ts`: best-effort registration of the short-lived CI session
   on Agent Substrate, so other sessions can see it exists.
 
 ## Uplift prefix (`buildCiUpliftPrefix`)
@@ -16,12 +16,12 @@ a pure, deterministic `<ci_uplift>…</ci_uplift>` block naming the PR head, the
 goal (when given), and the changed files (capped at 50 listed, remainder
 summarised as a count). It instructs the session to:
 
-1. **Swarm** — when the gsd-pstack plugin surface is available, use the
+1. **Swarm**: when the gsd-pstack plugin surface is available, use the
    `/gsd-poteto` command semantics (wave decomposition, one subagent per wave
    unit) for multi-step review/fix work.
-2. **Codebase context** — before reviewing or editing, consult the Ultrathink
+2. **Codebase context**: before reviewing or editing, consult the Ultrathink
    codebase index and knowledge base (OpenWiki) for the changed files.
-3. **No tracker writes** — never create or update Linear issues, Notion pages,
+3. **No tracker writes**: never create or update Linear issues, Notion pages,
    or any other tracker rows from CI. CI sessions review, fix, and report on
    the PR only.
 
@@ -69,7 +69,7 @@ ledger refused):
 `kind` values (`session.start` / `session.end`) are from Substrate's closed
 `EVENT_KINDS` vocabulary, and `session_id` is the deterministic `ci:<runId>`
 (`ciSessionId(runId)`), so `closeCiSession(sameInput)` expires exactly the
-session register opened — no returned id to thread through the driver. No
+session register opened: no returned id to thread through the driver. No
 `surface` is sent: the `/events` route attributes it (token surface, else its
 default); caller identity rides in `payload.host`.
 
@@ -100,7 +100,7 @@ header, is never placed in the body, and is redacted from every reason.
 ## The no-tracker-writes rule
 
 CI uplift deliberately stops at the PR boundary. Unlike a host uplift, a CI
-session creates **no Linear issue and no Notion page** — the uplift prefix
+session creates **no Linear issue and no Notion page**: the uplift prefix
 says so in instructive text, and the modules here contain no tracker client
 at all. The only external write registration makes is the Substrate session
 event above.

@@ -14,23 +14,23 @@
  *
  * Environment read here (registered in `src/env-registry.ts` by its
  * owning lane; documented here so operators find them in one place):
- * - `MUSE_PANEL_SECRET` — panel HMAC secret, >= 16 chars; absent/short
+ * - `MUSE_PANEL_SECRET`: panel HMAC secret, >= 16 chars; absent/short
  *   skips the panel (`secret-missing`) instead of crashing the review.
- * - `MUSE_CALIBRATION_CERTIFICATE` — calibration certificate JSON file
+ * - `MUSE_CALIBRATION_CERTIFICATE`: calibration certificate JSON file
  *   path (or inline JSON) for the enforcement decision.
- * - `MUSE_CALIBRATION_LEDGER` — calibration ledger JSONL file path (or
+ * - `MUSE_CALIBRATION_LEDGER`: calibration ledger JSONL file path (or
  *   inline JSONL) feeding enforcement and the confidence gate.
- * - `MUSE_PILOT_EVIDENCE` — pilot evidence JSON file path (or inline
+ * - `MUSE_PILOT_EVIDENCE`: pilot evidence JSON file path (or inline
  *   JSON) bound to the certificate hash for enforcement.
- * - `MUSE_CALIBRATION_BUILD=on` — build + write a fresh certificate to
+ * - `MUSE_CALIBRATION_BUILD=on`: build + write a fresh certificate to
  *   `.muse-review-artifacts/certificate.json` when none is supplied
  *   (recorded only; never gates this run).
- * - `MUSE_KB_FEED=on` — build a KB pack for the diff and feed it to the
+ * - `MUSE_KB_FEED=on`: build a KB pack for the diff and feed it to the
  *   panel ember lens through `runEmberReview`'s `kb` input.
- * - `REALM_SOCKET` — Realm daemon socket for TREX live reproduction
+ * - `REALM_SOCKET`: Realm daemon socket for TREX live reproduction
  *   (see `trex/repo-plans.ts`; echo host is never a live substitute).
- * - `ULTRATHINK_CI_UPLIFT=on` — enables the `ci-uplift` prompt prefix.
- * - `SUBSTRATE_URL`, `SUBSTRATE_TOKEN` — forwarded (token presence
+ * - `ULTRATHINK_CI_UPLIFT=on`: enables the `ci-uplift` prompt prefix.
+ * - `SUBSTRATE_URL`, `SUBSTRATE_TOKEN`: forwarded (token presence
  *   only, never its value) to the substrate session seam.
  * Stage toggles (`MUSE_PANEL`, `MUSE_TREX`, ...) are resolved by their
  * owning modules from the driver-supplied stages config + this env.
