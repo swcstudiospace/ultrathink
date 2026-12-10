@@ -58,12 +58,12 @@ export interface QwenCompleterOptions {
 }
 
 /** The scratch `settings.json` body: the only place the qwen CLI reads a reasoning tier. */
-export function buildQwenSettings(model: string, reasoningEffort: string): string {
+function buildQwenSettings(model: string, reasoningEffort: string): string {
 	return JSON.stringify({ model: { name: model, reasoningEffort } });
 }
 
 /** Headless one-shot argv: positional prompt last, plan approval mode (read-only). */
-export function buildQwenArgs(prompt: string, model: string): string[] {
+function buildQwenArgs(prompt: string, model: string): string[] {
 	return ["-m", model, "-o", "json", "--approval-mode", "plan", prompt];
 }
 
@@ -104,7 +104,7 @@ function buildQwenChildEnv(
  * Extracts the reply from `qwen -o json` stdout: a `{result}` or `{response}`
  * string, a bare JSON string, or plain text. Anything empty fails closed.
  */
-export function parseQwenReply(stdout: string, ...exactSecrets: string[]): string {
+function parseQwenReply(stdout: string, ...exactSecrets: string[]): string {
 	const text = stdout.trim();
 	if (!text) {
 		throw new Error("qwen review returned no completion text: empty reply");

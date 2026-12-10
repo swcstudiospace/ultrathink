@@ -46,7 +46,7 @@ export interface MuseFixAuthor {
 }
 
 /** Which fixer transport applied (or attempted) the round's fixes. */
-export type MuseFixer = "muse" | "omp" | "qwen";
+type MuseFixer = "muse" | "omp" | "qwen";
 
 export type MuseFixResult =
 	| { ok: true; headSha: string; committed: boolean; fixer?: MuseFixer }

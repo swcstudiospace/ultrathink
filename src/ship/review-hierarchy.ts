@@ -41,10 +41,10 @@ import { defaultRun } from "./run.ts";
 import { GREPTILE_MAX_SCORE, type ReviewResult, type Run, type ShipConfig } from "./types.ts";
 
 /** The chain, in replacement order: each leg runs only when every earlier leg failed or was skipped. */
-export const REVIEW_HIERARCHY_LEGS = ["muse", "qwen", "openrouter"] as const;
+const REVIEW_HIERARCHY_LEGS = ["muse", "qwen", "openrouter"] as const;
 
 /** Env switch for the CI driver's hierarchy default: anything but "off" (case-insensitive, trimmed) keeps it on. */
-export const REVIEW_HIERARCHY_ENV = "ULTRATHINK_REVIEW_HIERARCHY";
+const REVIEW_HIERARCHY_ENV = "ULTRATHINK_REVIEW_HIERARCHY";
 
 /** One bot in the chain. */
 export type HierarchyLeg = (typeof REVIEW_HIERARCHY_LEGS)[number];

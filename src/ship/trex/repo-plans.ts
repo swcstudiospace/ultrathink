@@ -53,7 +53,7 @@ export interface RepoPlanSeams {
 }
 
 /** The default plan location under a checkout: `.muse/repro-plan.json`. */
-export function repoPlanPath(cwd: string): string {
+function repoPlanPath(cwd: string): string {
 	return join(cwd, ".muse", "repro-plan.json");
 }
 

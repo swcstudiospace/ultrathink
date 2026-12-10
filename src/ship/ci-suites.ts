@@ -96,16 +96,16 @@ import type { SandboxHost } from "./trex/host.ts";
 import type { Run, ShipStageToggles } from "./types.ts";
 
 /** Default per-PR panel token ceiling recorded on the brief. */
-export const DEFAULT_PANEL_TOKEN_CEILING = 100_000;
+const DEFAULT_PANEL_TOKEN_CEILING = 100_000;
 
 /** One recorded suite state for the verdict comment. */
-export interface CiSuitesStageInfo {
+interface CiSuitesStageInfo {
 	status: "ran" | "skipped" | "failed";
 	detail: string;
 }
 
 /** A seam status that is neither a stage run nor a score (uplift/substrate). */
-export interface CiSuitesNote {
+interface CiSuitesNote {
 	status: string;
 	detail: string;
 }
@@ -135,7 +135,7 @@ export interface CiSuitesVerdictInfo {
 }
 
 /** Context handed to the uplift/substrate lane seams. */
-export interface CiSessionContext {
+interface CiSessionContext {
 	repo: string;
 	prNumber: number;
 	cwd: string;
@@ -190,7 +190,7 @@ export interface CiSuitesRoundInput {
 	confidence?: number;
 }
 
-export interface CiSuitesRoundOutcome {
+interface CiSuitesRoundOutcome {
 	verdictInfo: CiSuitesVerdictInfo;
 	panelStageRun: StageRun;
 	trexStageRun: StageRun;
@@ -319,7 +319,7 @@ function loadEnforcementInputs(
  * ember-only when the estimate exceeds it, so the cap is derived from
  * the remaining budget instead of silently degrading every run.
  */
-export function adversaryFindingsCap(perPrTokenCeiling: number): number {
+function adversaryFindingsCap(perPrTokenCeiling: number): number {
 	const others =
 		LENS_TOKEN_ESTIMATES.ember +
 		LENS_TOKEN_ESTIMATES.claude +
@@ -332,9 +332,9 @@ export function adversaryFindingsCap(perPrTokenCeiling: number): number {
 /**
  * Ember lens adapter that feeds a built KB pack through
  * `runEmberReview`'s `kb` input - the same call path as the stock
- * `emberAdapter`, with the pack attached. Exported for tests.
+ * `emberAdapter`, with the pack attached.
  */
-export function emberAdapterWithKb(
+function emberAdapterWithKb(
 	completer: MuseCompleter,
 	kb: EmberKbContext,
 	estimatedTokens = LENS_TOKEN_ESTIMATES.ember,

@@ -41,7 +41,7 @@ export interface OmpOpenRouterCompleterOptions {
 }
 
 /** Headless omp argv: print mode, JSON output, no session/tools, pinned model + thinking. */
-export function buildOmpArgs(prompt: string, model: string, thinking: string): string[] {
+function buildOmpArgs(prompt: string, model: string, thinking: string): string[] {
 	return [
 		"-p",
 		prompt,
@@ -84,7 +84,7 @@ function replyText(parsed: unknown): string | undefined {
  * `text`/`result`/`message`, or a JSONL stream whose last such value wins.
  * Anything else (including empty output) fails closed.
  */
-export function parseOmpReply(stdout: string, ...exactSecrets: string[]): string {
+function parseOmpReply(stdout: string, ...exactSecrets: string[]): string {
 	const text = stdout.trim();
 	if (!text) {
 		throw new Error("omp openrouter review returned no completion text: empty reply");

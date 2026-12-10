@@ -21,16 +21,16 @@
 import { redactSecrets } from "../redact.ts";
 
 /** Env var naming the Substrate base URL (`POST <url>/events`). Absent means: never contacted. */
-export const SUBSTRATE_URL_ENV = "SUBSTRATE_URL";
+const SUBSTRATE_URL_ENV = "SUBSTRATE_URL";
 
 /** Env var naming the optional Substrate bearer token. Sent only as a header; redacted from errors. */
-export const SUBSTRATE_TOKEN_ENV = "SUBSTRATE_TOKEN";
+const SUBSTRATE_TOKEN_ENV = "SUBSTRATE_TOKEN";
 
 /** Per-request budget for a registration/expiry post. */
-export const CI_SUBSTRATE_TIMEOUT_MS = 5_000;
+const CI_SUBSTRATE_TIMEOUT_MS = 5_000;
 
 /** The minimal fetch response shape this module reads: status plus an optional cancellable body. */
-export interface CiSubstrateFetchResponse {
+interface CiSubstrateFetchResponse {
 	ok: boolean;
 	status: number;
 	body?: { cancel(): Promise<unknown> } | null;
