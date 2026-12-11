@@ -81,6 +81,7 @@ import {
 	GRAPH_SYSTEM_PROMPT,
 	TOT_BRANCH_SYSTEM_PROMPT,
 	TOT_SELECTOR_SYSTEM_PROMPT,
+	TOT_WAVE_SELECTOR_SYSTEM_PROMPT,
 } from "../think/prompts.ts";
 import { UPLIFT_SYSTEM_PROMPT } from "../uplift/prompt.ts";
 
@@ -193,6 +194,16 @@ function hostModel(stepsPerNode = 8) {
 		}
 		if (system === TOT_SELECTOR_SYSTEM_PROMPT)
 			return "<selection><selected>1</selected><reason>fake</reason></selection>";
+		if (system === TOT_WAVE_SELECTOR_SYSTEM_PROMPT) {
+			// One verdict per node named in the wave payload (SHAPE §5.2).
+			const ids = [...user.matchAll(/<node_to_select id="([^"]+)"/g)].map((m) => m[1]);
+			const verdicts = ids
+				.map(
+					(id) => `<selection node="${id}"><selected>1</selected><reason>fake</reason></selection>`,
+				)
+				.join("");
+			return `<selections>${verdicts}</selections>`;
+		}
 		if (stageOf(system) === "clarify") return CLARIFY;
 		throw new Error(`unexpected request: ${system.slice(0, 40)}`);
 	};
@@ -273,6 +284,7 @@ describe("grok-bot journal driver", () => {
 			{ stage: "tot", nodeId: "n1" },
 			{ stage: "tot", nodeId: "n1" },
 			{ stage: "tot", nodeId: "n1" },
+			{ stage: "tot", nodeId: "n1" },
 		]);
 		expect(passes[3]).toEqual([{ stage: "tot-select", nodeId: "n1" }]);
 		// The journal engine owns the flight limiter, so a level's whole branch fan-out reaches the journal within
@@ -288,10 +300,13 @@ describe("grok-bot journal driver", () => {
 			"n3",
 			"n3",
 			"n3",
+			"n3",
+			"n3",
 		]);
 		expect(passes[4]?.every((p) => p.stage === "tot")).toBe(true);
-		expect(passes[5]?.map((p) => p.nodeId).sort()).toEqual(["n2", "n3"]);
-		expect(passes[5]?.every((p) => p.stage === "tot-select")).toBe(true);
+		// Wave-bundled selection (SHAPE §5.2): the whole wave's selection is ONE
+		// tot-select key, not one per node, so it carries no single nodeId.
+		expect(passes[5]).toEqual([{ stage: "tot-select", nodeId: undefined }]);
 		expect(result.check?.nodes).toBe(6);
 		expect(result.check?.totalSteps).toBe(48);
 		expect(result.check?.belowBand).toBe(false);
@@ -524,10 +539,13 @@ describe("grok-bot validators", () => {
 		).toMatch(/OUT_OF_SCOPE/);
 		expect(validateUplift("plain prose", PROMPT).ok).toBe(false);
 	});
-	test("graph needs 6-8 nodes, understand first, synthesize last and a critique", () => {
+	test("graph needs 5-8 nodes, understand first, synthesize last and a critique", () => {
 		expect(validateGraph(GRAPH, PROMPT).ok).toBe(true);
+		const five = JSON.parse(GRAPH);
+		five.nodes.splice(2, 1);
+		expect(validateGraph(JSON.stringify(five), PROMPT).ok).toBe(true);
 		const four = JSON.parse(GRAPH);
-		four.nodes.splice(2, 1);
+		four.nodes.splice(2, 2);
 		expect(validateGraph(JSON.stringify(four), PROMPT).ok).toBe(false);
 		const noCritique = JSON.parse(GRAPH);
 		noCritique.nodes[3].kind = "compare";
@@ -592,7 +610,8 @@ describe("grok-bot validators", () => {
 			validateBranchSelection("<selection><selected>1</selected><reason>fake</reason></selection>"),
 		).toMatchObject({ ok: true, errors: [], info: { selected: 1 } });
 		expect(validateBranchSelection("<selection><selected>5</selected></selection>").ok).toBe(true);
-		expect(validateBranchSelection("<selection><selected>6</selected></selection>").ok).toBe(false);
+		expect(validateBranchSelection("<selection><selected>8</selected></selection>").ok).toBe(true); // branch ceiling is now 8 (SHAPE §4)
+		expect(validateBranchSelection("<selection><selected>9</selected></selection>").ok).toBe(false);
 		expect(validateBranchSelection("<selection><selected>0</selected></selection>").ok).toBe(false);
 		expect(validateBranchSelection("branch one, trust me").ok).toBe(false);
 	});

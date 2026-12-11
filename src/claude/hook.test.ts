@@ -72,7 +72,7 @@ import { defaultRecallSettings, type RecallSettings } from "../recall/config.ts"
 import { FlightThrottle } from "../resilience/throttle.ts";
 import { runThink, type RunThinkOptions } from "../think/pipeline.ts";
 import { instantThink } from "../think/test.helpers.ts";
-import { TOT_BRANCHES, type ThoughtGraph } from "../think/types.ts";
+import type { ThoughtGraph } from "../think/types.ts";
 import { TOT_BRANCH_SYSTEM_PROMPT, TOT_SELECTOR_SYSTEM_PROMPT } from "../think/prompts.ts";
 
 function tempStateDir(): { dir: string; cleanup: () => void } {
@@ -3768,13 +3768,12 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 				() => ({ config }),
 				(phase) => phase === at,
 			);
-			// smartComplete's graph is graphJson(6); every node fills with TOT_BRANCHES branch calls plus one
-			// selector call, each recorded as a "fill".
-			const nodeCount = 6;
+			// smartComplete's graph is graphJson(6); every node fills with its allocated branch calls
+			// (SHAPE §4: 6/7/7/7/7/6 by kind = 40) plus one selector call, each recorded as a "fill".
 			const phases: Phase[] = [
 				"uplift",
 				"graph",
-				...Array.from({ length: nodeCount * (TOT_BRANCHES + 1) }, () => "fill" as const),
+				...Array.from({ length: 46 }, () => "fill" as const),
 				"clarify",
 			];
 			// A fill abort lands in the first node's tree, whose branches all start and abort together: the run
@@ -3782,7 +3781,7 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 			// stops at its first (for clarify, its only) call.
 			const expected: Phase[] =
 				at === "fill"
-					? ["uplift", "graph", ...Array.from({ length: TOT_BRANCHES }, () => "fill" as const)]
+					? ["uplift", "graph", ...Array.from({ length: 6 }, () => "fill" as const)]
 					: phases.slice(0, phases.indexOf(at) + 1);
 			expect(run.phases).toEqual(expected);
 			expect(run).toMatchObject({ name: "AbortError", aborted: false, tracked: 0, written: false });
@@ -3942,12 +3941,7 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 				expect(siblingSignal?.aborted).toBe(true);
 				// All of n1's branch calls started, then the sibling's first branch; no selector for either
 				// tree and no queued fill (n3 on) ever did.
-				expect(calls).toEqual([
-					"uplift",
-					"graph",
-					...Array.from({ length: TOT_BRANCHES }, () => "n1"),
-					"n2",
-				]);
+				expect(calls).toEqual(["uplift", "graph", ...Array.from({ length: 6 }, () => "n1"), "n2"]);
 				expect(events.some((event) => event.type === "node" && event.phase === "done")).toBe(false);
 				expect(events.at(-1)).toEqual(ENDED);
 				expect(tracked).toBe(0);
@@ -4689,7 +4683,7 @@ describe("honest degradation (98-04)", () => {
 		}
 	});
 
-	test("the think stage gets the configured retries, repair, and one per-flight throttle capped at five", async () => {
+	test("the think stage gets the configured retries, repair, and one per-flight throttle capped at eight", async () => {
 		const config = trackedConfig();
 		config.claude.concurrency = 8;
 		config.think.fillRetries = 4;
@@ -4708,7 +4702,7 @@ describe("honest degradation (98-04)", () => {
 			expect(seen?.fillRetries).toBe(4);
 			expect(seen?.repair).toBe(false);
 			expect(seen?.throttle).toBeInstanceOf(FlightThrottle);
-			expect(seen?.throttle?.limit).toBe(5);
+			expect(seen?.throttle?.limit).toBe(8); // cap = per-node branch fan-out ceiling (SHAPE §4)
 		} finally {
 			cleanup();
 		}

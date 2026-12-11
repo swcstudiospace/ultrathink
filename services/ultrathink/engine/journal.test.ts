@@ -13,6 +13,7 @@ import {
 	GRAPH_SYSTEM_PROMPT,
 	TOT_BRANCH_SYSTEM_PROMPT,
 	TOT_SELECTOR_SYSTEM_PROMPT,
+	TOT_WAVE_SELECTOR_SYSTEM_PROMPT,
 } from "../../../src/think/prompts.ts";
 import { UPLIFT_SYSTEM_PROMPT } from "../../../src/uplift/prompt.ts";
 import { runWithRequestContext } from "../obs/context.ts";
@@ -121,6 +122,16 @@ function hostModel(stepsPerNode = 8) {
 		}
 		if (system === TOT_SELECTOR_SYSTEM_PROMPT)
 			return "<selection><selected>1</selected><reason>fake</reason></selection>";
+		if (system === TOT_WAVE_SELECTOR_SYSTEM_PROMPT) {
+			// One verdict per node named in the wave payload (SHAPE §5.2).
+			const ids = [...user.matchAll(/<node_to_select id="([^"]+)"/g)].map((m) => m[1]);
+			const verdicts = ids
+				.map(
+					(id) => `<selection node="${id}"><selected>1</selected><reason>fake</reason></selection>`,
+				)
+				.join("");
+			return `<selections>${verdicts}</selections>`;
+		}
 		if (stageOf(system) === "clarify") return CLARIFY;
 		throw new Error(`unexpected request: ${system.slice(0, 40)}`);
 	};

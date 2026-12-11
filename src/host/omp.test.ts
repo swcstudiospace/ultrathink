@@ -1904,7 +1904,7 @@ describe("native binding (D-01, D-02, §7)", () => {
 			expect(hinted.calls).toHaveLength(3);
 		});
 
-		test("one limiter per flight is capped at 5, exposed on the deps, shared by every fill and halved by a transient failure", async () => {
+		test("one limiter per flight is capped at 8, exposed on the deps, shared by every fill and halved by a transient failure", async () => {
 			const deps: NativeEngineDeps = { maxConcurrency: 10 };
 			let calls = 0;
 			const { engine } = await run(
@@ -1912,11 +1912,11 @@ describe("native binding (D-01, D-02, §7)", () => {
 					++calls === 1 ? failing({ errorStatus: 429 }) : reply([{ type: "text", text: "PLAN" }]),
 				deps,
 			);
-			expect(deps.throttle?.limit).toBe(5);
+			expect(deps.throttle?.limit).toBe(8); // the cap is the per-node branch fan-out ceiling (SHAPE §4)
 			// The selected engine carries the same limiter, so the planner's think stage reuses it (G-11).
 			expect(engine.throttle).toBe(deps.throttle);
 			expect(await engine.complete("s", "u")).toBe("PLAN");
-			expect(deps.throttle?.limit).toBe(2);
+			expect(deps.throttle?.limit).toBe(4); // halved from the cap of 8
 		});
 
 		test("concurrent fills never exceed the flight's limit", async () => {
@@ -2080,7 +2080,7 @@ describe("native planner end to end (D-01, D-02)", () => {
 			"uplift",
 			"graph",
 			// 6 nodes x (5 branches + 1 selection)
-			...Array.from({ length: 36 }, () => "fill"),
+			...Array.from({ length: 46 }, () => "fill"),
 			"clarify",
 		]);
 		expect(rec.calls.every((call) => call.model === live && call.options?.sessionId === "s1")).toBe(
@@ -2148,7 +2148,7 @@ describe("native planner end to end (D-01, D-02)", () => {
 				"uplift",
 				"graph",
 				// 6 nodes x (5 branches + 1 selection)
-				...Array.from({ length: 36 }, () => "fill"),
+				...Array.from({ length: 46 }, () => "fill"),
 				"clarify",
 			]);
 			expect(reads).toBe(capability ? 1 : 0);
