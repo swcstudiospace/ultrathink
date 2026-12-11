@@ -26,8 +26,8 @@ export const SWARM_VARIANTS: Record<BootLeg, SwarmVariant> = {
 		mode: "soft-steering-equivalent",
 		build: () =>
 			[
-				"<boot_swarm variant=\"omp-soft-steering@1.0.0\" mode=\"soft-steering-equivalent\">",
-				"Route this work through decomposition before reviewing: call the native `task` tool exactly once, in a single batch, with one task whose agent is \"a01-orchestrator\".",
+				'<boot_swarm variant="omp-soft-steering@1.0.0" mode="soft-steering-equivalent">',
+				'Route this work through decomposition before reviewing: call the native `task` tool exactly once, in a single batch, with one task whose agent is "a01-orchestrator".',
 				"The orchestrator then dispatches the named sub-agents by slug in parallel waves with bounded concurrency. Do not call `task` more than once at this level.",
 				"This is soft steering equivalent to the Swarm Omp before_agent_start hook: it asks the model to dispatch; it is not a workpool connection and no spawn happens in the prompt itself.",
 				"</boot_swarm>",
@@ -39,11 +39,11 @@ export const SWARM_VARIANTS: Record<BootLeg, SwarmVariant> = {
 		mode: "native-subagent-instruction",
 		build: () =>
 			[
-				"<boot_swarm variant=\"claude-native-subagent@1.0.0\" mode=\"native-subagent-instruction\">",
+				'<boot_swarm variant="claude-native-subagent@1.0.0" mode="native-subagent-instruction">',
 				"Before reviewing, use Muse's native subagent / Task mechanism to decompose this review into named sub-tasks, one Task per sub-task:",
-				"- sub-task \"diff-survey\": enumerate the changed files and their risk surface.",
-				"- sub-task \"finding-hunt\": examine the diff for correctness and security findings.",
-				"- sub-task \"verdict-synthesis\": combine the sub-task results into the single review verdict.",
+				'- sub-task "diff-survey": enumerate the changed files and their risk surface.',
+				'- sub-task "finding-hunt": examine the diff for correctness and security findings.',
+				'- sub-task "verdict-synthesis": combine the sub-task results into the single review verdict.',
 				"Run independent sub-tasks in parallel where the Task mechanism allows it, then synthesise their results yourself.",
 				"</boot_swarm>",
 			].join("\n"),
@@ -56,7 +56,7 @@ export const SWARM_VARIANTS: Record<BootLeg, SwarmVariant> = {
 			"Qwen Code in plan approval mode has no subagent/task dispatch surface the driver can invoke; this variant is prompt structuring only, executed sequentially by the one model.",
 		build: () =>
 			[
-				"<boot_swarm variant=\"qwen-prompt-decomposition@1.0.0\" mode=\"prompt-decomposition-equivalent\">",
+				'<boot_swarm variant="qwen-prompt-decomposition@1.0.0" mode="prompt-decomposition-equivalent">',
 				"Plan-mode decomposition: work through the following sub-tasks sequentially, in order, completing each before starting the next, then produce the single review verdict.",
 				"Sub-task 1: diff-survey - enumerate the changed files and their risk surface.",
 				"Sub-task 2: finding-hunt - examine the diff for correctness and security findings.",

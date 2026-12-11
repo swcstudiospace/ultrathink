@@ -12,7 +12,10 @@ const SNAPSHOT_PATH = join(FIXTURES, "substrate-snapshot.json");
 const NOW = () => Date.parse("2026-12-11T01:00:00.000Z");
 
 function fixtureConfig(): Record<string, unknown> {
-	const raw = JSON.parse(readFileSync(join(FIXTURES, "boot-config.json"), "utf8")) as Record<string, unknown>;
+	const raw = JSON.parse(readFileSync(join(FIXTURES, "boot-config.json"), "utf8")) as Record<
+		string,
+		unknown
+	>;
 	const tools = raw.tools as Record<string, Record<string, unknown>>;
 	tools.substrate!.snapshotPath = SNAPSHOT_PATH;
 	return raw;
@@ -45,12 +48,12 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 	});
 	test("unknown transport aborts", () => {
 		const cfg = fixtureConfig();
-		((cfg.legs as Record<string, Record<string, unknown>>).muse!).transport = "carrier-pigeon";
+		(cfg.legs as Record<string, Record<string, unknown>>).muse!.transport = "carrier-pigeon";
 		expect(() => resolveBootConfig(cfg)).toThrow(/legs\.muse\.transport/);
 	});
 	test("missing spawnChannel aborts (zero defaults)", () => {
 		const cfg = fixtureConfig();
-		delete ((cfg.legs as Record<string, Record<string, unknown>>).qwen!).spawnChannel;
+		delete (cfg.legs as Record<string, Record<string, unknown>>).qwen!.spawnChannel;
 		expect(() => resolveBootConfig(cfg)).toThrow(/legs\.qwen\.spawnChannel/);
 	});
 });
@@ -80,9 +83,24 @@ describe("swarm variants", () => {
 
 describe("offline assembly proof: all three legs", () => {
 	const legs = [
-		{ leg: "muse" as const, channel: "prompt-file", mode: "native-subagent-instruction", sig: "Task" },
-		{ leg: "qwen" as const, channel: "stdin", mode: "prompt-decomposition-equivalent", sig: "Sub-task 1" },
-		{ leg: "openrouter" as const, channel: "file-attachment", mode: "soft-steering-equivalent", sig: "a01-orchestrator" },
+		{
+			leg: "muse" as const,
+			channel: "prompt-file",
+			mode: "native-subagent-instruction",
+			sig: "Task",
+		},
+		{
+			leg: "qwen" as const,
+			channel: "stdin",
+			mode: "prompt-decomposition-equivalent",
+			sig: "Sub-task 1",
+		},
+		{
+			leg: "openrouter" as const,
+			channel: "file-attachment",
+			mode: "soft-steering-equivalent",
+			sig: "a01-orchestrator",
+		},
 	];
 	for (const { leg, channel, mode, sig } of legs) {
 		test(`${leg}: complete honestly-labelled manifest`, async () => {
@@ -116,7 +134,13 @@ describe("offline assembly proof: all three legs", () => {
 			expect(result.manifest.core.mode).toBe("off");
 			expect(result.manifest.spawnChannel).toBe(channel);
 			expect(result.manifest.stages.map((s) => s.name)).toEqual([
-				"resolve-config", "uplift", "swarm", "kb", "substrate", "core", "spawn",
+				"resolve-config",
+				"uplift",
+				"swarm",
+				"kb",
+				"substrate",
+				"core",
+				"spawn",
 			]);
 			expect(result.summary).toContain(`swarm.mode=${mode}`);
 			expect(result.summary).toContain("substrate.mode=snapshot");
@@ -125,8 +149,15 @@ describe("offline assembly proof: all three legs", () => {
 	}
 	test("kb index unavailable degrades loudly, never fabricates an extract", async () => {
 		const result = await runBootPipeline({
-			config: fixtureConfig(), leg: "muse", repo: "acme/widgets", prNumber: 42,
-			headSha: "abc", changedFiles: [], diff: "", now: NOW, kbPack: kbPackMissing as never,
+			config: fixtureConfig(),
+			leg: "muse",
+			repo: "acme/widgets",
+			prNumber: 42,
+			headSha: "abc",
+			changedFiles: [],
+			diff: "",
+			now: NOW,
+			kbPack: kbPackMissing as never,
 			spawn: async () => "ok",
 		});
 		expect(result.manifest.kb).toEqual({ mode: "index-unavailable", extractBytes: 0, sources: [] });
@@ -135,19 +166,34 @@ describe("offline assembly proof: all three legs", () => {
 	});
 	test("stale snapshot degrades loudly", async () => {
 		const result = await runBootPipeline({
-			config: fixtureConfig(), leg: "muse", repo: "acme/widgets", prNumber: 42,
-			headSha: "abc", changedFiles: [], diff: "", now: () => Date.parse("2027-01-01T00:00:00.000Z"),
-			kbPack: kbPackOk as never, spawn: async () => "ok",
+			config: fixtureConfig(),
+			leg: "muse",
+			repo: "acme/widgets",
+			prNumber: 42,
+			headSha: "abc",
+			changedFiles: [],
+			diff: "",
+			now: () => Date.parse("2027-01-01T00:00:00.000Z"),
+			kbPack: kbPackOk as never,
+			spawn: async () => "ok",
 		});
 		expect(result.manifest.substrate.mode).toBe("snapshot-unavailable");
 		expect(result.manifest.stages.find((s) => s.name === "substrate")?.detail).toContain("stale");
 	});
 	test("attachBootManifest is additive", () => {
-		const merged = attachBootManifest({ existing: 1 }, {
-			leg: "muse", configVersion: "1.0.0", stages: [], swarmVariant: "x",
-			kb: { mode: "off", extractBytes: 0, sources: [] }, substrate: { mode: "off" },
-			core: { mode: "off" }, spawnChannel: "prompt-file",
-		});
+		const merged = attachBootManifest(
+			{ existing: 1 },
+			{
+				leg: "muse",
+				configVersion: "1.0.0",
+				stages: [],
+				swarmVariant: "x",
+				kb: { mode: "off", extractBytes: 0, sources: [] },
+				substrate: { mode: "off" },
+				core: { mode: "off" },
+				spawnChannel: "prompt-file",
+			},
+		);
 		expect(merged.existing).toBe(1);
 		expect(merged.bootManifest.leg).toBe("muse");
 	});

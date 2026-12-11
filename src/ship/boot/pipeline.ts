@@ -16,12 +16,7 @@
 import { readFileSync } from "node:fs";
 import { buildKbPack, type KbPackDeps, type KbPackResult } from "../../review/kb-context.ts";
 import { buildCiUpliftPrefix } from "../ci-uplift.ts";
-import {
-	resolveBootConfig,
-	type BootConfig,
-	type BootLeg,
-	type BootToolConfig,
-} from "./config.ts";
+import { resolveBootConfig, type BootConfig, type BootLeg, type BootToolConfig } from "./config.ts";
 import { SWARM_VARIANTS } from "./variants.ts";
 
 export interface BootStageRecord {
@@ -122,16 +117,27 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 
 	// Stage 1: resolve config (fail-closed; resolveBootConfig throws naming the key).
 	const config: BootConfig = resolveBootConfig(input.config);
-	stages.push({ name: "resolve-config", mode: "fail-closed", status: "ok", detail: `configVersion ${config.configVersion}` });
+	stages.push({
+		name: "resolve-config",
+		mode: "fail-closed",
+		status: "ok",
+		detail: `configVersion ${config.configVersion}`,
+	});
 	const legConfig = config.legs[input.leg];
-	if (!legConfig.enabled) throw new BootStageError("resolve-config", `leg ${input.leg} is disabled in boot config`);
+	if (!legConfig.enabled)
+		throw new BootStageError("resolve-config", `leg ${input.leg} is disabled in boot config`);
 
 	const sections: string[] = [];
 
 	// Stage 2: uplift.
 	const upliftTool = config.tools.uplift;
 	if (!upliftTool.enabled || upliftTool.transport === "off") {
-		stages.push({ name: "uplift", mode: "off", status: "off", detail: "uplift disabled/off in boot config" });
+		stages.push({
+			name: "uplift",
+			mode: "off",
+			status: "off",
+			detail: "uplift disabled/off in boot config",
+		});
 	} else {
 		const prefix = buildCiUpliftPrefix({
 			repo: input.repo,
@@ -141,7 +147,12 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			...(input.goal ? { goal: input.goal } : {}),
 		});
 		sections.push(prefix);
-		stages.push({ name: "uplift", mode: "live", status: "ok", detail: "buildCiUpliftPrefix assembled" });
+		stages.push({
+			name: "uplift",
+			mode: "live",
+			status: "ok",
+			detail: "buildCiUpliftPrefix assembled",
+		});
 	}
 
 	// Stage 3: swarm variant.
@@ -149,7 +160,12 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	const variant = SWARM_VARIANTS[input.leg];
 	const swarmLabel = variant.mode;
 	if (!swarmTool.enabled || swarmTool.transport === "off") {
-		stages.push({ name: "swarm", mode: "off", status: "off", detail: "swarm disabled/off in boot config" });
+		stages.push({
+			name: "swarm",
+			mode: "off",
+			status: "off",
+			detail: "swarm disabled/off in boot config",
+		});
 	} else {
 		sections.push(variant.build());
 		stages.push({
@@ -165,7 +181,12 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	let kb: BootManifest["kb"] = { mode: "index-unavailable", extractBytes: 0, sources: [] };
 	if (!kbTool.enabled || kbTool.transport === "off") {
 		kb = { mode: "off", extractBytes: 0, sources: [] };
-		stages.push({ name: "kb", mode: "off", status: "off", detail: "kb disabled/off in boot config" });
+		stages.push({
+			name: "kb",
+			mode: "off",
+			status: "off",
+			detail: "kb disabled/off in boot config",
+		});
 	} else {
 		try {
 			const result = await (input.kbPack ?? buildKbPack)(input.diff, input.kbDeps ?? {});
@@ -178,9 +199,16 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				].join("\n");
 				sections.push(extract);
 				kb = { mode: "index-loaded", extractBytes: Buffer.byteLength(extract), sources };
-				stages.push({ name: "kb", mode: kb.mode, status: "ok", detail: `cited ${sources.length} source(s) from the unified index` });
+				stages.push({
+					name: "kb",
+					mode: kb.mode,
+					status: "ok",
+					detail: `cited ${sources.length} source(s) from the unified index`,
+				});
 			} else {
-				const reason = result.cause ? `${result.cause.code}: ${result.cause.detail}` : "no pack returned";
+				const reason = result.cause
+					? `${result.cause.code}: ${result.cause.detail}`
+					: "no pack returned";
 				kb = { mode: "index-unavailable", extractBytes: 0, sources: [] };
 				stageFailure(kbTool, "kb", `kb.mode=index-unavailable: ${reason}`, stages, kb.mode);
 			}
@@ -196,11 +224,22 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	let substrate: BootManifest["substrate"] = { mode: "off" };
 	if (!subTool.enabled || subTool.transport === "off") {
 		substrate = { mode: "off" };
-		stages.push({ name: "substrate", mode: "off", status: "off", detail: "substrate disabled/off in boot config" });
+		stages.push({
+			name: "substrate",
+			mode: "off",
+			status: "off",
+			detail: "substrate disabled/off in boot config",
+		});
 	} else if (subTool.transport === "live") {
 		// Hosted runners cannot reach Substrate (FORENSIC-W3 section 5); record honestly.
 		substrate = { mode: "live-unreachable" };
-		stageFailure(subTool, "substrate", "substrate.mode=live-unreachable: no Substrate route from a hosted runner (no Tailscale, secret not visible)", stages, substrate.mode);
+		stageFailure(
+			subTool,
+			"substrate",
+			"substrate.mode=live-unreachable: no Substrate route from a hosted runner (no Tailscale, secret not visible)",
+			stages,
+			substrate.mode,
+		);
 	} else {
 		// snapshot mode
 		try {
@@ -208,20 +247,37 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			const text = input.readSnapshot ? input.readSnapshot(path) : readFileSync(path, "utf8");
 			const snapshot = JSON.parse(text) as SnapshotShape;
 			if (snapshot.repo !== input.repo)
-				throw new Error(`snapshot repo ${String(snapshot.repo)} does not match reviewed repo ${input.repo}`);
-			const generatedAt = typeof snapshot.generatedAt === "string" ? Date.parse(snapshot.generatedAt) : Number.NaN;
-			if (Number.isNaN(generatedAt)) throw new Error("snapshot generatedAt is missing or unparseable");
+				throw new Error(
+					`snapshot repo ${String(snapshot.repo)} does not match reviewed repo ${input.repo}`,
+				);
+			const generatedAt =
+				typeof snapshot.generatedAt === "string" ? Date.parse(snapshot.generatedAt) : Number.NaN;
+			if (Number.isNaN(generatedAt))
+				throw new Error("snapshot generatedAt is missing or unparseable");
 			const ageSeconds = Math.max(0, Math.floor((now() - generatedAt) / 1000));
 			if (ageSeconds > subTool.maxAgeSeconds)
-				throw new Error(`snapshot is stale: age ${ageSeconds}s exceeds maxAgeSeconds ${subTool.maxAgeSeconds}`);
+				throw new Error(
+					`snapshot is stale: age ${ageSeconds}s exceeds maxAgeSeconds ${subTool.maxAgeSeconds}`,
+				);
 			const extract = `<boot_substrate_snapshot repo="${input.repo}" generatedAt="${String(snapshot.generatedAt)}" ageSeconds="${ageSeconds}">\n${JSON.stringify({ decisions: snapshot.decisions ?? [], conventions: snapshot.conventions ?? [], priorReviewOutcomes: snapshot.priorReviewOutcomes ?? [] })}\n</boot_substrate_snapshot>`;
 			sections.push(extract);
 			substrate = { mode: "snapshot", snapshotAgeSeconds: ageSeconds };
-			stages.push({ name: "substrate", mode: "snapshot", status: "ok", detail: `substrate.mode=snapshot generatedAt ${String(snapshot.generatedAt)} age ${ageSeconds}s` });
+			stages.push({
+				name: "substrate",
+				mode: "snapshot",
+				status: "ok",
+				detail: `substrate.mode=snapshot generatedAt ${String(snapshot.generatedAt)} age ${ageSeconds}s`,
+			});
 		} catch (error) {
 			const reason = error instanceof Error ? error.message : String(error);
 			substrate = { mode: "snapshot-unavailable" };
-			stageFailure(subTool, "substrate", `substrate.mode=snapshot-unavailable: ${reason}`, stages, substrate.mode);
+			stageFailure(
+				subTool,
+				"substrate",
+				`substrate.mode=snapshot-unavailable: ${reason}`,
+				stages,
+				substrate.mode,
+			);
 		}
 	}
 
@@ -230,10 +286,22 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	let core: BootManifest["core"] = { mode: "off" };
 	if (!coreTool.enabled || coreTool.transport === "off") {
 		core = { mode: "off" };
-		stages.push({ name: "core", mode: "off", status: "off", detail: "core.mode=off: prefix-infeasible-from-runner (Core dispatch needs Tailscale SSH to the VPS; the uplift prefix /gsd-poteto instruction text is retained as-is)" });
+		stages.push({
+			name: "core",
+			mode: "off",
+			status: "off",
+			detail:
+				"core.mode=off: prefix-infeasible-from-runner (Core dispatch needs Tailscale SSH to the VPS; the uplift prefix /gsd-poteto instruction text is retained as-is)",
+		});
 	} else {
 		core = { mode: "live-unreachable" };
-		stageFailure(coreTool, "core", "core.mode=live-unreachable: prefix-infeasible-from-runner", stages, core.mode);
+		stageFailure(
+			coreTool,
+			"core",
+			"core.mode=live-unreachable: prefix-infeasible-from-runner",
+			stages,
+			core.mode,
+		);
 	}
 
 	const prompt = sections.join("\n\n");
@@ -242,9 +310,19 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	let spawnOutput: string | undefined;
 	if (input.spawn) {
 		spawnOutput = await input.spawn(prompt, legConfig.spawnChannel);
-		stages.push({ name: "spawn", mode: legConfig.spawnChannel, status: "ok", detail: `spawned via ${legConfig.spawnChannel}` });
+		stages.push({
+			name: "spawn",
+			mode: legConfig.spawnChannel,
+			status: "ok",
+			detail: `spawned via ${legConfig.spawnChannel}`,
+		});
 	} else {
-		stages.push({ name: "spawn", mode: legConfig.spawnChannel, status: "skipped", detail: `no spawn seam supplied; channel would be ${legConfig.spawnChannel}` });
+		stages.push({
+			name: "spawn",
+			mode: legConfig.spawnChannel,
+			status: "skipped",
+			detail: `no spawn seam supplied; channel would be ${legConfig.spawnChannel}`,
+		});
 	}
 
 	const manifest: BootManifest = {
