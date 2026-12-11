@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mergeShip, tightenShip } from "../config/ship.ts";
@@ -10,7 +18,11 @@ import { buildMusePrompt } from "../muse/complete.ts";
 import { OPENROUTER_REVIEW_MODEL, isOpenRouterModelId } from "../muse/types.ts";
 import { DEFAULT_SHIP_CONFIG, REVIEWERS, type Run, type RunResult } from "../ship/types.ts";
 import { runControl } from "../uplift/commands.ts";
-import { OMP_OPENROUTER_DEFAULT_MODEL, createOmpOpenRouterCompleter } from "./omp-openrouter.ts";
+import {
+	OMP_FILE_INSTRUCTION,
+	OMP_OPENROUTER_DEFAULT_MODEL,
+	createOmpOpenRouterCompleter,
+} from "./omp-openrouter.ts";
 
 const KEY = "sk-or-v1-testkey";
 const MODEL = "meta/muse-ember-1.1:free";
@@ -30,8 +42,19 @@ function fakeRun(reply: RunResult): {
 const ok = (stdout: string): RunResult => ({ exitCode: 0, stdout, stderr: "" });
 
 describe("createOmpOpenRouterCompleter", () => {
-	test("pins openrouter/<model> and --thinking max in argv and parses {text}", async () => {
-		const { run, calls } = fakeRun(ok(JSON.stringify({ text: "omp-ok" })));
+	test("pins openrouter/<model> and --thinking max in argv, delivers the prompt as an @file (never argv), and parses {text}", async () => {
+		const calls: { argv: string[]; env: Record<string, string | undefined> }[] = [];
+		let payloadSeen: string | undefined;
+		let payloadMode = -1;
+		const run: Run = (argv, opts) => {
+			calls.push({ argv, env: opts?.env ?? {} });
+			const ref = argv.find((a) => a.startsWith("@"));
+			if (ref) {
+				payloadSeen = readFileSync(ref.slice(1), "utf8");
+				payloadMode = statSync(ref.slice(1)).mode & 0o777;
+			}
+			return ok(JSON.stringify({ text: "omp-ok" }));
+		};
 		const completer = createOmpOpenRouterCompleter({
 			model: MODEL,
 			env: { OPENROUTER_API_KEY: KEY },
@@ -40,10 +63,12 @@ describe("createOmpOpenRouterCompleter", () => {
 		expect(await completer("sys", "usr")).toBe("omp-ok");
 		expect(calls).toHaveLength(1);
 		const call = calls[0] as { argv: string[]; env: Record<string, string | undefined> };
+		const ref = call.argv.find((a) => a.startsWith("@")) as string;
 		expect(call.argv).toEqual([
 			"omp",
 			"-p",
-			buildMusePrompt("sys", "usr"),
+			OMP_FILE_INSTRUCTION,
+			ref,
 			"--mode",
 			"json",
 			"--no-session",
@@ -55,6 +80,12 @@ describe("createOmpOpenRouterCompleter", () => {
 			"--approval-mode",
 			"yolo",
 		]);
+		// E2BIG invariant: the payload is the @file's content; argv carries
+		// only the instruction and the path, and the file is gone afterwards.
+		expect(payloadSeen).toBe(buildMusePrompt("sys", "usr"));
+		expect(payloadMode).toBe(0o600);
+		expect(existsSync(ref.slice(1))).toBe(false);
+		for (const arg of call.argv) expect(arg.length).toBeLessThan(1024);
 		expect(call.env.OPENROUTER_API_KEY).toBe(KEY);
 		expect(call.env.ULTRATHINK_CHILD).toBe("1");
 	});
