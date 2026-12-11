@@ -29,6 +29,7 @@ import {
 	GRAPH_SYSTEM_PROMPT,
 	TOT_BRANCH_SYSTEM_PROMPT,
 	TOT_SELECTOR_SYSTEM_PROMPT,
+	TOT_WAVE_SELECTOR_SYSTEM_PROMPT,
 } from "../../../src/think/prompts.ts";
 import { instantThink } from "../../../src/think/test.helpers.ts";
 import { FALLBACK_GRAPH } from "../../../src/think/types.ts";
@@ -154,6 +155,16 @@ function scriptedModel(): (system: string, user: string) => string {
 		}
 		if (system === TOT_SELECTOR_SYSTEM_PROMPT)
 			return "<selection><selected>1</selected><reason>fake</reason></selection>";
+		if (system === TOT_WAVE_SELECTOR_SYSTEM_PROMPT) {
+			// One verdict per node named in the wave payload (SHAPE §5.2).
+			const ids = [...user.matchAll(/<node_to_select id="([^"]+)"/g)].map((m) => m[1]);
+			const verdicts = ids
+				.map(
+					(id) => `<selection node="${id}"><selected>1</selected><reason>fake</reason></selection>`,
+				)
+				.join("");
+			return `<selections>${verdicts}</selections>`;
+		}
 		if (stageOf(system) === "clarify") return CLARIFY;
 		throw new Error(`unexpected request: ${system.slice(0, 40)}`);
 	};

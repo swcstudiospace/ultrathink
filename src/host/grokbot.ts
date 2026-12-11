@@ -41,13 +41,14 @@ import {
 	GRAPH_SYSTEM_PROMPT,
 	TOT_BRANCH_SYSTEM_PROMPT,
 	TOT_SELECTOR_SYSTEM_PROMPT,
+	TOT_WAVE_SELECTOR_SYSTEM_PROMPT,
 } from "../think/prompts.ts";
 import {
+	MAX_BRANCHES,
 	MAX_NODES,
 	MAX_STEPS,
 	MIN_NODES,
 	MIN_STEPS,
-	TOT_BRANCHES,
 	type ThoughtNode,
 } from "../think/types.ts";
 import { nodeStepTitles, splitRationaleSteps } from "../track/plan.ts";
@@ -174,6 +175,7 @@ export function stageOf(system: string): Stage {
 	if (system === GRAPH_SYSTEM_PROMPT) return "graph";
 	if (system === TOT_BRANCH_SYSTEM_PROMPT) return "tot";
 	if (system === TOT_SELECTOR_SYSTEM_PROMPT) return "tot-select";
+	if (system === TOT_WAVE_SELECTOR_SYSTEM_PROMPT) return "tot-select";
 	if (system.startsWith(CLARIFY_SYSTEM_PROMPT.slice(0, 48))) return "clarify";
 	if (system === DISTILL_SYSTEM) return "distill";
 	return "other";
@@ -501,13 +503,31 @@ export function validateClarify(raw: string, maxQuestions = 4): Validation {
 	return { ok: errors.length === 0, errors, info: { questions: questions.length } };
 }
 
+/**
+ * Validates a wave-bundled selector reply (SHAPE S5.2): a <selections> wrapper holding at
+ * least one <selection node="..."> with a numeric <selected>. Per-node range checks happen
+ * in the pipeline, which knows each node's surviving branch count.
+ */
+function validateWaveSelection(raw: string): Validation {
+	const blocks = raw.match(/<selection\b[^>]*\bnode="[^"]+"[^>]*>[\s\S]*?<\/selection>/g) ?? [];
+	const usable = blocks.some((block) => /<selected>\s*\d+\s*<\/selected>/.test(block));
+	return raw.includes("<selections>") && usable
+		? { ok: true, errors: [], info: { selections: blocks.length } }
+		: {
+				ok: false,
+				errors: [
+					'answer must be <selections> with one <selection node="id"><selected>k</selected><reason>...</reason></selection> per node',
+				],
+			};
+}
+
 export function validateBranchSelection(raw: string): Validation {
-	const selected = parseBranchSelection(raw, TOT_BRANCHES);
+	const selected = parseBranchSelection(raw, MAX_BRANCHES);
 	return selected === undefined
 		? {
 				ok: false,
 				errors: [
-					`answer must be <selection><selected>k</selected><reason>…</reason></selection> with k between 1 and ${TOT_BRANCHES}`,
+					`answer must be <selection><selected>k</selected><reason>…</reason></selection> with k between 1 and ${MAX_BRANCHES}`,
 				],
 			}
 		: { ok: true, errors: [], info: { selected: selected + 1 } };
@@ -537,7 +557,9 @@ function validateAnswer(
 		case "tot":
 			return validateNodeFill(raw, request.nodeKind);
 		case "tot-select":
-			return validateBranchSelection(raw);
+			return request.system === TOT_WAVE_SELECTOR_SYSTEM_PROMPT
+				? validateWaveSelection(raw)
+				: validateBranchSelection(raw);
 		case "clarify":
 			return validateClarify(raw);
 		case "distill":
@@ -877,9 +899,9 @@ export async function runGrokbotPlan(input: GrokbotPlanInput): Promise<GrokbotPl
 					// itself, not provider flights. Declaring the limiter here stops the think stage building its
 					// 3-slot provider throttle, whose queue would debounce-abort queued branch requests before they
 					// reach the journal, splitting one dependency level's collection across passes. Pipeline fan-out
-					// stays bounded by fill concurrency x TOT_BRANCHES, and MAX_NODES x TOT_BRANCHES bounds any legal
+					// stays bounded by fill concurrency x MAX_BRANCHES, and MAX_NODES x MAX_BRANCHES bounds any legal
 					// graph's branch fan-out if a consumer ever acquires it.
-					throttle: new FlightThrottle({ max: MAX_NODES * TOT_BRANCHES }),
+					throttle: new FlightThrottle({ max: MAX_NODES * MAX_BRANCHES }),
 					resolution,
 				}),
 				createTracker: () => undefined,
