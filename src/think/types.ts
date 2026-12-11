@@ -17,7 +17,7 @@ export const MAX_STEPS = 8;
 
 /** Per-node ToT branch floor: every node gets at least this many branches (SHAPE §4.2). */
 export const MIN_BRANCHES = 5;
-/** Per-node ToT branch ceiling: no node gets more than this many branches (SHAPE §§3–4). */
+/** Per-node ToT branch ceiling: no node gets more than this many branches (SHAPE §§3-4). */
 export const MAX_BRANCHES = 8;
 
 /** Candidate branches generated per node before selection: the floor; the per-node count is allocated by kind (SHAPE §4). */
