@@ -4,11 +4,11 @@
  * Adaptive XML tag grammar validator (GRAMMAR.md §7, enhancements 4-5 of P-SPE-23).
  *
  * Runs on the CANONICAL SPEC RECORD (GRAMMAR §2): the single-rooted XML document produced by
- * the uplift stage, root intact — never on the rendered plan text, whose Specification section
- * is a root-stripped fragment (FORENSIC F6). Four checks — parse, skeleton, nesting,
- * duplicate-surface — with failures in the normative §7.5 format, plus exactly one mechanical
+ * the uplift stage, root intact - never on the rendered plan text, whose Specification section
+ * is a root-stripped fragment (FORENSIC F6). Four checks - parse, skeleton, nesting,
+ * duplicate-surface - with failures in the normative §7.5 format, plus exactly one mechanical
  * repair pass, `repairSpecOnce` (§7.6). This module extends the `checkUpliftXml()` seam in
- * xml.ts; it does not replace it — `checkUpliftXml` keeps its legacy contract for its existing
+ * xml.ts; it does not replace it - `checkUpliftXml` keeps its legacy contract for its existing
  * callers (host gates, fallback), and grammar validation is the stricter gate applied to
  * canonical records.
  *
@@ -101,7 +101,7 @@ function failure(
 		tag,
 		path,
 		detail,
-		line: `GRAMMAR/${check}/${code}: ${shown} at ${path} — ${detail}`,
+		line: `GRAMMAR/${check}/${code}: ${shown} at ${path} \u2014 ${detail}`,
 	};
 }
 
@@ -116,7 +116,7 @@ function warning(
 		tag,
 		path,
 		detail,
-		line: `GRAMMAR/warning/${code}: <${tag}> at ${path} — ${detail}`,
+		line: `GRAMMAR/warning/${code}: <${tag}> at ${path} \u2014 ${detail}`,
 	};
 }
 
@@ -307,7 +307,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 	const warnings: GrammarWarning[] = [];
 	if (!root) return { ok: false, failures, warnings, root: null };
 
-	// §7.5 warning: edition stamp (V7) — surfaced, not a hard failure (D-G6: session record only).
+	// §7.5 warning: edition stamp (V7) - surfaced, not a hard failure (D-G6: session record only).
 	if (root.attrs.grammar !== GRAMMAR_EDITION) {
 		warnings.push(
 			warning(
@@ -319,7 +319,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 		);
 	}
 
-	// Check 2 — skeleton (§7.2, D-G4: present-and-possibly-empty).
+	// Check 2 - skeleton (§7.2, D-G4: present-and-possibly-empty).
 	for (const alternatives of GRAMMAR_CORE_CHILDREN) {
 		if (!alternatives.some((name) => root.children.some((c) => c.name === name))) {
 			failures.push(
@@ -334,7 +334,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 		}
 	}
 
-	// Check 3 — nesting (§7.3) + Check 4 — duplicates (§7.4), one walk.
+	// Check 3 - nesting (§7.3) + Check 4 - duplicates (§7.4), one walk.
 	const allTags = new Set<string>();
 	walk(root, (node) => {
 		allTags.add(node.name);
@@ -476,8 +476,8 @@ function innerSlice(xml: string, node: SpecNode): string {
 /**
  * The one repair pass (GRAMMAR §7.6, normative). Mechanical and content-preserving only:
  * normalise singular doublets, merge exact duplicate siblings, re-nest an orphan spawn when
- * exactly one well-formed surface candidate exists. It never invents content — a
- * `missing_child` is never repairable — never renames a tag, and is a single pass: callers
+ * exactly one well-formed surface candidate exists. It never invents content - a
+ * `missing_child` is never repairable - never renames a tag, and is a single pass: callers
  * must not loop it. The repaired record is re-validated in full; a still-failing result is a
  * rejection carrying the failure list.
  */
@@ -606,7 +606,7 @@ export interface CanonicalSpecRecord {
 /**
  * Produce the canonical spec record (GRAMMAR §2): root intact, ORIGINAL code-owned via
  * ensureOriginal(), grammar edition stamped on the root (V7), digest computed over the final
- * bytes. Repo-side artefact production only — the driver-side write of the sibling file
+ * bytes. Repo-side artefact production only - the driver-side write of the sibling file
  * (connector bin/, owned by P-SPE-22) is deferred to the joint schema change (D-G5).
  */
 export function toCanonicalSpecRecord(
