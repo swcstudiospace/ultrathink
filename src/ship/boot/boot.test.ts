@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { BootConfigError, parseBootConfig, resolveBootConfig } from "./config.ts";
+import { attachBootManifest, runBootPipeline } from "./pipeline.ts";
+import { SWARM_VARIANTS } from "./variants.ts";
+
+const FIXTURES = join(import.meta.dir, "fixtures");
+const SNAPSHOT_PATH = join(FIXTURES, "substrate-snapshot.json");
+const NOW = () => Date.parse("2026-12-11T01:00:00.000Z");
+
+function fixtureConfig(): Record<string, unknown> {
+	const raw = JSON.parse(readFileSync(join(FIXTURES, "boot-config.json"), "utf8")) as Record<string, unknown>;
+	const tools = raw.tools as Record<string, Record<string, unknown>>;
+	tools.substrate!.snapshotPath = SNAPSHOT_PATH;
+	return raw;
+}
+const kbPackOk = async () => ({
+	pack: { chunks: [{ path: "src/ship/muse-ci.ts", score: 0.9 }], buildSha: "abc123" },
+	truncated: 0,
+	cause: null,
+});
+const kbPackMissing = async () => ({
+	pack: null as never,
+	truncated: 0 as const,
+	cause: { code: "index_missing" as const, detail: "no unified-index build state" },
+});
+
+describe("boot config resolver (fail-closed, zero defaults)", () => {
+	test("accepts the fixture config", () => {
+		expect(parseBootConfig(JSON.stringify(fixtureConfig())).configVersion).toBe("1.0.0");
+	});
+	test("missing key aborts naming the key", () => {
+		const cfg = fixtureConfig();
+		delete (cfg.tools as Record<string, unknown>).kb;
+		expect(() => resolveBootConfig(cfg)).toThrow(/tools\.kb/);
+	});
+	test("unknown tool aborts naming it", () => {
+		const cfg = fixtureConfig();
+		(cfg.tools as Record<string, unknown>).trex = (cfg.tools as Record<string, unknown>).kb;
+		expect(() => resolveBootConfig(cfg)).toThrow(BootConfigError);
+		expect(() => resolveBootConfig(cfg)).toThrow(/trex/);
+	});
+	test("unknown transport aborts", () => {
+		const cfg = fixtureConfig();
+		((cfg.legs as Record<string, Record<string, unknown>>).muse!).transport = "carrier-pigeon";
+		expect(() => resolveBootConfig(cfg)).toThrow(/legs\.muse\.transport/);
+	});
+	test("missing spawnChannel aborts (zero defaults)", () => {
+		const cfg = fixtureConfig();
+		delete ((cfg.legs as Record<string, Record<string, unknown>>).qwen!).spawnChannel;
+		expect(() => resolveBootConfig(cfg)).toThrow(/legs\.qwen\.spawnChannel/);
+	});
+});
+
+describe("swarm variants", () => {
+	test("omp variant asks for one native task call to a01-orchestrator", () => {
+		const text = SWARM_VARIANTS.openrouter.build();
+		expect(text).toContain("task");
+		expect(text).toContain("a01-orchestrator");
+		expect(text).toContain("exactly once");
+		expect(SWARM_VARIANTS.openrouter.mode).toBe("soft-steering-equivalent");
+	});
+	test("Muse variant uses native subagent/Task decomposition", () => {
+		const text = SWARM_VARIANTS.muse.build();
+		expect(text).toContain("Task");
+		expect(text).toContain("sub-task");
+		expect(SWARM_VARIANTS.muse.mode).toBe("native-subagent-instruction");
+	});
+	test("qwen variant is sequential plan-mode decomposition with limitation", () => {
+		const text = SWARM_VARIANTS.qwen.build();
+		expect(text).toContain("Sub-task 1");
+		expect(text).toContain("sequentially");
+		expect(SWARM_VARIANTS.qwen.mode).toBe("prompt-decomposition-equivalent");
+		expect(SWARM_VARIANTS.qwen.limitation).toContain("no subagent");
+	});
+});
+
+describe("offline assembly proof: all three legs", () => {
+	const legs = [
+		{ leg: "muse" as const, channel: "prompt-file", mode: "native-subagent-instruction", sig: "Task" },
+		{ leg: "qwen" as const, channel: "stdin", mode: "prompt-decomposition-equivalent", sig: "Sub-task 1" },
+		{ leg: "openrouter" as const, channel: "file-attachment", mode: "soft-steering-equivalent", sig: "a01-orchestrator" },
+	];
+	for (const { leg, channel, mode, sig } of legs) {
+		test(`${leg}: complete honestly-labelled manifest`, async () => {
+			let spawnedChannel = "";
+			const result = await runBootPipeline({
+				config: fixtureConfig(),
+				leg,
+				repo: "acme/widgets",
+				prNumber: 42,
+				headSha: "0123456789abcdef0123456789abcdef01234567",
+				changedFiles: ["src/ship/muse-ci.ts"],
+				diff: "diff --git a/src/ship/muse-ci.ts b/src/ship/muse-ci.ts",
+				now: NOW,
+				kbPack: kbPackOk as never,
+				spawn: async (_prompt, ch) => {
+					spawnedChannel = ch;
+					return "ok";
+				},
+			});
+			expect(spawnedChannel).toBe(channel);
+			expect(result.prompt).toContain("<ci_uplift>");
+			expect(result.prompt).toContain(sig);
+			expect(result.prompt).toContain("src/ship/muse-ci.ts");
+			expect(result.manifest.leg).toBe(leg);
+			expect(result.manifest.configVersion).toBe("1.0.0");
+			expect(result.manifest.swarmVariant).toBe(mode);
+			expect(result.manifest.kb.mode).toBe("index-loaded");
+			expect(result.manifest.kb.sources).toEqual(["src/ship/muse-ci.ts"]);
+			expect(result.manifest.kb.extractBytes).toBeGreaterThan(0);
+			expect(result.manifest.substrate).toEqual({ mode: "snapshot", snapshotAgeSeconds: 3600 });
+			expect(result.manifest.core.mode).toBe("off");
+			expect(result.manifest.spawnChannel).toBe(channel);
+			expect(result.manifest.stages.map((s) => s.name)).toEqual([
+				"resolve-config", "uplift", "swarm", "kb", "substrate", "core", "spawn",
+			]);
+			expect(result.summary).toContain(`swarm.mode=${mode}`);
+			expect(result.summary).toContain("substrate.mode=snapshot");
+			expect(result.artefact.bootManifest).toBe(result.manifest);
+		});
+	}
+	test("kb index unavailable degrades loudly, never fabricates an extract", async () => {
+		const result = await runBootPipeline({
+			config: fixtureConfig(), leg: "muse", repo: "acme/widgets", prNumber: 42,
+			headSha: "abc", changedFiles: [], diff: "", now: NOW, kbPack: kbPackMissing as never,
+			spawn: async () => "ok",
+		});
+		expect(result.manifest.kb).toEqual({ mode: "index-unavailable", extractBytes: 0, sources: [] });
+		expect(result.prompt).not.toContain("<boot_kb");
+		expect(result.manifest.stages.find((s) => s.name === "kb")?.status).toBe("degraded");
+	});
+	test("stale snapshot degrades loudly", async () => {
+		const result = await runBootPipeline({
+			config: fixtureConfig(), leg: "muse", repo: "acme/widgets", prNumber: 42,
+			headSha: "abc", changedFiles: [], diff: "", now: () => Date.parse("2027-01-01T00:00:00.000Z"),
+			kbPack: kbPackOk as never, spawn: async () => "ok",
+		});
+		expect(result.manifest.substrate.mode).toBe("snapshot-unavailable");
+		expect(result.manifest.stages.find((s) => s.name === "substrate")?.detail).toContain("stale");
+	});
+	test("attachBootManifest is additive", () => {
+		const merged = attachBootManifest({ existing: 1 }, {
+			leg: "muse", configVersion: "1.0.0", stages: [], swarmVariant: "x",
+			kb: { mode: "off", extractBytes: 0, sources: [] }, substrate: { mode: "off" },
+			core: { mode: "off" }, spawnChannel: "prompt-file",
+		});
+		expect(merged.existing).toBe(1);
+		expect(merged.bootManifest.leg).toBe("muse");
+	});
+});
