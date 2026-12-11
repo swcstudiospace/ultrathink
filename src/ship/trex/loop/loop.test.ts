@@ -39,7 +39,10 @@ function runResult(partial: Partial<SandboxedRunResult>): SandboxedRunResult {
 }
 
 /** A runner that replays scripted results in order (last one repeats). */
-function scriptedRunner(results: SandboxedRunResult[]): { runner: TrexCommandRunner; calls: () => number } {
+function scriptedRunner(results: SandboxedRunResult[]): {
+	runner: TrexCommandRunner;
+	calls: () => number;
+} {
 	let calls = 0;
 	return {
 		runner: async () => {

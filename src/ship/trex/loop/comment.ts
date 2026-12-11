@@ -80,7 +80,9 @@ export function buildTrexCommentBody(input: TrexCommentInput): string {
 		`Outcome: **${escapeInlineCode(input.outcome)}** · advisory: TREX findings inform; they do not block merges.`,
 	];
 	if (input.labels && input.labels.length > 0) {
-		header.push(`Labels: ${input.labels.map((label) => `\`${escapeInlineCode(label)}\``).join(", ")}`);
+		header.push(
+			`Labels: ${input.labels.map((label) => `\`${escapeInlineCode(label)}\``).join(", ")}`,
+		);
 	}
 	if (input.traces.length === 0) return header.join("\n");
 	return [...header, "", ...input.traces.map(renderTrace)].join("\n\n");
