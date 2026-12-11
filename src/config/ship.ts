@@ -135,6 +135,9 @@ export function tightenShip(
 	}
 	return {
 		...base,
+		// User-only, named explicitly (not just via the spread): a project
+		// layer must never demote the gate to shadow mode.
+		driverScoreGate: base.driverScoreGate,
 		enabled: ship.enabled === false ? false : base.enabled,
 		autoMerge: ship.autoMerge === false ? false : base.autoMerge,
 		deleteBranch: ship.deleteBranch === false ? false : base.deleteBranch,

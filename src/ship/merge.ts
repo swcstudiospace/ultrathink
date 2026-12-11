@@ -61,6 +61,9 @@ export function gatingScore(
 	review: Pick<ReviewResult, "score" | "driverScore">,
 	env: Record<string, string | undefined> = process.env,
 ): number | null {
+	// Fail closed on a missing self-assessed score, as the gate always has:
+	// a driver score never substitutes for a review that produced no score.
+	if (review.score === null) return null;
 	if (driverScoreGateMode(config, env) === "gate" && review.driverScore !== undefined) {
 		return review.driverScore.score;
 	}

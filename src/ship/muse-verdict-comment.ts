@@ -135,7 +135,7 @@ function securityStagesLine(stages: readonly StageRun[], ledger?: FindingLedger)
 }
 
 /** The driver-score line: the driver-computed score and the counts it came from, caps disclosed. Since the Wave 2 flip this score gates merging by default; in shadow mode (MUSE_DRIVER_SCORE_SHADOW=on) the incumbent score decides instead. */
-function driverScoreLine(driverScore: DriverScore): string {
+function driverScoreLine(driverScore: DriverScore, mode: "gate" | "shadow" = "gate"): string {
 	const counts = [
 		`${driverScore.openBlockers} blocker`,
 		`${driverScore.openMajors} major`,
@@ -143,7 +143,11 @@ function driverScoreLine(driverScore: DriverScore): string {
 		`${driverScore.openNits} nit`,
 	].join(", ");
 	const caps = driverScore.caps.length > 0 ? ` Caps applied: ${driverScore.caps.join("; ")}.` : "";
-	return `**Driver score (rubric ${driverScore.rubricVersion}):** ${driverScore.score}/${GREPTILE_MAX_SCORE} - computed from open findings (${counts}).${caps} This score decides merging (driver-score gate on; in shadow mode the incumbent score above decides).`;
+	const decides =
+		mode === "shadow"
+			? "Shadow mode: the incumbent score above decides merging; this score is recorded only."
+			: "This score decides merging (driver-score gate on).";
+	return `**Driver score (rubric ${driverScore.rubricVersion}):** ${driverScore.score}/${GREPTILE_MAX_SCORE} - computed from open findings (${counts}).${caps} ${decides}`;
 }
 
 /**
@@ -232,6 +236,8 @@ export function buildVerdictComment(input: {
 	ledger?: FindingLedger;
 	/** The driver-computed score for the final state, when one was computed. */
 	driverScore?: DriverScore;
+	/** Driver-score gate mode for this run (Wave 2, SPE-47511); defaults to "gate". */
+	driverScoreGate?: "gate" | "shadow";
 	/**
 	 * KB context record for this run (Greptile-Parity Phase 3): the parts a
 	 * context pack was requested for, and the pack header read back from
@@ -282,7 +288,8 @@ export function buildVerdictComment(input: {
 			`**Findings:** ${addressedCount} addressed, ${outstandingCount} outstanding`,
 		].join(" · "),
 	];
-	if (input.driverScore) lines.push("", driverScoreLine(input.driverScore));
+	if (input.driverScore)
+		lines.push("", driverScoreLine(input.driverScore, input.driverScoreGate ?? "gate"));
 	if (input.stages && input.stages.length > 0)
 		lines.push("", securityStagesLine(input.stages, ledger));
 	if (input.kb) lines.push("", kbContextLine(input.kb));

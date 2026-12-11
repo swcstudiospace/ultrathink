@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
+import { tightenShip } from "../config/ship.ts";
 import type { DriverScore } from "./findings.ts";
 import {
 	DRIVER_SCORE_SHADOW_ENV,
@@ -103,6 +104,23 @@ describe("driver-score gate (Wave 2 flip, SPE-47511)", () => {
 		expect(reviewPasses(gateConfig, result)).toBe(false);
 		expect(reviewPasses(shadowConfig, result)).toBe(false);
 		expect(reviewPasses(gateConfig, review({ score: 5 }))).toBe(true);
+	});
+
+	test("a null self-assessed score fails closed even with a driver 5/5", () => {
+		const result = review({ score: null, driverScore: driverScore(5) });
+		expect(gatingScore(gateConfig, result, NO_ENV)).toBeNull();
+		expect(reviewPasses(gateConfig, result)).toBe(false);
+		expect(mergeGate({ config: gateConfig, status, latest: result })).toEqual({
+			ok: false,
+			reason: "review has no score",
+		});
+	});
+
+	test("a project config layer cannot demote the gate to shadow (tightenShip)", () => {
+		const tightened = tightenShip({ driverScoreGate: "shadow" }, gateConfig);
+		expect(tightened.driverScoreGate).toBe("gate");
+		const shadowBase: ShipConfig = { ...DEFAULT_SHIP_CONFIG, driverScoreGate: "shadow" };
+		expect(tightenShip({ driverScoreGate: "gate" }, shadowBase).driverScoreGate).toBe("shadow");
 	});
 
 	test("requireNoComments still applies when the driver score gates", () => {

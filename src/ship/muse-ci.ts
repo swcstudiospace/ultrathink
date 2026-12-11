@@ -43,7 +43,7 @@ import {
 	type KbContextRequest,
 	type KbPackHeader,
 } from "./kb-context.ts";
-import { gateScoreLogLine, mergeGate, reviewPasses } from "./merge.ts";
+import { driverScoreGateMode, gateScoreLogLine, mergeGate, reviewPasses } from "./merge.ts";
 import {
 	botRun,
 	mintMuseBotToken,
@@ -761,6 +761,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					...(stopNote ? { stopNote } : {}),
 					ledger,
 					...(driverScore ? { driverScore } : {}),
+					driverScoreGate: driverScoreGateMode(config),
 					...(lastStageRuns.length > 0 ? { stages: lastStageRuns } : {}),
 					...(lastCiSuitesInfo ? { ciSuites: lastCiSuitesInfo } : {}),
 					kb: {
