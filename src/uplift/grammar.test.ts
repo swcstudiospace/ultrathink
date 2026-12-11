@@ -3,7 +3,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
+	GRAMMAR_CORE_CHILDREN,
 	GRAMMAR_EDITION,
+	MAX_DEPTH,
+	canonicalSpecPath,
 	parseSpec,
 	repairSpecOnce,
 	specDigest,
@@ -11,9 +14,11 @@ import {
 	specTags,
 	toCanonicalSpecRecord,
 	validateSpecGrammar,
+	type GrammarFailure,
+	type GrammarWarning,
 	type SpecNode,
 } from "./grammar.ts";
-import { isRegisteredTag } from "./tag-registry.ts";
+import { TAG_REGISTRY, isRegisteredTag, type TagContentType } from "./tag-registry.ts";
 
 const CORR = "corr_0abcdef12_3x7q";
 
@@ -267,6 +272,19 @@ describe("validator mechanics", () => {
 		const codes = v.warnings.map((w) => w.code);
 		expect(codes).toContain("generic_container");
 		expect(codes).toContain("grammar_extension_proposed");
+	});
+
+	test("exported grammar surface: core slots, depth cap, registry shape", () => {
+		expect(MAX_DEPTH).toBe(4);
+		expect(GRAMMAR_CORE_CHILDREN.length).toBe(9);
+		expect(canonicalSpecPath("s1")).toBe("state/s1.spec.xml");
+		expect(TAG_REGISTRY.length).toBeGreaterThan(40);
+		const types = new Set<TagContentType>(TAG_REGISTRY.map((entry) => entry.type));
+		expect(types.has("fsm")).toBe(true);
+		const failure: GrammarFailure = validateSpecGrammar("no xml").failures[0]!;
+		expect(failure.code).toBe("no_root");
+		const warnings: GrammarWarning[] = validateSpecGrammar(BUILD_SPEC).warnings;
+		expect(Array.isArray(warnings)).toBe(true);
 	});
 
 	test("canonical record: digest is stable, path is the D-G5 sibling form, registry is consulted", () => {
