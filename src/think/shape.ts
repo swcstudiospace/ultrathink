@@ -20,7 +20,7 @@ import {
 	type TotEvidence,
 } from "./types.ts";
 
-export const SHAPE_EDITION = "got-tot-shape/1";
+const SHAPE_EDITION = "got-tot-shape/1";
 
 /** Hard ceiling on summed branch answers per plan (SHAPE §4.2). */
 export const BRANCH_BUDGET = 48;
@@ -79,7 +79,7 @@ export function lensesForCount(count: number): readonly TotLens[] {
 	return TOT_LENSES.slice(0, bounded);
 }
 
-export interface BranchAllocation {
+interface BranchAllocation {
 	defaultBranches: number;
 	ceiling: number;
 	floor: number;
@@ -91,7 +91,7 @@ export interface BranchAllocation {
  * (D-S5: the kind inventory is not changed by this programme) and take mid/floor
  * allocations so every node still lands inside 5-8.
  */
-export const BRANCH_ALLOCATION: Readonly<Record<NodeKind, BranchAllocation>> = {
+const BRANCH_ALLOCATION: Readonly<Record<NodeKind, BranchAllocation>> = {
 	understand: { defaultBranches: 6, ceiling: 8, floor: 5 },
 	decompose: { defaultBranches: 5, ceiling: 6, floor: 5 },
 	generate: { defaultBranches: 7, ceiling: 8, floor: 5 },
@@ -195,11 +195,11 @@ export function prescribedNodeCount(signals: SizingSignals): number {
 }
 
 /** Dependency-level guidance of §2.3 rule 2: ≤3 levels for 5-7 nodes, ≤4 for 8. */
-export function guidanceMaxLevels(nodeCount: number): number {
+function guidanceMaxLevels(nodeCount: number): number {
 	return nodeCount >= 8 ? 4 : 3;
 }
 
-export type ShapeFlagCode =
+type ShapeFlagCode =
 	| "node_count_out_of_range"
 	| "node_count_below_sizing_table"
 	| "node_padding_suspected"
@@ -210,7 +210,7 @@ export type ShapeFlagCode =
 	| "tot_evidence_missing"
 	| "selector_fallback_used";
 
-export interface ShapeFlag {
+interface ShapeFlag {
 	code: ShapeFlagCode;
 	[key: string]: unknown;
 }
@@ -231,7 +231,7 @@ export interface ShapeBlock {
  * the caller derived the request's sizing signals; padding detection is a
  * graph-stage self-check and is never inferred here by string equality.
  */
-export function computeShapeFlags(graph: ThoughtGraph, prescribed?: number): ShapeFlag[] {
+function computeShapeFlags(graph: ThoughtGraph, prescribed?: number): ShapeFlag[] {
 	const flags: ShapeFlag[] = [];
 	const nodes = graph.nodes;
 	if (nodes.length < MIN_NODES || nodes.length > MAX_NODES) {

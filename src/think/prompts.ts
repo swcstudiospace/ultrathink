@@ -135,7 +135,7 @@ where k is the 1-based candidate index.`;
 export const TOT_SELECTOR_SYSTEM_PROMPT = buildTotSelectorSystemPrompt();
 
 /** Builds the wave-bundled selector prompt (SHAPE §5.2): ONE selector call judges every node of a dependency wave. */
-export function buildWaveSelectorSystemPrompt(): string {
+function buildWaveSelectorSystemPrompt(): string {
 	return `You are a planning-node selector. Judge the candidate branches for EVERY node listed in the user payload (one wave of a reasoning graph) and keep the strongest branch for each node.
 
 Judge each node on exactly these criteria:
