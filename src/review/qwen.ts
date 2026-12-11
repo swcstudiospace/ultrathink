@@ -19,6 +19,16 @@
  * token can race the host's own rotation; on failure the call throws and the
  * hierarchy replaces this bot. Every failure is a throw with secrets
  * redacted, which the hierarchy treats as "replace this bot".
+ *
+ * Payload delivery (E2BIG fix, 2026-12-11): the prompt is delivered on the
+ * child's STDIN, never in argv. The qwen CLI reads stdin as its input and
+ * `-p` is documented as "Appended to input on stdin (if any)", so argv
+ * carries only a short static instruction. The previous shape passed the
+ * whole prompt (system + fenced diff, up to MAX_DIFF_BYTES) as ONE
+ * positional argv element; any prompt over MAX_ARG_STRLEN (131,072 bytes)
+ * died at spawn with E2BIG before qwen ever ran (Katalyst PR #22,
+ * 216,257-byte diff). There is deliberately no argv fallback: if stdin
+ * delivery fails, the call throws and the hierarchy replaces this bot.
  */
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -62,9 +72,16 @@ function buildQwenSettings(model: string, reasoningEffort: string): string {
 	return JSON.stringify({ model: { name: model, reasoningEffort } });
 }
 
-/** Headless one-shot argv: positional prompt last, plan approval mode (read-only). */
-function buildQwenArgs(prompt: string, model: string): string[] {
-	return ["-m", model, "-o", "json", "--approval-mode", "plan", prompt];
+/**
+ * The only prompt text argv ever carries: a short static instruction.
+ * The real prompt travels on stdin (the CLI appends `-p` to stdin input).
+ */
+export const QWEN_STDIN_INSTRUCTION =
+	"The full instructions and content to review are provided on stdin. Follow them exactly and reply as instructed there.";
+
+/** Headless one-shot argv: flags plus the short stdin instruction, plan approval mode (read-only). The payload is NOT here; it goes on stdin. */
+function buildQwenArgs(model: string): string[] {
+	return ["-m", model, "-o", "json", "--approval-mode", "plan", "-p", QWEN_STDIN_INSTRUCTION];
 }
 
 function errorText(error: unknown): string {
@@ -180,10 +197,11 @@ export function createQwenCompleter(opts: QwenCompleterOptions = {}): MuseComple
 			const { env, secrets } = buildQwenChildEnv(source, configDir);
 			let result: RunResult;
 			try {
-				result = await run([bin, ...buildQwenArgs(buildMusePrompt(system, user), model)], {
+				result = await run([bin, ...buildQwenArgs(model)], {
 					cwd: opts.cwd,
 					timeoutMs,
 					env,
+					stdin: buildMusePrompt(system, user),
 				});
 			} catch (error) {
 				throw new Error(redactSecrets(`qwen review spawn failed: ${errorText(error)}`, ...secrets));
