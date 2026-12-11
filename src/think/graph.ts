@@ -312,6 +312,16 @@ export function parseNodeFill(xml: string): NodeFill {
 }
 
 /** Reads a selector completion: the 1-based <selected> index as 0-based, or undefined when absent, non-numeric, or out of range. */
+/** Reads a selector completion with its reason: the 1-based <selected> index as 0-based plus the <reason> text, or undefined when the index is absent, non-numeric, or out of range. */
+export function parseSelectionReply(
+	xml: string,
+	branchCount: number,
+): { selected: number; reason: string } | undefined {
+	const selected = parseBranchSelection(xml, branchCount);
+	if (selected === undefined) return undefined;
+	return { selected, reason: extractTag(xml, "reason").trim() };
+}
+
 export function parseBranchSelection(xml: string, branchCount: number): number | undefined {
 	if (branchCount <= 0) return undefined;
 	const raw = extractTag(xml, "selected").trim();

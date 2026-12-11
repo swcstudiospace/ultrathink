@@ -57,7 +57,15 @@ export interface DispatchGate {
 }
 
 /** Prompt accounting (FR-4/AC-56): 1 graph + N node trees (TOT_BRANCHES branches + 1 selection each) + 2 uplifts. */
-export function promptAccounting(nodeCount: number): string {
+export function promptAccounting(
+	nodeCount: number,
+	totals?: { branches: number; selections: number },
+): string {
+	// Shaped plans (SHAPE §4/S5.2) know their exact allocated branch total and their
+	// wave-bundled selection count; unshaped callers keep the nominal formula.
+	if (totals) {
+		return `1 graph + ${nodeCount} node trees (${totals.branches} branches + ${totals.selections} selections) + 2 uplifts = ${totals.branches + totals.selections + 3}`;
+	}
 	return `1 graph + ${nodeCount} node trees (${TOT_BRANCHES} branches + 1 selection each) + 2 uplifts = ${nodeCount * (TOT_BRANCHES + 1) + 3}`;
 }
 
