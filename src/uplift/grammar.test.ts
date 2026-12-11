@@ -66,7 +66,7 @@ const BUILD_SPEC = canonical(
 const FIX_SPEC = canonical(
 	"FIX_PROMPT",
 	CORE +
-		"<CHECKOUT_SERVICE><CHECKOUT_WORKFLOW>cart, pay, confirm — the pay step double-charges</CHECKOUT_WORKFLOW>" +
+		"<CHECKOUT_SERVICE><CHECKOUT_WORKFLOW>cart, pay, confirm - the pay step double-charges</CHECKOUT_WORKFLOW>" +
 		"<GRACEFUL_DEGRADATION>on provider failure the order stays unpaid and retryable</GRACEFUL_DEGRADATION></CHECKOUT_SERVICE>",
 	"fix the checkout double-charge",
 );

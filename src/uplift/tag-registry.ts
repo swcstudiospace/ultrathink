@@ -40,7 +40,7 @@ const e = (tag: string, type: TagContentType, root: boolean, note: string): Regi
 });
 
 export const TAG_REGISTRY: readonly RegistryEntry[] = [
-	// Core skeleton (GRAMMAR §7.2) — root children, exactly once each.
+	// Core skeleton (GRAMMAR §7.2) - root children, exactly once each.
 	e("ORIGINAL", "core", true, "Verbatim user request; code-owned via ensureOriginal()."),
 	e("SYSTEM_ROLE", "core", true, "Coding-agent stance for the work."),
 	e("CONTEXT", "core", true, "Background context (alternates with APP_CONTEXT)."),
@@ -56,7 +56,7 @@ export const TAG_REGISTRY: readonly RegistryEntry[] = [
 		true,
 		"Open questions, each with its default where required (§3.5; D-G4).",
 	),
-	// FSM shared vocabulary (GRAMMAR §4.1) — one vocabulary for spec content and the run record.
+	// FSM shared vocabulary (GRAMMAR §4.1) - one vocabulary for spec content and the run record.
 	e("STATES", "fsm", false, "Container of STATE elements for a surface lifecycle."),
 	e("STATE", "fsm", false, "One state; its name is the `name` attribute value, never a tag (V5)."),
 	e("TRANSITIONS", "fsm", false, "Container of TRANSITION elements."),
@@ -114,7 +114,7 @@ export const TAG_REGISTRY: readonly RegistryEntry[] = [
 	e("DESTINATION", "data-flow", false, "Flow destination endpoint inside a _FLOW section."),
 	e("CONSUMERS", "data-flow", false, "Consumers of a surface's output (union example)."),
 	e("SOURCE_MATERIAL", "surface", false, "Source material section (union example)."),
-	// Constraints (§3.8) — local forms nest under the surface they bind.
+	// Constraints (§3.8) - local forms nest under the surface they bind.
 	e("TYPESCRIPT_ONLY", "constraint", false, "Local constraint: TypeScript only."),
 	e("SINGLE_WRITER", "constraint", false, "Local constraint: single writer."),
 	e("SINGLE_RESTART", "constraint", false, "Local constraint: single restart (union example)."),
