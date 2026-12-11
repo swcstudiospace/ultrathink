@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * TREX loop error extraction, grouping and stable identity (Wave 3 W3a,
+ * SPE-47756).
+ *
+ * A TREX error's stable ID is a hash of (normalised error signature +
+ * file + command). Normalisation strips the volatile parts of a line
+ * (timestamps, hex addresses, temp paths, line:col suffixes move into
+ * the file field) so the SAME error keeps the SAME ID across rounds -
+ * which is what lets the loop recognise a recurrence after a fixer
+ * attempt and short-circuit instead of burning further rounds.
+ */
+import { createHash } from "node:crypto";
+
+/** One extracted runtime-check error, before or after grouping. */
+export interface TrexError {
+	/** Stable ID: `trex-<16 hex>` over (normalised signature + file + command). */
+	id: string;
+	/** The normalised signature the ID was hashed from (kept for audit). */
+	signature: string;
+	/** Source file the error points at, when the output names one; "" otherwise. */
+	file: string;
+	/** The runtime-check command (argv joined) that produced the error. */
+	command: string;
+	/** The literal output line the error was extracted from (un-normalised). */
+	line: string;
+	/** How many times this ID appeared in the round's output. */
+	occurrences: number;
+}
+
+/** Normalises one output line into a stable signature. */
+export function normaliseSignature(line: string): string {
+	return line
+		.replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?/g, "<ts>")
+		.replace(/0x[0-9a-fA-F]+/g, "<hex>")
+		.replace(/\/(tmp|private\/tmp|var\/folders)\/[^\s:'"]+/g, "<tmp>")
+		.replace(/\b\d+(\.\d+)?\s?(ms|s|µs|ns)\b/g, "<dur>")
+		.replace(/\s+/g, " ")
+		.trim()
+		.toLowerCase();
+}
+
+/** The stable ID for one (signature, file, command) triple. Pure and deterministic. */
+export function trexErrorId(signature: string, file: string, command: string): string {
+	const digest = createHash("sha256")
+		.update(`${signature}\0${file}\0${command}`, "utf8")
+		.digest("hex");
+	return `trex-${digest.slice(0, 16)}`;
+}
+
+const FILE_LINE = /([^\s:'"()]+\.[a-zA-Z]{1,5}):(\d+)(?::(\d+))?/;
+
+/** Lines that carry an error, in output order. Deliberately narrow: error/fail markers only. */
+function errorLines(output: string): string[] {
+	return output
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter(
+			(line) =>
+				line.length > 0 &&
+				/(^|\b)(error|fail(ed|ure)?|exception|panic|assert)/i.test(line),
+		);
+}
+
+/**
+ * Extracts and groups the errors in one runtime-check output.
+ * Identical normalised lines collapse into one TrexError with an
+ * occurrence count; IDs are stable across calls for the same inputs.
+ */
+export function extractErrors(output: string, command: readonly string[]): TrexError[] {
+	const commandText = command.join(" ");
+	const grouped = new Map<string, TrexError>();
+	for (const line of errorLines(output)) {
+		const match = FILE_LINE.exec(line);
+		const file = match?.[1] ?? "";
+		const signature = normaliseSignature(line);
+		const id = trexErrorId(signature, file, commandText);
+		const existing = grouped.get(id);
+		if (existing) {
+			existing.occurrences += 1;
+		} else {
+			grouped.set(id, { id, signature, file, command: commandText, line, occurrences: 1 });
+		}
+	}
+	return [...grouped.values()];
+}
+
+/** Builds the synthetic error for a required artifact that a run failed to produce. */
+export function missingArtifactError(artifact: string, command: readonly string[]): TrexError {
+	const commandText = command.join(" ");
+	const signature = normaliseSignature(`error: missing required artifact ${artifact}`);
+	return {
+		id: trexErrorId(signature, artifact, commandText),
+		signature,
+		file: artifact,
+		command: commandText,
+		line: `missing required artifact: ${artifact}`,
+		occurrences: 1,
+	};
+}
+
+/** True when the output marks a missing dependency/service in the sandbox (an environment gap, never an error). */
+export function matchesEnvGap(output: string, patterns: readonly string[]): boolean {
+	const haystack = output.toLowerCase();
+	return patterns.some((pattern) => haystack.includes(pattern.toLowerCase()));
+}
