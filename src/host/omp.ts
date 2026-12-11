@@ -59,7 +59,7 @@ import {
 } from "../resilience/retry.ts";
 import { abortableSleep } from "../resilience/sleep.ts";
 import { FlightThrottle } from "../resilience/throttle.ts";
-import { TOT_BRANCHES } from "../think/types.ts";
+import { MAX_BRANCHES } from "../think/types.ts";
 import { DEFAULT_GROK_CONFIG } from "../grok/types.ts";
 import { runExplicitRecall } from "../recall/explicit.ts";
 import type { RecallSettings } from "../recall/config.ts";
@@ -965,7 +965,7 @@ export function createNativeEngineSelector(
 	const throttle =
 		deps.throttle ??
 		new FlightThrottle({
-			max: Math.min(Math.max(1, Math.floor(deps.maxConcurrency ?? TOT_BRANCHES)), TOT_BRANCHES),
+			max: Math.min(Math.max(1, Math.floor(deps.maxConcurrency ?? MAX_BRANCHES)), MAX_BRANCHES),
 			sleep: kernelSleep,
 			...(deps.now ? { now: deps.now } : {}),
 		});
@@ -1315,8 +1315,8 @@ export function createNativeEnginePlanner(
 		const flightDeps: NativeEngineDeps = {
 			...native,
 			maxConcurrency: Math.min(
-				native.maxConcurrency ?? (request.config?.claude.concurrency || TOT_BRANCHES),
-				TOT_BRANCHES,
+				native.maxConcurrency ?? (request.config?.claude.concurrency || MAX_BRANCHES),
+				MAX_BRANCHES,
 			),
 			...(request.isCurrent ? { isCurrent: request.isCurrent } : {}),
 			// The configured ceiling reaches every native stage of the flight; a dependency value (tests) still wins.
