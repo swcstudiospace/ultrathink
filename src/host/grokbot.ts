@@ -508,7 +508,7 @@ export function validateClarify(raw: string, maxQuestions = 4): Validation {
  * least one <selection node="..."> with a numeric <selected>. Per-node range checks happen
  * in the pipeline, which knows each node's surviving branch count.
  */
-export function validateWaveSelection(raw: string): Validation {
+function validateWaveSelection(raw: string): Validation {
 	const blocks = raw.match(/<selection\b[^>]*\bnode="[^"]+"[^>]*>[\s\S]*?<\/selection>/g) ?? [];
 	const usable = blocks.some((block) => /<selected>\s*\d+\s*<\/selected>/.test(block));
 	return raw.includes("<selections>") && usable
