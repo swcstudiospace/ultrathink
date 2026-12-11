@@ -8,7 +8,12 @@
  */
 import type { SessionRecord } from "../../../src/claude/state.ts";
 import { isFallbackGraph, topoSort, workflowWaves } from "../../../src/think/graph.ts";
-import { NODE_KINDS, type NodeKind, type ThoughtNode } from "../../../src/think/types.ts";
+import {
+	NODE_KINDS,
+	type NodeKind,
+	type ThoughtNode,
+	type TotEvidence,
+} from "../../../src/think/types.ts";
 import { splitRationaleSteps } from "../../../src/track/plan.ts";
 
 export interface GraphViewNode {
@@ -29,6 +34,12 @@ export interface GraphViewNode {
 	conclusion: string;
 	/** This node's fill was boilerplate (record.degraded has "fill:<id>"). */
 	fallback?: true;
+	/**
+	 * Tree of Thought evidence (SHAPE S5.4): every branch and the selector verdict.
+	 * Present only when the record's node carries totEvidence; older records, whose
+	 * verdict metadata was never recorded, omit it rather than inventing a verdict.
+	 */
+	totEvidence?: TotEvidence;
 }
 
 interface GraphViewWave {
@@ -245,6 +256,8 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			conclusion: bound(conclusion, CONCLUSION_MAX, ctx),
 		};
 		if (degraded.has(raw) && byRaw.get(raw) === id) node.fallback = true;
+		const evidence = viewTotEvidence(source, ctx);
+		if (evidence) node.totEvidence = evidence;
 		built.set(id, node);
 	}
 
@@ -266,6 +279,27 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	};
 	if (ctx.truncated) view.truncated = true;
 	return view;
+}
+
+/** Bounds a node's totEvidence for the view: branch conclusions capped like the node's own conclusion. */
+function viewTotEvidence(source: ThoughtNode, ctx: Ctx): TotEvidence | undefined {
+	if (source.totEvidence) {
+		const recorded = source.totEvidence;
+		return {
+			allocatedBranches: recorded.allocatedBranches,
+			branches: recorded.branches.map((branch) => ({
+				...branch,
+				conclusion: bound(block(branch.conclusion), CONCLUSION_MAX, ctx),
+			})),
+			selectedBranch: recorded.selectedBranch
+				? {
+						...recorded.selectedBranch,
+						reason: bound(flat(recorded.selectedBranch.reason), QUESTION_MAX, ctx),
+					}
+				: null,
+		};
+	}
+	return undefined;
 }
 
 /** A Mermaid label body: whitelisted characters only, so no quote, bracket, tag or directive can survive. */
