@@ -67,7 +67,8 @@ function exactKeys(obj: Record<string, unknown>, expected: readonly string[], at
 		if (!expected.includes(k)) throw new TrexLoopConfigError(`${at}.${k}`, "unknown key");
 	}
 	for (const k of expected) {
-		if (!(k in obj)) throw new TrexLoopConfigError(`${at}.${k}`, "missing required key (zero defaults)");
+		if (!(k in obj))
+			throw new TrexLoopConfigError(`${at}.${k}`, "missing required key (zero defaults)");
 	}
 }
 
@@ -88,8 +89,13 @@ function positiveNumber(v: unknown, at: string): number {
 
 /** Validates unknown JSON into a TrexLoopConfig or throws TrexLoopConfigError naming the key. */
 export function resolveTrexLoopConfig(raw: unknown): TrexLoopConfig {
-	if (!isRecord(raw)) throw new TrexLoopConfigError("(root)", "trex loop config must be a JSON object");
-	exactKeys(raw, ["configVersion", "mode", "maxFixerRounds", "envGapPatterns", "sandbox", "repos"], "(root)");
+	if (!isRecord(raw))
+		throw new TrexLoopConfigError("(root)", "trex loop config must be a JSON object");
+	exactKeys(
+		raw,
+		["configVersion", "mode", "maxFixerRounds", "envGapPatterns", "sandbox", "repos"],
+		"(root)",
+	);
 	if (typeof raw.configVersion !== "string" || raw.configVersion.trim() === "") {
 		throw new TrexLoopConfigError("configVersion", "must be a non-empty string");
 	}

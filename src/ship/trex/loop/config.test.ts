@@ -3,11 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import {
-	resolveRuntimeCheck,
-	resolveTrexLoopConfig,
-	TrexLoopConfigError,
-} from "./config.ts";
+import { resolveRuntimeCheck, resolveTrexLoopConfig, TrexLoopConfigError } from "./config.ts";
 
 const fixture = JSON.parse(
 	readFileSync(join(import.meta.dir, "fixtures", "trex-loop-config.json"), "utf8"),

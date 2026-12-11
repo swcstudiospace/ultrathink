@@ -40,11 +40,7 @@
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import {
-	resolveRuntimeCheck,
-	type TrexLoopConfig,
-	type TrexRepoCheck,
-} from "./config.ts";
+import { resolveRuntimeCheck, type TrexLoopConfig, type TrexRepoCheck } from "./config.ts";
 import {
 	extractErrors,
 	matchesEnvGap,
@@ -59,11 +55,7 @@ import {
 	type SandboxedRunResult,
 	type TrexCommandRunner,
 } from "./sandbox.ts";
-import {
-	buildTrexCommentBody,
-	type CodeblockProvider,
-	type TrexTrace,
-} from "./comment.ts";
+import { buildTrexCommentBody, type CodeblockProvider, type TrexTrace } from "./comment.ts";
 import {
 	buildFixerSessionInput,
 	type FixerResult,
@@ -91,7 +83,13 @@ export type TrexLoopState =
 	| "UNRESOLVED"
 	| "RECURRED";
 
-export type TrexLoopOutcome = "NO_ERRORS" | "NOT_RUNNABLE" | "ENV_GAP" | "RESOLVED" | "UNRESOLVED" | "RECURRED";
+export type TrexLoopOutcome =
+	| "NO_ERRORS"
+	| "NOT_RUNNABLE"
+	| "ENV_GAP"
+	| "RESOLVED"
+	| "UNRESOLVED"
+	| "RECURRED";
 
 export interface TrexTransition {
 	from: TrexLoopState | "START";
@@ -203,7 +201,8 @@ function classify(
 	}
 	const checker =
 		input.artifactChecker ??
-		((cwd: string, paths: readonly string[]) => paths.filter((path) => existsSync(join(cwd, path))));
+		((cwd: string, paths: readonly string[]) =>
+			paths.filter((path) => existsSync(join(cwd, path))));
 	const found = new Set(checker(input.cwd, check.requiredArtifacts));
 	const missing = check.requiredArtifacts.filter((artifact) => !found.has(artifact));
 	if (result.exitCode === 0 && !result.timedOut && !result.memoryExceeded && missing.length === 0) {
@@ -229,7 +228,10 @@ function classify(
 	}
 	if (errors.length === 0) {
 		errors.push(
-			syntheticError(`error: runtime check exited ${String(result.exitCode)} with no error lines`, check.command),
+			syntheticError(
+				`error: runtime check exited ${String(result.exitCode)} with no error lines`,
+				check.command,
+			),
 		);
 	}
 	return { kind: "errors", result, excerpt, errors };
@@ -330,9 +332,18 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	}
 	if (classified.kind === "env-gap") {
 		labels = ["environment-gap"];
-		transition("ENV_GAP", "missing dependency/service in the sandbox; labelled environment-gap, never scored");
+		transition(
+			"ENV_GAP",
+			"missing dependency/service in the sandbox; labelled environment-gap, never scored",
+		);
 		comment = {
-			body: buildTrexCommentBody({ repo: input.repo, prNumber: input.prNumber, outcome: "ENV_GAP", traces: [], labels }),
+			body: buildTrexCommentBody({
+				repo: input.repo,
+				prNumber: input.prNumber,
+				outcome: "ENV_GAP",
+				traces: [],
+				labels,
+			}),
 		};
 		return finish("ENV_GAP", []);
 	}
@@ -371,7 +382,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			return finish("UNRESOLVED", current.errors);
 		}
 
-		transition("FIXER_SESSION", "fixer session input recorded as an artefact; no live session is spawned by the loop");
+		transition(
+			"FIXER_SESSION",
+			"fixer session input recorded as an artefact; no live session is spawned by the loop",
+		);
 		const fixerInput = buildFixerSessionInput({
 			repo: input.repo,
 			prNumber: input.prNumber,

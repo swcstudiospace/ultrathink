@@ -27,7 +27,10 @@ export interface TrexScoredFinding {
 	scored: true;
 }
 
-export function toScoredFindings(errors: readonly TrexError[], mode: TrexLoopMode): TrexScoredFinding[] {
+export function toScoredFindings(
+	errors: readonly TrexError[],
+	mode: TrexLoopMode,
+): TrexScoredFinding[] {
 	return errors.map((error) => ({
 		category: "trex" as const,
 		advisory: mode === "advisory",
@@ -44,7 +47,10 @@ export function toScoredFindings(errors: readonly TrexError[], mode: TrexLoopMod
  * mode (config capability only, not the Wave 3 default): one point per
  * unresolved finding.
  */
-export function trexGateContribution(findings: readonly TrexScoredFinding[], mode: TrexLoopMode): number {
+export function trexGateContribution(
+	findings: readonly TrexScoredFinding[],
+	mode: TrexLoopMode,
+): number {
 	if (mode === "advisory") return 0;
 	return findings.length;
 }

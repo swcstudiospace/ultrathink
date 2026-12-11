@@ -31,10 +31,9 @@ describe("trex sandbox runner (real child processes)", () => {
 			TREX_CANARY_SECRET: canary,
 			MUSE_OAUTH_TOKEN: "provider-credential-must-not-leak",
 		});
-		const result = await runner(
-			["bun", "-e", "console.log(JSON.stringify(process.env))"],
-			{ cwd: process.cwd() },
-		);
+		const result = await runner(["bun", "-e", "console.log(JSON.stringify(process.env))"], {
+			cwd: process.cwd(),
+		});
 		expect(result.exitCode).toBe(0);
 		expect(result.stdout).not.toContain(canary);
 		expect(result.stdout).not.toContain("provider-credential-must-not-leak");
@@ -51,8 +50,13 @@ describe("trex sandbox runner (real child processes)", () => {
 	});
 
 	test("the wall-clock budget kills a runaway command", async () => {
-		const runner = createSandboxRunner({ ...baseConfig, timeoutMs: 200 }, { PATH: process.env.PATH ?? "" });
-		const result = await runner(["bun", "-e", "setTimeout(() => {}, 30_000)"], { cwd: process.cwd() });
+		const runner = createSandboxRunner(
+			{ ...baseConfig, timeoutMs: 200 },
+			{ PATH: process.env.PATH ?? "" },
+		);
+		const result = await runner(["bun", "-e", "setTimeout(() => {}, 30_000)"], {
+			cwd: process.cwd(),
+		});
 		expect(result.timedOut).toBe(true);
 		expect(result.durationMs).toBeLessThan(10_000);
 	});
@@ -62,7 +66,9 @@ describe("trex sandbox runner (real child processes)", () => {
 			{ ...baseConfig, maxMemoryMb: 4, timeoutMs: 15_000 },
 			{ PATH: process.env.PATH ?? "" },
 		);
-		const result = await runner(["bun", "-e", "setTimeout(() => {}, 30_000)"], { cwd: process.cwd() });
+		const result = await runner(["bun", "-e", "setTimeout(() => {}, 30_000)"], {
+			cwd: process.cwd(),
+		});
 		// RSS polling is Linux /proc-based; on this CI host it is available.
 		expect(result.memoryEnforced).toBe(true);
 		expect(result.memoryExceeded).toBe(true);
