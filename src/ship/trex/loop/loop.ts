@@ -1,0 +1,438 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * TREX full loop (Wave 3 W3a, SPE-47756) - the state machine that turns
+ * the shadow reproduction wiring in `ci-suites.ts` (782a0c79,
+ * lines 749-833) into a complete, advisory runtime-check loop:
+ *
+ *   SANDBOX_PREPARE → RUNTIME_CHECK
+ *     → NO_ERRORS | NOT_RUNNABLE | ENV_GAP            (terminal)
+ *     → ERRORS_FOUND → TRACE → COMMENT → FIXER_SESSION → RECHECK
+ *         → RESOLVED | UNRESOLVED | RECURRED          (terminal)
+ *         → TRACE (a further fixer round, while budget remains)
+ *
+ * Every transition is recorded on the per-run artefact with a
+ * timestamp. ENV_GAP (a missing dependency/service in the sandbox) is
+ * labelled `environment-gap` and NEVER scored; NOT_RUNNABLE (no
+ * configured runtime check for the repo) is a distinct outcome, never
+ * dressed as a pass.
+ *
+ * Round budget: the driver's own fix loop (`muse-fix-loop.ts`) is
+ * convergence-bounded with NO round cap - it iterates while a round
+ * pushes a fix or changes the score, and stops when a round produces
+ * neither. TREX joins that shared budget two ways: (1) its fixer
+ * rounds are capped by `min(config.maxFixerRounds, roundBudget)` where
+ * `roundBudget` is the caller's remaining review-round budget, and
+ * every consumed round is reported on the artefact as
+ * `roundsConsumed`; (2) it applies the same convergence stop - a
+ * recheck that reproduces only already-seen stable error IDs is the
+ * TREX form of "the fixer produced nothing new", and short-circuits to
+ * RECURRED instead of burning further rounds.
+ *
+ * ADVISORY POSTURE (decision already made; FORENSIC-W3 §4.3): TREX
+ * ships advisory in Wave 3. The probe behind that decision counted
+ * clean-case false positives at 0/3, but vacuously in part - the echo
+ * host emits no findings, so a system that emits no findings cannot
+ * false-positive one, and the live-Realm false-reproduction rate is
+ * unproven. `TREX_VACUITY_CAVEAT` therefore travels on every artefact,
+ * and in advisory mode TREX findings contribute 0 to the gate
+ * (scoring.ts). Findings inform; they do not block merges.
+ */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import {
+	resolveRuntimeCheck,
+	type TrexLoopConfig,
+	type TrexRepoCheck,
+} from "./config.ts";
+import {
+	extractErrors,
+	matchesEnvGap,
+	missingArtifactError,
+	trexErrorId,
+	normaliseSignature,
+	type TrexError,
+} from "./errors.ts";
+import {
+	createSandboxRunner,
+	SandboxRefusal,
+	type SandboxedRunResult,
+	type TrexCommandRunner,
+} from "./sandbox.ts";
+import {
+	buildTrexCommentBody,
+	type CodeblockProvider,
+	type TrexTrace,
+} from "./comment.ts";
+import {
+	buildFixerSessionInput,
+	type FixerResult,
+	type FixerSessionInput,
+	type TrexFixer,
+} from "./fixer.ts";
+import { toScoredFindings, trexGateContribution, type TrexScoredFinding } from "./scoring.ts";
+
+/** The vacuity caveat every TREX loop artefact must carry (see header). */
+export const TREX_VACUITY_CAVEAT =
+	"TREX ships advisory in Wave 3: the clean-case false-positive count behind it (0/3, FORENSIC-W3 §4.3) is vacuous in part - the echo host that produced it emits no findings, so it cannot false-positive one - and the live-Realm false-reproduction rate is unproven. TREX findings inform; they do not block merges.";
+
+export type TrexLoopState =
+	| "SANDBOX_PREPARE"
+	| "RUNTIME_CHECK"
+	| "NO_ERRORS"
+	| "ERRORS_FOUND"
+	| "NOT_RUNNABLE"
+	| "ENV_GAP"
+	| "TRACE"
+	| "COMMENT"
+	| "FIXER_SESSION"
+	| "RECHECK"
+	| "RESOLVED"
+	| "UNRESOLVED"
+	| "RECURRED";
+
+export type TrexLoopOutcome = "NO_ERRORS" | "NOT_RUNNABLE" | "ENV_GAP" | "RESOLVED" | "UNRESOLVED" | "RECURRED";
+
+export interface TrexTransition {
+	from: TrexLoopState | "START";
+	to: TrexLoopState;
+	/** ISO-8601 timestamp from the injected clock. */
+	at: string;
+	detail?: string;
+}
+
+export interface TrexRoundRecord {
+	round: number;
+	phase: "initial" | "recheck";
+	command: string;
+	exitCode: number | null;
+	timedOut: boolean;
+	outputExcerpt: string;
+	errorIds: readonly string[];
+}
+
+/** The per-run artefact: the loop's complete, JSON-serialisable record. */
+export interface TrexLoopArtefact {
+	kind: "trex-loop-run";
+	version: 1;
+	repo: string;
+	prNumber?: number;
+	mode: TrexLoopConfig["mode"];
+	advisory: boolean;
+	vacuityCaveat: string;
+	outcome: TrexLoopOutcome;
+	transitions: readonly TrexTransition[];
+	rounds: readonly TrexRoundRecord[];
+	/** Every distinct error seen across rounds, by stable ID. Empty for NO_ERRORS / NOT_RUNNABLE / ENV_GAP. */
+	errors: readonly TrexError[];
+	/** Scored-category view of the unresolved errors (category "trex"); empty when nothing is scored. */
+	findings: readonly TrexScoredFinding[];
+	/** Contribution to the merge gate: 0 in advisory mode, by construction. */
+	gateContribution: number;
+	labels: readonly string[];
+	/** The built GitHub comment body, when the COMMENT stage ran. Posting is the host's seam (comment.ts). */
+	comment?: { body: string };
+	fixerInputs: readonly FixerSessionInput[];
+	fixerResults: readonly FixerResult[];
+	/** Fixer rounds consumed from the shared review-round budget. */
+	roundsConsumed: number;
+	roundBudget: number;
+	sandbox: {
+		envAllowlist: readonly string[];
+		commandAllowlist: readonly string[];
+		timeoutMs: number;
+		maxMemoryMb: number;
+	};
+}
+
+export interface TrexLoopInput {
+	config: TrexLoopConfig;
+	repo: string;
+	prNumber?: number;
+	cwd: string;
+	/** Command runner seam; defaults to the hardened local sandbox runner. */
+	runner?: TrexCommandRunner;
+	/** Fixer seam; when absent the loop records the session input and ends UNRESOLVED after COMMENT. */
+	fixer?: TrexFixer;
+	codeblocks?: CodeblockProvider;
+	/** Which required artifacts exist after a run; defaults to a filesystem existence check under cwd. */
+	artifactChecker?: (cwd: string, paths: readonly string[]) => readonly string[];
+	/** The caller's remaining shared review-round budget; the loop consumes at most this many fixer rounds. */
+	roundBudget?: number;
+	now?: () => number;
+}
+
+type CheckClassification =
+	| { kind: "clean"; result: SandboxedRunResult }
+	| { kind: "env-gap"; result: SandboxedRunResult; excerpt: string }
+	| { kind: "errors"; result: SandboxedRunResult; excerpt: string; errors: TrexError[] };
+
+const OUTPUT_EXCERPT_CHARS = 2_000;
+
+function outputOf(result: SandboxedRunResult): string {
+	return [result.stdout, result.stderr].filter((part) => part.length > 0).join("\n");
+}
+
+function syntheticError(line: string, command: readonly string[]): TrexError {
+	const commandText = command.join(" ");
+	const signature = normaliseSignature(line);
+	return {
+		id: trexErrorId(signature, "", commandText),
+		signature,
+		file: "",
+		command: commandText,
+		line,
+		occurrences: 1,
+	};
+}
+
+function classify(
+	result: SandboxedRunResult,
+	check: TrexRepoCheck,
+	input: TrexLoopInput,
+): CheckClassification {
+	const output = outputOf(result);
+	const excerpt = output.slice(0, OUTPUT_EXCERPT_CHARS);
+	if (result.exitCode === null && !result.timedOut) {
+		// Spawn-level failure (binary absent, OS refusal): the sandbox
+		// environment cannot run the check at all - an environment gap.
+		return { kind: "env-gap", result, excerpt };
+	}
+	if (matchesEnvGap(output, input.config.envGapPatterns)) {
+		return { kind: "env-gap", result, excerpt };
+	}
+	const checker =
+		input.artifactChecker ??
+		((cwd: string, paths: readonly string[]) => paths.filter((path) => existsSync(join(cwd, path))));
+	const found = new Set(checker(input.cwd, check.requiredArtifacts));
+	const missing = check.requiredArtifacts.filter((artifact) => !found.has(artifact));
+	if (result.exitCode === 0 && !result.timedOut && !result.memoryExceeded && missing.length === 0) {
+		return { kind: "clean", result };
+	}
+	const errors = extractErrors(output, check.command);
+	for (const artifact of missing) errors.push(missingArtifactError(artifact, check.command));
+	if (result.timedOut) {
+		errors.push(
+			syntheticError(
+				`error: runtime check timed out after ${input.config.sandbox.timeoutMs}ms`,
+				check.command,
+			),
+		);
+	}
+	if (result.memoryExceeded) {
+		errors.push(
+			syntheticError(
+				`error: runtime check exceeded the ${input.config.sandbox.maxMemoryMb}MiB memory budget`,
+				check.command,
+			),
+		);
+	}
+	if (errors.length === 0) {
+		errors.push(
+			syntheticError(`error: runtime check exited ${String(result.exitCode)} with no error lines`, check.command),
+		);
+	}
+	return { kind: "errors", result, excerpt, errors };
+}
+
+/** Runs the full TREX loop for one PR and returns its artefact. Never throws for check outcomes. */
+export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefact> {
+	const { config } = input;
+	const now = input.now ?? Date.now;
+	const runner = input.runner ?? createSandboxRunner(config.sandbox);
+	const roundBudget = Math.max(
+		0,
+		Math.min(config.maxFixerRounds, input.roundBudget ?? config.maxFixerRounds),
+	);
+	const transitions: TrexTransition[] = [];
+	const rounds: TrexRoundRecord[] = [];
+	const errorsById = new Map<string, TrexError>();
+	const fixerInputs: FixerSessionInput[] = [];
+	const fixerResults: FixerResult[] = [];
+	let state: TrexLoopState | "START" = "START";
+	let labels: readonly string[] = [];
+	let comment: { body: string } | undefined;
+	let roundsConsumed = 0;
+
+	const transition = (to: TrexLoopState, detail?: string): void => {
+		transitions.push({
+			from: state,
+			to,
+			at: new Date(now()).toISOString(),
+			...(detail !== undefined ? { detail } : {}),
+		});
+		state = to;
+	};
+
+	const finish = (outcome: TrexLoopOutcome, unresolved: readonly TrexError[]): TrexLoopArtefact => {
+		const findings = toScoredFindings(unresolved, config.mode);
+		return {
+			kind: "trex-loop-run",
+			version: 1,
+			repo: input.repo,
+			...(input.prNumber !== undefined ? { prNumber: input.prNumber } : {}),
+			mode: config.mode,
+			advisory: config.mode === "advisory",
+			vacuityCaveat: TREX_VACUITY_CAVEAT,
+			outcome,
+			transitions,
+			rounds,
+			errors: [...errorsById.values()],
+			findings,
+			gateContribution: trexGateContribution(findings, config.mode),
+			labels,
+			...(comment !== undefined ? { comment } : {}),
+			fixerInputs,
+			fixerResults,
+			roundsConsumed,
+			roundBudget,
+			sandbox: {
+				envAllowlist: config.sandbox.envAllowlist,
+				commandAllowlist: config.sandbox.commandAllowlist,
+				timeoutMs: config.sandbox.timeoutMs,
+				maxMemoryMb: config.sandbox.maxMemoryMb,
+			},
+		};
+	};
+
+	transition("SANDBOX_PREPARE");
+	const resolution = resolveRuntimeCheck(config, input.repo);
+	if (resolution.state === "not-runnable") {
+		transition("NOT_RUNNABLE", resolution.reason);
+		return finish("NOT_RUNNABLE", []);
+	}
+	const check = resolution.check;
+
+	transition("RUNTIME_CHECK");
+	let result: SandboxedRunResult;
+	try {
+		result = await runner(check.command, { cwd: input.cwd });
+	} catch (error) {
+		if (error instanceof SandboxRefusal) {
+			transition("NOT_RUNNABLE", error.message);
+			return finish("NOT_RUNNABLE", []);
+		}
+		throw error;
+	}
+	let classified = classify(result, check, input);
+	rounds.push({
+		round: 0,
+		phase: "initial",
+		command: check.command.join(" "),
+		exitCode: result.exitCode,
+		timedOut: result.timedOut,
+		outputExcerpt: outputOf(result).slice(0, OUTPUT_EXCERPT_CHARS),
+		errorIds: classified.kind === "errors" ? classified.errors.map((error) => error.id) : [],
+	});
+	if (classified.kind === "clean") {
+		transition("NO_ERRORS");
+		return finish("NO_ERRORS", []);
+	}
+	if (classified.kind === "env-gap") {
+		labels = ["environment-gap"];
+		transition("ENV_GAP", "missing dependency/service in the sandbox; labelled environment-gap, never scored");
+		comment = {
+			body: buildTrexCommentBody({ repo: input.repo, prNumber: input.prNumber, outcome: "ENV_GAP", traces: [], labels }),
+		};
+		return finish("ENV_GAP", []);
+	}
+
+	transition("ERRORS_FOUND", `${classified.errors.length} distinct error(s)`);
+	let current: Extract<CheckClassification, { kind: "errors" }> = classified;
+	for (;;) {
+		for (const error of current.errors) errorsById.set(error.id, error);
+		const seenBefore = new Set(errorsById.keys());
+
+		transition("TRACE", "literal sandbox output quoted beside the offending codeblock");
+		const traces: TrexTrace[] = [];
+		for (const error of current.errors) {
+			traces.push({
+				errorId: error.id,
+				command: check.command.join(" "),
+				exitCode: current.result.exitCode,
+				stderrExcerpt: current.excerpt,
+				codeblock: input.codeblocks ? await input.codeblocks(error) : "",
+				line: error.line,
+			});
+		}
+
+		transition("COMMENT", "comment payload built (posting is the host's seam)");
+		comment = {
+			body: buildTrexCommentBody({
+				repo: input.repo,
+				prNumber: input.prNumber,
+				outcome: "ERRORS_FOUND",
+				traces,
+			}),
+		};
+
+		if (roundsConsumed >= roundBudget) {
+			transition("UNRESOLVED", "shared round budget exhausted before a fixer round could run");
+			return finish("UNRESOLVED", current.errors);
+		}
+
+		transition("FIXER_SESSION", "fixer session input recorded as an artefact; no live session is spawned by the loop");
+		const fixerInput = buildFixerSessionInput({
+			repo: input.repo,
+			prNumber: input.prNumber,
+			round: roundsConsumed + 1,
+			traces,
+		});
+		fixerInputs.push(fixerInput);
+		roundsConsumed += 1;
+		if (!input.fixer) {
+			transition("UNRESOLVED", "no fixer seam injected; session input is the deliverable");
+			return finish("UNRESOLVED", current.errors);
+		}
+		const fixerResult = await input.fixer(fixerInput);
+		fixerResults.push(fixerResult);
+		if (!fixerResult.patched) {
+			transition("UNRESOLVED", `fixer applied no patch: ${fixerResult.summary}`);
+			return finish("UNRESOLVED", current.errors);
+		}
+
+		transition("RECHECK", "runtime check re-run after the fixer patch");
+		let recheckResult: SandboxedRunResult;
+		try {
+			recheckResult = await runner(check.command, { cwd: input.cwd });
+		} catch (error) {
+			if (error instanceof SandboxRefusal) {
+				transition("NOT_RUNNABLE", error.message);
+				return finish("NOT_RUNNABLE", current.errors);
+			}
+			throw error;
+		}
+		const recheck = classify(recheckResult, check, input);
+		rounds.push({
+			round: roundsConsumed,
+			phase: "recheck",
+			command: check.command.join(" "),
+			exitCode: recheckResult.exitCode,
+			timedOut: recheckResult.timedOut,
+			outputExcerpt: outputOf(recheckResult).slice(0, OUTPUT_EXCERPT_CHARS),
+			errorIds: recheck.kind === "errors" ? recheck.errors.map((error) => error.id) : [],
+		});
+		if (recheck.kind === "clean") {
+			transition("RESOLVED", "recheck clean after the fixer patch");
+			return finish("RESOLVED", []);
+		}
+		if (recheck.kind === "env-gap") {
+			labels = ["environment-gap"];
+			transition("ENV_GAP", "environment gap on recheck; labelled environment-gap, never scored");
+			return finish("ENV_GAP", []);
+		}
+		const recurring = recheck.errors.filter((error) => seenBefore.has(error.id));
+		if (recurring.length === recheck.errors.length) {
+			transition(
+				"RECURRED",
+				`all ${recheck.errors.length} error(s) recurred with identical stable IDs after a fixer attempt; short-circuiting instead of burning further rounds`,
+			);
+			return finish("RECURRED", recheck.errors);
+		}
+		if (roundsConsumed >= roundBudget) {
+			transition("UNRESOLVED", "shared round budget exhausted with errors still open");
+			return finish("UNRESOLVED", recheck.errors);
+		}
+		current = recheck;
+	}
+}

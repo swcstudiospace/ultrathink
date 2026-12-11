@@ -92,6 +92,7 @@ import {
 	type TrexHostSeams,
 } from "./trex/repo-plans.ts";
 import { evidenceComments, runRepro } from "./trex/reproduce.ts";
+import type { TrexLoopArtefact } from "./trex/loop/loop.ts";
 import type { SandboxHost } from "./trex/host.ts";
 import type { Run, ShipStageToggles } from "./types.ts";
 
@@ -122,6 +123,8 @@ export interface CiSuitesVerdictInfo {
 		reproduced?: boolean;
 		/** TREX evidence comment bodies (`evidenceComments`), appended to the verdict before posting. */
 		evidence?: string[];
+		/** TREX full-loop outcome (Wave 3 W3a), present only when the `trexLoop` seam ran. Advisory; never gates. */
+		loopOutcome?: string;
 	};
 	enforcement: {
 		stages: { stage: string; mode: string; reasons: string[] }[];
@@ -164,6 +167,15 @@ export interface CiSuitesSeams {
 	registerCiSession?: (input: CiSessionContext) => unknown | Promise<unknown>;
 	closeCiSession?: (session: unknown, input: CiSessionContext) => void | Promise<void>;
 	upliftPrefix?: (input: CiSessionContext) => string | undefined | Promise<string | undefined>;
+	/**
+	 * TREX full loop (Wave 3 W3a, `trex/loop/`): opt-in and additive. When
+	 * provided, it runs after the shadow TREX block each round and its
+	 * artefact is written as `trex-loop-<round>.json`; only its outcome
+	 * string joins the verdict info. Absent (the default), the shadow
+	 * wiring behaves exactly as before. The loop is advisory and its
+	 * result never alters the review outcome or the merge.
+	 */
+	trexLoop?: (input: { round: number }) => Promise<TrexLoopArtefact | undefined>;
 }
 
 export interface CiSuitesSessionOptions {
@@ -828,6 +840,22 @@ export async function createCiSuitesSession(
 			}
 		} catch (error) {
 			trex = { status: "failed", detail: shortDetail(error, secrets) };
+		}
+
+		// ---- TREX full loop (Wave 3 W3a, additive + opt-in) ----
+		// Runs only when the host injects the seam; fail-open like every
+		// shadow suite here - a loop failure is recorded, never fatal,
+		// and the loop's advisory outcome never touches the gate.
+		if (seams.trexLoop) {
+			try {
+				const loopArtefact = await seams.trexLoop({ round: input.round });
+				if (loopArtefact) {
+					writeArtifact(`trex-loop-${input.round}.json`, loopArtefact);
+					trex = { ...trex, loopOutcome: loopArtefact.outcome };
+				}
+			} catch (error) {
+				trex = { ...trex, loopOutcome: `failed: ${shortDetail(error, secrets)}` };
+			}
 		}
 
 		const verdictInfo: CiSuitesVerdictInfo = {

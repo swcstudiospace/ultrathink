@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+	resolveRuntimeCheck,
+	resolveTrexLoopConfig,
+	TrexLoopConfigError,
+} from "./config.ts";
+
+const fixture = JSON.parse(
+	readFileSync(join(import.meta.dir, "fixtures", "trex-loop-config.json"), "utf8"),
+) as unknown;
+
+describe("trex loop config (fail-closed, boot-config discipline)", () => {
+	test("the shipped fixture resolves and defaults to advisory", () => {
+		const config = resolveTrexLoopConfig(fixture);
+		expect(config.mode).toBe("advisory");
+		expect(config.maxFixerRounds).toBeGreaterThan(0);
+		expect(config.sandbox.envAllowlist).not.toContain("MUSE_OAUTH_TOKEN");
+		expect(config.sandbox.envAllowlist).not.toContain("GH_TOKEN");
+	});
+
+	test("unknown keys are rejected, naming the key", () => {
+		expect(() => resolveTrexLoopConfig({ ...(fixture as object), bogus: 1 })).toThrow(
+			TrexLoopConfigError,
+		);
+	});
+
+	test("a missing required key is rejected (zero defaults)", () => {
+		const { sandbox: _sandbox, ...rest } = fixture as Record<string, unknown>;
+		expect(() => resolveTrexLoopConfig(rest)).toThrow(/sandbox/);
+	});
+
+	test("a repo command whose executable is not allowlisted is rejected", () => {
+		const bad = structuredClone(fixture) as { repos: Record<string, { command: string[] }> };
+		bad.repos["swcstudiospace/katalyst"]!.command = ["ruby", "-e", "x"];
+		expect(() => resolveTrexLoopConfig(bad)).toThrow(/commandAllowlist/);
+	});
+
+	test("unknown repo resolves NOT_RUNNABLE, never a guessed command", () => {
+		const config = resolveTrexLoopConfig(fixture);
+		const resolution = resolveRuntimeCheck(config, "acme/never-configured");
+		expect(resolution.state).toBe("not-runnable");
+		const known = resolveRuntimeCheck(config, "swcstudiospace/katalyst");
+		expect(known.state).toBe("ok");
+	});
+});

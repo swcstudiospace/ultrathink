@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import { resolveTrexLoopConfig, type TrexLoopConfig } from "./config.ts";
+import { runTrexLoop, type TrexLoopArtefact } from "./loop.ts";
+import type { SandboxedRunResult, TrexCommandRunner } from "./sandbox.ts";
+import type { FixerSessionInput, TrexFixer } from "./fixer.ts";
+
+const config: TrexLoopConfig = resolveTrexLoopConfig({
+	configVersion: "trex-loop/test",
+	mode: "advisory",
+	maxFixerRounds: 2,
+	envGapPatterns: ["cannot find module", "command not found", "econnrefused"],
+	sandbox: {
+		timeoutMs: 5_000,
+		maxMemoryMb: 256,
+		maxOutputBytes: 65_536,
+		envAllowlist: ["PATH"],
+		commandAllowlist: ["bun"],
+	},
+	repos: {
+		"acme/widgets": { command: ["bun", "test"], requiredArtifacts: [] },
+	},
+});
+
+function runResult(partial: Partial<SandboxedRunResult>): SandboxedRunResult {
+	return {
+		exitCode: 0,
+		stdout: "",
+		stderr: "",
+		timedOut: false,
+		memoryExceeded: false,
+		memoryEnforced: false,
+		envNames: ["PATH"],
+		envStripped: 0,
+		durationMs: 1,
+		...partial,
+	};
+}
+
+/** A runner that replays scripted results in order (last one repeats). */
+function scriptedRunner(results: SandboxedRunResult[]): { runner: TrexCommandRunner; calls: () => number } {
+	let calls = 0;
+	return {
+		runner: async () => {
+			const result = results[Math.min(calls, results.length - 1)] as SandboxedRunResult;
+			calls += 1;
+			return result;
+		},
+		calls: () => calls,
+	};
+}
+
+const ERROR_OUTPUT = "error: expected total 1 to be 2 (src/pay.ts:12)";
+const errorRun = () => runResult({ exitCode: 1, stderr: ERROR_OUTPUT });
+const cleanRun = () => runResult({ exitCode: 0, stdout: "all tests pass" });
+
+function clock(): () => number {
+	let tick = Date.parse("2026-12-11T00:00:00.000Z");
+	return () => (tick += 1_000);
+}
+
+function states(artefact: TrexLoopArtefact): string[] {
+	return artefact.transitions.map((transition) => transition.to);
+}
+
+function expectWellFormedArtefact(artefact: TrexLoopArtefact): void {
+	expect(artefact.kind).toBe("trex-loop-run");
+	expect(artefact.advisory).toBe(true);
+	expect(artefact.vacuityCaveat).toContain("vacuous in part");
+	const stamps = artefact.transitions.map((transition) => Date.parse(transition.at));
+	for (const stamp of stamps) expect(Number.isFinite(stamp)).toBe(true);
+	for (let i = 1; i < stamps.length; i += 1) {
+		expect(stamps[i] as number).toBeGreaterThanOrEqual(stamps[i - 1] as number);
+	}
+	// Advisory non-gating invariant: whatever the outcome, TREX contributes 0.
+	expect(artefact.gateContribution).toBe(0);
+	for (const finding of artefact.findings) {
+		expect(finding.category).toBe("trex");
+		expect(finding.advisory).toBe(true);
+	}
+}
+
+describe("trex full loop fixtures", () => {
+	test("seeded-error PR: ERRORS_FOUND → TRACE → COMMENT → FIXER → RECHECK → RESOLVED", async () => {
+		const { runner } = scriptedRunner([errorRun(), cleanRun()]);
+		const fixerInputs: FixerSessionInput[] = [];
+		const fixer: TrexFixer = async (fixerInput) => {
+			fixerInputs.push(fixerInput);
+			return { patched: true, summary: "adjusted the total" };
+		};
+		const artefact = await runTrexLoop({
+			config,
+			repo: "acme/widgets",
+			prNumber: 7,
+			cwd: process.cwd(),
+			runner,
+			fixer,
+			codeblocks: (error) => (error.file === "src/pay.ts" ? "export const total = 1;" : ""),
+			now: clock(),
+		});
+		expectWellFormedArtefact(artefact);
+		expect(artefact.outcome).toBe("RESOLVED");
+		expect(states(artefact)).toEqual([
+			"SANDBOX_PREPARE",
+			"RUNTIME_CHECK",
+			"ERRORS_FOUND",
+			"TRACE",
+			"COMMENT",
+			"FIXER_SESSION",
+			"RECHECK",
+			"RESOLVED",
+		]);
+		// The fixer session input carries the stable IDs the recheck matched on.
+		expect(fixerInputs).toHaveLength(1);
+		expect(fixerInputs[0]!.errorIds).toEqual(artefact.rounds[0]!.errorIds);
+		expect(fixerInputs[0]!.prompt).toContain(ERROR_OUTPUT);
+		expect(artefact.roundsConsumed).toBe(1);
+		// Resolved: nothing left scored.
+		expect(artefact.findings).toHaveLength(0);
+		// The comment quotes the literal sandbox output beside the codeblock.
+		expect(artefact.comment?.body).toContain(ERROR_OUTPUT);
+		expect(artefact.comment?.body).toContain("export const total = 1;");
+	});
+
+	test("clean PR: NO_ERRORS, no fixer round consumed", async () => {
+		const { runner, calls } = scriptedRunner([cleanRun()]);
+		const artefact = await runTrexLoop({
+			config,
+			repo: "acme/widgets",
+			cwd: process.cwd(),
+			runner,
+			now: clock(),
+		});
+		expectWellFormedArtefact(artefact);
+		expect(artefact.outcome).toBe("NO_ERRORS");
+		expect(states(artefact)).toEqual(["SANDBOX_PREPARE", "RUNTIME_CHECK", "NO_ERRORS"]);
+		expect(calls()).toBe(1);
+		expect(artefact.roundsConsumed).toBe(0);
+		expect(artefact.errors).toHaveLength(0);
+	});
+
+	test("env-gap PR: ENV_GAP, labelled environment-gap, never scored", async () => {
+		const { runner } = scriptedRunner([
+			runResult({ exitCode: 1, stderr: "Cannot find module 'left-pad' from 'src/index.ts'" }),
+		]);
+		const artefact = await runTrexLoop({
+			config,
+			repo: "acme/widgets",
+			cwd: process.cwd(),
+			runner,
+			now: clock(),
+		});
+		expectWellFormedArtefact(artefact);
+		expect(artefact.outcome).toBe("ENV_GAP");
+		expect(states(artefact)).toEqual(["SANDBOX_PREPARE", "RUNTIME_CHECK", "ENV_GAP"]);
+		expect(artefact.labels).toEqual(["environment-gap"]);
+		expect(artefact.findings).toHaveLength(0);
+		expect(artefact.errors).toHaveLength(0);
+		expect(artefact.comment?.body).toContain("environment-gap");
+	});
+
+	test("not-runnable PR: NOT_RUNNABLE is distinct, the check never runs", async () => {
+		const { runner, calls } = scriptedRunner([cleanRun()]);
+		const artefact = await runTrexLoop({
+			config,
+			repo: "acme/never-configured",
+			cwd: process.cwd(),
+			runner,
+			now: clock(),
+		});
+		expectWellFormedArtefact(artefact);
+		expect(artefact.outcome).toBe("NOT_RUNNABLE");
+		expect(states(artefact)).toEqual(["SANDBOX_PREPARE", "NOT_RUNNABLE"]);
+		expect(calls()).toBe(0);
+		expect(artefact.outcome).not.toBe("NO_ERRORS");
+	});
+
+	test("recurring-error PR: identical stable ID after the fixer short-circuits to RECURRED", async () => {
+		const { runner, calls } = scriptedRunner([errorRun()]);
+		let fixerCalls = 0;
+		const fixer: TrexFixer = async () => {
+			fixerCalls += 1;
+			return { patched: true, summary: "tried a fix" };
+		};
+		const artefact = await runTrexLoop({
+			config,
+			repo: "acme/widgets",
+			cwd: process.cwd(),
+			runner,
+			fixer,
+			now: clock(),
+		});
+		expectWellFormedArtefact(artefact);
+		expect(artefact.outcome).toBe("RECURRED");
+		expect(states(artefact)).toEqual([
+			"SANDBOX_PREPARE",
+			"RUNTIME_CHECK",
+			"ERRORS_FOUND",
+			"TRACE",
+			"COMMENT",
+			"FIXER_SESSION",
+			"RECHECK",
+			"RECURRED",
+		]);
+		// Short-circuit: exactly one fixer round and one recheck, despite budget for two.
+		expect(fixerCalls).toBe(1);
+		expect(calls()).toBe(2);
+		expect(artefact.roundsConsumed).toBe(1);
+		// The recurring error keeps ONE stable ID across both rounds.
+		expect(artefact.rounds[0]!.errorIds).toEqual(artefact.rounds[1]!.errorIds);
+		expect(artefact.findings).toHaveLength(1);
+		expect(artefact.findings[0]!.id).toBe(artefact.rounds[0]!.errorIds[0]!);
+	});
+
+	test("new errors each round burn the shared budget down to UNRESOLVED", async () => {
+		const { runner } = scriptedRunner([
+			runResult({ exitCode: 1, stderr: "error: first failure (src/a.ts:1)" }),
+			runResult({ exitCode: 1, stderr: "error: second failure (src/b.ts:2)" }),
+		]);
+		const artefact = await runTrexLoop({
+			config: { ...config, maxFixerRounds: 1 },
+			repo: "acme/widgets",
+			cwd: process.cwd(),
+			runner,
+			fixer: async () => ({ patched: true, summary: "patched" }),
+			now: clock(),
+		});
+		expectWellFormedArtefact(artefact);
+		expect(artefact.outcome).toBe("UNRESOLVED");
+		expect(artefact.roundsConsumed).toBe(1);
+		expect(artefact.roundBudget).toBe(1);
+	});
+
+	test("a caller-supplied round budget caps the loop below the config maximum", async () => {
+		const { runner } = scriptedRunner([errorRun(), cleanRun()]);
+		const artefact = await runTrexLoop({
+			config,
+			repo: "acme/widgets",
+			cwd: process.cwd(),
+			runner,
+			fixer: async () => ({ patched: true, summary: "patched" }),
+			roundBudget: 0,
+			now: clock(),
+		});
+		expect(artefact.outcome).toBe("UNRESOLVED");
+		expect(artefact.roundsConsumed).toBe(0);
+		expect(artefact.fixerInputs).toHaveLength(0);
+	});
+
+	test("gate mode is a config capability: only there do unresolved TREX errors count", async () => {
+		const { runner } = scriptedRunner([errorRun()]);
+		const artefact = await runTrexLoop({
+			config: { ...config, mode: "gate" },
+			repo: "acme/widgets",
+			cwd: process.cwd(),
+			runner,
+			fixer: async () => ({ patched: true, summary: "patched" }),
+			now: clock(),
+		});
+		expect(artefact.outcome).toBe("RECURRED");
+		expect(artefact.advisory).toBe(false);
+		expect(artefact.gateContribution).toBe(1);
+	});
+});
