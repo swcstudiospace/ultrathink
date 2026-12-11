@@ -66,13 +66,15 @@ function exactKeys(obj: Record<string, unknown>, expected: string[], at: string)
 		if (!expected.includes(k)) throw new BootConfigError(`${at}.${k}`, "unknown key");
 	}
 	for (const k of expected) {
-		if (!(k in obj)) throw new BootConfigError(`${at}.${k}`, "missing required key (zero defaults)");
+		if (!(k in obj))
+			throw new BootConfigError(`${at}.${k}`, "missing required key (zero defaults)");
 	}
 }
 function checkEntry(raw: unknown, at: string, extra: string[]): Record<string, unknown> {
 	if (!isRecord(raw)) throw new BootConfigError(at, "must be an object");
 	exactKeys(raw, ["enabled", "order", "transport", "failure", "promptVariant", ...extra], at);
-	if (typeof raw.enabled !== "boolean") throw new BootConfigError(`${at}.enabled`, "must be a boolean");
+	if (typeof raw.enabled !== "boolean")
+		throw new BootConfigError(`${at}.enabled`, "must be a boolean");
 	if (typeof raw.order !== "number" || !Number.isInteger(raw.order) || raw.order < 1)
 		throw new BootConfigError(`${at}.order`, "must be a positive integer");
 	if (!TRANSPORTS.includes(raw.transport as BootTransport))
@@ -119,8 +121,14 @@ export function resolveBootConfig(raw: unknown): BootConfig {
 				throw new BootConfigError("tools.substrate.snapshotPath", "must be a string path or null");
 			if (typeof e.maxAgeSeconds !== "number" || !(e.maxAgeSeconds > 0))
 				throw new BootConfigError("tools.substrate.maxAgeSeconds", "must be a positive number");
-			if (e.transport === "snapshot" && (typeof e.snapshotPath !== "string" || e.snapshotPath.trim() === ""))
-				throw new BootConfigError("tools.substrate.snapshotPath", "snapshot transport requires a snapshot path");
+			if (
+				e.transport === "snapshot" &&
+				(typeof e.snapshotPath !== "string" || e.snapshotPath.trim() === "")
+			)
+				throw new BootConfigError(
+					"tools.substrate.snapshotPath",
+					"snapshot transport requires a snapshot path",
+				);
 		}
 		tools[tool] = e;
 	}
@@ -137,7 +145,10 @@ export function parseBootConfig(text: string): BootConfig {
 	try {
 		parsed = JSON.parse(text);
 	} catch (error) {
-		throw new BootConfigError("(root)", `invalid JSON: ${error instanceof Error ? error.message : String(error)}`);
+		throw new BootConfigError(
+			"(root)",
+			`invalid JSON: ${error instanceof Error ? error.message : String(error)}`,
+		);
 	}
 	return resolveBootConfig(parsed);
 }
