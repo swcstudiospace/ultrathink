@@ -12,7 +12,22 @@
  * its env, never argv, and is redacted from every thrown error. A missing key
  * or an invalid model id fails closed pre-spawn; the hierarchy caller turns
  * that throw into its next-bot replacement.
+ *
+ * Payload delivery (E2BIG fix, 2026-12-11): the prompt is written to a
+ * scratch file (dir 0700, file 0600, removed after the call) and delivered
+ * as an omp `@file` message reference: omp's documented message surface
+ * ("Messages to send (prefix files with @)"). Argv carries only a short
+ * static instruction and the file path. The previous shape passed the
+ * whole prompt (system + fenced diff, up to MAX_DIFF_BYTES) as ONE argv
+ * element after `-p`; any prompt over MAX_ARG_STRLEN (131,072 bytes) died
+ * at spawn with E2BIG before omp ever ran (Katalyst PR #22, 216,257-byte
+ * diff). This mirrors the Muse leg's `--prompt-file` channel. There is
+ * deliberately no argv fallback: if the file cannot be written, the call
+ * throws and the hierarchy replaces this bot.
  */
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { abortError, CHILD_ENV } from "../claude/complete.ts";
 import { buildMuseChildEnv, buildMusePrompt, type MuseCompleter } from "../muse/complete.ts";
 import { OPENROUTER_REVIEW_MODEL, isOpenRouterModelId } from "../muse/types.ts";
@@ -40,11 +55,19 @@ export interface OmpOpenRouterCompleterOptions {
 	run?: Run;
 }
 
-/** Headless omp argv: print mode, JSON output, no session/tools, pinned model + thinking. */
-function buildOmpArgs(prompt: string, model: string, thinking: string): string[] {
+/**
+ * The only prompt text argv ever carries besides the payload file path:
+ * a short static instruction. The real prompt is the `@file` message.
+ */
+export const OMP_FILE_INSTRUCTION =
+	"The full instructions and content to review are in the attached file. Follow them exactly and reply as instructed there.";
+
+/** Headless omp argv: print mode, the file-delivered payload, JSON output, no session/tools, pinned model + thinking. */
+function buildOmpArgs(payloadFile: string, model: string, thinking: string): string[] {
 	return [
 		"-p",
-		prompt,
+		OMP_FILE_INSTRUCTION,
+		`@${payloadFile}`,
 		"--mode",
 		"json",
 		"--no-session",
@@ -183,25 +206,46 @@ export function createOmpOpenRouterCompleter(opts: OmpOpenRouterCompleterOptions
 		for (const [name, value] of Object.entries(env)) {
 			if (value !== undefined) childEnv[name] = value;
 		}
-		let result: RunResult;
+		const scratchDir = mkdtempSync(join(tmpdir(), "ultrathink-omp-"));
 		try {
-			result = await run([bin, ...buildOmpArgs(buildMusePrompt(system, user), model, thinking)], {
-				cwd: opts.cwd,
-				timeoutMs,
-				env: childEnv,
-			});
-		} catch (error) {
-			throw new Error(
-				redactSecrets(`omp openrouter review spawn failed: ${errorText(error)}`, key),
-			);
+			try {
+				chmodSync(scratchDir, 0o700);
+			} catch {
+				// Best effort: mkdtemp already creates the dir owner-only on POSIX.
+			}
+			const payloadFile = join(scratchDir, "prompt.txt");
+			try {
+				writeFileSync(payloadFile, buildMusePrompt(system, user), {
+					encoding: "utf8",
+					mode: 0o600,
+				});
+			} catch (error) {
+				throw new Error(
+					redactSecrets(`omp openrouter review payload file failed: ${errorText(error)}`, key),
+				);
+			}
+			let result: RunResult;
+			try {
+				result = await run([bin, ...buildOmpArgs(payloadFile, model, thinking)], {
+					cwd: opts.cwd,
+					timeoutMs,
+					env: childEnv,
+				});
+			} catch (error) {
+				throw new Error(
+					redactSecrets(`omp openrouter review spawn failed: ${errorText(error)}`, key),
+				);
+			}
+			if (signal?.aborted) throw abortError();
+			if (result.exitCode !== 0) {
+				const detail = (result.stderr || result.stdout).trim().slice(0, 300);
+				throw new Error(
+					redactSecrets(`omp openrouter review failed: exit ${result.exitCode} ${detail}`, key),
+				);
+			}
+			return parseOmpReply(result.stdout, key);
+		} finally {
+			rmSync(scratchDir, { recursive: true, force: true });
 		}
-		if (signal?.aborted) throw abortError();
-		if (result.exitCode !== 0) {
-			const detail = (result.stderr || result.stdout).trim().slice(0, 300);
-			throw new Error(
-				redactSecrets(`omp openrouter review failed: exit ${result.exitCode} ${detail}`, key),
-			);
-		}
-		return parseOmpReply(result.stdout, key);
 	};
 }

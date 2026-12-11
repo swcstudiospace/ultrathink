@@ -5,13 +5,19 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { buildMusePrompt } from "../muse/complete.ts";
 import type { Run, RunResult } from "../ship/types.ts";
-import { QWEN_REVIEW_EFFORT, QWEN_REVIEW_MODEL, createQwenCompleter } from "./qwen.ts";
+import {
+	QWEN_REVIEW_EFFORT,
+	QWEN_REVIEW_MODEL,
+	QWEN_STDIN_INSTRUCTION,
+	createQwenCompleter,
+} from "./qwen.ts";
 
 const SECRET = "qwen-test-secret-value";
 
 interface SeenCall {
 	argv: string[];
 	env: Record<string, string | undefined>;
+	stdin: string | undefined;
 	configDir: string;
 	settings: unknown;
 	settingsMode: number;
@@ -31,7 +37,7 @@ function fakeRun(reply: RunResult): { run: Run; calls: SeenCall[] } {
 			settingsMode = statSync(join(configDir, "settings.json")).mode & 0o777;
 			dirMode = statSync(configDir).mode & 0o777;
 		}
-		calls.push({ argv, env, configDir, settings, settingsMode, dirMode });
+		calls.push({ argv, env, stdin: opts?.stdin, configDir, settings, settingsMode, dirMode });
 		return reply;
 	};
 	return { run, calls };
@@ -40,7 +46,7 @@ function fakeRun(reply: RunResult): { run: Run; calls: SeenCall[] } {
 const ok = (stdout: string): RunResult => ({ exitCode: 0, stdout, stderr: "" });
 
 describe("createQwenCompleter", () => {
-	test("pins model/effort in argv and the scratch settings, fences the prompt, cleans up", async () => {
+	test("pins model/effort in argv and the scratch settings, delivers the prompt on stdin (never argv), cleans up", async () => {
 		const { run, calls } = fakeRun(ok(JSON.stringify({ result: "qwen-ok" })));
 		const completer = createQwenCompleter({ run, env: {} });
 		expect(await completer("sys", "usr")).toBe("qwen-ok");
@@ -54,8 +60,16 @@ describe("createQwenCompleter", () => {
 			"json",
 			"--approval-mode",
 			"plan",
-			buildMusePrompt("sys", "usr"),
+			"-p",
+			QWEN_STDIN_INSTRUCTION,
 		]);
+		// E2BIG invariant: the payload travels on stdin; no argv element
+		// carries any part of it.
+		expect(call.stdin).toBe(buildMusePrompt("sys", "usr"));
+		for (const arg of call.argv) {
+			expect(arg).not.toContain("sys");
+			expect(arg.length).toBeLessThan(1024);
+		}
 		expect(call.settings).toEqual({
 			model: { name: QWEN_REVIEW_MODEL, reasoningEffort: QWEN_REVIEW_EFFORT },
 		});
