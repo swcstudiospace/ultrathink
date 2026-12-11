@@ -516,7 +516,7 @@ describe("planPrompt", () => {
 				expect(phases).toEqual([
 					"uplift",
 					"graph",
-					...Array.from({ length: 36 }, () => "fill"),
+					...Array.from({ length: 46 }, () => "fill"),
 					"clarify",
 				]);
 				expect(response.modelResolution).toEqual(resolution);
@@ -1384,7 +1384,7 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 			expect(stages.map((stage) => stage.phase)).toEqual([
 				"uplift",
 				"graph",
-				...Array.from({ length: 36 }, () => "fill"),
+				...Array.from({ length: 46 }, () => "fill"),
 				"clarify",
 			]);
 			for (const stage of stages) {
@@ -1532,7 +1532,7 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 			expect(phases).toEqual([
 				"uplift",
 				"graph",
-				...Array.from({ length: 36 }, () => "fill"),
+				...Array.from({ length: 46 }, () => "fill"),
 				"clarify",
 			]);
 			// The graph and each fill consume the whole individual uplift, not a reconstructed large handoff; the prompt is sent once per call.
@@ -1582,7 +1582,7 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 			name: "HITL-off",
 			think: true,
 			hitl: false,
-			expected: { uplift: 1, graph: 1, fill: 36, clarify: 0 },
+			expected: { uplift: 1, graph: 1, fill: 46, clarify: 0 },
 		},
 		{
 			name: "both-off",
@@ -2098,7 +2098,7 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 					const expected = [
 						"uplift",
 						"graph",
-						...(graphFailed ? [] : fills(failure === "ordinary-error" && at === "fill" ? 30 : 36)),
+						...(graphFailed ? [] : fills(failure === "ordinary-error" && at === "fill" ? 40 : 46)),
 						...(graphFailed ? [] : ["clarify"]),
 					];
 					expect(controller.signal.aborted).toBe(false);
@@ -2122,7 +2122,7 @@ describe("planPrompt flight context, cancellation and the resolution record", ()
 					} else {
 						expect(stages).toEqual(
 							at === "fill"
-								? ["uplift", "graph", ...fills(5)]
+								? ["uplift", "graph", ...fills(6)]
 								: expected.slice(0, expected.indexOf(at) + 1),
 						);
 						expect(response).toEqual({
