@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 //
-// GoT×ToT call shape (SHAPE.md, programme P-SPE-23 Wave 2, enhancements 1–3):
-// node sizing (§2), variable ToT branching by node kind (§§3–4), the wave-bundled
+// GoT×ToT call shape (SHAPE.md, programme P-SPE-23 Wave 2, enhancements 1-3):
+// node sizing (§2), variable ToT branching by node kind (§§3-4), the wave-bundled
 // selector (§5), shape-violation flags and the plan-record shape block (§7).
 // Shape edition: got-tot-shape/1 (§7.3). Any change to sizing, allocation,
 // selector grouping or the call sequence bumps the edition major.
@@ -89,7 +89,7 @@ export interface BranchAllocation {
  * Allocation by node kind (SHAPE §4.1). The table is normative for the six sizing
  * kinds; `aggregate` and `refine` are pre-existing kinds outside the sizing table
  * (D-S5: the kind inventory is not changed by this programme) and take mid/floor
- * allocations so every node still lands inside 5–8.
+ * allocations so every node still lands inside 5-8.
  */
 export const BRANCH_ALLOCATION: Readonly<Record<NodeKind, BranchAllocation>> = {
 	understand: { defaultBranches: 6, ceiling: 8, floor: 5 },
@@ -194,7 +194,7 @@ export function prescribedNodeCount(signals: SizingSignals): number {
 	return 6;
 }
 
-/** Dependency-level guidance of §2.3 rule 2: ≤3 levels for 5–7 nodes, ≤4 for 8. */
+/** Dependency-level guidance of §2.3 rule 2: ≤3 levels for 5-7 nodes, ≤4 for 8. */
 export function guidanceMaxLevels(nodeCount: number): number {
 	return nodeCount >= 8 ? 4 : 3;
 }
@@ -347,7 +347,7 @@ const REASON_RE = /<reason>([\s\S]*?)<\/reason>/;
 /**
  * Parses a `<selections>` wave reply (§5.2): one verdict per named node. A node
  * missing from the reply, or named with an out-of-range index, is absent from the
- * result — the caller falls back for that node only; the other verdicts stand.
+ * result - the caller falls back for that node only; the other verdicts stand.
  */
 export function parseWaveSelections(
 	raw: string,

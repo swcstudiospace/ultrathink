@@ -667,7 +667,7 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 
 /**
  * One dependency wave (SHAPE §5.2): the branch phase runs per node (concurrency-limited), then
- * selection is ONE selector call for the whole wave when more than one node needs it — a wave of
+ * selection is ONE selector call for the whole wave when more than one node needs it - a wave of
  * one node needing selection uses the per-node selector, so its retry/fallback semantics are the
  * legacy ones. A node missing from the wave reply, or named out of range, falls back for that
  * node only; the other nodes' verdicts stand.
