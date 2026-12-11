@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * TREX full-loop config (Wave 3 W3a, SPE-47756).
+ *
+ * Fail-closed discipline, mirroring the boot config resolver on the
+ * sibling `wave3/boot-pipeline` branch (`src/ship/boot/config.ts`):
+ * exact keys, zero defaults for required values, and every violation
+ * throws naming the offending key. The loop never guesses: a repo with
+ * no configured runtime check resolves to NOT_RUNNABLE, never to an
+ * invented command.
+ *
+ * Mode posture (decision recorded in FORENSIC-W3 §4.3 and the Wave 3
+ * delivery record): TREX ships ADVISORY. `mode: "gate"` exists as a
+ * config capability only; the shipped fixture config and the driver
+ * default are "advisory", and the vacuity caveat in `loop.ts` travels
+ * with every artefact either way.
+ */
+export type TrexLoopMode = "advisory" | "gate";
+
+export interface TrexSandboxConfig {
+	/** Hard wall-clock budget per sandboxed command, ms. */
+	timeoutMs: number;
+	/** Hard memory budget per sandboxed command, MiB (enforced where the host exposes RSS; always recorded). */
+	maxMemoryMb: number;
+	/** Hard cap on captured stdout+stderr bytes per command. */
+	maxOutputBytes: number;
+	/** The ONLY environment variable names a sandboxed command may see. Everything else is stripped. */
+	envAllowlist: readonly string[];
+	/** The ONLY executables (argv[0] basenames) a sandboxed command may run. */
+	commandAllowlist: readonly string[];
+}
+
+export interface TrexRepoCheck {
+	/** The runtime-check command for this repo, argv form. argv[0] must be on the sandbox command allowlist. */
+	command: readonly string[];
+	/** Artifacts that must exist after a clean run; a missing one is an error, not a pass. */
+	requiredArtifacts: readonly string[];
+}
+
+export interface TrexLoopConfig {
+	configVersion: string;
+	mode: TrexLoopMode;
+	/** Fixer rounds the loop may consume. Shares the driver's review-round budget: see loop.ts header. */
+	maxFixerRounds: number;
+	/** Output substrings (case-insensitive) that classify a failed run as an environment gap, never an error. */
+	envGapPatterns: readonly string[];
+	sandbox: TrexSandboxConfig;
+	repos: Readonly<Record<string, TrexRepoCheck>>;
+}
+
+export class TrexLoopConfigError extends Error {
+	readonly key: string;
+	constructor(key: string, detail: string) {
+		super(`trex loop config invalid at ${key}: ${detail}`);
+		this.name = "TrexLoopConfigError";
+		this.key = key;
+	}
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+	return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function exactKeys(obj: Record<string, unknown>, expected: readonly string[], at: string): void {
+	for (const k of Object.keys(obj)) {
+		if (!expected.includes(k)) throw new TrexLoopConfigError(`${at}.${k}`, "unknown key");
+	}
+	for (const k of expected) {
+		if (!(k in obj))
+			throw new TrexLoopConfigError(`${at}.${k}`, "missing required key (zero defaults)");
+	}
+}
+
+function stringList(v: unknown, at: string, allowEmpty: boolean): readonly string[] {
+	if (!Array.isArray(v) || v.some((entry) => typeof entry !== "string" || entry.length === 0)) {
+		throw new TrexLoopConfigError(at, "must be an array of non-empty strings");
+	}
+	if (!allowEmpty && v.length === 0) throw new TrexLoopConfigError(at, "must not be empty");
+	return v as readonly string[];
+}
+
+function positiveNumber(v: unknown, at: string): number {
+	if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) {
+		throw new TrexLoopConfigError(at, "must be a finite number > 0");
+	}
+	return v;
+}
+
+/** Validates unknown JSON into a TrexLoopConfig or throws TrexLoopConfigError naming the key. */
+export function resolveTrexLoopConfig(raw: unknown): TrexLoopConfig {
+	if (!isRecord(raw))
+		throw new TrexLoopConfigError("(root)", "trex loop config must be a JSON object");
+	exactKeys(
+		raw,
+		["configVersion", "mode", "maxFixerRounds", "envGapPatterns", "sandbox", "repos"],
+		"(root)",
+	);
+	if (typeof raw.configVersion !== "string" || raw.configVersion.trim() === "") {
+		throw new TrexLoopConfigError("configVersion", "must be a non-empty string");
+	}
+	if (raw.mode !== "advisory" && raw.mode !== "gate") {
+		throw new TrexLoopConfigError("mode", 'must be "advisory" or "gate"');
+	}
+	if (
+		typeof raw.maxFixerRounds !== "number" ||
+		!Number.isInteger(raw.maxFixerRounds) ||
+		raw.maxFixerRounds < 0
+	) {
+		throw new TrexLoopConfigError("maxFixerRounds", "must be a non-negative integer");
+	}
+	const envGapPatterns = stringList(raw.envGapPatterns, "envGapPatterns", false);
+
+	if (!isRecord(raw.sandbox)) throw new TrexLoopConfigError("sandbox", "must be an object");
+	exactKeys(
+		raw.sandbox,
+		["timeoutMs", "maxMemoryMb", "maxOutputBytes", "envAllowlist", "commandAllowlist"],
+		"sandbox",
+	);
+	const sandbox: TrexSandboxConfig = {
+		timeoutMs: positiveNumber(raw.sandbox.timeoutMs, "sandbox.timeoutMs"),
+		maxMemoryMb: positiveNumber(raw.sandbox.maxMemoryMb, "sandbox.maxMemoryMb"),
+		maxOutputBytes: positiveNumber(raw.sandbox.maxOutputBytes, "sandbox.maxOutputBytes"),
+		envAllowlist: stringList(raw.sandbox.envAllowlist, "sandbox.envAllowlist", true),
+		commandAllowlist: stringList(raw.sandbox.commandAllowlist, "sandbox.commandAllowlist", false),
+	};
+
+	if (!isRecord(raw.repos)) throw new TrexLoopConfigError("repos", "must be an object");
+	const repos: Record<string, TrexRepoCheck> = {};
+	for (const [repo, entry] of Object.entries(raw.repos)) {
+		const at = `repos.${repo}`;
+		if (!isRecord(entry)) throw new TrexLoopConfigError(at, "must be an object");
+		exactKeys(entry, ["command", "requiredArtifacts"], at);
+		const command = stringList(entry.command, `${at}.command`, false);
+		const binary = (command[0] as string).split("/").pop() as string;
+		if (!sandbox.commandAllowlist.includes(binary)) {
+			throw new TrexLoopConfigError(
+				`${at}.command`,
+				`executable "${binary}" is not on sandbox.commandAllowlist (fail-closed)`,
+			);
+		}
+		repos[repo] = {
+			command,
+			requiredArtifacts: stringList(entry.requiredArtifacts, `${at}.requiredArtifacts`, true),
+		};
+	}
+
+	return {
+		configVersion: raw.configVersion,
+		mode: raw.mode,
+		maxFixerRounds: raw.maxFixerRounds,
+		envGapPatterns,
+		sandbox,
+		repos,
+	};
+}
+
+/**
+ * Per-repo runtime-check selection. Unknown repo ⇒ NOT_RUNNABLE
+ * resolution; this function never invents a command.
+ */
+export type RuntimeCheckResolution =
+	| { state: "ok"; check: TrexRepoCheck }
+	| { state: "not-runnable"; reason: string };
+
+export function resolveRuntimeCheck(config: TrexLoopConfig, repo: string): RuntimeCheckResolution {
+	const check = config.repos[repo];
+	if (!check) {
+		return {
+			state: "not-runnable",
+			reason: `no runtime check configured for repo "${repo}" (fail-closed: never a guessed command)`,
+		};
+	}
+	return { state: "ok", check };
+}
