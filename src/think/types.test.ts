@@ -17,7 +17,7 @@ import {
 
 describe("think vocabulary (ADR-0006)", () => {
 	test("node and step windows keep their contract values", () => {
-		expect(MIN_NODES).toBe(6);
+		expect(MIN_NODES).toBe(5); // ADR-0006 as amended by P-SPE-23 Wave 2 (SHAPE §2.1)
 		expect(MAX_NODES).toBe(8);
 		expect(MIN_STEPS).toBe(5);
 		expect(MAX_STEPS).toBe(8);
@@ -40,7 +40,8 @@ describe("think vocabulary (ADR-0006)", () => {
 	});
 
 	test("fallback graph carries six nodes and is frozen against mutation", () => {
-		expect(FALLBACK_GRAPH.nodes).toHaveLength(MIN_NODES);
+		// The fallback is an emergency shape, unchanged at 6 nodes inside the new 5-8 window (SHAPE §2.1).
+		expect(FALLBACK_GRAPH.nodes).toHaveLength(6);
 		expect(Object.isFrozen(FALLBACK_GRAPH)).toBe(true);
 		expect(Object.isFrozen(FALLBACK_GRAPH.nodes)).toBe(true);
 		for (const node of FALLBACK_GRAPH.nodes) {
