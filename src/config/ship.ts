@@ -22,6 +22,16 @@ function reviewerField(value: unknown, fallback: ShipConfig["reviewer"]): ShipCo
 	);
 }
 
+/** Absent keeps the lower layer's driver-score gate mode; any other value is a config error, not a silent fallback. */
+function driverScoreGateField(
+	value: unknown,
+	fallback: ShipConfig["driverScoreGate"],
+): ShipConfig["driverScoreGate"] {
+	if (value === undefined) return fallback;
+	if (value === "gate" || value === "shadow") return value;
+	throw new Error(`ship.driverScoreGate must be "gate" or "shadow", got ${JSON.stringify(value)}`);
+}
+
 /** Absent keeps the lower layer's OpenRouter model; a value outside the OpenRouter id grammar is a config error, not a silent fallback. */
 function openrouterModelField(value: unknown, fallback: string): string {
 	if (value === undefined) return fallback;
@@ -93,6 +103,7 @@ export function mergeShip(
 			: defaults.judge,
 		reviewer: reviewerField(ship.reviewer, defaults.reviewer),
 		openrouterModel: openrouterModelField(ship.openrouterModel, defaults.openrouterModel),
+		driverScoreGate: driverScoreGateField(ship.driverScoreGate, defaults.driverScoreGate),
 		stages: Object.keys(parsedStages).length > 0 ? parsedStages : defaults.stages,
 	};
 }
@@ -104,6 +115,8 @@ export function mergeShip(
  * already belongs to, and the repository's code goes to Greptile for review either way. Notion and Linear are user-only
  * (see `mergeConfig`). Think is user-only. `ship.owners` and `ship.openrouterModel` are user-only, so the base value
  * passes through unchanged: a repository must never redirect the hierarchy reviewer's OpenRouter bot to its own model.
+ * `ship.driverScoreGate` is likewise user-only: a project layer must never demote the merge gate back to
+ * shadow mode (judging the reviewer's self-assessed score), so the base value passes through unchanged here too.
  */
 export function tightenShip(
 	ship: Record<string, unknown> | undefined,
@@ -122,6 +135,9 @@ export function tightenShip(
 	}
 	return {
 		...base,
+		// User-only, named explicitly (not just via the spread): a project
+		// layer must never demote the gate to shadow mode.
+		driverScoreGate: base.driverScoreGate,
 		enabled: ship.enabled === false ? false : base.enabled,
 		autoMerge: ship.autoMerge === false ? false : base.autoMerge,
 		deleteBranch: ship.deleteBranch === false ? false : base.deleteBranch,

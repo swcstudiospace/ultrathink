@@ -43,7 +43,7 @@ import {
 	type KbContextRequest,
 	type KbPackHeader,
 } from "./kb-context.ts";
-import { mergeGate, reviewPasses } from "./merge.ts";
+import { driverScoreGateMode, gateScoreLogLine, mergeGate, reviewPasses } from "./merge.ts";
 import {
 	botRun,
 	mintMuseBotToken,
@@ -459,8 +459,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// Folds one completed round into the ledger: assigns finding ids, stamps
 	// them back onto the round's comments (the fix loop binds to the ids),
 	// and computes the round's driver score from the ledger's open findings.
-	// The driver score is recorded on the round and rendered on the verdict
-	// as the shadow score; no gate path reads it (Phase 7 owns the flip).
+	// The driver score is recorded on the round and rendered on the verdict;
+	// since the Wave 2 flip (SPE-47511) the gate path reads it by default
+	// (see `gatingScore` in merge.ts) - shadow mode
+	// (`MUSE_DRIVER_SCORE_SHADOW=on` or `ship.driverScoreGate: "shadow"`)
+	// is the one-release rollback that gates on the self-assessed score.
 	const reconcile = async (result: ReviewResult, round: number): Promise<void> => {
 		if (result.status !== "completed") return;
 		const raws: RawFinding[] = result.comments.map((comment) => ({
@@ -531,6 +534,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			{ stage: "incumbent", status: "ran" },
 			...security.stageRuns,
 		]);
+		// Both scores on the run log every round: in gate mode this is the
+		// audit trail for the score that judged the round; in shadow mode it
+		// is the shadow contract itself (log both, gate on self-assessed).
+		console.log(`muse-ci: round ${round}: ${gateScoreLogLine(config, result)}`);
 		// Five-suite shadow wiring: panel/TREX/enforcement/calibration/
 		// KB feed for this round, recorded on the verdict only. The
 		// session records its own failures as skipped/failed stages;
@@ -754,6 +761,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					...(stopNote ? { stopNote } : {}),
 					ledger,
 					...(driverScore ? { driverScore } : {}),
+					driverScoreGate: driverScoreGateMode(config),
 					...(lastStageRuns.length > 0 ? { stages: lastStageRuns } : {}),
 					...(lastCiSuitesInfo ? { ciSuites: lastCiSuitesInfo } : {}),
 					kb: {

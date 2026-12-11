@@ -33,6 +33,7 @@ export const OPENROUTER_REVIEW_PREFIX = "openrouter:";
 const REVIEW_MODELS = [
 	"muse-wonder-1.0",
 	"muse-wonder-full-1.0",
+	"muse-ember-1.1",
 	"muse-ember-1.0",
 	"muse-spark-1.3",
 	"muse-spark-1.3-contributor",

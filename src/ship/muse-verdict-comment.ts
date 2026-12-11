@@ -134,8 +134,8 @@ function securityStagesLine(stages: readonly StageRun[], ledger?: FindingLedger)
 	return `**Security stages (shadow):** ${parts.join(" · ")}. Deterministic findings are recorded as raised; the incumbent score above still decides merging until Phase 7 enforcement.`;
 }
 
-/** The shadow-score line: the driver-computed score and the counts it came from, caps disclosed. */
-function driverScoreLine(driverScore: DriverScore): string {
+/** The driver-score line: the driver-computed score and the counts it came from, caps disclosed. Since the Wave 2 flip this score gates merging by default; in shadow mode (MUSE_DRIVER_SCORE_SHADOW=on) the incumbent score decides instead. */
+function driverScoreLine(driverScore: DriverScore, mode: "gate" | "shadow" = "gate"): string {
 	const counts = [
 		`${driverScore.openBlockers} blocker`,
 		`${driverScore.openMajors} major`,
@@ -143,7 +143,11 @@ function driverScoreLine(driverScore: DriverScore): string {
 		`${driverScore.openNits} nit`,
 	].join(", ");
 	const caps = driverScore.caps.length > 0 ? ` Caps applied: ${driverScore.caps.join("; ")}.` : "";
-	return `**Driver score (rubric ${driverScore.rubricVersion}, shadow):** ${driverScore.score}/${GREPTILE_MAX_SCORE} - computed from open findings (${counts}).${caps} The incumbent score above decides merging until Phase 7 enforcement.`;
+	const decides =
+		mode === "shadow"
+			? "Shadow mode: the incumbent score above decides merging; this score is recorded only."
+			: "This score decides merging (driver-score gate on).";
+	return `**Driver score (rubric ${driverScore.rubricVersion}):** ${driverScore.score}/${GREPTILE_MAX_SCORE} - computed from open findings (${counts}).${caps} ${decides}`;
 }
 
 /**
@@ -216,7 +220,7 @@ function kbFeedLine(info: CiSuitesVerdictInfo): string {
  * With a ledger (Greptile-Parity Phase 2), the findings section renders
  * from the records instead: addressed/outstanding come from dispositions,
  * outstanding findings render by id with full titles (no 140-char cut),
- * the driver-computed shadow score is shown next to the incumbent score,
+ * the driver-computed score is shown next to the incumbent score,
  * and the ledger itself is embedded at the foot of the comment as the
  * durable store. `confidence` renders only when a caller actually has one
  * to report (the muse lane's ReviewResult carries none today) - never a
@@ -230,8 +234,10 @@ export function buildVerdictComment(input: {
 	confidence?: number;
 	/** The PR's findings ledger; when present, the findings section renders from it. */
 	ledger?: FindingLedger;
-	/** The driver-computed shadow score for the final state, when one was computed. */
+	/** The driver-computed score for the final state, when one was computed. */
 	driverScore?: DriverScore;
+	/** Driver-score gate mode for this run (Wave 2, SPE-47511); defaults to "gate". */
+	driverScoreGate?: "gate" | "shadow";
 	/**
 	 * KB context record for this run (Greptile-Parity Phase 3): the parts a
 	 * context pack was requested for, and the pack header read back from
@@ -282,7 +288,8 @@ export function buildVerdictComment(input: {
 			`**Findings:** ${addressedCount} addressed, ${outstandingCount} outstanding`,
 		].join(" · "),
 	];
-	if (input.driverScore) lines.push("", driverScoreLine(input.driverScore));
+	if (input.driverScore)
+		lines.push("", driverScoreLine(input.driverScore, input.driverScoreGate ?? "gate"));
 	if (input.stages && input.stages.length > 0)
 		lines.push("", securityStagesLine(input.stages, ledger));
 	if (input.kb) lines.push("", kbContextLine(input.kb));

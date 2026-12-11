@@ -126,12 +126,24 @@ function harness(over: {
 	};
 }
 
+/** All required security stages ran: a clean review's driver score is then a true 5/5 (rubric v2 missing-stage cap otherwise holds it at 4). Since the Wave 2 driver-score flip the gate reads that score, so fixtures that mean "a passing review" must run the stages. */
+const SECURITY_STAGES_ALL_RAN = () => ({
+	stageRuns: [
+		{ stage: "sca", status: "ran" as const },
+		{ stage: "opengrep", status: "ran" as const },
+		{ stage: "ai-security", status: "ran" as const },
+	],
+	raws: [],
+	waivers: [],
+});
+
 const base = {
 	cwd: "/repo",
 	repo: "acme/app",
 	prNumber: 7,
 	headRef: "feat/x",
 	config: DEFAULT_SHIP_CONFIG,
+	securityStages: SECURITY_STAGES_ALL_RAN,
 };
 const pass = (headSha: string) => result({ score: 5, comments: [], headSha });
 
@@ -447,7 +459,19 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 			reviews: [(headSha) => result({ score: 3, comments: [], headSha })],
 			run: cleanTreeRun(),
 		});
-		await runMuseCiReview({ ...base, ...h });
+		// Wave 2 flip: the gate reads the DRIVER score, so a no-findings review
+		// only stays sub-5/5 when the driver score is too - here a required
+		// security stage did not run, capping the driver score at 4/5.
+		const oneStageMissing = () => ({
+			stageRuns: [
+				{ stage: "sca", status: "ran" as const },
+				{ stage: "opengrep", status: "ran" as const },
+				{ stage: "ai-security", status: "failed" as const },
+			],
+			raws: [],
+			waivers: [],
+		});
+		await runMuseCiReview({ ...base, securityStages: oneStageMissing, ...h });
 		const order = parseWorkOrderMarker(h.checks[0]?.workOrderText ?? "");
 		expect(order?.trigger.kind).toBe("converge_stop");
 		expect(order?.repo).toBe("acme/app");
@@ -519,18 +543,10 @@ describe("runMuseCiReview session-lane escalation (DESIGN §7.2)", () => {
 	});
 });
 
-const ALL_SECURITY_RAN = () => ({
-	stageRuns: [
-		{ stage: "sca", status: "ran" as const },
-		{ stage: "opengrep", status: "ran" as const },
-		{ stage: "ai-security", status: "ran" as const },
-	],
-	raws: [],
-	waivers: [],
-});
+const ALL_SECURITY_RAN = SECURITY_STAGES_ALL_RAN;
 
 describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
-	test("rounds reconcile into the ledger: ids bind to comments, the driver score is recorded, the gate still uses the incumbent score", async () => {
+	test("rounds reconcile into the ledger: ids bind to comments, the driver score is recorded and gates (Wave 2 flip)", async () => {
 		const { run } = fixRun();
 		const fixedSha = String(1).padStart(40, "c");
 		const h = harness({
@@ -563,7 +579,7 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 		// Round 2 raised nothing: the finding is addressed and the driver score is a clean 5/5.
 		expect(out.rounds[1]?.driverScore?.score).toBe(5);
 		const body = h.verdicts[0]?.body ?? "";
-		expect(body).toContain("**Driver score (rubric v2, shadow):** 5/5");
+		expect(body).toContain("**Driver score (rubric v2):** 5/5");
 		expect(body).toContain("**Findings:** 1 addressed, 0 outstanding");
 		const ledger = parseLedgerFromComment(body);
 		expect(ledger?.findings).toHaveLength(1);
@@ -878,7 +894,7 @@ describe("runMuseCiReview default review closure (hierarchy)", () => {
 	test("hierarchy on (default): the default closure stamps the winning muse leg", async () => {
 		const { outcome, posted } = await withClosureEnv(undefined, runWithClosureEnv);
 		expect(outcome.status).toBe("armed");
-		expect(posted[0]?.model).toBe("muse-ember-1.0");
+		expect(posted[0]?.model).toBe("muse-ember-1.1");
 		expect(posted[0]?.signalSource).toBe("muse-ember");
 	});
 

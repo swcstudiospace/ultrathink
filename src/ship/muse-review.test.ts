@@ -110,8 +110,8 @@ describe("reviewWithMuse", () => {
 		]);
 		expect(calls[1]?.argv).toEqual(["git", "fetch", "--quiet", "origin", "--", "master"]);
 		expect(calls[2]?.argv).toEqual(["git", "diff", "origin/master...abc123"]);
-		// v1.41 hierarchy pin (owner ember10_max): MUSE_REVIEW_MODEL is "muse-ember-1.0" at max reasoning effort.
-		expect(MUSE_REVIEW_MODEL).toBe("muse-ember-1.0");
+		// Wave 2 pin (SPE-47511): MUSE_REVIEW_MODEL is "muse-ember-1.1" at max reasoning effort.
+		expect(MUSE_REVIEW_MODEL).toBe("muse-ember-1.1");
 		expect(calls[3]?.argv.slice(0, -1)).toEqual([
 			"muse",
 			"exec",

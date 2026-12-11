@@ -67,7 +67,7 @@ describe("buildVerdictComment", () => {
 		expect(body).toContain("**Fix loop:** stopped at 2/5");
 	});
 
-	test("with a ledger: findings render by id with dispositions, the shadow score shows, and the ledger round-trips", () => {
+	test("with a ledger: findings render by id with dispositions, the driver score shows, and the ledger round-trips", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(
 			ledger,
@@ -117,8 +117,8 @@ describe("buildVerdictComment", () => {
 		expect(body).toContain("**Findings:** 1 addressed, 1 outstanding");
 		expect(body).toContain("**[F-1]** blocker · security · `src/db.ts:41`");
 		expect(body).not.toContain("[F-2]");
-		expect(body).toContain("**Driver score (rubric v2, shadow):** 2/5");
-		expect(body).toContain("incumbent score above decides merging");
+		expect(body).toContain("**Driver score (rubric v2):** 2/5");
+		expect(body).toContain("This score decides merging");
 		const recovered = parseLedgerFromComment(body);
 		expect(recovered?.findings.map((f) => f.id)).toEqual(["F-1", "F-2"]);
 		expect(recovered?.findings[1]?.disposition.status).toBe("addressed");
