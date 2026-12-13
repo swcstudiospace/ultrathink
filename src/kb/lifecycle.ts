@@ -133,6 +133,13 @@ export function resolveKbDir(
 	return resolve(cwd, chosen);
 }
 
+/** Single-segment subdir for `org/name` inside a multi-repo KB root: `org--name`. */
+export function kbRepoSubdir(repo: string): string {
+	if (!REPO_PATTERN.test(repo)) throw new Error(`--repo must be org/name, got ${repo}`);
+	const [org, name] = repo.split("/") as [string, string];
+	return `${org}--${name}`;
+}
+
 /** Parses `kb-state.json`; null when absent or not a usable KbState. */
 export function readState(dir: string): KbState | null {
 	let raw: string;
@@ -562,6 +569,122 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 		}
 		rmSync(lockPath, { force: true });
 	}
+}
+
+/** Atomic-ish root-file write for the merged index/state: tmp file + rename in the same dir. */
+function writeFileAtomically(target: string, content: string): void {
+	mkdirSync(dirname(target), { recursive: true });
+	const tmpTarget = `${target}.tmp-${process.pid}`;
+	try {
+		writeFileSync(tmpTarget, content);
+		renameSync(tmpTarget, target);
+	} catch (error) {
+		rmSync(tmpTarget, { force: true });
+		throw error;
+	}
+}
+
+/** SyncKbDeps minus `repo`, plus the repo list (and a default branch). */
+export interface SyncAllKbDeps {
+	fetch: KbFetch;
+	run?: Run;
+	git?: GitInfo | null;
+	dir: string;
+	baseUrl: string;
+	/** Default branch for repos that carry none; per-repo branch wins. */
+	branch?: string;
+	index?: { buildSha?: string; embedModel?: string; chunkCount?: number };
+	cwd?: string;
+	env?: { [key: string]: string | undefined };
+	now?: () => Date;
+	pid?: number;
+	repos: { repo: string; branch?: string }[];
+}
+
+export interface SyncAllKbResult {
+	dir: string;
+	synced: { repo: string; dir: string; docCount: number }[];
+	failed: { repo: string; error: string }[];
+	docCount: number;
+}
+
+/**
+ * Syncs every repo into its own subdir of the KB root, then writes the merged
+ * root index.md (paths prefixed with the subdir) and a multi-repo root
+ * kb-state.json (no top-level repo/headSha: the reader treats absence as
+ * multi-repo). A failed repo is recorded and never aborts the rest.
+ */
+export async function syncAllKb(deps: SyncAllKbDeps) {
+	const baseDir = resolve(deps.dir);
+	const { repos, branch: defaultBranch, ...rest } = deps;
+	const synced: SyncAllKbResult["synced"] = [];
+	const failed: SyncAllKbResult["failed"] = [];
+	const successes: {
+		repo: string;
+		subdir: string;
+		branch: string;
+		headSha: string;
+		docCount: number;
+	}[] = [];
+	for (const entry of repos) {
+		try {
+			const subdir = kbRepoSubdir(entry.repo);
+			const result = await syncKb({
+				...rest,
+				dir: join(baseDir, subdir),
+				repo: entry.repo,
+				branch: entry.branch ?? defaultBranch,
+			});
+			synced.push({ repo: entry.repo, dir: result.dir, docCount: result.docCount });
+			successes.push({
+				repo: entry.repo,
+				subdir,
+				branch: result.state.branch,
+				headSha: result.state.headSha,
+				docCount: result.docCount,
+			});
+		} catch (error) {
+			failed.push({
+				repo: entry.repo,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+	}
+	const indexLines = ["# Knowledge Base", ""];
+	for (const success of successes) {
+		indexLines.push(`## ${success.repo} (${success.docCount} docs)`, "");
+		const subIndex = readFileSync(join(baseDir, success.subdir, KB_INDEX_FILE), "utf8");
+		for (const line of subIndex.split("\n")) {
+			if (line.startsWith("# Knowledge Base -") || line.trim() === "") continue;
+			const match = /^- (.*) -> \[`([^`]+)`]\(([^)]+)\)$/.exec(line.trim());
+			if (match === null) {
+				indexLines.push(line);
+				continue;
+			}
+			const prefixed = `${success.subdir}/${match[2] as string}`;
+			indexLines.push(`- ${match[1] as string} -> [\`${prefixed}\`](${prefixed})`);
+		}
+		indexLines.push("");
+	}
+	const docCount = successes.reduce((total, success) => total + success.docCount, 0);
+	writeFileAtomically(join(baseDir, KB_INDEX_FILE), `${indexLines.join("\n").trimEnd()}\n`);
+	writeFileAtomically(
+		join(baseDir, KB_STATE_FILE),
+		`${JSON.stringify(
+			{
+				docCount,
+				repos: successes.map((success) => ({
+					repo: success.repo,
+					branch: success.branch,
+					headSha: success.headSha,
+					docCount: success.docCount,
+				})),
+			},
+			null,
+			"\t",
+		)}\n`,
+	);
+	return { dir: baseDir, synced, failed, docCount };
 }
 
 /** True when every doc file and index.md on disk byte-matches the freshly generated tree. */

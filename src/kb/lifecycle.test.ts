@@ -21,6 +21,7 @@ import {
 	formatProvenance,
 	INDEX_STALE_AFTER_MS,
 	indexDbPath,
+	kbRepoSubdir,
 	KbFetchError,
 	KbLockError,
 	KbPathError,
@@ -29,6 +30,7 @@ import {
 	readState,
 	resolveKbDir,
 	syncKb,
+	syncAllKb,
 	type KbFetch,
 	type KbState,
 } from "./lifecycle.ts";
@@ -72,6 +74,7 @@ const DOCS: Record<string, { title: string; content: string }> = {
 interface FakeKbOptions {
 	catalog?: string;
 	failDocPath?: string;
+	failRepo?: string;
 	catalogStatus?: number;
 }
 
@@ -85,6 +88,8 @@ function fakeFetch(opts: FakeKbOptions = {}): {
 	const fetchFn: KbFetch = async (url, init) => {
 		urls.push(url);
 		headers.push(init?.headers ?? {});
+		if (opts.failRepo && url.includes(`/wiki/${opts.failRepo}/`))
+			return { status: 500, text: async () => "internal error" };
 		if (url.endsWith("/catalog"))
 			return { status: opts.catalogStatus ?? 200, text: async () => opts.catalog ?? catalogBody() };
 		const docMarker = "/doc/";
@@ -550,5 +555,118 @@ describe("index provenance (phase 184)", () => {
 		// Time leg: older than INDEX_STALE_AFTER_MS even at the same SHA.
 		const oldNow = (): Date => new Date(Date.parse(builtAt) + INDEX_STALE_AFTER_MS + 1000);
 		expect(computeIndexStatus(dir, { branch: "main", headSha: SHA }, oldNow)).toBe("stale");
+	});
+});
+
+describe("kbRepoSubdir", () => {
+	test("maps org/name to a single org--name path segment", () => {
+		expect(kbRepoSubdir("acme/widgets")).toBe("acme--widgets");
+		expect(kbRepoSubdir("my-org/my.repo")).toBe("my-org--my.repo");
+	});
+
+	test("rejects anything that is not exactly org/name", () => {
+		expect(() => kbRepoSubdir("widgets")).toThrow("--repo must be org/name");
+		expect(() => kbRepoSubdir("a/b/c")).toThrow(Error);
+		expect(() => kbRepoSubdir("/widgets")).toThrow(Error);
+		expect(() => kbRepoSubdir("acme/")).toThrow(Error);
+		expect(() => kbRepoSubdir("acme/../evil")).toThrow(Error);
+	});
+});
+
+describe("syncAllKb", () => {
+	test("writes per-repo subdirs, a merged prefixed index and a multi-repo root state", async () => {
+		const dir = tmpKbDir();
+		const result = await syncAllKb({
+			fetch: fakeFetch().fetch,
+			run: fakeRun(),
+			dir,
+			baseUrl: "http://localhost:5265/",
+			env: {},
+			now: () => BUILT_AT,
+			repos: [{ repo: "acme/widgets" }, { repo: "acme/gadgets", branch: "release" }],
+		});
+		expect(result.failed).toEqual([]);
+		expect(result.docCount).toBe(4);
+		expect(result.synced).toEqual([
+			{ repo: "acme/widgets", dir: join(dir, "acme--widgets"), docCount: 2 },
+			{ repo: "acme/gadgets", dir: join(dir, "acme--gadgets"), docCount: 2 },
+		]);
+		expect(readFileSync(join(dir, "acme--widgets", "overview.md"), "utf8")).toBe(
+			"# Overview\n\nHello.\n",
+		);
+		expect(readFileSync(join(dir, "acme--gadgets", "guide", "setup.md"), "utf8")).toBe(
+			"# Setup\n\nInstall it.\n",
+		);
+		expect(readState(join(dir, "acme--widgets"))?.repo).toBe("acme/widgets");
+		expect(readState(join(dir, "acme--gadgets"))?.branch).toBe("release");
+
+		const index = readFileSync(join(dir, "index.md"), "utf8");
+		expect(index).toContain("## acme/widgets (2 docs)");
+		expect(index).toContain("## acme/gadgets (2 docs)");
+		expect(index).toContain(
+			"- Overview -> [`acme--widgets/overview.md`](acme--widgets/overview.md)",
+		);
+		expect(index).toContain(
+			"- Setup -> [`acme--gadgets/guide/setup.md`](acme--gadgets/guide/setup.md)",
+		);
+		expect(index).not.toContain("[`overview.md`](overview.md)");
+		expect(index).not.toContain("# Knowledge Base - acme/widgets");
+
+		const routed = routeDocuments({
+			index,
+			paths: [
+				"acme--widgets/overview.md",
+				"acme--widgets/guide/setup.md",
+				"acme--gadgets/overview.md",
+				"acme--gadgets/guide/setup.md",
+			],
+			topic: "setup guide",
+			maxDocs: 3,
+		});
+		expect(routed.entries).toBe(4);
+		expect(routed.selected).toContain("acme--widgets/guide/setup.md");
+
+		const rootState = JSON.parse(readFileSync(join(dir, "kb-state.json"), "utf8")) as {
+			docCount: number;
+			repos: { repo: string; branch: string; headSha: string; docCount: number }[];
+		};
+		expect(rootState).toEqual({
+			docCount: 4,
+			repos: [
+				{ repo: "acme/widgets", branch: "main", headSha: SHA, docCount: 2 },
+				{ repo: "acme/gadgets", branch: "release", headSha: SHA, docCount: 2 },
+			],
+		});
+		expect(Object.keys(rootState).sort()).toEqual(["docCount", "repos"]);
+	});
+
+	test("one repo failing fetch does not abort the rest and is reported", async () => {
+		const dir = tmpKbDir();
+		const result = await syncAllKb({
+			fetch: fakeFetch({ failRepo: "acme/broken" }).fetch,
+			run: fakeRun(),
+			dir,
+			baseUrl: "http://localhost:5265/",
+			env: {},
+			now: () => BUILT_AT,
+			repos: [{ repo: "acme/broken" }, { repo: "acme/widgets" }],
+		});
+		expect(result.synced).toEqual([
+			{ repo: "acme/widgets", dir: join(dir, "acme--widgets"), docCount: 2 },
+		]);
+		expect(result.failed).toHaveLength(1);
+		expect(result.failed[0]?.repo).toBe("acme/broken");
+		expect(result.failed[0]?.error).toContain("500");
+		expect(result.docCount).toBe(2);
+		expect(existsSync(join(dir, "acme--widgets", "overview.md"))).toBe(true);
+		expect(existsSync(join(dir, "acme--broken"))).toBe(false);
+		const rootState = JSON.parse(readFileSync(join(dir, "kb-state.json"), "utf8")) as {
+			docCount: number;
+			repos: { repo: string; branch: string; headSha: string; docCount: number }[];
+		};
+		expect(rootState.repos).toEqual([
+			{ repo: "acme/widgets", branch: "main", headSha: SHA, docCount: 2 },
+		]);
+		expect(readFileSync(join(dir, "index.md"), "utf8")).not.toContain("acme/broken");
 	});
 });

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 /**
  *   ultrathink-kb status [--dir <path>] [--json]
- *   ultrathink-kb sync [--dir <path>] [--base-url <url>] [--repo <org/name>] [--branch <name>] [--daemon-notify]
+ *   ultrathink-kb sync [--dir path] [--base-url url] [--repo org/name] [--branch name] [--daemon-notify] [--all] [--manifest path]
  *   ultrathink-kb reconcile [--dir <path>] [--base-url <url>] [--repo <org/name>] [--branch <name>]
  *   ultrathink-kb daemon (start [--interval-ms <ms>] [--once] | stop | status [--json]) [--dir <path>]
  *
@@ -11,12 +11,17 @@
  * fetch/lock failures exit 1 with one actionable line and leave the last-known-good dir
  * untouched. `reconcile` is the post-merge hook: it syncs only on `--branch` (default
  * main) when the dir is stale/missing/empty, and skips (exit 0) everywhere else.
+ * `sync --all` syncs every repo in the manifest (default `kb/repos.json`, or `--manifest path`)
+ * into per-repo subdirs under the KB dir with a merged root index; null-branch repos
+ * are skipped, and a repo failure exits 1 without aborting the rest.
  * `sync --daemon-notify` touches the daemon's kick file after a successful sync so a
  * running daemon rebuilds on its next poll. `daemon` supervises the unified-index
  * builder (see daemon.ts): `start` runs the single-flight loop until SIGINT/SIGTERM
  * (`--once` runs one supervised build and exits), `stop` SIGTERMs a live holder or
  * reclaims a stale lock, `status` reports running/parked/last-run/next-run.
  */
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { defaultRun } from "../ship/run.ts";
 import type { Run } from "../ship/types.ts";
@@ -40,12 +45,14 @@ import {
 	readState,
 	resolveKbDir,
 	syncKb,
+	syncAllKb,
 	type GitInfo,
 	type KbFetch,
+	type SyncAllKbResult,
 } from "./lifecycle.ts";
 
 const USAGE =
-	"usage: ultrathink-kb status [--dir <path>] [--json] | ultrathink-kb sync [--dir <path>] [--base-url <url>] [--repo <org/name>] [--branch <name>] [--daemon-notify] | ultrathink-kb reconcile [--dir <path>] [--base-url <url>] [--repo <org/name>] [--branch <name>] | ultrathink-kb daemon (start [--interval-ms <ms>] [--once] | stop | status [--json]) [--dir <path>]";
+	"usage: ultrathink-kb status [--dir path] [--json] | ultrathink-kb sync [--dir path] [--base-url url] [--repo org/name] [--branch name] [--daemon-notify] [--all] [--manifest path] | ultrathink-kb reconcile [--dir path] [--base-url url] [--repo org/name] [--branch name] | ultrathink-kb daemon (start [--interval-ms ms] [--once] | stop | status [--json]) [--dir path]";
 
 export interface KbCliDeps {
 	/** Ship-style synchronous exec for git; never throws. */
@@ -68,6 +75,8 @@ interface ParsedArgs {
 	baseUrl?: string;
 	repo?: string;
 	branch?: string;
+	all?: boolean;
+	manifest?: string;
 	intervalMs?: number;
 	daemonNotify?: boolean;
 	once?: boolean;
@@ -82,6 +91,7 @@ const VALUE_FLAGS: Record<string, true> = {
 	"--base-url": true,
 	"--repo": true,
 	"--branch": true,
+	"--manifest": true,
 	"--interval-ms": true,
 };
 
@@ -117,6 +127,10 @@ function parseArgs(argv: string[]): ParseOutcome {
 			args.once = true;
 			continue;
 		}
+		if (arg === "--all") {
+			args.all = true;
+			continue;
+		}
 		if (arg in VALUE_FLAGS) {
 			const value = flags[++i];
 			if (value === undefined || value.startsWith("--"))
@@ -129,7 +143,8 @@ function parseArgs(argv: string[]): ParseOutcome {
 				if (!Number.isInteger(intervalMs) || intervalMs <= 0)
 					return { ok: false, error: `--interval-ms needs a positive integer of ms, got ${value}` };
 				args.intervalMs = intervalMs;
-			} else args.branch = value;
+			} else if (arg === "--manifest") args.manifest = value;
+			else args.branch = value;
 			continue;
 		}
 		return { ok: false, error: `unknown argument ${arg}` };
@@ -141,6 +156,14 @@ function parseArgs(argv: string[]): ParseOutcome {
 		return { ok: false, error: "--once only applies to `daemon start`" };
 	if (args.intervalMs !== undefined && !daemonStart)
 		return { ok: false, error: "--interval-ms only applies to `daemon start`" };
+	if (args.all === true && args.command !== "sync")
+		return { ok: false, error: "--all only applies to sync" };
+	if (args.manifest !== undefined && args.all !== true)
+		return { ok: false, error: "--manifest only applies with --all" };
+	if (args.manifest !== undefined && args.manifest.trim() === "")
+		return { ok: false, error: "--manifest needs a path" };
+	if (args.all === true && args.repo !== undefined)
+		return { ok: false, error: "--all conflicts with --repo" };
 	if (args.repo !== undefined && !REPO_PATTERN.test(args.repo))
 		return { ok: false, error: `--repo must be org/name, got ${args.repo}` };
 	if (
@@ -299,6 +322,113 @@ async function runSync(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<
 	}
 }
 
+type ManifestLoad =
+	| { entries: { repo: string; branch: string | null | undefined }[] }
+	| { error: string };
+
+function loadManifest(manifestPath: string): ManifestLoad {
+	let raw: string;
+	try {
+		raw = readFileSync(manifestPath, "utf8");
+	} catch {
+		return { error: `could not read manifest ${manifestPath}` };
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return { error: `manifest ${manifestPath} is not valid JSON` };
+	}
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+		return { error: `manifest ${manifestPath} must be an object with a repos array` };
+	const rawRepos = "repos" in parsed ? parsed.repos : undefined;
+	if (!Array.isArray(rawRepos) || rawRepos.length === 0)
+		return { error: `manifest ${manifestPath} must list at least one repo under repos` };
+	const entries: { repo: string; branch: string | null | undefined }[] = [];
+	for (const [i, item] of rawRepos.entries()) {
+		if (typeof item !== "object" || item === null || Array.isArray(item))
+			return { error: `manifest entry ${i} is not an object` };
+		const repo = "repo" in item ? item.repo : undefined;
+		const branch = "branch" in item ? item.branch : undefined;
+		if (typeof repo !== "string" || !REPO_PATTERN.test(repo))
+			return { error: `manifest entry ${i} has invalid repo: expected org/name` };
+		if (branch === null || branch === undefined) {
+			entries.push({ repo, branch });
+			continue;
+		}
+		if (
+			typeof branch !== "string" ||
+			branch.trim() === "" ||
+			branch.startsWith("-") ||
+			/\s/.test(branch)
+		)
+			return { error: `manifest entry ${i} (${repo}) has an invalid branch` };
+		entries.push({ repo, branch });
+	}
+	return { entries };
+}
+
+async function runSyncAll(deps: KbCliDeps, args: ParsedArgs, dir: string) {
+	const manifestPath = resolve(
+		deps.cwd ?? process.cwd(),
+		args.manifest ?? join("kb", "repos.json"),
+	);
+	const loaded = loadManifest(manifestPath);
+	if ("error" in loaded) return usageError(deps, loaded.error);
+	const repos: { repo: string; branch?: string }[] = [];
+	const skipped: string[] = [];
+	for (const entry of loaded.entries) {
+		if (entry.branch === null) skipped.push(entry.repo);
+		else repos.push({ repo: entry.repo, branch: entry.branch ?? undefined });
+	}
+	const baseUrl = args.baseUrl ?? DEFAULT_KB_BASE_URL;
+	const stderr = deps.stderr ?? deps.stdout;
+	let result: SyncAllKbResult;
+	if (repos.length === 0) {
+		result = { dir, synced: [], failed: [], docCount: 0 };
+	} else {
+		try {
+			result = await syncAllKb({
+				fetch: deps.fetch ?? defaultFetch,
+				run: deps.run,
+				dir,
+				baseUrl,
+				repos,
+				branch: args.branch,
+				cwd: deps.cwd,
+				env: deps.env,
+				now: deps.now,
+			});
+		} catch (error) {
+			stderr(`ultrathink-kb: ${errorLine(deps, error)}\n`);
+			return 1;
+		}
+	}
+	if (args.json) {
+		deps.stdout(
+			`${JSON.stringify({
+				status: result.failed.length > 0 ? "failed" : "synced",
+				dir: result.dir,
+				docCount: result.docCount,
+				synced: result.synced,
+				failed: result.failed,
+				skipped,
+			})}\n`,
+		);
+	} else {
+		for (const entry of result.synced)
+			deps.stdout(`synced ${entry.docCount} docs for ${entry.repo} into ${entry.dir}\n`);
+		for (const repo of skipped) deps.stdout(`skipped ${repo} (no branch in manifest)\n`);
+		for (const entry of result.failed)
+			stderr(`ultrathink-kb: sync failed for ${entry.repo}: ${errorLine(deps, entry.error)}\n`);
+		deps.stdout(
+			`sync --all: ${result.synced.length} synced, ${result.failed.length} failed, ${skipped.length} skipped, ${result.docCount} docs in ${dir}\n`,
+		);
+	}
+	if (result.synced.length > 0 && args.daemonNotify === true) notifyDaemon(dir, deps.now);
+	return result.failed.length > 0 ? 1 : 0;
+}
+
 const defaultFetch: KbFetch = (url, init) => fetch(url, init);
 
 function formatDaemonLastRun(
@@ -454,6 +584,7 @@ export async function runKbCli(argv: string[], deps: KbCliDeps): Promise<number>
 		}
 		return runSync(deps, args, dir);
 	}
+	if (args.command === "sync" && args.all === true) return runSyncAll(deps, args, dir);
 	return runSync(deps, args, dir);
 }
 
