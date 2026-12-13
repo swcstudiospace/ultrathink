@@ -1,0 +1,559 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+import { describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { Run } from "../ship/types.ts";
+import { runKbCli } from "./cli.ts";
+import { migrateIndexDb } from "./code-index.ts";
+import type { EmbedClient } from "./embed.ts";
+import {
+	applyGeneration,
+	bootstrapGenerations,
+	deriveChangedSet,
+	readGenerationPointer,
+	WrongBaseError,
+	type ChangedFile,
+} from "./generations.ts";
+
+const NOW = new Date("2026-12-13T00:00:00.000Z");
+
+function fakeEmbed(model = "mini-1"): EmbedClient {
+	return {
+		config: { url: "http://mini:8080/embed", model },
+		embedBatch: async (texts: string[]) => ({
+			vectors: texts.map((text) => [text.length % 7, 1.5, -2.25, 0]),
+			model,
+			attempts: 1,
+		}),
+	};
+}
+
+function git(cwd: string, ...args: string[]): string {
+	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+}
+
+function writeFiles(root: string, files: Record<string, string | Buffer | null>): void {
+	for (const [rel, content] of Object.entries(files)) {
+		const full = join(root, ...rel.split("/"));
+		if (content === null) {
+			rmSync(full, { force: true });
+		} else {
+			mkdirSync(dirname(full), { recursive: true });
+			writeFileSync(full, content);
+		}
+	}
+}
+
+function commitAll(root: string, message: string): string {
+	git(root, "add", "-A");
+	git(root, "commit", "-q", "-m", message);
+	return git(root, "rev-parse", "HEAD");
+}
+
+function makeRepo(files: Record<string, string>): { root: string; head: string } {
+	const root = mkdtempSync(join(tmpdir(), "kb-gen-repo-"));
+	git(root, "init", "-q");
+	git(root, "symbolic-ref", "HEAD", "refs/heads/main");
+	git(root, "config", "user.email", "kb-gen@example.test");
+	git(root, "config", "user.name", "KB Gen Fixture");
+	git(root, "config", "commit.gpgsign", "false");
+	writeFiles(root, files);
+	const head = commitAll(root, "initial");
+	return { root, head };
+}
+
+function kbDir(): string {
+	return mkdtempSync(join(tmpdir(), "kb-gen-dir-"));
+}
+
+async function bootstrap(root: string, dir: string): Promise<void> {
+	await bootstrapGenerations(dir, root, { embed: fakeEmbed(), now: () => NOW });
+}
+
+function bundlePath(dir: string): string {
+	const pointer = readGenerationPointer(dir);
+	if (pointer === null) throw new Error("expected a generations pointer");
+	const entry = pointer.generations.find((e) => e.generation === pointer.currentGeneration);
+	if (entry === undefined) throw new Error("expected a current generation entry");
+	return join(dir, "generations", entry.bundleFile);
+}
+
+interface FileRows {
+	chunks: { chunk_id: string; text: string }[];
+	lexicalCount: number;
+	kbFile: { content_hash: string; chunk_count: number; head_sha: string } | null;
+}
+
+function fileRows(dbPath: string, path: string): FileRows {
+	const db = new Database(dbPath, { readonly: true });
+	try {
+		const chunks = db
+			.query<{ chunk_id: string; text: string }, [string]>(
+				"SELECT chunk_id, text FROM chunks WHERE path = ? ORDER BY chunk_id",
+			)
+			.all(path);
+		const lexical = db
+			.query<{ n: number }, [string]>(
+				"SELECT COUNT(*) AS n FROM lexical WHERE chunk_id IN (SELECT chunk_id FROM chunks WHERE path = ?)",
+			)
+			.get(path);
+		const kbFile = db
+			.query<{ content_hash: string; chunk_count: number; head_sha: string }, [string]>(
+				"SELECT content_hash, chunk_count, head_sha FROM kb_files WHERE path = ?",
+			)
+			.get(path);
+		return { chunks, lexicalCount: lexical?.n ?? 0, kbFile: kbFile ?? null };
+	} finally {
+		db.close();
+	}
+}
+
+function metaValue(dbPath: string, key: string): string {
+	const db = new Database(dbPath, { readonly: true });
+	try {
+		const row = db
+			.query<{ value: string }, [string]>("SELECT value FROM meta WHERE key = ?")
+			.get(key);
+		return row?.value ?? "";
+	} finally {
+		db.close();
+	}
+}
+
+const APP_V1 = "export function alpha(): number {\n\treturn 1;\n}\n";
+const APP_V2 = "export function alpha(): number {\n\treturn 2;\n}\n\nexport const extra = 9;\n";
+const UTIL_V1 = "export const gamma = 3;\n";
+const UTIL_V2 = "export const gamma = 4;\n";
+
+describe("bootstrapGenerations", () => {
+	test("creates generation 0: bundle, manifest, pointer, kb_files inventory, provenance", async () => {
+		const { root, head } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		const manifest = await bootstrapGenerations(dir, root, {
+			embed: fakeEmbed(),
+			now: () => NOW,
+		});
+		expect(manifest.generation).toBe(0);
+		expect(manifest.parentGeneration).toBe(-1);
+		expect(manifest.headSha).toBe(head);
+		expect(manifest.baseSha).toBe(head);
+		expect(manifest.counts).toEqual({
+			filesBefore: 0,
+			filesAfter: 2,
+			chunksBefore: 0,
+			chunksAfter: 2,
+		});
+		expect(manifest.escalatedToFullBuild).toBe(false);
+		expect(manifest.embeddingsPending).toBe(0);
+		expect(manifest.dbSha256).toMatch(/^[0-9a-f]{64}$/);
+
+		const pointer = readGenerationPointer(dir);
+		expect(pointer?.currentGeneration).toBe(0);
+		expect(pointer?.headSha).toBe(head);
+		expect(pointer?.generations).toHaveLength(1);
+
+		const dbPath = bundlePath(dir);
+		const app = fileRows(dbPath, "src/app.ts");
+		expect(app.chunks).toHaveLength(1);
+		expect(app.lexicalCount).toBe(1);
+		expect(app.kbFile?.chunk_count).toBe(1);
+		expect(app.kbFile?.head_sha).toBe(head);
+		expect(metaValue(dbPath, "kb.generation")).toBe("0");
+		expect(metaValue(dbPath, "kb.head_sha")).toBe(head);
+
+		const onDisk = JSON.parse(
+			readFileSync(join(dir, "generations", "gen-0.manifest.json"), "utf8"),
+		) as { dbSha256: string };
+		expect(onDisk.dbSha256).toBe(manifest.dbSha256);
+	});
+});
+
+describe("applyGeneration changed-set derivation", () => {
+	test("merge-commit range: only the merged branch's file changes, rows follow head", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		git(root, "checkout", "-q", "-b", "feature");
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		commitAll(root, "feature work");
+		git(root, "checkout", "-q", "main");
+		writeFiles(root, { "src/util.ts": UTIL_V2 });
+		const base = commitAll(root, "main work");
+		await bootstrap(root, dir);
+		git(root, "merge", "-q", "--no-ff", "feature", "-m", "merge feature");
+		const head = git(root, "rev-parse", "HEAD");
+
+		expect(deriveChangedSet(root, base, head)).toEqual([{ path: "src/app.ts", status: "M" }]);
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head },
+			{
+				embed: fakeEmbed(),
+				now: () => NOW,
+			},
+		);
+		expect(manifest.generation).toBe(1);
+		expect(manifest.parentGeneration).toBe(0);
+		expect(manifest.counts.filesBefore).toBe(2);
+		expect(manifest.counts.filesAfter).toBe(2);
+
+		const dbPath = bundlePath(dir);
+		const app = fileRows(dbPath, "src/app.ts");
+		expect(app.chunks.map((c) => c.text).join("\n")).toContain("return 2");
+		expect(app.kbFile?.head_sha).toBe(head);
+		const util = fileRows(dbPath, "src/util.ts");
+		expect(util.chunks.map((c) => c.text).join("\n")).toContain("gamma = 4");
+		expect(metaValue(dbPath, "kb.generation")).toBe("1");
+		expect(metaValue(dbPath, "kb.base_sha")).toBe(base);
+	});
+
+	test("squash-merge range: two branch commits collapse into one derived set", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		git(root, "checkout", "-q", "-b", "feature");
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		commitAll(root, "feature step 1");
+		writeFiles(root, { "docs/new.md": "# New\n\nFresh doc.\n" });
+		commitAll(root, "feature step 2");
+		git(root, "checkout", "-q", "main");
+		await bootstrap(root, dir);
+		git(root, "merge", "-q", "--squash", "feature");
+		const head = commitAll(root, "squashed feature");
+
+		expect(deriveChangedSet(root, base, head)).toEqual([
+			{ path: "docs/new.md", status: "A" },
+			{ path: "src/app.ts", status: "M" },
+		]);
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head },
+			{
+				embed: fakeEmbed(),
+				now: () => NOW,
+			},
+		);
+		expect(manifest.counts.filesAfter).toBe(3);
+		const dbPath = bundlePath(dir);
+		expect(fileRows(dbPath, "docs/new.md").chunks).toHaveLength(1);
+		expect(fileRows(dbPath, "src/app.ts").chunks[0]?.text).toContain("return 2");
+	});
+
+	test("rebase range: base is the new main tip, derived set is the rebased change only", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		git(root, "checkout", "-q", "-b", "feature");
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		commitAll(root, "feature work");
+		git(root, "checkout", "-q", "main");
+		writeFiles(root, { "src/util.ts": UTIL_V2 });
+		const base = commitAll(root, "main advances");
+		git(root, "checkout", "-q", "feature");
+		git(root, "rebase", "-q", "main");
+		const head = git(root, "rev-parse", "HEAD");
+		git(root, "checkout", "-q", base);
+		await bootstrap(root, dir);
+		git(root, "checkout", "-q", head);
+
+		expect(deriveChangedSet(root, base, head)).toEqual([{ path: "src/app.ts", status: "M" }]);
+		await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head },
+			{
+				embed: fakeEmbed(),
+				now: () => NOW,
+			},
+		);
+		const dbPath = bundlePath(dir);
+		expect(fileRows(dbPath, "src/app.ts").chunks[0]?.text).toContain("return 2");
+		expect(fileRows(dbPath, "src/util.ts").chunks[0]?.text).toContain("gamma = 4");
+	});
+});
+
+describe("applyGeneration file operations", () => {
+	test("rename: rows move to the new path, old path rows and kb_files entry are gone", async () => {
+		const { root, head: base } = makeRepo({ "src/old.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		git(root, "mv", "src/old.ts", "src/new.ts");
+		const head = commitAll(root, "rename");
+
+		expect(deriveChangedSet(root, base, head)).toEqual([
+			{ path: "src/new.ts", status: "R", oldPath: "src/old.ts" },
+		]);
+		await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head },
+			{
+				embed: fakeEmbed(),
+				now: () => NOW,
+			},
+		);
+		const dbPath = bundlePath(dir);
+		expect(fileRows(dbPath, "src/old.ts").chunks).toHaveLength(0);
+		expect(fileRows(dbPath, "src/old.ts").kbFile).toBeNull();
+		const moved = fileRows(dbPath, "src/new.ts");
+		expect(moved.chunks).toHaveLength(1);
+		expect(moved.chunks[0]?.text).toContain("return 1");
+		expect(moved.kbFile?.head_sha).toBe(head);
+	});
+
+	test("delete: rows and kb_files entry are removed, counts drop", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/util.ts": null });
+		const head = commitAll(root, "delete util");
+
+		expect(deriveChangedSet(root, base, head)).toEqual([{ path: "src/util.ts", status: "D" }]);
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head },
+			{
+				embed: fakeEmbed(),
+				now: () => NOW,
+			},
+		);
+		expect(manifest.counts).toEqual({
+			filesBefore: 2,
+			filesAfter: 1,
+			chunksBefore: 2,
+			chunksAfter: 1,
+		});
+		const dbPath = bundlePath(dir);
+		expect(fileRows(dbPath, "src/util.ts").chunks).toHaveLength(0);
+		expect(fileRows(dbPath, "src/util.ts").kbFile).toBeNull();
+		expect(fileRows(dbPath, "src/app.ts").chunks).toHaveLength(1);
+	});
+
+	test("rename-with-edit: detected as R and the new path carries the edited content", async () => {
+		const original = Array.from({ length: 10 }, (_, i) => `export const line${i} = ${i};`).join(
+			"\n",
+		);
+		const edited = original.replace("line3 = 3", "line3 = 33").replace("line7 = 7", "line7 = 77");
+		const { root, head: base } = makeRepo({
+			"src/lines.ts": `${original}\n`,
+			"src/util.ts": UTIL_V1,
+		});
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		git(root, "mv", "src/lines.ts", "src/renamed.ts");
+		writeFiles(root, { "src/renamed.ts": `${edited}\n` });
+		const head = commitAll(root, "rename with edit");
+
+		const changed = deriveChangedSet(root, base, head);
+		expect(changed).toHaveLength(1);
+		expect(changed[0]?.status).toBe("R");
+		expect(changed[0]?.oldPath).toBe("src/lines.ts");
+		await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head },
+			{
+				embed: fakeEmbed(),
+				now: () => NOW,
+			},
+		);
+		const dbPath = bundlePath(dir);
+		expect(fileRows(dbPath, "src/lines.ts").chunks).toHaveLength(0);
+		const rows = fileRows(dbPath, "src/renamed.ts");
+		expect(rows.chunks.map((c) => c.text).join("\n")).toContain("line3 = 33");
+	});
+
+	test("binary file: treated exactly as the full builder treats it (never indexed)", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, {
+			"assets/logo.png": Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0x10, 0x80]),
+		});
+		const head = commitAll(root, "add binary");
+
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head },
+			{
+				embed: fakeEmbed(),
+				now: () => NOW,
+			},
+		);
+		expect(manifest.changedSet).toEqual([{ path: "assets/logo.png", status: "A" }]);
+		expect(manifest.counts.filesAfter).toBe(2);
+		const dbPath = bundlePath(dir);
+		expect(fileRows(dbPath, "assets/logo.png").chunks).toHaveLength(0);
+		expect(fileRows(dbPath, "assets/logo.png").kbFile).toBeNull();
+	});
+
+	test("oversize changed set escalates to a full build and records it", async () => {
+		const files: Record<string, string> = {
+			"src/a.ts": "export const a = 1;\n",
+			"src/b.ts": "export const b = 1;\n",
+			"src/c.ts": "export const c = 1;\n",
+			"src/d.ts": "export const d = 1;\n",
+		};
+		const { root, head: base } = makeRepo(files);
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, {
+			"src/a.ts": "export const a = 2;\n",
+			"src/b.ts": "export const b = 2;\n",
+			"src/c.ts": "export const c = 2;\n",
+		});
+		const head = commitAll(root, "touch three of four");
+
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 0.35 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(true);
+		expect(manifest.escalationReason).toContain("exceeds");
+		const dbPath = bundlePath(dir);
+		expect(fileRows(dbPath, "src/a.ts").chunks[0]?.text).toContain("a = 2");
+		expect(fileRows(dbPath, "src/d.ts").chunks[0]?.text).toContain("d = 1");
+		expect(metaValue(dbPath, "kb.generation")).toBe("1");
+		expect(metaValue(dbPath, "kb.head_sha")).toBe(head);
+	});
+
+	test("double-apply of the same changed set yields identical per-file rows (idempotent)", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change app");
+		const changedSet: ChangedFile[] = [{ path: "src/app.ts", status: "M" }];
+
+		await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, changedSet },
+			{
+				embed: fakeEmbed(),
+				now: () => NOW,
+			},
+		);
+		const first = fileRows(bundlePath(dir), "src/app.ts");
+		const second = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: head, headSha: head, changedSet },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(second.generation).toBe(2);
+		expect(fileRows(bundlePath(dir), "src/app.ts")).toEqual(first);
+	});
+
+	test("wrong base aborts with WrongBaseError and writes nothing", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change app");
+
+		const error = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: "f".repeat(40), headSha: head },
+			{ embed: fakeEmbed(), now: () => NOW },
+		).then(
+			() => undefined,
+			(e: unknown) => e,
+		);
+		expect(error).toBeInstanceOf(WrongBaseError);
+		expect((error as WrongBaseError).actualHead).toBe(base);
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(0);
+		expect(existsSync(join(dir, "generations", "gen-1.db"))).toBe(false);
+	});
+
+	test("a stale lock from a dead pid is reclaimed and recorded in the manifest", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		const dead = spawnSync("true", []);
+		expect(typeof dead.pid).toBe("number");
+		writeFileSync(
+			join(dir, "generations.lock"),
+			`pid=${dead.pid} startedAt=2026-12-06T00:00:00.000Z\n`,
+		);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change app");
+
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head },
+			{
+				embed: fakeEmbed(),
+				now: () => NOW,
+			},
+		);
+		expect(
+			manifest.lockEvents.some((e) => e.type === "stale-lock-reclaimed" && e.pid === dead.pid),
+		).toBe(true);
+		expect(fileRows(bundlePath(dir), "src/app.ts").chunks[0]?.text).toContain("return 2");
+	});
+});
+
+describe("schema migration", () => {
+	test("migrateIndexDb upgrades a legacy DB in place, idempotently, keeping rows", () => {
+		const dbPath = join(kbDir(), "legacy.db");
+		const db = new Database(dbPath, { create: true });
+		db.exec(`
+CREATE TABLE chunks (chunk_id TEXT PRIMARY KEY, path TEXT NOT NULL, span TEXT NOT NULL,
+	kind TEXT NOT NULL, text TEXT NOT NULL, tokens INTEGER NOT NULL, embedding BLOB, model TEXT);
+CREATE TABLE lexical (chunk_id TEXT PRIMARY KEY REFERENCES chunks(chunk_id), terms TEXT NOT NULL, content TEXT NOT NULL);
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT INTO chunks VALUES ('src/a.ts#0', 'src/a.ts', '1-1', 'code', 'x', 1, NULL, 'm');
+`);
+		migrateIndexDb(db);
+		migrateIndexDb(db);
+		const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
+		expect(version?.user_version).toBe(1);
+		const tables = db
+			.query<{ name: string }, []>(
+				"SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+			)
+			.all()
+			.map((row) => row.name);
+		expect(tables).toEqual(["chunks", "kb_files", "lexical", "meta"]);
+		const kept = db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM chunks").get();
+		expect(kept?.n).toBe(1);
+		db.close();
+	});
+});
+
+describe("gen CLI", () => {
+	test("bootstrap, status, and apply run through runKbCli with an injected embed client", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		const run: Run = () => ({ exitCode: 1, stdout: "", stderr: "unused" });
+		let out = "";
+		const deps = {
+			run,
+			stdout: (text: string) => {
+				out += text;
+			},
+			stderr: (text: string) => {
+				out += text;
+			},
+			cwd: root,
+			env: {},
+			embedClient: fakeEmbed(),
+			now: () => NOW,
+		};
+		expect(await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps)).toBe(0);
+		expect(out).toContain("generation 0");
+		out = "";
+		expect(await runKbCli(["gen", "status", "--dir", dir, "--json"], deps)).toBe(0);
+		expect(JSON.parse(out).currentGeneration).toBe(0);
+
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change app");
+		out = "";
+		expect(
+			await runKbCli(
+				["gen", "apply", "--dir", dir, "--repo-root", root, "--base", base, "--head", head],
+				deps,
+			),
+		).toBe(0);
+		expect(out).toContain("generation 1");
+		expect(fileRows(bundlePath(dir), "src/app.ts").chunks[0]?.text).toContain("return 2");
+	});
+});

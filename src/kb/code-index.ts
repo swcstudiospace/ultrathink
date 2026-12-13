@@ -472,8 +472,36 @@ function quickCheck(db: Database): { ok: true } | { ok: false; detail: string } 
 	}
 }
 
+/** Provenance stamp identifying this builder in generation manifests and `meta`. */
+export const KB_BUILDER_VERSION = "kb-builder/1";
+
+/** Current KB schema version, stored in `PRAGMA user_version`. */
+export const KB_SCHEMA_VERSION = 1;
+
+const KB_FILES_DDL = `
+CREATE TABLE IF NOT EXISTS kb_files (
+	path TEXT PRIMARY KEY,
+	content_hash TEXT NOT NULL,
+	chunk_count INTEGER NOT NULL,
+	head_sha TEXT NOT NULL
+);
+`;
+
+/**
+ * Additive, idempotent schema migration: brings `user_version` up to
+ * `KB_SCHEMA_VERSION`, adding the per-file `kb_files` table. Existing tables
+ * and rows are never touched; safe to run on every open.
+ */
+export function migrateIndexDb(db: Database): void {
+	const row = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
+	const version = row?.user_version ?? 0;
+	if (version >= KB_SCHEMA_VERSION) return;
+	db.exec(KB_FILES_DDL);
+	db.exec(`PRAGMA user_version = ${KB_SCHEMA_VERSION};`);
+}
+
 /** Opens `dbPath` in WAL mode, failing fast on corruption before migrations run. */
-function openIndexDb(dbPath: string): Database {
+export function openIndexDb(dbPath: string): Database {
 	mkdirSync(dirname(dbPath), { recursive: true });
 	const db = new Database(dbPath, { create: true });
 	try {
@@ -483,6 +511,7 @@ function openIndexDb(dbPath: string): Database {
 		const check = quickCheck(db);
 		if (!check.ok) throw new CodeIndexCorruptError(dbPath, check.detail);
 		db.exec(MIGRATIONS);
+		migrateIndexDb(db);
 	} catch (error) {
 		db.close();
 		throw error;
@@ -588,6 +617,139 @@ function swapDbIntoPlace(dbPath: string, tmpDb: string, oldDb: string): void {
 		throw error;
 	}
 	if (hadExisting) rmDb(oldDb);
+}
+
+/** SHA-256 hex of a file's text content (UTF-8 bytes), as recorded in `kb_files`. */
+export function contentHashOf(text: string): string {
+	return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+/** One chunk row ready to insert: the chunk, its embedding blob, model, and lexical terms. */
+export interface IndexedChunkRow {
+	chunk: CodeChunk;
+	embedding: Buffer;
+	model: string;
+	terms: string;
+}
+
+/** The indexed form of one file: its chunks/lexical rows, produced by `indexOneFile`. */
+export interface IndexedFile {
+	path: string;
+	chunkCount: number;
+	/** Last non-empty model advertised by the embed client for this file ("" if none). */
+	model: string;
+	rows: IndexedChunkRow[];
+}
+
+/**
+ * The shared per-file indexer: chunks one file (or takes its pre-chunked
+ * chunks), embeds its chunks through `embed` in batches, and produces the
+ * file's `chunks`/`lexical` rows. Used by the incremental generation
+ * updater (`./generations.ts`); the full builder's reuse-aware loop writes
+ * identical rows through the same inserts. Embed failures propagate as
+ * the client's typed errors.
+ */
+export async function indexOneFile(
+	embed: EmbedClient,
+	relPath: string,
+	source: string | CodeChunk[],
+	batchSize = 32,
+): Promise<IndexedFile> {
+	const chunks = typeof source === "string" ? chunkFile(relPath, source) : source;
+	const size = Math.max(1, Math.floor(batchSize));
+	const rows: IndexedChunkRow[] = [];
+	let model = "";
+	for (let i = 0; i < chunks.length; i += size) {
+		const batch = chunks.slice(i, i + size);
+		const result = await embed.embedBatch(batch.map((chunk) => chunk.text));
+		if (result.model) model = result.model;
+		const rowModel = result.model ?? "";
+		for (let b = 0; b < batch.length; b += 1) {
+			const chunk = batch[b] as CodeChunk;
+			const vector = (result.vectors[b] ?? []) as number[];
+			rows.push({
+				chunk,
+				embedding: Buffer.from(new Float64Array(vector).buffer),
+				model: rowModel,
+				terms: lexicalTerms(chunk.text),
+			});
+		}
+	}
+	return { path: relPath, chunkCount: chunks.length, model, rows };
+}
+
+/** Inserts one indexed file's `chunks` + `lexical` rows into `db`. */
+export function insertIndexedFile(db: Database, file: IndexedFile): void {
+	const insertChunk = db.query(
+		`INSERT INTO chunks (chunk_id, path, span, kind, text, tokens, embedding, model)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+	);
+	const insertLexical = db.query(`INSERT INTO lexical (chunk_id, terms, content) VALUES (?, ?, ?)`);
+	for (const row of file.rows) {
+		insertChunk.run(
+			row.chunk.id,
+			row.chunk.path,
+			row.chunk.span,
+			row.chunk.kind,
+			row.chunk.text,
+			row.chunk.tokens,
+			row.embedding,
+			row.model,
+		);
+		insertLexical.run(row.chunk.id, row.terms, row.chunk.text);
+	}
+}
+
+/** Deletes every row belonging to `relPath` (`lexical`, `chunks`, `kb_files`). */
+export function deleteIndexedFile(db: Database, relPath: string): void {
+	db.query(
+		"DELETE FROM lexical WHERE chunk_id IN (SELECT chunk_id FROM chunks WHERE path = ?)",
+	).run(relPath);
+	db.query("DELETE FROM chunks WHERE path = ?").run(relPath);
+	db.query("DELETE FROM kb_files WHERE path = ?").run(relPath);
+}
+
+/** One `kb_files` bookkeeping row: what generation of the index believes a file is. */
+export interface KbFileEntry {
+	path: string;
+	contentHash: string;
+	chunkCount: number;
+	headSha: string;
+}
+
+/** Inserts or replaces the `kb_files` row for one file. */
+export function upsertKbFile(db: Database, entry: KbFileEntry): void {
+	db.query(
+		`INSERT INTO kb_files (path, content_hash, chunk_count, head_sha) VALUES (?, ?, ?, ?)
+		 ON CONFLICT(path) DO UPDATE SET content_hash = excluded.content_hash,
+		 chunk_count = excluded.chunk_count, head_sha = excluded.head_sha`,
+	).run(entry.path, entry.contentHash, entry.chunkCount, entry.headSha);
+}
+
+/** Generation provenance stamped into `meta` by full builds and incremental applies. */
+export interface KbProvenanceStamp {
+	generation: number;
+	baseSha: string;
+	headSha: string;
+	builderVersion: string;
+	generatedAt: string;
+}
+
+/** Writes the `kb.*` generation provenance keys into `meta` (additive; legacy keys untouched). */
+export function stampKbProvenance(db: Database, stamp: KbProvenanceStamp): void {
+	const upsert = db.query(
+		`INSERT INTO meta (key, value) VALUES (?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+	);
+	for (const [key, value] of Object.entries({
+		"kb.generation": String(stamp.generation),
+		"kb.base_sha": stamp.baseSha,
+		"kb.head_sha": stamp.headSha,
+		"kb.builder_version": stamp.builderVersion,
+		"kb.generated_at": stamp.generatedAt,
+	})) {
+		upsert.run(key, value);
+	}
 }
 
 function resolveBuildSha(repoRoot: string, override?: string): string {
@@ -724,6 +886,7 @@ export async function buildUnifiedIndex(
 
 			const chunks: CodeChunk[] = [];
 			const skipped: string[] = [];
+			const fileTextByPath = new Map<string, string>();
 			for (const file of walked) {
 				let text: string;
 				const remote = remoteByPath.get(file.path);
@@ -737,6 +900,7 @@ export async function buildUnifiedIndex(
 						continue;
 					}
 				}
+				fileTextByPath.set(file.path, text);
 				for (const chunk of chunkFile(file.path, text)) chunks.push(chunk);
 			}
 			if (chunks.length > budgets.maxChunks) {
@@ -816,6 +980,16 @@ export async function buildUnifiedIndex(
 						mismatchedIndices.push(idx);
 					}
 				}
+				// Per-file grouping for the generation-0 inventory recorded below.
+				// The reuse-aware loop above writes chunk/lexical rows with the same
+				// inserts `insertIndexedFile` performs for incremental applies, so a
+				// full build and a chained incremental apply produce identical rows.
+				const perFileChunks = new Map<string, CodeChunk[]>();
+				for (const chunk of chunks) {
+					const existingFile = perFileChunks.get(chunk.path);
+					if (existingFile) existingFile.push(chunk);
+					else perFileChunks.set(chunk.path, [chunk]);
+				}
 				await embedIndices(mismatchedIndices);
 				const model: string = resolvedModel;
 				const state: BuildState = {
@@ -841,6 +1015,25 @@ export async function buildUnifiedIndex(
 				})) {
 					insertMeta.run(key, value);
 				}
+				// A full build IS generation 0 of the generations chain: record the
+				// per-file inventory + provenance so an incremental apply can chain
+				// onto this DB. Additive only — the legacy meta keys above and the
+				// chunks/lexical layout are unchanged for existing consumers.
+				for (const [path, fileChunks] of perFileChunks) {
+					upsertKbFile(db, {
+						path,
+						contentHash: contentHashOf(fileTextByPath.get(path) ?? ""),
+						chunkCount: fileChunks.length,
+						headSha: state.buildSha,
+					});
+				}
+				stampKbProvenance(db, {
+					generation: 0,
+					baseSha: state.buildSha,
+					headSha: state.buildSha,
+					builderVersion: KB_BUILDER_VERSION,
+					generatedAt: state.builtAt,
+				});
 				db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
 				db.close();
 

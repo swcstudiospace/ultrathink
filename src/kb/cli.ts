@@ -5,6 +5,9 @@
  *   ultrathink-kb sync [--dir path] [--base-url url] [--repo org/name] [--branch name] [--daemon-notify] [--all] [--manifest path]
  *   ultrathink-kb reconcile [--dir <path>] [--base-url <url>] [--repo <org/name>] [--branch <name>]
  *   ultrathink-kb daemon (start [--interval-ms <ms>] [--once] | stop | status [--json]) [--dir <path>]
+ *   ultrathink-kb gen bootstrap [--dir <path>] [--repo-root <path>]
+ *   ultrathink-kb gen apply [--dir <path>] [--repo-root <path>] --base <sha> --head <sha>
+ *   ultrathink-kb gen status [--dir <path>] [--json]
  *
  * `status` reports fresh/stale/missing/empty and exits 0 whatever the state (usage errors
  * exit 2). `sync` mirrors the kb catalog + docs into the local KB dir (see lifecycle.ts);
@@ -19,6 +22,10 @@
  * builder (see daemon.ts): `start` runs the single-flight loop until SIGINT/SIGTERM
  * (`--once` runs one supervised build and exits), `stop` SIGTERMs a live holder or
  * reclaims a stale lock, `status` reports running/parked/last-run/next-run.
+ * `gen` manages incremental index generations (see generations.ts): `bootstrap`
+ * full-builds generation 0, `apply` chains one `--base`..`--head` commit range
+ * onto the current generation (the repo root must be checked out at `--head`),
+ * `status` prints the generations pointer.
  */
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -34,6 +41,13 @@ import {
 	notifyDaemon,
 	stopSupervisedDaemon,
 } from "./daemon.ts";
+import { createEmbedClient, resolveEmbedConfig, type EmbedClient } from "./embed.ts";
+import {
+	applyGeneration,
+	bootstrapGenerations,
+	readGenerationPointer,
+	type GenerationManifest,
+} from "./generations.ts";
 import {
 	computeStatus,
 	DEFAULT_KB_BASE_URL,
@@ -53,7 +67,7 @@ import {
 } from "./lifecycle.ts";
 
 const USAGE =
-	"usage: ultrathink-kb status [--dir path] [--json] | ultrathink-kb sync [--dir path] [--base-url url] [--repo org/name] [--branch name] [--daemon-notify] [--all] [--manifest path] | ultrathink-kb reconcile [--dir path] [--base-url url] [--repo org/name] [--branch name] [--manifest path] | ultrathink-kb daemon (start [--interval-ms ms] [--once] [--manifest path] | stop | status [--json]) [--dir path]";
+	"usage: ultrathink-kb status [--dir path] [--json] | ultrathink-kb sync [--dir path] [--base-url url] [--repo org/name] [--branch name] [--daemon-notify] [--all] [--manifest path] | ultrathink-kb reconcile [--dir path] [--base-url url] [--repo org/name] [--branch name] [--manifest path] | ultrathink-kb daemon (start [--interval-ms ms] [--once] [--manifest path] | stop | status [--json]) [--dir path] | ultrathink-kb gen bootstrap [--dir path] [--repo-root path] | ultrathink-kb gen apply [--dir path] [--repo-root path] --base sha --head sha | ultrathink-kb gen status [--dir path] [--json]";
 
 export interface KbCliDeps {
 	/** Ship-style synchronous exec for git; never throws. */
@@ -67,17 +81,23 @@ export interface KbCliDeps {
 	now?: () => Date;
 	/** The merged config's `hitl.knowledgeDir`; dir precedence is `--dir` > env > this > default. */
 	knowledgeDir?: string;
+	/** Embed client for `gen` commands; defaults to one built from the env config. */
+	embedClient?: EmbedClient;
 }
 
 interface ParsedArgs {
-	command: "status" | "sync" | "reconcile" | "daemon";
+	command: "status" | "sync" | "reconcile" | "daemon" | "gen";
 	daemonAction?: "start" | "stop" | "status";
+	genAction?: "bootstrap" | "apply" | "status";
 	dir?: string;
 	baseUrl?: string;
 	repo?: string;
 	branch?: string;
 	all?: boolean;
 	manifest?: string;
+	repoRoot?: string;
+	base?: string;
+	head?: string;
 	intervalMs?: number;
 	daemonNotify?: boolean;
 	once?: boolean;
@@ -94,11 +114,20 @@ const VALUE_FLAGS: Record<string, true> = {
 	"--branch": true,
 	"--manifest": true,
 	"--interval-ms": true,
+	"--repo-root": true,
+	"--base": true,
+	"--head": true,
 };
 
 function parseArgs(argv: string[]): ParseOutcome {
 	const [command, ...rest] = argv;
-	if (command !== "status" && command !== "sync" && command !== "reconcile" && command !== "daemon")
+	if (
+		command !== "status" &&
+		command !== "sync" &&
+		command !== "reconcile" &&
+		command !== "daemon" &&
+		command !== "gen"
+	)
 		return { ok: false, error: command ? `unknown command ${command}` : "missing command" };
 	const args: ParsedArgs = { command, json: false };
 	let flags = rest;
@@ -112,6 +141,18 @@ function parseArgs(argv: string[]): ParseOutcome {
 					: "daemon needs an action: start|stop|status",
 			};
 		args.daemonAction = action;
+		flags = actionRest;
+	}
+	if (command === "gen") {
+		const [action, ...actionRest] = rest;
+		if (action !== "bootstrap" && action !== "apply" && action !== "status")
+			return {
+				ok: false,
+				error: action
+					? `unknown gen action ${action}`
+					: "gen needs an action: bootstrap|apply|status",
+			};
+		args.genAction = action;
 		flags = actionRest;
 	}
 	for (let i = 0; i < flags.length; i++) {
@@ -139,6 +180,9 @@ function parseArgs(argv: string[]): ParseOutcome {
 			if (arg === "--dir") args.dir = value;
 			else if (arg === "--base-url") args.baseUrl = value;
 			else if (arg === "--repo") args.repo = value;
+			else if (arg === "--repo-root") args.repoRoot = value;
+			else if (arg === "--base") args.base = value;
+			else if (arg === "--head") args.head = value;
 			else if (arg === "--interval-ms") {
 				const intervalMs = Number(value);
 				if (!Number.isInteger(intervalMs) || intervalMs <= 0)
@@ -152,6 +196,20 @@ function parseArgs(argv: string[]): ParseOutcome {
 	}
 	if (args.daemonNotify === true && args.command !== "sync")
 		return { ok: false, error: "--daemon-notify only applies to sync" };
+	const genStart = args.command === "gen" && args.genAction !== "status";
+	if (args.repoRoot !== undefined && !genStart)
+		return { ok: false, error: "--repo-root only applies to `gen bootstrap` and `gen apply`" };
+	if (
+		(args.base !== undefined || args.head !== undefined) &&
+		!(args.command === "gen" && args.genAction === "apply")
+	)
+		return { ok: false, error: "--base and --head only apply to `gen apply`" };
+	if (args.command === "gen" && args.genAction === "apply") {
+		if (args.base === undefined || !/^[0-9a-f]{40}$/.test(args.base))
+			return { ok: false, error: "--base needs a full 40-hex commit sha" };
+		if (args.head === undefined || !/^[0-9a-f]{40}$/.test(args.head))
+			return { ok: false, error: "--head needs a full 40-hex commit sha" };
+	}
 	const daemonStart = args.command === "daemon" && args.daemonAction === "start";
 	if (args.once === true && !daemonStart)
 		return { ok: false, error: "--once only applies to `daemon start`" };
@@ -628,6 +686,72 @@ async function runDaemon(deps: KbCliDeps, args: ParsedArgs, dir: string): Promis
 	daemon.stop();
 	return 0;
 }
+function formatManifestLine(manifest: GenerationManifest): string {
+	const escalation = manifest.escalatedToFullBuild
+		? ` (escalated to full build: ${manifest.escalationReason ?? "oversize"})`
+		: "";
+	return (
+		`generation ${manifest.generation} for ${manifest.repo}: ${manifest.baseSha || "none"}..${manifest.headSha} ` +
+		`(${manifest.counts.filesAfter} files, ${manifest.counts.chunksAfter} chunks, ${manifest.changedSet.length} changed)${escalation}\n`
+	);
+}
+
+async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<number> {
+	const action = args.genAction ?? "status";
+	if (action === "status") {
+		const pointer = readGenerationPointer(dir);
+		if (args.json) {
+			deps.stdout(`${JSON.stringify(pointer)}\n`);
+			return 0;
+		}
+		if (pointer === null) {
+			deps.stdout(`generations: none in ${dir}\n`);
+			return 0;
+		}
+		const lines = [
+			`repo: ${pointer.repo}`,
+			`currentGeneration: ${pointer.currentGeneration}`,
+			`headSha: ${pointer.headSha}`,
+			`updatedAt: ${pointer.updatedAt}`,
+			...pointer.generations.map(
+				(entry) =>
+					`gen ${entry.generation}: ${entry.headSha} ${entry.bundleFile}${entry.pruned === true ? " (pruned)" : ""}`,
+			),
+		];
+		deps.stdout(`${lines.join("\n")}\n`);
+		return 0;
+	}
+	const stderr = deps.stderr ?? deps.stdout;
+	let embed: EmbedClient;
+	try {
+		embed = deps.embedClient ?? createEmbedClient(resolveEmbedConfig(deps.env ?? process.env));
+	} catch (error) {
+		stderr(`ultrathink-kb: ${errorLine(deps, error)}\n`);
+		return 1;
+	}
+	const repoRoot = args.repoRoot ?? deps.cwd ?? process.cwd();
+	try {
+		if (action === "bootstrap") {
+			const manifest = await bootstrapGenerations(dir, repoRoot, {
+				embed,
+				now: deps.now,
+			});
+			deps.stdout(formatManifestLine(manifest));
+			return 0;
+		}
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot, baseSha: args.base as string, headSha: args.head as string },
+			{ embed, now: deps.now },
+		);
+		deps.stdout(formatManifestLine(manifest));
+		return 0;
+	} catch (error) {
+		stderr(`ultrathink-kb: gen ${action} failed: ${errorLine(deps, error)}\n`);
+		return 1;
+	}
+}
+
 export async function runKbCli(argv: string[], deps: KbCliDeps): Promise<number> {
 	const parsed = parseArgs(argv);
 	if (!parsed.ok) return usageError(deps, parsed.error);
@@ -641,6 +765,9 @@ export async function runKbCli(argv: string[], deps: KbCliDeps): Promise<number>
 
 	if (args.command === "daemon") {
 		return runDaemon(deps, args, dir);
+	}
+	if (args.command === "gen") {
+		return runGen(deps, args, dir);
 	}
 	if (args.command === "status") {
 		return runStatus(deps, args, dir, readGitInfo(deps.run, deps.cwd));
