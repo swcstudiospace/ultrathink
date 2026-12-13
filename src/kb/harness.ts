@@ -1,0 +1,452 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * KB generation equivalence harness (KB incremental-upgrade programme, Phase D).
+ *
+ * Compares two index DBs of the SAME repo head — an incremental generation
+ * bundle and an independent full build — across four layers:
+ *
+ *  1. structural: tables present, `user_version`, `meta` provenance keys sane;
+ *  2. accounting: `kb_files` row count == distinct paths in `chunks`,
+ *     sum(kb_files.chunk_count) == chunk rows, lexical rows == chunk rows;
+ *  3. semantic probes: the versioned probe set (`probe-set.json`) run against
+ *     both DBs through the consumer's own ranking code path
+ *     (`queryUnifiedIndex`, the function `buildKbPack` searches with) and the
+ *     same injected embed client — top-k overlap is reported per probe and is
+ *     the only toleranced layer (embedding float noise lives here);
+ *  4. exact: per-file record sets (path → sorted `chunk_id|sha256(text)`
+ *     records) must be EXACTLY equal; any difference is itemised per file and
+ *     per chunk. Zero tolerance.
+ *
+ * Builder versions are read from each DB's `meta` (`kb.builder_version`): a
+ * mismatch is reported as a VERSION_CHANGE verdict, never as drift — the two
+ * sides were built by different builders, so record differences say nothing
+ * about the incremental updater. Canonicalised dumps (per-file records,
+ * sorted, builder-version stamped) are hashed so reports can be filed and
+ * compared across runs.
+ *
+ * No model calls exist here beyond the injected `EmbedClient` (the existing
+ * local TEI embeddings client); nothing in this module calls a chat LLM.
+ */
+import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { EmbedClient } from "./embed.ts";
+import {
+	type GenerationManifest,
+	type GenerationPointer,
+	readGenerationManifest,
+	readGenerationPointer,
+} from "./generations.ts";
+import { queryUnifiedIndex } from "./local-knowledge.ts";
+
+/** One semantic probe: a consumer-shaped query plus the files it came from. */
+export interface KbProbe {
+	id: string;
+	filePaths: string[];
+	queryText: string;
+	topK: number;
+}
+
+/** The versioned probe set file (`probe-set.json` beside this module). */
+export interface KbProbeSet {
+	version: number;
+	probes: KbProbe[];
+}
+
+/** Loads the shipped versioned probe set. Throws on a malformed file: a broken probe set must never silently pass. */
+export function loadProbeSet(): KbProbeSet {
+	const raw = readFileSync(join(import.meta.dir, "probe-set.json"), "utf8");
+	const parsed = JSON.parse(raw) as KbProbeSet;
+	if (
+		typeof parsed.version !== "number" ||
+		!Array.isArray(parsed.probes) ||
+		parsed.probes.length === 0
+	)
+		throw new Error("kb probe set is malformed: expected {version, probes[]}");
+	const ids = new Set<string>();
+	for (const probe of parsed.probes) {
+		if (typeof probe.id !== "string" || probe.id === "" || ids.has(probe.id))
+			throw new Error(`kb probe set has a missing or duplicate probe id: ${String(probe.id)}`);
+		ids.add(probe.id);
+		if (!Array.isArray(probe.filePaths) || typeof probe.queryText !== "string" || !(probe.topK > 0))
+			throw new Error(
+				`kb probe ${probe.id} is malformed: expected filePaths[], queryText, topK > 0`,
+			);
+	}
+	return parsed;
+}
+
+function sha256Hex(text: string): string {
+	return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+function openReadonly(dbPath: string): Database {
+	return new Database(dbPath, { readonly: true });
+}
+
+function readMeta(db: Database): Map<string, string> {
+	const rows = db.query<{ key: string; value: string }, []>("SELECT key, value FROM meta").all();
+	return new Map(rows.map((row) => [row.key, row.value]));
+}
+
+/** Layer 1 result for one DB. */
+export interface StructuralReport {
+	ok: boolean;
+	tables: string[];
+	userVersion: number;
+	builderVersion: string | null;
+	model: string | null;
+	headSha: string | null;
+	problems: string[];
+}
+
+const REQUIRED_TABLES = ["chunks", "lexical", "meta", "kb_files"];
+const REQUIRED_META_KEYS = [
+	"model",
+	"builtAt",
+	"chunkCount",
+	"docCount",
+	"kb.generation",
+	"kb.base_sha",
+	"kb.head_sha",
+	"kb.builder_version",
+	"kb.generated_at",
+];
+
+/** Layer 1: schema shape and provenance sanity for one index DB. */
+export function inspectStructure(dbPath: string): StructuralReport {
+	const db = openReadonly(dbPath);
+	try {
+		const problems: string[] = [];
+		const tables = db
+			.query<{ name: string }, []>(
+				"SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+			)
+			.all()
+			.map((row) => row.name);
+		for (const table of REQUIRED_TABLES)
+			if (!tables.includes(table)) problems.push(`missing table ${table}`);
+		const versionRow = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
+		const userVersion = versionRow?.user_version ?? -1;
+		if (userVersion < 1) problems.push(`user_version is ${userVersion}, expected >= 1`);
+		const meta = tables.includes("meta") ? readMeta(db) : new Map<string, string>();
+		for (const key of REQUIRED_META_KEYS) {
+			const value = meta.get(key);
+			// kb.base_sha may legitimately be empty (generation 0 of a non-git tree).
+			if (value === undefined || (value === "" && key !== "kb.base_sha"))
+				problems.push(`meta key ${key} missing or empty`);
+		}
+		const builderVersion = meta.get("kb.builder_version") ?? null;
+		const headSha = meta.get("kb.head_sha") ?? null;
+		if (headSha !== null && headSha !== "" && !/^[0-9a-f]{40}$/.test(headSha))
+			problems.push(`meta kb.head_sha is not a commit sha: ${headSha}`);
+		return {
+			ok: problems.length === 0,
+			tables,
+			userVersion,
+			builderVersion,
+			model: meta.get("model") ?? null,
+			headSha,
+			problems,
+		};
+	} finally {
+		db.close();
+	}
+}
+
+/** Layer 2 result for one DB. */
+export interface AccountingReport {
+	ok: boolean;
+	files: number;
+	distinctChunkPaths: number;
+	chunks: number;
+	sumChunkCount: number;
+	lexicalRows: number;
+	problems: string[];
+}
+
+/** Layer 2: the per-file inventory must reconcile with the chunk rows it indexes. */
+export function inspectAccounting(dbPath: string): AccountingReport {
+	const db = openReadonly(dbPath);
+	try {
+		const problems: string[] = [];
+		const one = (sql: string): number => db.query<{ n: number }, []>(sql).get()?.n ?? -1;
+		const files = one("SELECT COUNT(*) AS n FROM kb_files");
+		const distinctChunkPaths = one("SELECT COUNT(DISTINCT path) AS n FROM chunks");
+		const chunks = one("SELECT COUNT(*) AS n FROM chunks");
+		const sumChunkCount = one("SELECT COALESCE(SUM(chunk_count), 0) AS n FROM kb_files");
+		const lexicalRows = one("SELECT COUNT(*) AS n FROM lexical");
+		if (files !== distinctChunkPaths)
+			problems.push(`kb_files rows ${files} != distinct chunk paths ${distinctChunkPaths}`);
+		if (sumChunkCount !== chunks)
+			problems.push(`sum(kb_files.chunk_count) ${sumChunkCount} != chunk rows ${chunks}`);
+		if (lexicalRows !== chunks)
+			problems.push(`lexical rows ${lexicalRows} != chunk rows ${chunks}`);
+		const orphan = one(
+			"SELECT COUNT(*) AS n FROM chunks c LEFT JOIN kb_files f ON f.path = c.path WHERE f.path IS NULL",
+		);
+		if (orphan !== 0) problems.push(`${orphan} chunk rows have no kb_files row`);
+		return {
+			ok: problems.length === 0,
+			files,
+			distinctChunkPaths,
+			chunks,
+			sumChunkCount,
+			lexicalRows,
+			problems,
+		};
+	} finally {
+		db.close();
+	}
+}
+
+/** One file whose chunk record set differs between the two DBs, itemised per chunk record. */
+export interface FileDelta {
+	path: string;
+	onlyInA: string[];
+	onlyInB: string[];
+}
+
+/** Layer 4 result: exact per-file record-set equality (zero tolerance). */
+export interface ExactReport {
+	ok: boolean;
+	filesCompared: number;
+	filesOnlyInA: string[];
+	filesOnlyInB: string[];
+	differingFiles: FileDelta[];
+	dumpHashA: string;
+	dumpHashB: string;
+}
+
+/** path → sorted `chunk_id|sha256(text)` records for one DB. */
+function perFileRecords(db: Database): Map<string, string[]> {
+	const rows = db
+		.query<{ chunk_id: string; path: string; text: string }, []>(
+			"SELECT chunk_id, path, text FROM chunks ORDER BY path, chunk_id",
+		)
+		.all();
+	const byPath = new Map<string, string[]>();
+	for (const row of rows) {
+		const record = `${row.chunk_id}|${sha256Hex(row.text)}`;
+		const list = byPath.get(row.path);
+		if (list === undefined) byPath.set(row.path, [record]);
+		else list.push(record);
+	}
+	for (const list of byPath.values()) list.sort();
+	return byPath;
+}
+
+/** Canonicalised dump: sorted per-file records stamped with the builder version; hashed for filing. */
+export function canonicalDump(dbPath: string): { dump: string; hash: string } {
+	const db = openReadonly(dbPath);
+	try {
+		const meta = readMeta(db);
+		const byPath = perFileRecords(db);
+		const lines = [...byPath.entries()]
+			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+			.map(([path, records]) => `${path}\n${records.map((record) => `  ${record}`).join("\n")}`);
+		const dump = `builderVersion=${meta.get("kb.builder_version") ?? ""}\nheadSha=${meta.get("kb.head_sha") ?? ""}\n${lines.join("\n")}\n`;
+		return { dump, hash: sha256Hex(dump) };
+	} finally {
+		db.close();
+	}
+}
+
+/** Layer 4: exact per-file record-set comparison between two DBs of the same head. */
+export function compareExact(dbPathA: string, dbPathB: string): ExactReport {
+	const dbA = openReadonly(dbPathA);
+	const dbB = openReadonly(dbPathB);
+	try {
+		const a = perFileRecords(dbA);
+		const b = perFileRecords(dbB);
+		const filesOnlyInA = [...a.keys()].filter((path) => !b.has(path)).sort();
+		const filesOnlyInB = [...b.keys()].filter((path) => !a.has(path)).sort();
+		const differingFiles: FileDelta[] = [];
+		for (const [path, recordsA] of a) {
+			const recordsB = b.get(path);
+			if (recordsB === undefined) continue;
+			const setB = new Set(recordsB);
+			const setA = new Set(recordsA);
+			const onlyInA = recordsA.filter((record) => !setB.has(record));
+			const onlyInB = recordsB.filter((record) => !setA.has(record));
+			if (onlyInA.length > 0 || onlyInB.length > 0) differingFiles.push({ path, onlyInA, onlyInB });
+		}
+		differingFiles.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
+		return {
+			ok: filesOnlyInA.length === 0 && filesOnlyInB.length === 0 && differingFiles.length === 0,
+			filesCompared: new Set([...a.keys(), ...b.keys()]).size,
+			filesOnlyInA,
+			filesOnlyInB,
+			differingFiles,
+			dumpHashA: canonicalDump(dbPathA).hash,
+			dumpHashB: canonicalDump(dbPathB).hash,
+		};
+	} finally {
+		dbA.close();
+		dbB.close();
+	}
+}
+
+/** Layer 3 result for one probe: ranked paths from both DBs and their top-k overlap. */
+export interface ProbeComparison {
+	id: string;
+	topK: number;
+	rankedA: string[];
+	rankedB: string[];
+	overlap: number;
+	top1A: string | null;
+	top1B: string | null;
+	top1Equal: boolean;
+}
+
+/**
+ * Layer 3: runs each probe against both DBs through the consumer's ranking
+ * code path (`queryUnifiedIndex`) with one shared embedded query vector per
+ * probe, so the only difference between the two rankings is the DB content.
+ */
+export async function runProbes(
+	dbPathA: string,
+	dbPathB: string,
+	embed: Pick<EmbedClient, "embedBatch">,
+	probes: KbProbe[],
+): Promise<ProbeComparison[]> {
+	const out: ProbeComparison[] = [];
+	for (const probe of probes) {
+		const embedded = await embed.embedBatch([probe.queryText]);
+		const vector = embedded.vectors[0];
+		if (vector === undefined) throw new Error(`probe ${probe.id}: embedder returned no vector`);
+		const rankedA = queryUnifiedIndex(dbPathA, vector, probe.topK).paths.map((hit) => hit.path);
+		const rankedB = queryUnifiedIndex(dbPathB, vector, probe.topK).paths.map((hit) => hit.path);
+		const setB = new Set(rankedB);
+		const shared = rankedA.filter((path) => setB.has(path)).length;
+		const denom = Math.max(rankedA.length, rankedB.length);
+		out.push({
+			id: probe.id,
+			topK: probe.topK,
+			rankedA,
+			rankedB,
+			overlap: denom === 0 ? 1 : shared / denom,
+			top1A: rankedA[0] ?? null,
+			top1B: rankedB[0] ?? null,
+			top1Equal: (rankedA[0] ?? null) === (rankedB[0] ?? null),
+		});
+	}
+	return out;
+}
+
+/** Pointer-chain linkage result (manifests vs pointer, base/head chaining). */
+export interface ChainReport {
+	ok: boolean;
+	problems: string[];
+}
+
+/** Verifies the pointer/manifest chain in a generations dir: linkage, hashes of record, head continuity. */
+export function checkPointerChain(dir: string): ChainReport {
+	const problems: string[] = [];
+	const pointer: GenerationPointer | null = readGenerationPointer(dir);
+	if (pointer === null) return { ok: false, problems: [`no generations pointer in ${dir}`] };
+	const manifests = new Map<number, GenerationManifest>();
+	for (const entry of pointer.generations) {
+		const manifest = readGenerationManifest(dir, entry.generation);
+		if (manifest === null) {
+			problems.push(`gen ${entry.generation}: manifest ${entry.manifestFile} unreadable`);
+			continue;
+		}
+		manifests.set(entry.generation, manifest);
+		if (manifest.headSha !== entry.headSha)
+			problems.push(
+				`gen ${entry.generation}: manifest headSha ${manifest.headSha} != pointer headSha ${entry.headSha}`,
+			);
+		if (manifest.dbSha256 !== entry.sha256)
+			problems.push(`gen ${entry.generation}: manifest dbSha256 != pointer bundle sha256`);
+		if (manifest.generation !== entry.generation)
+			problems.push(`gen ${entry.generation}: manifest generation is ${manifest.generation}`);
+	}
+	const sorted = [...manifests.values()].sort((a, b) => a.generation - b.generation);
+	for (let i = 1; i < sorted.length; i++) {
+		const prev = sorted[i - 1] as GenerationManifest;
+		const cur = sorted[i] as GenerationManifest;
+		if (cur.parentGeneration !== prev.generation)
+			problems.push(
+				`gen ${cur.generation}: parentGeneration ${cur.parentGeneration} != previous generation ${prev.generation}`,
+			);
+		if (cur.baseSha !== prev.headSha)
+			problems.push(
+				`gen ${cur.generation}: baseSha ${cur.baseSha} != gen ${prev.generation} headSha ${prev.headSha}`,
+			);
+	}
+	const current = manifests.get(pointer.currentGeneration);
+	if (current !== undefined && current.headSha !== pointer.headSha)
+		problems.push(`pointer headSha ${pointer.headSha} != current gen headSha ${current.headSha}`);
+	return { ok: problems.length === 0, problems };
+}
+
+/** The four-layer verdict. `VERSION_CHANGE` outranks record differences: different builders, not drift. */
+export type EquivalenceVerdict = "EQUIVALENT" | "MISMATCH" | "VERSION_CHANGE";
+
+/** Full harness report over one pair of DBs. */
+export interface HarnessReport {
+	verdict: EquivalenceVerdict;
+	structural: { a: StructuralReport; b: StructuralReport; ok: boolean };
+	accounting: { a: AccountingReport; b: AccountingReport; ok: boolean };
+	exact: ExactReport;
+	probes: ProbeComparison[];
+	meanProbeOverlap: number;
+	minProbeOverlap: number;
+	chain: ChainReport | null;
+}
+
+export interface VerifyEquivalenceOptions {
+	/** The incremental generation DB. */
+	dbA: string;
+	/** The independent full-build DB of the same head. */
+	dbB: string;
+	embed: Pick<EmbedClient, "embedBatch">;
+	/** Probe set override; defaults to the shipped versioned set. */
+	probes?: KbProbe[];
+	/** When given, the generations dir whose pointer chain is also checked. */
+	chainDir?: string;
+}
+
+/** Runs all four layers and folds them into one verdict. */
+export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise<HarnessReport> {
+	const structuralA = inspectStructure(opts.dbA);
+	const structuralB = inspectStructure(opts.dbB);
+	const accountingA = inspectAccounting(opts.dbA);
+	const accountingB = inspectAccounting(opts.dbB);
+	const exact = compareExact(opts.dbA, opts.dbB);
+	const probes = await runProbes(
+		opts.dbA,
+		opts.dbB,
+		opts.embed,
+		opts.probes ?? loadProbeSet().probes,
+	);
+	const chain = opts.chainDir !== undefined ? checkPointerChain(opts.chainDir) : null;
+	const versionChange =
+		structuralA.builderVersion !== null &&
+		structuralB.builderVersion !== null &&
+		structuralA.builderVersion !== structuralB.builderVersion;
+	const meanProbeOverlap =
+		probes.length === 0 ? 1 : probes.reduce((sum, probe) => sum + probe.overlap, 0) / probes.length;
+	const minProbeOverlap =
+		probes.length === 0 ? 1 : Math.min(...probes.map((probe) => probe.overlap));
+	const hardOk =
+		structuralA.ok &&
+		structuralB.ok &&
+		accountingA.ok &&
+		accountingB.ok &&
+		exact.ok &&
+		(chain === null || chain.ok);
+	return {
+		verdict: versionChange ? "VERSION_CHANGE" : hardOk ? "EQUIVALENT" : "MISMATCH",
+		structural: { a: structuralA, b: structuralB, ok: structuralA.ok && structuralB.ok },
+		accounting: { a: accountingA, b: accountingB, ok: accountingA.ok && accountingB.ok },
+		exact,
+		probes,
+		meanProbeOverlap,
+		minProbeOverlap,
+		chain,
+	};
+}

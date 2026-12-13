@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * KB generations status view (KB incremental-upgrade programme, Phase D).
+ *
+ * Renders one repo's generation chain as Markdown + JSON: the current
+ * generation, the indexed head vs the repo's main head (lag in commits, via
+ * `git rev-list --count` when a checkout is available, else "unknown"), the
+ * last drift result, the last reconciliation (generation + trigger), and any
+ * quarantined generations. Read-only: nothing here writes to the chain.
+ */
+import { execFileSync } from "node:child_process";
+import { join, resolve } from "node:path";
+import {
+	lastReconciliationManifest,
+	readDriftState,
+	readQuarantineRecords,
+	type DriftState,
+} from "./drift.ts";
+import {
+	type GenerationManifest,
+	readGenerationManifest,
+	readGenerationPointer,
+} from "./generations.ts";
+
+export interface StatusViewOptions {
+	/** The repo main head to compare the indexed head against; resolved from `repoRoot` when omitted. */
+	repoHead?: string;
+	/** A checkout of the repo, used to resolve the head and count the lag. */
+	repoRoot?: string;
+	now?: Date;
+}
+
+export interface GenerationSummary {
+	generation: number;
+	headSha: string;
+	bundleFile: string;
+	pruned: boolean;
+	status: string | null;
+	createdAt: string | null;
+	escalatedToFullBuild: boolean;
+}
+
+export interface StatusView {
+	repo: string;
+	dir: string;
+	currentGeneration: number;
+	indexedHead: string;
+	repoHead: string | null;
+	lagCommits: number | null;
+	updatedAt: string;
+	generations: GenerationSummary[];
+	lastDrift: DriftState | null;
+	lastReconciliation: { generation: number; trigger: string; at: string } | null;
+	quarantinedGenerations: number[];
+}
+
+function gitOut(repoRoot: string, args: string[]): string {
+	return execFileSync("git", ["-C", repoRoot, ...args], { encoding: "utf8" }).trim();
+}
+
+function resolveRepoHead(repoRoot: string): string | null {
+	try {
+		const sha = gitOut(repoRoot, ["rev-parse", "HEAD"]);
+		return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+	} catch {
+		return null;
+	}
+}
+
+function countLag(repoRoot: string, fromSha: string, toSha: string): number | null {
+	try {
+		const raw = gitOut(repoRoot, ["rev-list", "--count", `${fromSha}..${toSha}`]);
+		const n = Number(raw);
+		return Number.isInteger(n) && n >= 0 ? n : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Builds the status view (JSON shape + rendered Markdown) for one generations dir. */
+export function buildStatusView(
+	dir: string,
+	opts: StatusViewOptions = {},
+): { view: StatusView; markdown: string } | null {
+	const pointer = readGenerationPointer(dir);
+	if (pointer === null) return null;
+	const manifests: GenerationManifest[] = [];
+	const summaries: GenerationSummary[] = [];
+	for (const entry of pointer.generations) {
+		const manifest = readGenerationManifest(dir, entry.generation);
+		if (manifest !== null) manifests.push(manifest);
+		summaries.push({
+			generation: entry.generation,
+			headSha: entry.headSha,
+			bundleFile: entry.bundleFile,
+			pruned: entry.pruned === true,
+			status: entry.status ?? null,
+			createdAt: manifest?.createdAt ?? null,
+			escalatedToFullBuild: manifest?.escalatedToFullBuild ?? false,
+		});
+	}
+	const repoHead =
+		opts.repoHead ?? (opts.repoRoot !== undefined ? resolveRepoHead(opts.repoRoot) : null);
+	const lagCommits =
+		repoHead !== null && opts.repoRoot !== undefined
+			? countLag(opts.repoRoot, pointer.headSha, repoHead)
+			: null;
+	const reconciliation = lastReconciliationManifest(manifests);
+	const lastReconciliation =
+		reconciliation !== null && reconciliation.escalationReason !== null
+			? {
+					generation: reconciliation.generation,
+					trigger: reconciliation.escalationReason.replace(/^reconciliation:/, ""),
+					at: reconciliation.createdAt,
+				}
+			: reconciliation !== null && reconciliation.generation === 0
+				? { generation: 0, trigger: "bootstrap (baseline)", at: reconciliation.createdAt }
+				: null;
+	const quarantined = readQuarantineRecords(dir).map((record) => record.generation);
+	const view: StatusView = {
+		repo: pointer.repo,
+		dir: resolve(dir),
+		currentGeneration: pointer.currentGeneration,
+		indexedHead: pointer.headSha,
+		repoHead,
+		lagCommits,
+		updatedAt: pointer.updatedAt,
+		generations: summaries,
+		lastDrift: readDriftState(dir),
+		lastReconciliation,
+		quarantinedGenerations: quarantined,
+	};
+	return { view, markdown: renderStatusMarkdown(view) };
+}
+
+/** Renders the status view as Markdown. */
+export function renderStatusMarkdown(view: StatusView): string {
+	const lines: string[] = [
+		`# KB generations — ${view.repo}`,
+		"",
+		`- Current generation: ${view.currentGeneration}`,
+		`- Indexed head: ${view.indexedHead}`,
+		`- Repo main head: ${view.repoHead ?? "unknown"}`,
+		`- Lag: ${view.lagCommits === null ? "unknown" : `${view.lagCommits} commit(s) behind`}`,
+		`- Pointer updated: ${view.updatedAt}`,
+		`- Last drift check: ${
+			view.lastDrift === null
+				? "never run"
+				: `${view.lastDrift.ok ? "ok" : `${view.lastDrift.signals.length} signal(s)`} ` +
+					`(gen ${view.lastDrift.generation}, ${view.lastDrift.at})`
+		}`,
+		`- Last reconciliation: ${
+			view.lastReconciliation === null
+				? "none recorded"
+				: `gen ${view.lastReconciliation.generation} — ${view.lastReconciliation.trigger} (${view.lastReconciliation.at})`
+		}`,
+		`- Quarantined generations: ${
+			view.quarantinedGenerations.length === 0 ? "none" : view.quarantinedGenerations.join(", ")
+		}`,
+		"",
+		"| Generation | Head | Status | Created | Full build |",
+		"| --- | --- | --- | --- | --- |",
+		...view.generations.map(
+			(gen) =>
+				`| ${gen.generation}${gen.generation === view.currentGeneration ? " (current)" : ""} | ${gen.headSha.slice(0, 12)} | ${
+					gen.status ?? (gen.pruned ? "pruned" : "ok")
+				} | ${gen.createdAt ?? "?"} | ${gen.escalatedToFullBuild ? "yes" : "no"} |`,
+		),
+		"",
+	];
+	if (view.lastDrift !== null && view.lastDrift.signals.length > 0) {
+		lines.push("## Drift signals", "");
+		for (const signal of view.lastDrift.signals)
+			lines.push(`- gen ${signal.generation} \`${signal.kind}\`: ${signal.detail}`);
+		lines.push("");
+	}
+	return lines.join("\n");
+}
+
+/** The current bundle path for a generations dir, or null when no chain exists. */
+export function currentBundlePath(dir: string): string | null {
+	const pointer = readGenerationPointer(dir);
+	if (pointer === null) return null;
+	const entry = pointer.generations.find((e) => e.generation === pointer.currentGeneration);
+	if (entry === undefined) return null;
+	return join(resolve(dir), "generations", entry.bundleFile);
+}

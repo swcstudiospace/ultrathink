@@ -8,6 +8,8 @@
  *   ultrathink-kb gen bootstrap [--dir <path>] [--repo-root <path>]
  *   ultrathink-kb gen apply [--dir <path>] [--repo-root <path>] --base <sha> --head <sha>
  *   ultrathink-kb gen status [--dir <path>] [--json]
+ *   ultrathink-kb gen verify [--dir <path>] --against <path> [--json]
+ *   ultrathink-kb gen status-view [--dir <path>] [--repo-root <path>] [--repo-head <sha>] [--out <path>] [--json]
  *
  * `status` reports fresh/stale/missing/empty and exits 0 whatever the state (usage errors
  * exit 2). `sync` mirrors the kb catalog + docs into the local KB dir (see lifecycle.ts);
@@ -25,9 +27,12 @@
  * `gen` manages incremental index generations (see generations.ts): `bootstrap`
  * full-builds generation 0, `apply` chains one `--base`..`--head` commit range
  * onto the current generation (the repo root must be checked out at `--head`),
- * `status` prints the generations pointer.
+ * `status` prints the generations pointer. `verify` runs the four-layer
+ * equivalence harness (see harness.ts) over the current generation against an
+ * independent full-build DB and exits non-zero unless the verdict is
+ * EQUIVALENT. `status-view` renders the chain status (see status-view.ts).
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { defaultRun } from "../ship/run.ts";
@@ -50,6 +55,7 @@ import {
 	readGenerationPointer,
 	type GenerationManifest,
 } from "./generations.ts";
+import { verifyEquivalence } from "./harness.ts";
 import {
 	computeStatus,
 	DEFAULT_KB_BASE_URL,
@@ -67,9 +73,10 @@ import {
 	type KbFetch,
 	type SyncAllKbResult,
 } from "./lifecycle.ts";
+import { buildStatusView, currentBundlePath } from "./status-view.ts";
 
 const USAGE =
-	"usage: ultrathink-kb status [--dir path] [--json] | ultrathink-kb sync [--dir path] [--base-url url] [--repo org/name] [--branch name] [--daemon-notify] [--all] [--manifest path] | ultrathink-kb reconcile [--dir path] [--base-url url] [--repo org/name] [--branch name] [--manifest path] | ultrathink-kb daemon (start [--interval-ms ms] [--once] [--manifest path] | stop | status [--json]) [--dir path] | ultrathink-kb gen bootstrap [--dir path] [--repo-root path] | ultrathink-kb gen apply [--dir path] [--repo-root path] --base sha --head sha | ultrathink-kb gen status [--dir path] [--json]";
+	"usage: ultrathink-kb status [--dir path] [--json] | ultrathink-kb sync [--dir path] [--base-url url] [--repo org/name] [--branch name] [--daemon-notify] [--all] [--manifest path] | ultrathink-kb reconcile [--dir path] [--base-url url] [--repo org/name] [--branch name] [--manifest path] | ultrathink-kb daemon (start [--interval-ms ms] [--once] [--manifest path] | stop | status [--json]) [--dir path] | ultrathink-kb gen bootstrap [--dir path] [--repo-root path] | ultrathink-kb gen apply [--dir path] [--repo-root path] --base sha --head sha | ultrathink-kb gen status [--dir path] [--json] | ultrathink-kb gen verify [--dir path] --against path [--json] | ultrathink-kb gen status-view [--dir path] [--repo-root path] [--repo-head sha] [--out path] [--json]";
 
 export interface KbCliDeps {
 	/** Ship-style synchronous exec for git; never throws. */
@@ -90,7 +97,7 @@ export interface KbCliDeps {
 interface ParsedArgs {
 	command: "status" | "sync" | "reconcile" | "daemon" | "gen";
 	daemonAction?: "start" | "stop" | "status";
-	genAction?: "bootstrap" | "apply" | "status";
+	genAction?: "bootstrap" | "apply" | "status" | "verify" | "status-view";
 	dir?: string;
 	baseUrl?: string;
 	repo?: string;
@@ -100,6 +107,9 @@ interface ParsedArgs {
 	repoRoot?: string;
 	base?: string;
 	head?: string;
+	against?: string;
+	repoHead?: string;
+	out?: string;
 	intervalMs?: number;
 	daemonNotify?: boolean;
 	once?: boolean;
@@ -119,6 +129,9 @@ const VALUE_FLAGS: Record<string, true> = {
 	"--repo-root": true,
 	"--base": true,
 	"--head": true,
+	"--against": true,
+	"--repo-head": true,
+	"--out": true,
 };
 
 function parseArgs(argv: string[]): ParseOutcome {
@@ -190,12 +203,18 @@ function parseArgs(argv: string[]): ParseOutcome {
 			break;
 		}
 		const action = actionIndex >= 0 ? rest[actionIndex] : undefined;
-		if (action !== "bootstrap" && action !== "apply" && action !== "status")
+		if (
+			action !== "bootstrap" &&
+			action !== "apply" &&
+			action !== "status" &&
+			action !== "verify" &&
+			action !== "status-view"
+		)
 			return {
 				ok: false,
 				error: action
 					? `unknown gen action ${action}`
-					: "gen needs an action: bootstrap|apply|status",
+					: "gen needs an action: bootstrap|apply|status|verify|status-view",
 			};
 		args.genAction = action;
 		flags = rest.filter((_, i) => i !== actionIndex);
@@ -253,6 +272,9 @@ function parseArgs(argv: string[]): ParseOutcome {
 			else if (arg === "--repo-root") args.repoRoot = value;
 			else if (arg === "--base") args.base = value;
 			else if (arg === "--head") args.head = value;
+			else if (arg === "--against") args.against = value;
+			else if (arg === "--repo-head") args.repoHead = value;
+			else if (arg === "--out") args.out = value;
 			else if (arg === "--interval-ms") {
 				const intervalMs = Number(value);
 				if (!Number.isInteger(intervalMs) || intervalMs <= 0)
@@ -287,9 +309,27 @@ function parseArgs(argv: string[]): ParseOutcome {
 		if (args.json && args.genAction !== "status")
 			return { ok: false, error: "--json only applies to `gen status`" };
 	}
-	const genStart = args.command === "gen" && args.genAction !== "status";
+	const genStart =
+		args.command === "gen" &&
+		(args.genAction === "bootstrap" ||
+			args.genAction === "apply" ||
+			args.genAction === "status-view");
 	if (args.repoRoot !== undefined && !genStart)
-		return { ok: false, error: "--repo-root only applies to `gen bootstrap` and `gen apply`" };
+		return {
+			ok: false,
+			error: "--repo-root only applies to `gen bootstrap`, `gen apply` and `gen status-view`",
+		};
+	if (args.against !== undefined && !(args.command === "gen" && args.genAction === "verify"))
+		return { ok: false, error: "--against only applies to `gen verify`" };
+	if (args.command === "gen" && args.genAction === "verify" && args.against === undefined)
+		return { ok: false, error: "gen verify needs --against <full-build db path>" };
+	if (
+		(args.repoHead !== undefined || args.out !== undefined) &&
+		!(args.command === "gen" && args.genAction === "status-view")
+	)
+		return { ok: false, error: "--repo-head and --out only apply to `gen status-view`" };
+	if (args.repoHead !== undefined && !/^[0-9a-f]{40}$/.test(args.repoHead))
+		return { ok: false, error: "--repo-head needs a full 40-hex commit sha" };
 	if (
 		(args.base !== undefined || args.head !== undefined) &&
 		!(args.command === "gen" && args.genAction === "apply")
@@ -849,6 +889,16 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		deps.stdout(`${lines.join("\n")}\n`);
 		return 0;
 	}
+	if (action === "status-view") {
+		const built = buildStatusView(dir, { repoRoot: args.repoRoot, repoHead: args.repoHead });
+		if (built === null) {
+			deps.stdout(`generations: none in ${dir}\n`);
+			return 0;
+		}
+		if (args.out !== undefined) writeFileSync(args.out, built.markdown);
+		deps.stdout(args.json ? `${JSON.stringify(built.view, null, "\t")}\n` : built.markdown);
+		return 0;
+	}
 	const stderr = deps.stderr ?? deps.stdout;
 	const repoRoot = args.repoRoot ?? deps.cwd ?? process.cwd();
 	// Validate cheap inputs before resolving embed config, so config/network
@@ -881,6 +931,33 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			});
 			deps.stdout(formatManifestLine(manifest));
 			return 0;
+		}
+		if (action === "verify") {
+			const bundle = currentBundlePath(dir);
+			if (bundle === null) {
+				stderr(`ultrathink-kb: gen verify failed: no generations in ${dir}\n`);
+				return 1;
+			}
+			const report = await verifyEquivalence({
+				dbA: bundle,
+				dbB: args.against as string,
+				embed,
+				chainDir: dir,
+			});
+			if (args.json) {
+				deps.stdout(`${JSON.stringify(report, null, "\t")}\n`);
+			} else {
+				const lines = [
+					`verdict: ${report.verdict}`,
+					`structural: ${report.structural.ok ? "ok" : "FAILED"}`,
+					`accounting: ${report.accounting.ok ? "ok" : "FAILED"}`,
+					`exact: ${report.exact.ok ? "ok" : `FAILED (${report.exact.differingFiles.length} differing files, ${report.exact.filesOnlyInA.length + report.exact.filesOnlyInB.length} one-sided files)`}`,
+					`probes: mean overlap ${report.meanProbeOverlap.toFixed(4)}, min ${report.minProbeOverlap.toFixed(4)} over ${report.probes.length} probes`,
+					`chain: ${report.chain === null ? "not checked" : report.chain.ok ? "ok" : `FAILED (${report.chain.problems.join("; ")})`}`,
+				];
+				deps.stdout(`${lines.join("\n")}\n`);
+			}
+			return report.verdict === "EQUIVALENT" ? 0 : 1;
 		}
 		if (
 			args.base === undefined ||

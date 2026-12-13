@@ -1,0 +1,520 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 SWC Studio
+/**
+ * KB generation drift detection, reconciliation cadence, and quarantine
+ * (KB incremental-upgrade programme, Phase D).
+ *
+ * Drift signals are computed per upgrade from the manifest + pointer history
+ * of a generations dir, against the live bundle:
+ *
+ *  (a) counts coherence — the manifest's recorded counts vs the bundle's own
+ *      accounting layer (harness layer 2);
+ *  (b) hash coherence — the bundle file's recomputed sha256 vs the pointer
+ *      entry and the manifest's `dbSha256` (this is also the consumer-side
+ *      check: `verifyBundle` must pass before a bundle is used);
+ *  (c) probe spot-check — a subset of the versioned probe set re-run against
+ *      the current bundle and compared with the previous generation's filed
+ *      results; a probe whose top-1 changed while none of its files were in
+ *      the generation's changed set is a signal.
+ *
+ * Reconciliation cadence (`reconciliationDue`): due when a drift signal
+ * breaches, OR merges since the last reconciliation >= 50, OR days since >=
+ * 30, OR the builder version changed since the last reconciliation (defaults
+ * 50 / 30, the kb.json conventions). Reconciliation execution is a full build
+ * published as a new generation THROUGH the same integrity path as every
+ * other generation (`applyGeneration`'s escalation path), with the manifest
+ * recording `escalatedToFullBuild: true` and
+ * `escalationReason: "reconciliation:<trigger>"`.
+ *
+ * Quarantine: a generation entry is marked `status: "quarantined"` in the
+ * pointer, the pointer's current generation reverts to the prior
+ * non-quarantined generation, and a quarantine record JSON is written beside
+ * the pointer. The bundle itself is never deleted by quarantine.
+ *
+ * No model calls exist here beyond the injected `EmbedClient` (the existing
+ * local TEI embeddings client); nothing in this module calls a chat LLM.
+ */
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import type { EmbedClient } from "./embed.ts";
+import {
+	applyGeneration,
+	GenerationError,
+	type GenerationDeps,
+	type GenerationManifest,
+	type GenerationPointer,
+	readGenerationManifest,
+	readGenerationPointer,
+} from "./generations.ts";
+import { inspectAccounting, type KbProbe, loadProbeSet, runProbes } from "./harness.ts";
+
+function generationsDir(dir: string): string {
+	return join(resolve(dir), "generations");
+}
+
+function pointerPath(dir: string): string {
+	return join(resolve(dir), "generations.json");
+}
+
+function sha256File(path: string): string {
+	return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+function writeJsonAtomic(path: string, value: unknown): void {
+	const tmp = `${path}.tmp-${process.pid}`;
+	writeFileSync(tmp, `${JSON.stringify(value, null, "\t")}\n`);
+	renameSync(tmp, path);
+}
+
+function readJsonFile<T>(path: string): T | null {
+	try {
+		return JSON.parse(readFileSync(path, "utf8")) as T;
+	} catch {
+		return null;
+	}
+}
+
+/** Consumer-side bundle integrity: the bundle on disk must hash to the pointer's record before use. */
+export interface BundleVerification {
+	ok: boolean;
+	generation: number;
+	bundleFile: string;
+	expectedSha256: string;
+	actualSha256: string | null;
+	detail: string;
+}
+
+/**
+ * Recomputes the sha256 of a generation's bundle file and compares it with
+ * the pointer entry. A mismatch (or a missing bundle) means the bundle must
+ * NOT be used; the pointer is left untouched either way.
+ */
+export function verifyBundle(dir: string, generation?: number): BundleVerification {
+	const pointer = readGenerationPointer(dir);
+	if (pointer === null)
+		return {
+			ok: false,
+			generation: generation ?? -1,
+			bundleFile: "",
+			expectedSha256: "",
+			actualSha256: null,
+			detail: `no generations pointer in ${resolve(dir)}`,
+		};
+	const target = generation ?? pointer.currentGeneration;
+	const entry = pointer.generations.find((e) => e.generation === target);
+	if (entry === undefined)
+		return {
+			ok: false,
+			generation: target,
+			bundleFile: "",
+			expectedSha256: "",
+			actualSha256: null,
+			detail: `generation ${target} is not in the pointer`,
+		};
+	const bundlePath = join(generationsDir(dir), entry.bundleFile);
+	if (!existsSync(bundlePath))
+		return {
+			ok: false,
+			generation: target,
+			bundleFile: entry.bundleFile,
+			expectedSha256: entry.sha256,
+			actualSha256: null,
+			detail: `bundle ${entry.bundleFile} is missing`,
+		};
+	const actual = sha256File(bundlePath);
+	return {
+		ok: actual === entry.sha256,
+		generation: target,
+		bundleFile: entry.bundleFile,
+		expectedSha256: entry.sha256,
+		actualSha256: actual,
+		detail:
+			actual === entry.sha256
+				? "bundle sha256 matches the pointer"
+				: `bundle sha256 ${actual} != pointer record ${entry.sha256}`,
+	};
+}
+
+/** One drift signal: a named incoherence between manifest, pointer, and the live bundle. */
+export interface DriftSignal {
+	kind:
+		| "counts-mismatch"
+		| "hash-mismatch"
+		| "probe-top1-changed"
+		| "missing-bundle"
+		| "missing-manifest";
+	generation: number;
+	detail: string;
+}
+
+/** Filed probe results: generation → probe id → ranked paths, beside the pointer. */
+export type FiledProbeResults = Record<
+	string,
+	Record<string, { top1: string | null; ranked: string[] }>
+>;
+
+function probeResultsPath(dir: string): string {
+	return join(generationsDir(dir), "probe-results.json");
+}
+
+/** Reads the filed probe results, or an empty record when none were filed yet. */
+export function readFiledProbeResults(dir: string): FiledProbeResults {
+	return readJsonFile<FiledProbeResults>(probeResultsPath(dir)) ?? {};
+}
+
+/** Files one generation's probe results for later generations' spot-checks. */
+export function fileProbeResults(
+	dir: string,
+	generation: number,
+	results: { id: string; top1: string | null; ranked: string[] }[],
+): void {
+	const filed = readFiledProbeResults(dir);
+	filed[String(generation)] = Object.fromEntries(
+		results.map((result) => [result.id, { top1: result.top1, ranked: result.ranked }]),
+	);
+	writeJsonAtomic(probeResultsPath(dir), filed);
+}
+
+/** The last drift check's outcome, filed beside the pointer for the status view. */
+export interface DriftState {
+	at: string;
+	generation: number;
+	ok: boolean;
+	signals: DriftSignal[];
+}
+
+function driftStatePath(dir: string): string {
+	return join(generationsDir(dir), "drift-state.json");
+}
+
+/** Reads the last filed drift state, or null when no drift check has run. */
+export function readDriftState(dir: string): DriftState | null {
+	return readJsonFile<DriftState>(driftStatePath(dir));
+}
+
+export interface DriftCheckOptions {
+	embed?: Pick<EmbedClient, "embedBatch">;
+	/** Probe set override; defaults to the shipped versioned set. Probes run only when `embed` is given. */
+	probes?: KbProbe[];
+	now?: () => Date;
+}
+
+/** Drift outcome for the current generation of a generations dir. */
+export interface DriftReport {
+	generation: number;
+	ok: boolean;
+	signals: DriftSignal[];
+	bundle: BundleVerification;
+}
+
+/**
+ * Computes the drift signals for the current generation: counts coherence,
+ * hash coherence, and (when an embed client is supplied) the probe
+ * spot-check against the previous generation's filed results. Files this
+ * generation's probe results and the drift state as a side effect.
+ */
+export async function checkGenerationDrift(
+	dir: string,
+	opts: DriftCheckOptions = {},
+): Promise<DriftReport> {
+	const now = opts.now ?? (() => new Date());
+	const pointer = readGenerationPointer(dir);
+	if (pointer === null)
+		throw new GenerationError(`no generations in ${resolve(dir)}; run bootstrap first`);
+	const generation = pointer.currentGeneration;
+	const entry = pointer.generations.find((e) => e.generation === generation);
+	const manifest = readGenerationManifest(dir, generation);
+	const signals: DriftSignal[] = [];
+	if (entry === undefined || manifest === null) {
+		signals.push({
+			kind: "missing-manifest",
+			generation,
+			detail: `generation ${generation} has no readable manifest`,
+		});
+		const state: DriftState = { at: now().toISOString(), generation, ok: false, signals };
+		writeJsonAtomic(driftStatePath(dir), state);
+		return {
+			generation,
+			ok: false,
+			signals,
+			bundle: verifyBundle(dir, generation),
+		};
+	}
+
+	const bundle = verifyBundle(dir, generation);
+	if (!bundle.ok)
+		signals.push({
+			kind: bundle.actualSha256 === null ? "missing-bundle" : "hash-mismatch",
+			generation,
+			detail: bundle.detail,
+		});
+	if (manifest.dbSha256 !== entry.sha256)
+		signals.push({
+			kind: "hash-mismatch",
+			generation,
+			detail: `manifest dbSha256 ${manifest.dbSha256} != pointer sha256 ${entry.sha256}`,
+		});
+
+	const bundlePath = join(generationsDir(dir), entry.bundleFile);
+	// Accounting runs whenever the bundle file exists and opens, even when its
+	// hash already mismatched: a tampered-but-valid DB must surface its counts
+	// incoherence too, not just the hash signal.
+	if (existsSync(bundlePath)) {
+		try {
+			const accounting = inspectAccounting(bundlePath);
+			if (!accounting.ok)
+				signals.push({
+					kind: "counts-mismatch",
+					generation,
+					detail: `bundle accounting incoherent: ${accounting.problems.join("; ")}`,
+				});
+			if (
+				accounting.files !== manifest.counts.filesAfter ||
+				accounting.chunks !== manifest.counts.chunksAfter
+			)
+				signals.push({
+					kind: "counts-mismatch",
+					generation,
+					detail:
+						`manifest counts ${manifest.counts.filesAfter} files / ${manifest.counts.chunksAfter} chunks ` +
+						`!= bundle accounting ${accounting.files} files / ${accounting.chunks} chunks`,
+				});
+		} catch {
+			signals.push({
+				kind: "counts-mismatch",
+				generation,
+				detail: "bundle accounting could not be read (DB unreadable)",
+			});
+		}
+	}
+
+	if (opts.embed !== undefined && bundle.ok) {
+		const probes = opts.probes ?? loadProbeSet().probes;
+		const comparisons = await runProbes(bundlePath, bundlePath, opts.embed, probes);
+		const filed = readFiledProbeResults(dir);
+		const previous = filed[String(manifest.parentGeneration)];
+		if (previous !== undefined) {
+			const changedPaths = new Set(manifest.changedSet.map((change) => change.path));
+			for (const comparison of comparisons) {
+				const probe = probes.find((p) => p.id === comparison.id);
+				const before = previous[comparison.id];
+				if (probe === undefined || before === undefined) continue;
+				if (probe.filePaths.some((path) => changedPaths.has(path))) continue;
+				if (before.top1 !== comparison.top1A)
+					signals.push({
+						kind: "probe-top1-changed",
+						generation,
+						detail:
+							`probe ${comparison.id}: top-1 changed ${before.top1 ?? "<none>"} -> ` +
+							`${comparison.top1A ?? "<none>"} although none of its files changed in generation ${generation}`,
+					});
+			}
+		}
+		fileProbeResults(
+			dir,
+			generation,
+			comparisons.map((comparison) => ({
+				id: comparison.id,
+				top1: comparison.top1A,
+				ranked: comparison.rankedA,
+			})),
+		);
+	}
+
+	const state: DriftState = {
+		at: now().toISOString(),
+		generation,
+		ok: signals.length === 0,
+		signals,
+	};
+	writeJsonAtomic(driftStatePath(dir), state);
+	return { generation, ok: signals.length === 0, signals, bundle };
+}
+
+/** Reconciliation cadence configuration; defaults are the kb.json conventions (50 merges / 30 days). */
+export interface ReconciliationConfig {
+	maxMergesSince: number;
+	maxDaysSince: number;
+}
+
+export const DEFAULT_RECONCILIATION_CONFIG: ReconciliationConfig = {
+	maxMergesSince: 50,
+	maxDaysSince: 30,
+};
+
+/** Cadence verdict: whether a reconciliation is due, and every trigger that fired. */
+export interface ReconciliationDue {
+	due: boolean;
+	triggers: string[];
+	lastReconciliationGeneration: number;
+	mergesSince: number;
+	daysSince: number | null;
+}
+
+function isReconciliation(manifest: GenerationManifest): boolean {
+	return (
+		manifest.escalatedToFullBuild &&
+		(manifest.escalationReason?.startsWith("reconciliation:") ?? false)
+	);
+}
+
+/** The latest reconciliation manifest in the history, or the bootstrap manifest as the baseline. */
+export function lastReconciliationManifest(
+	manifests: GenerationManifest[],
+): GenerationManifest | null {
+	const sorted = [...manifests].sort((a, b) => a.generation - b.generation);
+	for (let i = sorted.length - 1; i >= 0; i--) {
+		const manifest = sorted[i] as GenerationManifest;
+		if (isReconciliation(manifest)) return manifest;
+	}
+	return sorted[0] ?? null;
+}
+
+/**
+ * The cadence policy engine. Due when: any drift signal breaches, OR merges
+ * since the last reconciliation >= config.maxMergesSince, OR days since >=
+ * config.maxDaysSince, OR the builder version changed since the last
+ * reconciliation. Each fired trigger is named in the result.
+ */
+export function reconciliationDue(
+	pointer: GenerationPointer,
+	manifests: GenerationManifest[],
+	now: Date,
+	config: ReconciliationConfig = DEFAULT_RECONCILIATION_CONFIG,
+	driftSignals: DriftSignal[] = [],
+): ReconciliationDue {
+	const triggers: string[] = [];
+	for (const signal of driftSignals)
+		triggers.push(`drift:${signal.kind} (gen ${signal.generation})`);
+	const baseline = lastReconciliationManifest(manifests);
+	if (baseline === null)
+		return {
+			due: triggers.length > 0,
+			triggers,
+			lastReconciliationGeneration: -1,
+			mergesSince: 0,
+			daysSince: null,
+		};
+	const mergesSince = manifests.filter((m) => m.generation > baseline.generation).length;
+	if (mergesSince >= config.maxMergesSince)
+		triggers.push(`merges-since-reconciliation: ${mergesSince} >= ${config.maxMergesSince}`);
+	const daysSince = (now.getTime() - new Date(baseline.createdAt).getTime()) / 86_400_000;
+	if (daysSince >= config.maxDaysSince)
+		triggers.push(`days-since-reconciliation: ${Math.floor(daysSince)} >= ${config.maxDaysSince}`);
+	const latest =
+		manifests.find((m) => m.generation === pointer.currentGeneration) ??
+		manifests.reduce((a, b) => (a.generation >= b.generation ? a : b));
+	if (latest.builderVersion !== baseline.builderVersion)
+		triggers.push(
+			`version-change: builder ${baseline.builderVersion} -> ${latest.builderVersion} since last reconciliation`,
+		);
+	return {
+		due: triggers.length > 0,
+		triggers,
+		lastReconciliationGeneration: baseline.generation,
+		mergesSince,
+		daysSince,
+	};
+}
+
+/**
+ * Executes a reconciliation: a full build at the current head, published as
+ * the next generation through `applyGeneration`'s escalation path (same
+ * locking, chaining, and integrity discipline as any generation). The
+ * manifest records the trigger as `reconciliation:<trigger>`.
+ */
+export async function runReconciliation(
+	dir: string,
+	repoRoot: string,
+	trigger: string,
+	deps: GenerationDeps,
+): Promise<GenerationManifest> {
+	const pointer = readGenerationPointer(dir);
+	if (pointer === null)
+		throw new GenerationError(`no generations in ${resolve(dir)}; run bootstrap first`);
+	return applyGeneration(
+		dir,
+		{
+			repoRoot,
+			baseSha: pointer.headSha,
+			headSha: pointer.headSha,
+			changedSet: [],
+			forceFullBuild: true,
+			escalationReason: `reconciliation:${trigger}`,
+		},
+		deps,
+	);
+}
+
+/** The quarantine record written beside the pointer. */
+export interface QuarantineRecord {
+	repo: string;
+	generation: number;
+	reason: string;
+	at: string;
+	previousCurrentGeneration: number;
+	revertedToGeneration: number;
+}
+
+/**
+ * Quarantines one generation: marks its pointer entry
+ * `status: "quarantined"`, reverts the pointer's current generation to the
+ * prior non-quarantined, non-pruned generation when the quarantined one was
+ * current, and writes the quarantine record JSON beside the pointer. The
+ * bundle file is left on disk untouched.
+ */
+export function quarantineGeneration(
+	dir: string,
+	generation: number,
+	reason: string,
+	now: Date = new Date(),
+): QuarantineRecord {
+	const pointer = readGenerationPointer(dir);
+	if (pointer === null)
+		throw new GenerationError(`no generations in ${resolve(dir)}; nothing to quarantine`);
+	const entry = pointer.generations.find((e) => e.generation === generation);
+	if (entry === undefined)
+		throw new GenerationError(`generation ${generation} is not in the pointer`);
+	const previousCurrentGeneration = pointer.currentGeneration;
+	entry.status = "quarantined";
+	let revertedTo = pointer.currentGeneration;
+	if (pointer.currentGeneration === generation) {
+		const prior = pointer.generations
+			.filter((e) => e.generation < generation && e.pruned !== true && e.status !== "quarantined")
+			.sort((a, b) => b.generation - a.generation)[0];
+		if (prior === undefined)
+			throw new GenerationError(
+				`generation ${generation} is current and no prior non-quarantined generation exists to revert to`,
+			);
+		pointer.currentGeneration = prior.generation;
+		pointer.headSha = prior.headSha;
+		revertedTo = prior.generation;
+	}
+	pointer.updatedAt = now.toISOString();
+	const record: QuarantineRecord = {
+		repo: pointer.repo,
+		generation,
+		reason,
+		at: now.toISOString(),
+		previousCurrentGeneration,
+		revertedToGeneration: revertedTo,
+	};
+	writeJsonAtomic(pointerPath(dir), pointer);
+	writeJsonAtomic(join(generationsDir(dir), `quarantine-gen-${generation}.json`), record);
+	return record;
+}
+
+/** Reads every quarantine record filed in a generations dir. */
+export function readQuarantineRecords(dir: string): QuarantineRecord[] {
+	const pointer = readGenerationPointer(dir);
+	if (pointer === null) return [];
+	const records: QuarantineRecord[] = [];
+	for (const entry of pointer.generations) {
+		const record = readJsonFile<QuarantineRecord>(
+			join(generationsDir(dir), `quarantine-gen-${entry.generation}.json`),
+		);
+		if (record !== null) records.push(record);
+	}
+	return records;
+}

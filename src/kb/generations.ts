@@ -299,6 +299,8 @@ interface GenerationPointerEntry {
 	sha256: string;
 	manifestFile: string;
 	pruned?: boolean;
+	/** Additive (Phase D): set to "quarantined" by drift.ts quarantine; absent means live. */
+	status?: string;
 }
 
 /** The fixed pointer contract: names the current generation and retains history. */
@@ -562,7 +564,23 @@ function hardenedGitEnv(extra: Record<string, string | undefined> = {}): Record<
 	}
 	return out as Record<string, string>;
 }
-function gitOut(repoRoot: string, args: string[]): string {
+export function readGenerationManifest(dir: string, generation: number): GenerationManifest | null {
+	const pointer = readGenerationPointer(dir);
+	const entry = pointer?.generations.find((e) => e.generation === generation);
+	if (pointer === null || entry === undefined) return null;
+	try {
+		const parsed = JSON.parse(
+			readFileSync(join(generationsDir(dir), entry.manifestFile), "utf8"),
+		) as GenerationManifest;
+		return typeof parsed.generation === "number" && typeof parsed.headSha === "string"
+			? parsed
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+function gitOut(repoRoot: string, args: string[], opts?: { forFilters?: boolean }): string {
 	// `status` is the one worktree-touching command: on an untrusted checkout
 	// its index refresh would run repo-defined filter drivers, so it runs
 	// against a sanitized copy of the git dir instead (see below).
@@ -1825,6 +1843,10 @@ export interface ApplyGenerationOptions {
 	changedSet?: ChangedFile[];
 	/** Changed-set fraction of indexed files above which apply escalates to a full build. */
 	oversizeFraction?: number;
+	/** Force the full-build escalation path regardless of changed-set size (Phase D reconciliation). */
+	forceFullBuild?: boolean;
+	/** Escalation reason recorded in the manifest when `forceFullBuild` triggers the escalation. */
+	escalationReason?: string;
 }
 
 interface PreparedFile {
@@ -2003,14 +2025,15 @@ export async function applyGeneration(
 				effectiveEarlyPaths.add(link);
 		const effectiveChangedCount = effectiveEarlyPaths.size;
 		const escalate =
-			filesBefore === 0
-				? changedSet.length === 0
-					? null
-					: "current generation has no indexed files"
-				: effectiveChangedCount > oversizeFraction * filesBefore
-					? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
-					: null;
-
+			opts.forceFullBuild === true
+				? (opts.escalationReason ?? "forced full build")
+				: filesBefore === 0
+					? changedSet.length === 0
+						? null
+						: "current generation has no indexed files"
+					: effectiveChangedCount > oversizeFraction * filesBefore
+						? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
+						: null;
 		if (escalate !== null) {
 			db.close();
 			for (const suffix of ["", "-wal", "-shm", "-journal"])
