@@ -282,9 +282,10 @@ describe("offline assembly proof: all three legs", () => {
 		});
 		expect(kbRes.prompt.split("</boot_kb>").length - 1).toBe(1);
 		expect(kbRes.prompt).not.toContain("\ninject");
-		// F-25: stored sources and summary are single-line/escaped, not just the prompt extract.
+		// F-22: stored sources are single-lined raw data (no HTML-escaping, no
+		// entity mangling); escaping happens at render in prompt and summary.
 		expect(kbRes.manifest.kb.sources.join(" ")).not.toContain("\n");
-		expect(kbRes.manifest.kb.sources.join(" ")).not.toContain("</boot_kb>");
+		expect(kbRes.summary).not.toContain("</boot_kb>");
 		expect(kbRes.summary).not.toContain("\ninject");
 		// F-5: uplift fields (headSha/goal/changedFiles) are escaped at any section order.
 		const upliftInject = await runBootPipeline({
@@ -636,6 +637,39 @@ describe("offline assembly proof: all three legs", () => {
 		// Spawn failures abort (never resolve "degraded"); no seam resolves "skipped".
 		const noSpawn = await runBootPipeline({ ...base, config: fixtureConfig(), spawn: undefined });
 		expect(noSpawn.spawnStatus).toBe("skipped");
+	});
+	test("F-22/F-24/F-25: raw KB source storage, early resolve-config stages defined, contained read", async () => {
+		const base = {
+			leg: "muse" as const,
+			repo: "acme/widgets",
+			prNumber: 1,
+			headSha: "x",
+			changedFiles: [] as string[],
+			diff: "",
+			now: NOW,
+			spawn: async () => "ok",
+		};
+		// F-22: a&b.ts is stored verbatim; prompt and summary carry the escaped form.
+		const ampKb = async () => ({
+			pack: { chunks: [{ path: "a&b<c>.ts", score: 1 }], buildSha: "abc" },
+			truncated: 0,
+			cause: null,
+		});
+		const amp = await runBootPipeline({ ...base, config: fixtureConfig(), kbPack: ampKb as never });
+		expect(amp.manifest.kb.sources).toEqual(["a&b<c>.ts"]);
+		expect(amp.prompt).toContain("a&amp;b&lt;c&gt;.ts");
+		expect(amp.summary).toContain("a&amp;b&lt;c&gt;.ts");
+		// F-25: unconfigured-leg abort (before the resolve-config record) still defines error.stages.
+		let caught: unknown;
+		try {
+			await runBootPipeline({ ...base, config: fixtureConfig(), leg: "bogus" as never, kbPack: kbPackOk as never });
+		} catch (e) {
+			caught = e;
+		}
+		expect((caught as Error).message).toMatch(/not a configured leg/);
+		expect((caught as { stages?: unknown[] }).stages).toEqual([]);
+		// F-24: a legitimate contained snapshot still reads through the fd path on this platform.
+		expect(readContainedSnapshotFile("substrate-snapshot.json", FIXTURES)).toContain("acme/widgets");
 	});
 	test("attachBootManifest is additive", () => {
 		const merged = attachBootManifest(

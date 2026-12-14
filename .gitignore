@@ -30,3 +30,8 @@ kb/**/node_modules/
 kb/**/TestResults/
 kb/**/.vs/
 .ultrathink/kb/
+# F-23: CI-generated review artifacts are local evidence only - never commit
+# them (a committed verdict copy is PR-author forgeable). Untrack any already
+# committed copy; gates must use a server-side re-run / verifyVerdict with
+# the panel secret, never this directory.
+.muse-review-artifacts/

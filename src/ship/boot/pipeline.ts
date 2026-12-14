@@ -161,7 +161,7 @@ function renderBootSummary(manifest: BootManifest): string {
 	const lines = [
 		`Boot manifest (${singleLine(manifest.leg)}, config ${sanitizeDetail(manifest.configVersion)}):`,
 		`swarm.mode=${singleLine(manifest.swarmVariant)}`,
-		`kb.mode=${singleLine(manifest.kb.mode)} kb.extractBytes=${manifest.kb.extractBytes} kb.sources=${manifest.kb.sources.map((s) => singleLine(s)).join(",") || "(none)"}`,
+		`kb.mode=${singleLine(manifest.kb.mode)} kb.extractBytes=${manifest.kb.extractBytes} kb.sources=${manifest.kb.sources.map((s) => escapeXmlText(s)).join(",") || "(none)"}`,
 		`substrate.mode=${singleLine(manifest.substrate.mode)}${manifest.substrate.snapshotAgeSeconds !== undefined ? ` substrate.snapshotAgeSeconds=${manifest.substrate.snapshotAgeSeconds}` : ""}`,
 		`core.mode=${singleLine(manifest.core.mode)}`,
 		`spawnChannel=${singleLine(manifest.spawnChannel)}`,
@@ -205,6 +205,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			throw new BootStageError(
 				"resolve-config",
 				`tool ${name} transport ${t} is unsupported (fail-closed)`,
+				[...stages],
 			);
 	}
 	// F-25: an untrusted/JS caller may pass a leg absent from config; fail
@@ -213,6 +214,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 		throw new BootStageError(
 			"resolve-config",
 			`leg ${sanitizeDetail(String(input.leg))} is not a configured leg (fail-closed)`,
+			[...stages],
 		);
 	stages.push({
 		name: "resolve-config",
@@ -367,8 +369,9 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 		try {
 			const result = await (input.kbPack ?? buildKbPack)(input.diff, input.kbDeps ?? {});
 			if (result.pack) {
-				// F-25: sanitized at storage so manifest.kb.sources and the summary cannot be line/markup-injected.
-				const sources = result.pack.chunks.map((c) => sanitizeDetail(String(c.path)));
+				// F-22: storage is data - single-line only, no HTML-escaping (a&b.ts stays a&b.ts);
+				// escaping happens at render (prompt extract above, summary in renderBootSummary).
+				const sources = result.pack.chunks.map((c) => singleLine(String(c.path)));
 				const extract = [
 					`<boot_kb buildSha="${escapeXmlAttr(String(result.pack.buildSha))}">`,
 					...result.pack.chunks.map(

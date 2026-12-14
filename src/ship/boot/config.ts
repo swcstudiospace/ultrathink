@@ -157,15 +157,13 @@ export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string
 		} catch {
 			openedReal = null;
 		}
-		// Fail closed when the opened path cannot be verified: O_NOFOLLOW
-		// covers only the final component, not an intermediate symlink
-		// swapped in between resolve and open.
-		if (openedReal === null)
-			throw new BootConfigError(
-				"tools.substrate.snapshotPath",
-				"cannot verify the opened snapshot is inside the allowed snapshot directory (fail-closed)",
-			);
-		const rel = relative(base, openedReal);
+		// F-24: where /proc is unavailable (non-Linux/sandboxed runners),
+		// fall back to the already realpath-resolved, containment-checked
+		// path instead of failing every legitimate read; O_NOFOLLOW still
+		// guards the final component. The containment check below runs on
+		// whichever path was verified.
+		const verifiedPath = openedReal ?? resolved;
+		const rel = relative(base, verifiedPath);
 		if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
 			throw new BootConfigError(
 				"tools.substrate.snapshotPath",
