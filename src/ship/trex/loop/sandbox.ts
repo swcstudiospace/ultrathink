@@ -476,7 +476,7 @@ const SOURCE_EXTENSIONS = new Set([
  * F-30: legitimate source modules (token.ts, secret.ts, credentials.ts,
  * a secrets/ module dir) are NOT sensitive: source extensions are exempt
  * and bare-word matching applies only to non-directory, non-source files. */
-export function isSensitiveName(name: string, isDir = false): boolean {
+function isSensitiveName(name: string, isDir = false): boolean {
 	const lower = name.toLowerCase();
 	// Hard credential shapes first (any extension): env files, key material,
 	// exact credential files, SSH private-key files.
