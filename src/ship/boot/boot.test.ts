@@ -1004,4 +1004,16 @@ describe("offline assembly proof: all three legs", () => {
 		expect(merged.existing).toBe(1);
 		expect(merged.bootManifest.leg).toBe("muse");
 	});
+	test("F-25: attachBootManifest does not clobber a prior bootManifest", () => {
+		const prior = { leg: "qwen" as const, configVersion: "0", stages: [], swarmVariant: "x", kb: { mode: "off", extractBytes: 0, sources: [] }, substrate: { mode: "off" }, core: { mode: "off" }, spawnChannel: "stdin" };
+		const next = { ...prior, leg: "muse" as const, spawnChannel: "prompt-file" };
+		const merged = attachBootManifest({ bootManifest: prior, keep: 1 }, next);
+		expect(merged.keep).toBe(1);
+		expect(merged.bootManifest.leg).toBe("qwen");
+	});
+	test("F-22: non-string repo fails closed via uplift even when uplift is off", async () => {
+		const cfg = fixtureConfig();
+		(cfg.tools as Record<string, Record<string, unknown>>).uplift!.enabled = false;
+		await expect(runBootPipeline({ config: cfg, leg: "muse", repo: 42 as never, prNumber: 1, headSha: "x", changedFiles: [], diff: "", now: NOW, kbPack: kbPackOk as never, spawn: async () => "ok" })).rejects.toThrow(/uplift field repo/);
+	});
 });

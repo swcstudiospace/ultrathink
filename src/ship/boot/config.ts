@@ -87,22 +87,8 @@ function realpathOrResolve(p: string): string {
  * (both base and target are realpath-resolved before the containment check).
  * Returns the resolved absolute path. Throws BootConfigError naming snapshotPath.
  */
-export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): string {
-	// F-27: no default containment root - an omitting caller must fail closed
-	// rather than silently read any .json under the in-checkout fixtures dir.
-	if (!baseDir)
-		throw new BootConfigError(
-			"tools.substrate.snapshotPath",
-			"explicit snapshotBaseDir is required (no default containment root; fail-closed)",
-		);
-	// F-23(r2): a NUL byte is never a valid path character; reject before any
-	// resolve()/realpathOrResolve() call can swallow the TypeError or throw raw.
-	if (snapshotPath.includes("\u0000") || baseDir.includes("\u0000"))
-		throw new BootConfigError(
-			"tools.substrate.snapshotPath",
-			"must not contain NUL bytes (fail-closed)",
-		);
-	const base = realpathOrResolve(resolve(baseDir));
+/** Containment/.json checks against an already-resolved base (single base computation, F-23). */
+function resolveSnapshotPathFromBase(snapshotPath: string, base: string): string {
 	const resolved = realpathOrResolve(resolve(base, snapshotPath));
 	const rel = relative(base, resolved);
 	if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
@@ -126,6 +112,25 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
 	return resolved;
 }
 
+export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): string {
+	// F-27: no default containment root - an omitting caller must fail closed
+	// rather than silently read any .json under the in-checkout fixtures dir.
+	if (!baseDir)
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"explicit snapshotBaseDir is required (no default containment root; fail-closed)",
+		);
+	// F-23(r2): a NUL byte is never a valid path character; reject before any
+	// resolve()/realpathOrResolve() call can swallow the TypeError or throw raw.
+	if (snapshotPath.includes("\u0000") || baseDir.includes("\u0000"))
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"must not contain NUL bytes (fail-closed)",
+		);
+	const base = realpathOrResolve(resolve(baseDir));
+	return resolveSnapshotPathFromBase(snapshotPath, base);
+}
+
 /**
  * Reads a snapshot file with containment re-checked on the opened file:
  * resolves (inside the explicit baseDir, F-27) immediately before open,
@@ -144,20 +149,7 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
  * and the read is rejected without unbounded allocation. Reading via the
  * fd means a later swap cannot redirect the bytes actually read.
  */
-export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string): string {
-	if (!baseDir)
-		throw new BootConfigError(
-			"tools.substrate.snapshotPath",
-			"explicit snapshotBaseDir is required (no default containment root; fail-closed)",
-		);
-	// F-23(r2): same NUL guard before resolve(baseDir) below can throw raw.
-	if (snapshotPath.includes("\u0000") || baseDir.includes("\u0000"))
-		throw new BootConfigError(
-			"tools.substrate.snapshotPath",
-			"must not contain NUL bytes (fail-closed)",
-		);
-	const base = realpathOrResolve(resolve(baseDir));
-	const resolved = resolveSnapshotPath(snapshotPath, baseDir);
+function readResolvedSnapshotFd(resolved: string, base: string): string {
 	let fd: number;
 	try {
 		fd = openSync(resolved, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -247,6 +239,26 @@ export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string
 	} finally {
 		closeSync(fd);
 	}
+}
+export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string): string {
+	if (!baseDir)
+		throw new BootConfigError("tools.substrate.snapshotPath", "explicit snapshotBaseDir is required (no default containment root; fail-closed)");
+	if (snapshotPath.includes("\u0000") || baseDir.includes("\u0000"))
+		throw new BootConfigError("tools.substrate.snapshotPath", "must not contain NUL bytes (fail-closed)");
+	const base = realpathOrResolve(resolve(baseDir));
+	return readResolvedSnapshotFd(resolveSnapshotPathFromBase(snapshotPath, base), base);
+}
+/** Reads an already-resolved snapshot path (F-24): containment is checked against the one base computed here and the fd is verified against resolvedPath without re-deriving it from a raw path again. */
+export function readResolvedSnapshotFile(resolvedPath: string, baseDir?: string): string {
+	if (!baseDir)
+		throw new BootConfigError("tools.substrate.snapshotPath", "explicit snapshotBaseDir is required (no default containment root; fail-closed)");
+	if (resolvedPath.includes("\u0000") || baseDir.includes("\u0000") || !isAbsolute(resolvedPath))
+		throw new BootConfigError("tools.substrate.snapshotPath", "must resolve inside the allowed snapshot directory");
+	const base = realpathOrResolve(resolve(baseDir));
+	const rel = relative(base, resolvedPath);
+	if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel) || !resolvedPath.endsWith(".json") || rel.split(sep).slice(0, -1).some((s) => s.endsWith(".json")))
+		throw new BootConfigError("tools.substrate.snapshotPath", "must resolve inside the allowed snapshot directory");
+	return readResolvedSnapshotFd(resolvedPath, base);
 }
 type BootTransport = "live" | "snapshot" | "off";
 type BootFailure = "abort" | "degrade-loud";

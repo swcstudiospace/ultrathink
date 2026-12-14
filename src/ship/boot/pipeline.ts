@@ -17,9 +17,8 @@ import { buildKbPack, type KbPackDeps, type KbPackResult } from "../../review/kb
 import { buildCiUpliftPrefix } from "../ci-uplift.ts";
 import {
 	MAX_SNAPSHOT_BYTES,
-	readContainedSnapshotFile,
+	readResolvedSnapshotFile,
 	resolveBootConfig,
-	resolveSnapshotPath,
 	TOOL_TRANSPORTS,
 	type BootConfig,
 	type BootLeg,
@@ -91,9 +90,10 @@ class BootStageError extends Error {
 	}
 }
 
-function escapeXmlAttr(v: string): string {
+function escapeXmlAttr(v: unknown): string {
+	const s = typeof v === "string" ? v : v == null ? "" : (() => { try { return String(v); } catch { return ""; } })();
 	return (
-		v
+		s
 			.replace(/&/g, "&amp;")
 			.replace(/"/g, "&quot;")
 			.replace(/</g, "&lt;")
@@ -186,12 +186,16 @@ function renderBootSummary(manifest: BootManifest): string {
 	return lines.join("\n");
 }
 
-/** Additively attaches a boot manifest to an existing artefact/selection object; existing keys are preserved. */
+/** Additively attaches a boot manifest; an existing bootManifest is preserved/merged (prior wins, new fills gaps), never silently clobbered. */
 export function attachBootManifest<T extends Record<string, unknown>>(
 	artefact: T,
 	manifest: BootManifest,
 ): T & { bootManifest: BootManifest } {
-	return { ...artefact, bootManifest: manifest };
+	if (!Object.prototype.hasOwnProperty.call(artefact, "bootManifest")) return { ...artefact, bootManifest: manifest };
+	const prior = artefact.bootManifest;
+	if (prior !== null && typeof prior === "object" && !Array.isArray(prior))
+		return { ...artefact, bootManifest: { ...manifest, ...(prior as BootManifest) } };
+	return { ...artefact, bootManifest: prior as BootManifest };
 }
 
 interface SnapshotShape {
@@ -311,41 +315,24 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 		});
 	};
 
-	// Stage 2: uplift.
+	// Stage 2: uplift. F-22: validate unconditionally, even when uplift is
+	// disabled/off, so a non-string repo never reaches substrate escapeXmlAttr.
 	const upliftTool = config.tools.uplift;
-	if (!upliftTool.enabled || upliftTool.transport === "off") {
-		stages.push({
-			name: "uplift",
-			mode: "off",
-			status: "off",
-			detail: "uplift disabled/off in boot config",
-		});
+	const invalidUpliftField =
+		typeof input.repo !== "string"
+			? "repo"
+			: typeof input.headSha !== "string"
+				? "headSha"
+				: input.goal !== undefined && typeof input.goal !== "string"
+					? "goal"
+					: !Array.isArray(input.changedFiles) || input.changedFiles.some((f) => typeof f !== "string")
+						? "changedFiles"
+						: null;
+	if (invalidUpliftField) {
+		stageFailure(upliftTool, "uplift", `uplift field ${invalidUpliftField} must be a string (fail-closed)`, stages, !upliftTool.enabled || upliftTool.transport === "off" ? "off" : "live");
+	} else if (!upliftTool.enabled || upliftTool.transport === "off") {
+		stages.push({ name: "uplift", mode: "off", status: "off", detail: "uplift disabled/off in boot config" });
 	} else {
-		// F-24: a JS/runtime caller passing non-string uplift fields must hit
-		// the fail-closed stage contract (BootStageError under abort policy,
-		// a degraded stage record under degrade-loud), never a raw TypeError
-		// from .replace/.trim inside buildCiUpliftPrefix. The detail names
-		// only the field, never its value, so nothing unsanitised leaks.
-		const invalidUpliftField =
-			typeof input.repo !== "string"
-				? "repo"
-				: typeof input.headSha !== "string"
-					? "headSha"
-					: input.goal !== undefined && typeof input.goal !== "string"
-						? "goal"
-						: !Array.isArray(input.changedFiles) ||
-								input.changedFiles.some((f) => typeof f !== "string")
-							? "changedFiles"
-							: null;
-		if (invalidUpliftField) {
-			stageFailure(
-				upliftTool,
-				"uplift",
-				`uplift field ${invalidUpliftField} must be a string (fail-closed)`,
-				stages,
-				"live",
-			);
-		} else {
 			// F-5: buildCiUpliftPrefix escapes every PR-derived field (repo/headSha/goal/files), so this section is safe verbatim at any configured order.
 			const prefix = buildCiUpliftPrefix({
 				repo: input.repo,
@@ -361,7 +348,6 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				status: "ok",
 				detail: "buildCiUpliftPrefix assembled",
 			});
-		}
 	}
 
 	// Stage 3: swarm variant.
@@ -499,11 +485,10 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			// act race window. Only the seam path is resolved here, to hand
 			// the trusted reader a contained path (F-26: no containment
 			// claim for what the seam itself opens).
+			// F-24: reuse the resolve-time resolved snapshotPath without re-deriving it; the default fd read verifies against that same path.
 			const text = input.readSnapshot
-				? input.readSnapshot(
-						resolveSnapshotPath(subTool.snapshotPath as string, input.snapshotBaseDir),
-					)
-				: readContainedSnapshotFile(subTool.snapshotPath as string, input.snapshotBaseDir);
+				? input.readSnapshot(subTool.snapshotPath as string)
+				: readResolvedSnapshotFile(subTool.snapshotPath as string, input.snapshotBaseDir);
 			if (Buffer.byteLength(text) > MAX_SNAPSHOT_BYTES)
 				throw new Error("snapshot exceeds size limit");
 			const snapshot = JSON.parse(text) as SnapshotShape;
