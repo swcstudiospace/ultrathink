@@ -274,7 +274,7 @@ function isValidXmlDeclaration(content: string): boolean {
 		if (at === -1 || at < idx) return false;
 		idx = at + 1;
 		if (name === "version" && val !== "1.0" && val !== "1.1") return false;
-		if (name === "encoding" && !/^[A-Za-z][A-Za-z0-9._-]*$/.test(val)) return false;
+		if (name === "encoding" && !/^[A-Za-z][A-Za-z0-9._>-]*$/.test(val)) return false;
 		if (name === "standalone" && val !== "yes" && val !== "no") return false;
 		rest = rest.slice(m[0].length);
 	}
