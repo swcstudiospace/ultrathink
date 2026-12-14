@@ -390,7 +390,7 @@ const SELECTOR_LENS_WORDS: ReadonlySet<string> = new Set([
 	"contrarian",
 	"evidence",
 ]);
-const SELECTOR_CANDIDATE_NOUNS: ReadonlySet<string> = new Set([
+const SELECTOR_CANDIDATE_NOUNS: Set<string> = new Set([
 	"branch",
 	"option",
 	"choice",
@@ -402,7 +402,7 @@ const SELECTOR_CANDIDATE_NOUNS: ReadonlySet<string> = new Set([
 	"lens",
 	"take",
 ]);
-const SELECTOR_INDEX_TOKENS: ReadonlySet<string> = new Set([
+const SELECTOR_INDEX_TOKENS: Set<string> = new Set([
 	"first",
 	"second",
 	"third",
@@ -420,7 +420,7 @@ const SELECTOR_INDEX_TOKENS: ReadonlySet<string> = new Set([
 	"seven",
 	"eight",
 ]);
-const SELECTOR_SUPERLATIVES: ReadonlySet<string> = new Set([
+const SELECTOR_SUPERLATIVES: Set<string> = new Set([
 	"best",
 	"strongest",
 	"superior",
@@ -445,7 +445,7 @@ const SELECTOR_ASSERTION_TOKENS: ReadonlySet<string> = new Set([
 	"wins",
 	"win",
 ]);
-const SELECTOR_VERB_TOKENS: ReadonlySet<string> = new Set([
+const SELECTOR_VERB_TOKENS: Set<string> = new Set([
 	"go",
 	"opt",
 	"opts",
@@ -458,7 +458,7 @@ const SELECTOR_VERB_TOKENS: ReadonlySet<string> = new Set([
 	"chose",
 	"chosen",
 ]);
-const SELECTOR_VERB_STEMS: readonly string[] = [
+const SELECTOR_VERB_STEMS: string[] = [
 	"select",
 	"choos",
 	"pick",
@@ -499,7 +499,8 @@ for (const w of [
 	"optie",
 	"kandidaat",
 	"alternatief",
-]) SELECTOR_CANDIDATE_NOUNS.add(w);
+])
+	SELECTOR_CANDIDATE_NOUNS.add(w);
 for (const w of [
 	"premier",
 	"premiere",
@@ -609,7 +610,8 @@ for (const w of [
 	"vijf",
 	"zes",
 	"zeven",
-]) SELECTOR_INDEX_TOKENS.add(w);
+])
+	SELECTOR_INDEX_TOKENS.add(w);
 for (const w of [
 	"choisissez",
 	"choisis",
@@ -633,9 +635,30 @@ for (const w of [
 	"kies",
 	"kiezen",
 	"selecteert",
-]) SELECTOR_VERB_TOKENS.add(w);
-SELECTOR_VERB_STEMS.push("chois", "elig", "escolh", "seleccion", "selecion", "selezion", "wahl", "kies");
-for (const w of ["meilleur", "meilleure", "meilleurs", "mejor", "mejores", "melhor", "melhores", "beste", "migliore", "beste"])
+])
+	SELECTOR_VERB_TOKENS.add(w);
+SELECTOR_VERB_STEMS.push(
+	"chois",
+	"elig",
+	"escolh",
+	"seleccion",
+	"selecion",
+	"selezion",
+	"wahl",
+	"kies",
+);
+for (const w of [
+	"meilleur",
+	"meilleure",
+	"meilleurs",
+	"mejor",
+	"mejores",
+	"melhor",
+	"melhores",
+	"beste",
+	"migliore",
+	"beste",
+])
 	SELECTOR_SUPERLATIVES.add(w);
 /** F-24: function words distinguishing English lines from other Latin-script lines. */
 const SELECTOR_ENGLISH_FUNCTION_WORDS: ReadonlySet<string> = new Set([
@@ -1423,8 +1446,7 @@ async function fillWave(
 		Array.from({ length: Math.min(boundedLimit, group.length) }, worker),
 	);
 	for (const result of settled) {
-		if (result.status === "rejected" && isAbortError(rootCause(result.reason)))
-			throw result.reason;
+		if (result.status === "rejected" && isAbortError(rootCause(result.reason))) throw result.reason;
 	}
 	// F-26: a non-abort worker failure outside the inner try must not lose the wave; the final sweep degrades unfinished nodes.
 
