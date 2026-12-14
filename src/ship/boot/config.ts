@@ -14,7 +14,7 @@ import {
 	fstatSync,
 	lstatSync,
 	openSync,
-	readFileSync,
+	readSync,
 	realpathSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -121,8 +121,10 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
  * final symlink fails closed), verifies the opened fd's real path is still
  * inside the base (an intermediate symlink swapped in after resolve resolves
  * outside the base and is rejected; if the fd path cannot be verified, e.g.
- * /proc is unavailable, fail closed), and enforces MAX_SNAPSHOT_BYTES from
- * the fd's stat before reading any bytes. Reading via the fd means a later
+ * /proc is unavailable, fail closed), enforces MAX_SNAPSHOT_BYTES from
+ * the fd's stat before reading any bytes, and reads at most
+ * MAX_SNAPSHOT_BYTES+1 bytes from the fd (F-22) so a file grown between
+ * the stat and the read is rejected without unbounded allocation. Reading via the fd means a later
  * swap cannot redirect the bytes actually read.
  */
 export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string): string {
@@ -169,7 +171,21 @@ export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string
 				"tools.substrate.snapshotPath",
 				"must resolve inside the allowed snapshot directory",
 			);
-		return readFileSync(fd, "utf8");
+		// F-22: bounded read - at most MAX+1 bytes, so growth after the
+		// fstat above cannot force an unbounded allocation before rejection.
+		const buf = Buffer.alloc(MAX_SNAPSHOT_BYTES + 1);
+		let total = 0;
+		while (total < buf.length) {
+			const n = readSync(fd, buf, total, buf.length - total, total);
+			if (n === 0) break;
+			total += n;
+		}
+		if (total > MAX_SNAPSHOT_BYTES)
+			throw new BootConfigError(
+				"tools.substrate.snapshotPath",
+				`exceeds the ${MAX_SNAPSHOT_BYTES}-byte snapshot size limit`,
+			);
+		return buf.subarray(0, total).toString("utf8");
 	} finally {
 		closeSync(fd);
 	}

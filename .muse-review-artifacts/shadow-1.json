@@ -1,4 +1,322 @@
 {
-  "verdict": null,
-  "note": "Generated review artefact removed: the previous tracked verdict was stale for this PR head and must not be read as current. Regenerate locally for the exact head under review; do not commit generated verdicts as the review record."
+  "briefHash": "dc82bf651b9209e9897ae86c6966f13711ae13c65cd284f708e2e02294f14c86",
+  "verdict": {
+    "briefHash": "dc82bf651b9209e9897ae86c6966f13711ae13c65cd284f708e2e02294f14c86",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 506,
+    "headSha": "41d189b457270a2bc1b48bf9deefb6dab4592eca",
+    "round": 1,
+    "score": {
+      "score": 2,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 3,
+      "openMinors": 0,
+      "openNits": 0,
+      "minorDeduction": 0,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 506,
+        "headSha": "41d189b457270a2bc1b48bf9deefb6dab4592eca",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/boot/pipeline.ts runBootPipeline KB stage: when kbPack returns no pack and kb failure is abort, stageFailure inside the try throws BootStageError, the KB catch block catches it and calls stag",
+        "body": "src/ship/boot/pipeline.ts runBootPipeline KB stage: when kbPack returns no pack and kb failure is abort, stageFailure inside the try throws BootStageError, the KB catch block catches it and calls stageFailure again with the already-wrapped message, producing a duplicated 'boot stage kb aborted: kb.mode=index-unavailable:' prefix and re-sanitizing/re-truncating the reason; abort behavior and stage order remain correct but the diagnostic is mangled.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 506,
+        "headSha": "41d189b457270a2bc1b48bf9deefb6dab4592eca",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/boot/pipeline.ts spawn stage: the assignment spawnStatus = 'degraded' after stageFailure({...legConfig, failure: 'abort'}) is unreachable because stageFailureOrdered always throws on abort, s",
+        "body": "src/ship/boot/pipeline.ts spawn stage: the assignment spawnStatus = 'degraded' after stageFailure({...legConfig, failure: 'abort'}) is unreachable because stageFailureOrdered always throws on abort, so the 'degraded' value documented on BootPipelineResult.spawnStatus can never be observed and spawn failures surface only as exceptions.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 506,
+        "headSha": "41d189b457270a2bc1b48bf9deefb6dab4592eca",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/boot/pipeline.ts resolve-config validation: the BootStageError throws for a disabled leg, leg transport off/snapshot, and invalid tool promptVariant are raised after the resolve-config stage ",
+        "body": "src/ship/boot/pipeline.ts resolve-config validation: the BootStageError throws for a disabled leg, leg transport off/snapshot, and invalid tool promptVariant are raised after the resolve-config stage is recorded but without the stages argument, unlike the swarm-variant and stageFailure abort paths, so a caller catching those errors gets no stage record (error.stages is undefined).",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "3 parts across 11 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 4 confidence 0.8"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "0 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (11 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "0 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797254613381,
+    "signature": "c30835910160b85293c73c54dbd0b10186bac007827d2034b60755c3ae58c484"
+  },
+  "panelScore": {
+    "score": 2,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 0,
+    "openNits": 0,
+    "minorDeduction": 0,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 3.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 3,
+    "openNits": 1,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [
+      "ai-security"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (11 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "failed",
+      "detail": "muse exec exited 1: muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/r"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "|correctness|src/ship/boot/pipeline.ts resolve-config validation: the BootStageError throws for a disabled leg, leg transport off/sna",
+      "|correctness|src/ship/boot/pipeline.ts runBootPipeline KB stage: when kbPack returns no pack and kb failure is abort, stageFailure in",
+      "|correctness|src/ship/boot/pipeline.ts spawn stage: the assignment spawnStatus = 'degraded' after stageFailure({...legConfig, failure"
+    ],
+    "incumbentOnly": [
+      "src/ship/boot/config.ts|security|readContainedSnapshotFile re-resolves and opens with O_NOFOLLOW, but then reads via readFileSync(fd) after the fstat siz",
+      "src/ship/boot/pipeline.ts|correctness|If input.leg is not one of the configured legs at runtime (untrusted/JS caller), config.legs[input.leg].order throws a b",
+      "src/ship/boot/pipeline.ts|correctness|stageFailureOrdered/sanitizeDetail truncate to 300 UTF-16 code units and only backtrack dangling '&'. A multi-unit chara",
+      "src/ship/boot/pipeline.ts|security|escapeXmlText (and escapeXmlAttr for \\r/\\n only) collapses only CR/LF, unlike the stated F-25 single-line sanitization. "
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 3,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-506-41d189b45727",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
 }

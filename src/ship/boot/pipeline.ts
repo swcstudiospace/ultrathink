@@ -91,6 +91,10 @@ function escapeXmlAttr(v: string): string {
 		.replace(/"/g, "&quot;")
 		.replace(/</g, "&lt;")
 		.replace(/>/g, "&gt;")
+		// F-23: collapse every C0/C1 control and line-separator other than
+		// tab/CR/LF (encoded below), not only CR/LF.
+		.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+		.replace(/\t/g, "&#9;")
 		.replace(/\r/g, "&#13;")
 		.replace(/\n/g, "&#10;");
 }
@@ -99,11 +103,13 @@ function escapeXmlText(v: string): string {
 		.replace(/&/g, "&amp;")
 		.replace(/</g, "&lt;")
 		.replace(/>/g, "&gt;")
-		.replace(/[\r\n]+/g, " ");
+		// F-23: same single-line sanitization as F-25 - all C0/C1 controls
+		// and U+2028/U+2029 collapse, not only CR/LF.
+		.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ");
 }
 /** Collapses control/newline characters so a value cannot inject summary lines (F-25/F-26). */
 function singleLine(v: string): string {
-	return v.replace(/[\r\n\u0000-\u001f\u007f]+/g, " ");
+	return v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ");
 }
 /** SHA-256 hex of a value's JSON form; lets the prompt reference snapshot data without quoting it (F-27). */
 function hashJson(v: unknown): string {
@@ -113,15 +119,18 @@ function hashJson(v: unknown): string {
 /** Collapses/escapes/truncates manifest detail so file content cannot leak into it (F-18). */
 function sanitizeDetail(v: string): string {
 	const escaped = v
-		.replace(/[\r\n]+/g, " ")
+		.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
 		.replace(/&/g, "&amp;")
 		.replace(/</g, "&lt;")
 		.replace(/>/g, "&gt;");
 	if (escaped.length <= 300) return escaped;
 	// F-36: never split an HTML entity at the cut; backtrack past a dangling '&'.
+	// F-24: never split a surrogate pair at the cut; drop a dangling high surrogate.
 	let cut = escaped.slice(0, 300);
 	const lastAmp = cut.lastIndexOf("&");
 	if (lastAmp !== -1 && cut.indexOf(";", lastAmp) === -1) cut = cut.slice(0, lastAmp);
+	const lastCode = cut.charCodeAt(cut.length - 1);
+	if (lastCode >= 0xd800 && lastCode <= 0xdbff) cut = cut.slice(0, -1);
 	return cut;
 }
 function stageFailureOrdered(
@@ -198,6 +207,13 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				`tool ${name} transport ${t} is unsupported (fail-closed)`,
 			);
 	}
+	// F-25: an untrusted/JS caller may pass a leg absent from config; fail
+	// closed naming it instead of dereferencing config.legs[input.leg].
+	if (!config.legs[input.leg])
+		throw new BootStageError(
+			"resolve-config",
+			`leg ${sanitizeDetail(String(input.leg))} is not a configured leg (fail-closed)`,
+		);
 	stages.push({
 		name: "resolve-config",
 		mode: "fail-closed",

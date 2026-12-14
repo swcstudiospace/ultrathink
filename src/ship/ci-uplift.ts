@@ -25,7 +25,8 @@ function escapeXmlText(v: string): string {
 		.replace(/&/g, "&amp;")
 		.replace(/</g, "&lt;")
 		.replace(/>/g, "&gt;")
-		.replace(/[\r\n]+/g, " ");
+		// F-23: collapse all C0/C1 controls and U+2028/U+2029, not only CR/LF.
+		.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ");
 }
 
 export interface CiUpliftPrefixInput {
