@@ -34,17 +34,17 @@ import { Database } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-	closeSync,
 	existsSync,
 	mkdirSync,
-	openSync,
+	mkdtempSync,
 	readFileSync,
 	renameSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
-	writeSync,
 } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import {
 	buildUnifiedIndex,
 	containedRepoPath,
@@ -198,13 +198,15 @@ function writeJsonAtomic(path: string, value: unknown): void {
 }
 
 const HEX40 = /^[0-9a-fA-F]{40}$/;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /**
  * Reads the pointer file, or null when no generations exist in `dir` yet - or
- * when the pointer is corrupt: every entry must carry a 40-hex headSha and
- * canonical bundle/manifest names, generations must be unique and strictly
- * increasing, the current generation entry must exist, and its headSha must
- * match the pointer headSha (all SHAs normalised to lowercase on return).
+ * when the pointer is corrupt: every entry must carry a 40-hex headSha, a
+ * 64-hex sha256, and canonical bundle/manifest names, generations must be
+ * unique and strictly increasing, the current generation must be the newest
+ * (last) entry, and its headSha must match the pointer headSha (all SHAs
+ * normalised to lowercase on return).
  */
 export function readGenerationPointer(dir: string): GenerationPointer | null {
 	try {
@@ -233,6 +235,7 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 				typeof entry.headSha !== "string" ||
 				!HEX40.test(entry.headSha) ||
 				typeof entry.sha256 !== "string" ||
+				!SHA256_HEX.test(entry.sha256) ||
 				entry.bundleFile !== bundleFileName(entry.generation) ||
 				entry.manifestFile !== manifestFileName(entry.generation)
 			) {
@@ -245,41 +248,117 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 		const current = parsed.generations.find(
 			(e) => e.generation === parsed.currentGeneration,
 		);
-		if (current === undefined || current.headSha !== parsed.headSha) return null;
+		const newest = parsed.generations[parsed.generations.length - 1];
+		if (
+			current === undefined ||
+			newest === undefined ||
+			newest.generation !== parsed.currentGeneration ||
+			current.headSha !== parsed.headSha
+		)
+			return null;
 		return parsed;
 	} catch {
 		return null;
 	}
 }
 
+const EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const HARDENED_GIT_ARGS = [
+	"--no-pager",
+	"-c", "core.fsmonitor=",
+	"-c", "core.pager=cat",
+	"-c", "core.hooksPath=/dev/null",
+	"-c", "core.attributesFile=/dev/null",
+	"-c", "protocol.allow=never",
+	"-c", "credential.helper=",
+	"-c", "core.sshCommand=",
+	"-c", "filter.*.clean=cat",
+	"-c", "filter.*.smudge=cat",
+	"-c", "filter.*.process=cat",
+	"-c", "diff.*.textconv=cat",
+	"-c", "diff.*.command=cat",
+	"-c", "merge.*.driver=true",
+];
+function hardenedGitEnv(extra: Record<string, string> = {}): Record<string, string> {
+	return {
+		...process.env,
+		GIT_CONFIG_NOSYSTEM: "1",
+		GIT_CONFIG_GLOBAL: "/dev/null",
+		GIT_CONFIG_SYSTEM: "/dev/null",
+		GIT_CONFIG_COUNT: "0",
+		GIT_CONFIG_PARAMETERS: "",
+		GIT_TERMINAL_PROMPT: "0",
+		GIT_ATTR_SOURCE: EMPTY_TREE_SHA,
+		...extra,
+	} as Record<string, string>;
+}
 function gitOut(repoRoot: string, args: string[]): string {
+	// `status` is the one worktree-touching command: on an untrusted checkout
+	// its index refresh would run repo-defined filter drivers, so it runs
+	// against a sanitized copy of the git dir instead (see below).
+	if (args[0] === "status") return gitStatusPorcelain(repoRoot);
 	// Hardened against an untrusted extracted checkout: repo config must not
-	// be able to run code (fsmonitor/pager/hooks/includes) with our rights.
+	// be able to run code (fsmonitor/pager/hooks/drivers/includes) with our
+	// rights. The wildcard driver overrides neutralise per-name filter/diff/
+	// merge drivers on git versions that honour wildcard config keys; the
+	// remaining commands here (rev-parse, diff between commits, remote
+	// get-url) touch no worktree files.
 	return execFileSync(
 		"git",
-		[
-			"--no-pager",
-			"-c", "core.fsmonitor=",
-			"-c", "core.pager=cat",
-			"-c", "core.hooksPath=/dev/null",
-			"-c", "protocol.allow=never",
-			"-c", `safe.directory=${resolve(repoRoot)}`,
-			"-C", repoRoot,
-			...args,
-		],
-		{
-			encoding: "utf8",
-			env: {
-				...process.env,
-				GIT_CONFIG_NOSYSTEM: "1",
-				GIT_CONFIG_GLOBAL: "/dev/null",
-				GIT_CONFIG_SYSTEM: "/dev/null",
-				GIT_CONFIG_COUNT: "0",
-				GIT_CONFIG_PARAMETERS: "",
-				GIT_TERMINAL_PROMPT: "0",
-			},
-		},
+		[...HARDENED_GIT_ARGS, "-c", `safe.directory=${resolve(repoRoot)}`, "-C", repoRoot, ...args],
+		{ encoding: "utf8", env: hardenedGitEnv() },
 	);
+}
+/** Allowlisted scalar core/extensions keys copied into the sanitized config. */
+function sanitizedGitConfig(commonDir: string): string {
+	const coreAllowed = new Set(["repositoryformatversion", "filemode", "bare", "precomposeunicode", "autocrlf", "eol", "safecrlf", "ignorecase", "symlinks", "trustctime", "checkstat", "quotepath"]);
+	const kept: Record<string, string[]> = { core: [], extensions: [] };
+	try {
+		let section = "";
+		for (const line of readFileSync(join(commonDir, "config"), "utf8").split("\n")) {
+			const header = /^\s*\[\s*([A-Za-z0-9_-]+)(?:\s+("[^"]*")|\s+[^\]]*)?\s*\]\s*(?:[#;].*)?$/.exec(line);
+			if (header) { section = (header[1] as string).toLowerCase(); continue; }
+			const kv = /^\s*([A-Za-z0-9-]+)\s*(?:=\s*(.*?))?\s*$/.exec(line);
+			if (!kv) continue;
+			const key = (kv[1] as string).toLowerCase();
+			const value = kv[2] ?? "true";
+			if (section === "core" && coreAllowed.has(key)) kept.core?.push(`\t${key} = ${value}`);
+			else if (section === "extensions" && key === "objectformat") kept.extensions?.push(`\t${key} = ${value}`);
+		}
+	} catch { /* no readable config: defaults below */ }
+	const core = kept.core ?? [];
+	if (!core.some((l) => l.startsWith("\trepositoryformatversion"))) core.push("\trepositoryformatversion = 0");
+	if (!core.some((l) => l.startsWith("\tbare"))) core.push("\tbare = false");
+	const ext = kept.extensions ?? [];
+	return `[core]\n${core.join("\n")}\n${ext.length ? `[extensions]\n${ext.join("\n")}\n` : ""}`;
+}
+/**
+ * `git status --porcelain` against a throwaway GIT_DIR holding only a
+ * sanitized config (allowlisted scalars, no includes, no driver commands), a
+ * copy of HEAD and the index, and symlinks to the real objects/refs. A
+ * crafted checkout's filter.<name>.clean therefore has no command to run,
+ * and the real index is never refreshed in place.
+ */
+function gitStatusPorcelain(repoRoot: string): string {
+	const root = resolve(repoRoot);
+	const gitDir = execFileSync("git", [...HARDENED_GIT_ARGS, "-c", `safe.directory=${root}`, "-C", root, "rev-parse", "--absolute-git-dir"], { encoding: "utf8", env: hardenedGitEnv() }).trim();
+	const commonRaw = execFileSync("git", [...HARDENED_GIT_ARGS, "-c", `safe.directory=${root}`, "-C", root, "rev-parse", "--git-common-dir"], { encoding: "utf8", env: hardenedGitEnv() }).trim();
+	const commonDir = isAbsolute(commonRaw) ? commonRaw : resolve(root, commonRaw);
+	const tmp = mkdtempSync(join(tmpdir(), "kb-gen-status-"));
+	try {
+		symlinkSync(join(commonDir, "objects"), join(tmp, "objects"), "dir");
+		symlinkSync(join(commonDir, "refs"), join(tmp, "refs"), "dir");
+		if (existsSync(join(commonDir, "packed-refs"))) symlinkSync(join(commonDir, "packed-refs"), join(tmp, "packed-refs"), "file");
+		writeFileSync(join(tmp, "HEAD"), readFileSync(join(gitDir, "HEAD"), "utf8"));
+		if (existsSync(join(gitDir, "index"))) writeFileSync(join(tmp, "index"), readFileSync(join(gitDir, "index")));
+		writeFileSync(join(tmp, "config"), sanitizedGitConfig(commonDir));
+		return execFileSync("git", ["--no-pager", "--no-optional-locks", ...HARDENED_GIT_ARGS, "-c", `safe.directory=${root}`, "-c", `safe.directory=${tmp}`, "-C", root, "status", "--porcelain", "--ignore-submodules=all"], {
+			encoding: "utf8",
+			env: hardenedGitEnv({ GIT_DIR: tmp, GIT_WORK_TREE: root, GIT_INDEX_FILE: join(tmp, "index") }),
+		});
+	} finally {
+		rmSync(tmp, { recursive: true, force: true });
+	}
 }
 
 function gitHeadSha(repoRoot: string): string {
@@ -401,52 +480,52 @@ interface HeldLock {
 }
 
 /**
- * Takes the generations lock beside the pointer. A lock whose PID is dead (or
- * unreadable, or our own PID - a same-process leftover) is reclaimed and the
- * reclaim recorded; a lock held by a live foreign PID throws.
+ * Takes the generations lock beside the pointer. The lock is a directory
+ * created with one atomic mkdir and held for the whole critical section, so
+ * there is no window where a contender can observe a half-created lock: a
+ * holder that has not written its pid file yet is still a live holder. Only
+ * a lock whose recorded PID is provably dead (and not our own PID, which
+ * means a concurrent same-process call) is reclaimed, and the reclaim is
+ * recorded; any live or unreadable holder refuses.
  */
 function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 	mkdirSync(resolve(dir), { recursive: true });
 	const lockPath = join(resolve(dir), "generations.lock");
 	const events: LockEvent[] = [];
-	const tryCreate = (): number | null => {
+	const holderPidOf = (): number | null => {
 		try {
-			return openSync(lockPath, "wx");
-		} catch (error) {
-			if (error instanceof Error && "code" in error && error.code === "EEXIST") return null;
-			throw error;
+			const raw = existsSync(lockPath) && existsSync(join(lockPath, "pid"))
+				? readFileSync(join(lockPath, "pid"), "utf8")
+				: readFileSync(lockPath, "utf8");
+			const match = /pid=(\d+)/.exec(raw);
+			return match ? Number(match[1]) : null;
+		} catch {
+			return null;
 		}
 	};
-	let fd = tryCreate();
-	if (fd === null) {
-		let holderPid: number | null = null;
+	const isAlive = (holder: number): boolean => {
 		try {
-			const match = /pid=(\d+)/.exec(readFileSync(lockPath, "utf8"));
-			holderPid = match ? Number(match[1]) : null;
-		} catch {
-			holderPid = null;
+			process.kill(holder, 0);
+			return true;
+		} catch (error) {
+			return error instanceof Error && "code" in error && error.code === "EPERM";
 		}
-		let alive = false;
-		if (holderPid !== null && holderPid !== pid) {
-			try {
-				process.kill(holderPid, 0);
-				alive = true;
-			} catch {
-				alive = false;
-			}
+	};
+	for (;;) {
+		try {
+			mkdirSync(lockPath);
+			break;
+		} catch (error) {
+			if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+			const holderPid = holderPidOf();
+			if (holderPid === null || holderPid === pid || isAlive(holderPid))
+				throw new GenerationLockError(lockPath, holderPid);
+			rmSync(lockPath, { recursive: true, force: true });
+			events.push({ type: "stale-lock-reclaimed", pid: holderPid, at: now().toISOString() });
 		}
-		if (alive) throw new GenerationLockError(lockPath, holderPid);
-		rmSync(lockPath, { force: true });
-		events.push({
-			type: "stale-lock-reclaimed",
-			...(holderPid !== null ? { pid: holderPid } : {}),
-			at: now().toISOString(),
-		});
-		fd = tryCreate();
-		if (fd === null) throw new GenerationLockError(lockPath, holderPid);
 	}
 	try {
-		writeSync(fd, `pid=${pid} startedAt=${now().toISOString()}\n`);
+		writeFileSync(join(lockPath, "pid"), `pid=${pid} startedAt=${now().toISOString()}\n`);
 	} catch {
 		// Lock is held regardless; holder info is best-effort.
 	}
@@ -454,12 +533,7 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 	return {
 		events,
 		release: () => {
-			try {
-				closeSync(fd);
-			} catch {
-				// Already closed; still unlink below.
-			}
-			rmSync(lockPath, { force: true });
+			rmSync(lockPath, { recursive: true, force: true });
 		},
 	};
 }
@@ -537,6 +611,16 @@ export async function bootstrapGenerations(
 			throw new GenerationError(
 				`generations already exist in ${resolve(dir)}; refusing to re-bootstrap over them`,
 			);
+		// Generation 0 must only ever record a resolvable HEAD on a clean
+		// checkout, exactly as apply requires: never an empty buildSha a
+		// non-git/unborn root would produce, and never dirty or untracked
+		// working-tree content under the HEAD sha.
+		const bootstrapHead = gitHeadSha(root);
+		if (bootstrapHead === "")
+			throw new GenerationError(
+				`repoRoot ${root} is not a git checkout at a resolvable HEAD; cannot bootstrap generation 0`,
+			);
+		assertCheckoutAtHead(root, bootstrapHead);
 		mkdirSync(generationsDir(dir), { recursive: true });
 		const bundlePath = join(generationsDir(dir), bundleFileName(0));
 		const result = await buildUnifiedIndex({
@@ -548,6 +632,17 @@ export async function bootstrapGenerations(
 			pid,
 		});
 		rmSync(`${bundlePath}.state.json`, { force: true });
+		try {
+			assertCheckoutAtHead(root, bootstrapHead);
+			if (result.state.buildSha.toLowerCase() !== bootstrapHead)
+				throw new GenerationError(
+					`checkout moved during bootstrap: expected head ${bootstrapHead}, bundle buildSha ${result.state.buildSha || "<none>"}; refusing to record it`,
+				);
+		} catch (error) {
+			for (const suffix of ["", "-wal", "-shm", "-journal"])
+				rmSync(`${bundlePath}${suffix}`, { force: true });
+			throw error;
+		}
 		const manifest: GenerationManifest = {
 			repo: deps.repo ?? deriveRepoSlug(root),
 			generation: 0,
@@ -687,17 +782,17 @@ export async function applyGeneration(
 				pid,
 			});
 			rmSync(`${bundlePath}.state.json`, { force: true });
-			// The checkout may have moved during the long full build: never
-			// record head content under opts.headSha unless HEAD still is it.
-			if (
-				gitHeadSha(root) !== opts.headSha ||
-				fullResult.state.buildSha.toLowerCase() !== opts.headSha
-			) {
+			// The checkout may have moved or gone dirty during the long full
+			// build: never record head content under opts.headSha unless it
+			// is still exactly at that HEAD on a clean tree. (Comparing
+			// buildSha here would prove nothing: the build was handed
+			// gitHead=opts.headSha, which resolveBuildSha returns verbatim.)
+			try {
+				assertCheckoutAtHead(root, opts.headSha);
+			} catch (error) {
 				for (const suffix of ["", "-wal", "-shm", "-journal"])
 					rmSync(`${bundlePath}${suffix}`, { force: true });
-				throw new GenerationError(
-					`checkout moved during escalated full build: expected head ${opts.headSha}, bundle buildSha ${fullResult.state.buildSha || "<none>"}; refusing to record it`,
-				);
+				throw error;
 			}
 			// Re-stamp provenance for this generation (the full builder stamps gen 0).
 			const stampDb = openIndexDb(bundlePath);
@@ -769,6 +864,11 @@ export async function applyGeneration(
 				const indexed = await indexOneFile(deps.embed, entry.path, text, deps.batchSize);
 				prepared.push({ entry, indexed, contentHash: contentHashOf(text), wasRead: true });
 			}
+
+			// The worktree was walked and read across awaited embed calls
+			// since the opening assert: re-verify HEAD and cleanliness now,
+			// before anything is written under opts.headSha.
+			assertCheckoutAtHead(root, opts.headSha);
 
 			const applyTx = db.transaction(() => {
 				for (const item of prepared) {

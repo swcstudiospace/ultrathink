@@ -1,19 +1,19 @@
 {
-  "briefHash": "d14c1def9a63e958905d1be47f0da7ac6656e03e145b3b1de511c4db4b997bbe",
+  "briefHash": "31e3f8a7c7a75bc032686f52e10fc280405a28d43c927f3ab3aa043a0c3b5e62",
   "verdict": {
-    "briefHash": "d14c1def9a63e958905d1be47f0da7ac6656e03e145b3b1de511c4db4b997bbe",
+    "briefHash": "31e3f8a7c7a75bc032686f52e10fc280405a28d43c927f3ab3aa043a0c3b5e62",
     "repo": "swcstudiospace/ultrathink",
     "pr": 508,
-    "headSha": "2ec62a80f98d5950e75b696f0726d3d862967345",
+    "headSha": "747e904fe1d150ef0d4a1115991cd47a15d152a4",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 1,
-      "openMinors": 1,
+      "openMajors": 7,
+      "openMinors": 0,
       "openNits": 0,
-      "minorDeduction": 0.5,
+      "minorDeduction": 0,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,13 +25,98 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "2ec62a80f98d5950e75b696f0726d3d862967345",
+        "headSha": "747e904fe1d150ef0d4a1115991cd47a15d152a4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/kb/generations.ts applyGeneration transaction: D entries never delete rows because deletion is gated by entry.status !== \"D\"; a deleted indexed file retains its chunks (the integrity check then th",
+        "body": "src/kb/generations.ts applyGeneration transaction: D entries never delete rows because deletion is gated by entry.status !== \"D\"; a deleted indexed file retains its chunks (the integrity check then throws and rolls back) or, if zero-chunk, its kb_files row, so delete ranges fail or leave stale inventory and the included delete test cannot pass.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "747e904fe1d150ef0d4a1115991cd47a15d152a4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/kb/generations.ts bootstrapGenerations and the non-escalated applyGeneration path do not revalidate HEAD/cleanliness after reading files and awaiting embeds, unlike the escalated branch; a checkou",
+        "body": "src/kb/generations.ts bootstrapGenerations and the non-escalated applyGeneration path do not revalidate HEAD/cleanliness after reading files and awaiting embeds, unlike the escalated branch; a checkout move during indexing can record mismatched working-tree content under the claimed headSha. Bootstrap also accepts buildSha \"\" from buildUnifiedIndex, writing a gen-0 pointer whose empty headSha readGenerationPointer itself rejects.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "747e904fe1d150ef0d4a1115991cd47a15d152a4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/kb/generations.ts acquireLock treats holderPid === own pid and any process.kill(holderPid, 0) error (including EPERM for a live pid owned by another user) as a stale lock and deletes it, so concur",
+        "body": "src/kb/generations.ts acquireLock treats holderPid === own pid and any process.kill(holderPid, 0) error (including EPERM for a live pid owned by another user) as a stale lock and deletes it, so concurrent same-process async applies can race on the same generation and gen-<n>.scratch-<pid>.db path.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "747e904fe1d150ef0d4a1115991cd47a15d152a4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/kb/generations.ts readGenerationPointer does not require currentGeneration to be the last/highest entry; a pointer with current < max is accepted, so apply computes current+1 and can overwrite an ",
+        "body": "src/kb/generations.ts readGenerationPointer does not require currentGeneration to be the last/highest entry; a pointer with current < max is accepted, so apply computes current+1 and can overwrite an existing retained generation bundle.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "747e904fe1d150ef0d4a1115991cd47a15d152a4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".muse-review-artifacts/shadow-1.json: the diff replaces main's PR 510 / aa9a2b21 record with an older PR 508 / 2ec62a80 record that does not match reviewed head 747e904f, regressing artifact provenanc",
+        "body": ".muse-review-artifacts/shadow-1.json: the diff replaces main's PR 510 / aa9a2b21 record with an older PR 508 / 2ec62a80 record that does not match reviewed head 747e904f, regressing artifact provenance if merged as-is.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "747e904fe1d150ef0d4a1115991cd47a15d152a4",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "src/kb/code-index.ts",
-          "lineStart": 534,
+          "lineStart": 559,
           "side": "RIGHT"
         },
         "title": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an ar",
@@ -45,21 +130,21 @@
         "rubricVersion": "v2"
       },
       {
-        "id": "F-2",
+        "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "2ec62a80f98d5950e75b696f0726d3d862967345",
+        "headSha": "747e904fe1d150ef0d4a1115991cd47a15d152a4",
         "kind": "security",
-        "severity": "minor",
+        "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "src/kb/generations.ts",
-          "lineStart": 685,
+          "lineStart": 651,
           "side": "RIGHT"
         },
-        "title": "Unchecked symlink traversal in incremental apply follows symlinked files/dirs outside repoRoot, indexing host files outside the repo into chunks sent to embed service and stored in shared KB bundle, d",
-        "body": "Unchecked symlink traversal in incremental apply follows symlinked files/dirs outside repoRoot, indexing host files outside the repo into chunks sent to embed service and stored in shared KB bundle, disclosable via later KB search.\n\nChain: 1) Attacker commits a text symlink in the indexed repo pointing outside the checkout, e.g. docs/leak -> ../../../../home/victim/.aws/credentials (or absolute target), within a commit range later applied. 2) Victim/daemon checks out head and runs gen apply (or bootstrap/full walk with same pattern). 3) deriveChangedSet emits the symlink path, walkRepoSource admits it (no realpath containment), and readFileSync(join(root,entry.path)) follows the link, reading host file content outside the repo. 4) indexOneFile chunks it, sends chunk text to the configured embedding endpoint, and inserts chunks/lexical/kb_files rows into the new generation bundle. 5) Anyone able to query/search the shared KB index retrieves the out-of-tree file content — cross-boundary disclosure no single deterministic finding shows (D1 is constant-only SQLite PRAGMA, not this path).",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: generations.ts applyGeneration readFileSync(join(root,...entry.path.split('/'))) gated only by walkedPaths.has(entry.path), with no lstat/realpath/startsWith containment check in the diff\" is not driver-verifiable and does not lift the ceiling",
+        "title": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an ar",
+        "body": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an argument array (execFile/spawn) instead.\n\nMatched line: `srcDb.exec(`VACUUM INTO '${scratchPath.replaceAll(\"'\", \"''\")}'`);`",
+        "evidence": "Opengrep 2.1.0, rule corpus v1; CWE-78: Improper Neutralization of Special Elements used in an OS Command",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,8 +161,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 2 confidence 0.85"
       },
       {
         "stage": "claude",
@@ -97,12 +182,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "1 finding(s) from 1 match(es) on added lines (5 file(s) scanned, engine cache)"
+        "detail": "2 finding(s) from 2 match(es) on added lines (5 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "0 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -206,17 +291,17 @@
         }
       ]
     },
-    "synthesisAt": 1797248407348,
-    "signature": "677a16909ed775b2a123c286c6d2273ab4f6922619cc73d57d3f81f89fbaa5a1"
+    "synthesisAt": 1797249350754,
+    "signature": "04b4e9359d6ebf1999f9cc74f4d53ea687d304a129a9d7c8ca0f52df284c1503"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 1,
+    "openMajors": 7,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -224,13 +309,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 8,
-    "openNits": 1,
-    "minorDeduction": 2,
+    "openMajors": 6,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -248,7 +333,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "1 finding(s) from 1 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
+      "detail": "2 finding(s) from 2 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -258,22 +343,24 @@
   ],
   "diff": {
     "agreed": [
-      "src/kb/code-index.ts|security|child_process exec/execSync called with a template literal that interpolates values into a shell command string: any int"
+      "src/kb/code-index.ts|security|child_process exec/execSync called with a template literal that interpolates values into a shell command string: any int",
+      "src/kb/generations.ts|security|child_process exec/execSync called with a template literal that interpolates values into a shell command string: any int"
     ],
     "panelOnly": [
-      "src/kb/generations.ts|security|Unchecked symlink traversal in incremental apply follows symlinked files/dirs outside repoRoot, indexing host files outs"
+      "|correctness|.muse-review-artifacts/shadow-1.json: the diff replaces main's PR 510 / aa9a2b21 record with an older PR 508 / 2ec62a80 ",
+      "|correctness|src/kb/generations.ts acquireLock treats holderPid === own pid and any process.kill(holderPid, 0) error (including EPERM",
+      "|correctness|src/kb/generations.ts applyGeneration transaction: D entries never delete rows because deletion is gated by entry.status",
+      "|correctness|src/kb/generations.ts bootstrapGenerations and the non-escalated applyGeneration path do not revalidate HEAD/cleanliness",
+      "|correctness|src/kb/generations.ts readGenerationPointer does not require currentGeneration to be the last/highest entry; a pointer w"
     ],
     "incumbentOnly": [
-      "src/kb/cli.ts|correctness|gen apply CLI validation requires --base/--head to match /^[0-9a-f]{40}$/ (lowercase only), rejecting valid uppercase SH",
-      "src/kb/code-index.ts|correctness|buildUnifiedIndex now sets docCount=fileTextByPath.size but records kb_files for every entry in fileTextByPath, includin",
-      "src/kb/code-index.ts|correctness|migrateIndexDb backfills kb_files from chunks by hashing texts.join('\\n'), which does not equal contentHashOf(fileText) ",
-      "src/kb/generations.ts|correctness|In the escalated-to-full-build branch, applyGeneration discards the scratch DB but leaves any gen-<generation>.scratch-<",
-      "src/kb/generations.ts|correctness|deriveChangedSet's -z parsing assumes the status token and the first path are in the same NUL-separated token (token.spl",
-      "src/kb/generations.ts|correctness|readGenerationPointer validates generation entries' bundleFile/manifestFile against the canonical gen-N names, but it do",
-      "src/kb/generations.ts|runtime|applyGeneration copies the current bundle and its -wal/-shm sidecars to scratch, but then renames only the scratch main ",
-      "src/kb/generations.ts|security|D1 is a false positive in isolation (db.exec is SQLite, KB_SCHEMA_VERSION is the constant 1), so it corroborates no shel",
-      "src/kb/generations.ts|security|Git is invoked with execFileSync('git',['-C',repoRoot,...]) on a caller-supplied repoRoot with no config hardening (-c c",
-      "src/kb/generations.ts|security|Incremental apply reads changed files from the working tree after only a membership check in walkRepoSource-rooted paths"
+      "src/kb/code-index.ts|optimisation|migrateIndexDb's backfill only needs a per-path chunk count now that it writes content_hash \"\", yet it SELECTs path and ",
+      "src/kb/generations.ts|correctness|applyGeneration checks HEAD/cleanliness only once at the start. In the non-escalated path it then snapshots and walks th",
+      "src/kb/generations.ts|correctness|bootstrapGenerations does not verify that repoRoot is a clean git checkout at a resolvable HEAD before recording generat",
+      "src/kb/generations.ts|correctness|readGenerationPointer accepts a corrupt pointer whose currentGeneration is not the newest/highest generation, and does n",
+      "src/kb/generations.ts|runtime|acquireLock does not reliably provide mutual exclusion. It creates the lock file with openSync(wx) and writes the pid as",
+      "src/kb/generations.ts|security|Untrusted-checkout git hardening in the new generations code neutralizes fsmonitor/pager/hooks/protocol config (-c overr",
+      "src/kb/generations.ts|security|gitOut is described as hardening git against an untrusted extracted checkout, but it only overrides selected -c keys (fs"
     ]
   },
   "perLens": [
@@ -286,9 +373,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 5,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -301,9 +388,9 @@
     {
       "lens": "security",
       "raised": 2,
-      "matched": 1,
-      "precision": 0.5,
-      "recall": 0.09090909090909091
+      "matched": 2,
+      "precision": 1,
+      "recall": 0.2222222222222222
     },
     {
       "lens": "adversary",
@@ -314,7 +401,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-508-2ec62a80f98d",
+    "runId": "ci-swcstudiospace/ultrathink-508-747e904fe1d1",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -536,22 +536,16 @@ export function migrateIndexDb(db: Database): void {
 			headSha = "";
 		}
 		const chunkRows = db
-			.query<{ path: string; text: string }, []>(
-				"SELECT path, text FROM chunks ORDER BY path, chunk_id",
+			.query<{ path: string; n: number }, []>(
+				"SELECT path, COUNT(*) AS n FROM chunks GROUP BY path",
 			)
 			.all();
-		const byPath = new Map<string, string[]>();
-		for (const chunkRow of chunkRows) {
-			const list = byPath.get(chunkRow.path);
-			if (list) list.push(chunkRow.text);
-			else byPath.set(chunkRow.path, [chunkRow.text]);
-		}
 		const insert = db.query(
 			`INSERT INTO kb_files (path, content_hash, chunk_count, head_sha) VALUES (?, ?, ?, ?)
 			 ON CONFLICT(path) DO NOTHING`,
 		);
-		for (const [path, texts] of byPath) {
-			insert.run(path, "", texts.length, headSha);
+		for (const chunkRow of chunkRows) {
+			insert.run(chunkRow.path, "", chunkRow.n, headSha);
 		}
 	} catch {
 		// No chunks table yet (fresh DB): nothing to backfill.
