@@ -546,7 +546,7 @@ function discoverShadowPaths(cwd: string): string[] {
 	const out: string[] = [];
 	let seen = 0;
 	const walk = (rel: string, depth = 0): void => {
-		// F-32: truncation is a refusal, never a partial shadow list — a
+		// F-32: truncation is a refusal, never a partial shadow list -- a
 		// flooded walk must not leave a host secret readable at /work.
 		if (depth > SHADOW_MAX_DEPTH || seen > SHADOW_MAX_ENTRIES)
 			throw new SandboxRefusal("shadow discovery truncated (depth/entry budget); refusing run");

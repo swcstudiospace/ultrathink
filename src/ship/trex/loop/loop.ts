@@ -461,7 +461,7 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 	const unrestored: string[] = [];
 	const depth = (p: string): number => p.split("/").length;
 	// F-29: never write/delete through a symlink planted at or above the
-	// destination — host restore must not overwrite outside targets.
+	// destination -- host restore must not overwrite outside targets.
 	const removePathNoFollow = (abs: string): void => {
 		try {
 			if (lstatSync(abs).isDirectory()) rmSync(abs, { recursive: true, force: true });
@@ -680,7 +680,7 @@ function changedSince(before: TreeSnapshot, after: TreeSnapshot): string[] {
  * an allowed write - sandbox writes to it quarantine like any tamper.
  * F-33: ancestor dirs of an artifact (pre-created parents) are allowed.
  * F-30: writes UNDER an artifact are allowed only when the baseline
- * snapshot recorded that artifact as a directory — a planted stub under
+ * snapshot recorded that artifact as a directory -- a planted stub under
  * a writable ancestor bind is not a legitimate artifact write. */
 function isAllowedRunWrite(
 	path: string,
@@ -861,7 +861,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	};
 
 	const finish = (outcome: TrexLoopOutcome, unresolved: readonly TrexError[]): TrexLoopArtefact => {
-		// F-35: spool copies are per-run restore material only — remove
+		// F-35: spool copies are per-run restore material only -- remove
 		// them at every terminal finish so repeated runs leak no disk.
 		for (const dir of [...liveSpoolDirs]) {
 			try {
@@ -994,7 +994,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	// errors a clean classification trusts, so quarantine before any
 	// clean/env-gap handling.
 	const initialChanged = changedSince(beforeInitial, afterInitial);
-	// F-31: a truncated snapshot is fail-closed — every visible change is
+	// F-31: a truncated snapshot is fail-closed -- every visible change is
 	// treated as a tamper write and restored, never trusted as clean.
 	const initialTruncated = beforeInitial.truncated || afterInitial.truncated;
 	const initialWrites = initialTruncated
@@ -1062,7 +1062,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	}
 
 	// F-30: do not re-baseline the fixer on artifacts the initial run
-	// planted — restore allowed writes to the pre-run tree first.
+	// planted -- restore allowed writes to the pre-run tree first.
 	{
 		const allowedInitialWrites = initialChanged.filter((p) =>
 			isAllowedRunWrite(p, check.requiredArtifacts, beforeInitial),
@@ -1175,7 +1175,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			return finish("UNRESOLVED", current.errors);
 		}
 		// F-30: artifact writes the fixer itself made are not trusted into
-		// the recheck — restore them so only the run can (re)create artifacts.
+		// the recheck -- restore them so only the run can (re)create artifacts.
 		const fixerArtifactWrites = actualChangedFiles.filter((p) =>
 			isAllowedRunWrite(p, check.requiredArtifacts, preFixerSnapshot),
 		);
