@@ -6,7 +6,8 @@ package ultrathink.policy
 import rego.v1
 
 # Every allow-listed file, each referencing OpenRouter as it does in the tree: the baseline that must pass.
-allowed_sources := [{"file": file, "refs": ["host"]} | some file in object.keys(openrouter_allowed)]
+# F-29: provider-only boot files reference only the quoted provider id.
+allowed_sources := [{"file": file, "refs": [r]} | some file in object.keys(openrouter_allowed); r := "provider" if file in openrouter_provider_only else "host"]
 
 sources_input(sources) := {"sources": sources}
 
@@ -21,6 +22,13 @@ test_o_allow_list_has_no_services_entry if {
 	every file in object.keys(openrouter_allowed) {
 		not startswith(file, "services/")
 	}
+}
+
+# F-29: an env reference in a provider-only boot file fails (narrow exemption).
+test_o_r1_boot_config_env_reference_fails if {
+	extra := [{"file": "src/ship/boot/config.ts", "refs": ["provider", "env"]}]
+	vs := violations with input as sources_input(array.concat(allowed_sources, extra))
+	openrouter_summary(vs) == {["O-R1", "src/ship/boot/config.ts"]}
 }
 
 test_o_r1_new_host_reference_fails if {

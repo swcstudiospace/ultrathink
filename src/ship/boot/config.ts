@@ -135,15 +135,15 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
  * Reads a snapshot file with containment re-checked on the opened file:
  * resolves (inside the explicit baseDir, F-27) immediately before open,
  * opens with O_NOFOLLOW (a swapped-in final symlink fails closed), verifies
- * the opened fd is the resolved file itself. Where /proc exists its
- * /proc/self/fd real path must equal the resolved path; on hosts without
- * /proc (macOS, Windows) a portable re-verification runs instead (F-23):
- * the pathname is re-resolved after open and must still equal the resolved
- * contained path with the same dev/ino as the fd's fstat. A swap to an
- * outside file fails the re-resolution, a swap-and-restore fails dev/ino,
- * and a swap after re-verification cannot redirect bytes read through the
- * already-open fd. The portable check runs on every platform, so the
- * legitimate-read path is exercised by tests everywhere. Enforces MAX_SNAPSHOT_BYTES from the
+ * the opened fd is the resolved file itself. On Linux the /proc/self/fd
+ * link for the fd must resolve to the resolved path; if that identity
+ * cannot be verified (hidepid, closed-fd race) the read fails closed
+ * rather than falling back to a pathname re-resolution, which is a TOCTOU
+ * check that does not bind the fd's bytes. Only on non-Linux hosts, where
+ * /proc/self/fd does not exist by design, a portable re-verification runs
+ * instead: the pathname is re-resolved after open and must still equal
+ * the resolved contained path with the same dev/ino as the fd's fstat.
+ * Enforces MAX_SNAPSHOT_BYTES from the
  * fd's stat before reading any bytes, and reads at most
  * MAX_SNAPSHOT_BYTES+1 bytes from the fd so a file grown between the stat
  * and the read is rejected without unbounded allocation. Reading via the
@@ -177,15 +177,20 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 		// merely some file inside the base - an intermediate directory
 		// swapped in after resolve to a different in-base (or outside) file
 		// is rejected.
-		let openedReal: string | null = null;
-		try {
-			openedReal = realpathSync(`/proc/self/fd/${fd}`);
-		} catch {
-			openedReal = null;
-		}
-		if (openedReal !== null) {
-			const rel = relative(base, openedReal);
+		// F-22: on Linux, bind the fd via /proc/self/fd and fail closed when
+		// that identity cannot be established. A pathname re-check does not
+		// bind the open fd, so it is never a fallback where /proc exists by
+		// design but is unavailable for this fd (hidepid/closed-fd race).
+		if (process.platform === "linux") {
+			let openedReal: string | null = null;
+			try {
+				openedReal = realpathSync(`/proc/self/fd/${fd}`);
+			} catch {
+				openedReal = null;
+			}
+			const rel = openedReal === null ? "" : relative(base, openedReal);
 			if (
+				openedReal === null ||
 				openedReal !== resolved ||
 				rel === "" ||
 				rel === ".." ||
@@ -196,14 +201,11 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 					"tools.substrate.snapshotPath",
 					"must resolve inside the allowed snapshot directory",
 				);
-		}
-		// F-23: portable re-verification (the only identity check available
-		// where /proc is absent, e.g. macOS/Windows, so it must not fail
-		// closed unconditionally there). Re-resolving the pathname after
-		// open must still land on the resolved contained path, and that
-		// path's dev/ino must match the fd: an outside swap fails the
-		// re-resolution, a swap-and-restore fails dev/ino, and a later swap
-		// cannot redirect bytes read through the pinned fd.
+		} else {
+			// F-23: portable re-verification only where /proc/self/fd does not
+			// exist by design (e.g. macOS/Windows). Re-resolving the pathname
+			// after open must still land on the resolved contained path, and
+			// that path's dev/ino must match the fd.
 		{
 			let portableOk = false;
 			try {
@@ -220,6 +222,7 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 					"tools.substrate.snapshotPath",
 					"must resolve inside the allowed snapshot directory",
 				);
+		}
 		}
 		// F-22: bounded read - at most MAX+1 bytes, so growth after the
 		// fstat above cannot force an unbounded allocation before rejection.
@@ -279,6 +282,16 @@ export function readResolvedSnapshotFile(resolvedPath: string, baseDir?: string)
 			.slice(0, -1)
 			.some((s) => s.endsWith(".json"))
 	)
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"must resolve inside the allowed snapshot directory",
+		);
+	// F-23: lexical containment is not containment - a symlink component
+	// inside base (intermediate or final, O_NOFOLLOW covers only the final
+	// one) must not redirect outside. The caller-supplied path must already
+	// be canonical: it must equal its own realpath resolution (dangling
+	// symlinks fail closed inside realpathOrResolve).
+	if (realpathOrResolve(resolvedPath) !== resolvedPath)
 		throw new BootConfigError(
 			"tools.substrate.snapshotPath",
 			"must resolve inside the allowed snapshot directory",

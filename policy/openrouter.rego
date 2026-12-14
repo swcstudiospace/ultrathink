@@ -73,6 +73,21 @@ openrouter_allowed := {
 	".github/workflows/muse-review.yml": "Three-bot hierarchy caller env: OPENROUTER_API_KEY secret and ULTRATHINK_OPENROUTER_MODEL variable for the omp OpenRouter leg (owner decision 2026-12-10)",
 }
 
+# F-29: these boot files are exempt only for the quoted provider id naming
+# the openrouter leg; any env/host/symbol reference there is a violation, so
+# a future key-handling edit cannot ride the standing exemption.
+openrouter_provider_only := {
+	"src/ship/boot/config.ts",
+	"src/ship/boot/fixtures/boot-config.json",
+}
+
+violations contains {"rule": "O-R1", "file": source.file, "detail": sprintf("%s: boot files may reference OpenRouter only as the quoted provider id (provider), found (%s)", [source.file, concat(", ", source.refs)])} if {
+	some source in input.sources
+	source.file in openrouter_provider_only
+	some ref in source.refs
+	ref != "provider"
+}
+
 # O-R1: a file that references OpenRouter and is not on the allow-list.
 violations contains {"rule": "O-R1", "file": source.file, "detail": sprintf("%s: OpenRouter is for Jev decisions only (%s)", [source.file, concat(", ", source.refs)])} if {
 	some source in input.sources
