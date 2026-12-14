@@ -192,7 +192,21 @@ describe("kb drift", () => {
 		).toBe(true);
 
 		const later = new Date(NOW.getTime() + 31 * 86_400_000);
-		const byDays = reconciliationDue(pointer, fresh, later);
+		// Days are measured from an actual reconciliation, not the bootstrap.
+		const bootstrapOnly = reconciliationDue(pointer, fresh, later);
+		expect(bootstrapOnly.daysSince).toBeNull();
+		expect(bootstrapOnly.triggers.some((t) => t.startsWith("days-since-reconciliation:"))).toBe(
+			false,
+		);
+		const reconciled = [
+			manifest({
+				generation: 0,
+				escalatedToFullBuild: true,
+				escalationReason: "reconciliation:seed",
+			}),
+			manifest({ generation: 1, parentGeneration: 0 }),
+		];
+		const byDays = reconciliationDue(pointer, reconciled, later);
 		expect(byDays.triggers.some((t) => t.startsWith("days-since-reconciliation: 31 >= 30"))).toBe(
 			true,
 		);

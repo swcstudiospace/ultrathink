@@ -898,21 +898,17 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		}
 		if (args.out !== undefined) {
 			const outPath = resolvePath(args.out);
-			// Fail closed where O_NOFOLLOW is unavailable, and refuse any
-			// symlinked parent component: a planted link must not redirect
-			// the write outside the directory the caller named.
-			if (constants.O_NOFOLLOW === undefined) {
-				(deps.stderr ?? deps.stdout)(
-					`ultrathink-kb: --out refused: O_NOFOLLOW unavailable on this platform\n`,
-				);
-				return 1;
-			}
+			// Refuse any symlinked parent component: a planted link must not
+			// redirect the write outside the directory the caller named. Where
+			// O_NOFOLLOW is unavailable (e.g. Windows) fall back to O_EXCL
+			// alone below instead of refusing --out entirely.
 			let parentLinked = false;
 			for (let dir = dirname(outPath); ; dir = dirname(dir)) {
 				try {
 					if (lstatSync(dir).isSymbolicLink()) parentLinked = true;
 				} catch {
-					break;
+					// Missing component: keep walking so higher ancestors are
+					// still checked rather than stopping at the first gap.
 				}
 				if (dirname(dir) === dir) break;
 			}

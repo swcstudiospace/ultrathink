@@ -32,9 +32,11 @@
  */
 import { Database } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
 	closeSync,
+	constants as fsConstants,
+	copyFileSync,
 	existsSync,
 	fstatSync,
 	fsyncSync,
@@ -50,6 +52,7 @@ import {
 	statSync,
 	symlinkSync,
 	writeFileSync,
+	writeSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -426,18 +429,35 @@ function sha256File(path: string): string {
 }
 
 function writeJsonAtomic(path: string, value: unknown): void {
-	// F-24: unique tmp name (no stale same-pid reuse), fsync the tmp file
-	// before rename and the directory after, so a crash/power loss cannot
-	// leave a zero-length manifest/pointer behind the rename.
+	const data = `${JSON.stringify(value, null, "\t")}\n`;
 	const tmp = `${path}.tmp-${process.pid}-${randomUUID()}`;
-	writeFileSync(tmp, `${JSON.stringify(value, null, "\t")}\n`);
-	let fd = openSync(tmp, "r");
+	const flags =
+		fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0);
+	let fd = openSync(tmp, flags, 0o600);
 	try {
+		writeSync(fd, data);
 		fsyncSync(fd);
-	} finally {
 		closeSync(fd);
+		fd = -1;
+	} catch (error) {
+		if (fd >= 0) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Still unlink below.
+			}
+		}
+		rmSync(tmp, { force: true });
+		throw error;
 	}
-	renameSync(tmp, path);
+	try {
+		renameSync(tmp, path);
+	} catch (error) {
+		rmSync(tmp, { force: true });
+		throw error;
+	}
+	// F-24: fsync the directory after rename so a crash/power loss cannot
+	// leave the rename itself unrecorded.
 	try {
 		fd = openSync(dirname(resolve(path)), "r");
 		try {
@@ -1938,16 +1958,25 @@ export async function applyGeneration(
 				`current generation ${pointer.currentGeneration} has an unsafe bundleFile in the pointer`,
 			);
 		const currentBundlePath = resolvedCurrentBundle;
+		// Verify the current bundle against pointer + manifest before it can be
+		// laundered into a new generation: an incremental apply on a hash-
+		// mismatched bundle is refused.
+		const currentManifest = readGenerationManifest(dir, pointer.currentGeneration);
+		let currentSha256 = "";
 		try {
-			const actualSha = sha256File(currentBundlePath);
-			if (actualSha !== current.sha256)
-				throw new GenerationError(
-					`integrity mismatch: current bundle ${currentBundlePath} sha256 ${actualSha} does not match pointer sha256 ${current.sha256}; refusing to chain from it`,
-				);
-		} catch (error) {
-			if (error instanceof GenerationError) throw error;
+			currentSha256 = sha256File(currentBundlePath);
+		} catch {
+			currentSha256 = "";
+		}
+		const currentIntegrityOk =
+			currentSha256 !== "" &&
+			currentSha256 === current.sha256 &&
+			currentManifest !== null &&
+			currentManifest.dbSha256 === current.sha256;
+		if (!currentIntegrityOk) {
+			const detail = `current generation ${pointer.currentGeneration} bundle sha256 ${currentSha256 || "<unreadable>"} != pointer/manifest record (pointer ${current.sha256}, manifest ${currentManifest?.dbSha256 ?? "<missing>"})`;
 			throw new GenerationError(
-				`cannot read current bundle ${currentBundlePath} to verify its sha256: ${error instanceof Error ? error.message : String(error)}`,
+				`kb generation apply refused (integrity): ${detail}; re-bootstrap or reconcile with a full build`,
 			);
 		}
 
@@ -2214,6 +2243,19 @@ export async function applyGeneration(
 			};
 			recordGeneration(dir, pointer, manifest, bundlePath, () => lock.assertHeld());
 			return manifest;
+		}
+
+		if (!currentIntegrityOk) {
+			try {
+				db.close();
+			} catch {
+				// Scratch is discarded below either way.
+			}
+			for (const suffix of ["", "-wal", "-shm", "-journal"])
+				rmSync(`${scratchPath}${suffix}`, { force: true });
+			throw new GenerationError(
+				`kb generation apply refused (integrity): ${currentIntegrityDetail}; re-bootstrap or reconcile with a full build`,
+			);
 		}
 
 		let filesAfter = 0;

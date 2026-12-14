@@ -133,14 +133,9 @@ export function inspectStructure(dbPath: string): StructuralReport {
 		const userVersion = versionRow?.user_version ?? -1;
 		if (userVersion < 1) problems.push(`user_version is ${userVersion}, expected >= 1`);
 		const meta = tables.includes("meta") ? readMeta(db) : new Map<string, string>();
-		// Legacy DBs (pre-kb.* provenance) stay comparable: kb.* is required
-		// only once a DB claims any of it; a partial claim must be complete.
-		const hasKbProvenance = REQUIRED_META_KEYS.filter((k) => k.startsWith("kb.")).some((k) =>
-			meta.has(k),
-		);
-		const requiredKeys = hasKbProvenance
-			? REQUIRED_META_KEYS
-			: REQUIRED_META_KEYS.filter((k) => !k.startsWith("kb."));
+		// kb.* provenance is always required: a legacy DB missing it must not
+		// pass structural checks or certify equivalence.
+		const requiredKeys = REQUIRED_META_KEYS;
 		for (const key of requiredKeys) {
 			const value = meta.get(key);
 			// kb.base_sha may legitimately be empty (generation 0 of a non-git tree).
@@ -148,7 +143,7 @@ export function inspectStructure(dbPath: string): StructuralReport {
 				problems.push(`meta key ${key} missing or empty`);
 		}
 		const builderVersion = meta.get("kb.builder_version") ?? null;
-		const headSha = meta.get("kb.head_sha") ?? meta.get("buildSha") ?? null;
+		const headSha = meta.get("kb.head_sha") ?? null;
 		if (headSha !== null && headSha !== "" && !/^[0-9a-f]{40}$/.test(headSha))
 			problems.push(`meta kb.head_sha is not a commit sha: ${headSha}`);
 		return {
@@ -289,7 +284,7 @@ function dumpFromRecords(
 	const lines = [...byPath.entries()]
 		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 		.map(([path, records]) => `${path}\n${records.map((record) => `  ${record}`).join("\n")}`);
-	const dump = `builderVersion=${meta.get("kb.builder_version") ?? ""}\nheadSha=${meta.get("kb.head_sha") ?? meta.get("buildSha") ?? ""}\n${lines.join("\n")}\n`;
+	const dump = `builderVersion=${meta.get("kb.builder_version") ?? ""}\nheadSha=${meta.get("kb.head_sha") ?? ""}\n${lines.join("\n")}\n`;
 	return { dump, hash: sha256Hex(dump) };
 }
 
@@ -446,9 +441,14 @@ export function checkPointerChain(dir: string): ChainReport {
 					problems.push(`gen ${entry.generation}: bundle sha256 != pointer sha256`);
 				try {
 					const st = inspectStructure(bundlePath);
-					if (st.headSha !== null && st.headSha !== "" && st.headSha !== entry.headSha)
+					if (
+						!st.builderVersion ||
+						!st.headSha ||
+						st.headSha !== entry.headSha ||
+						st.problems.some((p) => p.startsWith("meta key kb."))
+					)
 						problems.push(
-							`gen ${entry.generation}: bundle kb.head_sha ${st.headSha} != pointer headSha ${entry.headSha}`,
+							`gen ${entry.generation}: bundle kb.head_sha ${st.headSha ?? "<missing>"} != pointer headSha ${entry.headSha} (kb provenance missing/incomplete)`,
 						);
 				} catch {
 					problems.push(`gen ${entry.generation}: bundle provenance unreadable`);
@@ -530,10 +530,7 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 		opts.probes ?? loadProbeSet().probes,
 	);
 	const chain = opts.chainDir !== undefined ? checkPointerChain(opts.chainDir) : null;
-	const versionChange =
-		structuralA.builderVersion !== null &&
-		structuralB.builderVersion !== null &&
-		structuralA.builderVersion !== structuralB.builderVersion;
+	const versionChange = structuralA.builderVersion !== structuralB.builderVersion;
 	const meanProbeOverlap =
 		probes.length === 0 ? 1 : probes.reduce((sum, probe) => sum + probe.overlap, 0) / probes.length;
 	const minProbeOverlap =

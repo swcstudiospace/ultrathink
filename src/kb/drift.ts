@@ -34,8 +34,17 @@
  * No model calls exist here beyond the injected `EmbedClient` (the existing
  * local TEI embeddings client); nothing in this module calls a chat LLM.
  */
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import {
+	closeSync,
+	constants as fsConstants,
+	existsSync,
+	openSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import type { EmbedClient } from "./embed.ts";
 import {
@@ -65,9 +74,32 @@ function sha256File(path: string): string {
 }
 
 function writeJsonAtomic(path: string, value: unknown): void {
-	const tmp = `${path}.tmp-${process.pid}`;
-	writeFileSync(tmp, `${JSON.stringify(value, null, "\t")}\n`);
-	renameSync(tmp, path);
+	const data = `${JSON.stringify(value, null, "\t")}\n`;
+	const tmp = `${path}.tmp-${process.pid}-${randomBytes(8).toString("hex")}`;
+	const flags =
+		fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0);
+	let fd = openSync(tmp, flags, 0o600);
+	try {
+		writeSync(fd, data);
+		closeSync(fd);
+		fd = -1;
+	} catch (error) {
+		if (fd >= 0) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Still unlink below.
+			}
+		}
+		rmSync(tmp, { force: true });
+		throw error;
+	}
+	try {
+		renameSync(tmp, path);
+	} catch (error) {
+		rmSync(tmp, { force: true });
+		throw error;
+	}
 }
 
 function readJsonFile<T>(path: string): T | null {
@@ -149,15 +181,26 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 	// NOT a provenance signature — an attacker with write access to the whole
 	// generations dir can recompute all records consistently; an external
 	// trust anchor would be needed to close that, which does not exist here.
-	let metaHead: string | null = null;
+	let metaOk = false;
+	let metaDetail = "bundle kb provenance missing, empty, or unreadable";
 	if (actual === entry.sha256) {
 		try {
-			metaHead = inspectStructure(bundlePath).headSha;
+			const st = inspectStructure(bundlePath);
+			const kbIncomplete = st.problems.some((p) => p.startsWith("meta key kb."));
+			metaOk =
+				!kbIncomplete &&
+				st.builderVersion !== null &&
+				st.builderVersion !== "" &&
+				st.headSha !== null &&
+				st.headSha !== "" &&
+				st.headSha === entry.headSha;
+			if (!metaOk)
+				metaDetail = `bundle kb.head_sha ${st.headSha ?? "<missing>"} / builder ${st.builderVersion ?? "<missing>"} does not match pointer headSha ${entry.headSha}`;
 		} catch {
-			metaHead = null;
+			metaOk = false;
+			metaDetail = "bundle kb provenance unreadable";
 		}
 	}
-	const metaOk = metaHead === null || metaHead === "" || metaHead === entry.headSha;
 	return {
 		ok: actual === entry.sha256 && metaOk,
 		generation: target,
@@ -165,9 +208,11 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 		expectedSha256: entry.sha256,
 		actualSha256: actual,
 		detail:
-			actual === entry.sha256
-				? "bundle sha256 matches the pointer"
-				: `bundle sha256 ${actual} != pointer record ${entry.sha256}`,
+			actual !== entry.sha256
+				? `bundle sha256 ${actual} != pointer record ${entry.sha256}`
+				: metaOk
+					? "bundle sha256 matches the pointer"
+					: metaDetail,
 	};
 }
 
@@ -367,8 +412,17 @@ export async function checkGenerationDrift(
 			}
 		}
 		// First filing for a generation is its baseline: never overwrite it on
-		// a re-run, or tampered results would become the new baseline.
-		if (filed[String(generation)] === undefined) fileProbeResults(dir, generation, comparisons);
+		// a re-run, or tampered results would become the new baseline. Only a
+		// bundle whose pointer, manifest dbSha256/headSha, and hash/accounting
+		// signals all agree may become that baseline.
+		const canFile =
+			bundle.ok &&
+			entry !== undefined &&
+			manifest.dbSha256 === entry.sha256 &&
+			manifest.headSha === entry.headSha &&
+			!signals.some((s) => s.kind === "hash-mismatch" || s.kind === "counts-mismatch");
+		if (canFile && filed[String(generation)] === undefined)
+			fileProbeResults(dir, generation, comparisons);
 	}
 
 	const state: DriftState = {
@@ -445,20 +499,22 @@ export function reconciliationDue(
 			mergesSince: 0,
 			daysSince: null,
 		};
-	// Span, not manifest count: a pruned/sparse caller-supplied list must not
-	// hide elapsed generations. Pointer currentGeneration is the upper bound
-	// seen; dedupe protects against duplicate entries inflating the count.
+	// Count actual apply generations after the baseline (deduped manifests),
+	// not the generation-number span: pointer numbering alone inflates/deflates
+	// the merge count when generations come from bootstraps/reconciliations or
+	// manifests are pruned/sparse. Reconciliation generations are not merges.
 	const deduped = new Map(manifests.map((m) => [m.generation, m]));
-	const latestGen = Math.max(
-		pointer.currentGeneration,
-		...[...deduped.keys()].filter((g) => g > baseline.generation),
-		baseline.generation,
-	);
-	const mergesSince = Math.max(0, latestGen - baseline.generation);
+	const mergesSince = [...deduped.values()].filter(
+		(m) => m.generation > baseline.generation && !isReconciliation(m),
+	).length;
 	if (mergesSince >= config.maxMergesSince)
 		triggers.push(`merges-since-reconciliation: ${mergesSince} >= ${config.maxMergesSince}`);
-	const daysSince = (now.getTime() - new Date(baseline.createdAt).getTime()) / 86_400_000;
-	if (daysSince >= config.maxDaysSince)
+	// Days are measured only from an actual reconciliation; a bootstrap
+	// baseline (no reconciliation yet) does not default daysSince.
+	const daysSince = isReconciliation(baseline)
+		? (now.getTime() - new Date(baseline.createdAt).getTime()) / 86_400_000
+		: null;
+	if (daysSince !== null && daysSince >= config.maxDaysSince)
 		triggers.push(`days-since-reconciliation: ${Math.floor(daysSince)} >= ${config.maxDaysSince}`);
 	const latest =
 		manifests.find((m) => m.generation === pointer.currentGeneration) ??
