@@ -416,7 +416,11 @@ function containedRepoPath(root: string, relPath: string): string | null {
  * validation and read either fails the open (final component) or fails the
  * post-open dev/ino/containment revalidation. Null when not contained/readable.
  */
-export function readContainedRepoFile(root: string, relPath: string): string | null {
+export function readContainedRepoFile(
+	root: string,
+	relPath: string,
+	maxBytes: number = DEFAULT_BUDGETS.maxFileBytes,
+): string | null {
 	let fd: number | undefined;
 	try {
 		const target = containedRepoPath(root, relPath);
@@ -426,17 +430,22 @@ export function readContainedRepoFile(root: string, relPath: string): string | n
 		// inode, which the fstat comparison below rejects (both post-open
 		// path checks alone would see the swapped file consistently).
 		const validated = statSync(target);
+		if (validated.size > maxBytes) return null;
 		fd = openSync(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
 		const opened = fstatSync(fd);
+		if (opened.size > maxBytes) return null;
 		if (validated.dev !== opened.dev || validated.ino !== opened.ino) return null;
 		const rootReal = realpathSync(resolve(root));
 		const again = realpathSync(target);
 		if (!(again === rootReal || again.startsWith(`${rootReal}${sep}`))) return null;
 		const chunks: Buffer[] = [];
 		const buf = Buffer.alloc(64 * 1024);
+		let total = 0;
 		for (;;) {
 			const n = readSync(fd, buf, 0, buf.length, null);
 			if (n <= 0) break;
+			total += n;
+			if (total > maxBytes) return null;
 			chunks.push(Buffer.from(buf.subarray(0, n)));
 		}
 		return Buffer.concat(chunks).toString("utf8");
@@ -519,6 +528,18 @@ export function walkRepoSource(
 				}
 				continue;
 			}
+			// Per-entry target exclusions during recursion: when `dir` was
+			// reached through an in-tree symlink, entry names alone do not
+			// reveal an excluded segment in the resolved target path.
+			let entryTargetRel: string[] | null = null;
+			try {
+				entryTargetRel = relative(rootReal, realpathSync(full)).split(sep);
+				if (entryTargetRel.some((segment) => EXCLUDED_DIRS.has(segment))) continue;
+				if (entryTargetRel[0] === "kb") continue;
+			} catch {
+				entryTargetRel = null;
+			}
+			void entryTargetRel;
 			if (entry.isDirectory()) {
 				if (EXCLUDED_DIRS.has(entry.name)) continue;
 				// Root-only `kb/` vendored-tree exclusion: nested `kb` dirs (e.g.
@@ -624,7 +645,6 @@ export function migrateIndexDb(db: Database): void {
 		db.query<{ n: number }, []>(
 			"SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'kb_files'",
 		).get()?.n ?? 0;
-	db.exec(KB_FILES_DDL);
 	if (version >= KB_SCHEMA_VERSION) return;
 	let backfillComplete = kbFilesExisted === 0;
 	// Backfill kb_files only on the one-way migration from a legacy DB, never
@@ -633,7 +653,8 @@ export function migrateIndexDb(db: Database): void {
 	// from chunks, so migrated rows carry "" (unknown) instead of a fabricated
 	// hash that would masquerade as contentHashOf(fileText); chunk_count still
 	// reconciles, and the next full/incremental rebuild stamps the real hash.
-	try {
+	const runMigration = db.transaction(() => {
+		db.exec(KB_FILES_DDL);
 		let headSha = "";
 		try {
 			const metaRow = db
@@ -658,10 +679,13 @@ export function migrateIndexDb(db: Database): void {
 			insert.run(chunkRow.path, "", chunkRow.n, headSha);
 		}
 		backfillComplete = true;
+	});
+	try {
+		runMigration();
 	} catch {
-		// No chunks table yet (fresh DB): nothing to backfill. On a
-		// pre-existing kb_files this leaves backfillComplete false, so the
-		// version is not bumped and the migration retries on the next open.
+		// Transaction rolled back: no partial DDL/backfill persists, and the
+		// version is not bumped, so the migration retries on the next open.
+		return;
 	}
 	if (backfillComplete) db.exec(`PRAGMA user_version = ${KB_SCHEMA_VERSION};`);
 }
@@ -1088,7 +1112,7 @@ export async function buildUnifiedIndex(
 				if (remote !== undefined) {
 					text = remote.text;
 				} else {
-					const containedText = readContainedRepoFile(repoRoot, file.path);
+					const containedText = readContainedRepoFile(repoRoot, file.path, budgets.maxFileBytes);
 					if (containedText === null) {
 						skipped.push(file.path);
 						continue;
@@ -1197,7 +1221,7 @@ export async function buildUnifiedIndex(
 				// clean-tree assert cannot be stamped under the build head.
 				for (const [path, text] of fileTextByPath) {
 					if (remoteByPath.has(path)) continue;
-					const reread = readContainedRepoFile(repoRoot, path);
+					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes);
 					if (reread === null || reread !== text)
 						throw new Error(
 							`file ${path} changed during build (content read for indexing no longer matches the worktree); refusing to stamp it under the build head`,
@@ -1209,7 +1233,7 @@ export async function buildUnifiedIndex(
 					builtAt: now().toISOString(),
 					model,
 					chunkCount: chunks.length,
-					docCount: new Set(chunks.map((chunk) => chunk.path)).size,
+					docCount: fileTextByPath.size,
 					source: repoRoot,
 					reusedChunks,
 					embeddedChunks,

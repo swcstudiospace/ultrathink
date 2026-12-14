@@ -179,15 +179,15 @@ describe("bootstrapGenerations", () => {
 		expect(onDisk.dbSha256).toBe(manifest.dbSha256);
 	});
 
-	test("zero-chunk file: kb_files row exists but docCount/filesAfter count only chunk-bearing paths", async () => {
+	test("zero-chunk file: kb_files row exists and docCount/filesAfter count all read files", async () => {
 		const { root } = makeRepo({ "src/app.ts": APP_V1, "src/empty.ts": "" });
 		const dir = kbDir();
 		const manifest = await bootstrapGenerations(dir, root, { embed: fakeEmbed(), now: () => NOW });
-		expect(manifest.counts.filesAfter).toBe(1);
+		expect(manifest.counts.filesAfter).toBe(2);
 		const empty = fileRows(bundlePath(dir), "src/empty.ts");
 		expect(empty.chunks).toHaveLength(0);
 		expect(empty.kbFile?.chunk_count).toBe(0);
-		expect(metaValue(bundlePath(dir), "docCount")).toBe("1");
+		expect(metaValue(bundlePath(dir), "docCount")).toBe("2");
 	});
 
 	test("in-tree symlink is indexed under its link path; out-of-tree symlink is not indexed", async () => {
@@ -223,12 +223,13 @@ describe("applyGeneration changed-set derivation", () => {
 		expect(deriveChangedSet(root, base, head)).toEqual([{ path: "src/app.ts", status: "M" }]);
 		const manifest = await applyGeneration(
 			dir,
-			{ repoRoot: root, baseSha: base, headSha: head },
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
 			{
 				embed: fakeEmbed(),
 				now: () => NOW,
 			},
 		);
+		expect(manifest.escalatedToFullBuild).toBe(false);
 		expect(manifest.generation).toBe(1);
 		expect(manifest.parentGeneration).toBe(0);
 		expect(manifest.counts.filesBefore).toBe(2);
@@ -263,12 +264,13 @@ describe("applyGeneration changed-set derivation", () => {
 		]);
 		const manifest = await applyGeneration(
 			dir,
-			{ repoRoot: root, baseSha: base, headSha: head },
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
 			{
 				embed: fakeEmbed(),
 				now: () => NOW,
 			},
 		);
+		expect(manifest.escalatedToFullBuild).toBe(false);
 		expect(manifest.counts.filesAfter).toBe(3);
 		const dbPath = bundlePath(dir);
 		expect(fileRows(dbPath, "docs/new.md").chunks).toHaveLength(1);
@@ -294,7 +296,7 @@ describe("applyGeneration changed-set derivation", () => {
 		expect(deriveChangedSet(root, base, head)).toEqual([{ path: "src/app.ts", status: "M" }]);
 		await applyGeneration(
 			dir,
-			{ repoRoot: root, baseSha: base, headSha: head },
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
 			{
 				embed: fakeEmbed(),
 				now: () => NOW,
@@ -319,7 +321,7 @@ describe("applyGeneration file operations", () => {
 		]);
 		await applyGeneration(
 			dir,
-			{ repoRoot: root, baseSha: base, headSha: head },
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
 			{
 				embed: fakeEmbed(),
 				now: () => NOW,
@@ -344,12 +346,13 @@ describe("applyGeneration file operations", () => {
 		expect(deriveChangedSet(root, base, head)).toEqual([{ path: "src/util.ts", status: "D" }]);
 		const manifest = await applyGeneration(
 			dir,
-			{ repoRoot: root, baseSha: base, headSha: head },
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
 			{
 				embed: fakeEmbed(),
 				now: () => NOW,
 			},
 		);
+		expect(manifest.escalatedToFullBuild).toBe(false);
 		expect(manifest.counts).toEqual({
 			filesBefore: 2,
 			filesAfter: 1,
@@ -383,7 +386,7 @@ describe("applyGeneration file operations", () => {
 		expect(changed[0]?.oldPath).toBe("src/lines.ts");
 		await applyGeneration(
 			dir,
-			{ repoRoot: root, baseSha: base, headSha: head },
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
 			{
 				embed: fakeEmbed(),
 				now: () => NOW,
@@ -406,12 +409,13 @@ describe("applyGeneration file operations", () => {
 
 		const manifest = await applyGeneration(
 			dir,
-			{ repoRoot: root, baseSha: base, headSha: head },
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
 			{
 				embed: fakeEmbed(),
 				now: () => NOW,
 			},
 		);
+		expect(manifest.escalatedToFullBuild).toBe(false);
 		expect(manifest.changedSet).toEqual([{ path: "assets/logo.png", status: "A" }]);
 		expect(manifest.counts.filesAfter).toBe(2);
 		const dbPath = bundlePath(dir);
@@ -485,7 +489,7 @@ describe("applyGeneration file operations", () => {
 
 		await applyGeneration(
 			dir,
-			{ repoRoot: root, baseSha: base, headSha: head, changedSet },
+			{ repoRoot: root, baseSha: base, headSha: head, changedSet, oversizeFraction: 1 },
 			{
 				embed: fakeEmbed(),
 				now: () => NOW,
@@ -494,7 +498,7 @@ describe("applyGeneration file operations", () => {
 		const first = fileRows(bundlePath(dir), "src/app.ts");
 		const second = await applyGeneration(
 			dir,
-			{ repoRoot: root, baseSha: head, headSha: head, changedSet },
+			{ repoRoot: root, baseSha: head, headSha: head, changedSet, oversizeFraction: 1 },
 			{ embed: fakeEmbed(), now: () => NOW },
 		);
 		expect(second.generation).toBe(2);
@@ -537,12 +541,13 @@ describe("applyGeneration file operations", () => {
 
 		const manifest = await applyGeneration(
 			dir,
-			{ repoRoot: root, baseSha: base, headSha: head },
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
 			{
 				embed: fakeEmbed(),
 				now: () => NOW,
 			},
 		);
+		expect(manifest.escalatedToFullBuild).toBe(false);
 		expect(
 			manifest.lockEvents.some((e) => e.type === "stale-lock-reclaimed" && e.pid === dead.pid),
 		).toBe(true);
@@ -654,7 +659,7 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 			embed: fakeEmbed(),
 			now: () => NOW,
 		});
-		expect(boot.counts.filesAfter).toBe(1);
+		expect(boot.counts.filesAfter).toBe(2);
 		expect(fileRows(bundlePath(dir), "src/link.ts").chunks).toHaveLength(0);
 		expect(fileRows(bundlePath(dir), "src/link.ts").kbFile).toBeNull();
 		expect(fileRows(bundlePath(dir), "docs/empty.md").kbFile?.chunk_count).toBe(0);
@@ -667,6 +672,7 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 				repoRoot: root,
 				baseSha: base.toUpperCase(),
 				headSha: head.slice(0, 8),
+				oversizeFraction: 1,
 			},
 			{ embed: fakeEmbed(), now: () => NOW },
 		);

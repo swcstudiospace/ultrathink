@@ -358,6 +358,16 @@ function gitStatusPorcelain(repoRoot: string): string {
 	const gitDir = execFileSync("git", [...HARDENED_GIT_ARGS, "-c", `safe.directory=${root}`, "-C", root, "rev-parse", "--absolute-git-dir"], { encoding: "utf8", env: hardenedGitEnv() }).trim();
 	const commonRaw = execFileSync("git", [...HARDENED_GIT_ARGS, "-c", `safe.directory=${root}`, "-C", root, "rev-parse", "--git-common-dir"], { encoding: "utf8", env: hardenedGitEnv() }).trim();
 	const commonDir = isAbsolute(commonRaw) ? commonRaw : resolve(root, commonRaw);
+	// Linked worktrees: HEAD/index are per-worktree while objects/refs live
+	// in the common dir; a temp GIT_DIR would lose the commondir pointer.
+	// Fall back to status on the original repo with hardened args.
+	if (resolve(gitDir) !== resolve(commonDir)) {
+		return execFileSync("git", ["--no-pager", "--no-optional-locks", ...HARDENED_GIT_ARGS, "-c", `safe.directory=${root}`, "-C", root, "status", "--porcelain", "--ignore-submodules=all"], {
+			encoding: "utf8",
+			maxBuffer: GIT_MAX_BUFFER,
+			env: hardenedGitEnv(),
+		});
+	}
 	const tmp = mkdtempSync(join(tmpdir(), "kb-gen-status-"));
 	try {
 		symlinkSync(join(commonDir, "objects"), join(tmp, "objects"), "dir");
@@ -468,7 +478,8 @@ export function deriveChangedSet(
 		const statusToken = tokens[i] as string;
 		if (statusToken === "") continue;
 		const match = /^([AMDRCT])\d*(?:\t(.*))?$/.exec(statusToken);
-		if (match === null) continue;
+		if (match === null)
+			throw new GenerationError(`malformed git diff --name-status -z stream: unexpected status token ${JSON.stringify(statusToken)}`);
 		const letter = match[1] as string;
 		const paths: string[] = match[2] !== undefined ? [match[2]] : [];
 		const needed = letter === "R" || letter === "C" ? 2 : 1;
@@ -476,7 +487,8 @@ export function deriveChangedSet(
 			i += 1;
 			paths.push(tokens[i] as string);
 		}
-		if (paths.length < needed || paths.some((p) => p === "")) continue;
+		if (paths.length < needed || paths.some((p) => p === ""))
+			throw new GenerationError(`malformed git diff --name-status -z stream: truncated or empty path for status ${letter}`);
 		if (letter === "R") {
 			out.push({ path: paths[1] as string, status: "R", oldPath: paths[0] as string });
 		} else if (letter === "A" || letter === "M" || letter === "D" || letter === "T") {
@@ -550,8 +562,9 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 				try {
 					renameSync(claimedPath, lockPath);
 				} catch {
-					// A newer lock now occupies lockPath; leave the claimed
-					// dir in place rather than deleting a fresh lock.
+					// A newer lock now occupies lockPath; remove only our
+					// claimed copy so it is not orphaned forever.
+					rmSync(claimedPath, { recursive: true, force: true });
 				}
 				continue;
 			}
@@ -588,10 +601,9 @@ function countRows(db: Database, table: "chunks" | "kb_files"): number {
 	return row?.n ?? 0;
 }
 
-/** Manifest file count in every branch: chunk-bearing paths only (matches `docCount`), never zero-chunk kb_files rows. */
+/** Manifest file count in every branch: all kb_files rows (matches `docCount`), incl. zero-chunk files. */
 function countChunkFiles(db: Database): number {
-	const row = db.query<{ n: number }, []>("SELECT COUNT(DISTINCT path) AS n FROM chunks").get();
-	return row?.n ?? 0;
+	return countRows(db, "kb_files");
 }
 
 function setMeta(db: Database, key: string, value: string): void {
@@ -601,14 +613,19 @@ function setMeta(db: Database, key: string, value: string): void {
 	).run(key, value);
 }
 
-/** Keeps the current bundle plus RETAINED_GENERATIONS predecessors; older bundles are pruned. */
-function prunePointer(pointer: GenerationPointer, dir: string): void {
+/** Marks bundles older than the retained window as pruned (no file deletion yet). */
+function markPruned(pointer: GenerationPointer): void {
 	const keepFrom = pointer.currentGeneration - RETAINED_GENERATIONS;
 	for (const entry of pointer.generations) {
-		if (entry.generation < keepFrom && entry.pruned !== true) {
+		if (entry.generation < keepFrom) entry.pruned = true;
+	}
+}
+
+/** Deletes bundle files for entries already marked pruned in the committed pointer. */
+function pruneFiles(pointer: GenerationPointer, dir: string): void {
+	for (const entry of pointer.generations) {
+		if (entry.pruned === true)
 			rmSync(join(generationsDir(dir), entry.bundleFile), { force: true });
-			entry.pruned = true;
-		}
 	}
 }
 
@@ -643,8 +660,9 @@ function recordGeneration(
 	};
 	manifest.dbSha256 = entry.sha256;
 	writeJsonAtomic(join(generationsDir(dir), entry.manifestFile), manifest);
-	prunePointer(next, dir);
+	markPruned(next);
 	writeJsonAtomic(pointerPath(dir), next);
+	pruneFiles(next, dir);
 	return next;
 }
 
@@ -803,7 +821,7 @@ export async function applyGeneration(
 		// Work on a scratch copy of the current bundle from here on: the live
 		// bundle is never opened read-write, and a legacy (pre-migration) bundle
 		// is migrated on the copy, never destructively on the original.
-		const scratchPath = join(generationsDir(dir), `gen-${generation}.scratch-${pid}.db`);
+		const scratchPath = join(generationsDir(dir), `gen-${generation}.scratch-${pid}-${randomUUID()}.db`);
 		for (const suffix of ["", "-wal", "-shm", "-journal"])
 			rmSync(`${scratchPath}${suffix}`, { force: true });
 		// Consistent snapshot via sqlite itself: VACUUM INTO reads a coherent
@@ -843,7 +861,7 @@ export async function applyGeneration(
 				rmSync(`${scratchPath}${suffix}`, { force: true });
 			const escalatedScratchPath = join(
 				generationsDir(dir),
-				`gen-${generation}.escalated-scratch-${pid}.db`,
+				`gen-${generation}.escalated-scratch-${pid}-${randomUUID()}.db`,
 			);
 			const cleanEscalated = (): void => {
 				for (const suffix of ["", "-wal", "-shm", "-journal", ".old", "-wal.old", "-shm.old", "-journal.old"])
@@ -883,6 +901,11 @@ export async function applyGeneration(
 					builderVersion,
 					generatedAt: now().toISOString(),
 				});
+				stampDb.query("UPDATE kb_files SET head_sha = ? WHERE head_sha != ?").run(opts.headSha, opts.headSha);
+				setMeta(stampDb, "buildSha", opts.headSha);
+				setMeta(stampDb, "builtAt", now().toISOString());
+				setMeta(stampDb, "chunkCount", String(fullResult.chunkCount));
+				setMeta(stampDb, "docCount", String(fullResult.docCount));
 				walCheckpointTruncate(stampDb);
 			} catch (error) {
 				try { stampDb.close(); } catch { /* discarded below */ }
@@ -989,13 +1012,7 @@ export async function applyGeneration(
 				setMeta(db, "buildSha", opts.headSha);
 				setMeta(db, "builtAt", now().toISOString());
 				setMeta(db, "chunkCount", String(countRows(db, "chunks")));
-				setMeta(
-					db,
-					"docCount",
-					String(
-						db.query<{ n: number }, []>("SELECT COUNT(DISTINCT path) AS n FROM chunks").get()?.n ?? 0,
-					),
-				);
+				setMeta(db, "docCount", String(countRows(db, "kb_files")));
 				// Integrity, inside the transaction: totals must reconcile with the
 				// per-file inventory, and every changed file must be in its
 				// expected state. Any mismatch throws and rolls everything back.

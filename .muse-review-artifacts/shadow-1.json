@@ -1,16 +1,16 @@
 {
-  "briefHash": "caf37a852d046c6b0b81ca96b6b048b0348c2673fea8b6a205b922adeb8ddb16",
+  "briefHash": "f929773c0b62978749fce5e053a7665c18f6c06d3b923442d1f88e5b3ff1f2e9",
   "verdict": {
-    "briefHash": "caf37a852d046c6b0b81ca96b6b048b0348c2673fea8b6a205b922adeb8ddb16",
+    "briefHash": "f929773c0b62978749fce5e053a7665c18f6c06d3b923442d1f88e5b3ff1f2e9",
     "repo": "swcstudiospace/ultrathink",
     "pr": 508,
-    "headSha": "8c23254dc172b8f18acdc897f267f2ad29805800",
+    "headSha": "84558030622bc2ad7947ff21fabbdab0ba8da9e4",
     "round": 1,
     "score": {
-      "score": 3,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 2,
+      "openMajors": 8,
       "openMinors": 0,
       "openNits": 0,
       "minorDeduction": 0,
@@ -25,18 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "8c23254dc172b8f18acdc897f267f2ad29805800",
-        "kind": "security",
+        "headSha": "84558030622bc2ad7947ff21fabbdab0ba8da9e4",
+        "kind": "correctness",
         "severity": "major",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/kb/code-index.ts",
-          "lineStart": 641,
-          "side": "RIGHT"
-        },
-        "title": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an ar",
-        "body": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an argument array (execFile/spawn) instead.\n\nMatched line: `if (version < KB_SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${KB_SCHEMA_VERSION};`);`",
-        "evidence": "Opengrep 2.1.0, rule corpus v1; CWE-78: Improper Neutralization of Special Elements used in an OS Command",
+        "provenance": "panel:ember",
+        "title": "src/kb/code-index.ts walkRepoSource: global visitedDirs keyed by realpath lets an in-tree directory symlink alias sorted before its target suppress the canonical directory, so files are indexed only u",
+        "body": "src/kb/code-index.ts walkRepoSource: global visitedDirs keyed by realpath lets an in-tree directory symlink alias sorted before its target suppress the canonical directory, so files are indexed only under the alias path; generations apply then misses canonical git paths from walkedPaths, leaving stale alias rows stamped under the new head.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -48,13 +42,121 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "8c23254dc172b8f18acdc897f267f2ad29805800",
+        "headSha": "84558030622bc2ad7947ff21fabbdab0ba8da9e4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/kb/code-index.ts walkRepoSource symlink-file branch: exclusion follows the target for EXCLUDED_DIRS/lockfiles/binary extensions but omits the targetRel[0]==='kb' check present in the symlink-direc",
+        "body": "src/kb/code-index.ts walkRepoSource symlink-file branch: exclusion follows the target for EXCLUDED_DIRS/lockfiles/binary extensions but omits the targetRel[0]==='kb' check present in the symlink-directory branch, so a symlink to a file inside root kb/ is indexed even though the root kb tree is excluded.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "84558030622bc2ad7947ff21fabbdab0ba8da9e4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/kb/generations.ts acquireLock: a generations.lock directory left empty by a crash between mkdir and writing pid (or a failed pid write, whose release() also early-returns) yields holderPid null an",
+        "body": "src/kb/generations.ts acquireLock: a generations.lock directory left empty by a crash between mkdir and writing pid (or a failed pid write, whose release() also early-returns) yields holderPid null and is treated as live forever with no age-based reclaim, permanently wedging gen commands until manual removal.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "84558030622bc2ad7947ff21fabbdab0ba8da9e4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/kb/code-index.ts migrateIndexDb: backfillComplete starts true when kb_files was absent (the legacy path), and the catch block does not clear it, so a failure during the backfill inserts still bump",
+        "body": "src/kb/code-index.ts migrateIndexDb: backfillComplete starts true when kb_files was absent (the legacy path), and the catch block does not clear it, so a failure during the backfill inserts still bumps PRAGMA user_version to 1 and the incomplete migration never retries.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "84558030622bc2ad7947ff21fabbdab0ba8da9e4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/kb/generations.ts applyGeneration: openIndexDb/migrateIndexDb/countRows on the scratch copy run before the try block that cleans up the scratch DB, so failures there leak gen-*.scratch-<pid>.db fi",
+        "body": "src/kb/generations.ts applyGeneration: openIndexDb/migrateIndexDb/countRows on the scratch copy run before the try block that cleans up the scratch DB, so failures there leak gen-*.scratch-<pid>.db files (and can leak the open Database).",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "84558030622bc2ad7947ff21fabbdab0ba8da9e4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/kb/generations.test.ts: most apply tests use a 2-file fixture with default oversizeFraction 0.35, so a 1-file change escalates to a full build; the rename/delete/merge/squash/rebase/binary/CLI/sta",
+        "body": "src/kb/generations.test.ts: most apply tests use a 2-file fixture with default oversizeFraction 0.35, so a 1-file change escalates to a full build; the rename/delete/merge/squash/rebase/binary/CLI/stale-lock tests therefore do not exercise the incremental path they name.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "84558030622bc2ad7947ff21fabbdab0ba8da9e4",
+        "kind": "security",
+        "severity": "major",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/kb/code-index.ts",
+          "lineStart": 666,
+          "side": "RIGHT"
+        },
+        "title": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an ar",
+        "body": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an argument array (execFile/spawn) instead.\n\nMatched line: `if (backfillComplete) db.exec(`PRAGMA user_version = ${KB_SCHEMA_VERSION};`);`",
+        "evidence": "Opengrep 2.1.0, rule corpus v1; CWE-78: Improper Neutralization of Special Elements used in an OS Command",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "84558030622bc2ad7947ff21fabbdab0ba8da9e4",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "src/kb/generations.ts",
-          "lineStart": 763,
+          "lineStart": 815,
           "side": "RIGHT"
         },
         "title": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an ar",
@@ -76,8 +178,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 3 confidence 0.75"
       },
       {
         "stage": "claude",
@@ -206,14 +308,14 @@
         }
       ]
     },
-    "synthesisAt": 1797252007774,
-    "signature": "673ba105d16ac1ccac0e7b2da3e630511ff46bf8a3590feaf3df12a51d0d16fc"
+    "synthesisAt": 1797255041136,
+    "signature": "1b1bf1fdb97b74d202c41c4637df2769c27f2042444cc9df235a97a29f9d3718"
   },
   "panelScore": {
-    "score": 3,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
+    "openMajors": 8,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
@@ -228,8 +330,8 @@
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 8,
-    "openMinors": 6,
-    "openNits": 0,
+    "openMinors": 5,
+    "openNits": 1,
     "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
@@ -261,20 +363,27 @@
       "src/kb/code-index.ts|security|child_process exec/execSync called with a template literal that interpolates values into a shell command string: any int",
       "src/kb/generations.ts|security|child_process exec/execSync called with a template literal that interpolates values into a shell command string: any int"
     ],
-    "panelOnly": [],
+    "panelOnly": [
+      "|correctness|src/kb/code-index.ts migrateIndexDb: backfillComplete starts true when kb_files was absent (the legacy path), and the ca",
+      "|correctness|src/kb/code-index.ts walkRepoSource symlink-file branch: exclusion follows the target for EXCLUDED_DIRS/lockfiles/binary",
+      "|correctness|src/kb/code-index.ts walkRepoSource: global visitedDirs keyed by realpath lets an in-tree directory symlink alias sorted",
+      "|correctness|src/kb/generations.test.ts: most apply tests use a 2-file fixture with default oversizeFraction 0.35, so a 1-file change",
+      "|correctness|src/kb/generations.ts acquireLock: a generations.lock directory left empty by a crash between mkdir and writing pid (or ",
+      "|correctness|src/kb/generations.ts applyGeneration: openIndexDb/migrateIndexDb/countRows on the scratch copy run before the try block"
+    ],
     "incumbentOnly": [
-      "src/kb/code-index.ts|correctness|The new symlink handling in walkRepoSource checks EXCLUDED_DIRS and the root kb exclusion using the link entry name, not",
-      "src/kb/code-index.ts|correctness|migrateIndexDb bumps PRAGMA user_version to KB_SCHEMA_VERSION unconditionally after its try/catch. If the backfill inser",
-      "src/kb/code-index.ts|correctness|visit() returns silently when realpathSync(dir) throws, so a missing or unreadable root now yields an empty walk instead",
-      "src/kb/code-index.ts|security|readContainedRepoFile only compares the opened fd against stat of the current path after open. If an intermediate compon",
-      "src/kb/generations.test.ts|test-quality|With the default oversizeFraction of 0.35, a 2-file fixture escalates on any 1-file change (1 > 0.7), so the merge, squa",
-      "src/kb/generations.ts|correctness|Clean-tree asserts run before the walk/read and again after embeds, but nothing pins the bytes actually read. A file mod",
-      "src/kb/generations.ts|correctness|Manifest counts switch definition by path: bootstrap and escalated branches set filesAfter from docCount (chunk-bearing ",
-      "src/kb/generations.ts|correctness|Stale lock reclaim is not atomic: after rechecking holderPidOf, the code rmSyncs the lock path. A new holder can create ",
-      "src/kb/generations.ts|correctness|The pointer sha256 is recorded but never verified: applyGeneration snapshots the current bundle without comparing its ha",
-      "src/kb/generations.ts|optimisation|sha256File loads the entire bundle into memory with readFileSync to hash it. Bundles with embeddings can be hundreds of ",
-      "src/kb/generations.ts|runtime|gitOut calls execFileSync without an explicit maxBuffer, so Node default limit (1 MiB) applies. git diff --name-status -",
-      "src/kb/generations.ts|security|Hardened git args use wildcard config keys such as filter.*.clean=cat, diff.*.textconv=cat and merge.*.driver=true. Git "
+      "src/kb/cli.ts|correctness|gen CLI parseArgs: when gen action appears after flags, actionIndex scan skips VALUE_FLAGS values by i+=1, but VALUE_FLA",
+      "src/kb/code-index.ts|correctness|In-tree symlinked directories are accepted but exclusions are checked against the resolved target path while visit() rec",
+      "src/kb/code-index.ts|correctness|chunkCodeFile flush() now silently drops whitespace-only spans by advancing start/size, but callers that sliced lines an",
+      "src/kb/code-index.ts|correctness|migrateIndexDb runs db.exec(KB_FILES_DDL) unconditionally before the version check, and only bumps user_version when bac",
+      "src/kb/code-index.ts|runtime|readContainedRepoFile reads the whole file unbounded (chunk loop with no size cap) and returns utf8 string. callers in w",
+      "src/kb/generations.test.ts|test-quality|Tests use default oversizeFraction 0.35 with 2-file fixtures, so merge/squash/rebase tests that change 1 of 2 files (1 >",
+      "src/kb/generations.ts|correctness|Escalated full-build path stamps provenance generation/head/base on the escalated scratch DB, but buildUnifiedIndex alre",
+      "src/kb/generations.ts|correctness|Stale-lock reclaim renames lockPath to claimedPath, rechecks pid, then rmSyncs claimedPath. Between rename and rm, anoth",
+      "src/kb/generations.ts|correctness|applyGeneration verifies current bundle sha256, then VACUUM INTO scratch. VACUUM INTO target path is interpolated with r",
+      "src/kb/generations.ts|correctness|deriveChangedSet parses -z output but regex /^([AMDRCT])\\d*(?:\\t(.*))?$/ on statusToken: with -z, status and path are se",
+      "src/kb/generations.ts|correctness|gitStatusPorcelain symlinks objects/refs from the real common dir into a temp GIT_DIR and copies HEAD/index, but does no",
+      "src/kb/generations.ts|runtime|recordGeneration computes sha256File(bundlePath) after prunePointer? Actually order: entry sha computed, write manifest,"
     ]
   },
   "perLens": [
@@ -287,9 +396,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 6,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -315,7 +424,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-508-8c23254dc172",
+    "runId": "ci-swcstudiospace/ultrathink-508-84558030622b",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
