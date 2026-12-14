@@ -350,7 +350,7 @@ function viewTotEvidence(source: ThoughtNode, ctx: Ctx, evidenceFlagged = false,
 	// mark truncated) instead of inventing its shape.
 	const valid = rawBranches
 		.slice(0, limit)
-		.filter((branch): branch is Record<string, unknown> => !!branch && typeof branch === "object");
+		.filter((branch: unknown): branch is Record<string, unknown> => !!branch && typeof branch === "object");
 	if (valid.length !== Math.min(limit, rawBranches.length)) ctx.truncated = true;
 	void 0;
 	const branches = valid.map((rec, i) => ({
