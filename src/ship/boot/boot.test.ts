@@ -241,10 +241,8 @@ describe("offline assembly proof: all three legs", () => {
 		expect(badSnap.manifest.substrate.mode).toBe("snapshot-unavailable");
 		const spawnCfg = fixtureConfig();
 		(spawnCfg.legs as Record<string, Record<string, unknown>>).muse!.failure = "degrade-loud";
-		const spawnRes = await runBootPipeline({ ...base, config: spawnCfg, spawn: async () => { throw new Error("boom"); } });
-		expect(spawnRes.manifest.stages.find((s) => s.name === "spawn")?.status).toBe("degraded");
-		expect(spawnRes.spawnStatus).toBe("degraded");
-		expect(spawnRes.spawnOutput).toBeUndefined();
+		// Minimum-scrutiny floor: spawn failure aborts even under degrade-loud.
+		await expect(runBootPipeline({ ...base, config: spawnCfg, spawn: async () => { throw new Error("boom"); } })).rejects.toThrow(/spawn/);
 		const swarmOffCfg = fixtureConfig();
 		(swarmOffCfg.tools as Record<string, Record<string, unknown>>).swarm!.enabled = false;
 		const swarmOff = await runBootPipeline({ ...base, config: swarmOffCfg });
@@ -318,9 +316,8 @@ describe("offline assembly proof: all three legs", () => {
 		// F-28: configured leg promptVariant selects the swarm variant; unknown variants fail closed.
 		const variantCfg = fixtureConfig();
 		(variantCfg.legs as Record<string, Record<string, unknown>>).muse!.promptVariant = "qwen-prompt-decomposition@1.0.0";
-		const variantRes = await runBootPipeline({ ...base, config: variantCfg });
-		expect(variantRes.manifest.swarmVariant).toBe("prompt-decomposition-equivalent");
-		expect(variantRes.prompt).toContain("Sub-task 1");
+		// Per-leg pin: a cross-leg variant (qwen sequential on the muse leg) fails closed.
+		await expect(runBootPipeline({ ...base, config: variantCfg })).rejects.toThrow(/promptVariant/);
 		const bogusCfg = fixtureConfig();
 		(bogusCfg.tools as Record<string, Record<string, unknown>>).swarm!.promptVariant = "bogus-v1";
 		await expect(runBootPipeline({ ...base, config: bogusCfg })).rejects.toThrow(/promptVariant/);

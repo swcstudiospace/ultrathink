@@ -8,7 +8,7 @@
  * a root object with per-leg and per-tool entries, each carrying
  * enabled / order / transport / failure / promptVariant.
  */
-import { lstatSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -100,6 +100,53 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
 			"must be a .json snapshot path (no intermediate .json directory segment)",
 		);
 	return resolved;
+}
+
+/**
+ * Reads a snapshot file with containment re-checked on the opened file:
+ * re-resolves immediately before open, opens with O_NOFOLLOW (a swapped-in
+ * final symlink fails closed), and verifies the opened fd's real path is
+ * still inside the base (an intermediate symlink swapped in after resolve
+ * resolves outside the base and is rejected). Reading via the fd means a
+ * later swap cannot redirect the bytes actually read.
+ */
+export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string): string {
+	const base = realpathOrResolve(resolve(baseDir ?? DEFAULT_SNAPSHOT_BASE_DIR));
+	const resolved = resolveSnapshotPath(snapshotPath, baseDir);
+	let fd: number;
+	try {
+		fd = openSync(resolved, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+	} catch (error) {
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			`must be a readable regular file inside the allowed snapshot directory (${error instanceof Error ? error.message : String(error)})`,
+		);
+	}
+	try {
+		if (!fstatSync(fd).isFile())
+			throw new BootConfigError(
+				"tools.substrate.snapshotPath",
+				"must be a readable regular file inside the allowed snapshot directory",
+			);
+		let openedReal: string | null = null;
+		try {
+			openedReal = realpathSync(`/proc/self/fd/${fd}`);
+		} catch {
+			// No /proc (non-Linux): O_NOFOLLOW plus the pre-open re-resolve above
+			// still bounds the final component; nothing more is checkable here.
+		}
+		if (openedReal !== null) {
+			const rel = relative(base, openedReal);
+			if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
+				throw new BootConfigError(
+					"tools.substrate.snapshotPath",
+					"must resolve inside the allowed snapshot directory",
+				);
+		}
+		return readFileSync(fd, "utf8");
+	} finally {
+		closeSync(fd);
+	}
 }
 type BootTransport = "live" | "snapshot" | "off";
 type BootFailure = "abort" | "degrade-loud";
@@ -267,6 +314,15 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 		}
 		tools[tool] = entry;
 	}
+	// Minimum-scrutiny floor: uplift and swarm are the scrutiny-bearing tools,
+	// so a config that turns both off must not resolve (see pipeline spawn floor).
+	const effectivelyOn = (t: BootToolConfig): boolean => t.enabled && t.transport !== "off";
+	const resolvedTools = tools as unknown as BootConfig["tools"];
+	if (!effectivelyOn(resolvedTools.uplift) && !effectivelyOn(resolvedTools.swarm))
+		throw new BootConfigError(
+			"tools.uplift",
+			"minimum scrutiny floor: tools.uplift and tools.swarm must not both be disabled/off",
+		);
 	return {
 		configVersion: raw.configVersion,
 		legs,

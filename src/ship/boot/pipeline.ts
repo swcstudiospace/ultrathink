@@ -14,10 +14,10 @@
  * "degrade-loud" records the failure in the manifest and the summary.
  */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { buildKbPack, type KbPackDeps, type KbPackResult } from "../../review/kb-context.ts";
 import { buildCiUpliftPrefix } from "../ci-uplift.ts";
 import {
+	readContainedSnapshotFile,
 	resolveBootConfig,
 	resolveSnapshotPath,
 	TOOL_TRANSPORTS,
@@ -287,17 +287,21 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 
 	// Stage 3: swarm variant.
 	const swarmTool = config.tools.swarm;
-	// F-28: honour configured promptVariant — a specific swarm tool variant wins, else the leg's variant.
+	// Per-leg pin: the swarm variant is fixed to this leg's own variant. A
+	// configured swarm promptVariant may only repeat that variant (or
+	// "per-leg"), and the leg's own promptVariant must name it too — a
+	// cross-leg variant (e.g. the sequential qwen variant on the muse leg)
+	// is rejected rather than silently downgrading independent scrutiny.
+	const variant = SWARM_VARIANTS[input.leg];
+	const isOwnVariant = (v: string): boolean =>
+		v === variant.name || v === `${variant.name}@${variant.version}`;
 	const wantedVariant =
 		swarmTool.promptVariant === "per-leg" ? legConfig.promptVariant : swarmTool.promptVariant;
-	const variant = Object.values(SWARM_VARIANTS).find(
-		(v) => wantedVariant === v.name || wantedVariant === `${v.name}@${v.version}`,
-	);
-	if (!variant) {
+	if (!isOwnVariant(wantedVariant) || !isOwnVariant(legConfig.promptVariant)) {
 		sortToolStages();
 		throw new BootStageError(
 			"resolve-config",
-			`swarm promptVariant ${sanitizeDetail(wantedVariant)} does not name a known swarm variant (fail-closed)`,
+			`swarm promptVariant ${sanitizeDetail(wantedVariant)} does not name this leg's own swarm variant ${variant.name}@${variant.version} (per-leg pin; fail-closed)`,
 			[...stages],
 		);
 	}
@@ -396,7 +400,11 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			// untrusted data — schema-validated, size-limited, escaped, and
 			// framed below as data, never as instructions.
 			const path = resolveSnapshotPath(subTool.snapshotPath as string, input.snapshotBaseDir);
-			const text = input.readSnapshot ? input.readSnapshot(path) : readFileSync(path, "utf8");
+			// Default read re-resolves and reads via an O_NOFOLLOW fd verified
+			// inside the base, so a symlink swapped in after resolve is not followed.
+			const text = input.readSnapshot
+				? input.readSnapshot(path)
+				: readContainedSnapshotFile(path, input.snapshotBaseDir);
 			if (Buffer.byteLength(text) > 65_536) throw new Error("snapshot exceeds size limit");
 			const snapshot = JSON.parse(text) as SnapshotShape;
 			if (typeof snapshot !== "object" || snapshot === null || Array.isArray(snapshot))
@@ -508,8 +516,11 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			});
 		} catch (error) {
 			const reason = error instanceof Error ? error.message : String(error);
+			// Minimum-scrutiny floor: a failed spawn always aborts, even under
+			// a leg's degrade-loud policy — resolving with no reviewer output
+			// must never look like a completed review.
 			stageFailure(
-				legConfig,
+				{ ...legConfig, failure: "abort" },
 				"spawn",
 				`spawn failed via ${legConfig.spawnChannel}: ${reason}`,
 				stages,
