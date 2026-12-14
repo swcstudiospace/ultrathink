@@ -16,7 +16,6 @@ import {
 	openSync,
 	readSync,
 	realpathSync,
-	statSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -139,10 +138,11 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
  * link for the fd must resolve to the resolved path; if that identity
  * cannot be verified (hidepid, closed-fd race) the read fails closed
  * rather than falling back to a pathname re-resolution, which is a TOCTOU
- * check that does not bind the fd's bytes. Only on non-Linux hosts, where
- * /proc/self/fd does not exist by design, a portable re-verification runs
- * instead: the pathname is re-resolved after open and must still equal
- * the resolved contained path with the same dev/ino as the fd's fstat.
+ * check that does not bind the fd's bytes. On non-Linux hosts there is no
+ * stable fd binding available through Node's fs API (no /proc/self/fd),
+ * so the contained read fails closed there too rather than offering a
+ * best-effort pathname re-check that an intermediate-directory swap
+ * between check, stat, and read could still race.
  * Enforces MAX_SNAPSHOT_BYTES from the
  * fd's stat before reading any bytes, and reads at most
  * MAX_SNAPSHOT_BYTES+1 bytes from the fd so a file grown between the stat
@@ -202,27 +202,15 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 					"must resolve inside the allowed snapshot directory",
 				);
 		} else {
-			// F-23: portable re-verification only where /proc/self/fd does not
-			// exist by design (e.g. macOS/Windows). Re-resolving the pathname
-			// after open must still land on the resolved contained path, and
-			// that path's dev/ino must match the fd.
-			{
-				let portableOk = false;
-				try {
-					const pathStat = statSync(resolved);
-					portableOk =
-						realpathSync(resolved) === resolved &&
-						pathStat.dev === stat.dev &&
-						pathStat.ino === stat.ino;
-				} catch {
-					portableOk = false;
-				}
-				if (!portableOk)
-					throw new BootConfigError(
-						"tools.substrate.snapshotPath",
-						"must resolve inside the allowed snapshot directory",
-					);
-			}
+			// F-23: no stable fd binding exists off Linux through Node's fs
+			// API, so a pathname re-resolution (statSync+realpathSync on
+			// resolved) would be a check-then-read race an intermediate-
+			// directory swap could still win. Fail closed instead of
+			// claiming containment the read cannot guarantee here.
+			throw new BootConfigError(
+				"tools.substrate.snapshotPath",
+				"contained snapshot reads require Linux /proc/self/fd fd binding on this platform (fail-closed)",
+			);
 		}
 		// F-22: bounded read - at most MAX+1 bytes, so growth after the
 		// fstat above cannot force an unbounded allocation before rejection.
@@ -402,9 +390,10 @@ function checkEntry(raw: unknown, at: string, extra: string[]): Record<string, u
 export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptions): BootConfig {
 	if (!isRecord(raw)) throw new BootConfigError("(root)", "boot config must be a JSON object");
 	exactKeys(raw, ["configVersion", "legs", "tools"], "(root)");
+	const configVersion: unknown = raw.configVersion;
 	if (
-		typeof raw.configVersion !== "string" ||
-		!/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(raw.configVersion)
+		typeof configVersion !== "string" ||
+		!/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(configVersion)
 	)
 		throw new BootConfigError(
 			"configVersion",
@@ -524,7 +513,7 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 			"minimum scrutiny floor: tools.uplift and tools.swarm must not both be disabled/off",
 		);
 	return {
-		configVersion: raw.configVersion,
+		configVersion,
 		legs,
 		tools: tools as unknown as BootConfig["tools"],
 	};

@@ -74,7 +74,7 @@ export interface BootPipelineResult {
 	manifest: BootManifest;
 	summary: string;
 	/** Spawn outcome surfaced on the result (F-20); check this, not just resolution. */
-	spawnStatus: "ok" | "skipped";
+	spawnStatus: "ok";
 	spawnOutput?: string;
 	/** Additive artefact fragment: merge into an existing artefact object. */
 	artefact: { bootManifest: BootManifest };
@@ -283,10 +283,13 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	// closed naming it instead of dereferencing config.legs[input.leg].
 	// Own-property check only: inherited names ('toString', 'constructor',
 	// '__proto__') on a plain object are truthy and must not pass as configured.
-	if (!Object.prototype.hasOwnProperty.call(config.legs, input.leg))
+	if (
+		typeof input.leg !== "string" ||
+		!Object.prototype.hasOwnProperty.call(config.legs, input.leg)
+	)
 		throw new BootStageError(
 			"resolve-config",
-			`leg ${sanitizeDetail(String(input.leg))} is not a configured leg (fail-closed)`,
+			`leg ${sanitizeDetail(escapeXmlAttr(input.leg))} is not a configured leg (fail-closed)`,
 			sortedStages(),
 		);
 	stages.push({
@@ -680,7 +683,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 
 	// Stage 7: spawn via the leg's proven channel (channel named in config; delivery itself stays in qwen.ts / omp-openrouter.ts / muse-review.ts).
 	let spawnOutput: string | undefined;
-	let spawnStatus: BootPipelineResult["spawnStatus"] = "skipped";
+	let spawnStatus: BootPipelineResult["spawnStatus"] = "ok";
 	if (input.spawn) {
 		try {
 			spawnOutput = await input.spawn(prompt, legConfig.spawnChannel);
@@ -705,12 +708,13 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			);
 		}
 	} else {
-		stages.push({
-			name: "spawn",
-			mode: legConfig.spawnChannel,
-			status: "skipped",
-			detail: `no spawn seam supplied; channel would be ${legConfig.spawnChannel}`,
-		});
+		// F-26: omitting the spawn seam must never resolve as a completed
+		// review - abort fail-closed instead of returning "skipped".
+		throw new BootStageError(
+			"spawn",
+			`no spawn seam supplied; channel would be ${legConfig.spawnChannel} (fail-closed)`,
+			sortedStages(),
+		);
 	}
 
 	const manifest: BootManifest = {

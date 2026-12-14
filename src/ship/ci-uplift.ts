@@ -132,7 +132,7 @@ function dedupeTrimmed(files: readonly string[]): string[] {
 	const list: readonly unknown[] = Array.isArray(files) ? files : [];
 	for (const raw of list) {
 		const file = toText(raw);
-		if (file === "" || seen.has(file)) continue;
+		if (file.trim() === "" || seen.has(file)) continue;
 		seen.add(file);
 		out.push(file);
 	}

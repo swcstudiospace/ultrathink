@@ -851,9 +851,10 @@ describe("offline assembly proof: all three legs", () => {
 			}
 			expect(stageNames(caught)).toEqual(["resolve-config"]);
 		}
-		// Spawn failures abort (never resolve "degraded"); no seam resolves "skipped".
-		const noSpawn = await runBootPipeline({ ...base, config: fixtureConfig(), spawn: undefined });
-		expect(noSpawn.spawnStatus).toBe("skipped");
+		// Spawn failures abort (never resolve "degraded"); no seam aborts too (F-26).
+		await expect(
+			runBootPipeline({ ...base, config: fixtureConfig(), spawn: undefined }),
+		).rejects.toThrow(/spawn/);
 	});
 	test("F-22/F-24/F-25: raw KB source storage, early resolve-config stages defined, contained read", async () => {
 		const base = {

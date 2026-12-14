@@ -148,6 +148,8 @@ describe("buildCiUpliftPrefix", () => {
 			.split("\n")
 			.filter((line) => line === enc("src/a.ts") || line === enc("src/b.ts"));
 		expect(lines).toEqual([enc("src/a.ts"), enc("src/b.ts")]);
+		expect(prefix.split("\n")).not.toContain("- ");
+		expect(prefix.split("\n")).not.toContain("-   ");
 	});
 
 	test("summarises files past the listing cap instead of listing them all", () => {
