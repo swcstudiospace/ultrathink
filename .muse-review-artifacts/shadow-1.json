@@ -1,10 +1,10 @@
 {
-  "briefHash": "e500e0eaa24750813809a5abbdb4cd4d5ce398f045e2ab1fab18f1c65001f2a0",
+  "briefHash": "504112ad4287ff71c9687c5165f9c19217a8df15bf4be3360715253a76edd4aa",
   "verdict": {
-    "briefHash": "e500e0eaa24750813809a5abbdb4cd4d5ce398f045e2ab1fab18f1c65001f2a0",
+    "briefHash": "504112ad4287ff71c9687c5165f9c19217a8df15bf4be3360715253a76edd4aa",
     "repo": "swcstudiospace/ultrathink",
     "pr": 505,
-    "headSha": "16d46fdea2d7b8f0c18f748b34af89d30a960df8",
+    "headSha": "7c18eaad898dbeb24480cf0d8f21d7cccbbb871f",
     "round": 1,
     "score": {
       "score": 3.5,
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "16d46fdea2d7b8f0c18f748b34af89d30a960df8",
+        "headSha": "7c18eaad898dbeb24480cf0d8f21d7cccbbb871f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/think/pipeline.ts"
         },
-        "title": "Per-node selector failure is converted into a fully-evidenced fill and thereby laundered into synthesis and the executed build plan. fillWave/fillNode call applySelectorFallback on FillRejectedError/S",
-        "body": "Per-node selector failure is converted into a fully-evidenced fill and thereby laundered into synthesis and the executed build plan. fillWave/fillNode call applySelectorFallback on FillRejectedError/SelectorFailedError after retries, delivering the deterministic highest-priority surviving branch (evidence-first) stamped selector-fallback with a non-null selectedBranch. computeShapeFlags in src/think/shape.ts only flags tot_evidence_missing when selectedBranch is null/undefined or branches are short of allocatedBranches, so the fallback pin passes shape auditing as complete evidence, while derived promptAccounting in src/think/double-uplift.ts counts selector-fallback as zero selections. No single component shows the integrity impact: the selector produced no verdict, yet every downstream audit signal reads the node as vetted and complete.\n\nChain: 1. Untrusted request/repo/predecessor text is parroted by a branch LLM into a node's evidence-lens branch conclusion; selector candidates are presented XML-escaped only, so semantic instructions remain readable to the selector LLM. 2. The same text instructs the per-node selector to emit an unusable/malformed reply; attemptSelection throws FillRejectedError through all retries (carried upward as SelectorFailedError with survivors). 3. fillWave's per-node selection loop (and fillNode/repairPass) catches the failure and calls applySelectorFallback, which deterministically picks the highest-priority surviving lens (evidence first) instead of degrading the node. 4. applyFill stamps totEvidence.selectedBranch {selectorMode: selector-fallback, reason: selector reply unusable...} with a non-null selectedBranch, so computeShapeFlags raises no tot_evidence_missing and derived accounting counts zero for fallback. 5. The attacker-preferred evidence conclusion flows into synthesis and the downstream build plan executed by the coding agent, indistinguishable in shape/accounting views from a selector-vetted pick.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent code signal: computeShapeFlags in src/think/shape.ts accepts any non-null selectedBranch regardless of selectorMode provenance, and promptAccounting's derived path in src/think/double-uplift.ts counts only per-node/wave-bundled modes (selector-fallback counts zero)\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Per-node selector failure is deterministically converted into a fully-evidenced fill that passes downstream auditing and flows, via predecessor propagation, into synthesis and the executed build plan.",
+        "body": "Per-node selector failure is deterministically converted into a fully-evidenced fill that passes downstream auditing and flows, via predecessor propagation, into synthesis and the executed build plan. fillNode, the multi-node fillWave path, and repairPass all call applySelectorFallback after selector retries instead of degrading the node; applyFill stamps a non-null selectedBranch with selectorMode selector-fallback. computeShapeFlags only flags tot_evidence_missing when selectedBranch is null/undefined or branches are short of allocatedBranches, regardless of selectorMode provenance, and derived accounting in double-uplift.ts/shape.ts counts selector-fallback as zero selections. No component therefore signals that the selector produced no verdict, even though the attacker-preferred evidence-lens branch was delivered by rule.\n\nChain: 1. Untrusted request/repo/predecessor text is parroted by a branch LLM into the evidence-lens branch conclusion for a node; it also contains instructions that make the per-node selector emit an unusable/malformed reply (selector candidates are only XML-escaped, so semantic instructions remain readable). 2. attemptSelection throws FillRejectedError through all retries, carried as SelectorFailedError with surviving branches; in fillWave any selector error after retries is caught and wrapped the same way. 3. fillNode/fillWave/repairPass call applySelectorFallback, which deterministically picks the highest-priority survivor (evidence first) rather than degrading the node. 4. applyFill stamps selectedBranch {selectorMode: selector-fallback} non-null, so computeShapeFlags in src/think/shape.ts raises no tot_evidence_missing and derived promptAccounting/derivedTopLevelCalls count zero for fallback/verdict-less nodes. 5. The conclusion becomes predecessor text for dependent nodes and reaches synthesis and the downstream build plan executed by the coding agent, indistinguishable in shape/accounting views from a selector-vetted pick.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: computeShapeFlags in src/think/shape.ts accepts any non-null selectedBranch regardless of selectorMode, and promptAccounting in src/think/double-uplift.ts plus derivedTopLevelCalls in src/think/shape.ts count selector-fallback selections as zero.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "16d46fdea2d7b8f0c18f748b34af89d30a960df8",
+        "headSha": "7c18eaad898dbeb24480cf0d8f21d7cccbbb871f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/think/shape.ts"
+          "path": "src/think/pipeline.ts"
         },
-        "title": "Malformed-reply retry/repair amplification is masked in every derived (non-measured) view, so provider spend can multiply several-fold while shape and accounting continue to attest the allocated ceili",
-        "body": "Malformed-reply retry/repair amplification is masked in every derived (non-measured) view, so provider spend can multiply several-fold while shape and accounting continue to attest the allocated ceiling. The new allocation raises the per-attempt sum to up to 48 branches (5-8 per node, previously 5 per node), attemptFill/attemptBranches re-execute the full allocated branch phase on every retry, selector failures re-present merged survivors, and repairPass re-runs degraded nodes. runThink now passes measured ctx.branchCalls to buildShapeBlock, but buildShapeBlock/computeShapeFlags and promptAccounting fall back to summed allocatedBranches (<=48) whenever measured totals are absent, and zero-count selector-fallback selections.\n\nChain: 1. Attacker-influenced text carried in branch contexts instructs a branch LLM to return malformed output, or instructs the selector to return an unusable reply. 2. FillRejectedError/SelectorFailedError/BranchPhaseError outcomes are retried at the fill layer; each retry re-executes attemptBranches for all allocated branches (48 summed ceiling per attempt), cross-attempt survivors are merged and re-presented, and degraded nodes are re-run again by repairPass. 3. Total branch calls reach roughly (initial attempts + repair) times the allocated sum, far above the 48 ceiling and above the old 5-per-node cost basis. 4. runThink's measured line passes ctx.branchCalls, but any consumer deriving from the record without measured totals (buildShapeBlock fallback in shape.ts, graph/plan views, double-uplift derived promptAccounting) falls back to summed allocatedBranches (<=48) and zero-counts selector-fallback selections, so branch_budget_exceeded does not fire and promptAccounting under-reports. 5. The victim repeatedly pays several-fold provider cost while operator-facing shape/accounting views continue to report in-budget spend, defeating the budget audit that should catch the amplification.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent code signal: buildShapeBlock/computeShapeFlags in src/think/shape.ts fall back to summed allocatedBranches when actualBranchCalls is undefined, and promptAccounting's derived path in src/think/double-uplift.ts derives branches from allocatedBranches and counts selector-fallback as zero selections\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Malformed-reply retry and repair amplification multiplies real provider spend while every derived (non-measured) accounting/shape view continues to attest the allocated ceiling. The new allocation sum",
+        "body": "Malformed-reply retry and repair amplification multiplies real provider spend while every derived (non-measured) accounting/shape view continues to attest the allocated ceiling. The new allocation sums to up to 48 branches per attempt; attemptBranches re-executes the full allocation on each fill retry, survivors are merged and re-presented to the selector, and repairPass re-runs degraded nodes. runThink passes measured ctx.branchCalls to buildShapeBlock, but buildShapeBlock/computeShapeFlags fall back to summed allocatedBranches when measured totals are absent, and promptAccounting's derived path derives branches from allocatedBranches. A record viewed or accounted without the measured line therefore reports in-budget spend.\n\nChain: 1. Attacker-influenced text carried in branch contexts instructs a branch LLM to return malformed output or instructs the selector to return an unusable reply. 2. FillRejectedError/SelectorFailedError/BranchPhaseError are retried at the fill layer; each retry re-executes attemptBranches for all allocated branches (up to 48 per attempt), merged survivors are re-presented, and degraded nodes are re-run by repairPass. 3. Total branch calls reach roughly (initial attempts + repair) times the allocated sum, several-fold above the 48 ceiling and the old 5-per-node basis. 4. Any consumer deriving from the persisted record without measured totals — buildShapeBlock/computeShapeFlags fallback to summed allocatedBranches (<=48), and promptAccounting(nodes) in src/think/double-uplift.ts deriving from allocatedBranches — does not fire branch_budget_exceeded and under-reports selections. 5. The victim repeatedly pays amplified provider cost while operator-facing shape/accounting views report in-budget spend, defeating the budget audit.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: buildShapeBlock/computeShapeFlags in src/think/shape.ts fall back to summed allocatedBranches when actualBranchCalls is undefined, and promptAccounting's derived path in src/think/double-uplift.ts derives branches from allocatedBranches when no measured totals are supplied.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,7 +67,7 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "16d46fdea2d7b8f0c18f748b34af89d30a960df8",
+        "headSha": "7c18eaad898dbeb24480cf0d8f21d7cccbbb871f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
@@ -75,8 +75,8 @@
           "path": "services/ultrathink/engine/graph-view.ts"
         },
         "title": "Stored totEvidence is trusted at view time with only clamping/whitelisting, completing a persistence chain from an attacker-influenced or forged plan record to a trusted evidence display. viewTotEvide",
-        "body": "Stored totEvidence is trusted at view time with only clamping/whitelisting, completing a persistence chain from an attacker-influenced or forged plan record to a trusted evidence display. viewTotEvidence in services/ultrathink/engine/graph-view.ts bounds counts, clamps selectedBranch.index into the displayed branches, and whitelists selectorMode (defaulting unknown modes to selector-fallback), but passes branch lens/conclusion and selector reason text through bound/flat/block into GraphViewNode.totEvidence. Combined with computeShapeFlags accepting any non-null selectedBranch as complete evidence regardless of provenance, a record whose verdict was never produced by a selector call renders as a valid, in-range, whitelisted selector verdict.\n\nChain: 1. Attacker-controlled branch conclusions (untrusted repo/request text parroted by branch LLMs, selector-fallback deliveries, or a tampered/shared session record) are persisted in node.totEvidence.branches/conclusion and selectedBranch.reason. 2. viewTotEvidence slices branches to allocatedBranches (max 8), clamps selectedBranch.index to branches.length, and maps any non-whitelisted selectorMode to selector-fallback, so a forged or fallback selectedBranch always renders as a valid in-range verdict. 3. bound/flat/block cap length but do not neutralise semantic content (instructions or misleading rationale) in lens, conclusion, or reason; the Mermaid labelText whitelist does not cover totEvidence fields. 4. computeShapeFlags accepts the non-null selectedBranch as complete evidence, so shape auditing does not flag the record. 5. Downstream consumers of GraphViewNode.totEvidence surface the clamped, whitelisted verdict to the operator/coding agent as recorded selector evidence, laundering unvetted text into a trusted display that can steer subsequent build actions across sessions.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent code signal: viewTotEvidence whitelists selectorMode with a selector-fallback default and clamps index to displayed branches, while computeShapeFlags in src/think/shape.ts accepts any non-null selectedBranch as complete evidence regardless of mode provenance\" is not driver-verifiable and does not lift the ceiling",
+        "body": "Stored totEvidence is trusted at view time with only clamping/whitelisting, completing a persistence chain from an attacker-influenced or forged plan record to a trusted evidence display. viewTotEvidence in services/ultrathink/engine/graph-view.ts bounds counts, clamps selectedBranch.index into the displayed branches, and whitelists selectorMode (defaulting unknown modes to selector-fallback), but passes branch lens/conclusion and selector reason text through bound/flat/block, which cap length without neutralising semantic content. Combined with computeShapeFlags accepting any non-null selectedBranch as complete evidence, a verdict never produced by a selector call renders as a valid, in-range, whitelisted selector verdict.\n\nChain: 1. Attacker-controlled branch conclusions (untrusted repo/request text parroted by branch LLMs, selector-fallback deliveries, or a tampered/shared session record) are persisted in node.totEvidence.branches/conclusion and selectedBranch.reason. 2. viewTotEvidence slices branches to allocatedBranches (max 8), clamps selectedBranch.index to branches.length, and maps any non-whitelisted selectorMode to selector-fallback, so a forged or fallback selectedBranch always renders as a valid in-range verdict. 3. bound/flat/block cap length but do not neutralise semantic instructions or misleading rationale in lens, conclusion, or reason; the Mermaid labelText whitelist does not cover totEvidence fields. 4. computeShapeFlags accepts the non-null selectedBranch as complete evidence, so shape auditing does not flag the record. 5. Downstream consumers of GraphViewNode.totEvidence surface the clamped, whitelisted verdict to the operator/coding agent as recorded selector evidence, laundering unvetted text into a trusted display that can steer subsequent build actions across sessions.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: viewTotEvidence whitelists selectorMode with a selector-fallback default and clamps index to displayed branches, while computeShapeFlags in src/think/shape.ts accepts any non-null selectedBranch as complete evidence regardless of mode provenance.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -223,8 +223,8 @@
         }
       ]
     },
-    "synthesisAt": 1797252048496,
-    "signature": "d616848929e4c84cc30cb43f16d62908dae5edb14737a30255bbf1c60d47e732"
+    "synthesisAt": 1797256977592,
+    "signature": "1a19af8c5cb292fcb9afe2e4cb09467297d1e6453df3d0ce8a8e85464bc565a7"
   },
   "panelScore": {
     "score": 3.5,
@@ -241,13 +241,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 4,
+    "openMajors": 3,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -270,22 +270,22 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
       "services/ultrathink/engine/graph-view.ts|security|Stored totEvidence is trusted at view time with only clamping/whitelisting, completing a persistence chain from an attac",
-      "src/think/pipeline.ts|security|Per-node selector failure is converted into a fully-evidenced fill and thereby laundered into synthesis and the executed",
-      "src/think/shape.ts|security|Malformed-reply retry/repair amplification is masked in every derived (non-measured) view, so provider spend can multipl"
+      "src/think/pipeline.ts|security|Malformed-reply retry and repair amplification multiplies real provider spend while every derived (non-measured) account",
+      "src/think/pipeline.ts|security|Per-node selector failure is deterministically converted into a fully-evidenced fill that passes downstream auditing and"
     ],
     "incumbentOnly": [
-      "src/think/double-uplift.ts|security|Cost-amplification masking: forcing malformed branch/selector replies multiplies real provider spend via retry and repai",
-      "src/think/pipeline.ts|correctness|In fillWave multi-node path, selector failures degrade node even when branches survive: catch does `if (root instanceof ",
-      "src/think/pipeline.ts|security|Cross-wave predecessor propagation defeats per-node selector isolation when combined with the deterministic fallback: pe",
-      "src/think/pipeline.ts|security|Selector-failure laundering into the executed plan: a node whose per-node selector reply stays unusable after retries is",
-      "src/think/pipeline.ts|security|Single-survivor-skip bypass: if attacker-influenced text causes every branch except the attacker-preferred one to fail p"
+      "src/claude/hook.test.ts|test-quality|The fill-abort expectation hardcodes 5 fill phases, the pre-shape TOT_BRANCHES value. The first node of graphJson(6) now",
+      "src/claude/hook.ts|correctness|Both hook sites overwrite runThink's measured promptAccounting (ctx.branchCalls/ctx.selectionCalls, retries and repair i",
+      "src/think/double-uplift.ts|correctness|Derived promptAccounting unconditionally adds one selection (selections += waveLevels.size + 1), so a clean per-node gra",
+      "src/think/double-uplift.ts|security|Cost amplification from the raised 5-8 branches-per-node allocation is chained with retry/repair re-execution and derive",
+      "src/think/pipeline.ts|security|Selector vetting can be bypassed deterministically and the bypass is laundered through every downstream audit and displa"
     ]
   },
   "perLens": [
@@ -326,7 +326,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-505-16d46fdea2d7",
+    "runId": "ci-swcstudiospace/ultrathink-505-7c18eaad898d",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

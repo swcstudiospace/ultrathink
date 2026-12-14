@@ -100,7 +100,7 @@ export function promptAccounting(
 			if (mode === "per-node") selections++;
 			else if (mode === "wave-bundled") waveLevels.add(`${depthOf(n)}`);
 		}
-		selections += waveLevels.size + 1;
+		selections += waveLevels.size;
 		return `1 graph + ${nodeCount} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
 	}
 	return `1 graph + ${nodeCount} node trees (${TOT_BRANCHES} branches + 1 selection each) + 2 uplifts = ${nodeCount * (TOT_BRANCHES + 1) + 3}`;

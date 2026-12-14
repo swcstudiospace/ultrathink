@@ -61,6 +61,26 @@ describe("promptAccounting", (): void => {
 			"1 graph + 5 node trees (5 branches + 1 selection each) + 2 uplifts = 33",
 		);
 	});
+
+	test("derived: per-node selections count once each, zero-selection modes count zero (F-23)", (): void => {
+		const evidence = (allocatedBranches: number, selectorMode: "per-node" | "selector-fallback" | "single-survivor-skip") => ({
+			allocatedBranches,
+			branches: [],
+			selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode },
+		});
+		const perNode = graph(2).nodes;
+		perNode[0]!.totEvidence = evidence(6, "per-node");
+		perNode[1]!.totEvidence = evidence(7, "per-node");
+		expect(promptAccounting(perNode)).toBe(
+			"1 graph + 2 node trees (13 branches + 2 selections) + 2 uplifts = 18",
+		);
+		const zero = graph(2).nodes;
+		zero[0]!.totEvidence = evidence(6, "selector-fallback");
+		zero[1]!.totEvidence = evidence(7, "single-survivor-skip");
+		expect(promptAccounting(zero)).toBe(
+			"1 graph + 2 node trees (13 branches + 0 selections) + 2 uplifts = 16",
+		);
+	});
 });
 
 describe("buildStageMetrics (AC-53)", (): void => {
