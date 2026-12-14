@@ -32,7 +32,7 @@
  * independent full-build DB and exits non-zero unless the verdict is
  * EQUIVALENT. `status-view` renders the chain status (see status-view.ts).
  */
-import { closeSync, constants, lstatSync, openSync, readFileSync, writeSync } from "node:fs";
+import { existsSync, closeSync, constants, lstatSync, openSync, readFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { resolve as resolvePath } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";

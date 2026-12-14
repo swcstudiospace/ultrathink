@@ -1955,7 +1955,8 @@ export async function applyGeneration(
 
 		const changedSet = opts.changedSet ?? deriveChangedSet(root, opts.baseSha, opts.headSha);
 		validateChangedSet(changedSet);
-		const generation = pointer.currentGeneration + 1;
+		const generation =
+			Math.max(pointer.currentGeneration, ...pointer.generations.map((e) => e.generation)) + 1;
 		const bundlePath = join(generationsDir(dir), bundleFileName(generation));
 		const repo = deps.repo ?? pointer.repo;
 		const resolvedCurrentBundle = generationBundlePath(dir, current);

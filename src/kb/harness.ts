@@ -35,6 +35,7 @@ import { join } from "node:path";
 import type { EmbedClient } from "./embed.ts";
 import {
 	generationBundlePath,
+	isLiveGenerationEntry,
 	type GenerationManifest,
 	type GenerationPointer,
 	readGenerationManifest,
@@ -182,8 +183,13 @@ export function inspectAccounting(dbPath: string): AccountingReport {
 		const chunks = one("SELECT COUNT(*) AS n FROM chunks");
 		const sumChunkCount = one("SELECT COALESCE(SUM(chunk_count), 0) AS n FROM kb_files");
 		const lexicalRows = one("SELECT COUNT(*) AS n FROM lexical");
-		if (files !== distinctChunkPaths)
-			problems.push(`kb_files rows ${files} != distinct chunk paths ${distinctChunkPaths}`);
+		const zeroChunkFiles = one(
+			"SELECT COUNT(*) AS n FROM kb_files WHERE COALESCE(chunk_count, 0) = 0",
+		);
+		if (files !== distinctChunkPaths + zeroChunkFiles)
+			problems.push(
+				`kb_files rows ${files} != distinct chunk paths ${distinctChunkPaths} + zero-chunk kb_files rows ${zeroChunkFiles}`,
+			);
 		if (sumChunkCount !== chunks)
 			problems.push(`sum(kb_files.chunk_count) ${sumChunkCount} != chunk rows ${chunks}`);
 		if (lexicalRows !== chunks)
@@ -437,15 +443,20 @@ export function checkPointerChain(dir: string): ChainReport {
 		if (manifests.has(entry.generation)) continue;
 		// Bundle file itself (not just pointer/manifest records) for live
 		// entries: existence, sha256, and meta provenance cross-checked.
-		if (entry.pruned !== true) {
+		if (isLiveGenerationEntry(entry)) {
 			const bundlePath = generationBundlePath(dir, entry);
 			if (bundlePath === null) {
 				problems.push(`gen ${entry.generation}: unsafe bundleFile ${entry.bundleFile}`);
 			} else if (!existsSync(bundlePath)) {
 				problems.push(`gen ${entry.generation}: bundle ${entry.bundleFile} is missing`);
 			} else {
-				const actual = createHash("sha256").update(readFileSync(bundlePath)).digest("hex");
-				if (actual !== entry.sha256)
+				let actual: string | null = null;
+				try {
+					actual = createHash("sha256").update(readFileSync(bundlePath)).digest("hex");
+				} catch {
+					problems.push(`gen ${entry.generation}: bundle ${entry.bundleFile} is unreadable`);
+				}
+				if (actual !== null && actual !== entry.sha256)
 					problems.push(`gen ${entry.generation}: bundle sha256 != pointer sha256`);
 				try {
 					const st = inspectStructure(bundlePath);

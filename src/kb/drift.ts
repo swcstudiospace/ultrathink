@@ -177,7 +177,19 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 		};
 	// Hash first: a missing manifest must still surface the bundle's actual
 	// sha so drift detection can report hash-mismatch, not missing-bundle.
-	const actual = sha256File(bundlePath);
+	let actual: string;
+	try {
+		actual = sha256File(bundlePath);
+	} catch (error) {
+		return {
+			ok: false,
+			generation: target,
+			bundleFile: entry.bundleFile,
+			expectedSha256: entry.sha256,
+			actualSha256: null,
+			detail: `bundle ${entry.bundleFile} is unreadable: ${error instanceof Error ? error.message : String(error)}`,
+		};
+	}
 	// Enforce ALL internal records, not just the pointer: the manifest must
 	// exist and agree on generation/headSha/dbSha256, and the pointer must be
 	// anchored at generation 0. Callers must gate consumption on this result.
@@ -370,7 +382,7 @@ export async function checkGenerationDrift(
 				});
 			if (
 				manifest !== null &&
-				(accounting.files !== manifest.counts.filesAfter ||
+				(accounting.distinctChunkPaths !== manifest.counts.filesAfter ||
 					accounting.chunks !== manifest.counts.chunksAfter)
 			)
 				signals.push({
@@ -378,7 +390,7 @@ export async function checkGenerationDrift(
 					generation,
 					detail:
 						`manifest counts ${manifest.counts.filesAfter} files / ${manifest.counts.chunksAfter} chunks ` +
-						`!= bundle accounting ${accounting.files} files / ${accounting.chunks} chunks`,
+						`!= bundle accounting ${accounting.distinctChunkPaths} files / ${accounting.chunks} chunks`,
 				});
 		} catch {
 			signals.push({
