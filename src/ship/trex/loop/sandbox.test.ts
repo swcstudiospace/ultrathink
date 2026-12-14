@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
-import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TrexSandboxConfig } from "./config.ts";
@@ -19,6 +19,13 @@ describe("trex sandbox bubblewrap containment", () => {
 		expect(args).toContain("--clearenv");
 		expect(args.slice(args.indexOf("--") + 1)).toEqual(["bun", "test"]);
 		expect(args.join(" ")).not.toContain("/home/");
+		expect(args).toContain("/tmp/scratch");
+		expect(args.join(" ")).not.toContain("--bind /tmp /tmp");
+		const dedicated = buildTrexSandboxArgs(["bun", "test"], { cwd: "/srv/checkout", env: { TMPDIR: "/host-tmp" }, tmpDirPath: "/host/scratch-1" });
+		const bindAt = dedicated.indexOf("/host/scratch-1");
+		expect(bindAt).toBeGreaterThan(-1);
+		expect(dedicated[bindAt + 1]).toBe("/tmp/scratch");
+		expect(dedicated).not.toContain("/host-tmp");
 	});
 });
 
@@ -30,11 +37,19 @@ const baseConfig: TrexSandboxConfig = {
 	commandAllowlist: ["bun"],
 };
 
+const createdDirs: string[] = [];
+function hostWorkDir(): { hostDir: string; insideDir: string } {
+	const hostDir = mkdtempSync(join(process.cwd(), ".trex-sandbox-"));
+	createdDirs.push(hostDir);
+	return { hostDir, insideDir: join("/work", hostDir.slice(process.cwd().length + 1)) };
+}
+afterEach(() => {
+	while (createdDirs.length > 0) rmSync(createdDirs.pop() as string, { recursive: true, force: true });
+});
 function scriptFile(code: string): string {
-	const dir = mkdtempSync(join(tmpdir(), "trex-sandbox-"));
-	const path = join(dir, "script.ts");
-	writeFileSync(path, code);
-	return path;
+	const { hostDir, insideDir } = hostWorkDir();
+	writeFileSync(join(hostDir, "script.ts"), code);
+	return join(insideDir, "script.ts");
 }
 
 const pathEnv = { PATH: process.env.PATH ?? "/usr/bin" };
@@ -132,12 +147,34 @@ describe("trex sandbox runner (real child processes)", () => {
 		expect(result.signal).toBe("SIGKILL");
 	});
 
+	test("F58: host /tmp files are invisible inside and sandbox /tmp writes do not persist on the host", async () => {
+		if (!HAS_BWRAP) return;
+		const canary = join(tmpdir(), "trex-host-canary-507");
+		const persist = join(tmpdir(), "trex-sandbox-persist-507");
+		rmSync(persist, { force: true });
+		writeFileSync(canary, "host-secret");
+		try {
+			const runner = createSandboxRunner(baseConfig, pathEnv);
+			const script = scriptFile(
+				`import { readFileSync, writeFileSync } from "node:fs"; try { readFileSync(${JSON.stringify(canary)}); console.log("LEAKED"); } catch { console.log("blocked"); } writeFileSync(${JSON.stringify(persist)}, "x");`,
+			);
+			const result = await runner(["bun", script], { cwd: process.cwd() });
+			expect(result.stdout).toContain("blocked");
+			expect(result.stdout).not.toContain("LEAKED");
+			expect(existsSync(persist)).toBe(false);
+		} finally {
+			rmSync(canary, { force: true });
+			rmSync(persist, { force: true });
+		}
+	});
+
 	test("timeout kills the whole process group, not just the direct child", async () => {
 		if (!HAS_BWRAP) return;
-		const dir = mkdtempSync(join(tmpdir(), "trex-sandbox-group-"));
-		const marker = join(dir, "grandchild-survived");
+		const { hostDir, insideDir } = hostWorkDir();
+		const marker = join(hostDir, "grandchild-survived");
+		const markerInside = join(insideDir, "grandchild-survived");
 		const grandchild = scriptFile(
-			`setTimeout(() => { require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x"); }, 600); setTimeout(() => {}, 30_000);`,
+			`setTimeout(() => { require("node:fs").writeFileSync(${JSON.stringify(markerInside)}, "x"); }, 600); setTimeout(() => {}, 30_000);`,
 		);
 		const parent = scriptFile(
 			`import { spawn } from "node:child_process"; spawn("bun", [${JSON.stringify(grandchild)}], { stdio: "ignore" }); setTimeout(() => {}, 30_000);`,

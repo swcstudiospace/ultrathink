@@ -340,6 +340,31 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		return finish("NOT_RUNNABLE", []);
 	}
 	const check = resolution.check;
+	const buildTracesFor = async (
+		errors: readonly TrexError[],
+		excerpt: string,
+		exitCode: number | null,
+	): Promise<TrexTrace[]> => {
+		const traces: TrexTrace[] = [];
+		for (const error of errors) {
+			let codeblock = "";
+			try {
+				codeblock = input.codeblocks ? await input.codeblocks(error) : "";
+			} catch {
+				codeblock = "";
+			}
+			traces.push({
+				errorId: error.id,
+				command: check.command.join(" "),
+				exitCode,
+				stderrExcerpt: excerpt,
+				codeblock,
+				line: error.line,
+				file: error.file,
+			});
+		}
+		return traces;
+	};
 
 	transition("RUNTIME_CHECK");
 	let result: SandboxedRunResult;
@@ -395,23 +420,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		const seenBefore = new Set(errorsById.keys());
 
 		transition("TRACE", "literal sandbox output quoted beside the offending codeblock");
-		const traces: TrexTrace[] = [];
-		for (const error of current.errors) {
-			let codeblock = "";
-			try {
-				codeblock = input.codeblocks ? await input.codeblocks(error) : "";
-			} catch {
-				codeblock = "";
-			}
-			traces.push({
-				errorId: error.id,
-				command: check.command.join(" "),
-				exitCode: current.result.exitCode,
-				stderrExcerpt: current.excerpt,
-				codeblock,
-				line: error.line,
-			});
-		}
+		const traces = await buildTracesFor(current.errors, current.excerpt, current.result.exitCode);
 
 		transition("COMMENT", "comment payload built (posting is the host's seam)");
 		comment = {
@@ -454,6 +463,13 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		fixerResults.push(fixerResult);
 		if (!fixerResult.patched) {
 			transition("UNRESOLVED", `fixer applied no patch: ${fixerResult.summary}`);
+			return finish("UNRESOLVED", current.errors);
+		}
+		const testEdit = fixerResult.changedFiles?.find((path) =>
+			/(^|\/)(tests?|__tests__)(\/|$)|\.(test|spec)\.[^/]+$/.test(path),
+		);
+		if (testEdit !== undefined) {
+			transition("UNRESOLVED", `fixer reported editing a test file (${testEdit}); refusing to trust the patched result`);
 			return finish("UNRESOLVED", current.errors);
 		}
 
@@ -508,10 +524,28 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				"RECURRED",
 				`all ${recheck.errors.length} error(s) recurred with identical stable IDs after a fixer attempt; short-circuiting instead of burning further rounds`,
 			);
+			for (const error of recheck.errors) errorsById.set(error.id, error);
+			comment = {
+				body: buildTrexCommentBody({
+					repo: input.repo,
+					prNumber: input.prNumber,
+					outcome: "RECURRED",
+					traces: await buildTracesFor(recheck.errors, recheck.excerpt, recheck.result.exitCode),
+				}),
+			};
 			return finish("RECURRED", recheck.errors);
 		}
 		if (roundsConsumed >= roundBudget) {
 			transition("UNRESOLVED", "shared round budget exhausted with errors still open");
+			for (const error of recheck.errors) errorsById.set(error.id, error);
+			comment = {
+				body: buildTrexCommentBody({
+					repo: input.repo,
+					prNumber: input.prNumber,
+					outcome: "UNRESOLVED",
+					traces: await buildTracesFor(recheck.errors, recheck.excerpt, recheck.result.exitCode),
+				}),
+			};
 			return finish("UNRESOLVED", recheck.errors);
 		}
 		current = recheck;

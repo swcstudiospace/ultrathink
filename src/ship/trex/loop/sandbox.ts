@@ -32,9 +32,9 @@
  *    grandchildren do not survive the runner.
  */
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
 
 export interface SandboxedRunResult {
@@ -93,42 +93,50 @@ function readRssKb(pid: number): number | undefined {
 	}
 }
 
-/** Host-side descendants of rootPid via /proc ppid chain. Per-pid errors are
- * skipped individually (a process exiting mid-scan must not abort enumeration). */
+/** Host-side descendants of rootPid, enumerated only along the descendant
+ * tree via /proc/<pid>/task/*/children (no full-/proc scan). Per-pid
+ * errors are skipped individually (a process exiting mid-enumeration
+ * must not abort it). */
 export function descendantPids(rootPid: number): number[] {
-	const byParent = new Map<number, number[]>();
-	let names: string[] = [];
-	try { names = readdirSync("/proc"); } catch { return []; }
-	for (const name of names) {
-		const m = /^(\d+)$/.exec(name);
-		if (!m) continue;
-		try {
-			const stat = readFileSync(`/proc/${m[1]}/stat`, "utf8");
-			const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
-			if (!Number.isFinite(ppid)) continue;
-			byParent.set(ppid, [...(byParent.get(ppid) ?? []), Number(m[1])]);
-		} catch { continue; }
-	}
 	const out: number[] = [];
-	const queue = [...(byParent.get(rootPid) ?? [])];
-	while (queue.length) {
+	const seen = new Set<number>([rootPid]);
+	const queue: number[] = [rootPid];
+	while (queue.length > 0) {
 		const pid = queue.shift() as number;
-		out.push(pid);
-		queue.push(...(byParent.get(pid) ?? []));
+		let tids: string[] = [];
+		try { tids = readdirSync(`/proc/${pid}/task`); } catch { continue; }
+		for (const tid of tids) {
+			let text = "";
+			try { text = readFileSync(`/proc/${pid}/task/${tid}/children`, "utf8"); } catch { continue; }
+			for (const token of text.split(/\s+/)) {
+				const childPid = Number(token);
+				if (!Number.isInteger(childPid) || childPid <= 0 || seen.has(childPid)) continue;
+				seen.add(childPid);
+				out.push(childPid);
+				queue.push(childPid);
+			}
+		}
 	}
 	return out;
 }
 
+/** In-sandbox scratch path backed by a dedicated empty host directory. */
+export const TREX_SANDBOX_TMP = "/tmp/scratch";
+
 /** Bubblewrap argv containing PR code (mirrors services/review-app/sandbox.ts):
  * no network, pid/ipc/uts/user namespaces, cleared env, host fs invisible
- * except /usr, the interpreter dir, the host tmpdir (scratch/scripts), and
- * the run cwd bound writable at /work so required artifacts can be produced. */
+ * except /usr, the interpreter dir, a dedicated empty scratch directory
+ * (opts.tmpDirPath, created per run by the runner) bound at
+ * TREX_SANDBOX_TMP, and the run cwd bound writable at /work so required
+ * artifacts can be produced. The host tmpdir as a whole is never bound:
+ * other host /tmp files are invisible and nothing written inside the
+ * sandbox persists on the host after the run. */
 export function buildTrexSandboxArgs(
 	command: readonly string[],
 	opts: { cwd: string; env: Record<string, string>; bunDir?: string; tmpDirPath?: string },
 ): string[] {
 	const bunDir = opts.bunDir ?? dirname(process.execPath);
-	const tmpDirPath = opts.tmpDirPath ?? "/tmp";
+	const tmpDirPath = opts.tmpDirPath ?? "/tmp/trex-scratch";
 	const args = [
 		"--die-with-parent", "--unshare-net", "--unshare-pid", "--unshare-ipc",
 		"--unshare-uts", "--unshare-user-try", "--disable-userns",
@@ -138,7 +146,8 @@ export function buildTrexSandboxArgs(
 		"--setenv", "PATH", `${bunDir}:/usr/bin:/bin`,
 		"--proc", "/proc", "--dev", "/dev",
 		"--tmpfs", "/tmp",
-		"--bind", tmpDirPath, tmpDirPath,
+		"--dir", TREX_SANDBOX_TMP,
+		"--bind", tmpDirPath, TREX_SANDBOX_TMP,
 		"--dir", "/tmp/home",
 		"--ro-bind", "/usr", "/usr",
 		"--symlink", "usr/bin", "/bin",
@@ -150,7 +159,7 @@ export function buildTrexSandboxArgs(
 	];
 	for (const [name, value] of Object.entries(opts.env)) {
 		if (name === "PATH" || name === "HOME") continue;
-		args.push("--setenv", name, name === "TMPDIR" ? tmpDirPath : value);
+		args.push("--setenv", name, name === "TMPDIR" ? TREX_SANDBOX_TMP : value);
 	}
 	args.push("--", ...command);
 	return args;
@@ -184,10 +193,16 @@ export function createSandboxRunner(
 		// HOME/PATH are pinned inside bubblewrap (buildTrexSandboxArgs); the
 		// host home is never bound in, so credential files there don't exist.
 		const cap = config.maxOutputBytes;
+		// Dedicated empty scratch per run (never the host tmpdir); removed
+		// when the run settles so sandbox writes cannot persist on the host.
+		const scratchDir = mkdtempSync(join(tmpdir(), "trex-scratch-"));
+		const removeScratch = (): void => {
+			try { rmSync(scratchDir, { recursive: true, force: true }); } catch {}
+		};
 		return await new Promise<SandboxedRunResult>((resolve, reject) => {
 			const child = spawn(
 				"bwrap",
-				buildTrexSandboxArgs(command, { cwd: options.cwd, env, bunDir: dirname(process.execPath), tmpDirPath: tmpdir() }),
+				buildTrexSandboxArgs(command, { cwd: options.cwd, env, bunDir: dirname(process.execPath), tmpDirPath: scratchDir }),
 				{ cwd: options.cwd, env: {}, stdio: ["ignore", "pipe", "pipe"], detached: true },
 			);
 			let stdout = "";
@@ -226,6 +241,7 @@ export function createSandboxRunner(
 			const finish = (exitCode: number | null, signal: string | null = null) => {
 				if (settled) return;
 				settled = true;
+				removeScratch();
 				if (grace !== undefined) clearTimeout(grace);
 				clearTimeout(timer);
 				clearInterval(poll);
@@ -264,7 +280,7 @@ export function createSandboxRunner(
 					memoryExceeded = true;
 					killGroup();
 				}
-			}, 25);
+			}, 250);
 			const onData = (isStdout: boolean, chunk: Buffer): void => {
 				bytesSeen += chunk.length;
 				const current = isStdout ? stdout : stderr;
@@ -286,6 +302,7 @@ export function createSandboxRunner(
 					// bubblewrap missing: fail closed, never fall back to a
 					// bare host-uid spawn of PR code.
 					settled = true;
+					removeScratch();
 					clearTimeout(timer);
 					clearInterval(poll);
 					reject(new SandboxRefusal("bubblewrap unavailable; refusing unsandboxed run (fail-closed)"));

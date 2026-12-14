@@ -59,6 +59,11 @@ describe("trex loop config (fail-closed, boot-config discipline)", () => {
 		expect(() => resolveTrexLoopConfig(bad2)).toThrow(/bare allowlisted/);
 	});
 
+	test("F60: envGapPatterns legacy key is accepted but ignored and not exposed", () => {
+		const config = resolveTrexLoopConfig({ ...(fixture as object), envGapPatterns: ["cannot find module"] });
+		expect((config as unknown as Record<string, unknown>).envGapPatterns).toBeUndefined();
+	});
+
 	test("unknown repo resolves NOT_RUNNABLE, never a guessed command", () => {
 		const config = resolveTrexLoopConfig(fixture);
 		const resolution = resolveRuntimeCheck(config, "acme/never-configured");

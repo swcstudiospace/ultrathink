@@ -43,8 +43,6 @@ export interface TrexLoopConfig {
 	mode: TrexLoopMode;
 	/** Fixer rounds the loop may consume. Shares the driver's review-round budget: see loop.ts header. */
 	maxFixerRounds: number;
-	/** Output substrings (case-insensitive) that classify a failed run as an environment gap, never an error. */
-	envGapPatterns: readonly string[];
 	sandbox: TrexSandboxConfig;
 	repos: Readonly<Record<string, TrexRepoCheck>>;
 }
@@ -120,9 +118,18 @@ function positiveNumber(v: unknown, at: string): number {
 export function resolveTrexLoopConfig(raw: unknown): TrexLoopConfig {
 	if (!isRecord(raw))
 		throw new TrexLoopConfigError("(root)", "trex loop config must be a JSON object");
+	// Legacy `envGapPatterns` is accepted for config compatibility but
+	// deliberately ignored and not exposed: sandbox stdout/stderr is
+	// PR-controlled, so output substrings must never classify a run as
+	// an environment gap (only spawn failure does; see loop.ts classify).
+	const rootKeys: Record<string, unknown> = { ...raw };
+	if ("envGapPatterns" in rootKeys) {
+		stringList(rootKeys.envGapPatterns, "envGapPatterns", true);
+		delete rootKeys.envGapPatterns;
+	}
 	exactKeys(
-		raw,
-		["configVersion", "mode", "maxFixerRounds", "envGapPatterns", "sandbox", "repos"],
+		rootKeys,
+		["configVersion", "mode", "maxFixerRounds", "sandbox", "repos"],
 		"(root)",
 	);
 	if (typeof raw.configVersion !== "string" || raw.configVersion.trim() === "") {
@@ -138,8 +145,6 @@ export function resolveTrexLoopConfig(raw: unknown): TrexLoopConfig {
 	) {
 		throw new TrexLoopConfigError("maxFixerRounds", "must be a non-negative integer");
 	}
-	const envGapPatterns = stringList(raw.envGapPatterns, "envGapPatterns", false);
-
 	if (!isRecord(raw.sandbox)) throw new TrexLoopConfigError("sandbox", "must be an object");
 	exactKeys(
 		raw.sandbox,
@@ -200,7 +205,6 @@ export function resolveTrexLoopConfig(raw: unknown): TrexLoopConfig {
 		configVersion: raw.configVersion,
 		mode: raw.mode,
 		maxFixerRounds: raw.maxFixerRounds,
-		envGapPatterns,
 		sandbox,
 		repos,
 	};

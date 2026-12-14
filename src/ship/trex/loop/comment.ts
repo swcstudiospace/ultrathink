@@ -30,6 +30,8 @@ export interface TrexTrace {
 	codeblock: string;
 	/** The literal output line the error was extracted from. */
 	line: string;
+	/** Source file the error points at (regex-constrained by extraction); "" when unknown. */
+	file?: string;
 }
 
 /** Supplies the offending codeblock for an error's file; injected so the loop stays IO-free. */
