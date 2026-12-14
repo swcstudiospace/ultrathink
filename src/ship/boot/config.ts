@@ -16,6 +16,7 @@ import {
 	openSync,
 	readSync,
 	realpathSync,
+	statSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -118,14 +119,14 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
 /**
  * Reads a snapshot file with containment re-checked on the opened file:
  * re-resolves immediately before open, opens with O_NOFOLLOW (a swapped-in
- * final symlink fails closed), verifies the opened fd's real path is still
- * inside the base (an intermediate symlink swapped in after resolve resolves
- * outside the base and is rejected; if the fd path cannot be verified, e.g.
- * /proc is unavailable, fail closed), enforces MAX_SNAPSHOT_BYTES from
- * the fd's stat before reading any bytes, and reads at most
- * MAX_SNAPSHOT_BYTES+1 bytes from the fd (F-22) so a file grown between
- * the stat and the read is rejected without unbounded allocation. Reading via the fd means a later
- * swap cannot redirect the bytes actually read.
+ * final symlink fails closed), verifies the opened fd is the resolved file
+ * (its /proc/self/fd real path must equal the resolved path where /proc
+ * exists; on hosts without /proc - macOS, Windows - the fd's dev/ino is
+ * compared against the resolved path instead, F-22), enforces
+ * MAX_SNAPSHOT_BYTES from the fd's stat before reading any bytes, and reads
+ * at most MAX_SNAPSHOT_BYTES+1 bytes from the fd so a file grown between
+ * the stat and the read is rejected without unbounded allocation. Reading
+ * via the fd means a later swap cannot redirect the bytes actually read.
  */
 export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string): string {
 	const base = realpathOrResolve(resolve(baseDir ?? DEFAULT_SNAPSHOT_BASE_DIR));
@@ -133,10 +134,12 @@ export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string
 	let fd: number;
 	try {
 		fd = openSync(resolved, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-	} catch (error) {
+	} catch {
+		// F-23: never embed the raw OS error - its message carries the
+		// (possibly attacker-controlled) path verbatim.
 		throw new BootConfigError(
 			"tools.substrate.snapshotPath",
-			`must be a readable regular file inside the allowed snapshot directory (${error instanceof Error ? error.message : String(error)})`,
+			"must be a readable regular file inside the allowed snapshot directory",
 		);
 	}
 	try {
@@ -151,23 +154,46 @@ export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string
 				"tools.substrate.snapshotPath",
 				`exceeds the ${MAX_SNAPSHOT_BYTES}-byte snapshot size limit`,
 			);
-		let openedReal: string;
+		// F-22/F-26: the opened fd must be the resolved file itself, not
+		// merely some file inside the base - an intermediate directory
+		// swapped in after resolve to a different in-base file is rejected.
+		// Where /proc is unavailable (macOS, Windows), fall back to a
+		// dev/ino identity check against the resolved path.
+		let openedReal: string | null = null;
 		try {
 			openedReal = realpathSync(`/proc/self/fd/${fd}`);
 		} catch {
-			// Fail closed: without a verifiable fd path, an intermediate
-			// symlink swapped in after resolve cannot be detected.
-			throw new BootConfigError(
-				"tools.substrate.snapshotPath",
-				"must resolve inside the allowed snapshot directory (opened file could not be verified; fail-closed)",
-			);
+			openedReal = null;
 		}
-		const rel = relative(base, openedReal);
-		if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
-			throw new BootConfigError(
-				"tools.substrate.snapshotPath",
-				"must resolve inside the allowed snapshot directory",
-			);
+		if (openedReal !== null) {
+			const rel = relative(base, openedReal);
+			if (
+				openedReal !== resolved ||
+				rel === "" ||
+				rel === ".." ||
+				rel.startsWith(`..${sep}`) ||
+				isAbsolute(rel)
+			)
+				throw new BootConfigError(
+					"tools.substrate.snapshotPath",
+					"must resolve inside the allowed snapshot directory",
+				);
+		} else {
+			let pathStat: ReturnType<typeof statSync>;
+			try {
+				pathStat = statSync(resolved);
+			} catch {
+				throw new BootConfigError(
+					"tools.substrate.snapshotPath",
+					"must resolve inside the allowed snapshot directory (opened file could not be verified; fail-closed)",
+				);
+			}
+			if (pathStat.dev !== stat.dev || pathStat.ino !== stat.ino)
+				throw new BootConfigError(
+					"tools.substrate.snapshotPath",
+					"must resolve inside the allowed snapshot directory",
+				);
+		}
 		// F-22: bounded read - at most MAX+1 bytes, so growth after the
 		// fstat above cannot force an unbounded allocation before rejection.
 		const buf = Buffer.alloc(MAX_SNAPSHOT_BYTES + 1);
@@ -224,9 +250,13 @@ export interface BootConfig {
 export class BootConfigError extends Error {
 	readonly key: string;
 	constructor(key: string, detail: string) {
-		super(`boot config invalid at ${key}: ${detail}`);
+		// F-24/F-25/F-31: sanitize BOTH key and detail centrally, so no call
+		// site can embed a raw transport/path/parse-error value with
+		// newlines or markup into the single-line error text.
+		const safeKey = sanitizeErrorKey(key);
+		super(`boot config invalid at ${safeKey}: ${sanitizeErrorKey(detail)}`);
 		this.name = "BootConfigError";
-		this.key = key;
+		this.key = safeKey;
 	}
 }
 
@@ -380,11 +410,9 @@ export function parseBootConfig(text: string, options?: ResolveBootConfigOptions
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);
-	} catch (error) {
-		throw new BootConfigError(
-			"(root)",
-			`invalid JSON: ${error instanceof Error ? error.message : String(error)}`,
-		);
+	} catch {
+		// F-25: never embed the raw parse error - it can echo attacker input.
+		throw new BootConfigError("(root)", "invalid JSON (parse failed; fail-closed)");
 	}
 	return resolveBootConfig(parsed, options);
 }
