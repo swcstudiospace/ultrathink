@@ -400,32 +400,32 @@ async function runProbes(
 	const snapA = snapshotSafeRegularFile(dbPathA);
 	let snapB: string | undefined;
 	try {
-	snapB = snapshotSafeRegularFile(dbPathB);
-	for (const probe of probes) {
-		const embedded = await embed.embedBatch([probe.queryText]);
-		const vector = embedded.vectors[0];
-		if (vector === undefined) throw new Error(`probe ${probe.id}: embedder returned no vector`);
-		// F-103: re-gate at probe time; a DB swapped after the structural
-		// check (TOCTOU) must not be opened by queryUnifiedIndex unchecked.
-		assertSafeSqliteDbFile(snapA);
-		assertSafeSqliteDbFile(snapB);
-		const rankedA = queryUnifiedIndex(snapA, vector, probe.topK).paths.map((hit) => hit.path);
-		const rankedB = queryUnifiedIndex(snapB, vector, probe.topK).paths.map((hit) => hit.path);
-		const setB = new Set(rankedB);
-		const shared = rankedA.filter((path) => setB.has(path)).length;
-		const denom = Math.max(rankedA.length, rankedB.length);
-		out.push({
-			id: probe.id,
-			topK: probe.topK,
-			rankedA,
-			rankedB,
-			overlap: denom === 0 ? 1 : shared / denom,
-			top1A: rankedA[0] ?? null,
-			top1B: rankedB[0] ?? null,
-			top1Equal: (rankedA[0] ?? null) === (rankedB[0] ?? null),
-		});
-	}
-	return out;
+		snapB = snapshotSafeRegularFile(dbPathB);
+		for (const probe of probes) {
+			const embedded = await embed.embedBatch([probe.queryText]);
+			const vector = embedded.vectors[0];
+			if (vector === undefined) throw new Error(`probe ${probe.id}: embedder returned no vector`);
+			// F-103: re-gate at probe time; a DB swapped after the structural
+			// check (TOCTOU) must not be opened by queryUnifiedIndex unchecked.
+			assertSafeSqliteDbFile(snapA);
+			assertSafeSqliteDbFile(snapB);
+			const rankedA = queryUnifiedIndex(snapA, vector, probe.topK).paths.map((hit) => hit.path);
+			const rankedB = queryUnifiedIndex(snapB, vector, probe.topK).paths.map((hit) => hit.path);
+			const setB = new Set(rankedB);
+			const shared = rankedA.filter((path) => setB.has(path)).length;
+			const denom = Math.max(rankedA.length, rankedB.length);
+			out.push({
+				id: probe.id,
+				topK: probe.topK,
+				rankedA,
+				rankedB,
+				overlap: denom === 0 ? 1 : shared / denom,
+				top1A: rankedA[0] ?? null,
+				top1B: rankedB[0] ?? null,
+				top1Equal: (rankedA[0] ?? null) === (rankedB[0] ?? null),
+			});
+		}
+		return out;
 	} finally {
 		removeSafeSnapshot(snapA);
 		if (snapB !== undefined) removeSafeSnapshot(snapB);

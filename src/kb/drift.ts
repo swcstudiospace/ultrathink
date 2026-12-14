@@ -105,7 +105,9 @@ function writeJsonAtomic(path: string, value: unknown): void {
 		if (!existsSync(`/proc/self/fd/${walked}`)) {
 			closeSync(walked);
 		} else {
-			for (const part of dirname(absPath).split("/").filter((p) => p !== "")) {
+			for (const part of dirname(absPath)
+				.split("/")
+				.filter((p) => p !== "")) {
 				const next = openSync(join(`/proc/self/fd/${walked}`, part), dirFlags);
 				closeSync(walked);
 				walked = next;
@@ -563,68 +565,68 @@ export async function checkGenerationDrift(
 		assertSafeSqliteDbFile(bundlePath);
 		const snapshotPath = snapshotSafeRegularFile(bundlePath);
 		try {
-		const rankOnce = async (probe: KbProbe): Promise<string[]> => {
-			const embedded = await opts.embed!.embedBatch([probe.queryText]);
-			const vector = embedded.vectors[0];
-			if (vector === undefined) throw new Error(`probe ${probe.id}: embedder returned no vector`);
-			assertSafeSqliteDbFile(snapshotPath);
-			return queryUnifiedIndex(snapshotPath, vector, probe.topK).paths.map((hit) => hit.path);
-		};
-		const comparisons: { id: string; top1: string | null; ranked: string[] }[] = [];
-		for (const probe of probes) {
-			const rankedA = await rankOnce(probe);
-			const rankedB = await rankOnce(probe);
-			comparisons.push({ id: probe.id, top1: rankedA[0] ?? null, ranked: rankedA });
-			if ((rankedA[0] ?? null) !== (rankedB[0] ?? null))
-				signals.push({
-					kind: "probe-top1-changed",
-					generation,
-					detail:
-						`probe ${probe.id}: top-1 is nondeterministic across two independent rankings ` +
-						`(${rankedA[0] ?? "<none>"} vs ${rankedB[0] ?? "<none>"})`,
-				});
-		}
-		const filed = readFiledProbeResults(dir);
-		const previous = filed[String(manifest.parentGeneration)];
-		if (previous !== undefined) {
-			const changedPaths = new Set(
-				manifest.changedSet.flatMap((change) =>
-					change.oldPath !== undefined ? [change.path, change.oldPath] : [change.path],
-				),
-			);
-			for (const comparison of comparisons) {
-				const probe = probes.find((p) => p.id === comparison.id);
-				const before = previous[comparison.id];
-				if (probe === undefined || before === undefined) continue;
-				if (probe.filePaths.some((path) => changedPaths.has(path))) continue;
-				if (before.top1 !== comparison.top1)
+			const rankOnce = async (probe: KbProbe): Promise<string[]> => {
+				const embedded = await opts.embed!.embedBatch([probe.queryText]);
+				const vector = embedded.vectors[0];
+				if (vector === undefined) throw new Error(`probe ${probe.id}: embedder returned no vector`);
+				assertSafeSqliteDbFile(snapshotPath);
+				return queryUnifiedIndex(snapshotPath, vector, probe.topK).paths.map((hit) => hit.path);
+			};
+			const comparisons: { id: string; top1: string | null; ranked: string[] }[] = [];
+			for (const probe of probes) {
+				const rankedA = await rankOnce(probe);
+				const rankedB = await rankOnce(probe);
+				comparisons.push({ id: probe.id, top1: rankedA[0] ?? null, ranked: rankedA });
+				if ((rankedA[0] ?? null) !== (rankedB[0] ?? null))
 					signals.push({
 						kind: "probe-top1-changed",
 						generation,
 						detail:
-							`probe ${comparison.id}: top-1 changed ${before.top1 ?? "<none>"} -> ` +
-							`${comparison.top1 ?? "<none>"} although none of its files changed in generation ${generation}`,
+							`probe ${probe.id}: top-1 is nondeterministic across two independent rankings ` +
+							`(${rankedA[0] ?? "<none>"} vs ${rankedB[0] ?? "<none>"})`,
 					});
 			}
-		}
-		// First filing for a generation is its baseline: never overwrite it on
-		// a re-run, or tampered results would become the new baseline. Only a
-		// bundle whose pointer, manifest dbSha256/headSha, and hash/accounting
-		// signals all agree may become that baseline.
-		// F-100/F-101: filing is the trusted-baseline act, so require EVERY
-		// signal absent (probe-top1/nondeterminism included) plus a valid
-		// pointer chain - not merely hash/counts agreement. Residual: all
-		// gates are internal-consistency only; no external trust anchor binds
-		// the baseline against a whole-directory writer (see verifyBundle).
-		const canFile =
-			bundle.ok &&
-			entry !== undefined &&
-			manifest.dbSha256 === entry.sha256 &&
-			manifest.headSha === entry.headSha &&
-			signals.length === 0 &&
-			checkPointerChain(dir).ok;
-		if (canFile && filed[String(generation)] === undefined)
-			fileProbeResults(dir, generation, comparisons);
+			const filed = readFiledProbeResults(dir);
+			const previous = filed[String(manifest.parentGeneration)];
+			if (previous !== undefined) {
+				const changedPaths = new Set(
+					manifest.changedSet.flatMap((change) =>
+						change.oldPath !== undefined ? [change.path, change.oldPath] : [change.path],
+					),
+				);
+				for (const comparison of comparisons) {
+					const probe = probes.find((p) => p.id === comparison.id);
+					const before = previous[comparison.id];
+					if (probe === undefined || before === undefined) continue;
+					if (probe.filePaths.some((path) => changedPaths.has(path))) continue;
+					if (before.top1 !== comparison.top1)
+						signals.push({
+							kind: "probe-top1-changed",
+							generation,
+							detail:
+								`probe ${comparison.id}: top-1 changed ${before.top1 ?? "<none>"} -> ` +
+								`${comparison.top1 ?? "<none>"} although none of its files changed in generation ${generation}`,
+						});
+				}
+			}
+			// First filing for a generation is its baseline: never overwrite it on
+			// a re-run, or tampered results would become the new baseline. Only a
+			// bundle whose pointer, manifest dbSha256/headSha, and hash/accounting
+			// signals all agree may become that baseline.
+			// F-100/F-101: filing is the trusted-baseline act, so require EVERY
+			// signal absent (probe-top1/nondeterminism included) plus a valid
+			// pointer chain - not merely hash/counts agreement. Residual: all
+			// gates are internal-consistency only; no external trust anchor binds
+			// the baseline against a whole-directory writer (see verifyBundle).
+			const canFile =
+				bundle.ok &&
+				entry !== undefined &&
+				manifest.dbSha256 === entry.sha256 &&
+				manifest.headSha === entry.headSha &&
+				signals.length === 0 &&
+				checkPointerChain(dir).ok;
+			if (canFile && filed[String(generation)] === undefined)
+				fileProbeResults(dir, generation, comparisons);
 		} finally {
 			removeSafeSnapshot(snapshotPath);
 		}
