@@ -93,15 +93,15 @@ export const TAG_REGISTRY: readonly RegistryEntry[] = [
 		true,
 		"A surface's combined risk treatment; root only for spec-wide risk.",
 	),
-	e("SECURITY_REVIEW", "risk", false, "Security review scope."),
-	e("HARDENING", "risk", false, "Hardening scope for a surface."),
+	e("SECURITY_REVIEW", "risk", true, "Security review scope; root only for spec-wide risk."),
+	e("HARDENING", "risk", true, "Hardening scope; root only for spec-wide risk."),
 	e(
 		"GRACEFUL_DEGRADATION",
 		"risk",
 		true,
 		"Failure behaviour; nests under the surface at risk, root only for spec-wide risk.",
 	),
-	e("SECRETS", "risk", false, "Credential handling; env var names / paths only, never values."),
+	e("SECRETS", "risk", true, "Credential handling; env var names / paths only, never values; root only for spec-wide risk."),
 	e("KNOWN_INGESTION_DEFECTS", "risk", false, "Risk content named by its domain (union example)."),
 	e("HARD_GATES", "decision", true, "Spec-wide gates governing the whole spec."),
 	// Decisions (§3.6).

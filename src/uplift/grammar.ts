@@ -193,7 +193,14 @@ function pathOf(node: SpecNode | null): string {
 // Attribute values are REQUIRED (real XML rejects bare attributes). Namespaced names are
 // accepted only when the prefix is bound (see parseSpec, F-28).
 const TAG_AT_RE =
-	/^<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/;
+	/^<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/y;
+const ENTITY_AT_RE = /&(#x[0-9A-Fa-f]+|#[0-9]+|[A-Za-z_][\w.-]*);/y;
+
+/** A real-XML qualified name: at most one colon, each part an NCName-shaped token (F-57). */
+function isValidQName(name: string): boolean {
+	const parts = name.split(":");
+	return parts.length <= 2 && parts.every((p) => /^[A-Za-z_][\w.-]*$/.test(p));
+}
 
 /** Valid XML 1.0 character range (F-39): rejects NUL, controls, surrogates, FFFE/FFFF. */
 function isValidXmlCode(code: number): boolean {
@@ -285,36 +292,41 @@ function declarationEnd(xml: string, start: number): number {
  */
 function cleanTextSlice(slice: string): string {
 	let out = "";
-	let pending = "";
-	const flush = (): void => {
-		out += decodeEntities(pending);
-		pending = "";
+	let pendingStart = 0;
+	const flush = (upto: number): void => {
+		if (upto > pendingStart) out += decodeEntities(slice.slice(pendingStart, upto));
 	};
 	let i = 0;
 	while (i < slice.length) {
 		if (slice.startsWith("<!--", i)) {
+			flush(i);
 			const endComments = slice.indexOf("-->", i + 4);
 			i = endComments === -1 ? slice.length : endComments + 3;
+			pendingStart = i;
 		} else if (slice.startsWith("<![CDATA[", i)) {
-			flush();
+			flush(i);
 			const endCdata = slice.indexOf("]]>", i + 9);
 			out +=
 				endCdata === -1
 					? slice.slice(i + 9)
 					: slice.slice(i + 9, endCdata);
 			i = endCdata === -1 ? slice.length : endCdata + 3;
+			pendingStart = i;
 		} else if (slice.startsWith("<?", i)) {
+			flush(i);
 			const endPi = slice.indexOf("?>", i + 2);
 			i = endPi === -1 ? slice.length : endPi + 2;
+			pendingStart = i;
 		} else if (slice.startsWith("<!", i)) {
+			flush(i);
 			const endDecl = declarationEnd(slice, i);
 			i = endDecl === -1 ? slice.length : endDecl;
+			pendingStart = i;
 		} else {
-			pending += slice[i]!;
 			i++;
 		}
 	}
-	flush();
+	flush(slice.length);
 	return out;
 }
 
@@ -355,7 +367,8 @@ export function parseSpec(xml: string): ParseOutcome {
 			const e = declarationEnd(xml, i);
 			i = e === -1 ? xml.length : e - 1;
 		} else if (xml[i] === "&") {
-			const m = /^&(#x[0-9A-Fa-f]+|#[0-9]+|[A-Za-z_][\w.-]*);/.exec(xml.slice(i));
+			ENTITY_AT_RE.lastIndex = i;
+			const m = ENTITY_AT_RE.exec(xml);
 			if (m) {
 				const body = m[1]!;
 				const isPredefined = ["amp", "lt", "gt", "quot", "apos"].includes(body);
@@ -418,6 +431,11 @@ export function parseSpec(xml: string): ParseOutcome {
 			continue;
 		}
 		if (xml.startsWith("<![CDATA[", cursor)) {
+			if (stack.length === 0) {
+				failures.push(
+					failure("parse", "malformed", root?.name ?? "", "/", "CDATA section outside the document element"),
+				);
+			}
 			const endCdata = xml.indexOf("]]>", cursor + 9);
 			if (endCdata === -1) {
 				failures.push(
@@ -440,6 +458,11 @@ export function parseSpec(xml: string): ParseOutcome {
 			continue;
 		}
 		if (xml.startsWith("<!", cursor)) {
+			if (stack.length === 0 && root !== null) {
+				failures.push(
+					failure("parse", "malformed", root.name, "/", "declaration after the document element"),
+				);
+			}
 			const endDecl = declarationEnd(xml, cursor);
 			if (endDecl === -1) {
 				failures.push(
@@ -450,7 +473,8 @@ export function parseSpec(xml: string): ParseOutcome {
 			cursor = endDecl;
 			continue;
 		}
-		const m = TAG_AT_RE.exec(xml.slice(cursor));
+		TAG_AT_RE.lastIndex = cursor;
+		const m = TAG_AT_RE.exec(xml);
 		if (!m) {
 			const parent = stack[stack.length - 1] ?? null;
 			failures.push(
@@ -474,6 +498,14 @@ export function parseSpec(xml: string): ParseOutcome {
 		];
 		const at = cursor;
 		cursor += m[0]!.length;
+		// F-57: a real XML consumer rejects multi-colon/empty-part qualified names and
+		// any attribute or self-closing slash on a close tag.
+		if (!isValidQName(name)) {
+			failures.push(failure("parse", "malformed", name, pathOf(stack[stack.length - 1] ?? null), `invalid qualified element name ${name}`));
+		}
+		if (slash === "/" && ((rawAttrs ?? "").trim() !== "" || selfClose === "/")) {
+			failures.push(failure("parse", "malformed", name, pathOf(stack[stack.length - 1] ?? null), `close tag </${name}> must not carry attributes or a self-closing slash`));
+		}
 		// F-47: element names are local-name normalised like attribute names, so a bound
 		// ns:TRANSITION/ns:STATE/core child is visible to skeleton/FSM/orphan checks.
 		const localName = name.slice(name.lastIndexOf(":") + 1);
@@ -481,7 +513,7 @@ export function parseSpec(xml: string): ParseOutcome {
 			// Find the matching open element on the stack.
 			let idx = -1;
 			for (let i = stack.length - 1; i >= 0; i--) {
-				if (stack[i]!.name === localName) {
+				if ((stack[i]!.qname ?? stack[i]!.name) === name) {
 					idx = i;
 					break;
 				}
@@ -550,11 +582,21 @@ export function parseSpec(xml: string): ParseOutcome {
 		// prefixes (element or attribute names) fail closed instead of passing here only.
 		{
 			const seenAttrs = new Set<string>();
-			for (const am of (rawAttrs ?? "").matchAll(/([A-Za-z_][\w:.-]*)\s*=/g)) {
-				if (seenAttrs.has(am[1]!)) {
-					failures.push(failure("parse", "malformed", name, pathOf(parent) === "/" ? `/${name}` : `${pathOf(parent)}/${name}`, `duplicate attribute ${am[1]} on <${name}>`));
+			const seenLocals = new Map<string, string>();
+			for (const am of (rawAttrs ?? "").matchAll(/([A-Za-z_][\w:.-]*)\s*=\s*(?:"[^"]*"|'[^']*')/g)) {
+				const attrName = am[1]!;
+				const attrPath = pathOf(parent) === "/" ? `/${name}` : `${pathOf(parent)}/${name}`;
+				if (!isValidQName(attrName)) {
+					failures.push(failure("parse", "malformed", name, attrPath, `invalid qualified attribute name ${attrName} on <${name}>`));
 				}
-				seenAttrs.add(am[1]!);
+				const attrLocal = attrName.slice(attrName.lastIndexOf(":") + 1);
+				if (seenAttrs.has(attrName)) {
+					failures.push(failure("parse", "malformed", name, attrPath, `duplicate attribute ${attrName} on <${name}>`));
+				} else if (seenLocals.has(attrLocal)) {
+					failures.push(failure("parse", "malformed", name, attrPath, `duplicate attribute local name ${attrLocal} on <${name}>`));
+				}
+				seenAttrs.add(attrName);
+				seenLocals.set(attrLocal, attrName);
 			}
 			const prefixes = new Set<string>();
 			if (name.includes(":")) prefixes.add(name.slice(0, name.indexOf(":")));
@@ -604,7 +646,7 @@ export function parseSpec(xml: string): ParseOutcome {
 			);
 		}
 	}
-	if (!root || !ROOT_TAGS.includes(root.name as (typeof ROOT_TAGS)[number])) {
+	if (!root || root.qname !== root.name || !ROOT_TAGS.includes(root.name as (typeof ROOT_TAGS)[number])) {
 		failures.unshift(
 			failure(
 				"parse",
@@ -951,16 +993,25 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	// F-49: an unclosed element has end===openEnd (default span); splicing it would
 	// move/delete only its open tag and strand its content. Closed/self-closing only.
 	const isWellFormedSpan = (node: SpecNode): boolean => node.selfClosing || node.end > node.openEnd;
+	// F-55: splicing also requires every descendant closed (an unclosed descendant's
+	// default span would strand its content outside the moved/merged section).
+	const subtreeWellFormed = (node: SpecNode): boolean => {
+		let ok = true;
+		walk(node, (n) => {
+			if (ok && !n.selfClosing && (n.end <= n.openEnd || n.closeStart < n.openEnd)) ok = false;
+		});
+		return ok;
+	};
 	const openAttrs = (node: SpecNode): string =>
 		xml.slice(node.start + 1 + (node.qname ?? node.name).length, node.openEnd).replace(/>$/, "").replace(/\s*\/\s*$/, "");
 	for (let iter = 0; iter < 100; iter++) {
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
-		const s = parsed.root.children.find((c) => SINGULAR_DOUBLET_OF.has(c.name) && isWellFormedSpan(c)) ?? null;
+		const s = parsed.root.children.find((c) => SINGULAR_DOUBLET_OF.has(c.name) && subtreeWellFormed(c)) ?? null;
 		if (!s) break;
 		const plural = SINGULAR_DOUBLET_OF.get(s.name)!;
 		const p = parsed.root.children.find((c) => c.name === plural) ?? null;
-		if (p && !isWellFormedSpan(p)) break; // F-49: never splice an unclosed plural
+		if (p && !subtreeWellFormed(p)) break; // F-49/F-55: never splice an unclosed plural
 		const inner = s.selfClosing ? "" : innerSlice(xml, s);
 		if (p && !p.selfClosing) {
 			spliceDesc([
@@ -1000,7 +1051,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 			const seen = new Map<string, SpecNode>();
 			for (const child of node.children) {
 				if (isRepeatableSibling(node, child.name)) continue;
-				if (!isWellFormedSpan(child)) continue; // F-49: unclosed dup stays a parse failure, never spliced
+				if (!subtreeWellFormed(child)) continue; // F-49/F-55: unclosed dup stays a parse failure, never spliced
 				const prior = seen.get(child.name);
 				if (prior) {
 					dup = { first: prior, later: child };
@@ -1036,14 +1087,16 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	for (let iter = 0; iter < 100; iter++) {
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
-		const orphan = parsed.root.children.find((c) => isOrphanAtRoot(c) && isWellFormedSpan(c)) ?? null; // F-49
+		const orphan = parsed.root.children.find((c) => isOrphanAtRoot(c) && subtreeWellFormed(c)) ?? null; // F-49/F-55
 		if (!orphan) break;
 		const candidates = new Map<string, SpecNode>();
 		for (const child of parsed.root.children) {
 			if (child === orphan || isCore(child.name)) continue;
 			if (registryEntry(child.name)?.root === false) continue;
 			if (child.selfClosing) continue;
-			if (child.end === child.openEnd || child.closeStart < child.openEnd) continue; // F-31: empty <SURF></SURF> (closeStart===openEnd, not selfClosing) is a valid candidate
+			// F-56: empty non-self-closing <SURF></SURF> (closeStart===openEnd, end>openEnd) IS a candidate; only unclosed spans are excluded (F-55).
+			if (!(child.end > child.openEnd && child.closeStart >= child.openEnd)) continue;
+			if (!subtreeWellFormed(child)) continue;
 			if (!candidates.has(child.name)) candidates.set(child.name, child);
 		}
 		if (candidates.size !== 1) break;
@@ -1125,9 +1178,9 @@ export function toCanonicalSpecRecord(
 			at = e;
 		} else break;
 	}
-	const open = /^<([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/.exec(
-		record.slice(at),
-	);
+	const openRe = /^<([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/y;
+	openRe.lastIndex = at;
+	const open = openRe.exec(record);
 	if (!open || !ROOT_TAGS.includes(open[1] as (typeof ROOT_TAGS)[number])) {
 		throw new Error(
 			`canonical spec record requires a valid root element (one of ${ROOT_TAGS.join(", ")}); got ${open ? `<${open[1]}>` : "no root element"}`,
@@ -1146,6 +1199,27 @@ export function toCanonicalSpecRecord(
 	// (no second root, outside text, unclosed elements, missing core children, dangling FSM).
 	if (verify.failures.length > 0) {
 		throw new Error(`canonical spec record failed parse verification: ${verify.failures.map((f) => f.line).join("; ")}`);
+	}
+	// F-54: single root only - after the root element closes, only whitespace,
+	// comments and PIs (XML Misc) may follow; anything else rejects explicitly.
+	{
+		const tail = record.slice(verify.root.end);
+		let off = 0;
+		for (;;) {
+			while (off < tail.length && /\s/.test(tail[off]!)) off++;
+			if (tail.startsWith("<!--", off)) {
+				const e = tail.indexOf("-->", off + 4);
+				if (e === -1) break;
+				off = e + 3;
+			} else if (tail.startsWith("<?", off)) {
+				const e = tail.indexOf("?>", off + 2);
+				if (e === -1) break;
+				off = e + 2;
+			} else break;
+		}
+		if (tail.slice(off).trim() !== "") {
+			throw new Error("canonical spec record has content after the document element (single root required)");
+		}
 	}
 	const gated = validateSpecGrammar(record);
 	if (!gated.ok) {

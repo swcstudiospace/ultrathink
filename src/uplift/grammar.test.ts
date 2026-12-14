@@ -626,3 +626,44 @@ describe("review findings F-47..F-50 (round-4 regressions)", () => {
 		expect(v.failures.filter((f) => f.check === "nesting" && f.code === "depth_exceeded").length).toBe(1);
 	});
 });
+
+describe("review findings F-54..F-59 (round-5 regressions)", () => {
+	test("F-54: canonical producer rejects trailing content after the single root", () => {
+		const base = `<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`;
+		expect(() => toCanonicalSpecRecord(base + "<![CDATA[x]]>", "o", "s1")).toThrow();
+		expect(() => toCanonicalSpecRecord(base + "junk", "o", "s1")).toThrow();
+		expect(() => toCanonicalSpecRecord(base + "<EXTRA>x</EXTRA>", "o", "s1")).toThrow();
+	});
+	test("F-55/F-56: subtree-unclosed splices refused; empty surface re-nests orphan", () => {
+		const bad = canonical("BUILD_PROMPT", CORE + "<AMBIGUITY><B>bold</AMBIGUITY>");
+		const r = repairSpecOnce(bad);
+		expect(r.xml).toContain("<AMBIGUITY>");
+		expect(r.result.ok).toBe(false);
+		const lone = canonical("BUILD_PROMPT", CORE + "<CURRENT_STATE>x</CURRENT_STATE><LONE_SURFACE></LONE_SURFACE>");
+		const ro = repairSpecOnce(lone);
+		expect(ro.repairs.join(" ")).toContain("re-nested");
+		expect(ro.xml).toContain("<CURRENT_STATE>x</CURRENT_STATE></LONE_SURFACE>");
+	});
+	test("F-57: qname-mismatched close, multi-colon names, local-duplicate attrs, ns root fail parse", () => {
+		const mismatch = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:ns="urn:x"><ns:STATES><ns:STATE name="A" /></STATES></SURF>');
+		expect(parseSpec(mismatch).failures.map((f) => f.code)).toContain("malformed");
+		const multi = canonical("BUILD_PROMPT", CORE + "<SURF><a:b:STATE /></SURF>");
+		expect(parseSpec(multi).failures.map((f) => f.code)).toContain("malformed");
+		const localDup = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:ns="urn:x"><STATES><STATE name="A" ns:name="B" /></STATES></SURF>');
+		expect(parseSpec(localDup).failures.map((f) => f.code)).toContain("malformed");
+		const closeAttrs = canonical("BUILD_PROMPT", CORE + '<SURF></SURF foo="x">');
+		expect(parseSpec(closeAttrs).failures.map((f) => f.code)).toContain("malformed");
+		expect(parseSpec(`<ns:BUILD_PROMPT xmlns:ns="urn:x">${CORE}</ns:BUILD_PROMPT>`).failures.map((f) => f.code)).toContain("no_root");
+	});
+	test("F-58: spec-wide risk tags at root are not orphans and are never re-nested", () => {
+		const xml = canonical("BUILD_PROMPT", CORE + "<SURF>s</SURF><SECURITY_REVIEW>r</SECURITY_REVIEW><HARDENING>h</HARDENING><SECRETS>k</SECRETS>");
+		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).not.toContain("orphan_spawn");
+		expect(repairSpecOnce(xml).repairs.join(" ")).not.toContain("re-nested");
+	});
+	test("F-59: wide duplicate set repairs (bounded reparses over a linear scan)", () => {
+		const wide = canonical("BUILD_PROMPT", CORE + "<SURF>x</SURF>".repeat(50));
+		const r = repairSpecOnce(wide);
+		expect(r.result.failures.filter((f) => f.check === "parse")).toEqual([]);
+		expect(r.xml.match(/<SURF>/g)?.length).toBe(1);
+	});
+});
