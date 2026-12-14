@@ -19,6 +19,15 @@ export const GSD_POTETO_COMMAND = "/gsd-poteto";
 /** Cap on listed changed files; the remainder is summarised as a count so the prefix stays bounded. */
 const MAX_LISTED_FILES = 50;
 
+/** Escapes PR-derived text like the KB extract (F-5): no tag breakout, no newline injection. */
+function escapeXmlText(v: string): string {
+	return v
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/[\r\n]+/g, " ");
+}
+
 export interface CiUpliftPrefixInput {
 	repo: string;
 	prNumber: number;
@@ -59,17 +68,20 @@ export function isCiUpliftEnabled(env: Record<string, string | undefined>): bool
 export function buildCiUpliftPrefix(input: CiUpliftPrefixInput): string {
 	const files = dedupeTrimmed(input.changedFiles);
 	const listed = files.slice(0, MAX_LISTED_FILES);
+	// F-5: every PR-derived field is escaped like KB fields, so a crafted
+	// repo/headSha/goal/file name cannot break out of <ci_uplift> or inject
+	// newline instructions, regardless of the section's configured order.
 	const lines: string[] = [
 		"<ci_uplift>",
-		`Ultrathink CI uplift context for ${input.repo}#${input.prNumber} (head ${input.headSha}).`,
+		`Ultrathink CI uplift context for ${escapeXmlText(input.repo)}#${input.prNumber} (head ${escapeXmlText(input.headSha)}).`,
 	];
 	const goal = input.goal?.trim();
-	if (goal) lines.push(`Goal: ${goal}`);
+	if (goal) lines.push(`Goal: ${escapeXmlText(goal)}`);
 	lines.push("Changed files:");
 	if (listed.length === 0) {
 		lines.push("- (none recorded)");
 	} else {
-		for (const file of listed) lines.push(`- ${file}`);
+		for (const file of listed) lines.push(`- ${escapeXmlText(file)}`);
 		if (files.length > listed.length) lines.push(`- … and ${files.length - listed.length} more`);
 	}
 	lines.push(

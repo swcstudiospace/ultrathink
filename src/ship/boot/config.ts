@@ -8,7 +8,7 @@
  * a root object with per-leg and per-tool entries, each carrying
  * enabled / order / transport / failure / promptVariant.
  */
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -54,6 +54,20 @@ function realpathOrResolve(p: string): string {
 			const real = realpathSync(cur);
 			return suffix.length ? join(real, ...suffix) : real;
 		} catch {
+			// F-6: fail closed on a dangling symlink segment — climbing past it
+			// would rejoin its lexical path inside the base while a later
+			// read follows the link outside.
+			let isLink = false;
+			try {
+				isLink = lstatSync(cur).isSymbolicLink();
+			} catch {
+				// Nonexistent segment: not a symlink, safe to climb past.
+			}
+			if (isLink)
+				throw new BootConfigError(
+					"tools.substrate.snapshotPath",
+					"must not contain a dangling symlink (fail-closed)",
+				);
 			const parent = dirname(cur);
 			if (parent === cur) return resolve(p);
 			suffix.unshift(basename(cur));

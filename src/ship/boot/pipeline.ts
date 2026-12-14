@@ -268,6 +268,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			detail: "uplift disabled/off in boot config",
 		});
 	} else {
+		// F-5: buildCiUpliftPrefix escapes every PR-derived field (repo/headSha/goal/files), so this section is safe verbatim at any configured order.
 		const prefix = buildCiUpliftPrefix({
 			repo: input.repo,
 			prNumber: input.prNumber,
