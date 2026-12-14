@@ -91,7 +91,7 @@ describe("promptAccounting", (): void => {
 		expect(promptAccounting(zero)).toBe(
 			"1 graph + 2 node trees (13 branches + 1 selections) + 2 uplifts = 17",
 		);
-		// F-25: mixed record — a verdict-less multi-branch node still counts one
+		// F-25: mixed record -- a verdict-less multi-branch node still counts one
 		// selection even though a sibling carries a verdict.
 		const mixed = graph(2).nodes;
 		mixed[0]!.totEvidence = evidence(6, "per-node");

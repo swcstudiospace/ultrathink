@@ -320,9 +320,9 @@ function computeShapeFlags(
 			}
 		}
 	}
-	// F-28: flag either bound breached — summed allocation over the ceiling,
+	// F-28: flag either bound breached -- summed allocation over the ceiling,
 	// or measured spend (retries/repair included, reported as
-	// branchBudget.used) over it — so record-only consumers attesting budget
+	// branchBudget.used) over it -- so record-only consumers attesting budget
 	// compliance from flags cannot miss an amplified actual spend.
 	if (used > BRANCH_BUDGET)
 		flags.push({

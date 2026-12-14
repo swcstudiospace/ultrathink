@@ -1324,7 +1324,7 @@ describe("runThink per-node ToT", () => {
 				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
 			},
 		});
-		// F-26: an unusable selector reply degrades the node — never a
+		// F-26: an unusable selector reply degrades the node -- never a
 		// deterministic highest-priority-survivor verdict with full evidence.
 		expect(result.degraded.fills).toHaveLength(6);
 		// F-29: an unusable selector reply is a content failure and is not retried at the fill

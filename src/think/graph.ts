@@ -317,7 +317,7 @@ export function parseSelectionReply(
 	xml: string,
 	branchCountOrPresentedIndices: number | readonly number[],
 ): { selected: number; reason: string } | undefined {
-	// F-25: strict reply shape — the whole reply must be one <selection> block
+	// F-25: strict reply shape -- the whole reply must be one <selection> block
 	// holding only <selected> and a non-empty <reason>. Loose tag extraction
 	// let parroted prose around a stray index validate as a verdict.
 	const match = xml

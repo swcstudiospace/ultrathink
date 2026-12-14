@@ -770,7 +770,7 @@ const SELECTOR_FALLBACK_PRIORITY = [
 /**
  * F-26: an unusable selector reply must degrade, never deterministically
  * deliver the highest-priority survivor stamped selector-fallback with full
- * totEvidence — candidate text that breaks the selector reply would thereby
+ * totEvidence -- candidate text that breaks the selector reply would thereby
  * convert injection into an indistinguishable verdict. Degrading clears the
  * conclusion/evidence; a malformed cause also marks the node repair-skipped.
  */
@@ -1042,7 +1042,7 @@ function noteRepairSkipped(ctx: FillContext): void {
 function skipFillsAfterGraphFailure(ctx: FillContext, graph: ThoughtGraph, failure: string): void {
 	const cause = clip(`graph call failed: ${failure}`, CAUSE_MAX_CHARS).text;
 	for (const node of graph.nodes) {
-		// F-35: a skipped fill is degraded, not evidence-missing — stamp it like
+		// F-35: a skipped fill is degraded, not evidence-missing -- stamp it like
 		// degradeNode does so computeShapeFlags classifies it consistently.
 		node.degraded = true;
 		node.totEvidence = undefined;

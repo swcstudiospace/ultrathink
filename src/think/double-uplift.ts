@@ -12,7 +12,7 @@
  * Ordering guarantee (AC-58 / FR-5): this module only exposes the second uplift as a pure
  * completion over an already-tracked XML. The caller (src/claude/hook.ts) invokes
  * `runSecondUplift` strictly after `tracking` refs are recorded, and no specialist/swarm
- * dispatch path is reachable before the final prompt lands — `DispatchGate` is derived from
+ * dispatch path is reachable before the final prompt lands -- `DispatchGate` is derived from
  * `finalPromptLanded` and `specialistsBeforeFinal` is always 0 here (there is no dispatch
  * callsite in this file).
  */
@@ -60,7 +60,7 @@ export interface DispatchGate {
 /**
  * Prompt accounting (FR-4/AC-56). One semantics (F-42): either measured totals (counted at
  * the call sites in pipeline.ts, retries and repair included), or a derivation from the
- * nodes' own allocatedBranches — never a silent switch between the shaped count and the
+ * nodes' own allocatedBranches -- never a silent switch between the shaped count and the
  * old TOT_BRANCHES-per-node formula. The legacy formula remains only for a bare node
  * count with no shaped nodes to derive from (pre-shape records).
  */
@@ -92,7 +92,7 @@ export function promptAccounting(
 			0,
 		);
 		// F-23/F-32: count every node carrying a selector verdict once, wave-bundled
-		// (legacy/forged) included — production no longer emits wave-bundled, so a
+		// (legacy/forged) included -- production no longer emits wave-bundled, so a
 		// per-level count would under-report a record viewed without measured totals.
 		// F-24: selector-fallback made at least one selection attempt (measured counts every attempt incl. retries, so measured >= derived); single-survivor-skip made none: zero.
 		// A shaped array with no recorded verdicts assumes one selection per
@@ -226,7 +226,7 @@ export function buildIssuesXml(refs: IssueRef[]): string {
 /**
  * Inject ISSUES refs into the uplift XML before the closing root tag. Idempotent: a
  * pre-existing `<ISSUES>` block is replaced, never duplicated. Only gateway-returned refs
- * are accepted — the caller must not pass model-invented rows (blueprint §7 spoofing row).
+ * are accepted -- the caller must not pass model-invented rows (blueprint §7 spoofing row).
  */
 export function injectIssuesXml(xml: string, refs: IssueRef[]): string {
 	if (refs.length === 0) return xml;
@@ -300,7 +300,7 @@ export interface SecondUpliftResult {
 /**
  * Run the second full uplift over the enriched XML (step 6, blueprint §4).
  * Fail-open: a provider failure, abort or unparseable reply returns the first XML enriched
- * with ISSUES injection, never a throw — the final prompt is still renderable.
+ * with ISSUES injection, never a throw -- the final prompt is still renderable.
  */
 export async function runSecondUplift(input: {
 	firstXml: string;
