@@ -268,6 +268,11 @@ export function chunkCodeFile(
 	const flush = (end: number): void => {
 		if (end <= start) return;
 		const body = lines.slice(start, end).join("\n");
+		if (body.trim() === "") {
+			start = end;
+			size = 0;
+			return;
+		}
 		if (body.length > maxChars) {
 			for (const window of fixedWindows(
 				lines.slice(start, end),
@@ -393,7 +398,7 @@ export interface WalkedFile {
  * null. Callers must read through this instead of joining paths directly, so a
  * committed symlink cannot leak out-of-tree host file content into the index.
  */
-export function containedRepoPath(root: string, relPath: string): string | null {
+function containedRepoPath(root: string, relPath: string): string | null {
 	try {
 		const rootReal = realpathSync(resolve(root));
 		const target = realpathSync(join(rootReal, ...relPath.split("/")));
@@ -1204,7 +1209,7 @@ export async function buildUnifiedIndex(
 					builtAt: now().toISOString(),
 					model,
 					chunkCount: chunks.length,
-					docCount: perFileChunks.size,
+					docCount: new Set(chunks.map((chunk) => chunk.path)).size,
 					source: repoRoot,
 					reusedChunks,
 					embeddedChunks,
