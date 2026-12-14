@@ -90,23 +90,25 @@ describe("buildCiUpliftPrefix", () => {
 		).toBe(true);
 	});
 
-	test("F-24: non-string fields are coerced, never a raw TypeError", () => {
+	test("F-24/F-28: non-string repo/headSha coerced; present non-string goal fails closed", () => {
 		const prefix = buildCiUpliftPrefix({
 			repo: 42 as never,
 			prNumber: 42,
 			headSha: 99 as never,
-			goal: 7 as never,
 			changedFiles: [123 as never, "src/a.ts"],
 		});
 		expect(prefix).toContain(`${b64("42")}#42`);
 		expect(prefix).toContain(`(head ${b64("99")})`);
-		expect(prefix).toContain(`Goal: ${b64("7")}`);
 		expect(prefix).toContain(`- ${b64("123")}`);
+		for (const badGoal of [7, null, { toString: () => "x" }] as never[]) {
+			expect(() => buildCiUpliftPrefix({ ...INPUT, goal: badGoal })).toThrow(TypeError);
+			expect(() => buildCiUpliftPrefix({ ...INPUT, goal: badGoal })).toThrow(/goal must be a string/);
+		}
 		const nullish = buildCiUpliftPrefix({
 			...INPUT,
 			repo: null as never,
 			headSha: undefined as never,
-			goal: null as never,
+			goal: undefined,
 		});
 		expect(nullish).toContain(`#42 (head ${b64("")})`);
 		expect(nullish).not.toContain("Goal:");
@@ -138,10 +140,10 @@ describe("buildCiUpliftPrefix", () => {
 		expect(prefix).toContain("tracker");
 	});
 
-	test("dedupes and drops blank file entries, preserving order", () => {
+	test("F-27: dedupes and drops blank file entries, trimming whitespace, preserving order", () => {
 		const prefix = buildCiUpliftPrefix({
 			...INPUT,
-			changedFiles: ["src/a.ts", "", "  ", "src/a.ts", "src/b.ts"],
+			changedFiles: ["src/a.ts", "", "  ", " src/a.ts ", "src/a.ts", "src/b.ts "],
 		});
 		const enc = (s: string) => `- ${b64(s)}`;
 		const lines = prefix

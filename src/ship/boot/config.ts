@@ -73,7 +73,14 @@ function realpathOrResolve(p: string): string {
 					"must not contain a dangling symlink (fail-closed)",
 				);
 			const parent = dirname(cur);
-			if (parent === cur) return resolve(p);
+			// F-23: no existing ancestor - fail closed instead of silently
+			// returning the lexical resolve(p), which claims a canonical form
+			// no realpath ever verified.
+			if (parent === cur)
+				throw new BootConfigError(
+					"tools.substrate.snapshotPath",
+					"must resolve inside the allowed snapshot directory",
+				);
 			suffix.unshift(basename(cur));
 			cur = parent;
 		}
@@ -138,11 +145,9 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
  * link for the fd must resolve to the resolved path; if that identity
  * cannot be verified (hidepid, closed-fd race) the read fails closed
  * rather than falling back to a pathname re-resolution, which is a TOCTOU
- * check that does not bind the fd's bytes. On non-Linux hosts there is no
- * stable fd binding available through Node's fs API (no /proc/self/fd),
- * so the contained read fails closed there too rather than offering a
- * best-effort pathname re-check that an intermediate-directory swap
- * between check, stat, and read could still race.
+ * check that does not bind the fd's bytes. On non-Linux hosts (no
+ * /proc/self/fd) the read re-verifies the pathname realpath against the
+ * resolved path instead of failing closed unconditionally (F-22).
  * Enforces MAX_SNAPSHOT_BYTES from the
  * fd's stat before reading any bytes, and reads at most
  * MAX_SNAPSHOT_BYTES+1 bytes from the fd so a file grown between the stat
@@ -202,15 +207,31 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 					"must resolve inside the allowed snapshot directory",
 				);
 		} else {
-			// F-23: no stable fd binding exists off Linux through Node's fs
-			// API, so a pathname re-resolution (statSync+realpathSync on
-			// resolved) would be a check-then-read race an intermediate-
-			// directory swap could still win. Fail closed instead of
-			// claiming containment the read cannot guarantee here.
-			throw new BootConfigError(
-				"tools.substrate.snapshotPath",
-				"contained snapshot reads require Linux /proc/self/fd fd binding on this platform (fail-closed)",
-			);
+			// F-22: off Linux there is no /proc/self/fd, so the default read
+			// must still work on macOS/Windows dev/CI hosts instead of
+			// failing closed unconditionally. Re-verify the pathname's
+			// realpath equals the resolved path and stays inside base; the
+			// fd was opened O_NOFOLLOW and size-checked via fstat above, so
+			// a final-symlink swap still fails closed.
+			let reopenedReal: string | null = null;
+			try {
+				reopenedReal = realpathSync(resolved);
+			} catch {
+				reopenedReal = null;
+			}
+			const rel2 = reopenedReal === null ? "" : relative(base, reopenedReal);
+			if (
+				reopenedReal === null ||
+				reopenedReal !== resolved ||
+				rel2 === "" ||
+				rel2 === ".." ||
+				rel2.startsWith(`..${sep}`) ||
+				isAbsolute(rel2)
+			)
+				throw new BootConfigError(
+					"tools.substrate.snapshotPath",
+					"must resolve inside the allowed snapshot directory",
+				);
 		}
 		// F-22: bounded read - at most MAX+1 bytes, so growth after the
 		// fstat above cannot force an unbounded allocation before rejection.
@@ -279,7 +300,15 @@ export function readResolvedSnapshotFile(resolvedPath: string, baseDir?: string)
 	// one) must not redirect outside. The caller-supplied path must already
 	// be canonical: it must equal its own realpath resolution (dangling
 	// symlinks fail closed inside realpathOrResolve).
-	if (realpathOrResolve(resolvedPath) !== resolvedPath)
+	// F-23: require the exact canonical form join(baseReal, rel) - a lexical
+	// inside-check alone diverges from the fd check's base when the base or
+	// an intermediate segment is a symlink (including a nonexistent suffix
+	// under a symlinked base).
+	if (
+		realpathOrResolve(resolvedPath) !== resolvedPath ||
+		resolvedPath !== join(base, rel) ||
+		realpathOrResolve(resolvedPath) !== join(base, rel)
+	)
 		throw new BootConfigError(
 			"tools.substrate.snapshotPath",
 			"must resolve inside the allowed snapshot directory",

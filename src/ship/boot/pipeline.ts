@@ -206,30 +206,32 @@ export function attachBootManifest<T extends Record<string, unknown>>(
 	artefact: T,
 	manifest: BootManifest,
 ): T & { bootManifest: BootManifest } {
-	if (!Object.prototype.hasOwnProperty.call(artefact, "bootManifest"))
-		return { ...artefact, bootManifest: manifest };
-	const prior = artefact.bootManifest;
 	const isRecord = (v: unknown): v is Record<string, unknown> =>
 		v !== null && typeof v === "object" && !Array.isArray(v);
-	// Non-object prior (string/array/number/etc.) cannot honour the declared
-	// BootManifest return type, so it is ignored in favour of the new manifest.
-	if (!isRecord(prior)) return { ...artefact, bootManifest: manifest };
+	// F-26: deep-clone arrays/records so merged never aliases prior/manifest
+	// nested state (e.g. kb.sources, stage records) either way.
+	const clone = (v: unknown): unknown =>
+		Array.isArray(v)
+			? v.map(clone)
+			: isRecord(v)
+				? Object.fromEntries(Object.entries(v).map(([k, val]) => [k, clone(val)]))
+				: v;
+	if (!Object.prototype.hasOwnProperty.call(artefact, "bootManifest"))
+		return { ...artefact, bootManifest: clone(manifest) as BootManifest };
+	const prior = artefact.bootManifest;
+	if (!isRecord(prior)) return { ...artefact, bootManifest: clone(manifest) as BootManifest };
 	const p = prior as Partial<BootManifest>;
-	const merged: BootManifest = { ...manifest };
-	// Scalar/top-level fields: prior wins only when actually supplied.
+	const merged: BootManifest = clone(manifest) as BootManifest;
 	for (const k of ["leg", "configVersion", "swarmVariant", "spawnChannel"] as const) {
-		if (p[k] !== undefined) merged[k] = p[k] as never;
+		if (p[k] !== undefined) merged[k] = clone(p[k]) as never;
 	}
-	// Stages: a non-empty prior array wins; missing/empty/invalid is a gap the new manifest fills.
 	if (Array.isArray(p.stages) && p.stages.length > 0)
-		merged.stages = p.stages.map((s) => (isRecord(s) ? { ...(s as object) } : s)) as never;
-	// Nested objects merge per-key (prior wins, new fills gaps) instead of wholesale replacement.
+		merged.stages = clone(p.stages) as never;
 	for (const k of ["kb", "substrate", "core"] as const) {
-		if (isRecord(p[k])) merged[k] = { ...manifest[k], ...(p[k] as object) } as never;
+		if (isRecord(p[k])) merged[k] = clone({ ...manifest[k], ...(p[k] as object) }) as never;
 	}
-	// Preserve any extra prior fields without letting undefined clobber new values.
 	for (const [k, v] of Object.entries(prior)) {
-		if (v !== undefined && !(k in merged)) (merged as unknown as Record<string, unknown>)[k] = v;
+		if (v !== undefined && !(k in merged)) (merged as unknown as Record<string, unknown>)[k] = clone(v);
 	}
 	return { ...artefact, bootManifest: merged };
 }
@@ -467,9 +469,28 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 		try {
 			const result = await (input.kbPack ?? buildKbPack)(input.diff, input.kbDeps ?? {});
 			if (result.pack) {
+				// F-24: a present-but-empty/malformed pack must not be reported
+				// as index-loaded. Validate chunk shape/types before any
+				// String() coercion of a (possibly hostile) path/score.
+				const chunks: unknown = (result.pack as { chunks?: unknown }).chunks;
+				if (
+					typeof result.pack.buildSha !== "string" ||
+					!Array.isArray(chunks) ||
+					chunks.length === 0 ||
+					!chunks.every(
+						(c) =>
+							typeof c === "object" &&
+							c !== null &&
+							!Array.isArray(c) &&
+							typeof (c as { path?: unknown }).path === "string" &&
+							typeof (c as { score?: unknown }).score === "number" &&
+							Number.isFinite((c as { score: number }).score),
+					)
+				)
+					throw new Error("kb pack is malformed (chunks must be a non-empty array of {path:string,score:finite number})");
 				// F-22: storage is data - single-line only, no HTML-escaping (a&b.ts stays a&b.ts);
 				// escaping happens at render (prompt extract above, summary in renderBootSummary).
-				const sources = result.pack.chunks.map((c) => singleLine(String(c.path)));
+				const sources = result.pack.chunks.map((c) => singleLine(c.path));
 				const extract = [
 					`<boot_kb buildSha="${escapeXmlAttr(String(result.pack.buildSha))}">`,
 					// F-24(r2): chunk paths are PR-controlled data; base64-encoding
@@ -636,7 +657,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				name: "substrate",
 				mode: "snapshot",
 				status: "ok",
-				detail: `substrate.mode=snapshot integrity=unverified-unsigned (unverified, unsigned) generatedAt ${String(snapshot.generatedAt)} age ${ageSeconds}s`,
+				detail: `substrate.mode=snapshot integrity=unverified-unsigned (unverified, unsigned) age ${ageSeconds}s`,
 			});
 		} catch (error) {
 			const reason = error instanceof Error ? error.message : String(error);
