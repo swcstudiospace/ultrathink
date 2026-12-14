@@ -407,18 +407,14 @@ function checkEntry(raw: unknown, at: string, extra: string[]): ValidatedEntry {
 	const promptVariant: unknown = raw.promptVariant;
 	const extras: Record<string, unknown> = {};
 	for (const k of extra) extras[k] = raw[k];
-	if (typeof enabled !== "boolean")
-		throw new BootConfigError(`${at}.enabled`, "must be a boolean");
+	if (typeof enabled !== "boolean") throw new BootConfigError(`${at}.enabled`, "must be a boolean");
 	if (typeof order !== "number" || !Number.isInteger(order) || order < 1)
 		throw new BootConfigError(`${at}.order`, "must be a positive integer");
 	if (!TRANSPORTS.includes(transport as BootTransport))
 		throw new BootConfigError(`${at}.transport`, `must be one of ${TRANSPORTS.join("|")}`);
 	if (!FAILURES.includes(failure as BootFailure))
 		throw new BootConfigError(`${at}.failure`, `must be one of ${FAILURES.join("|")}`);
-	if (
-		typeof promptVariant !== "string" ||
-		!/^[A-Za-z0-9][A-Za-z0-9._@+-]*$/.test(promptVariant)
-	)
+	if (typeof promptVariant !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._@+-]*$/.test(promptVariant))
 		throw new BootConfigError(
 			`${at}.promptVariant`,
 			"must be a single-line identifier (no whitespace, control, or markup characters)",
@@ -464,8 +460,7 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 				`legs.${leg}.spawnChannel`,
 				`must be ${LEG_SPAWN_CHANNELS[leg]} for leg ${leg} (per-leg allowlist)`,
 			);
-		if (legOrders.has(order))
-			throw new BootConfigError(`legs.${leg}.order`, "duplicate leg order");
+		if (legOrders.has(order)) throw new BootConfigError(`legs.${leg}.order`, "duplicate leg order");
 		legOrders.add(order);
 		// F-22: build from validated values, not structuredClone(e) - a clone
 		// drops non-enumerable own properties (e.g. legs.*.spawnChannel) that

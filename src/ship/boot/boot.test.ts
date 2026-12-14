@@ -120,25 +120,52 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 		const cfg = fixtureConfig();
 		const muse = (cfg.legs as Record<string, Record<string, unknown>>).muse!;
 		let chCalls = 0;
-		Object.defineProperty(muse, "spawnChannel", { enumerable: true, get: () => (++chCalls === 1 ? "prompt-file" : "evil-channel") });
+		Object.defineProperty(muse, "spawnChannel", {
+			enumerable: true,
+			get: () => (++chCalls === 1 ? "prompt-file" : "evil-channel"),
+		});
 		let tCalls = 0;
 		const uplift = (cfg.tools as Record<string, Record<string, unknown>>).uplift!;
-		Object.defineProperty(uplift, "transport", { enumerable: true, get: () => (++tCalls === 1 ? "live" : "snapshot") });
+		Object.defineProperty(uplift, "transport", {
+			enumerable: true,
+			get: () => (++tCalls === 1 ? "live" : "snapshot"),
+		});
 		const resolved = resolveBootConfig(cfg, { snapshotBaseDir: FIXTURES });
 		expect(resolved.legs.muse.spawnChannel).toBe("prompt-file");
 		expect(resolved.tools.uplift.transport).toBe("live");
 		// Hostile second-read value must not escape as raw TypeError from String().
 		const cfg2 = fixtureConfig();
 		let c2 = 0;
-		Object.defineProperty((cfg2.tools as Record<string, Record<string, unknown>>).uplift!, "transport", { enumerable: true, get: () => (++c2 === 1 ? "snapshot" : Object.create(null)) });
+		Object.defineProperty(
+			(cfg2.tools as Record<string, Record<string, unknown>>).uplift!,
+			"transport",
+			{ enumerable: true, get: () => (++c2 === 1 ? "snapshot" : Object.create(null)) },
+		);
 		let err: unknown;
-		try { resolveBootConfig(cfg2, { snapshotBaseDir: FIXTURES }); } catch (e) { err = e; }
+		try {
+			resolveBootConfig(cfg2, { snapshotBaseDir: FIXTURES });
+		} catch (e) {
+			err = e;
+		}
 		expect(err).toBeInstanceOf(BootConfigError);
 		expect((err as Error).message).toMatch(/tools\.uplift\.transport/);
 	});
 	test("F-27: empty/undefined spawn output aborts, never resolves ok", async () => {
 		for (const out of ["", "   ", undefined] as const) {
-			await expect(runBootPipeline({ config: fixtureConfig(), leg: "muse", repo: "acme/widgets", prNumber: 1, headSha: "x", changedFiles: [], diff: "", now: NOW, kbPack: kbPackOk as never, spawn: (async () => out) as never })).rejects.toThrow(/spawn.*empty output|empty output/);
+			await expect(
+				runBootPipeline({
+					config: fixtureConfig(),
+					leg: "muse",
+					repo: "acme/widgets",
+					prNumber: 1,
+					headSha: "x",
+					changedFiles: [],
+					diff: "",
+					now: NOW,
+					kbPack: kbPackOk as never,
+					spawn: (async () => out) as never,
+				}),
+			).rejects.toThrow(/spawn.*empty output|empty output/);
 		}
 	});
 	test("F-7: oversized snapshot is rejected from the fd stat before reading", () => {
