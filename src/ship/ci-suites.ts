@@ -905,8 +905,12 @@ export async function createCiSuitesSession(
 					let graceTimer: ReturnType<typeof setTimeout> | undefined;
 					await Promise.race([
 						loopPromise.catch(() => undefined),
-						new Promise<void>((r) => { graceTimer = setTimeout(r, Math.min(1_000, Math.max(1, options.timeoutMs))); }),
-					]).finally(() => { if (graceTimer !== undefined) clearTimeout(graceTimer); });
+						new Promise<void>((r) => {
+							graceTimer = setTimeout(r, Math.min(1_000, Math.max(1, options.timeoutMs)));
+						}),
+					]).finally(() => {
+						if (graceTimer !== undefined) clearTimeout(graceTimer);
+					});
 				}
 				if (loopArtefact) {
 					writeArtifact(`trex-loop-${input.round}.json`, redactArtefact(loopArtefact, secrets));
