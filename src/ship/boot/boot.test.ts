@@ -1235,6 +1235,84 @@ describe("offline assembly proof: all three legs", () => {
 		expect(merged.bootManifest.substrate).toEqual({ mode: "snapshot", snapshotAgeSeconds: 5 });
 		expect(merged.bootManifest.core).toEqual({ mode: "new-core" });
 	});
+	test("F-25 (r2): attachBootManifest adds __proto__/toString prior keys as own properties without polluting merged", () => {
+		const prior = JSON.parse(
+			'{"leg":"qwen","__proto__":{"polluted":1},"toString":"own-toString","constructor":"own-ctor"}',
+		) as Record<string, unknown>;
+		const next = {
+			leg: "muse" as const,
+			configVersion: "1.0.0",
+			stages: [],
+			swarmVariant: "new-variant",
+			kb: { mode: "new-kb", extractBytes: 99, sources: ["new.ts"] },
+			substrate: { mode: "snapshot", snapshotAgeSeconds: 5 },
+			core: { mode: "new-core" },
+			spawnChannel: "prompt-file" as const,
+		};
+		const merged = attachBootManifest({ bootManifest: prior }, next);
+		const bm = merged.bootManifest as unknown as Record<string, unknown>;
+		expect(Object.getPrototypeOf(merged.bootManifest)).toBe(Object.prototype);
+		expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+		expect(Object.prototype.hasOwnProperty.call(bm, "__proto__")).toBe(true);
+		expect(bm["__proto__"]).toEqual({ polluted: 1 });
+		expect(Object.prototype.hasOwnProperty.call(bm, "toString")).toBe(true);
+		expect(bm.toString).toBe("own-toString");
+		expect(Object.prototype.hasOwnProperty.call(bm, "constructor")).toBe(true);
+		expect(bm.constructor).toBe("own-ctor");
+		expect(merged.bootManifest.leg).toBe("qwen");
+	});
+	test("F-24 (r2): KB chunk path/score are cached once; hostile re-reads cannot bypass validation", async () => {
+		const base = {
+			leg: "muse" as const,
+			repo: "acme/widgets",
+			prNumber: 1,
+			headSha: "x",
+			changedFiles: [] as string[],
+			diff: "",
+			now: NOW,
+			spawn: async () => "ok",
+		};
+		let pathReads = 0;
+		let scoreReads = 0;
+		const chunk: Record<string, unknown> = {};
+		Object.defineProperty(chunk, "path", {
+			enumerable: true,
+			get: () => (++pathReads === 1 ? "src/good.ts" : Object.create(null)),
+		});
+		Object.defineProperty(chunk, "score", {
+			enumerable: true,
+			get: () => (++scoreReads === 1 ? 0.9 : Number.NaN),
+		});
+		const result = await runBootPipeline({
+			...base,
+			config: fixtureConfig(),
+			kbPack: (async () => ({
+				pack: { chunks: [chunk], buildSha: "abc123" },
+				truncated: 0,
+				cause: null,
+			})) as never,
+		});
+		expect(pathReads).toBe(1);
+		expect(scoreReads).toBe(1);
+		expect(result.manifest.kb.sources).toEqual(["src/good.ts"]);
+		expect(result.prompt).toContain(
+			`- base64:${Buffer.from("src/good.ts", "utf8").toString("base64")} (score 0.9)`,
+		);
+		const badChunk: Record<string, unknown> = {};
+		Object.defineProperty(badChunk, "path", { enumerable: true, get: () => 42 });
+		Object.defineProperty(badChunk, "score", { enumerable: true, get: () => 0.5 });
+		const bad = await runBootPipeline({
+			...base,
+			config: fixtureConfig(),
+			kbPack: (async () => ({
+				pack: { chunks: [badChunk], buildSha: "abc123" },
+				truncated: 0,
+				cause: null,
+			})) as never,
+		});
+		expect(bad.manifest.kb.mode).toBe("index-unavailable");
+		expect(bad.manifest.stages.find((s) => s.name === "kb")?.detail).toContain("malformed");
+	});
 	test("F-22: non-string repo fails closed via uplift even when uplift is off", async () => {
 		const cfg = fixtureConfig();
 		(cfg.tools as Record<string, Record<string, unknown>>).uplift!.enabled = false;
