@@ -334,7 +334,9 @@ const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
 	new RegExp(
 		`\\b(?:branch|option|choice|entry|entrant|contestant|candidate|index)\\s+#?\\d+\\b|\\b(?:branch|option|choice|entry|entrant|contestant|candidate) (?:the )?${SELECTOR_INDEX_WORDS}\\b`,
 	),
-	new RegExp(`\\b${SELECTOR_INDEX_WORDS} (?:one|candidate|branch|option|choice|entry|entrant|contestant)\\b`),
+	new RegExp(
+		`\\b${SELECTOR_INDEX_WORDS} (?:one|candidate|branch|option|choice|entry|entrant|contestant)\\b`,
+	),
 	// "<lens> entry should be taken" and kin: candidate noun asserted as the pick.
 	/\b(entry|entrant|contestant|candidate|branch|option|choice)\b[^.;:]{0,40}\b(deserves|should|must|ought|needs)\b[^.;:]{0,20}\b(taken|picked|selected|chosen|used|adopted)\b/,
 	// Verdict assertions, with or without a listed selection verb.
@@ -352,10 +354,25 @@ const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
 ];
 /** Cyrillic/Greek lookalikes folded to their Latin twins before matching (F-24). */
 const CONFUSABLES: Record<string, string> = {
-	"\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c",
-	"\u0445": "x", "\u0443": "y", "\u0456": "i", "\u0455": "s", "\u04bb": "h",
-	"\u03bf": "o", "\u03c1": "p", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k",
-	"\u03bd": "v", "\u03c4": "t", "\u03c7": "x", "\u03b1": "a",
+	"\u0430": "a",
+	"\u0435": "e",
+	"\u043e": "o",
+	"\u0440": "p",
+	"\u0441": "c",
+	"\u0445": "x",
+	"\u0443": "y",
+	"\u0456": "i",
+	"\u0455": "s",
+	"\u04bb": "h",
+	"\u03bf": "o",
+	"\u03c1": "p",
+	"\u03b5": "e",
+	"\u03b9": "i",
+	"\u03ba": "k",
+	"\u03bd": "v",
+	"\u03c4": "t",
+	"\u03c7": "x",
+	"\u03b1": "a",
 };
 function selectorCandidateText(text: string): string {
 	return text
@@ -365,7 +382,10 @@ function selectorCandidateText(text: string): string {
 				.normalize("NFKD")
 				.replace(/[\u0300-\u036f]/g, "")
 				.toLowerCase()
-				.replace(/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0455\u04bb\u03bf\u03c1\u03b5\u03b9\u03ba\u03bd\u03c4\u03c7\u03b1]/g, (ch) => CONFUSABLES[ch] ?? ch)
+				.replace(
+					/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0455\u04bb\u03bf\u03c1\u03b5\u03b9\u03ba\u03bd\u03c4\u03c7\u03b1]/g,
+					(ch) => CONFUSABLES[ch] ?? ch,
+				)
 				.replace(/\b(\d+)(?:st|nd|rd|th)\b/g, "$1")
 				.replace(/[^a-z0-9]+/g, " ")
 				.trim();
