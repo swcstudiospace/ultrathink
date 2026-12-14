@@ -121,10 +121,37 @@ export interface TrexWritablePath {
 	kind?: "file" | "directory";
 }
 export type WritablePathSpec = string | TrexWritablePath;
-const KNOWN_DIR_STEMS = new Set(["dist", "build", "out", "output", "target", "bin", "obj", "coverage", "artifacts", "result", "results", "bundle"]);
-export function normalizeWritablePath(spec: WritablePathSpec): { path: string; kind?: "file" | "directory" } {
-	if (typeof spec !== "string") return { path: spec.path.replace(/\/+$/, ""), ...(spec.kind ? { kind: spec.kind } : spec.path.endsWith("/") ? { kind: "directory" as const } : {}) };
-	return { path: spec.replace(/\/+$/, ""), ...(spec.endsWith("/") ? { kind: "directory" as const } : {}) };
+const KNOWN_DIR_STEMS = new Set([
+	"dist",
+	"build",
+	"out",
+	"output",
+	"target",
+	"bin",
+	"obj",
+	"coverage",
+	"artifacts",
+	"result",
+	"results",
+	"bundle",
+]);
+export function normalizeWritablePath(spec: WritablePathSpec): {
+	path: string;
+	kind?: "file" | "directory";
+} {
+	if (typeof spec !== "string")
+		return {
+			path: spec.path.replace(/\/+$/, ""),
+			...(spec.kind
+				? { kind: spec.kind }
+				: spec.path.endsWith("/")
+					? { kind: "directory" as const }
+					: {}),
+		};
+	return {
+		path: spec.replace(/\/+$/, ""),
+		...(spec.endsWith("/") ? { kind: "directory" as const } : {}),
+	};
 }
 /** Fallback kind for an absent, unannotated artifact (F-46): explicit kind or
  * trailing slash wins; otherwise known output-dir stems are directories and
@@ -132,7 +159,8 @@ export function normalizeWritablePath(spec: WritablePathSpec): { path: string; k
 export function guessedWritableKind(path: string): "file" | "directory" {
 	const base = path.split("/").pop() ?? path;
 	const stem = base.split(".")[0] ?? base;
-	if (KNOWN_DIR_STEMS.has(base.toLowerCase()) || KNOWN_DIR_STEMS.has(stem.toLowerCase())) return "directory";
+	if (KNOWN_DIR_STEMS.has(base.toLowerCase()) || KNOWN_DIR_STEMS.has(stem.toLowerCase()))
+		return "directory";
 	return "file";
 }
 
@@ -503,8 +531,9 @@ export function isSensitiveName(name: string, isDir = false): boolean {
 	// comment above -- shadowing them made in-sandbox imports read empty.
 	if (isDir) {
 		return (
-			[".git", ".env", ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config", ".azure"].includes(lower) ||
-			lower.startsWith(".env.")
+			[".git", ".env", ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config", ".azure"].includes(
+				lower,
+			) || lower.startsWith(".env.")
 		);
 	}
 	// Hard credential shapes first (any extension): env files, key material,

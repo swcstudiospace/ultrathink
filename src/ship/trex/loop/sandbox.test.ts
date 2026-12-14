@@ -76,9 +76,15 @@ describe("trex sandbox bubblewrap containment", () => {
 		expect(isSensitiveName(".ssh", true)).toBe(true);
 		expect(isSensitiveName("token.ts")).toBe(false);
 		expect(isSensitiveName("credentials.json")).toBe(true);
-		expect(normalizeWritablePath({ path: "dist.v1", kind: "directory" })).toEqual({ path: "dist.v1", kind: "directory" });
+		expect(normalizeWritablePath({ path: "dist.v1", kind: "directory" })).toEqual({
+			path: "dist.v1",
+			kind: "directory",
+		});
 		expect(normalizeWritablePath("dist.v1/")).toEqual({ path: "dist.v1", kind: "directory" });
-		expect(normalizeWritablePath({ path: "out", kind: "file" })).toEqual({ path: "out", kind: "file" });
+		expect(normalizeWritablePath({ path: "out", kind: "file" })).toEqual({
+			path: "out",
+			kind: "file",
+		});
 	});
 
 	test("F-28/F-31: writable symlink binds refused; only interpreter files bound for a broad bunDir", async () => {

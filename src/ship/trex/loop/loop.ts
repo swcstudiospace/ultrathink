@@ -452,7 +452,10 @@ function readFileUpTo(path: string, maxBytes: number, shouldAbort?: () => void):
 	try {
 		// F-47: O_NOATIME so host snapshot reads never bump atime/ctime
 		// (ctime is fingerprinted); fall back when not permitted.
-		fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NOATIME ?? 0));
+		fd = openSync(
+			path,
+			fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NOATIME ?? 0),
+		);
 	} catch {
 		fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
 	}
@@ -570,7 +573,12 @@ function snapshotMode(fp: string): number {
 }
 
 /** F-32: copy with O_NOFOLLOW on both ends (and inode/size pinning when expected) so a symlink swapped in after lstat is never followed into the spool or over a restore target. */
-function copyFileNoFollow(src: string, dest: string, expected?: Stats, shouldAbort?: () => void): void {
+function copyFileNoFollow(
+	src: string,
+	dest: string,
+	expected?: Stats,
+	shouldAbort?: () => void,
+): void {
 	const sfd = openSync(src, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
 	try {
 		const st = fstatSync(sfd);
@@ -951,7 +959,14 @@ function snapshotTree(
 			/* best-effort */
 		}
 	}
-	return { fingerprints, contents, spilled, seenPaths, ...(spoolDir ? { spoolDir } : {}), truncated };
+	return {
+		fingerprints,
+		contents,
+		spilled,
+		seenPaths,
+		...(spoolDir ? { spoolDir } : {}),
+		truncated,
+	};
 }
 
 /** Added/modified/deleted paths between two snapshots, sorted. */
@@ -1298,10 +1313,13 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const fp = baseline?.fingerprints.get(path);
 			return {
 				path,
-				kind: (fp?.startsWith("d:") ? "directory" : fp ? "file" : artifact.endsWith("/") ? "directory" : undefined) as
-					| "file"
-					| "directory"
-					| undefined,
+				kind: (fp?.startsWith("d:")
+					? "directory"
+					: fp
+						? "file"
+						: artifact.endsWith("/")
+							? "directory"
+							: undefined) as "file" | "directory" | undefined,
 			};
 		});
 	// F-28: documented default is the hardened local sandbox runner
@@ -1408,7 +1426,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					!isAllowedRunWrite(path, check.requiredArtifacts, beforeInitial) ||
 					// F-47: transient overwrite-and-restore under a writable
 					// artifact (hash equal, ctime advanced) is a tamper write.
-					isTransientRestore(beforeInitial.fingerprints.get(path), afterInitial.fingerprints.get(path)),
+					isTransientRestore(
+						beforeInitial.fingerprints.get(path),
+						afterInitial.fingerprints.get(path),
+					),
 			);
 	// F-29: truncated snapshots can hide beyond-frontier edits that compare equal -- fail closed even with no visible diff.
 	if (initialWrites.length > 0 || initialTruncated) {
