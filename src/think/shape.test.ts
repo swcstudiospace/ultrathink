@@ -194,6 +194,17 @@ describe("SHAPE §7 shape block and flags", () => {
 			"tot_evidence_missing",
 		);
 	});
+	test("F-24: null node and non-string conclusion flag instead of throwing", () => {
+		const forged = node("n1", "understand");
+		allocateBranches([forged]);
+		(forged as unknown as Record<string, unknown>).conclusion = 123;
+		expect(buildShapeBlock(graphOf([forged])).flags.map((f) => f.code)).toContain(
+			"tot_evidence_missing",
+		);
+		const withNull = [null, forged] as unknown as ThoughtNode[];
+		expect(() => buildShapeBlock(graphOf(withNull))).not.toThrow();
+		expect(() => derivedTopLevelCalls(graphOf(withNull))).not.toThrow();
+	});
 	test("F-35: legacy (pre-shape) and degraded nodes are not flagged tot_evidence_missing", () => {
 		const legacy = node("n1", "understand");
 		legacy.conclusion = "done before shape existed";

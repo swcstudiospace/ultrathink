@@ -254,22 +254,29 @@ export interface ShapeBlock {
  * the caller derived the request's sizing signals; padding detection is a
  * graph-stage self-check and is never inferred here by string equality.
  */
+// F-24: forged/persisted graphs may carry null or non-object nodes;
+// skip them (as promptAccounting does) instead of throwing on access.
+const isUsableNode = (value: unknown): value is ThoughtNode =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
 function computeShapeFlags(
 	graph: ThoughtGraph,
 	prescribed?: number,
 	actualBranchCalls?: number,
 ): ShapeFlag[] {
 	const flags: ShapeFlag[] = [];
-	const nodes = graph.nodes;
-	if (nodes.length < MIN_NODES || nodes.length > MAX_NODES) {
+	const rawNodes: readonly unknown[] = Array.isArray(graph?.nodes) ? graph.nodes : [];
+	const nodes = rawNodes.filter(isUsableNode);
+	const nodeCount = rawNodes.length;
+	if (nodeCount < MIN_NODES || nodeCount > MAX_NODES) {
 		flags.push({
 			code: "node_count_out_of_range",
 			expected: `${MIN_NODES}..${MAX_NODES}`,
-			actual: nodes.length,
+			actual: nodeCount,
 		});
 	}
-	if (prescribed !== undefined && nodes.length < prescribed) {
-		flags.push({ code: "node_count_below_sizing_table", prescribed, actual: nodes.length });
+	if (prescribed !== undefined && nodeCount < prescribed) {
+		flags.push({ code: "node_count_below_sizing_table", prescribed, actual: nodeCount });
 	}
 	let used = 0;
 	for (const node of nodes) {
@@ -296,10 +303,15 @@ function computeShapeFlags(
 		// legacy/pre-shape records (no allocatedBranches, never evidence-stamped)
 		// are not evidence-missing; a node with no conclusion and no evidence was
 		// never filled, not filled-without-evidence.
+		// F-24: a forged non-string conclusion must not throw on .trim();
+		// its presence still marks a filled node, so missing/invalid
+		// evidence flags below instead of throwing.
+		const hasConclusion =
+			typeof node.conclusion === "string" ? node.conclusion.trim() !== "" : node.conclusion != null;
 		if (
 			!node.degraded &&
 			node.allocatedBranches !== undefined &&
-			(node.conclusion?.trim() || node.totEvidence)
+			(hasConclusion || node.totEvidence)
 		) {
 			const evidence = node.totEvidence;
 			// F-31: a selector-fallback node carries full branch evidence and a
@@ -343,12 +355,12 @@ function computeShapeFlags(
 			allocated: used,
 		});
 	const levels = dependencyLevels(nodes).length;
-	if (levels > guidanceMaxLevels(nodes.length)) {
+	if (levels > guidanceMaxLevels(nodeCount)) {
 		flags.push({
 			code: "wave_depth_exceeds_call_budget",
-			nodeCount: nodes.length,
+			nodeCount,
 			levels,
-			guidanceMaxLevels: guidanceMaxLevels(nodes.length),
+			guidanceMaxLevels: guidanceMaxLevels(nodeCount),
 		});
 	}
 	return flags;
@@ -360,7 +372,9 @@ export function buildShapeBlock(
 	prescribed?: number,
 	actualBranchCalls?: number,
 ): ShapeBlock {
-	const allocated = graph.nodes.reduce(
+	const rawNodes: readonly unknown[] = Array.isArray(graph?.nodes) ? graph.nodes : [];
+	const safeNodes = rawNodes.filter(isUsableNode);
+	const allocated = safeNodes.reduce(
 		(sum, node) =>
 			sum +
 			(typeof node.allocatedBranches === "number" && Number.isFinite(node.allocatedBranches)
@@ -371,10 +385,10 @@ export function buildShapeBlock(
 	const used = actualBranchCalls ?? allocated;
 	return {
 		shapeEdition: SHAPE_EDITION,
-		nodeCount: graph.nodes.length,
+		nodeCount: rawNodes.length,
 		branchBudget: { ceiling: BRANCH_BUDGET, used },
 		topLevelCalls: null,
-		dependencyLevels: dependencyLevels(graph.nodes).length,
+		dependencyLevels: dependencyLevels(safeNodes).length,
 		flags: computeShapeFlags(graph, prescribed, actualBranchCalls),
 	};
 }
@@ -386,7 +400,16 @@ export function buildShapeBlock(
  * unless every node in it is single-survivor or degraded. Derived, never measured.
  */
 export function derivedTopLevelCalls(graph: ThoughtGraph): number {
-	const levels = dependencyLevels(graph.nodes);
+	const safeNodes = (Array.isArray(graph?.nodes) ? graph.nodes : []).filter(isUsableNode);
+	const levels = dependencyLevels(safeNodes);
+	// F-23: only a non-negative integer selectionAttempts is measured spend;
+	// a forged negative/fractional value falls back to verdict derivation.
+	const measuredSelectionAttempts = (node: ThoughtNode): number | undefined =>
+		typeof node.selectionAttempts === "number" &&
+		Number.isInteger(node.selectionAttempts) &&
+		node.selectionAttempts >= 0
+			? node.selectionAttempts
+			: undefined;
 	let selectCalls = 0;
 	for (const level of levels) {
 		// Per node (F-25, as promptAccounting): a level-wide evidence switch
@@ -397,15 +420,16 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 		// records past the §6 sequence this helper documents.
 		// F-24: selector-fallback attempted selection at least once: count 1 (measured may exceed with retries); single-survivor-skip: zero.
 		if (
-			level.every((node) => node.selectionAttempts === undefined) &&
+			level.every((node) => measuredSelectionAttempts(node) === undefined) &&
 			level.some((node) => node.totEvidence?.selectedBranch?.selectorMode === "wave-bundled")
 		)
 			selectCalls += 1;
 		for (const node of level) {
 			// F-27: measured attempts (retries included) when the record carries
 			// them, instead of re-deriving one selection from the verdict mode.
-			if (typeof node.selectionAttempts === "number" && Number.isFinite(node.selectionAttempts)) {
-				selectCalls += node.selectionAttempts;
+			const measured = measuredSelectionAttempts(node);
+			if (measured !== undefined) {
+				selectCalls += measured;
 				continue;
 			}
 			const mode = node.totEvidence?.selectedBranch?.selectorMode;

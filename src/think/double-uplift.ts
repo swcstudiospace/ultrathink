@@ -65,8 +65,11 @@ export interface DispatchGate {
  * old TOT_BRANCHES-per-node formula. The legacy formula remains only for a bare node
  * count with no shaped nodes to derive from (pre-shape records).
  */
+// F-23: every use is a count, so a forged negative/fractional value
+// (branchAttempts=-3, selectionAttempts=1.5) falls back instead of
+// yielding negative/fractional totals.
 const safeNum = (v: unknown): number | undefined =>
-	typeof v === "number" && Number.isFinite(v) ? v : undefined;
+	typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : undefined;
 
 export function promptAccounting(
 	nodeCountOrNodes: number | readonly ThoughtNode[],

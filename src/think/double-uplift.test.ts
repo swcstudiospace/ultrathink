@@ -84,6 +84,22 @@ describe("promptAccounting", (): void => {
 		expect(out).toBe("1 graph + 2 node trees (10 branches + 2 selections) + 2 uplifts = 15");
 	});
 
+	test("F-23: negative/fractional forged attempts fall back instead of negative/fractional totals", (): void => {
+		const nodes = graph(2).nodes as unknown as Record<string, unknown>[];
+		nodes[0]!.branchAttempts = -3;
+		nodes[0]!.allocatedBranches = 6;
+		nodes[0]!.selectionAttempts = 1.5;
+		nodes[1]!.branchAttempts = 2.5;
+		nodes[1]!.allocatedBranches = 5;
+		nodes[1]!.selectionAttempts = -2;
+		expect(promptAccounting(nodes as never)).toBe(
+			"1 graph + 2 node trees (11 branches + 2 selections) + 2 uplifts = 16",
+		);
+		expect(promptAccounting(2, { branches: -1, selections: 1.5 })).toBe(
+			"1 graph + 2 node trees (0 branches + 0 selections) + 2 uplifts = 3",
+		);
+	});
+
 	test("derived: per-node selections count once each, zero-selection modes count zero (F-23)", (): void => {
 		const evidence = (
 			allocatedBranches: number,
