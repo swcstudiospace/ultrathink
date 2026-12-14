@@ -775,3 +775,53 @@ describe("review findings F-1..F-4 (round-8 regressions)", () => {
 		expect(validateSpecGrammar(underPhases).failures.map((f) => f.code)).not.toContain("duplicate_surface");
 	});
 });
+
+describe("review findings F-1..F-7 (round-9 regressions)", () => {
+	test("F-1: CONTEXT and APP_CONTEXT together fail skeleton", () => {
+		const both = canonical("BUILD_PROMPT", CORE.replace("<CONTEXT>c</CONTEXT>", "<CONTEXT>c</CONTEXT><APP_CONTEXT>app</APP_CONTEXT>"));
+		const v = validateSpecGrammar(both);
+		expect(v.ok).toBe(false);
+		expect(v.failures.some((f) => f.check === "skeleton")).toBe(true);
+	});
+	test("F-2: sole spec-wide root section is never an orphan-repair candidate", () => {
+		for (const wide of ["MERGE_GATE", "SECURITY_REVIEW", "WORKFLOW", "DATA_FLOWS"]) {
+			const xml = canonical("BUILD_PROMPT", CORE + `<${wide}>wide</${wide}><CURRENT_STATE>x</CURRENT_STATE>`);
+			const r = repairSpecOnce(xml);
+			expect(r.repairs.join(" ")).not.toContain("re-nested");
+			expect(r.xml).toContain("<CURRENT_STATE>x</CURRENT_STATE></BUILD_PROMPT>");
+			expect(r.result.failures.map((f) => f.code)).toContain("orphan_spawn");
+		}
+	});
+	test("F-3: root TRANSITIONS container / root wrapper transitions see root-direct STATES", () => {
+		const container = canonical("BUILD_PROMPT", CORE + '<STATES><STATE name="A" /></STATES><TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS>');
+		expect(validateSpecGrammar(container).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
+		const wrapper = canonical("BUILD_PROMPT", CORE + '<STATES><STATE name="A" /></STATES><WRAP><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></WRAP>');
+		expect(validateSpecGrammar(wrapper).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
+	});
+	test("F-4: DOCTYPE subset comments terminate promptly; terminated subset comment parses", () => {
+		const bad = "<!DOCTYPE BUILD_PROMPT [<!--" + "<!--x".repeat(1000) + "]>" + canonical("BUILD_PROMPT", CORE);
+		expect(parseSpec(bad).failures.map((f) => f.code)).toContain("malformed");
+		const good = "<!DOCTYPE BUILD_PROMPT [<!-- a > b -->]>" + canonical("BUILD_PROMPT", CORE);
+		expect(validateSpecGrammar(good).ok).toBe(true);
+	});
+	test("F-5: self-closing namespaced singular doublet rename preserves prefix", () => {
+		const noPlural = `<BUILD_PROMPT xmlns:ns="urn:x" corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>o</ORIGINAL>` +
+			CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "") +
+			"<ns:AMBIGUITY/></BUILD_PROMPT>";
+		const r = repairSpecOnce(noPlural);
+		expect(r.xml).toContain("<ns:AMBIGUITIES></ns:AMBIGUITIES>");
+		expect(r.xml).not.toContain("<AMBIGUITIES>");
+	});
+	test("F-6: repeated PHASE under a spec-wide root section is a duplicate", () => {
+		const underWorkflow = canonical("BUILD_PROMPT", CORE + "<WORKFLOW><PHASE>a</PHASE><PHASE>b</PHASE></WORKFLOW>");
+		expect(validateSpecGrammar(underWorkflow).failures.map((f) => f.code)).toContain("duplicate_surface");
+	});
+	test("F-7: combined prologs get ORIGINAL; unterminated prolog comment rejects", () => {
+		for (const prolog of [`<?xml version="1.0"?><!--c-->`, `<!--c--><?pi x?>`, `<!DOCTYPE BUILD_PROMPT><!--c-->`]) {
+			const rec = toCanonicalSpecRecord(`${prolog}<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "orig text", "s1", CORR);
+			expect(rec.xml).toContain("<ORIGINAL>orig text</ORIGINAL>");
+			expect(validateSpecGrammar(rec.xml).ok).toBe(true);
+		}
+		expect(() => toCanonicalSpecRecord(`<!--unterminated<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "o", "s1")).toThrow();
+	});
+});

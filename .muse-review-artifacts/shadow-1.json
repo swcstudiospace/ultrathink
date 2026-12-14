@@ -1,16 +1,16 @@
 {
-  "briefHash": "873dc0249a83313c346e7621aaf3663bd585a934fab74242a90046565dd4dd9c",
+  "briefHash": "055cd8c17cda5e0863f9c5c04283eef52d4f9121932d705557d2cb896e12a3a7",
   "verdict": {
-    "briefHash": "873dc0249a83313c346e7621aaf3663bd585a934fab74242a90046565dd4dd9c",
+    "briefHash": "055cd8c17cda5e0863f9c5c04283eef52d4f9121932d705557d2cb896e12a3a7",
     "repo": "swcstudiospace/ultrathink",
     "pr": 503,
-    "headSha": "429f99ae6f4a64cd5f49636a00ab1123bac6934a",
+    "headSha": "8abc814f98338190474f4a47c6255514e1823d77",
     "round": 1,
     "score": {
-      "score": 1.5,
+      "score": 0.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
+      "openMajors": 4,
       "openMinors": 1,
       "openNits": 0,
       "minorDeduction": 0.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 503,
-        "headSha": "429f99ae6f4a64cd5f49636a00ab1123bac6934a",
+        "headSha": "8abc814f98338190474f4a47c6255514e1823d77",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/uplift/grammar.ts repairSpecOnce phase 3: orphan re-nesting candidates are any non-core root-allowed root child (registryEntry(...).root !== false), including non-surface root:true sections such a",
-        "body": "src/uplift/grammar.ts repairSpecOnce phase 3: orphan re-nesting candidates are any non-core root-allowed root child (registryEntry(...).root !== false), including non-surface root:true sections such as MERGE_GATE, SECURITY_REVIEW, WORKFLOW and DATA_FLOWS; with a sole MERGE_GATE at root, a CURRENT_STATE orphan is spliced under MERGE_GATE and then passes validateSpecGrammar, contradicting the stated exactly-one-well-formed-surface-candidate rule and misplacing content.",
+        "title": "src/uplift/grammar.ts validateSpecGrammar skeleton check: the ['CONTEXT','APP_CONTEXT'] group in GRAMMAR_CORE_CHILDREN is tested with alternatives.some(...), so a root containing both passes; src/upli",
+        "body": "src/uplift/grammar.ts validateSpecGrammar skeleton check: the ['CONTEXT','APP_CONTEXT'] group in GRAMMAR_CORE_CHILDREN is tested with alternatives.some(...), so a root containing both passes; src/uplift/prompt.ts requires 'CONTEXT or APP_CONTEXT - one of these' and src/uplift/tag-registry.ts notes each 'alternates with' the other, i.e. exactly one.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 503,
-        "headSha": "429f99ae6f4a64cd5f49636a00ab1123bac6934a",
+        "headSha": "8abc814f98338190474f4a47c6255514e1823d77",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/uplift/grammar.ts validateSpecGrammar skeleton check treats CONTEXT/APP_CONTEXT as at-least-one alternatives, so a root containing both CONTEXT and APP_CONTEXT passes; src/uplift/prompt.ts and src",
-        "body": "src/uplift/grammar.ts validateSpecGrammar skeleton check treats CONTEXT/APP_CONTEXT as at-least-one alternatives, so a root containing both CONTEXT and APP_CONTEXT passes; src/uplift/prompt.ts and src/uplift/tag-registry.ts specify one of these / alternates, so the both-present case should fail but does not.",
+        "title": "src/uplift/grammar.ts repairSpecOnce phase 3: re-nesting candidates are every non-core root child with registryEntry(...).root !== false, not surface candidates; a sole MERGE_GATE, SECURITY_REVIEW, WO",
+        "body": "src/uplift/grammar.ts repairSpecOnce phase 3: re-nesting candidates are every non-core root child with registryEntry(...).root !== false, not surface candidates; a sole MERGE_GATE, SECURITY_REVIEW, WORKFLOW or DATA_FLOWS absorbs a CURRENT_STATE orphan and then passes validation, while a genuine surface plus MERGE_GATE makes candidates.size 2 and blocks the exactly-one-surface repair described in the code/SUMMARY.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 503,
-        "headSha": "429f99ae6f4a64cd5f49636a00ab1123bac6934a",
+        "headSha": "8abc814f98338190474f4a47c6255514e1823d77",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/uplift/grammar.ts declaredFor(): only a TRANSITION whose parent is root gets the root scope; a root-level TRANSITIONS container is treated as its own surface scope, so root STATES do not satisfy i",
-        "body": "src/uplift/grammar.ts declaredFor(): only a TRANSITION whose parent is root gets the root scope; a root-level TRANSITIONS container is treated as its own surface scope, so root STATES do not satisfy its TRANSITION and spurious fsm_dangling_transition failures are emitted, inconsistent with the direct-root case covered by F-17.",
+        "title": "src/uplift/grammar.ts declaredFor(): a TRANSITION under a root-level TRANSITIONS container has parent TRANSITIONS, so top becomes the TRANSITIONS node and the else branch walks only that subtree, neve",
+        "body": "src/uplift/grammar.ts declaredFor(): a TRANSITION under a root-level TRANSITIONS container has parent TRANSITIONS, so top becomes the TRANSITIONS node and the else branch walks only that subtree, never the root-level STATES; root STATES plus root TRANSITIONS spuriously emits fsm_dangling_transition, unlike a direct root TRANSITION which correctly sees root STATES.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,16 +76,33 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 503,
-        "headSha": "429f99ae6f4a64cd5f49636a00ab1123bac6934a",
+        "headSha": "8abc814f98338190474f4a47c6255514e1823d77",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "SUMMARY-UTAG.md states .muse-review-artifacts/shadow-1.json was emptied to {}, but the diff version of that file is a full superseded PR-503/head-429f verdict with score, findings and signature, contr",
+        "body": "SUMMARY-UTAG.md states .muse-review-artifacts/shadow-1.json was emptied to {}, but the diff version of that file is a full superseded PR-503/head-429f verdict with score, findings and signature, contradicting the stated stale-artifact cleanup.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "8abc814f98338190474f4a47c6255514e1823d77",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/uplift/grammar.ts"
         },
-        "title": "Quadratic rescanning in DOCTYPE handling allows CPU exhaustion within the 1MB input cap: declarationEnd() calls indexOf(\"-->\") at every '<!--' inside the internal subset, rescanning the remainder of t",
-        "body": "Quadratic rescanning in DOCTYPE handling allows CPU exhaustion within the 1MB input cap: declarationEnd() calls indexOf(\"-->\") at every '<!--' inside the internal subset, rescanning the remainder of the input each time, so a crafted prolog DOCTYPE with many unterminated comment starts forces O(n^2) work before parseSpec returns; repeated via repairSpecOnce's reparse loop.\n\nChain: 1) Attacker-controlled XML (model-generated uplift output or a spec record supplied to validateSpecGrammar/parseSpec/repairSpecOnce) begins with '<!DOCTYPE x [' followed by tens of thousands of '<!--' occurrences and no '-->' terminator, total length under MAX_PARSE_INPUT_LENGTH (1,000,000). 2) parseSpec's entity scan reaches the '<!' declaration and calls declarationEnd(), which at each internal '<!--' runs indexOf(\"-->\", i+4) that scans to end-of-input. 3) Work grows quadratically (~occurrences x remaining length) despite the size cap, stalling the host process handling validation; repairSpecOnce amplifies this by re-parsing up to 100 times.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection of declarationEnd in src/uplift/grammar.ts (per-'<!--' indexOf rescan) combined with the 1,000,000-char MAX_PARSE_INPUT_LENGTH cap that permits ~250k comment starts; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
+        "title": "repairSpecOnce phase 3 can launder a root orphan that validateSpecGrammar should reject into a passing, canonically-stamped record by re-nesting it under a non-surface root section such as MERGE_GATE ",
+        "body": "repairSpecOnce phase 3 can launder a root orphan that validateSpecGrammar should reject into a passing, canonically-stamped record by re-nesting it under a non-surface root section such as MERGE_GATE or SECURITY_REVIEW, defeating the orphan_spawn gate (integrity bypass of the validation gate, not just misplaced content).\n\nChain: 1) Attacker/model-controlled spec places a renestable orphan (e.g. CURRENT_STATE, type surface) at root alongside exactly one non-core root-allowed child that is not a surface, e.g. a sole <MERGE_GATE> (registry root:true, type decision) or <SECURITY_REVIEW> (root:true, type risk). validateSpecGrammar alone correctly fails it with nesting/orphan_spawn. 2) repairSpecOnce phase 3 filters only the orphan by RENESTABLE_TYPES and builds candidates from every non-core root child with registryEntry(...).root !== false and a well-formed span, with no check that the candidate is a surface type; the sole MERGE_GATE/SECURITY_REVIEW therefore qualifies as the exactly-one candidate. 3) The orphan slice is spliced under that candidate's close tag, so it is no longer at root and isOrphanAtRoot no longer fires. 4) The repaired record is fully re-validated and now passes (depth still <=4 as a depth-3 child), and toCanonicalSpecRecord then stamps grammar=\"adaptive-tag-grammar/1\" and returns a digest for it, so a downstream consumer trusting 'grammar-validated canonical record' accepts attacker content now semantically nested under the merge-gate/security-review section that governs acceptance.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection of repairSpecOnce phase 3 candidate selection (registryEntry(child.name)?.root === false is the only candidate filter, no surface-type check) combined with isOrphanAtRoot only firing at root and toCanonicalSpecRecord accepting any validateSpecGrammar-ok record; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -103,7 +120,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 4 confidence 0.7"
+        "detail": "score 2 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -232,14 +249,14 @@
         }
       ]
     },
-    "synthesisAt": 1797250830793,
-    "signature": "fff1a712a9ddcdc8fcc9666c243bff44e255b4e8ed18a64235398fc7ae3f08c9"
+    "synthesisAt": 1797251829572,
+    "signature": "91234eebce53b2d5a29c8f21006696778d46b08ba0abd0a1ecc6e4a85aaea0db"
   },
   "panelScore": {
-    "score": 1.5,
+    "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
+    "openMajors": 4,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
@@ -250,13 +267,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 3,
+    "openMajors": 4,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -279,22 +296,27 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/uplift/grammar.ts|security|Quadratic rescanning in DOCTYPE handling allows CPU exhaustion within the 1MB input cap: declarationEnd() calls indexOf(",
-      "|correctness|src/uplift/grammar.ts declaredFor(): only a TRANSITION whose parent is root gets the root scope; a root-level TRANSITION",
-      "|correctness|src/uplift/grammar.ts repairSpecOnce phase 3: orphan re-nesting candidates are any non-core root-allowed root child (reg",
-      "|correctness|src/uplift/grammar.ts validateSpecGrammar skeleton check treats CONTEXT/APP_CONTEXT as at-least-one alternatives, so a r"
+      "src/uplift/grammar.ts|security|repairSpecOnce phase 3 can launder a root orphan that validateSpecGrammar should reject into a passing, canonically-stam",
+      "|correctness|SUMMARY-UTAG.md states .muse-review-artifacts/shadow-1.json was emptied to {}, but the diff version of that file is a fu",
+      "|correctness|src/uplift/grammar.ts declaredFor(): a TRANSITION under a root-level TRANSITIONS container has parent TRANSITIONS, so to",
+      "|correctness|src/uplift/grammar.ts repairSpecOnce phase 3: re-nesting candidates are every non-core root child with registryEntry(...",
+      "|correctness|src/uplift/grammar.ts validateSpecGrammar skeleton check: the ['CONTEXT','APP_CONTEXT'] group in GRAMMAR_CORE_CHILDREN i"
     ],
     "incumbentOnly": [
-      "src/uplift/grammar.ts|correctness|Duplicate/doublet repair reconstructions use the local name (first.name/p.name/s.name) instead of the qualified name, si",
-      "src/uplift/grammar.ts|correctness|isRepeatableSibling allows repeated PHASE siblings under any depth-2 parent, not only PHASES or a surface-like parent, s",
+      "src/uplift/grammar.ts|correctness|Duplicate/doublet repair reconstructions use the local name (first.name/p.name/s.name) instead of the qualified name in ",
+      "src/uplift/grammar.ts|correctness|declaredFor() only gives a TRANSITION whose parent is root the root scope; a root-level TRANSITIONS container (or a TRAN",
+      "src/uplift/grammar.ts|correctness|isRepeatableSibling allows repeated PHASE siblings under any depth-2 parent that is non-core and root-allowed, not only ",
+      "src/uplift/grammar.ts|correctness|repairSpecOnce phase 3 candidates are any non-core root child with registryEntry(...).root !== false, including non-surf",
       "src/uplift/grammar.ts|correctness|toCanonicalSpecRecord strips the XML declaration but then calls ensureOriginal on the remaining string, which anchors at",
-      "src/uplift/tag-registry.ts|correctness|The prompt still lists DESIGN_SYSTEM_CONTINUITY as an add-when-relevant root-level optional section, but the registry ma"
+      "src/uplift/grammar.ts|correctness|validateSpecGrammar treats CONTEXT/APP_CONTEXT as at-least-one alternatives (GRAMMAR_CORE_CHILDREN [[\"CONTEXT\",\"APP_CONT",
+      "src/uplift/grammar.ts|security|Quadratic rescanning in DOCTYPE handling allows CPU exhaustion within the 1MB cap: declarationEnd() calls indexOf('-->')",
+      "src/uplift/grammar.ts|security|repairSpecOnce's duplicate-merge phase rescans whole subtrees per node per reparse, so a sub-cap crafted spec forces sup"
     ]
   },
   "perLens": [
@@ -307,7 +329,7 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -335,7 +357,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-503-429f99ae6f4a",
+    "runId": "ci-swcstudiospace/ultrathink-503-8abc814f9833",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

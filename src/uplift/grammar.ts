@@ -89,7 +89,7 @@ function isRepeatableSibling(parent: SpecNode, childName: string): boolean {
 		case "EXIT_ACTION":
 			return parent.name === "STATE";
 		case "PHASE":
-			return parent.name === "PHASES" || (parent.depth === 2 && !isCore(parent.name) && isRootAllowedSpawn(parent.name));
+			return parent.name === "PHASES" || (parent.depth === 2 && !isCore(parent.name) && isSurfaceLikeTag(parent.name));
 		case "WAVE":
 			return parent.name === "PHASE" || parent.name === "PHASES";
 		case "CRITERION":
@@ -263,32 +263,56 @@ function parseAttrs(raw: string): Record<string, string> {
  * End offset (just past `>`) of a `<!...>` declaration starting at `start`, or -1 if
  * unterminated. An internal subset `[...]` is skipped as a unit - declarations inside
  * it may contain quoted `>` (F-21) - as are comments/CDATA sections inside it.
+ * Token-driven (F-4): the next special character is found by regex scan and comments /
+ * CDATA / quoted spans are jumped with indexOf, so the scan only moves forward and
+ * never rescans the remainder at every `<!--` - an unterminated comment fails after a
+ * single forward scan instead of quadratic work within the size cap.
  */
+const DECL_SPECIAL_RE = /[<>"'[\]]/g;
 function declarationEnd(xml: string, start: number): number {
 	let bracket = 0;
 	let quote = "";
-	for (let i = start + 2; i < xml.length; i++) {
-		const ch = xml[i]!;
+	let i = start + 2;
+	while (i < xml.length) {
 		if (quote) {
-			if (ch === quote) quote = "";
+			const e = xml.indexOf(quote, i);
+			if (e === -1) return -1;
+			i = e + 1;
+			quote = "";
 			continue;
 		}
-		if (xml.startsWith("<!--", i)) {
-			const endComments = xml.indexOf("-->", i + 4);
-			if (endComments === -1) return -1;
-			i = endComments + 2;
+		DECL_SPECIAL_RE.lastIndex = i;
+		const m = DECL_SPECIAL_RE.exec(xml);
+		if (!m) return -1;
+		i = m.index;
+		const ch = m[0]!;
+		if (ch === "<") {
+			if (xml.startsWith("<!--", i)) {
+				const e = xml.indexOf("-->", i + 4);
+				if (e === -1) return -1;
+				i = e + 3;
+				continue;
+			}
+			if (xml.startsWith("<![CDATA[", i)) {
+				const e = xml.indexOf("]]>", i + 9);
+				if (e === -1) return -1;
+				i = e + 3;
+				continue;
+			}
+			i++;
 			continue;
 		}
-		if (xml.startsWith("<![CDATA[", i)) {
-			const endCdata = xml.indexOf("]]>", i + 9);
-			if (endCdata === -1) return -1;
-			i = endCdata + 2;
-			continue;
-		}
-		if (ch === '"' || ch === "'") quote = ch;
-		else if (ch === "[") bracket++;
-		else if (ch === "]" && bracket > 0) bracket--;
-		else if (ch === ">" && bracket === 0) return i + 1;
+		if (ch === '"' || ch === "'") {
+			quote = ch;
+			i++;
+		} else if (ch === "[") {
+			bracket++;
+			i++;
+		} else if (ch === "]") {
+			if (bracket > 0) bracket--;
+			i++;
+		} else if (bracket === 0) return i + 1;
+		else i++;
 	}
 	return -1;
 }
@@ -763,6 +787,15 @@ function isRootAllowedSpawn(tag: string): boolean {
 	return entry.root;
 }
 
+/** Surface-like: an instance-named unregistered section, or a registered surface-type tag.
+ * Registered spec-wide sections (MERGE_GATE, SECURITY_REVIEW, WORKFLOW, DATA_FLOWS, ...)
+ * are root-allowed but are not surfaces, so they are neither PHASE-repeatable parents
+ * nor orphan re-nesting candidates. */
+function isSurfaceLikeTag(tag: string): boolean {
+	const entry = registryEntry(tag);
+	return !entry || entry.type === "surface";
+}
+
 /** Tags that are subsection vocabulary and therefore orphans when found at the root (§7.3). */
 function isOrphanAtRoot(node: SpecNode): boolean {
 	if (node.parent === null || node.parent.parent !== null) return false;
@@ -801,6 +834,21 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 				),
 			);
 		}
+	}
+	// F-1: CONTEXT/APP_CONTEXT are alternatives - exactly one, never both.
+	if (
+		root.children.some((c) => c.name === "CONTEXT") &&
+		root.children.some((c) => c.name === "APP_CONTEXT")
+	) {
+		failures.push(
+			failure(
+				"skeleton",
+				"conflicting_child",
+				"APP_CONTEXT",
+				pathOf(root),
+				"CONTEXT and APP_CONTEXT are alternatives; exactly one of them must be present",
+			),
+		);
 	}
 	// F-19: a RESEARCH spec's AMBIGUITIES must be non-empty (P-R1) - presence alone
 	// passes for every other root type, but an empty/self-closing section fails here.
@@ -946,6 +994,15 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 						if (n.name !== "STATES" || (n.namespaceURI ?? "") !== uri) return;
 						walk(n, (s) => { if (s.name === "STATE" && (s.namespaceURI ?? "") === uri && s.attrs.name?.trim()) declared.add(s.attrs.name); });
 					});
+					// F-3: a TRANSITION in a root-level TRANSITIONS container or other
+					// root-level wrapper with no surface STATES of its own sees the
+					// root-direct STATES, as a direct root TRANSITION does.
+					if (declared.size === 0 || !isSurfaceLikeTag(top.name)) {
+						for (const s of root.children) {
+							if (s.name !== "STATES" || (s.namespaceURI ?? "") !== uri) continue;
+							for (const state of s.children) if (state.name === "STATE" && (state.namespaceURI ?? "") === uri && state.attrs.name?.trim()) declared.add(state.attrs.name);
+						}
+					}
 				}
 				byUri.set(uri, declared);
 			}
@@ -1107,7 +1164,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 				},
 			]);
 		}
-		repairs.push(`normalised doublet <${s.name}> into <${plural}>`);
+		repairs.push(`normalised doublet <${s.qname ?? s.name}> into <${plural}>`);
 	}
 
 	// 2. Merge exact duplicate sibling sections into the first, in document order (F-5).
@@ -1150,7 +1207,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 				{ start: later.start, end: later.end, text: "" },
 			]);
 		}
-		repairs.push(`merged duplicate sibling <${later.name}> into its first section`);
+		repairs.push(`merged duplicate sibling <${later.qname ?? later.name}> into its first section`);
 	}
 
 	// 3. Re-nest an orphan spawn under its surface when exactly one candidate exists (F-6).
@@ -1169,6 +1226,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 		const candidates = new Map<string, SpecNode>();
 		for (const child of parsed.root.children) {
 			if (child === orphan || isCore(child.name)) continue;
+			if (!isSurfaceLikeTag(child.name)) continue;
 			if (registryEntry(child.name)?.root === false) continue;
 			if (child.selfClosing) continue;
 			// F-56: empty non-self-closing <SURF></SURF> (closeStart===openEnd, end>openEnd) IS a candidate; only unclosed spans are excluded (F-55).
@@ -1183,7 +1241,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 			{ start: surface.closeStart, end: surface.closeStart, text: slice },
 			{ start: orphan.start, end: orphan.end, text: "" },
 		]);
-		repairs.push(`re-nested orphan <${orphan.name}> under <${surface.name}>`);
+		repairs.push(`re-nested orphan <${orphan.qname ?? orphan.name}> under <${surface.qname ?? surface.name}>`);
 	}
 
 	return { xml, repairs, result: validateSpecGrammar(xml) };
@@ -1257,14 +1315,24 @@ export function toCanonicalSpecRecord(
 			rootAt = e;
 		} else break;
 	}
-	let record =
-		rootAt < withoutDecl.length &&
-		withoutDecl.startsWith("<", rootAt) &&
-		!withoutDecl.startsWith("<?", rootAt) &&
-		!withoutDecl.startsWith("<!--", rootAt) &&
-		!withoutDecl.startsWith("<!", rootAt)
-			? withoutDecl.slice(0, rootAt) + ensureOriginal(withoutDecl.slice(rootAt), original, correlationId)
-			: ensureOriginal(withoutDecl, original, correlationId);
+	// F-7: never fall back to ensureOriginal on the whole string - it anchors at
+	// string start, so a leading comment/PI/DOCTYPE in that path silently dropped
+	// ORIGINAL. Apply it to the root slice at rootAt, or reject consistently.
+	if (
+		!(
+			rootAt < withoutDecl.length &&
+			withoutDecl.startsWith("<", rootAt) &&
+			!withoutDecl.startsWith("<?", rootAt) &&
+			!withoutDecl.startsWith("<!--", rootAt) &&
+			!withoutDecl.startsWith("<!", rootAt)
+		)
+	) {
+		throw new Error(
+			`canonical spec record requires a valid root element (one of ${ROOT_TAGS.join(", ")}); got no root element`,
+		);
+	}
+	const record0 = withoutDecl.slice(0, rootAt) + ensureOriginal(withoutDecl.slice(rootAt), original, correlationId);
+	let record = record0;
 	let at = 0;
 	for (;;) {
 		const rest = record.slice(at).replace(/^\s+/, "");
