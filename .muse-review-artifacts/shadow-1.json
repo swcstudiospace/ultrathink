@@ -1,1 +1,322 @@
-{}
+{
+  "briefHash": "caf37a852d046c6b0b81ca96b6b048b0348c2673fea8b6a205b922adeb8ddb16",
+  "verdict": {
+    "briefHash": "caf37a852d046c6b0b81ca96b6b048b0348c2673fea8b6a205b922adeb8ddb16",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 508,
+    "headSha": "8c23254dc172b8f18acdc897f267f2ad29805800",
+    "round": 1,
+    "score": {
+      "score": 3,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 2,
+      "openMinors": 0,
+      "openNits": 0,
+      "minorDeduction": 0,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "8c23254dc172b8f18acdc897f267f2ad29805800",
+        "kind": "security",
+        "severity": "major",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/kb/code-index.ts",
+          "lineStart": 641,
+          "side": "RIGHT"
+        },
+        "title": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an ar",
+        "body": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an argument array (execFile/spawn) instead.\n\nMatched line: `if (version < KB_SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${KB_SCHEMA_VERSION};`);`",
+        "evidence": "Opengrep 2.1.0, rule corpus v1; CWE-78: Improper Neutralization of Special Elements used in an OS Command",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "8c23254dc172b8f18acdc897f267f2ad29805800",
+        "kind": "security",
+        "severity": "major",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/kb/generations.ts",
+          "lineStart": 763,
+          "side": "RIGHT"
+        },
+        "title": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an ar",
+        "body": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an argument array (execFile/spawn) instead.\n\nMatched line: `srcDb.exec(`VACUUM INTO '${scratchPath.replaceAll(\"'\", \"''\")}'`);`",
+        "evidence": "Opengrep 2.1.0, rule corpus v1; CWE-78: Improper Neutralization of Special Elements used in an OS Command",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 5 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "2 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "2 finding(s) from 2 match(es) on added lines (5 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "0 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797252007774,
+    "signature": "673ba105d16ac1ccac0e7b2da3e630511ff46bf8a3590feaf3df12a51d0d16fc"
+  },
+  "panelScore": {
+    "score": 3,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 2,
+    "openMinors": 0,
+    "openNits": 0,
+    "minorDeduction": 0,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 8,
+    "openMinors": 6,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "2 finding(s) from 2 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "0 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [
+      "src/kb/code-index.ts|security|child_process exec/execSync called with a template literal that interpolates values into a shell command string: any int",
+      "src/kb/generations.ts|security|child_process exec/execSync called with a template literal that interpolates values into a shell command string: any int"
+    ],
+    "panelOnly": [],
+    "incumbentOnly": [
+      "src/kb/code-index.ts|correctness|The new symlink handling in walkRepoSource checks EXCLUDED_DIRS and the root kb exclusion using the link entry name, not",
+      "src/kb/code-index.ts|correctness|migrateIndexDb bumps PRAGMA user_version to KB_SCHEMA_VERSION unconditionally after its try/catch. If the backfill inser",
+      "src/kb/code-index.ts|correctness|visit() returns silently when realpathSync(dir) throws, so a missing or unreadable root now yields an empty walk instead",
+      "src/kb/code-index.ts|security|readContainedRepoFile only compares the opened fd against stat of the current path after open. If an intermediate compon",
+      "src/kb/generations.test.ts|test-quality|With the default oversizeFraction of 0.35, a 2-file fixture escalates on any 1-file change (1 > 0.7), so the merge, squa",
+      "src/kb/generations.ts|correctness|Clean-tree asserts run before the walk/read and again after embeds, but nothing pins the bytes actually read. A file mod",
+      "src/kb/generations.ts|correctness|Manifest counts switch definition by path: bootstrap and escalated branches set filesAfter from docCount (chunk-bearing ",
+      "src/kb/generations.ts|correctness|Stale lock reclaim is not atomic: after rechecking holderPidOf, the code rmSyncs the lock path. A new holder can create ",
+      "src/kb/generations.ts|correctness|The pointer sha256 is recorded but never verified: applyGeneration snapshots the current bundle without comparing its ha",
+      "src/kb/generations.ts|optimisation|sha256File loads the entire bundle into memory with readFileSync to hash it. Bundles with embeddings can be hundreds of ",
+      "src/kb/generations.ts|runtime|gitOut calls execFileSync without an explicit maxBuffer, so Node default limit (1 MiB) applies. git diff --name-status -",
+      "src/kb/generations.ts|security|Hardened git args use wildcard config keys such as filter.*.clean=cat, diff.*.textconv=cat and merge.*.driver=true. Git "
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 2,
+      "matched": 2,
+      "precision": 1,
+      "recall": 0.14285714285714285
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-508-8c23254dc172",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

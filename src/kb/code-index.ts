@@ -35,7 +35,7 @@ import {
 	writeFileSync,
 	writeSync,
 } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { EmbedClient } from "./embed.ts";
 
 /** Chunk source kind: repo source, markdown docs, or an ADR. */
@@ -416,13 +416,17 @@ export function readContainedRepoFile(root: string, relPath: string): string | n
 	try {
 		const target = containedRepoPath(root, relPath);
 		if (target === null) return null;
+		// Capture the validated target's identity before open: an intermediate
+		// component swapped between validation and open yields a different
+		// inode, which the fstat comparison below rejects (both post-open
+		// path checks alone would see the swapped file consistently).
+		const validated = statSync(target);
 		fd = openSync(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
 		const opened = fstatSync(fd);
+		if (validated.dev !== opened.dev || validated.ino !== opened.ino) return null;
 		const rootReal = realpathSync(resolve(root));
 		const again = realpathSync(target);
 		if (!(again === rootReal || again.startsWith(`${rootReal}${sep}`))) return null;
-		const current = statSync(again);
-		if (current.dev !== opened.dev || current.ino !== opened.ino) return null;
 		const chunks: Buffer[] = [];
 		const buf = Buffer.alloc(64 * 1024);
 		for (;;) {
@@ -457,11 +461,12 @@ export function walkRepoSource(
 	}
 	const visitedDirs = new Set<string>();
 	const out: WalkedFile[] = [];
-	const visit = (dir: string): void => {
+	const visit = (dir: string, isRoot = false): void => {
 		let realDir = dir;
 		try {
 			realDir = realpathSync(dir);
-		} catch {
+		} catch (error) {
+			if (isRoot) throw error;
 			return;
 		}
 		if (visitedDirs.has(realDir)) return;
@@ -489,14 +494,21 @@ export function walkRepoSource(
 				} catch {
 					continue;
 				}
+				// Exclusions follow the resolved target, not the link name: a
+				// link to node_modules/.git or the root kb/ tree is excluded
+				// exactly as walking that target directly would be.
+				const targetRel = relative(rootReal, targetReal).split(sep);
+				const targetExcluded = targetRel.some((segment) => EXCLUDED_DIRS.has(segment));
 				if (st.isDirectory()) {
-					if (EXCLUDED_DIRS.has(entry.name)) continue;
-					if (entry.name === "kb" && dir === abs) continue;
+					if (targetExcluded) continue;
+					if (targetRel[0] === "kb") continue;
 					visit(full);
 				} else if (st.isFile()) {
-					if (LOCKFILES.has(entry.name)) continue;
-					const dot = entry.name.lastIndexOf(".");
-					if (dot >= 0 && BINARY_EXTS.has(entry.name.slice(dot).toLowerCase())) continue;
+					if (targetExcluded) continue;
+					const targetName = basename(targetReal);
+					if (LOCKFILES.has(targetName)) continue;
+					const dot = targetName.lastIndexOf(".");
+					if (dot >= 0 && BINARY_EXTS.has(targetName.slice(dot).toLowerCase())) continue;
 					if (st.size > maxFileBytes) continue;
 					out.push({ path: relative(abs, full).split(sep).join("/"), bytes: st.size });
 				}
@@ -524,7 +536,7 @@ export function walkRepoSource(
 			}
 		}
 	};
-	visit(abs);
+	visit(abs, true);
 	out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 	return out;
 }
@@ -603,8 +615,13 @@ CREATE TABLE IF NOT EXISTS kb_files (
 export function migrateIndexDb(db: Database): void {
 	const row = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
 	const version = row?.user_version ?? 0;
+	const kbFilesExisted =
+		db.query<{ n: number }, []>(
+			"SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'kb_files'",
+		).get()?.n ?? 0;
 	db.exec(KB_FILES_DDL);
 	if (version >= KB_SCHEMA_VERSION) return;
+	let backfillComplete = kbFilesExisted === 0;
 	// Backfill kb_files only on the one-way migration from a legacy DB, never
 	// on every open (the full chunks scan would grow with the corpus). The
 	// exact file text - and thus its content_hash - cannot be reconstructed
@@ -635,10 +652,13 @@ export function migrateIndexDb(db: Database): void {
 		for (const chunkRow of chunkRows) {
 			insert.run(chunkRow.path, "", chunkRow.n, headSha);
 		}
+		backfillComplete = true;
 	} catch {
-		// No chunks table yet (fresh DB): nothing to backfill.
+		// No chunks table yet (fresh DB): nothing to backfill. On a
+		// pre-existing kb_files this leaves backfillComplete false, so the
+		// version is not bumped and the migration retries on the next open.
 	}
-	if (version < KB_SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${KB_SCHEMA_VERSION};`);
+	if (backfillComplete) db.exec(`PRAGMA user_version = ${KB_SCHEMA_VERSION};`);
 }
 
 /** Opens `dbPath` in WAL mode, failing fast on corruption before migrations run. */
@@ -1167,6 +1187,17 @@ export async function buildUnifiedIndex(
 					else perFileChunks.set(chunk.path, [chunk]);
 				}
 				await embedIndices(mismatchedIndices);
+				// Pin the bytes actually indexed: re-read local files after the
+				// embeds so a mid-build change restored before any later
+				// clean-tree assert cannot be stamped under the build head.
+				for (const [path, text] of fileTextByPath) {
+					if (remoteByPath.has(path)) continue;
+					const reread = readContainedRepoFile(repoRoot, path);
+					if (reread === null || reread !== text)
+						throw new Error(
+							`file ${path} changed during build (content read for indexing no longer matches the worktree); refusing to stamp it under the build head`,
+						);
+				}
 				const model: string = resolvedModel;
 				const state: BuildState = {
 					buildSha: resolveBuildSha(repoRoot, deps.gitHead),

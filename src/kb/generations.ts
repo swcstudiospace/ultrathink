@@ -34,10 +34,13 @@ import { Database } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
+	closeSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	openSync,
 	readFileSync,
+	readSync,
 	renameSync,
 	rmSync,
 	symlinkSync,
@@ -188,7 +191,19 @@ function manifestFileName(generation: number): string {
 }
 
 function sha256File(path: string): string {
-	return createHash("sha256").update(readFileSync(path)).digest("hex");
+	const hash = createHash("sha256");
+	const fd = openSync(path, "r");
+	try {
+		const buf = Buffer.alloc(64 * 1024);
+		for (;;) {
+			const n = readSync(fd, buf, 0, buf.length, null);
+			if (n <= 0) break;
+			hash.update(buf.subarray(0, n));
+		}
+	} finally {
+		closeSync(fd);
+	}
+	return hash.digest("hex");
 }
 
 function writeJsonAtomic(path: string, value: unknown): void {
@@ -272,13 +287,10 @@ const HARDENED_GIT_ARGS = [
 	"-c", "protocol.allow=never",
 	"-c", "credential.helper=",
 	"-c", "core.sshCommand=",
-	"-c", "filter.*.clean=cat",
-	"-c", "filter.*.smudge=cat",
-	"-c", "filter.*.process=cat",
-	"-c", "diff.*.textconv=cat",
-	"-c", "diff.*.command=cat",
-	"-c", "merge.*.driver=true",
 ];
+
+/** Explicit ceiling for git stdout: name-status diffs of large ranges exceed Node's 1 MiB default. */
+const GIT_MAX_BUFFER = 256 * 1024 * 1024;
 function hardenedGitEnv(extra: Record<string, string> = {}): Record<string, string> {
 	return {
 		...process.env,
@@ -298,15 +310,17 @@ function gitOut(repoRoot: string, args: string[]): string {
 	// against a sanitized copy of the git dir instead (see below).
 	if (args[0] === "status") return gitStatusPorcelain(repoRoot);
 	// Hardened against an untrusted extracted checkout: repo config must not
-	// be able to run code (fsmonitor/pager/hooks/drivers/includes) with our
-	// rights. The wildcard driver overrides neutralise per-name filter/diff/
-	// merge drivers on git versions that honour wildcard config keys; the
-	// remaining commands here (rev-parse, diff between commits, remote
-	// get-url) touch no worktree files.
+	// be able to run code (fsmonitor/pager/hooks/includes) with our rights.
+	// Git config subsections match literally, so there is no wildcard key
+	// that neutralises repo-defined filter/diff/merge drivers; safety here
+	// rests on command choice instead - rev-parse, name-status diff (no
+	// patch output, so no textconv), and remote get-url run no drivers -
+	// plus GIT_ATTR_SOURCE pinning attributes, and `status` above runs
+	// against the sanitized config copy where no driver command exists.
 	return execFileSync(
 		"git",
 		[...HARDENED_GIT_ARGS, "-c", `safe.directory=${resolve(repoRoot)}`, "-C", repoRoot, ...args],
-		{ encoding: "utf8", env: hardenedGitEnv() },
+		{ encoding: "utf8", env: hardenedGitEnv(), maxBuffer: GIT_MAX_BUFFER },
 	);
 }
 /** Allowlisted scalar core/extensions keys copied into the sanitized config. */
@@ -354,6 +368,7 @@ function gitStatusPorcelain(repoRoot: string): string {
 		writeFileSync(join(tmp, "config"), sanitizedGitConfig(commonDir));
 		return execFileSync("git", ["--no-pager", "--no-optional-locks", ...HARDENED_GIT_ARGS, "-c", `safe.directory=${root}`, "-c", `safe.directory=${tmp}`, "-C", root, "status", "--porcelain", "--ignore-submodules=all"], {
 			encoding: "utf8",
+			maxBuffer: GIT_MAX_BUFFER,
 			env: hardenedGitEnv({ GIT_DIR: tmp, GIT_WORK_TREE: root, GIT_INDEX_FILE: join(tmp, "index") }),
 		});
 	} finally {
@@ -492,17 +507,18 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 	mkdirSync(resolve(dir), { recursive: true });
 	const lockPath = join(resolve(dir), "generations.lock");
 	const events: LockEvent[] = [];
-	const holderPidOf = (): number | null => {
+	const holderPidOfAt = (path: string): number | null => {
 		try {
-			const raw = existsSync(lockPath) && existsSync(join(lockPath, "pid"))
-				? readFileSync(join(lockPath, "pid"), "utf8")
-				: readFileSync(lockPath, "utf8");
+			const raw = existsSync(path) && existsSync(join(path, "pid"))
+				? readFileSync(join(path, "pid"), "utf8")
+				: readFileSync(path, "utf8");
 			const match = /pid=(\d+)/.exec(raw);
 			return match ? Number(match[1]) : null;
 		} catch {
 			return null;
 		}
 	};
+	const holderPidOf = (): number | null => holderPidOfAt(lockPath);
 	const isAlive = (holder: number): boolean => {
 		try {
 			process.kill(holder, 0);
@@ -521,7 +537,25 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 			if (holderPid === null || holderPid === pid || isAlive(holderPid))
 				throw new GenerationLockError(lockPath, holderPid);
 			if (holderPidOf() !== holderPid) continue;
-			rmSync(lockPath, { recursive: true, force: true });
+			// Claim atomically by rename: only the dir we renamed away is
+			// removed, so a fresh holder creating lockPath in the window
+			// after the recheck can never have its lock deleted under it.
+			const claimedPath = `${lockPath}.reclaim-${pid}-${randomUUID()}`;
+			try {
+				renameSync(lockPath, claimedPath);
+			} catch {
+				continue;
+			}
+			if (holderPidOfAt(claimedPath) !== holderPid) {
+				try {
+					renameSync(claimedPath, lockPath);
+				} catch {
+					// A newer lock now occupies lockPath; leave the claimed
+					// dir in place rather than deleting a fresh lock.
+				}
+				continue;
+			}
+			rmSync(claimedPath, { recursive: true, force: true });
 			events.push({ type: "stale-lock-reclaimed", pid: holderPid, at: now().toISOString() });
 		}
 	}
@@ -551,6 +585,12 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 
 function countRows(db: Database, table: "chunks" | "kb_files"): number {
 	const row = db.query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM ${table}`).get();
+	return row?.n ?? 0;
+}
+
+/** Manifest file count in every branch: chunk-bearing paths only (matches `docCount`), never zero-chunk kb_files rows. */
+function countChunkFiles(db: Database): number {
+	const row = db.query<{ n: number }, []>("SELECT COUNT(DISTINCT path) AS n FROM chunks").get();
 	return row?.n ?? 0;
 }
 
@@ -747,6 +787,18 @@ export async function applyGeneration(
 		const bundlePath = join(generationsDir(dir), bundleFileName(generation));
 		const repo = deps.repo ?? pointer.repo;
 		const currentBundlePath = join(generationsDir(dir), current.bundleFile);
+		try {
+			const actualSha = sha256File(currentBundlePath);
+			if (actualSha !== current.sha256)
+				throw new GenerationError(
+					`integrity mismatch: current bundle ${currentBundlePath} sha256 ${actualSha} does not match pointer sha256 ${current.sha256}; refusing to chain from it`,
+				);
+		} catch (error) {
+			if (error instanceof GenerationError) throw error;
+			throw new GenerationError(
+				`cannot read current bundle ${currentBundlePath} to verify its sha256: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
 
 		// Work on a scratch copy of the current bundle from here on: the live
 		// bundle is never opened read-write, and a legacy (pre-migration) bundle
@@ -775,7 +827,7 @@ export async function applyGeneration(
 		}
 		const db = openIndexDb(scratchPath);
 		migrateIndexDb(db);
-		const filesBefore = countRows(db, "kb_files");
+		const filesBefore = countChunkFiles(db);
 		const chunksBefore = countRows(db, "chunks");
 
 		const escalate =
@@ -892,6 +944,18 @@ export async function applyGeneration(
 				prepared.push({ entry, indexed, contentHash: contentHashOf(text), wasRead: true });
 			}
 
+			// Pin the bytes actually indexed: re-read every prepared file and
+			// compare hashes, so a file changed during the embeds and restored
+			// before the clean-tree assert cannot be stamped under headSha.
+			for (const item of prepared) {
+				if (!item.wasRead) continue;
+				const reread = readContainedRepoFile(root, item.entry.path);
+				if (reread === null || contentHashOf(reread) !== item.contentHash)
+					throw new GenerationError(
+						`file ${item.entry.path} changed during apply (content read for indexing no longer matches the worktree); refusing to stamp it under headSha ${opts.headSha}`,
+					);
+			}
+
 			// The worktree was walked and read across awaited embed calls
 			// since the opening assert: re-verify HEAD and cleanliness now,
 			// before anything is written under opts.headSha.
@@ -963,7 +1027,7 @@ export async function applyGeneration(
 							`integrity check failed: ${item.entry.path} has ${rowsFor(item.entry.path)} rows, expected ${expected}`,
 						);
 				}
-				filesAfter = countRows(db, "kb_files");
+				filesAfter = countChunkFiles(db);
 				chunksAfter = countRows(db, "chunks");
 			});
 			applyTx();

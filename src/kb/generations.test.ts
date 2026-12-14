@@ -450,6 +450,31 @@ describe("applyGeneration file operations", () => {
 		expect(metaValue(dbPath, "kb.head_sha")).toBe(head);
 	});
 
+	test("forced incremental: high oversizeFraction keeps a 1-of-2 change off the full-build escalation path", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change app only");
+
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(false);
+		expect(manifest.escalationReason).toBeNull();
+		expect(manifest.counts).toEqual({
+			filesBefore: 2,
+			filesAfter: 2,
+			chunksBefore: 2,
+			chunksAfter: 2,
+		});
+		const dbPath = bundlePath(dir);
+		expect(fileRows(dbPath, "src/app.ts").chunks[0]?.text).toContain("return 2");
+		expect(fileRows(dbPath, "src/util.ts").chunks[0]?.text).toContain("gamma = 3");
+	});
+
 	test("double-apply of the same changed set yields identical per-file rows (idempotent)", async () => {
 		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
 		const dir = kbDir();
@@ -629,7 +654,7 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 			embed: fakeEmbed(),
 			now: () => NOW,
 		});
-		expect(boot.counts.filesAfter).toBe(2);
+		expect(boot.counts.filesAfter).toBe(1);
 		expect(fileRows(bundlePath(dir), "src/link.ts").chunks).toHaveLength(0);
 		expect(fileRows(bundlePath(dir), "src/link.ts").kbFile).toBeNull();
 		expect(fileRows(bundlePath(dir), "docs/empty.md").kbFile?.chunk_count).toBe(0);
