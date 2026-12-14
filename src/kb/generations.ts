@@ -1128,7 +1128,9 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 			tree.set(record.slice(tab + 1), { mode: meta[0], oid: meta[2] });
 		}
 	} catch {
-		throw new GenerationError(`cannot list tree at ${sha} in ${root}; cannot identify symlink targets`);
+		throw new GenerationError(
+			`cannot list tree at ${sha} in ${root}; cannot identify symlink targets`,
+		);
 	}
 	const blobText = (oid: string): string | null => {
 		try {
@@ -1164,7 +1166,12 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 		}
 		let bestPath = "";
 		for (const [p, e] of tree) {
-			if (e.mode === "120000" && rel.startsWith(`${p}/`) && p.length > bestPath.length && !seen.has(p))
+			if (
+				e.mode === "120000" &&
+				rel.startsWith(`${p}/`) &&
+				p.length > bestPath.length &&
+				!seen.has(p)
+			)
 				bestPath = p;
 		}
 		if (bestPath === "") return rel;

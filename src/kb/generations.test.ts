@@ -1167,7 +1167,9 @@ PRAGMA user_version = 1;
 		const link = fileRows(bundlePath(dir), "src/link.ts");
 		expect(link.chunks.map((c) => c.text).join("\n")).toContain("return 2");
 		expect(link.kbFile?.head_sha).toBe(head);
-		expect(link.kbFile?.content_hash).toBe(fileRows(bundlePath(dir), "src/real.ts").kbFile?.content_hash);
+		expect(link.kbFile?.content_hash).toBe(
+			fileRows(bundlePath(dir), "src/real.ts").kbFile?.content_hash,
+		);
 	});
 
 	test("F-20: LF-containing filename fails closed in apply instead of mis-recording", async () => {
