@@ -386,7 +386,10 @@ describe("kb drift", () => {
 
 	test("F-72: reconciliation recovers when the current bundle is unreadable garbage", async () => {
 		const { root, dir } = await fixtureChain();
-		writeFileSync(bundlePath(dir, 1), "not a sqlite database at all, just garbage bytes\n".repeat(64));
+		writeFileSync(
+			bundlePath(dir, 1),
+			"not a sqlite database at all, just garbage bytes\n".repeat(64),
+		);
 		const manifest = await runReconciliation(dir, root, "corrupt-bundle", {
 			embed: fakeEmbed(),
 			now: () => NOW,

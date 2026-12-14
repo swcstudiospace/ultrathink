@@ -389,7 +389,7 @@ export function generationBundlePath(dir: string, entry: GenerationPointerEntry)
 	return safeGenerationFilePath(dir, entry.generation, entry.bundleFile, "bundle");
 }
 
-export function generationManifestPath(dir: string, entry: GenerationPointerEntry): string | null {
+function generationManifestPath(dir: string, entry: GenerationPointerEntry): string | null {
 	return safeGenerationFilePath(dir, entry.generation, entry.manifestFile, "manifest");
 }
 
