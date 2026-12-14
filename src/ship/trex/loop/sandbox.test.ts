@@ -27,10 +27,14 @@ describe("trex sandbox bubblewrap containment", () => {
 		expect(args).toContain("--clearenv");
 		expect(args.slice(args.indexOf("--") + 1)).toEqual(["bun", "test"]);
 		// F-31: only interpreter files are bound (their paths may sit under
-		// $HOME on CI runners); the home directory itself and credential
-		// paths inside it are never bound wholesale.
-		expect(args).not.toContain(homedir());
-		expect(args.join(" ")).not.toContain(`${homedir()}/.ssh`);
+		// $HOME on CI runners, and ancestor --dir entries may name $HOME);
+		// no bind source may be $HOME itself or a credential path inside it.
+		args.forEach((arg, i) => {
+			if (arg === "--bind" || arg === "--ro-bind" || arg === "--ro-bind-try") {
+				expect(args[i + 1]).not.toBe(homedir());
+				expect(args[i + 1]?.startsWith(homedir() + "/.ssh")).not.toBe(true);
+			}
+		});
 		// F-32: host cwd is read-only at /work (no writable --bind of the tree).
 		expect(args[args.indexOf("/srv/checkout") - 1]).toBe("--ro-bind");
 		// Shadows only emit for paths present on the host (absent paths have
