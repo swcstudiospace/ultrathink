@@ -261,11 +261,21 @@ function decodeEntities(value: string): string {
 	});
 }
 
+/**
+ * XML 1.0 §3.3.3 attribute-value normalisation (F-5): literal TAB/LF/CR in an
+ * attribute value become a space (line endings first per §2.11, so CRLF is one
+ * space), while character references are preserved - normalise the RAW value
+ * before decodeEntities so `&#9;` stays a tab but a literal tab becomes space.
+ */
+function normalizeAttrValue(raw: string): string {
+	return decodeEntities(raw.replace(/\r\n|\r/g, "\n").replace(/[\t\n]/g, " "));
+}
+
 function parseAttrs(raw: string): Record<string, string> {
 	const attrs: Record<string, string> = Object.create(null);
 	const entries: [string, string][] = [];
 	for (const m of raw.matchAll(/([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/g)) {
-		entries.push([m[1]!, decodeEntities(m[2] ?? m[3] ?? "")]);
+		entries.push([m[1]!, normalizeAttrValue(m[2] ?? m[3] ?? "")]);
 	}
 	for (const [key, value] of entries) attrs[key] = value;
 	// Also expose the local name (`ns:name` -> `name`) so a namespaced attribute
@@ -415,6 +425,25 @@ export function parseSpec(xml: string): ParseOutcome {
 		);
 		return { root: null, failures };
 	}
+	// F-4: literal XML-1.0-invalid characters (e.g. U+0008) are malformed anywhere -
+	// text, attribute values, comments, CDATA, PIs and declarations alike; a
+	// conforming parser rejects them all, so scan the whole input up front
+	// (character REFERENCES to such code points are rejected by the entity scan).
+	for (let i = 0; i < xml.length; ) {
+		const cp = xml.codePointAt(i)!;
+		if (!isValidXmlCode(cp)) {
+			failures.push(
+				failure(
+					"parse",
+					"malformed",
+					"",
+					"/",
+					`invalid XML 1.0 character U+${cp.toString(16).toUpperCase().padStart(4, "0")} at offset ${i}`,
+				),
+			);
+		}
+		i += cp > 0xffff ? 2 : 1;
+	}
 	// F-28/F-39/F-40 fail-closed entity scan: custom DOCTYPE-defined entities (&x;) and
 	// numeric refs outside the XML 1.0 character range are malformed here, matching a
 	// downstream XML consumer instead of silently diverging. Comments/CDATA/PIs/declarations
@@ -484,6 +513,21 @@ export function parseSpec(xml: string): ParseOutcome {
 		const lt = xml.indexOf("<", cursor);
 		const segEnd = lt === -1 ? xml.length : lt;
 		if (segEnd > cursor) {
+			// F-4: "]]>" must not appear in character data (it is only legal as a
+			// CDATA terminator, which this main scan consumes as a unit above).
+			const seg = xml.slice(cursor, segEnd);
+			for (let at = seg.indexOf("]]>"); at !== -1; at = seg.indexOf("]]>", at + 3)) {
+				const parent = stack[stack.length - 1] ?? null;
+				failures.push(
+					failure(
+						"parse",
+						"malformed",
+						parent?.name ?? root?.name ?? "",
+						pathOf(parent),
+						'"]]>" must not appear in character data; escape it as ]]&gt;',
+					),
+				);
+			}
 			if (stack.length === 0 && xml.slice(cursor, segEnd).trim() !== "") {
 				failures.push(
 					failure("parse", "malformed", root?.name ?? "", "/", "text outside the document element"),
@@ -505,6 +549,22 @@ export function parseSpec(xml: string): ParseOutcome {
 					),
 				);
 				break;
+			}
+			// F-4: "--" must not appear inside a comment (and a comment must not
+			// end with "-"); either is rejected by a conforming XML parser.
+			{
+				const content = xml.slice(cursor + 4, endComment);
+				if (content.includes("--") || content.endsWith("-")) {
+					failures.push(
+						failure(
+							"parse",
+							"malformed",
+							stack[stack.length - 1]?.name ?? root?.name ?? "",
+							pathOf(stack[stack.length - 1] ?? null),
+							'comment must not contain "--"',
+						),
+					);
+				}
 			}
 			cursor = endComment + 3;
 			continue;
@@ -1335,24 +1395,88 @@ export function repairSpecOnce(input: string): RepairOutcome {
 			.slice(node.start + 1 + (node.qname ?? node.name).length, node.openEnd)
 			.replace(/>$/, "")
 			.replace(/\s*\/\s*$/, "");
+	// F-6: a splice is namespace-safe only if every prefix (or the default
+	// namespace) relied on by the moved content resolves to the SAME URI at
+	// its destination as at its origin. Declarations inside the moved slice
+	// travel with it; declarations on a discarded open tag (merge) or shadowed
+	// by the destination surface (re-nesting) do not.
+	const bindingOf = (node: SpecNode, prefix: string): string | undefined => {
+		const key = prefix === "" ? "xmlns" : `xmlns:${prefix}`;
+		return key in node.attrs ? node.attrs[key] : undefined;
+	};
+	const collectNsUses = (roots: SpecNode[]): { node: SpecNode; prefix: string }[] => {
+		const uses: { node: SpecNode; prefix: string }[] = [];
+		for (const r of roots)
+			walk(r, (n) => {
+				const q = n.qname ?? n.name;
+				uses.push({ node: n, prefix: q.includes(":") ? q.slice(0, q.indexOf(":")) : "" });
+				for (const k of Object.keys(n.attrs)) {
+					if (k === "xmlns" || k.startsWith("xmlns:") || !k.includes(":")) continue;
+					uses.push({ node: n, prefix: k.slice(0, k.indexOf(":")) });
+				}
+			});
+		return uses;
+	};
+	// Merging `later`'s innerSlice into `first` discards later's open tag.
+	const mergeNamespaceSafe = (first: SpecNode, later: SpecNode): boolean => {
+		for (const use of collectNsUses(later.children)) {
+			let orig: string | undefined;
+			let dest: string | undefined;
+			for (let n: SpecNode | null = use.node; n && orig === undefined; n = n.parent)
+				orig = bindingOf(n, use.prefix);
+			for (let n: SpecNode | null = use.node; n && n !== later && dest === undefined; n = n.parent)
+				dest = bindingOf(n, use.prefix);
+			if (dest === undefined) dest = bindingOf(first, use.prefix);
+			for (let n = later.parent; n && dest === undefined; n = n.parent)
+				dest = bindingOf(n, use.prefix);
+			if ((orig ?? "") !== (dest ?? "")) return false;
+		}
+		return true;
+	};
+	// Re-nesting the orphan element under `surface` inserts surface's bindings
+	// between the orphan and the root bindings it originally resolved against.
+	const renestNamespaceSafe = (orphan: SpecNode, surface: SpecNode): boolean => {
+		for (const use of collectNsUses([orphan])) {
+			let orig: string | undefined;
+			let dest: string | undefined;
+			for (let n: SpecNode | null = use.node; n && orig === undefined; n = n.parent)
+				orig = bindingOf(n, use.prefix);
+			for (let n: SpecNode | null = use.node; n && dest === undefined; n = n.parent) {
+				dest = bindingOf(n, use.prefix);
+				if (n === orphan) break;
+			}
+			for (let n: SpecNode | null = surface; n && dest === undefined; n = n.parent)
+				dest = bindingOf(n, use.prefix);
+			if ((orig ?? "") !== (dest ?? "")) return false;
+		}
+		return true;
+	};
 	// F-6: shared reparse budget across all three phases (100 total, not per phase).
 	let repairParses = 0;
 	for (let iter = 0; iter < 100 && repairParses < 100; iter++) {
 		repairParses++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
-		const s =
-			parsed.root.children.find(
-				(c) =>
-					SINGULAR_DOUBLET_OF.has(c.name) &&
-					nsOf(c) === nsOf(parsed.root!) &&
-					subtreeWellFormed(c),
-			) ?? null;
+		let s: SpecNode | null = null;
+		let p: SpecNode | null = null;
+		for (const c of parsed.root.children) {
+			if (
+				!SINGULAR_DOUBLET_OF.has(c.name) ||
+				nsOf(c) !== nsOf(parsed.root!) ||
+				!subtreeWellFormed(c)
+			)
+				continue;
+			const candPlural = SINGULAR_DOUBLET_OF.get(c.name)!;
+			const candP =
+				parsed.root.children.find((x) => x.name === candPlural && nsOf(x) === nsOf(c)) ?? null;
+			if (candP && !subtreeWellFormed(candP)) continue; // F-49/F-55: never splice an unclosed plural
+			if (candP && !mergeNamespaceSafe(candP, c)) continue; // F-6: discarded open-tag bindings
+			s = c;
+			p = candP;
+			break;
+		}
 		if (!s) break;
 		const plural = SINGULAR_DOUBLET_OF.get(s.name)!;
-		const p =
-			parsed.root.children.find((c) => c.name === plural && nsOf(c) === nsOf(s)) ?? null;
-		if (p && !subtreeWellFormed(p)) break; // F-49/F-55: never splice an unclosed plural
 		const inner = s.selfClosing ? "" : innerSlice(xml, s);
 		if (p && !p.selfClosing) {
 			spliceDesc([
@@ -1397,8 +1521,13 @@ export function repairSpecOnce(input: string): RepairOutcome {
 				const key = `${nsOf(child)} ${child.name}`; // F-7: merge only same expanded name
 				const prior = seen.get(key);
 				if (prior) {
-					dup = { first: prior, later: child };
-					return;
+					// F-6: never merge when later's discarded xmlns declarations
+					// (or first's shadowing ones) would rebind inner content.
+					if (mergeNamespaceSafe(prior, child)) {
+						dup = { first: prior, later: child };
+						return;
+					}
+					continue;
 				}
 				seen.set(key, child);
 			}
@@ -1435,30 +1564,38 @@ export function repairSpecOnce(input: string): RepairOutcome {
 		repairParses++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
-		const orphan =
-			parsed.root.children.find(
-				(c) =>
-					isOrphanAtRoot(c) &&
-					subtreeWellFormed(c) &&
-					RENESTABLE_TYPES.has(registryEntry(c.name)?.type ?? ""),
-			) ?? null; // F-49/F-55/F-5
-		if (!orphan) break;
-		const candidates = new Map<string, SpecNode>();
-		for (const child of parsed.root.children) {
-			if (child === orphan || nsOf(child) !== nsOf(parsed.root)) continue; // F-7: candidates are root-namespace surfaces only
-			if (CORE_TAGS.has(child.name)) continue;
-			if (GENERIC_CONTAINER_TAGS.has(child.name)) continue; // F-8: never launder an orphan under a generic container
-			if (!isSurfaceLikeTag(child.name)) continue;
-			if (registryEntry(child.name)?.root === false) continue;
-			if (child.selfClosing) continue;
-			// F-56: empty non-self-closing <SURF></SURF> (closeStart===openEnd, end>openEnd) IS a candidate; only unclosed spans are excluded (F-55).
-			if (!(child.end > child.openEnd && child.closeStart >= child.openEnd)) continue;
-			if (!subtreeWellFormed(child)) continue;
-			const candKey = `${nsOf(child)} ${child.name}`;
-			if (!candidates.has(candKey)) candidates.set(candKey, child);
+		let orphan: SpecNode | null = null;
+		let surface: SpecNode | null = null;
+		for (const candOrphan of parsed.root.children) {
+			if (
+				!isOrphanAtRoot(candOrphan) ||
+				!subtreeWellFormed(candOrphan) ||
+				!RENESTABLE_TYPES.has(registryEntry(candOrphan.name)?.type ?? "")
+			)
+				continue; // F-49/F-55/F-5
+			const candidates = new Map<string, SpecNode>();
+			for (const child of parsed.root.children) {
+				if (child === candOrphan || nsOf(child) !== nsOf(parsed.root)) continue; // F-7: candidates are root-namespace surfaces only
+				if (CORE_TAGS.has(child.name)) continue;
+				if (GENERIC_CONTAINER_TAGS.has(child.name)) continue; // F-8: never launder an orphan under a generic container
+				if (!isSurfaceLikeTag(child.name)) continue;
+				if (registryEntry(child.name)?.root === false) continue;
+				if (child.selfClosing) continue;
+				// F-56: empty non-self-closing <SURF></SURF> (closeStart===openEnd, end>openEnd) IS a candidate; only unclosed spans are excluded (F-55).
+				if (!(child.end > child.openEnd && child.closeStart >= child.openEnd)) continue;
+				if (!subtreeWellFormed(child)) continue;
+				const candKey = `${nsOf(child)} ${child.name}`;
+				if (!candidates.has(candKey)) candidates.set(candKey, child);
+			}
+			if (candidates.size !== 1) continue;
+			const candSurface = [...candidates.values()][0]!;
+			// F-6: never re-nest when the surface's bindings would rebind the orphan.
+			if (!renestNamespaceSafe(candOrphan, candSurface)) continue;
+			orphan = candOrphan;
+			surface = candSurface;
+			break;
 		}
-		if (candidates.size !== 1) break;
-		const surface = [...candidates.values()][0]!;
+		if (!orphan || !surface) break;
 		const slice = elementSlice(xml, orphan);
 		spliceDesc([
 			{ start: surface.closeStart, end: surface.closeStart, text: slice },

@@ -1266,6 +1266,52 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 			"vocabulary_doublet",
 		);
 	});
+	test("F-4/F-5/F-6: ]]>/comment/invalid-char, attr normalisation, namespace-safe repair", () => {
+		// F-4: character-data, comment and invalid-character rejection
+		const cdataBad = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE>a ]]> b</SCOPE>"));
+		expect(parseSpec(cdataBad).failures.map((f) => f.code)).toContain("malformed");
+		expect(validateSpecGrammar(cdataBad).ok).toBe(false);
+		const commentBad = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE><!-- a -- b -->x</SCOPE>"));
+		expect(parseSpec(commentBad).failures.map((f) => f.code)).toContain("malformed");
+		const ctrlText = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE>ab</SCOPE>"));
+		expect(parseSpec(ctrlText).failures.map((f) => f.code)).toContain("malformed");
+		const ctrlAttr = canonical("BUILD_PROMPT", `${CORE}<SURF><STATES><STATE name="AB" /></STATES></SURF>`);
+		expect(parseSpec(ctrlAttr).failures.map((f) => f.code)).toContain("malformed");
+		const good4 = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE><!-- a - b --><![CDATA[x]]y]]>ok</SCOPE>"));
+		expect(parseSpec(good4).failures.filter((f) => f.check === "parse")).toEqual([]);
+		// F-5: literal TAB/LF/CR normalise to space; character references preserved
+		const fsm = (nameAttr: string, fromAttr: string) =>
+			canonical("BUILD_PROMPT", CORE + `<SURF><STATES><STATE name="${nameAttr}" /></STATES><TRANSITION from="${fromAttr}" to="${fromAttr}"><GUARD>always</GUARD></TRANSITION></SURF>`);
+		const tabState = parseSpec(fsm("A\tB", "A B")).root!;
+		expect(findAll(tabState, "STATE")[0]!.attrs.name).toBe("A B");
+		expect(findAll(tabState, "STATE")[0]!.attrs.name).toBe("A B");
+		expect(parseSpec(fsm("A&#9;B", "x")).root!.children.length).toBeGreaterThan(0);
+		expect(findAll(parseSpec(fsm("A&#9;B", "x")).root!, "STATE")[0]!.attrs.name).toBe("A\tB");
+		expect(findAll(parseSpec(fsm("A\nB", "x")).root!, "STATE")[0]!.attrs.name).toBe("A B");
+		expect(findAll(parseSpec(fsm("A\r\nB", "x")).root!, "STATE")[0]!.attrs.name).toBe("A B");
+		expect(validateSpecGrammar(fsm("A\tB", "A B")).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
+		expect(validateSpecGrammar(fsm("A&#9;B", "A\tB")).failures.map((f) => f.code)).toContain("fsm_dangling_transition");
+		// F-6: namespace-lossy merge / re-nesting refused; safe cases still repair
+		const dupLossy = canonical("BUILD_PROMPT", `${CORE}<SURF>one</SURF><SURF xmlns:ns="urn:x"><ns:WIDGET>inner</ns:WIDGET></SURF>`);
+		const rLossy = repairSpecOnce(dupLossy);
+		expect(rLossy.repairs.join(" ")).not.toContain("merged duplicate");
+		expect(rLossy.result.failures.filter((f) => f.check === "parse")).toEqual([]);
+		expect(rLossy.result.failures.map((f) => f.code)).toContain("duplicate_surface");
+		const dupSafe = canonical("BUILD_PROMPT", `${CORE}<SURF xmlns:ns="urn:x">one</SURF><SURF xmlns:ns="urn:x"><ns:WIDGET>inner</ns:WIDGET></SURF>`);
+		const rSafe = repairSpecOnce(dupSafe);
+		expect(rSafe.repairs.join(" ")).toContain("merged duplicate");
+		expect(rSafe.result.ok).toBe(true);
+		const orphanLossy =
+			`<BUILD_PROMPT corr="${CORR}" grammar="${GRAMMAR_EDITION}" xmlns:ns="urn:root"><ORIGINAL>o</ORIGINAL>${CORE}` +
+			`<SURF xmlns:ns="urn:surf">s</SURF><CURRENT_STATE><ns:WIDGET>w</ns:WIDGET></CURRENT_STATE></BUILD_PROMPT>`;
+		const roLossy = repairSpecOnce(orphanLossy);
+		expect(roLossy.repairs.join(" ")).not.toContain("re-nested");
+		expect(roLossy.result.failures.map((f) => f.code)).toContain("orphan_spawn");
+		const orphanSafe =
+			`<BUILD_PROMPT corr="${CORR}" grammar="${GRAMMAR_EDITION}" xmlns:ns="urn:root"><ORIGINAL>o</ORIGINAL>${CORE}` +
+			`<SURF>s</SURF><CURRENT_STATE><ns:WIDGET>w</ns:WIDGET></CURRENT_STATE></BUILD_PROMPT>`;
+		expect(repairSpecOnce(orphanSafe).repairs.join(" ")).toContain("re-nested");
+	});
 	test("F-8: producer rejects whitespace before <?xml; quoted > in declaration handled", () => {
 		expect(() =>
 			toCanonicalSpecRecord(
