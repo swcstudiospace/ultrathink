@@ -41,6 +41,7 @@ import {
 	mkdtempSync,
 	openSync,
 	readFileSync,
+	readdirSync,
 	readSync,
 	renameSync,
 	rmSync,
@@ -559,6 +560,22 @@ function walCheckpointTruncate(db: Database): void {
 		);
 }
 
+/**
+ * After checkpoint + close, the main DB file must carry every write: a
+ * non-empty `-wal` sidecar means stamped writes were never folded in, and
+ * hashing/renaming only the main file would silently lose them (the
+ * sidecars are discarded with the bundle). Fail closed, then drop sidecars.
+ */
+function assertBundleFolded(bundlePath: string): void {
+	const walPath = `${bundlePath}-wal`;
+	if (existsSync(walPath) && statSync(walPath).size > 0)
+		throw new GenerationError(
+			`WAL sidecar ${walPath} is non-empty after checkpoint and close; refusing to hash or record a partial bundle`,
+		);
+	for (const suffix of ["-wal", "-shm", "-journal"])
+		rmSync(`${bundlePath}${suffix}`, { force: true });
+}
+
 /** Best-effort `org/name` from the repo's origin remote; "" when unavailable. */
 function deriveRepoSlug(repoRoot: string): string {
 	try {
@@ -678,6 +695,8 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 
 interface HeldLock {
 	events: LockEvent[];
+	/** Revalidates lock dir inode + pid-file token; throws GenerationLockError when stolen. */
+	assertHeld: () => void;
 	release: () => void;
 }
 
@@ -715,6 +734,19 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 			return error instanceof Error && "code" in error && error.code === "EPERM";
 		}
 	};
+	// Sweep reclaim/release orphans left by a crashed contender (its pid is
+	// in the dir name); a live owner's in-flight claim/release is untouched.
+	try {
+		for (const name of readdirSync(resolve(dir))) {
+			const orphan = /^generations\.lock\.(?:reclaim|release)-(\d+)-/.exec(name);
+			if (orphan === null) continue;
+			const owner = Number(orphan[1]);
+			if (owner !== pid && isAlive(owner)) continue;
+			rmSync(join(resolve(dir), name), { recursive: true, force: true });
+		}
+	} catch {
+		// Best-effort sweep; the reclaim path below still works without it.
+	}
 	for (;;) {
 		try {
 			mkdirSync(lockPath);
@@ -751,15 +783,13 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 				try {
 					renameSync(claimedPath, lockPath);
 				} catch {
-					// A newer lock now occupies lockPath. Remove our claimed
-					// copy only when its holder is gone: if the holder wrote
-					// its pid after our recheck and is still live, deleting
-					// the claimed dir would delete a live holder's lock (it
-					// fails its own revalidation and refuses, fail-closed,
-					// so leaving the orphan cannot double-hold the lock).
-					const claimedPid = holderPidOfAt(claimedPath);
-					if (claimedPid === null || claimedPid === pid || !isAlive(claimedPid))
-						rmSync(claimedPath, { recursive: true, force: true });
+					// A newer lock now occupies lockPath, so the claimed
+					// holder's lockPath inode/token revalidation
+					// (assertHeld, checked before any generation is
+					// recorded) fails closed for it regardless; deleting
+					// our claimed copy cannot let it record, and leaving
+					// it would orphan `.reclaim-*` dirs forever.
+					rmSync(claimedPath, { recursive: true, force: true });
 				}
 				continue;
 			}
@@ -851,6 +881,18 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 	events.push({ type: "lock-acquired", pid, at: now().toISOString() });
 	return {
 		events,
+		assertHeld: () => {
+			if (!sameLockDir()) throw new GenerationLockError(lockPath, holderPidOf());
+			let raw: string;
+			try {
+				raw = readFileSync(join(lockPath, "pid"), "utf8");
+			} catch {
+				throw new GenerationLockError(lockPath, holderPidOf());
+			}
+			const heldPid = /pid=(\d+)/.exec(raw);
+			if (tokenOf(raw) !== token || heldPid === null || Number(heldPid[1]) !== pid)
+				throw new GenerationLockError(lockPath, holderPidOf());
+		},
 		release: () => {
 			// Claim the dir by atomic rename first, so only a dir verified
 			// (inode + token) as ours is ever deleted, never a successor's.
@@ -932,7 +974,28 @@ function recordGeneration(
 	pointer: GenerationPointer | null,
 	manifest: GenerationManifest,
 	bundlePath: string,
+	assertHeld?: () => void,
 ): GenerationPointer {
+	assertHeld?.();
+	// Re-read the on-disk pointer: a contender that lost its lock dir
+	// mid-update must not record over a generation recorded meanwhile
+	// (last-writer-wins), even from a stale in-memory pointer snapshot.
+	const onDisk = readGenerationPointer(dir);
+	if (pointer === null) {
+		if (onDisk !== null)
+			throw new GenerationError(
+				`generations already exist in ${resolve(dir)}; refusing to record over them`,
+			);
+	} else if (
+		onDisk === null ||
+		onDisk.currentGeneration !== pointer.currentGeneration ||
+		onDisk.headSha !== pointer.headSha ||
+		onDisk.generations.length !== pointer.generations.length
+	) {
+		throw new GenerationError(
+			"generations pointer changed during update; refusing to record a stale generation",
+		);
+	}
 	if (pointer !== null && pointer.generations.some((e) => e.generation >= manifest.generation))
 		throw new GenerationError(
 			`refusing to record generation ${manifest.generation} over existing generations in ${resolve(dir)}; generations must increase monotonically`,
@@ -956,6 +1019,7 @@ function recordGeneration(
 	manifest.dbSha256 = entry.sha256;
 	writeJsonAtomic(join(generationsDir(dir), entry.manifestFile), manifest);
 	markPruned(next);
+	assertHeld?.();
 	writeJsonAtomic(pointerPath(dir), next);
 	pruneFiles(next, dir);
 	return next;
@@ -1031,6 +1095,7 @@ export async function bootstrapGenerations(
 			} finally {
 				stampDb.close();
 			}
+			assertBundleFolded(bundlePath);
 		} catch (error) {
 			for (const suffix of ["", "-wal", "-shm", "-journal"])
 				rmSync(`${bundlePath}${suffix}`, { force: true });
@@ -1057,7 +1122,7 @@ export async function bootstrapGenerations(
 			escalationReason: null,
 			lockEvents: lock.events,
 		};
-		recordGeneration(dir, null, manifest, bundlePath);
+		recordGeneration(dir, null, manifest, bundlePath, () => lock.assertHeld());
 		return manifest;
 	} finally {
 		lock.release();
@@ -1151,8 +1216,10 @@ export async function applyGeneration(
 		try {
 			const srcDb = new Database(currentBundlePath, { readonly: true });
 			try {
-				if (scratchPath.includes("\0"))
-					throw new GenerationError("scratch bundle path contains a NUL byte");
+				if (/[\0-\x1f\x7f]/.test(scratchPath))
+					throw new GenerationError(
+						"scratch bundle path contains a NUL/control character; refusing to snapshot",
+					);
 				// VACUUM INTO cannot take a bound parameter; quote() renders
 				// the path as a correctly escaped SQLite string literal, so a
 				// caller-controlled dir (quotes/newlines included) cannot
@@ -1275,8 +1342,15 @@ export async function applyGeneration(
 				throw error;
 			}
 			stampDb?.close();
+			try {
+				assertBundleFolded(escalatedScratchPath);
+			} catch (error) {
+				cleanEscalated();
+				throw error;
+			}
 			for (const suffix of ["-wal", "-shm", "-journal"])
 				rmSync(`${bundlePath}${suffix}`, { force: true });
+			lock.assertHeld();
 			renameSync(escalatedScratchPath, bundlePath);
 			rmSync(`${bundlePath}.state.json`, { force: true });
 			const manifest: GenerationManifest = {
@@ -1300,7 +1374,7 @@ export async function applyGeneration(
 				escalationReason: escalate,
 				lockEvents: lock.events,
 			};
-			recordGeneration(dir, pointer, manifest, bundlePath);
+			recordGeneration(dir, pointer, manifest, bundlePath, () => lock.assertHeld());
 			return manifest;
 		}
 
@@ -1347,6 +1421,7 @@ export async function applyGeneration(
 			assertCheckoutAtHead(root, opts.headSha);
 
 			const applyTx = db.transaction(() => {
+				lock.assertHeld();
 				// All deletions precede all inserts: in a chained rename
 				// A->B plus B->C, deleting B after inserting A's rows at B
 				// would erase the just-inserted B rows. Clearing every
@@ -1433,13 +1508,20 @@ export async function applyGeneration(
 			throw error;
 		}
 		db.close();
-		// walCheckpointTruncate already folded the WAL into the main file:
-		// rename only that file, dropping stale scratch/target sidecars so the
-		// new bundle is never paired with mismatched -wal/-shm/-journal.
-		for (const suffix of ["-wal", "-shm", "-journal"]) {
-			rmSync(`${scratchPath}${suffix}`, { force: true });
-			rmSync(`${bundlePath}${suffix}`, { force: true });
+		// walCheckpointTruncate already folded the WAL into the main file;
+		// verify no non-empty WAL remains, then rename only the main file,
+		// dropping stale target sidecars so the new bundle is never paired
+		// with mismatched -wal/-shm/-journal.
+		try {
+			assertBundleFolded(scratchPath);
+		} catch (error) {
+			for (const suffix of ["", "-wal", "-shm", "-journal"])
+				rmSync(`${scratchPath}${suffix}`, { force: true });
+			throw error;
 		}
+		for (const suffix of ["-wal", "-shm", "-journal"])
+			rmSync(`${bundlePath}${suffix}`, { force: true });
+		lock.assertHeld();
 		renameSync(scratchPath, bundlePath);
 
 		const manifest: GenerationManifest = {
@@ -1458,7 +1540,7 @@ export async function applyGeneration(
 			escalationReason: null,
 			lockEvents: lock.events,
 		};
-		recordGeneration(dir, pointer, manifest, bundlePath);
+		recordGeneration(dir, pointer, manifest, bundlePath, () => lock.assertHeld());
 		return manifest;
 	} finally {
 		lock.release();

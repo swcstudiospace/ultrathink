@@ -3,12 +3,14 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
 	existsSync,
 	mkdtempSync,
 	mkdirSync,
 	readFileSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	writeFileSync,
 	utimesSync,
@@ -25,6 +27,7 @@ import {
 	deriveChangedSet,
 	readGenerationPointer,
 	GenerationError,
+	GenerationLockError,
 	WrongBaseError,
 	type ChangedFile,
 } from "./generations.ts";
@@ -794,5 +797,74 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 	test("F-17: containment with root '/' accepts in-tree files", () => {
 		if (process.platform === "win32") return;
 		expect(readContainedRepoFile("/", "etc/hosts")).not.toBeNull();
+	});
+
+	test("F-16: contained reader re-checks exclusions on the canonical target", () => {
+		const { root } = makeRepo({
+			"src/app.ts": APP_V1,
+			"node_modules/pkg/secret.ts": "export const s = 1;\n",
+			"assets/pic.png": "not-a-png",
+			"package-lock.json": "{}\n",
+			"kb/secret.ts": "export const k = 1;\n",
+		});
+		symlinkSync(join(root, "node_modules/pkg/secret.ts"), join(root, "src/nm.ts"));
+		symlinkSync(join(root, "assets/pic.png"), join(root, "src/pic.ts"));
+		symlinkSync(join(root, "package-lock.json"), join(root, "src/lock.ts"));
+		symlinkSync(join(root, "kb/secret.ts"), join(root, "src/kb.ts"));
+		expect(readContainedRepoFile(root, "src/nm.ts")).toBeNull();
+		expect(readContainedRepoFile(root, "src/pic.ts")).toBeNull();
+		expect(readContainedRepoFile(root, "src/lock.ts")).toBeNull();
+		expect(readContainedRepoFile(root, "src/kb.ts")).toBeNull();
+		expect(readContainedRepoFile(root, "node_modules/pkg/secret.ts")).toBeNull();
+		expect(readContainedRepoFile(root, "src/app.ts")).toContain("alpha");
+	});
+
+	test("F-17: lock stolen mid-apply fails closed before recording a generation", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change app");
+		const stealingEmbed: EmbedClient = {
+			config: { url: "http://mini:8080/embed", model: "mini-1" },
+			embedBatch: async (texts: string[]) => {
+				const lockPath = join(dir, "generations.lock");
+				rmSync(lockPath, { recursive: true, force: true });
+				mkdirSync(lockPath, { recursive: true });
+				writeFileSync(
+					join(lockPath, "pid"),
+					"pid=424242 token=11111111-1111-1111-1111-111111111111\n",
+				);
+				return {
+					vectors: texts.map(() => [0, 1.5, -2.25, 0]),
+					model: "mini-1",
+					attempts: 1,
+				};
+			},
+		};
+		const error = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: stealingEmbed, now: () => NOW },
+		).then(
+			() => undefined,
+			(e: unknown) => e,
+		);
+		expect(error).toBeInstanceOf(GenerationLockError);
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(0);
+	});
+
+	test("F-18: bootstrap bundle has no non-empty WAL sidecar and sha256 matches the file", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		const manifest = await bootstrapGenerations(dir, root, {
+			embed: fakeEmbed(),
+			now: () => NOW,
+		});
+		const dbPath = bundlePath(dir);
+		const wal = `${dbPath}-wal`;
+		expect(existsSync(wal) ? statSync(wal).size : 0).toBe(0);
+		const sha = createHash("sha256").update(readFileSync(dbPath)).digest("hex");
+		expect(sha).toBe(manifest.dbSha256);
 	});
 });

@@ -452,6 +452,26 @@ export function readContainedRepoFile(
 		if (validated.dev !== opened.dev || validated.ino !== opened.ino) return null;
 		const again = realpathSync(target);
 		if (!isContainedPath(rootReal, again)) return null;
+		// Re-bind the opened fd to the path resolved after open: any
+		// intermediate-component swap since validation changes `again`
+		// (or its inode), even when the swapped target stays in-tree.
+		if (again !== target) return null;
+		const reopenedPath = statSync(again);
+		if (reopenedPath.dev !== opened.dev || reopenedPath.ino !== opened.ino) return null;
+		// Re-check the walk exclusions on the canonical target actually
+		// read, not the caller's (pre-swap) path: a `.ts` link swapped to
+		// an excluded in-tree target between walk and read must not be
+		// indexed under the link name.
+		const targetRel = relative(rootReal, again)
+			.split(sep)
+			.filter((segment) => segment !== "");
+		if (targetRel.some((segment) => EXCLUDED_DIRS.has(segment))) return null;
+		if (targetRel[0] === "kb") return null;
+		const targetName = basename(again);
+		if (LOCKFILES.has(targetName)) return null;
+		const targetDot = targetName.lastIndexOf(".");
+		if (targetDot >= 0 && BINARY_EXTS.has(targetName.slice(targetDot).toLowerCase()))
+			return null;
 		const chunks: Buffer[] = [];
 		const buf = Buffer.alloc(64 * 1024);
 		let total = 0;
@@ -726,9 +746,9 @@ export function migrateIndexDb(db: Database): void {
 		// version is not bumped, so the migration retries on the next open.
 		return;
 	}
-	// PRAGMA cannot bind a parameter; `| 0` coerces the module constant to an
-	// int32, so the interpolated token is an integer literal only.
-	if (backfillComplete) db.exec(`PRAGMA user_version = ${KB_SCHEMA_VERSION | 0};`);
+	// PRAGMA cannot bind a parameter, so this is a literal on purpose (no
+	// interpolation): keep it in step with KB_SCHEMA_VERSION above.
+	if (backfillComplete) db.exec("PRAGMA user_version = 1;");
 }
 
 /** Opens `dbPath` in WAL mode, failing fast on corruption before migrations run. */
