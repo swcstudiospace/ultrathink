@@ -1142,28 +1142,38 @@ describe("review findings F-4..F-9 (round-10 regressions)", () => {
 			canonical("BUILD_PROMPT", `${CORE}<SURF __proto__="p" constructor="c" toString="t">x</SURF>`),
 		).root!;
 		const surf = protoRoot.children.find((c) => c.name === "SURF")!;
-		expect(surf.attrs["__proto__"]).toBe("p");
-		expect(surf.attrs["constructor"]).toBe("c");
-		expect(surf.attrs["toString"]).toBe("t");
-		const plain = parseSpec(canonical("BUILD_PROMPT", `${CORE}<SURF>x</SURF>`)).root!
-			.children.find((c) => c.name === "SURF")!;
+		const attrOf = (o: Record<string, string>, k: string): string | undefined => o[k];
+		expect(attrOf(surf.attrs, "__proto__")).toBe("p");
+		expect(attrOf(surf.attrs, "constructor")).toBe("c");
+		expect(attrOf(surf.attrs, "toString")).toBe("t");
+		const plain = parseSpec(canonical("BUILD_PROMPT", `${CORE}<SURF>x</SURF>`)).root!.children.find(
+			(c) => c.name === "SURF",
+		)!;
 		expect("constructor" in plain.attrs).toBe(false);
 		expect(plain.attrs.constructor).toBeUndefined();
 		for (const pi of ["<?xml v?>", "<?XML v?>", "<?Xml v?>"])
 			expect(
-				parseSpec(canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", `<SCOPE>${pi}text</SCOPE>`)))
-					.failures.map((f) => f.code),
+				parseSpec(
+					canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", `<SCOPE>${pi}text</SCOPE>`)),
+				).failures.map((f) => f.code),
 			).toContain("malformed");
-		expect(parseSpec(`<?xml version="1.0"?>${canonical("BUILD_PROMPT", CORE)}`).failures).toEqual([]);
+		expect(parseSpec(`<?xml version="1.0"?>${canonical("BUILD_PROMPT", CORE)}`).failures).toEqual(
+			[],
+		);
 		expect(
-			parseSpec(` <?xml version="1.0"?>${canonical("BUILD_PROMPT", CORE)}`).failures.map((f) => f.code),
+			parseSpec(` <?xml version="1.0"?>${canonical("BUILD_PROMPT", CORE)}`).failures.map(
+				(f) => f.code,
+			),
 		).toContain("malformed");
 		expect(
-			parseSpec(canonical("BUILD_PROMPT", `${CORE}<SURF xmlns:ns=""><ns:WIDGET>x</ns:WIDGET></SURF>`))
-				.failures.map((f) => f.code),
+			parseSpec(
+				canonical("BUILD_PROMPT", `${CORE}<SURF xmlns:ns=""><ns:WIDGET>x</ns:WIDGET></SURF>`),
+			).failures.map((f) => f.code),
 		).toContain("malformed");
 		expect(
-			parseSpec(canonical("BUILD_PROMPT", `${CORE}<SURF xmlns="">x</SURF>`)).failures.map((f) => f.code),
+			parseSpec(canonical("BUILD_PROMPT", `${CORE}<SURF xmlns="">x</SURF>`)).failures.map(
+				(f) => f.code,
+			),
 		).toContain("malformed");
 	});
 });
@@ -1268,20 +1278,39 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 	});
 	test("F-4/F-5/F-6: ]]>/comment/invalid-char, attr normalisation, namespace-safe repair", () => {
 		// F-4: character-data, comment and invalid-character rejection
-		const cdataBad = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE>a ]]> b</SCOPE>"));
+		const cdataBad = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE>a ]]> b</SCOPE>"),
+		);
 		expect(parseSpec(cdataBad).failures.map((f) => f.code)).toContain("malformed");
 		expect(validateSpecGrammar(cdataBad).ok).toBe(false);
-		const commentBad = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE><!-- a -- b -->x</SCOPE>"));
+		const commentBad = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE><!-- a -- b -->x</SCOPE>"),
+		);
 		expect(parseSpec(commentBad).failures.map((f) => f.code)).toContain("malformed");
-		const ctrlText = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE>ab</SCOPE>"));
+		const ctrlText = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE>ab</SCOPE>"),
+		);
 		expect(parseSpec(ctrlText).failures.map((f) => f.code)).toContain("malformed");
-		const ctrlAttr = canonical("BUILD_PROMPT", `${CORE}<SURF><STATES><STATE name="AB" /></STATES></SURF>`);
+		const ctrlAttr = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF><STATES><STATE name="AB" /></STATES></SURF>`,
+		);
 		expect(parseSpec(ctrlAttr).failures.map((f) => f.code)).toContain("malformed");
-		const good4 = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE><!-- a - b --><![CDATA[x]]y]]>ok</SCOPE>"));
+		const good4 = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE><!-- a - b --><![CDATA[x]]y]]>ok</SCOPE>"),
+		);
 		expect(parseSpec(good4).failures.filter((f) => f.check === "parse")).toEqual([]);
 		// F-5: literal TAB/LF/CR normalise to space; character references preserved
 		const fsm = (nameAttr: string, fromAttr: string) =>
-			canonical("BUILD_PROMPT", CORE + `<SURF><STATES><STATE name="${nameAttr}" /></STATES><TRANSITION from="${fromAttr}" to="${fromAttr}"><GUARD>always</GUARD></TRANSITION></SURF>`);
+			canonical(
+				"BUILD_PROMPT",
+				CORE +
+					`<SURF><STATES><STATE name="${nameAttr}" /></STATES><TRANSITION from="${fromAttr}" to="${fromAttr}"><GUARD>always</GUARD></TRANSITION></SURF>`,
+			);
 		const tabState = parseSpec(fsm("A\tB", "A B")).root!;
 		expect(findAll(tabState, "STATE")[0]!.attrs.name).toBe("A B");
 		expect(findAll(tabState, "STATE")[0]!.attrs.name).toBe("A B");
@@ -1289,15 +1318,25 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 		expect(findAll(parseSpec(fsm("A&#9;B", "x")).root!, "STATE")[0]!.attrs.name).toBe("A\tB");
 		expect(findAll(parseSpec(fsm("A\nB", "x")).root!, "STATE")[0]!.attrs.name).toBe("A B");
 		expect(findAll(parseSpec(fsm("A\r\nB", "x")).root!, "STATE")[0]!.attrs.name).toBe("A B");
-		expect(validateSpecGrammar(fsm("A\tB", "A B")).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
-		expect(validateSpecGrammar(fsm("A&#9;B", "A\tB")).failures.map((f) => f.code)).toContain("fsm_dangling_transition");
+		expect(validateSpecGrammar(fsm("A\tB", "A B")).failures.map((f) => f.code)).not.toContain(
+			"fsm_dangling_transition",
+		);
+		expect(validateSpecGrammar(fsm("A&#9;B", "A\tB")).failures.map((f) => f.code)).toContain(
+			"fsm_dangling_transition",
+		);
 		// F-6: namespace-lossy merge / re-nesting refused; safe cases still repair
-		const dupLossy = canonical("BUILD_PROMPT", `${CORE}<SURF>one</SURF><SURF xmlns:ns="urn:x"><ns:WIDGET>inner</ns:WIDGET></SURF>`);
+		const dupLossy = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF>one</SURF><SURF xmlns:ns="urn:x"><ns:WIDGET>inner</ns:WIDGET></SURF>`,
+		);
 		const rLossy = repairSpecOnce(dupLossy);
 		expect(rLossy.repairs.join(" ")).not.toContain("merged duplicate");
 		expect(rLossy.result.failures.filter((f) => f.check === "parse")).toEqual([]);
 		expect(rLossy.result.failures.map((f) => f.code)).toContain("duplicate_surface");
-		const dupSafe = canonical("BUILD_PROMPT", `${CORE}<SURF xmlns:ns="urn:x">one</SURF><SURF xmlns:ns="urn:x"><ns:WIDGET>inner</ns:WIDGET></SURF>`);
+		const dupSafe = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF xmlns:ns="urn:x">one</SURF><SURF xmlns:ns="urn:x"><ns:WIDGET>inner</ns:WIDGET></SURF>`,
+		);
 		const rSafe = repairSpecOnce(dupSafe);
 		expect(rSafe.repairs.join(" ")).toContain("merged duplicate");
 		expect(rSafe.result.ok).toBe(true);
