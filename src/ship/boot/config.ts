@@ -95,6 +95,13 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
 			"tools.substrate.snapshotPath",
 			"explicit snapshotBaseDir is required (no default containment root; fail-closed)",
 		);
+	// F-23(r2): a NUL byte is never a valid path character; reject before any
+	// resolve()/realpathOrResolve() call can swallow the TypeError or throw raw.
+	if (snapshotPath.includes("\u0000") || baseDir.includes("\u0000"))
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"must not contain NUL bytes (fail-closed)",
+		);
 	const base = realpathOrResolve(resolve(baseDir));
 	const resolved = realpathOrResolve(resolve(base, snapshotPath));
 	const rel = relative(base, resolved);
@@ -142,6 +149,12 @@ export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string
 		throw new BootConfigError(
 			"tools.substrate.snapshotPath",
 			"explicit snapshotBaseDir is required (no default containment root; fail-closed)",
+		);
+	// F-23(r2): same NUL guard before resolve(baseDir) below can throw raw.
+	if (snapshotPath.includes("\u0000") || baseDir.includes("\u0000"))
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"must not contain NUL bytes (fail-closed)",
 		);
 	const base = realpathOrResolve(resolve(baseDir));
 	const resolved = resolveSnapshotPath(snapshotPath, baseDir);
@@ -389,6 +402,13 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 		if (tool === "substrate") {
 			if (e.snapshotPath !== null && typeof e.snapshotPath !== "string")
 				throw new BootConfigError("tools.substrate.snapshotPath", "must be a string path or null");
+			// F-23(r2): reject NUL before structuredClone/resolveSnapshotPath,
+			// so no invalid path is stored or handed to fs APIs downstream.
+			if (typeof e.snapshotPath === "string" && e.snapshotPath.includes("\u0000"))
+				throw new BootConfigError(
+					"tools.substrate.snapshotPath",
+					"must not contain NUL bytes (fail-closed)",
+				);
 			if (typeof e.snapshotPath === "string" && /placeholder/i.test(e.snapshotPath))
 				throw new BootConfigError(
 					"tools.substrate.snapshotPath",
