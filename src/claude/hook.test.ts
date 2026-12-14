@@ -4683,7 +4683,7 @@ describe("honest degradation (98-04)", () => {
 		}
 	});
 
-	test("the think stage gets the configured retries, repair, and one per-flight throttle capped at eight", async () => {
+	test("the think stage gets the configured retries, repair, and one per-flight throttle capped at five", async () => {
 		const config = trackedConfig();
 		config.claude.concurrency = 8;
 		config.think.fillRetries = 4;
@@ -4702,7 +4702,7 @@ describe("honest degradation (98-04)", () => {
 			expect(seen?.fillRetries).toBe(4);
 			expect(seen?.repair).toBe(false);
 			expect(seen?.throttle).toBeInstanceOf(FlightThrottle);
-			expect(seen?.throttle?.limit).toBe(8); // cap = per-node branch fan-out ceiling (SHAPE §4)
+			expect(seen?.throttle?.limit).toBe(5); // rate-limit guard cap = TOT_BRANCHES, not the 8-branch ceiling
 		} finally {
 			cleanup();
 		}

@@ -137,6 +137,22 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 			trim(node, kind === "compare" ? 6 : MIN_BRANCHES);
 		}
 	}
+	// Hard-ceiling backstop (F-15): the kinds above may still leave critique-heavy
+	// graphs over budget. Trim critique to its floor of 6, the first generate to 5,
+	// then decrement the largest allocations one step at a time, never below a
+	// node's floor. Floor sum is at most 8 nodes x 6 = 48, so this always terminates <=48.
+	for (const node of nodes.filter((item) => item.kind === "critique")) {
+		if (total() <= BRANCH_BUDGET) break;
+		trim(node, 6);
+	}
+	if (total() > BRANCH_BUDGET && generates[0]) trim(generates[0], MIN_BRANCHES);
+	while (total() > BRANCH_BUDGET) {
+		const node = [...nodes]
+			.filter((item) => (item.allocatedBranches ?? 0) > (item.kind === "critique" ? 6 : MIN_BRANCHES))
+			.sort((a, b) => (b.allocatedBranches ?? 0) - (a.allocatedBranches ?? 0))[0];
+		if (!node) break;
+		node.allocatedBranches = (node.allocatedBranches ?? 0) - 1;
+	}
 	return total();
 }
 
@@ -326,12 +342,23 @@ export function buildShapeBlock(graph: ThoughtGraph, prescribed?: number): Shape
  */
 export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 	const levels = dependencyLevels(graph.nodes);
-	let selectLevels = 0;
+	let selectCalls = 0;
 	for (const level of levels) {
-		const needs = level.some((node) => !node.degraded && (node.branches?.length ?? 0) >= 2);
-		if (needs) selectLevels++;
+		const modes = level.map((node) => node.totEvidence?.selectedBranch?.selectorMode);
+		if (modes.some((mode) => mode !== undefined)) {
+			// Evidence-based: one wave call covers every wave-bundled (and wave-fallback) node
+			// in the level; each per-node verdict cost its own call; a fallback-only level cost
+			// one failed attempt (one wave call, or the sole needing node's per-node call).
+			const wave = modes.filter((m) => m === "wave-bundled").length;
+			const perNode = modes.filter((m) => m === "per-node").length;
+			const fallback = modes.filter((m) => m === "fallback-lens-order").length;
+			selectCalls += (wave > 0 ? 1 : 0) + perNode + (wave === 0 && perNode === 0 && fallback > 0 ? 1 : 0);
+			continue;
+		}
+		// Pre-fill derivation: one bundled call per level with any multi-branch node.
+		if (level.some((node) => !node.degraded && (node.branches?.length ?? 0) >= 2)) selectCalls++;
 	}
-	return 4 + levels.length + selectLevels;
+	return 4 + levels.length + selectCalls;
 }
 
 /** One parsed verdict of a wave-bundled selector reply (§5.2). */
@@ -349,21 +376,34 @@ const REASON_RE = /<reason>([\s\S]*?)<\/reason>/;
  * missing from the reply, or named with an out-of-range index, is absent from the
  * result - the caller falls back for that node only; the other verdicts stand.
  */
+/** Unescapes the five predefined XML entities (&amp; last, so `&amp;lt;` stays literal text). */
+export function unescapeXmlEntities(text: string): string {
+	return text
+		.replace(/&lt;/g, "<")
+		.replace(/&gt;/g, ">")
+		.replace(/&quot;/g, '"')
+		.replace(/&apos;/g, "'")
+		.replace(/&amp;/g, "&");
+}
+
 export function parseWaveSelections(
 	raw: string,
 	branchCounts: ReadonlyMap<string, number>,
 ): Map<string, WaveSelection> {
 	const verdicts = new Map<string, WaveSelection>();
 	for (const match of raw.matchAll(SELECTION_BLOCK_RE)) {
-		const nodeId = match[1]!;
+		const nodeId = unescapeXmlEntities(match[1]!);
 		const count = branchCounts.get(nodeId);
 		if (count === undefined || verdicts.has(nodeId)) continue;
 		const selectedRaw = match[2]!.match(SELECTED_RE);
 		if (!selectedRaw) continue;
 		const value = Number(selectedRaw[1]);
 		if (!Number.isInteger(value) || value < 1 || value > count) continue;
-		const reason = match[2]!.match(REASON_RE)?.[1]?.trim() ?? "";
-		verdicts.set(nodeId, { selected: value - 1, reason });
+		const reasonRaw = match[2]!.match(REASON_RE)?.[1] ?? "";
+		// A reason carrying a literal selection tag is injection from echoed candidate
+		// text forging a block boundary: reject this verdict entirely.
+		if (/<\/?selection\b/i.test(reasonRaw)) continue;
+		verdicts.set(nodeId, { selected: value - 1, reason: unescapeXmlEntities(reasonRaw).trim() });
 	}
 	return verdicts;
 }
@@ -371,7 +411,13 @@ export function parseWaveSelections(
 /** Builds the §5.4 totEvidence block for one filled node. */
 export function buildTotEvidence(input: {
 	allocatedBranches: number;
-	branches: Array<{ lens: string; steps: number; conclusion: string }>;
+	branches: Array<{
+		index?: number;
+		lens: string;
+		steps: number;
+		conclusion: string;
+		survived?: boolean;
+	}>;
 	selectedBranch: {
 		index: number;
 		lens: string;
@@ -382,11 +428,11 @@ export function buildTotEvidence(input: {
 	return {
 		allocatedBranches: input.allocatedBranches,
 		branches: input.branches.map((branch, i) => ({
-			index: i + 1,
+			index: branch.index ?? i + 1,
 			lens: branch.lens,
 			steps: branch.steps,
 			conclusion: branch.conclusion,
-			survived: true,
+			survived: branch.survived ?? true,
 		})),
 		selectedBranch: input.selectedBranch
 			? {

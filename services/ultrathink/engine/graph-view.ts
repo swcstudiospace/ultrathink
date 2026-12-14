@@ -281,25 +281,36 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	return view;
 }
 
-/** Bounds a node's totEvidence for the view: branch conclusions capped like the node's own conclusion. */
+const SELECTOR_MODES = new Set(["wave-bundled", "per-node", "single-survivor-skip", "fallback-lens-order"]);
+
+/** Bounds a node's totEvidence for the view: every field capped/coerced, nothing spread from the stored record. */
 function viewTotEvidence(source: ThoughtNode, ctx: Ctx): TotEvidence | undefined {
-	if (source.totEvidence) {
-		const recorded = source.totEvidence;
-		return {
-			allocatedBranches: recorded.allocatedBranches,
-			branches: recorded.branches.map((branch) => ({
-				...branch,
-				conclusion: bound(block(branch.conclusion), CONCLUSION_MAX, ctx),
-			})),
-			selectedBranch: recorded.selectedBranch
-				? {
-						...recorded.selectedBranch,
-						reason: bound(flat(recorded.selectedBranch.reason), QUESTION_MAX, ctx),
-					}
-				: null,
-		};
-	}
-	return undefined;
+	const recorded = source.totEvidence;
+	if (!recorded || typeof recorded !== "object") return undefined;
+	const rawBranches = Array.isArray(recorded.branches) ? recorded.branches : [];
+	if (rawBranches.length > 8) ctx.truncated = true;
+	const intIn = (v: unknown, fallback: number): number =>
+		typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : fallback;
+	return {
+		allocatedBranches: Math.max(0, intIn(recorded.allocatedBranches, 0)),
+		branches: rawBranches.slice(0, 8).map((branch, i) => ({
+			index: Math.max(1, intIn(branch?.index, i + 1)),
+			lens: bound(flat(branch?.lens), TITLE_MAX, ctx),
+			steps: Math.min(8, Math.max(0, intIn(branch?.steps, 0))),
+			conclusion: bound(block(branch?.conclusion), CONCLUSION_MAX, ctx),
+			survived: branch?.survived !== false,
+		})),
+		selectedBranch: recorded.selectedBranch
+			? {
+					index: Math.max(1, intIn(recorded.selectedBranch.index, 1)),
+					lens: bound(flat(recorded.selectedBranch.lens), TITLE_MAX, ctx),
+					reason: bound(flat(recorded.selectedBranch.reason), QUESTION_MAX, ctx),
+					selectorMode: SELECTOR_MODES.has(recorded.selectedBranch.selectorMode)
+						? recorded.selectedBranch.selectorMode
+						: "fallback-lens-order",
+				}
+			: null,
+	};
 }
 
 /** A Mermaid label body: whitelisted characters only, so no quote, bracket, tag or directive can survive. */

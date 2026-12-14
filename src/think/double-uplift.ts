@@ -61,8 +61,8 @@ export function promptAccounting(
 	nodeCount: number,
 	totals?: { branches: number; selections: number },
 ): string {
-	// Shaped plans (SHAPE §4/S5.2) know their exact allocated branch total and their
-	// wave-bundled selection count; unshaped callers keep the nominal formula.
+	// Shaped plans (SHAPE §4/S5.2) pass their measured allocated branch total and measured
+	// selection-call count (counted at the call sites in pipeline.ts); unshaped callers keep the nominal formula.
 	if (totals) {
 		return `1 graph + ${nodeCount} node trees (${totals.branches} branches + ${totals.selections} selections) + 2 uplifts = ${totals.branches + totals.selections + 3}`;
 	}

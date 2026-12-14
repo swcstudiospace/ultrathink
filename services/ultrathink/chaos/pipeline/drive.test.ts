@@ -164,8 +164,9 @@ describe("runPrompts through the real hook", () => {
 		expect(outcome?.degraded).toEqual(nodes.map((node) => `fill:${node.id}`));
 		// The hook path's completer attaches no report, so each tree is tried three times (1 + 2 retries); every
 		// attempt is the node's allocated branch calls (SHAPE §4) and no selector (no branch survives), and the
-		// repair pass is skipped because no fill succeeded: 3 attempts x 47 allocated branches over this graph.
-		expect(outcome?.calls.fill).toBe(141);
+		// repair pass is skipped because no fill succeeded: 3 attempts x the graph's allocated branches.
+		const allocatedBranches = nodes.reduce((sum, n) => sum + (n.allocatedBranches ?? 5), 0);
+		expect(outcome?.calls.fill).toBe(3 * allocatedBranches);
 		expect(outcome?.context).toContain("Planning degraded");
 	});
 
@@ -335,12 +336,14 @@ describe("the Omp planner path", () => {
 		expect(outcome?.path).toBe("omp");
 		expect(outcome?.terminal).toBe("planned");
 		expect((outcome?.degraded ?? []).some((token) => token.startsWith("fill:"))).toBe(true);
-		// Three native attempts per branch call, the allocated branches per tree (SHAPE §4: 40 over this
-		// graph) and no selector (no branch survives); the native completer attaches its report, so the
-		// fill layer does not retry the tree. On virtual time.
+		// Three native attempts per branch call, the allocated branches per tree (SHAPE §4) and no
+		// selector (no branch survives); the native completer attaches its report, so the fill layer
+		// does not retry the tree. On virtual time.
 		const fillNodes = (outcome?.degraded ?? []).filter((token) => token.startsWith("fill:"));
 		expect(fillNodes.length).toBe(6);
-		expect(outcome?.calls.fill).toBe(120);
+		const ompNodes = outcome?.record?.graph?.nodes ?? [];
+		const ompAllocated = ompNodes.reduce((sum, n) => sum + (n.allocatedBranches ?? 5), 0);
+		expect(outcome?.calls.fill).toBe(3 * ompAllocated);
 		expect(clock.now()).toBeGreaterThan(0);
 	});
 

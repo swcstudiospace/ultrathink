@@ -43,12 +43,14 @@ import {
 	TOT_SELECTOR_SYSTEM_PROMPT,
 	TOT_WAVE_SELECTOR_SYSTEM_PROMPT,
 } from "../think/prompts.ts";
+import { unescapeXmlEntities } from "../think/shape.ts";
 import {
 	MAX_BRANCHES,
 	MAX_NODES,
 	MAX_STEPS,
 	MIN_NODES,
 	MIN_STEPS,
+	TOT_BRANCHES,
 	type ThoughtNode,
 } from "../think/types.ts";
 import { nodeStepTitles, splitRationaleSteps } from "../track/plan.ts";
@@ -508,17 +510,41 @@ export function validateClarify(raw: string, maxQuestions = 4): Validation {
  * least one <selection node="..."> with a numeric <selected>. Per-node range checks happen
  * in the pipeline, which knows each node's surviving branch count.
  */
-function validateWaveSelection(raw: string): Validation {
-	const blocks = raw.match(/<selection\b[^>]*\bnode="[^"]+"[^>]*>[\s\S]*?<\/selection>/g) ?? [];
-	const usable = blocks.some((block) => /<selected>\s*\d+\s*<\/selected>/.test(block));
-	return raw.includes("<selections>") && usable
-		? { ok: true, errors: [], info: { selections: blocks.length } }
-		: {
-				ok: false,
-				errors: [
-					'answer must be <selections> with one <selection node="id"><selected>k</selected><reason>...</reason></selection> per node',
-				],
-			};
+function validateWaveSelection(raw: string, request?: PendingRequest): Validation {
+	const fail = (errors: string[]): Validation => ({ ok: false, errors });
+	if (!raw.includes("<selections>")) return fail(["answer must hold a <selections> element"]);
+	// Requested nodes and their candidate counts come from the wave payload itself.
+	const requested = new Map<string, number>();
+	for (const m of (request?.user ?? "").matchAll(/<candidates node="([^"]+)">([\s\S]*?)<\/candidates>/g)) {
+		requested.set(unescapeXmlEntities(m[1]!), (m[2]!.match(/<candidate\b/g) ?? []).length || MAX_BRANCHES);
+	}
+	if (requested.size === 0) {
+		for (const m of (request?.user ?? "").matchAll(/<node_to_select id="([^"]+)"/g))
+			requested.set(unescapeXmlEntities(m[1]!), MAX_BRANCHES);
+	}
+	const errors: string[] = [];
+	const seen = new Set<string>();
+	for (const m of raw.matchAll(/<selection\b[^>]*\bnode="([^"]+)"[^>]*>([\s\S]*?)<\/selection>/g)) {
+		const nodeId = unescapeXmlEntities(m[1]!);
+		const body = m[2]!;
+		if (seen.has(nodeId)) errors.push(`duplicate selection for node ${nodeId}`);
+		seen.add(nodeId);
+		const count = requested.get(nodeId);
+		if (count === undefined) errors.push(`selection for unrequested node ${nodeId}`);
+		const selected = body.match(/<selected>\s*(\d+)\s*<\/selected>/)?.[1];
+		const reason = body.match(/<reason>([\s\S]*?)<\/reason>/)?.[1];
+		if (selected === undefined) errors.push(`selection for ${nodeId} has no numeric <selected>`);
+		else if (count !== undefined && (Number(selected) < 1 || Number(selected) > count))
+			errors.push(`selection for ${nodeId} ($${selected}) out of range 1..$${count}`);
+		if (reason === undefined) errors.push(`selection for ${nodeId} has no <reason>`);
+		else if (/<\/?selection\b/i.test(reason)) errors.push(`selection for ${nodeId} reason carries a selection tag`);
+	}
+	for (const nodeId of requested.keys())
+		if (!seen.has(nodeId)) errors.push(`missing selection for node ${nodeId}`);
+	if (seen.size === 0) errors.push("no usable <selection> blocks");
+	return errors.length === 0
+		? { ok: true, errors: [], info: { selections: seen.size } }
+		: fail(errors);
 }
 
 export function validateBranchSelection(raw: string): Validation {
@@ -558,7 +584,7 @@ function validateAnswer(
 			return validateNodeFill(raw, request.nodeKind);
 		case "tot-select":
 			return request.system === TOT_WAVE_SELECTOR_SYSTEM_PROMPT
-				? validateWaveSelection(raw)
+				? validateWaveSelection(raw, request)
 				: validateBranchSelection(raw);
 		case "clarify":
 			return validateClarify(raw);
@@ -901,7 +927,7 @@ export async function runGrokbotPlan(input: GrokbotPlanInput): Promise<GrokbotPl
 					// reach the journal, splitting one dependency level's collection across passes. Pipeline fan-out
 					// stays bounded by fill concurrency x MAX_BRANCHES, and MAX_NODES x MAX_BRANCHES bounds any legal
 					// graph's branch fan-out if a consumer ever acquires it.
-					throttle: new FlightThrottle({ max: MAX_NODES * MAX_BRANCHES }),
+					throttle: new FlightThrottle({ max: MAX_NODES * TOT_BRANCHES }),
 					resolution,
 				}),
 				createTracker: () => undefined,
