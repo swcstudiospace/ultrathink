@@ -32,8 +32,8 @@
  * independent full-build DB and exits non-zero unless the verdict is
  * EQUIVALENT. `status-view` renders the chain status (see status-view.ts).
  */
-import { closeSync, constants, openSync, readFileSync, writeSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { closeSync, constants, lstatSync, openSync, readFileSync, writeSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { resolve as resolvePath } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { defaultRun } from "../ship/run.ts";
@@ -898,6 +898,30 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		}
 		if (args.out !== undefined) {
 			const outPath = resolvePath(args.out);
+			// Fail closed where O_NOFOLLOW is unavailable, and refuse any
+			// symlinked parent component: a planted link must not redirect
+			// the write outside the directory the caller named.
+			if (constants.O_NOFOLLOW === undefined) {
+				(deps.stderr ?? deps.stdout)(
+					`ultrathink-kb: --out refused: O_NOFOLLOW unavailable on this platform\n`,
+				);
+				return 1;
+			}
+			let parentLinked = false;
+			for (let dir = dirname(outPath); ; dir = dirname(dir)) {
+				try {
+					if (lstatSync(dir).isSymbolicLink()) parentLinked = true;
+				} catch {
+					break;
+				}
+				if (dirname(dir) === dir) break;
+			}
+			if (parentLinked) {
+				(deps.stderr ?? deps.stdout)(
+					`ultrathink-kb: --out ${args.out} has a symlinked parent component; refusing\n`,
+				);
+				return 1;
+			}
 			// Single O_EXCL|O_NOFOLLOW open: no exists/stat pre-check to race,
 			// and a symlink planted at --out (dangling or live) is refused
 			// instead of followed. Refuse to silently overwrite anything.

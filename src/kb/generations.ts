@@ -2062,6 +2062,29 @@ export async function applyGeneration(
 			if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
 				effectiveEarlyPaths.add(link);
 		const effectiveChangedCount = effectiveEarlyPaths.size;
+		// Oversize is measured in touched *indexed* paths: binary/lockfile
+		// changes the walker excludes touch none, and a rename touches both
+		// its old and new indexed paths.
+		const indexedPaths = new Set(
+			db
+				.query<{ path: string }, []>("SELECT path FROM kb_files")
+				.all()
+				.map((row) => row.path),
+		);
+		let walkedNow = new Set<string>();
+		try {
+			walkedNow = new Set(walkRepoSource(root).map((file) => file.path));
+		} catch {
+			// Fall back to the indexed set alone; the full build re-walks anyway.
+		}
+		const touchedIndexed = new Set<string>();
+		for (const entry of changedSet) {
+			for (const path of [entry.oldPath, entry.path]) {
+				if (path === undefined) continue;
+				if (indexedPaths.has(path) || (path === entry.path && walkedNow.has(path)))
+					touchedIndexed.add(path);
+			}
+		}
 		const escalate =
 			opts.forceFullBuild === true
 				? (opts.escalationReason ?? "forced full build")
@@ -2069,7 +2092,8 @@ export async function applyGeneration(
 					? changedSet.length === 0
 						? null
 						: "current generation has no indexed files"
-					: effectiveChangedCount > oversizeFraction * filesBefore
+					: effectiveChangedCount > oversizeFraction * filesBefore ||
+							touchedIndexed.size > oversizeFraction * filesBefore
 						? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
 						: null;
 		if (escalate !== null) {

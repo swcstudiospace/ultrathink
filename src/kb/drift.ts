@@ -42,13 +42,14 @@ import {
 	applyGeneration,
 	generationBundlePath,
 	GenerationError,
+	isLiveGenerationEntry,
 	type GenerationDeps,
 	type GenerationManifest,
 	type GenerationPointer,
 	readGenerationManifest,
 	readGenerationPointer,
 } from "./generations.ts";
-import { inspectAccounting, type KbProbe, loadProbeSet } from "./harness.ts";
+import { inspectAccounting, inspectStructure, type KbProbe, loadProbeSet } from "./harness.ts";
 import { queryUnifiedIndex } from "./local-knowledge.ts";
 
 function generationsDir(dir: string): string {
@@ -143,8 +144,22 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 			detail: `bundle ${entry.bundleFile} is missing`,
 		};
 	const actual = sha256File(bundlePath);
+	// Internal-consistency only: this binds the bundle file to the pointer/
+	// manifest records in the same dir (and, via meta, to its headSha). It is
+	// NOT a provenance signature — an attacker with write access to the whole
+	// generations dir can recompute all records consistently; an external
+	// trust anchor would be needed to close that, which does not exist here.
+	let metaHead: string | null = null;
+	if (actual === entry.sha256) {
+		try {
+			metaHead = inspectStructure(bundlePath).headSha;
+		} catch {
+			metaHead = null;
+		}
+	}
+	const metaOk = metaHead === null || metaHead === "" || metaHead === entry.headSha;
 	return {
-		ok: actual === entry.sha256,
+		ok: actual === entry.sha256 && metaOk,
 		generation: target,
 		bundleFile: entry.bundleFile,
 		expectedSha256: entry.sha256,
@@ -263,7 +278,10 @@ export async function checkGenerationDrift(
 			generation,
 			detail: bundle.detail,
 		});
-	if (entry !== undefined && manifest !== null && manifest.dbSha256 !== entry.sha256)
+	// A pruned/quarantined current entry is not live: verifyBundle already
+	// failed it above; do not also hash/account its bundle as if live.
+	const live = entry !== undefined && isLiveGenerationEntry(entry);
+	if (live && manifest !== null && manifest.dbSha256 !== entry.sha256)
 		signals.push({
 			kind: "hash-mismatch",
 			generation,
@@ -274,7 +292,7 @@ export async function checkGenerationDrift(
 	// Accounting runs whenever the bundle file exists and opens, even when its
 	// hash already mismatched: a tampered-but-valid DB must surface its counts
 	// incoherence too, not just the hash signal.
-	if (bundlePath !== null && existsSync(bundlePath)) {
+	if (live && bundlePath !== null && existsSync(bundlePath)) {
 		try {
 			const accounting = inspectAccounting(bundlePath);
 			if (!accounting.ok)
@@ -427,7 +445,16 @@ export function reconciliationDue(
 			mergesSince: 0,
 			daysSince: null,
 		};
-	const mergesSince = manifests.filter((m) => m.generation > baseline.generation).length;
+	// Span, not manifest count: a pruned/sparse caller-supplied list must not
+	// hide elapsed generations. Pointer currentGeneration is the upper bound
+	// seen; dedupe protects against duplicate entries inflating the count.
+	const deduped = new Map(manifests.map((m) => [m.generation, m]));
+	const latestGen = Math.max(
+		pointer.currentGeneration,
+		...[...deduped.keys()].filter((g) => g > baseline.generation),
+		baseline.generation,
+	);
+	const mergesSince = Math.max(0, latestGen - baseline.generation);
 	if (mergesSince >= config.maxMergesSince)
 		triggers.push(`merges-since-reconciliation: ${mergesSince} >= ${config.maxMergesSince}`);
 	const daysSince = (now.getTime() - new Date(baseline.createdAt).getTime()) / 86_400_000;

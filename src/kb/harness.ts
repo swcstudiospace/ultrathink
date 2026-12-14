@@ -30,10 +30,11 @@
  */
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { EmbedClient } from "./embed.ts";
 import {
+	generationBundlePath,
 	type GenerationManifest,
 	type GenerationPointer,
 	readGenerationManifest,
@@ -132,14 +133,22 @@ export function inspectStructure(dbPath: string): StructuralReport {
 		const userVersion = versionRow?.user_version ?? -1;
 		if (userVersion < 1) problems.push(`user_version is ${userVersion}, expected >= 1`);
 		const meta = tables.includes("meta") ? readMeta(db) : new Map<string, string>();
-		for (const key of REQUIRED_META_KEYS) {
+		// Legacy DBs (pre-kb.* provenance) stay comparable: kb.* is required
+		// only once a DB claims any of it; a partial claim must be complete.
+		const hasKbProvenance = REQUIRED_META_KEYS.filter((k) => k.startsWith("kb.")).some((k) =>
+			meta.has(k),
+		);
+		const requiredKeys = hasKbProvenance
+			? REQUIRED_META_KEYS
+			: REQUIRED_META_KEYS.filter((k) => !k.startsWith("kb."));
+		for (const key of requiredKeys) {
 			const value = meta.get(key);
 			// kb.base_sha may legitimately be empty (generation 0 of a non-git tree).
 			if (value === undefined || (value === "" && key !== "kb.base_sha"))
 				problems.push(`meta key ${key} missing or empty`);
 		}
 		const builderVersion = meta.get("kb.builder_version") ?? null;
-		const headSha = meta.get("kb.head_sha") ?? null;
+		const headSha = meta.get("kb.head_sha") ?? meta.get("buildSha") ?? null;
 		if (headSha !== null && headSha !== "" && !/^[0-9a-f]{40}$/.test(headSha))
 			problems.push(`meta kb.head_sha is not a commit sha: ${headSha}`);
 		return {
@@ -280,7 +289,7 @@ function dumpFromRecords(
 	const lines = [...byPath.entries()]
 		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 		.map(([path, records]) => `${path}\n${records.map((record) => `  ${record}`).join("\n")}`);
-	const dump = `builderVersion=${meta.get("kb.builder_version") ?? ""}\nheadSha=${meta.get("kb.head_sha") ?? ""}\n${lines.join("\n")}\n`;
+	const dump = `builderVersion=${meta.get("kb.builder_version") ?? ""}\nheadSha=${meta.get("kb.head_sha") ?? meta.get("buildSha") ?? ""}\n${lines.join("\n")}\n`;
 	return { dump, hash: sha256Hex(dump) };
 }
 
@@ -400,8 +409,52 @@ export function checkPointerChain(dir: string): ChainReport {
 	const problems: string[] = [];
 	const pointer: GenerationPointer | null = readGenerationPointer(dir);
 	if (pointer === null) return { ok: false, problems: [`no generations pointer in ${dir}`] };
+	// Pointer shape: strictly ascending, contiguous from the first entry,
+	// no duplicates, and the current generation must have an entry.
+	{
+		const seen = new Set<number>();
+		let prev = -Infinity;
+		for (const entry of pointer.generations) {
+			if (seen.has(entry.generation))
+				problems.push(`gen ${entry.generation}: duplicate pointer entry`);
+			seen.add(entry.generation);
+			if (entry.generation <= prev)
+				problems.push(`gen ${entry.generation}: pointer generations not strictly ascending`);
+			if (prev !== -Infinity && entry.generation !== prev + 1)
+				problems.push(
+					`gen ${entry.generation}: pointer generations not contiguous (after ${prev})`,
+				);
+			prev = entry.generation;
+		}
+		if (!seen.has(pointer.currentGeneration))
+			problems.push(`pointer currentGeneration ${pointer.currentGeneration} has no entry`);
+	}
 	const manifests = new Map<number, GenerationManifest>();
 	for (const entry of pointer.generations) {
+		if (manifests.has(entry.generation)) continue;
+		// Bundle file itself (not just pointer/manifest records) for live
+		// entries: existence, sha256, and meta provenance cross-checked.
+		if (entry.pruned !== true) {
+			const bundlePath = generationBundlePath(dir, entry);
+			if (bundlePath === null) {
+				problems.push(`gen ${entry.generation}: unsafe bundleFile ${entry.bundleFile}`);
+			} else if (!existsSync(bundlePath)) {
+				problems.push(`gen ${entry.generation}: bundle ${entry.bundleFile} is missing`);
+			} else {
+				const actual = createHash("sha256").update(readFileSync(bundlePath)).digest("hex");
+				if (actual !== entry.sha256)
+					problems.push(`gen ${entry.generation}: bundle sha256 != pointer sha256`);
+				try {
+					const st = inspectStructure(bundlePath);
+					if (st.headSha !== null && st.headSha !== "" && st.headSha !== entry.headSha)
+						problems.push(
+							`gen ${entry.generation}: bundle kb.head_sha ${st.headSha} != pointer headSha ${entry.headSha}`,
+						);
+				} catch {
+					problems.push(`gen ${entry.generation}: bundle provenance unreadable`);
+				}
+			}
+		}
 		const manifest = readGenerationManifest(dir, entry.generation);
 		if (manifest === null) {
 			problems.push(`gen ${entry.generation}: manifest ${entry.manifestFile} unreadable`);
@@ -492,6 +545,11 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 		accountingA.ok &&
 		accountingB.ok &&
 		exact.ok &&
+		// Provenance is part of equivalence: identical records stamped with
+		// different headSha/builder provenance (dump hashes differ) must not
+		// certify EQUIVALENT.
+		exact.dumpHashA === exact.dumpHashB &&
+		structuralA.headSha === structuralB.headSha &&
 		// Probes share one embedded vector per probe, so identical DBs must
 		// rank identically; a degraded overlap must never certify EQUIVALENT.
 		probes.every((probe) => probe.overlap === 1 && probe.top1Equal) &&

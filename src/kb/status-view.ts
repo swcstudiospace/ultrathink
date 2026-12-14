@@ -70,7 +70,12 @@ function resolveRepoHead(repoRoot: string): string | null {
 	}
 }
 
+const SHA_RE = /^[0-9a-f]{40}$/;
+
 function countLag(repoRoot: string, fromSha: string, toSha: string): number | null {
+	// pointer.headSha is read unchecked from JSON: never interpolate a
+	// non-sha (possibly option-like) value into the git range argument.
+	if (!SHA_RE.test(fromSha) || !SHA_RE.test(toSha)) return null;
 	try {
 		const raw = gitOut(repoRoot, ["rev-list", "--count", `${fromSha}..${toSha}`]);
 		const n = Number(raw);
@@ -102,8 +107,17 @@ export function buildStatusView(
 			escalatedToFullBuild: manifest?.escalatedToFullBuild ?? false,
 		});
 	}
+	// A supplied --repo-head without --repo-root still cannot count lag (no
+	// checkout to rev-list against), so lag stays unknown; a non-sha value is
+	// dropped rather than echoed into a git range.
 	const repoHead =
-		opts.repoHead ?? (opts.repoRoot !== undefined ? resolveRepoHead(opts.repoRoot) : null);
+		opts.repoHead !== undefined
+			? SHA_RE.test(opts.repoHead)
+				? opts.repoHead
+				: null
+			: opts.repoRoot !== undefined
+				? resolveRepoHead(opts.repoRoot)
+				: null;
 	const lagCommits =
 		repoHead !== null && opts.repoRoot !== undefined
 			? countLag(opts.repoRoot, pointer.headSha, repoHead)
