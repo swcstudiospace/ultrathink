@@ -247,12 +247,16 @@ function decodeEntities(value: string): string {
 
 function parseAttrs(raw: string): Record<string, string> {
 	const attrs: Record<string, string> = {};
+	const entries: [string, string][] = [];
 	for (const m of raw.matchAll(/([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/g)) {
-		const key = m[1]!;
-		const value = decodeEntities(m[2] ?? m[3] ?? "");
-		attrs[key] = value;
-		// Also expose the local name (`ns:name` -> `name`) so a namespaced attribute
-		// resolves the way a downstream XML consumer's local-name lookup would (F-21).
+		entries.push([m[1]!, decodeEntities(m[2] ?? m[3] ?? "")]);
+	}
+	for (const [key, value] of entries) attrs[key] = value;
+	// Also expose the local name (`ns:name` -> `name`) so a namespaced attribute
+	// resolves the way a downstream XML consumer's local-name lookup would (F-21).
+	// F-6: second pass, so an unprefixed attribute (different expanded name, no
+	// namespace) wins the local alias regardless of order; first prefixed wins otherwise.
+	for (const [key, value] of entries) {
 		const local = key.slice(key.lastIndexOf(":") + 1);
 		if (local !== key && !(local in attrs)) attrs[local] = value;
 	}
@@ -663,21 +667,29 @@ export function parseSpec(xml: string): ParseOutcome {
 		// prefixes (element or attribute names) fail closed instead of passing here only.
 		{
 			const seenAttrs = new Set<string>();
-			const seenLocals = new Map<string, string>();
 			for (const am of (rawAttrs ?? "").matchAll(/([A-Za-z_][\w:.-]*)\s*=\s*(?:"[^"<]*"|'[^'<]*')/g)) {
 				const attrName = am[1]!;
 				const attrPath = pathOf(parent) === "/" ? `/${name}` : `${pathOf(parent)}/${name}`;
 				if (!isValidQName(attrName)) {
 					failures.push(failure("parse", "malformed", name, attrPath, `invalid qualified attribute name ${attrName} on <${name}>`));
 				}
+				// F-6: duplicates are by expanded name (namespace URI + local), not local
+				// name alone: unprefixed `name` (no namespace) and bound `ns:name` differ.
 				const attrLocal = attrName.slice(attrName.lastIndexOf(":") + 1);
-				if (seenAttrs.has(attrName)) {
+				const attrPrefix = attrName.includes(":") ? attrName.slice(0, attrName.indexOf(":")) : "";
+				const attrUri =
+					attrName === "xmlns" || attrPrefix === "xmlns"
+						? "http://www.w3.org/2000/xmlns/"
+						: attrPrefix === "xml"
+							? "http://www.w3.org/XML/1998/namespace"
+							: attrPrefix
+								? nsUriOf(`xmlns:${attrPrefix}`)
+								: "";
+				const expanded = `${attrUri}\u0000${attrLocal}`;
+				if (seenAttrs.has(expanded)) {
 					failures.push(failure("parse", "malformed", name, attrPath, `duplicate attribute ${attrName} on <${name}>`));
-				} else if (seenLocals.has(attrLocal)) {
-					failures.push(failure("parse", "malformed", name, attrPath, `duplicate attribute local name ${attrLocal} on <${name}>`));
 				}
-				seenAttrs.add(attrName);
-				seenLocals.set(attrLocal, attrName);
+				seenAttrs.add(expanded);
 			}
 			const prefixes = new Set<string>();
 			if (name.includes(":")) prefixes.add(name.slice(0, name.indexOf(":")));
@@ -990,14 +1002,18 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 						for (const state of s.children) if (state.name === "STATE" && (state.namespaceURI ?? "") === uri && state.attrs.name?.trim()) declared.add(state.attrs.name);
 					}
 				} else {
+					let hasOwnStates = false;
 					walk(top, (n) => {
 						if (n.name !== "STATES" || (n.namespaceURI ?? "") !== uri) return;
+						hasOwnStates = true;
 						walk(n, (s) => { if (s.name === "STATE" && (s.namespaceURI ?? "") === uri && s.attrs.name?.trim()) declared.add(s.attrs.name); });
 					});
-					// F-3: a TRANSITION in a root-level TRANSITIONS container or other
-					// root-level wrapper with no surface STATES of its own sees the
-					// root-direct STATES, as a direct root TRANSITION does.
-					if (declared.size === 0 || !isSurfaceLikeTag(top.name)) {
+					// F-4/F-5: exactly one scope. Only a non-surface root wrapper
+					// (e.g. a root TRANSITIONS container, whose top is not surface-like)
+					// with no STATES section of its own falls back to root-direct
+					// STATES. A genuine surface-like top never leaks root scope, and
+					// a wrapper declaring its own STATES never unions root scope.
+					if (!hasOwnStates && !isSurfaceLikeTag(top.name)) {
 						for (const s of root.children) {
 							if (s.name !== "STATES" || (s.namespaceURI ?? "") !== uri) continue;
 							for (const state of s.children) if (state.name === "STATE" && (state.namespaceURI ?? "") === uri && state.attrs.name?.trim()) declared.add(state.attrs.name);
@@ -1119,12 +1135,27 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	// move/delete only its open tag and strand its content. Closed/self-closing only.
 	// F-55: splicing also requires every descendant closed (an unclosed descendant's
 	// default span would strand its content outside the moved/merged section).
+	// F-7: memoised per node (WeakMap keyed by the parsed node), computed once
+	// per parse in post-order, so repeat checks are O(1) instead of O(subtree).
+	const wfMemo = new WeakMap<SpecNode, boolean>();
 	const subtreeWellFormed = (node: SpecNode): boolean => {
-		let ok = true;
-		walk(node, (n) => {
-			if (ok && !n.selfClosing && (n.end <= n.openEnd || n.closeStart < n.openEnd)) ok = false;
-		});
-		return ok;
+		const hit = wfMemo.get(node);
+		if (hit !== undefined) return hit;
+		const order: SpecNode[] = [];
+		const pending: SpecNode[] = [node];
+		while (pending.length > 0) {
+			const n = pending.pop()!;
+			if (wfMemo.has(n)) continue;
+			order.push(n);
+			for (const c of n.children) pending.push(c);
+		}
+		for (let i = order.length - 1; i >= 0; i--) {
+			const n = order[i]!;
+			if (wfMemo.has(n)) continue;
+			const own = n.selfClosing || (n.end > n.openEnd && n.closeStart >= n.openEnd);
+			wfMemo.set(n, own && n.children.every((c) => wfMemo.get(c) === true));
+		}
+		return wfMemo.get(node) === true;
 	};
 	const openAttrs = (node: SpecNode): string =>
 		xml.slice(node.start + 1 + (node.qname ?? node.name).length, node.openEnd).replace(/>$/, "").replace(/\s*\/\s*$/, "");
@@ -1225,6 +1256,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 		const candidates = new Map<string, SpecNode>();
 		for (const child of parsed.root.children) {
 			if (child === orphan || isCore(child.name)) continue;
+			if (GENERIC_CONTAINER_TAGS.has(child.name)) continue; // F-8: never launder an orphan under a generic container
 			if (!isSurfaceLikeTag(child.name)) continue;
 			if (registryEntry(child.name)?.root === false) continue;
 			if (child.selfClosing) continue;

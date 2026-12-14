@@ -652,7 +652,9 @@ describe("review findings F-54..F-59 (round-5 regressions)", () => {
 		const multi = canonical("BUILD_PROMPT", CORE + "<SURF><a:b:STATE /></SURF>");
 		expect(parseSpec(multi).failures.map((f) => f.code)).toContain("malformed");
 		const localDup = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:ns="urn:x"><STATES><STATE name="A" ns:name="B" /></STATES></SURF>');
-		expect(parseSpec(localDup).failures.map((f) => f.code)).toContain("malformed");
+		expect(parseSpec(localDup).failures.filter((f) => f.check === "parse")).toEqual([]); // F-6: differing expanded names are legal
+		const sameUri = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:a="urn:x" xmlns:b="urn:x"><STATES><STATE a:name="A" b:name="B" /></STATES></SURF>');
+		expect(parseSpec(sameUri).failures.map((f) => f.code)).toContain("malformed"); // F-6: same expanded name is a duplicate
 		const closeAttrs = canonical("BUILD_PROMPT", CORE + '<SURF></SURF foo="x">');
 		expect(parseSpec(closeAttrs).failures.map((f) => f.code)).toContain("malformed");
 		expect(parseSpec(`<ns:BUILD_PROMPT xmlns:ns="urn:x">${CORE}</ns:BUILD_PROMPT>`).failures.map((f) => f.code)).toContain("no_root");
@@ -796,7 +798,7 @@ describe("review findings F-1..F-7 (round-9 regressions)", () => {
 		const container = canonical("BUILD_PROMPT", CORE + '<STATES><STATE name="A" /></STATES><TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS>');
 		expect(validateSpecGrammar(container).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
 		const wrapper = canonical("BUILD_PROMPT", CORE + '<STATES><STATE name="A" /></STATES><WRAP><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></WRAP>');
-		expect(validateSpecGrammar(wrapper).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
+		expect(validateSpecGrammar(wrapper).failures.map((f) => f.code)).toContain("fsm_dangling_transition"); // F-4: surface-like WRAP does not leak root scope
 	});
 	test("F-4: DOCTYPE subset comments terminate promptly; terminated subset comment parses", () => {
 		const bad = "<!DOCTYPE BUILD_PROMPT [<!--" + "<!--x".repeat(1000) + "]>" + canonical("BUILD_PROMPT", CORE);
@@ -823,5 +825,36 @@ describe("review findings F-1..F-7 (round-9 regressions)", () => {
 			expect(validateSpecGrammar(rec.xml).ok).toBe(true);
 		}
 		expect(() => toCanonicalSpecRecord(`<!--unterminated<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "o", "s1")).toThrow();
+	});
+});
+
+describe("review findings F-4..F-9 (round-10 regressions)", () => {
+	test("F-4: surface with no STATES does not see root-direct STATES", () => {
+		const xml = canonical("BUILD_PROMPT", CORE + '<STATES><STATE name="A" /></STATES><SURF><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></SURF>');
+		expect(validateSpecGrammar(xml).failures.filter((f) => f.code === "fsm_dangling_transition").length).toBe(2);
+	});
+	test("F-5: root TRANSITIONS with nested STATES sees only its own scope", () => {
+		const toRoot = canonical("BUILD_PROMPT", CORE + '<STATES><STATE name="A" /></STATES><TRANSITIONS><STATES><STATE name="B" /></STATES><TRANSITION from="A" to="B"><GUARD>always</GUARD></TRANSITION></TRANSITIONS>');
+		expect(validateSpecGrammar(toRoot).failures.filter((f) => f.code === "fsm_dangling_transition").length).toBe(1);
+		const toOwn = canonical("BUILD_PROMPT", CORE + '<STATES><STATE name="A" /></STATES><TRANSITIONS><STATES><STATE name="B" /></STATES><TRANSITION from="B" to="B"><GUARD>always</GUARD></TRANSITION></TRANSITIONS>');
+		expect(validateSpecGrammar(toOwn).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
+	});
+	test("F-6: unprefixed name wins local alias over ns:name", () => {
+		const xml = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:ns="urn:x"><STATES><STATE name="A" ns:name="B" /></STATES></SURF>');
+		const state = parseSpec(xml).root!.children.find((c) => c.name === "SURF")!.children[0]!.children[0]!;
+		expect(state.attrs.name).toBe("A");
+		expect(state.attrs["ns:name"]).toBe("B");
+	});
+	test("F-7: deep chain repair completes without quadratic rescans", () => {
+		const deep = canonical("BUILD_PROMPT", CORE + "<A>".repeat(900) + "x" + "</A>".repeat(900));
+		const r = repairSpecOnce(deep);
+		expect(r.result.ok).toBe(false);
+		expect(r.result.failures.map((f) => f.code)).toContain("depth_exceeded");
+	});
+	test("F-8: sole generic <ITEM> is never an orphan re-nesting candidate", () => {
+		const xml = canonical("BUILD_PROMPT", CORE + "<ITEM><CURRENT_STATE>x</CURRENT_STATE></ITEM><CURRENT_STATE>y</CURRENT_STATE>");
+		const r = repairSpecOnce(xml);
+		expect(r.repairs.join(" ")).not.toContain("re-nested");
+		expect(r.result.failures.map((f) => f.code)).toContain("orphan_spawn");
 	});
 });
