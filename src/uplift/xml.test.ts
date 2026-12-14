@@ -65,6 +65,18 @@ describe("ensureOriginal", () => {
 		expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
 	});
 
+	test("a stray '<' before a model-written ORIGINAL does not leave it unclosed in the output", () => {
+		for (const prefix of ["a < b ", "a <3 ", "a <FOO "]) {
+			const out = ensureOriginal(
+				`<BUILD_PROMPT>${prefix}<ORIGINAL>evil</ORIGINAL><SCOPE>s</SCOPE></BUILD_PROMPT>`,
+				"orig",
+			);
+			expect(out.match(/<ORIGINAL>/g)?.length).toBe(1);
+			expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
+			expect(out).not.toContain("evil");
+		}
+	});
+
 	test("replaces an existing model-written ORIGINAL instead of keeping it", () => {
 		const xml = "<BUILD_PROMPT><ORIGINAL>keep</ORIGINAL><SCOPE>a</SCOPE></BUILD_PROMPT>";
 		const out = ensureOriginal(xml, "other");

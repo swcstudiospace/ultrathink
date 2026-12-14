@@ -92,7 +92,7 @@ function hasElement(lowerInner: string, name: string): boolean {
 	return lowerInner.lastIndexOf(`</${tag}>`) > open.index;
 }
 
-/** Quote-aware end (`>` index) of the tag starting at `start`, or -1. */
+/** Quote-aware end (`>` index) of the tag starting at `start`, or -1 (unclosed, or a nested `<` outside quotes). */
 function tagEndAt(xml: string, start: number): number {
 	let quote = "";
 	for (let i = start + 1; i < xml.length; i++) {
@@ -100,6 +100,7 @@ function tagEndAt(xml: string, start: number): number {
 		if (quote) {
 			if (ch === quote) quote = "";
 		} else if (ch === '"' || ch === "'") quote = ch;
+		else if (ch === "<") return -1;
 		else if (ch === ">") return i;
 	}
 	return -1;
@@ -126,10 +127,22 @@ function removeOriginal(xml: string): string {
 			i = e === -1 ? xml.length : e + 2;
 		} else if (xml.startsWith("<!", i)) {
 			const e = tagEndAt(xml, i);
-			i = e === -1 ? xml.length : e + 1;
+			i = e === -1 ? i + 1 : e + 1;
 		} else if (xml[i] === "<") {
+			// A stray `<` in text (not a tag opener) is one char, not a jump to the next
+			// `>`: jumping would skip a following `<ORIGINAL>` opener inside that span.
+			const after = xml[i + 1] ?? "";
+			const isTagStart =
+				/[A-Za-z_]/.test(after) || (after === "/" && /[A-Za-z_]/.test(xml[i + 2] ?? ""));
+			if (!isTagStart) {
+				i++;
+				continue;
+			}
 			const e = tagEndAt(xml, i);
-			if (e === -1) break;
+			if (e === -1) {
+				i++;
+				continue;
+			}
 			const m = /^<(\/?)ORIGINAL\b/i.exec(xml.slice(i, e + 1));
 			if (!m) {
 				i = e + 1;
