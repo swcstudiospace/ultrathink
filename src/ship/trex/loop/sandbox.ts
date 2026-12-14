@@ -33,9 +33,25 @@
  */
 import { spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
+
+/**
+ * Bubblewrap reports a signal-killed namespace init as exit code
+ * 128 + signal instead of dying by the signal itself, so the host
+ * spawn sees (137, null) for a PR self-SIGKILL. Map that convention
+ * back to the signal so self-kills are recorded as signals, never
+ * as ordinary non-zero exits (and never as env gaps).
+ */
+function signalNameFromExitCode(code: number): string | null {
+	const signo = code - 128;
+	if (signo < 1 || signo > 64) return null;
+	for (const [name, value] of Object.entries(constants.signals)) {
+		if (value === signo) return name;
+	}
+	return null;
+}
 
 export interface SandboxedRunResult {
 	exitCode: number | null;
@@ -151,7 +167,9 @@ export function buildTrexSandboxArgs(
 		"--unshare-pid",
 		"--unshare-ipc",
 		"--unshare-uts",
-		"--unshare-user-try",
+		// Exact --unshare-user (not -try): bubblewrap rejects
+		// --disable-userns paired with --unshare-user-try.
+		"--unshare-user",
 		"--disable-userns",
 		"--hostname",
 		"ultrathink-trextend",
@@ -309,6 +327,13 @@ export function createSandboxRunner(
 			const finish = (exitCode: number | null, signal: string | null = null) => {
 				if (settled) return;
 				settled = true;
+				if (signal === null && termSignal === null && exitCode !== null && exitCode > 128) {
+					const name = signalNameFromExitCode(exitCode);
+					if (name !== null) {
+						signal = name;
+						exitCode = null;
+					}
+				}
 				removeScratch();
 				if (grace !== undefined) clearTimeout(grace);
 				clearTimeout(timer);
