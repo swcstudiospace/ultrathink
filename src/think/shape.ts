@@ -155,17 +155,12 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 		if (!node) break;
 		node.allocatedBranches = (node.allocatedBranches ?? 0) - 1;
 	}
-	// Earlier trims never go below a floor. If the floors alone exceed the
-	// ceiling (more than 8 nodes, or every node at the critique floor of 6), keep
-	// ceiling, the hard-cap backstop after this comment wins over the floor:
-	// decrement below floor (min 1) so returned total is <= BRANCH_BUDGET and
-	// runThink can never fill over budget.
-	// F-26: 48 is a hard cap on provider spend (runThink fills only this allocation), not a post-hoc flag: if floors alone exceed it, decrement the largest allocation below its floor (min 1) until it fits.
-	while (total() > BRANCH_BUDGET) {
-		const node = [...nodes].filter((item) => (item.allocatedBranches ?? 0) > 1).sort((a, b) => (b.allocatedBranches ?? 0) - (a.allocatedBranches ?? 0))[0];
-		if (!node) break;
-		node.allocatedBranches = (node.allocatedBranches ?? 0) - 1;
-	}
+	// F-27: kind floors are the invariant that wins. If floors alone exceed
+	// the ceiling (only possible past MAX_NODES, since 8 nodes at the
+	// critique floor of 6 sum to exactly 48), the allocation stays at its
+	// floors and computeShapeFlags flags branch_budget_exceeded record-only;
+	// decrementing below MIN_BRANCHES would stamp sub-floor allocations that
+	// §4.2 and the shape flags both forbid.
 	return total();
 }
 

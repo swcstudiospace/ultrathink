@@ -644,6 +644,9 @@ describe("grok-bot validators", () => {
 		// F-23: index-less candidates present zero candidates; selection fails closed.
 		const indexLess = { user: `<candidates>${"<candidate>x</candidate>".repeat(3)}</candidates>` };
 		expect(validateBranchSelection("<selection><selected>1</selected></selection>", indexLess).ok).toBe(false);
+		// F-26: a stamped empty candidateIndices governs (fail closed), never a reparse of untrusted user text.
+		const stampedEmpty = { user: `<candidates><candidate index="1">x</candidate></candidates>`, candidateIndices: [] as number[] };
+		expect(validateBranchSelection("<selection><selected>1</selected></selection>", stampedEmpty).ok).toBe(false);
 		expect(
 			validateBranchSelection("<selection><selected>6</selected></selection>", outsideOnly).ok,
 		).toBe(false);

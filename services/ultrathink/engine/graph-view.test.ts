@@ -375,16 +375,19 @@ describe("totEvidence provenance (F-25)", () => {
 		},
 	});
 	const evidenceNode = (over: Partial<ThoughtNode> = {}): ThoughtNode => node("n1", "understand", [], {
-		allocatedBranches: 2,
-		branches: [{ thinking: thinking5, conclusion: "win" }, { thinking: thinking5, conclusion: "lose" }],
+		allocatedBranches: 5,
+		branches: ["win", "lose", "c3", "c4", "c5"].map((conclusion) => ({ thinking: thinking5, conclusion })),
 		selectedBranch: 0,
 		thinking: thinking5,
 		conclusion: "win",
 		totEvidence: {
-			allocatedBranches: 2,
+			allocatedBranches: 5,
 			branches: [
 				{ index: 1, lens: "direct", steps: 5, conclusion: "win", survived: true },
 				{ index: 2, lens: "robust", steps: 5, conclusion: "lose", survived: true },
+				{ index: 3, lens: "complete", steps: 5, conclusion: "c3", survived: true },
+				{ index: 4, lens: "contrarian", steps: 5, conclusion: "c4", survived: true },
+				{ index: 5, lens: "evidence", steps: 5, conclusion: "c5", survived: true },
 			],
 			selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "per-node" },
 		},
@@ -397,12 +400,12 @@ describe("totEvidence provenance (F-25)", () => {
 		const forged = evidenceNode();
 		forged.totEvidence!.branches[0]!.conclusion = "evil";
 		expect(view(shaped([forged])).nodes[0]!.totEvidence).toBeUndefined();
-		const holed = evidenceNode({ totEvidence: { allocatedBranches: 2, branches: [{ index: 1, lens: "direct", steps: 5, conclusion: "win", survived: true }, null as unknown as NonNullable<ThoughtNode["totEvidence"]>["branches"][number]], selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "per-node" } } });
+		const holed = evidenceNode({ totEvidence: { allocatedBranches: 5, branches: [{ index: 1, lens: "direct", steps: 5, conclusion: "win", survived: true }, null as unknown as NonNullable<ThoughtNode["totEvidence"]>["branches"][number]], selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "per-node" } } });
 		expect(view({ goal: "g", nodes: [holed] }).nodes[0]!.totEvidence).toBeUndefined();
 		const badSel = evidenceNode();
 		badSel.totEvidence!.selectedBranch = { index: 9, lens: "direct", reason: "r", selectorMode: "per-node" };
 		const badView = view(shaped([badSel]));
-		expect(badView.nodes[0]!.totEvidence?.branches).toHaveLength(2);
+		expect(badView.nodes[0]!.totEvidence?.branches).toHaveLength(5);
 		expect(badView.nodes[0]!.totEvidence?.selectedBranch).toBeNull();
 	});
 });

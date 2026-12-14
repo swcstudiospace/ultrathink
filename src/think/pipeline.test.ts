@@ -559,7 +559,7 @@ describe("runThink resilience", () => {
 		}
 	});
 
-	test("a rejected fill (refusal, truncated or malformed) is retried up to 1 + fillRetries at the fill layer", async () => {
+	test("F-29: a malformed fill is not retried at the fill layer (one allocated tree per node)", async () => {
 		const calls = new Map<string, number>();
 		const complete = async (_system: string, user: string): Promise<string> => {
 			if (!user.includes("current_node")) return graphJson(6);
@@ -567,10 +567,10 @@ describe("runThink resilience", () => {
 			return "<node><rationale>1. a\n2. b";
 		};
 		await runThink({ uplift, ...seams, complete, fillRetries: 2, repair: false });
-		expect([...calls.values()]).toEqual([18, 21, 21, 21, 21, 18]);
+		expect([...calls.values()]).toEqual([6, 7, 7, 7, 7, 6]);
 		calls.clear();
 		await runThink({ uplift, ...seams, complete, fillRetries: 1, repair: false });
-		expect([...calls.values()]).toEqual([12, 14, 14, 14, 14, 12]);
+		expect([...calls.values()]).toEqual([6, 7, 7, 7, 7, 6]);
 	});
 
 	test("a report-less provider error the kernel calls transient (HTTP 503) is retried at the fill layer", async () => {

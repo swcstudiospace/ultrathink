@@ -556,7 +556,7 @@ export function validateBranchSelection(
 	const presentedIndices: readonly number[] =
 		request === undefined
 			? []
-			: request.candidateIndices !== undefined && request.candidateIndices.length > 0
+			: request.candidateIndices !== undefined
 				? request.candidateIndices
 				: request.candidateCount !== undefined
 					? Array.from({ length: request.candidateCount }, (_, i) => i + 1)

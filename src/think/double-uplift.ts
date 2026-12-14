@@ -82,6 +82,7 @@ export function promptAccounting(
 				(n.branchAttempts ??
 					n.allocatedBranches ??
 					n.totEvidence?.allocatedBranches ??
+					n.branches?.length ??
 					defaultBranchesForKind(n.kind)),
 			0,
 		);

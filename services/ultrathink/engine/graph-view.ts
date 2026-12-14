@@ -9,6 +9,8 @@
 import type { SessionRecord } from "../../../src/claude/state.ts";
 import { isFallbackGraph, topoSort, workflowWaves } from "../../../src/think/graph.ts";
 import {
+	MAX_BRANCHES,
+	MIN_BRANCHES,
 	NODE_KINDS,
 	type NodeKind,
 	type ThoughtNode,
@@ -237,14 +239,18 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	// dependency levels, and measured branch spend covering the summed
 	// allocation). No/stale shape block omits evidence entirely.
 	const shape = graph.shape;
-	const allocatedSum = read.reduce((sum, n) => sum + (typeof n.allocatedBranches === "number" ? n.allocatedBranches : 0), 0);
+	// F-23: no graph-wide spend gate. branchBudget.used is measured ctx.branchCalls,
+	// which is legitimately below the summed allocation when a later node degraded
+	// or was skipped after graph failure (allocated stamped, 0 calls); that must not
+	// strip evidence from nodes that did fill. Per-node spend is checked in
+	// viewTotEvidence (branchAttempts vs this node's allocation) instead.
 	const shapeOk =
 		!!shape &&
 		shape.shapeEdition === "got-tot-shape/1" &&
 		shape.nodeCount === items.length &&
 		shape.branchBudget?.ceiling === 48 &&
 		Number.isInteger(shape.branchBudget?.used) &&
-		shape.branchBudget.used >= allocatedSum &&
+		shape.branchBudget.used >= 0 &&
 		shape.dependencyLevels === waves.length;
 
 	const built = new Map<string, GraphViewNode>();
@@ -304,8 +310,14 @@ function viewTotEvidence(source: ThoughtNode, ctx: Ctx, evidenceFlagged = false,
 	const recorded = source.totEvidence;
 	if (!recorded || typeof recorded !== "object" || !shapeOk || evidenceFlagged) return undefined;
 	const modes = ["wave-bundled", "per-node", "single-survivor-skip", "selector-fallback"];
-	if (!Number.isInteger(recorded.allocatedBranches) || recorded.allocatedBranches < 1) return undefined;
-	if (source.allocatedBranches !== undefined && recorded.allocatedBranches !== source.allocatedBranches) return undefined;
+	// F-27/F-31: the node's own stamped allocation must govern and sit inside
+	// the kind floor..ceiling band; a record omitting it (or stamping a
+	// sub-floor allocation) is not authenticated evidence. Measured attempts
+	// (F-23) must cover this node's allocation when recorded.
+	const floor = source.kind === "critique" ? MIN_BRANCHES + 1 : MIN_BRANCHES;
+	if (!Number.isInteger(recorded.allocatedBranches) || recorded.allocatedBranches < floor || recorded.allocatedBranches > MAX_BRANCHES) return undefined;
+	if (source.allocatedBranches === undefined || recorded.allocatedBranches !== source.allocatedBranches) return undefined;
+	if (typeof source.branchAttempts === "number" && source.branchAttempts < recorded.allocatedBranches) return undefined;
 	if (!Array.isArray(recorded.branches) || recorded.branches.length !== recorded.allocatedBranches) return undefined;
 	if (!Array.isArray(source.branches)) return undefined;
 	const branches: TotEvidence["branches"] = [];
