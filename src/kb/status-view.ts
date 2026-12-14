@@ -160,20 +160,25 @@ export function buildStatusView(
  */
 function mdInline(value: unknown): string {
 	if (typeof value !== "string") return "";
-	return value
-		.replace(/\r\n|\r|\n+/g, " ")
-		// Strip C0/C1 controls (ESC/BEL/BS/DEL, OSC introducers) and Unicode
-		// bidi/zero-width controls: crafted metadata must not inject terminal
-		// escapes or visually spoof neighbouring text (F-114).
-		.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
-		.replace(/\\/g, "\\\\")
-		.replace(/[&<>]/g, (c) => (c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;"))
-		.replace(/\|/g, "\\|")
-		.replace(/\[/g, "\\[")
-		.replace(/\]/g, "\\]")
-		.replace(/[*_~]/g, "\\$&")
-		.replace(/`/g, "'")
-		.trim();
+	return (
+		value
+			.replace(/\r\n|\r|\n+/g, " ")
+			// Strip C0/C1 controls (ESC/BEL/BS/DEL, OSC introducers) and Unicode
+			// bidi/zero-width controls: crafted metadata must not inject terminal
+			// escapes or visually spoof neighbouring text (F-114).
+			.replace(
+				/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g,
+				"",
+			)
+			.replace(/\\/g, "\\\\")
+			.replace(/[&<>]/g, (c) => (c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;"))
+			.replace(/\|/g, "\\|")
+			.replace(/\[/g, "\\[")
+			.replace(/\]/g, "\\]")
+			.replace(/[*_~]/g, "\\$&")
+			.replace(/`/g, "'")
+			.trim()
+	);
 }
 
 /** Renders the status view as Markdown. */

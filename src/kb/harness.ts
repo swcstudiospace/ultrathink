@@ -699,10 +699,7 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 	// accounting/exact/probe layers. Unsafe-file refusals still throw.
 	const isUnsafeOpenError = (error: unknown): boolean =>
 		error instanceof Error && /refusing to open|sidecar|non-regular/i.test(error.message);
-	const failedAccounting = (
-		structural: StructuralReport,
-		error?: unknown,
-	): AccountingReport => ({
+	const failedAccounting = (structural: StructuralReport, error?: unknown): AccountingReport => ({
 		ok: false,
 		files: 0,
 		distinctChunkPaths: 0,
