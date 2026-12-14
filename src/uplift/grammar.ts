@@ -220,7 +220,7 @@ function truncateFailures(list: GrammarFailure[]): void {
 /** Failure/warning list whose push is count-capped at creation, so no generation site in
  * parseSpec/validateSpecGrammar can retain O(occurrences) objects even before the final
  * truncation (round: cap emission during the scans, including early returns). Hot scan
- * loops additionally guard on length before formatting a failure at all. */
+ * loops guard on length before formatting a failure at all. */
 function cappedList<T>(max: number): T[] {
 	const list: T[] = [];
 	const realPush = list.push.bind(list);
