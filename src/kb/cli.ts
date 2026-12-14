@@ -239,8 +239,7 @@ function parseArgs(argv: string[]): ParseOutcome {
 		if (args.baseUrl !== undefined)
 			return { ok: false, error: "--base-url does not apply to `gen`" };
 		if (args.repo !== undefined) return { ok: false, error: "--repo does not apply to `gen`" };
-		if (args.branch !== undefined)
-			return { ok: false, error: "--branch does not apply to `gen`" };
+		if (args.branch !== undefined) return { ok: false, error: "--branch does not apply to `gen`" };
 		if (args.manifest !== undefined)
 			return { ok: false, error: "--manifest does not apply to `gen`" };
 		if (args.all === true) return { ok: false, error: "--all does not apply to `gen`" };

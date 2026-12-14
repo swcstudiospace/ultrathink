@@ -545,7 +545,9 @@ export function walkRepoSource(
 			if (isRoot) throw error;
 			return;
 		}
-		const realRelSegs = relative(rootReal, realDir).split(sep).filter((s) => s !== "");
+		const realRelSegs = relative(rootReal, realDir)
+			.split(sep)
+			.filter((s) => s !== "");
 		const isCanonical =
 			isRoot ||
 			(logicalRel.length === realRelSegs.length &&

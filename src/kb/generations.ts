@@ -176,11 +176,7 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		if (linkEntry !== undefined) {
 			const key = `${repoRoot}\0${commit}\0${linkPath}`;
 			if (seen.has(key)) return null;
-			const targetRel = symlinkTargetRel(
-				repoRoot,
-				linkPath,
-				blobText(repoRoot, linkEntry.oid),
-			);
+			const targetRel = symlinkTargetRel(repoRoot, linkPath, blobText(repoRoot, linkEntry.oid));
 			if (targetRel === null) return null;
 			const rest = relPath.slice(linkPath.length + 1);
 			return resolveInTree(
@@ -610,10 +606,7 @@ function sanitizedGitConfig(commonDir: string): string {
 			const key = (kv[1] as string).toLowerCase();
 			const value = kv[2] ?? "true";
 			if (section === "core" && coreAllowed.has(key)) kept.core?.push(`\t${key} = ${value}`);
-			else if (
-				section === "extensions" &&
-				(key === "objectformat" || key === "refstorage")
-			)
+			else if (section === "extensions" && (key === "objectformat" || key === "refstorage"))
 				kept.extensions?.push(`\t${key} = ${value}`);
 		}
 	} catch {
@@ -1140,10 +1133,7 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 		!/[\0-\x1f\x7f\\]/.test(path) &&
 		path
 			.split("/")
-			.every(
-				(seg) =>
-					seg !== "" && seg !== "." && seg !== ".." && !/^[A-Za-z]:$/.test(seg),
-			);
+			.every((seg) => seg !== "" && seg !== "." && seg !== ".." && !/^[A-Za-z]:$/.test(seg));
 	const targets = new Set<string>();
 	const sources = new Set<string>();
 	for (const entry of changedSet) {
@@ -1789,9 +1779,7 @@ export async function applyGeneration(
 		let effectiveChangedCount = changedSet.length;
 		for (const entry of changedSet) {
 			if (gitlinkEarly.has(entry.path))
-				effectiveChangedCount += indexedEarly.filter((p) =>
-					p.startsWith(`${entry.path}/`),
-				).length;
+				effectiveChangedCount += indexedEarly.filter((p) => p.startsWith(`${entry.path}/`)).length;
 		}
 		const escalate =
 			filesBefore === 0

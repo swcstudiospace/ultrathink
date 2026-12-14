@@ -869,10 +869,7 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 
 	test("F-18r: whitespace-only file yields 0 chunks; blank separators stay in chunk text", () => {
 		expect(chunkCodeFile("src/x.ts", "\n\n")).toHaveLength(0);
-		const chunks = chunkCodeFile(
-			"src/x.ts",
-			"export const a = 1;\n\n\nexport const b = 2;\n",
-		);
+		const chunks = chunkCodeFile("src/x.ts", "export const a = 1;\n\n\nexport const b = 2;\n");
 		expect(chunks).toHaveLength(1);
 		expect(chunks[0]?.text).toContain("\n\n");
 	});
@@ -881,11 +878,15 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		const db = new Database(":memory:");
 		try {
 			migrateIndexDb(db);
-			expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(1);
 			expect(
-				db.query<{ n: number }, []>(
-					"SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='kb_files'",
-				).get()?.n,
+				db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version,
+			).toBe(1);
+			expect(
+				db
+					.query<{ n: number }, []>(
+						"SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='kb_files'",
+					)
+					.get()?.n,
 			).toBe(1);
 		} finally {
 			db.close();
@@ -923,7 +924,7 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		let errOut = "";
 		const code = await runKbCli(["gen", "bootstrap", "--base-url", "http://x", "--dir", kbDir()], {
 			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
-			stdout: () => {},
+			stdout: () => undefined,
 			stderr: (t: string) => {
 				errOut += t;
 			},
