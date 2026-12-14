@@ -326,11 +326,19 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 		v === variant.name || v === `${variant.name}@${variant.version}`;
 	const wantedVariant =
 		swarmTool.promptVariant === "per-leg" ? legConfig.promptVariant : swarmTool.promptVariant;
-	if (!isOwnVariant(wantedVariant) || !isOwnVariant(legConfig.promptVariant)) {
+	if (swarmTool.promptVariant !== "per-leg" && !isOwnVariant(wantedVariant)) {
 		sortToolStages();
 		throw new BootStageError(
 			"resolve-config",
-			`swarm promptVariant ${sanitizeDetail(wantedVariant)} does not name this leg's own swarm variant ${variant.name}@${variant.version} (per-leg pin; fail-closed)`,
+			`tools.swarm.promptVariant ${sanitizeDetail(wantedVariant)} does not name this leg's own swarm variant ${variant.name}@${variant.version} (per-leg pin; fail-closed)`,
+			[...stages],
+		);
+	}
+	if (!isOwnVariant(legConfig.promptVariant)) {
+		sortToolStages();
+		throw new BootStageError(
+			"resolve-config",
+			`legs.${input.leg}.promptVariant ${sanitizeDetail(legConfig.promptVariant)} does not name this leg's own swarm variant ${variant.name}@${variant.version} (per-leg pin; fail-closed)`,
 			[...stages],
 		);
 	}

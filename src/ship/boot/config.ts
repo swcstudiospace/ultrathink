@@ -151,19 +151,18 @@ export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string
 				"tools.substrate.snapshotPath",
 				`exceeds the ${MAX_SNAPSHOT_BYTES}-byte snapshot size limit`,
 			);
-		let openedReal: string | null = null;
+		let openedReal: string;
 		try {
 			openedReal = realpathSync(`/proc/self/fd/${fd}`);
 		} catch {
-			openedReal = null;
+			// Fail closed: without a verifiable fd path, an intermediate
+			// symlink swapped in after resolve cannot be detected.
+			throw new BootConfigError(
+				"tools.substrate.snapshotPath",
+				"must resolve inside the allowed snapshot directory (opened file could not be verified; fail-closed)",
+			);
 		}
-		// F-24: where /proc is unavailable (non-Linux/sandboxed runners),
-		// fall back to the already realpath-resolved, containment-checked
-		// path instead of failing every legitimate read; O_NOFOLLOW still
-		// guards the final component. The containment check below runs on
-		// whichever path was verified.
-		const verifiedPath = openedReal ?? resolved;
-		const rel = relative(base, verifiedPath);
+		const rel = relative(base, openedReal);
 		if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
 			throw new BootConfigError(
 				"tools.substrate.snapshotPath",

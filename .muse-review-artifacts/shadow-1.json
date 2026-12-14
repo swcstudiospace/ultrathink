@@ -1,4 +1,0 @@
-{
-  "verdict": null,
-  "attestation": "F-23: this path is CI-generated local evidence only and must not be committed or trusted; untrack it. A verdict is authoritative only via a server-side re-run verified with verifyVerdict under the panel secret."
-}

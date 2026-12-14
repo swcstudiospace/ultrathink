@@ -76,11 +76,16 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 		}
 	});
 	test("placeholder snapshotPath aborts naming snapshotPath", () => {
-		const raw = JSON.parse(readFileSync(join(FIXTURES, "boot-config.json"), "utf8")) as Record<
-			string,
-			unknown
-		>;
-		expect(() => resolveBootConfig(raw)).toThrow(/snapshotPath/);
+		// In-base .json path: passes containment/extension checks, so only
+		// the placeholder branch in resolveBootConfig can reject it - deleting
+		// that branch makes this throw assertion fail.
+		const cfg = fixtureConfig();
+		(cfg.tools as Record<string, Record<string, unknown>>).substrate!.snapshotPath = join(
+			FIXTURES,
+			"placeholder-snapshot.json",
+		);
+		expect(() => resolveBootConfig(cfg)).toThrow(/snapshotPath/);
+		expect(() => resolveBootConfig(cfg)).toThrow(/placeholder/);
 	});
 	test("resolved config is cloned from raw input", () => {
 		const cfg = fixtureConfig();
