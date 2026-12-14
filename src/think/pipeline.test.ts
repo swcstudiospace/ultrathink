@@ -1161,6 +1161,44 @@ describe("runThink per-node ToT", () => {
 		expect(result.degraded).toEqual({ graph: false, fills: [] });
 	});
 
+	test("F-15: a multi-node wave fetches candidates per node, never via a shared wave selector context", async () => {
+		const graph = JSON.stringify({
+			goal: "g",
+			nodes: [
+				{ id: "n1", title: "A", kind: "understand", question: "q", depends_on: [] },
+				{ id: "n2", title: "B", kind: "generate", question: "q", depends_on: ["n1"] },
+				{ id: "n3", title: "C", kind: "critique", question: "q", depends_on: ["n1"] },
+				{ id: "n4", title: "D", kind: "synthesize", question: "q", depends_on: ["n2", "n3"] },
+			],
+		});
+		const selectorPayloads: string[] = [];
+		const result = await runThink({
+			uplift,
+			...seams,
+			minNodes: 4,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graph;
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) {
+					selectorPayloads.push(user);
+					return SELECTOR_REPLY;
+				}
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		// One isolated selector call per needing node, same-wave siblings included.
+		expect(selectorPayloads).toHaveLength(4);
+		for (const payload of selectorPayloads) {
+			const owner = nodeId(payload);
+			expect(payload).toContain(`done ${owner} `);
+			for (const sibling of ["n1", "n2", "n3", "n4"]) {
+				if (sibling !== owner) expect(payload).not.toContain(`done ${sibling} `);
+			}
+		}
+		for (const node of result.graph.nodes) {
+			expect(node.totEvidence?.selectedBranch?.selectorMode).toBe("per-node");
+		}
+	});
+
 	test("one branch rejecting with a provider error still fills the node from the two survivors", async () => {
 		let n1SelectorCalls = 0;
 		const result = await runThink({

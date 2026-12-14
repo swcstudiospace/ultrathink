@@ -731,11 +731,11 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 }
 
 /**
- * One dependency wave (SHAPE §5.2): the branch phase runs per node (concurrency-limited), then
- * selection is ONE selector call for the whole wave when more than one node needs it - a wave of
- * one node needing selection uses the per-node selector, so its retry/fallback semantics are the
- * legacy ones. A node missing from the wave reply, or named out of range, falls back for that
- * node only; the other nodes' verdicts stand.
+ * One dependency wave: the branch phase runs per node (concurrency-limited), then selection is
+ * per-node in every wave (F-15) - each node needing selection gets its own isolated selector
+ * call (TOT_SELECTOR_SYSTEM_PROMPT) carrying only its own candidates, so sibling candidate
+ * text cannot steer it and there is no wave-bundled selector context. A selector failure
+ * after retries falls back for that node only; the other nodes' verdicts stand.
  */
 async function fillWave(
 	ctx: FillContext,
@@ -1011,8 +1011,8 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 		if (built.failure !== undefined) {
 			skipFillsAfterGraphFailure(ctx, graph, built.failure);
 		} else {
-			// Level by level in both paths, so selection is bundled per wave (SHAPE §5.2);
-			// the sequential path is a wave filled with a concurrency limit of 1.
+			// Level by level in both paths; selection stays per-node within each wave (F-15).
+			// The sequential path is a wave filled with a concurrency limit of 1.
 			let done = 0;
 			for (const group of dependencyLevels(graph.nodes)) {
 				ctx.progress(`Node detail ${done + 1}-${done + group.length}/${graph.nodes.length}…`);
