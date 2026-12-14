@@ -3,7 +3,15 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Run } from "../ship/types.ts";
@@ -347,8 +355,7 @@ describe("kb drift", () => {
 		};
 		tamper((pointer) => {
 			const gens = pointer.generations as Record<string, unknown>[];
-			(gens.find((g) => g.generation === 1) as Record<string, unknown>).bundleFile =
-				"../gen-0.db";
+			(gens.find((g) => g.generation === 1) as Record<string, unknown>).bundleFile = "../gen-0.db";
 		});
 		expect(verifyBundle(dir).ok).toBe(false);
 		expect(currentBundlePath(dir)).toBeNull();
@@ -398,7 +405,7 @@ describe("kb drift", () => {
 		const run: Run = () => ({ exitCode: 1, stdout: "", stderr: "unused" });
 		const code = await runKbCli(
 			["gen", "status-view", "--dir", dir, "--out", join(dir, "no-such-dir", "out.md")],
-			{ run, stdout: () => {}, stderr: () => {}, env: {}, now: () => NOW },
+			{ run, stdout: () => undefined, stderr: () => undefined, env: {}, now: () => NOW },
 		);
 		expect(code).toBe(1);
 	});
@@ -406,7 +413,9 @@ describe("kb drift", () => {
 	test("escalated full build refuses a tree not at headSha", async () => {
 		const { root, dir, base } = await fixtureChain();
 		git(root, "checkout", "-q", base);
-		await expect(runReconciliation(dir, root, "wrong-tree", { embed: fakeEmbed(), now: () => NOW })).rejects.toThrow(/not headSha/);
+		await expect(
+			runReconciliation(dir, root, "wrong-tree", { embed: fakeEmbed(), now: () => NOW }),
+		).rejects.toThrow(/not headSha/);
 	});
 
 	test("status markdown escapes crafted metadata and --out refuses a planted symlink", async () => {
@@ -424,8 +433,8 @@ describe("kb drift", () => {
 		const run: Run = () => ({ exitCode: 1, stdout: "", stderr: "unused" });
 		const code = await runKbCli(["gen", "status-view", "--dir", dir, "--out", link], {
 			run,
-			stdout: () => {},
-			stderr: () => {},
+			stdout: () => undefined,
+			stderr: () => undefined,
 			env: {},
 			now: () => NOW,
 		});

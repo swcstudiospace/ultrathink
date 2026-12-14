@@ -202,7 +202,9 @@ function renderStatusMarkdown(view: StatusView): string {
 	if (view.lastDrift !== null && view.lastDrift.signals.length > 0) {
 		lines.push("## Drift signals", "");
 		for (const signal of view.lastDrift.signals)
-			lines.push(`- gen ${signal.generation} \`${mdInline(signal.kind)}\`: ${mdInline(signal.detail)}`);
+			lines.push(
+				`- gen ${signal.generation} \`${mdInline(signal.kind)}\`: ${mdInline(signal.detail)}`,
+			);
 		lines.push("");
 	}
 	return lines.join("\n");

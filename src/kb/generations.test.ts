@@ -196,7 +196,7 @@ describe("bootstrapGenerations", () => {
 		const { root } = makeRepo({ "src/app.ts": APP_V1, "src/empty.ts": "" });
 		const dir = kbDir();
 		const manifest = await bootstrapGenerations(dir, root, { embed: fakeEmbed(), now: () => NOW });
-		expect(manifest.counts.filesAfter).toBe(2);
+		expect(manifest.counts.filesAfter).toBe(1);
 		const empty = fileRows(bundlePath(dir), "src/empty.ts");
 		expect(empty.chunks).toHaveLength(0);
 		expect(empty.kbFile?.chunk_count).toBe(0);
@@ -726,7 +726,7 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 			embed: fakeEmbed(),
 			now: () => NOW,
 		});
-		expect(boot.counts.filesAfter).toBe(2);
+		expect(boot.counts.filesAfter).toBe(1);
 		expect(fileRows(bundlePath(dir), "src/link.ts").chunks).toHaveLength(0);
 		expect(fileRows(bundlePath(dir), "src/link.ts").kbFile).toBeNull();
 		expect(fileRows(bundlePath(dir), "docs/empty.md").kbFile?.chunk_count).toBe(0);

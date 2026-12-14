@@ -175,6 +175,9 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 			actualSha256: null,
 			detail: `bundle ${entry.bundleFile} is missing`,
 		};
+	// Hash first: a missing manifest must still surface the bundle's actual
+	// sha so drift detection can report hash-mismatch, not missing-bundle.
+	const actual = sha256File(bundlePath);
 	// Enforce ALL internal records, not just the pointer: the manifest must
 	// exist and agree on generation/headSha/dbSha256, and the pointer must be
 	// anchored at generation 0. Callers must gate consumption on this result.
@@ -191,12 +194,13 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 			generation: target,
 			bundleFile: entry.bundleFile,
 			expectedSha256: entry.sha256,
-			actualSha256: null,
+			actualSha256: actual,
 			detail: !anchored
 				? "pointer chain not anchored at generation 0"
-				: `manifest for generation ${target} missing or dbSha256/headSha disagrees with pointer`,
+				: actual !== entry.sha256
+					? `bundle sha256 ${actual} != pointer record ${entry.sha256} (manifest for generation ${target} missing or disagrees with pointer)`
+					: `manifest for generation ${target} missing or dbSha256/headSha disagrees with pointer`,
 		};
-	const actual = sha256File(bundlePath);
 	// Internal-consistency only: this binds the bundle file to the pointer/
 	// manifest records in the same dir (and, via meta, to its headSha). It is
 	// NOT a provenance signature — an attacker with write access to the whole
@@ -250,10 +254,7 @@ export interface DriftSignal {
 }
 
 /** Filed probe results: generation → probe id → ranked paths, beside the pointer. */
-type FiledProbeResults = Record<
-	string,
-	Record<string, { top1: string | null; ranked: string[] }>
->;
+type FiledProbeResults = Record<string, Record<string, { top1: string | null; ranked: string[] }>>;
 
 function probeResultsPath(dir: string): string {
 	return join(generationsDir(dir), "probe-results.json");

@@ -347,7 +347,7 @@ export function compareExact(dbPathA: string, dbPathB: string): ExactReport {
 }
 
 /** Layer 3 result for one probe: ranked paths from both DBs and their top-k overlap. */
-export interface ProbeComparison {
+interface ProbeComparison {
 	id: string;
 	topK: number;
 	rankedA: string[];
@@ -363,7 +363,7 @@ export interface ProbeComparison {
  * code path (`queryUnifiedIndex`) with one shared embedded query vector per
  * probe, so the only difference between the two rankings is the DB content.
  */
-export async function runProbes(
+async function runProbes(
 	dbPathA: string,
 	dbPathB: string,
 	embed: Pick<EmbedClient, "embedBatch">,

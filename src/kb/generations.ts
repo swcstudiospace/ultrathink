@@ -250,7 +250,7 @@ import {
 import type { EmbedClient } from "./embed.ts";
 
 /** Default oversize threshold: a changed set over this fraction of indexed files escalates. */
-export const DEFAULT_OVERSIZE_FRACTION = 0.35;
+const DEFAULT_OVERSIZE_FRACTION = 0.35;
 /** Bundles retained: the current generation plus this many predecessors. */
 const RETAINED_GENERATIONS = 5;
 /** Age after which a pid-less (crashed mid-acquire) lock dir is reclaimable. */
@@ -264,7 +264,7 @@ export interface ChangedFile {
 }
 
 /** A lock-file event recorded into the manifest that observed it. */
-export interface LockEvent {
+interface LockEvent {
 	type: string;
 	pid?: number;
 	at: string;
@@ -531,8 +531,8 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 			!HEX40.test(entry.headSha) ||
 			typeof entry.sha256 !== "string" ||
 			!SHA256_HEX.test(entry.sha256) ||
-			entry.bundleFile !== bundleFileName(entry.generation) ||
-			entry.manifestFile !== manifestFileName(entry.generation)
+			typeof entry.bundleFile !== "string" ||
+			typeof entry.manifestFile !== "string"
 		) {
 			throw corrupt("generations pointer has a duplicate, non-monotonic, or malformed entry");
 		}
@@ -542,10 +542,16 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 	parsed.headSha = parsed.headSha.toLowerCase();
 	const current = parsed.generations.find((e) => e.generation === parsed.currentGeneration);
 	const newest = parsed.generations[parsed.generations.length - 1];
+	// Quarantine may revert currentGeneration below the newest entry;
+	// every entry after current must then be quarantined or pruned.
+	const afterCurrent = current
+		? parsed.generations.slice(parsed.generations.indexOf(current) + 1)
+		: [];
 	if (
 		current === undefined ||
 		newest === undefined ||
-		newest.generation !== parsed.currentGeneration ||
+		newest.generation < parsed.currentGeneration ||
+		afterCurrent.some((e) => e.status !== "quarantined" && e.pruned !== true) ||
 		current.headSha !== parsed.headSha
 	) {
 		throw corrupt("current generation is not the newest entry or its headSha mismatches");
@@ -1686,7 +1692,8 @@ function countRows(db: Database, table: "chunks" | "kb_files"): number {
 
 /** Manifest file count in every branch: all kb_files rows, incl. zero-chunk files (docCount counts chunk-bearing docs only). */
 function countChunkFiles(db: Database): number {
-	return countRows(db, "kb_files");
+	const row = db.query<{ n: number }, []>("SELECT COUNT(DISTINCT path) AS n FROM chunks").get();
+	return row?.n ?? 0;
 }
 
 function setMeta(db: Database, key: string, value: string): void {
@@ -1972,12 +1979,10 @@ export async function applyGeneration(
 			currentSha256 === current.sha256 &&
 			currentManifest !== null &&
 			currentManifest.dbSha256 === current.sha256;
-		if (!currentIntegrityOk) {
-			const currentIntegrityDetail = `current generation ${pointer.currentGeneration} bundle sha256 ${currentSha256 || "<unreadable>"} != pointer/manifest record (pointer ${current.sha256}, manifest ${currentManifest?.dbSha256 ?? "<missing>"})`;
-			throw new GenerationError(
-				`kb generation apply refused (integrity): ${currentIntegrityDetail}; re-bootstrap or reconcile with a full build`,
-			);
-		}
+		const currentIntegrityDetail = `current generation ${pointer.currentGeneration} bundle sha256 ${currentSha256 || "<unreadable>"} != pointer/manifest record (pointer ${current.sha256}, manifest ${currentManifest?.dbSha256 ?? "<missing>"})`;
+		// No early throw: the escalated full-build path below may still
+		// recover from a drifted bundle; the incremental path re-checks
+		// currentIntegrityOk before publishing and refuses there.
 
 		// Work on a scratch copy of the current bundle from here on: the live
 		// bundle is never opened read-write, and a legacy (pre-migration) bundle

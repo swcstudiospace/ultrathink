@@ -922,10 +922,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			// and a symlink planted at --out (dangling or live) is refused
 			// instead of followed. Refuse to silently overwrite anything.
 			const flags =
-				constants.O_WRONLY |
-				constants.O_CREAT |
-				constants.O_EXCL |
-				(constants.O_NOFOLLOW ?? 0);
+				constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
 			let fd: number;
 			try {
 				fd = openSync(outPath, flags);
