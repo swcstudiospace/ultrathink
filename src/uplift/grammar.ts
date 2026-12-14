@@ -347,8 +347,19 @@ export interface ParseOutcome {
  */
 const MAX_PARSE_DEPTH = 1000;
 
+/** Input-size safety cap (F-67): legitimate canonical records are far below this; beyond it
+ * parseSpec rejects in O(1) instead of scanning/reparsing an attacker-sized string. */
+export const MAX_PARSE_INPUT_LENGTH = 1_000_000;
+
 export function parseSpec(xml: string): ParseOutcome {
 	const failures: GrammarFailure[] = [];
+	// F-67: bounded rejection for oversize (wide/shallow or otherwise) input, before any scan.
+	if (xml.length > MAX_PARSE_INPUT_LENGTH) {
+		failures.push(
+			failure("parse", "size_exceeded", "", "/", `input length ${xml.length} exceeds the parser safety cap of ${MAX_PARSE_INPUT_LENGTH}; refusing to parse`),
+		);
+		return { root: null, failures };
+	}
 	// F-28/F-39/F-40 fail-closed entity scan: custom DOCTYPE-defined entities (&x;) and
 	// numeric refs outside the XML 1.0 character range are malformed here, matching a
 	// downstream XML consumer instead of silently diverging. Comments/CDATA/PIs/declarations
@@ -390,12 +401,19 @@ export function parseSpec(xml: string): ParseOutcome {
 					);
 				}
 				i += m[0].length - 1;
+			} else {
+				// F-66: a bare "&" not opening a valid entity is malformed in real XML
+				// (text and attribute values alike); never silently treat it as text.
+				failures.push(
+					failure("parse", "malformed", "", "/", 'bare "&" is not a valid entity reference; escape it as &amp;'),
+				);
 			}
 		}
 	}
 	const stack: SpecNode[] = [];
 	let root: SpecNode | null = null;
 	let truncated = false;
+	let seenDoctype = false;
 	// Manual scan (F-7): comments, CDATA, processing instructions and declarations are
 	// skipped as units; non-whitespace text outside the document element is malformed;
 	// a stray "<" that opens no valid tag is reported and skipped one char at a time so
@@ -458,11 +476,24 @@ export function parseSpec(xml: string): ParseOutcome {
 			continue;
 		}
 		if (xml.startsWith("<!", cursor)) {
-			if (stack.length === 0 && root !== null) {
+			// F-66: a <!DOCTYPE ...> declaration is legal only once, in the prolog
+			// before the root; any other "<!" declaration, a second DOCTYPE, or one
+			// inside element content / after the root is malformed for a real XML
+			// consumer and must not be silently skipped.
+			const isDoctype = xml.startsWith("<!DOCTYPE", cursor);
+			const inProlog = stack.length === 0 && root === null;
+			if (!inProlog || !isDoctype || seenDoctype) {
 				failures.push(
-					failure("parse", "malformed", root.name, "/", "declaration after the document element"),
+					failure(
+						"parse",
+						"malformed",
+						stack[stack.length - 1]?.name ?? root?.name ?? "",
+						pathOf(stack[stack.length - 1] ?? null),
+						inProlog && isDoctype ? "duplicate DOCTYPE declaration" : "declaration is only allowed as a single DOCTYPE in the prolog before the document element",
+					),
 				);
 			}
+			if (isDoctype) seenDoctype = true;
 			const endDecl = declarationEnd(xml, cursor);
 			if (endDecl === -1) {
 				failures.push(
@@ -975,6 +1006,10 @@ function innerSlice(xml: string, node: SpecNode): string {
  * even for pathological duplicate/orphan counts; the cap is a safety bound, not a hang risk.
  */
 export function repairSpecOnce(input: string): RepairOutcome {
+	// F-67: oversize input is rejected without the per-phase reparse loops.
+	if (input.length > MAX_PARSE_INPUT_LENGTH) {
+		return { xml: input, repairs: [], result: validateSpecGrammar(input) };
+	}
 	let xml = input;
 	const repairs: string[] = [];
 

@@ -6,6 +6,7 @@ import {
 	GRAMMAR_CORE_CHILDREN,
 	GRAMMAR_EDITION,
 	MAX_DEPTH,
+	MAX_PARSE_INPUT_LENGTH,
 	canonicalSpecPath,
 	parseSpec,
 	repairSpecOnce,
@@ -665,5 +666,33 @@ describe("review findings F-54..F-59 (round-5 regressions)", () => {
 		const r = repairSpecOnce(wide);
 		expect(r.result.failures.filter((f) => f.check === "parse")).toEqual([]);
 		expect(r.xml.match(/<SURF>/g)?.length).toBe(1);
+	});
+});
+
+describe("review findings F-66..F-67 (round-6 regressions)", () => {
+	test("F-66: bare & in text/attrs and in-content declarations fail parse; valid forms pass", () => {
+		const bareText = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE>a & b</SCOPE>"));
+		expect(parseSpec(bareText).failures.map((f) => f.code)).toContain("malformed");
+		expect(validateSpecGrammar(bareText).ok).toBe(false);
+		const bareAttr = canonical("BUILD_PROMPT", CORE + '<SURF><STATES><STATE name="A & B" /></STATES></SURF>');
+		expect(parseSpec(bareAttr).failures.map((f) => f.code)).toContain("malformed");
+		const declInContent = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE><!DOCTYPE SCOPE>x</SCOPE>"));
+		expect(parseSpec(declInContent).failures.map((f) => f.code)).toContain("malformed");
+		const entityInContent = canonical("BUILD_PROMPT", CORE + '<SURF><!ENTITY x "y">z</SURF>');
+		expect(parseSpec(entityInContent).failures.map((f) => f.code)).toContain("malformed");
+		const good = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE>a &amp; b</SCOPE>"));
+		expect(parseSpec(good).failures.filter((f) => f.check === "parse")).toEqual([]);
+	});
+	test("F-67: oversize wide input is a bounded size_exceeded rejection, repair does not reparse-loop", () => {
+		const wide = canonical("BUILD_PROMPT", CORE + "<SURF>x</SURF>".repeat(100_000));
+		expect(wide.length).toBeGreaterThan(MAX_PARSE_INPUT_LENGTH);
+		const p = parseSpec(wide);
+		expect(p.root).toBeNull();
+		expect(p.failures.map((f) => f.code)).toContain("size_exceeded");
+		expect(validateSpecGrammar(wide).ok).toBe(false);
+		const r = repairSpecOnce(wide);
+		expect(r.repairs).toEqual([]);
+		expect(r.result.ok).toBe(false);
+		expect(() => toCanonicalSpecRecord(wide, "o", "s1")).toThrow();
 	});
 });
