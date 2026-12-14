@@ -760,7 +760,10 @@ function snapshotTree(
 					let suffix = "";
 					try {
 						const tStat = statSync(abs);
-						suffix = `:t:${tStat.mode}:${tStat.size}:${tStat.mtimeMs}:${tStat.ctimeMs}:${tStat.ino}`;
+						// No ctimeMs: reading the target during capture bumps
+						// atime (relatime), which changes ctime and would make
+						// an untouched link look modified on the next snapshot.
+						suffix = `:t:${tStat.mode}:${tStat.size}:${tStat.mtimeMs}:${tStat.ino}`;
 						if (
 							opts.captureContents === true &&
 							tStat.isFile() &&
@@ -780,9 +783,11 @@ function snapshotTree(
 										rd = readSync(fd, buf, 0, buf.length, null);
 									}
 									if (rd <= 0 && total === tStat.size) {
-										const bytes = Buffer.concat(chunks, total);
-										suffix += `:h:${createHash("sha256").update(bytes).digest("hex")}`;
-										contents.set(path, bytes);
+										// Captured for restore only: the fingerprint
+										// suffix must not include the hash, or a
+										// capture-on/capture-off snapshot pair for
+										// an untouched link would never match.
+										contents.set(path, Buffer.concat(chunks, total));
 									}
 								}
 							} finally {
