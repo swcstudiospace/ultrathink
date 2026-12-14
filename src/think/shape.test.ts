@@ -2,10 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import { runThink } from "./pipeline.ts";
-import {
-	GRAPH_SYSTEM_PROMPT,
-	TOT_BRANCH_SYSTEM_PROMPT,
-} from "./prompts.ts";
+import { GRAPH_SYSTEM_PROMPT, TOT_BRANCH_SYSTEM_PROMPT } from "./prompts.ts";
 import {
 	allocateBranches,
 	BRANCH_BUDGET,

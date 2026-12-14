@@ -148,7 +148,9 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 	if (total() > BRANCH_BUDGET && generates[0]) trim(generates[0], MIN_BRANCHES);
 	while (total() > BRANCH_BUDGET) {
 		const node = [...nodes]
-			.filter((item) => (item.allocatedBranches ?? 0) > (item.kind === "critique" ? 6 : MIN_BRANCHES))
+			.filter(
+				(item) => (item.allocatedBranches ?? 0) > (item.kind === "critique" ? 6 : MIN_BRANCHES),
+			)
 			.sort((a, b) => (b.allocatedBranches ?? 0) - (a.allocatedBranches ?? 0))[0];
 		if (!node) break;
 		node.allocatedBranches = (node.allocatedBranches ?? 0) - 1;

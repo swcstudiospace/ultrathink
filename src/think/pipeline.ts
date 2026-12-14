@@ -857,12 +857,9 @@ async function fillWave(
 			}
 		}
 	};
-	try {
-		await Promise.all(Array.from({ length: Math.min(limit, group.length) }, worker));
-	} catch (error) {
-		// Abort (F-16): no synthetic done for started-but-unfinished nodes, matching fillNode.
-		throw error;
-	}
+	// Abort (F-16): an abort from any worker propagates from Promise.all, so
+	// no synthetic done is emitted for started-but-unfinished nodes.
+	await Promise.all(Array.from({ length: Math.min(limit, group.length) }, worker));
 
 	const needing: Array<{ node: ThoughtNode; branches: BranchFill[] }> = [];
 	for (const node of group) {
