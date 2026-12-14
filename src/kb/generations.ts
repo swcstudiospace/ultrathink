@@ -248,7 +248,7 @@ import {
 import type { EmbedClient } from "./embed.ts";
 
 /** Default oversize threshold: a changed set over this fraction of indexed files escalates. */
-const DEFAULT_OVERSIZE_FRACTION = 0.35;
+export const DEFAULT_OVERSIZE_FRACTION = 0.35;
 /** Bundles retained: the current generation plus this many predecessors. */
 const RETAINED_GENERATIONS = 5;
 /** Age after which a pid-less (crashed mid-acquire) lock dir is reclaimable. */
@@ -262,7 +262,7 @@ export interface ChangedFile {
 }
 
 /** A lock-file event recorded into the manifest that observed it. */
-interface LockEvent {
+export interface LockEvent {
 	type: string;
 	pid?: number;
 	at: string;
@@ -292,7 +292,7 @@ export interface GenerationManifest {
 }
 
 /** One generation's entry in the pointer history. */
-interface GenerationPointerEntry {
+export interface GenerationPointerEntry {
 	generation: number;
 	headSha: string;
 	bundleFile: string;
@@ -339,7 +339,7 @@ export class WrongBaseError extends Error {
 }
 
 /** A live process holds the generations lock. */
-class GenerationLockError extends Error {
+export class GenerationLockError extends Error {
 	readonly lockPath: string;
 	readonly holderPid: number | null;
 	constructor(lockPath: string, holderPid: number | null) {

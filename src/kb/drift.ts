@@ -47,7 +47,8 @@ import {
 	readGenerationManifest,
 	readGenerationPointer,
 } from "./generations.ts";
-import { inspectAccounting, type KbProbe, loadProbeSet, runProbes } from "./harness.ts";
+import { inspectAccounting, type KbProbe, loadProbeSet } from "./harness.ts";
+import { queryUnifiedIndex } from "./local-knowledge.ts";
 
 function generationsDir(dir: string): string {
 	return join(resolve(dir), "generations");
@@ -291,7 +292,29 @@ export async function checkGenerationDrift(
 
 	if (opts.embed !== undefined && bundle.ok) {
 		const probes = opts.probes ?? loadProbeSet().probes;
-		const comparisons = await runProbes(bundlePath, bundlePath, opts.embed, probes);
+		// Two independent rankings: each run embeds afresh, so embedder
+		// nondeterminism surfaces as a top-1 disagreement instead of being
+		// masked by comparing a bundle against itself.
+		const rankOnce = async (probe: KbProbe): Promise<string[]> => {
+			const embedded = await opts.embed!.embedBatch([probe.queryText]);
+			const vector = embedded.vectors[0];
+			if (vector === undefined) throw new Error(`probe ${probe.id}: embedder returned no vector`);
+			return queryUnifiedIndex(bundlePath, vector, probe.topK).paths.map((hit) => hit.path);
+		};
+		const comparisons: { id: string; top1: string | null; ranked: string[] }[] = [];
+		for (const probe of probes) {
+			const rankedA = await rankOnce(probe);
+			const rankedB = await rankOnce(probe);
+			comparisons.push({ id: probe.id, top1: rankedA[0] ?? null, ranked: rankedA });
+			if ((rankedA[0] ?? null) !== (rankedB[0] ?? null))
+				signals.push({
+					kind: "probe-top1-changed",
+					generation,
+					detail:
+						`probe ${probe.id}: top-1 is nondeterministic across two independent rankings ` +
+						`(${rankedA[0] ?? "<none>"} vs ${rankedB[0] ?? "<none>"})`,
+				});
+		}
 		const filed = readFiledProbeResults(dir);
 		const previous = filed[String(manifest.parentGeneration)];
 		if (previous !== undefined) {
@@ -301,25 +324,19 @@ export async function checkGenerationDrift(
 				const before = previous[comparison.id];
 				if (probe === undefined || before === undefined) continue;
 				if (probe.filePaths.some((path) => changedPaths.has(path))) continue;
-				if (before.top1 !== comparison.top1A)
+				if (before.top1 !== comparison.top1)
 					signals.push({
 						kind: "probe-top1-changed",
 						generation,
 						detail:
 							`probe ${comparison.id}: top-1 changed ${before.top1 ?? "<none>"} -> ` +
-							`${comparison.top1A ?? "<none>"} although none of its files changed in generation ${generation}`,
+							`${comparison.top1 ?? "<none>"} although none of its files changed in generation ${generation}`,
 					});
 			}
 		}
-		fileProbeResults(
-			dir,
-			generation,
-			comparisons.map((comparison) => ({
-				id: comparison.id,
-				top1: comparison.top1A,
-				ranked: comparison.rankedA,
-			})),
-		);
+		// First filing for a generation is its baseline: never overwrite it on
+		// a re-run, or tampered results would become the new baseline.
+		if (filed[String(generation)] === undefined) fileProbeResults(dir, generation, comparisons);
 	}
 
 	const state: DriftState = {
@@ -477,7 +494,6 @@ export function quarantineGeneration(
 	if (entry === undefined)
 		throw new GenerationError(`generation ${generation} is not in the pointer`);
 	const previousCurrentGeneration = pointer.currentGeneration;
-	entry.status = "quarantined";
 	let revertedTo = pointer.currentGeneration;
 	if (pointer.currentGeneration === generation) {
 		const prior = pointer.generations
@@ -487,10 +503,11 @@ export function quarantineGeneration(
 			throw new GenerationError(
 				`generation ${generation} is current and no prior non-quarantined generation exists to revert to`,
 			);
+		revertedTo = prior.generation;
 		pointer.currentGeneration = prior.generation;
 		pointer.headSha = prior.headSha;
-		revertedTo = prior.generation;
 	}
+	entry.status = "quarantined";
 	pointer.updatedAt = now.toISOString();
 	const record: QuarantineRecord = {
 		repo: pointer.repo,

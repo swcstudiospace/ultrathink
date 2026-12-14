@@ -32,8 +32,9 @@
  * independent full-build DB and exits non-zero unless the verdict is
  * EQUIVALENT. `status-view` renders the chain status (see status-view.ts).
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { resolve as resolvePath } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { defaultRun } from "../ship/run.ts";
 import type { Run } from "../ship/types.ts";
@@ -895,7 +896,25 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			deps.stdout(`generations: none in ${dir}\n`);
 			return 0;
 		}
-		if (args.out !== undefined) writeFileSync(args.out, built.markdown);
+		if (args.out !== undefined) {
+			const outPath = resolvePath(args.out);
+			if (existsSync(outPath) && !statSync(outPath).isFile()) {
+				(deps.stderr ?? deps.stdout)(`ultrathink-kb: --out ${args.out} is not a regular file\n`);
+				return 1;
+			}
+			try {
+				// "wx": refuse to silently overwrite any existing file.
+				writeFileSync(outPath, built.markdown, { flag: "wx" });
+			} catch (error) {
+				if (error instanceof Error && "code" in error && error.code === "EEXIST") {
+					(deps.stderr ?? deps.stdout)(
+						`ultrathink-kb: --out ${args.out} already exists; refusing to overwrite it\n`,
+					);
+					return 1;
+				}
+				throw error;
+			}
+		}
 		deps.stdout(args.json ? `${JSON.stringify(built.view, null, "\t")}\n` : built.markdown);
 		return 0;
 	}

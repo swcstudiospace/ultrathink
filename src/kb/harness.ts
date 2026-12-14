@@ -238,17 +238,22 @@ function perFileRecords(db: Database): Map<string, string[]> {
 	return byPath;
 }
 
+function dumpFromRecords(
+	meta: Map<string, string>,
+	byPath: Map<string, string[]>,
+): { dump: string; hash: string } {
+	const lines = [...byPath.entries()]
+		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+		.map(([path, records]) => `${path}\n${records.map((record) => `  ${record}`).join("\n")}`);
+	const dump = `builderVersion=${meta.get("kb.builder_version") ?? ""}\nheadSha=${meta.get("kb.head_sha") ?? ""}\n${lines.join("\n")}\n`;
+	return { dump, hash: sha256Hex(dump) };
+}
+
 /** Canonicalised dump: sorted per-file records stamped with the builder version; hashed for filing. */
 export function canonicalDump(dbPath: string): { dump: string; hash: string } {
 	const db = openReadonly(dbPath);
 	try {
-		const meta = readMeta(db);
-		const byPath = perFileRecords(db);
-		const lines = [...byPath.entries()]
-			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-			.map(([path, records]) => `${path}\n${records.map((record) => `  ${record}`).join("\n")}`);
-		const dump = `builderVersion=${meta.get("kb.builder_version") ?? ""}\nheadSha=${meta.get("kb.head_sha") ?? ""}\n${lines.join("\n")}\n`;
-		return { dump, hash: sha256Hex(dump) };
+		return dumpFromRecords(readMeta(db), perFileRecords(db));
 	} finally {
 		db.close();
 	}
@@ -261,6 +266,8 @@ export function compareExact(dbPathA: string, dbPathB: string): ExactReport {
 	try {
 		const a = perFileRecords(dbA);
 		const b = perFileRecords(dbB);
+		const dumpHashA = dumpFromRecords(readMeta(dbA), a).hash;
+		const dumpHashB = dumpFromRecords(readMeta(dbB), b).hash;
 		const filesOnlyInA = [...a.keys()].filter((path) => !b.has(path)).sort();
 		const filesOnlyInB = [...b.keys()].filter((path) => !a.has(path)).sort();
 		const differingFiles: FileDelta[] = [];
@@ -280,8 +287,8 @@ export function compareExact(dbPathA: string, dbPathB: string): ExactReport {
 			filesOnlyInA,
 			filesOnlyInB,
 			differingFiles,
-			dumpHashA: canonicalDump(dbPathA).hash,
-			dumpHashB: canonicalDump(dbPathB).hash,
+			dumpHashA,
+			dumpHashB,
 		};
 	} finally {
 		dbA.close();

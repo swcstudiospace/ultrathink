@@ -777,7 +777,7 @@ function quickCheck(db: Database): { ok: true } | { ok: false; detail: string } 
 export const KB_BUILDER_VERSION = "kb-builder/2";
 
 /** Current KB schema version, stored in `PRAGMA user_version`. */
-const KB_SCHEMA_VERSION = 1;
+export const KB_SCHEMA_VERSION = 1;
 
 const KB_FILES_DDL = `
 CREATE TABLE IF NOT EXISTS kb_files (
@@ -996,7 +996,7 @@ export function contentHashOf(text: string): string {
 }
 
 /** One chunk row ready to insert: the chunk, its embedding blob, model, and lexical terms. */
-interface IndexedChunkRow {
+export interface IndexedChunkRow {
 	chunk: CodeChunk;
 	embedding: Buffer;
 	model: string;
