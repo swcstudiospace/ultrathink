@@ -48,6 +48,7 @@ function sanitizeTraceText(value: string): string {
 		.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "")
 		.replace(/<!--[\s\S]*?-->/g, "")
 		.replace(/<(\/?[A-Za-z][^>\n]*)>/g, "&lt;$1&gt;")
+		.replace(/</g, "&lt;")
 		.replace(/\[([^\]]*)\]\(([^)]*)\)/g, "$1 ($2)")
 		.replace(/@([A-Za-z][A-Za-z0-9_-]*)/g, "@\u200b$1")
 		.replace(/^([ \t]{0,3})#{1,6}[ \t]/gm, "$1#\u200b ")
@@ -107,6 +108,9 @@ export function buildTrexCommentBody(input: TrexCommentInput): string {
 		);
 	}
 	if (input.traces.length === 0) return header.join("\n");
-	header.push("", `${input.traces.length} traced error(s) follow; each trace quotes its own error line.`);
+	header.push(
+		"",
+		`${input.traces.length} traced error(s) follow; each trace quotes its own error line.`,
+	);
 	return [...header, "", ...input.traces.map(renderTrace)].join("\n\n");
 }

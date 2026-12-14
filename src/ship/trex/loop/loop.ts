@@ -63,7 +63,7 @@ import {
 	type Stats,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { resolveRuntimeCheck, type TrexLoopConfig, type TrexRepoCheck } from "./config.ts";
 import {
 	extractErrors,
@@ -72,7 +72,12 @@ import {
 	normaliseSignature,
 	type TrexError,
 } from "./errors.ts";
-import { createSandboxRunner, SandboxRefusal, type SandboxedRunResult, type TrexCommandRunner } from "./sandbox.ts";
+import {
+	createSandboxRunner,
+	SandboxRefusal,
+	type SandboxedRunResult,
+	type TrexCommandRunner,
+} from "./sandbox.ts";
 import { buildTrexCommentBody, type CodeblockProvider, type TrexTrace } from "./comment.ts";
 import {
 	buildFixerSessionInput,
@@ -353,7 +358,6 @@ function isTestHarnessFile(path: string): boolean {
 /** Max bytes content-hashed per file (decision is per-file size only, so the fingerprint format for an unchanged file can never flip between snapshots, F-35). Capture for restore is separately bounded per file/total. */
 const SNAPSHOT_MAX_FILE_BYTES = 16 * 1024 * 1024;
 const SNAPSHOT_MAX_CAPTURE_FILE_BYTES = SNAPSHOT_MAX_FILE_BYTES;
-const SNAPSHOT_MAX_CAPTURE_BYTES = 32 * 1024 * 1024;
 
 const SNAPSHOT_MAX_ENTRIES = 200_000;
 const SNAPSHOT_MAX_DEPTH = 64;
@@ -469,7 +473,10 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 	const rootTrim = root.length > 1 ? root.replace(/\/+$/, "") : root;
 	const ancestorsOf = (abs: string): string[] => {
 		if (!abs.startsWith(`${rootTrim}/`)) return [];
-		const parts = abs.slice(rootTrim.length + 1).split("/").filter(Boolean);
+		const parts = abs
+			.slice(rootTrim.length + 1)
+			.split("/")
+			.filter(Boolean);
 		const out: string[] = [];
 		let cur = rootTrim;
 		for (const part of parts.slice(0, -1)) {
@@ -593,7 +600,11 @@ function snapshotTree(root: string, opts: { captureContents?: boolean } = {}): T
 		}
 		for (const entry of entries) {
 			seen += 1;
-			if (seen > SNAPSHOT_MAX_ENTRIES) { truncated = true; fingerprints.set("<truncated>", "truncated"); return; }
+			if (seen > SNAPSHOT_MAX_ENTRIES) {
+				truncated = true;
+				fingerprints.set("<truncated>", "truncated");
+				return;
+			}
 			const path = rel ? `${rel}/${entry.name}` : entry.name;
 			const abs = join(root, path);
 			try {
@@ -611,9 +622,17 @@ function snapshotTree(root: string, opts: { captureContents?: boolean } = {}): T
 					fingerprints.set(path, `link:${target}`);
 				} else if (stat.isFile()) {
 					totalBytes += stat.size;
-					if (totalBytes > SNAPSHOT_MAX_TOTAL_BYTES) { truncated = true; fingerprints.set("<truncated>", "truncated"); return; }
+					if (totalBytes > SNAPSHOT_MAX_TOTAL_BYTES) {
+						truncated = true;
+						fingerprints.set("<truncated>", "truncated");
+						return;
+					}
 					const capture = opts.captureContents === true;
-					const { fp, content } = fingerprintFile(abs, stat, capture && stat.size <= SNAPSHOT_MAX_CAPTURE_FILE_BYTES);
+					const { fp, content } = fingerprintFile(
+						abs,
+						stat,
+						capture && stat.size <= SNAPSHOT_MAX_CAPTURE_FILE_BYTES,
+					);
 					fingerprints.set(path, fp);
 					if (content !== undefined) {
 						contents.set(path, content);
@@ -626,7 +645,9 @@ function snapshotTree(root: string, opts: { captureContents?: boolean } = {}): T
 							const dest = join(spoolDir, `${spilled.size}`);
 							copyFileSync(abs, dest);
 							spilled.set(path, dest);
-						} catch { /* unrestored is reported by restorePaths */ }
+						} catch {
+							/* unrestored is reported by restorePaths */
+						}
 					}
 				} else {
 					fingerprints.set(
@@ -882,7 +903,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// F-33: per-error excerpt quoting this error's own line (from
 			// anywhere in the output) plus following context, capped.
 			const lines = excerpt.split("\n");
-			const at = lines.findIndex((l) => l.includes(error.line) || error.line.includes(l.trim()) && l.trim().length > 0);
+			const at = lines.findIndex(
+				(l) => l.includes(error.line) || (error.line.includes(l.trim()) && l.trim().length > 0),
+			);
 			const windowText = at >= 0 ? lines.slice(at, at + 4).join("\n") : error.line;
 			const excerptForError = `${error.line}\n${windowText}`.slice(0, OUTPUT_EXCERPT_CHARS);
 			traces.push({

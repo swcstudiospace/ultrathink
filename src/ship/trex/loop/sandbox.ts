@@ -245,7 +245,7 @@ function binarySearchDirs(sourceEnv: NodeJS.ProcessEnv): string[] {
 }
 
 /** Resolve an allowlisted bare binary name to its host path, or undefined. */
-export function resolveCommandBinary(
+function resolveCommandBinary(
 	binary: string,
 	sourceEnv: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
