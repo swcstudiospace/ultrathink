@@ -382,6 +382,17 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	if (token) text = text.split(token).join("***");
 	// Scrub URL userinfo (embed-config URLs can carry credentials).
 	text = text.replace(/(\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/@\s]+@/g, "$1***@");
+	// F-18: scrub header-style secrets embed/network errors may echo
+	// (not URL userinfo): Authorization/Bearer and api-key values, plus
+	// any env-configured embed token value.
+	for (const v of [(deps.env ?? process.env).ULTRATHINK_EMBED_TOKEN, (deps.env ?? process.env).HF_TOKEN]) {
+		if (v) text = text.split(v).join("***");
+	}
+	text = text
+		.replace(/(\bBearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1***")
+		.replace(/(\bAuthorization\s*[:=]\s*(?:Bearer\s+)?)[^\s,;"']+/gi, "$1***")
+		.replace(/(\b(?:x-api-key|api-key|apikey|api_key)\s*[:=]\s*)[^\s,;"']+/gi, "$1***")
+		.replace(/(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token)\s*[:=]\s*)[^\s,;"']+/gi, "$1***");
 	return text.replace(/\s+/g, " ").trim().slice(0, 500);
 }
 

@@ -845,11 +845,13 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		symlinkSync(join(root, "assets/pic.png"), join(root, "src/pic.ts"));
 		symlinkSync(join(root, "package-lock.json"), join(root, "src/lock.ts"));
 		symlinkSync(join(root, "kb/secret.ts"), join(root, "src/kb.ts"));
-		expect(readContainedRepoFile(root, "src/nm.ts")).toBeNull();
-		expect(readContainedRepoFile(root, "src/pic.ts")).toBeNull();
-		expect(readContainedRepoFile(root, "src/lock.ts")).toBeNull();
-		expect(readContainedRepoFile(root, "src/kb.ts")).toBeNull();
-		expect(readContainedRepoFile(root, "node_modules/pkg/secret.ts")).toBeNull();
+		// F-17: reader is containment-only; walk applies exclusions.
+		expect(readContainedRepoFile(root, "src/nm.ts")).not.toBeNull();
+		expect(readContainedRepoFile(root, "src/pic.ts")).not.toBeNull();
+		expect(readContainedRepoFile(root, "src/lock.ts")).not.toBeNull();
+		expect(readContainedRepoFile(root, "src/kb.ts")).not.toBeNull();
+		expect(readContainedRepoFile(root, "node_modules/pkg/secret.ts")).not.toBeNull();
+		expect(walkRepoSource(root).map((f) => f.path)).not.toContain("src/nm.ts");
 		expect(readContainedRepoFile(root, "src/app.ts")).toContain("alpha");
 	});
 
@@ -857,8 +859,9 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		const { root } = makeRepo({ "src/app.ts": APP_V1 });
 		symlinkSync(join(root, "src/app.ts"), join(root, "src/package-lock.json"));
 		symlinkSync(join(root, "src/app.ts"), join(root, "src/foo.png"));
-		expect(readContainedRepoFile(root, "src/package-lock.json")).toBeNull();
-		expect(readContainedRepoFile(root, "src/foo.png")).toBeNull();
+		// F-17: reader does not reject by link basename; walk excludes.
+		expect(readContainedRepoFile(root, "src/package-lock.json")).not.toBeNull();
+		expect(readContainedRepoFile(root, "src/foo.png")).not.toBeNull();
 		const walked = walkRepoSource(root).map((f) => f.path);
 		expect(walked).not.toContain("src/package-lock.json");
 		expect(walked).not.toContain("src/foo.png");

@@ -485,26 +485,13 @@ export function readContainedRepoFile(
 		if (again !== target) return null;
 		const reopenedPath = statSync(again);
 		if (reopenedPath.dev !== opened.dev || reopenedPath.ino !== opened.ino) return null;
-		// Re-check the walk exclusions on the canonical target actually
-		// read, not the caller's (pre-swap) path: a `.ts` link swapped to
-		// an excluded in-tree target between walk and read must not be
-		// indexed under the link name.
-		const targetRel = relative(rootReal, again)
-			.split(sep)
-			.filter((segment) => segment !== "");
-		if (targetRel.some((segment) => EXCLUDED_DIRS.has(segment))) return null;
-		if (targetRel[0] === "kb") return null;
-		const targetName = basename(again);
-		if (LOCKFILES.has(targetName)) return null;
-		const targetDot = targetName.lastIndexOf(".");
-		if (targetDot >= 0 && BINARY_EXTS.has(targetName.slice(targetDot).toLowerCase())) return null;
-		// The link name itself must also pass: a symlink called
-		// package-lock.json/foo.png pointing at a text file must not be
-		// indexed under that excluded-looking name.
-		const linkName = basename(relPath);
-		if (LOCKFILES.has(linkName)) return null;
-		const linkDot = linkName.lastIndexOf(".");
-		if (linkDot >= 0 && BINARY_EXTS.has(linkName.slice(linkDot).toLowerCase())) return null;
+		// F-17: exclusions are the walk's decision, not the reader's.
+		// walkRepoSource already filters excluded/kb/lockfile/binary
+		// targets (and link names) at walk time; re-rejecting here by
+		// canonical target or link basename silently dropped walked
+		// symlink-to-excluded files (and any direct/remote-collision
+		// caller) as unreadable instead of indexing them under their
+		// walked path. Containment/dev/ino binding above remains.
 		const chunks: Buffer[] = [];
 		const buf = Buffer.alloc(64 * 1024);
 		let total = 0;
@@ -1328,15 +1315,13 @@ export async function buildUnifiedIndex(
 								"file-too-large",
 								`${file.path} is ${probeBytes} bytes (maxFileBytes=${budgets.maxFileBytes})`,
 							);
-						// Fail closed, never skip-and-stamp: a contained-but-
-						// unreadable file (e.g. a final-component symlink swap
-						// failing ELOOP, or a platform without O_NOFOLLOW where
-						// the reader itself fails closed) must not be silently
-						// omitted under the build head.
-						if (probeSize !== null)
-							throw new Error(
-								`file ${file.path} was walked but could not be read through the contained reader; refusing to skip it`,
-							);
+						// F-16: fail closed only for HEAD-pinned (generation)
+						// builds. Unpinned daemon/local builds restore the
+						// pre-contained-reader skip-and-record behaviour:
+						// platforms without O_NOFOLLOW (reader always null)
+						// and transient ELOOP/race/permission errors must
+						// not turn a previously tolerated build into a hard
+						// failure for every such file.
 						if (deps.pinnedHeadText !== undefined)
 							throw new Error(
 								`file ${file.path} was walked for a HEAD-pinned build but could not be read; refusing to skip it under the build head`,

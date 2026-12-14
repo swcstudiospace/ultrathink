@@ -574,9 +574,12 @@ function sanitizedGitConfig(commonDir: string): string {
 		"filemode",
 		"bare",
 		"precomposeunicode",
-		"autocrlf",
-		"eol",
-		"safecrlf",
+		// F-19: autocrlf/eol/safecrlf are NOT copied from untrusted config;
+		// sanitized config pins them explicitly below (false/lf) and EOL
+		// equivalence is handled explicitly by normalizeLineEndings in
+		// the HEAD-pin comparison (code-index/generations callers), so a
+		// CRLF worktree still pins to the LF blob without letting
+		// attacker eol/filter attributes smudge status.
 		"ignorecase",
 		"symlinks",
 		"trustctime",
@@ -608,6 +611,7 @@ function sanitizedGitConfig(commonDir: string): string {
 	if (!core.some((l) => l.startsWith("\trepositoryformatversion")))
 		core.push("\trepositoryformatversion = 0");
 	if (!core.some((l) => l.startsWith("\tbare"))) core.push("\tbare = false");
+	core.push("\tautocrlf = false", "\teol = lf");
 	const ext = kept.extensions ?? [];
 	return `[core]\n${core.join("\n")}\n${ext.length ? `[extensions]\n${ext.join("\n")}\n` : ""}`;
 }
@@ -768,17 +772,10 @@ function gitStatusPorcelain(repoRoot: string): string {
 		} catch {
 			// Unreadable exclude file: status falls back to tracked-files-only view.
 		}
-		// Copy info/attributes so eol/text assignments there apply to the
-		// sanitized status (driver commands still absent from its config).
-		try {
-			const attrsSrc = join(commonDir, "info", "attributes");
-			if (existsSync(attrsSrc)) {
-				mkdirSync(join(fakeCommon, "info"), { recursive: true });
-				writeFileSync(join(fakeCommon, "info", "attributes"), readFileSync(attrsSrc));
-			}
-		} catch {
-			// Unreadable attributes: eol assignments there are lost, fail-closed.
-		}
+		// F-19: do NOT copy info/attributes into the fake git dir.
+		// Status below pins GIT_ATTR_SOURCE to the empty tree, so
+		// worktree .gitattributes (filter/textconv/working-tree-encoding/
+		// eol/text assignments) cannot affect status either.
 		// Honour core.excludesFile (repo/global config): the hardened env
 		// nulls global/system config and the sanitized config drops
 		// excludesfile, so without copying it (regular files only) a file
@@ -841,15 +838,14 @@ function gitStatusPorcelain(repoRoot: string): string {
 								GIT_COMMON_DIR: fakeCommon,
 								GIT_WORK_TREE: root,
 								GIT_INDEX_FILE: join(statusGitDir, "index"),
-								// Worktree .gitattributes (eol/text) must apply or
-								// eol=crlf files report modified on a clean tree.
-								GIT_ATTR_SOURCE: undefined,
+								// F-19: pin attributes to empty tree for status too.
+								GIT_ATTR_SOURCE: EMPTY_TREE_SHA,
 							}
 						: {
 								GIT_DIR: tmp,
 								GIT_WORK_TREE: root,
 								GIT_INDEX_FILE: join(tmp, "index"),
-								GIT_ATTR_SOURCE: undefined,
+								GIT_ATTR_SOURCE: EMPTY_TREE_SHA,
 							},
 				),
 			},
@@ -1079,7 +1075,7 @@ export function deriveChangedSet(
 	for (let i = 0; i < tokens.length; i += 1) {
 		const statusToken = tokens[i] as string;
 		if (statusToken === "") continue;
-		const match = /^([AMDRCT])\d*$/.exec(statusToken);
+		const match = /^([AMDRCTUX])\d*$/.exec(statusToken);
 		if (match === null)
 			throw new GenerationError(
 				`malformed git diff --name-status -z stream: unexpected status token ${JSON.stringify(statusToken)}`,
@@ -1099,6 +1095,12 @@ export function deriveChangedSet(
 			out.push({ path: paths[1] as string, status: "R", oldPath: paths[0] as string });
 		} else if (letter === "A" || letter === "M" || letter === "D" || letter === "T") {
 			out.push({ path: paths[0] as string, status: letter });
+		} else if (letter === "U" || letter === "X") {
+			// F-21: unmerged/unknown statuses from conflict ranges are
+			// handled explicitly as modifications (re-indexed at HEAD or
+			// treated as not-indexed if absent from the walk), not a
+			// malformed-stream throw on otherwise valid repos.
+			out.push({ path: paths[0] as string, status: "M" });
 		} else if (letter === "C") {
 			out.push({ path: paths[1] as string, status: "A" });
 		}
@@ -1896,7 +1898,8 @@ export async function applyGeneration(
 			const earlyTargets = new Set<string>(effectiveEarlyPaths);
 			for (const e of changedSet) if (e.oldPath !== undefined) earlyTargets.add(e.oldPath);
 			for (const [link, resolved] of symlinkTargetMap(root, opts.headSha))
-				if (earlyTargets.has(resolved)) effectiveEarlyPaths.add(link);
+				if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
+					effectiveEarlyPaths.add(link);
 		} catch {
 			// Incremental path re-derives the expansion and fails closed there.
 		}
@@ -2106,7 +2109,14 @@ export async function applyGeneration(
 				if (e.oldPath !== undefined) changedTargets.add(e.oldPath);
 			}
 			for (const [link, resolved] of symlinkTargetMap(root, opts.headSha)) {
-				if (!changedTargets.has(resolved) || effectiveByPath.has(link)) continue;
+				// F-20: directory symlink alias->realdir: a change under
+				// realdir (realdir/file) is not bare `realdir`, so also
+				// match when resolved is a prefix of a changed target.
+				if (
+					![...changedTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)) ||
+					effectiveByPath.has(link)
+				)
+					continue;
 				addEffective({ path: link, status: walkedPaths.has(link) ? "M" : "D" });
 			}
 			const effectiveChangedSet = [...effectiveByPath.values()];
