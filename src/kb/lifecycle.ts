@@ -830,7 +830,14 @@ export interface SyncAllKbResult {
  */
 export async function syncAllKb(deps: SyncAllKbDeps) {
 	const baseDir = resolve(deps.dir);
-	const { repos, branch: defaultBranch, ...rest } = deps;
+	const { repos: rawRepos, branch: defaultBranch, ...rest } = deps;
+	const seenRepoNames = new Set<string>();
+	const repos: SyncAllKbDeps["repos"] = [];
+	for (const entry of rawRepos) {
+		if (seenRepoNames.has(entry.repo)) continue;
+		seenRepoNames.add(entry.repo);
+		repos.push(entry);
+	}
 	const priorByRepo = new Map(
 		(readRegistryState(baseDir)?.repos ?? []).map((entry) => [entry.repo, entry]),
 	);

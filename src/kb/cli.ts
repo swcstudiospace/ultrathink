@@ -170,6 +170,8 @@ function parseArgs(argv: string[]): ParseOutcome {
 		return { ok: false, error: "--manifest needs a path" };
 	if (args.all === true && args.repo !== undefined)
 		return { ok: false, error: "--all conflicts with --repo" };
+	if (args.command === "reconcile" && args.manifest !== undefined && args.repo !== undefined)
+		return { ok: false, error: "--manifest conflicts with --repo" };
 	if (args.repo !== undefined && !REPO_PATTERN.test(args.repo))
 		return { ok: false, error: `--repo must be org/name, got ${args.repo}` };
 	if (
@@ -354,6 +356,7 @@ function loadManifest(manifestPath: string): ManifestLoad {
 	if (!Array.isArray(rawRepos) || rawRepos.length === 0)
 		return { error: `manifest ${manifestPath} must list at least one repo under repos` };
 	const entries: { repo: string; branch: string | null | undefined }[] = [];
+	const seenRepos = new Set<string>();
 	for (const [i, item] of rawRepos.entries()) {
 		if (typeof item !== "object" || item === null || Array.isArray(item))
 			return { error: `manifest entry ${i} is not an object` };
@@ -361,6 +364,8 @@ function loadManifest(manifestPath: string): ManifestLoad {
 		const branch = "branch" in item ? item.branch : undefined;
 		if (typeof repo !== "string" || !REPO_PATTERN.test(repo))
 			return { error: `manifest entry ${i} has invalid repo: expected org/name` };
+		if (seenRepos.has(repo)) continue;
+		seenRepos.add(repo);
 		if (branch === null || branch === undefined) {
 			entries.push({ repo, branch });
 			continue;

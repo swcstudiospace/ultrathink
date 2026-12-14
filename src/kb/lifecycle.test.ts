@@ -927,6 +927,30 @@ describe("syncAllKb", () => {
 		expect(readFileSync(join(dir, "kb-state.json"), "utf8")).toBe(registry);
 	});
 
+	test("a repo listed twice in repos syncs once and is counted once", async () => {
+		const dir = tmpKbDir();
+		const result = await syncAllKb({
+			fetch: fakeFetch().fetch,
+			run: fakeRun(),
+			dir,
+			baseUrl: "http://localhost:5265/",
+			env: {},
+			now: () => BUILT_AT,
+			repos: [{ repo: "acme/widgets" }, { repo: "acme/widgets" }],
+		});
+		expect(result.synced).toHaveLength(1);
+		expect(result.failed).toEqual([]);
+		expect(result.docCount).toBe(2);
+		const index = readFileSync(join(dir, "index.md"), "utf8");
+		expect((index.match(/## acme\/widgets \(2 docs\)/g) ?? [])).toHaveLength(1);
+		const rootState = JSON.parse(readFileSync(join(dir, "kb-state.json"), "utf8")) as {
+			docCount: number;
+			repos: { repo: string }[];
+		};
+		expect(rootState.docCount).toBe(2);
+		expect(rootState.repos).toHaveLength(1);
+	});
+
 	test("repos removed from the manifest lose their subdirs so orphaned docs stop influencing lookups", async () => {
 		const dir = tmpKbDir();
 		await syncAllKb({

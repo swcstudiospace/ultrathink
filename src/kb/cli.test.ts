@@ -406,6 +406,14 @@ describe("runKbCli reconcile", () => {
 		]);
 		expect(existsSync(join(dir, "acme--widgets", "overview.md"))).toBe(true);
 	});
+
+	test("reconcile --manifest with --repo is a usage error and fetches nothing", async () => {
+		const { fetch: fetchFn, calls } = fakeFetch();
+		const { deps, errors } = harness({ fetch: fetchFn });
+		expect(await runKbCli(["reconcile", "--manifest", "kb/repos.json", "--repo", "acme/widgets"], deps)).toBe(2);
+		expect(errors()).toContain("--manifest conflicts with --repo");
+		expect(calls).toEqual([]);
+	});
 });
 
 describe("runKbCli sync --all", () => {
