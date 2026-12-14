@@ -63,6 +63,7 @@ import {
 	GenerationError,
 	GenerationLockError,
 	readGenerationPointer,
+	isLiveGenerationEntry,
 	isSafeSqliteDbFile,
 	type GenerationManifest,
 } from "./generations.ts";
@@ -1015,13 +1016,13 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			}
 			try {
 				if (parentFd === undefined || !existsSync(`/proc/self/fd/${parentFd}`)) {
-					// F-115: no dir-fd anchoring (non-Linux/no /proc): refuse
-					// rather than opening by plain path, where a parent
-					// component swapped to a symlink after realpathSync
-					// would redirect the O_EXCL write outside the named dir.
-					throw new Error(
-						`--out ${args.out} parent cannot be anchored without /proc/self/fd; refusing unanchored write`,
-					);
+					// F-114: no /proc anchoring (macOS/Windows): checked-path
+					// fallback like generations writeJsonAtomic - re-verify the
+					// canonical parent is a real directory, then O_EXCL|O_NOFOLLOW.
+					const pst = lstatSync(canonicalParent);
+					if (pst.isSymbolicLink() || !pst.isDirectory())
+						throw new Error(`--out ${args.out} parent is not a directory; refusing`);
+					fd = openSync(join(canonicalParent, basename(outPath)), flags);
 				} else fd = openSync(join(`/proc/self/fd/${parentFd}`, basename(outPath)), flags);
 				try {
 					const bytes = Buffer.from(built.markdown, "utf8");
@@ -1030,7 +1031,11 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 						offset += writeSync(fd, bytes, offset, bytes.length - offset);
 				} finally {
 					closeSync(fd);
-					if (parentFd !== undefined) closeSync(parentFd);
+					fd = -1;
+					if (parentFd !== undefined) {
+						closeSync(parentFd);
+						parentFd = undefined;
+					}
 				}
 			} catch (error) {
 				if (parentFd !== undefined) {
@@ -1112,6 +1117,18 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			}
 			if (bundle === null) {
 				stderr(`ultrathink-kb: gen verify failed: no generations in ${dir}\n`);
+				return 1;
+			}
+			// F-127: reject non-live current entries up front, before probes.
+			try {
+				const ptr = readGenerationPointer(dir);
+				const cur = ptr?.generations.find((e) => e.generation === ptr.currentGeneration);
+				if (cur === undefined || !isLiveGenerationEntry(cur)) {
+					stderr(`ultrathink-kb: gen verify failed: current generation is not live in ${dir}\n`);
+					return 1;
+				}
+			} catch (error) {
+				stderr(`ultrathink-kb: gen verify failed: ${errorLine(deps, error)}\n`);
 				return 1;
 			}
 			// F-69: gate both DBs on safe-regular-file before any SQLite open.

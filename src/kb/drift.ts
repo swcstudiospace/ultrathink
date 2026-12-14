@@ -89,7 +89,7 @@ function sha256File(path: string): string {
 	return sha256SafeRegularFile(path);
 }
 
-function writeJsonAtomic(path: string, value: unknown): void {
+function writeJsonAtomicLegacyUnused(path: string, value: unknown): void {
 	const parentIdentity = assertSafeWriteParentDir(path);
 	const data = `${JSON.stringify(value, null, "\t")}\n`;
 	const absPath = resolve(path);
@@ -574,12 +574,9 @@ export async function checkGenerationDrift(
 	// already signalled as missing-manifest above, not hash-mismatch. Any
 	// other failure alongside it (meta/anchor/sidecar/hash, F-107) must still
 	// surface its bundle signal.
+	// F-117: verifyBundle always sets failures; no hash-equality legacy branch.
 	const onlyMissingManifest =
-		bundle.failures !== undefined
-			? bundle.failures.length === 1 && bundle.failures[0] === "manifest"
-			: manifest === null &&
-				bundle.actualSha256 !== null &&
-				bundle.actualSha256 === bundle.expectedSha256;
+		bundle.failures !== undefined && bundle.failures.length === 1 && bundle.failures[0] === "manifest";
 	if (!bundle.ok && !onlyMissingManifest)
 		signals.push({
 			kind: !live ? "not-live" : bundle.actualSha256 === null ? "missing-bundle" : "hash-mismatch",
@@ -659,7 +656,46 @@ export async function checkGenerationDrift(
 					});
 			}
 			const filed = readFiledProbeResults(dir);
-			const previous = filed[String(manifest.parentGeneration)];
+			// F-116: when no filed parent baseline exists (normal bootstrap->
+			// apply flow), freshly re-rank the verified parent bundle now and
+			// compare against that, instead of the spot-check being dead.
+			let freshParent: Record<string, { top1: string | null; ranked: string[] }> | undefined;
+			if (filed[String(manifest.parentGeneration)] === undefined && manifest.parentGeneration >= 0) {
+				try {
+					const parentEntry = pointer.generations.find(
+						(e) => e.generation === manifest.parentGeneration,
+					);
+					const parentPath =
+						parentEntry !== undefined ? generationBundlePath(dir, parentEntry) : null;
+					if (
+						parentPath !== null &&
+						parentEntry !== undefined &&
+						isLiveGenerationEntry(parentEntry) &&
+						verifyBundle(dir, manifest.parentGeneration).ok
+					) {
+						assertSafeSqliteDbFile(parentPath);
+						const parentSnap = snapshotSafeRegularFile(parentPath);
+						try {
+							freshParent = {};
+							for (const probe of probes) {
+								const embedded = await opts.embed!.embedBatch([probe.queryText]);
+								const vector = embedded.vectors[0];
+								if (vector === undefined) throw new Error(`probe ${probe.id}: no vector`);
+								assertSafeSqliteDbFile(parentSnap);
+								const ranked = queryUnifiedIndex(parentSnap, vector, probe.topK).paths.map(
+									(hit) => hit.path,
+								);
+								freshParent[probe.id] = { top1: ranked[0] ?? null, ranked };
+							}
+						} finally {
+							removeSafeSnapshot(parentSnap);
+						}
+					}
+				} catch {
+					freshParent = undefined;
+				}
+			}
+			const previous = filed[String(manifest.parentGeneration)] ?? freshParent;
 			if (previous !== undefined) {
 				const changedPaths = new Set(
 					manifest.changedSet.flatMap((change) =>
@@ -702,7 +738,11 @@ export async function checkGenerationDrift(
 				manifest.dbSha256 === entry.sha256 &&
 				manifest.headSha === entry.headSha &&
 				signals.length === 0 &&
-				filed[String(manifest.parentGeneration)] !== undefined &&
+				// F-116: gen 0 (parent -1) may seed the baseline; gen 1+ chain
+				// onto a filed parent (fresh-parent re-rank is a follow-up).
+				(manifest.parentGeneration === -1 ||
+					filed[String(manifest.parentGeneration)] !== undefined ||
+					freshParent !== undefined) &&
 				checkPointerChain(dir).ok;
 			if (canFile && filed[String(generation)] === undefined)
 				fileProbeResults(dir, generation, comparisons);

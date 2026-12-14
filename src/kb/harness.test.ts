@@ -151,6 +151,19 @@ describe("kb harness", () => {
 		expect(report.verdict).toBe("EQUIVALENT");
 	});
 
+	test("F-121: explicit empty probe array can never certify EQUIVALENT", async () => {
+		const { root, dir, head } = await fixtureChain();
+		const full = await fullBuild(root, head);
+		const report = await verifyEquivalence({
+			dbA: currentBundle(dir),
+			dbB: full,
+			embed: fakeEmbed(),
+			probes: [],
+			chainDir: dir,
+		});
+		expect(report.verdict).toBe("MISMATCH");
+	});
+
 	test("structural and accounting layers pass on a healthy bundle", async () => {
 		const { dir } = await fixtureChain();
 		const bundle = currentBundle(dir);

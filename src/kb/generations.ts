@@ -648,7 +648,7 @@ function sha256File(path: string): string {
 	return sha256SafeRegularFile(path);
 }
 
-function writeJsonAtomic(path: string, value: unknown): void {
+export function writeJsonAtomic(path: string, value: unknown): void {
 	const parentIdentity = assertSafeWriteParentDir(path);
 	const data = `${JSON.stringify(value, null, "\t")}\n`;
 	const absPath = resolve(path);
@@ -955,11 +955,14 @@ function isGenerationManifest(value: unknown): value is GenerationManifest {
 		!Number.isInteger(m.generation) ||
 		(m.generation as number) < 0 ||
 		!Number.isInteger(m.parentGeneration) ||
-		typeof m.baseSha !== "string" ||
-		typeof m.headSha !== "string" ||
+		(m.parentGeneration as number) < -1 ||
+		// F-120: trusted reader validates shapes here, not only equality later.
+		// baseSha may be empty only for legacy empty-root manifests.
+		!(typeof m.baseSha === "string" && (m.baseSha === "" || HEX40.test(m.baseSha))) ||
+		!(typeof m.headSha === "string" && HEX40.test(m.headSha)) ||
 		typeof m.builderVersion !== "string" ||
-		typeof m.createdAt !== "string" ||
-		typeof m.dbSha256 !== "string" ||
+		!(typeof m.createdAt === "string" && !Number.isNaN(Date.parse(m.createdAt))) ||
+		!(typeof m.dbSha256 === "string" && SHA256_HEX.test(m.dbSha256)) ||
 		// F-71: legacy manifests may omit embeddingsPending (treated as 0);
 		// a present non-zero value is still malformed for a published gen.
 		(m.embeddingsPending !== undefined && m.embeddingsPending !== 0) ||
@@ -2353,6 +2356,9 @@ export async function applyGeneration(
 		} catch {
 			currentSha256 = "";
 		}
+		// F-119 note: this meta snapshot and the VACUUM snapshot below are two
+		// separate copies (up to 512MB each per apply), both bound to the
+		// pointer sha256; the duplication is accepted for simplicity/safety.
 		// F-96: main-file sha alone is not enough - a non-empty/unsafe WAL
 		// sidecar or meta provenance mismatch must also fail the gate, or the
 		// VACUUM INTO snapshot below launders WAL-carried rows into the next
@@ -2542,8 +2548,8 @@ export async function applyGeneration(
 		// Oversize is measured in touched *indexed* paths: binary/lockfile
 		// changes the walker excludes touch none, and a rename touches both
 		// its old and new indexed paths.
-		// F-72: a corrupt-but-openable scratch must not throw here before
-		// the escalation decision; treat it as unreadable and escalate.
+		// F-118: a corrupt-but-openable scratch is unreadable, but automatic
+		// full-build recovery is gated on explicit forceFullBuild below.
 		let scratchUnreadable = scratchFailed;
 		const indexedPaths = new Set<string>();
 		if (db !== undefined && !scratchFailed) {
@@ -2569,12 +2575,24 @@ export async function applyGeneration(
 					touchedIndexed.add(path);
 			}
 		}
+		// F-118: scratchUnreadable alone never launders a corrupt parent into
+		// a fresh generation; recovery requires explicit forceFullBuild.
+		if (scratchUnreadable && opts.forceFullBuild !== true) {
+			try {
+				db?.close();
+			} catch {
+				// Scratch discarded below.
+			}
+			for (const suffix of ["", "-wal", "-shm", "-journal"])
+				rmSync(`${scratchPath}${suffix}`, { force: true });
+			throw new GenerationError(
+				`kb generation apply refused (unreadable current bundle): ${currentIntegrityDetail}; re-bootstrap or reconcile with an explicit forced full build`,
+			);
+		}
 		const escalate =
 			opts.forceFullBuild === true
 				? (opts.escalationReason ?? "forced full build")
-				: scratchUnreadable
-					? "current generation bundle unreadable; escalating to full build"
-					: filesBefore === 0
+				: filesBefore === 0
 						? changedSet.length === 0
 							? null
 							: "current generation has no indexed files"
@@ -2587,7 +2605,7 @@ export async function applyGeneration(
 			// tampered parent. Only a forced full build (reconciliation) or an
 			// unreadable bundle may recover here, and the integrity failure is
 			// recorded in the escalation reason instead of discarded.
-			const integrityRecovery = opts.forceFullBuild === true || scratchUnreadable;
+			const integrityRecovery = opts.forceFullBuild === true;
 			if (!currentIntegrityOk && !integrityRecovery) {
 				db?.close();
 				for (const suffix of ["", "-wal", "-shm", "-journal"])

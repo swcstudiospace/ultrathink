@@ -96,7 +96,17 @@ function sha256Hex(text: string): string {
  * snapshot copy, never the caller-supplied path. The snapshot is removed
  * when `fn` returns (after the DB is closed).
  */
-function withReadonlyDb<T>(dbPath: string, fn: (db: Database) => T): T {
+function withReadonlyDb<T>(dbPath: string, fn: (db: Database) => T, alreadySnapshot = false): T {
+	if (alreadySnapshot) {
+		// F-130: caller holds the one snapshot for this verify run; open it
+		// directly instead of copying it again per layer.
+		const db = new Database(dbPath, { readonly: true });
+		try {
+			return fn(db);
+		} finally {
+			db.close();
+		}
+	}
 	// F-69/F-95: never hand a symlink/FIFO/oversize path - or a DB with an
 	// unsafe/non-empty SQLite sidecar (readonly opens auto-open -wal/-shm) -
 	// to SQLite in-process.
@@ -152,7 +162,7 @@ const REQUIRED_META_KEYS = [
 ];
 
 /** Layer 1: schema shape and provenance sanity for one index DB. */
-export function inspectStructure(dbPath: string): StructuralReport {
+export function inspectStructure(dbPath: string, alreadySnapshot = false): StructuralReport {
 	return withReadonlyDb(dbPath, (db) => {
 		const problems: string[] = [];
 		const tables = db
@@ -191,7 +201,7 @@ export function inspectStructure(dbPath: string): StructuralReport {
 			baseSha: meta.get("kb.base_sha") ?? null,
 			problems,
 		};
-	});
+	}, alreadySnapshot);
 }
 
 /** Layer 2 result for one DB. */
@@ -206,7 +216,7 @@ export interface AccountingReport {
 }
 
 /** Layer 2: the per-file inventory must reconcile with the chunk rows it indexes. */
-export function inspectAccounting(dbPath: string): AccountingReport {
+export function inspectAccounting(dbPath: string, alreadySnapshot = false): AccountingReport {
 	return withReadonlyDb(dbPath, (db) => {
 		const problems: string[] = [];
 		const one = (sql: string): number => db.query<{ n: number }, []>(sql).get()?.n ?? -1;
@@ -239,7 +249,7 @@ export function inspectAccounting(dbPath: string): AccountingReport {
 			lexicalRows,
 			problems,
 		};
-	});
+	}, alreadySnapshot);
 }
 
 /** One file whose chunk record set differs between the two DBs, itemised per chunk record. */
@@ -279,7 +289,8 @@ function readMetaSafe(db: Database): Map<string, string> {
 	}
 }
 
-function perFileRecords(db: Database): Map<string, string[]> {
+function perFileRecords(db: Database): { byPath: Map<string, string[]>; hadError: boolean } {
+	let hadError = false;
 	type ChunkRow = {
 		chunk_id: string;
 		path: string;
@@ -300,6 +311,7 @@ function perFileRecords(db: Database): Map<string, string[]> {
 	} catch {
 		// Missing chunks table is a structural failure elsewhere; empty records
 		// (never an exception escaping verifyEquivalence) - F-119.
+		hadError = true;
 		rows = [];
 	}
 	const lexical = new Map<string, string>();
@@ -311,6 +323,7 @@ function perFileRecords(db: Database): Map<string, string[]> {
 			.all())
 			lexical.set(row.chunk_id, sha256Hex(JSON.stringify([row.terms, row.content])));
 	} catch {
+		hadError = true;
 		// Missing lexical table is a structural failure elsewhere; records then
 		// hash the absent lexical row as empty instead of throwing here.
 	}
@@ -326,9 +339,10 @@ function perFileRecords(db: Database): Map<string, string[]> {
 		for (const row of db.query<{ path: string }, []>("SELECT path FROM kb_files").all())
 			if (!byPath.has(row.path)) byPath.set(row.path, []);
 	} catch {
+		hadError = true;
 		// Missing kb_files is a structural failure elsewhere.
 	}
-	return byPath;
+	return { byPath, hadError };
 }
 
 function dumpFromRecords(
@@ -344,15 +358,21 @@ function dumpFromRecords(
 
 /** Canonicalised dump: sorted per-file records stamped with the builder version; hashed for filing. */
 export function canonicalDump(dbPath: string): { dump: string; hash: string } {
-	return withReadonlyDb(dbPath, (db) => dumpFromRecords(readMetaSafe(db), perFileRecords(db)));
+	return withReadonlyDb(dbPath, (db) => dumpFromRecords(readMetaSafe(db), perFileRecords(db).byPath));
 }
 
 /** Layer 4: exact per-file record-set comparison between two DBs of the same head. */
-export function compareExact(dbPathA: string, dbPathB: string): ExactReport {
+export function compareExact(
+	dbPathA: string,
+	dbPathB: string,
+	alreadySnapshot = false,
+): ExactReport {
 	return withReadonlyDb(dbPathA, (dbA) =>
 		withReadonlyDb(dbPathB, (dbB) => {
-			const a = perFileRecords(dbA);
-			const b = perFileRecords(dbB);
+			const aRec = perFileRecords(dbA);
+			const bRec = perFileRecords(dbB);
+			const a = aRec.byPath;
+			const b = bRec.byPath;
 			const dumpHashA = dumpFromRecords(readMetaSafe(dbA), a).hash;
 			const dumpHashB = dumpFromRecords(readMetaSafe(dbB), b).hash;
 			const filesOnlyInA = [...a.keys()].filter((path) => !b.has(path)).sort();
@@ -381,7 +401,13 @@ export function compareExact(dbPathA: string, dbPathB: string): ExactReport {
 			}
 			differingFiles.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
 			return {
-				ok: filesOnlyInA.length === 0 && filesOnlyInB.length === 0 && differingFiles.length === 0,
+				// F-123: a side that read zero rows due to a caught error never certifies ok.
+				ok:
+					!aRec.hadError &&
+					!bRec.hadError &&
+					filesOnlyInA.length === 0 &&
+					filesOnlyInB.length === 0 &&
+					differingFiles.length === 0,
 				filesCompared: new Set([...a.keys(), ...b.keys()]).size,
 				filesOnlyInA,
 				filesOnlyInB,
@@ -389,7 +415,8 @@ export function compareExact(dbPathA: string, dbPathB: string): ExactReport {
 				dumpHashA,
 				dumpHashB,
 			};
-		}),
+		}, alreadySnapshot),
+		alreadySnapshot,
 	);
 }
 
@@ -416,15 +443,20 @@ async function runProbes(
 	embed: Pick<EmbedClient, "embedBatch">,
 	probes: KbProbe[],
 ): Promise<ProbeComparison[]> {
+	if (probes.length === 0) throw new Error("probe set is empty: refusing to certify equivalence with no semantic layer");
 	const out: ProbeComparison[] = [];
 	// Snapshot via O_NOFOLLOW fds so a swap after assertSafeSqliteDbFile
 	// cannot redirect queryUnifiedIndex's path-based SQLite opens (F-108).
-	assertSafeSqliteDbFile(dbPathA);
-	assertSafeSqliteDbFile(dbPathB);
-	const snapA = snapshotSafeRegularFile(dbPathA);
-	let snapB: string | undefined;
+	// F-124 assumption: this by-path protection depends entirely on
+	// snapshotSafeRegularFile's mkdtemp dir being private (0700, created by
+	// mkdtempSync) and the snapshot file being O_EXCL-created inside it; a
+	// same-uid attacker in that dir is outside the threat model, and the
+	// per-probe re-assert below races the same swap it guards (snapshots
+	// are never re-snapshotted).
+	// F-130: callers pass the once-made snapshots; do not re-snapshot here.
+	const snapA = dbPathA;
+	const snapB = dbPathB;
 	try {
-		snapB = snapshotSafeRegularFile(dbPathB);
 		for (const probe of probes) {
 			const embedded = await embed.embedBatch([probe.queryText]);
 			const vector = embedded.vectors[0];
@@ -451,8 +483,7 @@ async function runProbes(
 		}
 		return out;
 	} finally {
-		removeSafeSnapshot(snapA);
-		if (snapB !== undefined) removeSafeSnapshot(snapB);
+		// Caller owns snapA/snapB (F-130) and removes them.
 	}
 }
 
@@ -688,12 +719,26 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 	} catch {
 		// Surfaces via the structural layer below.
 	}
-	if (shaA !== null && shaA === shaB)
+	// F-122: bound into hardOk below as well as throwing here, so relaxing
+	// the throw later cannot certify a byte copy as an independent build.
+	const byteIdentical = shaA !== null && shaA === shaB;
+	if (byteIdentical)
 		throw new Error(
 			"dbA and dbB are byte-identical (independent full-build DB required; a copy of the bundle is not a full build)",
 		);
-	const structuralA = inspectStructure(opts.dbA);
-	const structuralB = inspectStructure(opts.dbB);
+	// F-130: snapshot each DB once for the whole verify run and reuse it
+	// across structural/accounting/exact/probe layers.
+	const snapA = snapshotSafeRegularFile(opts.dbA);
+	let snapB: string;
+	try {
+		snapB = snapshotSafeRegularFile(opts.dbB);
+	} catch (error) {
+		removeSafeSnapshot(snapA);
+		throw error;
+	}
+	try {
+	const structuralA = inspectStructure(snapA, true);
+	const structuralB = inspectStructure(snapB, true);
 	// F-119: a regular SQLite DB missing chunks/kb_files/lexical/meta tables
 	// must yield a MISMATCH report, not an escaped exception from the
 	// accounting/exact/probe layers. Unsafe-file refusals still throw.
@@ -717,18 +762,19 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 		if (REQUIRED_TABLES.some((t) => !structural.tables.includes(t)))
 			return failedAccounting(structural);
 		try {
-			return inspectAccounting(path);
+			return inspectAccounting(path, true);
 		} catch (error) {
 			if (isUnsafeOpenError(error)) throw error;
 			return failedAccounting(structural, error);
 		}
 	};
-	const accountingA = safeAccounting(opts.dbA, structuralA);
-	const accountingB = safeAccounting(opts.dbB, structuralB);
+	const accountingA = safeAccounting(snapA, structuralA);
+	const accountingB = safeAccounting(snapB, structuralB);
 	const missingCore =
 		REQUIRED_TABLES.some((t) => !structuralA.tables.includes(t)) ||
 		REQUIRED_TABLES.some((t) => !structuralB.tables.includes(t));
-	let probesFailed = missingCore;
+	// F-121: an explicit empty probe array certifies nothing.
+	let probesFailed = missingCore || (opts.probes !== undefined && opts.probes.length === 0);
 	const failedExact = (): ExactReport => ({
 		ok: false,
 		filesCompared: 0,
@@ -743,7 +789,7 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 		exact = failedExact();
 	} else {
 		try {
-			exact = compareExact(opts.dbA, opts.dbB);
+			exact = compareExact(snapA, snapB, true);
 		} catch (error) {
 			if (isUnsafeOpenError(error)) throw error;
 			probesFailed = true;
@@ -754,8 +800,8 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 	if (!missingCore) {
 		try {
 			probes = await runProbes(
-				opts.dbA,
-				opts.dbB,
+				snapA,
+				snapB,
 				opts.embed,
 				opts.probes ?? loadProbeSet().probes,
 			);
@@ -814,6 +860,7 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 		structuralB.baseSha !== null &&
 		structuralB.baseSha === structuralB.headSha;
 	const hardOk =
+		!byteIdentical &&
 		!probesFailed &&
 		fullBuildB &&
 		structuralA.ok &&
@@ -836,6 +883,7 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 	// it is false whenever versions differ. VERSION_CHANGE is only honest
 	// when every non-version hard layer passes; otherwise MISMATCH.
 	const hardCoreOk =
+		!byteIdentical &&
 		!probesFailed &&
 		fullBuildB &&
 		structuralA.ok &&
@@ -858,4 +906,8 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 		minProbeOverlap,
 		chain,
 	};
+	} finally {
+		removeSafeSnapshot(snapA);
+		removeSafeSnapshot(snapB);
+	}
 }

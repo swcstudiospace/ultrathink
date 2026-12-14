@@ -366,7 +366,8 @@ describe("kb drift", () => {
 		const corruptDrift = await checkGenerationDrift(dir, { now: () => NOW });
 		expect(corruptDrift.ok).toBe(false);
 		expect(corruptDrift.signals.length).toBeGreaterThan(0);
-		expect(() => currentBundlePath(dir)).toThrow();
+		expect(currentBundlePath(dir)).toBeNull();
+		expect(buildStatusView(dir, {})).toBeNull();
 		expect(() => readGenerationManifest(dir, 1)).toThrow();
 		tamper((pointer) => {
 			const gens = pointer.generations as Record<string, unknown>[];
