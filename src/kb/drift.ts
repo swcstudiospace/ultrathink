@@ -149,7 +149,7 @@ export interface DriftSignal {
 }
 
 /** Filed probe results: generation → probe id → ranked paths, beside the pointer. */
-export type FiledProbeResults = Record<
+type FiledProbeResults = Record<
 	string,
 	Record<string, { top1: string | null; ranked: string[] }>
 >;
@@ -159,7 +159,7 @@ function probeResultsPath(dir: string): string {
 }
 
 /** Reads the filed probe results, or an empty record when none were filed yet. */
-export function readFiledProbeResults(dir: string): FiledProbeResults {
+function readFiledProbeResults(dir: string): FiledProbeResults {
 	return readJsonFile<FiledProbeResults>(probeResultsPath(dir)) ?? {};
 }
 
@@ -338,7 +338,7 @@ export interface ReconciliationConfig {
 	maxDaysSince: number;
 }
 
-export const DEFAULT_RECONCILIATION_CONFIG: ReconciliationConfig = {
+const DEFAULT_RECONCILIATION_CONFIG: ReconciliationConfig = {
 	maxMergesSince: 50,
 	maxDaysSince: 30,
 };

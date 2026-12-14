@@ -339,7 +339,7 @@ export class WrongBaseError extends Error {
 }
 
 /** A live process holds the generations lock. */
-export class GenerationLockError extends Error {
+class GenerationLockError extends Error {
 	readonly lockPath: string;
 	readonly holderPid: number | null;
 	constructor(lockPath: string, holderPid: number | null) {

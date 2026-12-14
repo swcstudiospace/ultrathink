@@ -31,7 +31,7 @@ export interface StatusViewOptions {
 	now?: Date;
 }
 
-export interface GenerationSummary {
+interface GenerationSummary {
 	generation: number;
 	headSha: string;
 	bundleFile: string;
@@ -135,7 +135,7 @@ export function buildStatusView(
 }
 
 /** Renders the status view as Markdown. */
-export function renderStatusMarkdown(view: StatusView): string {
+function renderStatusMarkdown(view: StatusView): string {
 	const lines: string[] = [
 		`# KB generations - ${view.repo}`,
 		"",

@@ -203,7 +203,7 @@ export function inspectAccounting(dbPath: string): AccountingReport {
 }
 
 /** One file whose chunk record set differs between the two DBs, itemised per chunk record. */
-export interface FileDelta {
+interface FileDelta {
 	path: string;
 	onlyInA: string[];
 	onlyInB: string[];
@@ -384,7 +384,7 @@ export function checkPointerChain(dir: string): ChainReport {
 }
 
 /** The four-layer verdict. `VERSION_CHANGE` outranks record differences: different builders, not drift. */
-export type EquivalenceVerdict = "EQUIVALENT" | "MISMATCH" | "VERSION_CHANGE";
+type EquivalenceVerdict = "EQUIVALENT" | "MISMATCH" | "VERSION_CHANGE";
 
 /** Full harness report over one pair of DBs. */
 export interface HarnessReport {
