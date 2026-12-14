@@ -70,7 +70,7 @@ export interface BootPipelineResult {
 	manifest: BootManifest;
 	summary: string;
 	/** Spawn outcome surfaced on the result (F-20); check this, not just resolution. */
-	spawnStatus: "ok" | "degraded" | "skipped";
+	spawnStatus: "ok" | "skipped";
 	spawnOutput?: string;
 	/** Additive artefact fragment: merge into an existing artefact object. */
 	artefact: { bootManifest: BootManifest };
@@ -238,13 +238,22 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	): void => stageFailureOrdered(tool, stage, detail, stageList, mode, toolOrderOf);
 	const legConfig = config.legs[input.leg];
 	if (!legConfig.enabled)
-		throw new BootStageError("resolve-config", `leg ${input.leg} is disabled in boot config`);
+		throw new BootStageError(
+			"resolve-config",
+			`leg ${input.leg} is disabled in boot config`,
+			[...stages],
+		);
 	if (legConfig.transport === "off")
-		throw new BootStageError("resolve-config", `leg ${input.leg} transport is off in boot config`);
+		throw new BootStageError(
+			"resolve-config",
+			`leg ${input.leg} transport is off in boot config`,
+			[...stages],
+		);
 	if (legConfig.transport === "snapshot")
 		throw new BootStageError(
 			"resolve-config",
 			`leg ${input.leg} transport snapshot is unsupported for a leg (fail-closed)`,
+			[...stages],
 		);
 
 	// F-28: non-swarm tool promptVariants name the only supported implementation per tool; fail closed otherwise.
@@ -262,6 +271,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			throw new BootStageError(
 				"resolve-config",
 				`tool ${toolName} promptVariant ${sanitizeDetail(t.promptVariant)} is unsupported (expected ${expected}; fail-closed)`,
+				[...stages],
 			);
 	}
 	// F-28: prompt sections are tagged with their tool's configured order and sorted before joining.
@@ -383,6 +393,8 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				stageFailure(kbTool, "kb", `kb.mode=index-unavailable: ${reason}`, stages, kb.mode);
 			}
 		} catch (error) {
+			// stageFailure above already threw (abort policy); do not re-wrap it.
+			if (error instanceof BootStageError) throw error;
 			const reason = error instanceof Error ? error.message : String(error);
 			kb = { mode: "index-unavailable", extractBytes: 0, sources: [] };
 			stageFailure(kbTool, "kb", `kb.mode=index-unavailable: ${reason}`, stages, kb.mode);
@@ -566,7 +578,6 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				stages,
 				legConfig.spawnChannel,
 			);
-			spawnStatus = "degraded";
 		}
 	} else {
 		stages.push({

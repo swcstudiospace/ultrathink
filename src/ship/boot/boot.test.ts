@@ -563,6 +563,80 @@ describe("offline assembly proof: all three legs", () => {
 		expect(detail.endsWith("x")).toBe(true);
 		expect(detail).not.toMatch(/&(?!amp;|lt;|gt;)/);
 	});
+	test("kb abort is not double-wrapped; resolve-config aborts carry stages; spawnStatus has no degraded value", async () => {
+		const base = {
+			leg: "muse" as const,
+			repo: "acme/widgets",
+			prNumber: 1,
+			headSha: "x",
+			changedFiles: [] as string[],
+			diff: "",
+			now: NOW,
+			kbPack: kbPackOk as never,
+			spawn: async () => "ok",
+		};
+		const stageNames = (e: unknown) =>
+			(e as { stages?: { name: string }[] }).stages?.map((s) => s.name);
+		// KB abort via the no-pack path: stageFailure throws inside the try;
+		// the catch must rethrow it verbatim, not wrap/sanitize it again.
+		const kbAbortCfg = fixtureConfig();
+		(kbAbortCfg.tools as Record<string, Record<string, unknown>>).kb!.failure = "abort";
+		let kbErr: unknown;
+		try {
+			await runBootPipeline({ ...base, config: kbAbortCfg, kbPack: kbPackMissing as never });
+		} catch (e) {
+			kbErr = e;
+		}
+		const kbMsg = (kbErr as Error).message;
+		expect(kbMsg.split("boot stage kb aborted:").length - 1).toBe(1);
+		expect(kbMsg.split("kb.mode=index-unavailable:").length - 1).toBe(1);
+		expect(stageNames(kbErr)).toContain("resolve-config");
+		// A thrown kbPack error is sanitized exactly once (no double-escaping).
+		let thrownErr: unknown;
+		try {
+			await runBootPipeline({
+				...base,
+				config: kbAbortCfg,
+				kbPack: (async () => {
+					throw new Error("a & <b>");
+				}) as never,
+			});
+		} catch (e) {
+			thrownErr = e;
+		}
+		expect((thrownErr as Error).message).toContain("a &amp; &lt;b&gt;");
+		expect((thrownErr as Error).message).not.toContain("&amp;amp;");
+		expect((thrownErr as Error).message).not.toContain("&amp;lt;");
+		// Resolve-config aborts raised after the resolve-config stage is
+		// recorded carry that stage record on the error.
+		for (const mutate of [
+			(cfg: Record<string, unknown>) => {
+				(cfg.legs as Record<string, Record<string, unknown>>).muse!.enabled = false;
+			},
+			(cfg: Record<string, unknown>) => {
+				(cfg.legs as Record<string, Record<string, unknown>>).muse!.transport = "off";
+			},
+			(cfg: Record<string, unknown>) => {
+				(cfg.legs as Record<string, Record<string, unknown>>).muse!.transport = "snapshot";
+			},
+			(cfg: Record<string, unknown>) => {
+				(cfg.tools as Record<string, Record<string, unknown>>).uplift!.promptVariant = "bogus-v1";
+			},
+		]) {
+			const cfg = fixtureConfig();
+			mutate(cfg);
+			let caught: unknown;
+			try {
+				await runBootPipeline({ ...base, config: cfg });
+			} catch (e) {
+				caught = e;
+			}
+			expect(stageNames(caught)).toEqual(["resolve-config"]);
+		}
+		// Spawn failures abort (never resolve "degraded"); no seam resolves "skipped".
+		const noSpawn = await runBootPipeline({ ...base, config: fixtureConfig(), spawn: undefined });
+		expect(noSpawn.spawnStatus).toBe("skipped");
+	});
 	test("attachBootManifest is additive", () => {
 		const merged = attachBootManifest(
 			{ existing: 1 },
