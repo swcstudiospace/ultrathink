@@ -45,15 +45,6 @@ export interface TrexLoopConfig {
 	maxFixerRounds: number;
 	sandbox: TrexSandboxConfig;
 	repos: Readonly<Record<string, TrexRepoCheck>>;
-	/**
-	 * Optional operator-configured substrings marking a missing
-	 * dependency/service in the sandbox (ENV_GAP, never scored).
-	 * Explicit operator config only: when absent/empty, PR-controlled
-	 * output text never suppresses scoring (loop.ts classify). A
-	 * missing interpreter inside bubblewrap (exit 127) is an ENV_GAP
-	 * regardless of these patterns.
-	 */
-	envGapPatterns?: readonly string[];
 }
 
 export class TrexLoopConfigError extends Error {
@@ -127,21 +118,15 @@ function positiveNumber(v: unknown, at: string): number {
 export function resolveTrexLoopConfig(raw: unknown): TrexLoopConfig {
 	if (!isRecord(raw))
 		throw new TrexLoopConfigError("(root)", "trex loop config must be a JSON object");
-	// `envGapPatterns` is optional operator config (absent ⇒ [] for
-	// legacy configs): classify() applies it to failed runs only, so
-	// PR output mentioning a pattern on an otherwise clean run stays
-	// clean, and with no patterns configured nothing is suppressed.
+	// Legacy `envGapPatterns` is accepted for compatibility but ignored:
+	// PR-controlled output text must never suppress scoring. Validate its
+	// shape when present, then drop it before the exact-key check.
 	const rootKeys: Record<string, unknown> = { ...raw };
-	let envGapPatterns: readonly string[] = [];
 	if ("envGapPatterns" in rootKeys) {
-		envGapPatterns = stringList(rootKeys.envGapPatterns, "envGapPatterns", true);
+		stringList(rootKeys.envGapPatterns, "envGapPatterns", true);
 		delete rootKeys.envGapPatterns;
 	}
-	exactKeys(
-		rootKeys,
-		["configVersion", "mode", "maxFixerRounds", "sandbox", "repos"],
-		"(root)",
-	);
+	exactKeys(rootKeys, ["configVersion", "mode", "maxFixerRounds", "sandbox", "repos"], "(root)");
 	if (typeof raw.configVersion !== "string" || raw.configVersion.trim() === "") {
 		throw new TrexLoopConfigError("configVersion", "must be a non-empty string");
 	}
@@ -217,7 +202,6 @@ export function resolveTrexLoopConfig(raw: unknown): TrexLoopConfig {
 		maxFixerRounds: raw.maxFixerRounds,
 		sandbox,
 		repos,
-		envGapPatterns,
 	};
 }
 

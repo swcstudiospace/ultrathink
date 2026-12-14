@@ -849,11 +849,12 @@ export async function createCiSuitesSession(
 		if (seams.trexLoop) {
 			// `trex` is always initialised above (shadow block default);
 			// snapshot it explicitly so status/detail can never be lost.
-			const trexBeforeLoop: CiSuitesVerdictInfo["trex"] =
-				(trex as CiSuitesVerdictInfo["trex"] | undefined) ?? {
-					status: "skipped",
-					detail: "no plan",
-				};
+			const trexBeforeLoop: CiSuitesVerdictInfo["trex"] = (trex as
+				| CiSuitesVerdictInfo["trex"]
+				| undefined) ?? {
+				status: "skipped",
+				detail: "no plan",
+			};
 			try {
 				const loopArtefact = await seams.trexLoop({ round: input.round });
 				if (loopArtefact) {

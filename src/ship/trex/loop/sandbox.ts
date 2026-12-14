@@ -94,20 +94,28 @@ function readRssKb(pid: number): number | undefined {
 }
 
 /** Host-side descendants of rootPid, enumerated only along the descendant
- * tree via /proc/<pid>/task/*/children (no full-/proc scan). Per-pid
- * errors are skipped individually (a process exiting mid-enumeration
- * must not abort it). */
-export function descendantPids(rootPid: number): number[] {
+ * tree via each task's children file under /proc (no full-/proc scan).
+ * Per-pid errors are skipped individually (a process exiting
+ * mid-enumeration must not abort it). */
+function descendantPids(rootPid: number): number[] {
 	const out: number[] = [];
 	const seen = new Set<number>([rootPid]);
 	const queue: number[] = [rootPid];
 	while (queue.length > 0) {
 		const pid = queue.shift() as number;
 		let tids: string[] = [];
-		try { tids = readdirSync(`/proc/${pid}/task`); } catch { continue; }
+		try {
+			tids = readdirSync(`/proc/${pid}/task`);
+		} catch {
+			continue;
+		}
 		for (const tid of tids) {
 			let text = "";
-			try { text = readFileSync(`/proc/${pid}/task/${tid}/children`, "utf8"); } catch { continue; }
+			try {
+				text = readFileSync(`/proc/${pid}/task/${tid}/children`, "utf8");
+			} catch {
+				continue;
+			}
 			for (const token of text.split(/\s+/)) {
 				const childPid = Number(token);
 				if (!Number.isInteger(childPid) || childPid <= 0 || seen.has(childPid)) continue;
@@ -121,7 +129,7 @@ export function descendantPids(rootPid: number): number[] {
 }
 
 /** In-sandbox scratch path backed by a dedicated empty host directory. */
-export const TREX_SANDBOX_TMP = "/tmp/scratch";
+const TREX_SANDBOX_TMP = "/tmp/scratch";
 
 /** Bubblewrap argv containing PR code (mirrors services/review-app/sandbox.ts):
  * no network, pid/ipc/uts/user namespaces, cleared env, host fs invisible
@@ -138,24 +146,55 @@ export function buildTrexSandboxArgs(
 	const bunDir = opts.bunDir ?? dirname(process.execPath);
 	const tmpDirPath = opts.tmpDirPath ?? "/tmp/trex-scratch";
 	const args = [
-		"--die-with-parent", "--unshare-net", "--unshare-pid", "--unshare-ipc",
-		"--unshare-uts", "--unshare-user-try", "--disable-userns",
-		"--hostname", "ultrathink-trextend",
+		"--die-with-parent",
+		"--unshare-net",
+		"--unshare-pid",
+		"--unshare-ipc",
+		"--unshare-uts",
+		"--unshare-user-try",
+		"--disable-userns",
+		"--hostname",
+		"ultrathink-trextend",
 		"--clearenv",
-		"--setenv", "HOME", "/tmp/home",
-		"--setenv", "PATH", `${bunDir}:/usr/bin:/bin`,
-		"--proc", "/proc", "--dev", "/dev",
-		"--tmpfs", "/tmp",
-		"--dir", TREX_SANDBOX_TMP,
-		"--bind", tmpDirPath, TREX_SANDBOX_TMP,
-		"--dir", "/tmp/home",
-		"--ro-bind", "/usr", "/usr",
-		"--symlink", "usr/bin", "/bin",
-		"--symlink", "usr/lib", "/lib",
-		"--symlink", "usr/lib64", "/lib64",
-		"--ro-bind-try", bunDir, bunDir,
-		"--bind", opts.cwd, "/work",
-		"--chdir", "/work",
+		"--setenv",
+		"HOME",
+		"/tmp/home",
+		"--setenv",
+		"PATH",
+		`${bunDir}:/usr/bin:/bin`,
+		"--proc",
+		"/proc",
+		"--dev",
+		"/dev",
+		"--tmpfs",
+		"/tmp",
+		"--dir",
+		TREX_SANDBOX_TMP,
+		"--bind",
+		tmpDirPath,
+		TREX_SANDBOX_TMP,
+		"--dir",
+		"/tmp/home",
+		"--ro-bind",
+		"/usr",
+		"/usr",
+		"--symlink",
+		"usr/bin",
+		"/bin",
+		"--symlink",
+		"usr/lib",
+		"/lib",
+		"--symlink",
+		"usr/lib64",
+		"/lib64",
+		"--ro-bind-try",
+		bunDir,
+		bunDir,
+		"--bind",
+		opts.cwd,
+		"/work",
+		"--chdir",
+		"/work",
 	];
 	for (const [name, value] of Object.entries(opts.env)) {
 		if (name === "PATH" || name === "HOME") continue;
@@ -197,14 +236,23 @@ export function createSandboxRunner(
 		// when the run settles so sandbox writes cannot persist on the host.
 		const scratchDir = mkdtempSync(join(tmpdir(), "trex-scratch-"));
 		const removeScratch = (): void => {
-			try { rmSync(scratchDir, { recursive: true, force: true }); } catch {}
+			try {
+				rmSync(scratchDir, { recursive: true, force: true });
+			} catch {
+				// Best-effort scratch cleanup; a leftover tmp dir is harmless.
+			}
 		};
 		return await new Promise<SandboxedRunResult>((resolve, reject) => {
 			let child: ReturnType<typeof spawn>;
 			try {
 				child = spawn(
 					"bwrap",
-					buildTrexSandboxArgs(command, { cwd: options.cwd, env, bunDir: dirname(process.execPath), tmpDirPath: scratchDir }),
+					buildTrexSandboxArgs(command, {
+						cwd: options.cwd,
+						env,
+						bunDir: dirname(process.execPath),
+						tmpDirPath: scratchDir,
+					}),
 					{ cwd: options.cwd, env: {}, stdio: ["ignore", "pipe", "pipe"], detached: true },
 				);
 			} catch (error) {
@@ -235,11 +283,23 @@ export function createSandboxRunner(
 				// reparented to the ns init and dies with the namespace too.
 				if (child.pid !== undefined) {
 					for (const pid of descendantPids(child.pid).reverse()) {
-						try { process.kill(pid, "SIGKILL"); } catch {}
+						try {
+							process.kill(pid, "SIGKILL");
+						} catch {
+							// Already exited between enumeration and kill.
+						}
 					}
-					try { process.kill(-child.pid, "SIGKILL"); } catch {}
+					try {
+						process.kill(-child.pid, "SIGKILL");
+					} catch {
+						// Process group already gone.
+					}
 				}
-				try { child.kill("SIGKILL"); } catch {}
+				try {
+					child.kill("SIGKILL");
+				} catch {
+					// Child already settled.
+				}
 				child.stdout?.destroy();
 				child.stderr?.destroy();
 				// Hard bound: settle even if a pipe-holding grandchild
@@ -280,7 +340,10 @@ export function createSandboxRunner(
 				let seen = false;
 				for (const pid of [child.pid, ...descendantPids(child.pid)]) {
 					const rssKb = readRssKb(pid);
-					if (rssKb !== undefined) { seen = true; totalKb += rssKb; }
+					if (rssKb !== undefined) {
+						seen = true;
+						totalKb += rssKb;
+					}
 				}
 				if (!seen) return;
 				memoryEnforced = true;
@@ -314,12 +377,13 @@ export function createSandboxRunner(
 					removeScratch();
 					clearTimeout(timer);
 					clearInterval(poll);
-					reject(new SandboxRefusal("bubblewrap unavailable; refusing unsandboxed run (fail-closed)"));
+					reject(
+						new SandboxRefusal("bubblewrap unavailable; refusing unsandboxed run (fail-closed)"),
+					);
 					return;
 				}
 				spawnFailed = true;
-				if (stderr.length < cap)
-					stderr = (stderr + `${error.name}: ${error.message}`).slice(0, cap);
+				if (stderr.length < cap) stderr = `${stderr}${error.name}: ${error.message}`.slice(0, cap);
 				finish(null);
 			});
 			child.on("close", (code, signal) => finish(code, signal));

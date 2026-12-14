@@ -60,7 +60,10 @@ describe("trex loop config (fail-closed, boot-config discipline)", () => {
 	});
 
 	test("F60: envGapPatterns legacy key is accepted but ignored and not exposed", () => {
-		const config = resolveTrexLoopConfig({ ...(fixture as object), envGapPatterns: ["cannot find module"] });
+		const config = resolveTrexLoopConfig({
+			...(fixture as object),
+			envGapPatterns: ["cannot find module"],
+		});
 		expect((config as unknown as Record<string, unknown>).envGapPatterns).toBeUndefined();
 	});
 

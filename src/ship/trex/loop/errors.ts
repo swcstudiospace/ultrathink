@@ -98,9 +98,3 @@ export function missingArtifactError(artifact: string, command: readonly string[
 		occurrences: 1,
 	};
 }
-
-/** True when the output marks a missing dependency/service in the sandbox (an environment gap, never an error). */
-export function matchesEnvGap(output: string, patterns: readonly string[]): boolean {
-	const haystack = output.toLowerCase();
-	return patterns.some((pattern) => haystack.includes(pattern.toLowerCase()));
-}

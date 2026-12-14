@@ -6,13 +6,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TrexSandboxConfig } from "./config.ts";
 import { spawnSync } from "node:child_process";
-import { buildSandboxEnv, buildTrexSandboxArgs, createSandboxRunner, SandboxRefusal } from "./sandbox.ts";
+import {
+	buildSandboxEnv,
+	buildTrexSandboxArgs,
+	createSandboxRunner,
+	SandboxRefusal,
+} from "./sandbox.ts";
 
 const HAS_BWRAP = spawnSync("bwrap", ["--version"], { encoding: "utf8" }).status === 0;
 
 describe("trex sandbox bubblewrap containment", () => {
 	test("args unshare net/pid, clear env, pin HOME, hide host fs outside binds", () => {
-		const args = buildTrexSandboxArgs(["bun", "test"], { cwd: "/srv/checkout", env: { PATH: "/host", SECRET: "x" } });
+		const args = buildTrexSandboxArgs(["bun", "test"], {
+			cwd: "/srv/checkout",
+			env: { PATH: "/host", SECRET: "x" },
+		});
 		expect(args).toContain("--unshare-net");
 		expect(args).toContain("--unshare-pid");
 		expect(args).toContain("--die-with-parent");
@@ -21,7 +29,11 @@ describe("trex sandbox bubblewrap containment", () => {
 		expect(args.join(" ")).not.toContain("/home/");
 		expect(args).toContain("/tmp/scratch");
 		expect(args.join(" ")).not.toContain("--bind /tmp /tmp");
-		const dedicated = buildTrexSandboxArgs(["bun", "test"], { cwd: "/srv/checkout", env: { TMPDIR: "/host-tmp" }, tmpDirPath: "/host/scratch-1" });
+		const dedicated = buildTrexSandboxArgs(["bun", "test"], {
+			cwd: "/srv/checkout",
+			env: { TMPDIR: "/host-tmp" },
+			tmpDirPath: "/host/scratch-1",
+		});
 		const bindAt = dedicated.indexOf("/host/scratch-1");
 		expect(bindAt).toBeGreaterThan(-1);
 		expect(dedicated[bindAt + 1]).toBe("/tmp/scratch");
@@ -44,7 +56,8 @@ function hostWorkDir(): { hostDir: string; insideDir: string } {
 	return { hostDir, insideDir: join("/work", hostDir.slice(process.cwd().length + 1)) };
 }
 afterEach(() => {
-	while (createdDirs.length > 0) rmSync(createdDirs.pop() as string, { recursive: true, force: true });
+	while (createdDirs.length > 0)
+		rmSync(createdDirs.pop() as string, { recursive: true, force: true });
 });
 function scriptFile(code: string): string {
 	const { hostDir, insideDir } = hostWorkDir();
@@ -94,8 +107,12 @@ describe("trex sandbox runner (real child processes)", () => {
 
 	test("F31: path-form executable is refused before spawn", async () => {
 		const runner = createSandboxRunner(baseConfig, pathEnv);
-		await expect(runner(["./bun", "-v"], { cwd: process.cwd() })).rejects.toBeInstanceOf(SandboxRefusal);
-		await expect(runner(["/tmp/evil/bun", "-v"], { cwd: process.cwd() })).rejects.toBeInstanceOf(SandboxRefusal);
+		await expect(runner(["./bun", "-v"], { cwd: process.cwd() })).rejects.toBeInstanceOf(
+			SandboxRefusal,
+		);
+		await expect(runner(["/tmp/evil/bun", "-v"], { cwd: process.cwd() })).rejects.toBeInstanceOf(
+			SandboxRefusal,
+		);
 	});
 
 	test("inline-code interpreter flags are refused (allowlist is not a boundary)", async () => {
@@ -131,10 +148,9 @@ describe("trex sandbox runner (real child processes)", () => {
 	test("the output cap discards excess incrementally and flags outputExceeded", async () => {
 		if (!HAS_BWRAP) return;
 		const runner = createSandboxRunner({ ...baseConfig, maxOutputBytes: 1_024 }, pathEnv);
-		const result = await runner(
-			["bun", scriptFile('process.stdout.write("x".repeat(200_000))')],
-			{ cwd: process.cwd() },
-		);
+		const result = await runner(["bun", scriptFile('process.stdout.write("x".repeat(200_000))')], {
+			cwd: process.cwd(),
+		});
 		expect(result.outputExceeded).toBe(true);
 		expect(result.stdout.length).toBeLessThanOrEqual(1_024);
 	});
@@ -143,11 +159,22 @@ describe("trex sandbox runner (real child processes)", () => {
 		const scratch = () => readdirSync(tmpdir()).filter((n) => n.startsWith("trex-scratch-")).length;
 		const before = scratch();
 		const bad = createSandboxRunner(baseConfig, pathEnv);
-		try { const r = await bad(["bun", "-v"], { cwd: "/nonexistent-trex-cwd-xyz" }); expect(r.spawnFailed).toBe(true); } catch { /* SandboxRefusal/rejection also settles */ }
+		try {
+			const r = await bad(["bun", "-v"], { cwd: "/nonexistent-trex-cwd-xyz" });
+			expect(r.spawnFailed).toBe(true);
+		} catch {
+			/* SandboxRefusal/rejection also settles */
+		}
 		expect(scratch()).toBe(before);
 		if (!HAS_BWRAP) return;
 		const runner = createSandboxRunner({ ...baseConfig, maxOutputBytes: 1_024 }, pathEnv);
-		const result = await runner(["bun", scriptFile('process.stdout.write("x".repeat(900)); process.stderr.write("y".repeat(900));')], { cwd: process.cwd() });
+		const result = await runner(
+			[
+				"bun",
+				scriptFile('process.stdout.write("x".repeat(900)); process.stderr.write("y".repeat(900));'),
+			],
+			{ cwd: process.cwd() },
+		);
 		expect(result.exitCode).toBe(0);
 		expect(result.outputExceeded).toBeFalsy();
 		expect(result.stdout.length).toBe(900);
@@ -157,7 +184,9 @@ describe("trex sandbox runner (real child processes)", () => {
 	test("a self-SIGKILL run records the signal (never an env gap)", async () => {
 		if (!HAS_BWRAP) return;
 		const runner = createSandboxRunner(baseConfig, pathEnv);
-		const result = await runner(["bun", scriptFile('process.kill(process.pid, "SIGKILL")')], { cwd: process.cwd() });
+		const result = await runner(["bun", scriptFile('process.kill(process.pid, "SIGKILL")')], {
+			cwd: process.cwd(),
+		});
 		expect(result.exitCode).toBeNull();
 		expect(result.signal).toBe("SIGKILL");
 	});

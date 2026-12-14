@@ -37,10 +37,8 @@ export interface TrexTrace {
 /** Supplies the offending codeblock for an error's file; injected so the loop stays IO-free. */
 export type CodeblockProvider = (error: TrexError) => string | Promise<string>;
 
-export function escapeFence(value: string): string {
-	return value
-		.replace(/```/g, "``'")
-		.replace(/<\s*\/\s*trex_fix\s*>/gi, "<\\/trex_fix>");
+function escapeFence(value: string): string {
+	return value.replace(/```/g, "``'").replace(/<\s*\/\s*trex_fix\s*>/gi, "<\\/trex_fix>");
 }
 
 export function escapeInlineCode(value: string): string {

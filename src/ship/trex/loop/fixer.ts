@@ -13,7 +13,7 @@
  * excerpt) and PR codeblocks are PR-controlled natural-language text.
  * Fencing does not stop a patch-capable session from following
  * instructions embedded in that text, so the prompt deliberately
- * carries NONE of it verbatim — only stable error IDs, the
+ * carries NONE of it verbatim - only stable error IDs, the
  * config-trusted command/exit code, and a charset-validated file
  * path. The fixer reproduces the failure itself by running the
  * command in the repo. Any changed-files list the fixer reports is
@@ -48,7 +48,7 @@ export type TrexFixer = (input: FixerSessionInput) => Promise<FixerResult>;
 
 /** A file path safe to name in a prompt: no whitespace, quotes, backticks, or angle brackets. */
 function safeFile(file: string | undefined): string | undefined {
-	return file !== undefined && /^[A-Za-z0-9._\/-]+$/.test(file) ? file : undefined;
+	return file !== undefined && /^[A-Za-z0-9._/-]+$/.test(file) ? file : undefined;
 }
 
 /** Builds the uplifted fix prompt for one fixer round. Pure. Contains no untrusted sandbox output. */

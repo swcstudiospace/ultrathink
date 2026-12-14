@@ -39,22 +39,24 @@
  * (scoring.ts). Findings inform; they do not block merges.
  */
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, readlinkSync, readdirSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	readFileSync,
+	readlinkSync,
+	readdirSync,
+	type Dirent,
+} from "node:fs";
 import { join } from "node:path";
 import { resolveRuntimeCheck, type TrexLoopConfig, type TrexRepoCheck } from "./config.ts";
 import {
 	extractErrors,
-	matchesEnvGap,
 	missingArtifactError,
 	trexErrorId,
 	normaliseSignature,
 	type TrexError,
 } from "./errors.ts";
-import {
-	SandboxRefusal,
-	type SandboxedRunResult,
-	type TrexCommandRunner,
-} from "./sandbox.ts";
+import { SandboxRefusal, type SandboxedRunResult, type TrexCommandRunner } from "./sandbox.ts";
 import { buildTrexCommentBody, type CodeblockProvider, type TrexTrace } from "./comment.ts";
 import {
 	buildFixerSessionInput,
@@ -250,7 +252,7 @@ const SNAPSHOT_META_DIRS = new Set([".git", "node_modules"]);
 function snapshotTree(root: string): Map<string, string> {
 	const out = new Map<string, string>();
 	const walk = (rel: string, metaOnly: boolean): void => {
-		let entries;
+		let entries: Dirent[];
 		try {
 			entries = readdirSync(rel ? join(root, rel) : root, { withFileTypes: true });
 		} catch {
@@ -264,7 +266,9 @@ function snapshotTree(root: string): Map<string, string> {
 			} else if (entry.isSymbolicLink()) {
 				try {
 					out.set(path, `link:${readlinkSync(join(root, path))}`);
-				} catch {}
+				} catch {
+					// Unreadable symlink: leave it out of the fingerprint.
+				}
 			} else if (entry.isFile()) {
 				try {
 					const stat = lstatSync(join(root, path));
@@ -272,9 +276,13 @@ function snapshotTree(root: string): Map<string, string> {
 						path,
 						metaOnly || stat.size > 8 * 1024 * 1024
 							? `meta:${stat.size}:${stat.mtimeMs}`
-							: createHash("sha256").update(readFileSync(join(root, path))).digest("hex"),
+							: createHash("sha256")
+									.update(readFileSync(join(root, path)))
+									.digest("hex"),
 					);
-				} catch {}
+				} catch {
+					// Unreadable file: leave it out of the fingerprint.
+				}
 			}
 		}
 	};
@@ -343,7 +351,13 @@ function classify(
 	const errors = extractErrors(output, check.command);
 	// Missing artifacts only indict an otherwise-clean run; on a
 	// failed/killed run they are a consequence, not a separate error.
-	if (result.exitCode === 0 && !result.signal && !result.timedOut && !result.memoryExceeded && !result.outputExceeded) {
+	if (
+		result.exitCode === 0 &&
+		!result.signal &&
+		!result.timedOut &&
+		!result.memoryExceeded &&
+		!result.outputExceeded
+	) {
 		for (const artifact of missing) errors.push(missingArtifactError(artifact, check.command));
 	}
 	if (result.timedOut) {
@@ -369,19 +383,6 @@ function classify(
 				check.command,
 			),
 		);
-	}
-	const envGapPatterns = input.config.envGapPatterns ?? [];
-	if (
-		envGapPatterns.length > 0 &&
-		result.exitCode !== 0 &&
-		!budgetKilled &&
-		!result.signal &&
-		matchesEnvGap(output, envGapPatterns)
-	) {
-		// Operator-configured missing-dependency patterns on a failed
-		// run: ENV_GAP (never scored). Clean runs returned above, and
-		// with no patterns configured PR output cannot suppress scoring.
-		return { kind: "env-gap", result, excerpt };
 	}
 	// A budget kill already produced its timeout/memory/output error
 	// above; killGroup()'s SIGKILL must not add a second scored signal
@@ -441,10 +442,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		const finalComment =
 			comment !== undefined
 				? {
-						body: comment.body.replace(
-							/^(Outcome: \*\*)[^*]+(\*\* · advisory)/m,
-							`$1${outcome}$2`,
-						),
+						body: comment.body.replace(/^(Outcome: \*\*)[^*]+(\*\* · advisory)/m, `$1${outcome}$2`),
 					}
 				: undefined;
 		return {
@@ -639,7 +637,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		try {
 			fixerResult = await input.fixer(fixerInput);
 		} catch (error) {
-			transition("UNRESOLVED", `fixer failed: ${error instanceof Error ? error.message : String(error)}`);
+			transition(
+				"UNRESOLVED",
+				`fixer failed: ${error instanceof Error ? error.message : String(error)}`,
+			);
 			return finish("UNRESOLVED", current.errors);
 		}
 		fixerResults.push(fixerResult);
@@ -649,7 +650,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		}
 		const testEdit = fixerResult.changedFiles?.find(isTestHarnessFile);
 		if (testEdit !== undefined) {
-			transition("UNRESOLVED", `fixer reported editing a test file (${testEdit}); refusing to trust the patched result`);
+			transition(
+				"UNRESOLVED",
+				`fixer reported editing a test file (${testEdit}); refusing to trust the patched result`,
+			);
 			return finish("UNRESOLVED", current.errors);
 		}
 		// Independent diff audit: a fixer that omits changedFiles (the
@@ -661,7 +665,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		const actualChangedFiles = changedSince(preFixerSnapshot, afterFixerSnapshot);
 		const actualTestEdit = actualChangedFiles.find(isTestHarnessFile);
 		if (actualTestEdit !== undefined) {
-			transition("UNRESOLVED", `fixer edited a test file (${actualTestEdit}, detected by diff audit); refusing to trust the patched result`);
+			transition(
+				"UNRESOLVED",
+				`fixer edited a test file (${actualTestEdit}, detected by diff audit); refusing to trust the patched result`,
+			);
 			return finish("UNRESOLVED", current.errors);
 		}
 
@@ -721,7 +728,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		}
 		if (recheck.kind === "env-gap") {
 			labels = ["environment-gap"];
-			transition("ENV_GAP", "environment gap on recheck; labelled environment-gap, prior errors remain unresolved");
+			transition(
+				"ENV_GAP",
+				"environment gap on recheck; labelled environment-gap, prior errors remain unresolved",
+			);
 			comment = {
 				body: buildTrexCommentBody({
 					repo: input.repo,
