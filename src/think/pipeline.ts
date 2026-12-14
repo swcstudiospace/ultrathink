@@ -863,10 +863,11 @@ async function fillWave(
 			const root = unwrapRetryError(error);
 			if (isAbortError(root)) throw root; // F-16: no synthetic done on abort
 			await ensureLive(opts.signal);
-			// F-15: parity with fillNode/repair — an unusable selector reply after
-			// retries delivers the highest-priority survivor instead of discarding
-			// successful branch work; only other failures degrade the node.
-			if (root instanceof FillRejectedError && branches.length > 0)
+			// F-15: parity with fillNode/repair — a selector failure after retries
+			// (unusable reply or exhausted provider failure) delivers the
+			// highest-priority survivor instead of discarding successful branch
+			// work; the node degrades only when no branch survived.
+			if (branches.length > 0)
 				applySelectorFallback(ctx, node, new SelectorFailedError(branches, failedBranches));
 			else degradeNode(ctx, node, root);
 		}

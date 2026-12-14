@@ -1199,6 +1199,44 @@ describe("runThink per-node ToT", () => {
 		}
 	});
 
+	test("F-15: a selector failure in a multi-node wave falls back per node instead of degrading it", async () => {
+		const graph = JSON.stringify({
+			goal: "g",
+			nodes: [
+				{ id: "n1", title: "A", kind: "understand", question: "q", depends_on: [] },
+				{ id: "n2", title: "B", kind: "generate", question: "q", depends_on: ["n1"] },
+				{ id: "n3", title: "C", kind: "critique", question: "q", depends_on: ["n1"] },
+				{ id: "n4", title: "D", kind: "synthesize", question: "q", depends_on: ["n2", "n3"] },
+			],
+		});
+		const result = await runThink({
+			uplift,
+			...seams,
+			minNodes: 4,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graph;
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) {
+					// n2: unusable reply; n3: provider failure on every selector attempt.
+					if (nodeId(user) === "n2") return "the second one, probably";
+					if (nodeId(user) === "n3") throw Object.assign(new Error("selector provider down"), { status: 503 });
+					return SELECTOR_REPLY;
+				}
+				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
+			},
+		});
+		const byId = new Map(result.graph.nodes.map((node) => [node.id, node]));
+		for (const id of ["n2", "n3"]) {
+			const node = byId.get(id)!;
+			// Both selector failure kinds deliver the highest-priority survivor (evidence).
+			expect(node.degraded).toBeUndefined();
+			expect(node.conclusion).toContain("evidence");
+			expect(node.totEvidence?.selectedBranch?.selectorMode).toBe("selector-fallback");
+		}
+		expect(result.degraded.fills).toEqual([]);
+		expect(byId.get("n1")?.totEvidence?.selectedBranch?.selectorMode).toBe("per-node");
+		expect(byId.get("n4")?.totEvidence?.selectedBranch?.selectorMode).toBe("per-node");
+	});
+
 	test("one branch rejecting with a provider error still fills the node from the two survivors", async () => {
 		let n1SelectorCalls = 0;
 		const result = await runThink({
