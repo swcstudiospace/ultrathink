@@ -557,6 +557,7 @@ function childLifetimeSource(
 	const planPath = JSON.stringify(join(hostDir, "plan.ts"));
 	const configPath = JSON.stringify(join(hostDir, "..", "config.ts"));
 	const progressPath = JSON.stringify(join(hostDir, "progress.ts"));
+	const stateTsPath = JSON.stringify(join(hostDir, "..", "claude", "state.ts"));
 	const maxRunMs = JSON.stringify(scenario.maxRunMs);
 	const cancelHung = JSON.stringify(scenario.cancelHung);
 	const handoffOrder = JSON.stringify(scenario.handoffOrder ?? null);
@@ -570,6 +571,7 @@ function childLifetimeSource(
 		`import type { UltrathinkConfig } from ${configPath};`,
 		`import type { OmpPlanner } from ${ompPath};`,
 		`import type { PlanResponse } from ${planPath};`,
+		`import { readSession } from ${stateTsPath};`,
 		`import type { ProgressEvent } from ${progressPath};`,
 		"import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';",
 		"import { join } from 'node:path';",
@@ -875,14 +877,15 @@ function childLifetimeSource(
 		"	check(response.modelResolution && response.modelResolution.state === 'detected', 'model resolution not detected');",
 		"	check(response.modelResolution.source === 'ctx.model', 'model resolution lost its source');",
 		"	check(response.modelResolution.label === 'omp-native:acme/sol-1 [detected]', 'unexpected resolution label');",
-		"	const expectedBranches: number = response.graph.nodes.reduce((sum: number, n: { allocatedBranches?: number }) => sum + (n.allocatedBranches ?? 5), 0);",
+		"	const recordGraphNodes = readSession(stateDir, 's1')?.graph?.nodes ?? response.view?.nodes ?? [];",
+		"\tconst expectedBranches: number = recordGraphNodes.reduce((sum: number, n: { allocatedBranches?: number }) => sum + (n.allocatedBranches ?? 5), 0);",
 		"	const depthById = new Map<string, number>();",
-		"	for (let round = 0; round < response.graph.nodes.length; round++) for (const n of response.graph.nodes) { const deps: string[] = n.dependsOn ?? []; const d = deps.length ? 1 + Math.max(...deps.map((dep: string) => depthById.get(dep) ?? 0)) : 0; if (depthById.get(n.id) !== d) depthById.set(n.id, d); }",
+		"	for (let round = 0; round < recordGraphNodes.length; round++) for (const n of recordGraphNodes) { const deps: string[] = n.dependsOn ?? []; const d = deps.length ? 1 + Math.max(...deps.map((dep: string) => depthById.get(dep) ?? 0)) : 0; if (depthById.get(n.id) !== d) depthById.set(n.id, d); }",
 		"	const waveDepths = new Set<number>();",
-		"	for (const n of response.graph.nodes) if (n.totEvidence?.selectedBranch?.selectorMode === 'wave-bundled') waveDepths.add(depthById.get(n.id) ?? 0);",
-		"	const expectedSelections: number = response.graph.nodes.filter((n: { totEvidence?: { selectedBranch?: { selectorMode?: string } | null } }) => { const m = n.totEvidence?.selectedBranch?.selectorMode; return m !== 'single-survivor-skip' && m !== 'wave-bundled'; }).length + waveDepths.size;",
+		"	for (const n of recordGraphNodes) if (n.totEvidence?.selectedBranch?.selectorMode === 'wave-bundled') waveDepths.add(depthById.get(n.id) ?? 0);",
+		"	const expectedSelections: number = recordGraphNodes.filter((n: { totEvidence?: { selectedBranch?: { selectorMode?: string } | null } }) => { const m = n.totEvidence?.selectedBranch?.selectorMode; return m !== 'single-survivor-skip' && m !== 'wave-bundled'; }).length + waveDepths.size;",
 		"	const expectedNative: number = 1 + expectedBranches + expectedSelections + 2 + 1;",
-		"	check(nativeCalls === expectedNative, 'expected ' + expectedNative + ' native completions (1 graph + ' + response.graph.nodes.length + ' node trees (' + expectedBranches + ' allocated branches + ' + expectedSelections + ' selections) + 2 uplifts + 1 clarify), saw ' + nativeCalls);",
+		"	check(nativeCalls === expectedNative, 'expected ' + expectedNative + ' native completions (1 graph + ' + recordGraphNodes.length + ' node trees (' + expectedBranches + ' allocated branches + ' + expectedSelections + ' selections) + 2 uplifts + 1 clarify), saw ' + nativeCalls);",
 		"	check(log.resolvers.length === 1, 'resolver rebound across the cutoff');",
 		"	const snapshot = log.resolvers[0]?.model;",
 		"	check(rec.calls.every((call) => call.model === snapshot), 'a native call left the captured Model snapshot');",
