@@ -20,6 +20,7 @@ import {
 	type SpecNode,
 } from "./grammar.ts";
 import { TAG_REGISTRY, isRegisteredTag, type TagContentType } from "./tag-registry.ts";
+import { UPLIFT_SYSTEM_PROMPT } from "./prompt.ts";
 
 const CORR = "corr_0abcdef12_3x7q";
 
@@ -730,5 +731,47 @@ describe("review findings F-1..F-8 (round-7 regressions)", () => {
 		const r = repairSpecOnce(wide);
 		expect(r.repairs.length).toBeLessThanOrEqual(100);
 		expect(r.result.ok).toBe(false);
+	});
+});
+
+describe("review findings F-1..F-4 (round-8 regressions)", () => {
+	test("F-1: leading comment/PI/DOCTYPE before root still gets ORIGINAL inserted", () => {
+		for (const prolog of ["<!--c-->", "<?pi x?>", "<!DOCTYPE BUILD_PROMPT>"]) {
+			const rec = toCanonicalSpecRecord(`${prolog}<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "orig text", "s1", CORR);
+			expect(rec.xml.startsWith(prolog)).toBe(true);
+			expect(rec.xml).toContain("<ORIGINAL>orig text</ORIGINAL>");
+			expect(validateSpecGrammar(rec.xml).ok).toBe(true);
+		}
+	});
+	test("F-2: prompt root list agrees with registry for DESIGN_SYSTEM_CONTINUITY (root:false)", () => {
+		expect(TAG_REGISTRY.find((e) => e.tag === "DESIGN_SYSTEM_CONTINUITY")?.root).toBe(false);
+		const section = UPLIFT_SYSTEM_PROMPT.slice(
+			UPLIFT_SYSTEM_PROMPT.indexOf("Add when relevant"),
+			UPLIFT_SYSTEM_PROMPT.indexOf("Shape hint"),
+		);
+		expect(section).not.toContain("\n- DESIGN_SYSTEM_CONTINUITY");
+		expect(section).toContain("DESIGN_SYSTEM_CONTINUITY under its surface");
+	});
+	test("F-3: namespaced duplicate/doublet repair preserves qualified names", () => {
+		const dup = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:ns="urn:x"><ns:WIDGET/><ns:WIDGET>inner</ns:WIDGET></SURF>');
+		const rd = repairSpecOnce(dup);
+		expect(rd.xml).toContain("<ns:WIDGET>inner</ns:WIDGET>");
+		expect(rd.xml).not.toContain("<WIDGET>");
+		const noPlural = `<BUILD_PROMPT xmlns:ns="urn:x" corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>o</ORIGINAL>` +
+			CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "") +
+			"<ns:AMBIGUITY>only</ns:AMBIGUITY></BUILD_PROMPT>";
+		expect(repairSpecOnce(noPlural).xml).toContain("<ns:AMBIGUITIES>only</ns:AMBIGUITIES>");
+		const selfClosingPlural = `<BUILD_PROMPT xmlns:ns="urn:x" corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>o</ORIGINAL>` +
+			CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "<ns:AMBIGUITIES/>") +
+			"<ns:AMBIGUITY>x</ns:AMBIGUITY></BUILD_PROMPT>";
+		expect(repairSpecOnce(selfClosingPlural).xml).toContain("<ns:AMBIGUITIES>x</ns:AMBIGUITIES>");
+	});
+	test("F-4: PHASE repeats only under PHASES or a surface-like depth-2 parent, not a core section", () => {
+		const underCore = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE><PHASE>a</PHASE><PHASE>b</PHASE></SCOPE>"));
+		expect(validateSpecGrammar(underCore).failures.map((f) => f.code)).toContain("duplicate_surface");
+		const underSurface = canonical("BUILD_PROMPT", CORE + "<SURF><PHASE>a</PHASE><PHASE>b</PHASE></SURF>");
+		expect(validateSpecGrammar(underSurface).failures.map((f) => f.code)).not.toContain("duplicate_surface");
+		const underPhases = canonical("BUILD_PROMPT", CORE + "<SURF><PHASES><PHASE>a</PHASE><PHASE>b</PHASE></PHASES></SURF>");
+		expect(validateSpecGrammar(underPhases).failures.map((f) => f.code)).not.toContain("duplicate_surface");
 	});
 });

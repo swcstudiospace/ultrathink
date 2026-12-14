@@ -1,1 +1,342 @@
-{}
+{
+  "briefHash": "873dc0249a83313c346e7621aaf3663bd585a934fab74242a90046565dd4dd9c",
+  "verdict": {
+    "briefHash": "873dc0249a83313c346e7621aaf3663bd585a934fab74242a90046565dd4dd9c",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 503,
+    "headSha": "429f99ae6f4a64cd5f49636a00ab1123bac6934a",
+    "round": 1,
+    "score": {
+      "score": 1.5,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 3,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "429f99ae6f4a64cd5f49636a00ab1123bac6934a",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/grammar.ts repairSpecOnce phase 3: orphan re-nesting candidates are any non-core root-allowed root child (registryEntry(...).root !== false), including non-surface root:true sections such a",
+        "body": "src/uplift/grammar.ts repairSpecOnce phase 3: orphan re-nesting candidates are any non-core root-allowed root child (registryEntry(...).root !== false), including non-surface root:true sections such as MERGE_GATE, SECURITY_REVIEW, WORKFLOW and DATA_FLOWS; with a sole MERGE_GATE at root, a CURRENT_STATE orphan is spliced under MERGE_GATE and then passes validateSpecGrammar, contradicting the stated exactly-one-well-formed-surface-candidate rule and misplacing content.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "429f99ae6f4a64cd5f49636a00ab1123bac6934a",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/grammar.ts validateSpecGrammar skeleton check treats CONTEXT/APP_CONTEXT as at-least-one alternatives, so a root containing both CONTEXT and APP_CONTEXT passes; src/uplift/prompt.ts and src",
+        "body": "src/uplift/grammar.ts validateSpecGrammar skeleton check treats CONTEXT/APP_CONTEXT as at-least-one alternatives, so a root containing both CONTEXT and APP_CONTEXT passes; src/uplift/prompt.ts and src/uplift/tag-registry.ts specify one of these / alternates, so the both-present case should fail but does not.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "429f99ae6f4a64cd5f49636a00ab1123bac6934a",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/grammar.ts declaredFor(): only a TRANSITION whose parent is root gets the root scope; a root-level TRANSITIONS container is treated as its own surface scope, so root STATES do not satisfy i",
+        "body": "src/uplift/grammar.ts declaredFor(): only a TRANSITION whose parent is root gets the root scope; a root-level TRANSITIONS container is treated as its own surface scope, so root STATES do not satisfy its TRANSITION and spurious fsm_dangling_transition failures are emitted, inconsistent with the direct-root case covered by F-17.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "429f99ae6f4a64cd5f49636a00ab1123bac6934a",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/uplift/grammar.ts"
+        },
+        "title": "Quadratic rescanning in DOCTYPE handling allows CPU exhaustion within the 1MB input cap: declarationEnd() calls indexOf(\"-->\") at every '<!--' inside the internal subset, rescanning the remainder of t",
+        "body": "Quadratic rescanning in DOCTYPE handling allows CPU exhaustion within the 1MB input cap: declarationEnd() calls indexOf(\"-->\") at every '<!--' inside the internal subset, rescanning the remainder of the input each time, so a crafted prolog DOCTYPE with many unterminated comment starts forces O(n^2) work before parseSpec returns; repeated via repairSpecOnce's reparse loop.\n\nChain: 1) Attacker-controlled XML (model-generated uplift output or a spec record supplied to validateSpecGrammar/parseSpec/repairSpecOnce) begins with '<!DOCTYPE x [' followed by tens of thousands of '<!--' occurrences and no '-->' terminator, total length under MAX_PARSE_INPUT_LENGTH (1,000,000). 2) parseSpec's entity scan reaches the '<!' declaration and calls declarationEnd(), which at each internal '<!--' runs indexOf(\"-->\", i+4) that scans to end-of-input. 3) Work grows quadratically (~occurrences x remaining length) despite the size cap, stalling the host process handling validation; repairSpecOnce amplifies this by re-parsing up to 100 times.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: code inspection of declarationEnd in src/uplift/grammar.ts (per-'<!--' indexOf rescan) combined with the 1,000,000-char MAX_PARSE_INPUT_LENGTH cap that permits ~250k comment starts; no deterministic finding this round\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "3 parts across 12 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 4 confidence 0.7"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (12 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797250830793,
+    "signature": "fff1a712a9ddcdc8fcc9666c243bff44e255b4e8ed18a64235398fc7ae3f08c9"
+  },
+  "panelScore": {
+    "score": 1.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 2.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 1,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (12 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "0 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/uplift/grammar.ts|security|Quadratic rescanning in DOCTYPE handling allows CPU exhaustion within the 1MB input cap: declarationEnd() calls indexOf(",
+      "|correctness|src/uplift/grammar.ts declaredFor(): only a TRANSITION whose parent is root gets the root scope; a root-level TRANSITION",
+      "|correctness|src/uplift/grammar.ts repairSpecOnce phase 3: orphan re-nesting candidates are any non-core root-allowed root child (reg",
+      "|correctness|src/uplift/grammar.ts validateSpecGrammar skeleton check treats CONTEXT/APP_CONTEXT as at-least-one alternatives, so a r"
+    ],
+    "incumbentOnly": [
+      "src/uplift/grammar.ts|correctness|Duplicate/doublet repair reconstructions use the local name (first.name/p.name/s.name) instead of the qualified name, si",
+      "src/uplift/grammar.ts|correctness|isRepeatableSibling allows repeated PHASE siblings under any depth-2 parent, not only PHASES or a surface-like parent, s",
+      "src/uplift/grammar.ts|correctness|toCanonicalSpecRecord strips the XML declaration but then calls ensureOriginal on the remaining string, which anchors at",
+      "src/uplift/tag-registry.ts|correctness|The prompt still lists DESIGN_SYSTEM_CONTINUITY as an add-when-relevant root-level optional section, but the registry ma"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 3,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-503-429f99ae6f4a",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

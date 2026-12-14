@@ -60,8 +60,8 @@ Required children on every root (all SCREAMING_SNAKE; all nine are hard-required
 
 Add when relevant (do not force empty stubs):
 - PLATFORM_CONSTRAINTS
-- DESIGN_SYSTEM_CONTINUITY
 - Nested feature sections matching named surfaces in the request (tabs, pages, modals, APIs, jobs)
+Surface-nested when relevant (never at root; registry root:false): DESIGN_SYSTEM_CONTINUITY under its surface.
 
 Shape hint - adaptive, not the only schema. Replace NAMED_SURFACE with real domain names from the request:
 

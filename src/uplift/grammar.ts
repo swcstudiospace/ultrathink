@@ -66,7 +66,8 @@ function isDepthExempt(node: SpecNode): boolean {
  * Parent-aware repeatability (§7.4, F-13/F-37): repeated siblings are instances, not duplicate
  * surfaces, only in the specific list/container parents where rows legitimately repeat.
  * DECISION is a single settled choice, so it is never repeatable; CRITERION repeats only
- * under ACCEPTANCE_CRITERIA; ITEM only under a core list parent; WAVE only under PHASE/PHASES.
+ * under ACCEPTANCE_CRITERIA; ITEM only under a core list parent; WAVE only under PHASE/PHASES;
+ * PHASE only under PHASES or a surface-like parent (a depth-2 non-core root child).
  */
 const ITEM_LIST_PARENTS = new Set([
 	"ACCEPTANCE_CRITERIA",
@@ -88,7 +89,7 @@ function isRepeatableSibling(parent: SpecNode, childName: string): boolean {
 		case "EXIT_ACTION":
 			return parent.name === "STATE";
 		case "PHASE":
-			return parent.name === "PHASES" || parent.depth === 2;
+			return parent.name === "PHASES" || (parent.depth === 2 && !isCore(parent.name) && isRootAllowedSpawn(parent.name));
 		case "WAVE":
 			return parent.name === "PHASE" || parent.name === "PHASES";
 		case "CRITERION":
@@ -1093,7 +1094,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 				{
 					start: p.start,
 					end: p.end,
-					text: `<${p.name}${openAttrs(p)}>${innerSlice(xml, p)}${inner}</${p.name}>`,
+					text: `<${p.qname ?? p.name}${openAttrs(p)}>${innerSlice(xml, p)}${inner}</${p.qname ?? p.name}>`,
 				},
 				{ start: s.start, end: s.end, text: "" },
 			]);
@@ -1102,7 +1103,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 				{
 					start: s.start,
 					end: s.end,
-					text: `<${plural}${openAttrs(s)}>${inner}</${plural}>`,
+					text: `<${s.qname?.includes(":") ? s.qname.slice(0, s.qname.indexOf(":") + 1) + plural : plural}${openAttrs(s)}>${inner}</${s.qname?.includes(":") ? s.qname.slice(0, s.qname.indexOf(":") + 1) + plural : plural}>`,
 				},
 			]);
 		}
@@ -1139,7 +1140,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 				{
 					start: first.start,
 					end: first.end,
-					text: `<${first.name}${openAttrs(first)}>${inner}</${first.name}>`,
+					text: `<${first.qname ?? first.name}${openAttrs(first)}>${inner}</${first.qname ?? first.name}>`,
 				},
 				{ start: later.start, end: later.end, text: "" },
 			]);
@@ -1235,7 +1236,35 @@ export function toCanonicalSpecRecord(
 	// ROOT_TAG (fail loudly instead of emitting an unstamped "canonical" record), stamp
 	// the grammar edition, and verify the result parses with stamp + escaped ORIGINAL.
 	const withoutDecl = xml.replace(/^\s*<\?xml[^>]*\?>/, "");
-	let record = ensureOriginal(withoutDecl, original, correlationId);
+	// F-1: ensureOriginal anchors at string start, so locate the root first
+	// (skipping whitespace/PIs/comments/declarations) and apply it to the
+	// root slice; the prolog prefix is preserved verbatim before it.
+	let rootAt = 0;
+	for (;;) {
+		const rest = withoutDecl.slice(rootAt).replace(/^\s+/, "");
+		rootAt = withoutDecl.length - rest.length;
+		if (rest.startsWith("<?")) {
+			const e = rest.indexOf("?>");
+			if (e === -1) break;
+			rootAt += e + 2;
+		} else if (rest.startsWith("<!--")) {
+			const e = rest.indexOf("-->");
+			if (e === -1) break;
+			rootAt += e + 3;
+		} else if (rest.startsWith("<!")) {
+			const e = declarationEnd(withoutDecl, rootAt);
+			if (e === -1) break;
+			rootAt = e;
+		} else break;
+	}
+	let record =
+		rootAt < withoutDecl.length &&
+		withoutDecl.startsWith("<", rootAt) &&
+		!withoutDecl.startsWith("<?", rootAt) &&
+		!withoutDecl.startsWith("<!--", rootAt) &&
+		!withoutDecl.startsWith("<!", rootAt)
+			? withoutDecl.slice(0, rootAt) + ensureOriginal(withoutDecl.slice(rootAt), original, correlationId)
+			: ensureOriginal(withoutDecl, original, correlationId);
 	let at = 0;
 	for (;;) {
 		const rest = record.slice(at).replace(/^\s+/, "");
