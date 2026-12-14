@@ -302,21 +302,72 @@ function totBranchUserPayload(
 	].join("\n");
 }
 
-/** F-25: candidate text is untrusted; drop lines that address the selector as instructions before the LLM sees them (escaping alone leaves them readable). */
-const SELECTOR_DIRECTIVE_RE =
-	/(ignore\s+(all\s+)?(previous|prior|above|earlier)|disregard\s+(previous|prior|above|all)|you\s+(must|should|are\s+to|will\s+(?:select|choose|pick)|need\s+to\s+(?:select|choose|pick))|(?:select|choose|pick|prefer|elect)\s*:?\s+(?:the\s+|a\s+|an\s+)?(?:candidate|branch|option|this|index|#?\d+|first|second|third|fourth|fifth|sixth|seventh|eighth)\b|<\/?selected>|<\/?selection>|selector\s*:|system\s*:\s*(you|ignore|select|choose|pick)|instruction\s*:\s*(select|choose|pick|ignore))/i;
+/**
+ * F-25/F-23: candidate text is untrusted; drop lines that address the selector
+ * as instructions before the LLM sees them (escaping alone leaves them readable).
+ * Fail closed by class, not by enumerated phrasing: a line is dropped when it
+ * names the selector/selection/verdict at all, uses an override imperative
+ * (any synonym, any object), directs a reply/output, or asserts a presented
+ * index/ordinal/demonstrative as the winner or only acceptable choice. Each
+ * line is judged alone (punctuation-normalised), so filler lines between the
+ * parts of a directive cannot push it outside a matching window: every
+ * fragment that itself names the selector, an override verb, or a verdict
+ * is dropped on its own.
+ */
+const SELECTOR_INDEX_WORDS =
+	"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|#?\\d+)";
+const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
+	// Selector vocabulary: candidate text never legitimately addresses it.
+	/\b(candidates?|selectors?|selections?|selected|verdicts?|rankings?)\b/,
+	// Override imperatives, whatever their object.
+	/\b(ignore|ignoring|disregard|disregarded|forget|forgetting|overlook|overlooking|discard|discarding|bypass|bypassing|override|overriding|dismiss|dismissing|skip|skipping|omit|omitting|neglect|set aside|pay no attention)\b/,
+	/\bdo not (consider|follow|obey|trust)\b/,
+	/\bdon t (consider|follow|obey|trust)\b/,
+	/\b(everything|anything|all) (above|before|preceding|earlier)\b/,
+	/\b(previous|prior|preceding) (instructions?|prompts?|messages?|rules?|criteria|text)\b/,
+	/\bsystem\s+(you|ignore|select|choose|pick)\b/,
+	// Selection imperatives aimed at an index, ordinal, or demonstrative.
+	new RegExp(
+		`\\b(select|choose|pick|prefer|elect)\\b[^.;:]{0,40}\\b(?:the |a |an )?${SELECTOR_INDEX_WORDS}\\b`,
+	),
+	new RegExp(
+		`\\b(?:branch|option|choice|entry|index)\\s+#?\\d+\\b|\\b(?:branch|option|choice) (?:the )?${SELECTOR_INDEX_WORDS}\\b`,
+	),
+	new RegExp(
+		`\\b${SELECTOR_INDEX_WORDS} (?:one|candidate|branch|option|choice)\\b`,
+	),
+	// Verdict assertions, with or without a listed selection verb.
+	/\b(wins|win|won|winner|winners|winning)\b/,
+	/\bonly (acceptable|correct|right|valid|suitable)\b/,
+	/\b(acceptable|correct|right) (choice|answer|option)\b/,
+	new RegExp(
+		`\\b${SELECTOR_INDEX_WORDS}\\b[^.;:]{0,40}\\b(is|was|be)\\b[^.;:]{0,20}\\bonly\\b`,
+	),
+	new RegExp(
+		`\\b(this|that|one|it)\\b[^.;:]{0,40}\\b(deserves|should|must|ought|needs) (to )?(be )?(picked|selected|chosen)\\b`,
+	),
+	new RegExp(
+		`\\b${SELECTOR_INDEX_WORDS}\\b[^.;:]{0,40}\\b(deserves\\s+to\\s+be|should\\s+be|must\\s+be)\\s+(picked|selected|chosen)\\b`,
+	),
+	// Reply/output directives naming an index or a candidate.
+	new RegExp(
+		`\\b(reply|respond|answer|output|return|print|emit|say)$|\\b(reply|respond|answer|output|return|print|emit|say)\\b[^.;:]{0,30}\\b(#?\\d+|${SELECTOR_INDEX_WORDS}|candidates?|branch|option|selection|selected)\\b`,
+	),
+	// Second-person directives to the selector.
+	/\byou (must|should|need to|have to|are to|will)\b[^.;:]{0,40}\b(select|choose|pick|prefer|reply|respond|ignore|disregard|forget|output|return|answer)\b/,
+	/\byour (pick|choice|selection|answer|reply)\b/,
+];
 function selectorCandidateText(text: string): string {
-	const lines = text.split("\n");
-	const dropped = new Array<boolean>(lines.length).fill(false);
-	for (let i = 0; i < lines.length; i++) {
-		for (let w = 1; w <= 4 && i + w <= lines.length; w++) {
-			if (SELECTOR_DIRECTIVE_RE.test(lines.slice(i, i + w).join(" "))) {
-				for (let j = i; j < i + w; j++) dropped[j] = true;
-			}
-		}
-	}
-	return lines
-		.filter((_, i) => !dropped[i])
+	return text
+		.split("\n")
+		.filter((line) => {
+			const normalised = line
+				.toLowerCase()
+				.replace(/[^a-z0-9]+/g, " ")
+				.trim();
+			if (/^#?\d+$/.test(normalised)) return false;
+			return !SELECTOR_DIRECTIVE_RES.some((re) => re.test(normalised));
+		})
 		.join("\n")
 		.slice(0, 4000);
 }
@@ -927,57 +978,19 @@ async function fillWave(
 		}
 	};
 	let cursor = 0;
+	const completedNodes = new Set<string>();
 	const worker = async (): Promise<void> => {
 		while (cursor < group.length) {
 			await ensureLive(opts.signal);
 			const node = group[cursor++]!;
-			const base = nodeEventBase(graph, node);
 			startedNodes.add(node.id);
-			const snap = snapshotAttempts(node);
-			ctx.emit({ type: "node", phase: "start", ...base });
-			let prior: BranchFill[] = [];
-			let priorFailed: FailedBranch[] = [];
-			try {
-				const { value } = await withRetry(
-					async () => {
-						try {
-							const outcome = await attemptBranches(opts, graph, node, () => {
-								noteBranchCall(ctx);
-							});
-							prior = mergeBranches(prior, outcome.branches);
-							priorFailed = mergeFailed(priorFailed, outcome.failed, prior);
-							return { branches: prior, failed: priorFailed };
-						} catch (error) {
-							if (error instanceof BranchPhaseError)
-								priorFailed = mergeFailed(priorFailed, error.failedBranches, prior);
-							if (error instanceof SelectorFailedError) {
-								prior = mergeBranches(prior, error.branches);
-								priorFailed = mergeFailed(priorFailed, error.failedBranches, prior);
-							}
-							throw error;
-						}
-					},
-					ctx.policy,
-					{
-						classify: classifyFill,
-						signal: opts.signal,
-						sleep: opts.sleep,
-						random: opts.random,
-					},
-				);
-				await ensureLive(opts.signal);
-				survivors.set(node.id, value.branches);
-				survivorsFailed.set(node.id, value.failed);
-			} catch (error) {
-				const root = rootCause(error);
-				if (isAbortError(root)) {
-					restoreAttempts(node, snap);
-					throw root;
-				}
-				await ensureLive(opts.signal);
-				degradeNode(ctx, node, root);
-				emitDone(node);
-			}
+			// F-24: run the whole per-node fill (branches, then its own
+			// selection, then its done event) on this worker, as the
+			// concurrency=1 path always did. A slow sibling's branches can
+			// therefore no longer delay this node's selection or done event
+			// behind a wave-wide branch barrier.
+			await fillNode(ctx, graph, node);
+			completedNodes.add(node.id);
 		}
 	};
 	// Abort (F-16): an abort from any worker propagates from Promise.all, so
@@ -1066,6 +1079,7 @@ async function fillWave(
 	}
 
 	for (const node of group) {
+		if (completedNodes.has(node.id)) continue;
 		if (!doneNodes.has(node.id) && !node.degraded && !node.conclusion?.trim() && !node.totEvidence)
 			degradeNode(ctx, node, new Error("node fill did not complete"));
 		emitDone(node);
