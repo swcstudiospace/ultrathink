@@ -717,6 +717,10 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	if (input.spawn) {
 		try {
 			spawnOutput = await input.spawn(prompt, legConfig.spawnChannel);
+			// F-27: empty/undefined/non-string output is no reviewer output;
+			// fail through the abort path below, never record spawn as ok.
+			if (typeof spawnOutput !== "string" || spawnOutput.trim() === "")
+				throw new Error("spawn returned empty output (no reviewer output; fail-closed)");
 			spawnStatus = "ok";
 			stages.push({
 				name: "spawn",

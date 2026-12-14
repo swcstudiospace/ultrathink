@@ -386,26 +386,51 @@ function exactKeys(obj: Record<string, unknown>, expected: string[], at: string)
 			throw new BootConfigError(`${at}.${k}`, "missing required key (zero defaults)");
 	}
 }
-function checkEntry(raw: unknown, at: string, extra: string[]): Record<string, unknown> {
+interface ValidatedEntry {
+	enabled: boolean;
+	order: number;
+	transport: BootTransport;
+	failure: BootFailure;
+	promptVariant: string;
+	[key: string]: unknown;
+}
+function checkEntry(raw: unknown, at: string, extra: string[]): ValidatedEntry {
 	if (!isRecord(raw)) throw new BootConfigError(at, "must be an object");
 	exactKeys(raw, ["enabled", "order", "transport", "failure", "promptVariant", ...extra], at);
-	if (typeof raw.enabled !== "boolean")
+	// F-24: read each attacker-controlled field exactly once into a local and
+	// validate/build only from those cached locals; a getter cannot return
+	// an allow-listed value during checks and a different value on re-read.
+	const enabled: unknown = raw.enabled;
+	const order: unknown = raw.order;
+	const transport: unknown = raw.transport;
+	const failure: unknown = raw.failure;
+	const promptVariant: unknown = raw.promptVariant;
+	const extras: Record<string, unknown> = {};
+	for (const k of extra) extras[k] = raw[k];
+	if (typeof enabled !== "boolean")
 		throw new BootConfigError(`${at}.enabled`, "must be a boolean");
-	if (typeof raw.order !== "number" || !Number.isInteger(raw.order) || raw.order < 1)
+	if (typeof order !== "number" || !Number.isInteger(order) || order < 1)
 		throw new BootConfigError(`${at}.order`, "must be a positive integer");
-	if (!TRANSPORTS.includes(raw.transport as BootTransport))
+	if (!TRANSPORTS.includes(transport as BootTransport))
 		throw new BootConfigError(`${at}.transport`, `must be one of ${TRANSPORTS.join("|")}`);
-	if (!FAILURES.includes(raw.failure as BootFailure))
+	if (!FAILURES.includes(failure as BootFailure))
 		throw new BootConfigError(`${at}.failure`, `must be one of ${FAILURES.join("|")}`);
 	if (
-		typeof raw.promptVariant !== "string" ||
-		!/^[A-Za-z0-9][A-Za-z0-9._@+-]*$/.test(raw.promptVariant)
+		typeof promptVariant !== "string" ||
+		!/^[A-Za-z0-9][A-Za-z0-9._@+-]*$/.test(promptVariant)
 	)
 		throw new BootConfigError(
 			`${at}.promptVariant`,
 			"must be a single-line identifier (no whitespace, control, or markup characters)",
 		);
-	return raw;
+	return {
+		enabled,
+		order,
+		transport: transport as BootTransport,
+		failure: failure as BootFailure,
+		promptVariant,
+		...extras,
+	};
 }
 
 /** Validates unknown JSON into a BootConfig or throws BootConfigError naming the key. */
@@ -418,102 +443,102 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 			"configVersion",
 			"must be a single-line version identifier (no whitespace, control, or markup characters)",
 		);
-	if (!isRecord(raw.legs)) throw new BootConfigError("legs", "must be an object");
-	exactKeys(raw.legs, LEGS, "legs");
-	if (!isRecord(raw.tools)) throw new BootConfigError("tools", "must be an object");
-	exactKeys(raw.tools, TOOLS, "tools");
+	// F-24: cache the legs/tools containers once; checkEntry caches each
+	// entry field once, and only those cached locals are validated/built below.
+	const legsRaw: unknown = raw.legs;
+	if (!isRecord(legsRaw)) throw new BootConfigError("legs", "must be an object");
+	exactKeys(legsRaw, LEGS, "legs");
+	const toolsRaw: unknown = raw.tools;
+	if (!isRecord(toolsRaw)) throw new BootConfigError("tools", "must be an object");
+	exactKeys(toolsRaw, TOOLS, "tools");
 
 	const legs = {} as Record<BootLeg, BootLegConfig>;
 	const legOrders = new Set<number>();
 	for (const leg of LEGS) {
-		const e = checkEntry(raw.legs[leg], `legs.${leg}`, ["spawnChannel"]);
-		if (typeof e.spawnChannel !== "string" || (e.spawnChannel as string).trim() === "")
+		const e = checkEntry(legsRaw[leg], `legs.${leg}`, ["spawnChannel"]);
+		const { enabled, order, transport, failure, promptVariant, spawnChannel } = e;
+		if (typeof spawnChannel !== "string" || spawnChannel.trim() === "")
 			throw new BootConfigError(`legs.${leg}.spawnChannel`, "must be a non-empty string");
-		if (e.spawnChannel !== LEG_SPAWN_CHANNELS[leg])
+		if (spawnChannel !== LEG_SPAWN_CHANNELS[leg])
 			throw new BootConfigError(
 				`legs.${leg}.spawnChannel`,
 				`must be ${LEG_SPAWN_CHANNELS[leg]} for leg ${leg} (per-leg allowlist)`,
 			);
-		if (legOrders.has(e.order as number))
+		if (legOrders.has(order))
 			throw new BootConfigError(`legs.${leg}.order`, "duplicate leg order");
-		legOrders.add(e.order as number);
+		legOrders.add(order);
 		// F-22: build from validated values, not structuredClone(e) - a clone
 		// drops non-enumerable own properties (e.g. legs.*.spawnChannel) that
 		// validation read successfully, leaving the resolved entry undefined.
 		legs[leg] = {
-			enabled: e.enabled as boolean,
-			order: e.order as number,
-			transport: e.transport as BootTransport,
-			failure: e.failure as BootFailure,
-			promptVariant: e.promptVariant as string,
-			spawnChannel: e.spawnChannel as string,
+			enabled,
+			order,
+			transport,
+			failure,
+			promptVariant,
+			spawnChannel: spawnChannel as string,
 		};
 	}
 	const tools = {} as Record<string, unknown>;
 	const toolOrders = new Set<number>();
 	for (const tool of TOOLS) {
 		const extra = tool === "substrate" ? ["snapshotPath", "maxAgeSeconds"] : [];
-		const e = checkEntry(raw.tools[tool], `tools.${tool}`, extra);
-		if (!TOOL_TRANSPORTS[tool].includes(e.transport as BootTransport))
+		const e = checkEntry(toolsRaw[tool], `tools.${tool}`, extra);
+		const { enabled, order, transport, failure, promptVariant } = e;
+		const snapshotPath: unknown = e.snapshotPath;
+		const maxAgeSeconds: unknown = e.maxAgeSeconds;
+		// F-25: never interpolate the raw transport (String() can throw on
+		// hostile values before BootConfigError sanitization); `transport`
+		// here is the cached value checkEntry proved is a known string.
+		if (!TOOL_TRANSPORTS[tool].includes(transport))
 			throw new BootConfigError(
 				`tools.${tool}.transport`,
-				`transport ${String(e.transport)} is unsupported for tool ${tool} (allowed: ${TOOL_TRANSPORTS[tool].join("|")}; fail-closed)`,
+				`transport ${transport} is unsupported for tool ${tool} (allowed: ${TOOL_TRANSPORTS[tool].join("|")}; fail-closed)`,
 			);
-		if (toolOrders.has(e.order as number))
+		if (toolOrders.has(order))
 			throw new BootConfigError(`tools.${tool}.order`, "duplicate tool order");
-		toolOrders.add(e.order as number);
-		// F-24: type-check the substrate-only fields BEFORE building the
-		// resolved entry, so an uncloneable value (function/symbol from a
-		// JS caller) fails closed with a BootConfigError naming the key,
-		// not a raw DataCloneError when copied into the resolved entry.
+		toolOrders.add(order);
 		if (tool === "substrate") {
-			if (e.snapshotPath !== null && typeof e.snapshotPath !== "string")
+			if (snapshotPath !== null && typeof snapshotPath !== "string")
 				throw new BootConfigError("tools.substrate.snapshotPath", "must be a string path or null");
-			// F-23(r2): reject NUL before resolveSnapshotPath,
-			// so no invalid path is stored or handed to fs APIs downstream.
-			if (typeof e.snapshotPath === "string" && e.snapshotPath.includes("\u0000"))
+			if (typeof snapshotPath === "string" && snapshotPath.includes("\u0000"))
 				throw new BootConfigError(
 					"tools.substrate.snapshotPath",
 					"must not contain NUL bytes (fail-closed)",
 				);
-			if (typeof e.snapshotPath === "string" && /placeholder/i.test(e.snapshotPath))
+			if (typeof snapshotPath === "string" && /placeholder/i.test(snapshotPath))
 				throw new BootConfigError(
 					"tools.substrate.snapshotPath",
 					"must be a real snapshot path, not a placeholder",
 				);
 			if (
-				typeof e.maxAgeSeconds !== "number" ||
-				!Number.isFinite(e.maxAgeSeconds) ||
-				!Number.isInteger(e.maxAgeSeconds) ||
-				!(e.maxAgeSeconds > 0)
+				typeof maxAgeSeconds !== "number" ||
+				!Number.isFinite(maxAgeSeconds) ||
+				!Number.isInteger(maxAgeSeconds) ||
+				!(maxAgeSeconds > 0)
 			)
 				throw new BootConfigError(
 					"tools.substrate.maxAgeSeconds",
 					"must be a positive finite integer",
 				);
 		}
-		// Build from validated values (F-22): structuredClone(e) drops
-		// non-enumerable own properties validation read (e.g.
-		// tools.substrate.maxAgeSeconds), leaving them undefined downstream
-		// (staleness check then always false). A fresh literal also ensures
-		// resolveBootConfig does not mutate or alias raw (F-24).
 		const entry: Record<string, unknown> = {
-			enabled: e.enabled as boolean,
-			order: e.order as number,
-			transport: e.transport as BootTransport,
-			failure: e.failure as BootFailure,
-			promptVariant: e.promptVariant as string,
+			enabled,
+			order,
+			transport,
+			failure,
+			promptVariant,
 		};
 		if (tool === "substrate") {
-			entry.snapshotPath = e.snapshotPath as string | null;
-			entry.maxAgeSeconds = e.maxAgeSeconds as number;
-			if (typeof e.snapshotPath === "string" && e.snapshotPath.trim() !== "") {
-				// Containment (F-18/F-23): resolved path stored only on the clone.
-				entry.snapshotPath = resolveSnapshotPath(e.snapshotPath, options?.snapshotBaseDir);
+			let resolvedSnapshotPath = snapshotPath as string | null;
+			if (typeof snapshotPath === "string" && snapshotPath.trim() !== "") {
+				resolvedSnapshotPath = resolveSnapshotPath(snapshotPath, options?.snapshotBaseDir);
 			}
+			entry.snapshotPath = resolvedSnapshotPath;
+			entry.maxAgeSeconds = maxAgeSeconds as number;
 			if (
-				e.transport === "snapshot" &&
-				(typeof entry.snapshotPath !== "string" || entry.snapshotPath.trim() === "")
+				transport === "snapshot" &&
+				(typeof resolvedSnapshotPath !== "string" || resolvedSnapshotPath.trim() === "")
 			)
 				throw new BootConfigError(
 					"tools.substrate.snapshotPath",

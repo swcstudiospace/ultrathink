@@ -108,7 +108,7 @@ export function buildCiUpliftPrefix(input: CiUpliftPrefixInput): string {
 	// commonly carries goal:null) and omits the line instead of throwing.
 	if (input.goal !== undefined && input.goal !== null && typeof input.goal !== "string")
 		throw new TypeError("buildCiUpliftPrefix: goal must be a string when present (fail-closed)");
-	const goal = typeof input.goal === "string" ? input.goal : "";
+	const goal = typeof input.goal === "string" ? input.goal.trim() : "";
 	if (goal) lines.push(`Goal: ${readableLabel(goal)}`);
 	lines.push("Changed files:");
 	if (listed.length === 0) {

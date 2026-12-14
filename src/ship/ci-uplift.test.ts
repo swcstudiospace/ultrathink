@@ -135,6 +135,11 @@ describe("buildCiUpliftPrefix", () => {
 		expect(buildCiUpliftPrefix(INPUT)).not.toContain("Goal:");
 	});
 
+	test("F-26: whitespace-only goal omits the line; padded goal is trimmed", () => {
+		expect(buildCiUpliftPrefix({ ...INPUT, goal: "   " })).not.toContain("Goal:");
+		expect(buildCiUpliftPrefix({ ...INPUT, goal: "  fix it  " }).split("\n")).toContain("Goal: fix it");
+	});
+
 	test("instructs the swarm command, the indexed KB context, and no tracker writes", () => {
 		const prefix = buildCiUpliftPrefix(INPUT);
 		expect(prefix).toContain(GSD_POTETO_COMMAND);
