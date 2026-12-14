@@ -213,9 +213,26 @@ function warning(
 
 /** Cap on retained failures (round F-6): pathological inputs must not allocate ~1M failure objects. */
 const MAX_GRAMMAR_FAILURES = 100;
+const MAX_GRAMMAR_WARNINGS = 100;
 function truncateFailures(list: GrammarFailure[]): void {
 	if (list.length > MAX_GRAMMAR_FAILURES) list.length = MAX_GRAMMAR_FAILURES;
 }
+/** Failure/warning list whose push is count-capped at creation, so no generation site in
+ * parseSpec/validateSpecGrammar can retain O(occurrences) objects even before the final
+ * truncation (round: cap emission during the scans, including early returns). Hot scan
+ * loops additionally guard on length before formatting a failure at all. */
+function cappedList<T>(max: number): T[] {
+	const list: T[] = [];
+	const realPush = list.push.bind(list);
+	list.push = (...items: T[]): number => {
+		const room = max - list.length;
+		if (room <= 0) return list.length;
+		return realPush(...items.slice(0, room));
+	};
+	return list;
+}
+const XML_NS_URI = "http://www.w3.org/XML/1998/namespace";
+const XMLNS_NS_URI = "http://www.w3.org/2000/xmlns/";
 /** Escape a value for the one-line §7.5 format (round F-8): backslash, all control
  * and Unicode line-separator chars, bounded length. */
 function escapeFailureValue(value: string): string {
@@ -261,22 +278,69 @@ function isValidXmlDeclaration(content: string): boolean {
 	}
 	return seen.has("version");
 }
-/** Round F-5: rejection reason for a DOCTYPE declaration, or null. Internal subsets
- * may contain only comments/PIs (inert); markup declarations (ATTLIST defaults,
- * ENTITY, ...) and external subsets are rejected fail-closed. */
+/** Round F-5: rejection reason for a DOCTYPE declaration, or null. Validates the full
+ * doctypedecl production (`<!DOCTYPE Name (ExternalID)? ('[' subset ']' )? '>'`) fail-closed:
+ * external subsets are rejected, internal subsets may contain only whitespace, comments and
+ * PIs (inert), and any other content (markup declarations, `%` refs, garbage, an external
+ * identifier after the subset, trailing junk) is malformed for a conforming XML parser. */
 function doctypeRejection(decl: string): string | null {
-	const noQuotes = decl.replace(/"[^"]*"|'[^']*'/g, '""');
-	if (/<!DOCTYPE[ \t\r\n]+[^ \t\r\n>\[]+[ \t\r\n]+(SYSTEM|PUBLIC)\b/.test(noQuotes))
-		return "DOCTYPE external subset is not allowed in a canonical spec record";
-	const br = noQuotes.indexOf("[");
-	if (br !== -1) {
-		const subset = noQuotes.slice(br + 1);
-		if (
-			/<!\s*(ATTLIST|ENTITY|ELEMENT|NOTATION)\b/i.test(subset) ||
-			/(^|[^A-Za-z0-9_])%[A-Za-z_]/.test(subset)
-		)
-			return "DOCTYPE internal subset with markup declarations (e.g. ATTLIST defaults) is not allowed in a canonical spec record";
+	const malformed =
+		"malformed DOCTYPE declaration; expected <!DOCTYPE Name (ExternalID)? (subset)?> with only whitespace, comments and PIs in any internal subset";
+	const external =
+		"DOCTYPE external subset is not allowed in a canonical spec record";
+	const subsetBad =
+		"DOCTYPE internal subset with markup declarations (e.g. ATTLIST defaults) is not allowed in a canonical spec record; only whitespace, comments and PIs may appear in an internal subset";
+	if (!decl.startsWith("<!DOCTYPE")) return malformed;
+	let i = "<!DOCTYPE".length;
+	const skipWs = (): number => {
+		const at = i;
+		while (i < decl.length && /[ \t\r\n]/.test(decl[i]!)) i++;
+		return i - at;
+	};
+	const literal = (): boolean => {
+		const q = decl[i];
+		if (q !== '"' && q !== "'") return false;
+		const e = decl.indexOf(q, i + 1);
+		if (e === -1) return false;
+		i = e + 1;
+		return true;
+	};
+	if (skipWs() === 0) return malformed;
+	const nameMatch = /^[A-Za-z_][\w:.-]*/.exec(decl.slice(i));
+	if (!nameMatch || !isValidQName(nameMatch[0])) return malformed;
+	i += nameMatch[0].length;
+	const hadWs = skipWs() > 0;
+	if (decl.startsWith("SYSTEM", i) || decl.startsWith("PUBLIC", i)) {
+		if (!hadWs) return malformed;
+		const keyword = decl.startsWith("PUBLIC", i) ? "PUBLIC" : "SYSTEM";
+		i += keyword.length;
+		if (skipWs() === 0 || !literal()) return malformed;
+		if (keyword === "PUBLIC" && (skipWs() === 0 || !literal())) return malformed;
+		return external;
 	}
+	skipWs();
+	if (decl[i] === "[") {
+		i++;
+		for (;;) {
+			skipWs();
+			if (i >= decl.length) return malformed;
+			if (decl[i] === "]") {
+				i++;
+				break;
+			}
+			if (decl.startsWith("<!--", i)) {
+				const e = decl.indexOf("-->", i + 4);
+				if (e === -1) return malformed;
+				i = e + 3;
+			} else if (decl.startsWith("<?", i)) {
+				const e = decl.indexOf("?>", i + 2);
+				if (e === -1) return malformed;
+				i = e + 2;
+			} else return subsetBad;
+		}
+		skipWs();
+	}
+	if (decl[i] !== ">" || i !== decl.length - 1) return malformed;
 	return null;
 }
 
@@ -366,7 +430,9 @@ function parseAttrs(raw: string): Record<string, string> {
 		// `*:xmlns` (local `xmlns` would spoof the default-namespace binding).
 		// Binding/FSM lookups below read raw qualified names, so such keys must
 		// not enter the local-alias map at all.
-		if (key.startsWith("xmlns:") || local === "xmlns") continue;
+		// Never alias the grammar edition stamp either: `foo:grammar` must not
+		// spoof the plain `grammar` attribute read by stamp warning/verification.
+		if (key.startsWith("xmlns:") || local === "xmlns" || local === "grammar") continue;
 		if (local !== key && !(local in attrs)) attrs[local] = value;
 	}
 	return attrs;
@@ -537,7 +603,7 @@ const MAX_PARSE_DEPTH = 1000;
 export const MAX_PARSE_INPUT_LENGTH = 1_000_000;
 
 export function parseSpec(xml: string): ParseOutcome {
-	const failures: GrammarFailure[] = [];
+	const failures: GrammarFailure[] = cappedList<GrammarFailure>(MAX_GRAMMAR_FAILURES);
 	// F-67: bounded rejection for oversize (wide/shallow or otherwise) input, before any scan.
 	if (xml.length > MAX_PARSE_INPUT_LENGTH) {
 		failures.push(
@@ -1039,6 +1105,34 @@ export function parseSpec(xml: string): ParseOutcome {
 						),
 					);
 				}
+				// Reserved prefixes/URIs fail closed: xmlns must never be declared, xml
+				// only to its standard URI, and the reserved URIs only to their prefix.
+				if (attrName === "xmlns" || attrName.startsWith("xmlns:")) {
+					const declaredPrefix =
+						attrName === "xmlns" ? "" : attrName.slice("xmlns:".length);
+					let reservedDetail: string | null = null;
+					if (declaredPrefix === "xmlns")
+						reservedDetail = `namespace prefix xmlns must not be declared (${attrName} on <${name}>)`;
+					else if (declaredPrefix === "xml" && attrValue !== XML_NS_URI)
+						reservedDetail = `reserved prefix xml must be bound only to ${XML_NS_URI} (${attrName}="${attrValue}" on <${name}>)`;
+					else if (attrValue === XMLNS_NS_URI)
+						reservedDetail = `namespace ${XMLNS_NS_URI} must not be bound to any prefix or as the default namespace (${attrName} on <${name}>)`;
+					else if (attrValue === XML_NS_URI && declaredPrefix !== "xml")
+						reservedDetail = `namespace ${XML_NS_URI} must be bound only to the reserved prefix xml (${attrName} on <${name}>)`;
+					if (reservedDetail)
+						failures.push(failure("parse", "malformed", name, pathOf(node), reservedDetail));
+				}
+			}
+			if (qPrefix === "xmlns") {
+				failures.push(
+					failure(
+						"parse",
+						"malformed",
+						name,
+						pathOf(node),
+						`reserved prefix xmlns must not be used as an element prefix (<${name}>)`,
+					),
+				);
 			}
 			const prefixes = new Set<string>();
 			if (name.includes(":")) prefixes.add(name.slice(0, name.indexOf(":")));
@@ -1116,6 +1210,7 @@ export function parseSpec(xml: string): ParseOutcome {
 				"artefact has no root element; a rendered plan-text fragment is not a canonical spec record",
 			),
 		);
+		truncateFailures(failures);
 		return { root: null, failures };
 	}
 	// Fill direct text for emptiness checks - iteratively, so nesting depth can
@@ -1190,8 +1285,11 @@ function isOrphanAtRoot(node: SpecNode): boolean {
 /** Validate a canonical spec record against the grammar (GRAMMAR §7 checks 1-4). */
 export function validateSpecGrammar(xml: string): SpecValidation {
 	const { root, failures } = parseSpec(xml);
-	const warnings: GrammarWarning[] = [];
-	if (!root) return { ok: false, failures, warnings, root: null };
+	const warnings: GrammarWarning[] = cappedList<GrammarWarning>(MAX_GRAMMAR_WARNINGS);
+	if (!root) {
+		truncateFailures(failures);
+		return { ok: false, failures, warnings, root: null };
+	}
 
 	// §7.5 warning: edition stamp (V7) - surfaced, not a hard failure (D-G6: session record only).
 	if (root.attrs.grammar !== GRAMMAR_EDITION) {
@@ -1345,7 +1443,28 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 	// A transition directly under the root sees only root-level STATES sections.
 	{
 		const transitions: SpecNode[] = [];
-		walk(root, (n) => {
+		// One grouping pass over the whole tree (carrying each node's top-level
+		// surface) builds every per-surface/per-URI declared set, so a transition
+		// rebound to a distinct URI is an O(1) lookup, never a subtree rescan.
+		const scopeDeclared = new Map<SpecNode, Map<string, Set<string>>>();
+		const scopeHasOwn = new Map<SpecNode, Set<string>>();
+		const rootDeclaredByUri = new Map<string, Set<string>>();
+		const EMPTY_DECLARED: Set<string> = new Set();
+		for (const s of root.children) {
+			if (s.name !== "STATES") continue;
+			const uri = nsOf(s);
+			let set = rootDeclaredByUri.get(uri);
+			if (!set) {
+				set = new Set();
+				rootDeclaredByUri.set(uri, set);
+			}
+			for (const state of s.children)
+				if (state.name === "STATE" && nsOf(state) === uri && state.attrs.name?.trim())
+					set.add(state.attrs.name);
+		}
+		const pendingTop: { node: SpecNode; top: SpecNode }[] = [{ node: root, top: root }];
+		while (pendingTop.length > 0) {
+			const { node: n, top } = pendingTop.pop()!;
 			if (n.name === "TRANSITION") transitions.push(n);
 			// F-16: a STATE with no (or empty) name declares nothing - fail it rather
 			// than silently skipping it when building the declared set.
@@ -1353,7 +1472,8 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 				n.name === "STATE" &&
 				n.parent?.name === "STATES" &&
 				nsOf(n) === nsOf(n.parent) &&
-				!n.attrs.name?.trim()
+				!n.attrs.name?.trim() &&
+				failures.length < MAX_GRAMMAR_FAILURES
 			) {
 				failures.push(
 					failure(
@@ -1365,7 +1485,33 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 					),
 				);
 			}
-		});
+			if (n.name === "STATES") {
+				const uri = nsOf(n);
+				let has = scopeHasOwn.get(top);
+				if (!has) {
+					has = new Set();
+					scopeHasOwn.set(top, has);
+				}
+				has.add(uri);
+				let byUri = scopeDeclared.get(top);
+				if (!byUri) {
+					byUri = new Map();
+					scopeDeclared.set(top, byUri);
+				}
+				let declared = byUri.get(uri);
+				if (!declared) {
+					declared = new Set();
+					byUri.set(uri, declared);
+				}
+				for (const s of n.children)
+					if (s.name === "STATE" && nsOf(s) === uri && s.attrs.name?.trim())
+						declared.add(s.attrs.name);
+			}
+			for (let i = n.children.length - 1; i >= 0; i--) {
+				const child = n.children[i]!;
+				pendingTop.push({ node: child, top: n === root ? child : top });
+			}
+		}
 		// F-48: exactly one scope per transition - its top-level surface subtree (root
 		// child). STATES may nest at any depth / in a sibling sub-surface of that
 		// surface; never union multiple ancestor scopes, never cross to another surface.
@@ -1373,67 +1519,17 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 		// F-4: declared states are scoped by expanded namespace URI as well as
 		// surface - a TRANSITION in urn:b never sees STATEs declared in urn:a
 		// (or rebound prefixes), matching a namespace-aware consumer.
-		const declaredCache = new Map<SpecNode, Map<string, Set<string>>>();
 		const declaredFor = (t: SpecNode): Set<string> => {
 			const uri = t.namespaceURI ?? "";
-			const top = (() => {
-				if (t.parent === root) return root;
-				let n = t;
-				while (n.parent && n.parent !== root) n = n.parent;
-				return n;
-			})();
-			let byUri = declaredCache.get(top);
-			if (!byUri) {
-				byUri = new Map();
-				declaredCache.set(top, byUri);
-			}
-			if (!byUri.has(uri)) {
-				const declared = new Set<string>();
-				if (top === root && t.parent === root) {
-					for (const s of root.children) {
-						if (s.name !== "STATES" || (s.namespaceURI ?? "") !== uri) continue;
-						for (const state of s.children)
-							if (
-								state.name === "STATE" &&
-								(state.namespaceURI ?? "") === uri &&
-								state.attrs.name?.trim()
-							)
-								declared.add(state.attrs.name);
-					}
-				} else {
-					let hasOwnStates = false;
-					walk(top, (n) => {
-						if (n.name !== "STATES" || (n.namespaceURI ?? "") !== uri) return;
-						hasOwnStates = true;
-						// F-6: only direct STATE children of STATES declare a state,
-						// matching the root-direct branch - a STATE buried in a
-						// wrapper/entry-action subtree under STATES declares nothing.
-						for (const s of n.children) {
-							if (s.name === "STATE" && (s.namespaceURI ?? "") === uri && s.attrs.name?.trim())
-								declared.add(s.attrs.name);
-						}
-					});
-					// F-4/F-5: exactly one scope. Only a non-surface root wrapper
-					// (e.g. a root TRANSITIONS container, whose top is not surface-like)
-					// with no STATES section of its own falls back to root-direct
-					// STATES. A genuine surface-like top never leaks root scope, and
-					// a wrapper declaring its own STATES never unions root scope.
-					if (!hasOwnStates && !isSurfaceLikeTag(top.name)) {
-						for (const s of root.children) {
-							if (s.name !== "STATES" || (s.namespaceURI ?? "") !== uri) continue;
-							for (const state of s.children)
-								if (
-									state.name === "STATE" &&
-									(state.namespaceURI ?? "") === uri &&
-									state.attrs.name?.trim()
-								)
-									declared.add(state.attrs.name);
-						}
-					}
-				}
-				byUri.set(uri, declared);
-			}
-			return byUri.get(uri)!;
+			if (t.parent === root) return rootDeclaredByUri.get(uri) ?? EMPTY_DECLARED;
+			let top = t;
+			while (top.parent && top.parent !== root) top = top.parent;
+			if (scopeHasOwn.get(top)?.has(uri))
+				return scopeDeclared.get(top)?.get(uri) ?? EMPTY_DECLARED;
+			// F-4/F-5: exactly one scope - only a non-surface root wrapper with no
+			// STATES of its own (for this URI) falls back to root-direct STATES.
+			if (!isSurfaceLikeTag(top.name)) return rootDeclaredByUri.get(uri) ?? EMPTY_DECLARED;
+			return EMPTY_DECLARED;
 		};
 		for (const t of transitions) {
 			const declared = declaredFor(t);
@@ -1935,7 +2031,7 @@ export function toCanonicalSpecRecord(
 	// Strip quoted attribute values first: a " grammar=" inside another
 	// attribute's value must not suppress stamping the real grammar attr.
 	const attrsNoValues = (open[2] ?? "").replace(/"[^"]*"|'[^']*'/g, '""');
-	if (!/[ \t\r\n:]grammar[ \t\r\n]*=/.test(attrsNoValues)) {
+	if (!/[ \t\r\n]grammar[ \t\r\n]*=/.test(attrsNoValues)) {
 		const selfClose = open[3] === "/";
 		const stamped = `<${open[1]}${open[2] ?? ""} grammar="${GRAMMAR_EDITION}"${selfClose ? "/" : ""}>`;
 		record = record.slice(0, at) + stamped + record.slice(at + open[0]!.length);
