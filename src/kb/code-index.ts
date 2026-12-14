@@ -519,12 +519,14 @@ export function walkRepoSource(
 					visit(full);
 				} else if (st.isFile()) {
 					if (targetExcluded) continue;
+					if (targetRel[0] === "kb") continue;
 					const targetName = basename(targetReal);
 					if (LOCKFILES.has(targetName)) continue;
 					const dot = targetName.lastIndexOf(".");
 					if (dot >= 0 && BINARY_EXTS.has(targetName.slice(dot).toLowerCase())) continue;
 					if (st.size > maxFileBytes) continue;
-					out.push({ path: relative(abs, full).split(sep).join("/"), bytes: st.size });
+					const parentRel = relative(rootReal, realDir).split(sep).filter((s) => s !== "");
+					out.push({ path: [...parentRel, entry.name].join("/"), bytes: st.size });
 				}
 				continue;
 			}
@@ -550,7 +552,13 @@ export function walkRepoSource(
 				if (LOCKFILES.has(entry.name)) continue;
 				const dot = entry.name.lastIndexOf(".");
 				if (dot >= 0 && BINARY_EXTS.has(entry.name.slice(dot).toLowerCase())) continue;
-				const rel = relative(abs, full).split(sep).join("/");
+				// Report the canonical (realpath) path: a directory reached via
+				// an in-tree symlink alias must index under the canonical git
+				// path, not the alias, regardless of sort order / visited set.
+				const rel =
+					entryTargetRel !== null && entryTargetRel[0] !== ""
+						? entryTargetRel.join("/")
+						: relative(abs, full).split(sep).join("/");
 				let bytes: number;
 				try {
 					bytes = statSync(full).size;

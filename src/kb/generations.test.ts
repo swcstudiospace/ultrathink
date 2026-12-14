@@ -585,7 +585,14 @@ INSERT INTO chunks VALUES ('src/a.ts#0', 'src/a.ts', '1-1', 'code', 'x', 1, NULL
 
 describe("gen CLI", () => {
 	test("bootstrap, status, and apply run through runKbCli with an injected embed client", async () => {
-		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		// 4 files: a 1-file change is 0.25 of the corpus, under the default
+		// 0.35 oversize threshold, so the CLI apply exercises the incremental path.
+		const { root, head: base } = makeRepo({
+			"src/app.ts": APP_V1,
+			"src/util.ts": UTIL_V1,
+			"src/extra1.ts": "export const e1 = 1;\n",
+			"src/extra2.ts": "export const e2 = 1;\n",
+		});
 		const dir = kbDir();
 		const run: Run = () => ({ exitCode: 1, stdout: "", stderr: "unused" });
 		let out = "";
@@ -618,6 +625,10 @@ describe("gen CLI", () => {
 			),
 		).toBe(0);
 		expect(out).toContain("generation 1");
+		const manifest = JSON.parse(
+			readFileSync(join(dir, "generations", "gen-1.manifest.json"), "utf8"),
+		) as { escalatedToFullBuild: boolean };
+		expect(manifest.escalatedToFullBuild).toBe(false);
 		expect(fileRows(bundlePath(dir), "src/app.ts").chunks[0]?.text).toContain("return 2");
 	});
 });

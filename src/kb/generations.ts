@@ -43,6 +43,7 @@ import {
 	readSync,
 	renameSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -69,6 +70,8 @@ import type { EmbedClient } from "./embed.ts";
 const DEFAULT_OVERSIZE_FRACTION = 0.35;
 /** Bundles retained: the current generation plus this many predecessors. */
 const RETAINED_GENERATIONS = 5;
+/** Age after which a pid-less (crashed mid-acquire) lock dir is reclaimable. */
+const EMPTY_LOCK_STALE_MS = 10_000;
 
 /** One changed file in a generation's changed set. `R` carries `oldPath`. */
 export interface ChangedFile {
@@ -546,8 +549,21 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 		} catch (error) {
 			if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
 			const holderPid = holderPidOf();
-			if (holderPid === null || holderPid === pid || isAlive(holderPid))
+			if (holderPid === pid || (holderPid !== null && isAlive(holderPid)))
 				throw new GenerationLockError(lockPath, holderPid);
+			if (holderPid === null) {
+				// Pid-less lock: a holder still between mkdir and pid-write is
+				// fresh and refuses; an old one crashed mid-acquire and is
+				// reclaimable via the atomic rename claim below (rechecked
+				// after the rename, so a late pid write restores it).
+				let stale = false;
+				try {
+					stale = Date.now() - statSync(lockPath).mtimeMs > EMPTY_LOCK_STALE_MS;
+				} catch {
+					stale = false;
+				}
+				if (!stale) throw new GenerationLockError(lockPath, null);
+			}
 			if (holderPidOf() !== holderPid) continue;
 			// Claim atomically by rename: only the dir we renamed away is
 			// removed, so a fresh holder creating lockPath in the window
@@ -569,14 +585,25 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 				continue;
 			}
 			rmSync(claimedPath, { recursive: true, force: true });
-			events.push({ type: "stale-lock-reclaimed", pid: holderPid, at: now().toISOString() });
+			events.push({
+				type: "stale-lock-reclaimed",
+				...(holderPid !== null ? { pid: holderPid } : {}),
+				at: now().toISOString(),
+			});
 		}
 	}
 	const token = randomUUID();
 	try {
 		writeFileSync(join(lockPath, "pid"), `pid=${pid} token=${token} startedAt=${now().toISOString()}\n`);
-	} catch {
-		// Lock is held regardless; holder info is best-effort.
+	} catch (error) {
+		// Do not leave a pid-less lock behind a swallowed failure: remove
+		// our (still pid-less) lock dir and fail the acquire.
+		try {
+			if (holderPidOf() === null) rmSync(lockPath, { recursive: true, force: true });
+		} catch {
+			// Age-based reclaim above covers a removal failure here.
+		}
+		throw error;
 	}
 	events.push({ type: "lock-acquired", pid, at: now().toISOString() });
 	return {
@@ -589,6 +616,13 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 				if (heldToken !== undefined ? heldToken !== token : heldPid === null || Number(heldPid[1]) !== pid)
 					return;
 			} catch {
+				// Pid file unreadable/missing: remove only if still pid-less,
+				// so a failed pid write cannot wedge the lock forever.
+				try {
+					if (holderPidOf() === null) rmSync(lockPath, { recursive: true, force: true });
+				} catch {
+					// Best-effort; age-based reclaim covers a stuck lock.
+				}
 				return;
 			}
 			rmSync(lockPath, { recursive: true, force: true });
@@ -843,10 +877,24 @@ export async function applyGeneration(
 					)
 				: error;
 		}
-		const db = openIndexDb(scratchPath);
-		migrateIndexDb(db);
-		const filesBefore = countChunkFiles(db);
-		const chunksBefore = countRows(db, "chunks");
+		let db: Database | undefined;
+		let filesBefore = 0;
+		let chunksBefore = 0;
+		try {
+			db = openIndexDb(scratchPath);
+			migrateIndexDb(db);
+			filesBefore = countChunkFiles(db);
+			chunksBefore = countRows(db, "chunks");
+		} catch (error) {
+			try {
+				db?.close();
+			} catch {
+				// Discarded below either way.
+			}
+			for (const suffix of ["", "-wal", "-shm", "-journal"])
+				rmSync(`${scratchPath}${suffix}`, { force: true });
+			throw error;
+		}
 
 		const escalate =
 			filesBefore === 0
@@ -892,8 +940,9 @@ export async function applyGeneration(
 				cleanEscalated();
 				throw error;
 			}
-			const stampDb = openIndexDb(escalatedScratchPath);
+			let stampDb: Database | undefined;
 			try {
+				stampDb = openIndexDb(escalatedScratchPath);
 				stampKbProvenance(stampDb, {
 					generation,
 					baseSha: opts.baseSha,
@@ -908,11 +957,11 @@ export async function applyGeneration(
 				setMeta(stampDb, "docCount", String(fullResult.docCount));
 				walCheckpointTruncate(stampDb);
 			} catch (error) {
-				try { stampDb.close(); } catch { /* discarded below */ }
+				try { stampDb?.close(); } catch { /* discarded below */ }
 				cleanEscalated();
 				throw error;
 			}
-			stampDb.close();
+			stampDb?.close();
 			for (const suffix of ["-wal", "-shm", "-journal"])
 				rmSync(`${bundlePath}${suffix}`, { force: true });
 			renameSync(escalatedScratchPath, bundlePath);
