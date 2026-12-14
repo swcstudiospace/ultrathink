@@ -62,6 +62,14 @@ describe("promptAccounting", (): void => {
 		);
 	});
 
+	test("F-30: forged non-object / bogus-kind nodes fall back instead of throwing", (): void => {
+		const nodes = graph(2).nodes as unknown[];
+		nodes[0] = null;
+		(nodes[1] as { kind: string }).kind = "bogus-kind";
+		expect(() => promptAccounting(nodes as never)).not.toThrow();
+		expect(promptAccounting(nodes as never)).toContain("2 node trees");
+	});
+
 	test("derived: per-node selections count once each, zero-selection modes count zero (F-23)", (): void => {
 		const evidence = (
 			allocatedBranches: number,

@@ -1227,15 +1227,16 @@ describe("runThink per-node ToT", () => {
 			},
 		});
 		const byId = new Map(result.graph.nodes.map((node) => [node.id, node]));
-		// F-26: an unusable reply falls back per node; a provider failure that
-		// exhausted retries degrades that node only, never a fallback verdict.
+		// F-26: an unusable selector reply degrades that node (never a
+		// deterministic selector-fallback verdict); a provider failure that
+		// exhausted retries likewise degrades that node only.
 		const n2 = byId.get("n2")!;
-		expect(n2.degraded).toBeUndefined();
-		expect(n2.conclusion).toContain("evidence");
-		expect(n2.totEvidence?.selectedBranch?.selectorMode).toBe("selector-fallback");
+		expect(n2.degraded).toBe(true);
+		expect(n2.conclusion).toBe("");
+		expect(n2.totEvidence).toBeUndefined();
 		expect(byId.get("n3")!.degraded).toBe(true);
 		expect(byId.get("n3")!.totEvidence).toBeUndefined();
-		expect(result.degraded.fills).toEqual(["n3"]);
+		expect(result.degraded.fills).toEqual(["n2", "n3"]);
 		expect(byId.get("n1")?.totEvidence?.selectedBranch?.selectorMode).toBe("per-node");
 		expect(byId.get("n4")?.totEvidence?.selectedBranch?.selectorMode).toBe("per-node");
 	});
@@ -1309,7 +1310,7 @@ describe("runThink per-node ToT", () => {
 		expect(result.degraded).toEqual({ graph: false, fills: [] });
 	});
 
-	test("a selector that never returns a selection falls back to the evidence branch without fill-level retries (F-29)", async () => {
+	test("a selector that never returns a selection degrades without fill-level retries (F-26/F-29)", async () => {
 		let selectorCalls = 0;
 		const result = await runThink({
 			uplift,
@@ -1323,16 +1324,16 @@ describe("runThink per-node ToT", () => {
 				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
 			},
 		});
-		expect(result.degraded.fills).toEqual([]);
+		// F-26: an unusable selector reply degrades the node — never a
+		// deterministic highest-priority-survivor verdict with full evidence.
+		expect(result.degraded.fills).toHaveLength(6);
 		// F-29: an unusable selector reply is a content failure and is not retried at the fill
-		// layer: one selector call per node, then the fallback picks the highest-priority
-		// surviving lens (evidence, the fifth branch) instead of degrading.
+		// layer: one selector call per node, and repair skips malformed nodes.
 		expect(selectorCalls).toBe(6);
 		for (const node of result.graph.nodes) {
-			expect(node.degraded).toBeUndefined();
-			expect(node.branches).toHaveLength(node.totEvidence?.allocatedBranches ?? 0);
-			expect(node.selectedBranch).toBe(4);
-			expect(node.conclusion).toContain("evidence");
+			expect(node.degraded).toBe(true);
+			expect(node.totEvidence).toBeUndefined();
+			expect(node.conclusion).toBe("");
 		}
 	});
 

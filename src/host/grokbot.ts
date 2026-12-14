@@ -47,6 +47,7 @@ import {
 	MAX_STEPS,
 	MIN_NODES,
 	MIN_STEPS,
+	TOT_BRANCHES,
 	type ThoughtNode,
 } from "../think/types.ts";
 import { nodeStepTitles, splitRationaleSteps } from "../track/plan.ts";
@@ -573,7 +574,9 @@ export function validateBranchSelection(
 	// F-16: a supplied request presenting zero candidates fails closed — an
 	// empty/truncated payload must never validate against the global ceiling.
 	// Without a request (legacy direct callers/tests that took only raw), keep
-	// the previous bounded contract: the global MAX_BRANCHES ceiling.
+	// the previous bounded contract: TOT_BRANCHES (5). F-29: widening this to
+	// MAX_BRANCHES (8) let indexes 6-8 validate although a legacy 5-branch
+	// selection never presented them.
 	if (request !== undefined && presented === 0)
 		return {
 			ok: false,
@@ -582,7 +585,7 @@ export function validateBranchSelection(
 	const allowed: readonly number[] =
 		request !== undefined
 			? presentedIndices.filter((k) => k >= 1 && k <= MAX_BRANCHES)
-			: Array.from({ length: MAX_BRANCHES }, (_, i) => i + 1);
+			: Array.from({ length: TOT_BRANCHES }, (_, i) => i + 1);
 	const rawSelected = raw.match(/<selected>\s*(\d+)\s*<\/selected>/)?.[1];
 	const chosen =
 		rawSelected !== undefined && /^\d+$/.test(rawSelected.trim())

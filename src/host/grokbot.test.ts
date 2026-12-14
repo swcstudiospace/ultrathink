@@ -602,7 +602,9 @@ describe("grok-bot validators", () => {
 				.ok,
 		).toBe(true);
 		expect(validateBranchSelection("<selection><selected>5</selected></selection>").ok).toBe(true);
-		expect(validateBranchSelection("<selection><selected>8</selected></selection>").ok).toBe(true);
+		// F-29: without a request the bound is TOT_BRANCHES (5), not MAX_BRANCHES (8).
+		expect(validateBranchSelection("<selection><selected>6</selected></selection>").ok).toBe(false);
+		expect(validateBranchSelection("<selection><selected>8</selected></selection>").ok).toBe(false);
 		// With a request, the bound is its presented candidate count (F-28), not the global ceiling.
 		const req5 = {
 			user: `<candidates>${[1, 2, 3, 4, 5].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,

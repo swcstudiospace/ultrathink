@@ -307,13 +307,27 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	return view;
 }
 
-/** Bounds a node's totEvidence for the view: every field capped/coerced, nothing spread from the stored record. Renders only a shapeOk cross-checked record; a forged/mismatched branch omits the whole evidence, an out-of-range/flawed verdict drops only the verdict. */
+/**
+ * F-24: a persisted SessionRecord carries no signature/provenance, so every
+ * field the old gate cross-checked (totEvidence, branches, shape block,
+ * flags, measured attempts) is attacker-suppliable together; an internally
+ * consistent forged record is indistinguishable from a genuine one. The
+ * view therefore never renders persisted totEvidence as authenticated
+ * selector evidence (this also removes the F-23 dereference of forged
+ * `source.branches[j]` elements). Internal in-memory evidence at plan time
+ * is unaffected.
+ */
 function viewTotEvidence(
 	source: ThoughtNode,
 	ctx: Ctx,
 	evidenceFlagged = false,
 	shapeOk = false,
 ): TotEvidence | undefined {
+	void source;
+	void ctx;
+	void evidenceFlagged;
+	void shapeOk;
+	return undefined;
 	const recorded = source.totEvidence;
 	if (!recorded || typeof recorded !== "object" || !shapeOk || evidenceFlagged) return undefined;
 	const modes = ["wave-bundled", "per-node", "single-survivor-skip", "selector-fallback"];

@@ -102,9 +102,9 @@ const BRANCH_ALLOCATION: Readonly<Record<NodeKind, BranchAllocation>> = {
 	refine: { defaultBranches: 5, ceiling: 6, floor: 5 },
 };
 
-/** The default branch allocation for one node kind (§4.1), before budget trimming. */
+/** The default branch allocation for one node kind (§4.1), before budget trimming. F-30: an unknown/bogus kind from a forged or legacy record falls back to the floor instead of throwing on an undefined allocation row. */
 export function defaultBranchesForKind(kind: NodeKind): number {
-	return BRANCH_ALLOCATION[kind].defaultBranches;
+	return BRANCH_ALLOCATION[kind]?.defaultBranches ?? MIN_BRANCHES;
 }
 
 /**

@@ -151,11 +151,14 @@ class FillRejectedError extends Error {
 class SelectorFailedError extends FillRejectedError {
 	readonly branches: BranchFill[];
 	readonly failedBranches: FailedBranch[];
-	constructor(branches: BranchFill[], failedBranches: FailedBranch[] = []) {
+	/** F-27: the underlying selection failure (provider or malformed), so retries classify by it and retry only the selection. */
+	readonly providerCause?: unknown;
+	constructor(branches: BranchFill[], failedBranches: FailedBranch[] = [], providerCause?: unknown) {
 		super();
 		this.name = "SelectorFailedError";
 		this.branches = branches;
 		this.failedBranches = failedBranches;
+		this.providerCause = providerCause;
 	}
 }
 
@@ -168,10 +171,13 @@ interface FailedBranch {
 /** All branches of an attempt failed: carries the failed lenses so retries/fallback keep the full record. */
 class BranchPhaseError extends FillRejectedError {
 	readonly failedBranches: FailedBranch[];
-	constructor(failedBranches: FailedBranch[], cause: unknown) {
+	/** F-28: every branch failure, not only the lowest-index one. */
+	readonly causes: unknown[];
+	constructor(failedBranches: FailedBranch[], cause: unknown, causes: unknown[] = [cause]) {
 		super();
 		this.name = "BranchPhaseError";
 		this.failedBranches = failedBranches;
+		this.causes = causes;
 		this.cause = cause;
 		// Keep the root provider failure visible: degradeNode records
 		// describeCause(error), and the generic fill-rejected text would
@@ -292,6 +298,17 @@ function totBranchUserPayload(
 	].join("\n");
 }
 
+/** F-25: candidate text is untrusted; drop lines that address the selector as instructions before the LLM sees them (escaping alone leaves them readable). */
+const SELECTOR_DIRECTIVE_RE =
+	/(ignore\s+(all\s+)?(previous|prior|above|earlier)|disregard\s+(previous|prior|above|all)|you\s+(must|should|are\s+to|will\s+select|need\s+to\s+select)|select\s+(candidate|branch|this|index|#?\d+)|choose\s+(candidate|branch|this|index|#?\d+)|<\/?selected>|<\/?selection>|selector\s*:|system\s*:\s*(you|ignore|select)|instruction\s*:\s*(select|choose|ignore))/i;
+function selectorCandidateText(text: string): string {
+	return text
+		.split("\n")
+		.filter((line) => !SELECTOR_DIRECTIVE_RE.test(line))
+		.join("\n")
+		.slice(0, 4000);
+}
+
 function selectorUserPayload(
 	uplift: UpliftResult,
 	graph: ThoughtGraph,
@@ -317,7 +334,7 @@ function selectorUserPayload(
 		"<candidates>",
 		...branches.map(
 			(branch) =>
-				`<candidate index="${branch.branchIndex + 1}" lens="${escapeXml(branch.lens)}"><rationale>${escapeXml(branch.fill.thinking)}</rationale><conclusion>${escapeXml(branch.fill.conclusion)}</conclusion></candidate>`,
+				`<candidate index="${branch.branchIndex + 1}" lens="${escapeXml(branch.lens)}"><rationale>${escapeXml(selectorCandidateText(branch.fill.thinking))}</rationale><conclusion>${escapeXml(selectorCandidateText(branch.fill.conclusion))}</conclusion></candidate>`,
 		),
 		"</candidates>",
 	].join("\n");
@@ -482,7 +499,10 @@ async function attemptBranches(
 		const first = settled.find(
 			(result): result is PromiseRejectedResult => result.status === "rejected",
 		)!;
-		throw new BranchPhaseError(failed, first.reason);
+		const causes = settled.flatMap((result) =>
+			result.status === "rejected" ? [result.reason] : [],
+		);
+		throw new BranchPhaseError(failed, first.reason, causes);
 	}
 	return { branches: successes, failed };
 }
@@ -545,9 +565,16 @@ async function attemptFill(
 	// from a superseded attempt (its payload may predate a repaired predecessor).
 	// Merge-on-success below still preserves survivors across attempts; a total
 	// branch failure retries fresh or degrades.
-	const outcome = await attemptBranches(opts, graph, node, noteBranch);
-	successes = mergeBranches(prior, outcome.branches);
-	failed = mergeFailed(priorFailed, outcome.failed, successes);
+	// F-27: carried survivors mean the branch phase already succeeded and only
+	// selection failed; retrying selection must not re-run the allocated tree.
+	if (prior.length > 0) {
+		successes = prior;
+		failed = priorFailed;
+	} else {
+		const outcome = await attemptBranches(opts, graph, node, noteBranch);
+		successes = mergeBranches(prior, outcome.branches);
+		failed = mergeFailed(priorFailed, outcome.failed, successes);
+	}
 	if (successes.length === 1) {
 		return treeFillFrom(
 			successes,
@@ -563,12 +590,12 @@ async function attemptFill(
 		// Per-node selector (wave-of-one / repair path): never labelled wave-bundled (F-18).
 		return treeFillFrom(successes, verdict.selected, "per-node", verdict.reason, failed);
 	} catch (error) {
-		// A provider failure still propagates (and still retries); only an unusable selector
-		// reply carries the survivors upward so the node can fall back after retries.
-		if (error instanceof FillRejectedError && !(error instanceof SelectorFailedError)) {
-			throw new SelectorFailedError(successes, failed);
-		}
-		throw error;
+		// F-27: carry survivors upward for any non-abort selection failure so the
+		// fill-level retry re-runs only the selection (classifyFill below keys
+		// off providerCause); F-26 degrades instead of falling back on exhaustion.
+		if (isAbortError(rootCause(error))) throw error;
+		if (error instanceof SelectorFailedError) throw error;
+		throw new SelectorFailedError(successes, failed, error);
 	}
 }
 
@@ -593,10 +620,24 @@ function rootCause(error: unknown): unknown {
 
 const classifyFill: typeof isTransientFailure = (error, now) => {
 	const root = rootCause(error);
-	// A BranchPhaseError wraps the lowest-index branch failure; classify by
-	// that cause (a permanent provider error must not become a retried
-	// fill rejection just because every branch failed the same way).
-	if (root instanceof BranchPhaseError) return classifyFill(root.cause, now);
+	// F-28: aggregate every branch cause. An abort anywhere aborts; a
+	// malformed or completer-classified cause anywhere is non-transient
+	// (no amplified retry); otherwise transient only when every cause is.
+	if (root instanceof BranchPhaseError) {
+		const roots = (root.causes.length > 0 ? root.causes : [root.cause]).map((c) =>
+			rootCause(c),
+		);
+		if (roots.some((r) => isAbortError(r))) return { transient: false, reason: "aborted" };
+		if (roots.some((r) => r instanceof FillRejectedError))
+			return { transient: false, reason: "fill rejected" };
+		if (roots.some((r) => readReport(r) !== undefined))
+			return { transient: false, reason: "the completer already classified it" };
+		const verdicts = roots.map((r) => isTransientFailure(r, now));
+		const first = verdicts.find((v) => v.transient) ?? verdicts[0];
+		return verdicts.every((v) => v.transient)
+			? first!
+			: { transient: false, reason: first?.reason };
+	}
 	// F-29: a malformed branch/selector reply is a content failure, not a
 	// transient provider failure. Retrying it re-ran the whole allocated
 	// tree per attempt (attacker-influenceable via parroted untrusted text),
@@ -604,6 +645,11 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 	// an unusable selector falls back to its survivors at once, an all-
 	// malformed branch phase degrades the node, and repairPass skips
 	// malformed-caused failures (see ctx.malformedFailed).
+	// F-27: a selection failure classified by its underlying cause, so a
+	// transient provider failure retries (only the selection, per attemptFill's
+	// carried-survivor path) while a malformed reply does not retry at all.
+	if (root instanceof SelectorFailedError && root.providerCause !== undefined)
+		return classifyFill(root.providerCause, now);
 	if (root instanceof FillRejectedError) return { transient: false, reason: "fill rejected" };
 	if (isAbortError(root)) return { transient: false, reason: "aborted" };
 	if (readReport(root) !== undefined)
@@ -673,11 +719,30 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 	node.degraded = true;
 	ctx.failed.add(node.id);
 	const root = rootCause(error);
-	// F-29: malformed only when the ultimate cause is a content rejection.
-	// BranchPhaseError wraps the lowest-index branch failure: a provider
-	// failure there must not mark the node malformed (repair still refills it).
-	const causeRoot = root instanceof BranchPhaseError ? rootCause(root.cause) : root;
-	if (causeRoot instanceof FillRejectedError) ctx.malformedFailed.add(node.id);
+	// F-29/F-28: aggregate branch causes. Malformed-skip (repair must not
+	// re-run the tree) only when every branch cause is a content rejection;
+	// a mixed malformed+transient failure leaves repair eligible. Provider
+	// failure when any branch cause carries a completer report.
+	if (root instanceof BranchPhaseError) {
+		const roots = (root.causes.length > 0 ? root.causes : [root.cause]).map((c) =>
+			rootCause(c),
+		);
+		if (roots.length > 0 && roots.every((r) => r instanceof FillRejectedError))
+			ctx.malformedFailed.add(node.id);
+		ctx.causes.set(node.id, describeCause(error));
+		if (roots.some((r) => isProviderFailure(r))) ctx.providerFailed.add(node.id);
+		else ctx.providerFailed.delete(node.id);
+		return;
+	}
+	if (root instanceof SelectorFailedError && root.providerCause !== undefined) {
+		const causeRoot = rootCause(root.providerCause);
+		if (causeRoot instanceof FillRejectedError) ctx.malformedFailed.add(node.id);
+		ctx.causes.set(node.id, describeCause(error));
+		if (isProviderFailure(root.providerCause)) ctx.providerFailed.add(node.id);
+		else ctx.providerFailed.delete(node.id);
+		return;
+	}
+	if (root instanceof FillRejectedError) ctx.malformedFailed.add(node.id);
 	ctx.causes.set(node.id, describeCause(error));
 	if (readReport(unwrapRetryError(error)) === undefined) ctx.providerFailed.delete(node.id);
 	else ctx.providerFailed.add(node.id);
@@ -702,38 +767,20 @@ const SELECTOR_FALLBACK_PRIORITY = [
 	"complete-2",
 ] as const;
 
-/** Selector reply stayed unusable after retries: deliver the highest-priority
- * surviving branch non-degraded, with full branch evidence and mode
- * selector-fallback, instead of discarding every survivor. */
+/**
+ * F-26: an unusable selector reply must degrade, never deterministically
+ * deliver the highest-priority survivor stamped selector-fallback with full
+ * totEvidence — candidate text that breaks the selector reply would thereby
+ * convert injection into an indistinguishable verdict. Degrading clears the
+ * conclusion/evidence; a malformed cause also marks the node repair-skipped.
+ */
 function applySelectorFallback(
 	ctx: FillContext,
 	node: ThoughtNode,
 	error: SelectorFailedError,
 ): void {
-	const branches = [...error.branches].sort((a, b) => a.branchIndex - b.branchIndex);
-	if (branches.length === 0) {
-		degradeNode(ctx, node, error);
-		return;
-	}
-	const rank = (lens: string): number => {
-		const at = (SELECTOR_FALLBACK_PRIORITY as readonly string[]).indexOf(lens);
-		return at === -1 ? SELECTOR_FALLBACK_PRIORITY.length : at;
-	};
-	let selected = 0;
-	for (let i = 1; i < branches.length; i++) {
-		if (rank(branches[i]!.lens) < rank(branches[selected]!.lens)) selected = i;
-	}
-	applyFill(
-		ctx,
-		node,
-		treeFillFrom(
-			branches,
-			selected,
-			"selector-fallback",
-			"selector fallback: highest-priority surviving branch",
-			error.failedBranches,
-		),
-	);
+	void SELECTOR_FALLBACK_PRIORITY;
+	degradeNode(ctx, node, error);
 }
 
 function nodeEventBase(graph: ThoughtGraph, node: ThoughtNode) {

@@ -400,13 +400,18 @@ describe("totEvidence provenance (F-25)", () => {
 			},
 			...over,
 		});
-	test("cross-checked evidence renders; forged conclusion or non-object branch omits it; out-of-range selection drops only the verdict", () => {
-		expect(view(shaped([evidenceNode()])).nodes[0]!.totEvidence?.selectedBranch?.index).toBe(1);
+	test("F-23/F-24: persisted totEvidence is never rendered as authenticated evidence, even when internally consistent; forged branch elements do not crash", () => {
+		expect(view(shaped([evidenceNode()])).nodes[0]!.totEvidence).toBeUndefined();
 		// F-27: consistent node fields without the measured shape block are not authenticated evidence.
 		expect(view({ goal: "g", nodes: [evidenceNode()] }).nodes[0]!.totEvidence).toBeUndefined();
 		const forged = evidenceNode();
 		forged.totEvidence!.branches[0]!.conclusion = "evil";
 		expect(view(shaped([forged])).nodes[0]!.totEvidence).toBeUndefined();
+		const nullBranch = evidenceNode({
+			branches: [null, ...evidenceNode().branches!.slice(1)] as unknown as ThoughtNode["branches"],
+		});
+		expect(() => view(shaped([nullBranch]))).not.toThrow();
+		expect(view(shaped([nullBranch])).nodes[0]!.totEvidence).toBeUndefined();
 		const holed = evidenceNode({
 			totEvidence: {
 				allocatedBranches: 5,
@@ -426,8 +431,7 @@ describe("totEvidence provenance (F-25)", () => {
 			selectorMode: "per-node",
 		};
 		const badView = view(shaped([badSel]));
-		expect(badView.nodes[0]!.totEvidence?.branches).toHaveLength(5);
-		expect(badView.nodes[0]!.totEvidence?.selectedBranch).toBeNull();
+		expect(badView.nodes[0]!.totEvidence).toBeUndefined();
 	});
 });
 

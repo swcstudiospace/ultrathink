@@ -74,7 +74,13 @@ export function promptAccounting(
 		return `1 graph + ${nodeCount} node trees (${totals.branches} branches + ${totals.selections} selections) + 2 uplifts = ${totals.branches + totals.selections + 3}`;
 	}
 	if (Array.isArray(nodeCountOrNodes) && nodeCountOrNodes.length > 0) {
-		const branches = nodeCountOrNodes.reduce(
+		// F-30: forged/legacy entries may be non-objects or carry a bogus kind;
+		// skip non-objects and let defaultBranchesForKind floor unknown kinds.
+		const safeNodes = nodeCountOrNodes.filter(
+			(n): n is ThoughtNode =>
+				typeof n === "object" && n !== null && !Array.isArray(n),
+		);
+		const branches = safeNodes.reduce(
 			(sum, n) =>
 				sum +
 				// F-27: measured attempts (retries/repair included) when recorded,
@@ -95,7 +101,7 @@ export function promptAccounting(
 		let selections = 0;
 		// F-27: legacy wave-bundled cost one call per dependency level (as derivedTopLevelCalls), not per node.
 		{
-			const byId = new Map(nodeCountOrNodes.map((n) => [n.id, n] as const));
+			const byId = new Map(safeNodes.map((n) => [n.id, n] as const));
 			const depth = new Map<string, number>();
 			const depthOf = (n: ThoughtNode, seen: Set<string>): number => {
 				const hit = depth.get(n.id);
@@ -111,14 +117,14 @@ export function promptAccounting(
 				return d;
 			};
 			const levelsWithBundled = new Set<number>();
-			for (const n of nodeCountOrNodes) {
+			for (const n of safeNodes) {
 				if (typeof n.selectionAttempts === "number" || n.degraded) continue;
 				if (n.totEvidence?.selectedBranch?.selectorMode === "wave-bundled")
 					levelsWithBundled.add(depthOf(n, new Set()));
 			}
 			selections += levelsWithBundled.size;
 		}
-		for (const n of nodeCountOrNodes) {
+		for (const n of safeNodes) {
 			// F-27: measured selection attempts (incl. degraded/selector-fallback
 			// retries) govern when recorded; never re-derive zero/one from the
 			// verdict mode, and never drop a degraded node's measured spend.

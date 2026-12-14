@@ -317,19 +317,30 @@ export function parseSelectionReply(
 	xml: string,
 	branchCountOrPresentedIndices: number | readonly number[],
 ): { selected: number; reason: string } | undefined {
-	// F-23: presented indices are allocated branch indexes (gaps allowed); the
+	// F-25: strict reply shape — the whole reply must be one <selection> block
+	// holding only <selected> and a non-empty <reason>. Loose tag extraction
+	// let parroted prose around a stray index validate as a verdict.
+	const match = xml
+		.trim()
+		.match(
+			/^<selection>\s*<selected>(\d+)<\/selected>\s*<reason>([\s\S]*?)<\/reason>\s*<\/selection>$/,
+		);
+	if (!match) return undefined;
+	const reason = match[2]!.trim();
+	if (!reason) return undefined;
+	const value = Number(match[1]);
+	// Presented indices are allocated branch indexes (gaps allowed); the
 	// reply names one of those index attributes, mapped back to its position.
 	if (typeof branchCountOrPresentedIndices === "number") {
-		const selected = parseBranchSelection(xml, branchCountOrPresentedIndices);
-		if (selected === undefined) return undefined;
-		return { selected, reason: extractTag(xml, "reason").trim() };
+		if (branchCountOrPresentedIndices <= 0) return undefined;
+		return value >= 1 && value <= branchCountOrPresentedIndices
+			? { selected: value - 1, reason }
+			: undefined;
 	}
 	if (!Array.isArray(branchCountOrPresentedIndices)) return undefined;
-	const raw = extractTag(xml, "selected").trim();
-	if (!/^\d+$/.test(raw)) return undefined;
-	const at = branchCountOrPresentedIndices.indexOf(Number(raw));
+	const at = branchCountOrPresentedIndices.indexOf(value);
 	if (at === -1) return undefined;
-	return { selected: at, reason: extractTag(xml, "reason").trim() };
+	return { selected: at, reason };
 }
 
 export function parseBranchSelection(xml: string, branchCount: number): number | undefined {
