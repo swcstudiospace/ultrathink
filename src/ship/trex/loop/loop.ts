@@ -1282,9 +1282,19 @@ function classify(
 		// hash; an empty file is not produced regardless of fingerprint form,
 		// including a drift-kept runner placeholder cleanup left behind.
 		if (fp?.startsWith("m:") && Number(fp.split(":")[2]) === 0) return true;
+		// F-46: a newly appearing artifact must be a real object of the
+		// expected kind -- a symlink to a pre-existing file/dir, or a
+		// directory standing in for a file artifact, is not production.
+		if (fp?.startsWith("link:")) return true;
+		const base = key.split("/").pop() ?? key;
+		const stem = base.split(".")[0] ?? base;
+		const knownDir = new Set(["dist", "build", "out", "output", "target", "bin", "obj", "coverage", "artifacts", "result", "results", "bundle"]);
+		const expectedDir =
+			artifact.endsWith("/") || knownDir.has(base.toLowerCase()) || knownDir.has(stem.toLowerCase());
 		try {
 			const st = lstatSync(join(input.cwd, key));
-			if (st.isFile() && st.size === 0) return true;
+			if (st.isSymbolicLink()) return true;
+			if (expectedDir ? !st.isDirectory() : !st.isFile() || st.size === 0) return true;
 		} catch {
 			/* absent: found-set already handled existence */
 		}
@@ -1695,6 +1705,9 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			beforeInitial,
 			restoreSet(beforeInitial, initialChanged, initialTruncated),
 		);
+		if (classified.kind === "errors") {
+			for (const error of classified.errors) errorsById.set(error.id, error);
+		}
 		transition(
 			"UNRESOLVED",
 			"aborted via AbortSignal during the initial run; refusing to trust its result",
@@ -1783,7 +1796,6 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// run's allowed (non-harness) writes were audited - never
 		// silently from a sandbox-written afterRecheck snapshot.
 		preFixerSnapshot = snap({ captureContents: true });
-		roundsConsumed += 1;
 		let fixerResult: FixerResult;
 		// F-28/F-29/F-31: every fixer exit audits the on-disk diff. Symlink
 		// changes (or writes through a symlinked component) are forbidden,
@@ -1826,6 +1838,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			);
 			return finish("UNRESOLVED", current.errors);
 		}
+		roundsConsumed += 1;
 		try {
 			fixerResult = await input.fixer(fixerInput, { signal: input.signal });
 		} catch (error) {

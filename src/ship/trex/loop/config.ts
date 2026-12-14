@@ -122,15 +122,13 @@ export function dangerousInterpreterFlag(
 			? ["-e", "--eval", ...(name === "node" ? ["-p", "--print"] : [])]
 			: name === "python"
 				? ["-c"]
-				: name === "ruby" ||
-						name === "perl" ||
-						name === "lua" ||
-						name === "luajit" ||
-						name === "rscript"
-					? ["-e", "--eval"]
-					: name === "php"
-						? ["-r"]
-						: [];
+				: name === "perl"
+					? ["-e", "-E", "--eval"]
+					: name === "ruby" || name === "lua" || name === "luajit" || name === "rscript"
+						? ["-e", "--eval"]
+						: name === "php"
+							? ["-r"]
+							: [];
 	for (const arg of args) {
 		// F-48: operands after `--` are script/test operands, not interpreter
 		// flags (`bun test -- -e` must not be falsely refused).
@@ -140,6 +138,13 @@ export function dangerousInterpreterFlag(
 		// Combined short form: `-e<code>` / `-c<code>`.
 		if (flags.some((flag) => flag.length === 2 && arg.startsWith(flag) && arg.length > 2))
 			return flags.find((flag) => arg.startsWith(flag));
+		// F-49: combined short clusters (`perl -le`, `-lE`): a dangerous
+		// letter anywhere in a pure-letter cluster is still the flag.
+		if (/^-[A-Za-z]{2,}$/.test(arg)) {
+			for (const ch of arg.slice(1)) {
+				if (flags.includes(`-${ch}`)) return `-${ch}`;
+			}
+		}
 	}
 	return undefined;
 }
