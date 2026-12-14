@@ -227,7 +227,9 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 	if (typeof value === "string") return redactSecrets(value, ...secrets);
 	if (Array.isArray(value)) return value.map((v) => redactArtefact(v, secrets));
 	if (typeof value === "object" && value !== null) {
-		return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactArtefact(v, secrets)]));
+		return Object.fromEntries(
+			Object.entries(value).map(([k, v]) => [k, redactArtefact(v, secrets)]),
+		);
 	}
 	return value;
 }

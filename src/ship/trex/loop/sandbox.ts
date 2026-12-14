@@ -33,7 +33,18 @@
  */
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import { accessSync, constants as fsConstants, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, type Dirent } from "node:fs";
+import {
+	accessSync,
+	constants as fsConstants,
+	existsSync,
+	lstatSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	readlinkSync,
+	rmSync,
+	type Dirent,
+} from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
@@ -166,7 +177,14 @@ const TREX_SANDBOX_TMP = "/tmp/scratch";
  * sandbox persists on the host after the run. */
 export function buildTrexSandboxArgs(
 	command: readonly string[],
-	opts: { cwd: string; env: Record<string, string>; bunDir?: string; tmpDirPath?: string; shadowPaths?: readonly string[]; writablePaths?: readonly string[] },
+	opts: {
+		cwd: string;
+		env: Record<string, string>;
+		bunDir?: string;
+		tmpDirPath?: string;
+		shadowPaths?: readonly string[];
+		writablePaths?: readonly string[];
+	},
 ): string[] {
 	const bunDir = opts.bunDir ?? dirname(process.execPath);
 	const tmpDirPath = opts.tmpDirPath ?? "/tmp/trex-scratch";
@@ -250,7 +268,17 @@ export function buildTrexSandboxArgs(
 		if (isDir) args.push("--tmpfs", `/work/${rel}`);
 		else args.push("--ro-bind", "/dev/null", `/work/${rel}`);
 	};
-	for (const rel of [".git", ".env", ".ssh", ".aws", ".gnupg", ".kube", ".docker", ...(opts.shadowPaths ?? [])]) pushShadow(rel);
+	for (const rel of [
+		".git",
+		".env",
+		".ssh",
+		".aws",
+		".gnupg",
+		".kube",
+		".docker",
+		...(opts.shadowPaths ?? []),
+	])
+		pushShadow(rel);
 	for (const [name, value] of Object.entries(opts.env)) {
 		if (name === "PATH" || name === "HOME") continue;
 		args.push("--setenv", name, name === "TMPDIR" ? TREX_SANDBOX_TMP : value);
@@ -262,13 +290,28 @@ export function buildTrexSandboxArgs(
 /** Basenames that must never be readable inside the sandbox even under /work (F-17/F-33). */
 function isSensitiveName(name: string): boolean {
 	return (
-		name === ".git" || name === ".env" || name.startsWith(".env.") || name === ".ssh" ||
-		name === ".aws" || name === ".gnupg" || name === ".kube" || name === ".docker" ||
-		name === ".config" || name === ".azure" || name === ".npmrc" || name === ".netrc" ||
-		name === ".pypirc" || name === "credentials" || name.startsWith("id_rsa") ||
-		name.startsWith("id_ed25519") || name.startsWith("id_ecdsa") || name.startsWith("id_dsa") ||
+		name === ".git" ||
+		name === ".env" ||
+		name.startsWith(".env.") ||
+		name === ".ssh" ||
+		name === ".aws" ||
+		name === ".gnupg" ||
+		name === ".kube" ||
+		name === ".docker" ||
+		name === ".config" ||
+		name === ".azure" ||
+		name === ".npmrc" ||
+		name === ".netrc" ||
+		name === ".pypirc" ||
+		name === "credentials" ||
+		name.startsWith("id_rsa") ||
+		name.startsWith("id_ed25519") ||
+		name.startsWith("id_ecdsa") ||
+		name.startsWith("id_dsa") ||
 		/\.(pem|key|p12|pfx|keystore)$/i.test(name) ||
-		/(^|[-_.])(credentials?|secrets?|tokens?|passwords?|passwd|api[-_]?keys?|service[-_]?accounts?)([-_.]|$)/i.test(name)
+		/(^|[-_.])(credentials?|secrets?|tokens?|passwords?|passwd|api[-_]?keys?|service[-_]?accounts?)([-_.]|$)/i.test(
+			name,
+		)
 	);
 }
 
@@ -277,16 +320,27 @@ function discoverShadowPaths(cwd: string): string[] {
 	const out: string[] = [];
 	const walk = (rel: string): void => {
 		let entries: Dirent[];
-		try { entries = readdirSync(rel ? join(cwd, rel) : cwd, { withFileTypes: true }); } catch { return; }
+		try {
+			entries = readdirSync(rel ? join(cwd, rel) : cwd, { withFileTypes: true });
+		} catch {
+			return;
+		}
 		for (const entry of entries) {
 			const path = rel ? `${rel}/${entry.name}` : entry.name;
 			if (entry.isSymbolicLink()) {
 				let targetBase = "";
-				try { targetBase = readlinkSync(join(cwd, path)).split(/[\\/]/).pop() ?? ""; } catch { /* unreadable link */ }
+				try {
+					targetBase = readlinkSync(join(cwd, path)).split(/[\\/]/).pop() ?? "";
+				} catch {
+					/* unreadable link */
+				}
 				if (isSensitiveName(entry.name) || isSensitiveName(targetBase)) out.push(path);
 				continue;
 			}
-			if (isSensitiveName(entry.name)) { out.push(path); continue; }
+			if (isSensitiveName(entry.name)) {
+				out.push(path);
+				continue;
+			}
 			if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git") walk(path);
 		}
 	};
@@ -329,10 +383,29 @@ export function createSandboxRunner(
 			const dirs = [dirname(process.execPath), "/usr/bin", "/bin"];
 			let found = false;
 			for (const d of dirs) {
-				try { accessSync(join(d, binary), fsConstants.X_OK); found = true; break; } catch { /* try next */ }
+				try {
+					accessSync(join(d, binary), fsConstants.X_OK);
+					found = true;
+					break;
+				} catch {
+					/* try next */
+				}
 			}
 			if (!found) {
-				return { exitCode: 127, stdout: "", stderr: "", timedOut: false, memoryExceeded: false, outputExceeded: false, spawnFailed: true, execFailed: true, memoryEnforced: false, envNames: [], envStripped: 0, durationMs: Date.now() - started };
+				return {
+					exitCode: 127,
+					stdout: "",
+					stderr: "",
+					timedOut: false,
+					memoryExceeded: false,
+					outputExceeded: false,
+					spawnFailed: true,
+					execFailed: true,
+					memoryEnforced: false,
+					envNames: [],
+					envStripped: 0,
+					durationMs: Date.now() - started,
+				};
 			}
 		}
 		// Dedicated empty scratch per run (never the host tmpdir); removed
@@ -478,7 +551,9 @@ export function createSandboxRunner(
 				const curBytes = isStdout ? stdoutBytes : stderrBytes;
 				const exceedsCap = curBytes + chunk.byteLength > cap;
 				if (curBytes < cap) {
-					const kept = (isStdout ? stdoutDecoder : stderrDecoder).write(chunk.subarray(0, cap - curBytes));
+					const kept = (isStdout ? stdoutDecoder : stderrDecoder).write(
+						chunk.subarray(0, cap - curBytes),
+					);
 					if (isStdout) stdout += kept;
 					else stderr += kept;
 				}

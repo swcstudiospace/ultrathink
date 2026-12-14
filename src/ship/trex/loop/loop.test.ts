@@ -588,9 +588,8 @@ describe("trex full loop fixtures", () => {
 				config,
 				repo: "acme/widgets",
 				cwd: dir,
-				runner: scriptedRunner([
-					runResult({ exitCode: null, spawnFailed: true, timedOut: true }),
-				]).runner,
+				runner: scriptedRunner([runResult({ exitCode: null, spawnFailed: true, timedOut: true })])
+					.runner,
 				roundBudget: 0,
 				now: clock(),
 			});
@@ -679,7 +678,8 @@ describe("trex full loop fixtures", () => {
 			let rqCalls = 0;
 			const rqRunner: TrexCommandRunner = async (_c, o) => {
 				rqCalls += 1;
-				if (rqCalls === 1) return runResult({ exitCode: 1, stderr: "error: first failure (src/a.ts:1)" });
+				if (rqCalls === 1)
+					return runResult({ exitCode: 1, stderr: "error: first failure (src/a.ts:1)" });
 				writeFileSync(join(o.cwd, "planted.ts"), "x");
 				return runResult({ exitCode: 1, stderr: "error: second failure (src/b.ts:2)" });
 			};
@@ -703,7 +703,8 @@ describe("trex full loop fixtures", () => {
 	test("F28-F31/F30: initial+recheck tamper rebuild comment and restore tree (incl. chmod/empty-dir); fixer node_modules edit refused and restored", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "trex-loop-f28-"));
 		try {
-			const { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } = await import("node:fs");
+			const { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } =
+				await import("node:fs");
 			writeFileSync(join(dir, "src.ts"), "orig");
 			writeFileSync(join(dir, "script.sh"), "echo hi");
 			const art = await runTrexLoop({
@@ -750,7 +751,8 @@ describe("trex full loop fixtures", () => {
 				cwd: dir,
 				runner: async (_c, o) => {
 					calls += 1;
-					if (calls === 1) return runResult({ exitCode: 1, stderr: "error: first failure (src/a.ts:1)" });
+					if (calls === 1)
+						return runResult({ exitCode: 1, stderr: "error: first failure (src/a.ts:1)" });
 					writeFileSync(join(o.cwd, "planted2.ts"), "x");
 					return runResult({ exitCode: 1, stderr: "error: second failure (src/b.ts:2)" });
 				},
