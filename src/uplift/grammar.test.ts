@@ -1503,9 +1503,7 @@ describe("review findings F-4/F-5/F-6 (current-head regressions)", () => {
 		}
 		// An unterminated PI inside the subset still fails closed, not silently accepted.
 		expect(
-			validateSpecGrammar(`<!DOCTYPE BUILD_PROMPT [<?pi a ]>${good}`).failures.map(
-				(f) => f.code,
-			),
+			validateSpecGrammar(`<!DOCTYPE BUILD_PROMPT [<?pi a ]>${good}`).failures.map((f) => f.code),
 		).toContain("malformed");
 	});
 });
