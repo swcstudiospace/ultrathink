@@ -961,6 +961,15 @@ describe("review findings F-66..F-67 (round-6 regressions)", () => {
 		);
 		expect(parseSpec(good).failures.filter((f) => f.check === "parse")).toEqual([]);
 	});
+	test("F-5 round-1: '&' immediately after comment/CDATA/PI terminators is entity-scanned", () => {
+		for (const frag of ["<!--x-->&bad;", "<![CDATA[x]]>&bad;", "<?pi x?>&bad;"]) {
+			const xml = canonical(
+				"BUILD_PROMPT",
+				CORE.replace("<SCOPE>s</SCOPE>", `<SCOPE>${frag}</SCOPE>`),
+			);
+			expect(parseSpec(xml).failures.map((f) => f.code)).toContain("malformed");
+		}
+	});
 	test("F-67: oversize wide input is a bounded size_exceeded rejection, repair does not reparse-loop", () => {
 		const wide = canonical("BUILD_PROMPT", CORE + "<SURF>x</SURF>".repeat(100_000));
 		expect(wide.length).toBeGreaterThan(MAX_PARSE_INPUT_LENGTH);
@@ -972,6 +981,25 @@ describe("review findings F-66..F-67 (round-6 regressions)", () => {
 		expect(r.repairs).toEqual([]);
 		expect(r.result.ok).toBe(false);
 		expect(() => toCanonicalSpecRecord(wide, "o", "s1")).toThrow();
+	});
+	test("F-7 round-1: nested prefixed model ORIGINAL stripped; unparseable/oversize input fails closed", () => {
+		const nested = canonical(
+			"BUILD_PROMPT",
+			CORE + '<SURF xmlns:x="urn:x"><x:ORIGINAL>evil</x:ORIGINAL>text</SURF>',
+		);
+		const rec = toCanonicalSpecRecord(nested, "orig text", "s1");
+		expect(rec.xml).not.toContain("evil");
+		expect(validateSpecGrammar(rec.xml).ok).toBe(true);
+		const oversize =
+			`<BUILD_PROMPT>${CORE}<x:ORIGINAL>evil</x:ORIGINAL>` + "<SURF>x</SURF>".repeat(100_000) + "</BUILD_PROMPT>";
+		expect(() => toCanonicalSpecRecord(oversize, "o", "s1")).toThrow();
+	});
+	test("F-9 round-1: huge duplicate set repair budget is size-bounded", () => {
+		const wide = canonical("BUILD_PROMPT", CORE + "<SURF>x</SURF>".repeat(10_000));
+		expect(wide.length).toBeGreaterThan(100_000);
+		const r = repairSpecOnce(wide);
+		expect(r.repairs.length).toBeLessThanOrEqual(10);
+		expect(r.result.ok).toBe(false);
 	});
 });
 
@@ -1239,17 +1267,17 @@ describe("review findings F-4..F-9 (round-10 regressions)", () => {
 			"fsm_dangling_transition",
 		);
 	});
-	test("F-6/F-5: local alias matches validator resolution (prefixed shadows unprefixed)", () => {
+	test("F-6 round-1/F-5: unprefixed attribute wins over prefixed (expanded-name semantics)", () => {
 		const xml = canonical(
 			"BUILD_PROMPT",
 			`${CORE}<SURF xmlns:ns="urn:x"><STATES><STATE name="A" ns:name="B" /></STATES></SURF>`,
 		);
 		const state = parseSpec(xml).root!.children.find((c) => c.name === "SURF")!.children[0]!
 			.children[0]!;
-		// Validator (localAttrValue) declares B; attrs.name must agree (F-5).
-		expect(state.attrs.name).toBe("B");
+		// F-6 round-1: unprefixed name (no namespace) is a different expanded
+		// name from ns:name and wins; the prefixed value stays under its own key.
+		expect(state.attrs.name).toBe("A");
 		expect(state.attrs["ns:name"]).toBe("B");
-		expect(state.attrs.name).toBe(state.attrs["ns:name"]);
 		const fsmXml = canonical(
 			"BUILD_PROMPT",
 			CORE +
@@ -1259,10 +1287,12 @@ describe("review findings F-4..F-9 (round-10 regressions)", () => {
 		const fsmRoot = parseSpec(fsmXml).root!;
 		const stateNode = findAll(fsmRoot, "STATE")[0]!;
 		const transitionNode = findAll(fsmRoot, "TRANSITION")[0]!;
-		expect(stateNode.attrs.name).toBe("A");
-		expect(transitionNode.attrs.from).toBe("A");
-		expect(transitionNode.attrs.to).toBe("A");
-		expect(validateSpecGrammar(fsmXml).failures.map((f) => f.code)).not.toContain(
+		expect(stateNode.attrs.name).toBe("X");
+		expect(stateNode.attrs["b:name"]).toBe("A");
+		expect(transitionNode.attrs.from).toBe("B");
+		expect(transitionNode.attrs.to).toBe("B");
+		// Declared state is X (unprefixed); from/to B therefore dangle.
+		expect(validateSpecGrammar(fsmXml).failures.map((f) => f.code)).toContain(
 			"fsm_dangling_transition",
 		);
 	});
@@ -1387,6 +1417,11 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 		// F-4 round-1: only single-digit COM/LPT names are Windows-reserved.
 		expect(canonicalSpecPath("COM10")).toBe("state/COM10.spec.xml");
 		expect(canonicalSpecPath("LPT10")).toBe("state/LPT10.spec.xml");
+		// F-8 round-1: space/punct-before-dot reserved forms rejected; lookalikes pass.
+		for (const bad of ["CON .txt", "aux .txt", "con-.txt", "con_.txt", "COM1 .x"])
+			expect(() => canonicalSpecPath(bad), bad).toThrow();
+		expect(canonicalSpecPath("COM1x")).toBe("state/COM1x.spec.xml");
+		expect(canonicalSpecPath("CONSOLE1")).toBe("state/CONSOLE1.spec.xml");
 		// F-5 round-1: a version-less/malformed declaration fails closed in the
 		// producer instead of being silently stripped; a valid one is stripped.
 		expect(() =>

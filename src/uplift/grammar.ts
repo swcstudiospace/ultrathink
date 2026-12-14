@@ -418,14 +418,22 @@ function normalizeAttrValue(raw: string): string {
 	return decodeEntities(raw.replace(/\r\n|\r/g, "\n").replace(/[\t\n]/g, " "));
 }
 
+/** Genuine unprefixed attribute locals per parseAttrs record (F-6 round-1), so
+ * localAttrValue can tell a real unprefixed attribute (no namespace) from a
+ * prefixed local-name alias stored under the same key. */
+const genuineUnprefixedKeys = new WeakMap<Record<string, string>, Set<string>>();
+
 function parseAttrs(raw: string): Record<string, string> {
 	const attrs: Record<string, string> = Object.create(null);
 	const entries: [string, string][] = [];
+	const genuine = new Set<string>();
 	for (const m of raw.matchAll(
 		/([A-Za-z_][\w:.-]*)[ \t\r\n]*=[ \t\r\n]*(?:"([^"<]*)"|'([^'<]*)')/g,
 	)) {
 		entries.push([m[1]!, normalizeAttrValue(m[2] ?? m[3] ?? "")]);
+		if (!m[1]!.includes(":")) genuine.add(m[1]!);
 	}
+	genuineUnprefixedKeys.set(attrs, genuine);
 	for (const [key, value] of entries) attrs[key] = value;
 	// Also expose the local name (`ns:name` -> `name`) so a namespaced attribute
 	// resolves the way a downstream XML consumer's local-name lookup would (F-21).
@@ -458,18 +466,14 @@ function localAttrValue(node: SpecNode, local: string): string | undefined {
 	// are never reached through a prefixed alias (`foo:grammar`, `ns:xmlns`
 	// junk keys are not ordinary attributes); only the exact unprefixed raw
 	// key qualifies for those names.
-	// parseAttrs also stores a local-name alias for the FIRST prefixed
-	// candidate (a:from -> from=x), which must not shadow expanded-name
-	// resolution below when any prefixed candidate for this name exists.
-	const hasPrefixedCandidate = Object.keys(node.attrs).some(
-		(k) => k.includes(":") && !k.startsWith("xmlns:") && k.slice(k.lastIndexOf(":") + 1) === local,
-	);
-	if (
-		!hasPrefixedCandidate &&
-		local in node.attrs &&
-		!Object.keys(node.attrs).some((k) => k === local && k.includes(":"))
-	)
-		return node.attrs[local];
+	// F-6 round-1: expanded-name semantics - a genuine UNPREFIXED attribute
+	// (no namespace) always wins over a prefixed candidate (ns:name is a
+	// different expanded name); prefixed resolution below applies only when
+	// no unprefixed attribute exists. Hand-built nodes (no parseAttrs record)
+	// fall back to treating a present local key as the unprefixed attribute.
+	const genuine = genuineUnprefixedKeys.get(node.attrs);
+	const hasUnprefixed = genuine ? genuine.has(local) : local in node.attrs;
+	if (hasUnprefixed) return node.attrs[local];
 	if (local === "grammar" || local === "xmlns") return undefined;
 	// F-11: a prefixed candidate resolves by expanded name - prefer the first
 	// whose namespace URI equals the element's own, so `b:from` on a
@@ -689,19 +693,22 @@ export function parseSpec(xml: string): ParseOutcome {
 	// numeric refs outside the XML 1.0 character range are malformed here, matching a
 	// downstream XML consumer instead of silently diverging. Comments/CDATA/PIs/declarations
 	// are skipped as units so literal "&x;" inside them is not flagged.
-	for (let i = 0; i < xml.length; i++) {
+	// F-5 round-1: manual index advance - each skip lands exactly just past its
+	// terminator (comment --> / CDATA ]]> / PI ?> / declaration end), so a "&"
+	// immediately following the terminator is always entity-scanned next.
+	for (let i = 0; i < xml.length; ) {
 		if (xml.startsWith("<!--", i)) {
 			const e = xml.indexOf("-->", i + 4);
-			i = e === -1 ? xml.length : e + 2;
+			i = e === -1 ? xml.length : e + 3;
 		} else if (xml.startsWith("<![CDATA[", i)) {
 			const e = xml.indexOf("]]>", i + 9);
-			i = e === -1 ? xml.length : e + 2;
+			i = e === -1 ? xml.length : e + 3;
 		} else if (xml.startsWith("<?", i)) {
 			const e = xml.indexOf("?>", i + 2);
-			i = e === -1 ? xml.length : e + 1;
+			i = e === -1 ? xml.length : e + 2;
 		} else if (xml.startsWith("<!", i)) {
 			const e = declarationEnd(xml, i);
-			i = e === -1 ? xml.length : e - 1;
+			i = e === -1 ? xml.length : e;
 		} else if (xml[i] === "&") {
 			ENTITY_AT_RE.lastIndex = i;
 			const m = ENTITY_AT_RE.exec(xml);
@@ -729,21 +736,23 @@ export function parseSpec(xml: string): ParseOutcome {
 						),
 					);
 				}
-				i += m[0].length - 1;
-			} else if (failures.length < MAX_GRAMMAR_FAILURES) {
-				// F-66: a bare "&" not opening a valid entity is malformed in real XML
-				// (text and attribute values alike); never silently treat it as text.
-				failures.push(
-					failure(
-						"parse",
-						"malformed",
-						"",
-						"/",
-						'bare "&" is not a valid entity reference; escape it as &amp;',
-					),
-				);
+				i += m[0].length;
+			} else {
+				if (failures.length < MAX_GRAMMAR_FAILURES)
+					// F-66: a bare "&" not opening a valid entity is malformed in real XML
+					// (text and attribute values alike); never silently treat it as text.
+					failures.push(
+						failure(
+							"parse",
+							"malformed",
+							"",
+							"/",
+							'bare "&" is not a valid entity reference; escape it as &amp;',
+						),
+					);
+				i++;
 			}
-		}
+		} else i++;
 	}
 	const stack: SpecNode[] = [];
 	let root: SpecNode | null = null;
@@ -1122,8 +1131,8 @@ export function parseSpec(xml: string): ParseOutcome {
 			text: "",
 		};
 		// F-5: align the exported local-name alias with the validator's resolution
-		// (localAttrValue: any prefixed candidate shadows the unprefixed attribute;
-		// same-element-namespace prefixed wins, otherwise first prefixed), so
+		// (localAttrValue, F-6 round-1: a genuine unprefixed attribute wins;
+		// otherwise same-element-namespace prefixed wins, else first prefixed), so
 		// attrs.* readers see the name/from/to the FSM gate certified.
 		{
 			const locals = new Set<string>();
@@ -1874,8 +1883,12 @@ export function repairSpecOnce(input: string): RepairOutcome {
 		return true;
 	};
 	// F-6: shared reparse budget across all three phases (100 total, not per phase).
+	// F-9 round-1: large inputs get a far smaller budget - each reparse re-walks
+	// the whole tree, so 100 reparses of a ~500KB wide duplicate set is ~50MB of
+	// re-scanning; a still-failing result is reported honestly instead.
+	const repairBudget = input.length > 100_000 ? 10 : 100;
 	let repairParses = 0;
-	for (let iter = 0; iter < 100 && repairParses < 100; iter++) {
+	for (let iter = 0; iter < repairBudget && repairParses < repairBudget; iter++) {
 		repairParses++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
@@ -1929,7 +1942,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	// 2. Merge exact duplicate sibling sections into the first, in document order (F-5).
 	// Both spans come from ONE parse and splice in descending-offset order - no re-parse
 	// first/second-match hunting by parent.start, which could hit the wrong element.
-	for (let iter = 0; iter < 100 && repairParses < 100; iter++) {
+	for (let iter = 0; iter < repairBudget && repairParses < repairBudget; iter++) {
 		repairParses++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
@@ -1982,7 +1995,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	// groupings (decision/risk, e.g. HOSTING_DECISION) are never laundered into a
 	// surface by repair; they stay orphan failures for a human/model to place.
 	const RENESTABLE_TYPES = new Set(["surface", "fsm", "workflow", "constraint", "data-flow"]);
-	for (let iter = 0; iter < 100 && repairParses < 100; iter++) {
+	for (let iter = 0; iter < repairBudget && repairParses < repairBudget; iter++) {
 		repairParses++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
@@ -2048,6 +2061,10 @@ export function canonicalSpecPath(sessionId: string): string {
 	const stem = sessionId
 		.replace(/[.\-_ ]+$/u, "")
 		.split(".")[0]!
+		// F-8 round-1: trim whitespace from the first segment too, so a
+		// space-stripping filesystem cannot collide `CON .txt`/`AUX ` forms
+		// with the reserved device name the returned path would carry.
+		.trim()
 		.replace(/[.\-_ ]+$/u, "")
 		.toUpperCase();
 	const reserved = /^(CON|CONSOLE|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/.test(stem);
@@ -2086,7 +2103,13 @@ function stripModelOriginals(xml: string): string {
 	// ORIGINAL) is removed by its span. An unclosed ORIGINAL's span is just its open
 	// tag, so following content is kept, matching the old opener-drop behaviour.
 	const { root } = parseSpec(xml);
-	if (!root) return xml;
+	// F-7 round-1: fail closed when parseSpec cannot build a tree (oversize,
+	// no_root/multi-root): returning xml unchanged let ensureOriginal insert
+	// the code-owned ORIGINAL beside a model ORIGINAL parseSpec never saw.
+	if (!root)
+		throw new Error(
+			"canonical spec record cannot strip model ORIGINAL elements: input does not parse to a single-root tree",
+		);
 	const spans: { start: number; end: number }[] = [];
 	const collect = (n: SpecNode): void => {
 		if (n.name === "ORIGINAL") spans.push({ start: n.start, end: n.end });
@@ -2274,11 +2297,18 @@ export function toCanonicalSpecRecord(
 	// F-6: exactly one ORIGINAL by expanded name - one root-namespace ORIGINAL and
 	// no other ORIGINAL (foreign-namespace or duplicate) root child at all.
 	const rootNs = verify.root.namespaceURI ?? "";
-	const allOriginals = verify.root.children.filter((c) => c.name === "ORIGINAL");
+	// F-7 round-1: exactly one ORIGINAL anywhere in the tree (a nested model
+	// ORIGINAL surviving a truncated parse must fail here, not only root-level
+	// duplicates), and it must be that root child in the root namespace.
+	const allOriginals: SpecNode[] = [];
+	walk(verify.root, (n) => {
+		if (n.name === "ORIGINAL") allOriginals.push(n);
+	});
 	const originals = allOriginals.filter((c) => (c.namespaceURI ?? "") === rootNs);
 	if (
 		allOriginals.length !== 1 ||
 		originals.length !== 1 ||
+		originals[0]!.parent !== verify.root ||
 		!record.slice(originals[0]!.start, originals[0]!.end).includes(escapeXml(original))
 	) {
 		throw new Error(

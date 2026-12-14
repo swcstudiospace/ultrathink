@@ -197,6 +197,27 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		});
 	});
 
+	test("F-4 round-1: commented/CDATA ORIGINAL-like text is inert; lowercase model ORIGINAL is replaced", () => {
+		const commented = checkUpliftXml(
+			`<BUILD_PROMPT><!-- <ORIGINAL>evil</ORIGINAL> --><![CDATA[<ORIGINAL>evil2</ORIGINAL>]]>${FULL_CHILDREN}</BUILD_PROMPT>`,
+			"orig",
+		);
+		expect(commented.ok).toBe(true);
+		const xml = commented.ok ? commented.xml : "";
+		// Exactly one real (code-owned) ORIGINAL element; comment/CDATA text is inert.
+		expect(xml.match(/<ORIGINAL>orig<\/ORIGINAL>/g)?.length).toBe(1);
+		expect(xml).toContain("<!-- <ORIGINAL>evil</ORIGINAL> -->");
+		const lowered = checkUpliftXml(
+			`<BUILD_PROMPT><original>evil</original>${FULL_CHILDREN}</BUILD_PROMPT>`,
+			"orig",
+		);
+		expect(lowered.ok).toBe(true);
+		const loweredXml = lowered.ok ? lowered.xml : "";
+		expect(loweredXml).not.toContain("evil");
+		expect(loweredXml.match(/<ORIGINAL>/g)?.length).toBe(1);
+		expect(loweredXml).toContain("<ORIGINAL>orig</ORIGINAL>");
+	});
+
 	test("a complete reply is accepted with the code-owned ORIGINAL", () => {
 		const checked = checkUpliftXml(fullSpec(), "hello");
 		expect(checked.ok).toBe(true);
