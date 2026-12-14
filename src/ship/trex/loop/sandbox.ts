@@ -36,17 +36,17 @@ import { StringDecoder } from "node:string_decoder";
 import {
 	accessSync,
 	constants as fsConstants,
-	existsSync,
 	lstatSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
 	readlinkSync,
+	realpathSync,
 	rmSync,
 	type Dirent,
 } from "node:fs";
 import { constants, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
 import { redactSecrets } from "../../../redact.ts";
 
@@ -162,6 +162,51 @@ function descendantPids(rootPid: number): number[] {
 /** In-sandbox scratch path backed by a dedicated empty host directory. */
 const TREX_SANDBOX_TMP = "/tmp/scratch";
 
+/** Ancestor directories of a bind target that must exist inside the
+ * sandbox before a file bind, shallowest first. `/usr` ancestors are
+ * already provided by the `--ro-bind /usr /usr` below. */
+function ancestorDirsFor(file: string): string[] {
+	const dirs: string[] = [];
+	let cur = dirname(file);
+	while (cur !== sep && cur !== "." && cur !== "") {
+		dirs.unshift(cur);
+		const parent = dirname(cur);
+		if (parent === cur) break;
+		cur = parent;
+	}
+	return dirs.filter((d) => d !== "/usr" && !d.startsWith("/usr/"));
+}
+
+/** F-28: a writable required-artifact path is bindable only when no
+ * component of it (or any parent) is a symlink and its realpath stays
+ * inside the realpath of cwd; otherwise a checkout symlink such as
+ * `dist -> ~/.ssh` would bind the outside target writable at /work.
+ * Returns the contained realpath to bind, or null to refuse the bind. */
+function containedWritableRealpath(cwd: string, rel: string): string | null {
+	const segments = rel.split("/").filter((s) => s.length > 0 && s !== ".");
+	if (segments.length === 0) return null;
+	let cur = cwd;
+	for (const segment of segments) {
+		cur = join(cur, segment);
+		let stat: ReturnType<typeof lstatSync>;
+		try {
+			stat = lstatSync(cur);
+		} catch {
+			return null;
+		}
+		if (stat.isSymbolicLink()) return null;
+	}
+	try {
+		const cwdReal = realpathSync(cwd);
+		const real = realpathSync(join(cwd, rel));
+		const prefix = cwdReal.endsWith(sep) ? cwdReal : `${cwdReal}${sep}`;
+		if (real !== cwdReal && !real.startsWith(prefix)) return null;
+		return real;
+	} catch {
+		return null;
+	}
+}
+
 /** Bubblewrap argv containing PR code (mirrors services/review-app/sandbox.ts):
  * no network, pid/ipc/uts/user namespaces, cleared env, host fs invisible
  * except /usr, the interpreter dir, a dedicated empty scratch directory
@@ -187,6 +232,25 @@ export function buildTrexSandboxArgs(
 	},
 ): string[] {
 	const bunDir = opts.bunDir ?? dirname(process.execPath);
+	// F-31: bind only the interpreter/command executable FILES, never the
+	// whole interpreter directory (which may be a broad dir such as $HOME
+	// holding credentials). Ancestor --dir entries let bwrap place them.
+	const interpreterFiles = [
+		...new Set([
+			join(bunDir, basename(process.execPath)),
+			process.execPath,
+			...(command[0] && !command[0].includes("/") && !command[0].includes("\\")
+				? [join(bunDir, command[0])]
+				: []),
+		]),
+	];
+	const bunAncestorDirs = [
+		...new Set(interpreterFiles.flatMap((f) => ancestorDirsFor(f))),
+	].sort((a, b) => a.split(sep).length - b.split(sep).length);
+	const bunBindArgs = [
+		...bunAncestorDirs.flatMap((d) => ["--dir", d]),
+		...interpreterFiles.flatMap((f) => ["--ro-bind-try", f, f]),
+	];
 	const tmpDirPath = opts.tmpDirPath ?? "/tmp/trex-scratch";
 	const args = [
 		"--die-with-parent",
@@ -232,9 +296,7 @@ export function buildTrexSandboxArgs(
 		"--symlink",
 		"usr/lib64",
 		"/lib64",
-		"--ro-bind-try",
-		bunDir,
-		bunDir,
+		...bunBindArgs,
 		"--ro-bind",
 		opts.cwd,
 		"/work",
@@ -245,8 +307,10 @@ export function buildTrexSandboxArgs(
 	// are writable, re-bound over the read-only /work tree (F-32/F-29).
 	for (const rel of opts.writablePaths ?? []) {
 		if (!rel || rel.includes("..") || rel.startsWith("/")) continue;
-		const hostPath = join(opts.cwd, rel);
-		if (existsSync(hostPath)) args.push("--bind", hostPath, `/work/${rel}`);
+		// F-28: refuse symlink components / paths escaping cwd; a bind of
+		// the symlink target would persist sandbox writes on the host.
+		const contained = containedWritableRealpath(opts.cwd, rel);
+		if (contained) args.push("--bind", contained, `/work/${rel}`);
 	}
 	// Shadow host secrets/.git inside the writable /work bind (F-17), by
 	// host shape: a directory takes a tmpfs mount, while a regular file or

@@ -1,1 +1,462 @@
-{}
+{
+  "briefHash": "0f028a7b52a7751daadfef5b01ecebbb909cdb358c8b758d40298468c364b2e8",
+  "verdict": {
+    "briefHash": "0f028a7b52a7751daadfef5b01ecebbb909cdb358c8b758d40298468c364b2e8",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 507,
+    "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+    "round": 1,
+    "score": {
+      "score": 0,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 7,
+      "openMinors": 3,
+      "openNits": 0,
+      "minorDeduction": 1.5,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "loop.ts restorePaths file branch calls writeFileSync without first unlinking a symlink or using O_NOFOLLOW, and the fixer-audit restore passes only forbidden-filtered paths; a forbidden file or its pa",
+        "body": "loop.ts restorePaths file branch calls writeFileSync without first unlinking a symlink or using O_NOFOLLOW, and the fixer-audit restore passes only forbidden-filtered paths; a forbidden file or its parent replaced by a symlink can therefore be written through to a target outside cwd instead of being restored inside the checkout. The same restore leaves contents that snapshotTree did not capture (over 1MiB per file or over the 32MiB capture budget) in place while transition text claims the edit/writes were restored.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "sandbox.ts isSensitiveName plus discoverShadowPaths shadow any matching basename anywhere under /work, including legitimate source files such as token.ts, secret.ts, password.ts and credentials.ts, by",
+        "body": "sandbox.ts isSensitiveName plus discoverShadowPaths shadow any matching basename anywhere under /work, including legitimate source files such as token.ts, secret.ts, password.ts and credentials.ts, by binding /dev/null over them; tests importing those modules see empty files and can be falsely scored ERRORS_FOUND.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "loop.ts isForbiddenFixerFile and isTestHarnessFile omit common test/dependency wiring manifests that are allowed despite package.json, pyproject.toml, tsconfig.json, Cargo.lock and go.sum being forbid",
+        "body": "loop.ts isForbiddenFixerFile and isTestHarnessFile omit common test/dependency wiring manifests that are allowed despite package.json, pyproject.toml, tsconfig.json, Cargo.lock and go.sum being forbidden, including Cargo.toml, go.mod, deno.json and deno.jsonc; a fixer can change dependency patches, replace directives or import maps there and pass the recheck without editing a classified test file.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "loop.ts TrexLoopInput documents runner as defaulting to the hardened local sandbox runner, but runTrexLoop never constructs createSandboxRunner and instead returns NOT_RUNNABLE whenever runner is omit",
+        "body": "loop.ts TrexLoopInput documents runner as defaulting to the hardened local sandbox runner, but runTrexLoop never constructs createSandboxRunner and instead returns NOT_RUNNABLE whenever runner is omitted, so a host following the documented default silently gets no runtime check.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "sandbox.ts buildTrexSandboxArgs only binds writablePaths that already exist on the host, while loop.ts passes requiredArtifacts themselves (not parent directories) and binds /work read-only; a clean r",
+        "body": "sandbox.ts buildTrexSandboxArgs only binds writablePaths that already exist on the host, while loop.ts passes requiredArtifacts themselves (not parent directories) and binds /work read-only; a clean run therefore cannot create a not-yet-existing required artifact or its parent directory and is scored with missingArtifactError.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "loop.ts classify and buildTracesFor quote only the first 2000 characters of combined output as every trace excerpt, and comment.ts renderTrace never renders trace.line; errors beyond that prefix (and ",
+        "body": "loop.ts classify and buildTracesFor quote only the first 2000 characters of combined output as every trace excerpt, and comment.ts renderTrace never renders trace.line; errors beyond that prefix (and tamper lines appended after a full 2000-char excerpt in the tamper paths) are absent from the published comment body despite the literal-output trace claim.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "loop.ts snapshotTree synchronously walks and hashes the whole checkout including .git and node_modules with no total file/count budget (per-file hashing up to 16MiB, contents captured up to 32MiB) and",
+        "body": "loop.ts snapshotTree synchronously walks and hashes the whole checkout including .git and node_modules with no total file/count budget (per-file hashing up to 16MiB, contents captured up to 32MiB) and the process-global fingerprintCache is only evicted for restored paths; ci-suites.ts awaits seams.trexLoop with no overall deadline, so large checkouts can block the review session well beyond the sandbox timeoutMs budgets.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/loop.ts"
+        },
+        "title": "loop.ts restorePaths() restores captured files with writeFileSync(abs, content) after only an isDirectory() check, with no lstat/O_NOFOLLOW validation that the path is still a regular file. If a track",
+        "body": "loop.ts restorePaths() restores captured files with writeFileSync(abs, content) after only an isDirectory() check, with no lstat/O_NOFOLLOW validation that the path is still a regular file. If a tracked file has been replaced by a symlink, the host-side restore (running in the driver process) follows the symlink and overwrites its target outside the checkout with the captured, attacker-controlled bytes.\n\nChain: 1) PR-influenced fixer replaces a forbidden tracked file whose contents were captured (<=1MiB, e.g. a test file) with a symlink to a host file outside cwd such as ~/.ssh/authorized_keys or .git/config. 2) The diff audit detects the forbidden edit and calls restorePaths() to undo it. 3) writeFileSync follows the symlink, overwriting the outside target with the captured file bytes the PR author controls. 4) Result: persistence or execution on the CI runner/user account (e.g. an SSH key line, shell rc, or git config hook source) — the undo mechanism itself becomes the write primitive escaping the checkout.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Independent contrast in the same diff: snapshot hashing reads files via openSync with O_NOFOLLOW (loop.ts readFileUpTo), so the authors treat symlink-following reads as unsafe, yet restorePaths writes without any equivalent guard; snapshotTree also records symlink fingerprints (link:<target>), proving symlink swaps are an anticipated, detected state that restorePaths then mishandles.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-9",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/sandbox.ts"
+        },
+        "title": "sandbox.ts buildTrexSandboxArgs() re-binds each writablePaths entry writable over the read-only /work bind using existsSync(join(cwd, rel)) and --bind, both of which follow symlinks, with no lstat che",
+        "body": "sandbox.ts buildTrexSandboxArgs() re-binds each writablePaths entry writable over the read-only /work bind using existsSync(join(cwd, rel)) and --bind, both of which follow symlinks, with no lstat check on the artifact path or its components. config.ts validates requiredArtifacts only as non-empty strings. A PR-committed symlink at (or above) a configured required-artifact path therefore mounts an arbitrary existing host file writable inside the sandbox, and loop.ts snapshotTree — which records symlinks as link:<target> and never follows them — cannot see writes through it.\n\nChain: 1) Host config for a repo lists a required artifact (the loop always passes check.requiredArtifacts as writablePaths). 2) PR replaces that path, or a parent component, with a symlink to an existing host file outside cwd (e.g. ~/.ssh/authorized_keys, ~/.bashrc). 3) existsSync follows the link and bwrap --bind mounts the outside target writable at /work/<rel>, defeating the read-only /work containment. 4) PR test code running under `bun test` writes attacker content through the bind. 5) Snapshot audit sees the symlink fingerprint unchanged and no in-tree diff, so the run can classify clean/RESOLVED while the host file outside the checkout has been overwritten.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in loop.ts: isAllowedRunWrite() and snapshotTree treat paths by in-tree relative name and lstat-based link: fingerprints, so by construction no audit step ever hashes or checks the symlink target outside cwd — the bind-time follow has no compensating detection.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-10",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/loop.ts"
+        },
+        "title": "loop.ts snapshotTree() fingerprints every entry under cwd including node_modules and .git with deliberately no walk coun/depth/time budgets, capturing up to 32MiB of contents and hashing files up to 1",
+        "body": "loop.ts snapshotTree() fingerprints every entry under cwd including node_modules and .git with deliberately no walk coun/depth/time budgets, capturing up to 32MiB of contents and hashing files up to 16MiB each. It runs host-side in the driver process before and after every sandboxed run, entirely outside the sandbox timeoutMs/maxMemoryMb/maxOutputBytes budgets that bound only the child.\n\nChain: 1) Attacker PR adds a very large or deep file tree (vendored files, huge node_modules/.git, thousands of nested dirs). 2) runTrexLoop calls snapshotTree(cwd, {captureContents:true}) before the initial run — hashing/reading the whole attacker-controlled tree in the driver process. 3) CPU, heap (fingerprints map + captured contents), and wall-clock grow without bound; the 60s sandbox timeout never applies because no child has spawned yet. 4) CI runner hangs or OOMs mid-review; the fail-open try/catch in ci-suites.ts cannot recover a killed process, so the verdict is lost — an untrusted-PR resource-exhaustion path around every sandbox budget.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Code-comment second signal: snapshotTree is documented as fingerprinting 'EVERY entry under root, including .git, node_modules, large files' with 'No walk-position budgets', and the fingerprint cache only helps unchanged repeat snapshots — the first, attacker-sized snapshot is unbounded while sandbox.ts budgets apply solely to the spawned child.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 20 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 3 confidence 0.8"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "3 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (20 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "3 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797259564251,
+    "signature": "f401e1134ead2f2740ffb935799fb75f83e70eae9e48abb158d5081688063ff0"
+  },
+  "panelScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 7,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 5,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (20 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "4 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/ship/trex/loop/loop.ts|security|loop.ts restorePaths() restores captured files with writeFileSync(abs, content) after only an isDirectory() check, with ",
+      "src/ship/trex/loop/loop.ts|security|loop.ts snapshotTree() fingerprints every entry under cwd including node_modules and .git with deliberately no walk coun",
+      "src/ship/trex/loop/sandbox.ts|security|sandbox.ts buildTrexSandboxArgs() re-binds each writablePaths entry writable over the read-only /work bind using existsS",
+      "|correctness|loop.ts TrexLoopInput documents runner as defaulting to the hardened local sandbox runner, but runTrexLoop never constru",
+      "|correctness|loop.ts classify and buildTracesFor quote only the first 2000 characters of combined output as every trace excerpt, and ",
+      "|correctness|loop.ts isForbiddenFixerFile and isTestHarnessFile omit common test/dependency wiring manifests that are allowed despite",
+      "|correctness|loop.ts restorePaths file branch calls writeFileSync without first unlinking a symlink or using O_NOFOLLOW, and the fixe",
+      "|correctness|loop.ts snapshotTree synchronously walks and hashes the whole checkout including .git and node_modules with no total fil",
+      "|correctness|sandbox.ts buildTrexSandboxArgs only binds writablePaths that already exist on the host, while loop.ts passes requiredAr",
+      "|correctness|sandbox.ts isSensitiveName plus discoverShadowPaths shadow any matching basename anywhere under /work, including legitim"
+    ],
+    "incumbentOnly": [
+      "src/ship/trex/loop/fixer.ts|security|buildFixerSessionInput presents trace.file to a patch-capable host fixer session as the File to fix, but safeFile only c",
+      "src/ship/trex/loop/loop.ts|correctness|Restore is incomplete for files larger than SNAPSHOT_MAX_CAPTURE_FILE_BYTES (1MiB, 32MiB total): restorePaths skips path",
+      "src/ship/trex/loop/loop.ts|security|Restore after a detected tamper/forbidden edit is best-effort only for captured contents: snapshotTree captures at most ",
+      "src/ship/trex/loop/loop.ts|security|restorePaths recreates modified regular files with writeFileSync(abs, content) followed by chmodSync(abs) without unlink",
+      "src/ship/trex/loop/sandbox.ts|security|Shadow coverage for secret-bearing files in the checkout is name-based and misses common forms: isSensitiveName matches ",
+      "src/ship/trex/loop/sandbox.ts|security|buildTrexSandboxArgs --ro-bind-try's the whole dirname(process.execPath) (bunDir) into the sandbox. When the interpreter",
+      "src/ship/trex/loop/sandbox.ts|security|buildTrexSandboxArgs bind-mounts each existing required-artifact path with existsSync(hostPath) and --bind, but a PR che",
+      "src/ship/trex/loop/sandbox.ts|security|buildTrexSandboxArgs binds writable required artifacts with only existsSync(join(cwd, rel)) and no lstat/realpath contai"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 7,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 3,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-507-2b8d59f05847",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

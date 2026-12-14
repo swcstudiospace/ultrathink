@@ -55,6 +55,7 @@ import {
 	mkdirSync,
 	rmSync,
 	symlinkSync,
+	unlinkSync,
 	writeFileSync,
 	type Dirent,
 	type Stats,
@@ -333,7 +334,7 @@ function isTestHarnessFile(path: string): boolean {
 }
 /** Max bytes content-hashed per file (decision is per-file size only, so the fingerprint format for an unchanged file can never flip between snapshots, F-35). Capture for restore is separately bounded per file/total. */
 const SNAPSHOT_MAX_FILE_BYTES = 16 * 1024 * 1024;
-const SNAPSHOT_MAX_CAPTURE_FILE_BYTES = 1024 * 1024;
+const SNAPSHOT_MAX_CAPTURE_FILE_BYTES = SNAPSHOT_MAX_FILE_BYTES;
 const SNAPSHOT_MAX_CAPTURE_BYTES = 32 * 1024 * 1024;
 
 interface TreeSnapshot {
@@ -426,11 +427,56 @@ function snapshotMode(fp: string): number {
 /** Restore tampered paths to the `before` snapshot (F-29): created paths are deleted, modified/deleted files, dirs, and symlinks are recreated from captured contents/targets. Paths whose contents were not captured (oversized/beyond capture budget) are left in place - the run is already quarantined UNRESOLVED. */
 function restorePaths(root: string, before: TreeSnapshot, paths: readonly string[]): void {
 	const depth = (p: string): number => p.split("/").length;
+	// F-29: never write/delete through a symlink planted at or above the
+	// destination — host restore must not overwrite outside targets.
+	const removePathNoFollow = (abs: string): void => {
+		try {
+			if (lstatSync(abs).isDirectory()) rmSync(abs, { recursive: true, force: true });
+			else unlinkSync(abs);
+		} catch {
+			/* absent */
+		}
+	};
+	const rootTrim = root.length > 1 ? root.replace(/\/+$/, "") : root;
+	const ancestorsOf = (abs: string): string[] => {
+		if (!abs.startsWith(`${rootTrim}/`)) return [];
+		const parts = abs.slice(rootTrim.length + 1).split("/").filter(Boolean);
+		const out: string[] = [];
+		let cur = rootTrim;
+		for (const part of parts.slice(0, -1)) {
+			cur = join(cur, part);
+			out.push(cur);
+		}
+		return out;
+	};
+	const hasSymlinkAncestor = (abs: string): boolean =>
+		ancestorsOf(abs).some((a) => {
+			try {
+				return lstatSync(a).isSymbolicLink();
+			} catch {
+				return false;
+			}
+		});
+	const ensureRealParents = (abs: string): void => {
+		for (const ancestor of ancestorsOf(abs)) {
+			let stat: Stats;
+			try {
+				stat = lstatSync(ancestor);
+			} catch {
+				mkdirSync(ancestor);
+				continue;
+			}
+			if (stat.isSymbolicLink() || !stat.isDirectory()) {
+				removePathNoFollow(ancestor);
+				mkdirSync(ancestor);
+			}
+		}
+	};
 	for (const path of [...paths].sort((a, b) => depth(b) - depth(a))) {
 		if (before.fingerprints.has(path)) continue;
 		const abs = join(root, path);
 		try {
-			rmSync(abs, { recursive: true, force: true });
+			if (!hasSymlinkAncestor(abs)) removePathNoFollow(abs);
 		} catch {
 			/* best-effort */
 		}
@@ -442,8 +488,9 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 		const abs = join(root, path);
 		try {
 			if (fp.startsWith("d:")) {
+				ensureRealParents(abs);
 				try {
-					if (!lstatSync(abs).isDirectory()) rmSync(abs, { recursive: true, force: true });
+					if (!lstatSync(abs).isDirectory()) removePathNoFollow(abs);
 				} catch {
 					/* absent */
 				}
@@ -454,22 +501,23 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 					/* best-effort */
 				}
 			} else if (fp.startsWith("link:")) {
-				rmSync(abs, { recursive: true, force: true });
+				ensureRealParents(abs);
+				removePathNoFollow(abs);
 				symlinkSync(fp.slice(5), abs);
 			} else {
 				const content = before.contents.get(path);
-				if (content === undefined) continue;
-				mkdirSync(dirname(abs), { recursive: true });
-				try {
-					if (lstatSync(abs).isDirectory()) rmSync(abs, { recursive: true, force: true });
-				} catch {
-					/* absent */
-				}
-				writeFileSync(abs, content);
-				try {
-					chmodSync(abs, snapshotMode(fp));
-				} catch {
-					/* best-effort */
+				ensureRealParents(abs);
+				// F-29/F-30: unlink any planted symlink/file first (never
+				// write through it); uncaptured oversized tampered files
+				// are removed rather than left in place with tampered bytes.
+				removePathNoFollow(abs);
+				if (content !== undefined) {
+					writeFileSync(abs, content);
+					try {
+						chmodSync(abs, snapshotMode(fp));
+					} catch {
+						/* best-effort */
+					}
 				}
 			}
 			fingerprintCache.delete(abs);

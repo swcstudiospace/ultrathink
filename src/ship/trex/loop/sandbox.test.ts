@@ -56,6 +56,33 @@ describe("trex sandbox bubblewrap containment", () => {
 		expect(dedicated[bindAt + 1]).toBe("/tmp/scratch");
 		expect(dedicated).not.toContain("/host-tmp");
 	});
+
+	test("F-28/F-31: writable symlink binds refused; only interpreter files bound for a broad bunDir", async () => {
+		const { symlinkSync } = await import("node:fs");
+		const cwd = mkdtempSync(join(tmpdir(), "trex-bind-"));
+		const outside = mkdtempSync(join(tmpdir(), "trex-outside-"));
+		try {
+			writeFileSync(join(cwd, "real.txt"), "x");
+			writeFileSync(join(outside, "secret.txt"), "s");
+			symlinkSync(outside, join(cwd, "dist"));
+			symlinkSync(join(outside, "secret.txt"), join(cwd, "link.txt"));
+			const args = buildTrexSandboxArgs(["bun", "test"], {
+				cwd,
+				env: {},
+				bunDir: "/home/someuser",
+				writablePaths: ["dist", "link.txt", "real.txt"],
+			});
+			expect(args).not.toContain(join(cwd, "dist"));
+			expect(args).not.toContain(join(cwd, "link.txt"));
+			expect(args).not.toContain(outside);
+			expect(args).toContain(join(cwd, "real.txt"));
+			expect(args.join(" ")).not.toContain("--ro-bind-try /home/someuser /home/someuser");
+			expect(args).toContain(join("/home/someuser", "bun"));
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+			rmSync(outside, { recursive: true, force: true });
+		}
+	});
 });
 
 const baseConfig: TrexSandboxConfig = {

@@ -786,4 +786,53 @@ describe("trex full loop fixtures", () => {
 		expect(input.prompt.match(/<\/trex_fix>/gi)).toHaveLength(1);
 		expect(input.prompt).not.toContain("`x`");
 	});
+
+	test("F-29/F-30: restore never writes through symlinks; oversized tampered files restored or removed, never left tampered", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "trex-loop-f29-"));
+		const outside = mkdtempSync(join(tmpdir(), "trex-outside-"));
+		try {
+			const {
+				existsSync,
+				mkdirSync,
+				readFileSync,
+				rmSync: rm,
+				symlinkSync,
+				writeFileSync: wf,
+			} = await import("node:fs");
+			wf(join(outside, "target.txt"), "outside-original");
+			wf(join(outside, "file.txt"), "outside-keep");
+			mkdirSync(join(dir, "sub"), { recursive: true });
+			wf(join(dir, "sub", "data.txt"), "orig-data");
+			mkdirSync(join(dir, "keep"), { recursive: true });
+			wf(join(dir, "keep", "file.txt"), "orig-keep");
+			const big = Buffer.alloc(1024 * 1024 + 1, "a");
+			wf(join(dir, "big.bin"), big);
+			wf(join(dir, "huge.bin"), Buffer.alloc(16 * 1024 * 1024 + 1, "c"));
+			const art = await runTrexLoop({
+				config,
+				repo: "acme/widgets",
+				cwd: dir,
+				runner: async (_c, o) => {
+					rm(join(o.cwd, "sub", "data.txt"), { force: true });
+					symlinkSync(join(outside, "target.txt"), join(o.cwd, "sub", "data.txt"));
+					rm(join(o.cwd, "keep"), { recursive: true, force: true });
+					symlinkSync(outside, join(o.cwd, "keep"));
+					wf(join(o.cwd, "big.bin"), Buffer.alloc(1024 * 1024 + 1, "b"));
+					wf(join(o.cwd, "huge.bin"), Buffer.alloc(16 * 1024 * 1024 + 1, "d"));
+					return cleanRun();
+				},
+				now: clock(),
+			});
+			expect(art.outcome).toBe("UNRESOLVED");
+			expect(readFileSync(join(outside, "target.txt"), "utf8")).toBe("outside-original");
+			expect(readFileSync(join(dir, "sub", "data.txt"), "utf8")).toBe("orig-data");
+			expect(readFileSync(join(outside, "file.txt"), "utf8")).toBe("outside-keep");
+			expect(readFileSync(join(dir, "keep", "file.txt"), "utf8")).toBe("orig-keep");
+			expect(readFileSync(join(dir, "big.bin")).equals(big)).toBe(true);
+			expect(existsSync(join(dir, "huge.bin"))).toBe(false);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+			rmSync(outside, { recursive: true, force: true });
+		}
+	});
 });
