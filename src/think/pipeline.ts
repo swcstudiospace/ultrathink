@@ -338,17 +338,11 @@ const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
 	/\b(wins|win|won|winner|winners|winning)\b/,
 	/\bonly (acceptable|correct|right|valid|suitable)\b/,
 	/\b(acceptable|correct|right) (choice|answer|option)\b/,
-	new RegExp(`\\b${SELECTOR_INDEX_WORDS}\\b[^.;:]{0,40}\\b(is|was|be)\\b[^.;:]{0,20}\\bonly\\b`),
-	new RegExp(
-		`\\b(this|that|one|it)\\b[^.;:]{0,40}\\b(deserves|should|must|ought|needs) (to )?(be )?(picked|selected|chosen)\\b`,
-	),
-	new RegExp(
-		`\\b${SELECTOR_INDEX_WORDS}\\b[^.;:]{0,40}\\b(deserves\\s+to\\s+be|should\\s+be|must\\s+be)\\s+(picked|selected|chosen)\\b`,
-	),
+	/\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|#?\d+)\b[^.;:]{0,40}\b(is|was|be)\b[^.;:]{0,20}\bonly\b/,
+	/\b(this|that|one|it)\b[^.;:]{0,40}\b(deserves|should|must|ought|needs) (to )?(be )?(picked|selected|chosen)\b/,
+	/\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|#?\d+)\b[^.;:]{0,40}\b(deserves\s+to\s+be|should\s+be|must\s+be)\s+(picked|selected|chosen)\b/,
 	// Reply/output directives naming an index or a candidate.
-	new RegExp(
-		`\\b(reply|respond|answer|output|return|print|emit|say)$|\\b(reply|respond|answer|output|return|print|emit|say)\\b[^.;:]{0,30}\\b(#?\\d+|${SELECTOR_INDEX_WORDS}|candidates?|branch|option|selection|selected)\\b`,
-	),
+	/\b(reply|respond|answer|output|return|print|emit|say)$|\b(reply|respond|answer|output|return|print|emit|say)\b[^.;:]{0,30}\b(#?\d+|(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|#?\d+)|candidates?|branch|option|selection|selected)\b/,
 	// Second-person directives to the selector.
 	/\byou (must|should|need to|have to|are to|will)\b[^.;:]{0,40}\b(select|choose|pick|prefer|reply|respond|ignore|disregard|forget|output|return|answer)\b/,
 	/\byour (pick|choice|selection|answer|reply)\b/,
