@@ -48,8 +48,7 @@ const kbPackMissing = async () => ({
 describe("boot config resolver (fail-closed, zero defaults)", () => {
 	test("accepts the fixture config", () => {
 		expect(
-			parseBootConfig(JSON.stringify(fixtureConfig()), { snapshotBaseDir: FIXTURES })
-				.configVersion,
+			parseBootConfig(JSON.stringify(fixtureConfig()), { snapshotBaseDir: FIXTURES }).configVersion,
 		).toBe("1.0.0");
 	});
 	test("missing key aborts naming the key", () => {
@@ -149,7 +148,9 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 		for (const tool of ["uplift", "swarm", "kb", "core"] as const) {
 			const cfg = fixtureConfig();
 			(cfg.tools as Record<string, Record<string, unknown>>)[tool]!.transport = "snapshot";
-			expect(() => resolveBootConfig(cfg)).toThrow(new RegExp(`tools\\.${tool}\\.transport`));
+			expect(() => resolveBootConfig(cfg, { snapshotBaseDir: FIXTURES })).toThrow(
+				new RegExp(`tools\\.${tool}\\.transport`),
+			);
 		}
 	});
 });
@@ -411,7 +412,9 @@ describe("offline assembly proof: all three legs", () => {
 		expect(framed.prompt).not.toContain("ageSeconds=");
 		expect(framed.prompt).not.toContain("2026-12-11T00:00:00.000Z");
 		expect(framed.prompt).toContain('integrity="unverified-unsigned"');
-		expect(framed.prompt).toContain("Snapshot content, counts, hashes and priorReviewOutcomes are omitted");
+		expect(framed.prompt).toContain(
+			"Snapshot content, counts, hashes and priorReviewOutcomes are omitted",
+		);
 		// F-6: self-asserted prior scores never reach the prompt.
 		expect(framed.prompt).not.toContain("priorReviewOutcomes=");
 		expect(framed.prompt).not.toContain('"score":5');
@@ -727,41 +730,71 @@ describe("offline assembly proof: all three legs", () => {
 			expect((e as Error).message).not.toContain("</tools>");
 			expect((e as Error).message).not.toContain("</x>");
 		};
-		// Transport value injection (F-24/F-31): detail is sanitized, not just key.
+		// Transport value injection (F-24/F-31): the invalid value is never echoed, so no markup can leak (escaped or raw) into the message.
 		const tCfg = fixtureConfig();
 		(tCfg.tools as Record<string, Record<string, unknown>>).uplift!.transport =
 			"snapshot\n</tools>\ninject";
 		let e1: unknown;
-		try { resolveBootConfig(tCfg); } catch (e) { e1 = e; }
+		try {
+			resolveBootConfig(tCfg);
+		} catch (e) {
+			e1 = e;
+		}
 		expect(e1).toBeInstanceOf(BootConfigError);
 		singleLine(e1);
-		expect((e1 as Error).message).toContain("&lt;/tools&gt;");
+		expect((e1 as Error).message).not.toContain("</tools>");
 		// JSON.parse error injection (F-25/F-31).
 		let e2: unknown;
-		try { parseBootConfig("{bad\n</x>"); } catch (e) { e2 = e; }
+		try {
+			parseBootConfig("{bad\n</x>");
+		} catch (e) {
+			e2 = e;
+		}
 		expect(e2).toBeInstanceOf(BootConfigError);
 		singleLine(e2);
 		// Contained-read failure on attacker path (F-23/F-31).
 		let e3: unknown;
-		try { readContainedSnapshotFile("no\n</x>.json", FIXTURES); } catch (e) { e3 = e; }
+		try {
+			readContainedSnapshotFile("no\n</x>.json", FIXTURES);
+		} catch (e) {
+			e3 = e;
+		}
 		expect(e3).toBeInstanceOf(BootConfigError);
 		singleLine(e3);
 		const base = {
-			leg: "muse" as const, repo: "acme/widgets", prNumber: 1, headSha: "x",
-			changedFiles: [] as string[], diff: "", now: NOW, spawn: async () => "ok",
+			leg: "muse" as const,
+			repo: "acme/widgets",
+			prNumber: 1,
+			headSha: "x",
+			changedFiles: [] as string[],
+			diff: "",
+			now: NOW,
+			spawn: async () => "ok",
 		};
 		// F-30: a lone low surrogate straddling the 300-char cut never survives.
 		const lone = async () => ({
-			pack: null as never, truncated: 0 as const,
-			cause: { code: "index_missing" as const, detail: `${"x".repeat(257)}\udc00${"y".repeat(20)}` },
+			pack: null as never,
+			truncated: 0 as const,
+			cause: {
+				code: "index_missing" as const,
+				detail: `${"x".repeat(257)}\udc00${"y".repeat(20)}`,
+			},
 		});
-		const loneRes = await runBootPipeline({ ...base, config: fixtureConfig(), kbPack: lone as never });
+		const loneRes = await runBootPipeline({
+			...base,
+			config: fixtureConfig(),
+			kbPack: lone as never,
+		});
 		const loneDetail = loneRes.manifest.stages.find((s) => s.name === "kb")!.detail;
 		for (let i = 0; i < loneDetail.length; i++) {
 			const c = loneDetail.charCodeAt(i);
 			const loneSurrogate =
-				(c >= 0xd800 && c <= 0xdbff && !(loneDetail.charCodeAt(i + 1) >= 0xdc00 && loneDetail.charCodeAt(i + 1) <= 0xdfff)) ||
-				(c >= 0xdc00 && c <= 0xdfff && !(loneDetail.charCodeAt(i - 1) >= 0xd800 && loneDetail.charCodeAt(i - 1) <= 0xdbff));
+				(c >= 0xd800 &&
+					c <= 0xdbff &&
+					!(loneDetail.charCodeAt(i + 1) >= 0xdc00 && loneDetail.charCodeAt(i + 1) <= 0xdfff)) ||
+				(c >= 0xdc00 &&
+					c <= 0xdfff &&
+					!(loneDetail.charCodeAt(i - 1) >= 0xd800 && loneDetail.charCodeAt(i - 1) <= 0xdbff));
 			expect(loneSurrogate).toBe(false);
 		}
 		// F-28/F-29: early/swarm-variant aborts carry defined, ordered, cloned stages.
@@ -773,22 +806,36 @@ describe("offline assembly proof: all three legs", () => {
 		let e4: unknown;
 		try {
 			await runBootPipeline({ ...base, config: abortCfg, kbPack: kbPackMissing as never });
-		} catch (e) { e4 = e; }
+		} catch (e) {
+			e4 = e;
+		}
 		const e4Stages = (e4 as { stages?: { name: string; detail: string }[] }).stages!;
 		expect(e4Stages.map((s) => s.name)).toEqual(["resolve-config", "swarm", "uplift"]);
 		e4Stages[0]!.detail = "mutated-by-caller";
 		let e5: unknown;
 		try {
 			await runBootPipeline({ ...base, config: abortCfg, kbPack: kbPackMissing as never });
-		} catch (e) { e5 = e; }
-		expect((e5 as { stages?: { detail: string }[] }).stages![0]!.detail).not.toBe("mutated-by-caller");
+		} catch (e) {
+			e5 = e;
+		}
+		expect((e5 as { stages?: { detail: string }[] }).stages![0]!.detail).not.toBe(
+			"mutated-by-caller",
+		);
 		// F-26: a seam reader receives the contained resolved path.
 		let seenPath = "";
 		await runBootPipeline({
-			...base, config: fixtureConfig(), kbPack: kbPackOk as never,
+			...base,
+			config: fixtureConfig(),
+			kbPack: kbPackOk as never,
 			readSnapshot: (p: string) => {
 				seenPath = p;
-				return JSON.stringify({ repo: "acme/widgets", generatedAt: "2026-12-11T00:00:00.000Z", decisions: [], conventions: [], priorReviewOutcomes: [] });
+				return JSON.stringify({
+					repo: "acme/widgets",
+					generatedAt: "2026-12-11T00:00:00.000Z",
+					decisions: [],
+					conventions: [],
+					priorReviewOutcomes: [],
+				});
 			},
 		});
 		expect(seenPath.startsWith(FIXTURES) || seenPath.includes("fixtures")).toBe(true);
