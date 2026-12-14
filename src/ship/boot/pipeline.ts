@@ -228,7 +228,12 @@ export function attachBootManifest<T extends Record<string, unknown>>(
 	}
 	if (Array.isArray(p.stages) && p.stages.length > 0) merged.stages = clone(p.stages) as never;
 	for (const k of ["kb", "substrate", "core"] as const) {
-		if (isRecord(p[k])) merged[k] = clone({ ...manifest[k], ...(p[k] as object) }) as never;
+		if (isRecord(p[k])) {
+			const priorNested = Object.fromEntries(
+				Object.entries(p[k] as Record<string, unknown>).filter(([, v]) => v !== undefined),
+			);
+			merged[k] = clone({ ...manifest[k], ...priorNested }) as never;
+		}
 	}
 	for (const [k, v] of Object.entries(prior)) {
 		if (v !== undefined && !(k in merged))

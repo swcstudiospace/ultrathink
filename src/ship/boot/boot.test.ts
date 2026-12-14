@@ -1197,6 +1197,35 @@ describe("offline assembly proof: all three legs", () => {
 			expect(merged.bootManifest).toEqual(next);
 		}
 	});
+	test("F-24: attachBootManifest ignores undefined prior nested fields", () => {
+		const next = {
+			leg: "muse" as const,
+			configVersion: "1.0.0",
+			stages: [],
+			swarmVariant: "new-variant",
+			kb: { mode: "new-kb", extractBytes: 99, sources: ["new.ts"] },
+			substrate: { mode: "snapshot", snapshotAgeSeconds: 5 },
+			core: { mode: "new-core" },
+			spawnChannel: "prompt-file" as const,
+		};
+		const merged = attachBootManifest(
+			{
+				bootManifest: {
+					kb: { mode: "prior-kb", extractBytes: undefined, sources: undefined },
+					substrate: { mode: undefined },
+					core: { mode: undefined },
+				},
+			} as Record<string, unknown>,
+			next,
+		);
+		expect(merged.bootManifest.kb).toEqual({
+			mode: "prior-kb",
+			extractBytes: 99,
+			sources: ["new.ts"],
+		});
+		expect(merged.bootManifest.substrate).toEqual({ mode: "snapshot", snapshotAgeSeconds: 5 });
+		expect(merged.bootManifest.core).toEqual({ mode: "new-core" });
+	});
 	test("F-22: non-string repo fails closed via uplift even when uplift is off", async () => {
 		const cfg = fixtureConfig();
 		(cfg.tools as Record<string, Record<string, unknown>>).uplift!.enabled = false;
