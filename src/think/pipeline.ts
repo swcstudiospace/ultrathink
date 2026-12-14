@@ -673,8 +673,11 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 	node.degraded = true;
 	ctx.failed.add(node.id);
 	const root = rootCause(error);
-	if (root instanceof FillRejectedError || (root instanceof BranchPhaseError && rootCause(root.cause) instanceof FillRejectedError))
-		ctx.malformedFailed.add(node.id);
+	// F-29: malformed only when the ultimate cause is a content rejection.
+	// BranchPhaseError wraps the lowest-index branch failure: a provider
+	// failure there must not mark the node malformed (repair still refills it).
+	const causeRoot = root instanceof BranchPhaseError ? rootCause(root.cause) : root;
+	if (causeRoot instanceof FillRejectedError) ctx.malformedFailed.add(node.id);
 	ctx.causes.set(node.id, describeCause(error));
 	if (readReport(unwrapRetryError(error)) === undefined) ctx.providerFailed.delete(node.id);
 	else ctx.providerFailed.add(node.id);

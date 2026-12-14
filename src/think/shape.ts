@@ -254,7 +254,11 @@ export interface ShapeBlock {
  * the caller derived the request's sizing signals; padding detection is a
  * graph-stage self-check and is never inferred here by string equality.
  */
-function computeShapeFlags(graph: ThoughtGraph, prescribed?: number, actualBranchCalls?: number): ShapeFlag[] {
+function computeShapeFlags(
+	graph: ThoughtGraph,
+	prescribed?: number,
+	actualBranchCalls?: number,
+): ShapeFlag[] {
 	const flags: ShapeFlag[] = [];
 	const nodes = graph.nodes;
 	if (nodes.length < MIN_NODES || nodes.length > MAX_NODES) {
@@ -400,7 +404,8 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 			else if (mode === undefined) {
 				// Pre-fill/mixed derivation (F-15): one call per node needing it.
 				if (node.degraded) continue;
-				const count = node.branches?.length ?? node.totEvidence?.branches.length ?? node.allocatedBranches ?? 0;
+				const count =
+					node.branches?.length ?? node.totEvidence?.branches.length ?? node.allocatedBranches ?? 0;
 				if (count >= 2) selectCalls += 1;
 			}
 		}

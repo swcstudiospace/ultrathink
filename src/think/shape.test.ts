@@ -218,7 +218,12 @@ describe("SHAPE §7 shape block and flags", () => {
 				conclusion: "c",
 				survived: true,
 			})),
-			selectedBranch: { index: 1, lens: "evidence", reason: "fallback", selectorMode: "selector-fallback" },
+			selectedBranch: {
+				index: 1,
+				lens: "evidence",
+				reason: "fallback",
+				selectorMode: "selector-fallback",
+			},
 		};
 		const shape = buildShapeBlock(graphOf([n]), undefined, 100);
 		expect(shape.flags.map((f) => f.code)).not.toContain("tot_evidence_missing");
@@ -229,7 +234,11 @@ describe("SHAPE §7 shape block and flags", () => {
 	test("F-25: a verdict-less node beside a per-node sibling still counts its selection", () => {
 		const perNode = node("n1", "generate");
 		perNode.allocatedBranches = 7;
-		perNode.totEvidence = { allocatedBranches: 7, branches: [], selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "per-node" } };
+		perNode.totEvidence = {
+			allocatedBranches: 7,
+			branches: [],
+			selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "per-node" },
+		};
 		const verdictless = node("n2", "generate");
 		verdictless.allocatedBranches = 7;
 		verdictless.branches = Array.from({ length: 7 }, () => ({ thinking: "t", conclusion: "c" }));

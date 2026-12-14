@@ -103,14 +103,18 @@ export function promptAccounting(
 				if (seen.has(n.id)) return 0;
 				seen.add(n.id);
 				let d = 0;
-				for (const dep of n.dependsOn) { const t = byId.get(dep); if (t && t !== n) d = Math.max(d, depthOf(t, seen) + 1); }
+				for (const dep of n.dependsOn) {
+					const t = byId.get(dep);
+					if (t && t !== n) d = Math.max(d, depthOf(t, seen) + 1);
+				}
 				depth.set(n.id, d);
 				return d;
 			};
 			const levelsWithBundled = new Set<number>();
 			for (const n of nodeCountOrNodes) {
 				if (typeof n.selectionAttempts === "number" || n.degraded) continue;
-				if (n.totEvidence?.selectedBranch?.selectorMode === "wave-bundled") levelsWithBundled.add(depthOf(n, new Set()));
+				if (n.totEvidence?.selectedBranch?.selectorMode === "wave-bundled")
+					levelsWithBundled.add(depthOf(n, new Set()));
 			}
 			selections += levelsWithBundled.size;
 		}

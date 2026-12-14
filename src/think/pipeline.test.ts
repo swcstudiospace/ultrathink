@@ -1309,7 +1309,7 @@ describe("runThink per-node ToT", () => {
 		expect(result.degraded).toEqual({ graph: false, fills: [] });
 	});
 
-	test("a selector that never returns a selection falls back to the evidence branch after the fill retries", async () => {
+	test("a selector that never returns a selection falls back to the evidence branch without fill-level retries (F-29)", async () => {
 		let selectorCalls = 0;
 		const result = await runThink({
 			uplift,
@@ -1324,9 +1324,10 @@ describe("runThink per-node ToT", () => {
 			},
 		});
 		expect(result.degraded.fills).toEqual([]);
-		// One selector call per fill attempt: 1 + 2 retries for each of the 6 nodes; then the fallback
-		// picks the highest-priority surviving lens (evidence, the fifth branch) instead of degrading.
-		expect(selectorCalls).toBe(18);
+		// F-29: an unusable selector reply is a content failure and is not retried at the fill
+		// layer: one selector call per node, then the fallback picks the highest-priority
+		// surviving lens (evidence, the fifth branch) instead of degrading.
+		expect(selectorCalls).toBe(6);
 		for (const node of result.graph.nodes) {
 			expect(node.degraded).toBeUndefined();
 			expect(node.branches).toHaveLength(node.totEvidence?.allocatedBranches ?? 0);
