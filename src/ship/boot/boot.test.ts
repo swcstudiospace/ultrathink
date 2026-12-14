@@ -839,9 +839,7 @@ describe("offline assembly proof: all three legs", () => {
 		const amp = await runBootPipeline({ ...base, config: fixtureConfig(), kbPack: ampKb as never });
 		expect(amp.manifest.kb.sources).toEqual(["a&b<c>.ts"]);
 		expect(amp.prompt).not.toContain("a&b<c>.ts");
-		expect(amp.prompt).toContain(
-			`base64:${Buffer.from("a&b<c>.ts", "utf8").toString("base64")}`,
-		);
+		expect(amp.prompt).toContain(`base64:${Buffer.from("a&b<c>.ts", "utf8").toString("base64")}`);
 		expect(amp.summary).toContain("a&amp;b&lt;c&gt;.ts");
 		// F-25: unconfigured-leg abort (before the resolve-config record) still defines error.stages.
 		let caught: unknown;

@@ -108,7 +108,8 @@ export function buildCiUpliftPrefix(input: CiUpliftPrefixInput): string {
 	];
 	const goal = toText(input.goal).trim();
 	// F-24(r2): goal/file names are opaque base64 labels, not readable text.
-	if (goal) lines.push(`Goal (base64-encoded untrusted label): base64:${encodeUntrustedLabel(goal)}`);
+	if (goal)
+		lines.push(`Goal (base64-encoded untrusted label): base64:${encodeUntrustedLabel(goal)}`);
 	lines.push("Changed files:");
 	if (listed.length === 0) {
 		lines.push("- (none recorded)");

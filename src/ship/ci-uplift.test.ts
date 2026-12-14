@@ -32,9 +32,7 @@ describe("buildCiUpliftPrefix", () => {
 		expect(prefix).toContain(
 			`- base64:${Buffer.from("src/ship/muse-ci.ts", "utf8").toString("base64")}`,
 		);
-		expect(prefix).toContain(
-			`- base64:${Buffer.from("src/redact.ts", "utf8").toString("base64")}`,
-		);
+		expect(prefix).toContain(`- base64:${Buffer.from("src/redact.ts", "utf8").toString("base64")}`);
 	});
 
 	test("F-5: escapes PR-derived fields so none can break out of <ci_uplift> or inject lines", () => {
@@ -92,9 +90,7 @@ describe("buildCiUpliftPrefix", () => {
 		});
 		expect(prefix).toContain("42#42");
 		expect(prefix).toContain("(head 99)");
-		expect(prefix).toContain(
-			`base64:${Buffer.from("7", "utf8").toString("base64")}`,
-		);
+		expect(prefix).toContain(`base64:${Buffer.from("7", "utf8").toString("base64")}`);
 		expect(prefix).toContain(`- base64:${Buffer.from("123", "utf8").toString("base64")}`);
 		const nullish = buildCiUpliftPrefix({
 			...INPUT,
@@ -138,7 +134,9 @@ describe("buildCiUpliftPrefix", () => {
 			changedFiles: ["src/a.ts", "", "  ", "src/a.ts", "src/b.ts"],
 		});
 		const enc = (s: string) => `- base64:${Buffer.from(s, "utf8").toString("base64")}`;
-		const lines = prefix.split("\n").filter((line) => line === enc("src/a.ts") || line === enc("src/b.ts"));
+		const lines = prefix
+			.split("\n")
+			.filter((line) => line === enc("src/a.ts") || line === enc("src/b.ts"));
 		expect(lines).toEqual([enc("src/a.ts"), enc("src/b.ts")]);
 	});
 
