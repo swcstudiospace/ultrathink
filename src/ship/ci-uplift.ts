@@ -131,9 +131,7 @@ function dedupeTrimmed(files: readonly string[]): string[] {
 	const seen = new Set<string>();
 	const out: string[] = [];
 	// F-24/F-25: a non-array runtime value yields no files, and non-string
-	// entries are coerced via toText rather than crashing. File names are
-	// preserved exactly (no trimming), so names differing only by
-	// whitespace stay distinct; only truly empty entries are dropped.
+	// entries are coerced via toText rather than crashing.
 	const list: readonly unknown[] = Array.isArray(files) ? files : [];
 	for (const raw of list) {
 		// F-27: trim so ' src/a.ts ' renders as exact '- src/a.ts' and

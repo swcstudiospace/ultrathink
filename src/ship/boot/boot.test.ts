@@ -986,6 +986,15 @@ describe("offline assembly proof: all three legs", () => {
 		}
 		expect((caught as Error).message).toMatch(/not a configured leg/);
 		expect((caught as { stages?: unknown[] }).stages).toEqual([]);
+		// Unconfigured leg is escaped exactly once (no double-escaping).
+		let ltCaught: unknown;
+		try {
+			await runBootPipeline({ ...base, config: fixtureConfig(), leg: "<bogus>" as never });
+		} catch (e) {
+			ltCaught = e;
+		}
+		expect((ltCaught as Error).message).toContain("&lt;bogus&gt;");
+		expect((ltCaught as Error).message).not.toContain("&amp;lt;");
 		// F-25: inherited Object.prototype names are not configured legs either.
 		for (const leg of ["toString", "constructor", "__proto__"]) {
 			let inherited: unknown;

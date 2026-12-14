@@ -54,7 +54,7 @@ export interface BootPipelineInput {
 	diff: string;
 	/** Optional; null (runtime PR JSON) is treated as absent (F-24 r2). */
 	goal?: string | null;
-	/** Spawn seam: receives the assembled prompt, returns the leg's reply. Defaults to a no-spawn recorder. */
+	/** Spawn seam: receives the assembled prompt, returns the leg's reply. Effectively required: omitting it aborts (fail-closed) at the spawn stage. */
 	spawn?: (prompt: string, channel: string) => Promise<string>;
 	kbDeps?: KbPackDeps;
 	kbPack?: (diff: string, deps?: KbPackDeps) => Promise<KbPackResult>;
@@ -297,7 +297,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	)
 		throw new BootStageError(
 			"resolve-config",
-			`leg ${sanitizeDetail(escapeXmlAttr(input.leg))} is not a configured leg (fail-closed)`,
+			`leg ${sanitizeDetail(String(input.leg))} is not a configured leg (fail-closed)`,
 			sortedStages(),
 		);
 	stages.push({
