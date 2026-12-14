@@ -391,10 +391,7 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 	if (!isRecord(raw)) throw new BootConfigError("(root)", "boot config must be a JSON object");
 	exactKeys(raw, ["configVersion", "legs", "tools"], "(root)");
 	const configVersion: unknown = raw.configVersion;
-	if (
-		typeof configVersion !== "string" ||
-		!/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(configVersion)
-	)
+	if (typeof configVersion !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(configVersion))
 		throw new BootConfigError(
 			"configVersion",
 			"must be a single-line version identifier (no whitespace, control, or markup characters)",
