@@ -108,28 +108,14 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 			);
 		}
 	};
-	// Worktree bytes are post-smudge (LFS/custom filters), so pin against the
-	// smudge-converted form via `cat-file --filters`, not the raw blob.
-	// Falls back to raw when no filter driver applies / git cannot convert:
-	// then worktree bytes are the raw form too, so the comparison still holds.
-	const blobTextFiltered = (
-		repoRoot: string,
-		oid: string,
-		relPath: string,
-		commit: string,
-	): string => {
-		for (const args of [
-			["cat-file", "--filters", oid, relPath],
-			["cat-file", "--filters", `${commit}:${relPath}`],
-		]) {
-			try {
-				return gitOut(repoRoot, args, { forFilters: true });
-			} catch {
-				// Try the next form, then raw.
-			}
-		}
-		return blobText(repoRoot, oid);
-	};
+	// Pin against the raw blob, never `cat-file --filters`: smudge
+	// conversion would execute filter.<driver>.smudge commands from the
+	// (untrusted) repo-local config, assignments to which come from the
+	// checkout's own .gitattributes. Callers compare with line endings
+	// normalised, so EOL-converted worktree bytes still match the raw
+	// blob; genuinely smudge-filtered bytes fail closed as a mismatch
+	// (as sanitized status already refuses them) instead of running a
+	// checkout-supplied driver.
 	const symlinkTargetRel = (repoRoot: string, linkRel: string, target: string): string | null => {
 		if (target === "") return null;
 		if (isAbsolute(target)) {
@@ -172,7 +158,7 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 				if (targetRel === null) return null;
 				return resolveInTree(repoRoot, commit, targetRel, new Set([...seen, key]));
 			}
-			return blobTextFiltered(repoRoot, entry.oid, relPath, commit);
+			return blobText(repoRoot, entry.oid);
 		}
 		let bestPath = "";
 		let best: HeadTreeEntry | undefined;
@@ -512,7 +498,7 @@ function hardenedGitEnv(extra: Record<string, string | undefined> = {}): Record<
 	}
 	return out as Record<string, string>;
 }
-function gitOut(repoRoot: string, args: string[], opts?: { forFilters?: boolean }): string {
+function gitOut(repoRoot: string, args: string[]): string {
 	// `status` is the one worktree-touching command: on an untrusted checkout
 	// its index refresh would run repo-defined filter drivers, so it runs
 	// against a sanitized copy of the git dir instead (see below).
@@ -530,19 +516,10 @@ function gitOut(repoRoot: string, args: string[], opts?: { forFilters?: boolean 
 		[...HARDENED_GIT_ARGS, "-c", `safe.directory=${resolve(repoRoot)}`, "-C", repoRoot, ...args],
 		{
 			encoding: "utf8",
-			// Smudge conversion (--filters) needs worktree .gitattributes and
-			// the user's real global/system config (where e.g. the LFS driver
-			// is usually defined); ambient GIT_* location vars stay stripped.
-			env: opts?.forFilters
-				? hardenedGitEnv({
-						GIT_ATTR_SOURCE: undefined,
-						GIT_CONFIG_NOSYSTEM: undefined,
-						GIT_CONFIG_GLOBAL: undefined,
-						GIT_CONFIG_SYSTEM: undefined,
-						GIT_CONFIG_COUNT: undefined,
-						GIT_CONFIG_PARAMETERS: undefined,
-					})
-				: hardenedGitEnv(),
+			// No caller may re-enable real config/worktree attributes here:
+			// that would let repo-defined filter drivers run (see
+			// makeHeadPin). Env always stays hardened.
+			env: hardenedGitEnv(),
 			maxBuffer: GIT_MAX_BUFFER,
 		},
 	);

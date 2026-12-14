@@ -892,6 +892,25 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		expect((error as Error).message).toContain("dirty working tree");
 	});
 
+	test("F-16: repo-configured smudge driver is not executed when pinning HEAD blobs", async () => {
+		const { root } = makeRepo({
+			"src/app.ts": APP_V1,
+			".gitattributes": "*.txt filter=kbpwn\n",
+			"src/data.txt": "hello\n",
+		});
+		const marker = join(root, "pwned-marker");
+		// Passthrough smudge driver that records execution. Worktree bytes
+		// equal the blob, so sanitized status is clean and pinning is
+		// reached: with `cat-file --filters` this would run the
+		// checkout-supplied command even though the result matches.
+		git(root, "config", "filter.kbpwn.smudge", `sh -c 'touch ${marker}; cat'`);
+		git(root, "config", "filter.kbpwn.clean", "cat");
+		const dir = kbDir();
+		await bootstrapGenerations(dir, root, { embed: fakeEmbed(), now: () => NOW });
+		expect(existsSync(marker)).toBe(false);
+		expect(fileRows(bundlePath(dir), "src/data.txt").chunks).toHaveLength(1);
+	});
+
 	test("F-16: oversize changed file refuses incremental apply like a full build", async () => {
 		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
 		const dir = kbDir();

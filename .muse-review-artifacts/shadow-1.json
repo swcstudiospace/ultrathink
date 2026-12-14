@@ -1,19 +1,19 @@
 {
-  "briefHash": "56fd77b6ee240b9501eb14122515aaee72307ff1231c37d0281049edec1b422d",
+  "briefHash": "3c6058718564a3896a6a47a022e60ca95e5aa6620a3248284e9cb6cec8cc5611",
   "verdict": {
-    "briefHash": "56fd77b6ee240b9501eb14122515aaee72307ff1231c37d0281049edec1b422d",
+    "briefHash": "3c6058718564a3896a6a47a022e60ca95e5aa6620a3248284e9cb6cec8cc5611",
     "repo": "swcstudiospace/ultrathink",
     "pr": 508,
-    "headSha": "7aa5e2457b88185c781da70347817020e7508600",
+    "headSha": "a95c9293a7de0f647d940a7c555aabf4ad4657ea",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 2.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 1,
-      "openMinors": 0,
+      "openMajors": 2,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 0,
+      "minorDeduction": 0.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,18 +25,56 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "7aa5e2457b88185c781da70347817020e7508600",
+        "headSha": "a95c9293a7de0f647d940a7c555aabf4ad4657ea",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Security major in src/kb/generations.ts: gitOut(..., {forFilters:true}) used by blobTextFiltered runs git cat-file --filters with GIT_ATTR_SOURCE unset and real global/system config restored, so workt",
+        "body": "Security major in src/kb/generations.ts: gitOut(..., {forFilters:true}) used by blobTextFiltered runs git cat-file --filters with GIT_ATTR_SOURCE unset and real global/system config restored, so worktree attributes (.gitattributes/info/attributes) plus filter driver definitions from the checkout .git/config still apply. A crafted extracted checkout with filter.<name>.smudge set to an arbitrary command and a matching .gitattributes filter assignment gets code execution during gen bootstrap/apply HEAD pinning, defeating the sanitized-status hardening meant to keep repo-defined filter drivers from running. Run smudge conversion only from trusted driver definitions or do not use --filters on untrusted checkouts.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "a95c9293a7de0f647d940a7c555aabf4ad4657ea",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "src/kb/generations.ts",
-          "lineStart": 1640,
+          "lineStart": 1676,
           "side": "RIGHT"
         },
         "title": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an ar",
         "body": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an argument array (execFile/spawn) instead.\n\nMatched line: `srcDb.exec(`VACUUM INTO ${quoted}`);`",
         "evidence": "Opengrep 2.1.0, rule corpus v1; CWE-78: Improper Neutralization of Special Elements used in an OS Command",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "a95c9293a7de0f647d940a7c555aabf4ad4657ea",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/kb/generations.ts"
+        },
+        "title": "Hardened checkout handling is bypassed by the HEAD-pin filter conversion: `cat-file --filters` runs repo-configured smudge drivers even though the rest of the new code treats an extracted checkout's c",
+        "body": "Hardened checkout handling is bypassed by the HEAD-pin filter conversion: `cat-file --filters` runs repo-configured smudge drivers even though the rest of the new code treats an extracted checkout's config as untrusted.\n\nChain: 1. Attacker supplies an extracted checkout whose committed `.gitattributes` assigns e.g. `*.ts filter=evil`, whose `.git/config` defines `[filter \"evil\"] smudge = <attacker shell command>`, whose worktree `.ts` bytes equal the blob bytes, and whose index matches. 2. Victim operator runs `gen bootstrap`/`gen apply` against that checkout. 3. `assertCheckoutAtHead` uses the sanitized fake-git-dir status (no driver commands); with identity hashing the worktree file hashes to its blob, so the tree passes as clean and the guard that was meant to keep untrusted-config drivers from running is satisfied. 4. `makeHeadPin(...).text(path)` -> `blobTextFiltered` -> `gitOut(..., {forFilters:true})` runs `git cat-file --filters <oid> <path>` with `-C <repoRoot>`, i.e. the real repo `.git/config` is honored and none of `HARDENED_GIT_ARGS` neutralizes `filter.<name>.smudge`; the `forFilters` env only unsets global/system config location vars, not repo-local driver definitions. 5. Git executes the attacker smudge command through a shell with the operator's privileges during the pinned-hash comparison (after embeds in a full build), giving arbitrary command execution; note the later hash mismatch/refusal does not undo it. The D1 `VACUUM INTO ${quoted}` line itself is not the vector: `quoted` comes from SQLite `quote(?)` on a control-char-checked generated scratch path, so it cannot break out of the literal.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: gitStatusPorcelain/sanitizedGitConfig explicitly strip repo driver commands to stop an untrusted checkout running filter drivers during status/index refresh, and gitOut's comment claims safety rests on commands that 'run no drivers' — `cat-file --filters` is the exception that reintroduces repo-defined drivers.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -53,8 +91,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 4 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -64,7 +102,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -79,7 +117,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -183,17 +221,17 @@
         }
       ]
     },
-    "synthesisAt": 1797269623764,
-    "signature": "a0e9d1aea02f863bca45a080e04fcf45b56ee0d40cee18feecc1054a712871b9"
+    "synthesisAt": 1797271806076,
+    "signature": "b2e1607d671f3a00e5f76227a447813464fd57a818d913b03314aa66c65cc8f4"
   },
   "panelScore": {
-    "score": 4,
+    "score": 2.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 0,
+    "openMajors": 2,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -201,10 +239,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1.5,
+    "score": 2.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
+    "openMajors": 2,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
@@ -230,18 +268,20 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [
       "src/kb/generations.ts|security|child_process exec/execSync called with a template literal that interpolates values into a shell command string: any int"
     ],
-    "panelOnly": [],
+    "panelOnly": [
+      "src/kb/generations.ts|security|Hardened checkout handling is bypassed by the HEAD-pin filter conversion: `cat-file --filters` runs repo-configured smud",
+      "|correctness|Security major in src/kb/generations.ts: gitOut(..., {forFilters:true}) used by blobTextFiltered runs git cat-file --fil"
+    ],
     "incumbentOnly": [
-      "src/kb/code-index.ts|optimisation|buildUnifiedIndex now retains every file's full text in fileTextByPath for the whole build (until after all embeds compl",
-      "src/kb/code-index.ts|runtime|Oversize probe re-reads an unbounded file into memory: after readContainedRepoFile returns null due to the byte cap, bui",
-      "src/kb/generations.ts|correctness|False-positive-prone head-pinning: makeHeadPin reads raw blob text via `git cat-file blob` with no smudge/clean filter a"
+      "src/kb/generations.ts|security|New HEAD-pinning path re-enables repo-defined Git filter drivers on an untrusted checkout: makeHeadPin/blobTextFiltered ",
+      "src/kb/generations.ts|security|makeHeadPin's blobTextFiltered runs git cat-file --filters with the forFilters env that re-enables real config and workt"
     ]
   },
   "perLens": [
@@ -254,9 +294,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 1,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -268,10 +308,10 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 2,
       "matched": 1,
-      "precision": 1,
-      "recall": 0.25
+      "precision": 0.5,
+      "recall": 0.3333333333333333
     },
     {
       "lens": "adversary",
@@ -282,7 +322,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-508-7aa5e2457b88",
+    "runId": "ci-swcstudiospace/ultrathink-508-a95c9293a7de",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
