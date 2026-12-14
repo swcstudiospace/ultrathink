@@ -79,9 +79,9 @@ describe("promptAccounting", (): void => {
 		const out = promptAccounting(nodes as never);
 		expect(out).not.toContain("NaN");
 		expect(out).not.toContain("[object");
-		// node1: forged attempts/allocation fall through to the generate default (5);
-		// node2: measured branchAttempts=3 governs. 5 + 3 = 8 branches, 2 selections.
-		expect(out).toBe("1 graph + 2 node trees (8 branches + 2 selections) + 2 uplifts = 13");
+		// node1: forged attempts/allocation fall through to the generate default (7);
+		// node2: measured branchAttempts=3 governs. 7 + 3 = 10 branches, 2 selections.
+		expect(out).toBe("1 graph + 2 node trees (10 branches + 2 selections) + 2 uplifts = 15");
 	});
 
 	test("derived: per-node selections count once each, zero-selection modes count zero (F-23)", (): void => {
