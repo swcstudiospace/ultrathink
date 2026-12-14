@@ -296,7 +296,13 @@ function viewTotEvidence(source: ThoughtNode, ctx: Ctx): TotEvidence | undefined
 	const rawAllocated = intIn(recorded.allocatedBranches, 0);
 	const allocated = Math.min(8, Math.max(0, rawAllocated));
 	if (rawAllocated !== allocated) ctx.truncated = true;
-	const limit = allocated > 0 ? allocated : 8;
+	// F-18: a record that allocated no branches carries no evidence shape to
+	// invent — omit it instead of falling back to the display cap.
+	if (allocated <= 0) {
+		ctx.truncated = true;
+		return undefined;
+	}
+	const limit = allocated;
 	if (rawBranches.length > limit) ctx.truncated = true;
 	const displayed = Math.min(limit, rawBranches.length);
 	const textOrEmpty = (v: unknown): string => (typeof v === "string" ? v : "");

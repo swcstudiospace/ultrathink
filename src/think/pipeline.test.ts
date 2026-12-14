@@ -12,7 +12,6 @@ import {
 	GRAPH_SYSTEM_PROMPT,
 	TOT_BRANCH_SYSTEM_PROMPT,
 	TOT_SELECTOR_SYSTEM_PROMPT,
-	TOT_WAVE_SELECTOR_SYSTEM_PROMPT,
 } from "./prompts.ts";
 import { FALLBACK_GRAPH, type ThoughtNode } from "./types.ts";
 
@@ -89,15 +88,6 @@ describe("runThink", () => {
 				calls.push({ system, user });
 				if (calls.length === 1) return graphJson(6);
 				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
-				if (system === TOT_WAVE_SELECTOR_SYSTEM_PROMPT) {
-					const ids = [...user.matchAll(/<node_to_select id="([^"]+)"/g)].map((m) => m[1]);
-					return `<selections>${ids
-						.map(
-							(id) =>
-								`<selection node="${id}"><selected>1</selected><reason>wave pick</reason></selection>`,
-						)
-						.join("")}</selections>`;
-				}
 				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);
 			},
 		});
@@ -1004,15 +994,6 @@ describe("runThink concurrency", () => {
 			minNodes: 4,
 			complete: async (system, user) => {
 				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
-				if (system === TOT_WAVE_SELECTOR_SYSTEM_PROMPT) {
-					const ids = [...user.matchAll(/<node_to_select id="([^"]+)"/g)].map((m) => m[1]);
-					return `<selections>${ids
-						.map(
-							(id) =>
-								`<selection node="${id}"><selected>1</selected><reason>wave pick</reason></selection>`,
-						)
-						.join("")}</selections>`;
-				}
 				if (order.length === 0 && !user.includes("current_node")) return JSON.stringify(graph);
 				const id = nodeId(user);
 				active++;

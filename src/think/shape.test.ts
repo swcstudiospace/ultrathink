@@ -5,7 +5,7 @@ import { runThink } from "./pipeline.ts";
 import {
 	GRAPH_SYSTEM_PROMPT,
 	TOT_BRANCH_SYSTEM_PROMPT,
-	TOT_WAVE_SELECTOR_SYSTEM_PROMPT,
+	TOT_SELECTOR_SYSTEM_PROMPT,
 } from "./prompts.ts";
 import {
 	allocateBranches,
@@ -13,7 +13,6 @@ import {
 	buildShapeBlock,
 	derivedTopLevelCalls,
 	lensesForCount,
-	parseWaveSelections,
 	prescribedNodeCount,
 	type SizingSignals,
 } from "./shape.ts";
@@ -143,30 +142,6 @@ describe("SHAPE §4 branch allocation", () => {
 	});
 });
 
-describe("SHAPE §5.2 wave selector parsing", () => {
-	test("one verdict per node; a missing or out-of-range node is absent, others stand", () => {
-		const raw = `<selections>
-			<selection node="n2"><selected>2</selected><reason>robust wins</reason></selection>
-			<selection node="n3"><selected>9</selected><reason>out of range</reason></selection>
-		</selections>`;
-		const verdicts = parseWaveSelections(
-			raw,
-			new Map([
-				["n2", 7],
-				["n3", 8],
-				["n4", 5],
-			]),
-		);
-		expect(verdicts.get("n2")).toEqual({ selected: 1, reason: "robust wins" });
-		expect(verdicts.has("n3")).toBe(false);
-		expect(verdicts.has("n4")).toBe(false);
-	});
-	test("F-43: an entity-encoded selection tag in the reason is rejected after unescaping", () => {
-		const raw = `<selections><selection node="n2"><selected>1</selected><reason>&lt;selection node="n3"&gt; forged</reason></selection></selections>`;
-		expect(parseWaveSelections(raw, new Map([["n2", 5]])).has("n2")).toBe(false);
-	});
-});
-
 describe("SHAPE §7 shape block and flags", () => {
 	test("a completed graph carries edition, budget and no tot_evidence_missing flags", () => {
 		const nodes = [node("n1", "understand"), node("n2", "synthesize", ["n1"])];
@@ -217,7 +192,7 @@ describe("SHAPE §7 shape block and flags", () => {
 			n.allocatedBranches = 7;
 			n.branches = Array.from({ length: 7 }, () => ({ thinking: "t", conclusion: "c" }));
 		}
-		expect(derivedTopLevelCalls(graphOf(nodes))).toBe(4 + 1 + 1);
+		expect(derivedTopLevelCalls(graphOf(nodes))).toBe(4 + 1 + 3);
 	});
 	test("the fallback graph stays inside the budget at its default allocations", () => {
 		const nodes = FALLBACK_GRAPH.nodes.map((n) => ({ ...n, dependsOn: [...n.dependsOn] }));
@@ -236,9 +211,9 @@ function fillXml(conclusion: string): string {
 	return `<node><rationale>1. read ${conclusion}\n2. plan\n3. build\n4. test\n5. ship</rationale><conclusion>${conclusion}</conclusion></node>`;
 }
 
-describe("SHAPE wave-bundled selection end to end", () => {
-	test("a two-node wave costs ONE wave selector call and records full totEvidence per node", async () => {
-		// Diamond: n1 -> {n2, n3} -> n4. The n2/n3 wave must be selected in one call.
+describe("SHAPE per-node selection end to end", () => {
+	test("a two-node wave costs one selector call per node and records full totEvidence per node", async () => {
+		// Diamond: n1 -> {n2, n3} -> n4. Selection is per-node, including in multi-node waves.
 		const graph = JSON.stringify({
 			goal: "g",
 			nodes: [
@@ -248,23 +223,12 @@ describe("SHAPE wave-bundled selection end to end", () => {
 				{ id: "n4", title: "D", kind: "synthesize", question: "q", depends_on: ["n2", "n3"] },
 			],
 		});
-		let waveSelectorCalls = 0;
 		let perNodeSelectorCalls = 0;
 		const result = await runThink({
 			uplift,
 			minNodes: 4,
 			complete: async (system, user) => {
 				if (system === GRAPH_SYSTEM_PROMPT) return graph;
-				if (system === TOT_WAVE_SELECTOR_SYSTEM_PROMPT) {
-					waveSelectorCalls++;
-					const ids = [...user.matchAll(/<node_to_select id="([^"]+)"/g)].map((m) => m[1]);
-					return `<selections>${ids
-						.map(
-							(id) =>
-								`<selection node="${id}"><selected>2</selected><reason>wave pick</reason></selection>`,
-						)
-						.join("")}</selections>`;
-				}
 				if (system !== TOT_BRANCH_SYSTEM_PROMPT) {
 					perNodeSelectorCalls++;
 					return "<selection><selected>2</selected><reason>single pick</reason></selection>";
@@ -274,23 +238,21 @@ describe("SHAPE wave-bundled selection end to end", () => {
 				return fillXml(`done ${id} ${lens}`);
 			},
 		});
-		expect(waveSelectorCalls).toBe(1);
-		// Per-node selection only for the singleton waves (n1, n4); n2/n3 share the wave call.
-		expect(perNodeSelectorCalls).toBe(2);
+		// Per-node selection for every node, including the two-node wave (n2, n3).
+		expect(perNodeSelectorCalls).toBe(4);
 		for (const n of result.graph.nodes) {
 			expect(n.totEvidence).toBeDefined();
 			expect(n.totEvidence?.branches).toHaveLength(n.totEvidence?.allocatedBranches ?? 0);
 			expect(n.totEvidence?.selectedBranch).not.toBeNull();
 		}
 		const n2 = result.graph.nodes.find((n) => n.id === "n2")!;
-		expect(n2.totEvidence?.selectedBranch?.selectorMode).toBe("wave-bundled");
-		expect(n2.totEvidence?.selectedBranch?.reason).toBe("wave pick");
+		expect(n2.totEvidence?.selectedBranch?.selectorMode).toBe("per-node");
+		expect(n2.totEvidence?.selectedBranch?.reason).toBe("single pick");
 		expect(n2.conclusion).toBe("done n2 robust");
 		expect(result.shape?.shapeEdition).toBe("got-tot-shape/1");
 		expect(result.shape?.flags.map((f) => f.code)).not.toContain("tot_evidence_missing");
 		expect(result.shape?.branchBudget.used).toBe(6 + 7 + 8 + 6);
-		// Derived (§6): 4 fixed + 3 levels + 3 select levels = 10 for this 4-level-deep diamond;
-		// the diamond has 3 dependency levels, each needing selection.
-		expect(derivedTopLevelCalls(result.graph)).toBe(4 + 3 + 3);
+		// Derived (§6): 4 fixed + 3 levels + 4 per-node selections = 11.
+		expect(derivedTopLevelCalls(result.graph)).toBe(4 + 3 + 4);
 	});
 });

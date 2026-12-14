@@ -387,56 +387,6 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 	return 4 + levels.length + selectCalls;
 }
 
-/** One parsed verdict of a wave-bundled selector reply (§5.2). */
-export interface WaveSelection {
-	selected: number;
-	reason: string;
-}
-
-const SELECTION_BLOCK_RE = /<selection\b[^>]*\bnode="([^"]+)"[^>]*>([\s\S]*?)<\/selection>/g;
-const SELECTED_RE = /<selected>\s*(\d+)\s*<\/selected>/;
-const REASON_RE = /<reason>([\s\S]*?)<\/reason>/;
-
-/**
- * Parses a `<selections>` wave reply (§5.2): one verdict per named node. A node
- * missing from the reply, or named with an out-of-range index, is absent from the
- * result - the caller falls back for that node only; the other verdicts stand.
- */
-/** Unescapes the five predefined XML entities (&amp; last, so `&amp;lt;` stays literal text). */
-export function unescapeXmlEntities(text: string): string {
-	return text
-		.replace(/&lt;/g, "<")
-		.replace(/&gt;/g, ">")
-		.replace(/&quot;/g, '"')
-		.replace(/&apos;/g, "'")
-		.replace(/&amp;/g, "&");
-}
-
-export function parseWaveSelections(
-	raw: string,
-	branchCounts: ReadonlyMap<string, number>,
-): Map<string, WaveSelection> {
-	const verdicts = new Map<string, WaveSelection>();
-	for (const match of raw.matchAll(SELECTION_BLOCK_RE)) {
-		const nodeId = unescapeXmlEntities(match[1]!);
-		const count = branchCounts.get(nodeId);
-		if (count === undefined || verdicts.has(nodeId)) continue;
-		const selectedRaw = match[2]!.match(SELECTED_RE);
-		if (!selectedRaw) continue;
-		const value = Number(selectedRaw[1]);
-		if (!Number.isInteger(value) || value < 1 || value > count) continue;
-		const reasonRaw = match[2]!.match(REASON_RE)?.[1] ?? "";
-		// A reason carrying a literal selection tag is injection from echoed candidate
-		// text forging a block boundary: reject this verdict entirely.
-		// F-43: test the unescaped form too — `&lt;selection` must not survive into
-		// the stored reason once unescaping turns it back into a literal tag.
-		const reason = unescapeXmlEntities(reasonRaw).trim();
-		if (/<\/?selection\b/i.test(reasonRaw) || /<\/?selection\b/i.test(reason)) continue;
-		verdicts.set(nodeId, { selected: value - 1, reason });
-	}
-	return verdicts;
-}
-
 /** Builds the §5.4 totEvidence block for one filled node. */
 export function buildTotEvidence(input: {
 	allocatedBranches: number;

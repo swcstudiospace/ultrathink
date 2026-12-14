@@ -863,7 +863,12 @@ async function fillWave(
 			const root = unwrapRetryError(error);
 			if (isAbortError(root)) throw root; // F-16: no synthetic done on abort
 			await ensureLive(opts.signal);
-			degradeNode(ctx, node, root);
+			// F-15: parity with fillNode/repair — an unusable selector reply after
+			// retries delivers the highest-priority survivor instead of discarding
+			// successful branch work; only other failures degrade the node.
+			if (root instanceof FillRejectedError && branches.length > 0)
+				applySelectorFallback(ctx, node, new SelectorFailedError(branches, failedBranches));
+			else degradeNode(ctx, node, root);
 		}
 		emitDone(node);
 	}
@@ -1030,8 +1035,9 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	const causes = Object.fromEntries(
 		fills.map((id) => [id, ctx.causes.get(id) ?? "unknown failure"]),
 	);
-	// Budget is over summed allocated branches, not attempts (retries included in promptAccounting only).
-	graph.shape = buildShapeBlock(graph, undefined, undefined);
+	// F-20: report actual branch calls (retries/repair included) so the
+	// branch_budget_exceeded flag fires when real spend passes the ceiling.
+	graph.shape = buildShapeBlock(graph, undefined, ctx.branchCalls);
 	const finalXml = injectGraphXml(opts.uplift.xml, graph);
 	return {
 		...opts.uplift,
