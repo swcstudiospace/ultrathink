@@ -415,7 +415,9 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 				if (node.degraded) continue;
 				const count =
 					(Array.isArray(node.branches) ? node.branches.length : undefined) ??
-					(Array.isArray(node.totEvidence?.branches) ? node.totEvidence.branches.length : undefined) ??
+					(Array.isArray(node.totEvidence?.branches)
+						? node.totEvidence.branches.length
+						: undefined) ??
 					node.allocatedBranches ??
 					0;
 				if (count >= 2) selectCalls += 1;

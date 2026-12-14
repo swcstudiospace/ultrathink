@@ -559,16 +559,16 @@ export function validateBranchSelection(
 			? []
 			: request.candidateIndices !== undefined
 				? Array.isArray(request.candidateIndices) &&
-						request.candidateIndices.every(
-							(k) => Number.isInteger(k) && k >= 1 && k <= MAX_BRANCHES,
-						) &&
-						new Set(request.candidateIndices).size === request.candidateIndices.length
+					request.candidateIndices.every(
+						(k) => Number.isInteger(k) && k >= 1 && k <= MAX_BRANCHES,
+					) &&
+					new Set(request.candidateIndices).size === request.candidateIndices.length
 					? request.candidateIndices
 					: []
 				: request.candidateCount !== undefined
 					? Number.isInteger(request.candidateCount) &&
-							request.candidateCount >= 0 &&
-							request.candidateCount <= MAX_BRANCHES
+						request.candidateCount >= 0 &&
+						request.candidateCount <= MAX_BRANCHES
 						? Array.from({ length: request.candidateCount }, (_, i) => i + 1)
 						: []
 					: presentedCandidateIndices(request.user ?? "");

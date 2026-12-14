@@ -315,7 +315,10 @@ function selectorCandidateText(text: string): string {
 			}
 		}
 	}
-	return lines.filter((_, i) => !dropped[i]).join("\n").slice(0, 4000);
+	return lines
+		.filter((_, i) => !dropped[i])
+		.join("\n")
+		.slice(0, 4000);
 }
 
 /** F-29: snapshot measured attempts so an aborted attempt can be rolled back. */
@@ -1063,12 +1066,7 @@ async function fillWave(
 	}
 
 	for (const node of group) {
-		if (
-			!doneNodes.has(node.id) &&
-			!node.degraded &&
-			!node.conclusion?.trim() &&
-			!node.totEvidence
-		)
+		if (!doneNodes.has(node.id) && !node.degraded && !node.conclusion?.trim() && !node.totEvidence)
 			degradeNode(ctx, node, new Error("node fill did not complete"));
 		emitDone(node);
 	}

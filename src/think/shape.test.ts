@@ -185,8 +185,14 @@ describe("SHAPE §7 shape block and flags", () => {
 		const nodes = [node("n1", "understand")];
 		allocateBranches(nodes);
 		nodes[0]!.conclusion = "done";
-		nodes[0]!.totEvidence = { allocatedBranches: 6, branches: null, selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "per-node" } } as never;
-		expect(buildShapeBlock(graphOf(nodes)).flags.map((f) => f.code)).toContain("tot_evidence_missing");
+		nodes[0]!.totEvidence = {
+			allocatedBranches: 6,
+			branches: null,
+			selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "per-node" },
+		} as never;
+		expect(buildShapeBlock(graphOf(nodes)).flags.map((f) => f.code)).toContain(
+			"tot_evidence_missing",
+		);
 	});
 	test("F-35: legacy (pre-shape) and degraded nodes are not flagged tot_evidence_missing", () => {
 		const legacy = node("n1", "understand");
