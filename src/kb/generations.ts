@@ -781,7 +781,7 @@ export function readGenerationManifest(dir: string, generation: number): Generat
 	}
 }
 
-function gitOut(repoRoot: string, args: string[], opts?: { forFilters?: boolean }): string {
+function gitOut(repoRoot: string, args: string[]): string {
 	// `status` is the one worktree-touching command: on an untrusted checkout
 	// its index refresh would run repo-defined filter drivers, so it runs
 	// against a sanitized copy of the git dir instead (see below).
