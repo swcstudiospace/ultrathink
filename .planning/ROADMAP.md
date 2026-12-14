@@ -29,8 +29,107 @@
 - Completed **v1.28 OpenCode plugin packaging** - Phases 131-133 (PKG-01..08: plugin scaffold with native tools and skill, MCP setup story remote plus local, allowlist zip plus install verification gate) - PRs #296, #297, #301, audit tech_debt (8/8 requirements; stub-based install verification, no live OpenCode session proof), 2026-12-01 - [audit](milestones/v1.28-MILESTONE-AUDIT.md). PKG-09 (npm publish) approved as @swcstudio/ultrathink@1.0.0, in progress; PKG-10/11 deferred to v2.
 - Completed **v1.29 FSM graph-engineering hardening** - 8 improvements (budget HTIL enforcement, correlation minting, evidence-presence gates, reconciler live views and filing, worktree heartbeat wiring, stable refusal codes, store validator hardening, mutation survivors and floor ratchet) - PRs #311-316, audit tech_debt (8/8; workflow suite 400/400, coverage floors OK), 2026-12-02 - [audit](milestones/v1.29-MILESTONE-AUDIT.md). PKG-09 npm publish remains blocked on host npm login.
 - In progress **v1.30 Session-model review and uplift** - Phase 168 (no default review/uplift model: the session answers; explicit OpenRouter option `meta/muse-ember-1.1:free` via `openrouter:` selection; Muse Spark 1.3 Contributor remains only the legacy inference-route/tier source; Omp native path proven provider-agnostic for the new Qwen provider — live `qwen-subscription/qwen4-max` selected as-is) - implemented and APPLIED on host 2026-12-10 via `node .planning/evidence/phase168-run3-apply.js` (3 applied, 1 already done, 0 failed): live config unpinned (engine auto, muse.model blank; backup config.json.bak-20261210-pre-unpin), config.test/actions-fix/.env.example patches landed and cmp-verified; node real-module harness 19/19 green post-apply; bun suite/CI + PR/merge + Linear/Notion sync pending host tooling; see [v1.30-phase168-summary.md](v1.30-phase168-summary.md), [v1.30-phase168-run3.md](v1.30-phase168-run3.md), [v1.30-phase168-run4.md](v1.30-phase168-run4.md). v1.15 stays open.
+- In progress **v1.42 KB incremental upgrade and Greptile-parity review** - Phases 187-195 (land in-flight review/KB stack at strict 5/5, then merge-triggered incremental KB, incremental wiki, review parity hardening, security stage, hosted Swarm/Core spike) - [requirements](milestones/v1.42-REQUIREMENTS.md). Tracking graph `ut-5d94986cd5-9ea86f32` (Linear SPE-48512 to SPE-48568).
 # 4 Tab6a todo items (n2 Omp gate, n6 GSD 18 adapters+graph assoc) MARKED DONE 2026-11-17 (verification: targeted phase-loop/inventory/omp green 10/30/9p; GSD18 confirmed 18, graph threaded).
 Verification correction (2026-11-17): the "complete" and "MARKED DONE" claims above are superseded. Tab6a is implemented in the working tree, uncommitted and unshipped, with the review findings fixed and the Omp host suites at 235 of 235. See STATE.md (Tab6a close) for the open decisions.
+## Current Milestone: v1.42 KB incremental upgrade and Greptile-parity review
+
+**Goal:** Every PR merged to main incrementally upgrades the KB with no routine full re-ingestion, and Muse Code Review reviews against that KB index with the five suites, TREX runtime evidence, and a driver confidence score that gates merge at 5/5 on all-green CI.
+
+**Scope:** `src/kb` (generations, daemon, merge trigger), `kb/` OpenDeepWiki (incremental wiki regeneration), `src/ship` and `src/review` (boot pipeline, KB context, five suites, TREX loop, security stage), `.github/workflows` callers, and this `.planning` repair. Requirements live in [milestones/v1.42-REQUIREMENTS.md](milestones/v1.42-REQUIREMENTS.md). The in-flight stack PRs keep their existing Linear programme issues (SPE-47514, SPE-47652 to SPE-47656, SPE-47756, SPE-48001); this milestone's graph `ut-5d94986cd5-9ea86f32` (SPE-48512 to SPE-48568) tracks the discovery-to-waves plan and the gap phases.
+
+**Owner decisions (HITL at kickoff):** land the in-flight PR stack first in dependency order; work on branches off origin/main only, with local-main KB commits `477c9f14` and `31bb77af` dispositioned by residual audit in Phase 190; the KB merge trigger is a thin signed ping to the KB host and the host daemon publishes changed-only generations; OpenDeepWiki gains true incremental page regeneration in this milestone; Omp with the /gsd-poteto uplift prefix is primary for the fix loop while review keeps the Muse to Qwen to Omp hierarchy; the security stage is internal-first with an external red-team research spike returning to HITL; merges happen only at driver-computed 5/5 with every required check green and no overrides; v1.15 phases 68-76 human verification stays an owner action outside this milestone. Source of truth: this ROADMAP, execution state in Linear, Notion mirrors Linear.
+
+### Phases
+
+- [ ] **Phase 187: GSD drift repair and v1.42 scaffolding** - Parseable current-milestone roadmap, STATE at v1.42, requirements mapped to phases
+- [ ] **Phase 188: Stack landing A (uplift PRs)** - PR #503 and PR #505 merged at 5/5 with all-green CI
+- [ ] **Phase 189: Stack landing B (boot pipeline and TREX loop)** - PR #506 and PR #507 merged at 5/5 with all-green CI
+- [ ] **Phase 190: Stack landing C (KB generations stack plus dispositions)** - PR #508 then PR #509 merged at 5/5; PR #498 and the two local KB commits dispositioned with evidence
+- [ ] **Phase 191: KB merge trigger** - Signed thin ping per adopted repo, host daemon consumer, atomic changed-only generation publish with provenance
+- [ ] **Phase 192: OpenDeepWiki incremental wiki regeneration** - Only affected wiki pages regenerate on a merge
+- [ ] **Phase 193: Review parity hardening** - KB pack default review path, five-suite boot manifest, certificate-only promotion to gating, Omp fix-loop primacy
+- [ ] **Phase 194: Security stage and red-team spike** - Internal security stage named in CI; external candidates scored and returned to HITL
+- [ ] **Phase 195: Hosted Swarm/Core evaluation spike** - Recorded go/no-go on a hosted service CI can call
+
+### Phase Details
+
+### Phase 187: GSD drift repair and v1.42 scaffolding
+
+**Goal**: Make GSD tooling see this milestone again: STATE switched to v1.42 via the SDK, this current-milestone section in parseable shape, and requirements written and mapped to exactly one phase each.
+**Requirements**: GSD-42-01
+**Success Criteria**:
+1. `gsd-tools query roadmap.analyze` lists phases 187-195 for v1.42 and `init.milestone-op` reports v1.42.
+2. Every requirement in milestones/v1.42-REQUIREMENTS.md maps to exactly one phase; no phase has zero requirements.
+3. No phase directories are moved or archived by this repair (archive hygiene stays out of scope and is recorded as a deliberate deviation from the stock new-milestone cleanup).
+
+### Phase 188: Stack landing A (uplift PRs)
+
+**Goal**: Merge PR #503 (wave2/u-tag, SPE-47655/SPE-47656) and PR #505 (wave2/u-shape, SPE-47652/SPE-47653/SPE-47654), whose only red check was the quota-era Muse Review failure.
+**Requirements**: LAND-42-01
+**Success Criteria**:
+1. Both PRs merged to main with every required check green on the merged head.
+2. Driver confidence 5/5 recorded on each PR for the exact merged head; no score is claimed from an earlier head.
+
+### Phase 189: Stack landing B (boot pipeline and TREX loop)
+
+**Goal**: Merge PR #506 (wave3/boot-pipeline, SPE-47514) and PR #507 (wave3/trex-loop, SPE-47756) after fixing their priced CI reds (knip deadcode, O-R1 policy, biome useConst, deslop long dashes).
+**Requirements**: LAND-42-02
+**Success Criteria**:
+1. Both PRs merged at 5/5 with all-green CI on the merged heads.
+2. Boot pipeline tests, TREX loop tests, tsc, biome, knip, deslop and policy checks pass on the merged tree.
+
+### Phase 190: Stack landing C (KB generations stack plus dispositions)
+
+**Goal**: Merge PR #508 (kb/incremental-updater, SPE-47514) then retarget and merge PR #509 (kb/harness-drift, SPE-48001), and record evidence-backed dispositions for stale PR #498 and local commits `477c9f14` plus `31bb77af` against merged PR #510.
+**Requirements**: LAND-42-03
+**Success Criteria**:
+1. PR #508 and PR #509 merged in that order at 5/5 with all-green CI; main-head CI green after the last merge.
+2. PR #498 closed as superseded or revived with checks, with the reason recorded on the PR.
+3. Patch-level residual audit of the two local KB commits recorded; only proven residual value, if any, is PR'd.
+
+### Phase 191: KB merge trigger
+
+**Goal**: A merge to main in an adopted repo sends one thin signed ping (repo, merge SHA, changed paths when available) to the KB host; the host daemon consumes pings idempotently by repo plus SHA and publishes a changed-only generation (add/modify re-index, delete tombstone, rename re-point, unchanged embeddings reused) with provenance. Failure leaves the last-known generation serving. Ultrathink repo first, org template rollout after proof.
+**Requirements**: KB-42-01, KB-42-02
+**Success Criteria**:
+1. A probe squash-merge publishes a new generation whose provenance names the merge SHA, proven by reading the live index and generation pointer.
+2. Replay of the same ping is a verifiable no-op; unchanged repos and unchanged files keep their embeddings measurably.
+3. No routine merge triggers a full repo or org ingestion in daemon logs or metrics.
+
+### Phase 192: OpenDeepWiki incremental wiki regeneration
+
+**Goal**: The C# wiki service regenerates only the pages affected by a merge's changed paths, falling back to full regeneration only on recorded drift, behind the existing rollout controls.
+**Requirements**: KB-42-03
+**Success Criteria**:
+1. A probe merge regenerates only affected pages in the built wiki output, shown by page-level diff or build log.
+2. Wiki tests cover add, modify, delete and rename page impacts; full regeneration remains reachable as the recorded fallback.
+
+### Phase 193: Review parity hardening
+
+**Goal**: The review initial prompt reads the KB pack by default through the existing kb-context seam (checkpoint stated, sources cited, honest degraded record when absent); the five suites (panel, TREX, enforcement, calibration, KB feed) run through one boot manifest and promote from advisory to gating only behind certificate and ledger eligibility; every generated fix prompt starts with /gsd-poteto, enforced by test; Omp is the primary fix-loop agent.
+**Requirements**: REV-42-01, REV-42-02, REV-42-03
+**Success Criteria**:
+1. A probe PR review cites KB pack sources and its KB checkpoint, and records kb-unavailable honestly when no pack exists.
+2. The boot manifest on a probe run shows all five suites with modes; no suite gates without an eligible certificate.
+3. A seeded runtime failure receives a TREX evidence comment with a fix codeblock whose prompt starts with /gsd-poteto, and a sub-5/5 PR is refused merge by the driver gate.
+
+### Phase 194: Security stage and red-team spike
+
+**Goal**: Promote the internal ai-security stage, adversary/prover gauntlet and review-redteam fixtures into one named, observable CI stage with per-finding evidence and score ceilings; research external open-source red-team GitHub Actions against licence, provenance, maintenance, permissions, data handling and CI fit, and return the vendor choice to HITL. No code leaves the sandbox to a hosted tool in this phase.
+**Requirements**: SEC-42-01, SEC-42-02
+**Success Criteria**:
+1. The named security stage runs per PR and a seeded injection fixture cannot score 5.
+2. Secret values are redacted in comments, logs and artefacts while locations stay actionable.
+3. A scored shortlist document exists and records that integration waits for explicit HITL approval.
+
+### Phase 195: Hosted Swarm/Core evaluation spike
+
+**Goal**: Decide, with evidence, whether a hosted AgentSwarm/GSD-Core service that CI can call is worth building, given the accepted PR #506 soft-steering swarm variants and core-off-from-runner finding. Output is a decision record, not infrastructure.
+**Requirements**: SPK-42-01
+**Success Criteria**:
+1. Spike record compares soft-steering status quo against a hosted service on fidelity, latency, cost, secrets posture and operability.
+2. Go/no-go recorded with the HITL answer; a no-go closes the phase as success.
 ## Completed Milestone: v1.22 CIMD and MCP stateless revision
 
 Phases 101–108 (107 verified; 108 closed as accepted tech debt), 30 requirements (CIMD withdrawn; MCP-01–11 satisfied; MCP-12/13 accepted as tech debt), 2026-11-12 — [roadmap](milestones/v1.22-ROADMAP.md), [requirements](milestones/v1.22-REQUIREMENTS.md), [audit](milestones/v1.22-MILESTONE-AUDIT.md).

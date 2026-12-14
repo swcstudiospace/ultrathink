@@ -1,16 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v1.29
-milestone_name: FSM graph-engineering hardening
-status: completed
-last_updated: "2026-12-02T04:00:00.000Z"
-last_activity: 2026-12-02
+milestone: v1.42
+milestone_name: KB incremental upgrade and Greptile-parity review
+status: planning
+last_updated: "2026-12-14T11:07:03.667Z"
+last_activity: 2026-12-14
 progress:
-  total_phases: 3
-  completed_phases: 3
-  total_plans: 6
-  completed_plans: 6
-  percent: 100
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-11-27)
 
 ## Current Position
 
-Phase: 136 complete (milestone closed)
-Plan: -
-Status: Milestone v1.29 completed 2026-12-02 (audit tech_debt, 8/8 improvements); PKG-09 npm publish blocked on host npm login
-Last activity: 2026-12-02 - Milestone v1.29 closed (PRs #311-316, audit milestones/v1.29-MILESTONE-AUDIT.md)
+Phase: Not started (defining requirements)
+Plan: —
+Status: Defining requirements
+Last activity: 2026-12-14 — Milestone v1.42 started
 
 ## Graph Association (GSD phases to Ultrathink graphId) - Tab6a complete for v1.23
 
