@@ -299,20 +299,42 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	return view;
 }
 
-/** Bounds a node's totEvidence for the view: every field capped/coerced, nothing spread from the stored record. */
+/** Bounds a node's totEvidence for the view: every field capped/coerced, nothing spread from the stored record. Renders only a shapeOk cross-checked record; a forged/mismatched branch omits the whole evidence, an out-of-range/flawed verdict drops only the verdict. */
 function viewTotEvidence(source: ThoughtNode, ctx: Ctx, evidenceFlagged = false, shapeOk = false): TotEvidence | undefined {
 	const recorded = source.totEvidence;
-	if (!recorded || typeof recorded !== "object") return undefined;
-	// F-24/F-25: every field that could cross-check totEvidence (node fields and
-	// the stamped shape block alike) lives in the same persisted record a
-	// forger controls, so no congruence among them authenticates the evidence —
-	// and a node omitting allocatedBranches/selectedBranch would bypass even
-	// those checks. Persisted totEvidence is therefore never rendered as
-	// recorded evidence in the view; omit it (and say the view was cut).
-	void evidenceFlagged;
-	void shapeOk;
-	ctx.truncated = true;
-	return undefined;
+	if (!recorded || typeof recorded !== "object" || !shapeOk || evidenceFlagged) return undefined;
+	const modes = ["wave-bundled", "per-node", "single-survivor-skip", "selector-fallback"];
+	if (!Number.isInteger(recorded.allocatedBranches) || recorded.allocatedBranches < 1) return undefined;
+	if (source.allocatedBranches !== undefined && recorded.allocatedBranches !== source.allocatedBranches) return undefined;
+	if (!Array.isArray(recorded.branches) || recorded.branches.length !== recorded.allocatedBranches) return undefined;
+	if (!Array.isArray(source.branches)) return undefined;
+	const branches: TotEvidence["branches"] = [];
+	const survivors: Array<{ at: number; conclusion: string }> = [];
+	for (let i = 0; i < recorded.branches.length; i++) {
+		const b = recorded.branches[i] as unknown;
+		if (!b || typeof b !== "object" || Array.isArray(b)) return undefined;
+		const r = b as Record<string, unknown>;
+		if (r.index !== i + 1 || typeof r.lens !== "string" || r.lens === "" || !TOT_LENSES.some((l) => l.name === r.lens)) return undefined;
+		if (!Number.isInteger(r.steps) || (r.steps as number) < 0 || typeof r.conclusion !== "string" || typeof r.survived !== "boolean") return undefined;
+		if (r.survived) survivors.push({ at: i, conclusion: r.conclusion as string });
+		else if (r.conclusion !== "" || r.steps !== 0) return undefined;
+		branches.push({ index: i + 1, lens: bound(flat(r.lens), 40, ctx), steps: r.steps as number, conclusion: bound(block(r.conclusion), 2000, ctx), survived: r.survived as boolean });
+	}
+	if (survivors.length !== source.branches.length) return undefined;
+	for (let j = 0; j < survivors.length; j++) {
+		if (survivors[j]!.conclusion !== source.branches[j]!.conclusion) return undefined;
+	}
+	let selectedBranch: TotEvidence["selectedBranch"] = null;
+	const sel = recorded.selectedBranch as unknown;
+	if (sel !== null && sel !== undefined) {
+		if (!sel || typeof sel !== "object" || Array.isArray(sel)) return { allocatedBranches: recorded.allocatedBranches, branches, selectedBranch: null };
+		const s = sel as Record<string, unknown>;
+		const idx = s.index;
+		const survPos = typeof idx === "number" ? survivors.findIndex((x) => x.at === idx - 1) : -1;
+		const ok = Number.isInteger(idx) && (idx as number) >= 1 && (idx as number) <= branches.length && survPos >= 0 && typeof s.lens === "string" && s.lens === branches[(idx as number) - 1]!.lens && typeof s.reason === "string" && typeof s.selectorMode === "string" && modes.includes(s.selectorMode) && (source.selectedBranch === undefined || source.selectedBranch === survPos);
+		if (ok) selectedBranch = { index: idx as number, lens: bound(flat(s.lens as string), 40, ctx), reason: bound(flat(s.reason as string), 500, ctx), selectorMode: s.selectorMode as TotEvidence["selectedBranch"] extends infer T ? Exclude<NonNullable<T>, null>["selectorMode"] : never };
+	}
+	return { allocatedBranches: recorded.allocatedBranches, branches, selectedBranch };
 }
 
 /** A Mermaid label body: whitelisted characters only, so no quote, bracket, tag or directive can survive. */

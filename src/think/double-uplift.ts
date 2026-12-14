@@ -92,6 +92,27 @@ export function promptAccounting(
 		// A shaped array with no recorded verdicts assumes one selection per
 		// non-degraded node, the pre-fill derivation, instead of the bare-count formula.
 		let selections = 0;
+		// F-27: legacy wave-bundled cost one call per dependency level (as derivedTopLevelCalls), not per node.
+		{
+			const byId = new Map(nodeCountOrNodes.map((n) => [n.id, n] as const));
+			const depth = new Map<string, number>();
+			const depthOf = (n: ThoughtNode, seen: Set<string>): number => {
+				const hit = depth.get(n.id);
+				if (hit !== undefined) return hit;
+				if (seen.has(n.id)) return 0;
+				seen.add(n.id);
+				let d = 0;
+				for (const dep of n.dependsOn) { const t = byId.get(dep); if (t && t !== n) d = Math.max(d, depthOf(t, seen) + 1); }
+				depth.set(n.id, d);
+				return d;
+			};
+			const levelsWithBundled = new Set<number>();
+			for (const n of nodeCountOrNodes) {
+				if (typeof n.selectionAttempts === "number" || n.degraded) continue;
+				if (n.totEvidence?.selectedBranch?.selectorMode === "wave-bundled") levelsWithBundled.add(depthOf(n, new Set()));
+			}
+			selections += levelsWithBundled.size;
+		}
 		for (const n of nodeCountOrNodes) {
 			// F-27: measured selection attempts (incl. degraded/selector-fallback
 			// retries) govern when recorded; never re-derive zero/one from the
@@ -102,7 +123,7 @@ export function promptAccounting(
 			}
 			if (n.degraded) continue;
 			const mode = n.totEvidence?.selectedBranch?.selectorMode;
-			if (mode === "per-node" || mode === "wave-bundled" || mode === "selector-fallback") selections++;
+			if (mode === "per-node" || mode === "selector-fallback") selections++;
 			else if (mode === undefined) {
 				// F-25: per-node pre-fill/mixed derivation, not a global hasVerdict
 				// switch: a non-degraded multi-branch node with no recorded verdict

@@ -673,16 +673,50 @@ function noteBranchCall(ctx: FillContext): void {
 	ctx.branchCalls++;
 }
 
-/** Selector reply stayed unusable after retries: no selector ever approved a
- * branch, so none is delivered as the node's conclusion (F-26). The surviving
- * branches must not silently become evidence: the node degrades empty, like
- * any other failed fill, instead of delivering the highest-priority lens. */
+/** Lens priority for selector-fallback (CHANGELOG): evidence > robust > complete > direct > contrarian, second-pass variants after the base lenses. */
+const SELECTOR_FALLBACK_PRIORITY = [
+	"evidence",
+	"robust",
+	"complete",
+	"direct",
+	"contrarian",
+	"evidence-2",
+	"robust-2",
+	"complete-2",
+] as const;
+
+/** Selector reply stayed unusable after retries: deliver the highest-priority
+ * surviving branch non-degraded, with full branch evidence and mode
+ * selector-fallback, instead of discarding every survivor. */
 function applySelectorFallback(
 	ctx: FillContext,
 	node: ThoughtNode,
 	error: SelectorFailedError,
 ): void {
-	degradeNode(ctx, node, error);
+	const branches = [...error.branches].sort((a, b) => a.branchIndex - b.branchIndex);
+	if (branches.length === 0) {
+		degradeNode(ctx, node, error);
+		return;
+	}
+	const rank = (lens: string): number => {
+		const at = (SELECTOR_FALLBACK_PRIORITY as readonly string[]).indexOf(lens);
+		return at === -1 ? SELECTOR_FALLBACK_PRIORITY.length : at;
+	};
+	let selected = 0;
+	for (let i = 1; i < branches.length; i++) {
+		if (rank(branches[i]!.lens) < rank(branches[selected]!.lens)) selected = i;
+	}
+	applyFill(
+		ctx,
+		node,
+		treeFillFrom(
+			branches,
+			selected,
+			"selector-fallback",
+			"selector fallback: highest-priority surviving branch",
+			error.failedBranches,
+		),
+	);
 }
 
 function nodeEventBase(graph: ThoughtGraph, node: ThoughtNode) {

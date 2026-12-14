@@ -551,11 +551,9 @@ export function validateBranchSelection(
 			? []
 			: request.candidateIndices !== undefined && request.candidateIndices.length > 0
 				? request.candidateIndices
-				: presentedCandidateIndices(request.user ?? "").length > 0
-					? presentedCandidateIndices(request.user ?? "")
-					: request.candidateCount !== undefined
-						? Array.from({ length: request.candidateCount }, (_, i) => i + 1)
-						: [];
+				: request.candidateCount !== undefined
+					? Array.from({ length: request.candidateCount }, (_, i) => i + 1)
+					: presentedCandidateIndices(request.user ?? "");
 	const presented = presentedIndices.length;
 	// F-28: a payload spanning several nodes (wave-style) cannot bound a
 	// per-node selection — the presented count would be the sum across nodes.

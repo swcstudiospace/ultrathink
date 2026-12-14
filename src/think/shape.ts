@@ -307,8 +307,7 @@ function computeShapeFlags(graph: ThoughtGraph, prescribed?: number, actualBranc
 				!evidence ||
 				evidence.branches.length !== evidence.allocatedBranches ||
 				evidence.selectedBranch === null ||
-				evidence.selectedBranch === undefined ||
-				evidence.selectedBranch?.selectorMode === "selector-fallback"
+				evidence.selectedBranch === undefined
 			) {
 				flags.push({
 					code: "tot_evidence_missing",
@@ -317,9 +316,7 @@ function computeShapeFlags(graph: ThoughtGraph, prescribed?: number, actualBranc
 						? "totEvidence absent"
 						: evidence.selectedBranch == null
 							? "selectedBranch null"
-							: evidence.selectedBranch?.selectorMode === "selector-fallback"
-								? "selector-fallback: no selector approved a branch"
-								: "branches short of allocatedBranches",
+							: "branches short of allocatedBranches",
 				});
 			}
 		}
