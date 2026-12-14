@@ -159,6 +159,7 @@ export function buildStatusView(
 function mdInline(value: string): string {
 	return value
 		.replace(/\r\n|\r|\n+/g, " ")
+		.replace(/\\/g, "\\\\")
 		.replace(/\|/g, "\\|")
 		.replace(/`/g, "'")
 		.trim();
