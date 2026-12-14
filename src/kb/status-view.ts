@@ -127,7 +127,7 @@ export function buildStatusView(
 			: null;
 	const reconciliation = lastReconciliationManifest(manifests);
 	const lastReconciliation =
-		reconciliation !== null && reconciliation.escalationReason !== null
+		reconciliation !== null && typeof reconciliation.escalationReason === "string"
 			? {
 					generation: reconciliation.generation,
 					trigger: reconciliation.escalationReason.replace(/^reconciliation:/, ""),
@@ -158,11 +158,15 @@ export function buildStatusView(
  * newlines (crafted metadata must not inject headings/lists), no unescaped
  * table pipes, no backticks closing inline code.
  */
-function mdInline(value: string): string {
+function mdInline(value: unknown): string {
+	if (typeof value !== "string") return "";
 	return value
 		.replace(/\r\n|\r|\n+/g, " ")
 		.replace(/\\/g, "\\\\")
+		.replace(/[&<>]/g, (c) => (c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;"))
 		.replace(/\|/g, "\\|")
+		.replace(/\[/g, "\\[")
+		.replace(/\]/g, "\\]")
 		.replace(/`/g, "'")
 		.trim();
 }
@@ -180,7 +184,7 @@ function renderStatusMarkdown(view: StatusView): string {
 		`- Last drift check: ${
 			view.lastDrift === null
 				? "never run"
-				: `${view.lastDrift.ok ? "ok" : `${view.lastDrift.signals.length} signal(s)`} ` +
+				: `${view.lastDrift.ok ? "ok" : `${Array.isArray(view.lastDrift.signals) ? view.lastDrift.signals.length : 0} signal(s)`} ` +
 					`(gen ${view.lastDrift.generation}, ${mdInline(view.lastDrift.at)})`
 		}`,
 		`- Last reconciliation: ${
@@ -202,7 +206,11 @@ function renderStatusMarkdown(view: StatusView): string {
 		),
 		"",
 	];
-	if (view.lastDrift !== null && view.lastDrift.signals.length > 0) {
+	if (
+		view.lastDrift !== null &&
+		Array.isArray(view.lastDrift.signals) &&
+		view.lastDrift.signals.length > 0
+	) {
 		lines.push("## Drift signals", "");
 		for (const signal of view.lastDrift.signals)
 			lines.push(

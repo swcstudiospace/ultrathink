@@ -443,4 +443,73 @@ describe("kb drift", () => {
 		expect(code).toBe(1);
 		expect(existsSync(target)).toBe(false);
 	});
+
+	test("planted symlink bundle, malformed manifest/drift-state, and HTML/link injection are refused or escaped", async () => {
+		const { dir } = await fixtureChain();
+		const victim = join(dir, "victim.txt");
+		writeFileSync(victim, "low entropy victim");
+		rmSync(bundlePath(dir, 1));
+		symlinkSync(victim, bundlePath(dir, 1));
+		const verification = verifyBundle(dir);
+		expect(verification.ok).toBe(false);
+		expect(verification.actualSha256).toBeNull();
+		rmSync(bundlePath(dir, 1));
+		symlinkSync(join(dir, "generations", "gen-0.db"), bundlePath(dir, 1));
+		expect(verifyBundle(dir).actualSha256).toBeNull();
+	});
+
+	test("malformed manifest and drift-state are unreadable; crafted markdown is escaped", async () => {
+		const { dir } = await fixtureChain();
+		const manifestPath = join(dir, "generations", "gen-1.manifest.json");
+		const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+		manifest.createdAt = 123;
+		manifest.escalationReason = { reason: "object" };
+		writeFileSync(manifestPath, JSON.stringify(manifest));
+		expect(readGenerationManifest(dir, 1)).toBeNull();
+		expect(buildStatusView(dir, {})).not.toBeNull();
+		const good = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+		good.createdAt = "2026-01-01T00:00:00.000Z";
+		good.escalatedToFullBuild = true;
+		good.escalationReason = "reconciliation:[click](https://evil.example) <script>&";
+		writeFileSync(manifestPath, JSON.stringify(good));
+		if (good.escalationReason !== null) {
+			const built = buildStatusView(dir, {});
+			expect(built?.markdown).toContain("\\[click\\]");
+			expect(built?.markdown).toContain("&lt;script&gt;");
+			expect(built?.markdown).toContain("&amp;");
+			expect(built?.markdown).not.toContain("[click](https://evil.example)");
+			expect(built?.markdown).not.toContain("<script>");
+		}
+		writeFileSync(
+			join(dir, "generations", "drift-state.json"),
+			JSON.stringify({ at: "2026-01-01T00:00:00.000Z", generation: 1, ok: false, signals: "nope" }),
+		);
+		expect(buildStatusView(dir, {})).not.toBeNull();
+	});
+
+	test("gen verify returns exit 1 (never throws) for corrupt pointer and missing --against", async () => {
+		const { dir } = await fixtureChain();
+		const run: Run = () => ({ exitCode: 1, stdout: "", stderr: "unused" });
+		const deps = {
+			run,
+			stdout: () => undefined,
+			stderr: () => undefined,
+			embedClient: fakeEmbed(),
+			env: {},
+			now: () => NOW,
+		};
+		expect(
+			await runKbCli(
+				["gen", "verify", "--dir", dir, "--against", join(dir, "missing.db")],
+				deps,
+			),
+		).toBe(1);
+		writeFileSync(join(dir, "generations.json"), "not json");
+		expect(
+			await runKbCli(
+				["gen", "verify", "--dir", dir, "--against", bundlePath(dir, 0)],
+				deps,
+			),
+		).toBe(1);
+	});
 });

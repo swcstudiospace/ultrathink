@@ -30,12 +30,14 @@
  */
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { EmbedClient } from "./embed.ts";
 import {
 	generationBundlePath,
 	isLiveGenerationEntry,
+	isSafeRegularFile,
+	sha256SafeRegularFile,
 	type GenerationManifest,
 	type GenerationPointer,
 	readGenerationManifest,
@@ -447,12 +449,20 @@ export function checkPointerChain(dir: string): ChainReport {
 			const bundlePath = generationBundlePath(dir, entry);
 			if (bundlePath === null) {
 				problems.push(`gen ${entry.generation}: unsafe bundleFile ${entry.bundleFile}`);
-			} else if (!existsSync(bundlePath)) {
-				problems.push(`gen ${entry.generation}: bundle ${entry.bundleFile} is missing`);
+			} else if (!isSafeRegularFile(bundlePath)) {
+				let missing = false;
+				try {
+					lstatSync(bundlePath);
+				} catch {
+					missing = true;
+				}
+				problems.push(
+					`gen ${entry.generation}: bundle ${entry.bundleFile} is ${missing ? "missing" : "unreadable (non-regular or oversize)"}`,
+				);
 			} else {
 				let actual: string | null = null;
 				try {
-					actual = createHash("sha256").update(readFileSync(bundlePath)).digest("hex");
+					actual = sha256SafeRegularFile(bundlePath);
 				} catch {
 					problems.push(`gen ${entry.generation}: bundle ${entry.bundleFile} is unreadable`);
 				}

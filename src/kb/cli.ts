@@ -1013,7 +1013,19 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			return 0;
 		}
 		if (action === "verify") {
-			const bundle = currentBundlePath(dir);
+			if (!existsSync(args.against as string)) {
+				stderr(
+					`ultrathink-kb: gen verify failed: --against ${args.against} does not exist\n`,
+				);
+				return 1;
+			}
+			let bundle: string | null;
+			try {
+				bundle = currentBundlePath(dir);
+			} catch (error) {
+				stderr(`ultrathink-kb: gen verify failed: ${errorLine(deps, error)}\n`);
+				return 1;
+			}
 			if (bundle === null) {
 				stderr(`ultrathink-kb: gen verify failed: no generations in ${dir}\n`);
 				return 1;
@@ -1021,12 +1033,18 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			stderr(
 				`ultrathink-kb: warning: --against ${args.against} will be parsed in-process by SQLite; only verify databases from a trusted source\n`,
 			);
-			const report = await verifyEquivalence({
-				dbA: bundle,
-				dbB: args.against as string,
-				embed,
-				chainDir: dir,
-			});
+			let report: Awaited<ReturnType<typeof verifyEquivalence>>;
+			try {
+				report = await verifyEquivalence({
+					dbA: bundle,
+					dbB: args.against as string,
+					embed,
+					chainDir: dir,
+				});
+			} catch (error) {
+				stderr(`ultrathink-kb: gen verify failed: ${errorLine(deps, error)}\n`);
+				return 1;
+			}
 			if (args.json) {
 				deps.stdout(`${JSON.stringify(report, null, "\t")}\n`);
 			} else {

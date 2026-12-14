@@ -411,20 +411,103 @@ export function isLiveGenerationEntry(entry: GenerationPointerEntry): boolean {
 	return entry.pruned !== true && entry.status !== "quarantined";
 }
 
-function sha256File(path: string): string {
+/** Size ceilings for planted-file defence: bundles and generation JSON state. */
+export const MAX_GENERATION_BUNDLE_BYTES = 512 * 1024 * 1024;
+export const MAX_GENERATION_JSON_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Opens `path` only when it is a plain regular file (never a symlink, FIFO,
+ * or device) within `maxBytes`, anchored via O_NOFOLLOW + an fstat identity
+ * check so a swap after lstat cannot redirect the read. Throws (ENOENT from
+ * lstat/open preserved) for callers to treat as unreadable.
+ */
+export function openSafeRegularFile(path: string, maxBytes: number): number {
+	const lst = lstatSync(path);
+	if (lst.isSymbolicLink() || !lst.isFile())
+		throw new GenerationError(`refusing to read non-regular file ${path}`);
+	if (lst.size > maxBytes)
+		throw new GenerationError(
+			`refusing to read oversize file ${path} (${lst.size} bytes > ${maxBytes})`,
+		);
+	const fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+	try {
+		const st = fstatSync(fd);
+		if (!st.isFile() || st.size > maxBytes || st.dev !== lst.dev || st.ino !== lst.ino) {
+			closeSync(fd);
+			throw new GenerationError(`refusing to read non-regular or changed file ${path}`);
+		}
+		return fd;
+	} catch (error) {
+		try {
+			closeSync(fd);
+		} catch {
+			// Already closed above on the identity-failure path.
+		}
+		throw error;
+	}
+}
+
+/** True when `path` is a plain regular file within `maxBytes` (safe to hand to SQLite by path). */
+export function isSafeRegularFile(
+	path: string,
+	maxBytes: number = MAX_GENERATION_BUNDLE_BYTES,
+): boolean {
+	try {
+		const st = lstatSync(path);
+		return !st.isSymbolicLink() && st.isFile() && st.size <= maxBytes;
+	} catch {
+		return false;
+	}
+}
+
+/** Streaming sha256 of a safe regular file; never slurps or follows a planted link/device. */
+export function sha256SafeRegularFile(
+	path: string,
+	maxBytes: number = MAX_GENERATION_BUNDLE_BYTES,
+): string {
 	const hash = createHash("sha256");
-	const fd = openSync(path, "r");
+	const fd = openSafeRegularFile(path, maxBytes);
 	try {
 		const buf = Buffer.alloc(64 * 1024);
+		let total = 0;
 		for (;;) {
 			const n = readSync(fd, buf, 0, buf.length, null);
 			if (n <= 0) break;
+			total += n;
+			if (total > maxBytes) throw new GenerationError(`refusing to hash oversize file ${path}`);
 			hash.update(buf.subarray(0, n));
 		}
 	} finally {
 		closeSync(fd);
 	}
 	return hash.digest("hex");
+}
+
+/** Bounded text read of a safe regular file (generation JSON state). */
+export function readSafeRegularFileText(
+	path: string,
+	maxBytes: number = MAX_GENERATION_JSON_BYTES,
+): string {
+	const fd = openSafeRegularFile(path, maxBytes);
+	try {
+		const chunks: Buffer[] = [];
+		const buf = Buffer.alloc(64 * 1024);
+		let total = 0;
+		for (;;) {
+			const n = readSync(fd, buf, 0, buf.length, null);
+			if (n <= 0) break;
+			total += n;
+			if (total > maxBytes) throw new GenerationError(`refusing to read oversize file ${path}`);
+			chunks.push(Buffer.from(buf.subarray(0, n)));
+		}
+		return Buffer.concat(chunks).toString("utf8");
+	} finally {
+		closeSync(fd);
+	}
+}
+
+function sha256File(path: string): string {
+	return sha256SafeRegularFile(path);
 }
 
 function writeJsonAtomic(path: string, value: unknown): void {
@@ -491,7 +574,7 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 		);
 	let raw: string;
 	try {
-		raw = readFileSync(pointerPath(dir), "utf8");
+		raw = readSafeRegularFileText(pointerPath(dir));
 	} catch (error) {
 		if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
 		throw corrupt(
@@ -627,6 +710,53 @@ function hardenedGitEnv(extra: Record<string, string | undefined> = {}): Record<
 	}
 	return out as Record<string, string>;
 }
+
+/** Full shape check: downstream code dereferences these fields unchecked, so a malformed manifest is unreadable. */
+function isGenerationManifest(value: unknown): value is GenerationManifest {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const m = value as Record<string, unknown>;
+	const counts = m.counts as Record<string, unknown> | null;
+	const isNum = (v: unknown): boolean => typeof v === "number" && Number.isFinite(v);
+	if (
+		typeof m.repo !== "string" ||
+		!Number.isInteger(m.generation) ||
+		(m.generation as number) < 0 ||
+		!Number.isInteger(m.parentGeneration) ||
+		typeof m.baseSha !== "string" ||
+		typeof m.headSha !== "string" ||
+		typeof m.builderVersion !== "string" ||
+		typeof m.createdAt !== "string" ||
+		typeof m.dbSha256 !== "string" ||
+		m.embeddingsPending !== 0 ||
+		typeof m.escalatedToFullBuild !== "boolean" ||
+		!(typeof m.escalationReason === "string" || m.escalationReason === null) ||
+		typeof counts !== "object" ||
+		counts === null ||
+		!isNum(counts.filesBefore) ||
+		!isNum(counts.filesAfter) ||
+		!isNum(counts.chunksBefore) ||
+		!isNum(counts.chunksAfter) ||
+		!Array.isArray(m.changedSet) ||
+		!m.changedSet.every(
+			(c) =>
+				typeof c === "object" &&
+				c !== null &&
+				typeof (c as Record<string, unknown>).path === "string" &&
+				["A", "M", "D", "R", "T"].includes((c as Record<string, unknown>).status as string),
+		) ||
+		!Array.isArray(m.lockEvents) ||
+		!m.lockEvents.every(
+			(e) =>
+				typeof e === "object" &&
+				e !== null &&
+				typeof (e as Record<string, unknown>).type === "string",
+		)
+	)
+		return false;
+	return true;
+}
+
+/** Reads one generation's manifest via the pointer, or null when absent/unreadable. */
 export function readGenerationManifest(dir: string, generation: number): GenerationManifest | null {
 	const pointer = readGenerationPointer(dir);
 	const entry = pointer?.generations.find((e) => e.generation === generation);
@@ -634,10 +764,8 @@ export function readGenerationManifest(dir: string, generation: number): Generat
 	const manifestPath = generationManifestPath(dir, entry);
 	if (manifestPath === null) return null;
 	try {
-		const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as GenerationManifest;
-		return typeof parsed.generation === "number" && typeof parsed.headSha === "string"
-			? parsed
-			: null;
+		const parsed: unknown = JSON.parse(readSafeRegularFileText(manifestPath));
+		return isGenerationManifest(parsed) ? parsed : null;
 	} catch {
 		return null;
 	}

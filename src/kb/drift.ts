@@ -34,16 +34,14 @@
  * No model calls exist here beyond the injected `EmbedClient` (the existing
  * local TEI embeddings client); nothing in this module calls a chat LLM.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
 	closeSync,
 	constants as fsConstants,
 	existsSync,
 	openSync,
-	readFileSync,
 	renameSync,
 	rmSync,
-	statSync,
 	writeSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -53,6 +51,9 @@ import {
 	generationBundlePath,
 	GenerationError,
 	isLiveGenerationEntry,
+	isSafeRegularFile,
+	readSafeRegularFileText,
+	sha256SafeRegularFile,
 	type GenerationDeps,
 	type GenerationManifest,
 	type GenerationPointer,
@@ -71,7 +72,7 @@ function pointerPath(dir: string): string {
 }
 
 function sha256File(path: string): string {
-	return createHash("sha256").update(readFileSync(path)).digest("hex");
+	return sha256SafeRegularFile(path);
 }
 
 function writeJsonAtomic(path: string, value: unknown): void {
@@ -105,7 +106,7 @@ function writeJsonAtomic(path: string, value: unknown): void {
 
 function readJsonFile<T>(path: string): T | null {
 	try {
-		return JSON.parse(readFileSync(path, "utf8")) as T;
+		return JSON.parse(readSafeRegularFileText(path)) as T;
 	} catch {
 		return null;
 	}
@@ -182,7 +183,6 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 	// verification failure (ok:false), never a throw for callers.
 	let actual: string;
 	try {
-		if (!statSync(bundlePath).isFile()) throw new Error("not a regular file");
 		actual = sha256File(bundlePath);
 	} catch (error) {
 		return {
@@ -225,7 +225,7 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 	// trust anchor would be needed to close that, which does not exist here.
 	let metaOk = false;
 	let metaDetail = "bundle kb provenance missing, empty, or unreadable";
-	if (actual === entry.sha256) {
+	if (actual === entry.sha256 && isSafeRegularFile(bundlePath)) {
 		try {
 			const st = inspectStructure(bundlePath);
 			const kbIncomplete = st.problems.some((p) => p.startsWith("meta key kb."));
@@ -279,7 +279,25 @@ function probeResultsPath(dir: string): string {
 
 /** Reads the filed probe results, or an empty record when none were filed yet. */
 function readFiledProbeResults(dir: string): FiledProbeResults {
-	return readJsonFile<FiledProbeResults>(probeResultsPath(dir)) ?? {};
+	const parsed: unknown = readJsonFile(probeResultsPath(dir));
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+	const out: FiledProbeResults = {};
+	for (const [gen, probes] of Object.entries(parsed)) {
+		if (typeof probes !== "object" || probes === null || Array.isArray(probes)) continue;
+		const cleanProbes: Record<string, { top1: string | null; ranked: string[] }> = {};
+		for (const [id, rec] of Object.entries(probes)) {
+			if (typeof rec !== "object" || rec === null) continue;
+			const r = rec as Record<string, unknown>;
+			if (
+				(r.top1 === null || typeof r.top1 === "string") &&
+				Array.isArray(r.ranked) &&
+				r.ranked.every((p) => typeof p === "string")
+			)
+				cleanProbes[id] = { top1: r.top1 as string | null, ranked: r.ranked as string[] };
+		}
+		out[gen] = cleanProbes;
+	}
+	return out;
 }
 
 /** Files one generation's probe results for later generations' spot-checks. */
@@ -307,9 +325,27 @@ function driftStatePath(dir: string): string {
 	return join(generationsDir(dir), "drift-state.json");
 }
 
-/** Reads the last filed drift state, or null when no drift check has run. */
+/** Reads the last filed drift state, or null when absent or malformed. */
 export function readDriftState(dir: string): DriftState | null {
-	return readJsonFile<DriftState>(driftStatePath(dir));
+	const parsed: unknown = readJsonFile(driftStatePath(dir));
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+	const s = parsed as Record<string, unknown>;
+	if (
+		typeof s.at !== "string" ||
+		!Number.isInteger(s.generation) ||
+		typeof s.ok !== "boolean" ||
+		!Array.isArray(s.signals) ||
+		!s.signals.every(
+			(sig) =>
+				typeof sig === "object" &&
+				sig !== null &&
+				typeof (sig as Record<string, unknown>).kind === "string" &&
+				typeof (sig as Record<string, unknown>).generation === "number" &&
+				typeof (sig as Record<string, unknown>).detail === "string",
+		)
+	)
+		return null;
+	return parsed as DriftState;
 }
 
 export interface DriftCheckOptions {
@@ -378,7 +414,7 @@ export async function checkGenerationDrift(
 	// Accounting runs whenever the bundle file exists and opens, even when its
 	// hash already mismatched: a tampered-but-valid DB must surface its counts
 	// incoherence too, not just the hash signal.
-	if (live && bundlePath !== null && existsSync(bundlePath)) {
+	if (live && bundlePath !== null && isSafeRegularFile(bundlePath)) {
 		try {
 			const accounting = inspectAccounting(bundlePath);
 			if (!accounting.ok)
@@ -499,7 +535,8 @@ export interface ReconciliationDue {
 function isReconciliation(manifest: GenerationManifest): boolean {
 	return (
 		manifest.escalatedToFullBuild &&
-		(manifest.escalationReason?.startsWith("reconciliation:") ?? false)
+		(typeof manifest.escalationReason === "string" &&
+			manifest.escalationReason.startsWith("reconciliation:"))
 	);
 }
 
@@ -701,7 +738,17 @@ export function readQuarantineRecords(dir: string): QuarantineRecord[] {
 		const record = readJsonFile<QuarantineRecord>(
 			join(generationsDir(dir), `quarantine-gen-${entry.generation}.json`),
 		);
-		if (record !== null && record.generation === entry.generation) records.push(record);
+		if (
+			record !== null &&
+			typeof record === "object" &&
+			record.generation === entry.generation &&
+			typeof record.repo === "string" &&
+			typeof record.reason === "string" &&
+			typeof record.at === "string" &&
+			typeof record.previousCurrentGeneration === "number" &&
+			typeof record.revertedToGeneration === "number"
+		)
+			records.push(record);
 	}
 	return records;
 }
