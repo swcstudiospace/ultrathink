@@ -242,22 +242,47 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 }
 export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string): string {
 	if (!baseDir)
-		throw new BootConfigError("tools.substrate.snapshotPath", "explicit snapshotBaseDir is required (no default containment root; fail-closed)");
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"explicit snapshotBaseDir is required (no default containment root; fail-closed)",
+		);
 	if (snapshotPath.includes("\u0000") || baseDir.includes("\u0000"))
-		throw new BootConfigError("tools.substrate.snapshotPath", "must not contain NUL bytes (fail-closed)");
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"must not contain NUL bytes (fail-closed)",
+		);
 	const base = realpathOrResolve(resolve(baseDir));
 	return readResolvedSnapshotFd(resolveSnapshotPathFromBase(snapshotPath, base), base);
 }
 /** Reads an already-resolved snapshot path (F-24): containment is checked against the one base computed here and the fd is verified against resolvedPath without re-deriving it from a raw path again. */
 export function readResolvedSnapshotFile(resolvedPath: string, baseDir?: string): string {
 	if (!baseDir)
-		throw new BootConfigError("tools.substrate.snapshotPath", "explicit snapshotBaseDir is required (no default containment root; fail-closed)");
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"explicit snapshotBaseDir is required (no default containment root; fail-closed)",
+		);
 	if (resolvedPath.includes("\u0000") || baseDir.includes("\u0000") || !isAbsolute(resolvedPath))
-		throw new BootConfigError("tools.substrate.snapshotPath", "must resolve inside the allowed snapshot directory");
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"must resolve inside the allowed snapshot directory",
+		);
 	const base = realpathOrResolve(resolve(baseDir));
 	const rel = relative(base, resolvedPath);
-	if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel) || !resolvedPath.endsWith(".json") || rel.split(sep).slice(0, -1).some((s) => s.endsWith(".json")))
-		throw new BootConfigError("tools.substrate.snapshotPath", "must resolve inside the allowed snapshot directory");
+	if (
+		rel === "" ||
+		rel === ".." ||
+		rel.startsWith(`..${sep}`) ||
+		isAbsolute(rel) ||
+		!resolvedPath.endsWith(".json") ||
+		rel
+			.split(sep)
+			.slice(0, -1)
+			.some((s) => s.endsWith(".json"))
+	)
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"must resolve inside the allowed snapshot directory",
+		);
 	return readResolvedSnapshotFd(resolvedPath, base);
 }
 type BootTransport = "live" | "snapshot" | "off";

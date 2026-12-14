@@ -91,7 +91,18 @@ class BootStageError extends Error {
 }
 
 function escapeXmlAttr(v: unknown): string {
-	const s = typeof v === "string" ? v : v == null ? "" : (() => { try { return String(v); } catch { return ""; } })();
+	const s =
+		typeof v === "string"
+			? v
+			: v == null
+				? ""
+				: (() => {
+						try {
+							return String(v);
+						} catch {
+							return "";
+						}
+					})();
 	return (
 		s
 			.replace(/&/g, "&amp;")
@@ -191,7 +202,8 @@ export function attachBootManifest<T extends Record<string, unknown>>(
 	artefact: T,
 	manifest: BootManifest,
 ): T & { bootManifest: BootManifest } {
-	if (!Object.prototype.hasOwnProperty.call(artefact, "bootManifest")) return { ...artefact, bootManifest: manifest };
+	if (!Object.prototype.hasOwnProperty.call(artefact, "bootManifest"))
+		return { ...artefact, bootManifest: manifest };
 	const prior = artefact.bootManifest;
 	if (prior !== null && typeof prior === "object" && !Array.isArray(prior))
 		return { ...artefact, bootManifest: { ...manifest, ...(prior as BootManifest) } };
@@ -325,29 +337,41 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				? "headSha"
 				: input.goal !== undefined && typeof input.goal !== "string"
 					? "goal"
-					: !Array.isArray(input.changedFiles) || input.changedFiles.some((f) => typeof f !== "string")
+					: !Array.isArray(input.changedFiles) ||
+							input.changedFiles.some((f) => typeof f !== "string")
 						? "changedFiles"
 						: null;
 	if (invalidUpliftField) {
-		stageFailure(upliftTool, "uplift", `uplift field ${invalidUpliftField} must be a string (fail-closed)`, stages, !upliftTool.enabled || upliftTool.transport === "off" ? "off" : "live");
+		stageFailure(
+			upliftTool,
+			"uplift",
+			`uplift field ${invalidUpliftField} must be a string (fail-closed)`,
+			stages,
+			!upliftTool.enabled || upliftTool.transport === "off" ? "off" : "live",
+		);
 	} else if (!upliftTool.enabled || upliftTool.transport === "off") {
-		stages.push({ name: "uplift", mode: "off", status: "off", detail: "uplift disabled/off in boot config" });
+		stages.push({
+			name: "uplift",
+			mode: "off",
+			status: "off",
+			detail: "uplift disabled/off in boot config",
+		});
 	} else {
-			// F-5: buildCiUpliftPrefix escapes every PR-derived field (repo/headSha/goal/files), so this section is safe verbatim at any configured order.
-			const prefix = buildCiUpliftPrefix({
-				repo: input.repo,
-				prNumber: input.prNumber,
-				headSha: input.headSha,
-				changedFiles: input.changedFiles,
-				...(input.goal ? { goal: input.goal } : {}),
-			});
-			pushSection("uplift", prefix);
-			stages.push({
-				name: "uplift",
-				mode: "live",
-				status: "ok",
-				detail: "buildCiUpliftPrefix assembled",
-			});
+		// F-5: buildCiUpliftPrefix escapes every PR-derived field (repo/headSha/goal/files), so this section is safe verbatim at any configured order.
+		const prefix = buildCiUpliftPrefix({
+			repo: input.repo,
+			prNumber: input.prNumber,
+			headSha: input.headSha,
+			changedFiles: input.changedFiles,
+			...(input.goal ? { goal: input.goal } : {}),
+		});
+		pushSection("uplift", prefix);
+		stages.push({
+			name: "uplift",
+			mode: "live",
+			status: "ok",
+			detail: "buildCiUpliftPrefix assembled",
+		});
 	}
 
 	// Stage 3: swarm variant.
