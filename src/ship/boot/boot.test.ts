@@ -1058,7 +1058,7 @@ describe("offline assembly proof: all three legs", () => {
 				},
 			},
 			next,
-		);
+		) as unknown as { bootManifest: BootManifest };
 		expect(partial.bootManifest.kb).toEqual({
 			mode: "prior-kb",
 			extractBytes: 99,
