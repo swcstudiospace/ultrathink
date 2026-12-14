@@ -40,7 +40,7 @@ describe("trex comment fence sanitization", () => {
 		});
 		// Only the quoted trace content is backtick-free; the comment chrome
 		// (repo/command/error headings) legitimately uses inline code.
-		const literal = body.split("Sandbox output (literal):\n")[1]?.split("\n```")[0] ?? "";
+		const literal = body.split("Sandbox output (literal):\n```\n")[1]?.split("\n```")[0] ?? "";
 		expect(literal).not.toContain("`");
 		const code = body.split("Offending code:\n")[1]?.split("\n```")[0] ?? "";
 		expect(code).not.toContain("`");
