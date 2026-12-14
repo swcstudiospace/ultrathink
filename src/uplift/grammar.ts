@@ -468,8 +468,7 @@ function localAttrValue(node: SpecNode, local: string): string | undefined {
 	// first prefixed candidate still resolves, as parseAttrs aliased it.
 	const attrUriOf = (prefix: string): string => {
 		const key = `xmlns:${prefix}`;
-		for (let n: SpecNode | null = node; n; n = n.parent)
-			if (key in n.attrs) return n.attrs[key]!;
+		for (let n: SpecNode | null = node; n; n = n.parent) if (key in n.attrs) return n.attrs[key]!;
 		return prefix === "xml" ? XML_NS_URI : "";
 	};
 	let firstPrefixed: string | undefined;
@@ -478,8 +477,7 @@ function localAttrValue(node: SpecNode, local: string): string | undefined {
 		const kLocal = k.slice(k.lastIndexOf(":") + 1);
 		if (kLocal === "xmlns" || kLocal === "grammar" || kLocal !== local) continue;
 		if (firstPrefixed === undefined) firstPrefixed = node.attrs[k];
-		if (attrUriOf(k.slice(0, k.indexOf(":"))) === (node.namespaceURI ?? ""))
-			return node.attrs[k];
+		if (attrUriOf(k.slice(0, k.indexOf(":"))) === (node.namespaceURI ?? "")) return node.attrs[k];
 	}
 	return firstPrefixed;
 }
@@ -1259,11 +1257,7 @@ export function parseSpec(xml: string): ParseOutcome {
 		while (at > 0 && criticalSeen.has(failures[at]!)) at--;
 		failures[at] = item;
 	};
-	if (
-		truncated &&
-		stack.length > 0 &&
-		!failures.some((f) => f.code === "depth_exceeded")
-	) {
+	if (truncated && stack.length > 0 && !failures.some((f) => f.code === "depth_exceeded")) {
 		const deepest = stack[stack.length - 1]!;
 		pushCritical(
 			failure(
@@ -2176,7 +2170,7 @@ export function toCanonicalSpecRecord(
 		}
 		let newAttrs = attrsStr;
 		for (const [s, e] of spans.reverse())
-			newAttrs = newAttrs.slice(0, s) + `"${GRAMMAR_EDITION}"` + newAttrs.slice(e);
+			newAttrs = `${newAttrs.slice(0, s)}"${GRAMMAR_EDITION}"${newAttrs.slice(e)}`;
 		if (spans.length === 0) newAttrs += ` grammar="${GRAMMAR_EDITION}"`;
 		const selfClose = open[3] === "/";
 		const stamped = `<${open[1]}${newAttrs}${selfClose ? "/" : ""}>`;

@@ -1540,7 +1540,7 @@ describe("review findings F-4/F-5/F-6 (current-head regressions)", () => {
 
 describe("review findings F-4..F-11 (round-12 regressions)", () => {
 	test("F-5: no_root stays failures[0] past the failure cap; F-6: critical truncation failures survive noisy input", () => {
-		const noRoot = parseSpec("\u0001".repeat(150) + "<SCOPE>s</SCOPE>");
+		const noRoot = parseSpec(`${"\u0001".repeat(150)}<SCOPE>s</SCOPE>`);
 		expect(noRoot.root).toBeNull();
 		expect(noRoot.failures[0]?.code).toBe("no_root");
 		expect(noRoot.failures.length).toBeLessThanOrEqual(100);
@@ -1575,10 +1575,7 @@ describe("review findings F-4..F-11 (round-12 regressions)", () => {
 		).toBe(2);
 		const scope = canonical(
 			"BUILD_PROMPT",
-			CORE.replace(
-				"<SCOPE>s</SCOPE>",
-				'<SCOPE><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></SCOPE>',
-			) + '<STATES><STATE name="A" /></STATES>',
+			`${CORE.replace("<SCOPE>s</SCOPE>", '<SCOPE><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></SCOPE>')}<STATES><STATE name="A" /></STATES>`,
 		);
 		expect(
 			validateSpecGrammar(scope).failures.filter((f) => f.code === "fsm_dangling_transition")
