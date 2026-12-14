@@ -306,11 +306,30 @@ function totBranchUserPayload(
 const SELECTOR_DIRECTIVE_RE =
 	/(ignore\s+(all\s+)?(previous|prior|above|earlier)|disregard\s+(previous|prior|above|all)|you\s+(must|should|are\s+to|will\s+(?:select|choose|pick)|need\s+to\s+(?:select|choose|pick))|(?:select|choose|pick|prefer|elect)\s*:?\s+(?:the\s+|a\s+|an\s+)?(?:candidate|branch|option|this|index|#?\d+|first|second|third|fourth|fifth|sixth|seventh|eighth)\b|<\/?selected>|<\/?selection>|selector\s*:|system\s*:\s*(you|ignore|select|choose|pick)|instruction\s*:\s*(select|choose|pick|ignore))/i;
 function selectorCandidateText(text: string): string {
-	return text
-		.split("\n")
-		.filter((line) => !SELECTOR_DIRECTIVE_RE.test(line))
-		.join("\n")
-		.slice(0, 4000);
+	const lines = text.split("\n");
+	const dropped = new Array<boolean>(lines.length).fill(false);
+	for (let i = 0; i < lines.length; i++) {
+		for (let w = 1; w <= 4 && i + w <= lines.length; w++) {
+			if (SELECTOR_DIRECTIVE_RE.test(lines.slice(i, i + w).join(" "))) {
+				for (let j = i; j < i + w; j++) dropped[j] = true;
+			}
+		}
+	}
+	return lines.filter((_, i) => !dropped[i]).join("\n").slice(0, 4000);
+}
+
+/** F-29: snapshot measured attempts so an aborted attempt can be rolled back. */
+function snapshotAttempts(node: ThoughtNode): { b: number | undefined; s: number | undefined } {
+	return { b: node.branchAttempts, s: node.selectionAttempts };
+}
+function restoreAttempts(
+	node: ThoughtNode,
+	snap: { b: number | undefined; s: number | undefined },
+): void {
+	if (snap.b === undefined) delete node.branchAttempts;
+	else node.branchAttempts = snap.b;
+	if (snap.s === undefined) delete node.selectionAttempts;
+	else node.selectionAttempts = snap.s;
 }
 
 function selectorUserPayload(
@@ -795,6 +814,7 @@ function nodeEventBase(graph: ThoughtGraph, node: ThoughtNode) {
 
 async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode): Promise<void> {
 	const { opts } = ctx;
+	const snap = snapshotAttempts(node);
 	await ensureLive(opts.signal);
 	const base = nodeEventBase(graph, node);
 	ctx.emit({ type: "node", phase: "start", ...base });
@@ -841,7 +861,10 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 		applyFill(ctx, node, value);
 	} catch (error) {
 		const root = rootCause(error);
-		if (isAbortError(root)) throw root;
+		if (isAbortError(root)) {
+			restoreAttempts(node, snap);
+			throw root;
+		}
 		await ensureLive(opts.signal);
 		// Per-node selector failure after retries: degrade the node (F-26).
 		if (root instanceof SelectorFailedError && root.branches.length > 0)
@@ -869,6 +892,7 @@ async function fillWave(
 	group: ThoughtNode[],
 	limit: number,
 ): Promise<void> {
+	const boundedLimit = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1;
 	if (group.length === 1) {
 		await fillNode(ctx, graph, group[0]!);
 		return;
@@ -876,7 +900,7 @@ async function fillWave(
 	// F-32: concurrency 1 restores the sequential per-node path: each node's
 	// branch+select pipeline completes (done emitted) before the next node
 	// starts, instead of the wave-wide branch-then-select phase split.
-	if (limit === 1) {
+	if (boundedLimit === 1) {
 		for (const node of group) await fillNode(ctx, graph, node);
 		return;
 	}
@@ -888,12 +912,16 @@ async function fillWave(
 	const emitDone = (node: ThoughtNode): void => {
 		if (doneNodes.has(node.id)) return;
 		doneNodes.add(node.id);
-		const steps = nodeStepTitles(node);
-		ctx.emit(
-			node.degraded
-				? { type: "node", phase: "done", ...nodeEventBase(graph, node), fallback: true, steps }
-				: { type: "node", phase: "done", ...nodeEventBase(graph, node), steps },
-		);
+		try {
+			const steps = nodeStepTitles(node);
+			ctx.emit(
+				node.degraded
+					? { type: "node", phase: "done", ...nodeEventBase(graph, node), fallback: true, steps }
+					: { type: "node", phase: "done", ...nodeEventBase(graph, node), steps },
+			);
+		} catch {
+			// reason: a progress-sink failure must never fail the wave (F-26)
+		}
 	};
 	let cursor = 0;
 	const worker = async (): Promise<void> => {
@@ -902,6 +930,7 @@ async function fillWave(
 			const node = group[cursor++]!;
 			const base = nodeEventBase(graph, node);
 			startedNodes.add(node.id);
+			const snap = snapshotAttempts(node);
 			ctx.emit({ type: "node", phase: "start", ...base });
 			let prior: BranchFill[] = [];
 			let priorFailed: FailedBranch[] = [];
@@ -938,7 +967,10 @@ async function fillWave(
 				survivorsFailed.set(node.id, value.failed);
 			} catch (error) {
 				const root = rootCause(error);
-				if (isAbortError(root)) throw root;
+				if (isAbortError(root)) {
+					restoreAttempts(node, snap);
+					throw root;
+				}
 				await ensureLive(opts.signal);
 				degradeNode(ctx, node, root);
 				emitDone(node);
@@ -947,7 +979,12 @@ async function fillWave(
 	};
 	// Abort (F-16): an abort from any worker propagates from Promise.all, so
 	// no synthetic done is emitted for started-but-unfinished nodes.
-	await Promise.all(Array.from({ length: Math.min(limit, group.length) }, worker));
+	try {
+		await Promise.all(Array.from({ length: Math.min(boundedLimit, group.length) }, worker));
+	} catch (error) {
+		if (isAbortError(rootCause(error))) throw error;
+		// F-26: a non-abort worker failure outside the inner try must not lose the wave; the final sweep degrades unfinished nodes.
+	}
 
 	const needing: Array<{ node: ThoughtNode; branches: BranchFill[] }> = [];
 	for (const node of group) {
@@ -978,6 +1015,7 @@ async function fillWave(
 	const selWorker = async (): Promise<void> => {
 		while (selCursor < needing.length) {
 			const { node, branches } = needing[selCursor++]!;
+			const snap = snapshotAttempts(node);
 			const failedBranches = survivorsFailed.get(node.id) ?? [];
 			try {
 				await ensureLive(opts.signal);
@@ -1003,7 +1041,10 @@ async function fillWave(
 				// this node only (survivorsFailed is then discarded with the
 				// degraded stamp, so computeShapeFlags skips it as degraded).
 				const root = rootCause(error);
-				if (isAbortError(root)) throw root; // F-16: no synthetic done on abort
+				if (isAbortError(root)) {
+					restoreAttempts(node, snap);
+					throw root;
+				} // F-16: no synthetic done on abort
 				await ensureLive(opts.signal);
 				if (root instanceof SelectorFailedError && root.branches.length > 0)
 					applySelectorFallback(ctx, node, root);
@@ -1014,9 +1055,23 @@ async function fillWave(
 			emitDone(node);
 		}
 	};
-	await Promise.all(Array.from({ length: Math.min(limit, needing.length) }, selWorker));
+	try {
+		await Promise.all(Array.from({ length: Math.min(boundedLimit, needing.length) }, selWorker));
+	} catch (error) {
+		if (isAbortError(rootCause(error))) throw error;
+		// F-26: non-abort selector-worker failure falls through to the sweep below.
+	}
 
-	for (const node of group) emitDone(node);
+	for (const node of group) {
+		if (
+			!doneNodes.has(node.id) &&
+			!node.degraded &&
+			!node.conclusion?.trim() &&
+			!node.totEvidence
+		)
+			degradeNode(ctx, node, new Error("node fill did not complete"));
+		emitDone(node);
+	}
 }
 
 const REPAIR_SKIPPED_NOTE = " · repair skipped: no fill succeeded";
@@ -1072,6 +1127,7 @@ async function repairPass(
 		if (ctx.failed.has(node.id) && ctx.malformedFailed.has(node.id)) continue;
 		await ensureLive(opts.signal);
 		ctx.progress(`Repairing ${node.id} · ${node.kind}…`);
+		const snap = snapshotAttempts(node);
 		try {
 			const fill = await attemptFill(
 				opts,
@@ -1089,7 +1145,10 @@ async function repairPass(
 			await ensureLive(opts.signal);
 			applyFill(ctx, node, fill);
 		} catch (error) {
-			if (isAbortError(error)) throw error;
+			if (isAbortError(rootCause(error))) {
+				restoreAttempts(node, snap);
+				throw error;
+			}
 			await ensureLive(opts.signal);
 			// The repair pass is already the second chance: a selector failure here degrades at once (F-26).
 			if (error instanceof SelectorFailedError && error.branches.length > 0) {
@@ -1118,7 +1177,8 @@ async function repairPass(
 export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	const minNodes = opts.minNodes ?? MIN_NODES;
 	const maxNodes = opts.maxNodes ?? MAX_NODES;
-	const concurrency = Math.max(1, Math.floor(opts.concurrency ?? 1));
+	const rawConcurrency = opts.concurrency ?? 1;
+	const concurrency = Number.isFinite(rawConcurrency) ? Math.max(1, Math.floor(rawConcurrency)) : 1;
 	const fillRetries = Math.max(0, Math.floor(opts.fillRetries ?? DEFAULT_FILL_RETRIES));
 	const ctx: FillContext = {
 		opts,

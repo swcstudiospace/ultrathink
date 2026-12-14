@@ -115,6 +115,12 @@ describe("SHAPE §4 branch allocation", () => {
 			"branch_budget_exceeded",
 		);
 	});
+	test("F-23: bogus kind over budget falls back to the floor instead of throwing", () => {
+		const nodes = Array.from({ length: 10 }, (_, i) => node(`n${i + 1}`, "generate"));
+		(nodes[0] as { kind: string }).kind = "bogus-kind";
+		expect(() => allocateBranches(nodes)).not.toThrow();
+		expect(nodes[0]?.allocatedBranches).toBe(5);
+	});
 	test("lens composition grows by second-pass variants in order", () => {
 		expect(lensesForCount(5).map((l) => l.name)).toEqual([
 			"direct",
@@ -174,6 +180,13 @@ describe("SHAPE §7 shape block and flags", () => {
 		};
 		const shape = buildShapeBlock(graphOf(nodes));
 		expect(shape.flags.map((f) => f.code)).toContain("tot_evidence_missing");
+	});
+	test("F-24: forged totEvidence with branches:null flags tot_evidence_missing instead of throwing", () => {
+		const nodes = [node("n1", "understand")];
+		allocateBranches(nodes);
+		nodes[0]!.conclusion = "done";
+		nodes[0]!.totEvidence = { allocatedBranches: 6, branches: null, selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "per-node" } } as never;
+		expect(buildShapeBlock(graphOf(nodes)).flags.map((f) => f.code)).toContain("tot_evidence_missing");
 	});
 	test("F-35: legacy (pre-shape) and degraded nodes are not flagged tot_evidence_missing", () => {
 		const legacy = node("n1", "understand");

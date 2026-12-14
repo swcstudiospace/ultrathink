@@ -119,7 +119,7 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 	const total = () => nodes.reduce((sum, node) => sum + (node.allocatedBranches ?? 0), 0);
 	if (total() <= BRANCH_BUDGET) return total();
 	const trim = (node: ThoughtNode, to: number): void => {
-		const floor = BRANCH_ALLOCATION[node.kind].floor;
+		const floor = BRANCH_ALLOCATION[node.kind]?.floor ?? MIN_BRANCHES;
 		const target = Math.max(to, floor);
 		if ((node.allocatedBranches ?? 0) > target) node.allocatedBranches = target;
 	};
@@ -273,9 +273,12 @@ function computeShapeFlags(
 	}
 	let used = 0;
 	for (const node of nodes) {
-		const allocated = node.allocatedBranches ?? defaultBranchesForKind(node.kind);
+		const allocated =
+			typeof node.allocatedBranches === "number" && Number.isFinite(node.allocatedBranches)
+				? node.allocatedBranches
+				: defaultBranchesForKind(node.kind);
 		used += allocated;
-		const delivered = node.branches?.length;
+		const delivered = Array.isArray(node.branches) ? node.branches.length : undefined;
 		if (
 			allocated < MIN_BRANCHES ||
 			allocated > MAX_BRANCHES ||
@@ -304,6 +307,8 @@ function computeShapeFlags(
 			// tot_evidence_missing conflates fallback with missing evidence.
 			if (
 				!evidence ||
+				typeof evidence !== "object" ||
+				!Array.isArray(evidence.branches) ||
 				evidence.branches.length !== evidence.allocatedBranches ||
 				evidence.selectedBranch === null ||
 				evidence.selectedBranch === undefined
@@ -356,7 +361,11 @@ export function buildShapeBlock(
 	actualBranchCalls?: number,
 ): ShapeBlock {
 	const allocated = graph.nodes.reduce(
-		(sum, node) => sum + (node.allocatedBranches ?? defaultBranchesForKind(node.kind)),
+		(sum, node) =>
+			sum +
+			(typeof node.allocatedBranches === "number" && Number.isFinite(node.allocatedBranches)
+				? node.allocatedBranches
+				: defaultBranchesForKind(node.kind)),
 		0,
 	);
 	const used = actualBranchCalls ?? allocated;
@@ -395,7 +404,7 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 		for (const node of level) {
 			// F-27: measured attempts (retries included) when the record carries
 			// them, instead of re-deriving one selection from the verdict mode.
-			if (typeof node.selectionAttempts === "number") {
+			if (typeof node.selectionAttempts === "number" && Number.isFinite(node.selectionAttempts)) {
 				selectCalls += node.selectionAttempts;
 				continue;
 			}
@@ -405,8 +414,8 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 				// Pre-fill/mixed derivation (F-15): one call per node needing it.
 				if (node.degraded) continue;
 				const count =
-					node.branches?.length ??
-					node.totEvidence?.branches?.length ??
+					(Array.isArray(node.branches) ? node.branches.length : undefined) ??
+					(Array.isArray(node.totEvidence?.branches) ? node.totEvidence.branches.length : undefined) ??
 					node.allocatedBranches ??
 					0;
 				if (count >= 2) selectCalls += 1;

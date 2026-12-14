@@ -530,7 +530,7 @@ function presentedCandidateIndices(user: string): number[] {
 	// fail closed (empty set presented).
 	if (
 		indices.length > 0 &&
-		indices.every((k) => k >= 1) &&
+		indices.every((k) => Number.isInteger(k) && k >= 1 && k <= MAX_BRANCHES) &&
 		new Set(indices).size === indices.length
 	)
 		return indices;
@@ -558,9 +558,19 @@ export function validateBranchSelection(
 		request === undefined
 			? []
 			: request.candidateIndices !== undefined
-				? request.candidateIndices
+				? Array.isArray(request.candidateIndices) &&
+						request.candidateIndices.every(
+							(k) => Number.isInteger(k) && k >= 1 && k <= MAX_BRANCHES,
+						) &&
+						new Set(request.candidateIndices).size === request.candidateIndices.length
+					? request.candidateIndices
+					: []
 				: request.candidateCount !== undefined
-					? Array.from({ length: request.candidateCount }, (_, i) => i + 1)
+					? Number.isInteger(request.candidateCount) &&
+							request.candidateCount >= 0 &&
+							request.candidateCount <= MAX_BRANCHES
+						? Array.from({ length: request.candidateCount }, (_, i) => i + 1)
+						: []
 					: presentedCandidateIndices(request.user ?? "");
 	const presented = presentedIndices.length;
 	// F-28: a payload spanning several nodes (wave-style) cannot bound a

@@ -679,6 +679,14 @@ describe("grok-bot validators", () => {
 		expect(
 			validateBranchSelection("<selection><selected>4</selected></selection>", gapped).ok,
 		).toBe(false);
+		// F-27: only presented index 9 (over MAX_BRANCHES) fails closed at journal time.
+		const onlyNine = { user: `<candidates><candidate index="9">x</candidate></candidates>` };
+		expect(
+			validateBranchSelection("<selection><selected>9</selected><reason>ok</reason></selection>", onlyNine).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection("<selection><selected>1</selected><reason>ok</reason></selection>", onlyNine).ok,
+		).toBe(false);
 		const dup = {
 			user: `<candidates><candidate index="1">x</candidate><candidate index="1">y</candidate></candidates>`,
 		};

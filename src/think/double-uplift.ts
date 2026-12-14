@@ -64,6 +64,9 @@ export interface DispatchGate {
  * old TOT_BRANCHES-per-node formula. The legacy formula remains only for a bare node
  * count with no shaped nodes to derive from (pre-shape records).
  */
+const safeNum = (v: unknown): number | undefined =>
+	typeof v === "number" && Number.isFinite(v) ? v : undefined;
+
 export function promptAccounting(
 	nodeCountOrNodes: number | readonly ThoughtNode[],
 	totals?: { branches: number; selections: number },
@@ -71,7 +74,9 @@ export function promptAccounting(
 	const nodeCount: number =
 		typeof nodeCountOrNodes === "number" ? nodeCountOrNodes : nodeCountOrNodes.length;
 	if (totals) {
-		return `1 graph + ${nodeCount} node trees (${totals.branches} branches + ${totals.selections} selections) + 2 uplifts = ${totals.branches + totals.selections + 3}`;
+		const b = safeNum(totals.branches) ?? 0;
+		const s = safeNum(totals.selections) ?? 0;
+		return `1 graph + ${nodeCount} node trees (${b} branches + ${s} selections) + 2 uplifts = ${b + s + 3}`;
 	}
 	if (Array.isArray(nodeCountOrNodes) && nodeCountOrNodes.length > 0) {
 		// F-30: forged/legacy entries may be non-objects or carry a bogus kind;
@@ -83,11 +88,11 @@ export function promptAccounting(
 			(sum, n) =>
 				sum +
 				// F-27: measured attempts (retries/repair included) when recorded,
-				// not the nominal allocation.
-				(n.branchAttempts ??
-					n.allocatedBranches ??
-					n.totEvidence?.allocatedBranches ??
-					n.branches?.length ??
+				// not the nominal allocation. F-25: non-numeric forged values fall through.
+				(safeNum(n.branchAttempts) ??
+					safeNum(n.allocatedBranches) ??
+					safeNum(n.totEvidence?.allocatedBranches) ??
+					(Array.isArray(n.branches) ? n.branches.length : undefined) ??
 					defaultBranchesForKind(n.kind)),
 			0,
 		);
@@ -117,7 +122,7 @@ export function promptAccounting(
 			};
 			const levelsWithBundled = new Set<number>();
 			for (const n of safeNodes) {
-				if (typeof n.selectionAttempts === "number" || n.degraded) continue;
+				if (safeNum(n.selectionAttempts) !== undefined || n.degraded) continue;
 				if (n.totEvidence?.selectedBranch?.selectorMode === "wave-bundled")
 					levelsWithBundled.add(depthOf(n, new Set()));
 			}
@@ -127,8 +132,9 @@ export function promptAccounting(
 			// F-27: measured selection attempts (incl. degraded/selector-fallback
 			// retries) govern when recorded; never re-derive zero/one from the
 			// verdict mode, and never drop a degraded node's measured spend.
-			if (typeof n.selectionAttempts === "number") {
-				selections += n.selectionAttempts;
+			const measuredSel = safeNum(n.selectionAttempts);
+			if (measuredSel !== undefined) {
+				selections += measuredSel;
 				continue;
 			}
 			if (n.degraded) continue;
@@ -139,9 +145,9 @@ export function promptAccounting(
 				// switch: a non-degraded multi-branch node with no recorded verdict
 				// (mixed legacy/repair-filled records) still needed one selection.
 				const count =
-					n.branches?.length ??
-					n.totEvidence?.branches?.length ??
-					n.allocatedBranches ??
+					(Array.isArray(n.branches) ? n.branches.length : undefined) ??
+					(Array.isArray(n.totEvidence?.branches) ? n.totEvidence.branches.length : undefined) ??
+					safeNum(n.allocatedBranches) ??
 					defaultBranchesForKind(n.kind);
 				if (count >= 2) selections++;
 			}

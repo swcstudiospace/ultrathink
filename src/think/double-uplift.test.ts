@@ -70,6 +70,18 @@ describe("promptAccounting", (): void => {
 		expect(promptAccounting(nodes as never)).toContain("2 node trees");
 	});
 
+	test("F-25: non-numeric forged attempts/allocation fall back instead of string/NaN accounting", (): void => {
+		const nodes = graph(2).nodes as unknown[];
+		(nodes[0] as Record<string, unknown>).branchAttempts = "x";
+		(nodes[0] as Record<string, unknown>).allocatedBranches = { bad: true };
+		(nodes[0] as Record<string, unknown>).selectionAttempts = "x";
+		(nodes[1] as Record<string, unknown>).branchAttempts = 3;
+		const out = promptAccounting(nodes as never);
+		expect(out).not.toContain("NaN");
+		expect(out).not.toContain("[object");
+		expect(out).toBe("1 graph + 2 node trees (10 branches + 2 selections) + 2 uplifts = 15");
+	});
+
 	test("derived: per-node selections count once each, zero-selection modes count zero (F-23)", (): void => {
 		const evidence = (
 			allocatedBranches: number,
