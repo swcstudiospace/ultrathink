@@ -13,6 +13,8 @@
  * `root: true` means the tag may sit directly under the spec root (core children, surface
  * sections are instance-named so they are not listed individually, and spec-wide sections).
  * `root: false` means the tag is subsection vocabulary: it belongs under its surface/core parent.
+ * F-36: conditional root notes (e.g. "root only for spec-wide risk") are advisory model
+ * placement intent - `root: true` is what the validator enforces; it cannot judge conditions.
  */
 export type TagContentType =
 	| "core"

@@ -23,7 +23,10 @@ import { TAG_REGISTRY, isRegisteredTag, type TagContentType } from "./tag-regist
 const CORR = "corr_0abcdef12_3x7q";
 
 function canonical(root: string, body: string, original = "the brief"): string {
-	return toCanonicalSpecRecord(`<${root}>${body}</${root}>`, original, "test-session", CORR).xml;
+	// Manual stamping, NOT toCanonicalSpecRecord (F-29): many fixtures below are
+	// deliberately malformed inputs to repair/validation, which the certifying
+	// producer now correctly rejects. This helper only stamps + adds ORIGINAL.
+	return `<${root} corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>${original}</ORIGINAL>${body}</${root}>`;
 }
 
 const CORE =
@@ -481,11 +484,15 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 			).replace(
 				"<SCOPE>s</SCOPE>",
 				"<SCOPE><ITEM>a</ITEM><ITEM>b</ITEM></SCOPE>",
-			) + "<SURF><DECISION>d1</DECISION><DECISION>d2</DECISION></SURF>",
+			),
 		);
 		const v = validateSpecGrammar(rows);
 		expect(v.failures.map((f) => f.code)).not.toContain("duplicate_surface");
 		expect(v.ok).toBe(true);
+		// F-37: DECISION is a single choice and CRITERION repeats only under
+		// ACCEPTANCE_CRITERIA - repeated DECISION / CRITERION-under-surface are duplicates.
+		const badRows = canonical("BUILD_PROMPT", CORE + "<SURF><DECISION>d1</DECISION><DECISION>d2</DECISION><CRITERION>a</CRITERION><CRITERION>b</CRITERION></SURF>");
+		expect(validateSpecGrammar(badRows).failures.map((f) => f.code)).toContain("duplicate_surface");
 	});
 });
 
@@ -532,21 +539,58 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 	test("F-21: DOCTYPE internal subset, entities and namespaced attrs agree with XML", () => {
 		const xml = '<!DOCTYPE BUILD_PROMPT [<!ENTITY x "a>b">]><BUILD_PROMPT corr="' + CORR + '" grammar="' + GRAMMAR_EDITION + '"><ORIGINAL>o</ORIGINAL>' + CORE + '<SURF><STATES><STATE name="A&amp;B" /></STATES><TRANSITION from="A&amp;B" to="A&amp;B"><GUARD>always</GUARD></TRANSITION></SURF></BUILD_PROMPT>';
 		expect(validateSpecGrammar(xml).failures.filter((f) => f.code === "fsm_dangling_transition")).toEqual([]);
-		const ns = canonical("BUILD_PROMPT", CORE + '<SURF><STATES><STATE ns:name="A" /></STATES><TRANSITION ns:from="A" ns:to="A"><GUARD>always</GUARD></TRANSITION></SURF>');
+		const ns = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:ns="urn:x"><STATES><STATE ns:name="A" /></STATES><TRANSITION ns:from="A" ns:to="A"><GUARD>always</GUARD></TRANSITION></SURF>');
 		expect(validateSpecGrammar(ns).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
 	});
 
-	test("F-22: a baseline-shaped canonical record per fixture passes the full gate", () => {
-		const baseline = JSON.parse(readFileSync(`${import.meta.dir}/fixtures/baseline-specs.json`, "utf8")) as { session: string; tags: string[] }[];
-		const core = new Set(["ORIGINAL", "SYSTEM_ROLE", "CONTEXT", "APP_CONTEXT", "SCOPE", "CONSTRAINTS", "ACCEPTANCE_CRITERIA", "OUT_OF_SCOPE", "ASSUMPTIONS", "AMBIGUITIES"]);
-		const denied = new Set(["ITEM", "CONTENT", "SECTION", "SURFACE", "SUBSECTION", "AMBIGUITY", "ASSUMPTION", "CONSTRAINT"]);
+	test("F-22 (F-35): actual baseline fragments re-wrapped parse standalone (parse-only claim)", () => {
+		// Replaces the tautological fabricated-shaped-spec test (F-35): this asserts the
+		// honest claim over the ACTUAL fragments - parse-clean, root present - and makes
+		// NO full-gate-pass claim for pre-grammar baselines (see the F-11 test above).
+		const baseline = JSON.parse(readFileSync(`${import.meta.dir}/fixtures/baseline-specs.json`, "utf8")) as { session: string; fragment: string }[];
+		expect(baseline.length).toBe(10);
 		for (const spec of baseline) {
-			const surface = spec.tags.find((t) => /^[A-Z][A-Z0-9_]*$/.test(t) && !core.has(t) && !denied.has(t) && !(TAG_REGISTRY.some((entry) => entry.tag === t) && !TAG_REGISTRY.find((entry) => entry.tag === t)?.root));
-			expect(surface).toBeTruthy();
-			const shaped = canonical("UPLIFTED_PROMPT", CORE + `<${surface}><BASELINE_WORKFLOW>baseline-shaped content</BASELINE_WORKFLOW></${surface}>`);
-			const v = validateSpecGrammar(shaped);
-			expect({ session: spec.session, failures: v.failures.map((f) => f.line) }).toEqual({ session: spec.session, failures: [] });
-			expect(v.ok).toBe(true);
+			const record = `<UPLIFTED_PROMPT corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>baseline</ORIGINAL>${spec.fragment}</UPLIFTED_PROMPT>`;
+			expect(parseSpec(record).failures.filter((f) => f.check === "parse")).toEqual([]);
+			expect(validateSpecGrammar(record).root).not.toBeNull();
 		}
+	});
+
+	test("F-27: STATES in a different sub-surface of the same top surface do not satisfy a transition", () => {
+		const cross = canonical("BUILD_PROMPT", CORE + '<SURF><SUB_A><STATES><STATE name="A" /></STATES></SUB_A><SUB_B><TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SUB_B></SURF>');
+		expect(validateSpecGrammar(cross).failures.filter((f) => f.code === "fsm_dangling_transition").length).toBe(2);
+		const same = canonical("BUILD_PROMPT", CORE + '<SURF><SUB_B><STATES><STATE name="A" /></STATES><TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SUB_B></SURF>');
+		expect(validateSpecGrammar(same).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
+	});
+
+	test("F-28/F-39/F-40: custom entities, invalid numeric refs, duplicate/bare attrs, unbound prefixes fail parse", () => {
+		const ent = canonical("BUILD_PROMPT", CORE + '<SURF><STATES><STATE name="&x;" /></STATES></SURF>');
+		expect(parseSpec(ent).failures.map((f) => f.code)).toContain("malformed");
+		const badNum = canonical("BUILD_PROMPT", CORE + "<SURF>&#0;&#xD800;</SURF>");
+		expect(parseSpec(badNum).failures.filter((f) => f.check === "parse").length).toBeGreaterThan(0);
+		const dup = canonical("BUILD_PROMPT", CORE + '<SURF><STATES><STATE name="A" name="B" /></STATES></SURF>');
+		expect(parseSpec(dup).failures.map((f) => f.code)).toContain("malformed");
+		const bare = canonical("BUILD_PROMPT", CORE + "<SURF><STATES><STATE name /></STATES></SURF>");
+		expect(parseSpec(bare).failures.map((f) => f.code)).toContain("malformed");
+		const unbound = canonical("BUILD_PROMPT", CORE + '<SURF><STATES><STATE ns:name="A" /></STATES></SURF>');
+		expect(parseSpec(unbound).failures.map((f) => f.code)).toContain("malformed");
+	});
+
+	test("F-29/F-30: canonical producer rejects malformed/missing-core records; path rejects trailing dot/reserved/long ids", () => {
+		expect(() => toCanonicalSpecRecord(`<BUILD_PROMPT>${CORE}</BUILD_PROMPT><EXTRA>x</EXTRA>`, "o", "s1")).toThrow();
+		expect(() => toCanonicalSpecRecord("<BUILD_PROMPT><SCOPE>s</SCOPE></BUILD_PROMPT>", "o", "s1")).toThrow();
+		expect(() => canonicalSpecPath("evil.")).toThrow();
+		expect(() => canonicalSpecPath("CON")).toThrow();
+		expect(() => canonicalSpecPath("a".repeat(129))).toThrow();
+		expect(canonicalSpecPath("s1")).toBe("state/s1.spec.xml");
+	});
+
+	test("F-31/F-32: empty non-self-closing surface is an orphan-repair candidate; direct TRANSITION depth parity", () => {
+		const lone = canonical("BUILD_PROMPT", CORE + "<LONE_SURFACE></LONE_SURFACE><CURRENT_STATE>x</CURRENT_STATE>");
+		const ro = repairSpecOnce(lone);
+		expect(ro.repairs.join(" ")).toContain("re-nested");
+		expect(ro.xml).toContain("<CURRENT_STATE>x</CURRENT_STATE></LONE_SURFACE>");
+		const direct = canonical("BUILD_PROMPT", CORE + '<SURF><A><B><C><STATES><STATE name="A" /></STATES></C><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></B></A></SURF>');
+		expect(validateSpecGrammar(direct).failures.filter((f) => f.code === "depth_exceeded" && f.tag === "TRANSITION").length).toBe(0);
 	});
 });

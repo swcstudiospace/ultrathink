@@ -1,0 +1,393 @@
+{
+  "briefHash": "883d2a49590aaa3245f0e94efafddf717fca6dd992dfa89dda3e1f49ae590f94",
+  "verdict": {
+    "briefHash": "883d2a49590aaa3245f0e94efafddf717fca6dd992dfa89dda3e1f49ae590f94",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 503,
+    "headSha": "83ac8a43cd55add5854735b4210524696d931f59",
+    "round": 3,
+    "score": {
+      "score": 0,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 5,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "83ac8a43cd55add5854735b4210524696d931f59",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/grammar.ts toCanonicalSpecRecord() ignores parseSpec().failures: verification checks only the root name, grammar attribute, and escaped ORIGINAL substring, so a record with unclosed element",
+        "body": "src/uplift/grammar.ts toCanonicalSpecRecord() ignores parseSpec().failures: verification checks only the root name, grammar attribute, and escaped ORIGINAL substring, so a record with unclosed elements, a stray '<', text outside the root, or a second root element is still returned as canonical with a digest and path instead of throwing.",
+        "disposition": {
+          "status": "open",
+          "round": 3
+        },
+        "roundRaised": 3,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "83ac8a43cd55add5854735b4210524696d931f59",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/grammar.ts repairSpecOnce() steps 1-3 splice using spans of unclosed elements whose closeStart/end default to openEnd; e.g. an unclosed root singular doublet is 'normalised' by deleting onl",
+        "body": "src/uplift/grammar.ts repairSpecOnce() steps 1-3 splice using spans of unclosed elements whose closeStart/end default to openEnd; e.g. an unclosed root singular doublet is 'normalised' by deleting only its open tag and inserting empty inner text, leaving its content as stray root text that re-validation can pass outside the plural section.",
+        "disposition": {
+          "status": "open",
+          "round": 3
+        },
+        "roundRaised": 3,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "83ac8a43cd55add5854735b4210524696d931f59",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/grammar.ts repairSpecOnce() step 3 candidate filter 'child.closeStart <= child.openEnd' excludes a valid empty non-self-closing surface such as <SURF></SURF> (closeStart == openEnd), so a s",
+        "body": "src/uplift/grammar.ts repairSpecOnce() step 3 candidate filter 'child.closeStart <= child.openEnd' excludes a valid empty non-self-closing surface such as <SURF></SURF> (closeStart == openEnd), so a sole empty surface is never used to re-nest an orphan, unlike steps 1-2 which only exclude self-closing targets.",
+        "disposition": {
+          "status": "open",
+          "round": 3
+        },
+        "roundRaised": 3,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "83ac8a43cd55add5854735b4210524696d931f59",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/grammar.ts parseSpec()/parseAttrs() diverges from the real-XML consumer model claimed for F-21: attribute names are local-name normalised (ns:name -> name) but element names are not, so ns:",
+        "body": "src/uplift/grammar.ts parseSpec()/parseAttrs() diverges from the real-XML consumer model claimed for F-21: attribute names are local-name normalised (ns:name -> name) but element names are not, so ns:STATE/ns:TRANSITION elements are missed by FSM and skeleton checks, and TAG_AT_RE/parseAttrs accept duplicate and valueless attributes with last-value-wins instead of malformed.",
+        "disposition": {
+          "status": "open",
+          "round": 3
+        },
+        "roundRaised": 3,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "83ac8a43cd55add5854735b4210524696d931f59",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".muse-review-artifacts/shadow-1.json and shadow-2.json commit stale panel artifacts for old heads fb366e1733d70e5ebd9eecff55cb53f30b1c2acc and 4f6e6335f1b91f039139ea84e45816b318f911b7 (not the reviewe",
+        "body": ".muse-review-artifacts/shadow-1.json and shadow-2.json commit stale panel artifacts for old heads fb366e1733d70e5ebd9eecff55cb53f30b1c2acc and 4f6e6335f1b91f039139ea84e45816b318f911b7 (not the reviewed head) and are omitted from SUMMARY-UTAG.md's Files changed list, leaving misleading score/signature/spend evidence in the repo.",
+        "disposition": {
+          "status": "open",
+          "round": 3
+        },
+        "roundRaised": 3,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "83ac8a43cd55add5854735b4210524696d931f59",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/uplift/grammar.ts"
+        },
+        "title": "toCanonicalSpecRecord stamps and digests a record after checking only root name, grammar stamp and escaped ORIGINAL substring, ignoring parseSpec failures such as unclosed elements or a second root el",
+        "body": "toCanonicalSpecRecord stamps and digests a record after checking only root name, grammar stamp and escaped ORIGINAL substring, ignoring parseSpec failures such as unclosed elements or a second root element. Combined with repairSpecOnce's descendants/ancestor-scoped FSM lookup, a malformed record can be certified canonical, written by the deferred D-G5 driver to state/<id>.spec.xml, and then read differently by a real XML consumer.\n\nChain: 1) Attacker-influenced spec contains a valid ROOT_TAG open tag plus a second root element or unclosed surface after the core children. 2) parseSpec reports malformed/no_root-style failures but still returns a best-effort root, so toCanonicalSpecRecord's verify passes on root+grammar+ORIGINAL substring and returns xml/digest/path as canonical. 3) repairSpecOnce/validateSpecGrammar on the same tolerant parse can also pass skeleton/FSM checks based on the best-effort tree (FSM declared-state lookup climbs ancestors and collects any STATES in the scope, so a TRANSITION in one sub-surface is satisfied by STATEs in a sibling sub-surface). 4) The deferred P-SPE-22 driver writer trusts the returned path/digest and writes the record; the downstream real-XML/FSM consumer either rejects it (availability/gate confusion) or discards the second root/unclosed tail and reads transitions/states the tolerant gate never scoped-checks, letting an unchecked state-skipping transition ride a certified canonical record.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent signals in same PR: toCanonicalSpecRecord ignores parse failures (verify checks only root.name, grammar attr, escaped ORIGINAL inclusion) while parseSpec is explicitly a tolerant best-effort parser that returns a root despite malformed failures\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 3
+        },
+        "roundRaised": 3,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 6 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 2 confidence 0.75"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797247128226,
+    "signature": "cfce0038e7bb9fc22601abf77ac9cd43bca9bd15b7f32ccbffa5b3dbae07f992"
+  },
+  "panelScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 5,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 7,
+    "openMinors": 10,
+    "openNits": 2,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine cache)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "4 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/uplift/grammar.ts|security|toCanonicalSpecRecord stamps and digests a record after checking only root name, grammar stamp and escaped ORIGINAL subs",
+      "|correctness|.muse-review-artifacts/shadow-1.json and shadow-2.json commit stale panel artifacts for old heads fb366e1733d70e5ebd9eec",
+      "|correctness|src/uplift/grammar.ts parseSpec()/parseAttrs() diverges from the real-XML consumer model claimed for F-21: attribute nam",
+      "|correctness|src/uplift/grammar.ts repairSpecOnce() step 3 candidate filter 'child.closeStart <= child.openEnd' excludes a valid empt",
+      "|correctness|src/uplift/grammar.ts repairSpecOnce() steps 1-3 splice using spans of unclosed elements whose closeStart/end default to",
+      "|correctness|src/uplift/grammar.ts toCanonicalSpecRecord() ignores parseSpec().failures: verification checks only the root name, gram"
+    ],
+    "incumbentOnly": [
+      ".muse-review-artifacts/shadow-1.json|correctness|Stale shadow artifacts .muse-review-artifacts/shadow-1.json and shadow-2.json are included in diff but not in SUMMARY fi",
+      "src/uplift/grammar.test.ts|test-quality|Baseline test F-22 is tautological / contrived: it fabricates a shaped spec using CORE + first non-core non-denied tag f",
+      "src/uplift/grammar.ts|correctness|F-1 depth exemption: TRANSITION under TRANSITIONS exempt, but TRANSITIONS itself at depth4 under root>surface>subsurface",
+      "src/uplift/grammar.ts|correctness|Repair step1/2 spliceDesc with openAttrs(): openAttrs slices xml.slice(node.start+1+node.name.length, node.openEnd).repl",
+      "src/uplift/grammar.ts|correctness|declaredIn() walks the entire scope subtree collecting every STATES section (grammar.ts declaredIn). For a TRANSITION wh",
+      "src/uplift/grammar.ts|correctness|isRepeatableSibling: CRITERION returns parent.name==='ACCEPTANCE_CRITERIA' || !atRoot. Since !atRoot is true for any non",
+      "src/uplift/grammar.ts|correctness|parseSpec second-root detection: `if (!root && !parent) root=node else if (!parent && root) malformed`. If first root is",
+      "src/uplift/grammar.ts|correctness|toCanonicalSpecRecord verification only checks root name + grammar stamp + escaped ORIGINAL substring (line ~ verify blo",
+      "src/uplift/grammar.ts|optimisation|repairSpecOnce loops up to 100 iterations per phase, each reparsing whole doc and walk O(n). With 100 orphans/duplicates",
+      "src/uplift/grammar.ts|pattern-consistency|Vocabulary doublet check only at root children (F-14). Prompt says 'Use plural only: AMBIGUITY/ASSUMPTION/CONSTRAINT as ",
+      "src/uplift/grammar.ts|security|Algorithmic denial of service amplified by composition: parseSpec copies the remaining suffix on every tag (TAG_AT_RE.ex",
+      "src/uplift/grammar.ts|security|CleanTextSlice/declarationEnd/parser still diverge from real XML: decodeEntities does not handle entities defined in DOC",
+      "src/uplift/grammar.ts|security|Namespaced FSM elements are invisible to FSM integrity: parseSpec stores the raw qualified element name (e.g. x:TRANSITI",
+      "src/uplift/grammar.ts|security|canonicalSpecPath regex ^[A-Za-z0-9][A-Za-z0-9._-]*$ plus includes('..') still allows sessionId='a..b' rejected but 'a.'",
+      "src/uplift/grammar.ts|security|decodeEntities: numeric refs &#0; &#xD800; surrogates etc String.fromCodePoint(0xD800) produces lone surrogate, downstre",
+      "src/uplift/grammar.ts|security|parseAttrs duplicate attribute handling: last wins, real XML malformed. Also attribute without value in TAG_AT_RE accept",
+      "src/uplift/grammar.ts|security|toCanonicalSpecRecord discards parseSpec failures: it returns a record (with digest/path) whenever the first root name m",
+      "src/uplift/tag-registry.ts|pattern-consistency|prompt.ts vs registry: WORKFLOW/SECURITY_AND_VALIDATION/GRACEFUL_DEGRADATION/DECISION/DATA_FLOWS/HARD_GATES/HITL etc now",
+      "src/uplift/tag-registry.ts|security|Residual prompt/registry/repair scope confusion for risk tags not flipped to root:true: prompt.ts allows spec-wide root "
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 5,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-503-83ac8a43cd55",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

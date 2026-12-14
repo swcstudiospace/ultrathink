@@ -55,18 +55,27 @@ function isDepthExempt(node: SpecNode): boolean {
 	if (node.name === "GUARD" && p.name === "TRANSITION") return true;
 	if ((node.name === "ENTRY_ACTION" || node.name === "EXIT_ACTION") && p.name === "STATE") return true;
 	if (node.name === "STATE" && p.name === "STATES") return true;
-	if (node.name === "TRANSITION" && p.name === "TRANSITIONS") return true;
+	// F-32: a direct TRANSITION at the same depth as the container form is exempt
+	// too (its parent is within the cap); rogue nesting still fails via ancestors.
+	if (node.name === "TRANSITION" && (p.name === "TRANSITIONS" || p.depth <= MAX_DEPTH)) return true;
 	return false;
 }
 
 /**
- * Parent-aware repeatability (§7.4, F-13): repeated siblings are instances, not duplicate
- * surfaces, only in the parent positions where rows legitimately repeat - FSM instances
- * under their containers, and CRITERION/ITEM/DECISION/CONSTRAINT/ASSUMPTION/AMBIGUITY rows
- * under a list/core-or-surface parent (never directly under the root, except PHASE/WAVE groups).
+ * Parent-aware repeatability (§7.4, F-13/F-37): repeated siblings are instances, not duplicate
+ * surfaces, only in the specific list/container parents where rows legitimately repeat.
+ * DECISION is a single settled choice, so it is never repeatable; CRITERION repeats only
+ * under ACCEPTANCE_CRITERIA; ITEM only under a core list parent; WAVE only under PHASE/PHASES.
  */
+const ITEM_LIST_PARENTS = new Set([
+	"ACCEPTANCE_CRITERIA",
+	"SCOPE",
+	"CONSTRAINTS",
+	"ASSUMPTIONS",
+	"AMBIGUITIES",
+	"OUT_OF_SCOPE",
+]);
 function isRepeatableSibling(parent: SpecNode, childName: string): boolean {
-	const atRoot = parent.parent === null;
 	switch (childName) {
 		case "STATE":
 			return parent.name === "STATES";
@@ -78,14 +87,13 @@ function isRepeatableSibling(parent: SpecNode, childName: string): boolean {
 		case "EXIT_ACTION":
 			return parent.name === "STATE";
 		case "PHASE":
+			return parent.name === "PHASES" || parent.depth === 2;
 		case "WAVE":
-			return !atRoot;
+			return parent.name === "PHASE" || parent.name === "PHASES";
 		case "CRITERION":
-			return parent.name === "ACCEPTANCE_CRITERIA" || !atRoot;
+			return parent.name === "ACCEPTANCE_CRITERIA";
 		case "ITEM":
-			return !atRoot;
-		case "DECISION":
-			return !atRoot;
+			return ITEM_LIST_PARENTS.has(parent.name);
 		case "CONSTRAINT":
 			return parent.name === "CONSTRAINTS";
 		case "ASSUMPTION":
@@ -178,12 +186,27 @@ function pathOf(node: SpecNode | null): string {
 	return `/${parts.join("/")}`;
 }
 
-// Anchored tag token (F-7): double- or single-quoted attribute values may contain `>`.
-// Namespace prefixes (colon in names) are accepted as real XML allows them (F-21).
+// Anchored tag token (F-7/F-40): double- or single-quoted attribute values may contain `>`.
+// Attribute values are REQUIRED (real XML rejects bare attributes). Namespaced names are
+// accepted only when the prefix is bound (see parseSpec, F-28).
 const TAG_AT_RE =
-	/^<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'))?)*)\s*(\/?)>/;
+	/^<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/;
 
-/** Decode the predefined XML entities and numeric character references (F-21). */
+/** Valid XML 1.0 character range (F-39): rejects NUL, controls, surrogates, FFFE/FFFF. */
+function isValidXmlCode(code: number): boolean {
+	return (
+		code === 0x9 ||
+		code === 0xa ||
+		code === 0xd ||
+		(code >= 0x20 && code <= 0xd7ff) ||
+		(code >= 0xe000 && code <= 0xfffd) ||
+		(code >= 0x10000 && code <= 0x10ffff)
+	);
+}
+
+/** Decode ONLY the predefined XML entities and in-range numeric refs (F-21/F-28/F-39).
+ * Custom DOCTYPE entities (&x;) are left unexpanded here and flagged as parse failures
+ * in parseSpec, failing closed rather than diverging from a downstream XML consumer. */
 function decodeEntities(value: string): string {
 	return value.replace(
 		/&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g,
@@ -197,7 +220,7 @@ function decodeEntities(value: string): string {
 				body[1] === "x" || body[1] === "X"
 					? Number.parseInt(body.slice(2), 16)
 					: Number.parseInt(body.slice(1), 10);
-			return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+			return Number.isFinite(code) && isValidXmlCode(code)
 				? String.fromCodePoint(code)
 				: entity;
 		},
@@ -311,6 +334,49 @@ const MAX_PARSE_DEPTH = 1000;
 
 export function parseSpec(xml: string): ParseOutcome {
 	const failures: GrammarFailure[] = [];
+	// F-28/F-39/F-40 fail-closed entity scan: custom DOCTYPE-defined entities (&x;) and
+	// numeric refs outside the XML 1.0 character range are malformed here, matching a
+	// downstream XML consumer instead of silently diverging. Comments/CDATA/PIs/declarations
+	// are skipped as units so literal "&x;" inside them is not flagged.
+	for (let i = 0; i < xml.length; i++) {
+		if (xml.startsWith("<!--", i)) {
+			const e = xml.indexOf("-->", i + 4);
+			i = e === -1 ? xml.length : e + 2;
+		} else if (xml.startsWith("<![CDATA[", i)) {
+			const e = xml.indexOf("]]>", i + 9);
+			i = e === -1 ? xml.length : e + 2;
+		} else if (xml.startsWith("<?", i)) {
+			const e = xml.indexOf("?>", i + 2);
+			i = e === -1 ? xml.length : e + 1;
+		} else if (xml.startsWith("<!", i)) {
+			const e = declarationEnd(xml, i);
+			i = e === -1 ? xml.length : e - 1;
+		} else if (xml[i] === "&") {
+			const m = /^&(#x[0-9A-Fa-f]+|#[0-9]+|[A-Za-z_][\w.-]*);/.exec(xml.slice(i));
+			if (m) {
+				const body = m[1]!;
+				const isPredefined = ["amp", "lt", "gt", "quot", "apos"].includes(body);
+				const isNumeric = body.startsWith("#");
+				const code = isNumeric
+					? body[1] === "x"
+						? Number.parseInt(body.slice(2), 16)
+						: Number.parseInt(body.slice(1), 10)
+					: 0;
+				if (!isPredefined && (!isNumeric || !isValidXmlCode(code))) {
+					failures.push(
+						failure(
+							"parse",
+							"malformed",
+							"",
+							"/",
+							`entity reference &${body}; is not a predefined or valid numeric XML entity (DOCTYPE-defined entities are not expanded by this parser)`,
+						),
+					);
+				}
+				i += m[0].length - 1;
+			}
+		}
+	}
 	const stack: SpecNode[] = [];
 	let root: SpecNode | null = null;
 	let truncated = false;
@@ -450,7 +516,7 @@ export function parseSpec(xml: string): ParseOutcome {
 		if (parent && parent.depth + 1 > MAX_PARSE_DEPTH) {
 			failures.push(
 				failure(
-					"nesting",
+					"parse",
 					"depth_exceeded",
 					name,
 					pathOf(parent),
@@ -473,6 +539,26 @@ export function parseSpec(xml: string): ParseOutcome {
 			selfClosing: selfClose === "/",
 			text: "",
 		};
+		// F-28/F-40: duplicate attributes are malformed in real XML; unbound namespace
+		// prefixes (element or attribute names) fail closed instead of passing here only.
+		{
+			const seenAttrs = new Set<string>();
+			for (const am of (rawAttrs ?? "").matchAll(/([A-Za-z_][\w:.-]*)\s*=/g)) {
+				if (seenAttrs.has(am[1]!)) {
+					failures.push(failure("parse", "malformed", name, pathOf(parent) === "/" ? `/${name}` : `${pathOf(parent)}/${name}`, `duplicate attribute ${am[1]} on <${name}>`));
+				}
+				seenAttrs.add(am[1]!);
+			}
+			const prefixes = new Set<string>();
+			if (name.includes(":")) prefixes.add(name.slice(0, name.indexOf(":")));
+			for (const k of Object.keys(node.attrs)) if (k.includes(":")) prefixes.add(k.slice(0, k.indexOf(":")));
+			for (const prefix of prefixes) {
+				if (prefix === "xmlns" || prefix === "xml") continue;
+				let bound = `xmlns:${prefix}` in node.attrs;
+				for (let anc = parent; anc && !bound; anc = anc.parent) bound = `xmlns:${prefix}` in anc.attrs;
+				if (!bound) failures.push(failure("parse", "malformed", name, pathOf(node), `unbound namespace prefix ${prefix}: on <${name}>`));
+			}
+		}
 		if (parent) parent.children.push(node);
 		if (!root && !parent) {
 			root = node;
@@ -714,16 +800,19 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 				);
 			}
 		});
+		// F-27: scope is the nearest ancestor carrying a DIRECT STATES child (the same
+		// surface section), never a whole-subtree walk - STATES nested in a different
+		// sub-surface of the same top-level surface must not satisfy this transition.
 		const declaredIn = (scope: SpecNode): { declared: Set<string>; found: boolean } => {
 			const declared = new Set<string>();
 			let found = false;
-			walk(scope, (n) => {
-				if (n.name !== "STATES") return;
+			for (const n of scope.children) {
+				if (n.name !== "STATES") continue;
 				found = true;
 				for (const s of n.children) {
 					if (s.name === "STATE" && s.attrs.name?.trim()) declared.add(s.attrs.name);
 				}
-			});
+			}
 			return { declared, found };
 		};
 		for (const t of transitions) {
@@ -824,6 +913,8 @@ function innerSlice(xml: string, node: SpecNode): string {
  * `missing_child` is never repairable - never renames a tag, and is a single pass: callers
  * must not loop it. The repaired record is re-validated in full; a still-failing result is a
  * rejection carrying the failure list.
+ * F-41: each phase caps at 100 one-repair reparses, bounding work to O(100) parses per phase
+ * even for pathological duplicate/orphan counts; the cap is a safety bound, not a hang risk.
  */
 export function repairSpecOnce(input: string): RepairOutcome {
 	let xml = input;
@@ -931,7 +1022,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 			if (child === orphan || isCore(child.name)) continue;
 			if (registryEntry(child.name)?.root === false) continue;
 			if (child.selfClosing) continue;
-			if (child.end === child.openEnd || child.closeStart <= child.openEnd) continue;
+			if (child.end === child.openEnd || child.closeStart < child.openEnd) continue; // F-31: empty <SURF></SURF> (closeStart===openEnd, not selfClosing) is a valid candidate
 			if (!candidates.has(child.name)) candidates.set(child.name, child);
 		}
 		if (candidates.size !== 1) break;
@@ -954,8 +1045,17 @@ export function specDigest(xml: string): string {
 
 /** Storage path of the canonical record beside the session state (D-G5 default form). */
 export function canonicalSpecPath(sessionId: string): string {
-	// F-9: a sessionId is interpolated into a filesystem path - refuse traversal/absolute forms.
-	if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(sessionId) || sessionId.includes("..")) {
+	// F-9/F-30: refuse traversal/absolute forms, trailing dots (stripped on some
+	// filesystems, colliding ids), over-long ids, and Windows reserved device names.
+	const base = sessionId.split(".")[0]!.toUpperCase();
+	const reserved = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(base);
+	if (
+		!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(sessionId) ||
+		sessionId.includes("..") ||
+		sessionId.endsWith(".") ||
+		sessionId.length > 128 ||
+		reserved
+	) {
 		throw new Error(`unsafe session id for canonical spec path: ${JSON.stringify(sessionId)}`);
 	}
 	return `state/${sessionId}.spec.xml`;
@@ -1004,7 +1104,7 @@ export function toCanonicalSpecRecord(
 			at = e;
 		} else break;
 	}
-	const open = /^<([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'))?)*)\s*(\/?)>/.exec(
+	const open = /^<([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/.exec(
 		record.slice(at),
 	);
 	if (!open || !ROOT_TAGS.includes(open[1] as (typeof ROOT_TAGS)[number])) {
@@ -1020,6 +1120,15 @@ export function toCanonicalSpecRecord(
 	const verify = parseSpec(record);
 	if (!verify.root || verify.root.name !== open[1] || verify.root.attrs.grammar !== GRAMMAR_EDITION) {
 		throw new Error("canonical spec record failed grammar-stamp verification");
+	}
+	// F-29/F-33: a "canonical" record must be well-formed AND pass the full grammar gate
+	// (no second root, outside text, unclosed elements, missing core children, dangling FSM).
+	if (verify.failures.length > 0) {
+		throw new Error(`canonical spec record failed parse verification: ${verify.failures.map((f) => f.line).join("; ")}`);
+	}
+	const gated = validateSpecGrammar(record);
+	if (!gated.ok) {
+		throw new Error(`canonical spec record failed grammar verification: ${gated.failures.map((f) => f.line).join("; ")}`);
 	}
 	if (!record.includes(escapeXml(original))) {
 		throw new Error("canonical spec record does not contain the escaped ORIGINAL text");
