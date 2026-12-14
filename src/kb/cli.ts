@@ -20,7 +20,7 @@
  * (`--once` runs one supervised build and exits), `stop` SIGTERMs a live holder or
  * reclaims a stale lock, `status` reports running/parked/last-run/next-run.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { defaultRun } from "../ship/run.ts";
