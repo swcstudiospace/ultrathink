@@ -372,9 +372,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				? "prNumber"
 				: typeof input.headSha !== "string"
 					? "headSha"
-					: input.goal !== undefined &&
-							input.goal !== null &&
-							typeof input.goal !== "string"
+					: input.goal !== undefined && input.goal !== null && typeof input.goal !== "string"
 						? "goal"
 						: !Array.isArray(input.changedFiles) ||
 								input.changedFiles.some((f) => typeof f !== "string")

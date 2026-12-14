@@ -623,9 +623,9 @@ describe("offline assembly proof: all three legs", () => {
 			spawn: async () => "ok",
 		};
 		for (const prNumber of ["42", 0, -1, 1.5, NaN, Infinity, null, {}] as never[]) {
-			await expect(
-				runBootPipeline({ ...base, config: fixtureConfig(), prNumber }),
-			).rejects.toThrow(/uplift field prNumber must be a positive safe integer/);
+			await expect(runBootPipeline({ ...base, config: fixtureConfig(), prNumber })).rejects.toThrow(
+				/uplift field prNumber must be a positive safe integer/,
+			);
 		}
 		const nullGoal = await runBootPipeline({ ...base, config: fixtureConfig(), goal: null });
 		expect(nullGoal.prompt).toContain("<ci_uplift>");
@@ -638,11 +638,15 @@ describe("offline assembly proof: all three legs", () => {
 			const { mkdirSync } = require("node:fs") as typeof import("node:fs");
 			mkdirSync(join(dir, "sub"));
 			expect(readResolvedSnapshotFile(join(dir, "sub", "..", "snap.json"), dir)).toContain('"ok"');
-			expect(readResolvedSnapshotFile(join(dir, ".", "snap.json"), join(dir, "sub", ".."))).toContain('"ok"');
+			expect(
+				readResolvedSnapshotFile(join(dir, ".", "snap.json"), join(dir, "sub", "..")),
+			).toContain('"ok"');
 			const link = join(dir, "base-link");
 			symlinkSync(dir, link);
 			expect(readResolvedSnapshotFile(join(link, "snap.json"), link)).toContain('"ok"');
-			expect(() => readResolvedSnapshotFile(join(dir, "sub", "..", "..", "snap.json"), dir)).toThrow(/snapshotPath/);
+			expect(() =>
+				readResolvedSnapshotFile(join(dir, "sub", "..", "..", "snap.json"), dir),
+			).toThrow(/snapshotPath/);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
