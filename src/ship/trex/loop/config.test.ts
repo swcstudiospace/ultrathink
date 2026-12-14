@@ -35,6 +35,21 @@ describe("trex loop config (fail-closed, boot-config discipline)", () => {
 		expect(() => resolveTrexLoopConfig(bad)).toThrow(/commandAllowlist/);
 	});
 
+	test("envAllowlist must be non-empty and include PATH", () => {
+		const empty = structuredClone(fixture) as { sandbox: { envAllowlist: string[] } };
+		empty.sandbox.envAllowlist = [];
+		expect(() => resolveTrexLoopConfig(empty)).toThrow(/envAllowlist/);
+		const noPath = structuredClone(fixture) as { sandbox: { envAllowlist: string[] } };
+		noPath.sandbox.envAllowlist = ["HOME"];
+		expect(() => resolveTrexLoopConfig(noPath)).toThrow(/PATH/);
+	});
+
+	test("inline-code interpreter flags in a repo command are rejected", () => {
+		const bad = structuredClone(fixture) as { repos: Record<string, { command: string[] }> };
+		bad.repos["swcstudiospace/katalyst"]!.command = ["bun", "-e", "evil()"];
+		expect(() => resolveTrexLoopConfig(bad)).toThrow(/inline-code/);
+	});
+
 	test("unknown repo resolves NOT_RUNNABLE, never a guessed command", () => {
 		const config = resolveTrexLoopConfig(fixture);
 		const resolution = resolveRuntimeCheck(config, "acme/never-configured");

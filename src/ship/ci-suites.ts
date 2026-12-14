@@ -847,14 +847,21 @@ export async function createCiSuitesSession(
 		// shadow suite here - a loop failure is recorded, never fatal,
 		// and the loop's advisory outcome never touches the gate.
 		if (seams.trexLoop) {
+			// `trex` is always initialised above (shadow block default);
+			// snapshot it explicitly so status/detail can never be lost.
+			const trexBeforeLoop: CiSuitesVerdictInfo["trex"] =
+				(trex as CiSuitesVerdictInfo["trex"] | undefined) ?? {
+					status: "skipped",
+					detail: "no plan",
+				};
 			try {
 				const loopArtefact = await seams.trexLoop({ round: input.round });
 				if (loopArtefact) {
 					writeArtifact(`trex-loop-${input.round}.json`, loopArtefact);
-					trex = { ...trex, loopOutcome: loopArtefact.outcome };
+					trex = { ...trexBeforeLoop, loopOutcome: loopArtefact.outcome };
 				}
 			} catch (error) {
-				trex = { ...trex, loopOutcome: `failed: ${shortDetail(error, secrets)}` };
+				trex = { ...trexBeforeLoop, loopOutcome: `failed: ${shortDetail(error, secrets)}` };
 			}
 		}
 

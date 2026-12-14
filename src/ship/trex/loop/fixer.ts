@@ -11,7 +11,7 @@
  * that seam is scripted. Actually spawning a live fixer session in CI
  * is out of scope for the fixture proof.
  */
-import type { TrexTrace } from "./comment.ts";
+import { escapeFence, type TrexTrace } from "./comment.ts";
 
 /** The artefact handed to a separate fixer session. */
 export interface FixerSessionInput {
@@ -57,9 +57,9 @@ export function buildFixerSessionInput(input: {
 				`Error line: ${trace.line}`,
 				"Sandbox output (literal):",
 				"```",
-				trace.stderrExcerpt || "(empty)",
+				escapeFence(trace.stderrExcerpt) || "(empty)",
 				"```",
-				...(trace.codeblock ? ["Offending code:", "```", trace.codeblock, "```"] : []),
+				...(trace.codeblock ? ["Offending code:", "```", escapeFence(trace.codeblock), "```"] : []),
 			].join("\n"),
 		),
 		"</trex_fix>",

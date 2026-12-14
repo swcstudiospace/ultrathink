@@ -80,6 +80,35 @@ function stringList(v: unknown, at: string, allowEmpty: boolean): readonly strin
 	return v as readonly string[];
 }
 
+/**
+ * Inline-code interpreter flags that turn an allowlisted interpreter
+ * into arbitrary-code execution (`bun -e …`, `python3 -c …`). The
+ * command allowlist alone is NOT a sandbox boundary - PR test code
+ * runs anyway - but these flags are refused outright so the configured
+ * runtime check cannot smuggle a one-off program past review.
+ */
+export function dangerousInterpreterFlag(
+	binary: string,
+	args: readonly string[],
+): string | undefined {
+	const name = binary.split("/").pop() ?? binary;
+	if (name === "deno" && args[0] === "eval") return "eval";
+	const flags: readonly string[] =
+		name === "bun" || name === "node"
+			? ["-e", "--eval", ...(name === "node" ? ["-p", "--print"] : [])]
+			: name === "python" || name === "python3"
+				? ["-c"]
+				: [];
+	for (const arg of args) {
+		if (flags.includes(arg)) return arg;
+		if (arg.startsWith("--eval=") || arg.startsWith("--print=")) return arg.split("=")[0];
+		// Combined short form: `-e<code>` / `-c<code>`.
+		if (flags.some((flag) => flag.length === 2 && arg.startsWith(flag) && arg.length > 2))
+			return flags.find((flag) => arg.startsWith(flag));
+	}
+	return undefined;
+}
+
 function positiveNumber(v: unknown, at: string): number {
 	if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) {
 		throw new TrexLoopConfigError(at, "must be a finite number > 0");
@@ -121,9 +150,17 @@ export function resolveTrexLoopConfig(raw: unknown): TrexLoopConfig {
 		timeoutMs: positiveNumber(raw.sandbox.timeoutMs, "sandbox.timeoutMs"),
 		maxMemoryMb: positiveNumber(raw.sandbox.maxMemoryMb, "sandbox.maxMemoryMb"),
 		maxOutputBytes: positiveNumber(raw.sandbox.maxOutputBytes, "sandbox.maxOutputBytes"),
-		envAllowlist: stringList(raw.sandbox.envAllowlist, "sandbox.envAllowlist", true),
+		envAllowlist: stringList(raw.sandbox.envAllowlist, "sandbox.envAllowlist", false),
 		commandAllowlist: stringList(raw.sandbox.commandAllowlist, "sandbox.commandAllowlist", false),
 	};
+	// An empty (or PATH-less) env breaks bun/node startup spuriously;
+	// require non-empty PATH instead of failing every run as ENV_GAP.
+	if (!sandbox.envAllowlist.includes("PATH")) {
+		throw new TrexLoopConfigError(
+			"sandbox.envAllowlist",
+			'must be non-empty and include "PATH" (required for interpreter startup)',
+		);
+	}
 
 	if (!isRecord(raw.repos)) throw new TrexLoopConfigError("repos", "must be an object");
 	const repos: Record<string, TrexRepoCheck> = {};
@@ -137,6 +174,13 @@ export function resolveTrexLoopConfig(raw: unknown): TrexLoopConfig {
 			throw new TrexLoopConfigError(
 				`${at}.command`,
 				`executable "${binary}" is not on sandbox.commandAllowlist (fail-closed)`,
+			);
+		}
+		const dangerous = dangerousInterpreterFlag(binary, command.slice(1));
+		if (dangerous) {
+			throw new TrexLoopConfigError(
+				`${at}.command`,
+				`inline-code interpreter flag "${dangerous}" is refused (fail-closed)`,
 			);
 		}
 		repos[repo] = {

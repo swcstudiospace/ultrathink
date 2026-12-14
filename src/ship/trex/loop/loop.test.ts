@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { resolveTrexLoopConfig, type TrexLoopConfig } from "./config.ts";
 import { runTrexLoop, type TrexLoopArtefact } from "./loop.ts";
 import type { SandboxedRunResult, TrexCommandRunner } from "./sandbox.ts";
-import type { FixerSessionInput, TrexFixer } from "./fixer.ts";
+import { buildFixerSessionInput, type FixerSessionInput, type TrexFixer } from "./fixer.ts";
 
 const config: TrexLoopConfig = resolveTrexLoopConfig({
 	configVersion: "trex-loop/test",
@@ -30,6 +30,8 @@ function runResult(partial: Partial<SandboxedRunResult>): SandboxedRunResult {
 		stderr: "",
 		timedOut: false,
 		memoryExceeded: false,
+		outputExceeded: false,
+		spawnFailed: false,
 		memoryEnforced: false,
 		envNames: ["PATH"],
 		envStripped: 0,
@@ -249,6 +251,62 @@ describe("trex full loop fixtures", () => {
 		expect(artefact.outcome).toBe("UNRESOLVED");
 		expect(artefact.roundsConsumed).toBe(0);
 		expect(artefact.fixerInputs).toHaveLength(0);
+	});
+
+	test("an assertion mentioning an env-gap substring is scored, not reclassified ENV_GAP", async () => {
+		const { runner } = scriptedRunner([
+			runResult({
+				exitCode: 1,
+				stderr: "error: expected import to work, got 'cannot find module' (src/pay.ts:9)",
+			}),
+		]);
+		const artefact = await runTrexLoop({
+			config,
+			repo: "acme/widgets",
+			cwd: process.cwd(),
+			runner,
+			roundBudget: 0,
+			now: clock(),
+		});
+		expect(artefact.outcome).toBe("UNRESOLVED");
+		expect(artefact.findings).toHaveLength(1);
+		expect(artefact.labels).not.toContain("environment-gap");
+	});
+
+	test("output-cap kill (exitCode null) is an error, not ENV_GAP", async () => {
+		const { runner } = scriptedRunner([
+			runResult({ exitCode: null, outputExceeded: true, stdout: "x".repeat(70_000) }),
+		]);
+		const artefact = await runTrexLoop({
+			config,
+			repo: "acme/widgets",
+			cwd: process.cwd(),
+			runner,
+			roundBudget: 0,
+			now: clock(),
+		});
+		expect(artefact.outcome).not.toBe("ENV_GAP");
+		expect(artefact.errors.some((e) => e.signature.includes("truncated"))).toBe(true);
+	});
+
+	test("fixer prompt fences escape embedded triple backticks", () => {
+		const input = buildFixerSessionInput({
+			repo: "acme/widgets",
+			round: 1,
+			traces: [
+				{
+					errorId: "trex-x",
+					command: "bun test",
+					exitCode: 1,
+					stderrExcerpt: "```pwned",
+					codeblock: "```evil",
+					line: "error: x",
+				},
+			],
+		});
+		expect(input.prompt).not.toContain("```pwned");
+		expect(input.prompt).not.toContain("```evil");
+		expect(input.prompt).toContain("``'pwned");
 	});
 
 	test("gate mode is a config capability: only there do unresolved TREX errors count", async () => {

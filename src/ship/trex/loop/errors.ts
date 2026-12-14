@@ -32,6 +32,7 @@ export interface TrexError {
 /** Normalises one output line into a stable signature. */
 export function normaliseSignature(line: string): string {
 	return line
+		.replace(/([^\s:'"()]+\.[a-zA-Z]{1,5}):\d+(?::\d+)?/g, "$1")
 		.replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?/g, "<ts>")
 		.replace(/0x[0-9a-fA-F]+/g, "<hex>")
 		.replace(/\/(tmp|private\/tmp|var\/folders)\/[^\s:'"]+/g, "<tmp>")

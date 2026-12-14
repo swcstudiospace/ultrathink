@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { TrexSandboxConfig } from "./config.ts";
 import { buildSandboxEnv, createSandboxRunner, SandboxRefusal } from "./sandbox.ts";
 
@@ -11,6 +14,15 @@ const baseConfig: TrexSandboxConfig = {
 	envAllowlist: ["PATH"],
 	commandAllowlist: ["bun"],
 };
+
+function scriptFile(code: string): string {
+	const dir = mkdtempSync(join(tmpdir(), "trex-sandbox-"));
+	const path = join(dir, "script.ts");
+	writeFileSync(path, code);
+	return path;
+}
+
+const pathEnv = { PATH: process.env.PATH ?? "/usr/bin" };
 
 describe("trex sandbox env scrub", () => {
 	test("only allowlisted names survive; everything else is counted as stripped", () => {
@@ -31,7 +43,7 @@ describe("trex sandbox runner (real child processes)", () => {
 			TREX_CANARY_SECRET: canary,
 			MUSE_OAUTH_TOKEN: "provider-credential-must-not-leak",
 		});
-		const result = await runner(["bun", "-e", "console.log(JSON.stringify(process.env))"], {
+		const result = await runner(["bun", scriptFile("console.log(JSON.stringify(process.env))")], {
 			cwd: process.cwd(),
 		});
 		expect(result.exitCode).toBe(0);
@@ -49,12 +61,16 @@ describe("trex sandbox runner (real child processes)", () => {
 		);
 	});
 
+	test("inline-code interpreter flags are refused (allowlist is not a boundary)", async () => {
+		const runner = createSandboxRunner(baseConfig, pathEnv);
+		await expect(
+			runner(["bun", "-e", "console.log(1)"], { cwd: process.cwd() }),
+		).rejects.toBeInstanceOf(SandboxRefusal);
+	});
+
 	test("the wall-clock budget kills a runaway command", async () => {
-		const runner = createSandboxRunner(
-			{ ...baseConfig, timeoutMs: 200 },
-			{ PATH: process.env.PATH ?? "" },
-		);
-		const result = await runner(["bun", "-e", "setTimeout(() => {}, 30_000)"], {
+		const runner = createSandboxRunner({ ...baseConfig, timeoutMs: 200 }, pathEnv);
+		const result = await runner(["bun", scriptFile("setTimeout(() => {}, 30_000)")], {
 			cwd: process.cwd(),
 		});
 		expect(result.timedOut).toBe(true);
@@ -64,13 +80,38 @@ describe("trex sandbox runner (real child processes)", () => {
 	test("the memory budget kills a command whose RSS exceeds it", async () => {
 		const runner = createSandboxRunner(
 			{ ...baseConfig, maxMemoryMb: 4, timeoutMs: 15_000 },
-			{ PATH: process.env.PATH ?? "" },
+			pathEnv,
 		);
-		const result = await runner(["bun", "-e", "setTimeout(() => {}, 30_000)"], {
+		const result = await runner(["bun", scriptFile("setTimeout(() => {}, 30_000)")], {
 			cwd: process.cwd(),
 		});
-		// RSS polling is Linux /proc-based; on this CI host it is available.
 		expect(result.memoryEnforced).toBe(true);
 		expect(result.memoryExceeded).toBe(true);
+	});
+
+	test("the output cap discards excess incrementally and flags outputExceeded", async () => {
+		const runner = createSandboxRunner({ ...baseConfig, maxOutputBytes: 1_024 }, pathEnv);
+		const result = await runner(
+			["bun", scriptFile('process.stdout.write("x".repeat(200_000))')],
+			{ cwd: process.cwd() },
+		);
+		expect(result.outputExceeded).toBe(true);
+		expect(result.stdout.length).toBeLessThanOrEqual(1_024);
+	});
+
+	test("timeout kills the whole process group, not just the direct child", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "trex-sandbox-group-"));
+		const marker = join(dir, "grandchild-survived");
+		const grandchild = scriptFile(
+			`setTimeout(() => { require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x"); }, 600); setTimeout(() => {}, 30_000);`,
+		);
+		const parent = scriptFile(
+			`import { spawn } from "node:child_process"; spawn("bun", [${JSON.stringify(grandchild)}], { stdio: "ignore" }); setTimeout(() => {}, 30_000);`,
+		);
+		const runner = createSandboxRunner({ ...baseConfig, timeoutMs: 200 }, pathEnv);
+		const result = await runner(["bun", parent], { cwd: process.cwd() });
+		expect(result.timedOut).toBe(true);
+		await new Promise((r) => setTimeout(r, 1_000));
+		expect(existsSync(marker)).toBe(false);
 	});
 });

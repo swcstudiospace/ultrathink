@@ -7,27 +7,24 @@
  * applied before any child exists:
  *  - ENV SCRUB: the child receives ONLY the allowlisted variable names
  *    from the parent environment (config `sandbox.envAllowlist`).
- *    Provider credentials (MUSE_*, QWEN_*, OPENROUTER_*, GH_TOKEN, …)
- *    are never on the shipped allowlist, so they cannot leak in; any
- *    secret-named variable outside the allowlist is stripped by
- *    construction. The canary test in sandbox.test.ts plants such a
- *    variable and proves the sandboxed command cannot read it.
  *  - COMMAND ALLOWLIST: argv[0]'s basename must be on config
- *    `sandbox.commandAllowlist`; anything else is refused before spawn.
- *  - NO SUBSTRATE / CORE ACCESS: there is no network client in this
- *    module and no Substrate/Core endpoint or credential is ever placed
- *    in the child's env (scrub above). Full egress control is the Realm
- *    host's job in production; what is enforceable in-process - env,
- *    command, budgets - is enforced here, and the artefact records it.
- *  - BUDGETS: wall-clock timeout (config `sandbox.timeoutMs`, enforced
- *    by kill), captured-output cap (`sandbox.maxOutputBytes`, enforced
- *    by truncation + kill), and a memory budget (`sandbox.maxMemoryMb`)
- *    enforced by RSS polling on Linux (/proc/<pid>/status) and recorded
- *    in the result either way (`memoryEnforced` says which).
+ *    `sandbox.commandAllowlist`, and inline-code interpreter flags
+ *    (`bun -e`, `python3 -c`, …) are refused. NOTE: an allowlist is NOT
+ *    a sandbox boundary by itself - an allowlisted test runner still
+ *    executes PR test code; full isolation is the Realm host's job.
+ *    What is enforced here is env scrub, command choice, and budgets.
+ *  - NO SUBSTRATE / CORE ACCESS: no network client in this module and
+ *    no credential in the child's env (scrub above).
+ *  - BUDGETS: wall-clock timeout, memory budget (RSS polling), and a
+ *    captured-output cap enforced INCREMENTALLY: chunks beyond the
+ *    per-stream cap are discarded (never accumulated), byte accounting
+ *    sets `outputExceeded`, and the child's whole process group is
+ *    killed (detached spawn) on timeout/memory/output breach so
+ *    grandchildren do not survive the runner.
  */
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import type { TrexSandboxConfig } from "./config.ts";
+import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
 
 export interface SandboxedRunResult {
 	exitCode: number | null;
@@ -36,11 +33,13 @@ export interface SandboxedRunResult {
 	timedOut: boolean;
 	/** True when the memory budget killed the child. */
 	memoryExceeded: boolean;
+	/** True when output exceeded the per-stream cap (excess discarded, run killed). */
+	outputExceeded?: boolean;
+	/** True when spawn itself failed (e.g. ENOENT); an environment gap. */
+	spawnFailed?: boolean;
 	/** True when RSS polling was available (Linux /proc) for this run. */
 	memoryEnforced: boolean;
-	/** Environment variable names actually handed to the child (names only, never values). */
 	envNames: readonly string[];
-	/** How many parent-env names the scrub stripped. */
 	envStripped: number;
 	durationMs: number;
 }
@@ -52,7 +51,6 @@ export class SandboxRefusal extends Error {
 	}
 }
 
-/** Builds the child's environment: allowlisted names only, copied from `source`. Pure. */
 export function buildSandboxEnv(
 	source: NodeJS.ProcessEnv,
 	allowlist: readonly string[],
@@ -67,7 +65,6 @@ export function buildSandboxEnv(
 	return { env, stripped };
 }
 
-/** The injectable command-runner seam the loop consumes; the default is `runSandboxed`. */
 export type TrexCommandRunner = (
 	command: readonly string[],
 	options: { cwd: string },
@@ -83,13 +80,6 @@ function readRssKb(pid: number): number | undefined {
 	}
 }
 
-/**
- * Runs one command under the sandbox policy. Refuses (throws
- * SandboxRefusal) before spawn when the executable is not allowlisted.
- * Spawn failure (e.g. ENOENT for an allowlisted-but-absent binary) is
- * reported as exitCode null with the OS error on stderr - the loop
- * classifies that as an environment gap, never as a pass.
- */
 export function createSandboxRunner(
 	config: TrexSandboxConfig,
 	sourceEnv: NodeJS.ProcessEnv = process.env,
@@ -102,19 +92,48 @@ export function createSandboxRunner(
 				`executable "${binary || "(empty)"}" is not on the sandbox command allowlist`,
 			);
 		}
+		const dangerous = dangerousInterpreterFlag(binary, command.slice(1));
+		if (dangerous) {
+			throw new SandboxRefusal(
+				`inline-code interpreter flag "${dangerous}" for "${binary}" is refused; the command allowlist is not a sandbox boundary`,
+			);
+		}
 		const { env, stripped } = buildSandboxEnv(sourceEnv, config.envAllowlist);
+		const cap = config.maxOutputBytes;
 		return await new Promise<SandboxedRunResult>((resolve) => {
 			const child = spawn(command[0] as string, command.slice(1), {
 				cwd: options.cwd,
 				env,
 				stdio: ["ignore", "pipe", "pipe"],
+				detached: true,
 			});
 			let stdout = "";
 			let stderr = "";
+			let bytesSeen = 0;
 			let timedOut = false;
 			let memoryExceeded = false;
+			let outputExceeded = false;
+			let spawnFailed = false;
 			let memoryEnforced = false;
 			let settled = false;
+			let killSent = false;
+			const killGroup = (): void => {
+				if (killSent) return;
+				killSent = true;
+				if (child.pid !== undefined) {
+					try {
+						process.kill(-child.pid, "SIGKILL");
+						return;
+					} catch {
+						// Group already gone; fall through to direct kill.
+					}
+				}
+				try {
+					child.kill("SIGKILL");
+				} catch {
+					// Already exited.
+				}
+			};
 			const finish = (exitCode: number | null) => {
 				if (settled) return;
 				settled = true;
@@ -122,10 +141,12 @@ export function createSandboxRunner(
 				clearInterval(poll);
 				resolve({
 					exitCode,
-					stdout: stdout.slice(0, config.maxOutputBytes),
-					stderr: stderr.slice(0, config.maxOutputBytes),
+					stdout,
+					stderr,
 					timedOut,
 					memoryExceeded,
+					outputExceeded,
+					spawnFailed,
 					memoryEnforced,
 					envNames: Object.keys(env).sort(),
 					envStripped: stripped,
@@ -134,7 +155,7 @@ export function createSandboxRunner(
 			};
 			const timer = setTimeout(() => {
 				timedOut = true;
-				child.kill("SIGKILL");
+				killGroup();
 			}, config.timeoutMs);
 			const poll = setInterval(() => {
 				if (child.pid === undefined) return;
@@ -143,19 +164,29 @@ export function createSandboxRunner(
 				memoryEnforced = true;
 				if (rssKb / 1024 > config.maxMemoryMb) {
 					memoryExceeded = true;
-					child.kill("SIGKILL");
+					killGroup();
 				}
 			}, 25);
-			child.stdout?.on("data", (chunk: Buffer) => {
-				stdout += chunk.toString("utf8");
-				if (stdout.length + stderr.length > config.maxOutputBytes * 2) child.kill("SIGKILL");
-			});
-			child.stderr?.on("data", (chunk: Buffer) => {
-				stderr += chunk.toString("utf8");
-				if (stdout.length + stderr.length > config.maxOutputBytes * 2) child.kill("SIGKILL");
-			});
+			const onData = (isStdout: boolean, chunk: Buffer): void => {
+				bytesSeen += chunk.length;
+				const current = isStdout ? stdout : stderr;
+				if (current.length < cap) {
+					const kept = current + chunk.toString("utf8").slice(0, cap - current.length);
+					if (isStdout) stdout = kept;
+					else stderr = kept;
+				}
+				// Excess is discarded, never accumulated; breach kills the group.
+				if (bytesSeen > cap * 2 || (isStdout ? stdout.length : stderr.length) >= cap) {
+					outputExceeded = true;
+					killGroup();
+				}
+			};
+			child.stdout?.on("data", (chunk: Buffer) => onData(true, chunk));
+			child.stderr?.on("data", (chunk: Buffer) => onData(false, chunk));
 			child.on("error", (error) => {
-				stderr += `${error.name}: ${error.message}`;
+				spawnFailed = true;
+				if (stderr.length < cap)
+					stderr = (stderr + `${error.name}: ${error.message}`).slice(0, cap);
 				finish(null);
 			});
 			child.on("close", (code) => finish(code));

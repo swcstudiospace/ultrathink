@@ -32,6 +32,14 @@ describe("trex stable error IDs", () => {
 		expect(trexErrorId(normaliseSignature("error: boom"), "src/a.ts", "bun run x")).not.toBe(base);
 	});
 
+	test("a line-number shift keeps the same ID (recurrence after fixer edits)", () => {
+		const command = ["bun", "test"] as const;
+		const a = extractErrors("error: expected total 1 to be 2 (src/pay.ts:12:3)", command);
+		const b = extractErrors("error: expected total 1 to be 2 (src/pay.ts:13:1)", command);
+		expect(a[0]!.id).toBe(b[0]!.id);
+		expect(a[0]!.signature).not.toContain(":12");
+	});
+
 	test("identical lines dedup into one grouped error with an occurrence count", () => {
 		const grouped = extractErrors(
 			"error: same failure (src/a.ts:1)\nerror: same failure (src/a.ts:1)\nnoise line\nerror: other failure (src/b.ts:2)",

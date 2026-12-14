@@ -191,12 +191,29 @@ function classify(
 ): CheckClassification {
 	const output = outputOf(result);
 	const excerpt = output.slice(0, OUTPUT_EXCERPT_CHARS);
-	if (result.exitCode === null && !result.timedOut) {
+	const cap = input.config.sandbox.maxOutputBytes;
+	const truncated =
+		result.outputExceeded === true || result.stdout.length >= cap || result.stderr.length >= cap;
+	if (
+		result.spawnFailed ||
+		(result.exitCode === null && !result.timedOut && !result.memoryExceeded && !result.outputExceeded)
+	) {
 		// Spawn-level failure (binary absent, OS refusal): the sandbox
 		// environment cannot run the check at all - an environment gap.
+		// Resource kills (timeout/memory/output) are NOT env gaps.
 		return { kind: "env-gap", result, excerpt };
 	}
-	if (matchesEnvGap(output, input.config.envGapPatterns)) {
+	if (
+		!result.timedOut &&
+		!result.memoryExceeded &&
+		!result.outputExceeded &&
+		!truncated &&
+		matchesEnvGap(output, input.config.envGapPatterns) &&
+		extractErrors(output, check.command).length === 0
+	) {
+		// Absence-of-dependency signal with no extractable test errors.
+		// A non-zero run whose output contains extractable error lines
+		// (e.g. an assertion mentioning an env-gap substring) is scored.
 		return { kind: "env-gap", result, excerpt };
 	}
 	const checker =
@@ -205,11 +222,22 @@ function classify(
 			paths.filter((path) => existsSync(join(cwd, path))));
 	const found = new Set(checker(input.cwd, check.requiredArtifacts));
 	const missing = check.requiredArtifacts.filter((artifact) => !found.has(artifact));
-	if (result.exitCode === 0 && !result.timedOut && !result.memoryExceeded && missing.length === 0) {
+	if (
+		result.exitCode === 0 &&
+		!result.timedOut &&
+		!result.memoryExceeded &&
+		!result.outputExceeded &&
+		!truncated &&
+		missing.length === 0
+	) {
 		return { kind: "clean", result };
 	}
 	const errors = extractErrors(output, check.command);
-	for (const artifact of missing) errors.push(missingArtifactError(artifact, check.command));
+	// Missing artifacts only indict an otherwise-clean run; on a
+	// failed/killed run they are a consequence, not a separate error.
+	if (result.exitCode === 0 && !result.timedOut && !result.memoryExceeded && !result.outputExceeded) {
+		for (const artifact of missing) errors.push(missingArtifactError(artifact, check.command));
+	}
 	if (result.timedOut) {
 		errors.push(
 			syntheticError(
@@ -222,6 +250,14 @@ function classify(
 		errors.push(
 			syntheticError(
 				`error: runtime check exceeded the ${input.config.sandbox.maxMemoryMb}MiB memory budget`,
+				check.command,
+			),
+		);
+	}
+	if (result.outputExceeded || truncated) {
+		errors.push(
+			syntheticError(
+				`error: runtime check output exceeded the ${cap}-byte per-stream cap; output truncated and later error lines may be lost`,
 				check.command,
 			),
 		);
