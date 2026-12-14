@@ -8,8 +8,48 @@
  * a root object with per-leg and per-tool entries, each carrying
  * enabled / order / transport / failure / promptVariant.
  */
+import { isAbsolute, relative, resolve, sep } from "node:path";
+
 export type BootLeg = "muse" | "qwen" | "openrouter";
 type BootTool = "uplift" | "swarm" | "kb" | "substrate" | "core";
+
+/** Per-leg spawn channel allowlist (F-17): the only channel each leg may use. */
+export const LEG_SPAWN_CHANNELS: Record<BootLeg, string> = {
+	muse: "prompt-file",
+	qwen: "stdin",
+	openrouter: "file-attachment",
+};
+/** Supported transports per tool (F-19); snapshot is substrate-only. */
+export const TOOL_TRANSPORTS: Record<BootTool, BootTransport[]> = {
+	uplift: ["live", "off"],
+	swarm: ["live", "off"],
+	kb: ["live", "off"],
+	substrate: ["live", "snapshot", "off"],
+	core: ["live", "off"],
+};
+export interface ResolveBootConfigOptions {
+	/** Containment root for tools.substrate.snapshotPath; defaults to process.cwd(). */
+	snapshotBaseDir?: string;
+}
+
+/**
+ * Resolves snapshotPath inside snapshotBaseDir (F-18): rejects traversal,
+ * absolute paths outside the base, and non-.json targets. Returns the
+ * resolved absolute path. Throws BootConfigError naming snapshotPath.
+ */
+export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): string {
+	const base = resolve(baseDir ?? process.cwd());
+	const resolved = resolve(base, snapshotPath);
+	const rel = relative(base, resolved);
+	if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"must resolve inside the allowed snapshot directory",
+		);
+	if (!resolved.endsWith(".json"))
+		throw new BootConfigError("tools.substrate.snapshotPath", "must be a .json snapshot path");
+	return resolved;
+}
 type BootTransport = "live" | "snapshot" | "off";
 type BootFailure = "abort" | "degrade-loud";
 
@@ -87,7 +127,7 @@ function checkEntry(raw: unknown, at: string, extra: string[]): Record<string, u
 }
 
 /** Validates unknown JSON into a BootConfig or throws BootConfigError naming the key. */
-export function resolveBootConfig(raw: unknown): BootConfig {
+export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptions): BootConfig {
 	if (!isRecord(raw)) throw new BootConfigError("(root)", "boot config must be a JSON object");
 	exactKeys(raw, ["configVersion", "legs", "tools"], "(root)");
 	if (typeof raw.configVersion !== "string" || raw.configVersion.trim() === "")
@@ -103,6 +143,11 @@ export function resolveBootConfig(raw: unknown): BootConfig {
 		const e = checkEntry(raw.legs[leg], `legs.${leg}`, ["spawnChannel"]);
 		if (typeof e.spawnChannel !== "string" || (e.spawnChannel as string).trim() === "")
 			throw new BootConfigError(`legs.${leg}.spawnChannel`, "must be a non-empty string");
+		if (e.spawnChannel !== LEG_SPAWN_CHANNELS[leg])
+			throw new BootConfigError(
+				`legs.${leg}.spawnChannel`,
+				`must be ${LEG_SPAWN_CHANNELS[leg]} for leg ${leg} (per-leg allowlist)`,
+			);
 		if (legOrders.has(e.order as number))
 			throw new BootConfigError(`legs.${leg}.order`, "duplicate leg order");
 		legOrders.add(e.order as number);
@@ -113,6 +158,11 @@ export function resolveBootConfig(raw: unknown): BootConfig {
 	for (const tool of TOOLS) {
 		const extra = tool === "substrate" ? ["snapshotPath", "maxAgeSeconds"] : [];
 		const e = checkEntry(raw.tools[tool], `tools.${tool}`, extra);
+		if (!TOOL_TRANSPORTS[tool].includes(e.transport as BootTransport))
+			throw new BootConfigError(
+				`tools.${tool}.transport`,
+				`transport ${String(e.transport)} is unsupported for tool ${tool} (allowed: ${TOOL_TRANSPORTS[tool].join("|")}; fail-closed)`,
+			);
 		if (toolOrders.has(e.order as number))
 			throw new BootConfigError(`tools.${tool}.order`, "duplicate tool order");
 		toolOrders.add(e.order as number);
@@ -137,6 +187,10 @@ export function resolveBootConfig(raw: unknown): BootConfig {
 					"tools.substrate.maxAgeSeconds",
 					"must be a positive finite integer",
 				);
+			if (typeof e.snapshotPath === "string" && e.snapshotPath.trim() !== "") {
+				// Containment (F-18): store the resolved in-base absolute path.
+				e.snapshotPath = resolveSnapshotPath(e.snapshotPath, options?.snapshotBaseDir);
+			}
 			if (
 				e.transport === "snapshot" &&
 				(typeof e.snapshotPath !== "string" || e.snapshotPath.trim() === "")
@@ -156,7 +210,7 @@ export function resolveBootConfig(raw: unknown): BootConfig {
 }
 
 /** Parses JSON text then resolves; a parse error aborts naming the root. */
-export function parseBootConfig(text: string): BootConfig {
+export function parseBootConfig(text: string, options?: ResolveBootConfigOptions): BootConfig {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);
@@ -166,5 +220,5 @@ export function parseBootConfig(text: string): BootConfig {
 			`invalid JSON: ${error instanceof Error ? error.message : String(error)}`,
 		);
 	}
-	return resolveBootConfig(parsed);
+	return resolveBootConfig(parsed, options);
 }
