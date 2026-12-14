@@ -5,7 +5,13 @@ import { ROOT_TAGS } from "../types.ts";
 
 const NAME_CHAR_RE = /[\w.-]/;
 const ROOT_OPEN_RE = /^<([A-Za-z_][\w.-]*)\b([^>]*)>/;
-/** Children every uplift spec must carry; `CONTEXT` is satisfied by `APP_CONTEXT`. */
+/**
+ * Legacy five-child gate (F-4); `CONTEXT` is satisfied by `APP_CONTEXT`. Presence-only by
+ * design: extra core sections (OUT_OF_SCOPE, ASSUMPTIONS, AMBIGUITIES) are ignored, so the
+ * nine-child prompt cannot trip host gates expecting five, and extras never substitute for
+ * a missing legacy child. The stricter nine-child skeleton is enforced only by the grammar
+ * validator on canonical spec records (grammar.ts), not by this gate.
+ */
 const REQUIRED_CHILDREN: readonly (readonly string[])[] = [
 	["SYSTEM_ROLE"],
 	["CONTEXT", "APP_CONTEXT"],

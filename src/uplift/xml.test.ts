@@ -159,6 +159,21 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(checkUpliftXml(`<BUILD_PROMPT>${scoped}</BUILD_PROMPT>`, "o").ok).toBe(true);
 	});
 
+	test("F-4: additive grammar sections neither trip nor bypass the legacy five-child gate", () => {
+		const extras = "<OUT_OF_SCOPE/><ASSUMPTIONS></ASSUMPTIONS><AMBIGUITIES></AMBIGUITIES>";
+		const nineChild = `<BUILD_PROMPT>${FULL_CHILDREN}${extras}</BUILD_PROMPT>`;
+		// The nine-child prompt spec passes a host gate expecting five children.
+		expect(checkUpliftXml(nineChild, "o").ok).toBe(true);
+		// The legacy five-child spec still passes (no widening of the gate).
+		expect(checkUpliftXml(fullSpec(), "o").ok).toBe(true);
+		// Extras never substitute for a missing legacy child.
+		expect(checkUpliftXml(nineChild.replace("<SCOPE>s</SCOPE>", ""), "o")).toEqual({
+			ok: false,
+			reason: "missing_child",
+			missing: ["SCOPE"],
+		});
+	});
+
 	test("a complete reply is accepted with the code-owned ORIGINAL", () => {
 		const checked = checkUpliftXml(fullSpec(), "hello");
 		expect(checked.ok).toBe(true);

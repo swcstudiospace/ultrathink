@@ -1,28 +1,61 @@
 {
-  "briefHash": "78cc1b6753556e00a0eae777b488288e7a1b9806e6ca5da904184cd5508e7f3a",
+  "briefHash": "c94b7f71d2044164372a69675dd702809fea23f9894f7006bf64ecc8fc9d5047",
   "verdict": {
-    "briefHash": "78cc1b6753556e00a0eae777b488288e7a1b9806e6ca5da904184cd5508e7f3a",
+    "briefHash": "c94b7f71d2044164372a69675dd702809fea23f9894f7006bf64ecc8fc9d5047",
     "repo": "swcstudiospace/ultrathink",
     "pr": 503,
-    "headSha": "b370198c7fa550adff95b14536425cc21060305f",
+    "headSha": "9219dcbc916a6fe7dc12429c9da7bc514a88ee6e",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 3,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
+      "openMajors": 2,
       "openMinors": 0,
       "openNits": 0,
       "minorDeduction": 0,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "9219dcbc916a6fe7dc12429c9da7bc514a88ee6e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".muse-review-artifacts/shadow-1.json is not a tombstone as SUMMARY-UTAG.md claims for shadow-1..6: it contains a full verdict/incumbentScore (score 5) for PR 503 at b370198c7fa550adff95b14536425cc2106",
+        "body": ".muse-review-artifacts/shadow-1.json is not a tombstone as SUMMARY-UTAG.md claims for shadow-1..6: it contains a full verdict/incumbentScore (score 5) for PR 503 at b370198c7fa550adff95b14536425cc21060305f, not reviewed head 9219dcbc916a6fe7dc12429c9da7bc514a88ee6e, so consumers citing briefHash/verdict/signature/spend get stale superseded evidence instead of fail-closed no-evidence.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "9219dcbc916a6fe7dc12429c9da7bc514a88ee6e",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/xml.ts removeOriginal(): tagEndAt() from a stray '<' in text jumps to the next '>' (e.g. 'a < b <ORIGINAL>...'), so the loop skips the following ORIGINAL opener; the later close tag is then",
+        "body": "src/uplift/xml.ts removeOriginal(): tagEndAt() from a stray '<' in text jumps to the next '>' (e.g. 'a < b <ORIGINAL>...'), so the loop skips the following ORIGINAL opener; the later close tag is then removed as lone and an unclosed model-written ORIGINAL remains in ensureOriginal() output.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
@@ -32,7 +65,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 5 confidence 0.88"
+        "detail": "score 4 confidence 0.85"
       },
       {
         "stage": "claude",
@@ -61,8 +94,8 @@
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       }
     ],
     "panelComplete": false,
@@ -161,20 +194,18 @@
         }
       ]
     },
-    "synthesisAt": 1797279628521,
-    "signature": "3bdded53a454b5f31c8a684bb3999d0ed517792af6c4ed330d0729b9da026a6b"
+    "synthesisAt": 1797281550194,
+    "signature": "9d9cf3ebfb8c59f80a534d7097f6ac802f8953ec88fb34cb218952d73a243be5"
   },
   "panelScore": {
-    "score": 4,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 2,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
@@ -215,9 +246,12 @@
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
+    "panelOnly": [
+      "|correctness|.muse-review-artifacts/shadow-1.json is not a tombstone as SUMMARY-UTAG.md claims for shadow-1..6: it contains a full ve",
+      "|correctness|src/uplift/xml.ts removeOriginal(): tagEndAt() from a stray '<' in text jumps to the next '>' (e.g. 'a < b <ORIGINAL>..."
+    ],
     "incumbentOnly": [
-      "src/uplift/grammar.ts|correctness|ROOT_TAGS.includes() is type-narrowed but not validated against the registry root list sync in prompt: an unknown root l"
+      "src/uplift/prompt.ts|correctness|checkUpliftXml gate is now bypassable: prompt requires 9 children but SUMMARY claims checkUpliftXml is presence-only and"
     ]
   },
   "perLens": [
@@ -230,9 +264,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 2,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -258,7 +292,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-503-b370198c7fa5",
+    "runId": "ci-swcstudiospace/ultrathink-503-9219dcbc916a",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
