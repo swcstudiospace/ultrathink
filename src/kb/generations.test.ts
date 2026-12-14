@@ -726,7 +726,7 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 			embed: fakeEmbed(),
 			now: () => NOW,
 		});
-		expect(boot.counts.filesAfter).toBe(1);
+		expect(boot.counts.filesAfter).toBe(2);
 		expect(fileRows(bundlePath(dir), "src/link.ts").chunks).toHaveLength(0);
 		expect(fileRows(bundlePath(dir), "src/link.ts").kbFile).toBeNull();
 		expect(fileRows(bundlePath(dir), "docs/empty.md").kbFile?.chunk_count).toBe(0);

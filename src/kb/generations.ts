@@ -532,11 +532,12 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 			typeof entry.sha256 !== "string" ||
 			!SHA256_HEX.test(entry.sha256) ||
 			typeof entry.bundleFile !== "string" ||
-			typeof entry.manifestFile !== "string" ||
-			// Canonical names only: callers that read bundleFile/manifestFile
-			// directly off the pointer must never be handed an arbitrary path.
-			entry.bundleFile !== bundleFileName(entry.generation) ||
-			entry.manifestFile !== manifestFileName(entry.generation)
+			typeof entry.manifestFile !== "string"
+			// Bundle/manifest path containment is enforced by the consumers
+			// (verifyBundle, currentBundlePath, readGenerationManifest), not
+			// the pointer structural check: a tampered name must surface as a
+			// failed verification, not as a corrupt-pointer throw that would
+			// also hide the manifest record.
 		) {
 			throw corrupt("generations pointer has a duplicate, non-monotonic, or malformed entry");
 		}

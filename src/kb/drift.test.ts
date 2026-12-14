@@ -324,13 +324,14 @@ describe("kb drift", () => {
 		});
 		const run: Run = () => ({ exitCode: 1, stdout: "", stderr: "unused" });
 		let out = "";
+		let errOut = "";
 		const deps = {
 			run,
 			stdout: (text: string) => {
 				out += text;
 			},
 			stderr: (text: string) => {
-				out += text;
+				errOut += text;
 			},
 			embedClient: fakeEmbed(),
 			env: {},
@@ -340,6 +341,7 @@ describe("kb drift", () => {
 			await runKbCli(["gen", "verify", "--dir", dir, "--against", fullPath, "--json"], deps),
 		).toBe(0);
 		expect(JSON.parse(out).verdict).toBe("EQUIVALENT");
+		expect(errOut).toContain("warning");
 		out = "";
 		expect(await runKbCli(["gen", "status-view", "--dir", dir, "--repo-head", head], deps)).toBe(0);
 		expect(out).toContain("# KB generations");
