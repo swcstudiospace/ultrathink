@@ -461,7 +461,9 @@ function localAttrValue(node: SpecNode, local: string): string | undefined {
 /**
  * End offset (just past `>`) of a `<!...>` declaration starting at `start`, or -1 if
  * unterminated. An internal subset `[...]` is skipped as a unit - declarations inside
- * it may contain quoted `>` (F-21) - as are comments/CDATA sections inside it.
+ * it may contain quoted `>` (F-21) - as are comments/CDATA sections and processing
+ * instructions inside it (a PI closes only at `?>`, so brackets, quotes or comment
+ * starts in its data must not desync bracket/quote/comment tracking).
  * Token-driven (F-4): the next special character is found by regex scan and comments /
  * CDATA / quoted spans are jumped with indexOf, so the scan only moves forward and
  * never rescans the remainder at every `<!--` - an unterminated comment fails after a
@@ -498,6 +500,12 @@ function declarationEnd(xml: string, start: number): number {
 				i = e + 3;
 				continue;
 			}
+			if (xml.startsWith("<?", i)) {
+				const e = xml.indexOf("?>", i + 2);
+				if (e === -1) return -1;
+				i = e + 2;
+				continue;
+			}
 			i++;
 			continue;
 		}
@@ -518,7 +526,7 @@ function declarationEnd(xml: string, start: number): number {
 
 /** F-5: starts of comments inside a declaration (e.g. a DOCTYPE internal subset)
  * whose content contains "--" or ends with "-" - forbidden by the XML Comment
- * production. Quoted spans and CDATA are skipped, as in declarationEnd. */
+ * production. Quoted spans, CDATA and PIs are skipped, as in declarationEnd. */
 function invalidCommentStarts(xml: string, start: number, end: number): number[] {
 	const invalid: number[] = [];
 	let i = start;
@@ -533,6 +541,10 @@ function invalidCommentStarts(xml: string, start: number, end: number): number[]
 			const e = xml.indexOf("]]>", i + 9);
 			if (e === -1) break;
 			i = e + 3;
+		} else if (xml.startsWith("<?", i)) {
+			const e = xml.indexOf("?>", i + 2);
+			if (e === -1 || e + 2 > end) break;
+			i = e + 2;
 		} else if (xml[i] === '"' || xml[i] === "'") {
 			const e = xml.indexOf(xml[i]!, i + 1);
 			if (e === -1) break;
@@ -1127,7 +1139,7 @@ export function parseSpec(xml: string): ParseOutcome {
 					if (declaredPrefix === "xmlns")
 						reservedDetail = `namespace prefix xmlns must not be declared (${attrName} on <${name}>)`;
 					else if (declaredPrefix === "xml" && attrValue !== XML_NS_URI)
-						reservedDetail = `reserved prefix xml must be bound only to ${XML_NS_URI} (${attrName}="${attrValue}" on <${name}>)`;
+						reservedDetail = `reserved prefix xml must be bound only to ${XML_NS_URI} (${attrName}="${escapeFailureValue(attrValue)}" on <${name}>)`;
 					else if (attrValue === XMLNS_NS_URI)
 						reservedDetail = `namespace ${XMLNS_NS_URI} must not be bound to any prefix or as the default namespace (${attrName} on <${name}>)`;
 					else if (attrValue === XML_NS_URI && declaredPrefix !== "xml")

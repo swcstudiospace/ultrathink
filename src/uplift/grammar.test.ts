@@ -1472,3 +1472,40 @@ describe("review findings F-4..F-8 (PI escape, hot-scan cap, DOCTYPE name/subset
 		);
 	});
 });
+
+describe("review findings F-4/F-5/F-6 (current-head regressions)", () => {
+	test("F-4: reserved-prefix diagnostic escapes decoded line breaks in the attribute value", () => {
+		for (const [raw, shown] of [
+			["&#10;GRAMMAR/parse/malformed: forged", "\\nGRAMMAR/parse/malformed: forged"],
+			["&#x2028;GRAMMAR/parse/malformed: forged", "\\u2028GRAMMAR/parse/malformed: forged"],
+			["&#x2029;GRAMMAR/parse/malformed: forged", "\\u2029GRAMMAR/parse/malformed: forged"],
+		] as const) {
+			const xml =
+				`<BUILD_PROMPT xmlns:xml="${raw}" corr="${CORR}" grammar="${GRAMMAR_EDITION}">` +
+				`<ORIGINAL>o</ORIGINAL>${CORE}</BUILD_PROMPT>`;
+			const f = parseSpec(xml).failures.find((x) => x.detail.includes("reserved prefix xml"));
+			expect(f).toBeDefined();
+			expect(f!.line).not.toMatch(/[\n\r\u2028\u2029]/);
+			expect(f!.line).toContain(shown);
+		}
+	});
+	test("F-5: PIs in a DOCTYPE internal subset are skipped as units by declaration scanning", () => {
+		const good = canonical("BUILD_PROMPT", CORE);
+		for (const prolog of [
+			"<!DOCTYPE BUILD_PROMPT [<?pi a ] b?>]>",
+			"<!DOCTYPE BUILD_PROMPT [<?pi a [ b?>]>",
+			'<!DOCTYPE BUILD_PROMPT [<?pi a " ] <!-- b?>]>',
+			"<!DOCTYPE BUILD_PROMPT [<?pi <!-- a -- b --> c?>]>",
+		]) {
+			const v = validateSpecGrammar(`${prolog}${good}`);
+			expect({ prolog, failures: v.failures.map((f) => f.line) }).toEqual({ prolog, failures: [] });
+			expect(v.ok).toBe(true);
+		}
+		// An unterminated PI inside the subset still fails closed, not silently accepted.
+		expect(
+			validateSpecGrammar(`<!DOCTYPE BUILD_PROMPT [<?pi a ]>${good}`).failures.map(
+				(f) => f.code,
+			),
+		).toContain("malformed");
+	});
+});
