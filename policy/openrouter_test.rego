@@ -7,7 +7,11 @@ import rego.v1
 
 # Every allow-listed file, each referencing OpenRouter as it does in the tree: the baseline that must pass.
 # F-29: provider-only boot files reference only the quoted provider id.
-allowed_sources := [{"file": file, "refs": [r]} | some file in object.keys(openrouter_allowed); r := "provider" if file in openrouter_provider_only else "host"]
+provider_ref(file) := "provider" if file in openrouter_provider_only
+
+provider_ref(file) := "host" if not file in openrouter_provider_only
+
+allowed_sources := [{"file": file, "refs": [provider_ref(file)]} | some file in object.keys(openrouter_allowed)]
 
 sources_input(sources) := {"sources": sources}
 
