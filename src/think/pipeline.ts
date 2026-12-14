@@ -530,23 +530,11 @@ function selectorCandidateText(text: string): string {
 			if (selectorPairWithin(tokens, isSelectorSelectionVerb, isLens, 4)) return false;
 			if (selectorPairWithin(tokens, isSelectorSelectionVerb, isSelectorIndexToken, 4))
 				return false;
-			if (
-				selectorPairWithin(
-					tokens,
-					(token) => SELECTOR_SUPERLATIVES.has(token),
-					isRef,
-					3,
-				)
-			)
+			if (selectorPairWithin(tokens, (token) => SELECTOR_SUPERLATIVES.has(token), isRef, 3))
 				return false;
 			if (
 				tokens.some((token) => SELECTOR_ASSERTION_TOKENS.has(token)) &&
-				selectorPairWithin(
-					tokens,
-					(token) => token === "this" || token === "that",
-					isRef,
-					3,
-				)
+				selectorPairWithin(tokens, (token) => token === "this" || token === "that", isRef, 3)
 			)
 				return false;
 			return true;
