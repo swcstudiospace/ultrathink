@@ -316,7 +316,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		}
 		throw error;
 	}
-	let classified = classify(result, check, input);
+	const classified = classify(result, check, input);
 	rounds.push({
 		round: 0,
 		phase: "initial",

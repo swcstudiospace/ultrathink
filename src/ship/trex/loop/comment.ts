@@ -46,7 +46,7 @@ function escapeInlineCode(value: string): string {
 /** Renders one trace as markdown: literal output first, codeblock beside it. */
 export function renderTrace(trace: TrexTrace): string {
 	const parts = [
-		`#### \`${escapeInlineCode(trace.errorId)}\` — \`${escapeInlineCode(trace.command)}\` (exit ${String(trace.exitCode)})`,
+		`#### \`${escapeInlineCode(trace.errorId)}\` - \`${escapeInlineCode(trace.command)}\` (exit ${String(trace.exitCode)})`,
 		"",
 		"Sandbox output (literal):",
 		"```",
@@ -75,7 +75,7 @@ export interface TrexCommentInput {
  */
 export function buildTrexCommentBody(input: TrexCommentInput): string {
 	const header = [
-		`### TREX runtime check — \`${escapeInlineCode(input.repo)}\`${input.prNumber !== undefined ? ` PR #${input.prNumber}` : ""}`,
+		`### TREX runtime check - \`${escapeInlineCode(input.repo)}\`${input.prNumber !== undefined ? ` PR #${input.prNumber}` : ""}`,
 		"",
 		`Outcome: **${escapeInlineCode(input.outcome)}** · advisory: TREX findings inform; they do not block merges.`,
 	];
