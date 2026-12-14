@@ -34,7 +34,6 @@ import {
 	extractJsonObject,
 	isFallbackGraph,
 	normalizeGraph,
-	parseBranchSelection,
 	readNodeText,
 } from "../think/graph.ts";
 import {
@@ -528,7 +527,11 @@ function presentedCandidateIndices(user: string): number[] {
 	// failures), so the presented index attributes themselves are the allowed
 	// set — selection is a membership test, not a count bound. Duplicates/zero
 	// fail closed (empty set presented).
-	if (indices.length > 0 && indices.every((k) => k >= 1) && new Set(indices).size === indices.length)
+	if (
+		indices.length > 0 &&
+		indices.every((k) => k >= 1) &&
+		new Set(indices).size === indices.length
+	)
 		return indices;
 	return [];
 }
@@ -546,6 +549,10 @@ export function validateBranchSelection(
 	// bound — with gapped indexes (2,5,7) replying 7 is correct and 3 is not
 	// presented. Prefer indices stamped at journal time; a legacy
 	// candidateCount alone (no recoverable indexes) means contiguous 1..count.
+	// F-27: structured journal stamps (candidateIndices, then candidateCount)
+	// govern over the heuristic parse of untrusted user text — injected
+	// `<candidate` markup in conclusions must never shrink or shift the bound.
+	// The text parse is only a legacy fallback for unstamped payloads.
 	const presentedIndices: readonly number[] =
 		request === undefined
 			? []
@@ -577,7 +584,10 @@ export function validateBranchSelection(
 			? presentedIndices.filter((k) => k >= 1 && k <= MAX_BRANCHES)
 			: Array.from({ length: MAX_BRANCHES }, (_, i) => i + 1);
 	const rawSelected = raw.match(/<selected>\s*(\d+)\s*<\/selected>/)?.[1];
-	const chosen = rawSelected !== undefined && /^\d+$/.test(rawSelected.trim()) ? Number(rawSelected.trim()) : undefined;
+	const chosen =
+		rawSelected !== undefined && /^\d+$/.test(rawSelected.trim())
+			? Number(rawSelected.trim())
+			: undefined;
 	return chosen === undefined || !allowed.includes(chosen)
 		? {
 				ok: false,

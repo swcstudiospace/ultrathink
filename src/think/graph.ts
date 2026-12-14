@@ -319,16 +319,17 @@ export function parseSelectionReply(
 ): { selected: number; reason: string } | undefined {
 	// F-23: presented indices are allocated branch indexes (gaps allowed); the
 	// reply names one of those index attributes, mapped back to its position.
-	if (Array.isArray(branchCountOrPresentedIndices)) {
-		const raw = extractTag(xml, "selected").trim();
-		if (!/^\d+$/.test(raw)) return undefined;
-		const at = branchCountOrPresentedIndices.indexOf(Number(raw));
-		if (at === -1) return undefined;
-		return { selected: at, reason: extractTag(xml, "reason").trim() };
+	if (typeof branchCountOrPresentedIndices === "number") {
+		const selected = parseBranchSelection(xml, branchCountOrPresentedIndices);
+		if (selected === undefined) return undefined;
+		return { selected, reason: extractTag(xml, "reason").trim() };
 	}
-	const selected = parseBranchSelection(xml, branchCountOrPresentedIndices);
-	if (selected === undefined) return undefined;
-	return { selected, reason: extractTag(xml, "reason").trim() };
+	if (!Array.isArray(branchCountOrPresentedIndices)) return undefined;
+	const raw = extractTag(xml, "selected").trim();
+	if (!/^\d+$/.test(raw)) return undefined;
+	const at = branchCountOrPresentedIndices.indexOf(Number(raw));
+	if (at === -1) return undefined;
+	return { selected: at, reason: extractTag(xml, "reason").trim() };
 }
 
 export function parseBranchSelection(xml: string, branchCount: number): number | undefined {

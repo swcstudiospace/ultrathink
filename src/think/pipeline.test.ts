@@ -1248,7 +1248,12 @@ describe("runThink per-node ToT", () => {
 			complete: async (system, user) => {
 				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
 				if (system === TOT_SELECTOR_SYSTEM_PROMPT) {
-					if (nodeId(user) === "n1") n1SelectorCalls++;
+					if (nodeId(user) === "n1") {
+						n1SelectorCalls++;
+						// Candidates carry allocated index attributes (robust=2 failed);
+						// reply 3 names the complete branch (position 2 presented).
+						return "<selection><selected>3</selected><reason>robust branch wins</reason></selection>";
+					}
 					return SELECTOR_REPLY;
 				}
 				if (nodeId(user) === "n1" && lensOf(user) === "robust") {
@@ -1281,7 +1286,12 @@ describe("runThink per-node ToT", () => {
 			complete: async (system, user) => {
 				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
 				if (system === TOT_SELECTOR_SYSTEM_PROMPT) {
-					if (nodeId(user) === "n1") n1SelectorCalls++;
+					if (nodeId(user) === "n1") {
+						n1SelectorCalls++;
+						// Candidates carry allocated index attributes (robust=2 failed);
+						// reply 3 names the complete branch (position 2 presented).
+						return "<selection><selected>3</selected><reason>robust branch wins</reason></selection>";
+					}
 					return SELECTOR_REPLY;
 				}
 				if (nodeId(user) === "n1" && lensOf(user) !== "complete") {

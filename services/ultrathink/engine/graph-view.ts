@@ -332,7 +332,7 @@ function viewTotEvidence(source: ThoughtNode, ctx: Ctx, evidenceFlagged = false,
 		const idx = s.index;
 		const survPos = typeof idx === "number" ? survivors.findIndex((x) => x.at === idx - 1) : -1;
 		const ok = Number.isInteger(idx) && (idx as number) >= 1 && (idx as number) <= branches.length && survPos >= 0 && typeof s.lens === "string" && s.lens === branches[(idx as number) - 1]!.lens && typeof s.reason === "string" && typeof s.selectorMode === "string" && modes.includes(s.selectorMode) && (source.selectedBranch === undefined || source.selectedBranch === survPos);
-		if (ok) selectedBranch = { index: idx as number, lens: bound(flat(s.lens as string), 40, ctx), reason: bound(flat(s.reason as string), 500, ctx), selectorMode: s.selectorMode as TotEvidence["selectedBranch"] extends infer T ? Exclude<NonNullable<T>, null>["selectorMode"] : never };
+		if (ok) selectedBranch = { index: idx as number, lens: bound(flat(s.lens as string), 40, ctx), reason: bound(flat(s.reason as string), 500, ctx), selectorMode: s.selectorMode as NonNullable<TotEvidence["selectedBranch"]>["selectorMode"] };
 	}
 	return { allocatedBranches: recorded.allocatedBranches, branches, selectedBranch };
 }
