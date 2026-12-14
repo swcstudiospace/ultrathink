@@ -2,7 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TrexSandboxConfig } from "./config.ts";
 import { spawnSync } from "node:child_process";
@@ -26,7 +26,11 @@ describe("trex sandbox bubblewrap containment", () => {
 		expect(args).toContain("--die-with-parent");
 		expect(args).toContain("--clearenv");
 		expect(args.slice(args.indexOf("--") + 1)).toEqual(["bun", "test"]);
-		expect(args.join(" ")).not.toContain("/home/");
+		// F-31: only interpreter files are bound (their paths may sit under
+		// $HOME on CI runners); the home directory itself and credential
+		// paths inside it are never bound wholesale.
+		expect(args).not.toContain(homedir());
+		expect(args.join(" ")).not.toContain(`${homedir()}/.ssh`);
 		// F-32: host cwd is read-only at /work (no writable --bind of the tree).
 		expect(args[args.indexOf("/srv/checkout") - 1]).toBe("--ro-bind");
 		// Shadows only emit for paths present on the host (absent paths have
