@@ -1117,7 +1117,6 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	};
 	// F-49: an unclosed element has end===openEnd (default span); splicing it would
 	// move/delete only its open tag and strand its content. Closed/self-closing only.
-	const isWellFormedSpan = (node: SpecNode): boolean => node.selfClosing || node.end > node.openEnd;
 	// F-55: splicing also requires every descendant closed (an unclosed descendant's
 	// default span would strand its content outside the moved/merged section).
 	const subtreeWellFormed = (node: SpecNode): boolean => {
