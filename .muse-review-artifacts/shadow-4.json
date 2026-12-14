@@ -1,0 +1,426 @@
+{
+  "briefHash": "48a42062e370f888a4da3b07db7f05c2bfa1ab712cd8d10ff882debb62a670cb",
+  "verdict": {
+    "briefHash": "48a42062e370f888a4da3b07db7f05c2bfa1ab712cd8d10ff882debb62a670cb",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 503,
+    "headSha": "5cc1c9d0e54e42bd4337629e7010150dff30de06",
+    "round": 4,
+    "score": {
+      "score": 0,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 5,
+      "openMinors": 3,
+      "openNits": 0,
+      "minorDeduction": 1.5,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "5cc1c9d0e54e42bd4337629e7010150dff30de06",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/grammar.ts repairSpecOnce steps 1-3 splice spans from the tolerant parseSpec tree without excluding unclosed elements (closeStart/end default to openEnd); an unclosed doublet/duplicate/orph",
+        "body": "src/uplift/grammar.ts repairSpecOnce steps 1-3 splice spans from the tolerant parseSpec tree without excluding unclosed elements (closeStart/end default to openEnd); an unclosed doublet/duplicate/orphan deletes or moves only its open tag, leaves its content at the parent/root, and revalidation can pass with that content outside the intended section.",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "5cc1c9d0e54e42bd4337629e7010150dff30de06",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/grammar.ts parseSpec stores raw qualified element names while parseAttrs aliases namespaced attributes to local names; bound ns:STATE/ns:TRANSITION/ns:GUARD elements are invisible to the ex",
+        "body": "src/uplift/grammar.ts parseSpec stores raw qualified element names while parseAttrs aliases namespaced attributes to local names; bound ns:STATE/ns:TRANSITION/ns:GUARD elements are invisible to the exact-name FSM and skeleton checks, so a namespace-aware downstream consumer can read transitions or states the validator never checked.",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "5cc1c9d0e54e42bd4337629e7010150dff30de06",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/prompt.ts item 4 permits spec-wide root placement for SECURITY_REVIEW/HARDENING, but src/uplift/tag-registry.ts marks them root:false; isOrphanAtRoot rejects prompt-compliant root sections ",
+        "body": "src/uplift/prompt.ts item 4 permits spec-wide root placement for SECURITY_REVIEW/HARDENING, but src/uplift/tag-registry.ts marks them root:false; isOrphanAtRoot rejects prompt-compliant root sections and repairSpecOnce step 3 can re-nest spec-wide risk under a sole surface, changing its scope.",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "5cc1c9d0e54e42bd4337629e7010150dff30de06",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/grammar.ts TAG_AT_RE accepts attributes and a self-closing slash on close tags (for example a close tag carrying foo attribute), which real XML rejects, and parseSpec copies xml.slice(curso",
+        "body": "src/uplift/grammar.ts TAG_AT_RE accepts attributes and a self-closing slash on close tags (for example a close tag carrying foo attribute), which real XML rejects, and parseSpec copies xml.slice(cursor) on every iteration while repairSpecOnce reparses up to 100 times per phase, so large flat inputs degrade quadratically instead of a bounded rejection.",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "5cc1c9d0e54e42bd4337629e7010150dff30de06",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".muse-review-artifacts/shadow-1.json, shadow-2.json and shadow-3.json commit stale review artifacts for heads fb366e1733, 4f6e6335 and 83ac8a43 rather than the reviewed head 5cc1c9d0, and SUMMARY-UTAG",
+        "body": ".muse-review-artifacts/shadow-1.json, shadow-2.json and shadow-3.json commit stale review artifacts for heads fb366e1733, 4f6e6335 and 83ac8a43 rather than the reviewed head 5cc1c9d0, and SUMMARY-UTAG.md Files changed omits them, leaving misleading panel and signature evidence in the repo.",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "5cc1c9d0e54e42bd4337629e7010150dff30de06",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/uplift/grammar.ts"
+        },
+        "title": "repairSpecOnce can convert a malformed, unclosed section into a passing record by deleting only its open tag and stranding its contents as unscoped text, after which the same tolerant parser certifies",
+        "body": "repairSpecOnce can convert a malformed, unclosed section into a passing record by deleting only its open tag and stranding its contents as unscoped text, after which the same tolerant parser certifies the result.\n\nChain: 1) Attacker-influenced spec contains a root singular doublet such as an unclosed <AMBIGUITY>payload</AMBIGUITY> (or an unclosed duplicate sibling/orphan), with the plural/core sections present so the tolerant best-effort tree passes skeleton checks. 2) parseSpec defaults an unclosed element's closeStart/end to openEnd, so innerSlice and elementSlice capture essentially only the open tag, not the payload. 3) repairSpecOnce never checks parseSpec failures before splicing: doublet normalisation and duplicate merge insert the empty inner slice and delete start..end (the open tag only); orphan re-nesting moves only the open-tag slice into the surface. 4) The payload remains as direct root/parent text; re-validation reports no malformed/orphan/doublet/duplicate failure and contains no stray-root-text or content-preservation check, so it can return ok. 5) toCanonicalSpecRecord then stamps grammar, digests and returns state/<id>.spec.xml for the deferred driver write, certifying a record whose privileged instruction now sits outside the AMBIGUITIES/duplicate/orphan section the gate claims to have normalised, where downstream planning nevertheless reads it as unscoped spec text.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Two independent signals in the same module: unclosed spans default to openEnd in parseSpec, and repairSpecOnce splices on that best-effort tree without checking parse failures or verifying that content stayed inside its intended element\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "5cc1c9d0e54e42bd4337629e7010150dff30de06",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/uplift/grammar.ts"
+        },
+        "title": "FSM/skeleton checks match only exact uppercase unqualified element names, while attribute lookup is local-name normalised; a second transition expressed with a bound namespace prefix (or hidden in CDA",
+        "body": "FSM/skeleton checks match only exact uppercase unqualified element names, while attribute lookup is local-name normalised; a second transition expressed with a bound namespace prefix (or hidden in CDATA/comments for an LLM consumer) is invisible to the gate but readable downstream, yet rides a grammar-stamped canonical record.\n\nChain: 1) Attacker submits a spec with valid plain core children and a dummy plain TRANSITION that passes endpoint/guard checks, plus a privileged transition as <ns:TRANSITION from=\"SAFE\" to=\"PRIVILEGED\"> with xmlns:ns bound on an ancestor (binding check passes), or with ns:from ordered after a benign plain from attribute. 2) parseSpec stores the raw qualified element name ns:TRANSITION, so FSM integrity, duplicate, orphan and depth-exemption checks that compare name === \"TRANSITION\" never see it; parseAttrs meanwhile exposes only the first local-name value for from/to, so the validator checks the benign endpoint. 3) validateSpecGrammar and repairSpecOnce (same parser) pass, and toCanonicalSpecRecord's verify/gate steps reuse parseSpec/validateSpecGrammar, so the record is stamped adaptive-tag-grammar/1, digested and returned for the deferred driver-side write to state/<id>.spec.xml. 4) The planned downstream FSM consumer (U-SHAPE, importing the shared vocabulary) using XML local-name semantics, or the LLM planner reading the canonical text, follows the hidden transition that was never endpoint- or guard-checked, enabling a certified state-skipping transition.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Asymmetric handling in the same parser: parseAttrs normalises attribute names to local names with first-wins shadowing, while element names are stored and matched only as raw qualified uppercase strings\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "5cc1c9d0e54e42bd4337629e7010150dff30de06",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/uplift/grammar.ts"
+        },
+        "title": "Parser work is quadratic in input size and is multiplied by the repair and canonicalisation passes, so a wide (not deep) attacker spec hangs the stricter gate instead of returning GRAMMAR failures, de",
+        "body": "Parser work is quadratic in input size and is multiplied by the repair and canonicalisation passes, so a wide (not deep) attacker spec hangs the stricter gate instead of returning GRAMMAR failures, degrading the seam to the deliberately weaker legacy check or to no decision.\n\nChain: 1) Attacker-influenced spec stays shallow (under the 1000 parser depth cap, so no truncation) but carries tens of thousands of sibling tags/entities across several megabytes. 2) parseSpec copies the remaining suffix for every tag via TAG_AT_RE.exec(xml.slice(cursor)) and again per entity reference in the fail-closed entity scan, making one parse O(n^2); there is no input-size cap. 3) repairSpecOnce reparses the whole document up to 100 times per phase across three phases, then re-validates; toCanonicalSpecRecord parses and fully validates again, and callers chaining repair -> canonical multiply this further. 4) The uplift host times out or hangs rather than emitting depth/malformed GRAMMAR lines. 5) Per SUMMARY-UTAG.md checkUpliftXml() is deliberately retained unchanged for existing host-gate/fallback callers while the grammar validator is the unwired stricter layer at the same seam, so acceptance degrades to the legacy presence-only gate (or no gate decision), admitting the oversized prompt-injection payload via fallback or denying planning service.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Suffix-copying tokenisation in parseSpec combined with bounded-but-large reparse loops in repairSpecOnce (100 iterations per phase) and the explicitly retained legacy fallback gate documented for the same seam\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 6 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 2 confidence 0.8"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "3 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "3 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797247532635,
+    "signature": "a453f7fd9783357d8b373c5a30b15f12e2a90076848185fb0daf4b5fc098931f"
+  },
+  "panelScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 5,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 5,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (9 file(s) scanned, engine cache)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "3 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/uplift/grammar.ts|security|FSM/skeleton checks match only exact uppercase unqualified element names, while attribute lookup is local-name normalise",
+      "src/uplift/grammar.ts|security|Parser work is quadratic in input size and is multiplied by the repair and canonicalisation passes, so a wide (not deep)",
+      "src/uplift/grammar.ts|security|repairSpecOnce can convert a malformed, unclosed section into a passing record by deleting only its open tag and strandi",
+      "|correctness|.muse-review-artifacts/shadow-1.json, shadow-2.json and shadow-3.json commit stale review artifacts for heads fb366e1733",
+      "|correctness|src/uplift/grammar.ts TAG_AT_RE accepts attributes and a self-closing slash on close tags (for example a close tag carry",
+      "|correctness|src/uplift/grammar.ts parseSpec stores raw qualified element names while parseAttrs aliases namespaced attributes to loc",
+      "|correctness|src/uplift/grammar.ts repairSpecOnce steps 1-3 splice spans from the tolerant parseSpec tree without excluding unclosed ",
+      "|correctness|src/uplift/prompt.ts item 4 permits spec-wide root placement for SECURITY_REVIEW/HARDENING, but src/uplift/tag-registry."
+    ],
+    "incumbentOnly": [
+      ".muse-review-artifacts/shadow-1.json|correctness|Stale shadow-review artifacts for superseded heads fb366e1 and 4f6e633 are committed and omitted from SUMMARY-UTAG.md's ",
+      "src/uplift/grammar.ts|correctness|declaredIn() only collects STATES that are direct children of an ancestor, so a TRANSITION whose STATES are nested deepe",
+      "src/uplift/grammar.ts|correctness|parseSpec stores raw qualified element names, so a bound ns:TRANSITION/ns:STATE (or a namespaced core child) is invisibl",
+      "src/uplift/grammar.ts|correctness|repairSpecOnce steps 2-3 splice using unclosed elements' default spans (closeStart/end == openEnd): an unclosed later du",
+      "src/uplift/grammar.ts|runtime|MAX_PARSE_DEPTH truncation breaks the scan with unclosed ancestors suppressed (`truncated ? [] : stack`), so a >1000-dee",
+      "src/uplift/grammar.ts|security|Parser-differential FSM bypass: parseSpec stores raw qualified element names and validateSpecGrammar matches only exact ",
+      "src/uplift/grammar.ts|security|Repair-amplified algorithmic denial of service degrading to the legacy gate: parseSpec rescans/slices the remaining suff",
+      "src/uplift/grammar.ts|security|Unclosed-element repair smuggling: parseSpec defaults closeStart/end to openEnd for never-closed elements and records ma"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 5,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 3,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-503-5cc1c9d0e54e",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

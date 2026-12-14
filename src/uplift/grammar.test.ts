@@ -556,9 +556,9 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		}
 	});
 
-	test("F-27: STATES in a different sub-surface of the same top surface do not satisfy a transition", () => {
+	test("F-27/F-48: sibling sub-surface of same top surface satisfies; other top surface does not", () => {
 		const cross = canonical("BUILD_PROMPT", CORE + '<SURF><SUB_A><STATES><STATE name="A" /></STATES></SUB_A><SUB_B><TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SUB_B></SURF>');
-		expect(validateSpecGrammar(cross).failures.filter((f) => f.code === "fsm_dangling_transition").length).toBe(2);
+		expect(validateSpecGrammar(cross).failures.filter((f) => f.code === "fsm_dangling_transition").length).toBe(0);
 		const same = canonical("BUILD_PROMPT", CORE + '<SURF><SUB_B><STATES><STATE name="A" /></STATES><TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SUB_B></SURF>');
 		expect(validateSpecGrammar(same).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
 	});
@@ -592,5 +592,37 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		expect(ro.xml).toContain("<CURRENT_STATE>x</CURRENT_STATE></LONE_SURFACE>");
 		const direct = canonical("BUILD_PROMPT", CORE + '<SURF><A><B><C><STATES><STATE name="A" /></STATES></C><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></B></A></SURF>');
 		expect(validateSpecGrammar(direct).failures.filter((f) => f.code === "depth_exceeded" && f.tag === "TRANSITION").length).toBe(0);
+	});
+});
+
+describe("review findings F-47..F-50 (round-4 regressions)", () => {
+	test("F-47: bound ns: elements are visible to FSM/skeleton checks", () => {
+		const xml = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:ns="urn:x"><ns:STATES><ns:STATE name="A" /></ns:STATES><ns:TRANSITIONS><ns:TRANSITION from="A" to="GONE"><ns:GUARD>always</ns:GUARD></ns:TRANSITION></ns:TRANSITIONS></SURF>');
+		const v = validateSpecGrammar(xml);
+		expect(v.failures.map((f) => f.code)).toContain("fsm_dangling_transition");
+		expect(parseSpec(xml).root?.children.find((c) => c.name === "SURF")?.children[0]?.name).toBe("STATES");
+	});
+	test("F-48: STATES nested deeper under same surface satisfies its transition", () => {
+		const xml = canonical("BUILD_PROMPT", CORE + '<SURF><WRAP><STATES><STATE name="A" /></STATES></WRAP><TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SURF>');
+		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
+	});
+	test("F-49: unclosed duplicate/orphan is never spliced, content not stranded as passing", () => {
+		const dup = canonical("BUILD_PROMPT", CORE + "<SURF>one</SURF><SURF>two-unclosed");
+		const r = repairSpecOnce(dup);
+		expect(r.result.ok).toBe(false);
+		expect(r.result.failures.map((f) => f.code)).toContain("malformed");
+		const orphan = canonical("BUILD_PROMPT", CORE + "<SURF>s</SURF><CURRENT_STATE>unclosed-orphan");
+		const ro = repairSpecOnce(orphan);
+		expect(ro.repairs.join(" ")).not.toContain("re-nested");
+		expect(ro.result.ok).toBe(false);
+	});
+	test("F-50: truncation reports unclosed_root/malformed; depth_exceeded emitted once per path", () => {
+		const deep = "<BUILD_PROMPT><ORIGINAL>o</ORIGINAL>" + CORE + "<A>".repeat(1500) + "x" + "</A>".repeat(1500) + "</BUILD_PROMPT>";
+		const p = parseSpec(deep);
+		expect(p.failures.map((f) => f.code)).toContain("depth_exceeded");
+		expect(p.failures.map((f) => f.code)).toContain("unclosed_root");
+		expect(p.failures.map((f) => f.code)).toContain("malformed");
+		const v = validateSpecGrammar(deep);
+		expect(v.failures.filter((f) => f.check === "nesting" && f.code === "depth_exceeded").length).toBe(1);
 	});
 });

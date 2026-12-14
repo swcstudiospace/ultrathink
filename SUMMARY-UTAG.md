@@ -66,6 +66,7 @@ evidence: the only writer of `state/<id>.*` session files is `bin/ultrathink-loo
 - `src/uplift/grammar.test.ts` - NEW: property acceptance (§8.1), malformed fixture (§8.2), baseline regression
 - `src/uplift/fixtures/baseline-specs.json` - NEW: the 10 forensic baseline spec fragments (FORENSIC §2.5 sessions)
 - `SUMMARY-UTAG.md` - this file
+- `.muse-review-artifacts/shadow-1.json`, `.muse-review-artifacts/shadow-2.json` - STALE shadow-review artifacts for superseded heads `fb366e1`/`4f6e633`, emptied in round 4 (F-46); they are not evidence for the current head and must not be cited for score/signature/spend
 
 ## Property results per request type (§8.1)
 All asserted in `grammar.test.ts` over benchmark specs per type (13 tests, all pass):

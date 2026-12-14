@@ -105,7 +105,10 @@ function isRepeatableSibling(parent: SpecNode, childName: string): boolean {
 	}
 }
 export interface SpecNode {
+	/** Local name (namespace prefix stripped, F-47) - matched by all grammar checks. */
 	name: string;
+	/** Raw qualified name as written (`ns:TAG`); absent on hand-built nodes. */
+	qname?: string;
 	attrs: Record<string, string>;
 	children: SpecNode[];
 	parent: SpecNode | null;
@@ -471,11 +474,14 @@ export function parseSpec(xml: string): ParseOutcome {
 		];
 		const at = cursor;
 		cursor += m[0]!.length;
+		// F-47: element names are local-name normalised like attribute names, so a bound
+		// ns:TRANSITION/ns:STATE/core child is visible to skeleton/FSM/orphan checks.
+		const localName = name.slice(name.lastIndexOf(":") + 1);
 		if (slash === "/") {
 			// Find the matching open element on the stack.
 			let idx = -1;
 			for (let i = stack.length - 1; i >= 0; i--) {
-				if (stack[i]!.name === name) {
+				if (stack[i]!.name === localName) {
 					idx = i;
 					break;
 				}
@@ -527,7 +533,8 @@ export function parseSpec(xml: string): ParseOutcome {
 			break;
 		}
 		const node: SpecNode = {
-			name,
+			name: localName,
+			qname: name,
 			attrs: parseAttrs(rawAttrs ?? ""),
 			children: [],
 			parent,
@@ -575,7 +582,12 @@ export function parseSpec(xml: string): ParseOutcome {
 		}
 		if (!node.selfClosing) stack.push(node);
 	}
-	for (const unclosed of truncated ? [] : stack) {
+	// F-50: truncation must not suppress unclosed failures - report root + deepest
+	// still-open element (bounded, not one line per truncated ancestor).
+	const unclosedReport = truncated
+		? [...(root && stack.includes(root) ? [root] : []), ...(stack.length > 0 && stack[stack.length - 1] !== root ? [stack[stack.length - 1]!] : [])]
+		: stack;
+	for (const unclosed of unclosedReport) {
 		if (unclosed === root) {
 			failures.push(
 				failure(
@@ -718,7 +730,12 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 		// leaves) are exempt by position, not by name anywhere (F-1) - so an FSM under a
 		// sub-surface (STATES at depth 4, leaves at depth 6) counts its containers only.
 		if (node.depth > MAX_DEPTH && !isDepthExempt(node)) {
-			failures.push(
+			// F-50: report only the first exceeding node on each root-to-leaf path.
+			let alreadyReported = false;
+			for (let anc = node.parent; anc; anc = anc.parent) {
+				if (anc.depth > MAX_DEPTH && !isDepthExempt(anc)) { alreadyReported = true; break; }
+			}
+			if (!alreadyReported) failures.push(
 				failure(
 					"nesting",
 					"depth_exceeded",
@@ -800,38 +817,37 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 				);
 			}
 		});
-		// F-27: scope is the nearest ancestor carrying a DIRECT STATES child (the same
-		// surface section), never a whole-subtree walk - STATES nested in a different
-		// sub-surface of the same top-level surface must not satisfy this transition.
-		const declaredIn = (scope: SpecNode): { declared: Set<string>; found: boolean } => {
-			const declared = new Set<string>();
-			let found = false;
-			for (const n of scope.children) {
-				if (n.name !== "STATES") continue;
-				found = true;
-				for (const s of n.children) {
-					if (s.name === "STATE" && s.attrs.name?.trim()) declared.add(s.attrs.name);
+		// F-48: exactly one scope per transition - its top-level surface subtree (root
+		// child). STATES may nest at any depth / in a sibling sub-surface of that
+		// surface; never union multiple ancestor scopes, never cross to another surface.
+		// A root-level transition sees only root-direct STATES sections.
+		const declaredCache = new Map<SpecNode, Set<string>>();
+		const declaredFor = (t: SpecNode): Set<string> => {
+			if (t.parent === root) {
+				if (!declaredCache.has(root)) {
+					const declared = new Set<string>();
+					for (const s of root.children) {
+						if (s.name !== "STATES") continue;
+						for (const state of s.children) if (state.name === "STATE" && state.attrs.name?.trim()) declared.add(state.attrs.name);
+					}
+					declaredCache.set(root, declared);
 				}
+				return declaredCache.get(root)!;
 			}
-			return { declared, found };
+			let top = t;
+			while (top.parent && top.parent !== root) top = top.parent;
+			if (!declaredCache.has(top)) {
+				const declared = new Set<string>();
+				walk(top, (n) => {
+					if (n.name !== "STATES") return;
+					walk(n, (s) => { if (s.name === "STATE" && s.attrs.name?.trim()) declared.add(s.attrs.name); });
+				});
+				declaredCache.set(top, declared);
+			}
+			return declaredCache.get(top)!;
 		};
 		for (const t of transitions) {
-			const declared = new Set<string>();
-			if (t.parent === root) {
-				for (const s of root.children) {
-					if (s.name !== "STATES") continue;
-					for (const state of s.children) {
-						if (state.name === "STATE" && state.attrs.name?.trim())
-							declared.add(state.attrs.name);
-					}
-				}
-			} else {
-				for (let anc: SpecNode | null = t.parent; anc && anc.parent !== null; anc = anc.parent) {
-					const scoped = declaredIn(anc);
-					for (const name of scoped.declared) declared.add(name);
-					if (scoped.found) break;
-				}
-			}
+			const declared = declaredFor(t);
 			for (const endpoint of ["from", "to"] as const) {
 				const target = t.attrs[endpoint];
 				if (!target?.trim()) {
@@ -932,15 +948,19 @@ export function repairSpecOnce(input: string): RepairOutcome {
 			xml = xml.slice(0, op.start) + op.text + xml.slice(op.end);
 		}
 	};
+	// F-49: an unclosed element has end===openEnd (default span); splicing it would
+	// move/delete only its open tag and strand its content. Closed/self-closing only.
+	const isWellFormedSpan = (node: SpecNode): boolean => node.selfClosing || node.end > node.openEnd;
 	const openAttrs = (node: SpecNode): string =>
-		xml.slice(node.start + 1 + node.name.length, node.openEnd).replace(/>$/, "").replace(/\s*\/\s*$/, "");
+		xml.slice(node.start + 1 + (node.qname ?? node.name).length, node.openEnd).replace(/>$/, "").replace(/\s*\/\s*$/, "");
 	for (let iter = 0; iter < 100; iter++) {
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
-		const s = parsed.root.children.find((c) => SINGULAR_DOUBLET_OF.has(c.name)) ?? null;
+		const s = parsed.root.children.find((c) => SINGULAR_DOUBLET_OF.has(c.name) && isWellFormedSpan(c)) ?? null;
 		if (!s) break;
 		const plural = SINGULAR_DOUBLET_OF.get(s.name)!;
 		const p = parsed.root.children.find((c) => c.name === plural) ?? null;
+		if (p && !isWellFormedSpan(p)) break; // F-49: never splice an unclosed plural
 		const inner = s.selfClosing ? "" : innerSlice(xml, s);
 		if (p && !p.selfClosing) {
 			spliceDesc([
@@ -980,6 +1000,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 			const seen = new Map<string, SpecNode>();
 			for (const child of node.children) {
 				if (isRepeatableSibling(node, child.name)) continue;
+				if (!isWellFormedSpan(child)) continue; // F-49: unclosed dup stays a parse failure, never spliced
 				const prior = seen.get(child.name);
 				if (prior) {
 					dup = { first: prior, later: child };
@@ -1015,7 +1036,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	for (let iter = 0; iter < 100; iter++) {
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
-		const orphan = parsed.root.children.find((c) => isOrphanAtRoot(c)) ?? null;
+		const orphan = parsed.root.children.find((c) => isOrphanAtRoot(c) && isWellFormedSpan(c)) ?? null; // F-49
 		if (!orphan) break;
 		const candidates = new Map<string, SpecNode>();
 		for (const child of parsed.root.children) {
