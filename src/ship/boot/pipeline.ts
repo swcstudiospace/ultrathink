@@ -156,7 +156,10 @@ function renderBootSummary(manifest: BootManifest): string {
 		`substrate.mode=${singleLine(manifest.substrate.mode)}${manifest.substrate.snapshotAgeSeconds !== undefined ? ` substrate.snapshotAgeSeconds=${manifest.substrate.snapshotAgeSeconds}` : ""}`,
 		`core.mode=${singleLine(manifest.core.mode)}`,
 		`spawnChannel=${singleLine(manifest.spawnChannel)}`,
-		...manifest.stages.map((s) => `stage ${singleLine(s.name)}: ${singleLine(s.status)} (${singleLine(s.mode)}) - ${singleLine(s.detail)}`),
+		...manifest.stages.map(
+			(s) =>
+				`stage ${singleLine(s.name)}: ${singleLine(s.status)} (${singleLine(s.mode)}) - ${singleLine(s.detail)}`,
+		),
 	];
 	return lines.join("\n");
 }
@@ -221,10 +224,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	if (!legConfig.enabled)
 		throw new BootStageError("resolve-config", `leg ${input.leg} is disabled in boot config`);
 	if (legConfig.transport === "off")
-		throw new BootStageError(
-			"resolve-config",
-			`leg ${input.leg} transport is off in boot config`,
-		);
+		throw new BootStageError("resolve-config", `leg ${input.leg} transport is off in boot config`);
 	if (legConfig.transport === "snapshot")
 		throw new BootStageError(
 			"resolve-config",
@@ -406,15 +406,20 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			const text = input.readSnapshot
 				? input.readSnapshot(path)
 				: readContainedSnapshotFile(path, input.snapshotBaseDir);
-			if (Buffer.byteLength(text) > MAX_SNAPSHOT_BYTES) throw new Error("snapshot exceeds size limit");
+			if (Buffer.byteLength(text) > MAX_SNAPSHOT_BYTES)
+				throw new Error("snapshot exceeds size limit");
 			const snapshot = JSON.parse(text) as SnapshotShape;
 			if (typeof snapshot !== "object" || snapshot === null || Array.isArray(snapshot))
 				throw new Error("snapshot must be a JSON object");
 			for (const k of Object.keys(snapshot))
 				if (!["repo", "generatedAt", "decisions", "conventions", "priorReviewOutcomes"].includes(k))
 					throw new Error("snapshot has unknown keys");
-			if (snapshot.repo !== input.repo) throw new Error("snapshot repo does not match reviewed repo");
-			if (typeof snapshot.generatedAt !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(snapshot.generatedAt))
+			if (snapshot.repo !== input.repo)
+				throw new Error("snapshot repo does not match reviewed repo");
+			if (
+				typeof snapshot.generatedAt !== "string" ||
+				!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(snapshot.generatedAt)
+			)
 				throw new Error("snapshot generatedAt is missing or not ISO-8601 UTC");
 			const generatedAt = Date.parse(snapshot.generatedAt);
 			if (Number.isNaN(generatedAt))
@@ -429,8 +434,14 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				);
 			const stringArray = (v: unknown, name: string): string[] => {
 				if (v === undefined) return [];
-				if (!Array.isArray(v) || v.length > 100 || !v.every((x) => typeof x === "string" && x.length <= 500))
-					throw new Error(`snapshot ${name} must be an array of at most 100 strings of at most 500 chars`);
+				if (
+					!Array.isArray(v) ||
+					v.length > 100 ||
+					!v.every((x) => typeof x === "string" && x.length <= 500)
+				)
+					throw new Error(
+						`snapshot ${name} must be an array of at most 100 strings of at most 500 chars`,
+					);
 				// Validated only; snapshot string text is never inserted into the prompt (F-27).
 				return v as string[];
 			};
@@ -443,12 +454,23 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			// prompt: a snapshot is self-asserted (no signature), so its
 			// numeric scores must not anchor the reviewer.
 			for (const x of rawPrior) {
-				if (typeof x !== "object" || x === null || Array.isArray(x)) throw new Error("snapshot priorReviewOutcomes entries must be objects");
+				if (typeof x !== "object" || x === null || Array.isArray(x))
+					throw new Error("snapshot priorReviewOutcomes entries must be objects");
 				const o = x as Record<string, unknown>;
-				for (const k of Object.keys(o)) if (!["pr", "score", "note"].includes(k)) throw new Error("snapshot priorReviewOutcomes has unknown keys");
-				if (o.pr !== undefined && (typeof o.pr !== "number" || !Number.isInteger(o.pr) || o.pr < 1)) throw new Error("snapshot priorReviewOutcomes pr must be a positive integer");
-				if (o.score !== undefined && (typeof o.score !== "number" || !Number.isFinite(o.score) || o.score < 0 || o.score > 5)) throw new Error("snapshot priorReviewOutcomes score must be within 0..5");
-				if (o.note !== undefined && (typeof o.note !== "string" || o.note.length > 200)) throw new Error("snapshot priorReviewOutcomes note must be a string of at most 200 chars");
+				for (const k of Object.keys(o))
+					if (!["pr", "score", "note"].includes(k))
+						throw new Error("snapshot priorReviewOutcomes has unknown keys");
+				if (o.pr !== undefined && (typeof o.pr !== "number" || !Number.isInteger(o.pr) || o.pr < 1))
+					throw new Error("snapshot priorReviewOutcomes pr must be a positive integer");
+				if (
+					o.score !== undefined &&
+					(typeof o.score !== "number" || !Number.isFinite(o.score) || o.score < 0 || o.score > 5)
+				)
+					throw new Error("snapshot priorReviewOutcomes score must be within 0..5");
+				if (o.note !== undefined && (typeof o.note !== "string" || o.note.length > 200))
+					throw new Error(
+						"snapshot priorReviewOutcomes note must be a string of at most 200 chars",
+					);
 			}
 			// F-27: snapshot string content and prior outcomes are omitted entirely — only counts and hashes reach the prompt, so no embedded instruction text or forged scores can be followed.
 			const extract = `<boot_substrate_snapshot repo="${escapeXmlAttr(input.repo)}" generatedAt="${escapeXmlAttr(String(snapshot.generatedAt))}" ageSeconds="${ageSeconds}" decisionsCount="${decisions.length}" conventionsCount="${conventions.length}" decisionsSha256="${hashJson(decisions)}" conventionsSha256="${hashJson(conventions)}">\nSnapshot string content and priorReviewOutcomes are omitted from this prompt by design (untrusted, unsigned data); only the counts and hashes above are shown.\n</boot_substrate_snapshot>`;

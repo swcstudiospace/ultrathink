@@ -8,7 +8,15 @@
  * a root object with per-leg and per-tool entries, each carrying
  * enabled / order / transport / failure / promptVariant.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from "node:fs";
+import {
+	closeSync,
+	constants,
+	fstatSync,
+	lstatSync,
+	openSync,
+	readFileSync,
+	realpathSync,
+} from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -40,10 +48,7 @@ export interface ResolveBootConfigOptions {
 }
 
 /** Default snapshot containment root: the boot fixtures directory (F-33). */
-const DEFAULT_SNAPSHOT_BASE_DIR = join(
-	dirname(fileURLToPath(import.meta.url)),
-	"fixtures",
-);
+const DEFAULT_SNAPSHOT_BASE_DIR = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 
 /** Maximum snapshot size in bytes; enforced from the opened fd's stat before any read. */
 export const MAX_SNAPSHOT_BYTES = 65_536;
@@ -97,7 +102,12 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
 	if (!resolved.endsWith(".json"))
 		throw new BootConfigError("tools.substrate.snapshotPath", "must be a .json snapshot path");
 	// F-38: only the final segment may carry .json; e.g. snap.json/x.json is a directory, not a snapshot file.
-	if (rel.split(sep).slice(0, -1).some((seg) => seg.endsWith(".json")))
+	if (
+		rel
+			.split(sep)
+			.slice(0, -1)
+			.some((seg) => seg.endsWith(".json"))
+	)
 		throw new BootConfigError(
 			"tools.substrate.snapshotPath",
 			"must be a .json snapshot path (no intermediate .json directory segment)",
@@ -297,10 +307,7 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 		if (tool === "substrate") {
 			if (e.snapshotPath !== null && typeof e.snapshotPath !== "string")
 				throw new BootConfigError("tools.substrate.snapshotPath", "must be a string path or null");
-			if (
-				typeof e.snapshotPath === "string" &&
-				/placeholder/i.test(e.snapshotPath)
-			)
+			if (typeof e.snapshotPath === "string" && /placeholder/i.test(e.snapshotPath))
 				throw new BootConfigError(
 					"tools.substrate.snapshotPath",
 					"must be a real snapshot path, not a placeholder",
