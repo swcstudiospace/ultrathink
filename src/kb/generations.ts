@@ -263,9 +263,7 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 			entry.headSha = entry.headSha.toLowerCase();
 		}
 		parsed.headSha = parsed.headSha.toLowerCase();
-		const current = parsed.generations.find(
-			(e) => e.generation === parsed.currentGeneration,
-		);
+		const current = parsed.generations.find((e) => e.generation === parsed.currentGeneration);
 		const newest = parsed.generations[parsed.generations.length - 1];
 		if (
 			current === undefined ||
@@ -283,13 +281,20 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 const EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const HARDENED_GIT_ARGS = [
 	"--no-pager",
-	"-c", "core.fsmonitor=",
-	"-c", "core.pager=cat",
-	"-c", "core.hooksPath=/dev/null",
-	"-c", "core.attributesFile=/dev/null",
-	"-c", "protocol.allow=never",
-	"-c", "credential.helper=",
-	"-c", "core.sshCommand=",
+	"-c",
+	"core.fsmonitor=",
+	"-c",
+	"core.pager=cat",
+	"-c",
+	"core.hooksPath=/dev/null",
+	"-c",
+	"core.attributesFile=/dev/null",
+	"-c",
+	"protocol.allow=never",
+	"-c",
+	"credential.helper=",
+	"-c",
+	"core.sshCommand=",
 ];
 
 /** Explicit ceiling for git stdout: name-status diffs of large ranges exceed Node's 1 MiB default. */
@@ -348,23 +353,44 @@ function gitOut(repoRoot: string, args: string[]): string {
 }
 /** Allowlisted scalar core/extensions keys copied into the sanitized config. */
 function sanitizedGitConfig(commonDir: string): string {
-	const coreAllowed = new Set(["repositoryformatversion", "filemode", "bare", "precomposeunicode", "autocrlf", "eol", "safecrlf", "ignorecase", "symlinks", "trustctime", "checkstat", "quotepath"]);
+	const coreAllowed = new Set([
+		"repositoryformatversion",
+		"filemode",
+		"bare",
+		"precomposeunicode",
+		"autocrlf",
+		"eol",
+		"safecrlf",
+		"ignorecase",
+		"symlinks",
+		"trustctime",
+		"checkstat",
+		"quotepath",
+	]);
 	const kept: Record<string, string[]> = { core: [], extensions: [] };
 	try {
 		let section = "";
 		for (const line of readFileSync(join(commonDir, "config"), "utf8").split("\n")) {
-			const header = /^\s*\[\s*([A-Za-z0-9_-]+)(?:\s+("[^"]*")|\s+[^\]]*)?\s*\]\s*(?:[#;].*)?$/.exec(line);
-			if (header) { section = (header[1] as string).toLowerCase(); continue; }
+			const header =
+				/^\s*\[\s*([A-Za-z0-9_-]+)(?:\s+("[^"]*")|\s+[^\]]*)?\s*\]\s*(?:[#;].*)?$/.exec(line);
+			if (header) {
+				section = (header[1] as string).toLowerCase();
+				continue;
+			}
 			const kv = /^\s*([A-Za-z0-9-]+)\s*(?:=\s*(.*?))?\s*$/.exec(line);
 			if (!kv) continue;
 			const key = (kv[1] as string).toLowerCase();
 			const value = kv[2] ?? "true";
 			if (section === "core" && coreAllowed.has(key)) kept.core?.push(`\t${key} = ${value}`);
-			else if (section === "extensions" && key === "objectformat") kept.extensions?.push(`\t${key} = ${value}`);
+			else if (section === "extensions" && key === "objectformat")
+				kept.extensions?.push(`\t${key} = ${value}`);
 		}
-	} catch { /* no readable config: defaults below */ }
+	} catch {
+		/* no readable config: defaults below */
+	}
 	const core = kept.core ?? [];
-	if (!core.some((l) => l.startsWith("\trepositoryformatversion"))) core.push("\trepositoryformatversion = 0");
+	if (!core.some((l) => l.startsWith("\trepositoryformatversion")))
+		core.push("\trepositoryformatversion = 0");
 	if (!core.some((l) => l.startsWith("\tbare"))) core.push("\tbare = false");
 	const ext = kept.extensions ?? [];
 	return `[core]\n${core.join("\n")}\n${ext.length ? `[extensions]\n${ext.join("\n")}\n` : ""}`;
@@ -378,8 +404,32 @@ function sanitizedGitConfig(commonDir: string): string {
  */
 function gitStatusPorcelain(repoRoot: string): string {
 	const root = resolve(repoRoot);
-	const gitDir = execFileSync("git", [...HARDENED_GIT_ARGS, "-c", `safe.directory=${root}`, "-C", root, "rev-parse", "--absolute-git-dir"], { encoding: "utf8", env: hardenedGitEnv() }).trim();
-	const commonRaw = execFileSync("git", [...HARDENED_GIT_ARGS, "-c", `safe.directory=${root}`, "-C", root, "rev-parse", "--git-common-dir"], { encoding: "utf8", env: hardenedGitEnv() }).trim();
+	const gitDir = execFileSync(
+		"git",
+		[
+			...HARDENED_GIT_ARGS,
+			"-c",
+			`safe.directory=${root}`,
+			"-C",
+			root,
+			"rev-parse",
+			"--absolute-git-dir",
+		],
+		{ encoding: "utf8", env: hardenedGitEnv() },
+	).trim();
+	const commonRaw = execFileSync(
+		"git",
+		[
+			...HARDENED_GIT_ARGS,
+			"-c",
+			`safe.directory=${root}`,
+			"-C",
+			root,
+			"rev-parse",
+			"--git-common-dir",
+		],
+		{ encoding: "utf8", env: hardenedGitEnv() },
+	).trim();
 	const commonDir = isAbsolute(commonRaw) ? commonRaw : resolve(root, commonRaw);
 	const tmp = mkdtempSync(join(tmpdir(), "kb-gen-status-"));
 	try {
@@ -400,18 +450,48 @@ function gitStatusPorcelain(repoRoot: string): string {
 		}
 		symlinkSync(join(commonDir, "objects"), join(fakeCommon, "objects"), "dir");
 		symlinkSync(join(commonDir, "refs"), join(fakeCommon, "refs"), "dir");
-		if (existsSync(join(commonDir, "packed-refs"))) symlinkSync(join(commonDir, "packed-refs"), join(fakeCommon, "packed-refs"), "file");
+		if (existsSync(join(commonDir, "packed-refs")))
+			symlinkSync(join(commonDir, "packed-refs"), join(fakeCommon, "packed-refs"), "file");
 		writeFileSync(join(statusGitDir, "HEAD"), readFileSync(join(gitDir, "HEAD"), "utf8"));
-		if (existsSync(join(gitDir, "index"))) writeFileSync(join(statusGitDir, "index"), readFileSync(join(gitDir, "index")));
+		if (existsSync(join(gitDir, "index")))
+			writeFileSync(join(statusGitDir, "index"), readFileSync(join(gitDir, "index")));
 		writeFileSync(join(fakeCommon, "config"), sanitizedGitConfig(commonDir));
 		if (linked) writeFileSync(join(statusGitDir, "commondir"), `${fakeCommon}\n`);
-		return execFileSync("git", ["--no-pager", "--no-optional-locks", ...HARDENED_GIT_ARGS, "-c", `safe.directory=${root}`, "-c", `safe.directory=${tmp}`, "-c", `safe.directory=${statusGitDir}`, "-c", `safe.directory=${fakeCommon}`, "-C", root, "status", "--porcelain", "--ignore-submodules=all"], {
-			encoding: "utf8",
-			maxBuffer: GIT_MAX_BUFFER,
-			env: hardenedGitEnv(linked
-				? { GIT_DIR: statusGitDir, GIT_COMMON_DIR: fakeCommon, GIT_WORK_TREE: root, GIT_INDEX_FILE: join(statusGitDir, "index") }
-				: { GIT_DIR: tmp, GIT_WORK_TREE: root, GIT_INDEX_FILE: join(tmp, "index") }),
-		});
+		return execFileSync(
+			"git",
+			[
+				"--no-pager",
+				"--no-optional-locks",
+				...HARDENED_GIT_ARGS,
+				"-c",
+				`safe.directory=${root}`,
+				"-c",
+				`safe.directory=${tmp}`,
+				"-c",
+				`safe.directory=${statusGitDir}`,
+				"-c",
+				`safe.directory=${fakeCommon}`,
+				"-C",
+				root,
+				"status",
+				"--porcelain",
+				"--ignore-submodules=all",
+			],
+			{
+				encoding: "utf8",
+				maxBuffer: GIT_MAX_BUFFER,
+				env: hardenedGitEnv(
+					linked
+						? {
+								GIT_DIR: statusGitDir,
+								GIT_COMMON_DIR: fakeCommon,
+								GIT_WORK_TREE: root,
+								GIT_INDEX_FILE: join(statusGitDir, "index"),
+							}
+						: { GIT_DIR: tmp, GIT_WORK_TREE: root, GIT_INDEX_FILE: join(tmp, "index") },
+				),
+			},
+		);
 	} finally {
 		rmSync(tmp, { recursive: true, force: true });
 	}
@@ -455,7 +535,9 @@ function assertCheckoutAtHead(repoRoot: string, headSha: string): void {
 	try {
 		status = gitOut(repoRoot, ["status", "--porcelain"]);
 	} catch {
-		throw new GenerationError(`repoRoot ${repoRoot} is not a clean git checkout; cannot verify working tree`);
+		throw new GenerationError(
+			`repoRoot ${repoRoot} is not a clean git checkout; cannot verify working tree`,
+		);
 	}
 	if (status.trim() !== "")
 		throw new GenerationError(
@@ -471,7 +553,9 @@ function walCheckpointTruncate(db: Database): void {
 		)
 		.get();
 	if (row !== null && row !== undefined && row.busy !== 0)
-		throw new GenerationError("wal_checkpoint(TRUNCATE) was busy; refusing to copy a partial bundle");
+		throw new GenerationError(
+			"wal_checkpoint(TRUNCATE) was busy; refusing to copy a partial bundle",
+		);
 }
 
 /** Best-effort `org/name` from the repo's origin remote; "" when unavailable. */
@@ -510,7 +594,9 @@ export function deriveChangedSet(
 		if (statusToken === "") continue;
 		const match = /^([AMDRCT])\d*(?:\t(.*))?$/.exec(statusToken);
 		if (match === null)
-			throw new GenerationError(`malformed git diff --name-status -z stream: unexpected status token ${JSON.stringify(statusToken)}`);
+			throw new GenerationError(
+				`malformed git diff --name-status -z stream: unexpected status token ${JSON.stringify(statusToken)}`,
+			);
 		const letter = match[1] as string;
 		const paths: string[] = match[2] !== undefined ? [match[2]] : [];
 		const needed = letter === "R" || letter === "C" ? 2 : 1;
@@ -519,7 +605,9 @@ export function deriveChangedSet(
 			paths.push(tokens[i] as string);
 		}
 		if (paths.length < needed || paths.some((p) => p === ""))
-			throw new GenerationError(`malformed git diff --name-status -z stream: truncated or empty path for status ${letter}`);
+			throw new GenerationError(
+				`malformed git diff --name-status -z stream: truncated or empty path for status ${letter}`,
+			);
 		if (letter === "R") {
 			out.push({ path: paths[1] as string, status: "R", oldPath: paths[0] as string });
 		} else if (letter === "A" || letter === "M" || letter === "D" || letter === "T") {
@@ -552,9 +640,10 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 	const events: LockEvent[] = [];
 	const holderPidOfAt = (path: string): number | null => {
 		try {
-			const raw = existsSync(path) && existsSync(join(path, "pid"))
-				? readFileSync(join(path, "pid"), "utf8")
-				: readFileSync(path, "utf8");
+			const raw =
+				existsSync(path) && existsSync(join(path, "pid"))
+					? readFileSync(join(path, "pid"), "utf8")
+					: readFileSync(path, "utf8");
 			const match = /pid=(\d+)/.exec(raw);
 			return match ? Number(match[1]) : null;
 		} catch {
@@ -644,16 +733,21 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 	};
 	const tokenOf = (raw: string): string | undefined => /token=([0-9a-fA-F-]+)/.exec(raw)?.[1];
 	try {
-		writeFileSync(join(lockPath, "pid"), `pid=${pid} token=${token} startedAt=${now().toISOString()}\n`, {
-			flag: "wx",
-		});
+		writeFileSync(
+			join(lockPath, "pid"),
+			`pid=${pid} token=${token} startedAt=${now().toISOString()}\n`,
+			{
+				flag: "wx",
+			},
+		);
 	} catch (error) {
 		if (error instanceof Error && "code" in error && error.code === "EEXIST")
 			throw new GenerationLockError(lockPath, holderPidOf());
 		// Do not leave a pid-less lock behind a swallowed failure: remove
 		// our (still pid-less) lock dir and fail the acquire.
 		try {
-			if (sameLockDir() && holderPidOf() === null) rmSync(lockPath, { recursive: true, force: true });
+			if (sameLockDir() && holderPidOf() === null)
+				rmSync(lockPath, { recursive: true, force: true });
 		} catch {
 			// Age-based reclaim above covers a removal failure here.
 		}
@@ -684,7 +778,8 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 				renameSync(lockPath, releasePath);
 			} catch {
 				try {
-					if (sameLockDir() && holderPidOf() === null) rmSync(lockPath, { recursive: true, force: true });
+					if (sameLockDir() && holderPidOf() === null)
+						rmSync(lockPath, { recursive: true, force: true });
 				} catch {
 					// Best-effort; age-based reclaim covers a stuck lock.
 				}
@@ -698,7 +793,9 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 				const heldPid = /pid=(\d+)/.exec(raw);
 				ours =
 					sameLockDir(releasePath) &&
-					(heldToken !== undefined ? heldToken === token : heldPid !== null && Number(heldPid[1]) === pid);
+					(heldToken !== undefined
+						? heldToken === token
+						: heldPid !== null && Number(heldPid[1]) === pid);
 			} catch {
 				// Pid file unreadable/missing: still ours to remove only when
 				// the renamed dir is our inode and it is pid-less.
@@ -745,8 +842,7 @@ function markPruned(pointer: GenerationPointer): void {
 /** Deletes bundle files for entries already marked pruned in the committed pointer. */
 function pruneFiles(pointer: GenerationPointer, dir: string): void {
 	for (const entry of pointer.generations) {
-		if (entry.pruned === true)
-			rmSync(join(generationsDir(dir), entry.bundleFile), { force: true });
+		if (entry.pruned === true) rmSync(join(generationsDir(dir), entry.bundleFile), { force: true });
 	}
 }
 
@@ -756,10 +852,7 @@ function recordGeneration(
 	manifest: GenerationManifest,
 	bundlePath: string,
 ): GenerationPointer {
-	if (
-		pointer !== null &&
-		pointer.generations.some((e) => e.generation >= manifest.generation)
-	)
+	if (pointer !== null && pointer.generations.some((e) => e.generation >= manifest.generation))
 		throw new GenerationError(
 			`refusing to record generation ${manifest.generation} over existing generations in ${resolve(dir)}; generations must increase monotonically`,
 		);
@@ -939,8 +1032,7 @@ export async function applyGeneration(
 			throw new GenerationError(
 				`current generation ${pointer.currentGeneration} bundle is missing or pruned`,
 			);
-		if (current.headSha !== opts.baseSha)
-			throw new WrongBaseError(opts.baseSha, current.headSha);
+		if (current.headSha !== opts.baseSha) throw new WrongBaseError(opts.baseSha, current.headSha);
 		assertCheckoutAtHead(root, opts.headSha);
 
 		const changedSet = opts.changedSet ?? deriveChangedSet(root, opts.baseSha, opts.headSha);
@@ -964,7 +1056,10 @@ export async function applyGeneration(
 		// Work on a scratch copy of the current bundle from here on: the live
 		// bundle is never opened read-write, and a legacy (pre-migration) bundle
 		// is migrated on the copy, never destructively on the original.
-		const scratchPath = join(generationsDir(dir), `gen-${generation}.scratch-${pid}-${randomUUID()}.db`);
+		const scratchPath = join(
+			generationsDir(dir),
+			`gen-${generation}.scratch-${pid}-${randomUUID()}.db`,
+		);
 		for (const suffix of ["", "-wal", "-shm", "-journal"])
 			rmSync(`${scratchPath}${suffix}`, { force: true });
 		// Consistent snapshot via sqlite itself: VACUUM INTO reads a coherent
@@ -1021,7 +1116,16 @@ export async function applyGeneration(
 				`gen-${generation}.escalated-scratch-${pid}-${randomUUID()}.db`,
 			);
 			const cleanEscalated = (): void => {
-				for (const suffix of ["", "-wal", "-shm", "-journal", ".old", "-wal.old", "-shm.old", "-journal.old"])
+				for (const suffix of [
+					"",
+					"-wal",
+					"-shm",
+					"-journal",
+					".old",
+					"-wal.old",
+					"-shm.old",
+					"-journal.old",
+				])
 					rmSync(`${escalatedScratchPath}${suffix}`, { force: true });
 				rmSync(`${escalatedScratchPath}.state.json`, { force: true });
 				rmSync(`${escalatedScratchPath}.lock`, { force: true });
@@ -1059,14 +1163,20 @@ export async function applyGeneration(
 					builderVersion,
 					generatedAt: now().toISOString(),
 				});
-				stampDb.query("UPDATE kb_files SET head_sha = ? WHERE head_sha != ?").run(opts.headSha, opts.headSha);
+				stampDb
+					.query("UPDATE kb_files SET head_sha = ? WHERE head_sha != ?")
+					.run(opts.headSha, opts.headSha);
 				setMeta(stampDb, "buildSha", opts.headSha);
 				setMeta(stampDb, "builtAt", now().toISOString());
 				setMeta(stampDb, "chunkCount", String(fullResult.chunkCount));
 				setMeta(stampDb, "docCount", String(fullResult.docCount));
 				walCheckpointTruncate(stampDb);
 			} catch (error) {
-				try { stampDb?.close(); } catch { /* discarded below */ }
+				try {
+					stampDb?.close();
+				} catch {
+					/* discarded below */
+				}
 				cleanEscalated();
 				throw error;
 			}

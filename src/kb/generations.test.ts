@@ -639,9 +639,7 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		const { root, head: base } = makeRepo({ "src/with\ttab.ts": APP_V1, "src/util.ts": UTIL_V1 });
 		writeFiles(root, { "src/with\ttab.ts": APP_V2 });
 		const head = commitAll(root, "change tab file");
-		expect(deriveChangedSet(root, base, head)).toEqual([
-			{ path: "src/with\ttab.ts", status: "M" },
-		]);
+		expect(deriveChangedSet(root, base, head)).toEqual([{ path: "src/with\ttab.ts", status: "M" }]);
 	});
 
 	test("corrupt pointer (duplicate generation, mismatched current head) reads as null", async () => {

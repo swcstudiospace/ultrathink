@@ -32,6 +32,7 @@ import {
 	renameSync,
 	rmSync,
 	statSync,
+	type Stats,
 	writeFileSync,
 	writeSync,
 } from "node:fs";
@@ -507,9 +508,8 @@ export function walkRepoSource(
 				} catch {
 					continue;
 				}
-				if (!(targetReal === rootReal || targetReal.startsWith(`${rootReal}${sep}`)))
-					continue;
-				let st;
+				if (!(targetReal === rootReal || targetReal.startsWith(`${rootReal}${sep}`))) continue;
+				let st: Stats;
 				try {
 					st = statSync(full);
 				} catch {
@@ -532,7 +532,9 @@ export function walkRepoSource(
 					const dot = targetName.lastIndexOf(".");
 					if (dot >= 0 && BINARY_EXTS.has(targetName.slice(dot).toLowerCase())) continue;
 					if (st.size > maxFileBytes) continue;
-					const parentRel = relative(rootReal, realDir).split(sep).filter((s) => s !== "");
+					const parentRel = relative(rootReal, realDir)
+						.split(sep)
+						.filter((s) => s !== "");
 					out.push({ path: [...parentRel, entry.name].join("/"), bytes: st.size });
 				}
 				continue;
@@ -658,9 +660,11 @@ export function migrateIndexDb(db: Database): void {
 	const row = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
 	const version = row?.user_version ?? 0;
 	const kbFilesExisted =
-		db.query<{ n: number }, []>(
-			"SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'kb_files'",
-		).get()?.n ?? 0;
+		db
+			.query<{ n: number }, []>(
+				"SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'kb_files'",
+			)
+			.get()?.n ?? 0;
 	if (version >= KB_SCHEMA_VERSION) {
 		// Version stamp alone must not skip DDL: a DB stamped 1 without
 		// kb_files (partial/manual/external bump) would otherwise throw
@@ -992,12 +996,18 @@ function resolveBuildSha(repoRoot: string, override?: string): string {
 			"git",
 			[
 				"--no-pager",
-				"-c", "core.fsmonitor=",
-				"-c", "core.pager=cat",
-				"-c", "core.hooksPath=/dev/null",
-				"-c", "protocol.allow=never",
-				"-c", `safe.directory=${resolve(repoRoot)}`,
-				"rev-parse", "HEAD",
+				"-c",
+				"core.fsmonitor=",
+				"-c",
+				"core.pager=cat",
+				"-c",
+				"core.hooksPath=/dev/null",
+				"-c",
+				"protocol.allow=never",
+				"-c",
+				`safe.directory=${resolve(repoRoot)}`,
+				"rev-parse",
+				"HEAD",
 			],
 			{
 				cwd: repoRoot,

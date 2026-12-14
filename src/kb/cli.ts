@@ -153,8 +153,7 @@ function parseArgs(argv: string[]): ParseOutcome {
 			const token = rest[i] as string;
 			if (token.startsWith("--")) {
 				if (token in VALUE_FLAGS) {
-					if (i + 1 >= rest.length)
-						return { ok: false, error: `${token} needs a value` };
+					if (i + 1 >= rest.length) return { ok: false, error: `${token} needs a value` };
 					i += 1;
 				}
 				continue;
