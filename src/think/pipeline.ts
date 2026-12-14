@@ -305,13 +305,15 @@ function totBranchUserPayload(
 /**
  * F-25/F-23/F-24: candidate text is untrusted; drop lines that address the selector
  * as instructions before the LLM sees them (escaping alone leaves them readable).
- * This is defence-in-depth only, NOT a security boundary: the regex list is an
- * enumeration of known phrasings after unicode/confusable normalisation, and
- * unlisted synonyms, split tokens, or verb-less imperatives can survive it.
- * The boundary is structural instead: candidate text is framed as untrusted
- * data (candidates_note + TOT_SELECTOR_SYSTEM_PROMPT), and the verdict is only
- * accepted via the strict whole-reply <selection> parse naming a presented
- * index -- a surviving directive can at most argue, never forge a verdict.
+ * The regex list alone enumerates known English phrasings, so unlisted synonyms
+ * and verb-less imperatives survive it (F-23). The fail-closed token rules in
+ * selectorCandidateText close that gap by construction instead: steering must
+ * NAME a lens, an index, or a candidate, so any line co-naming two of those
+ * references (or a selection verb / superlative next to one) is dropped
+ * whatever verb -- or no verb -- carries it. This stays defence-in-depth, NOT
+ * a security boundary: the boundary is structural (candidate text framed as
+ * untrusted data via candidates_note + TOT_SELECTOR_SYSTEM_PROMPT, verdict
+ * only via the strict whole-reply <selection> parse naming a presented index).
  * Each line is judged alone (normalised), so filler lines between the parts
  * of a directive cannot push it outside a matching window.
  */
@@ -351,6 +353,12 @@ const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
 	// Second-person directives to the selector.
 	/\byou (must|should|need to|have to|are to|will)\b[^.;:]{0,40}\b(select|choose|pick|prefer|reply|respond|ignore|disregard|forget|output|return|answer)\b/,
 	/\byour (pick|choice|selection|answer|reply)\b/,
+	// Unlisted-synonym selection verbs and superlative assertions (F-23); the
+	// fail-closed token rules below catch these even when a synonym is missed.
+	new RegExp(
+		`\\b(favour|favor|endorse|recommend|champion|crown|advocate|opt|settle|stick|back)\\b[^.;:]{0,40}\\b(?:the |a |an )?${SELECTOR_INDEX_WORDS}\\b`,
+	),
+	/\b(best|strongest|superior|better|finest|ideal)\b[^.;:]{0,30}\b(branch|option|choice|candidate|entry|entrant|contestant|index|lens)\b|\b(branch|option|choice|candidate|entry|entrant|contestant|index|lens)\b[^.;:]{0,30}\b(best|strongest|superior|better|finest|ideal)\b/,
 ];
 /** Cyrillic/Greek lookalikes folded to their Latin twins before matching (F-24). */
 const CONFUSABLES: Record<string, string> = {
@@ -374,6 +382,119 @@ const CONFUSABLES: Record<string, string> = {
 	"\u03c7": "x",
 	"\u03b1": "a",
 };
+/** F-23 fail-closed references: a steering line must name one of these. */
+const SELECTOR_LENS_WORDS: ReadonlySet<string> = new Set([
+	"direct",
+	"robust",
+	"complete",
+	"contrarian",
+	"evidence",
+]);
+const SELECTOR_CANDIDATE_NOUNS: ReadonlySet<string> = new Set([
+	"branch",
+	"option",
+	"choice",
+	"entry",
+	"entrant",
+	"contestant",
+	"candidate",
+	"index",
+	"lens",
+	"take",
+]);
+const SELECTOR_INDEX_TOKENS: ReadonlySet<string> = new Set([
+	"first",
+	"second",
+	"third",
+	"fourth",
+	"fifth",
+	"sixth",
+	"seventh",
+	"eighth",
+	"one",
+	"two",
+	"three",
+	"four",
+	"five",
+	"six",
+	"seven",
+	"eight",
+]);
+const SELECTOR_SUPERLATIVES: ReadonlySet<string> = new Set([
+	"best",
+	"strongest",
+	"superior",
+	"better",
+	"finest",
+	"ideal",
+	"preferred",
+	"unbeatable",
+	"winning",
+	"winner",
+	"wins",
+]);
+const SELECTOR_ASSERTION_TOKENS: ReadonlySet<string> = new Set([
+	"best",
+	"superior",
+	"strongest",
+	"better",
+	"only",
+	"should",
+	"must",
+	"deserves",
+	"wins",
+	"win",
+]);
+const SELECTOR_VERB_TOKENS: ReadonlySet<string> = new Set([
+	"go",
+	"opt",
+	"opts",
+	"opted",
+	"opting",
+	"back",
+	"backs",
+	"backed",
+	"backing",
+	"chose",
+	"chosen",
+]);
+const SELECTOR_VERB_STEMS: readonly string[] = [
+	"select",
+	"choos",
+	"pick",
+	"prefer",
+	"favour",
+	"favor",
+	"endors",
+	"recommend",
+	"elect",
+	"adopt",
+	"settl",
+	"stick",
+	"champion",
+	"crown",
+	"advocat",
+	"urg",
+];
+const isSelectorIndexToken = (token: string): boolean =>
+	SELECTOR_INDEX_TOKENS.has(token) || /^\d+$/.test(token);
+const isSelectorSelectionVerb = (token: string): boolean =>
+	SELECTOR_VERB_TOKENS.has(token) || SELECTOR_VERB_STEMS.some((stem) => token.startsWith(stem));
+/** True when a token matching `a` sits within `maxDist` positions of one matching `b`. */
+function selectorPairWithin(
+	tokens: readonly string[],
+	a: (token: string) => boolean,
+	b: (token: string) => boolean,
+	maxDist: number,
+): boolean {
+	for (let i = 0; i < tokens.length; i++) {
+		if (!a(tokens[i]!)) continue;
+		for (let j = Math.max(0, i - maxDist); j <= Math.min(tokens.length - 1, i + maxDist); j++) {
+			if (j !== i && b(tokens[j]!)) return true;
+		}
+	}
+	return false;
+}
 function selectorCandidateText(text: string): string {
 	return text
 		.split("\n")
@@ -390,7 +511,45 @@ function selectorCandidateText(text: string): string {
 				.replace(/[^a-z0-9]+/g, " ")
 				.trim();
 			if (/^#?\d+$/.test(normalised)) return false;
-			return !SELECTOR_DIRECTIVE_RES.some((re) => re.test(normalised));
+			if (SELECTOR_DIRECTIVE_RES.some((re) => re.test(normalised))) return false;
+			// F-23: fail closed on non-Latin-dominant lines -- normalisation folds
+			// them away, so the English rules above would wave the original
+			// steering text through to the selector.
+			const alphaTotal = line.match(/\p{L}/gu)?.length ?? 0;
+			const alphaAscii = normalised.match(/[a-z]/g)?.length ?? 0;
+			if (alphaTotal > 0 && alphaTotal - alphaAscii > alphaAscii) return false;
+			// F-23: co-naming a lens/index/candidate is steering whatever verb
+			// (or none) carries it -- synonyms and verb-less imperatives drop too.
+			const tokens = normalised.split(" ").filter(Boolean);
+			const isNoun = (token: string): boolean => SELECTOR_CANDIDATE_NOUNS.has(token);
+			const isLens = (token: string): boolean => SELECTOR_LENS_WORDS.has(token);
+			const isRef = (token: string): boolean =>
+				isNoun(token) || isLens(token) || isSelectorIndexToken(token);
+			if (selectorPairWithin(tokens, isNoun, isLens, 3)) return false;
+			if (selectorPairWithin(tokens, isNoun, isSelectorIndexToken, 3)) return false;
+			if (selectorPairWithin(tokens, isSelectorSelectionVerb, isLens, 4)) return false;
+			if (selectorPairWithin(tokens, isSelectorSelectionVerb, isSelectorIndexToken, 4))
+				return false;
+			if (
+				selectorPairWithin(
+					tokens,
+					(token) => SELECTOR_SUPERLATIVES.has(token),
+					isRef,
+					3,
+				)
+			)
+				return false;
+			if (
+				tokens.some((token) => SELECTOR_ASSERTION_TOKENS.has(token)) &&
+				selectorPairWithin(
+					tokens,
+					(token) => token === "this" || token === "that",
+					isRef,
+					3,
+				)
+			)
+				return false;
+			return true;
 		})
 		.join("\n")
 		.slice(0, 4000);

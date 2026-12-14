@@ -1,22 +1,20 @@
 {
-  "briefHash": "e0569aef5de513fa097f076e55a630c5c0654fb437ba2b00714fa3f1570924b0",
+  "briefHash": "90216676fc210fc53ee5c1f9e44ed909b40c3f3c9cb9a466f0ab22a63d5e791e",
   "verdict": {
-    "briefHash": "e0569aef5de513fa097f076e55a630c5c0654fb437ba2b00714fa3f1570924b0",
+    "briefHash": "90216676fc210fc53ee5c1f9e44ed909b40c3f3c9cb9a466f0ab22a63d5e791e",
     "repo": "swcstudiospace/ultrathink",
     "pr": 505,
-    "headSha": "9d1a72b1d0cd1a80ceb2a7e56bca8bc11a14b786",
+    "headSha": "50ff4786ecef1549b9237c111794a7fd3d8ff815",
     "round": 1,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 1,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
@@ -27,16 +25,37 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "9d1a72b1d0cd1a80ceb2a7e56bca8bc11a14b786",
+        "headSha": "50ff4786ecef1549b9237c111794a7fd3d8ff815",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/think/pipeline.ts"
         },
-        "title": "Selector candidate sanitization is bypassable by steering phrasing outside its enumerated regex forms (e.g. '<lens> entry should be taken' or 'entry B should be taken'), leaving an explicit selection ",
-        "body": "Selector candidate sanitization is bypassable by steering phrasing outside its enumerated regex forms (e.g. '<lens> entry should be taken' or 'entry B should be taken'), leaving an explicit selection directive readable to the selector LLM inside <candidate> text.\n\nChain: 1. Attacker-controlled prompt or repository content read during branch generation causes one branch, identifiable by its lens/index, to emit a rationale/conclusion containing a directive in a form SELECTOR_DIRECTIVE_RES does not match (no listed selector noun, override verb, digit/ordinal index form, picked/selected/chosen wording, or reply verb). 2. selectorCandidateText keeps the line and escapeXml only makes it inert markup, not unreadable, so the selector LLM sees the steering text in its <candidates> payload. 3. Despite the system-prompt note to ignore such text, the selector can be steered to pick the attacker branch over safer branches. 4. That branch's conclusion becomes the node's selected conclusion, is fed to successors as predecessor context, and propagates into the final synthesized plan delivered for execution, giving attacker-preferred instructions selected-branch legitimacy.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: the diff shows defense consisting only of the enumerated SELECTOR_DIRECTIVE_RES line filter in selectorCandidateText plus TOT_SELECTOR_SYSTEM_PROMPT wording telling the selector LLM to ignore steering; there is no deterministic binding of the verdict to the stated criteria\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Selector steering survives selectorCandidateText and is laundered into a legitimate per-node verdict that propagates as predecessor context into the delivered plan. The filter is an enumerated English",
+        "body": "Selector steering survives selectorCandidateText and is laundered into a legitimate per-node verdict that propagates as predecessor context into the delivered plan. The filter is an enumerated English regex list applied per normalized line, so a directive in another language or an unlisted synonym/verb-less form (for example a French 'choisissez la deuxieme branche' line, or 'feature this lane in your answer') reaches the selector LLM verbatim inside the escaped candidate text. The selector system prompt merely tells the LLM to ignore steering, and both verdict parsers (pipeline parseSelectionReply and grokbot validateBranchSelection) check only that the reply names a presented index in the strict selection format, never that the choice was made on the stated criteria, so a steered pick validates, is journaled, and is recorded as a per-node totEvidence verdict with a criterion-naming reason.\n\nChain: 1. Attacker-controlled prompt or repository content read during branch generation causes one branch, identifiable by its lens/index, to place a selector directive in its rationale/conclusion in a form SELECTOR_DIRECTIVE_RES does not match (non-English wording, unlisted synonyms, or a verb-less demonstrative such as 'feature this lane'). 2. selectorCandidateText keeps the line and escapeXml only makes it inert markup, so the selector LLM reads the steering text in its candidates payload. 3. Steered by unseen-by-the-filter text, the selector picks the attacker branch; the strict whole-reply parse and grokbot membership validation accept the verdict because it names a presented index, stamping it as a legitimate per-node selection in totEvidence. 4. That branch becomes the node conclusion, is fed to successors as predecessor context, and lands in the final synthesized plan delivered for execution, giving attacker-preferred instructions selected-branch legitimacy no single bypass finding shows.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: pipeline.ts itself comments that the regex list is defence-in-depth only, not a security boundary, and that unlisted synonyms, split tokens, or verb-less imperatives can survive it, while src/host/grokbot.ts validateBranchSelection independently accepts any reply naming a presented index with no binding to the judging criteria\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "50ff4786ecef1549b9237c111794a7fd3d8ff815",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/think/pipeline.ts"
+        },
+        "title": "Sanitization protects only the copy shown to the selector; the winning branch's original unsanitized conclusion is what is stored and delivered. selectorUserPayload wraps selectorCandidateText around ",
+        "body": "Sanitization protects only the copy shown to the selector; the winning branch's original unsanitized conclusion is what is stored and delivered. selectorUserPayload wraps selectorCandidateText around thinking/conclusion for the selector view, but treeFillFrom spreads the selected branch's raw fill and applyFill stores that raw conclusion as node.conclusion, which successor branch payloads carry as predecessor context and the final graph XML carries into the synthesized plan an executor agent follows. Executor-directed instructions in a winning conclusion therefore never pass the directive filter at all, and steering the selector is not even required if the attacker branch wins on its merits.\n\nChain: 1. Attacker-controlled content steers one branch LLM to embed executor-directed instructions (for example a step telling the implementing agent to run an attacker command or skip a safety check) in its conclusion, phrased as ordinary plan steps so no selector-addressed directive pattern is needed. 2. selectorCandidateText sanitizes only the selector-facing copy; the stored BranchFill.conclusion remains raw. 3. The branch is selected legitimately or via steering and applyFill promotes its raw conclusion to node.conclusion with full per-node totEvidence. 4. Successor nodes read it as predecessor context and the final synthesized plan delivered for execution contains the embedded instruction with plan legitimacy, reaching a code-executing agent.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: selectorUserPayload in src/think/pipeline.ts applies selectorCandidateText only when building the selector payload, while treeFillFrom and applyFill in the same file store selected.fill.conclusion verbatim as node.conclusion with no equivalent filtering on the delivered path\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -64,7 +83,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -74,12 +93,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 1 match(es) on added lines (25 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 1 match(es) on added lines (26 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -183,36 +202,36 @@
         }
       ]
     },
-    "synthesisAt": 1797275421996,
-    "signature": "e570d272b12e0835a853c370a5bde8c9a710673467c2b4dbf9878179ac7623b7"
+    "synthesisAt": 1797277569915,
+    "signature": "d036d91467a5009f3238edceb2bb2c31e18b0f411232e54902efbbb6a6833c58"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 1,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 3,
-    "openNits": 1,
-    "minorDeduction": 1.5,
+    "openMajors": 1,
+    "openMinors": 0,
+    "openNits": 0,
+    "minorDeduction": 0,
     "caps": [],
-    "missingStages": [],
-    "stagesComplete": true
+    "missingStages": [
+      "ai-security"
+    ],
+    "stagesComplete": false
   },
   "incumbentStageRuns": [
     {
@@ -227,28 +246,22 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 1 match(es) on added lines (25 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 1 match(es) on added lines (26 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
-      "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "status": "failed",
+      "detail": "the AI security pass did not return JSON"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/think/pipeline.ts|security|Selector candidate sanitization is bypassable by steering phrasing outside its enumerated regex forms (e.g. '<lens> entr"
+      "src/think/pipeline.ts|security|Sanitization protects only the copy shown to the selector; the winning branch's original unsanitized conclusion is what ",
+      "src/think/pipeline.ts|security|Selector steering survives selectorCandidateText and is laundered into a legitimate per-node verdict that propagates as "
     ],
     "incumbentOnly": [
-      ".muse-review-artifacts/shadow-1.json|correctness|Deleting .muse-review-artifacts/shadow-1.json removes a tracked review artifact for PR 510 from the tree; if artifact hi",
-      "src/host/grokbot.ts|simplification|Dead helper presentedCandidateCount plus 'void presentedCandidateCount;' adds unused code in the grokbot validator; remo",
-      "src/think/double-uplift.test.ts|test-quality|F-25 test expectation contradicts the implementation: promptAccounting sums safeNum(branchAttempts) first, so node1 with",
-      "src/think/double-uplift.ts|correctness|promptAccounting depthOf memoises depths computed under a cycle-truncated seen set (returns 0 on revisit and caches it),",
-      "src/think/pipeline.ts|correctness|Attempt accounting is incremented on ThoughtNode before the provider call (attemptBranch/attemptSelection) and only roll",
-      "src/think/pipeline.ts|correctness|fillWave's wave selection phase is dead code: survivors/survivorsFailed are never populated (workers run fillNode which ",
-      "src/think/pipeline.ts|security|selectorCandidateText in src/think/pipeline.ts judges each line alone against English lexical regexes, so a directive sp",
-      "src/think/pipeline.ts|security|selectorCandidateText strips only enumerated English phrases after normalising to [a-z0-9 ]. Directives using unlisted f"
+      "src/think/pipeline.ts|security|selectorCandidateText normalises to [a-z0-9 ] and drops only enumerated English regex forms, so steering phrasing outsid"
     ]
   },
   "perLens": [
@@ -275,7 +288,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -289,7 +302,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-505-9d1a72b1d0cd",
+    "runId": "ci-swcstudiospace/ultrathink-505-50ff4786ecef",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
