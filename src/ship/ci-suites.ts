@@ -898,6 +898,10 @@ export async function createCiSuitesSession(
 				if (loopArtefact) {
 					writeArtifact(`trex-loop-${input.round}.json`, redactArtefact(loopArtefact, secrets));
 					trex = { ...trexBeforeLoop, loopOutcome: loopArtefact.outcome };
+				} else if (timedOut) {
+					// F-28: never silently abandon -- record the timeout; the
+					// loop's signal checks stop its mutating phases promptly.
+					trex = { ...trexBeforeLoop, loopOutcome: "timeout: aborted, late loop result discarded" };
 				}
 			} catch (error) {
 				trex = { ...trexBeforeLoop, loopOutcome: `failed: ${shortDetail(error, secrets)}` };

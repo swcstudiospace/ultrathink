@@ -115,7 +115,9 @@ describe("trex sandbox bubblewrap containment", () => {
 				bunDir: "/home/someuser/.bun/bin",
 				writablePaths: ["a/new.txt"],
 			});
-			expect(shallow.join(" ")).toContain(`--bind ${join(cwd, "a")} /work/a`);
+			// F-29: a missing artifact file binds no ancestor subtree.
+			expect(shallow.join(" ")).not.toContain(`--bind ${join(cwd, "a")} /work/a`);
+			expect(shallow.join(" ")).not.toContain("--bind ");
 			expect(shallow.join(" ")).not.toContain("--dir /home/someuser");
 		} finally {
 			rmSync(cwd, { recursive: true, force: true });

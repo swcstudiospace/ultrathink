@@ -45,6 +45,7 @@ import {
 	realpathSync,
 	rmSync,
 	statSync,
+	writeFileSync,
 	type Dirent,
 } from "node:fs";
 import { constants, homedir, tmpdir } from "node:os";
@@ -75,6 +76,8 @@ export interface SandboxedRunResult {
 	stdout: string;
 	stderr: string;
 	timedOut: boolean;
+	/** True when the caller's AbortSignal killed the child (distinct from a wall-clock timeout: classified aborted, never a fixer-round timeout error). */
+	aborted?: boolean;
 	/** True when the memory budget killed the child. */
 	memoryExceeded: boolean;
 	/** True when output exceeded the per-stream cap (excess discarded, run killed). */
@@ -192,17 +195,12 @@ function containedWritableRealpath(cwd: string, rel: string): string | null {
 	try {
 		const cwdReal = realpathSync(cwd);
 		const prefix = cwdReal.endsWith(sep) ? cwdReal : `${cwdReal}${sep}`;
-		if (missingFrom >= 0) {
-			// F-31: only the artifact's immediate parent may be bound writable
-			// (the runner pre-creates parents). Binding a higher ancestor
-			// would make that whole subtree writable, and binding cwd itself
-			// would make the whole checkout writable at /work.
-			if (missingFrom === 0 || missingFrom !== segments.length - 1) return null;
-			const ancestor = join(cwd, ...segments.slice(0, missingFrom));
-			const real = realpathSync(ancestor);
-			if (real !== cwdReal && !real.startsWith(prefix)) return null;
-			return real;
-		}
+		// F-29: a missing artifact binds NOTHING here -- never an existing
+		// ancestor (that makes the ancestor's whole subtree writable and
+		// enables transient overwrite-and-restore of siblings). The runner
+		// pre-creates the exact artifact path (parents + empty file/dir)
+		// before spawn, after which this returns that exact path only.
+		if (missingFrom >= 0) return null;
 		const real = realpathSync(join(cwd, rel));
 		if (real === cwdReal) return null;
 		if (!real.startsWith(prefix)) return null;
@@ -368,15 +366,15 @@ export function buildTrexSandboxArgs(
 		"/work",
 	];
 	// Only explicitly listed, already-existing required-artifact paths
-	// are writable, re-bound over the read-only /work tree (F-32/F-29).
+	// themselves are writable, re-bound over the read-only /work tree
+	// (F-32/F-29): an exact file (or exact directory artifact) only, never
+	// a parent/ancestor, so siblings stay read-only.
 	const boundWritable = new Set<string>();
+	const boundWritableRel: string[] = [];
 	for (const rel of opts.writablePaths ?? []) {
 		if (!rel || rel.includes("..") || rel.startsWith("/")) continue;
 		// F-28: refuse symlink components / paths escaping cwd; a bind of
 		// the symlink target would persist sandbox writes on the host.
-		// F-29: a not-yet-existing artifact binds its nearest existing
-		// ancestor dir writable so the run can create it (and parents the
-		// runner pre-creates) under the read-only /work tree.
 		const contained = containedWritableRealpath(opts.cwd, rel);
 		if (!contained) continue;
 		const segments = rel.split("/").filter((s) => s.length > 0 && s !== ".");
@@ -389,10 +387,11 @@ export function buildTrexSandboxArgs(
 				break;
 			}
 		}
-		if (existing === 0) continue;
-		const inside = `/work/${segments.slice(0, existing).join("/")}`;
+		if (existing !== segments.length) continue;
+		const inside = `/work/${segments.join("/")}`;
 		if (boundWritable.has(inside)) continue;
 		boundWritable.add(inside);
+		boundWritableRel.push(segments.join("/"));
 		args.push("--bind", contained, inside);
 	}
 	// Shadow host secrets/.git inside the writable /work bind (F-17), by
@@ -408,11 +407,17 @@ export function buildTrexSandboxArgs(
 			// shadow, a file/gitfile symlink gets the /dev/null bind.
 			isDir = statSync(join(opts.cwd, rel)).isDirectory();
 		} catch {
-			// Absent on the host: nothing exists at /work/<rel> either (same
-			// bind), so there is nothing to shadow. Emitting a tmpfs mount
-			// would make bubblewrap mkdir inside the read-only /work bind
-			// and fail sandbox setup.
-			return;
+			// Absent on the host under the read-only /work bind: nothing to
+			// shadow. But under a WRITABLE artifact bind the runner can
+			// create this path mid-run, so shadow it anyway (F-38): the
+			// writable mount lets bubblewrap materialise the dest.
+			const underWritable = boundWritableRel.some(
+				(b) => rel === b || rel.startsWith(`${b}/`),
+			);
+			if (!underWritable) return;
+			isDir = [".git", ".ssh", ".aws", ".gnupg", ".kube", ".docker"].includes(
+				rel.split("/").pop() ?? "",
+			);
 		}
 		if (isDir) args.push("--tmpfs", `/work/${rel}`);
 		else args.push("--ro-bind", "/dev/null", `/work/${rel}`);
@@ -471,37 +476,37 @@ const SOURCE_EXTENSIONS = new Set([
  * F-30: legitimate source modules (token.ts, secret.ts, credentials.ts,
  * a secrets/ module dir) are NOT sensitive: source extensions are exempt
  * and bare-word matching applies only to non-directory, non-source files. */
-function isSensitiveName(name: string, isDir = false): boolean {
+export function isSensitiveName(name: string, isDir = false): boolean {
 	const lower = name.toLowerCase();
-	// *.env (prod.env), .envrc, secrets//credentials/ dirs and credential-shaped files.
+	// Hard credential shapes first (any extension): env files, key material,
+	// exact credential files, SSH private-key files.
 	if (
 		lower.endsWith(".envrc") ||
 		lower.endsWith(".env") ||
 		lower.startsWith(".env.") ||
-		/(^|[-_.])(credentials?|secrets?|tokens?|passwords?|passwd|api[-_]?keys?|service[-_]?accounts?)([-_.]|$)/i.test(
-			name,
-		)
-	)
-		return true;
-	if (/\.(pem|key|p12|pfx|keystore)$/i.test(name)) return true;
-	// F-37: exact-name/prefix credential checks run BEFORE the source-extension
-	// exemption (id_rsa.py, mycredentials.py, credentials.json must shadow
-	// regardless of extension), and secret-ish directories shadow on a
-	// substring match (prod-secrets/, vault-config/, mysecrets/) rather than
-	// only regex-boundary names.
-	if (
+		/\.(pem|key|p12|pfx|keystore)$/i.test(name) ||
 		[".npmrc", ".netrc", ".pypirc", "credentials", "credential", ".git-credentials"].includes(
 			lower,
 		) ||
 		lower.startsWith("id_rsa") ||
 		lower.startsWith("id_ed25519") ||
 		lower.startsWith("id_ecdsa") ||
-		lower.startsWith("id_dsa") ||
+		lower.startsWith("id_dsa")
+	)
+		return true;
+	// F-32: source-extension exemption BEFORE credential-word matching, so
+	// token.ts/secret.ts/password.ts/apiKey.ts/CredentialsManager.ts source
+	// modules are readable in-sandbox; data-shaped files (token.json,
+	// credentials.yaml) still shadow via the word checks below.
+	const dot = name.lastIndexOf(".");
+	if (!isDir && dot > 0 && SOURCE_EXTENSIONS.has(name.slice(dot).toLowerCase())) return false;
+	if (
+		/(^|[-_.])(credentials?|secrets?|tokens?|passwords?|passwd|api[-_]?keys?|service[-_]?accounts?)([-_.]|$)/i.test(
+			name,
+		) ||
 		/credentials?/i.test(name)
 	)
 		return true;
-	const dot = name.lastIndexOf(".");
-	if (!isDir && dot > 0 && SOURCE_EXTENSIONS.has(name.slice(dot).toLowerCase())) return false;
 	if (isDir) {
 		return (
 			[".git", ".env", ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config", ".azure"].includes(
@@ -642,19 +647,37 @@ export function createSandboxRunner(
 				};
 			}
 		}
-		// F-29: pre-create contained parent dirs of writable artifacts so
-		// a clean run can create a not-yet-existing artifact (its parent
-		// dir is bound writable in buildTrexSandboxArgs).
+		// F-29: pre-create the EXACT artifact path (contained parents plus
+		// an empty file for dotted basenames, a dir otherwise) so exactly
+		// that path can be bound writable -- never an ancestor subtree.
+		// Refused when any existing component is a symlink.
 		for (const rel of options.writablePaths ?? []) {
 			const segs = rel.split("/").filter((s) => s.length > 0 && s !== ".");
-			if (segs.length < 2 || segs.some((s) => s === "..")) continue;
-			const parentRel = segs.slice(0, -1).join("/");
-			if (containedWritableRealpath(options.cwd, parentRel) !== null) {
+			if (segs.length === 0 || segs.some((s) => s === "..")) continue;
+			let cur = options.cwd;
+			let symlinked = false;
+			for (const seg of segs) {
+				cur = join(cur, seg);
 				try {
-					mkdirSync(join(options.cwd, parentRel), { recursive: true });
+					if (lstatSync(cur).isSymbolicLink()) symlinked = true;
 				} catch {
-					/* bind falls back to nearest existing ancestor */
+					break;
 				}
+			}
+			if (symlinked) continue;
+			try {
+				if (segs.length > 1)
+					mkdirSync(join(options.cwd, ...segs.slice(0, -1)), { recursive: true });
+				const dest = join(options.cwd, ...segs);
+				try {
+					lstatSync(dest);
+				} catch {
+					const base = segs[segs.length - 1] as string;
+					if (base.lastIndexOf(".") > 0) writeFileSync(dest, "");
+					else mkdirSync(dest, { recursive: true });
+				}
+			} catch {
+				/* no bind emitted for an uncreatable artifact */
 			}
 		}
 		// Dedicated empty scratch per run (never the host tmpdir); removed
@@ -716,6 +739,7 @@ export function createSandboxRunner(
 			let stdoutBytes = 0;
 			let stderrBytes = 0;
 			let timedOut = false;
+			let aborted = false;
 			let memoryExceeded = false;
 			let outputExceeded = false;
 			let spawnFailed = false;
@@ -777,6 +801,7 @@ export function createSandboxRunner(
 					stdout: redactSecrets(stdout),
 					stderr: redactSecrets(stderr),
 					timedOut,
+					aborted,
 					memoryExceeded,
 					outputExceeded,
 					spawnFailed,
@@ -811,7 +836,10 @@ export function createSandboxRunner(
 				}
 			}, 250);
 			const onAbort = (): void => {
-				timedOut = true;
+				// F-28: caller abort is NOT a wall-clock timeout -- marking
+				// timedOut would mint a scored timeout error driving a
+				// fixer round. `aborted` terminates classification instead.
+				aborted = true;
 				killGroup();
 			};
 			options.signal?.addEventListener("abort", onAbort, { once: true });

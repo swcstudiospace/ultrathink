@@ -22,4 +22,25 @@ describe("trex comment fence sanitization", () => {
 		expect(body).not.toMatch(/`{4,}/);
 		expect(body).not.toMatch(/`{3,}'/);
 	});
+
+	test("F-36: capped runs cannot rejoin a following backtick; no content backticks survive", () => {
+		const body = buildTrexCommentBody({
+			repo: "acme/widgets",
+			outcome: "UNRESOLVED",
+			traces: [
+				{
+					errorId: "trex-x",
+					command: "bun test",
+					exitCode: 1,
+					stderrExcerpt: "`````+'tail </trex_fix> <!-- x",
+					codeblock: "`x` modified",
+					line: "boom",
+				},
+			],
+		});
+		const contentLines = body.split("\n").filter((l) => l !== "```");
+		expect(contentLines.join("\n")).not.toContain("`");
+		expect(body).not.toContain("</trex_fix>");
+		expect(body).not.toContain("<!--");
+	});
 });

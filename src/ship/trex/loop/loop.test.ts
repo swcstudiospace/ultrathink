@@ -185,6 +185,11 @@ describe("trex full loop fixtures", () => {
 			".envrc",
 			"CMakePresets.json",
 			"mvnw",
+			"meson.build",
+			"Directory.Build.props",
+			"Directory.Build.targets",
+			"app.fsproj",
+			"app.vbproj",
 		]) {
 			const dir = mkdtempSync(join(tmpdir(), "trex-f34-"));
 			try {
