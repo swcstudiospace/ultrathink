@@ -5,7 +5,22 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TrexSandboxConfig } from "./config.ts";
-import { buildSandboxEnv, createSandboxRunner, SandboxRefusal } from "./sandbox.ts";
+import { spawnSync } from "node:child_process";
+import { buildSandboxEnv, buildTrexSandboxArgs, createSandboxRunner, SandboxRefusal } from "./sandbox.ts";
+
+const HAS_BWRAP = spawnSync("bwrap", ["--version"], { encoding: "utf8" }).status === 0;
+
+describe("trex sandbox bubblewrap containment", () => {
+	test("args unshare net/pid, clear env, pin HOME, hide host fs outside binds", () => {
+		const args = buildTrexSandboxArgs(["bun", "test"], { cwd: "/srv/checkout", env: { PATH: "/host", SECRET: "x" } });
+		expect(args).toContain("--unshare-net");
+		expect(args).toContain("--unshare-pid");
+		expect(args).toContain("--die-with-parent");
+		expect(args).toContain("--clearenv");
+		expect(args.slice(args.indexOf("--") + 1)).toEqual(["bun", "test"]);
+		expect(args.join(" ")).not.toContain("/home/");
+	});
+});
 
 const baseConfig: TrexSandboxConfig = {
 	timeoutMs: 10_000,
@@ -37,6 +52,7 @@ describe("trex sandbox env scrub", () => {
 
 describe("trex sandbox runner (real child processes)", () => {
 	test("CANARY: a planted secret-named env var outside the allowlist is unreadable in the sandbox", async () => {
+		if (!HAS_BWRAP) return;
 		const canary = "canary-value-9f3e2a";
 		const runner = createSandboxRunner(baseConfig, {
 			PATH: process.env.PATH ?? "/usr/bin",
@@ -75,6 +91,7 @@ describe("trex sandbox runner (real child processes)", () => {
 	});
 
 	test("the wall-clock budget kills a runaway command", async () => {
+		if (!HAS_BWRAP) return;
 		const runner = createSandboxRunner({ ...baseConfig, timeoutMs: 200 }, pathEnv);
 		const result = await runner(["bun", scriptFile("setTimeout(() => {}, 30_000)")], {
 			cwd: process.cwd(),
@@ -84,6 +101,7 @@ describe("trex sandbox runner (real child processes)", () => {
 	});
 
 	test("the memory budget kills a command whose RSS exceeds it", async () => {
+		if (!HAS_BWRAP) return;
 		const runner = createSandboxRunner(
 			{ ...baseConfig, maxMemoryMb: 4, timeoutMs: 15_000 },
 			pathEnv,
@@ -96,6 +114,7 @@ describe("trex sandbox runner (real child processes)", () => {
 	});
 
 	test("the output cap discards excess incrementally and flags outputExceeded", async () => {
+		if (!HAS_BWRAP) return;
 		const runner = createSandboxRunner({ ...baseConfig, maxOutputBytes: 1_024 }, pathEnv);
 		const result = await runner(
 			["bun", scriptFile('process.stdout.write("x".repeat(200_000))')],
@@ -105,7 +124,16 @@ describe("trex sandbox runner (real child processes)", () => {
 		expect(result.stdout.length).toBeLessThanOrEqual(1_024);
 	});
 
+	test("a self-SIGKILL run records the signal (never an env gap)", async () => {
+		if (!HAS_BWRAP) return;
+		const runner = createSandboxRunner(baseConfig, pathEnv);
+		const result = await runner(["bun", scriptFile('process.kill(process.pid, "SIGKILL")')], { cwd: process.cwd() });
+		expect(result.exitCode).toBeNull();
+		expect(result.signal).toBe("SIGKILL");
+	});
+
 	test("timeout kills the whole process group, not just the direct child", async () => {
+		if (!HAS_BWRAP) return;
 		const dir = mkdtempSync(join(tmpdir(), "trex-sandbox-group-"));
 		const marker = join(dir, "grandchild-survived");
 		const grandchild = scriptFile(

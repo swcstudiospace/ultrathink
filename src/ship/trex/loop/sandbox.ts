@@ -3,18 +3,27 @@
 /**
  * TREX loop sandbox hardening (Wave 3 W3a, SPE-47756).
  *
- * The runtime check executes PR code. In-process enforcement, all of it
- * applied before any child exists:
+ * The runtime check executes PR code, so the child never runs as a
+ * bare host-uid spawn: it runs inside bubblewrap (`--unshare-net/pid/
+ * ipc/uts/user`, cleared env re-populated only from the allowlist,
+ * host filesystem invisible except /usr, the interpreter dir, and the
+ * run cwd bound at /work) - the same containment shape as
+ * `services/review-app/sandbox.ts`. If bubblewrap is unavailable the
+ * runner refuses (SandboxRefusal) rather than falling back to an
+ * unsandboxed host spawn. Enforcement applied before any child exists:
  *  - ENV SCRUB: the child receives ONLY the allowlisted variable names
  *    from the parent environment (config `sandbox.envAllowlist`).
  *  - COMMAND ALLOWLIST: argv[0]'s basename must be on config
  *    `sandbox.commandAllowlist`, and inline-code interpreter flags
- *    (`bun -e`, `python3 -c`, …) are refused. NOTE: an allowlist is NOT
- *    a sandbox boundary by itself - an allowlisted test runner still
- *    executes PR test code; full isolation is the Realm host's job.
- *    What is enforced here is env scrub, command choice, and budgets.
- *  - NO SUBSTRATE / CORE ACCESS: no network client in this module and
- *    no credential in the child's env (scrub above).
+ *    (`bun -e`, `python3 -c`, …) are refused. The allowlist chooses
+ *    the interpreter; bubblewrap above is the isolation boundary.
+ *  - NO SUBSTRATE / CORE ACCESS: no network namespace route and no
+ *    credential in the child's env (scrub above); host paths outside
+ *    the binds (real HOME, checkout ancestors) do not exist inside.
+ *  - PID NAMESPACE + `--die-with-parent`: a double-forked grandchild
+ *    is reparented to the namespace init, not init(1), and dies with
+ *    the namespace when the runner kills the group - the ppid chain
+ *    escaping /proc enumeration (host-side) cannot survive it.
  *  - BUDGETS: wall-clock timeout, memory budget (RSS polling), and a
  *    captured-output cap enforced INCREMENTALLY: chunks beyond the
  *    per-stream cap are discarded (never accumulated), byte accounting
@@ -24,10 +33,14 @@
  */
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname } from "node:path";
 import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
 
 export interface SandboxedRunResult {
 	exitCode: number | null;
+	/** Terminating signal when the child was signal-killed (exitCode null); e.g. a PR self-kill SIGKILL. Never an env gap. */
+	signal?: string | null;
 	stdout: string;
 	stderr: string;
 	timedOut: boolean;
@@ -80,6 +93,69 @@ function readRssKb(pid: number): number | undefined {
 	}
 }
 
+/** Host-side descendants of rootPid via /proc ppid chain. Per-pid errors are
+ * skipped individually (a process exiting mid-scan must not abort enumeration). */
+export function descendantPids(rootPid: number): number[] {
+	const byParent = new Map<number, number[]>();
+	let names: string[] = [];
+	try { names = readdirSync("/proc"); } catch { return []; }
+	for (const name of names) {
+		const m = /^(\d+)$/.exec(name);
+		if (!m) continue;
+		try {
+			const stat = readFileSync(`/proc/${m[1]}/stat`, "utf8");
+			const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+			if (!Number.isFinite(ppid)) continue;
+			byParent.set(ppid, [...(byParent.get(ppid) ?? []), Number(m[1])]);
+		} catch { continue; }
+	}
+	const out: number[] = [];
+	const queue = [...(byParent.get(rootPid) ?? [])];
+	while (queue.length) {
+		const pid = queue.shift() as number;
+		out.push(pid);
+		queue.push(...(byParent.get(pid) ?? []));
+	}
+	return out;
+}
+
+/** Bubblewrap argv containing PR code (mirrors services/review-app/sandbox.ts):
+ * no network, pid/ipc/uts/user namespaces, cleared env, host fs invisible
+ * except /usr, the interpreter dir, the host tmpdir (scratch/scripts), and
+ * the run cwd bound writable at /work so required artifacts can be produced. */
+export function buildTrexSandboxArgs(
+	command: readonly string[],
+	opts: { cwd: string; env: Record<string, string>; bunDir?: string; tmpDirPath?: string },
+): string[] {
+	const bunDir = opts.bunDir ?? dirname(process.execPath);
+	const tmpDirPath = opts.tmpDirPath ?? "/tmp";
+	const args = [
+		"--die-with-parent", "--unshare-net", "--unshare-pid", "--unshare-ipc",
+		"--unshare-uts", "--unshare-user-try", "--disable-userns",
+		"--hostname", "ultrathink-trextend",
+		"--clearenv",
+		"--setenv", "HOME", "/tmp/home",
+		"--setenv", "PATH", `${bunDir}:/usr/bin:/bin`,
+		"--proc", "/proc", "--dev", "/dev",
+		"--tmpfs", "/tmp",
+		"--bind", tmpDirPath, tmpDirPath,
+		"--dir", "/tmp/home",
+		"--ro-bind", "/usr", "/usr",
+		"--symlink", "usr/bin", "/bin",
+		"--symlink", "usr/lib", "/lib",
+		"--symlink", "usr/lib64", "/lib64",
+		"--ro-bind-try", bunDir, bunDir,
+		"--bind", opts.cwd, "/work",
+		"--chdir", "/work",
+	];
+	for (const [name, value] of Object.entries(opts.env)) {
+		if (name === "PATH" || name === "HOME") continue;
+		args.push("--setenv", name, name === "TMPDIR" ? tmpDirPath : value);
+	}
+	args.push("--", ...command);
+	return args;
+}
+
 export function createSandboxRunner(
 	config: TrexSandboxConfig,
 	sourceEnv: NodeJS.ProcessEnv = process.env,
@@ -105,16 +181,15 @@ export function createSandboxRunner(
 			);
 		}
 		const { env, stripped } = buildSandboxEnv(sourceEnv, config.envAllowlist);
-		// Never expose the host home to PR code; pin HOME inside the run cwd.
-		if (env.HOME !== undefined) env.HOME = options.cwd;
+		// HOME/PATH are pinned inside bubblewrap (buildTrexSandboxArgs); the
+		// host home is never bound in, so credential files there don't exist.
 		const cap = config.maxOutputBytes;
-		return await new Promise<SandboxedRunResult>((resolve) => {
-			const child = spawn(command[0] as string, command.slice(1), {
-				cwd: options.cwd,
-				env,
-				stdio: ["ignore", "pipe", "pipe"],
-				detached: true,
-			});
+		return await new Promise<SandboxedRunResult>((resolve, reject) => {
+			const child = spawn(
+				"bwrap",
+				buildTrexSandboxArgs(command, { cwd: options.cwd, env, bunDir: dirname(process.execPath), tmpDirPath: tmpdir() }),
+				{ cwd: options.cwd, env: {}, stdio: ["ignore", "pipe", "pipe"], detached: true },
+			);
 			let stdout = "";
 			let stderr = "";
 			let bytesSeen = 0;
@@ -125,27 +200,19 @@ export function createSandboxRunner(
 			let memoryEnforced = false;
 			let settled = false;
 			let killSent = false;
+			let termSignal: string | null = null;
 			let grace: ReturnType<typeof setTimeout> | undefined;
 			const killGroup = (): void => {
 				if (killSent) return;
 				killSent = true;
+				termSignal = "SIGKILL";
 				// Kill every known descendant (incl. detached grandchildren
 				// in their own process group) by pid, best-effort via /proc.
+				// Inside the pid namespace a double-forked grandchild is
+				// reparented to the ns init and dies with the namespace too.
 				if (child.pid !== undefined) {
-					const byParent = new Map<number, number[]>();
-					try {
-						for (const name of readdirSync("/proc")) {
-							const m = /^(\d+)$/.exec(name);
-							if (!m) continue;
-							const stat = readFileSync(`/proc/${m[1]}/stat`, "utf8");
-							const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
-							byParent.set(ppid, [...(byParent.get(ppid) ?? []), Number(m[1])]);
-						}
-					} catch { /* /proc unavailable */ }
-					const queue = [child.pid];
-					while (queue.length) {
-						const pid = queue.shift() as number;
-						for (const c of byParent.get(pid) ?? []) { queue.push(c); try { process.kill(c, "SIGKILL"); } catch {} }
+					for (const pid of descendantPids(child.pid).reverse()) {
+						try { process.kill(pid, "SIGKILL"); } catch {}
 					}
 					try { process.kill(-child.pid, "SIGKILL"); } catch {}
 				}
@@ -156,7 +223,7 @@ export function createSandboxRunner(
 				// prevents the child `close` event from ever firing.
 				grace = setTimeout(() => finish(null), 250);
 			};
-			const finish = (exitCode: number | null) => {
+			const finish = (exitCode: number | null, signal: string | null = null) => {
 				if (settled) return;
 				settled = true;
 				if (grace !== undefined) clearTimeout(grace);
@@ -164,6 +231,7 @@ export function createSandboxRunner(
 				clearInterval(poll);
 				resolve({
 					exitCode,
+					signal: signal ?? termSignal,
 					stdout,
 					stderr,
 					timedOut,
@@ -182,10 +250,17 @@ export function createSandboxRunner(
 			}, config.timeoutMs);
 			const poll = setInterval(() => {
 				if (child.pid === undefined) return;
-				const rssKb = readRssKb(child.pid);
-				if (rssKb === undefined) return;
+				// Sum RSS over the whole descendant tree: a detached
+				// grandchild must not evade the memory budget.
+				let totalKb = 0;
+				let seen = false;
+				for (const pid of [child.pid, ...descendantPids(child.pid)]) {
+					const rssKb = readRssKb(pid);
+					if (rssKb !== undefined) { seen = true; totalKb += rssKb; }
+				}
+				if (!seen) return;
 				memoryEnforced = true;
-				if (rssKb / 1024 > config.maxMemoryMb) {
+				if (totalKb / 1024 > config.maxMemoryMb) {
 					memoryExceeded = true;
 					killGroup();
 				}
@@ -207,12 +282,21 @@ export function createSandboxRunner(
 			child.stdout?.on("data", (chunk: Buffer) => onData(true, chunk));
 			child.stderr?.on("data", (chunk: Buffer) => onData(false, chunk));
 			child.on("error", (error) => {
+				if ((error as NodeJS.ErrnoException).code === "ENOENT" && !settled) {
+					// bubblewrap missing: fail closed, never fall back to a
+					// bare host-uid spawn of PR code.
+					settled = true;
+					clearTimeout(timer);
+					clearInterval(poll);
+					reject(new SandboxRefusal("bubblewrap unavailable; refusing unsandboxed run (fail-closed)"));
+					return;
+				}
 				spawnFailed = true;
 				if (stderr.length < cap)
 					stderr = (stderr + `${error.name}: ${error.message}`).slice(0, cap);
 				finish(null);
 			});
-			child.on("close", (code) => finish(code));
+			child.on("close", (code, signal) => finish(code, signal));
 		});
 	};
 }

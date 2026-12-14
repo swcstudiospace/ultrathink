@@ -43,7 +43,6 @@ import { join } from "node:path";
 import { resolveRuntimeCheck, type TrexLoopConfig, type TrexRepoCheck } from "./config.ts";
 import {
 	extractErrors,
-	matchesEnvGap,
 	missingArtifactError,
 	trexErrorId,
 	normaliseSignature,
@@ -193,28 +192,14 @@ function classify(
 	const cap = input.config.sandbox.maxOutputBytes;
 	const truncated =
 		result.outputExceeded === true || result.stdout.length >= cap || result.stderr.length >= cap;
-	if (
-		result.spawnFailed ||
-		(result.exitCode === null && !result.timedOut && !result.memoryExceeded && !result.outputExceeded)
-	) {
-		// Spawn-level failure (binary absent, OS refusal): the sandbox
-		// environment cannot run the check at all - an environment gap.
-		// Resource kills (timeout/memory/output) are NOT env gaps.
-		return { kind: "env-gap", result, excerpt };
-	}
-	if (
-		result.exitCode !== null &&
-		result.exitCode !== 0 &&
-		!result.timedOut &&
-		!result.memoryExceeded &&
-		!result.outputExceeded &&
-		!truncated &&
-		matchesEnvGap(output, input.config.envGapPatterns) &&
-		extractErrors(output, check.command).length === 0
-	) {
-		// Absence-of-dependency signal with no extractable test errors.
-		// A non-zero run whose output contains extractable error lines
-		// (e.g. an assertion mentioning an env-gap substring) is scored.
+	if (result.spawnFailed) {
+		// Spawn-level failure (binary absent, OS refusal) is the ONLY
+		// env gap: exitCode===null also covers PR self-kills
+		// (SIGKILL/SIGSEGV/SIGABRT via result.signal) and resource kills
+		// (timeout/memory/output), none of which may be unscored.
+		// Output-text env-gap patterns are deliberately NOT trusted here:
+		// stdout/stderr is PR-controlled, so printing e.g. 'cannot find
+		// module' must never suppress scoring in gate mode.
 		return { kind: "env-gap", result, excerpt };
 	}
 	const checker =
@@ -259,6 +244,14 @@ function classify(
 		errors.push(
 			syntheticError(
 				`error: runtime check output exceeded the ${cap}-byte per-stream cap; output truncated and later error lines may be lost`,
+				check.command,
+			),
+		);
+	}
+	if (result.signal) {
+		errors.push(
+			syntheticError(
+				`error: runtime check terminated by signal ${result.signal} (exitCode null)`,
 				check.command,
 			),
 		);
@@ -353,11 +346,15 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	try {
 		result = await runner(check.command, { cwd: input.cwd });
 	} catch (error) {
+		// Any runner failure finishes with an artefact (never throws):
+		// the caller records loopOutcome + trex-loop JSON from it.
+		const detail = error instanceof Error ? error.message : String(error);
 		if (error instanceof SandboxRefusal) {
-			transition("NOT_RUNNABLE", error.message);
+			transition("NOT_RUNNABLE", detail);
 			return finish("NOT_RUNNABLE", []);
 		}
-		throw error;
+		transition("NOT_RUNNABLE", `runner failed: ${detail}`);
+		return finish("NOT_RUNNABLE", []);
 	}
 	const classified = classify(result, check, input);
 	rounds.push({
@@ -465,11 +462,17 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		try {
 			recheckResult = await runner(check.command, { cwd: input.cwd });
 		} catch (error) {
-			if (error instanceof SandboxRefusal) {
-				transition("NOT_RUNNABLE", error.message);
-				return finish("NOT_RUNNABLE", current.errors);
-			}
-			throw error;
+			// NOT_RUNNABLE artefacts carry no scored findings (see
+			// TrexLoopArtefact.errors), so a refused/failed recheck after
+			// errors were found finishes UNRESOLVED with them retained.
+			const detail = error instanceof Error ? error.message : String(error);
+			transition(
+				"UNRESOLVED",
+				error instanceof SandboxRefusal
+					? `recheck refused: ${detail}; prior errors remain unresolved`
+					: `recheck runner failed: ${detail}; prior errors remain unresolved`,
+			);
+			return finish("UNRESOLVED", current.errors);
 		}
 		const recheck = classify(recheckResult, check, input);
 		rounds.push({
