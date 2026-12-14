@@ -689,7 +689,23 @@ function assertSubmodulesAtHead(repoRoot: string, headSha: string): void {
 		const expected = (meta[2] as string).toLowerCase();
 		const subPath = tab >= 0 ? record.slice(tab + 1) : "";
 		const subAbs = join(resolve(repoRoot), ...subPath.split("/"));
-		if (!existsSync(join(subAbs, ".git"))) continue;
+		if (!existsSync(join(subAbs, ".git"))) {
+			// Uninitialized placeholder (missing/empty dir) has no files to
+			// index and is skipped; a populated worktree without a .git
+			// marker cannot be verified at the recorded commit, so refuse
+			// rather than index unverified files under headSha.
+			let entries: string[] | null = null;
+			try {
+				entries = readdirSync(subAbs);
+			} catch {
+				entries = null;
+			}
+			if (entries !== null && entries.length > 0)
+				throw new GenerationError(
+					`submodule ${subPath} in ${repoRoot} is present but has no .git marker, so it cannot be verified at ${expected} recorded at headSha ${headSha}; initialise/update the submodule before applying`,
+				);
+			continue;
+		}
 		let actual = "";
 		try {
 			actual = execFileSync(
@@ -712,9 +728,9 @@ function assertSubmodulesAtHead(repoRoot: string, headSha: string): void {
 		} catch {
 			actual = "";
 		}
-		// A `.git` marker resolving to a different toplevel (e.g. the parent
-		// repo discovered from an empty placeholder) is not an initialized
-		// submodule checkout: skip it rather than compare against the parent.
+		// A present `.git` marker must resolve to this submodule's own
+		// toplevel: any failure/mismatch is a broken initialized submodule,
+		// not an uninitialized placeholder (handled above), so fail closed.
 		try {
 			const top = execFileSync(
 				"git",
@@ -729,9 +745,17 @@ function assertSubmodulesAtHead(repoRoot: string, headSha: string): void {
 				],
 				{ encoding: "utf8", env: hardenedGitEnv(), maxBuffer: GIT_MAX_BUFFER },
 			).trim();
-			if (realpathSync(top) !== realpathSync(subAbs)) continue;
-		} catch {
-			continue;
+			const topReal = realpathSync(top);
+			const subReal = realpathSync(subAbs);
+			if (topReal !== subReal)
+				throw new GenerationError(
+					`submodule ${subPath} in ${repoRoot} resolves to ${topReal}, not its own worktree ${subReal}, so it cannot be verified at ${expected} recorded at headSha ${headSha}; initialise/update the submodule before applying`,
+				);
+		} catch (error) {
+			if (error instanceof GenerationError) throw error;
+			throw new GenerationError(
+				`submodule ${subPath} in ${repoRoot} is present but cannot be verified (rev-parse --show-toplevel failed), not ${expected} recorded at headSha ${headSha}; initialise/update the submodule before applying`,
+			);
 		}
 		if (actual === "" || !HEX40.test(actual))
 			throw new GenerationError(

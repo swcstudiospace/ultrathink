@@ -539,7 +539,7 @@ export function walkRepoSource(
 				} catch {
 					continue;
 				}
-				if (!(targetReal === rootReal || targetReal.startsWith(`${rootReal}${sep}`))) continue;
+				if (!isContainedPath(rootReal, targetReal)) continue;
 				let st: Stats;
 				try {
 					st = statSync(full);
@@ -737,13 +737,10 @@ export function migrateIndexDb(db: Database): void {
 		}
 		backfillComplete = true;
 	});
-	try {
-		runMigration();
-	} catch {
-		// Transaction rolled back: no partial DDL/backfill persists, and the
-		// version is not bumped, so the migration retries on the next open.
-		return;
-	}
+	// Failures propagate: the transaction has rolled back (no partial
+	// DDL/backfill, version not bumped), and callers (openIndexDb) must
+	// surface the original error instead of proceeding without kb_files.
+	runMigration();
 	// PRAGMA cannot bind a parameter, so this is a literal on purpose (no
 	// interpolation): keep it in step with KB_SCHEMA_VERSION above.
 	if (backfillComplete) db.exec("PRAGMA user_version = 1;");
