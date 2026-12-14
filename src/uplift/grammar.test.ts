@@ -1537,3 +1537,74 @@ describe("review findings F-4/F-5/F-6 (current-head regressions)", () => {
 		).toContain("malformed");
 	});
 });
+
+describe("review findings F-4..F-11 (round-12 regressions)", () => {
+	test("F-5: no_root stays failures[0] past the failure cap; F-6: critical truncation failures survive noisy input", () => {
+		const noRoot = parseSpec("\u0001".repeat(150) + "<SCOPE>s</SCOPE>");
+		expect(noRoot.root).toBeNull();
+		expect(noRoot.failures[0]?.code).toBe("no_root");
+		expect(noRoot.failures.length).toBeLessThanOrEqual(100);
+		const noisyDeep =
+			"<BUILD_PROMPT><ORIGINAL>o</ORIGINAL>" +
+			CORE +
+			"<!-- -- -->".repeat(150) +
+			"<A>".repeat(1500) +
+			"x" +
+			"</A>".repeat(1500) +
+			"</BUILD_PROMPT>";
+		const codes = parseSpec(noisyDeep).failures.map((f) => f.code);
+		expect(codes).toContain("depth_exceeded");
+		expect(codes).toContain("unclosed_root");
+	});
+	test("F-7: PHASE under a foreign-namespace depth-2 section is a duplicate; F-8: no root-STATES leak under WORKFLOW/SCOPE", () => {
+		const foreignPhase = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<ns:SURF xmlns:ns="urn:x"><ns:PHASE>a</ns:PHASE><ns:PHASE>b</ns:PHASE></ns:SURF>`,
+		);
+		expect(validateSpecGrammar(foreignPhase).failures.map((f) => f.code)).toContain(
+			"duplicate_surface",
+		);
+		const workflow = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<STATES><STATE name="A" /></STATES><WORKFLOW><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></WORKFLOW>',
+		);
+		expect(
+			validateSpecGrammar(workflow).failures.filter((f) => f.code === "fsm_dangling_transition")
+				.length,
+		).toBe(2);
+		const scope = canonical(
+			"BUILD_PROMPT",
+			CORE.replace(
+				"<SCOPE>s</SCOPE>",
+				'<SCOPE><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></SCOPE>',
+			) + '<STATES><STATE name="A" /></STATES>',
+		);
+		expect(
+			validateSpecGrammar(scope).failures.filter((f) => f.code === "fsm_dangling_transition")
+				.length,
+		).toBe(2);
+	});
+	test("F-10: canonical producer restamps a stale grammar attribute (either quote); F-11: expanded-name from resolution", () => {
+		for (const stale of ['grammar="old"', "grammar='old'"]) {
+			const rec = toCanonicalSpecRecord(
+				`<BUILD_PROMPT ${stale}>${CORE}</BUILD_PROMPT>`,
+				"orig",
+				"s1",
+				CORR,
+			);
+			expect(rec.xml).toContain(`grammar="${GRAMMAR_EDITION}"`);
+			expect(rec.xml).not.toContain("old");
+			expect(validateSpecGrammar(rec.xml).ok).toBe(true);
+		}
+		const xml = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF xmlns:a="urn:a" xmlns:b="urn:b"><b:STATES><b:STATE name="y" /></b:STATES>' +
+				'<b:TRANSITIONS><b:TRANSITION a:from="x" b:from="y" to="y"><b:GUARD>always</b:GUARD></b:TRANSITION></b:TRANSITIONS></SURF>',
+		);
+		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).not.toContain(
+			"fsm_dangling_transition",
+		);
+	});
+});

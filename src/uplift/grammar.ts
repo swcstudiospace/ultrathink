@@ -105,14 +105,16 @@ function isRepeatableSibling(
 		case "EXIT_ACTION":
 			return parent.name === "STATE";
 		case "PHASE":
+			// F-7: the depth-2 surface branch is an expanded-name relation: the
+			// parent must share the root namespace (a foreign-namespace section
+			// named like a core/surface tag is not a grammar surface), must not
+			// be a core section in that namespace, and must be surface-like.
 			return (
 				parent.name === "PHASES" ||
 				(parent.depth === 2 &&
-					!(
-						CORE_TAGS.has(parent.name) &&
-						parent.parent !== null &&
-						nsOf(parent) === nsOf(parent.parent)
-					) &&
+					parent.parent !== null &&
+					nsOf(parent) === nsOf(parent.parent) &&
+					!CORE_TAGS.has(parent.name) &&
 					isSurfaceLikeTag(parent.name))
 			);
 		case "WAVE":
@@ -452,13 +454,34 @@ function parseAttrs(raw: string): Record<string, string> {
  * instead of reading through the local-alias map alone.
  */
 function localAttrValue(node: SpecNode, local: string): string | undefined {
-	// Unprefixed raw key (or its non-xmlns prefixed alias, see parseAttrs) wins.
-	if (local !== "xmlns" && local in node.attrs) return node.attrs[local];
+	// F-9: mirrors parseAttrs aliasing exactly - the grammar stamp and xmlns
+	// are never reached through a prefixed alias (`foo:grammar`, `ns:xmlns`
+	// junk keys are not ordinary attributes); only the exact unprefixed raw
+	// key qualifies for those names.
+	if (local in node.attrs && !Object.keys(node.attrs).some((k) => k === local && k.includes(":")))
+		return node.attrs[local];
+	if (local === "grammar" || local === "xmlns") return undefined;
+	// F-11: a prefixed candidate resolves by expanded name - prefer the first
+	// whose namespace URI equals the element's own, so `b:from` on a
+	// `b:TRANSITION` wins over an earlier `a:from` in a foreign namespace.
+	// Legacy fallback (F-21): when no candidate shares the element URI, the
+	// first prefixed candidate still resolves, as parseAttrs aliased it.
+	const attrUriOf = (prefix: string): string => {
+		const key = `xmlns:${prefix}`;
+		for (let n: SpecNode | null = node; n; n = n.parent)
+			if (key in n.attrs) return n.attrs[key]!;
+		return prefix === "xml" ? XML_NS_URI : "";
+	};
+	let firstPrefixed: string | undefined;
 	for (const k of Object.keys(node.attrs)) {
 		if (!k.includes(":") || k.startsWith("xmlns:")) continue;
-		if (k.slice(k.lastIndexOf(":") + 1) === local && local !== "xmlns") return node.attrs[k];
+		const kLocal = k.slice(k.lastIndexOf(":") + 1);
+		if (kLocal === "xmlns" || kLocal === "grammar" || kLocal !== local) continue;
+		if (firstPrefixed === undefined) firstPrefixed = node.attrs[k];
+		if (attrUriOf(k.slice(0, k.indexOf(":"))) === (node.namespaceURI ?? ""))
+			return node.attrs[k];
 	}
-	return undefined;
+	return firstPrefixed;
 }
 
 /**
@@ -1221,9 +1244,40 @@ export function parseSpec(xml: string): ParseOutcome {
 				...(stack.length > 0 && stack[stack.length - 1] !== root ? [stack[stack.length - 1]!] : []),
 			]
 		: stack;
+	// F-6: critical truncation diagnostics (depth_exceeded/unclosed) must
+	// survive a full failure list - they replace the last non-critical entry
+	// instead of being silently dropped by the capped push that filled the
+	// list with earlier trivia during the main scan.
+	const criticalSeen = new Set<GrammarFailure>();
+	const pushCritical = (item: GrammarFailure): void => {
+		criticalSeen.add(item);
+		if (failures.length < MAX_GRAMMAR_FAILURES) {
+			failures.push(item);
+			return;
+		}
+		let at = failures.length - 1;
+		while (at > 0 && criticalSeen.has(failures[at]!)) at--;
+		failures[at] = item;
+	};
+	if (
+		truncated &&
+		stack.length > 0 &&
+		!failures.some((f) => f.code === "depth_exceeded")
+	) {
+		const deepest = stack[stack.length - 1]!;
+		pushCritical(
+			failure(
+				"parse",
+				"depth_exceeded",
+				deepest.name,
+				pathOf(deepest),
+				`nesting exceeds the parser safety cap of ${MAX_PARSE_DEPTH}; refusing to descend further`,
+			),
+		);
+	}
 	for (const unclosed of unclosedReport) {
 		if (unclosed === root) {
-			failures.push(
+			pushCritical(
 				failure(
 					"parse",
 					"unclosed_root",
@@ -1233,7 +1287,7 @@ export function parseSpec(xml: string): ParseOutcome {
 				),
 			);
 		} else {
-			failures.push(
+			pushCritical(
 				failure("parse", "malformed", unclosed.name, pathOf(unclosed), "element not closed"),
 			);
 		}
@@ -1243,16 +1297,18 @@ export function parseSpec(xml: string): ParseOutcome {
 		root.qname !== root.name ||
 		!ROOT_TAGS.includes(root.name as (typeof ROOT_TAGS)[number])
 	) {
-		failures.unshift(
-			failure(
-				"parse",
-				"no_root",
-				"",
-				"/",
-				"artefact has no root element; a rendered plan-text fragment is not a canonical spec record",
-			),
+		// F-5: no_root is failures[0] by contract - rebuild explicitly so it
+		// survives even when >MAX earlier parse failures filled the capped list.
+		const noRoot = failure(
+			"parse",
+			"no_root",
+			"",
+			"/",
+			"artefact has no root element; a rendered plan-text fragment is not a canonical spec record",
 		);
-		truncateFailures(failures);
+		const rest = failures.slice(0, MAX_GRAMMAR_FAILURES - 1);
+		failures.length = 0;
+		failures.push(noRoot, ...rest);
 		return { root: null, failures };
 	}
 	if (
@@ -1582,9 +1638,13 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 			let top = t;
 			while (top.parent && top.parent !== root) top = top.parent;
 			if (scopeHasOwn.get(top)?.has(uri)) return scopeDeclared.get(top)?.get(uri) ?? EMPTY_DECLARED;
-			// F-4/F-5: exactly one scope - only a non-surface root wrapper with no
-			// STATES of its own (for this URI) falls back to root-direct STATES.
-			if (!isSurfaceLikeTag(top.name)) return rootDeclaredByUri.get(uri) ?? EMPTY_DECLARED;
+			// F-8: exactly one scope - the root-direct fallback applies ONLY to
+			// a root-level FSM container (TRANSITIONS/STATES), never to a core
+			// section (SCOPE, CONSTRAINTS, ...) or a registered spec-wide
+			// section (WORKFLOW, SECURITY_REVIEW, ...) that merely lacks STATES
+			// of its own; scope must not leak by registration accident.
+			if (top.name === "TRANSITIONS" || top.name === "STATES")
+				return rootDeclaredByUri.get(uri) ?? EMPTY_DECLARED;
 			return EMPTY_DECLARED;
 		};
 		for (const t of transitions) {
@@ -2055,6 +2115,20 @@ export function toCanonicalSpecRecord(
 			`canonical spec record requires a valid root element (one of ${ROOT_TAGS.join(", ")}); got no root element`,
 		);
 	}
+	// F-5: validate the raw root qname BEFORE ensureOriginal mutates the slice,
+	// so a prefixed/non-root element (ns:BUILD_PROMPT, <NOPE>) fails here with
+	// the same root contract parseSpec enforces (unprefixed ROOT_TAGS name).
+	{
+		const preRe =
+			/<([A-Za-z_][\w:.-]*)((?:[ \t\r\n]+[A-Za-z_][\w:.-]*[ \t\r\n]*=[ \t\r\n]*(?:"[^"<]*"|'[^'<]*'))*)[ \t\r\n]*(\/?)>/y;
+		preRe.lastIndex = rootAt;
+		const pre = preRe.exec(withoutDecl);
+		if (!pre || !ROOT_TAGS.includes(pre[1] as (typeof ROOT_TAGS)[number])) {
+			throw new Error(
+				`canonical spec record requires a valid root element (one of ${ROOT_TAGS.join(", ")}); got ${pre ? `<${pre[1]}>` : "no root element"}`,
+			);
+		}
+	}
 	const record0 =
 		withoutDecl.slice(0, rootAt) +
 		ensureOriginal(withoutDecl.slice(rootAt), original, correlationId);
@@ -2086,12 +2160,26 @@ export function toCanonicalSpecRecord(
 			`canonical spec record requires a valid root element (one of ${ROOT_TAGS.join(", ")}); got ${open ? `<${open[1]}>` : "no root element"}`,
 		);
 	}
-	// Strip quoted attribute values first: a " grammar=" inside another
-	// attribute's value must not suppress stamping the real grammar attr.
-	const attrsNoValues = (open[2] ?? "").replace(/"[^"]*"|'[^']*'/g, '""');
-	if (!/[ \t\r\n]grammar[ \t\r\n]*=/.test(attrsNoValues)) {
+	// F-10: restamp a stale grammar attribute instead of failing closed on it.
+	// Parse attributes quote-aware (a " grammar=" inside another value is not
+	// an attribute) and replace the unprefixed grammar value in place,
+	// whatever quote style or edition it carried; append when absent.
+	{
+		const attrsStr = open[2] ?? "";
+		const attrRe = /([A-Za-z_][\w:.-]*)[ \t\r\n]*=[ \t\r\n]*("[^"<]*"|'[^'<]*')/g;
+		const spans: [number, number][] = [];
+		let am: RegExpExecArray | null;
+		while ((am = attrRe.exec(attrsStr)) !== null) {
+			if (am[1] !== "grammar") continue;
+			const vStart = am.index + am[0].indexOf(am[2]!);
+			spans.push([vStart, vStart + am[2]!.length]);
+		}
+		let newAttrs = attrsStr;
+		for (const [s, e] of spans.reverse())
+			newAttrs = newAttrs.slice(0, s) + `"${GRAMMAR_EDITION}"` + newAttrs.slice(e);
+		if (spans.length === 0) newAttrs += ` grammar="${GRAMMAR_EDITION}"`;
 		const selfClose = open[3] === "/";
-		const stamped = `<${open[1]}${open[2] ?? ""} grammar="${GRAMMAR_EDITION}"${selfClose ? "/" : ""}>`;
+		const stamped = `<${open[1]}${newAttrs}${selfClose ? "/" : ""}>`;
 		record = record.slice(0, at) + stamped + record.slice(at + open[0]!.length);
 	}
 	const verify = parseSpec(record);
