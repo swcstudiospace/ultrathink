@@ -723,9 +723,13 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		git(root, "mv", "src/b.ts", "src/c.ts");
 		git(root, "mv", "src/a.ts", "src/b.ts");
 		const head = commitAll(root, "chained rename");
+		// Git rename detection pairs only deleted+added paths, so a chained
+		// rename surfaces as D+M+A; the apply outcome below is identical
+		// (rows follow head content) with no rollback.
 		expect(deriveChangedSet(root, base, head)).toEqual([
-			{ path: "src/b.ts", status: "R", oldPath: "src/a.ts" },
-			{ path: "src/c.ts", status: "R", oldPath: "src/b.ts" },
+			{ path: "src/a.ts", status: "D" },
+			{ path: "src/b.ts", status: "M" },
+			{ path: "src/c.ts", status: "A" },
 		]);
 		await applyGeneration(
 			dir,
