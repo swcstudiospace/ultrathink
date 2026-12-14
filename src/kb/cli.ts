@@ -959,9 +959,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 				const dirFlags =
 					constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_DIRECTORY ?? 0);
 				parentFd = openSync("/", dirFlags);
-				for (const part of canonicalParent
-					.split("/")
-					.filter((p) => p !== "")) {
+				for (const part of canonicalParent.split("/").filter((p) => p !== "")) {
 					const next = openSync(join(`/proc/self/fd/${parentFd}`, part), dirFlags);
 					closeSync(parentFd);
 					parentFd = next;

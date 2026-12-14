@@ -331,43 +331,44 @@ export function canonicalDump(dbPath: string): { dump: string; hash: string } {
 export function compareExact(dbPathA: string, dbPathB: string): ExactReport {
 	return withReadonlyDb(dbPathA, (dbA) =>
 		withReadonlyDb(dbPathB, (dbB) => {
-		const a = perFileRecords(dbA);
-		const b = perFileRecords(dbB);
-		const dumpHashA = dumpFromRecords(readMeta(dbA), a).hash;
-		const dumpHashB = dumpFromRecords(readMeta(dbB), b).hash;
-		const filesOnlyInA = [...a.keys()].filter((path) => !b.has(path)).sort();
-		const filesOnlyInB = [...b.keys()].filter((path) => !a.has(path)).sort();
-		const differingFiles: FileDelta[] = [];
-		for (const [path, recordsA] of a) {
-			const recordsB = b.get(path);
-			if (recordsB === undefined) continue;
-			// Multiset diff: surplus duplicates are differences too (Set
-			// semantics would mask a record present with wrong multiplicity).
-			const surplus = (source: string[], other: string[]): string[] => {
-				const counts = new Map<string, number>();
-				for (const record of other) counts.set(record, (counts.get(record) ?? 0) + 1);
-				const extra: string[] = [];
-				for (const record of source) {
-					const available = counts.get(record) ?? 0;
-					if (available > 0) counts.set(record, available - 1);
-					else extra.push(record);
-				}
-				return extra;
+			const a = perFileRecords(dbA);
+			const b = perFileRecords(dbB);
+			const dumpHashA = dumpFromRecords(readMeta(dbA), a).hash;
+			const dumpHashB = dumpFromRecords(readMeta(dbB), b).hash;
+			const filesOnlyInA = [...a.keys()].filter((path) => !b.has(path)).sort();
+			const filesOnlyInB = [...b.keys()].filter((path) => !a.has(path)).sort();
+			const differingFiles: FileDelta[] = [];
+			for (const [path, recordsA] of a) {
+				const recordsB = b.get(path);
+				if (recordsB === undefined) continue;
+				// Multiset diff: surplus duplicates are differences too (Set
+				// semantics would mask a record present with wrong multiplicity).
+				const surplus = (source: string[], other: string[]): string[] => {
+					const counts = new Map<string, number>();
+					for (const record of other) counts.set(record, (counts.get(record) ?? 0) + 1);
+					const extra: string[] = [];
+					for (const record of source) {
+						const available = counts.get(record) ?? 0;
+						if (available > 0) counts.set(record, available - 1);
+						else extra.push(record);
+					}
+					return extra;
+				};
+				const onlyInA = surplus(recordsA, recordsB);
+				const onlyInB = surplus(recordsB, recordsA);
+				if (onlyInA.length > 0 || onlyInB.length > 0)
+					differingFiles.push({ path, onlyInA, onlyInB });
+			}
+			differingFiles.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
+			return {
+				ok: filesOnlyInA.length === 0 && filesOnlyInB.length === 0 && differingFiles.length === 0,
+				filesCompared: new Set([...a.keys(), ...b.keys()]).size,
+				filesOnlyInA,
+				filesOnlyInB,
+				differingFiles,
+				dumpHashA,
+				dumpHashB,
 			};
-			const onlyInA = surplus(recordsA, recordsB);
-			const onlyInB = surplus(recordsB, recordsA);
-			if (onlyInA.length > 0 || onlyInB.length > 0) differingFiles.push({ path, onlyInA, onlyInB });
-		}
-		differingFiles.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
-		return {
-			ok: filesOnlyInA.length === 0 && filesOnlyInB.length === 0 && differingFiles.length === 0,
-			filesCompared: new Set([...a.keys(), ...b.keys()]).size,
-			filesOnlyInA,
-			filesOnlyInB,
-			differingFiles,
-			dumpHashA,
-			dumpHashB,
-		};
 		}),
 	);
 }
