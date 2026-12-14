@@ -548,7 +548,7 @@ function fingerprintFile(
 						nowStat.size === stat.size &&
 						nowStat.mtimeMs === stat.mtimeMs &&
 						nowStat.mode === stat.mode;
-					if (onlyCtimeDrift) {
+					if (onlyCtimeDrift && nowStat !== undefined) {
 						const hashMatches =
 							!hit.fp.startsWith("h:") ||
 							hit.fp ===
@@ -802,26 +802,24 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 					try {
 						const rootReal = realpathSync(root);
 						const targetReal = realpathSync(abs);
-						outsideTarget = !(
-							targetReal === rootReal || targetReal.startsWith(`${rootReal}/`)
-						);
+						outsideTarget = !(targetReal === rootReal || targetReal.startsWith(`${rootReal}/`));
 					} catch {
 						outsideTarget = true;
 					}
 					if (outsideTarget) unrestored.push(path);
 					else
-					try {
-						const wfd = openSync(abs, fsConstants.O_WRONLY | fsConstants.O_TRUNC);
 						try {
-							let off = 0;
-							while (off < targetBytes.byteLength)
-								off += writeSync(wfd, targetBytes, off, targetBytes.byteLength - off, off);
-						} finally {
-							closeSync(wfd);
+							const wfd = openSync(abs, fsConstants.O_WRONLY | fsConstants.O_TRUNC);
+							try {
+								let off = 0;
+								while (off < targetBytes.byteLength)
+									off += writeSync(wfd, targetBytes, off, targetBytes.byteLength - off, off);
+							} finally {
+								closeSync(wfd);
+							}
+						} catch {
+							unrestored.push(path);
 						}
-					} catch {
-						unrestored.push(path);
-					}
 				}
 			} else {
 				const content = before.contents.get(path);
@@ -1201,8 +1199,7 @@ function classify(
 		Buffer.byteLength(result.stderr, "utf8") > cap;
 	// F-57: in gate mode a run whose memory budget could not be enforced
 	// (/proc enumeration failed) must never mint a false clean.
-	const memoryUnenforced =
-		input.config.mode === "gate" && result.memoryEnumerationFailed === true;
+	const memoryUnenforced = input.config.mode === "gate" && result.memoryEnumerationFailed === true;
 	const budgetKilled =
 		result.timedOut ||
 		result.aborted === true ||
@@ -1232,8 +1229,7 @@ function classify(
 		const key = artifact.replace(/\/+$/, "");
 		// F-52: a truncated baseline may not have fingerprinted the artifact
 		// yet seen it during enumeration; seenPaths counts as pre-existing.
-		const existedBefore =
-			baseline.fingerprints.has(key) || baseline.seenPaths?.has(key) === true;
+		const existedBefore = baseline.fingerprints.has(key) || baseline.seenPaths?.has(key) === true;
 		if (existedBefore) return false;
 		const fp = after.fingerprints.get(key);
 		if (fp?.endsWith(`:${EMPTY_SHA}`)) return true;
