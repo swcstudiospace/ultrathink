@@ -604,7 +604,7 @@ describe("grok-bot validators", () => {
 		expect(validateBranchSelection("<selection><selected>5</selected></selection>").ok).toBe(true);
 		expect(validateBranchSelection("<selection><selected>8</selected></selection>").ok).toBe(true);
 		// With a request, the bound is its presented candidate count (F-28), not the global ceiling.
-		const req5 = { user: `<candidates>${"<candidate>x</candidate>".repeat(5)}</candidates>` };
+		const req5 = { user: `<candidates>${[1, 2, 3, 4, 5].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>` };
 		expect(validateBranchSelection("<selection><selected>5</selected></selection>", req5).ok).toBe(
 			true,
 		);
@@ -628,7 +628,7 @@ describe("grok-bot validators", () => {
 		);
 		// Without a structured count, only the <candidates> section counts.
 		const outsideOnly = {
-			user: `<candidates>${"<candidate>x</candidate>".repeat(5)}</candidates><candidate>outside</candidate>`,
+			user: `<candidates>${[1, 2, 3, 4, 5].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates><candidate>outside</candidate>`,
 		};
 		expect(
 			validateBranchSelection("<selection><selected>6</selected></selection>", outsideOnly).ok,
@@ -639,6 +639,9 @@ describe("grok-bot validators", () => {
 		expect(validateBranchSelection("<selection><selected>4</selected></selection>", gapped).ok).toBe(false);
 		const dup = { user: `<candidates><candidate index="1">x</candidate><candidate index="1">y</candidate></candidates>` };
 		expect(validateBranchSelection("<selection><selected>1</selected></selection>", dup).ok).toBe(false);
+		// F-23: index-less candidates present zero candidates; selection fails closed.
+		const indexLess = { user: `<candidates>${"<candidate>x</candidate>".repeat(3)}</candidates>` };
+		expect(validateBranchSelection("<selection><selected>1</selected></selection>", indexLess).ok).toBe(false);
 		expect(
 			validateBranchSelection("<selection><selected>6</selected></selection>", outsideOnly).ok,
 		).toBe(false);

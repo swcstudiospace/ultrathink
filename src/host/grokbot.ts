@@ -509,8 +509,9 @@ export function validateClarify(raw: string, maxQuestions = 4): Validation {
  * the `<candidates>…</candidates>` section counts, and only sequential
  * `<candidate index="k">` openings, gaps allowed (F-23; branch conclusions
  * are XML-escaped there, so a literal `<candidate` inside one cannot match).
- * Legacy index-less candidates inside the section count as openings. Text
- * outside the section never counts. Returns 0 when no usable section exists.
+ * Legacy/index-less candidates never count (F-23): without a structured
+ * index a regex count is attacker-influenceable, so record zero presented
+ * candidates and fail closed. Text outside the section never counts.
  */
 function presentedCandidateCount(user: string): number {
 	const open = user.indexOf("<candidates>");
@@ -521,7 +522,7 @@ function presentedCandidateCount(user: string): number {
 	if (indices.length > 0)
 		// F-23: gaps are legitimate (survivors by allocated branch index after failures); bound by presented count, not contiguity from 1. Duplicates/zero fail closed.
 		return indices.every((k) => k >= 1) && new Set(indices).size === indices.length ? indices.length : 0;
-	return section.match(/<candidate[\s>]/g)?.length ?? 0;
+	return 0;
 }
 
 export function validateBranchSelection(

@@ -259,7 +259,7 @@ export interface ShapeBlock {
  * the caller derived the request's sizing signals; padding detection is a
  * graph-stage self-check and is never inferred here by string equality.
  */
-function computeShapeFlags(graph: ThoughtGraph, prescribed?: number): ShapeFlag[] {
+function computeShapeFlags(graph: ThoughtGraph, prescribed?: number, actualBranchCalls?: number): ShapeFlag[] {
 	const flags: ShapeFlag[] = [];
 	const nodes = graph.nodes;
 	if (nodes.length < MIN_NODES || nodes.length > MAX_NODES) {
@@ -321,15 +321,22 @@ function computeShapeFlags(graph: ThoughtGraph, prescribed?: number): ShapeFlag[
 			}
 		}
 	}
-	// F-32: the budget flag bounds the allocation (`used` above), never attempt
-	// spend: retries/repair inflating measured calls must not flag an
-	// in-budget plan. Measured spend is reported separately as
-	// branchBudget.used by buildShapeBlock when actualBranchCalls is given.
+	// F-28: flag either bound breached — summed allocation over the ceiling,
+	// or measured spend (retries/repair included, reported as
+	// branchBudget.used) over it — so record-only consumers attesting budget
+	// compliance from flags cannot miss an amplified actual spend.
 	if (used > BRANCH_BUDGET)
 		flags.push({
 			code: "branch_budget_exceeded",
 			budget: BRANCH_BUDGET,
 			actual: used,
+		});
+	else if (actualBranchCalls !== undefined && actualBranchCalls > BRANCH_BUDGET)
+		flags.push({
+			code: "branch_budget_exceeded",
+			budget: BRANCH_BUDGET,
+			actual: actualBranchCalls,
+			allocated: used,
 		});
 	const levels = dependencyLevels(nodes).length;
 	if (levels > guidanceMaxLevels(nodes.length)) {
@@ -360,7 +367,7 @@ export function buildShapeBlock(
 		branchBudget: { ceiling: BRANCH_BUDGET, used },
 		topLevelCalls: null,
 		dependencyLevels: dependencyLevels(graph.nodes).length,
-		flags: computeShapeFlags(graph, prescribed),
+		flags: computeShapeFlags(graph, prescribed, actualBranchCalls),
 	};
 }
 
@@ -374,29 +381,30 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 	const levels = dependencyLevels(graph.nodes);
 	let selectCalls = 0;
 	for (const level of levels) {
-		const modes = level.map((node) => node.totEvidence?.selectedBranch?.selectorMode);
-		if (modes.some((mode) => mode !== undefined)) {
-			// Evidence-based: per-node verdicts cost one call each (production).
-			// Legacy wave-bundled records cost one call per level, as actually
-			// made (F-24): counting one per wave node would inflate legacy
-			// records past the §6 sequence this helper documents.
-			// F-24: selector-fallback attempted selection at least once: count 1 (measured may exceed with retries); single-survivor-skip: zero.
-			const perNode = modes.filter((m) => m === "per-node" || m === "selector-fallback").length;
-			const wave = modes.some((m) => m === "wave-bundled") ? 1 : 0;
-			selectCalls += wave + perNode;
-			continue;
+		// Per node (F-25, as promptAccounting): a level-wide evidence switch
+		// undercounts a verdict-less node (mode undefined: repaired, or a
+		// null selectedBranch) sitting beside a per-node sibling.
+		// Legacy wave-bundled records cost one call per level, as actually
+		// made (F-24): counting one per wave node would inflate legacy
+		// records past the §6 sequence this helper documents.
+		// F-24: selector-fallback attempted selection at least once: count 1 (measured may exceed with retries); single-survivor-skip: zero.
+		if (level.some((node) => node.totEvidence?.selectedBranch?.selectorMode === "wave-bundled"))
+			selectCalls += 1;
+		for (const node of level) {
+			const mode = node.totEvidence?.selectedBranch?.selectorMode;
+			if (mode === "per-node" || mode === "selector-fallback") selectCalls += 1;
+			else if (mode === undefined) {
+				// Pre-fill/mixed derivation (F-15): one call per node needing it.
+				if (node.degraded) continue;
+				const count = node.branches?.length ?? node.totEvidence?.branches.length ?? node.allocatedBranches ?? 0;
+				if (count >= 2) selectCalls += 1;
+			}
 		}
-		// Pre-fill derivation (F-15): per-node selection is one call per node needing it.
-		selectCalls += level.filter((node) => {
-			if (node.degraded) return false;
-			const count = node.branches?.length ?? node.allocatedBranches ?? 0;
-			return count >= 2;
-		}).length;
 	}
 	return 4 + levels.length + selectCalls;
 }
 
-/** Builds the §5.4 totEvidence block for one filled node. */
+/** Builds the §5.4 totEvidence block for one filled node. Branch and selectedBranch indexes are 1-based, matching TotEvidence (F-26). */
 export function buildTotEvidence(input: {
 	allocatedBranches: number;
 	branches: Array<{
@@ -424,7 +432,7 @@ export function buildTotEvidence(input: {
 		})),
 		selectedBranch: input.selectedBranch
 			? {
-					index: input.selectedBranch.index + 1,
+					index: input.selectedBranch.index,
 					lens: input.selectedBranch.lens,
 					reason: input.selectedBranch.reason,
 					selectorMode: input.selectedBranch.selectorMode,

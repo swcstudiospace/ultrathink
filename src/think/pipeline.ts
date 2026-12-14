@@ -635,7 +635,7 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 					};
 		}),
 		selectedBranch: {
-			index: fill.branches[fill.selectedBranch]!.branchIndex,
+			index: fill.branches[fill.selectedBranch]!.branchIndex + 1,
 			lens: fill.branches[fill.selectedBranch]!.lens,
 			reason: fill.selectorReason,
 			selectorMode: fill.selectorMode,
@@ -858,7 +858,7 @@ async function fillWave(
 				survivors.set(node.id, value.branches);
 				survivorsFailed.set(node.id, value.failed);
 			} catch (error) {
-				const root = unwrapRetryError(error);
+				const root = rootCause(error);
 				if (isAbortError(root)) throw root;
 				await ensureLive(opts.signal);
 				degradeNode(ctx, node, root);

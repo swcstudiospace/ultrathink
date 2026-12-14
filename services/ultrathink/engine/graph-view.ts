@@ -231,6 +231,21 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	const dependsById = new Map(acyclic.map((node) => [node.id, node.dependsOn] as const));
 	const waveOf = new Map<string, number>();
 	for (const wave of waves) for (const id of wave.ids) waveOf.set(id, wave.wave);
+	// F-27 measured-accounting gate: consistency among attacker-controlled
+	// node fields alone cannot authenticate evidence, so also require the
+	// graph's stamped shape block to cross-check (edition, node count,
+	// dependency levels, and measured branch spend covering the summed
+	// allocation). No/stale shape block omits evidence entirely.
+	const shape = graph.shape;
+	const allocatedSum = read.reduce((sum, n) => sum + (typeof n.allocatedBranches === "number" ? n.allocatedBranches : 0), 0);
+	const shapeOk =
+		!!shape &&
+		shape.shapeEdition === "got-tot-shape/1" &&
+		shape.nodeCount === items.length &&
+		shape.branchBudget?.ceiling === 48 &&
+		Number.isInteger(shape.branchBudget?.used) &&
+		shape.branchBudget.used >= allocatedSum &&
+		shape.dependencyLevels === waves.length;
 
 	const built = new Map<string, GraphViewNode>();
 	for (const id of position.keys()) {
@@ -259,7 +274,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			conclusion: bound(conclusion, CONCLUSION_MAX, ctx),
 		};
 		if (degraded.has(raw) && byRaw.get(raw) === id) node.fallback = true;
-		const evidence = viewTotEvidence(source, ctx, evidenceFlagged.has(raw));
+		const evidence = viewTotEvidence(source, ctx, evidenceFlagged.has(raw), shapeOk);
 		if (evidence) node.totEvidence = evidence;
 		built.set(id, node);
 	}
@@ -291,9 +306,10 @@ const SELECTOR_MODES = new Set(["per-node", "single-survivor-skip", "selector-fa
 const REASON_MAX = 200;
 
 /** Bounds a node's totEvidence for the view: every field capped/coerced, nothing spread from the stored record. */
-function viewTotEvidence(source: ThoughtNode, ctx: Ctx, evidenceFlagged = false): TotEvidence | undefined {
+function viewTotEvidence(source: ThoughtNode, ctx: Ctx, evidenceFlagged = false, shapeOk = false): TotEvidence | undefined {
 	const recorded = source.totEvidence;
 	if (!recorded || typeof recorded !== "object") return undefined;
+	if (!shapeOk) { ctx.truncated = true; return undefined; }
 	// F-25 provenance gate: stored evidence is trusted only when it cross-checks against the node's own fill fields and carries no shape flag; any mismatch omits it entirely (never renders forged branch text).
 	if (evidenceFlagged || source.degraded) { ctx.truncated = true; return undefined; }
 	if (source.allocatedBranches !== undefined && source.allocatedBranches !== recorded.allocatedBranches) { ctx.truncated = true; return undefined; }

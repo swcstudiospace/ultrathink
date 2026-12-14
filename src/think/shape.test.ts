@@ -223,7 +223,18 @@ describe("SHAPE §7 shape block and flags", () => {
 		const shape = buildShapeBlock(graphOf([n]), undefined, 100);
 		expect(shape.flags.map((f) => f.code)).not.toContain("tot_evidence_missing");
 		expect(shape.branchBudget.used).toBe(100);
-		expect(shape.flags.map((f) => f.code)).not.toContain("branch_budget_exceeded");
+		// F-28: measured spend (100) over the 48 ceiling flags exceeded even though allocation fits.
+		expect(shape.flags.map((f) => f.code)).toContain("branch_budget_exceeded");
+	});
+	test("F-25: a verdict-less node beside a per-node sibling still counts its selection", () => {
+		const perNode = node("n1", "generate");
+		perNode.allocatedBranches = 7;
+		perNode.totEvidence = { allocatedBranches: 7, branches: [], selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "per-node" } };
+		const verdictless = node("n2", "generate");
+		verdictless.allocatedBranches = 7;
+		verdictless.branches = Array.from({ length: 7 }, () => ({ thinking: "t", conclusion: "c" }));
+		verdictless.totEvidence = { allocatedBranches: 7, branches: [], selectedBranch: null };
+		expect(derivedTopLevelCalls(graphOf([perNode, verdictless]))).toBe(4 + 1 + 2);
 	});
 	test("the fallback graph stays inside the budget at its default allocations", () => {
 		const nodes = FALLBACK_GRAPH.nodes.map((n) => ({ ...n, dependsOn: [...n.dependsOn] }));
