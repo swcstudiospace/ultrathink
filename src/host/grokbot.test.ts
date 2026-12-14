@@ -293,9 +293,10 @@ describe("grok-bot journal driver", () => {
 			"n3",
 		]);
 		expect(passes[4]?.every((p) => p.stage === "tot")).toBe(true);
-		// Wave-bundled selection (SHAPE §5.2): the whole wave's selection is ONE
-		// tot-select key, not one per node, so it carries no single nodeId.
-		expect(passes[5]).toEqual([{ stage: "tot-select", nodeId: undefined }]);
+		// F-31: production selection is per-node; the wave's two needing nodes
+		// each get their own tot-select key carrying their nodeId.
+		expect(passes[5]?.map((p) => p.nodeId).sort()).toEqual(["n2", "n3"]);
+		expect(passes[5]?.every((p) => p.stage === "tot-select")).toBe(true);
 		expect(result.check?.nodes).toBe(6);
 		expect(result.check?.totalSteps).toBe(48);
 		expect(result.check?.belowBand).toBe(false);

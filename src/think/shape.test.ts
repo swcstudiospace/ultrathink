@@ -107,10 +107,13 @@ describe("SHAPE §4 branch allocation", () => {
 		}
 		expect(nodes[1]?.allocatedBranches).toBe(7); // the first generate is never trimmed first
 	});
-	test("F-38: the hard ceiling holds even when the per-kind floors alone exceed it", () => {
+	test("F-29: floors hold even when they alone exceed the ceiling; the shape flag signals it", () => {
 		const nodes = Array.from({ length: 10 }, (_, i) => node(`n${i + 1}`, "critique"));
-		expect(allocateBranches(nodes)).toBeLessThanOrEqual(BRANCH_BUDGET);
-		for (const n of nodes) expect(n.allocatedBranches).toBeGreaterThanOrEqual(1);
+		expect(allocateBranches(nodes)).toBe(60);
+		for (const n of nodes) expect(n.allocatedBranches).toBeGreaterThanOrEqual(6);
+		expect(buildShapeBlock(graphOf(nodes)).flags.map((f) => f.code)).toContain(
+			"branch_budget_exceeded",
+		);
 	});
 	test("lens composition grows by second-pass variants in order", () => {
 		expect(lensesForCount(5).map((l) => l.name)).toEqual([

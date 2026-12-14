@@ -1227,14 +1227,15 @@ describe("runThink per-node ToT", () => {
 			},
 		});
 		const byId = new Map(result.graph.nodes.map((node) => [node.id, node]));
-		for (const id of ["n2", "n3"]) {
-			const node = byId.get(id)!;
-			// Both selector failure kinds deliver the highest-priority survivor (evidence).
-			expect(node.degraded).toBeUndefined();
-			expect(node.conclusion).toContain("evidence");
-			expect(node.totEvidence?.selectedBranch?.selectorMode).toBe("selector-fallback");
-		}
-		expect(result.degraded.fills).toEqual([]);
+		// F-26: an unusable reply falls back per node; a provider failure that
+		// exhausted retries degrades that node only, never a fallback verdict.
+		const n2 = byId.get("n2")!;
+		expect(n2.degraded).toBeUndefined();
+		expect(n2.conclusion).toContain("evidence");
+		expect(n2.totEvidence?.selectedBranch?.selectorMode).toBe("selector-fallback");
+		expect(byId.get("n3")!.degraded).toBe(true);
+		expect(byId.get("n3")!.totEvidence).toBeUndefined();
+		expect(result.degraded.fills).toEqual(["n3"]);
 		expect(byId.get("n1")?.totEvidence?.selectedBranch?.selectorMode).toBe("per-node");
 		expect(byId.get("n4")?.totEvidence?.selectedBranch?.selectorMode).toBe("per-node");
 	});

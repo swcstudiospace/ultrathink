@@ -100,6 +100,8 @@ export interface RunThinkOptions {
 	fillRetries?: number;
 	/** One dependency-ordered repair pass over failed fills and the successors that read them. Default true. */
 	repair?: boolean;
+	/** Prescribed node count from the caller's sizing signals (SHAPE §2.2), when derived; enables the below-sizing-table flag. */
+	prescribedNodeCount?: number;
 	/** Per-flight limiter every fill attempt acquires before it calls the model. */
 	throttle?: FlightThrottle;
 	/** Test seams for the retry backoff. */
@@ -536,10 +538,11 @@ async function attemptFill(
 		successes = mergeBranches(prior, outcome.branches);
 		failed = mergeFailed(priorFailed, outcome.failed, successes);
 	} catch (error) {
-		// A branch phase with no new survivors still presents the carried survivors to selection.
-		if (!(error instanceof BranchPhaseError) || prior.length === 0) throw error;
-		successes = prior;
-		failed = mergeFailed(priorFailed, error.failedBranches, successes);
+		// F-27: an attempt with no new survivors never presents a carried survivor
+		// from a superseded attempt (its payload may predate a repaired predecessor).
+		// Merge-on-success above still preserves survivors across attempts; a total
+		// branch failure retries fresh or degrades.
+		throw error;
 	}
 	if (successes.length === 1) {
 		return treeFillFrom(
@@ -883,41 +886,47 @@ async function fillWave(
 		}
 	}
 
-	// Per-node selection (F-15): each needing node gets an isolated selector call
-	// containing only its own candidates, so sibling candidate text cannot steer it.
-	// A selector failure after retries degrades that node only.
-	for (const { node, branches } of needing) {
-		const failedBranches = survivorsFailed.get(node.id) ?? [];
-		try {
-			await ensureLive(opts.signal);
-			const { value: verdict } = await withRetry(
-				async () => {
-					ctx.selectionCalls++;
-					return attemptSelection(opts, graph, node, branches);
-				},
-				ctx.policy,
-				{ classify: classifyFill, signal: opts.signal, sleep: opts.sleep, random: opts.random },
-			);
-			await ensureLive(opts.signal);
-			applyFill(
-				ctx,
-				node,
-				treeFillFrom(branches, verdict.selected, "per-node", verdict.reason, failedBranches),
-			);
-		} catch (error) {
-			const root = unwrapRetryError(error);
-			if (isAbortError(root)) throw root; // F-16: no synthetic done on abort
-			await ensureLive(opts.signal);
-			// F-15: parity with fillNode/repair — a selector failure after retries
-			// (unusable reply or exhausted provider failure) delivers the
-			// highest-priority survivor instead of discarding successful branch
-			// work; the node degrades only when no branch survived.
-			if (branches.length > 0)
-				applySelectorFallback(ctx, node, new SelectorFailedError(branches, failedBranches));
-			else degradeNode(ctx, node, root);
+	// Per-node selection (F-15/F-25): each needing node gets an isolated selector
+	// call containing only its own candidates, run concurrency-limited like the
+	// branch phase so a slow selector for one node cannot delay the others.
+	let selCursor = 0;
+	const selWorker = async (): Promise<void> => {
+		while (selCursor < needing.length) {
+			const { node, branches } = needing[selCursor++]!;
+			const failedBranches = survivorsFailed.get(node.id) ?? [];
+			try {
+				await ensureLive(opts.signal);
+				const { value: verdict } = await withRetry(
+					async () => {
+						ctx.selectionCalls++;
+						return attemptSelection(opts, graph, node, branches);
+					},
+					ctx.policy,
+					{ classify: classifyFill, signal: opts.signal, sleep: opts.sleep, random: opts.random },
+				);
+				await ensureLive(opts.signal);
+				applyFill(
+					ctx,
+					node,
+					treeFillFrom(branches, verdict.selected, "per-node", verdict.reason, failedBranches),
+				);
+			} catch (error) {
+				const root = unwrapRetryError(error);
+				if (isAbortError(root)) throw root; // F-16: no synthetic done on abort
+				await ensureLive(opts.signal);
+				// F-26: only an unusable selector reply (FillRejectedError) falls back.
+				// A provider failure that exhausted retries degrades this node only,
+				// never a selector-fallback verdict with no selector verdict behind it.
+				if (root instanceof FillRejectedError && branches.length > 0)
+					applySelectorFallback(ctx, node, new SelectorFailedError(branches, failedBranches));
+				else degradeNode(ctx, node, root);
+			}
+			emitDone(node);
 		}
-		emitDone(node);
-	}
+	};
+	await Promise.all(
+		Array.from({ length: Math.min(limit, needing.length) }, selWorker),
+	);
 
 	for (const node of group) emitDone(node);
 }
@@ -1081,9 +1090,11 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	const causes = Object.fromEntries(
 		fills.map((id) => [id, ctx.causes.get(id) ?? "unknown failure"]),
 	);
-	// F-20: report actual branch calls (retries/repair included) so the
-	// branch_budget_exceeded flag fires when real spend passes the ceiling.
-	graph.shape = buildShapeBlock(graph, undefined, ctx.branchCalls);
+	// F-30: the budget flag bounds the allocation, not attempt spend. Retries and
+	// repair inflate ctx.branchCalls, so passing it would flag an in-budget plan
+	// for a single fill retry. Prescribed sizing is caller-supplied opt-in
+	// (opts.prescribedNodeCount); runThink derives no signals itself.
+	graph.shape = buildShapeBlock(graph, opts.prescribedNodeCount, undefined);
 	const finalXml = injectGraphXml(opts.uplift.xml, graph);
 	return {
 		...opts.uplift,

@@ -506,6 +506,14 @@ export function validateBranchSelection(
 	request?: Pick<PendingRequest, "user">,
 ): Validation {
 	const presented = (request?.user ?? "").match(/<candidate\b/g)?.length ?? 0;
+	// F-28: a payload spanning several nodes (wave-style) cannot bound a
+	// per-node selection — the presented count would be the sum across nodes.
+	// Fail closed; production selector payloads carry exactly one current_node.
+	if (request !== undefined && ((request.user ?? "").match(/<current_node\b/g)?.length ?? 0) > 1)
+		return {
+			ok: false,
+			errors: ["selector payload spans multiple nodes; per-node selection required"],
+		};
 	// F-16: a supplied request presenting zero candidates fails closed — an
 	// empty/truncated payload must never validate against the global ceiling.
 	// Without a request (legacy direct callers/tests that took only raw), keep
@@ -515,7 +523,7 @@ export function validateBranchSelection(
 			ok: false,
 			errors: ["selector payload presents no candidates to select from"],
 		};
-	const bound = request !== undefined ? presented : MAX_BRANCHES;
+	const bound = request !== undefined ? Math.min(presented, MAX_BRANCHES) : MAX_BRANCHES;
 	const selected = parseBranchSelection(raw, bound);
 	return selected === undefined
 		? {

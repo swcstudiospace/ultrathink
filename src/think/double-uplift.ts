@@ -73,34 +73,27 @@ export function promptAccounting(
 	if (totals) {
 		return `1 graph + ${nodeCount} node trees (${totals.branches} branches + ${totals.selections} selections) + 2 uplifts = ${totals.branches + totals.selections + 3}`;
 	}
-	if (
-		Array.isArray(nodeCountOrNodes) &&
-		nodeCountOrNodes.some((n) => n.allocatedBranches !== undefined)
-	) {
+	if (Array.isArray(nodeCountOrNodes) && nodeCountOrNodes.length > 0) {
 		const branches = nodeCountOrNodes.reduce(
-			(sum, n) => sum + (n.allocatedBranches ?? defaultBranchesForKind(n.kind)),
+			(sum, n) =>
+				sum +
+				(n.allocatedBranches ?? n.totEvidence?.allocatedBranches ?? defaultBranchesForKind(n.kind)),
 			0,
 		);
-		// F-17/F-18: legacy wave-bundled verdicts cost one call per dependency level
-		// (not per node); selector-fallback delivered no verdict and counts zero.
-		const byId = new Map(nodeCountOrNodes.map((n) => [n.id, n] as const));
-		const depthOf = (n: ThoughtNode, seen = new Set<string>()): number => {
-			if (seen.has(n.id)) return 0;
-			seen.add(n.id);
-			const preds = n.dependsOn
-				.map((id) => byId.get(id))
-				.filter((p): p is ThoughtNode => Boolean(p));
-			return preds.length === 0 ? 0 : 1 + Math.max(...preds.map((p) => depthOf(p, new Set(seen))));
-		};
-		const waveLevels = new Set<string>();
+		// F-23/F-32: count every node carrying a selector verdict once, wave-bundled
+		// (legacy/forged) included — production no longer emits wave-bundled, so a
+		// per-level count would under-report a record viewed without measured totals.
+		// Selector-fallback and single-survivor-skip delivered no verdict: zero.
+		// A shaped array with no recorded verdicts assumes one selection per
+		// non-degraded node, the pre-fill derivation, instead of the bare-count formula.
+		const hasVerdict = nodeCountOrNodes.some((n) => n.totEvidence?.selectedBranch !== undefined);
 		let selections = 0;
 		for (const n of nodeCountOrNodes) {
 			if (n.degraded) continue;
 			const mode = n.totEvidence?.selectedBranch?.selectorMode;
-			if (mode === "per-node") selections++;
-			else if (mode === "wave-bundled") waveLevels.add(`${depthOf(n)}`);
+			if (mode === "per-node" || mode === "wave-bundled") selections++;
+			else if (!hasVerdict && mode === undefined) selections++;
 		}
-		selections += waveLevels.size;
 		return `1 graph + ${nodeCount} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
 	}
 	return `1 graph + ${nodeCount} node trees (${TOT_BRANCHES} branches + 1 selection each) + 2 uplifts = ${nodeCount * (TOT_BRANCHES + 1) + 3}`;

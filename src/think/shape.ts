@@ -155,13 +155,11 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 		if (!node) break;
 		node.allocatedBranches = (node.allocatedBranches ?? 0) - 1;
 	}
-	while (total() > BRANCH_BUDGET) {
-		const node = [...nodes]
-			.filter((item) => (item.allocatedBranches ?? 0) > 1)
-			.sort((a, b) => (b.allocatedBranches ?? 0) - (a.allocatedBranches ?? 0))[0];
-		if (!node) break;
-		node.allocatedBranches = (node.allocatedBranches ?? 0) - 1;
-	}
+	// F-29: never decrement below a node's floor. If the floors alone exceed the
+	// ceiling (more than 8 nodes, or every node at the critique floor of 6), keep
+	// the floors and let the returned total exceed BRANCH_BUDGET, so
+	// buildShapeBlock flags branch_budget_exceeded instead of silently degrading
+	// ToT quality with sub-floor allocations.
 	return total();
 }
 
@@ -304,7 +302,8 @@ function computeShapeFlags(
 				!evidence ||
 				evidence.branches.length !== evidence.allocatedBranches ||
 				evidence.selectedBranch === null ||
-				evidence.selectedBranch === undefined
+				evidence.selectedBranch === undefined ||
+				evidence.selectedBranch?.selectorMode === "selector-fallback"
 			) {
 				flags.push({
 					code: "tot_evidence_missing",
@@ -313,7 +312,9 @@ function computeShapeFlags(
 						? "totEvidence absent"
 						: evidence.selectedBranch == null
 							? "selectedBranch null"
-							: "branches short of allocatedBranches",
+							: evidence.selectedBranch?.selectorMode === "selector-fallback"
+								? "selector fallback; no selector verdict"
+								: "branches short of allocatedBranches",
 				});
 			}
 		}
@@ -375,8 +376,10 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 			// reading for wave nodes (and their wave-missing fallbacks cost no extra).
 			const wave = modes.filter((m) => m === "wave-bundled").length;
 			const perNode = modes.filter((m) => m === "per-node").length;
-			// F-18: selector-fallback delivered no verdict and counts zero here.
-			selectCalls += (wave > 0 ? 1 : 0) + perNode;
+			// F-23: count each verdict-carrying node once (legacy wave-bundled
+			// included) so a record without measured totals cannot under-report.
+			// Selector-fallback delivered no verdict and counts zero here.
+			selectCalls += wave + perNode;
 			continue;
 		}
 		// Pre-fill derivation (F-15): per-node selection is one call per node needing it.

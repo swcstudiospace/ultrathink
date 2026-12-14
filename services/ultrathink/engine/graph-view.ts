@@ -281,7 +281,11 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	return view;
 }
 
-const SELECTOR_MODES = new Set(["wave-bundled", "per-node", "single-survivor-skip", "selector-fallback"]);
+// F-24: no wave-bundled selector exists in production, so a stored wave-bundled
+// verdict (legacy/forged) must not render as legitimate; it remaps to
+// selector-fallback below and marks the view truncated.
+const SELECTOR_MODES = new Set(["per-node", "single-survivor-skip", "selector-fallback"]);
+const REASON_MAX = 200;
 
 /** Bounds a node's totEvidence for the view: every field capped/coerced, nothing spread from the stored record. */
 function viewTotEvidence(source: ThoughtNode, ctx: Ctx): TotEvidence | undefined {
@@ -322,13 +326,13 @@ function viewTotEvidence(source: ThoughtNode, ctx: Ctx): TotEvidence | undefined
 		const rawIndex = intIn(recordedSel.index, 1);
 		const index = Math.min(branches.length, Math.max(1, rawIndex));
 		if (index !== rawIndex) ctx.truncated = true;
+		const modeOk = SELECTOR_MODES.has(recordedSel.selectorMode);
+		if (!modeOk) ctx.truncated = true;
 		selectedBranch = {
 			index,
 			lens: bound(flat(textOrEmpty(recordedSel.lens)), TITLE_MAX, ctx),
-			reason: bound(flat(textOrEmpty(recordedSel.reason)), QUESTION_MAX, ctx),
-			selectorMode: SELECTOR_MODES.has(recordedSel.selectorMode)
-				? recordedSel.selectorMode
-				: "selector-fallback",
+			reason: bound(flat(textOrEmpty(recordedSel.reason)), REASON_MAX, ctx),
+			selectorMode: modeOk ? recordedSel.selectorMode : "selector-fallback",
 		};
 	} else if (recordedSel) {
 		ctx.truncated = true;

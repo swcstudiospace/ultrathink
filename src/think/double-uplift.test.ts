@@ -65,7 +65,7 @@ describe("promptAccounting", (): void => {
 	test("derived: per-node selections count once each, zero-selection modes count zero (F-23)", (): void => {
 		const evidence = (
 			allocatedBranches: number,
-			selectorMode: "per-node" | "selector-fallback" | "single-survivor-skip",
+			selectorMode: "per-node" | "wave-bundled" | "selector-fallback" | "single-survivor-skip",
 		) => ({
 			allocatedBranches,
 			branches: [],
