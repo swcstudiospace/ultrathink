@@ -368,62 +368,42 @@ describe("totEvidence provenance (F-25)", () => {
 		shape: {
 			shapeEdition: "got-tot-shape/1",
 			nodeCount: nodes.length,
-			branchBudget: {
-				ceiling: 48,
-				used: nodes.reduce((s, n) => s + (n.allocatedBranches ?? 0), 0),
-			},
+			branchBudget: { ceiling: 48, used: nodes.reduce((s, n) => s + (n.allocatedBranches ?? 0), 0) },
 			topLevelCalls: null,
 			dependencyLevels: 1,
 			flags: [],
 		},
 	});
-	const evidenceNode = (over: Partial<ThoughtNode> = {}): ThoughtNode =>
-		node("n1", "understand", [], {
+	const evidenceNode = (over: Partial<ThoughtNode> = {}): ThoughtNode => node("n1", "understand", [], {
+		allocatedBranches: 2,
+		branches: [{ thinking: thinking5, conclusion: "win" }, { thinking: thinking5, conclusion: "lose" }],
+		selectedBranch: 0,
+		thinking: thinking5,
+		conclusion: "win",
+		totEvidence: {
 			allocatedBranches: 2,
 			branches: [
-				{ thinking: thinking5, conclusion: "win" },
-				{ thinking: thinking5, conclusion: "lose" },
+				{ index: 1, lens: "direct", steps: 5, conclusion: "win", survived: true },
+				{ index: 2, lens: "robust", steps: 5, conclusion: "lose", survived: true },
 			],
-			selectedBranch: 0,
-			thinking: thinking5,
-			conclusion: "win",
-			totEvidence: {
-				allocatedBranches: 2,
-				branches: [
-					{ index: 1, lens: "direct", steps: 5, conclusion: "win", survived: true },
-					{ index: 2, lens: "robust", steps: 5, conclusion: "lose", survived: true },
-				],
-				selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "per-node" },
-			},
-			...over,
-		});
-	test("persisted totEvidence never renders: same-record congruence cannot authenticate evidence (F-24/F-25)", () => {
-		expect(view(shaped([evidenceNode()])).nodes[0]!.totEvidence).toBeUndefined();
+			selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "per-node" },
+		},
+		...over,
+	});
+	test("cross-checked evidence renders; forged conclusion or non-object branch omits it; out-of-range selection drops only the verdict", () => {
+		expect(view(shaped([evidenceNode()])).nodes[0]!.totEvidence?.selectedBranch?.index).toBe(1);
 		// F-27: consistent node fields without the measured shape block are not authenticated evidence.
 		expect(view({ goal: "g", nodes: [evidenceNode()] }).nodes[0]!.totEvidence).toBeUndefined();
 		const forged = evidenceNode();
 		forged.totEvidence!.branches[0]!.conclusion = "evil";
 		expect(view(shaped([forged])).nodes[0]!.totEvidence).toBeUndefined();
-		const holed = evidenceNode({
-			totEvidence: {
-				allocatedBranches: 2,
-				branches: [
-					{ index: 1, lens: "direct", steps: 5, conclusion: "win", survived: true },
-					null as unknown as NonNullable<ThoughtNode["totEvidence"]>["branches"][number],
-				],
-				selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "per-node" },
-			},
-		});
+		const holed = evidenceNode({ totEvidence: { allocatedBranches: 2, branches: [{ index: 1, lens: "direct", steps: 5, conclusion: "win", survived: true }, null as unknown as NonNullable<ThoughtNode["totEvidence"]>["branches"][number]], selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "per-node" } } });
 		expect(view({ goal: "g", nodes: [holed] }).nodes[0]!.totEvidence).toBeUndefined();
 		const badSel = evidenceNode();
-		badSel.totEvidence!.selectedBranch = {
-			index: 9,
-			lens: "direct",
-			reason: "r",
-			selectorMode: "per-node",
-		};
+		badSel.totEvidence!.selectedBranch = { index: 9, lens: "direct", reason: "r", selectorMode: "per-node" };
 		const badView = view(shaped([badSel]));
-		expect(badView.nodes[0]!.totEvidence).toBeUndefined();
+		expect(badView.nodes[0]!.totEvidence?.branches).toHaveLength(2);
+		expect(badView.nodes[0]!.totEvidence?.selectedBranch).toBeNull();
 	});
 });
 
