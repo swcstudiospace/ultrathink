@@ -907,19 +907,45 @@ describe("syncAllKb", () => {
 	test("failed repos keep prior registry entries; all-fail leaves roots untouched", async () => {
 		const dir = tmpKbDir();
 		const repos = [{ repo: "acme/widgets" }, { repo: "acme/gadgets", branch: "release" }];
-		await syncAllKb({ fetch: fakeFetch().fetch, run: fakeRun(), dir, baseUrl: "http://localhost:5265/", env: {}, now: () => BUILT_AT, repos });
+		await syncAllKb({
+			fetch: fakeFetch().fetch,
+			run: fakeRun(),
+			dir,
+			baseUrl: "http://localhost:5265/",
+			env: {},
+			now: () => BUILT_AT,
+			repos,
+		});
 		const rootIndex = readFileSync(join(dir, "index.md"), "utf8");
 		const registry = readFileSync(join(dir, "kb-state.json"), "utf8");
 
 		// Partial failure: gadgets keeps its prior entry and index section.
-		const partial = await syncAllKb({ fetch: fakeFetch({ failRepo: "acme/gadgets" }).fetch, run: fakeRun(), dir, baseUrl: "http://localhost:5265/", env: {}, now: () => BUILT_AT, repos });
+		const partial = await syncAllKb({
+			fetch: fakeFetch({ failRepo: "acme/gadgets" }).fetch,
+			run: fakeRun(),
+			dir,
+			baseUrl: "http://localhost:5265/",
+			env: {},
+			now: () => BUILT_AT,
+			repos,
+		});
 		expect(partial.failed).toHaveLength(1);
 		expect(partial.docCount).toBe(4);
-		expect(JSON.parse(readFileSync(join(dir, "kb-state.json"), "utf8"))).toEqual(JSON.parse(registry));
+		expect(JSON.parse(readFileSync(join(dir, "kb-state.json"), "utf8"))).toEqual(
+			JSON.parse(registry),
+		);
 		expect(readFileSync(join(dir, "index.md"), "utf8")).toContain("## acme/gadgets (2 docs)");
 
 		// Every repo failing: the root files stay byte-identical, counts preserved.
-		const allFailed = await syncAllKb({ fetch: fakeFetch({ catalogStatus: 500 }).fetch, run: fakeRun(), dir, baseUrl: "http://localhost:5265/", env: {}, now: () => BUILT_AT, repos });
+		const allFailed = await syncAllKb({
+			fetch: fakeFetch({ catalogStatus: 500 }).fetch,
+			run: fakeRun(),
+			dir,
+			baseUrl: "http://localhost:5265/",
+			env: {},
+			now: () => BUILT_AT,
+			repos,
+		});
 		expect(allFailed.failed).toHaveLength(2);
 		expect(allFailed.synced).toEqual([]);
 		expect(allFailed.docCount).toBe(4);
@@ -942,7 +968,7 @@ describe("syncAllKb", () => {
 		expect(result.failed).toEqual([]);
 		expect(result.docCount).toBe(2);
 		const index = readFileSync(join(dir, "index.md"), "utf8");
-		expect((index.match(/## acme\/widgets \(2 docs\)/g) ?? [])).toHaveLength(1);
+		expect(index.match(/## acme\/widgets \(2 docs\)/g) ?? []).toHaveLength(1);
 		const rootState = JSON.parse(readFileSync(join(dir, "kb-state.json"), "utf8")) as {
 			docCount: number;
 			repos: { repo: string }[];
