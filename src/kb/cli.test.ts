@@ -511,10 +511,10 @@ describe("runKbCli daemon start --manifest", () => {
 		expect(errors()).toContain('"event":"run-fail"');
 	});
 
-	test("daemon start without --manifest presyncs the default kb/repos.json when it exists", async () => {
+	test("daemon start without --manifest never auto-discovers kb/repos.json", async () => {
 		const { deps, dir } = harness();
 		writeDefaultManifest(dir);
 		expect(await runKbCli(["daemon", "start", "--once"], deps)).toBe(1);
-		expect(existsSync(join(dir, "acme--widgets", "overview.md"))).toBe(true);
+		expect(existsSync(join(dir, "acme--widgets", "overview.md"))).toBe(false);
 	});
 });

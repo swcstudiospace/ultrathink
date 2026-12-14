@@ -926,4 +926,30 @@ describe("syncAllKb", () => {
 		expect(readFileSync(join(dir, "index.md"), "utf8")).toBe(rootIndex);
 		expect(readFileSync(join(dir, "kb-state.json"), "utf8")).toBe(registry);
 	});
+
+	test("repos removed from the manifest lose their subdirs so orphaned docs stop influencing lookups", async () => {
+		const dir = tmpKbDir();
+		await syncAllKb({
+			fetch: fakeFetch().fetch,
+			run: fakeRun(),
+			dir,
+			baseUrl: "http://localhost:5265/",
+			env: {},
+			now: () => BUILT_AT,
+			repos: [{ repo: "acme/widgets" }, { repo: "acme/gadgets", branch: "release" }],
+		});
+		expect(existsSync(join(dir, "acme--gadgets", "overview.md"))).toBe(true);
+
+		await syncAllKb({
+			fetch: fakeFetch().fetch,
+			run: fakeRun(),
+			dir,
+			baseUrl: "http://localhost:5265/",
+			env: {},
+			now: () => BUILT_AT,
+			repos: [{ repo: "acme/widgets" }],
+		});
+		expect(existsSync(join(dir, "acme--gadgets"))).toBe(false);
+		expect(readFileSync(join(dir, "index.md"), "utf8")).not.toContain("acme/gadgets");
+	});
 });

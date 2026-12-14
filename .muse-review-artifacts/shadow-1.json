@@ -1,16 +1,16 @@
 {
-  "briefHash": "27d2b3b13bd47ae214de44afb8acc89d333249a40ce00b9997a21450526e36c3",
+  "briefHash": "4dfba50ad9695ff45ba06c5b129562630418fb7ac9aa2ada341e4e89613c43cc",
   "verdict": {
-    "briefHash": "27d2b3b13bd47ae214de44afb8acc89d333249a40ce00b9997a21450526e36c3",
+    "briefHash": "4dfba50ad9695ff45ba06c5b129562630418fb7ac9aa2ada341e4e89613c43cc",
     "repo": "swcstudiospace/ultrathink",
     "pr": 510,
-    "headSha": "5980c1907715a9d569bdead4b5786ebac814ab5f",
+    "headSha": "022b2663be769f7896ea6b039843d80a76dfacd1",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 2,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
+      "openMajors": 2,
       "openMinors": 2,
       "openNits": 0,
       "minorDeduction": 1,
@@ -25,16 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 510,
-        "headSha": "5980c1907715a9d569bdead4b5786ebac814ab5f",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/kb/cli.ts"
-        },
-        "title": "Daemon presync auto-discovers kb/repos.json from cwd and syncs it into the shared KB, so an untrusted checkout can poison knowledge shared across all checkouts. Two new behaviors combine: daemon start",
-        "body": "Daemon presync auto-discovers kb/repos.json from cwd and syncs it into the shared KB, so an untrusted checkout can poison knowledge shared across all checkouts. Two new behaviors combine: daemon start loads a default manifest from cwd without explicit trust, and sync resolves to the shared KB when the cwd-local KB does not exist.\n\nChain: 1. Attacker ships a repo containing kb/repos.json listing attacker-controlled org/name repos. 2. Victim runs bin/ultrathink-kb daemon start inside that checkout. 3. daemonPresync sees that the default kb/repos.json exists and syncs every listed repo. 4. resolveKbDir picks the shared cross-checkout KB (~/.config/ultrathink/kb) because the cwd-local KB does not yet exist. 5. Attacker markdown is written as trusted KB content and is then read from other checkouts.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: shared-KB fallback in resolveKbDir/resolveKnowledgeDir makes the poisoned directory the default for every checkout, not just the attacker checkout\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "022b2663be769f7896ea6b039843d80a76dfacd1",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/kb/cli.ts daemonPresync auto-discovers kb/repos.json from cwd when no --manifest is given and syncs it before each daemon build; combined with resolveKbDir falling back to the shared KB (~/.config",
+        "body": "src/kb/cli.ts daemonPresync auto-discovers kb/repos.json from cwd when no --manifest is given and syncs it before each daemon build; combined with resolveKbDir falling back to the shared KB (~/.config/ultrathink/kb) when the cwd-local KB is absent, an untrusted checkout can write attacker-listed repos' docs into the KB shared across all checkouts without an explicit sync request.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,15 +42,53 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 510,
-        "headSha": "5980c1907715a9d569bdead4b5786ebac814ab5f",
+        "headSha": "022b2663be769f7896ea6b039843d80a76dfacd1",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/kb/lifecycle.ts syncAllKb retains prior entries only for repos still in the manifest that failed, and never removes per-repo subdirectories for repos removed from the manifest; the orphaned markdo",
+        "body": "src/kb/lifecycle.ts syncAllKb retains prior entries only for repos still in the manifest that failed, and never removes per-repo subdirectories for repos removed from the manifest; the orphaned markdown remains on disk and remains reachable by local-knowledge filesystem scanning even though the merged root index and registry omit the repo.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 510,
+        "headSha": "022b2663be769f7896ea6b039843d80a76dfacd1",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/kb/cli.ts"
+        },
+        "title": "Daemon presync auto-discovers kb/repos.json from cwd and syncs it into the shared KB, so an untrusted checkout can poison knowledge shared across all checkouts.",
+        "body": "Daemon presync auto-discovers kb/repos.json from cwd and syncs it into the shared KB, so an untrusted checkout can poison knowledge shared across all checkouts.\n\nChain: 1. Attacker ships a repo containing kb/repos.json listing attacker-controlled org/name wiki repos. 2. Victim runs bin/ultrathink-kb daemon start inside that checkout. 3. daemonPresync sees that the default kb/repos.json exists and syncs every listed repo without an explicit trust prompt. 4. resolveKbDir falls back to the shared KB (~/.config/ultrathink/kb) because the cwd-local KB does not exist. 5. Attacker markdown is written as trusted KB content and is then read from other checkouts via resolveKnowledgeDir shared fallback.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: shared-KB fallback in resolveKbDir/resolveKnowledgeDir makes the poisoned directory the default for every checkout\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 510,
+        "headSha": "022b2663be769f7896ea6b039843d80a76dfacd1",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/kb/lifecycle.ts"
         },
-        "title": "syncAllKb never cleans up per-repo subdirectories for repos removed from the manifest or failed in the latest cycle, so stale docs survive as orphaned knowledge even though the merged index and regist",
-        "body": "syncAllKb never cleans up per-repo subdirectories for repos removed from the manifest or failed in the latest cycle, so stale docs survive as orphaned knowledge even though the merged index and registry omit the repo.\n\nChain: 1. A repo is synced once into <kb>/<org>--<name>/. 2. The repo is later removed from kb/repos.json or its sync fails. 3. syncAllKb writes the root index and kb-state.json only for current successes and deletes nothing for the omitted repo. 4. The orphaned markdown remains on disk and local-knowledge routing scans all KB markdown files rather than only indexed/registry-listed docs. 5. A removed or failed repo retains influence over future lookups instead of being deprovisioned.",
+        "title": "syncAllKb never cleans up per-repo subdirectories for repos removed from the manifest, so stale docs survive as orphaned knowledge reachable by lookup.",
+        "body": "syncAllKb never cleans up per-repo subdirectories for repos removed from the manifest, so stale docs survive as orphaned knowledge reachable by lookup.\n\nChain: 1. A repo is synced once into <kb>/<org>--<name>/ markdown. 2. The repo is later removed from kb/repos.json. 3. syncAllKb writes the root index and kb-state.json only for current successes/retained-failed repos and deletes nothing for the removed repo. 4. The orphaned markdown remains on disk and local-knowledge routing scans all KB markdown files rather than only indexed/registry-listed docs. 5. A removed repo retains influence over future lookups instead of being deprovisioned.",
         "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: local knowledge selection scans on-disk markdown files, so docs absent from the merged index remain reachable\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
@@ -68,12 +102,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "3 parts across 13 files"
+        "detail": "4 parts across 14 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 5 confidence 0.85"
+        "detail": "score 4 confidence 0.75"
       },
       {
         "stage": "claude",
@@ -93,7 +127,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (13 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -202,14 +236,14 @@
         }
       ]
     },
-    "synthesisAt": 1797219047509,
-    "signature": "92ee7926067366ac8da610d557687cd5f13fb4d42a75244b3e39f8f6cd22472d"
+    "synthesisAt": 1797219388524,
+    "signature": "4789e35685c003833baff6ee361534e29998ad96321797ec205a6d89f32bb334"
   },
   "panelScore": {
-    "score": 4,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 2,
     "openMinors": 2,
     "openNits": 0,
     "minorDeduction": 1,
@@ -223,10 +257,10 @@
     "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 0,
+    "openMajors": 1,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -244,23 +278,26 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (13 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
       "src/kb/cli.ts|security|Daemon presync auto-discovers kb/repos.json from cwd and syncs it into the shared KB, so an untrusted checkout can poiso",
-      "src/kb/lifecycle.ts|security|syncAllKb never cleans up per-repo subdirectories for repos removed from the manifest or failed in the latest cycle, so "
+      "src/kb/lifecycle.ts|security|syncAllKb never cleans up per-repo subdirectories for repos removed from the manifest, so stale docs survive as orphaned",
+      "|correctness|src/kb/cli.ts daemonPresync auto-discovers kb/repos.json from cwd when no --manifest is given and syncs it before each d",
+      "|correctness|src/kb/lifecycle.ts syncAllKb retains prior entries only for repos still in the manifest that failed, and never removes "
     ],
     "incumbentOnly": [
-      "src/kb/cli.ts|correctness|runKbCli sync without --all has no registry guard, unlike reconcile which refuses to single-repo sync over a multi-repo ",
-      "src/kb/lifecycle.ts|correctness|syncAllKb unconditionally writes the merged root index and registry from successes only. When every repo fails it overwr"
+      "src/kb/cli.ts|security|Daemon presync auto-discovers kb/repos.json from cwd and syncs it into the resolved KB dir, which falls back to the shar",
+      "src/kb/lifecycle.ts|correctness|syncAllKb never deletes per-repo subdirectories for repos removed from the manifest, while knowledge lookup scans all on",
+      "src/kb/lifecycle.ts|security|Daemon presync auto-discovery combined with shared-KB fallback and no deprovisioning yields persistent cross-checkout po"
     ]
   },
   "perLens": [
@@ -273,9 +310,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 2,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -301,7 +338,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-510-5980c1907715",
+    "runId": "ci-swcstudiospace/ultrathink-510-022b2663be76",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

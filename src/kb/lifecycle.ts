@@ -905,6 +905,35 @@ export async function syncAllKb(deps: SyncAllKbDeps) {
 			docCount: priorEntry.docCount,
 		});
 	}
+	// Remove per-repo subdirs for repos removed from the manifest: knowledge
+	// lookup scans all on-disk markdown, so an orphaned subdir would keep
+	// influencing results after its repo leaves the manifest. Covers both
+	// prior-registry entries and orphaned on-disk `org--name` subdirs not
+	// retained (failed repos still in the manifest are retained above and kept).
+	const retainedSubdirs = new Set(retained.map((success) => success.subdir));
+	const requestedRepos = new Set(repos.map((entry) => entry.repo));
+	const orphanSubdirs = new Set<string>();
+	for (const repo of priorByRepo.keys()) {
+		if (requestedRepos.has(repo)) continue;
+		try {
+			orphanSubdirs.add(kbRepoSubdir(repo));
+		} catch {
+			continue;
+		}
+	}
+	try {
+		for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
+			if (!entry.isDirectory()) continue;
+			if (!/^[A-Za-z0-9_.-]+--[A-Za-z0-9_.-]+$/.test(entry.name)) continue;
+			if (retainedSubdirs.has(entry.name)) continue;
+			orphanSubdirs.add(entry.name);
+		}
+	} catch {
+		// Unreadable root: prior-registry orphans above are still pruned.
+	}
+	for (const subdir of orphanSubdirs) {
+		rmSync(join(baseDir, subdir), { recursive: true, force: true });
+	}
 	const indexLines = ["# Knowledge Base", ""];
 	for (const success of retained) {
 		indexLines.push(`## ${success.repo} (${success.docCount} docs)`, "");

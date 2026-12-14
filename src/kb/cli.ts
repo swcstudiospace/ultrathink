@@ -461,19 +461,22 @@ function formatDaemonLastRun(
 }
 
 /**
- * Daemon presync wiring: when a manifest is named, or the default
- * `kb/repos.json` under cwd exists, sync every manifest repo before each
- * build cycle, mirroring the `sync --all` deps. Returns undefined when no
- * manifest resolves, leaving build-only behavior unchanged. The manifest is
- * re-read each cycle so edits apply without a restart. Manifest load errors
- * and per-repo sync failures throw, so the daemon logs `presync-fail` and
- * builds on last-known docs (fail-open). The changed total sums the
- * additive per-repo changed/removed doc lists when present, else 0.
+ * Daemon presync wiring: only when a manifest is explicitly named with
+ * `--manifest`, sync every manifest repo before each build cycle, mirroring
+ * the `sync --all` deps. Returns undefined when no manifest is named,
+ * leaving build-only behavior unchanged (no auto-discovery of
+ * `kb/repos.json` from cwd: the resolved KB dir can fall back to the shared
+ * cross-checkout KB, so an untrusted checkout must not be able to poison it
+ * by running a bare `daemon start`). The manifest is re-read each cycle so
+ * edits apply without a restart. Manifest load errors and per-repo sync
+ * failures throw, so the daemon logs `presync-fail` and builds on
+ * last-known docs (fail-open). The changed total sums the additive per-repo
+ * changed/removed doc lists when present, else 0.
  */
 function daemonPresync(deps: KbCliDeps, args: ParsedArgs, dir: string) {
+	if (args.manifest === undefined) return undefined;
 	const cwd = deps.cwd ?? process.cwd();
-	const manifestPath = resolve(cwd, args.manifest ?? join("kb", "repos.json"));
-	if (args.manifest === undefined && !existsSync(manifestPath)) return undefined;
+	const manifestPath = resolve(cwd, args.manifest);
 	return async () => {
 		const loaded = loadManifest(manifestPath);
 		if ("error" in loaded) throw new Error(loaded.error);
