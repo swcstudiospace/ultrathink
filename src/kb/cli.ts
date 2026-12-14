@@ -385,7 +385,10 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// F-18: scrub header-style secrets embed/network errors may echo
 	// (not URL userinfo): Authorization/Bearer and api-key values, plus
 	// any env-configured embed token value.
-	for (const v of [(deps.env ?? process.env).ULTRATHINK_EMBED_TOKEN, (deps.env ?? process.env).HF_TOKEN]) {
+	for (const v of [
+		(deps.env ?? process.env).ULTRATHINK_EMBED_TOKEN,
+		(deps.env ?? process.env).HF_TOKEN,
+	]) {
 		if (v) text = text.split(v).join("***");
 	}
 	text = text
