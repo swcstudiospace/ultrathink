@@ -538,9 +538,7 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 		);
 		expect(rec3.xml).not.toContain("paraphrase");
 		expect(validateSpecGrammar(rec3.xml).ok).toBe(true);
-		expect(
-			parseSpec(rec3.xml).root!.children.filter((c) => c.name === "ORIGINAL").length,
-		).toBe(1);
+		expect(parseSpec(rec3.xml).root!.children.filter((c) => c.name === "ORIGINAL").length).toBe(1);
 
 		expect(() =>
 			toCanonicalSpecRecord(
