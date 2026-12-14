@@ -196,11 +196,11 @@ describe("bootstrapGenerations", () => {
 		const { root } = makeRepo({ "src/app.ts": APP_V1, "src/empty.ts": "" });
 		const dir = kbDir();
 		const manifest = await bootstrapGenerations(dir, root, { embed: fakeEmbed(), now: () => NOW });
-		expect(manifest.counts.filesAfter).toBe(1);
+		expect(manifest.counts.filesAfter).toBe(2);
 		const empty = fileRows(bundlePath(dir), "src/empty.ts");
 		expect(empty.chunks).toHaveLength(0);
 		expect(empty.kbFile?.chunk_count).toBe(0);
-		expect(metaValue(bundlePath(dir), "docCount")).toBe("1");
+		expect(metaValue(bundlePath(dir), "docCount")).toBe("2");
 	});
 
 	test("in-tree symlink is indexed under its link path; out-of-tree symlink is not indexed", async () => {

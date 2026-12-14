@@ -474,12 +474,14 @@ export function checkPointerChain(dir: string): ChainReport {
 				}
 			}
 		}
+		const live = isLiveGenerationEntry(entry);
 		const manifest = readGenerationManifest(dir, entry.generation);
 		if (manifest === null) {
-			problems.push(`gen ${entry.generation}: manifest ${entry.manifestFile} unreadable`);
+			if (live) problems.push(`gen ${entry.generation}: manifest ${entry.manifestFile} unreadable`);
 			continue;
 		}
 		manifests.set(entry.generation, manifest);
+		if (!live) continue;
 		if (manifest.headSha !== entry.headSha)
 			problems.push(
 				`gen ${entry.generation}: manifest headSha ${manifest.headSha} != pointer headSha ${entry.headSha}`,
@@ -489,17 +491,30 @@ export function checkPointerChain(dir: string): ChainReport {
 		if (manifest.generation !== entry.generation)
 			problems.push(`gen ${entry.generation}: manifest generation is ${manifest.generation}`);
 	}
-	const sorted = [...manifests.values()].sort((a, b) => a.generation - b.generation);
+	// Link live generations only: a quarantined/pruned generation between
+	// two live ones is skipped, but a live gen whose parent is that skipped
+	// gen chains through it (baseSha must match the parent manifest).
+	const liveGens = new Set(
+		pointer.generations.filter((e) => isLiveGenerationEntry(e)).map((e) => e.generation),
+	);
+	const sorted = [...manifests.values()]
+		.filter((m) => liveGens.has(m.generation))
+		.sort((a, b) => a.generation - b.generation);
 	for (let i = 1; i < sorted.length; i++) {
 		const prev = sorted[i - 1] as GenerationManifest;
 		const cur = sorted[i] as GenerationManifest;
-		if (cur.parentGeneration !== prev.generation)
+		const parent = manifests.get(cur.parentGeneration);
+		const parentOk =
+			parent !== undefined &&
+			(cur.parentGeneration === prev.generation ||
+				(cur.parentGeneration > prev.generation && cur.parentGeneration < cur.generation));
+		if (!parentOk)
 			problems.push(
-				`gen ${cur.generation}: parentGeneration ${cur.parentGeneration} != previous generation ${prev.generation}`,
+				`gen ${cur.generation}: parentGeneration ${cur.parentGeneration} != previous live generation ${prev.generation}`,
 			);
-		if (cur.baseSha !== prev.headSha)
+		if (parent !== undefined && cur.baseSha !== parent.headSha)
 			problems.push(
-				`gen ${cur.generation}: baseSha ${cur.baseSha} != gen ${prev.generation} headSha ${prev.headSha}`,
+				`gen ${cur.generation}: baseSha ${cur.baseSha} != gen ${parent.generation} headSha ${parent.headSha}`,
 			);
 	}
 	const current = manifests.get(pointer.currentGeneration);
@@ -535,7 +550,12 @@ export interface VerifyEquivalenceOptions {
 	chainDir?: string;
 }
 
-/** Runs all four layers and folds them into one verdict. */
+/**
+ * Runs all four layers and folds them into one verdict.
+ * Trust boundary: both DB paths are opened in-process by the native SQLite
+ * engine (read-only). Only verify DBs from a trusted source - a crafted
+ * SQLite file from an untrusted party is code-path exposure, not mere data.
+ */
 export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise<HarnessReport> {
 	const structuralA = inspectStructure(opts.dbA);
 	const structuralB = inspectStructure(opts.dbB);

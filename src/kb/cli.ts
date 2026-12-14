@@ -32,8 +32,16 @@
  * independent full-build DB and exits non-zero unless the verdict is
  * EQUIVALENT. `status-view` renders the chain status (see status-view.ts).
  */
-import { existsSync, closeSync, constants, lstatSync, openSync, readFileSync, writeSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import {
+	closeSync,
+	constants,
+	existsSync,
+	lstatSync,
+	openSync,
+	readFileSync,
+	writeSync,
+} from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { resolve as resolvePath } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { defaultRun } from "../ship/run.ts";
@@ -924,8 +932,24 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			const flags =
 				constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
 			let fd: number;
+			// Anchor creation to an opened parent-dir fd (via /proc/self/fd on
+			// Linux) so a symlinked parent swapped in after the check above
+			// cannot redirect the write; fall back to the plain path when
+			// dir-fd anchoring is unavailable.
+			let parentFd: number | undefined;
 			try {
-				fd = openSync(outPath, flags);
+				parentFd = openSync(
+					dirname(outPath),
+					constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_DIRECTORY ?? 0),
+				);
+			} catch {
+				parentFd = undefined;
+			}
+			try {
+				fd =
+					parentFd !== undefined && existsSync(`/proc/self/fd/${parentFd}`)
+						? openSync(join(`/proc/self/fd/${parentFd}`, basename(outPath)), flags)
+						: openSync(outPath, flags);
 				try {
 					const bytes = Buffer.from(built.markdown, "utf8");
 					let offset = 0;
@@ -933,6 +957,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 						offset += writeSync(fd, bytes, offset, bytes.length - offset);
 				} finally {
 					closeSync(fd);
+					if (parentFd !== undefined) closeSync(parentFd);
 				}
 			} catch (error) {
 				if (
@@ -993,6 +1018,9 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 				stderr(`ultrathink-kb: gen verify failed: no generations in ${dir}\n`);
 				return 1;
 			}
+			stderr(
+				`ultrathink-kb: warning: --against ${args.against} will be parsed in-process by SQLite; only verify databases from a trusted source\n`,
+			);
 			const report = await verifyEquivalence({
 				dbA: bundle,
 				dbB: args.against as string,

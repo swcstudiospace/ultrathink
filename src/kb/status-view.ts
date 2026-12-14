@@ -101,7 +101,9 @@ export function buildStatusView(
 		summaries.push({
 			generation: entry.generation,
 			headSha: entry.headSha,
-			bundleFile: entry.bundleFile,
+			// Echo only a canonically-validated bundle name, never a raw
+			// pointer-supplied path.
+			bundleFile: generationBundlePath(dir, entry) !== null ? entry.bundleFile : "<unsafe>",
 			pruned: entry.pruned === true,
 			status: entry.status ?? null,
 			createdAt: manifest?.createdAt ?? null,

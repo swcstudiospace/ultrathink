@@ -532,7 +532,11 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 			typeof entry.sha256 !== "string" ||
 			!SHA256_HEX.test(entry.sha256) ||
 			typeof entry.bundleFile !== "string" ||
-			typeof entry.manifestFile !== "string"
+			typeof entry.manifestFile !== "string" ||
+			// Canonical names only: callers that read bundleFile/manifestFile
+			// directly off the pointer must never be handed an arbitrary path.
+			entry.bundleFile !== bundleFileName(entry.generation) ||
+			entry.manifestFile !== manifestFileName(entry.generation)
 		) {
 			throw corrupt("generations pointer has a duplicate, non-monotonic, or malformed entry");
 		}
@@ -1692,8 +1696,7 @@ function countRows(db: Database, table: "chunks" | "kb_files"): number {
 
 /** Manifest file count in every branch: all kb_files rows, incl. zero-chunk files (docCount counts chunk-bearing docs only). */
 function countChunkFiles(db: Database): number {
-	const row = db.query<{ n: number }, []>("SELECT COUNT(DISTINCT path) AS n FROM chunks").get();
-	return row?.n ?? 0;
+	return countRows(db, "kb_files");
 }
 
 function setMeta(db: Database, key: string, value: string): void {

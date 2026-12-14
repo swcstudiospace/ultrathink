@@ -43,6 +43,7 @@ import {
 	readFileSync,
 	renameSync,
 	rmSync,
+	statSync,
 	writeSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -177,8 +178,11 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 		};
 	// Hash first: a missing manifest must still surface the bundle's actual
 	// sha so drift detection can report hash-mismatch, not missing-bundle.
+	// A directory/FIFO/unreadable bundle (or one racing to deletion) is a
+	// verification failure (ok:false), never a throw for callers.
 	let actual: string;
 	try {
+		if (!statSync(bundlePath).isFile()) throw new Error("not a regular file");
 		actual = sha256File(bundlePath);
 	} catch (error) {
 		return {
@@ -200,18 +204,19 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 		manifest.headSha === entry.headSha &&
 		manifest.dbSha256 === entry.sha256;
 	const anchored = pointer.generations[0]?.generation === 0;
-	if (!manifestOk || !anchored)
+	const hashMismatch = actual !== entry.sha256;
+	if (hashMismatch || !manifestOk || !anchored)
 		return {
 			ok: false,
 			generation: target,
 			bundleFile: entry.bundleFile,
 			expectedSha256: entry.sha256,
 			actualSha256: actual,
-			detail: !anchored
-				? "pointer chain not anchored at generation 0"
-				: actual !== entry.sha256
-					? `bundle sha256 ${actual} != pointer record ${entry.sha256} (manifest for generation ${target} missing or disagrees with pointer)`
-					: `manifest for generation ${target} missing or dbSha256/headSha disagrees with pointer`,
+			detail: hashMismatch
+				? `bundle sha256 ${actual} != pointer record ${entry.sha256}`
+				: !manifestOk
+					? `manifest for generation ${target} missing or dbSha256/headSha disagrees with pointer`
+					: "pointer chain not anchored at generation 0",
 		};
 	// Internal-consistency only: this binds the bundle file to the pointer/
 	// manifest records in the same dir (and, via meta, to its headSha). It is
@@ -351,7 +356,9 @@ export async function checkGenerationDrift(
 			detail: `generation ${generation} has no readable manifest`,
 		});
 	}
-	if (!bundle.ok)
+	// A hash-matching bundle whose only failure is a missing manifest is
+	// already signalled as missing-manifest above, not hash-mismatch.
+	if (!bundle.ok && !(manifest === null && bundle.actualSha256 !== null && bundle.actualSha256 === bundle.expectedSha256))
 		signals.push({
 			kind: bundle.actualSha256 === null ? "missing-bundle" : "hash-mismatch",
 			generation,
@@ -382,7 +389,7 @@ export async function checkGenerationDrift(
 				});
 			if (
 				manifest !== null &&
-				(accounting.distinctChunkPaths !== manifest.counts.filesAfter ||
+				(accounting.files !== manifest.counts.filesAfter ||
 					accounting.chunks !== manifest.counts.chunksAfter)
 			)
 				signals.push({
@@ -390,7 +397,7 @@ export async function checkGenerationDrift(
 					generation,
 					detail:
 						`manifest counts ${manifest.counts.filesAfter} files / ${manifest.counts.chunksAfter} chunks ` +
-						`!= bundle accounting ${accounting.distinctChunkPaths} files / ${accounting.chunks} chunks`,
+						`!= bundle accounting ${accounting.files} files / ${accounting.chunks} chunks`,
 				});
 		} catch {
 			signals.push({
@@ -505,7 +512,11 @@ export function lastReconciliationManifest(
 		const manifest = sorted[i] as GenerationManifest;
 		if (isReconciliation(manifest)) return manifest;
 	}
-	return sorted[0] ?? null;
+	// No reconciliation: generation 0 (bootstrap) is the baseline. A sparse
+	// history whose lowest manifest is above 0 has no usable baseline -
+	// returning it would silently shift merges/version cadence.
+	const first = sorted[0];
+	return first !== undefined && first.generation === 0 ? first : null;
 }
 
 /**
@@ -525,7 +536,11 @@ export function reconciliationDue(
 	for (const signal of driftSignals)
 		triggers.push(`drift:${signal.kind} (gen ${signal.generation})`);
 	const baseline = lastReconciliationManifest(manifests);
-	if (baseline === null)
+	if (baseline === null) {
+		if (manifests.length > 0)
+			triggers.push(
+				"missing-baseline: no reconciliation and generation 0 manifest absent; cadence baseline unknown",
+			);
 		return {
 			due: triggers.length > 0,
 			triggers,
@@ -533,6 +548,7 @@ export function reconciliationDue(
 			mergesSince: 0,
 			daysSince: null,
 		};
+	}
 	// Count actual apply generations after the baseline (deduped manifests),
 	// not the generation-number span: pointer numbering alone inflates/deflates
 	// the merge count when generations come from bootstraps/reconciliations or
@@ -624,6 +640,8 @@ export function quarantineGeneration(
 	const entry = pointer.generations.find((e) => e.generation === generation);
 	if (entry === undefined)
 		throw new GenerationError(`generation ${generation} is not in the pointer`);
+	if (entry.status === "quarantined")
+		throw new GenerationError(`generation ${generation} is already quarantined`);
 	// Compute the revert target from the unmutated pointer first; only a
 	// detached clone is mutated, so a failure leaves no partial state behind.
 	const previousCurrentGeneration = pointer.currentGeneration;
@@ -677,10 +695,13 @@ export function readQuarantineRecords(dir: string): QuarantineRecord[] {
 	if (pointer === null) return [];
 	const records: QuarantineRecord[] = [];
 	for (const entry of pointer.generations) {
+		// Only pointer-marked quarantined entries count: an orphan record
+		// left by a crash between record and pointer writes is ignored.
+		if (entry.status !== "quarantined") continue;
 		const record = readJsonFile<QuarantineRecord>(
 			join(generationsDir(dir), `quarantine-gen-${entry.generation}.json`),
 		);
-		if (record !== null) records.push(record);
+		if (record !== null && record.generation === entry.generation) records.push(record);
 	}
 	return records;
 }
