@@ -5,4 +5,4 @@ paths-ignore:
   - kb/**
   # Test fixtures deliberately construct code strings for the sandbox
   # runner; they are not shipped code (js/code-injection FPs there).
-  - "**/*.test.ts"
+  - "src/ship/trex/loop/**/*.test.ts"

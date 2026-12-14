@@ -175,7 +175,10 @@ export interface CiSuitesSeams {
 	 * wiring behaves exactly as before. The loop is advisory and its
 	 * result never alters the review outcome or the merge.
 	 */
-	trexLoop?: (input: { round: number }) => Promise<TrexLoopArtefact | undefined>;
+	trexLoop?: (input: {
+		round: number;
+		signal?: AbortSignal;
+	}) => Promise<TrexLoopArtefact | undefined>;
 }
 
 export interface CiSuitesSessionOptions {
@@ -867,12 +870,27 @@ export async function createCiSuitesSession(
 				status: "skipped",
 				detail: "no plan",
 			};
+			// F-34: clear the timer on every settle path and abort the seam
+			// on timeout so a winning-late loop does not keep mutating the
+			// checkout (or the event loop) after the verdict proceeds.
+			const controller = new AbortController();
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			let timedOut = false;
 			try {
+				const loopPromise = seams.trexLoop({
+					round: input.round,
+					signal: controller.signal,
+				});
+				loopPromise.catch(() => undefined);
 				const loopArtefact = await Promise.race([
-					seams.trexLoop({ round: input.round }),
-					new Promise<undefined>((resolve) =>
-						setTimeout(() => resolve(undefined), Math.max(1, options.timeoutMs)),
-					),
+					loopPromise,
+					new Promise<undefined>((resolve) => {
+						timer = setTimeout(() => {
+							timedOut = true;
+							controller.abort();
+							resolve(undefined);
+						}, Math.max(1, options.timeoutMs));
+					}),
 				]);
 				if (loopArtefact) {
 					writeArtifact(`trex-loop-${input.round}.json`, redactArtefact(loopArtefact, secrets));
@@ -880,6 +898,9 @@ export async function createCiSuitesSession(
 				}
 			} catch (error) {
 				trex = { ...trexBeforeLoop, loopOutcome: `failed: ${shortDetail(error, secrets)}` };
+			} finally {
+				if (timer !== undefined) clearTimeout(timer);
+				if (timedOut) controller.abort();
 			}
 		}
 

@@ -668,6 +668,8 @@ function snapshotTree(root: string, opts: { captureContents?: boolean } = {}): T
 function changedSince(before: TreeSnapshot, after: TreeSnapshot): string[] {
 	const changed: string[] = [];
 	for (const path of new Set([...before.fingerprints.keys(), ...after.fingerprints.keys()])) {
+		// F-31: the truncation sentinel is audit metadata, never a path.
+		if (path === "<truncated>") continue;
 		if (before.fingerprints.get(path) !== after.fingerprints.get(path)) changed.push(path);
 	}
 	return changed.sort();
@@ -675,12 +677,24 @@ function changedSince(before: TreeSnapshot, after: TreeSnapshot): string[] {
 
 /** Writes a sandboxed run may legitimately make: its required artifacts.
  * F-23: a required artifact that is itself a harness/test file is NEVER
- * an allowed write - sandbox writes to it quarantine like any tamper. */
-function isAllowedRunWrite(path: string, requiredArtifacts: readonly string[]): boolean {
+ * an allowed write - sandbox writes to it quarantine like any tamper.
+ * F-33: ancestor dirs of an artifact (pre-created parents) are allowed.
+ * F-30: writes UNDER an artifact are allowed only when the baseline
+ * snapshot recorded that artifact as a directory — a planted stub under
+ * a writable ancestor bind is not a legitimate artifact write. */
+function isAllowedRunWrite(
+	path: string,
+	requiredArtifacts: readonly string[],
+	before?: TreeSnapshot,
+): boolean {
 	if (isTestHarnessFile(path)) return false;
 	return requiredArtifacts.some((artifact) => {
 		const base = artifact.replace(/\/$/, "");
-		return path === base || path.startsWith(`${base}/`);
+		if (path === base) return true;
+		if (base.startsWith(`${path}/`)) return true;
+		if (path.startsWith(`${base}/`))
+			return before?.fingerprints.get(base)?.startsWith("d:") === true;
+		return false;
 	});
 }
 
@@ -697,6 +711,13 @@ const FORBIDDEN_FIXER_BASENAMES = new Set([
 	"go.sum",
 	"Gemfile.lock",
 	"flake.lock",
+	// F-39: common test-wiring/build manifests a fixer must never weaken.
+	"pom.xml",
+	"build.gradle",
+	"build.gradle.kts",
+	"build.xml",
+	"CMakeLists.txt",
+	"cmakelists.txt",
 ]);
 
 /** Files a fixer must never edit (F-31): test-harness files (isTestHarnessFile), anything under node_modules/ or .git/ (including .git/hooks and .git/config), lockfiles, and credential-shaped files. A patch touching these is refused and restored, never trusted via a clean recheck. */
@@ -707,6 +728,7 @@ function isForbiddenFixerFile(path: string): boolean {
 	if (segments.includes("node_modules") || segments.includes(".git")) return true;
 	if (FORBIDDEN_FIXER_BASENAMES.has(base)) return true;
 	if (/^\.env($|\.)/.test(base) || /\.(pem|key|p12|pfx|keystore)$/i.test(base)) return true;
+	if (/\.(csproj|sln)$/i.test(base)) return true;
 	return isTestHarnessFile(path);
 }
 
@@ -839,6 +861,16 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	};
 
 	const finish = (outcome: TrexLoopOutcome, unresolved: readonly TrexError[]): TrexLoopArtefact => {
+		// F-35: spool copies are per-run restore material only — remove
+		// them at every terminal finish so repeated runs leak no disk.
+		for (const dir of [...liveSpoolDirs]) {
+			try {
+				rmSync(dir, { recursive: true, force: true });
+			} catch {
+				/* best-effort spool cleanup */
+			}
+			liveSpoolDirs.delete(dir);
+		}
 		const findings = toScoredFindings(unresolved, config.mode);
 		// The COMMENT-stage body is built with outcome ERRORS_FOUND;
 		// every terminal path must report the artefact's actual outcome.
@@ -961,9 +993,15 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	// recheck path: writes made then loaded mid-run could mask the very
 	// errors a clean classification trusts, so quarantine before any
 	// clean/env-gap handling.
-	const initialWrites = changedSince(beforeInitial, afterInitial).filter(
-		(path) => !isAllowedRunWrite(path, check.requiredArtifacts),
-	);
+	const initialChanged = changedSince(beforeInitial, afterInitial);
+	// F-31: a truncated snapshot is fail-closed — every visible change is
+	// treated as a tamper write and restored, never trusted as clean.
+	const initialTruncated = beforeInitial.truncated || afterInitial.truncated;
+	const initialWrites = initialTruncated
+		? initialChanged
+		: initialChanged.filter(
+				(path) => !isAllowedRunWrite(path, check.requiredArtifacts, beforeInitial),
+			);
 	if (initialWrites.length > 0) {
 		const tamper = syntheticError(
 			`error: runtime check modified the checkout during the initial run (${initialWrites.join(", ")}); refusing to recheck in a sandbox-written tree`,
@@ -1023,6 +1061,15 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		return finish("ENV_GAP", []);
 	}
 
+	// F-30: do not re-baseline the fixer on artifacts the initial run
+	// planted — restore allowed writes to the pre-run tree first.
+	{
+		const allowedInitialWrites = initialChanged.filter((p) =>
+			isAllowedRunWrite(p, check.requiredArtifacts, beforeInitial),
+		);
+		if (allowedInitialWrites.length > 0)
+			restorePaths(input.cwd, beforeInitial, allowedInitialWrites);
+	}
 	transition("ERRORS_FOUND", `${classified.errors.length} distinct error(s)`);
 	let current: Extract<CheckClassification, { kind: "errors" }> = classified;
 	for (;;) {
@@ -1056,6 +1103,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			prNumber: input.prNumber,
 			round: roundsConsumed + 1,
 			traces,
+			cwd: input.cwd,
 		});
 		fixerInputs.push(fixerInput);
 		if (!input.fixer) {
@@ -1069,18 +1117,39 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		preFixerSnapshot = snapshotTree(input.cwd, { captureContents: true });
 		roundsConsumed += 1;
 		let fixerResult: FixerResult;
+		// F-28/F-29/F-31: every fixer exit audits the on-disk diff. Symlink
+		// changes (or writes through a symlinked component) are forbidden,
+		// and a truncated snapshot fails closed.
+		const touchesSymlinkPath = (before: TreeSnapshot, after: TreeSnapshot, p: string): boolean => {
+			const linkKeys = new Set<string>();
+			for (const snap of [before, after])
+				for (const [k, v] of snap.fingerprints) if (v.startsWith("link:")) linkKeys.add(k);
+			const parts = p.split("/");
+			return parts.some((_, i) => linkKeys.has(parts.slice(0, i + 1).join("/")));
+		};
+		const auditFixerThrow = () => {
+			const after = snapshotTree(input.cwd);
+			const actual = changedSince(preFixerSnapshot, after);
+			const unrestored = restorePaths(input.cwd, preFixerSnapshot, actual);
+			return { actual, unrestored, truncated: preFixerSnapshot.truncated || after.truncated };
+		};
 		try {
 			fixerResult = await input.fixer(fixerInput);
 		} catch (error) {
+			const audit = auditFixerThrow();
 			transition(
 				"UNRESOLVED",
-				`fixer failed: ${error instanceof Error ? error.message : String(error)}`,
+				`fixer failed: ${error instanceof Error ? error.message : String(error)}; fixer edits audited/restored (${audit.actual.join(", ") || "none"}${audit.truncated ? "; snapshot truncated, audit fail-closed" : ""}${audit.unrestored.length ? `; UNRESTORED paths left in place: ${audit.unrestored.join(", ")}` : ""})`,
 			);
 			return finish("UNRESOLVED", current.errors);
 		}
 		fixerResults.push(fixerResult);
 		if (!fixerResult.patched) {
-			transition("UNRESOLVED", `fixer applied no patch: ${fixerResult.summary}`);
+			const audit = auditFixerThrow();
+			transition(
+				"UNRESOLVED",
+				`fixer applied no patch: ${fixerResult.summary}; fixer edits audited/restored (${audit.actual.join(", ") || "none"}${audit.truncated ? "; snapshot truncated, audit fail-closed" : ""}${audit.unrestored.length ? `; UNRESTORED paths left in place: ${audit.unrestored.join(", ")}` : ""})`,
+			);
 			return finish("UNRESOLVED", current.errors);
 		}
 		// F-31: audit BOTH the self-reported changedFiles and the actual
@@ -1092,16 +1161,26 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		const afterFixerSnapshot = snapshotTree(input.cwd, { captureContents: true });
 		const actualChangedFiles = changedSince(preFixerSnapshot, afterFixerSnapshot);
 		const reportedForbidden = fixerResult.changedFiles?.find(isForbiddenFixerFile);
-		const actualForbidden = actualChangedFiles.find(isForbiddenFixerFile);
+		const actualForbidden =
+			actualChangedFiles.find(isForbiddenFixerFile) ??
+			actualChangedFiles.find((p) => touchesSymlinkPath(preFixerSnapshot, afterFixerSnapshot, p));
 		const forbiddenEdit = actualForbidden ?? reportedForbidden;
-		if (forbiddenEdit !== undefined) {
-			restorePaths(input.cwd, preFixerSnapshot, actualChangedFiles.filter(isForbiddenFixerFile));
+		const fixerTruncated = preFixerSnapshot.truncated || afterFixerSnapshot.truncated;
+		if (forbiddenEdit !== undefined || fixerTruncated) {
+			const unrestoredFixer = restorePaths(input.cwd, preFixerSnapshot, actualChangedFiles);
 			transition(
 				"UNRESOLVED",
-				`fixer edited a forbidden file (${forbiddenEdit}${actualForbidden !== undefined ? ", detected by diff audit" : ", fixer-reported"}); edit restored, refusing to trust the patched result`,
+				`fixer edited a forbidden file (${forbiddenEdit ?? "snapshot truncated"}${actualForbidden !== undefined ? ", detected by diff audit" : ", fixer-reported"}); all fixer edits restored, refusing to trust the patched result${fixerTruncated ? "; snapshot truncated, audit fail-closed" : ""}${unrestoredFixer.length ? `; UNRESTORED paths left in place: ${unrestoredFixer.join(", ")}` : ""}`,
 			);
 			return finish("UNRESOLVED", current.errors);
 		}
+		// F-30: artifact writes the fixer itself made are not trusted into
+		// the recheck — restore them so only the run can (re)create artifacts.
+		const fixerArtifactWrites = actualChangedFiles.filter((p) =>
+			isAllowedRunWrite(p, check.requiredArtifacts, preFixerSnapshot),
+		);
+		if (fixerArtifactWrites.length > 0)
+			restorePaths(input.cwd, preFixerSnapshot, fixerArtifactWrites);
 
 		transition("RECHECK", "runtime check re-run after the fixer patch");
 		let recheckResult: SandboxedRunResult;
@@ -1138,9 +1217,13 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// very errors it then reports as gone, and would persist into
 		// any later recheck, so quarantine instead of trusting it.
 		const afterRecheckSnapshot = snapshotTree(input.cwd);
-		const recheckWrites = changedSince(afterFixerSnapshot, afterRecheckSnapshot).filter(
-			(path) => !isAllowedRunWrite(path, check.requiredArtifacts),
-		);
+		const recheckChanged = changedSince(afterFixerSnapshot, afterRecheckSnapshot);
+		const recheckTruncated = afterFixerSnapshot.truncated || afterRecheckSnapshot.truncated;
+		const recheckWrites = recheckTruncated
+			? recheckChanged
+			: recheckChanged.filter(
+					(path) => !isAllowedRunWrite(path, check.requiredArtifacts, afterFixerSnapshot),
+				);
 		if (recheckWrites.length > 0) {
 			const tamper = syntheticError(
 				`error: runtime check modified the checkout during the recheck run (${recheckWrites.join(", ")}); refusing to trust this recheck`,

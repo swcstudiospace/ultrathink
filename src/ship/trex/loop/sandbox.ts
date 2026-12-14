@@ -482,20 +482,46 @@ function isSensitiveName(name: string, isDir = false): boolean {
 	)
 		return true;
 	if (/\.(pem|key|p12|pfx|keystore)$/i.test(name)) return true;
+	// F-37: exact-name/prefix credential checks run BEFORE the source-extension
+	// exemption (id_rsa.py, mycredentials.py, credentials.json must shadow
+	// regardless of extension), and secret-ish directories shadow on a
+	// substring match (prod-secrets/, vault-config/, mysecrets/) rather than
+	// only regex-boundary names.
+	if (
+		[
+			".npmrc",
+			".netrc",
+			".pypirc",
+			"credentials",
+			"credential",
+			".git-credentials",
+		].includes(lower) ||
+		lower.startsWith("id_rsa") ||
+		lower.startsWith("id_ed25519") ||
+		lower.startsWith("id_ecdsa") ||
+		lower.startsWith("id_dsa") ||
+		/credentials?/i.test(name)
+	)
+		return true;
 	const dot = name.lastIndexOf(".");
 	if (!isDir && dot > 0 && SOURCE_EXTENSIONS.has(name.slice(dot).toLowerCase())) return false;
 	if (isDir) {
-		return [
-			".git",
-			".env",
-			".ssh",
-			".aws",
-			".gnupg",
-			".kube",
-			".docker",
-			".config",
-			".azure",
-		].includes(name);
+		return (
+			[
+				".git",
+				".env",
+				".ssh",
+				".aws",
+				".gnupg",
+				".kube",
+				".docker",
+				".config",
+				".azure",
+			].includes(name) ||
+			/(secret|credential|passwd|password|vault|api[-_]?key|service[-_]?account|private[-_]?key)/i.test(
+				name,
+			)
+		);
 	}
 	return (
 		name === ".git" ||
@@ -533,7 +559,10 @@ function discoverShadowPaths(cwd: string): string[] {
 	const out: string[] = [];
 	let seen = 0;
 	const walk = (rel: string, depth = 0): void => {
-		if (depth > SHADOW_MAX_DEPTH || seen > SHADOW_MAX_ENTRIES) return;
+		// F-32: truncation is a refusal, never a partial shadow list — a
+		// flooded walk must not leave a host secret readable at /work.
+		if (depth > SHADOW_MAX_DEPTH || seen > SHADOW_MAX_ENTRIES)
+			throw new SandboxRefusal("shadow discovery truncated (depth/entry budget); refusing run");
 		let entries: Dirent[];
 		try {
 			entries = readdirSync(rel ? join(cwd, rel) : cwd, { withFileTypes: true });
@@ -542,7 +571,8 @@ function discoverShadowPaths(cwd: string): string[] {
 		}
 		for (const entry of entries) {
 			seen += 1;
-			if (seen > SHADOW_MAX_ENTRIES) return;
+			if (seen > SHADOW_MAX_ENTRIES)
+				throw new SandboxRefusal("shadow discovery truncated (entry budget); refusing run");
 			const path = rel ? `${rel}/${entry.name}` : entry.name;
 			if (entry.isSymbolicLink()) {
 				let targetBase = "";
@@ -551,15 +581,19 @@ function discoverShadowPaths(cwd: string): string[] {
 				} catch {
 					/* unreadable link */
 				}
-				if (
-					out.length < SHADOW_MAX_EMITTED &&
-					(isSensitiveName(entry.name) || isSensitiveName(targetBase))
-				)
+				if (isSensitiveName(entry.name) || isSensitiveName(targetBase)) {
+					if (out.length >= SHADOW_MAX_EMITTED)
+						throw new SandboxRefusal(
+							"shadow discovery truncated (emitted budget); refusing run",
+						);
 					out.push(path);
+				}
 				continue;
 			}
 			if (isSensitiveName(entry.name, entry.isDirectory())) {
-				if (out.length < SHADOW_MAX_EMITTED) out.push(path);
+				if (out.length >= SHADOW_MAX_EMITTED)
+					throw new SandboxRefusal("shadow discovery truncated (emitted budget); refusing run");
+				out.push(path);
 				continue;
 			}
 			if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git")
