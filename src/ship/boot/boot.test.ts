@@ -170,11 +170,11 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 	test("F-22: non-enumerable validated fields survive into resolved config", () => {
 		const cfg = fixtureConfig();
 		const substrate = (cfg.tools as Record<string, Record<string, unknown>>).substrate!;
-		const maxAge = substrate.maxAgeSeconds;
+		const maxAge = substrate.maxAgeSeconds as number;
 		delete substrate.maxAgeSeconds;
 		Object.defineProperty(substrate, "maxAgeSeconds", { value: maxAge, enumerable: false });
 		const muse = (cfg.legs as Record<string, Record<string, unknown>>).muse!;
-		const channel = muse.spawnChannel;
+		const channel = muse.spawnChannel as string;
 		delete muse.spawnChannel;
 		Object.defineProperty(muse, "spawnChannel", { value: channel, enumerable: false });
 		const resolved = resolveBootConfig(cfg, { snapshotBaseDir: FIXTURES });
