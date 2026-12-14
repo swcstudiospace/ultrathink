@@ -62,7 +62,6 @@ import {
 	GenerationError,
 	GenerationLockError,
 	readGenerationPointer,
-	isSafeRegularFile,
 	isSafeSqliteDbFile,
 	type GenerationManifest,
 } from "./generations.ts";

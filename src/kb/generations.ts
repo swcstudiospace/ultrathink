@@ -503,9 +503,7 @@ export function assertSafeSqliteDbFile(dbPath: string): void {
 	const problem = sqliteSidecarProblem(dbPath);
 	if (problem !== null) throw new GenerationError(problem);
 	if (!isSafeRegularFile(dbPath))
-		throw new GenerationError(
-			`refusing to open non-regular or oversize DB file ${dbPath}`,
-		);
+		throw new GenerationError(`refusing to open non-regular or oversize DB file ${dbPath}`);
 }
 
 /**
@@ -525,6 +523,10 @@ export function assertSafeWriteParentDir(path: string): { dev: number; ino: numb
 				`refusing to write ${path}: parent directory ${dirPath} is missing`,
 			);
 		}
+		if (st === undefined)
+			throw new GenerationError(
+				`refusing to write ${path}: parent directory ${dirPath} is missing`,
+			);
 		if (st.isSymbolicLink() || !st.isDirectory())
 			throw new GenerationError(
 				`refusing to write ${path}: parent directory ${dirPath} is a symlink or non-directory`,
@@ -535,7 +537,7 @@ export function assertSafeWriteParentDir(path: string): { dev: number; ino: numb
 	const st = checkDir(parent);
 	const grand = dirname(parent);
 	if (grand !== parent) checkDir(grand);
-	return { dev: st.dev, ino: st.ino };
+	return { dev: Number(st.dev), ino: Number(st.ino) };
 }
 
 /** Streaming sha256 of a safe regular file; never slurps or follows a planted link/device. */
@@ -619,8 +621,15 @@ function writeJsonAtomic(path: string, value: unknown): void {
 	}
 	try {
 		const nowSt = lstatSync(dirname(path));
-		if (nowSt.isSymbolicLink() || !nowSt.isDirectory() || nowSt.dev !== parentIdentity.dev || nowSt.ino !== parentIdentity.ino)
-			throw new GenerationError(`refusing to rename ${path}: parent directory changed during write`);
+		if (
+			nowSt.isSymbolicLink() ||
+			!nowSt.isDirectory() ||
+			nowSt.dev !== parentIdentity.dev ||
+			nowSt.ino !== parentIdentity.ino
+		)
+			throw new GenerationError(
+				`refusing to rename ${path}: parent directory changed during write`,
+			);
 		renameSync(tmp, path);
 	} catch (error) {
 		rmSync(tmp, { force: true });

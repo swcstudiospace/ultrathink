@@ -43,7 +43,6 @@ import {
 	openSync,
 	renameSync,
 	rmSync,
-	statSync,
 	writeSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -117,8 +116,15 @@ function writeJsonAtomic(path: string, value: unknown): void {
 	}
 	try {
 		const nowSt = lstatSync(dirname(path));
-		if (nowSt.isSymbolicLink() || !nowSt.isDirectory() || nowSt.dev !== parentIdentity.dev || nowSt.ino !== parentIdentity.ino)
-			throw new GenerationError(`refusing to rename ${path}: parent directory changed during write`);
+		if (
+			nowSt.isSymbolicLink() ||
+			!nowSt.isDirectory() ||
+			nowSt.dev !== parentIdentity.dev ||
+			nowSt.ino !== parentIdentity.ino
+		)
+			throw new GenerationError(
+				`refusing to rename ${path}: parent directory changed during write`,
+			);
 		renameSync(tmp, path);
 	} catch (error) {
 		rmSync(tmp, { force: true });
