@@ -155,11 +155,17 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 		if (!node) break;
 		node.allocatedBranches = (node.allocatedBranches ?? 0) - 1;
 	}
-	// F-29: never decrement below a node's floor. If the floors alone exceed the
+	// Earlier trims never go below a floor. If the floors alone exceed the
 	// ceiling (more than 8 nodes, or every node at the critique floor of 6), keep
-	// the floors and let the returned total exceed BRANCH_BUDGET, so
-	// buildShapeBlock flags branch_budget_exceeded instead of silently degrading
-	// ToT quality with sub-floor allocations.
+	// ceiling, the hard-cap backstop after this comment wins over the floor:
+	// decrement below floor (min 1) so returned total is <= BRANCH_BUDGET and
+	// runThink can never fill over budget.
+	// F-26: 48 is a hard cap on provider spend (runThink fills only this allocation), not a post-hoc flag: if floors alone exceed it, decrement the largest allocation below its floor (min 1) until it fits.
+	while (total() > BRANCH_BUDGET) {
+		const node = [...nodes].filter((item) => (item.allocatedBranches ?? 0) > 1).sort((a, b) => (b.allocatedBranches ?? 0) - (a.allocatedBranches ?? 0))[0];
+		if (!node) break;
+		node.allocatedBranches = (node.allocatedBranches ?? 0) - 1;
+	}
 	return total();
 }
 
@@ -374,8 +380,8 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 			// Legacy wave-bundled records cost one call per level, as actually
 			// made (F-24): counting one per wave node would inflate legacy
 			// records past the §6 sequence this helper documents.
-			// Selector-fallback/single-survivor-skip delivered no verdict: zero.
-			const perNode = modes.filter((m) => m === "per-node").length;
+			// F-24: selector-fallback attempted selection at least once: count 1 (measured may exceed with retries); single-survivor-skip: zero.
+			const perNode = modes.filter((m) => m === "per-node" || m === "selector-fallback").length;
 			const wave = modes.some((m) => m === "wave-bundled") ? 1 : 0;
 			selectCalls += wave + perNode;
 			continue;

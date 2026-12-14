@@ -14,6 +14,7 @@ import {
 	type ThoughtNode,
 	type TotEvidence,
 } from "../../../src/think/types.ts";
+import { TOT_LENSES } from "../../../src/think/shape.ts";
 import { splitRationaleSteps } from "../../../src/track/plan.ts";
 
 export interface GraphViewNode {
@@ -223,6 +224,8 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			degraded.add(entry.slice("fill:".length).trim());
 	}
 
+	const evidenceFlagged = new Set<string>();
+	for (const f of graph.shape?.flags ?? []) if (f.code === "tot_evidence_missing" && typeof f.nodeId === "string") evidenceFlagged.add(f.nodeId);
 	const sourceById = new Map<string, ThoughtNode>();
 	for (const [i, item] of read.entries()) sourceById.set(ids[i]!, item);
 	const dependsById = new Map(acyclic.map((node) => [node.id, node.dependsOn] as const));
@@ -256,7 +259,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			conclusion: bound(conclusion, CONCLUSION_MAX, ctx),
 		};
 		if (degraded.has(raw) && byRaw.get(raw) === id) node.fallback = true;
-		const evidence = viewTotEvidence(source, ctx);
+		const evidence = viewTotEvidence(source, ctx, evidenceFlagged.has(raw));
 		if (evidence) node.totEvidence = evidence;
 		built.set(id, node);
 	}
@@ -288,9 +291,26 @@ const SELECTOR_MODES = new Set(["per-node", "single-survivor-skip", "selector-fa
 const REASON_MAX = 200;
 
 /** Bounds a node's totEvidence for the view: every field capped/coerced, nothing spread from the stored record. */
-function viewTotEvidence(source: ThoughtNode, ctx: Ctx): TotEvidence | undefined {
+function viewTotEvidence(source: ThoughtNode, ctx: Ctx, evidenceFlagged = false): TotEvidence | undefined {
 	const recorded = source.totEvidence;
 	if (!recorded || typeof recorded !== "object") return undefined;
+	// F-25 provenance gate: stored evidence is trusted only when it cross-checks against the node's own fill fields and carries no shape flag; any mismatch omits it entirely (never renders forged branch text).
+	if (evidenceFlagged || source.degraded) { ctx.truncated = true; return undefined; }
+	if (source.allocatedBranches !== undefined && source.allocatedBranches !== recorded.allocatedBranches) { ctx.truncated = true; return undefined; }
+	const gateBranches = Array.isArray(recorded.branches) ? recorded.branches : [];
+	if (!Number.isInteger(recorded.allocatedBranches) || recorded.allocatedBranches < 1 || recorded.allocatedBranches > 8 || gateBranches.length !== recorded.allocatedBranches || !Array.isArray(source.branches)) { ctx.truncated = true; return undefined; }
+	const nodeBranches = source.branches;
+	let survivedSeen = 0;
+	for (const [bi, br] of gateBranches.entries()) {
+		if (!br || typeof br !== "object") { ctx.truncated = true; return undefined; }
+		const rec = br as Record<string, unknown>;
+		if (rec.index !== bi + 1 || rec.lens !== TOT_LENSES[bi]?.name) { ctx.truncated = true; return undefined; }
+		if (rec.survived === true) {
+			const nb = nodeBranches[survivedSeen++];
+			if (!nb || typeof nb !== "object" || block(str(nb.conclusion)) !== block(str(rec.conclusion)) || splitRationaleSteps(str(nb.thinking)).length !== rec.steps) { ctx.truncated = true; return undefined; }
+		} else if (rec.survived !== false || rec.conclusion !== "" || rec.steps !== 0) { ctx.truncated = true; return undefined; }
+	}
+	if (survivedSeen !== nodeBranches.length) { ctx.truncated = true; return undefined; }
 	const rawBranches = Array.isArray(recorded.branches) ? recorded.branches : [];
 	const intIn = (v: unknown, fallback: number): number =>
 		typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : fallback;
@@ -316,9 +336,9 @@ function viewTotEvidence(source: ThoughtNode, ctx: Ctx): TotEvidence | undefined
 		.slice(0, limit)
 		.filter((branch): branch is Record<string, unknown> => !!branch && typeof branch === "object");
 	if (valid.length !== Math.min(limit, rawBranches.length)) ctx.truncated = true;
-	const displayed = valid.length;
+	void 0;
 	const branches = valid.map((rec, i) => ({
-		index: Math.min(displayed, Math.max(1, intIn(rec.index, i + 1))),
+		index: i + 1,
 		lens: bound(flat(textOrEmpty(rec.lens)), TITLE_MAX, ctx),
 		steps: Math.min(8, Math.max(0, intIn(rec.steps, 0))),
 		conclusion: bound(block(textOrEmpty(rec.conclusion)), CONCLUSION_MAX, ctx),
@@ -334,15 +354,19 @@ function viewTotEvidence(source: ThoughtNode, ctx: Ctx): TotEvidence | undefined
 	let selectedBranch: TotEvidence["selectedBranch"] = null;
 	if (recordedSel && branches.length > 0) {
 		const rawIndex = intIn(recordedSel.index, 1);
-		const index = Math.min(branches.length, Math.max(1, rawIndex));
+		const index = rawIndex;
 		if (index !== rawIndex) ctx.truncated = true;
 		const modeOk = SELECTOR_MODES.has(recordedSel.selectorMode);
+		const selBranch = branches[rawIndex - 1];
+		const selSurvivorPos = selBranch?.survived ? branches.slice(0, rawIndex - 1).filter((b) => b.survived).length : -1;
+		const selOk = modeOk && selBranch !== undefined && selBranch.survived && recordedSel.lens === selBranch.lens && bound(block(str(source.conclusion)), CONCLUSION_MAX, ctx) === selBranch.conclusion && (typeof source.selectedBranch !== "number" || source.selectedBranch === selSurvivorPos);
+		if (!selOk) ctx.truncated = true;
 		if (!modeOk) ctx.truncated = true;
-		selectedBranch = {
+		if (selOk) selectedBranch = {
 			index,
 			lens: bound(flat(textOrEmpty(recordedSel.lens)), TITLE_MAX, ctx),
-			reason: bound(flat(textOrEmpty(recordedSel.reason)), REASON_MAX, ctx),
-			selectorMode: modeOk ? recordedSel.selectorMode : "selector-fallback",
+			reason: bound(flat(textOrEmpty(recordedSel.selectorMode === "single-survivor-skip" ? "single surviving branch; selector skipped" : recordedSel.selectorMode === "selector-fallback" ? "selector reply unusable after retries; highest-priority surviving lens delivered (selector fallback)" : textOrEmpty(recordedSel.reason))), REASON_MAX, ctx),
+			selectorMode: recordedSel.selectorMode,
 		};
 	} else if (recordedSel) {
 		ctx.truncated = true;

@@ -83,14 +83,14 @@ export function promptAccounting(
 		// F-23/F-32: count every node carrying a selector verdict once, wave-bundled
 		// (legacy/forged) included — production no longer emits wave-bundled, so a
 		// per-level count would under-report a record viewed without measured totals.
-		// Selector-fallback and single-survivor-skip delivered no verdict: zero.
+		// F-24: selector-fallback made at least one selection attempt (measured counts every attempt incl. retries, so measured >= derived); single-survivor-skip made none: zero.
 		// A shaped array with no recorded verdicts assumes one selection per
 		// non-degraded node, the pre-fill derivation, instead of the bare-count formula.
 		let selections = 0;
 		for (const n of nodeCountOrNodes) {
 			if (n.degraded) continue;
 			const mode = n.totEvidence?.selectedBranch?.selectorMode;
-			if (mode === "per-node" || mode === "wave-bundled") selections++;
+			if (mode === "per-node" || mode === "wave-bundled" || mode === "selector-fallback") selections++;
 			else if (mode === undefined) {
 				// F-25: per-node pre-fill/mixed derivation, not a global hasVerdict
 				// switch: a non-degraded multi-branch node with no recorded verdict

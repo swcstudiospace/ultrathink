@@ -507,7 +507,7 @@ export function validateClarify(raw: string, maxQuestions = 4): Validation {
 /**
  * Structured presented-candidate count from a selector payload (F-27): only
  * the `<candidates>…</candidates>` section counts, and only sequential
- * `<candidate index="k">` openings (the production shape; branch conclusions
+ * `<candidate index="k">` openings, gaps allowed (F-23; branch conclusions
  * are XML-escaped there, so a literal `<candidate` inside one cannot match).
  * Legacy index-less candidates inside the section count as openings. Text
  * outside the section never counts. Returns 0 when no usable section exists.
@@ -519,7 +519,8 @@ function presentedCandidateCount(user: string): number {
 	const section = user.slice(open + "<candidates>".length, close);
 	const indices = [...section.matchAll(/<candidate index="(\d+)"/g)].map((m) => Number(m[1]));
 	if (indices.length > 0)
-		return indices.every((k, i) => k === i + 1) ? indices.length : 0;
+		// F-23: gaps are legitimate (survivors by allocated branch index after failures); bound by presented count, not contiguity from 1. Duplicates/zero fail closed.
+		return indices.every((k) => k >= 1) && new Set(indices).size === indices.length ? indices.length : 0;
 	return section.match(/<candidate[\s>]/g)?.length ?? 0;
 }
 

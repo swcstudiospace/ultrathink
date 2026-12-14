@@ -633,6 +633,15 @@ describe("grok-bot validators", () => {
 		expect(
 			validateBranchSelection("<selection><selected>6</selected></selection>", outsideOnly).ok,
 		).toBe(false);
+		// F-23: gapped presented indices (2,5,7) bound by presented count (3), duplicates fail closed.
+		const gapped = { user: `<candidates>${[2, 5, 7].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>` };
+		expect(validateBranchSelection("<selection><selected>3</selected></selection>", gapped).ok).toBe(true);
+		expect(validateBranchSelection("<selection><selected>4</selected></selection>", gapped).ok).toBe(false);
+		const dup = { user: `<candidates><candidate index="1">x</candidate><candidate index="1">y</candidate></candidates>` };
+		expect(validateBranchSelection("<selection><selected>1</selected></selection>", dup).ok).toBe(false);
+		expect(
+			validateBranchSelection("<selection><selected>6</selected></selection>", outsideOnly).ok,
+		).toBe(false);
 	});
 	test("clarify allows at most 4 questions", () => {
 		expect(validateClarify(CLARIFY).ok).toBe(true);

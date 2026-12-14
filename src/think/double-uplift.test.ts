@@ -81,7 +81,7 @@ describe("promptAccounting", (): void => {
 		zero[0]!.totEvidence = evidence(6, "selector-fallback");
 		zero[1]!.totEvidence = evidence(7, "single-survivor-skip");
 		expect(promptAccounting(zero)).toBe(
-			"1 graph + 2 node trees (13 branches + 0 selections) + 2 uplifts = 16",
+			"1 graph + 2 node trees (13 branches + 1 selections) + 2 uplifts = 17",
 		);
 		// F-25: mixed record — a verdict-less multi-branch node still counts one
 		// selection even though a sibling carries a verdict.
