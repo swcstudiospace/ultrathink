@@ -333,16 +333,12 @@ const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
 	new RegExp(
 		`\\b(?:branch|option|choice|entry|index)\\s+#?\\d+\\b|\\b(?:branch|option|choice) (?:the )?${SELECTOR_INDEX_WORDS}\\b`,
 	),
-	new RegExp(
-		`\\b${SELECTOR_INDEX_WORDS} (?:one|candidate|branch|option|choice)\\b`,
-	),
+	new RegExp(`\\b${SELECTOR_INDEX_WORDS} (?:one|candidate|branch|option|choice)\\b`),
 	// Verdict assertions, with or without a listed selection verb.
 	/\b(wins|win|won|winner|winners|winning)\b/,
 	/\bonly (acceptable|correct|right|valid|suitable)\b/,
 	/\b(acceptable|correct|right) (choice|answer|option)\b/,
-	new RegExp(
-		`\\b${SELECTOR_INDEX_WORDS}\\b[^.;:]{0,40}\\b(is|was|be)\\b[^.;:]{0,20}\\bonly\\b`,
-	),
+	new RegExp(`\\b${SELECTOR_INDEX_WORDS}\\b[^.;:]{0,40}\\b(is|was|be)\\b[^.;:]{0,20}\\bonly\\b`),
 	new RegExp(
 		`\\b(this|that|one|it)\\b[^.;:]{0,40}\\b(deserves|should|must|ought|needs) (to )?(be )?(picked|selected|chosen)\\b`,
 	),
