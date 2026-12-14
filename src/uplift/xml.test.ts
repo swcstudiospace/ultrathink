@@ -60,10 +60,7 @@ describe("ensureOriginal", () => {
 
 	test("F-6: every unclosed ORIGINAL opener is removed, nested or following", () => {
 		expect(ensureOriginal("<ORIGINAL>a <ORIGINAL>b", "x")).toBe("a b");
-		const out = ensureOriginal(
-			"<BUILD_PROMPT><ORIGINAL>a <ORIGINAL>b</BUILD_PROMPT>",
-			"orig",
-		);
+		const out = ensureOriginal("<BUILD_PROMPT><ORIGINAL>a <ORIGINAL>b</BUILD_PROMPT>", "orig");
 		expect(out.match(/<ORIGINAL>/g)?.length).toBe(1);
 		expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
 	});
