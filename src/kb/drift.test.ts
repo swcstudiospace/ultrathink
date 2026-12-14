@@ -359,16 +359,18 @@ describe("kb drift", () => {
 			const gens = pointer.generations as Record<string, unknown>[];
 			(gens.find((g) => g.generation === 1) as Record<string, unknown>).bundleFile = "../gen-0.db";
 		});
-		expect(verifyBundle(dir).ok).toBe(false);
-		expect(currentBundlePath(dir)).toBeNull();
-		expect(readGenerationManifest(dir, 1)?.generation).toBe(1);
+		// F-74: canonical names are structural - a traversal bundleFile
+		// makes the whole pointer corrupt, never a live read.
+		expect(() => verifyBundle(dir)).toThrow();
+		expect(() => currentBundlePath(dir)).toThrow();
+		expect(() => readGenerationManifest(dir, 1)).toThrow();
 		tamper((pointer) => {
 			const gens = pointer.generations as Record<string, unknown>[];
 			const gen1 = gens.find((g) => g.generation === 1) as Record<string, unknown>;
 			gen1.bundleFile = "gen-1.db";
 			gen1.manifestFile = "../../escape.json";
 		});
-		expect(readGenerationManifest(dir, 1)).toBeNull();
+		expect(() => readGenerationManifest(dir, 1)).toThrow();
 		tamper((pointer) => {
 			const gens = pointer.generations as Record<string, unknown>[];
 			const gen1 = gens.find((g) => g.generation === 1) as Record<string, unknown>;
@@ -377,6 +379,22 @@ describe("kb drift", () => {
 		});
 		expect(verifyBundle(dir).ok).toBe(false);
 		expect(currentBundlePath(dir)).toBeNull();
+		// F-78: a pruned current entry signals not-live, not missing-bundle.
+		const report = await checkGenerationDrift(dir, { now: () => NOW });
+		expect(report.signals.some((s) => s.kind === "not-live")).toBe(true);
+	});
+
+	test("F-72: reconciliation recovers when the current bundle is unreadable garbage", async () => {
+		const { root, dir } = await fixtureChain();
+		writeFileSync(bundlePath(dir, 1), "not a sqlite database at all, just garbage bytes\n".repeat(64));
+		const manifest = await runReconciliation(dir, root, "corrupt-bundle", {
+			embed: fakeEmbed(),
+			now: () => NOW,
+		});
+		expect(manifest.generation).toBe(2);
+		expect(manifest.escalatedToFullBuild).toBe(true);
+		expect(manifest.escalationReason).toBe("reconciliation:corrupt-bundle");
+		expect(verifyBundle(dir).ok).toBe(true);
 	});
 
 	test("quarantine record write failure leaves the pointer untouched", async () => {

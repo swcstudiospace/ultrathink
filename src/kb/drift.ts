@@ -265,7 +265,8 @@ export interface DriftSignal {
 		| "hash-mismatch"
 		| "probe-top1-changed"
 		| "missing-bundle"
-		| "missing-manifest";
+		| "missing-manifest"
+		| "not-live";
 	generation: number;
 	detail: string;
 }
@@ -392,6 +393,9 @@ export async function checkGenerationDrift(
 			detail: `generation ${generation} has no readable manifest`,
 		});
 	}
+	// A pruned/quarantined current entry is not live (F-78: signal it as
+	// not-live, not the misleading missing-bundle its null sha suggests).
+	const live = entry !== undefined && isLiveGenerationEntry(entry);
 	// A hash-matching bundle whose only failure is a missing manifest is
 	// already signalled as missing-manifest above, not hash-mismatch.
 	if (
@@ -403,13 +407,10 @@ export async function checkGenerationDrift(
 		)
 	)
 		signals.push({
-			kind: bundle.actualSha256 === null ? "missing-bundle" : "hash-mismatch",
+			kind: !live ? "not-live" : bundle.actualSha256 === null ? "missing-bundle" : "hash-mismatch",
 			generation,
 			detail: bundle.detail,
 		});
-	// A pruned/quarantined current entry is not live: verifyBundle already
-	// failed it above; do not also hash/account its bundle as if live.
-	const live = entry !== undefined && isLiveGenerationEntry(entry);
 	if (live && manifest !== null && manifest.dbSha256 !== entry.sha256)
 		signals.push({
 			kind: "hash-mismatch",
@@ -610,9 +611,10 @@ export function reconciliationDue(
 		: null;
 	if (daysSince !== null && daysSince >= config.maxDaysSince)
 		triggers.push(`days-since-reconciliation: ${Math.floor(daysSince)} >= ${config.maxDaysSince}`);
+	// F-76: seed with baseline so an empty manifests list can never throw.
 	const latest =
 		manifests.find((m) => m.generation === pointer.currentGeneration) ??
-		manifests.reduce((a, b) => (a.generation >= b.generation ? a : b));
+		manifests.reduce((a, b) => (a.generation >= b.generation ? a : b), baseline);
 	if (latest.builderVersion !== baseline.builderVersion)
 		triggers.push(
 			`version-change: builder ${baseline.builderVersion} -> ${latest.builderVersion} since last reconciliation`,

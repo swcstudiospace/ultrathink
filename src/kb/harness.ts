@@ -31,7 +31,7 @@
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { EmbedClient } from "./embed.ts";
 import {
 	generationBundlePath,
@@ -87,6 +87,11 @@ function sha256Hex(text: string): string {
 }
 
 function openReadonly(dbPath: string): Database {
+	// F-69: never hand a symlink/FIFO/oversize path to SQLite in-process.
+	if (!isSafeRegularFile(dbPath))
+		throw new Error(
+			`refusing to open non-regular or oversize index DB ${dbPath} (only verify regular files from a trusted source)`,
+		);
 	return new Database(dbPath, { readonly: true });
 }
 
@@ -516,6 +521,7 @@ export function checkPointerChain(dir: string): ChainReport {
 		const parent = manifests.get(cur.parentGeneration);
 		const parentOk =
 			parent !== undefined &&
+			pointer.generations.some((e) => e.generation === cur.parentGeneration) &&
 			(cur.parentGeneration === prev.generation ||
 				(cur.parentGeneration > prev.generation && cur.parentGeneration < cur.generation));
 		if (!parentOk)
@@ -579,6 +585,32 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 		opts.probes ?? loadProbeSet().probes,
 	);
 	const chain = opts.chainDir !== undefined ? checkPointerChain(opts.chainDir) : null;
+	// F-70: with a chainDir, dbA must be the current pointer entry's bundle
+	// (canonical path, recorded sha256, pointer headSha) - not any pair of
+	// DBs that happen to agree with each other.
+	let chainBindingOk = true;
+	if (opts.chainDir !== undefined) {
+		const pointer = readGenerationPointer(opts.chainDir);
+		const entry = pointer?.generations.find((e) => e.generation === pointer.currentGeneration);
+		const expected =
+			pointer !== null && entry !== undefined ? generationBundlePath(opts.chainDir, entry) : null;
+		let shaOk = false;
+		if (entry !== undefined) {
+			try {
+				shaOk = sha256SafeRegularFile(opts.dbA) === entry.sha256;
+			} catch {
+				shaOk = false;
+			}
+		}
+		chainBindingOk =
+			pointer !== null &&
+			entry !== undefined &&
+			isLiveGenerationEntry(entry) &&
+			expected !== null &&
+			resolve(opts.dbA) === resolve(expected) &&
+			structuralA.headSha === pointer.headSha &&
+			shaOk;
+	}
 	const versionChange = structuralA.builderVersion !== structuralB.builderVersion;
 	const meanProbeOverlap =
 		probes.length === 0 ? 1 : probes.reduce((sum, probe) => sum + probe.overlap, 0) / probes.length;
@@ -599,7 +631,8 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 		// Probes share one embedded vector per probe, so identical DBs must
 		// rank identically; a degraded overlap must never certify EQUIVALENT.
 		probes.every((probe) => probe.overlap === 1 && probe.top1Equal) &&
-		(chain === null || chain.ok);
+		(chain === null || chain.ok) &&
+		chainBindingOk;
 	return {
 		verdict: versionChange ? "VERSION_CHANGE" : hardOk ? "EQUIVALENT" : "MISMATCH",
 		structural: { a: structuralA, b: structuralB, ok: structuralA.ok && structuralB.ok },

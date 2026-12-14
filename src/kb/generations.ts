@@ -615,12 +615,11 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 			typeof entry.sha256 !== "string" ||
 			!SHA256_HEX.test(entry.sha256) ||
 			typeof entry.bundleFile !== "string" ||
-			typeof entry.manifestFile !== "string"
-			// Bundle/manifest path containment is enforced by the consumers
-			// (verifyBundle, currentBundlePath, readGenerationManifest), not
-			// the pointer structural check: a tampered name must surface as a
-			// failed verification, not as a corrupt-pointer throw that would
-			// also hide the manifest record.
+			typeof entry.manifestFile !== "string" ||
+			// F-74: canonical names only at the structural check, so no
+			// consumer (present or future) can join a crafted traversal name.
+			entry.bundleFile !== bundleFileName(entry.generation as number) ||
+			entry.manifestFile !== manifestFileName(entry.generation as number)
 		) {
 			throw corrupt("generations pointer has a duplicate, non-monotonic, or malformed entry");
 		}
@@ -727,7 +726,9 @@ function isGenerationManifest(value: unknown): value is GenerationManifest {
 		typeof m.builderVersion !== "string" ||
 		typeof m.createdAt !== "string" ||
 		typeof m.dbSha256 !== "string" ||
-		m.embeddingsPending !== 0 ||
+		// F-71: legacy manifests may omit embeddingsPending (treated as 0);
+		// a present non-zero value is still malformed for a published gen.
+		(m.embeddingsPending !== undefined && m.embeddingsPending !== 0) ||
 		typeof m.escalatedToFullBuild !== "boolean" ||
 		!(typeof m.escalationReason === "string" || m.escalationReason === null) ||
 		typeof counts !== "object" ||
@@ -765,7 +766,9 @@ export function readGenerationManifest(dir: string, generation: number): Generat
 	if (manifestPath === null) return null;
 	try {
 		const parsed: unknown = JSON.parse(readSafeRegularFileText(manifestPath));
-		return isGenerationManifest(parsed) ? parsed : null;
+		if (!isGenerationManifest(parsed)) return null;
+		if (parsed.embeddingsPending === undefined) parsed.embeddingsPending = 0;
+		return parsed;
 	} catch {
 		return null;
 	}
@@ -1847,8 +1850,11 @@ function markPruned(pointer: GenerationPointer): void {
 function pruneFiles(pointer: GenerationPointer, dir: string): void {
 	for (const entry of pointer.generations) {
 		if (entry.pruned === true) {
-			rmSync(join(generationsDir(dir), entry.bundleFile), { force: true });
-			rmSync(join(generationsDir(dir), entry.manifestFile), { force: true });
+			// F-74 audit: never delete via a raw pointer-supplied name.
+			const bundlePath = generationBundlePath(dir, entry);
+			if (bundlePath !== null) rmSync(bundlePath, { force: true });
+			const manifestPath = generationManifestPath(dir, entry);
+			if (manifestPath !== null) rmSync(manifestPath, { force: true });
 		}
 	}
 }
@@ -2129,6 +2135,7 @@ export async function applyGeneration(
 		// Consistent snapshot via sqlite itself: VACUUM INTO reads a coherent
 		// view (WAL included) instead of a torn copy of main file + sidecars.
 		// Only the resulting main file is ever renamed into place (see below).
+		let scratchFailed = false;
 		try {
 			const srcDb = new Database(currentBundlePath, { readonly: true });
 			try {
@@ -2152,20 +2159,26 @@ export async function applyGeneration(
 		} catch (error) {
 			for (const suffix of ["", "-wal", "-shm", "-journal"])
 				rmSync(`${scratchPath}${suffix}`, { force: true });
-			throw error instanceof Error
-				? new GenerationError(
-						`cannot snapshot current bundle ${currentBundlePath}: ${error.message}`,
-					)
-				: error;
+			// F-72: a forced full build (reconciliation) recovers from an
+			// unreadable current bundle without needing the scratch copy.
+			if (opts.forceFullBuild === true) scratchFailed = true;
+			else
+				throw error instanceof Error
+					? new GenerationError(
+							`cannot snapshot current bundle ${currentBundlePath}: ${error.message}`,
+						)
+					: error;
 		}
 		let db: Database | undefined;
 		let filesBefore = 0;
 		let chunksBefore = 0;
 		try {
-			db = openIndexDb(scratchPath);
-			migrateIndexDb(db);
-			filesBefore = countChunkFiles(db);
-			chunksBefore = countRows(db, "chunks");
+			if (!scratchFailed) {
+				db = openIndexDb(scratchPath);
+				migrateIndexDb(db);
+				filesBefore = countChunkFiles(db);
+				chunksBefore = countRows(db, "chunks");
+			}
 		} catch (error) {
 			try {
 				db?.close();
@@ -2174,7 +2187,13 @@ export async function applyGeneration(
 			}
 			for (const suffix of ["", "-wal", "-shm", "-journal"])
 				rmSync(`${scratchPath}${suffix}`, { force: true });
-			throw error;
+			// F-72: forced full build recovers; counts fall back to manifest.
+			if (opts.forceFullBuild === true) {
+				db = undefined;
+				scratchFailed = true;
+				filesBefore = currentManifest?.counts.filesAfter ?? 0;
+				chunksBefore = currentManifest?.counts.chunksAfter ?? 0;
+			} else throw error;
 		}
 
 		// Effective size expands gitlink entries to indexed files under
@@ -2231,12 +2250,19 @@ export async function applyGeneration(
 		// Oversize is measured in touched *indexed* paths: binary/lockfile
 		// changes the walker excludes touch none, and a rename touches both
 		// its old and new indexed paths.
-		const indexedPaths = new Set(
-			db
-				.query<{ path: string }, []>("SELECT path FROM kb_files")
-				.all()
-				.map((row) => row.path),
-		);
+		// F-72: a corrupt-but-openable scratch must not throw here before
+		// the escalation decision; treat it as unreadable and escalate.
+		let scratchUnreadable = scratchFailed;
+		const indexedPaths = new Set<string>();
+		if (db !== undefined && !scratchFailed) {
+			try {
+				for (const row of db.query<{ path: string }, []>("SELECT path FROM kb_files").all())
+					indexedPaths.add(row.path);
+			} catch {
+				scratchUnreadable = true;
+				indexedPaths.clear();
+			}
+		}
 		let walkedNow = new Set<string>();
 		try {
 			walkedNow = new Set(walkRepoSource(root).map((file) => file.path));
@@ -2254,16 +2280,18 @@ export async function applyGeneration(
 		const escalate =
 			opts.forceFullBuild === true
 				? (opts.escalationReason ?? "forced full build")
-				: filesBefore === 0
-					? changedSet.length === 0
-						? null
-						: "current generation has no indexed files"
-					: effectiveChangedCount > oversizeFraction * filesBefore ||
-							touchedIndexed.size > oversizeFraction * filesBefore
-						? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
-						: null;
+				: scratchUnreadable
+					? "current generation bundle unreadable; escalating to full build"
+					: filesBefore === 0
+						? changedSet.length === 0
+							? null
+							: "current generation has no indexed files"
+						: effectiveChangedCount > oversizeFraction * filesBefore ||
+								touchedIndexed.size > oversizeFraction * filesBefore
+							? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
+							: null;
 		if (escalate !== null) {
-			db.close();
+			db?.close();
 			for (const suffix of ["", "-wal", "-shm", "-journal"])
 				rmSync(`${scratchPath}${suffix}`, { force: true });
 			const escalatedScratchPath = join(

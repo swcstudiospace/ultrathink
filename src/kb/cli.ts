@@ -62,6 +62,7 @@ import {
 	GenerationError,
 	GenerationLockError,
 	readGenerationPointer,
+	isSafeRegularFile,
 	type GenerationManifest,
 } from "./generations.ts";
 import { verifyEquivalence } from "./harness.ts";
@@ -938,12 +939,37 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			// dir-fd anchoring is unavailable.
 			let parentFd: number | undefined;
 			try {
-				parentFd = openSync(
-					dirname(outPath),
-					constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_DIRECTORY ?? 0),
-				);
-			} catch {
-				parentFd = undefined;
+				// F-73: anchor component-by-component from "/" via
+				// /proc/self/fd so an intermediate component swapped after
+				// the lstat check cannot redirect the anchored open.
+				const dirFlags =
+					constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_DIRECTORY ?? 0);
+				parentFd = openSync("/", dirFlags);
+				for (const part of dirname(outPath).split("/").filter((p) => p !== "")) {
+					const next = openSync(join(`/proc/self/fd/${parentFd}`, part), dirFlags);
+					closeSync(parentFd);
+					parentFd = next;
+				}
+				if (!existsSync(`/proc/self/fd/${parentFd}`)) {
+					closeSync(parentFd);
+					parentFd = undefined;
+				}
+			} catch (error) {
+				if (parentFd !== undefined) {
+					try {
+						closeSync(parentFd);
+					} catch {
+						// Already closed in the walk.
+					}
+					parentFd = undefined;
+				}
+				if (error instanceof Error && "code" in error && error.code === "ELOOP") {
+					(deps.stderr ?? deps.stdout)(
+						`ultrathink-kb: --out ${args.out} has a symlinked parent component; refusing\n`,
+					);
+					return 1;
+				}
+				// No /proc anchoring (non-Linux): fall back to the checked path.
 			}
 			try {
 				fd =
@@ -960,6 +986,13 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 					if (parentFd !== undefined) closeSync(parentFd);
 				}
 			} catch (error) {
+				if (parentFd !== undefined) {
+					try {
+						closeSync(parentFd);
+					} catch {
+						// Already closed with fd above.
+					}
+				}
 				if (
 					error instanceof Error &&
 					"code" in error &&
@@ -1026,6 +1059,13 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			}
 			if (bundle === null) {
 				stderr(`ultrathink-kb: gen verify failed: no generations in ${dir}\n`);
+				return 1;
+			}
+			// F-69: gate both DBs on safe-regular-file before any SQLite open.
+			if (!isSafeRegularFile(bundle) || !isSafeRegularFile(args.against as string)) {
+				stderr(
+					`ultrathink-kb: gen verify failed: --against and the current bundle must be regular files (not symlinks/FIFOs/devices) within the size limit\n`,
+				);
 				return 1;
 			}
 			stderr(

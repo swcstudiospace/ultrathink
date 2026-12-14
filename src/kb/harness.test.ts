@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { buildUnifiedIndex } from "./code-index.ts";
@@ -253,6 +253,26 @@ describe("kb harness", () => {
 		const chain = checkPointerChain(dir);
 		expect(chain.ok).toBe(false);
 		expect(chain.problems.some((p) => p.includes("generation 0"))).toBe(true);
+	});
+
+	test("F-69/F-70: symlinked --against DB is refused; dbA not bound to chainDir current fails", async () => {
+		const { root, dir, head } = await fixtureChain();
+		const full = await fullBuild(root, head);
+		const link = join(mkdtempSync(join(tmpdir(), "kb-harness-link-")), "link.db");
+		symlinkSync(full, link);
+		await expect(
+			verifyEquivalence({ dbA: currentBundle(dir), dbB: link, embed: fakeEmbed(), probes: PROBES }),
+		).rejects.toThrow(/non-regular/);
+		const copy = join(mkdtempSync(join(tmpdir(), "kb-harness-copy-")), "copy.db");
+		copyFileSync(currentBundle(dir), copy);
+		const report = await verifyEquivalence({
+			dbA: copy,
+			dbB: full,
+			embed: fakeEmbed(),
+			probes: PROBES,
+			chainDir: dir,
+		});
+		expect(report.verdict).toBe("MISMATCH");
 	});
 
 	test("corrupted embedding or lexical content (text intact) fails exact comparison", async () => {
