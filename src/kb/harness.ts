@@ -30,7 +30,7 @@
  */
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { EmbedClient } from "./embed.ts";
 import {
@@ -43,6 +43,8 @@ import {
 	type GenerationPointer,
 	readGenerationManifest,
 	readGenerationPointer,
+	removeSafeSnapshot,
+	snapshotSafeRegularFile,
 } from "./generations.ts";
 import { queryUnifiedIndex } from "./local-knowledge.ts";
 
@@ -276,16 +278,14 @@ function perFileRecords(db: Database): Map<string, string[]> {
 				"SELECT chunk_id, terms, content FROM lexical",
 			)
 			.all())
-			lexical.set(row.chunk_id, sha256Hex(`${row.terms}\0${row.content}`));
+			lexical.set(row.chunk_id, sha256Hex(JSON.stringify([row.terms, row.content])));
 	} catch {
 		// Missing lexical table is a structural failure elsewhere; records then
 		// hash the absent lexical row as empty instead of throwing here.
 	}
 	const byPath = new Map<string, string[]>();
 	for (const row of rows) {
-		const record =
-			`${row.chunk_id}|${row.span}|${row.kind}|${row.tokens}|${row.model ?? ""}|` +
-			`${sha256Hex(row.text)}|${sha256Bytes(row.embedding)}|${lexical.get(row.chunk_id) ?? ""}`;
+		const record = `${row.chunk_id}|${JSON.stringify([row.span, row.kind, row.tokens, row.model ?? "", sha256Hex(row.text), sha256Bytes(row.embedding), lexical.get(row.chunk_id) ?? ""])}`;
 		const list = byPath.get(row.path);
 		if (list === undefined) byPath.set(row.path, [record]);
 		else list.push(record);
@@ -304,10 +304,10 @@ function dumpFromRecords(
 	meta: Map<string, string>,
 	byPath: Map<string, string[]>,
 ): { dump: string; hash: string } {
-	const lines = [...byPath.entries()]
+	const entries = [...byPath.entries()]
 		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-		.map(([path, records]) => `${path}\n${records.map((record) => `  ${record}`).join("\n")}`);
-	const dump = `builderVersion=${meta.get("kb.builder_version") ?? ""}\nheadSha=${meta.get("kb.head_sha") ?? ""}\n${lines.join("\n")}\n`;
+		.map(([path, records]) => [path, records]);
+	const dump = `${JSON.stringify({ builderVersion: meta.get("kb.builder_version") ?? "", headSha: meta.get("kb.head_sha") ?? "", model: meta.get("model") ?? "", entries })}\n`;
 	return { dump, hash: sha256Hex(dump) };
 }
 
@@ -393,16 +393,24 @@ async function runProbes(
 	probes: KbProbe[],
 ): Promise<ProbeComparison[]> {
 	const out: ProbeComparison[] = [];
+	// Snapshot via O_NOFOLLOW fds so a swap after assertSafeSqliteDbFile
+	// cannot redirect queryUnifiedIndex's path-based SQLite opens (F-108).
+	assertSafeSqliteDbFile(dbPathA);
+	assertSafeSqliteDbFile(dbPathB);
+	const snapA = snapshotSafeRegularFile(dbPathA);
+	let snapB: string | undefined;
+	try {
+	snapB = snapshotSafeRegularFile(dbPathB);
 	for (const probe of probes) {
 		const embedded = await embed.embedBatch([probe.queryText]);
 		const vector = embedded.vectors[0];
 		if (vector === undefined) throw new Error(`probe ${probe.id}: embedder returned no vector`);
 		// F-103: re-gate at probe time; a DB swapped after the structural
 		// check (TOCTOU) must not be opened by queryUnifiedIndex unchecked.
-		assertSafeSqliteDbFile(dbPathA);
-		assertSafeSqliteDbFile(dbPathB);
-		const rankedA = queryUnifiedIndex(dbPathA, vector, probe.topK).paths.map((hit) => hit.path);
-		const rankedB = queryUnifiedIndex(dbPathB, vector, probe.topK).paths.map((hit) => hit.path);
+		assertSafeSqliteDbFile(snapA);
+		assertSafeSqliteDbFile(snapB);
+		const rankedA = queryUnifiedIndex(snapA, vector, probe.topK).paths.map((hit) => hit.path);
+		const rankedB = queryUnifiedIndex(snapB, vector, probe.topK).paths.map((hit) => hit.path);
 		const setB = new Set(rankedB);
 		const shared = rankedA.filter((path) => setB.has(path)).length;
 		const denom = Math.max(rankedA.length, rankedB.length);
@@ -418,6 +426,10 @@ async function runProbes(
 		});
 	}
 	return out;
+	} finally {
+		removeSafeSnapshot(snapA);
+		if (snapB !== undefined) removeSafeSnapshot(snapB);
+	}
 }
 
 /** Pointer-chain linkage result (manifests vs pointer, base/head chaining). */
@@ -600,6 +612,27 @@ export interface VerifyEquivalenceOptions {
  * SQLite file from an untrusted party is code-path exposure, not mere data.
  */
 export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise<HarnessReport> {
+	// F-103: dbA/dbB must be distinct files (lexical, dev/ino hardlink, and
+	// realpath-through-symlinked-parent all count as the same file).
+	{
+		let sameFile = resolve(opts.dbA) === resolve(opts.dbB);
+		try {
+			const a = lstatSync(opts.dbA);
+			const b = lstatSync(opts.dbB);
+			sameFile = sameFile || (a.dev === b.dev && a.ino === b.ino);
+		} catch {
+			// Missing/unreadable DBs surface via the structural layer below.
+		}
+		if (!sameFile) {
+			try {
+				sameFile = realpathSync(opts.dbA) === realpathSync(opts.dbB);
+			} catch {
+				// Fall through with lexical/dev-ino result.
+			}
+		}
+		if (sameFile)
+			throw new Error("dbA and dbB must be different files (independent full-build DB required)");
+	}
 	const structuralA = inspectStructure(opts.dbA);
 	const structuralB = inspectStructure(opts.dbB);
 	const accountingA = inspectAccounting(opts.dbA);

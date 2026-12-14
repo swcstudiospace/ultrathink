@@ -167,6 +167,7 @@ function mdInline(value: unknown): string {
 		.replace(/\|/g, "\\|")
 		.replace(/\[/g, "\\[")
 		.replace(/\]/g, "\\]")
+		.replace(/[*_~]/g, "\\$&")
 		.replace(/`/g, "'")
 		.trim();
 }

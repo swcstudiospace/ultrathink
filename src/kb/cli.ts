@@ -39,6 +39,7 @@ import {
 	lstatSync,
 	openSync,
 	readFileSync,
+	realpathSync,
 	writeSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -252,6 +253,9 @@ function parseArgs(argv: string[]): ParseOutcome {
 					return { ok: false, error: `--interval-ms needs a positive integer of ms, got ${value}` };
 				args.intervalMs = intervalMs;
 			} else if (name === "--manifest") args.manifest = value;
+			else if (name === "--against") args.against = value;
+			else if (name === "--repo-head") args.repoHead = value;
+			else if (name === "--out") args.out = value;
 			else if (name === "--branch") args.branch = value;
 			else return { ok: false, error: `unknown argument ${name}` };
 			continue;
@@ -316,8 +320,16 @@ function parseArgs(argv: string[]): ParseOutcome {
 		if (args.once === true) return { ok: false, error: "--once does not apply to `gen`" };
 		if (args.intervalMs !== undefined)
 			return { ok: false, error: "--interval-ms does not apply to `gen`" };
-		if (args.json && args.genAction !== "status" && args.genAction !== "verify")
-			return { ok: false, error: "--json only applies to `gen status`" };
+		if (
+			args.json &&
+			args.genAction !== "status" &&
+			args.genAction !== "verify" &&
+			args.genAction !== "status-view"
+		)
+			return {
+				ok: false,
+				error: "--json only applies to `gen status`, `gen verify`, or `gen status-view`",
+			};
 	}
 	const genStart =
 		args.command === "gen" &&
@@ -1045,6 +1057,12 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			!/^[0-9a-fA-F]{4,40}$/.test(args.head))
 	)
 		return usageError(deps, "gen apply needs --base and --head commit shas");
+	// F-123: validate cheap verify inputs before resolving embed config so
+	// a missing --against DB reports exit 1, not an embed-config exit.
+	if (action === "verify" && !existsSync(args.against as string)) {
+		stderr(`ultrathink-kb: gen verify failed: --against ${args.against} does not exist\n`);
+		return 1;
+	}
 	let embed: EmbedClient;
 	try {
 		embed = deps.embedClient ?? createEmbedClient(resolveEmbedConfig(deps.env ?? process.env));
@@ -1087,8 +1105,15 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			{
 				const bundleStat = lstatSync(bundle);
 				const againstStat = lstatSync(args.against as string);
+				let sameRealPath = false;
+				try {
+					sameRealPath = realpathSync(bundle) === realpathSync(args.against as string);
+				} catch {
+					// Lexical/dev-ino checks above still apply.
+				}
 				if (
 					resolvePath(bundle) === resolvePath(args.against as string) ||
+					sameRealPath ||
 					(bundleStat.dev === againstStat.dev && bundleStat.ino === againstStat.ino)
 				) {
 					stderr(

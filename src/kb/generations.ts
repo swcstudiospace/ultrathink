@@ -563,6 +563,49 @@ export function sha256SafeRegularFile(
 	return hash.digest("hex");
 }
 
+/**
+ * Copies a safe regular file to a fresh temp file via an O_NOFOLLOW,
+ * identity-checked fd, so later opens by path (SQLite) cannot be redirected
+ * by a swap after the safety check. Caller removes it via removeSafeSnapshot.
+ */
+export function snapshotSafeRegularFile(
+	path: string,
+	maxBytes: number = MAX_GENERATION_BUNDLE_BYTES,
+): string {
+	const fd = openSafeRegularFile(path, maxBytes);
+	const dir = mkdtempSync(join(tmpdir(), "kb-safe-snapshot-"));
+	const out = join(dir, "snapshot.db");
+	try {
+		const outFd = openSync(
+			out,
+			fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL,
+			0o600,
+		);
+		try {
+			const buf = Buffer.alloc(64 * 1024);
+			for (;;) {
+				const n = readSync(fd, buf, 0, buf.length, null);
+				if (n <= 0) break;
+				let off = 0;
+				while (off < n) off += writeSync(outFd, buf, off, n - off);
+			}
+		} finally {
+			closeSync(outFd);
+		}
+	} catch (error) {
+		rmSync(dir, { recursive: true, force: true });
+		throw error;
+	} finally {
+		closeSync(fd);
+	}
+	return out;
+}
+
+/** Removes a snapshot temp dir created by snapshotSafeRegularFile. */
+export function removeSafeSnapshot(snapshotPath: string): void {
+	rmSync(dirname(snapshotPath), { recursive: true, force: true });
+}
+
 /** Bounded text read of a safe regular file (generation JSON state). */
 export function readSafeRegularFileText(
 	path: string,
@@ -593,7 +636,51 @@ function sha256File(path: string): string {
 function writeJsonAtomic(path: string, value: unknown): void {
 	const parentIdentity = assertSafeWriteParentDir(path);
 	const data = `${JSON.stringify(value, null, "\t")}\n`;
-	const tmp = `${path}.tmp-${process.pid}-${randomUUID()}`;
+	const absPath = resolve(path);
+	const tmpName = `${basename(absPath)}.tmp-${process.pid}-${randomBytes(8).toString("hex")}`;
+	// Anchor temp creation + rename to an opened parent-dir fd (component
+	// walk from "/" via /proc/self/fd) so a parent swapped to a symlink
+	// after the check cannot redirect the write; identity is re-verified
+	// on the fd itself. Falls back to the checked plain path off Linux.
+	let parentFd: number | undefined;
+	try {
+		const dirFlags =
+			fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_DIRECTORY ?? 0);
+		let walked = openSync("/", dirFlags);
+		if (!existsSync(`/proc/self/fd/${walked}`)) {
+			closeSync(walked);
+		} else {
+			for (const part of dirname(absPath)
+				.split("/")
+				.filter((p) => p !== "")) {
+				const next = openSync(join(`/proc/self/fd/${walked}`, part), dirFlags);
+				closeSync(walked);
+				walked = next;
+			}
+			const pst = fstatSync(walked);
+			if (!pst.isDirectory() || pst.dev !== parentIdentity.dev || pst.ino !== parentIdentity.ino) {
+				closeSync(walked);
+				throw new GenerationError(
+					`refusing to write ${path}: parent directory changed during write`,
+				);
+			}
+			parentFd = walked;
+		}
+	} catch (error) {
+		if (parentFd !== undefined) {
+			try {
+				closeSync(parentFd);
+			} catch {
+				// Already closed in the walk.
+			}
+			parentFd = undefined;
+		}
+		if (error instanceof GenerationError) throw error;
+	}
+	const tmp =
+		parentFd !== undefined
+			? join(`/proc/self/fd/${parentFd}`, tmpName)
+			: `${path}.tmp-${process.pid}-${randomBytes(8).toString("hex")}`;
 	const flags =
 		fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0);
 	let fd = openSync(tmp, flags, 0o600);
@@ -617,22 +704,40 @@ function writeJsonAtomic(path: string, value: unknown): void {
 			}
 		}
 		rmSync(tmp, { force: true });
+		if (parentFd !== undefined) {
+			try {
+				closeSync(parentFd);
+			} catch {
+				// Ignore: original error propagates.
+			}
+		}
 		throw error;
 	}
 	try {
-		const nowSt = lstatSync(dirname(path));
-		if (
-			nowSt.isSymbolicLink() ||
-			!nowSt.isDirectory() ||
-			nowSt.dev !== parentIdentity.dev ||
-			nowSt.ino !== parentIdentity.ino
-		)
-			throw new GenerationError(
-				`refusing to rename ${path}: parent directory changed during write`,
-			);
-		renameSync(tmp, path);
+		if (parentFd !== undefined) {
+			renameSync(tmp, join(`/proc/self/fd/${parentFd}`, basename(absPath)));
+		} else {
+			const nowSt = lstatSync(dirname(path));
+			if (
+				nowSt.isSymbolicLink() ||
+				!nowSt.isDirectory() ||
+				nowSt.dev !== parentIdentity.dev ||
+				nowSt.ino !== parentIdentity.ino
+			)
+				throw new GenerationError(
+					`refusing to rename ${path}: parent directory changed during write`,
+				);
+			renameSync(tmp, path);
+		}
 	} catch (error) {
 		rmSync(tmp, { force: true });
+		if (parentFd !== undefined) {
+			try {
+				closeSync(parentFd);
+			} catch {
+				// Ignore: original error propagates.
+			}
+		}
 		throw error;
 	}
 	// F-24: fsync the directory after rename so a crash/power loss cannot
@@ -648,6 +753,7 @@ function writeJsonAtomic(path: string, value: unknown): void {
 		// Directory fsync unsupported on this platform: file fsync above
 		// still bounds the loss window; rename already landed.
 	}
+	if (parentFd !== undefined) closeSync(parentFd);
 }
 
 const HEX40 = /^[0-9a-fA-F]{40}$/;
@@ -812,7 +918,7 @@ function isGenerationManifest(value: unknown): value is GenerationManifest {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
 	const m = value as Record<string, unknown>;
 	const counts = m.counts as Record<string, unknown> | null;
-	const isNum = (v: unknown): boolean => typeof v === "number" && Number.isFinite(v);
+	const isNum = (v: unknown): boolean => typeof v === "number" && Number.isInteger(v) && v >= 0;
 	if (
 		typeof m.repo !== "string" ||
 		!Number.isInteger(m.generation) ||

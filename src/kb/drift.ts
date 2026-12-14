@@ -39,13 +39,14 @@ import {
 	closeSync,
 	constants as fsConstants,
 	existsSync,
+	fstatSync,
 	lstatSync,
 	openSync,
 	renameSync,
 	rmSync,
 	writeSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { EmbedClient } from "./embed.ts";
 import {
 	acquireLock,
@@ -64,6 +65,8 @@ import {
 	type GenerationPointer,
 	readGenerationManifest,
 	readGenerationPointer,
+	removeSafeSnapshot,
+	snapshotSafeRegularFile,
 } from "./generations.ts";
 import {
 	checkPointerChain,
@@ -89,7 +92,48 @@ function sha256File(path: string): string {
 function writeJsonAtomic(path: string, value: unknown): void {
 	const parentIdentity = assertSafeWriteParentDir(path);
 	const data = `${JSON.stringify(value, null, "\t")}\n`;
-	const tmp = `${path}.tmp-${process.pid}-${randomBytes(8).toString("hex")}`;
+	const absPath = resolve(path);
+	const tmpName = `${basename(absPath)}.tmp-${process.pid}-${randomBytes(8).toString("hex")}`;
+	// Anchor temp creation + rename to an opened parent-dir fd (component
+	// walk from "/" via /proc/self/fd), identity re-verified on the fd, so
+	// a swapped symlinked parent cannot redirect pointer/quarantine writes.
+	let parentFd: number | undefined;
+	try {
+		const dirFlags =
+			fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_DIRECTORY ?? 0);
+		let walked = openSync("/", dirFlags);
+		if (!existsSync(`/proc/self/fd/${walked}`)) {
+			closeSync(walked);
+		} else {
+			for (const part of dirname(absPath).split("/").filter((p) => p !== "")) {
+				const next = openSync(join(`/proc/self/fd/${walked}`, part), dirFlags);
+				closeSync(walked);
+				walked = next;
+			}
+			const pst = fstatSync(walked);
+			if (!pst.isDirectory() || pst.dev !== parentIdentity.dev || pst.ino !== parentIdentity.ino) {
+				closeSync(walked);
+				throw new GenerationError(
+					`refusing to write ${path}: parent directory changed during write`,
+				);
+			}
+			parentFd = walked;
+		}
+	} catch (error) {
+		if (parentFd !== undefined) {
+			try {
+				closeSync(parentFd);
+			} catch {
+				// Already closed in the walk.
+			}
+			parentFd = undefined;
+		}
+		if (error instanceof GenerationError) throw error;
+	}
+	const tmp =
+		parentFd !== undefined
+			? join(`/proc/self/fd/${parentFd}`, tmpName)
+			: `${path}.tmp-${process.pid}-${randomBytes(8).toString("hex")}`;
 	const flags =
 		fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0);
 	let fd = openSync(tmp, flags, 0o600);
@@ -112,24 +156,43 @@ function writeJsonAtomic(path: string, value: unknown): void {
 			}
 		}
 		rmSync(tmp, { force: true });
+		if (parentFd !== undefined) {
+			try {
+				closeSync(parentFd);
+			} catch {
+				// Ignore: original error propagates.
+			}
+		}
 		throw error;
 	}
 	try {
-		const nowSt = lstatSync(dirname(path));
-		if (
-			nowSt.isSymbolicLink() ||
-			!nowSt.isDirectory() ||
-			nowSt.dev !== parentIdentity.dev ||
-			nowSt.ino !== parentIdentity.ino
-		)
-			throw new GenerationError(
-				`refusing to rename ${path}: parent directory changed during write`,
-			);
-		renameSync(tmp, path);
+		if (parentFd !== undefined) {
+			renameSync(tmp, join(`/proc/self/fd/${parentFd}`, basename(absPath)));
+		} else {
+			const nowSt = lstatSync(dirname(path));
+			if (
+				nowSt.isSymbolicLink() ||
+				!nowSt.isDirectory() ||
+				nowSt.dev !== parentIdentity.dev ||
+				nowSt.ino !== parentIdentity.ino
+			)
+				throw new GenerationError(
+					`refusing to rename ${path}: parent directory changed during write`,
+				);
+			renameSync(tmp, path);
+		}
 	} catch (error) {
 		rmSync(tmp, { force: true });
+		if (parentFd !== undefined) {
+			try {
+				closeSync(parentFd);
+			} catch {
+				// Ignore: original error propagates.
+			}
+		}
 		throw error;
 	}
+	if (parentFd !== undefined) closeSync(parentFd);
 }
 
 function readJsonFile<T>(path: string): T | null {
@@ -495,12 +558,17 @@ export async function checkGenerationDrift(
 		// Two independent rankings: each run embeds afresh, so embedder
 		// nondeterminism surfaces as a top-1 disagreement instead of being
 		// masked by comparing a bundle against itself.
+		// Snapshot via an O_NOFOLLOW fd so a swap after the safety check
+		// cannot redirect the SQLite opens in queryUnifiedIndex (F-108).
+		assertSafeSqliteDbFile(bundlePath);
+		const snapshotPath = snapshotSafeRegularFile(bundlePath);
+		try {
 		const rankOnce = async (probe: KbProbe): Promise<string[]> => {
 			const embedded = await opts.embed!.embedBatch([probe.queryText]);
 			const vector = embedded.vectors[0];
 			if (vector === undefined) throw new Error(`probe ${probe.id}: embedder returned no vector`);
-			assertSafeSqliteDbFile(bundlePath);
-			return queryUnifiedIndex(bundlePath, vector, probe.topK).paths.map((hit) => hit.path);
+			assertSafeSqliteDbFile(snapshotPath);
+			return queryUnifiedIndex(snapshotPath, vector, probe.topK).paths.map((hit) => hit.path);
 		};
 		const comparisons: { id: string; top1: string | null; ranked: string[] }[] = [];
 		for (const probe of probes) {
@@ -557,6 +625,9 @@ export async function checkGenerationDrift(
 			checkPointerChain(dir).ok;
 		if (canFile && filed[String(generation)] === undefined)
 			fileProbeResults(dir, generation, comparisons);
+		} finally {
+			removeSafeSnapshot(snapshotPath);
+		}
 	}
 
 	const state: DriftState = {
@@ -631,7 +702,7 @@ export function reconciliationDue(
 		triggers.push(`drift:${signal.kind} (gen ${signal.generation})`);
 	const baseline = lastReconciliationManifest(manifests);
 	if (baseline === null) {
-		if (manifests.length > 0)
+		if (manifests.length > 0 || pointer.currentGeneration > 0)
 			triggers.push(
 				"missing-baseline: no reconciliation and generation 0 manifest absent; cadence baseline unknown",
 			);
@@ -759,10 +830,11 @@ function quarantineGenerationLocked(
 	if (pointer.currentGeneration === generation) {
 		const prior = pointer.generations
 			.filter((e) => e.generation < generation && e.pruned !== true && e.status !== "quarantined")
-			.sort((a, b) => b.generation - a.generation)[0];
+			.sort((a, b) => b.generation - a.generation)
+			.find((e) => verifyBundle(dir, e.generation).ok);
 		if (prior === undefined)
 			throw new GenerationError(
-				`generation ${generation} is current and no prior non-quarantined generation exists to revert to`,
+				`generation ${generation} is current and no prior verified non-quarantined generation exists to revert to`,
 			);
 		revertedTo = prior.generation;
 		revertHeadSha = prior.headSha;

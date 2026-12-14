@@ -317,7 +317,7 @@ export function queryUnifiedIndex(
 		}
 		const paths = [...byPath]
 			.map(([path, hit]) => ({ path, score: hit.score, texts: hit.texts }))
-			.sort((a, b) => b.score - a.score)
+			.sort((a, b) => b.score - a.score || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
 			.slice(0, keep);
 		return { chunks, paths };
 	} finally {
