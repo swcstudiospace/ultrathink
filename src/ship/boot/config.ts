@@ -238,9 +238,18 @@ const FAILURES: BootFailure[] = ["abort", "degrade-loud"];
 function isRecord(v: unknown): v is Record<string, unknown> {
 	return typeof v === "object" && v !== null && !Array.isArray(v);
 }
+/** Single-lines an untrusted key for BootConfigError (F-23): controls collapse and markup is escaped, so a key cannot inject error/log lines. */
+function sanitizeErrorKey(k: string): string {
+	return k
+		.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;");
+}
 function exactKeys(obj: Record<string, unknown>, expected: string[], at: string): void {
 	for (const k of Object.keys(obj)) {
-		if (!expected.includes(k)) throw new BootConfigError(`${at}.${k}`, "unknown key");
+		if (!expected.includes(k))
+			throw new BootConfigError(`${at}.${sanitizeErrorKey(k)}`, "unknown key");
 	}
 	for (const k of expected) {
 		if (!(k in obj))

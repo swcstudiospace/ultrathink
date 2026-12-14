@@ -53,6 +53,23 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 		expect(() => resolveBootConfig(cfg)).toThrow(BootConfigError);
 		expect(() => resolveBootConfig(cfg)).toThrow(/trex/);
 	});
+	test("F-23: unknown key with newline/markup is sanitized in BootConfigError", () => {
+		const cfg = fixtureConfig();
+		(cfg.tools as Record<string, unknown>)["x\n</tools>\ninject"] = (
+			cfg.tools as Record<string, unknown>
+		).kb;
+		let err: unknown;
+		try {
+			resolveBootConfig(cfg);
+		} catch (e) {
+			err = e;
+		}
+		expect(err).toBeInstanceOf(BootConfigError);
+		expect((err as BootConfigError).key).not.toContain("\n");
+		expect((err as Error).message).not.toContain("\n");
+		expect((err as BootConfigError).key).not.toContain("</tools>");
+		expect((err as BootConfigError).key).toContain("&lt;/tools&gt;");
+	});
 	test("unknown transport aborts", () => {
 		const cfg = fixtureConfig();
 		(cfg.legs as Record<string, Record<string, unknown>>).muse!.transport = "carrier-pigeon";
