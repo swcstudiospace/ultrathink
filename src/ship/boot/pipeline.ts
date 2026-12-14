@@ -319,21 +319,47 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			detail: "uplift disabled/off in boot config",
 		});
 	} else {
-		// F-5: buildCiUpliftPrefix escapes every PR-derived field (repo/headSha/goal/files), so this section is safe verbatim at any configured order.
-		const prefix = buildCiUpliftPrefix({
-			repo: input.repo,
-			prNumber: input.prNumber,
-			headSha: input.headSha,
-			changedFiles: input.changedFiles,
-			...(input.goal ? { goal: input.goal } : {}),
-		});
-		pushSection("uplift", prefix);
-		stages.push({
-			name: "uplift",
-			mode: "live",
-			status: "ok",
-			detail: "buildCiUpliftPrefix assembled",
-		});
+		// F-24: a JS/runtime caller passing non-string uplift fields must hit
+		// the fail-closed stage contract (BootStageError under abort policy,
+		// a degraded stage record under degrade-loud), never a raw TypeError
+		// from .replace/.trim inside buildCiUpliftPrefix. The detail names
+		// only the field, never its value, so nothing unsanitised leaks.
+		const invalidUpliftField =
+			typeof input.repo !== "string"
+				? "repo"
+				: typeof input.headSha !== "string"
+					? "headSha"
+					: input.goal !== undefined && typeof input.goal !== "string"
+						? "goal"
+						: !Array.isArray(input.changedFiles) ||
+								input.changedFiles.some((f) => typeof f !== "string")
+							? "changedFiles"
+							: null;
+		if (invalidUpliftField) {
+			stageFailure(
+				upliftTool,
+				"uplift",
+				`uplift field ${invalidUpliftField} must be a string (fail-closed)`,
+				stages,
+				"live",
+			);
+		} else {
+			// F-5: buildCiUpliftPrefix escapes every PR-derived field (repo/headSha/goal/files), so this section is safe verbatim at any configured order.
+			const prefix = buildCiUpliftPrefix({
+				repo: input.repo,
+				prNumber: input.prNumber,
+				headSha: input.headSha,
+				changedFiles: input.changedFiles,
+				...(input.goal ? { goal: input.goal } : {}),
+			});
+			pushSection("uplift", prefix);
+			stages.push({
+				name: "uplift",
+				mode: "live",
+				status: "ok",
+				detail: "buildCiUpliftPrefix assembled",
+			});
+		}
 	}
 
 	// Stage 3: swarm variant.

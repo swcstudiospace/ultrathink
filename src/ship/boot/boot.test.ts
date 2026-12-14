@@ -463,6 +463,50 @@ describe("offline assembly proof: all three legs", () => {
 			expect(spawned).toBe(false);
 		}
 	});
+	test("uplift stage fails closed on non-string PR fields (sanitized stage abort, no raw TypeError)", async () => {
+		const base = {
+			leg: "muse" as const,
+			repo: "acme/widgets",
+			prNumber: 1,
+			headSha: "x",
+			changedFiles: [] as string[],
+			diff: "",
+			now: NOW,
+			kbPack: kbPackOk as never,
+			spawn: async () => "ok",
+		};
+		// Fixture uplift policy is abort: each non-string field aborts the
+		// uplift stage with BootStageError stages, never a raw TypeError.
+		for (const bad of [
+			{ repo: 42 as never },
+			{ headSha: 42 as never },
+			{ goal: 42 as never },
+			{ changedFiles: [42 as never] },
+		]) {
+			let caught: unknown;
+			try {
+				await runBootPipeline({ ...base, config: fixtureConfig(), ...bad });
+			} catch (e) {
+				caught = e;
+			}
+			expect(caught).toBeInstanceOf(Error);
+			expect((caught as Error).name).toBe("BootStageError");
+			expect((caught as Error).message).toMatch(/boot stage uplift aborted/);
+			expect((caught as Error).message).toMatch(/must be a string \(fail-closed\)/);
+			expect((caught as Error).message).not.toContain("\n");
+			expect((caught as Error).message).not.toMatch(
+				/replace is not a function|trim is not a function/,
+			);
+			expect(Array.isArray((caught as { stages?: unknown }).stages)).toBe(true);
+		}
+		// Under degrade-loud the same bad input records a degraded uplift
+		// stage and resolves without a <ci_uplift> section.
+		const cfg = fixtureConfig();
+		(cfg.tools as Record<string, Record<string, unknown>>).uplift!.failure = "degrade-loud";
+		const degraded = await runBootPipeline({ ...base, config: cfg, repo: 42 as never });
+		expect(degraded.manifest.stages.find((s) => s.name === "uplift")?.status).toBe("degraded");
+		expect(degraded.prompt).not.toContain("<ci_uplift>");
+	});
 	test("F-23/F-24/F-26/F-28: symlink containment, resolve purity, configVersion, order+variant honoured", async () => {
 		const base = {
 			leg: "muse" as const,
