@@ -50,7 +50,9 @@ function sanitizeTraceText(value: string): string {
 		.replace(/\[([^\]]*)\]\(([^)]*)\)/g, "$1 ($2)")
 		.replace(/@([A-Za-z][A-Za-z0-9_-]*)/g, "@\u200b$1")
 		.replace(/^([ \t]{0,3})#{1,6}[ \t]/gm, "$1#\u200b ")
-		.replace(/`{3,}/g, (run) => `${"`".repeat(Math.max(2, run.length - 1))}'`);
+		// F-33: cap any fence run below 3 backticks -- a run of >=3 inside a
+		// ``` fence closes it on GitHub regardless of a trailing quote.
+		.replace(/`{3,}/g, "``'");
 	// Final escape LAST (after the trex_fix neutralisation reintroduces a
 	// literal "<"): no "<" from the input -- and no "<!--" -- can survive.
 	return out.replace(/<\s*\/\s*trex_fix\s*>/gi, "<\\/trex_fix>").replace(/</g, "&lt;");

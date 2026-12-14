@@ -46,7 +46,10 @@ export interface FixerResult {
 }
 
 /** Consumes a FixerSessionInput and returns the session's outcome. Injected; scripted in fixtures. */
-export type TrexFixer = (input: FixerSessionInput) => Promise<FixerResult>;
+export type TrexFixer = (
+	input: FixerSessionInput,
+	ctx?: { signal?: AbortSignal },
+) => Promise<FixerResult>;
 
 /** A file path safe to name in a prompt: relative, no whitespace/quotes/
  * backticks/angle brackets, and no absolute, `..`, `.`, empty-segment, or

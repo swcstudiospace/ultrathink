@@ -44,6 +44,7 @@ import {
 	readlinkSync,
 	realpathSync,
 	rmSync,
+	statSync,
 	type Dirent,
 } from "node:fs";
 import { constants, homedir, tmpdir } from "node:os";
@@ -163,20 +164,8 @@ function descendantPids(rootPid: number): number[] {
 /** In-sandbox scratch path backed by a dedicated empty host directory. */
 const TREX_SANDBOX_TMP = "/tmp/scratch";
 
-/** Ancestor directories of a bind target that must exist inside the
- * sandbox before a file bind, shallowest first. `/usr` ancestors are
- * already provided by the `--ro-bind /usr /usr` below. */
-function ancestorDirsFor(file: string): string[] {
-	const dirs: string[] = [];
-	let cur = dirname(file);
-	while (cur !== sep && cur !== "." && cur !== "") {
-		dirs.unshift(cur);
-		const parent = dirname(cur);
-		if (parent === cur) break;
-		cur = parent;
-	}
-	return dirs.filter((d) => d !== "/usr" && !d.startsWith("/usr/"));
-}
+/** F-31: non-/usr interpreter files bind at this fixed in-sandbox dir, so no HOME-derived ancestor `--dir` entries (or PATH entries) ever materialize inside the sandbox. */
+const TREX_SYNTHETIC_BIN = "/trex-bin";
 
 /** F-28: a writable required-artifact path is bindable only when no
  * component of it (or any parent) is a symlink and its realpath stays
@@ -204,9 +193,11 @@ function containedWritableRealpath(cwd: string, rel: string): string | null {
 		const cwdReal = realpathSync(cwd);
 		const prefix = cwdReal.endsWith(sep) ? cwdReal : `${cwdReal}${sep}`;
 		if (missingFrom >= 0) {
-			// No existing ancestor below cwd: refuse. Binding cwd itself
+			// F-31: only the artifact's immediate parent may be bound writable
+			// (the runner pre-creates parents). Binding a higher ancestor
+			// would make that whole subtree writable, and binding cwd itself
 			// would make the whole checkout writable at /work.
-			if (missingFrom === 0) return null;
+			if (missingFrom === 0 || missingFrom !== segments.length - 1) return null;
 			const ancestor = join(cwd, ...segments.slice(0, missingFrom));
 			const real = realpathSync(ancestor);
 			if (real !== cwdReal && !real.startsWith(prefix)) return null;
@@ -292,25 +283,35 @@ export function buildTrexSandboxArgs(
 	// holding credentials). Ancestor --dir entries let bwrap place them.
 	const interpreterFiles = [
 		...new Set([
-			join(bunDir, basename(process.execPath)),
-			process.execPath,
 			...(opts.binaryPaths ?? []),
 			...(command[0] && !command[0].includes("/") && !command[0].includes("\\")
 				? [join(bunDir, command[0])]
 				: []),
+			join(bunDir, basename(process.execPath)),
+			process.execPath,
 		]),
 	];
-	const bunAncestorDirs = [...new Set(interpreterFiles.flatMap((f) => ancestorDirsFor(f)))].sort(
-		(a, b) => a.split(sep).length - b.split(sep).length,
-	);
-	const bunBindArgs = [
-		...bunAncestorDirs.flatMap((d) => ["--dir", d]),
-		...interpreterFiles.flatMap((f) => ["--ro-bind-try", f, f]),
-	];
+	// F-31: /usr files bind in place (already public); every other file binds
+	// to /trex-bin/<basename> so HOME-derived ancestor dirs/PATH never appear
+	// in-sandbox. First file wins per destination basename.
+	const seenDest = new Set<string>();
+	const bunBindArgs: string[] = [];
+	let needsSynthetic = false;
+	for (const f of interpreterFiles) {
+		const dest = f.startsWith("/usr/") ? f : `${TREX_SYNTHETIC_BIN}/${basename(f)}`;
+		if (dest.startsWith(`${TREX_SYNTHETIC_BIN}/`)) needsSynthetic = true;
+		if (seenDest.has(dest)) continue;
+		seenDest.add(dest);
+		bunBindArgs.push("--ro-bind-try", f, dest);
+	}
+	if (needsSynthetic) bunBindArgs.unshift("--dir", TREX_SYNTHETIC_BIN);
 	const sandboxPath = [
 		...new Set([
-			...(opts.binaryPaths ?? []).map((f) => dirname(f)),
-			bunDir,
+			...(needsSynthetic ? [TREX_SYNTHETIC_BIN] : []),
+			...(opts.binaryPaths ?? [])
+				.filter((f) => f.startsWith("/usr/"))
+				.map((f) => dirname(f)),
+			...(bunDir.startsWith("/usr/") ? [bunDir] : []),
 			"/usr/local/bin",
 			"/usr/bin",
 			"/bin",
@@ -403,7 +404,9 @@ export function buildTrexSandboxArgs(
 		if (!rel || rel.includes("..") || rel.startsWith("/")) return;
 		let isDir: boolean;
 		try {
-			isDir = lstatSync(join(opts.cwd, rel)).isDirectory();
+			// Follow symlinks for shape: a symlink-to-dir needs the tmpfs
+			// shadow, a file/gitfile symlink gets the /dev/null bind.
+			isDir = statSync(join(opts.cwd, rel)).isDirectory();
 		} catch {
 			// Absent on the host: nothing exists at /work/<rel> either (same
 			// bind), so there is nothing to shadow. Emitting a tmpfs mount
@@ -472,7 +475,7 @@ function isSensitiveName(name: string, isDir = false): boolean {
 	const lower = name.toLowerCase();
 	// *.env (prod.env), .envrc, secrets//credentials/ dirs and credential-shaped files.
 	if (
-		lower === ".envrc" ||
+		lower.endsWith(".envrc") ||
 		lower.endsWith(".env") ||
 		lower.startsWith(".env.") ||
 		/(^|[-_.])(credentials?|secrets?|tokens?|passwords?|passwd|api[-_]?keys?|service[-_]?accounts?)([-_.]|$)/i.test(

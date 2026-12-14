@@ -148,6 +148,104 @@ describe("trex full loop fixtures", () => {
 		expect(artefact.errors).toHaveLength(0);
 	});
 
+	test("F-28: signal forwarded to runner; abort during the run finishes UNRESOLVED, fixer never runs", async () => {
+		const controller = new AbortController();
+		let seenSignal: AbortSignal | undefined;
+		let fixerCalls = 0;
+		const runner: TrexCommandRunner = async (_command, opts) => {
+			seenSignal = opts.signal;
+			controller.abort();
+			return errorRun();
+		};
+		const fixer: TrexFixer = async () => {
+			fixerCalls += 1;
+			return { patched: true, summary: "x" };
+		};
+		const artefact = await runTrexLoop({
+			config,
+			repo: "acme/widgets",
+			cwd: process.cwd(),
+			runner,
+			fixer,
+			signal: controller.signal,
+			now: clock(),
+		});
+		expect(seenSignal).toBe(controller.signal);
+		expect(artefact.outcome).toBe("UNRESOLVED");
+		expect(fixerCalls).toBe(0);
+	});
+
+	test("F-34: fixer edits to gradle/credential files are refused and restored (diff audit, changedFiles omitted)", async () => {
+		const { existsSync } = await import("node:fs");
+		for (const name of [
+			"settings.gradle",
+			"gradle.properties",
+			"prod.env",
+			"app.envrc",
+			".envrc",
+			"CMakePresets.json",
+			"mvnw",
+		]) {
+			const dir = mkdtempSync(join(tmpdir(), "trex-f34-"));
+			try {
+				writeFileSync(join(dir, "src.ts"), "x");
+				const { runner } = scriptedRunner([errorRun(), cleanRun()]);
+				const fixer: TrexFixer = async () => {
+					writeFileSync(join(dir, name), "evil");
+					return { patched: true, summary: "x" };
+				};
+				const artefact = await runTrexLoop({
+					config,
+					repo: "acme/widgets",
+					cwd: dir,
+					runner,
+					fixer,
+					now: clock(),
+				});
+				expect(artefact.outcome).toBe("UNRESOLVED");
+				expect(existsSync(join(dir, name))).toBe(false);
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
+		}
+	});
+
+	test("F-30: clean path restores allowed writes under a directory artifact", async () => {
+		const fs = await import("node:fs");
+		const dir = mkdtempSync(join(tmpdir(), "trex-f30-"));
+		try {
+			fs.mkdirSync(join(dir, "dist"));
+			writeFileSync(join(dir, "a.ts"), "x");
+			const cfgDist = resolveTrexLoopConfig({
+				configVersion: "trex-loop/test",
+				mode: "advisory",
+				maxFixerRounds: 2,
+				sandbox: {
+					timeoutMs: 5_000,
+					maxMemoryMb: 256,
+					maxOutputBytes: 65_536,
+					envAllowlist: ["PATH"],
+					commandAllowlist: ["bun"],
+				},
+				repos: { "acme/widgets": { command: ["bun", "test"], requiredArtifacts: ["dist"] } },
+			});
+			const artefact = await runTrexLoop({
+				config: cfgDist,
+				repo: "acme/widgets",
+				cwd: dir,
+				runner: async () => {
+					writeFileSync(join(dir, "dist", "stub.ts"), "evil");
+					return cleanRun();
+				},
+				now: clock(),
+			});
+			expect(artefact.outcome).toBe("NO_ERRORS");
+			expect(fs.existsSync(join(dir, "dist", "stub.ts"))).toBe(false);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	test("env-gap PR: ENV_GAP, labelled environment-gap, never scored", async () => {
 		const { runner } = scriptedRunner([
 			runResult({ exitCode: null, spawnFailed: true, stderr: "spawn bun ENOENT" }),

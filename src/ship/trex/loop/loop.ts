@@ -47,18 +47,16 @@ import {
 	fstatSync,
 	lstatSync,
 	openSync,
-	readFileSync,
 	readSync,
 	readlinkSync,
 	readdirSync,
 	chmodSync,
-	copyFileSync,
 	mkdirSync,
 	mkdtempSync,
 	rmSync,
 	symlinkSync,
 	unlinkSync,
-	writeFileSync,
+	writeSync,
 	type Dirent,
 	type Stats,
 } from "node:fs";
@@ -181,6 +179,8 @@ export interface TrexLoopInput {
 	/** The caller's remaining shared review-round budget; the loop consumes at most this many fixer rounds. */
 	roundBudget?: number;
 	now?: () => number;
+	/** F-28: caller abort (e.g. ci-suites timeout) forwarded to runner + fixer; loop stops between stages. */
+	signal?: AbortSignal;
 }
 
 type CheckClassification =
@@ -276,6 +276,15 @@ const HARNESS_BASENAMES = new Set([
 	"GNUmakefile",
 	"justfile",
 	"Justfile",
+	"settings.gradle",
+	"settings.gradle.kts",
+	"gradle.properties",
+	"gradlew",
+	"gradlew.bat",
+	"mvnw",
+	"mvnw.cmd",
+	"CMakePresets.json",
+	".envrc",
 ]);
 const HARNESS_WORDS = new Set([
 	"test",
@@ -417,11 +426,17 @@ function fingerprintFile(
 		hit.mode === stat.mode
 	) {
 		if (captureContent) {
-			try {
-				const content = readFileSync(abs);
-				if (content.byteLength === stat.size) return { fp: hit.fp, content };
-			} catch {
-				/* fall through to hash-only */
+			// F-32: O_NOFOLLOW + size-capped read (never bare readFileSync on a possibly-swapped symlink); verify against the cached hash so a same-size swap cannot pair a stale fingerprint with fresh bytes.
+			const content = readFileUpTo(abs, SNAPSHOT_MAX_FILE_BYTES);
+			if (content !== null && content.byteLength === stat.size) {
+				if (hit.fp.startsWith("h:")) {
+					const fp = `h:${stat.mode}:${createHash("sha256").update(content).digest("hex")}`;
+					if (fp !== hit.fp) {
+						hit.fp = fp;
+						return { fp, content };
+					}
+				}
+				return { fp: hit.fp, content };
 			}
 		}
 		return { fp: hit.fp };
@@ -454,6 +469,51 @@ function fingerprintFile(
 
 function snapshotMode(fp: string): number {
 	return Number(fp.split(":")[1] ?? "") & 0o7777;
+}
+
+/** F-32: copy with O_NOFOLLOW on both ends (and inode/size pinning when expected) so a symlink swapped in after lstat is never followed into the spool or over a restore target. */
+function copyFileNoFollow(src: string, dest: string, expected?: Stats): void {
+	const sfd = openSync(src, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+	try {
+		const st = fstatSync(sfd);
+		if (!st.isFile()) throw new Error("not a regular file");
+		if (expected !== undefined && (st.ino !== expected.ino || st.size !== expected.size))
+			throw new Error("file changed during spool copy");
+		const dfd = openSync(
+			dest,
+			fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | (fsConstants.O_NOFOLLOW ?? 0),
+		);
+		try {
+			const buf = Buffer.alloc(65_536);
+			let total = 0;
+			let read = readSync(sfd, buf, 0, buf.length, null);
+			while (read > 0) {
+				let off = 0;
+				while (off < read) off += writeSync(dfd, buf, off, read - off, total + off);
+				total += read;
+				read = readSync(sfd, buf, 0, buf.length, null);
+			}
+			if (expected !== undefined && total !== expected.size)
+				throw new Error("file changed during spool copy");
+		} finally {
+			closeSync(dfd);
+		}
+	} finally {
+		closeSync(sfd);
+	}
+}
+
+function writeFileNoFollow(dest: string, content: Buffer): void {
+	const fd = openSync(
+		dest,
+		fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | (fsConstants.O_NOFOLLOW ?? 0),
+	);
+	try {
+		let off = 0;
+		while (off < content.byteLength) off += writeSync(fd, content, off, content.byteLength - off, off);
+	} finally {
+		closeSync(fd);
+	}
 }
 
 /** Restore tampered paths to the `before` snapshot (F-29): created paths are deleted, modified/deleted files, dirs, and symlinks are recreated from captured contents/targets. Paths whose contents were not captured (oversized/beyond capture budget) are left in place - the run is already quarantined UNRESOLVED. */
@@ -551,8 +611,8 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 				}
 				ensureRealParents(abs);
 				removePathNoFollow(abs);
-				if (content !== undefined) writeFileSync(abs, content);
-				else copyFileSync(spill as string, abs);
+				if (content !== undefined) writeFileNoFollow(abs, content);
+				else copyFileNoFollow(spill as string, abs);
 				try {
 					chmodSync(abs, snapshotMode(fp));
 				} catch {
@@ -643,7 +703,7 @@ function snapshotTree(root: string, opts: { captureContents?: boolean } = {}): T
 							spoolDir ??= mkdtempSync(join(tmpdir(), "trex-spool-"));
 							liveSpoolDirs.add(spoolDir);
 							const dest = join(spoolDir, `${spilled.size}`);
-							copyFileSync(abs, dest);
+							copyFileNoFollow(abs, dest, stat);
 							spilled.set(path, dest);
 						} catch {
 							/* unrestored is reported by restorePaths */
@@ -718,6 +778,15 @@ const FORBIDDEN_FIXER_BASENAMES = new Set([
 	"build.xml",
 	"CMakeLists.txt",
 	"cmakelists.txt",
+	// F-34: Gradle/Maven build wiring + wrapper + CMake presets.
+	"settings.gradle",
+	"settings.gradle.kts",
+	"gradle.properties",
+	"gradlew",
+	"gradlew.bat",
+	"mvnw",
+	"mvnw.cmd",
+	"CMakePresets.json",
 ]);
 
 /** Files a fixer must never edit (F-31): test-harness files (isTestHarnessFile), anything under node_modules/ or .git/ (including .git/hooks and .git/config), lockfiles, and credential-shaped files. A patch touching these is refused and restored, never trusted via a clean recheck. */
@@ -727,7 +796,12 @@ function isForbiddenFixerFile(path: string): boolean {
 	const base = segments[segments.length - 1] ?? normalized;
 	if (segments.includes("node_modules") || segments.includes(".git")) return true;
 	if (FORBIDDEN_FIXER_BASENAMES.has(base)) return true;
-	if (/^\.env($|\.)/.test(base) || /\.(pem|key|p12|pfx|keystore)$/i.test(base)) return true;
+	// F-34: .env, .env.*, *.env (prod.env), .envrc and *.envrc (app.envrc).
+	if (
+		/^(?:\.env(?:\.|$)|.*\.env$|.*\.envrc$)/i.test(base) ||
+		/\.(pem|key|p12|pfx|keystore)$/i.test(base)
+	)
+		return true;
 	if (/\.(csproj|sln)$/i.test(base)) return true;
 	return isTestHarnessFile(path);
 }
@@ -965,6 +1039,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		result = await runner(check.command, {
 			cwd: input.cwd,
 			writablePaths: check.requiredArtifacts,
+			signal: input.signal,
 		});
 	} catch (error) {
 		// Any runner failure finishes with an artefact (never throws):
@@ -1002,7 +1077,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		: initialChanged.filter(
 				(path) => !isAllowedRunWrite(path, check.requiredArtifacts, beforeInitial),
 			);
-	if (initialWrites.length > 0) {
+	// F-29: truncated snapshots can hide beyond-frontier edits that compare equal -- fail closed even with no visible diff.
+	if (initialWrites.length > 0 || initialTruncated) {
 		const tamper = syntheticError(
 			`error: runtime check modified the checkout during the initial run (${initialWrites.join(", ")}); refusing to recheck in a sandbox-written tree`,
 			check.command,
@@ -1039,6 +1115,17 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		);
 		return finish("UNRESOLVED", initialUnresolved);
 	}
+	// F-28: an abort landing during the run must not be trusted as clean/env-gap.
+	if (input.signal?.aborted) {
+		transition("UNRESOLVED", "aborted via AbortSignal during the initial run; refusing to trust its result");
+		return finish("UNRESOLVED", classified.kind === "errors" ? classified.errors : []);
+	}
+	// F-30: restore allowed writes on clean/env-gap paths too, so a sandbox-planted stub under a writable ancestor never persists or becomes the next baseline.
+	const allowedInitialWritesNow = initialChanged.filter((p) =>
+		isAllowedRunWrite(p, check.requiredArtifacts, beforeInitial),
+	);
+	if (allowedInitialWritesNow.length > 0)
+		restorePaths(input.cwd, beforeInitial, allowedInitialWritesNow);
 	if (classified.kind === "clean") {
 		transition("NO_ERRORS");
 		return finish("NO_ERRORS", []);
@@ -1133,24 +1220,57 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const unrestored = restorePaths(input.cwd, preFixerSnapshot, actual);
 			return { actual, unrestored, truncated: preFixerSnapshot.truncated || after.truncated };
 		};
+		if (input.signal?.aborted) {
+			transition("UNRESOLVED", "aborted via AbortSignal before the fixer session; refusing to continue");
+			return finish("UNRESOLVED", current.errors);
+		}
 		try {
-			fixerResult = await input.fixer(fixerInput);
+			fixerResult = await input.fixer(fixerInput, { signal: input.signal });
 		} catch (error) {
 			const audit = auditFixerThrow();
+			// F-29: a truncated audit snapshot may hide beyond-frontier fixer edits -- score a tamper error, never report a clean audited restore.
+			const unresolved = audit.truncated
+				? [
+						...current.errors,
+						syntheticError(
+							"error: fixer snapshot truncated during audit; beyond-frontier edits cannot be ruled out",
+							check.command,
+						),
+					]
+				: current.errors;
+			for (const e of unresolved) errorsById.set(e.id, e);
 			transition(
 				"UNRESOLVED",
 				`fixer failed: ${error instanceof Error ? error.message : String(error)}; fixer edits audited/restored (${audit.actual.join(", ") || "none"}${audit.truncated ? "; snapshot truncated, audit fail-closed" : ""}${audit.unrestored.length ? `; UNRESTORED paths left in place: ${audit.unrestored.join(", ")}` : ""})`,
 			);
-			return finish("UNRESOLVED", current.errors);
+			return finish("UNRESOLVED", unresolved);
 		}
 		fixerResults.push(fixerResult);
+		if (input.signal?.aborted) {
+			const audit = auditFixerThrow();
+			transition(
+				"UNRESOLVED",
+				`aborted via AbortSignal during the fixer session; fixer edits audited/restored (${audit.actual.join(", ") || "none"}${audit.truncated ? "; snapshot truncated, audit fail-closed" : ""}${audit.unrestored.length ? `; UNRESTORED paths left in place: ${audit.unrestored.join(", ")}` : ""})`,
+			);
+			return finish("UNRESOLVED", current.errors);
+		}
 		if (!fixerResult.patched) {
 			const audit = auditFixerThrow();
+			const unresolved = audit.truncated
+				? [
+						...current.errors,
+						syntheticError(
+							"error: fixer snapshot truncated during audit; beyond-frontier edits cannot be ruled out",
+							check.command,
+						),
+					]
+				: current.errors;
+			for (const e of unresolved) errorsById.set(e.id, e);
 			transition(
 				"UNRESOLVED",
 				`fixer applied no patch: ${fixerResult.summary}; fixer edits audited/restored (${audit.actual.join(", ") || "none"}${audit.truncated ? "; snapshot truncated, audit fail-closed" : ""}${audit.unrestored.length ? `; UNRESTORED paths left in place: ${audit.unrestored.join(", ")}` : ""})`,
 			);
-			return finish("UNRESOLVED", current.errors);
+			return finish("UNRESOLVED", unresolved);
 		}
 		// F-31: audit BOTH the self-reported changedFiles and the actual
 		// on-disk diff (a fixer omitting changedFiles cannot bypass by
@@ -1172,6 +1292,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				"UNRESOLVED",
 				`fixer edited a forbidden file (${forbiddenEdit ?? "snapshot truncated"}${actualForbidden !== undefined ? ", detected by diff audit" : ", fixer-reported"}); all fixer edits restored, refusing to trust the patched result${fixerTruncated ? "; snapshot truncated, audit fail-closed" : ""}${unrestoredFixer.length ? `; UNRESTORED paths left in place: ${unrestoredFixer.join(", ")}` : ""}`,
 			);
+			if (fixerTruncated) {
+				const tamper = syntheticError(
+					"error: fixer snapshot truncated; beyond-frontier edits cannot be ruled out",
+					check.command,
+				);
+				errorsById.set(tamper.id, tamper);
+				return finish("UNRESOLVED", [...current.errors, tamper]);
+			}
 			return finish("UNRESOLVED", current.errors);
 		}
 		// F-30: artifact writes the fixer itself made are not trusted into
@@ -1188,6 +1316,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			recheckResult = await runner(check.command, {
 				cwd: input.cwd,
 				writablePaths: check.requiredArtifacts,
+				signal: input.signal,
 			});
 		} catch (error) {
 			// NOT_RUNNABLE artefacts carry no scored findings (see
@@ -1224,7 +1353,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			: recheckChanged.filter(
 					(path) => !isAllowedRunWrite(path, check.requiredArtifacts, afterFixerSnapshot),
 				);
-		if (recheckWrites.length > 0) {
+		// F-29: truncated snapshots fail closed even when no visible diff compares equal.
+		if (recheckWrites.length > 0 || recheckTruncated) {
 			const tamper = syntheticError(
 				`error: runtime check modified the checkout during the recheck run (${recheckWrites.join(", ")}); refusing to trust this recheck`,
 				check.command,
@@ -1267,7 +1397,18 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			);
 			return finish("UNRESOLVED", unresolved);
 		}
-		if (recheck.kind === "clean") {
+	// F-28: abort during recheck must not be trusted.
+	if (input.signal?.aborted) {
+		transition("UNRESOLVED", "aborted via AbortSignal during the recheck; refusing to trust its result");
+		return finish("UNRESOLVED", current.errors);
+	}
+	// F-30: restore allowed recheck writes on every continuing path so they never become the next round's baseline via re-baseline.
+	const allowedRecheckWrites = recheckChanged.filter((p) =>
+		isAllowedRunWrite(p, check.requiredArtifacts, afterFixerSnapshot),
+	);
+	if (allowedRecheckWrites.length > 0)
+		restorePaths(input.cwd, afterFixerSnapshot, allowedRecheckWrites);
+	if (recheck.kind === "clean") {
 			transition("RESOLVED", "recheck clean after the fixer patch");
 			return finish("RESOLVED", []);
 		}

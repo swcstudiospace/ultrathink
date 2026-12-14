@@ -94,6 +94,33 @@ describe("trex sandbox bubblewrap containment", () => {
 			rmSync(outside, { recursive: true, force: true });
 		}
 	});
+
+	test("F-31: HOME-derived interpreter binds use synthetic /trex-bin; writable bind is immediate-parent only", () => {
+		const cwd = mkdtempSync(join(tmpdir(), "trex-f31-"));
+		try {
+			mkdirSync(join(cwd, "a"), { recursive: true });
+			writeFileSync(join(cwd, "a", "x.txt"), "x");
+			const deep = buildTrexSandboxArgs(["bun", "test"], {
+				cwd,
+				env: {},
+				bunDir: "/home/someuser/.bun/bin",
+				writablePaths: ["a/b/c/out.txt"],
+			});
+			expect(deep.join(" ")).not.toContain("--dir /home/someuser");
+			expect(deep.join(" ")).not.toContain("--bind ");
+			expect(deep.join(" ")).toContain("--ro-bind-try /home/someuser/.bun/bin/bun /trex-bin/bun");
+			const shallow = buildTrexSandboxArgs(["bun", "test"], {
+				cwd,
+				env: {},
+				bunDir: "/home/someuser/.bun/bin",
+				writablePaths: ["a/new.txt"],
+			});
+			expect(shallow.join(" ")).toContain(`--bind ${join(cwd, "a")} /work/a`);
+			expect(shallow.join(" ")).not.toContain("--dir /home/someuser");
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
+	});
 });
 
 const baseConfig: TrexSandboxConfig = {
