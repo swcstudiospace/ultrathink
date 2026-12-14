@@ -239,7 +239,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 		core: "gsd-poteto-prefix-v1",
 	};
 	// F-34: validate every tool's promptVariant unconditionally (enabled or not,
-	// off or not), matching swarm below — a disabled-but-misnamed variant fails closed.
+	// off or not), matching swarm below - a disabled-but-misnamed variant fails closed.
 	for (const [toolName, expected] of Object.entries(TOOL_PROMPT_VARIANTS)) {
 		const t = (config.tools as Record<string, BootToolConfig>)[toolName]!;
 		if (t.promptVariant !== expected)
@@ -290,7 +290,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	const swarmTool = config.tools.swarm;
 	// Per-leg pin: the swarm variant is fixed to this leg's own variant. A
 	// configured swarm promptVariant may only repeat that variant (or
-	// "per-leg"), and the leg's own promptVariant must name it too — a
+	// "per-leg"), and the leg's own promptVariant must name it too - a
 	// cross-leg variant (e.g. the sequential qwen variant on the muse leg)
 	// is rejected rather than silently downgrading independent scrutiny.
 	const variant = SWARM_VARIANTS[input.leg];
@@ -398,7 +398,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 		// snapshot mode
 		try {
 			// F-18: containment re-checked at read time; F-16: snapshot is
-			// untrusted data — schema-validated, size-limited, escaped, and
+			// untrusted data - schema-validated, size-limited, escaped, and
 			// framed below as data, never as instructions.
 			const path = resolveSnapshotPath(subTool.snapshotPath as string, input.snapshotBaseDir);
 			// Default read re-resolves and reads via an O_NOFOLLOW fd verified
@@ -472,7 +472,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 						"snapshot priorReviewOutcomes note must be a string of at most 200 chars",
 					);
 			}
-			// F-27: snapshot string content and prior outcomes are omitted entirely — only counts and hashes reach the prompt, so no embedded instruction text or forged scores can be followed.
+			// F-27: snapshot string content and prior outcomes are omitted entirely - only counts and hashes reach the prompt, so no embedded instruction text or forged scores can be followed.
 			const extract = `<boot_substrate_snapshot repo="${escapeXmlAttr(input.repo)}" generatedAt="${escapeXmlAttr(String(snapshot.generatedAt))}" ageSeconds="${ageSeconds}" decisionsCount="${decisions.length}" conventionsCount="${conventions.length}" decisionsSha256="${hashJson(decisions)}" conventionsSha256="${hashJson(conventions)}">\nSnapshot string content and priorReviewOutcomes are omitted from this prompt by design (untrusted, unsigned data); only the counts and hashes above are shown.\n</boot_substrate_snapshot>`;
 			pushSection("substrate", extract);
 			substrate = { mode: "snapshot", snapshotAgeSeconds: ageSeconds };
@@ -541,7 +541,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 		} catch (error) {
 			const reason = error instanceof Error ? error.message : String(error);
 			// Minimum-scrutiny floor: a failed spawn always aborts, even under
-			// a leg's degrade-loud policy — resolving with no reviewer output
+			// a leg's degrade-loud policy - resolving with no reviewer output
 			// must never look like a completed review.
 			stageFailure(
 				{ ...legConfig, failure: "abort" },

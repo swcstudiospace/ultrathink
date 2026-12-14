@@ -40,8 +40,8 @@ export const TOOL_TRANSPORTS: Record<BootTool, BootTransport[]> = {
 export interface ResolveBootConfigOptions {
 	/**
 	 * Containment root for tools.substrate.snapshotPath (F-33). When omitted,
-	 * defaults to this module's fixtures snapshot directory — never
-	 * process.cwd() — so an omitting caller cannot point snapshotPath at any
+	 * defaults to this module's fixtures snapshot directory - never
+	 * process.cwd() - so an omitting caller cannot point snapshotPath at any
 	 * in-checkout JSON. Pass an explicit base for any other snapshot location.
 	 */
 	snapshotBaseDir?: string;
@@ -62,7 +62,7 @@ function realpathOrResolve(p: string): string {
 			const real = realpathSync(cur);
 			return suffix.length ? join(real, ...suffix) : real;
 		} catch {
-			// F-6: fail closed on a dangling symlink segment — climbing past it
+			// F-6: fail closed on a dangling symlink segment - climbing past it
 			// would rejoin its lexical path inside the base while a later
 			// read follows the link outside.
 			let isLink = false;
