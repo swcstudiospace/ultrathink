@@ -316,7 +316,7 @@ describe("baseline regression: the 10 forensic specs parse standalone as canonic
 		readFileSync(`${import.meta.dir}/fixtures/baseline-specs.json`, "utf8"),
 	) as Baseline[];
 
-	test("10/10 re-wrapped canonical records parse with zero parse failures (baseline: 0/10 raw)", () => {
+	test("10/10 re-wrapped baseline records parse standalone; full grammar gate also exercised (F-11)", () => {
 		expect(baseline.length).toBe(10);
 		for (const spec of baseline) {
 			const record = `<UPLIFTED_PROMPT corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>baseline</ORIGINAL>${spec.fragment}</UPLIFTED_PROMPT>`;
@@ -325,9 +325,166 @@ describe("baseline regression: the 10 forensic specs parse standalone as canonic
 				session: spec.session,
 				failures: [],
 			});
+			// F-11: run the FULL gate too, not just parseSpec. Baselines predate the grammar,
+			// so non-parse failures (skeleton/orphan/depth/duplicate) are expected and are
+			// NOT asserted away - but parse-check must stay clean and lines well-formed.
+			// This test therefore claims parse-standalone only, never gate-pass.
+			const gated = validateSpecGrammar(record);
+			expect(gated.root).not.toBeNull();
+			expect(gated.failures.filter((f) => f.check === "parse")).toEqual([]);
+			for (const f of gated.failures) {
+				expect(f.line).toMatch(/^GRAMMAR\/(parse|skeleton|nesting|duplicate)\/[a-z_]+: </);
+			}
 			// Tag-set fidelity against FORENSIC §2.5's measured distinct-tag counts.
 			const distinct = new Set(specTags(record).filter((t) => /^[A-Z][A-Z0-9_]*$/.test(t)));
 			expect(distinct.size).toBe(spec.tags.length + 2); // + root + ORIGINAL
 		}
+	});
+});
+
+describe("review findings F-1..F-14 (round-1 regressions)", () => {
+	test("F-1: FSM under a sub-surface passes (structural exemption); rogue deep GUARD fails", () => {
+		const nested = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF><SUB><STATES><STATE name="A"><ENTRY_ACTION>go</ENTRY_ACTION></STATE></STATES>' +
+				'<TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SUB></SURF>',
+		);
+		expect(validateSpecGrammar(nested).ok).toBe(true);
+		const rogue = canonical(
+			"BUILD_PROMPT",
+			CORE + "<SURF><A><B><C><GUARD>x</GUARD></C></B></A></SURF>",
+		);
+		expect(validateSpecGrammar(rogue).failures.map((f) => f.code)).toContain("depth_exceeded");
+	});
+
+	test("F-2/F-3: dangling + guard-count checked for TRANSITIONs in any layout / direct / no STATES", () => {
+		const elsewhere = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF><STATES><STATE name="OPEN" /></STATES><WRAP><TRANSITIONS><TRANSITION from="OPEN" to="GONE"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></WRAP></SURF>',
+		);
+		expect(validateSpecGrammar(elsewhere).failures.map((f) => f.code)).toContain(
+			"fsm_dangling_transition",
+		);
+		const direct = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF><STATES><STATE name="OPEN" /></STATES><TRANSITION from="OPEN" to="OPEN"></TRANSITION></SURF>',
+		);
+		expect(validateSpecGrammar(direct).failures.map((f) => f.code)).toContain("fsm_guard_count");
+		const noStates = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF><TRANSITION from="X" to="Y"><GUARD>always</GUARD></TRANSITION></SURF>',
+		);
+		expect(
+			validateSpecGrammar(noStates).failures.filter((f) => f.code === "fsm_dangling_transition")
+				.length,
+		).toBe(2);
+	});
+
+	test("F-4/F-14: doublet repair is order-independent and handles every root singular; nested singular is local", () => {
+		const before = canonical("BUILD_PROMPT", "<AMBIGUITY>before</AMBIGUITY>" + CORE);
+		const r1 = repairSpecOnce(before);
+		expect(r1.result.ok).toBe(true);
+		expect(r1.xml.match(/before/g)?.length).toBe(1);
+		const multi = canonical(
+			"BUILD_PROMPT",
+			"<AMBIGUITY>aaa</AMBIGUITY><ASSUMPTION>bbb</ASSUMPTION>" + CORE,
+		);
+		const r2 = repairSpecOnce(multi);
+		expect(r2.result.ok).toBe(true);
+		expect(r2.xml).toContain("aaa");
+		expect(r2.xml).toContain("bbb");
+		const nestedLocal = canonical(
+			"BUILD_PROMPT",
+			CORE + "<SURF><ASSUMPTION>local</ASSUMPTION><CONSTRAINT>localc</CONSTRAINT></SURF>",
+		);
+		expect(validateSpecGrammar(nestedLocal).failures.map((f) => f.code)).not.toContain(
+			"vocabulary_doublet",
+		);
+		const noPlural = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "") +
+				"<AMBIGUITY>onlyone</AMBIGUITY>",
+		);
+		expect(repairSpecOnce(noPlural).xml).toContain("<AMBIGUITIES>onlyone</AMBIGUITIES>");
+	});
+
+	test("F-5/F-6: duplicate merge keeps nested same-tag content; self-closing surface never an orphan target", () => {
+		const dup = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				"<MARKETING_WEBSITE><WORKFLOW>one</WORKFLOW></MARKETING_WEBSITE>" +
+				"<MARKETING_WEBSITE><MARKETING_WEBSITE>inner</MARKETING_WEBSITE></MARKETING_WEBSITE>",
+		);
+		const r = repairSpecOnce(dup);
+		expect(r.result.ok).toBe(true);
+		expect(r.xml).toContain("inner");
+		expect(r.xml).toContain("one");
+		const lone = canonical(
+			"BUILD_PROMPT",
+			CORE + "<LONE_SURFACE/><GRACEFUL_DEGRADATION>x</GRACEFUL_DEGRADATION>",
+		);
+		const ro = repairSpecOnce(lone);
+		expect(ro.repairs.join(" ")).not.toContain("re-nested");
+		expect(ro.xml).toContain("<LONE_SURFACE/>");
+		expect(ro.result.failures.filter((f) => f.check === "parse")).toEqual([]);
+		expect(ro.result.failures.map((f) => f.code)).toContain("orphan_spawn");
+	});
+
+	test("F-7: parser handles single-quoted attrs, > in attrs, comments/CDATA/PI; rejects stray <, outside text, second root", () => {
+		const manual =
+			`<BUILD_PROMPT grammar='adaptive-tag-grammar/1' corr='${CORR}' data-x="a>b">` +
+			`<ORIGINAL>o</ORIGINAL>${CORE}</BUILD_PROMPT>`;
+		const v = validateSpecGrammar(manual);
+		expect(v.ok).toBe(true);
+		expect(v.root?.attrs["data-x"]).toBe("a>b");
+		expect(v.warnings.map((w) => w.code)).not.toContain("grammar_stamp_missing");
+		const fancy = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE><!-- <div> --><?pi x?><![CDATA[<span>]]>text</SCOPE>"),
+		);
+		expect(parseSpec(fancy).failures).toEqual([]);
+		const stray = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE>a < b</SCOPE>"));
+		expect(parseSpec(stray).failures.map((f) => f.code)).toContain("malformed");
+		expect(parseSpec("junk" + fancy).failures.map((f) => f.code)).toContain("malformed");
+		expect(parseSpec(fancy + "<EXTRA>x</EXTRA>").failures.map((f) => f.code)).toContain(
+			"malformed",
+		);
+	});
+
+	test("F-8/F-9/F-10: canonical record verifies root+stamp, escapes ORIGINAL, path rejects traversal", () => {
+		const rec = toCanonicalSpecRecord(
+			`<?xml version="1.0"?><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`,
+			"</SCOPE><INJECTED>x</INJECTED>",
+			"s1",
+			CORR,
+		);
+		expect(rec.xml).toContain("&lt;/SCOPE&gt;");
+		expect(specTags(rec.xml)).not.toContain("INJECTED");
+		expect(rec.xml).toContain(`grammar="${GRAMMAR_EDITION}"`);
+		expect(validateSpecGrammar(rec.xml).ok).toBe(true);
+		expect(() => toCanonicalSpecRecord("<NOPE>x</NOPE>", "o", "s1")).toThrow();
+		expect(() => canonicalSpecPath("../evil")).toThrow();
+		expect(() => canonicalSpecPath("a/b")).toThrow();
+		expect(() => canonicalSpecPath("..")).toThrow();
+	});
+
+	test("F-13: repeated CRITERION/ITEM/DECISION rows under list parents are not duplicates", () => {
+		const rows = canonical(
+			"BUILD_PROMPT",
+			CORE.replace(
+				"<ACCEPTANCE_CRITERIA>observable outcome</ACCEPTANCE_CRITERIA>",
+				"<ACCEPTANCE_CRITERIA><CRITERION>a</CRITERION><CRITERION>b</CRITERION></ACCEPTANCE_CRITERIA>",
+			).replace(
+				"<SCOPE>s</SCOPE>",
+				"<SCOPE><ITEM>a</ITEM><ITEM>b</ITEM></SCOPE>",
+			) + "<SURF><DECISION>d1</DECISION><DECISION>d2</DECISION></SURF>",
+		);
+		const v = validateSpecGrammar(rows);
+		expect(v.failures.map((f) => f.code)).not.toContain("duplicate_surface");
+		expect(v.ok).toBe(true);
 	});
 });

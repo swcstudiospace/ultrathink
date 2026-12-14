@@ -98,7 +98,16 @@ that list.
   specs, reconstructed into canonical form by re-wrapping each fragment in a root element (the
   baseline artefacts exist only root-stripped - stated plainly), now parse standalone **10/10**
   with zero parse failures, and each spec's distinct-tag count reproduces FORENSIC §2.5 exactly
-  (32/18/26/39/26/52/39/22/30/30, plus root + ORIGINAL from the re-wrap).
+  (32/18/26/39/26/52/39/22/30/30, plus root + ORIGINAL from the re-wrap). Round-1 correction
+  (F-11): the regression test also runs `validateSpecGrammar` on each re-wrapped baseline and
+  asserts only zero *parse* failures plus well-formed failure lines - the baselines predate the
+  grammar, so several legitimately fail full-gate checks (root-level generic/orphan sections,
+  depth, skeleton). No claim is made that baseline-shaped records pass the new gate as-is.
+- Contract compatibility (F-12): ASSUMPTIONS/AMBIGUITIES/OUT_OF_SCOPE are additive over the legacy
+  five-child skeleton. `checkUpliftXml()` is presence-only (checks required children exist,
+  ignores extra core sections), so models emitting the additional sections - empty if genuinely
+  nothing to record - cannot be refused by existing host gates; the stricter grammar gate stays
+  unwired from the live path until the joint P-SPE-22 change (Deferred item 3).
 - Nesting: forensic measured fragment depth 2-3 (counted under a synthetic wrapper). Canonical
   records (root = depth 1) measure 3-4 across the same 10 specs - i.e. the same structure counted
   on the canonical artefact; new specs are held to target 3-4 / cap 4 by the validator.

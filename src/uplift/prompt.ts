@@ -47,7 +47,7 @@ Pick exactly one root:
 - CHANGE_PROMPT - refactor, rename, migrate, restyle, adjust existing behavior
 - UPLIFTED_PROMPT - none of the above fits cleanly
 
-Required children on every root (all SCREAMING_SNAKE; all nine are hard-required by the grammar validator - present on every spec, and may be empty only where the request genuinely has nothing to record; a RESEARCH spec's AMBIGUITIES must be non-empty):
+Required children on every root (all SCREAMING_SNAKE; all nine are hard-required by the grammar validator - present on every spec, and may be empty only where the request genuinely has nothing to record; a RESEARCH spec's AMBIGUITIES must be non-empty). ASSUMPTIONS, AMBIGUITIES and OUT_OF_SCOPE are additive over the legacy five-child skeleton the existing checkUpliftXml gate checks (SYSTEM_ROLE, CONTEXT/APP_CONTEXT, SCOPE, CONSTRAINTS, ACCEPTANCE_CRITERIA): that gate is presence-only and ignores extra core sections, so emitting the three additional sections - including as empty elements - cannot trip a legacy host gate.:
 - ORIGINAL - the current user request verbatim, not paraphrased, not conversation text
 - SYSTEM_ROLE - the coding-agent stance for this work
 - CONTEXT or APP_CONTEXT - one of these; APP_CONTEXT when the work is a product/app surface

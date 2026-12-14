@@ -18,7 +18,7 @@
  */
 import { createHash } from "node:crypto";
 import { ROOT_TAGS } from "../types.ts";
-import { ensureOriginal } from "./xml.ts";
+import { ensureOriginal, escapeXml } from "./xml.ts";
 import {
 	GENERIC_CONTAINER_TAGS,
 	SINGULAR_DOUBLET_OF,
@@ -43,8 +43,59 @@ export const GRAMMAR_CORE_CHILDREN: readonly (readonly string[])[] = [
 ];
 
 const CORE_TAGS = new Set(GRAMMAR_CORE_CHILDREN.flat());
-/** FSM instance tags: repeated siblings are instances, not duplicate surfaces (§7.4). */
-const REPEATABLE_TAGS = new Set(["STATE", "TRANSITION", "PHASE", "WAVE", "GUARD"]);
+/**
+ * Structural depth exemption (F-1): exempt only in FSM structural position - a GUARD whose
+ * parent is a TRANSITION, ENTRY/EXIT_ACTION under a STATE, a STATE under STATES, a TRANSITION
+ * under TRANSITIONS. A same-named tag buried elsewhere is never exempt, and a deep rogue
+ * TRANSITION/GUARD still fails via its non-exempt TRANSITIONS/STATE ancestors.
+ */
+function isDepthExempt(node: SpecNode): boolean {
+	const p = node.parent;
+	if (!p) return false;
+	if (node.name === "GUARD" && p.name === "TRANSITION") return true;
+	if ((node.name === "ENTRY_ACTION" || node.name === "EXIT_ACTION") && p.name === "STATE") return true;
+	if (node.name === "STATE" && p.name === "STATES") return true;
+	if (node.name === "TRANSITION" && p.name === "TRANSITIONS") return true;
+	return false;
+}
+
+/**
+ * Parent-aware repeatability (§7.4, F-13): repeated siblings are instances, not duplicate
+ * surfaces, only in the parent positions where rows legitimately repeat - FSM instances
+ * under their containers, and CRITERION/ITEM/DECISION/CONSTRAINT/ASSUMPTION/AMBIGUITY rows
+ * under a list/core-or-surface parent (never directly under the root, except PHASE/WAVE groups).
+ */
+function isRepeatableSibling(parent: SpecNode, childName: string): boolean {
+	const atRoot = parent.parent === null;
+	switch (childName) {
+		case "STATE":
+			return parent.name === "STATES";
+		case "TRANSITION":
+			return parent.name === "TRANSITIONS";
+		case "GUARD":
+			return parent.name === "TRANSITION";
+		case "ENTRY_ACTION":
+		case "EXIT_ACTION":
+			return parent.name === "STATE";
+		case "PHASE":
+		case "WAVE":
+			return !atRoot;
+		case "CRITERION":
+			return parent.name === "ACCEPTANCE_CRITERIA" || !atRoot;
+		case "ITEM":
+			return !atRoot;
+		case "DECISION":
+			return !atRoot;
+		case "CONSTRAINT":
+			return parent.name === "CONSTRAINTS";
+		case "ASSUMPTION":
+			return parent.name === "ASSUMPTIONS";
+		case "AMBIGUITY":
+			return parent.name === "AMBIGUITIES";
+		default:
+			return false;
+	}
+}
 export interface SpecNode {
 	name: string;
 	attrs: Record<string, string>;
@@ -127,12 +178,15 @@ function pathOf(node: SpecNode | null): string {
 	return `/${parts.join("/")}`;
 }
 
-const TAG_TOKEN_RE =
-	/<(\/?)([A-Za-z_][\w.-]*)((?:\s+[A-Za-z_][\w.-]*(?:\s*=\s*"[^"]*")?)*)\s*(\/?)>/g;
+// Anchored tag token (F-7): double- or single-quoted attribute values may contain `>`.
+const TAG_AT_RE =
+	/^<(\/?)([A-Za-z_][\w.-]*)((?:\s+[A-Za-z_][\w.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'))?)*)\s*(\/?)>/;
 
 function parseAttrs(raw: string): Record<string, string> {
 	const attrs: Record<string, string> = {};
-	for (const m of raw.matchAll(/([A-Za-z_][\w.-]*)\s*=\s*"([^"]*)"/g)) attrs[m[1]!] = m[2]!;
+	for (const m of raw.matchAll(/([A-Za-z_][\w.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+		attrs[m[1]!] = m[2] ?? m[3] ?? "";
+	}
 	return attrs;
 }
 
@@ -150,9 +204,88 @@ export function parseSpec(xml: string): ParseOutcome {
 	const failures: GrammarFailure[] = [];
 	const stack: SpecNode[] = [];
 	let root: SpecNode | null = null;
-	let rootClosed = false;
-	TAG_TOKEN_RE.lastIndex = 0;
-	for (let m = TAG_TOKEN_RE.exec(xml); m; m = TAG_TOKEN_RE.exec(xml)) {
+	// Manual scan (F-7): comments, CDATA, processing instructions and declarations are
+	// skipped as units; non-whitespace text outside the document element is malformed;
+	// a stray "<" that opens no valid tag is reported and skipped one char at a time so
+	// later tags are still tokenised instead of being swallowed.
+	let cursor = 0;
+	while (cursor < xml.length) {
+		const lt = xml.indexOf("<", cursor);
+		const segEnd = lt === -1 ? xml.length : lt;
+		if (segEnd > cursor) {
+			if (stack.length === 0 && xml.slice(cursor, segEnd).trim() !== "") {
+				failures.push(
+					failure(
+						"parse",
+						"malformed",
+						root?.name ?? "",
+						"/",
+						"text outside the document element",
+					),
+				);
+			}
+			cursor = segEnd;
+			if (lt === -1) break;
+		}
+		if (xml.startsWith("<!--", cursor)) {
+			const endComment = xml.indexOf("-->", cursor + 4);
+			if (endComment === -1) {
+				failures.push(
+					failure("parse", "malformed", root?.name ?? "", pathOf(stack[stack.length - 1] ?? null), "unterminated comment"),
+				);
+				break;
+			}
+			cursor = endComment + 3;
+			continue;
+		}
+		if (xml.startsWith("<![CDATA[", cursor)) {
+			const endCdata = xml.indexOf("]]>", cursor + 9);
+			if (endCdata === -1) {
+				failures.push(
+					failure("parse", "malformed", root?.name ?? "", pathOf(stack[stack.length - 1] ?? null), "unterminated CDATA section"),
+				);
+				break;
+			}
+			cursor = endCdata + 3;
+			continue;
+		}
+		if (xml.startsWith("<?", cursor)) {
+			const endPi = xml.indexOf("?>", cursor + 2);
+			if (endPi === -1) {
+				failures.push(
+					failure("parse", "malformed", root?.name ?? "", pathOf(stack[stack.length - 1] ?? null), "unterminated processing instruction"),
+				);
+				break;
+			}
+			cursor = endPi + 2;
+			continue;
+		}
+		if (xml.startsWith("<!", cursor)) {
+			const endDecl = xml.indexOf(">", cursor + 2);
+			if (endDecl === -1) {
+				failures.push(
+					failure("parse", "malformed", root?.name ?? "", pathOf(stack[stack.length - 1] ?? null), "unterminated declaration"),
+				);
+				break;
+			}
+			cursor = endDecl + 1;
+			continue;
+		}
+		const m = TAG_AT_RE.exec(xml.slice(cursor));
+		if (!m) {
+			const parent = stack[stack.length - 1] ?? null;
+			failures.push(
+				failure(
+					"parse",
+					"malformed",
+					parent?.name ?? "",
+					pathOf(parent),
+					'stray "<" in text; escape it as &lt;',
+				),
+			);
+			cursor += 1;
+			continue;
+		}
 		const [, slash, name, rawAttrs, selfClose] = m as unknown as [
 			string,
 			string,
@@ -160,7 +293,8 @@ export function parseSpec(xml: string): ParseOutcome {
 			string,
 			string,
 		];
-		const at = m.index;
+		const at = cursor;
+		cursor += m[0]!.length;
 		if (slash === "/") {
 			// Find the matching open element on the stack.
 			let idx = -1;
@@ -200,7 +334,6 @@ export function parseSpec(xml: string): ParseOutcome {
 			node.closeStart = at;
 			node.end = at + m[0].length;
 			stack.length = idx;
-			if (node === root) rootClosed = true;
 			continue;
 		}
 		const parent = stack[stack.length - 1] ?? null;
@@ -220,7 +353,7 @@ export function parseSpec(xml: string): ParseOutcome {
 		if (parent) parent.children.push(node);
 		if (!root && !parent) {
 			root = node;
-		} else if (!parent && root && rootClosed) {
+		} else if (!parent && root) {
 			failures.push(
 				failure(
 					"parse",
@@ -232,7 +365,6 @@ export function parseSpec(xml: string): ParseOutcome {
 			);
 		}
 		if (!node.selfClosing) stack.push(node);
-		else if (node === root) rootClosed = true;
 	}
 	for (const unclosed of stack) {
 		if (unclosed === root) {
@@ -338,10 +470,11 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 	const allTags = new Set<string>();
 	walk(root, (node) => {
 		allTags.add(node.name);
-		// The depth cap governs section nesting (§5 W3). The FSM leaf elements of §4.2's
-		// normative form (GUARD inside TRANSITION, ENTRY/EXIT_ACTION inside STATE) sit at
-		// depth 5 by construction and are content leaves, not sections, so they are exempt.
-		if (node.depth > MAX_DEPTH && !["GUARD", "ENTRY_ACTION", "EXIT_ACTION"].includes(node.name)) {
+		// The depth cap governs section nesting (§5 W3). FSM elements in structural
+		// position (STATE under STATES, TRANSITION under TRANSITIONS, GUARD/ENTRY/EXIT
+		// leaves) are exempt by position, not by name anywhere (F-1) - so an FSM under a
+		// sub-surface (STATES at depth 4, leaves at depth 6) counts its containers only.
+		if (node.depth > MAX_DEPTH && !isDepthExempt(node)) {
 			failures.push(
 				failure(
 					"nesting",
@@ -385,7 +518,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 		// Duplicate siblings under this parent (§7.4).
 		const seen = new Map<string, SpecNode>();
 		for (const child of node.children) {
-			if (REPEATABLE_TAGS.has(child.name)) continue;
+			if (isRepeatableSibling(node, child.name)) continue;
 			const prior = seen.get(child.name);
 			if (prior) {
 				failures.push(
@@ -399,56 +532,69 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 				);
 			} else seen.set(child.name, child);
 		}
-		// FSM integrity (§4.2/§7.3) for each STATES section under this node.
-		for (const child of node.children) {
-			if (child.name !== "STATES") continue;
-			const declared = new Set(
-				child.children
-					.filter((s) => s.name === "STATE")
-					.map((s) => s.attrs.name)
-					.filter(Boolean),
-			);
-			const transitions = node.children.find((c) => c.name === "TRANSITIONS");
-			if (!transitions) continue;
-			for (const t of transitions.children.filter((c) => c.name === "TRANSITION")) {
-				for (const endpoint of ["from", "to"] as const) {
-					const target = t.attrs[endpoint];
-					if (target && !declared.has(target)) {
-						failures.push(
-							failure(
-								"nesting",
-								"fsm_dangling_transition",
-								"TRANSITION",
-								pathOf(t),
-								`${endpoint}="${target}" names no declared STATE`,
-							),
-						);
+	});
+	// FSM integrity (§4.2/§7.3, F-2/F-3): EVERY TRANSITION anywhere - under a TRANSITIONS
+	// container in any layout, or directly under a surface - is checked. Declared states are
+	// scoped to the nearest ancestor subtree containing a STATES section; with no STATES
+	// anywhere above it the declared set is empty, so dangling endpoints still fail.
+	{
+		const transitions: SpecNode[] = [];
+		walk(root, (n) => {
+			if (n.name === "TRANSITION") transitions.push(n);
+		});
+		for (const t of transitions) {
+			const declared = new Set<string>();
+			for (let anc: SpecNode | null = t.parent; anc; anc = anc.parent) {
+				let found = false;
+				walk(anc, (n) => {
+					if (n.name !== "STATES") return;
+					found = true;
+					for (const s of n.children) {
+						if (s.name === "STATE" && s.attrs.name) declared.add(s.attrs.name);
 					}
-				}
-				const guards = t.children.filter((c) => c.name === "GUARD").length;
-				if (guards !== 1) {
+				});
+				if (found) break;
+			}
+			for (const endpoint of ["from", "to"] as const) {
+				const target = t.attrs[endpoint];
+				if (target && !declared.has(target)) {
 					failures.push(
 						failure(
 							"nesting",
-							"fsm_guard_count",
+							"fsm_dangling_transition",
 							"TRANSITION",
 							pathOf(t),
-							`transition carries ${guards} GUARD elements; exactly one is required (write <GUARD>always</GUARD> when unconditional)`,
+							`${endpoint}="${target}" names no declared STATE`,
 						),
 					);
 				}
 			}
+			const guards = t.children.filter((c) => c.name === "GUARD").length;
+			if (guards !== 1) {
+				failures.push(
+					failure(
+						"nesting",
+						"fsm_guard_count",
+						"TRANSITION",
+						pathOf(t),
+						`transition carries ${guards} GUARD elements; exactly one is required (write <GUARD>always</GUARD> when unconditional)`,
+					),
+				);
+			}
 		}
-	});
-	// Vocabulary doublets (§7.4, V4): singular + plural of one concept anywhere in the spec.
-	for (const [singular, plural] of SINGULAR_DOUBLET_OF) {
-		if (allTags.has(singular) && allTags.has(plural)) {
+	}
+	// Vocabulary doublets (§7.4, V4, F-14): only a ROOT-level singular doubles the core
+	// plural. A singular nested under its plural/surface (CONSTRAINT under CONSTRAINTS,
+	// ASSUMPTION under a surface) is a legitimate local row, not a doublet.
+	for (const child of root.children) {
+		const plural = SINGULAR_DOUBLET_OF.get(child.name);
+		if (plural) {
 			failures.push(
 				failure(
 					"duplicate",
 					"vocabulary_doublet",
-					singular,
-					pathOf(root),
+					child.name,
+					pathOf(child),
 					`singular doublet of core <${plural}> (V4)`,
 				),
 			);
@@ -485,40 +631,58 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	let xml = input;
 	const repairs: string[] = [];
 
-	// 1. Normalise singular doublets into the plural core section.
-	for (const [singular, plural] of SINGULAR_DOUBLET_OF) {
+	// 1. Normalise ROOT singular doublets into the plural core section (F-4/F-14). Each
+	// iteration splices spans from ONE parse in descending-offset order, so a singular
+	// before the plural cannot shift the removal target (order-independent). All root
+	// singulars are handled (loop, not first-only); with no plural present the first
+	// singular is renamed to the plural (content-preserving) and the rest merge into it.
+	const spliceDesc = (
+		ops: { start: number; end: number; text: string }[],
+	): void => {
+		for (const op of [...ops].sort((a, b) => b.start - a.start)) {
+			xml = xml.slice(0, op.start) + op.text + xml.slice(op.end);
+		}
+	};
+	const openAttrs = (node: SpecNode): string =>
+		xml.slice(node.start + 1 + node.name.length, node.openEnd).replace(/>$/, "").replace(/\s*\/\s*$/, "");
+	for (let iter = 0; iter < 100; iter++) {
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
-		let singularNode: SpecNode | null = null;
-		let pluralNode: SpecNode | null = null;
-		walk(parsed.root, (n) => {
-			if (n.name === singular && !singularNode) singularNode = n;
-			if (n.name === plural && n.parent === parsed.root && !pluralNode) pluralNode = n;
-		});
-		if (singularNode && pluralNode) {
-			const s: SpecNode = singularNode;
-			const p: SpecNode = pluralNode;
-			const inner = innerSlice(xml, s);
-			xml = xml.slice(0, p.closeStart) + inner + xml.slice(p.closeStart);
-			// Recompute the singular span after the insertion (it sits after the plural here only
-			// when it followed it; recompute from a fresh parse to stay exact).
-			const again = parseSpec(xml);
-			if (again.root) {
-				let target: SpecNode | null = null;
-				walk(again.root, (n) => {
-					if (n.name === singular && !target) target = n;
-				});
-				if (target) {
-					const t: SpecNode = target;
-					xml = xml.slice(0, t.start) + xml.slice(t.end);
-				}
-			}
-			repairs.push(`normalised doublet <${singular}> into <${plural}>`);
+		const s = parsed.root.children.find((c) => SINGULAR_DOUBLET_OF.has(c.name)) ?? null;
+		if (!s) break;
+		const plural = SINGULAR_DOUBLET_OF.get(s.name)!;
+		const p = parsed.root.children.find((c) => c.name === plural) ?? null;
+		const inner = s.selfClosing ? "" : innerSlice(xml, s);
+		if (p && !p.selfClosing) {
+			spliceDesc([
+				{ start: p.closeStart, end: p.closeStart, text: inner },
+				{ start: s.start, end: s.end, text: "" },
+			]);
+		} else if (p) {
+			spliceDesc([
+				{
+					start: p.start,
+					end: p.end,
+					text: `<${p.name}${openAttrs(p)}>${innerSlice(xml, p)}${inner}</${p.name}>`,
+				},
+				{ start: s.start, end: s.end, text: "" },
+			]);
+		} else {
+			spliceDesc([
+				{
+					start: s.start,
+					end: s.end,
+					text: `<${plural}${openAttrs(s)}>${inner}</${plural}>`,
+				},
+			]);
 		}
+		repairs.push(`normalised doublet <${s.name}> into <${plural}>`);
 	}
 
-	// 2. Merge exact duplicate sibling sections into the first, in document order.
-	for (;;) {
+	// 2. Merge exact duplicate sibling sections into the first, in document order (F-5).
+	// Both spans come from ONE parse and splice in descending-offset order - no re-parse
+	// first/second-match hunting by parent.start, which could hit the wrong element.
+	for (let iter = 0; iter < 100; iter++) {
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
 		let dup: { first: SpecNode; later: SpecNode } | null = null;
@@ -526,7 +690,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 			if (dup) return;
 			const seen = new Map<string, SpecNode>();
 			for (const child of node.children) {
-				if (REPEATABLE_TAGS.has(child.name)) continue;
+				if (isRepeatableSibling(node, child.name)) continue;
 				const prior = seen.get(child.name);
 				if (prior) {
 					dup = { first: prior, later: child };
@@ -537,49 +701,48 @@ export function repairSpecOnce(input: string): RepairOutcome {
 		});
 		if (!dup) break;
 		const { first, later }: { first: SpecNode; later: SpecNode } = dup;
-		const inner = innerSlice(xml, later);
-		xml = xml.slice(0, first.closeStart) + inner + xml.slice(first.closeStart);
-		const again = parseSpec(xml);
-		if (!again.root) break;
-		// Remove the later duplicate (now the second sibling with this tag under that parent).
-		let removed = false;
-		walk(again.root, (node) => {
-			if (removed) return;
-			const matches = node.children.filter((c) => c.name === later.name);
-			if (matches.length > 1 && node.start === (first.parent?.start ?? -1)) {
-				const t = matches[1]!;
-				xml = xml.slice(0, t.start) + xml.slice(t.end);
-				removed = true;
-			}
-		});
-		if (!removed) break;
+		const inner = later.selfClosing ? "" : innerSlice(xml, later);
+		if (first.selfClosing) {
+			spliceDesc([
+				{
+					start: first.start,
+					end: first.end,
+					text: `<${first.name}${openAttrs(first)}>${inner}</${first.name}>`,
+				},
+				{ start: later.start, end: later.end, text: "" },
+			]);
+		} else {
+			spliceDesc([
+				{ start: first.closeStart, end: first.closeStart, text: inner },
+				{ start: later.start, end: later.end, text: "" },
+			]);
+		}
 		repairs.push(`merged duplicate sibling <${later.name}> into its first section`);
 	}
 
-	// 3. Re-nest an orphan spawn under its surface when exactly one candidate surface exists.
-	for (;;) {
+	// 3. Re-nest an orphan spawn under its surface when exactly one candidate exists (F-6).
+	// Self-closing surfaces are never candidates (insertion would corrupt them); removal
+	// and insertion splice from ONE parse in descending-offset order.
+	for (let iter = 0; iter < 100; iter++) {
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
 		const orphan = parsed.root.children.find((c) => isOrphanAtRoot(c)) ?? null;
 		if (!orphan) break;
-		// Candidate surfaces: well-formed, non-core root sections other than the orphan itself,
-		// counted by distinct tag (a duplicated surface is one surface, §8.2 fixture shape).
 		const candidates = new Map<string, SpecNode>();
 		for (const child of parsed.root.children) {
 			if (child === orphan || isCore(child.name)) continue;
 			if (registryEntry(child.name)?.root === false) continue;
-			if (child.end === child.openEnd && !child.selfClosing) continue;
+			if (child.selfClosing) continue;
+			if (child.end === child.openEnd || child.closeStart <= child.openEnd) continue;
 			if (!candidates.has(child.name)) candidates.set(child.name, child);
 		}
 		if (candidates.size !== 1) break;
 		const surface = [...candidates.values()][0]!;
 		const slice = elementSlice(xml, orphan);
-		xml = xml.slice(0, orphan.start) + xml.slice(orphan.end);
-		const again = parseSpec(xml);
-		if (!again.root) break;
-		const target = again.root.children.find((c) => c.name === surface.name) ?? null;
-		if (!target) break;
-		xml = xml.slice(0, target.closeStart) + slice + xml.slice(target.closeStart);
+		spliceDesc([
+			{ start: surface.closeStart, end: surface.closeStart, text: slice },
+			{ start: orphan.start, end: orphan.end, text: "" },
+		]);
 		repairs.push(`re-nested orphan <${orphan.name}> under <${surface.name}>`);
 	}
 
@@ -593,6 +756,10 @@ export function specDigest(xml: string): string {
 
 /** Storage path of the canonical record beside the session state (D-G5 default form). */
 export function canonicalSpecPath(sessionId: string): string {
+	// F-9: a sessionId is interpolated into a filesystem path - refuse traversal/absolute forms.
+	if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(sessionId) || sessionId.includes("..")) {
+		throw new Error(`unsafe session id for canonical spec path: ${JSON.stringify(sessionId)}`);
+	}
 	return `state/${sessionId}.spec.xml`;
 }
 
@@ -615,11 +782,49 @@ export function toCanonicalSpecRecord(
 	sessionId: string,
 	correlationId?: string,
 ): CanonicalSpecRecord {
-	let record = ensureOriginal(xml, original, correlationId);
-	const open = record.match(/^<([A-Za-z_][\w.-]*)\b([^>]*)>/);
-	if (open && !/\sgrammar="/.test(open[2] ?? "")) {
-		const stamped = `<${open[1]}${open[2] ?? ""} grammar="${GRAMMAR_EDITION}">`;
-		record = stamped + record.slice(open[0].length);
+	// F-8/F-10: strip a leading XML declaration (ensureOriginal anchors at string start),
+	// then locate the root skipping whitespace/PIs/comments/declarations, require a valid
+	// ROOT_TAG (fail loudly instead of emitting an unstamped "canonical" record), stamp
+	// the grammar edition, and verify the result parses with stamp + escaped ORIGINAL.
+	const withoutDecl = xml.replace(/^\s*<\?xml[^>]*\?>/, "");
+	let record = ensureOriginal(withoutDecl, original, correlationId);
+	let at = 0;
+	for (;;) {
+		const rest = record.slice(at).replace(/^\s+/, "");
+		at = record.length - rest.length;
+		if (rest.startsWith("<?")) {
+			const e = rest.indexOf("?>");
+			if (e === -1) break;
+			at += e + 2;
+		} else if (rest.startsWith("<!--")) {
+			const e = rest.indexOf("-->");
+			if (e === -1) break;
+			at += e + 3;
+		} else if (rest.startsWith("<!")) {
+			const e = rest.indexOf(">");
+			if (e === -1) break;
+			at += e + 1;
+		} else break;
+	}
+	const open = /^<([A-Za-z_][\w.-]*)((?:\s+[A-Za-z_][\w.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'))?)*)\s*(\/?)>/.exec(
+		record.slice(at),
+	);
+	if (!open || !ROOT_TAGS.includes(open[1] as (typeof ROOT_TAGS)[number])) {
+		throw new Error(
+			`canonical spec record requires a valid root element (one of ${ROOT_TAGS.join(", ")}); got ${open ? `<${open[1]}>` : "no root element"}`,
+		);
+	}
+	if (!/\sgrammar\s*=/.test(open[2] ?? "")) {
+		const selfClose = open[3] === "/";
+		const stamped = `<${open[1]}${open[2] ?? ""} grammar="${GRAMMAR_EDITION}"${selfClose ? "/" : ""}>`;
+		record = record.slice(0, at) + stamped + record.slice(at + open[0]!.length);
+	}
+	const verify = parseSpec(record);
+	if (!verify.root || verify.root.name !== open[1] || verify.root.attrs.grammar !== GRAMMAR_EDITION) {
+		throw new Error("canonical spec record failed grammar-stamp verification");
+	}
+	if (!record.includes(escapeXml(original))) {
+		throw new Error("canonical spec record does not contain the escaped ORIGINAL text");
 	}
 	return {
 		xml: record,
@@ -644,7 +849,7 @@ export function specMaxDepth(xml: string): number {
 	if (!root) return 0;
 	let max = 0;
 	walk(root, (n) => {
-		if (["GUARD", "ENTRY_ACTION", "EXIT_ACTION"].includes(n.name)) return;
+		if (isDepthExempt(n)) return;
 		if (n.depth > max) max = n.depth;
 	});
 	return max;
