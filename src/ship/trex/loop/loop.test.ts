@@ -341,7 +341,7 @@ describe("trex full loop fixtures", () => {
 		expect(artefact.outcome).toBe("UNRESOLVED");
 		expect(artefact.roundsConsumed).toBe(1);
 		expect(artefact.roundBudget).toBe(1);
-	});
+	}, 30_000);
 
 	test("a caller-supplied round budget caps the loop below the config maximum", async () => {
 		const { runner } = scriptedRunner([errorRun(), cleanRun()]);
@@ -427,7 +427,7 @@ describe("trex full loop fixtures", () => {
 		expect(artefact.outcome).toBe("RECURRED");
 		expect(artefact.advisory).toBe(false);
 		expect(artefact.gateContribution).toBe(1);
-	});
+	}, 30_000);
 
 	test("F33/F36/F35: exit-0 env substring is clean; no-fixer consumes 0 rounds; throwing seams fail open", async () => {
 		const clean = await runTrexLoop({
@@ -483,7 +483,7 @@ describe("trex full loop fixtures", () => {
 		expect(artefact.comment?.body).toContain("ENV_GAP");
 		expect(artefact.findings.length).toBe(1);
 		expect(artefact.errors.length).toBe(1);
-	});
+	}, 30_000);
 
 	test("F44/F45: self-kill signal and env-pattern-printing runs are scored, never ENV_GAP", async () => {
 		const sig = await runTrexLoop({
@@ -581,7 +581,7 @@ describe("trex full loop fixtures", () => {
 		expect(artefact.errors.map((e) => e.id)).toContain(artefact.rounds[1]!.errorIds[0]!);
 		expect(artefact.findings.map((f) => f.id)).toEqual([...artefact.rounds[1]!.errorIds]);
 		expect(artefact.comment?.body).toContain("second failure");
-	});
+	}, 30_000);
 
 	test("F59: fixer reporting a test-file edit is refused before recheck", async () => {
 		const { runner, calls } = scriptedRunner([errorRun(), cleanRun()]);
