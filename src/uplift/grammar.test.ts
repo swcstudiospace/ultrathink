@@ -1390,7 +1390,7 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 		// F-5 round-1: a version-less/malformed declaration fails closed in the
 		// producer instead of being silently stripped; a valid one is stripped.
 		expect(() =>
-			toCanonicalSpecRecord('<?xml?><BUILD_PROMPT><SCOPE>s</SCOPE></BUILD_PROMPT>', "o", "s1"),
+			toCanonicalSpecRecord("<?xml?><BUILD_PROMPT><SCOPE>s</SCOPE></BUILD_PROMPT>", "o", "s1"),
 		).toThrow();
 		expect(() =>
 			toCanonicalSpecRecord(

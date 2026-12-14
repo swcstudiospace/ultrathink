@@ -1668,10 +1668,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 			// F-11 (round-1): only a TRANSITION directly under that container
 			// qualifies - one nested under a WRAP inside root TRANSITIONS must
 			// not leak root scope, matching a WRAP at root under a surface.
-			if (
-				(top.name === "TRANSITIONS" || top.name === "STATES") &&
-				t.parent === top
-			)
+			if ((top.name === "TRANSITIONS" || top.name === "STATES") && t.parent === top)
 				return rootDeclaredByUri.get(uri) ?? EMPTY_DECLARED;
 			return EMPTY_DECLARED;
 		};
