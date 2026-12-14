@@ -108,7 +108,11 @@ function isRepeatableSibling(
 			return (
 				parent.name === "PHASES" ||
 				(parent.depth === 2 &&
-					!(CORE_TAGS.has(parent.name) && parent.parent !== null && nsOf(parent) === nsOf(parent.parent)) &&
+					!(
+						CORE_TAGS.has(parent.name) &&
+						parent.parent !== null &&
+						nsOf(parent) === nsOf(parent.parent)
+					) &&
 					isSurfaceLikeTag(parent.name))
 			);
 		case "WAVE":
@@ -208,7 +212,7 @@ function warning(
 }
 
 /** Cap on retained failures (round F-6): pathological inputs must not allocate ~1M failure objects. */
-export const MAX_GRAMMAR_FAILURES = 100;
+const MAX_GRAMMAR_FAILURES = 100;
 function truncateFailures(list: GrammarFailure[]): void {
 	if (list.length > MAX_GRAMMAR_FAILURES) list.length = MAX_GRAMMAR_FAILURES;
 }
@@ -225,7 +229,7 @@ function escapeFailureValue(value: string): string {
 		else if (ch === "\r") out += "\\r";
 		else if (ch === "\n") out += "\\n";
 		else if (ch === "\t") out += "\\t";
-		else if (ch === '"' ) out += '\\"';
+		else if (ch === '"') out += '\\"';
 		else if (cp < 0x20 || (cp >= 0x7f && cp <= 0x9f) || cp === 0x2028 || cp === 0x2029)
 			out += `\\u${cp.toString(16).padStart(4, "0")}`;
 		else out += ch;
@@ -267,7 +271,10 @@ function doctypeRejection(decl: string): string | null {
 	const br = noQuotes.indexOf("[");
 	if (br !== -1) {
 		const subset = noQuotes.slice(br + 1);
-		if (/<!\s*(ATTLIST|ENTITY|ELEMENT|NOTATION)\b/i.test(subset) || /(^|[^A-Za-z0-9_])%[A-Za-z_]/.test(subset))
+		if (
+			/<!\s*(ATTLIST|ENTITY|ELEMENT|NOTATION)\b/i.test(subset) ||
+			/(^|[^A-Za-z0-9_])%[A-Za-z_]/.test(subset)
+		)
 			return "DOCTYPE internal subset with markup declarations (e.g. ATTLIST defaults) is not allowed in a canonical spec record";
 	}
 	return null;
@@ -342,7 +349,9 @@ function normalizeAttrValue(raw: string): string {
 function parseAttrs(raw: string): Record<string, string> {
 	const attrs: Record<string, string> = Object.create(null);
 	const entries: [string, string][] = [];
-	for (const m of raw.matchAll(/([A-Za-z_][\w:.-]*)[ \t\r\n]*=[ \t\r\n]*(?:"([^"<]*)"|'([^'<]*)')/g)) {
+	for (const m of raw.matchAll(
+		/([A-Za-z_][\w:.-]*)[ \t\r\n]*=[ \t\r\n]*(?:"([^"<]*)"|'([^'<]*)')/g,
+	)) {
 		entries.push([m[1]!, normalizeAttrValue(m[2] ?? m[3] ?? "")]);
 	}
 	for (const [key, value] of entries) attrs[key] = value;
@@ -375,8 +384,7 @@ function localAttrValue(node: SpecNode, local: string): string | undefined {
 	if (local !== "xmlns" && local in node.attrs) return node.attrs[local];
 	for (const k of Object.keys(node.attrs)) {
 		if (!k.includes(":") || k.startsWith("xmlns:")) continue;
-		if (k.slice(k.lastIndexOf(":") + 1) === local && local !== "xmlns")
-			return node.attrs[k];
+		if (k.slice(k.lastIndexOf(":") + 1) === local && local !== "xmlns") return node.attrs[k];
 	}
 	return undefined;
 }
@@ -730,7 +738,11 @@ export function parseSpec(xml: string): ParseOutcome {
 				break;
 			}
 			const piTarget = xml.slice(cursor + 2, endPi).match(/^[^ \t\r\n?>]+/)?.[0] ?? "";
-			if (cursor === 0 && piTarget === "xml" && !isValidXmlDeclaration(xml.slice(cursor + 2, endPi))) {
+			if (
+				cursor === 0 &&
+				piTarget === "xml" &&
+				!isValidXmlDeclaration(xml.slice(cursor + 2, endPi))
+			) {
 				failures.push(
 					failure(
 						"parse",
@@ -1835,10 +1847,7 @@ export function toCanonicalSpecRecord(
 	// parseSpec then rejects it as a misplaced xml PI and verification fails
 	// closed instead of the producer masking a malformed prolog.
 	let withoutDecl = xml;
-	if (
-		xml.startsWith("<?xml") &&
-		(xml.length === 5 || /[ \t\r\n?]/.test(xml[5]!))
-	) {
+	if (xml.startsWith("<?xml") && (xml.length === 5 || /[ \t\r\n?]/.test(xml[5]!))) {
 		let quote = "";
 		let declEnd = -1;
 		for (let i = 5; i < xml.length - 1; i++) {

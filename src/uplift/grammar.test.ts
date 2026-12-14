@@ -1044,8 +1044,10 @@ describe("review findings F-1..F-7 (round-9 regressions)", () => {
 		expect(validateSpecGrammar(good).ok).toBe(true);
 	});
 	test("F-5: self-closing namespaced singular doublet rename preserves prefix", () => {
+		// Same expanded namespace as the root (default xmlns + ns: both urn:x):
+		// a root-ns singular doublet, renamed in place preserving the prefix.
 		const noPlural =
-			`<BUILD_PROMPT xmlns:ns="urn:x" corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>o</ORIGINAL>` +
+			`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x" corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>o</ORIGINAL>` +
 			CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "") +
 			"<ns:AMBIGUITY/></BUILD_PROMPT>";
 		const r = repairSpecOnce(noPlural);
