@@ -853,10 +853,7 @@ export function parseSpec(xml: string): ParseOutcome {
 						`processing instruction target ${escapeFailureValue(piTarget)} is reserved for the XML declaration at the very start of the document`,
 					),
 				);
-			} else if (
-				piTarget.length < piBody.length &&
-				!/[ \t\r\n]/.test(piBody[piTarget.length]!)
-			) {
+			} else if (piTarget.length < piBody.length && !/[ \t\r\n]/.test(piBody[piTarget.length]!)) {
 				// F-5: extraction stops at '?'/'>', but a conforming parser requires
 				// whitespace or the closing "?>" immediately after the PITarget,
 				// so <?pi?x?> and <?pi>x?> are malformed, not target "pi".
