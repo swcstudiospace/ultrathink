@@ -1014,9 +1014,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		}
 		if (action === "verify") {
 			if (!existsSync(args.against as string)) {
-				stderr(
-					`ultrathink-kb: gen verify failed: --against ${args.against} does not exist\n`,
-				);
+				stderr(`ultrathink-kb: gen verify failed: --against ${args.against} does not exist\n`);
 				return 1;
 			}
 			let bundle: string | null;

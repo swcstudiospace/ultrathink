@@ -394,7 +394,14 @@ export async function checkGenerationDrift(
 	}
 	// A hash-matching bundle whose only failure is a missing manifest is
 	// already signalled as missing-manifest above, not hash-mismatch.
-	if (!bundle.ok && !(manifest === null && bundle.actualSha256 !== null && bundle.actualSha256 === bundle.expectedSha256))
+	if (
+		!bundle.ok &&
+		!(
+			manifest === null &&
+			bundle.actualSha256 !== null &&
+			bundle.actualSha256 === bundle.expectedSha256
+		)
+	)
 		signals.push({
 			kind: bundle.actualSha256 === null ? "missing-bundle" : "hash-mismatch",
 			generation,
@@ -535,8 +542,8 @@ export interface ReconciliationDue {
 function isReconciliation(manifest: GenerationManifest): boolean {
 	return (
 		manifest.escalatedToFullBuild &&
-		(typeof manifest.escalationReason === "string" &&
-			manifest.escalationReason.startsWith("reconciliation:"))
+		typeof manifest.escalationReason === "string" &&
+		manifest.escalationReason.startsWith("reconciliation:")
 	);
 }
 

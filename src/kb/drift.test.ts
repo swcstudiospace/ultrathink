@@ -499,17 +499,11 @@ describe("kb drift", () => {
 			now: () => NOW,
 		};
 		expect(
-			await runKbCli(
-				["gen", "verify", "--dir", dir, "--against", join(dir, "missing.db")],
-				deps,
-			),
+			await runKbCli(["gen", "verify", "--dir", dir, "--against", join(dir, "missing.db")], deps),
 		).toBe(1);
 		writeFileSync(join(dir, "generations.json"), "not json");
 		expect(
-			await runKbCli(
-				["gen", "verify", "--dir", dir, "--against", bundlePath(dir, 0)],
-				deps,
-			),
+			await runKbCli(["gen", "verify", "--dir", dir, "--against", bundlePath(dir, 0)], deps),
 		).toBe(1);
 	});
 });
