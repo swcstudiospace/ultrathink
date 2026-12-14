@@ -369,9 +369,9 @@ function exactKeys(obj: Record<string, unknown>, expected: string[], at: string)
 	}
 	for (const k of expected) {
 		// Own-property only (F-24 round-1): `k in obj` traverses the prototype
-		// chain, but structuredClone copies only own enumerable properties, so
-		// an inherited-only required field would pass here then vanish from
-		// the resolved config. Match the leg-lookup hasOwnProperty hardening.
+		// chain, but an inherited-only required field must fail closed rather
+		// than be materialized into the resolved config built from validated
+		// values. Match the leg-lookup hasOwnProperty hardening.
 		if (!Object.prototype.hasOwnProperty.call(obj, k))
 			throw new BootConfigError(`${at}.${k}`, "missing required key (zero defaults)");
 	}
@@ -429,7 +429,17 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 		if (legOrders.has(e.order as number))
 			throw new BootConfigError(`legs.${leg}.order`, "duplicate leg order");
 		legOrders.add(e.order as number);
-		legs[leg] = structuredClone(e as unknown as BootLegConfig);
+		// F-22: build from validated values, not structuredClone(e) - a clone
+		// drops non-enumerable own properties (e.g. legs.*.spawnChannel) that
+		// validation read successfully, leaving the resolved entry undefined.
+		legs[leg] = {
+			enabled: e.enabled as boolean,
+			order: e.order as number,
+			transport: e.transport as BootTransport,
+			failure: e.failure as BootFailure,
+			promptVariant: e.promptVariant as string,
+			spawnChannel: e.spawnChannel as string,
+		};
 	}
 	const tools = {} as Record<string, unknown>;
 	const toolOrders = new Set<number>();
@@ -444,15 +454,14 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 		if (toolOrders.has(e.order as number))
 			throw new BootConfigError(`tools.${tool}.order`, "duplicate tool order");
 		toolOrders.add(e.order as number);
-		// F-24: type-check the substrate-only fields BEFORE structuredClone,
-		// so an uncloneable value (function/symbol from a JS caller) fails
-		// closed with a BootConfigError naming the key, not a raw
-		// DataCloneError. All other entry fields were type-checked by
-		// checkEntry, so the clone below only sees primitives here.
+		// F-24: type-check the substrate-only fields BEFORE building the
+		// resolved entry, so an uncloneable value (function/symbol from a
+		// JS caller) fails closed with a BootConfigError naming the key,
+		// not a raw DataCloneError when copied into the resolved entry.
 		if (tool === "substrate") {
 			if (e.snapshotPath !== null && typeof e.snapshotPath !== "string")
 				throw new BootConfigError("tools.substrate.snapshotPath", "must be a string path or null");
-			// F-23(r2): reject NUL before structuredClone/resolveSnapshotPath,
+			// F-23(r2): reject NUL before resolveSnapshotPath,
 			// so no invalid path is stored or handed to fs APIs downstream.
 			if (typeof e.snapshotPath === "string" && e.snapshotPath.includes("\u0000"))
 				throw new BootConfigError(
@@ -475,9 +484,21 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 					"must be a positive finite integer",
 				);
 		}
-		// Clone before any rewriting (F-24): resolveBootConfig must not mutate raw.
-		const entry: Record<string, unknown> = structuredClone(e);
+		// Build from validated values (F-22): structuredClone(e) drops
+		// non-enumerable own properties validation read (e.g.
+		// tools.substrate.maxAgeSeconds), leaving them undefined downstream
+		// (staleness check then always false). A fresh literal also ensures
+		// resolveBootConfig does not mutate or alias raw (F-24).
+		const entry: Record<string, unknown> = {
+			enabled: e.enabled as boolean,
+			order: e.order as number,
+			transport: e.transport as BootTransport,
+			failure: e.failure as BootFailure,
+			promptVariant: e.promptVariant as string,
+		};
 		if (tool === "substrate") {
+			entry.snapshotPath = e.snapshotPath as string | null;
+			entry.maxAgeSeconds = e.maxAgeSeconds as number;
 			if (typeof e.snapshotPath === "string" && e.snapshotPath.trim() !== "") {
 				// Containment (F-18/F-23): resolved path stored only on the clone.
 				entry.snapshotPath = resolveSnapshotPath(e.snapshotPath, options?.snapshotBaseDir);

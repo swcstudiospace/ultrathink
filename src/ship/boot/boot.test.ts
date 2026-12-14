@@ -167,6 +167,20 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 		expect(resolved.tools.kb.enabled).toBe(true);
 		expect(resolved.legs.muse.spawnChannel).toBe("prompt-file");
 	});
+	test("F-22: non-enumerable validated fields survive into resolved config", () => {
+		const cfg = fixtureConfig();
+		const substrate = (cfg.tools as Record<string, Record<string, unknown>>).substrate!;
+		const maxAge = substrate.maxAgeSeconds;
+		delete substrate.maxAgeSeconds;
+		Object.defineProperty(substrate, "maxAgeSeconds", { value: maxAge, enumerable: false });
+		const muse = (cfg.legs as Record<string, Record<string, unknown>>).muse!;
+		const channel = muse.spawnChannel;
+		delete muse.spawnChannel;
+		Object.defineProperty(muse, "spawnChannel", { value: channel, enumerable: false });
+		const resolved = resolveBootConfig(cfg, { snapshotBaseDir: FIXTURES });
+		expect(resolved.tools.substrate.maxAgeSeconds).toBe(maxAge);
+		expect(resolved.legs.muse.spawnChannel).toBe(channel);
+	});
 	test("missing spawnChannel aborts (zero defaults)", () => {
 		const cfg = fixtureConfig();
 		delete (cfg.legs as Record<string, Record<string, unknown>>).qwen!.spawnChannel;
