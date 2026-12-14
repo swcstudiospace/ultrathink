@@ -73,17 +73,32 @@ export const TAG_REGISTRY: readonly RegistryEntry[] = [
 	e("WAVE", "fsm", false, "Dependency level of parallel work inside a phase."),
 	e("PHASES", "fsm", false, "Container form observed in the union for phase-loop content."),
 	// Workflows (§3.2).
-	e("WORKFLOW", "workflow", false, "Generic procedure only when no domain name exists."),
+	e(
+		"WORKFLOW",
+		"workflow",
+		true,
+		"Generic procedure only when no domain name exists; root only when the workflow is the request's subject.",
+	),
 	e("PROCEDURE", "workflow", false, "Ordered procedure under its surface."),
 	e("DEPLOY_AND_RESTART", "workflow", false, "Deployment procedure (union example)."),
 	e("PREFLIGHT_VERIFICATION", "workflow", false, "Verification before an action boundary."),
 	e("POST_DEPLOY_VERIFICATION", "workflow", false, "Verification after a deploy boundary."),
 	e("CLOSING_VERIFICATION", "workflow", false, "Final verification step of a workflow."),
 	// Risks / security (§3.4).
-	e("SECURITY_AND_VALIDATION", "risk", false, "A surface's combined risk treatment."),
+	e(
+		"SECURITY_AND_VALIDATION",
+		"risk",
+		true,
+		"A surface's combined risk treatment; root only for spec-wide risk.",
+	),
 	e("SECURITY_REVIEW", "risk", false, "Security review scope."),
 	e("HARDENING", "risk", false, "Hardening scope for a surface."),
-	e("GRACEFUL_DEGRADATION", "risk", false, "Failure behaviour; nests under the surface at risk."),
+	e(
+		"GRACEFUL_DEGRADATION",
+		"risk",
+		true,
+		"Failure behaviour; nests under the surface at risk, root only for spec-wide risk.",
+	),
 	e("SECRETS", "risk", false, "Credential handling; env var names / paths only, never values."),
 	e("KNOWN_INGESTION_DEFECTS", "risk", false, "Risk content named by its domain (union example)."),
 	e("HARD_GATES", "decision", true, "Spec-wide gates governing the whole spec."),
@@ -91,7 +106,7 @@ export const TAG_REGISTRY: readonly RegistryEntry[] = [
 	e(
 		"DECISION",
 		"decision",
-		false,
+		true,
 		"A single settled decision with rationale; root only when spec-wide.",
 	),
 	e("DECISION_OWNER", "decision", false, "Owner named for a decision."),
@@ -109,7 +124,12 @@ export const TAG_REGISTRY: readonly RegistryEntry[] = [
 		"Programme materialisation section (union example).",
 	),
 	// Data flows (§3.7, D-G2: pattern as specified; property P-P4 inactive until ratified).
-	e("DATA_FLOWS", "data-flow", false, "Grouping for >=3 flows in one spec."),
+	e(
+		"DATA_FLOWS",
+		"data-flow",
+		true,
+		"Grouping for >=3 flows in one spec; root level when neither endpoint is a section in this spec.",
+	),
 	e("SOURCE", "data-flow", false, "Flow source endpoint inside a _FLOW section."),
 	e("DESTINATION", "data-flow", false, "Flow destination endpoint inside a _FLOW section."),
 	e("CONSUMERS", "data-flow", false, "Consumers of a surface's output (union example)."),

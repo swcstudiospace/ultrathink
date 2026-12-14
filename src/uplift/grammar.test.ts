@@ -191,7 +191,7 @@ describe("the deliberately malformed fixture (GRAMMAR §8.2)", () => {
 		`<BUILD_PROMPT corr="${CORR}" grammar="${GRAMMAR_EDITION}">` +
 		"<ORIGINAL>x</ORIGINAL>" +
 		CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "") +
-		"<GRACEFUL_DEGRADATION>falls back to a static page</GRACEFUL_DEGRADATION>" +
+		"<CURRENT_STATE>falls back to a static page</CURRENT_STATE>" +
 		'<MARKETING_WEBSITE><STATES><STATE name="OPEN" /></STATES>' +
 		'<TRANSITIONS><TRANSITION from="OPEN" to="ARCHIVED"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></MARKETING_WEBSITE>' +
 		"<MARKETING_WEBSITE><WORKFLOW>second copy of the same surface</WORKFLOW></MARKETING_WEBSITE>" +
@@ -224,7 +224,7 @@ describe("the deliberately malformed fixture (GRAMMAR §8.2)", () => {
 		const outcome = repairSpecOnce(MALFORMED);
 		expect(outcome.repairs.length).toBe(2);
 		expect(outcome.repairs.join(" ")).toContain("MARKETING_WEBSITE");
-		expect(outcome.repairs.join(" ")).toContain("GRACEFUL_DEGRADATION");
+		expect(outcome.repairs.join(" ")).toContain("CURRENT_STATE");
 		// (b) is never repaired by invention.
 		expect(outcome.xml).not.toContain("<AMBIGUITIES>");
 		expect(outcome.result.ok).toBe(false);
@@ -425,7 +425,7 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 		expect(r.xml).toContain("one");
 		const lone = canonical(
 			"BUILD_PROMPT",
-			CORE + "<LONE_SURFACE/><GRACEFUL_DEGRADATION>x</GRACEFUL_DEGRADATION>",
+			CORE + "<LONE_SURFACE/><CURRENT_STATE>x</CURRENT_STATE>",
 		);
 		const ro = repairSpecOnce(lone);
 		expect(ro.repairs.join(" ")).not.toContain("re-nested");
@@ -486,5 +486,67 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 		const v = validateSpecGrammar(rows);
 		expect(v.failures.map((f) => f.code)).not.toContain("duplicate_surface");
 		expect(v.ok).toBe(true);
+	});
+});
+
+describe("review findings F-16..F-22 (round-2 regressions)", () => {
+	test("F-16: missing/empty endpoints and unnamed STATE fail", () => {
+		const missing = canonical("BUILD_PROMPT", CORE + '<SURF><STATES><STATE name="A" /></STATES><TRANSITION><GUARD>always</GUARD></TRANSITION></SURF>');
+		expect(validateSpecGrammar(missing).failures.filter((f) => f.code === "fsm_dangling_transition").length).toBe(2);
+		const empty = canonical("BUILD_PROMPT", CORE + '<SURF><STATES><STATE name="A" /></STATES><TRANSITION from="" to="A"><GUARD>always</GUARD></TRANSITION></SURF>');
+		expect(validateSpecGrammar(empty).failures.map((f) => f.code)).toContain("fsm_dangling_transition");
+		const unnamed = canonical("BUILD_PROMPT", CORE + '<SURF><STATES><STATE /><STATE name="A" /></STATES></SURF>');
+		expect(validateSpecGrammar(unnamed).failures.map((f) => f.code)).toContain("fsm_unnamed_state");
+	});
+
+	test("F-17: sibling surface STATES do not satisfy a transition; same-surface does", () => {
+		const cross = canonical("BUILD_PROMPT", CORE + '<SURF_A><STATES><STATE name="A" /></STATES></SURF_A><SURF_B><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></SURF_B>');
+		expect(validateSpecGrammar(cross).failures.filter((f) => f.code === "fsm_dangling_transition").length).toBe(2);
+		const rootFsm = canonical("BUILD_PROMPT", CORE + '<STATES><STATE name="A" /></STATES><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION>');
+		expect(validateSpecGrammar(rootFsm).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
+	});
+
+	test("F-18: prompt-permitted root placements are not orphans", () => {
+		const xml = canonical("BUILD_PROMPT", CORE + "<WORKFLOW>subject steps</WORKFLOW><SECURITY_AND_VALIDATION>spec-wide risk</SECURITY_AND_VALIDATION><GRACEFUL_DEGRADATION>spec-wide fallback</GRACEFUL_DEGRADATION><DECISION>spec-wide choice</DECISION><DATA_FLOWS>flows</DATA_FLOWS>");
+		const v = validateSpecGrammar(xml);
+		expect(v.failures.map((f) => f.code)).not.toContain("orphan_spawn");
+		expect(v.ok).toBe(true);
+	});
+
+	test("F-19: RESEARCH AMBIGUITIES must be non-empty; descendant rows count", () => {
+		const emptyXml = canonical("RESEARCH_PROMPT", CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "<AMBIGUITIES/>"));
+		expect(validateSpecGrammar(emptyXml).failures.map((f) => f.code)).toContain("empty_ambiguities");
+		const rows = canonical("RESEARCH_PROMPT", CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "<AMBIGUITIES><AMBIGUITY>which?</AMBIGUITY></AMBIGUITIES>"));
+		expect(validateSpecGrammar(rows).ok).toBe(true);
+	});
+
+	test("F-20: pathological nesting returns depth_exceeded, never throws", () => {
+		const deep = "<BUILD_PROMPT><ORIGINAL>o</ORIGINAL>" + CORE + "<A>".repeat(5000) + "x" + "</A>".repeat(5000) + "</BUILD_PROMPT>";
+		expect(() => parseSpec(deep)).not.toThrow();
+		expect(parseSpec(deep).failures.map((f) => f.code)).toContain("depth_exceeded");
+		const v = validateSpecGrammar(deep);
+		expect(v.ok).toBe(false);
+		expect(v.failures.map((f) => f.code)).toContain("depth_exceeded");
+	});
+
+	test("F-21: DOCTYPE internal subset, entities and namespaced attrs agree with XML", () => {
+		const xml = '<!DOCTYPE BUILD_PROMPT [<!ENTITY x "a>b">]><BUILD_PROMPT corr="' + CORR + '" grammar="' + GRAMMAR_EDITION + '"><ORIGINAL>o</ORIGINAL>' + CORE + '<SURF><STATES><STATE name="A&amp;B" /></STATES><TRANSITION from="A&amp;B" to="A&amp;B"><GUARD>always</GUARD></TRANSITION></SURF></BUILD_PROMPT>';
+		expect(validateSpecGrammar(xml).failures.filter((f) => f.code === "fsm_dangling_transition")).toEqual([]);
+		const ns = canonical("BUILD_PROMPT", CORE + '<SURF><STATES><STATE ns:name="A" /></STATES><TRANSITION ns:from="A" ns:to="A"><GUARD>always</GUARD></TRANSITION></SURF>');
+		expect(validateSpecGrammar(ns).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
+	});
+
+	test("F-22: a baseline-shaped canonical record per fixture passes the full gate", () => {
+		const baseline = JSON.parse(readFileSync(`${import.meta.dir}/fixtures/baseline-specs.json`, "utf8")) as { session: string; tags: string[] }[];
+		const core = new Set(["ORIGINAL", "SYSTEM_ROLE", "CONTEXT", "APP_CONTEXT", "SCOPE", "CONSTRAINTS", "ACCEPTANCE_CRITERIA", "OUT_OF_SCOPE", "ASSUMPTIONS", "AMBIGUITIES"]);
+		const denied = new Set(["ITEM", "CONTENT", "SECTION", "SURFACE", "SUBSECTION", "AMBIGUITY", "ASSUMPTION", "CONSTRAINT"]);
+		for (const spec of baseline) {
+			const surface = spec.tags.find((t) => /^[A-Z][A-Z0-9_]*$/.test(t) && !core.has(t) && !denied.has(t) && !(TAG_REGISTRY.some((entry) => entry.tag === t) && !TAG_REGISTRY.find((entry) => entry.tag === t)?.root));
+			expect(surface).toBeTruthy();
+			const shaped = canonical("UPLIFTED_PROMPT", CORE + `<${surface}><BASELINE_WORKFLOW>baseline-shaped content</BASELINE_WORKFLOW></${surface}>`);
+			const v = validateSpecGrammar(shaped);
+			expect({ session: spec.session, failures: v.failures.map((f) => f.line) }).toEqual({ session: spec.session, failures: [] });
+			expect(v.ok).toBe(true);
+		}
 	});
 });

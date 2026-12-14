@@ -179,15 +179,117 @@ function pathOf(node: SpecNode | null): string {
 }
 
 // Anchored tag token (F-7): double- or single-quoted attribute values may contain `>`.
+// Namespace prefixes (colon in names) are accepted as real XML allows them (F-21).
 const TAG_AT_RE =
-	/^<(\/?)([A-Za-z_][\w.-]*)((?:\s+[A-Za-z_][\w.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'))?)*)\s*(\/?)>/;
+	/^<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'))?)*)\s*(\/?)>/;
+
+/** Decode the predefined XML entities and numeric character references (F-21). */
+function decodeEntities(value: string): string {
+	return value.replace(
+		/&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g,
+		(entity, body: string) => {
+			if (body === "amp") return "&";
+			if (body === "lt") return "<";
+			if (body === "gt") return ">";
+			if (body === "quot") return '"';
+			if (body === "apos") return "'";
+			const code =
+				body[1] === "x" || body[1] === "X"
+					? Number.parseInt(body.slice(2), 16)
+					: Number.parseInt(body.slice(1), 10);
+			return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+				? String.fromCodePoint(code)
+				: entity;
+		},
+	);
+}
 
 function parseAttrs(raw: string): Record<string, string> {
 	const attrs: Record<string, string> = {};
-	for (const m of raw.matchAll(/([A-Za-z_][\w.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
-		attrs[m[1]!] = m[2] ?? m[3] ?? "";
+	for (const m of raw.matchAll(/([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+		const key = m[1]!;
+		const value = decodeEntities(m[2] ?? m[3] ?? "");
+		attrs[key] = value;
+		// Also expose the local name (`ns:name` -> `name`) so a namespaced attribute
+		// resolves the way a downstream XML consumer's local-name lookup would (F-21).
+		const local = key.slice(key.lastIndexOf(":") + 1);
+		if (local !== key && !(local in attrs)) attrs[local] = value;
 	}
 	return attrs;
+}
+
+/**
+ * End offset (just past `>`) of a `<!...>` declaration starting at `start`, or -1 if
+ * unterminated. An internal subset `[...]` is skipped as a unit - declarations inside
+ * it may contain quoted `>` (F-21) - as are comments/CDATA sections inside it.
+ */
+function declarationEnd(xml: string, start: number): number {
+	let bracket = 0;
+	let quote = "";
+	for (let i = start + 2; i < xml.length; i++) {
+		const ch = xml[i]!;
+		if (quote) {
+			if (ch === quote) quote = "";
+			continue;
+		}
+		if (xml.startsWith("<!--", i)) {
+			const endComments = xml.indexOf("-->", i + 4);
+			if (endComments === -1) return -1;
+			i = endComments + 2;
+			continue;
+		}
+		if (xml.startsWith("<![CDATA[", i)) {
+			const endCdata = xml.indexOf("]]>", i + 9);
+			if (endCdata === -1) return -1;
+			i = endCdata + 2;
+			continue;
+		}
+		if (ch === '"' || ch === "'") quote = ch;
+		else if (ch === "[") bracket++;
+		else if (ch === "]" && bracket > 0) bracket--;
+		else if (ch === ">" && bracket === 0) return i + 1;
+	}
+	return -1;
+}
+
+/**
+ * Direct-text normalisation for emptiness checks (F-21): comments, processing
+ * instructions and declarations contribute no text, CDATA contributes its literal
+ * content, and entities are decoded - matching a downstream XML text extraction.
+ */
+function cleanTextSlice(slice: string): string {
+	let out = "";
+	let pending = "";
+	const flush = (): void => {
+		out += decodeEntities(pending);
+		pending = "";
+	};
+	let i = 0;
+	while (i < slice.length) {
+		if (slice.startsWith("<!--", i)) {
+			const endComments = slice.indexOf("-->", i + 4);
+			i = endComments === -1 ? slice.length : endComments + 3;
+		} else if (slice.startsWith("<![CDATA[", i)) {
+			flush();
+			const endCdata = slice.indexOf("]]>", i + 9);
+			out +=
+				endCdata === -1
+					? slice.slice(i + 9)
+					: slice.slice(i + 9, endCdata);
+			i = endCdata === -1 ? slice.length : endCdata + 3;
+		} else if (slice.startsWith("<?", i)) {
+			const endPi = slice.indexOf("?>", i + 2);
+			i = endPi === -1 ? slice.length : endPi + 2;
+		} else if (slice.startsWith("<!", i)) {
+			const endDecl = declarationEnd(slice, i);
+			i = endDecl === -1 ? slice.length : endDecl;
+		} else {
+			pending += slice[i]!;
+			i++;
+		}
+	}
+	flush();
+	return out;
 }
 
 export interface ParseOutcome {
@@ -200,10 +302,18 @@ export interface ParseOutcome {
  * remaining checks can still run on a malformed record (GRAMMAR §8.2 requires all five
  * fixture failures to be reported, including the ones after the unclosed tag).
  */
+/**
+ * Parser safety cap (F-20): far above any legitimate spec depth, it stops the scan
+ * before pathological nesting can overflow anything downstream. The truncation is
+ * reported as a `depth_exceeded` failure, never a crash.
+ */
+const MAX_PARSE_DEPTH = 1000;
+
 export function parseSpec(xml: string): ParseOutcome {
 	const failures: GrammarFailure[] = [];
 	const stack: SpecNode[] = [];
 	let root: SpecNode | null = null;
+	let truncated = false;
 	// Manual scan (F-7): comments, CDATA, processing instructions and declarations are
 	// skipped as units; non-whitespace text outside the document element is malformed;
 	// a stray "<" that opens no valid tag is reported and skipped one char at a time so
@@ -261,14 +371,14 @@ export function parseSpec(xml: string): ParseOutcome {
 			continue;
 		}
 		if (xml.startsWith("<!", cursor)) {
-			const endDecl = xml.indexOf(">", cursor + 2);
+			const endDecl = declarationEnd(xml, cursor);
 			if (endDecl === -1) {
 				failures.push(
 					failure("parse", "malformed", root?.name ?? "", pathOf(stack[stack.length - 1] ?? null), "unterminated declaration"),
 				);
 				break;
 			}
-			cursor = endDecl + 1;
+			cursor = endDecl;
 			continue;
 		}
 		const m = TAG_AT_RE.exec(xml.slice(cursor));
@@ -337,6 +447,19 @@ export function parseSpec(xml: string): ParseOutcome {
 			continue;
 		}
 		const parent = stack[stack.length - 1] ?? null;
+		if (parent && parent.depth + 1 > MAX_PARSE_DEPTH) {
+			failures.push(
+				failure(
+					"nesting",
+					"depth_exceeded",
+					name,
+					pathOf(parent),
+					`nesting exceeds the parser safety cap of ${MAX_PARSE_DEPTH}; refusing to descend further`,
+				),
+			);
+			truncated = true;
+			break;
+		}
 		const node: SpecNode = {
 			name,
 			attrs: parseAttrs(rawAttrs ?? ""),
@@ -366,7 +489,7 @@ export function parseSpec(xml: string): ParseOutcome {
 		}
 		if (!node.selfClosing) stack.push(node);
 	}
-	for (const unclosed of stack) {
+	for (const unclosed of truncated ? [] : stack) {
 		if (unclosed === root) {
 			failures.push(
 				failure(
@@ -395,25 +518,42 @@ export function parseSpec(xml: string): ParseOutcome {
 		);
 		return { root: null, failures };
 	}
-	// Fill direct text for emptiness checks.
-	const fillText = (node: SpecNode): void => {
+	// Fill direct text for emptiness checks - iteratively, so nesting depth can
+	// never overflow the call stack before the depth checks run (F-20). Each node's
+	// direct text depends only on its own spans and its children's, never on theirs.
+	const stack2: SpecNode[] = [root];
+	while (stack2.length > 0) {
+		const node = stack2.pop()!;
 		let text = "";
-		let cursor = node.openEnd;
+		let textCursor = node.openEnd;
 		for (const child of node.children) {
-			text += xml.slice(cursor, child.start);
-			cursor = child.end;
+			text += cleanTextSlice(xml.slice(textCursor, child.start));
+			textCursor = child.end;
 		}
-		text += xml.slice(cursor, node.closeStart);
+		text += cleanTextSlice(xml.slice(textCursor, node.closeStart));
 		node.text = text;
-		for (const child of node.children) fillText(child);
-	};
-	fillText(root);
+		for (let i = node.children.length - 1; i >= 0; i--) stack2.push(node.children[i]!);
+	}
 	return { root, failures };
 }
 
-function walk(node: SpecNode, visit: (n: SpecNode) => void): void {
-	visit(node);
-	for (const child of node.children) walk(child, visit);
+function walk(start: SpecNode, visit: (n: SpecNode) => void): void {
+	// Iterative pre-order traversal (F-20): document order, no call-stack depth.
+	const pending: SpecNode[] = [start];
+	while (pending.length > 0) {
+		const node = pending.pop()!;
+		visit(node);
+		for (let i = node.children.length - 1; i >= 0; i--) pending.push(node.children[i]!);
+	}
+}
+
+/** All text in a subtree (direct text of every descendant), for emptiness checks. */
+function subtreeText(node: SpecNode): string {
+	let text = "";
+	walk(node, (n) => {
+		text += n.text;
+	});
+	return text;
 }
 
 function isCore(tag: string): boolean {
@@ -461,6 +601,23 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 					alternatives[0]!,
 					pathOf(root),
 					"grammar-required core child absent",
+				),
+			);
+		}
+	}
+	// F-19: a RESEARCH spec's AMBIGUITIES must be non-empty (P-R1) - presence alone
+	// passes for every other root type, but an empty/self-closing section fails here.
+	// Text in descendant AMBIGUITY rows counts.
+	if (root.name === "RESEARCH_PROMPT") {
+		const ambiguities = root.children.find((c) => c.name === "AMBIGUITIES");
+		if (ambiguities && subtreeText(ambiguities).trim() === "") {
+			failures.push(
+				failure(
+					"skeleton",
+					"empty_ambiguities",
+					"AMBIGUITIES",
+					pathOf(ambiguities),
+					"RESEARCH spec AMBIGUITIES must be non-empty (P-R1)",
 				),
 			);
 		}
@@ -533,38 +690,79 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 			} else seen.set(child.name, child);
 		}
 	});
-	// FSM integrity (§4.2/§7.3, F-2/F-3): EVERY TRANSITION anywhere - under a TRANSITIONS
-	// container in any layout, or directly under a surface - is checked. Declared states are
-	// scoped to the nearest ancestor subtree containing a STATES section; with no STATES
-	// anywhere above it the declared set is empty, so dangling endpoints still fail.
+	// FSM integrity (§4.2/§7.3, F-2/F-3, F-16/F-17): EVERY TRANSITION anywhere - under a
+	// TRANSITIONS container in any layout, or directly under a surface - is checked,
+	// including transitions whose from/to are missing or empty. Declared states are scoped
+	// per surface: the climb stops at the transition's top-level surface (the root child's
+	// subtree), never the whole document, so a sibling surface's STATES cannot satisfy it.
+	// A transition directly under the root sees only root-level STATES sections.
 	{
 		const transitions: SpecNode[] = [];
 		walk(root, (n) => {
 			if (n.name === "TRANSITION") transitions.push(n);
+			// F-16: a STATE with no (or empty) name declares nothing - fail it rather
+			// than silently skipping it when building the declared set.
+			if (n.name === "STATE" && n.parent?.name === "STATES" && !n.attrs.name?.trim()) {
+				failures.push(
+					failure(
+						"nesting",
+						"fsm_unnamed_state",
+						"STATE",
+						pathOf(n),
+						"STATE has no non-empty name attribute; it declares no state",
+					),
+				);
+			}
 		});
+		const declaredIn = (scope: SpecNode): { declared: Set<string>; found: boolean } => {
+			const declared = new Set<string>();
+			let found = false;
+			walk(scope, (n) => {
+				if (n.name !== "STATES") return;
+				found = true;
+				for (const s of n.children) {
+					if (s.name === "STATE" && s.attrs.name?.trim()) declared.add(s.attrs.name);
+				}
+			});
+			return { declared, found };
+		};
 		for (const t of transitions) {
 			const declared = new Set<string>();
-			for (let anc: SpecNode | null = t.parent; anc; anc = anc.parent) {
-				let found = false;
-				walk(anc, (n) => {
-					if (n.name !== "STATES") return;
-					found = true;
-					for (const s of n.children) {
-						if (s.name === "STATE" && s.attrs.name) declared.add(s.attrs.name);
+			if (t.parent === root) {
+				for (const s of root.children) {
+					if (s.name !== "STATES") continue;
+					for (const state of s.children) {
+						if (state.name === "STATE" && state.attrs.name?.trim())
+							declared.add(state.attrs.name);
 					}
-				});
-				if (found) break;
+				}
+			} else {
+				for (let anc: SpecNode | null = t.parent; anc && anc.parent !== null; anc = anc.parent) {
+					const scoped = declaredIn(anc);
+					for (const name of scoped.declared) declared.add(name);
+					if (scoped.found) break;
+				}
 			}
 			for (const endpoint of ["from", "to"] as const) {
 				const target = t.attrs[endpoint];
-				if (target && !declared.has(target)) {
+				if (!target?.trim()) {
 					failures.push(
 						failure(
 							"nesting",
 							"fsm_dangling_transition",
 							"TRANSITION",
 							pathOf(t),
-							`${endpoint}="${target}" names no declared STATE`,
+							`${endpoint} attribute missing or empty on TRANSITION`,
+						),
+					);
+				} else if (!declared.has(target)) {
+					failures.push(
+						failure(
+							"nesting",
+							"fsm_dangling_transition",
+							"TRANSITION",
+							pathOf(t),
+							`${endpoint}="${target}" names no declared STATE in this surface`,
 						),
 					);
 				}
@@ -801,12 +999,12 @@ export function toCanonicalSpecRecord(
 			if (e === -1) break;
 			at += e + 3;
 		} else if (rest.startsWith("<!")) {
-			const e = rest.indexOf(">");
+			const e = declarationEnd(record, at);
 			if (e === -1) break;
-			at += e + 1;
+			at = e;
 		} else break;
 	}
-	const open = /^<([A-Za-z_][\w.-]*)((?:\s+[A-Za-z_][\w.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'))?)*)\s*(\/?)>/.exec(
+	const open = /^<([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'))?)*)\s*(\/?)>/.exec(
 		record.slice(at),
 	);
 	if (!open || !ROOT_TAGS.includes(open[1] as (typeof ROOT_TAGS)[number])) {
@@ -814,7 +1012,7 @@ export function toCanonicalSpecRecord(
 			`canonical spec record requires a valid root element (one of ${ROOT_TAGS.join(", ")}); got ${open ? `<${open[1]}>` : "no root element"}`,
 		);
 	}
-	if (!/\sgrammar\s*=/.test(open[2] ?? "")) {
+	if (!/[\s:]grammar\s*=/.test(open[2] ?? "")) {
 		const selfClose = open[3] === "/";
 		const stamped = `<${open[1]}${open[2] ?? ""} grammar="${GRAMMAR_EDITION}"${selfClose ? "/" : ""}>`;
 		record = record.slice(0, at) + stamped + record.slice(at + open[0]!.length);
