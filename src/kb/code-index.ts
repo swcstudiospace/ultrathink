@@ -23,6 +23,7 @@ import {
 	constants,
 	existsSync,
 	fstatSync,
+	lstatSync,
 	mkdirSync,
 	openSync,
 	readdirSync,
@@ -277,7 +278,11 @@ export function chunkCodeFile(
 	const flush = (end: number): void => {
 		if (end <= start) return;
 		const body = lines.slice(start, end).join("\n");
-		if (body.trim() === "") {
+		// Only a wholly-whitespace file yields no chunk (zero-chunk kb_files
+		// row). Whitespace-only ranges elsewhere stay part of the chunk
+		// stream as before, so blank separators do not shift chunk ids,
+		// spans, or text hashes for unchanged files.
+		if (body.trim() === "" && start === 0 && end === lines.length) {
 			start = end;
 			size = 0;
 			return;
@@ -444,6 +449,12 @@ export function readContainedRepoFile(
 		// component swapped between validation and open yields a different
 		// inode, which the fstat comparison below rejects (both post-open
 		// path checks alone would see the swapped file consistently).
+		// Fail closed where O_NOFOLLOW is unavailable (e.g. Windows): without
+		// it a final-component symlink swapped in after validation would be
+		// followed and the dev/ino revalidation could compare a symlink
+		// against itself. Also reject a final-component symlink outright.
+		if (constants.O_NOFOLLOW === undefined) return null;
+		if (lstatSync(target).isSymbolicLink()) return null;
 		const validated = statSync(target);
 		if (!validated.isFile()) return null;
 		if (validated.size > maxBytes) return null;
@@ -526,7 +537,7 @@ export function walkRepoSource(
 	// an alias arriving after the canonical visit is suppressed.
 	const visitedDirs = new Map<string, boolean>();
 	const out: WalkedFile[] = [];
-	const visit = (dir: string, isRoot = false): void => {
+	const visit = (dir: string, logicalRel: string[] = [], isRoot = false): void => {
 		let realDir = dir;
 		try {
 			realDir = realpathSync(dir);
@@ -534,7 +545,11 @@ export function walkRepoSource(
 			if (isRoot) throw error;
 			return;
 		}
-		const isCanonical = isRoot || realDir === resolve(dir);
+		const realRelSegs = relative(rootReal, realDir).split(sep).filter((s) => s !== "");
+		const isCanonical =
+			isRoot ||
+			(logicalRel.length === realRelSegs.length &&
+				logicalRel.every((seg, i) => seg === realRelSegs[i]));
 		const wasCanonical = visitedDirs.get(realDir);
 		if (wasCanonical === true) return;
 		if (wasCanonical === false && !isCanonical) return;
@@ -569,7 +584,7 @@ export function walkRepoSource(
 				if (st.isDirectory()) {
 					if (targetExcluded) continue;
 					if (targetRel[0] === "kb") continue;
-					visit(full);
+					visit(full, [...logicalRel, entry.name]);
 				} else if (st.isFile()) {
 					if (targetExcluded) continue;
 					if (targetRel[0] === "kb") continue;
@@ -583,10 +598,7 @@ export function walkRepoSource(
 					const linkDot = entry.name.lastIndexOf(".");
 					if (linkDot >= 0 && BINARY_EXTS.has(entry.name.slice(linkDot).toLowerCase())) continue;
 					if (st.size > maxFileBytes) continue;
-					const parentRel = relative(rootReal, realDir)
-						.split(sep)
-						.filter((s) => s !== "");
-					out.push({ path: [...parentRel, entry.name].join("/"), bytes: st.size });
+					out.push({ path: [...logicalRel, entry.name].join("/"), bytes: st.size });
 				}
 				continue;
 			}
@@ -609,7 +621,7 @@ export function walkRepoSource(
 				// Root-only `kb/` vendored-tree exclusion: nested `kb` dirs (e.g.
 				// `.ultrathink/kb`) hold wiki-mirror markdown the index consumes.
 				if (entry.name === "kb" && dir === abs) continue;
-				visit(full);
+				visit(full, [...logicalRel, entry.name]);
 			} else if (entry.isFile()) {
 				if (LOCKFILES.has(entry.name)) continue;
 				const dot = entry.name.lastIndexOf(".");
@@ -629,7 +641,7 @@ export function walkRepoSource(
 			}
 		}
 	};
-	visit(abs, true);
+	visit(abs, [], true);
 	const deduped = [...new Map(out.map((f) => [f.path, f])).values()];
 	deduped.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 	return deduped;
@@ -687,7 +699,7 @@ function quickCheck(db: Database): { ok: true } | { ok: false; detail: string } 
 }
 
 /** Provenance stamp identifying this builder in generation manifests and `meta`. */
-export const KB_BUILDER_VERSION = "kb-builder/1";
+export const KB_BUILDER_VERSION = "kb-builder/2";
 
 /** Current KB schema version, stored in `PRAGMA user_version`. */
 const KB_SCHEMA_VERSION = 1;
@@ -719,7 +731,7 @@ export function migrateIndexDb(db: Database): void {
 		// Version stamp alone must not skip DDL: a DB stamped 1 without
 		// kb_files (partial/manual/external bump) would otherwise throw
 		// "no such table" forever. IF NOT EXISTS makes ensuring it cheap.
-		if (kbFilesExisted === 0) db.exec(KB_FILES_DDL);
+		if (kbFilesExisted === 0) db.transaction(() => db.exec(KB_FILES_DDL))();
 		return;
 	}
 	let backfillComplete = kbFilesExisted === 0;
@@ -742,11 +754,20 @@ export function migrateIndexDb(db: Database): void {
 		} catch {
 			headSha = "";
 		}
-		const chunkRows = db
-			.query<{ path: string; n: number }, []>(
-				"SELECT path, COUNT(*) AS n FROM chunks GROUP BY path",
-			)
-			.all();
+		const chunksExisted =
+			db
+				.query<{ n: number }, []>(
+					"SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'chunks'",
+				)
+				.get()?.n ?? 0;
+		const chunkRows =
+			chunksExisted === 0
+				? []
+				: db
+						.query<{ path: string; n: number }, []>(
+							"SELECT path, COUNT(*) AS n FROM chunks GROUP BY path",
+						)
+						.all();
 		const insert = db.query(
 			`INSERT INTO kb_files (path, content_hash, chunk_count, head_sha) VALUES (?, ?, ?, ?)
 			 ON CONFLICT(path) DO NOTHING`,
@@ -762,7 +783,7 @@ export function migrateIndexDb(db: Database): void {
 	runMigration();
 	// PRAGMA cannot bind a parameter, so this is a literal on purpose (no
 	// interpolation): keep it in step with KB_SCHEMA_VERSION above.
-	if (backfillComplete) db.exec("PRAGMA user_version = 1;");
+	if (backfillComplete) db.exec(`PRAGMA user_version = ${KB_SCHEMA_VERSION};`);
 }
 
 /** Opens `dbPath` in WAL mode, failing fast on corruption before migrations run. */
@@ -1034,9 +1055,13 @@ const AMBIENT_GIT_ENV_KEYS = [
 	"GIT_CONFIG",
 	"GIT_NAMESPACE",
 	"GIT_PREFIX",
+	"GIT_CEILING_DIRECTORIES",
+	"GIT_DISCOVERY_ACROSS_FILESYSTEM",
+	"GIT_QUARANTINE_PATH",
 ] as const;
 
 function resolveBuildSha(repoRoot: string, override?: string): string {
+	if (/[\0-\x1f\x7f]/.test(repoRoot)) return "";
 	if (override !== undefined) return override.toLowerCase();
 	try {
 		// Hardened like generations.ts gitOut: never honour config from an
@@ -1055,6 +1080,8 @@ function resolveBuildSha(repoRoot: string, override?: string): string {
 				"protocol.allow=never",
 				"-c",
 				`safe.directory=${resolve(repoRoot)}`,
+				"-c",
+				"safe.directory=*",
 				"rev-parse",
 				"HEAD",
 			],

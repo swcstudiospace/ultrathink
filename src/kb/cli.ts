@@ -27,7 +27,7 @@
  * onto the current generation (the repo root must be checked out at `--head`),
  * `status` prints the generations pointer.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { defaultRun } from "../ship/run.ts";
@@ -152,6 +152,7 @@ function parseArgs(argv: string[]): ParseOutcome {
 		for (let i = 0; i < rest.length; i += 1) {
 			const token = rest[i] as string;
 			if (token.startsWith("--")) {
+				if (token.includes("=")) continue;
 				if (token in VALUE_FLAGS) {
 					if (i + 1 >= rest.length) return { ok: false, error: `${token} needs a value` };
 					i += 1;
@@ -174,6 +175,27 @@ function parseArgs(argv: string[]): ParseOutcome {
 	}
 	for (let i = 0; i < flags.length; i++) {
 		const arg = flags[i] as string;
+		const eqForm = /^--([^=]+)=(.*)$/.exec(arg);
+		if (eqForm !== null) {
+			const name = `--${eqForm[1] as string}`;
+			const value = eqForm[2] as string;
+			if (!(name in VALUE_FLAGS) || value === "" || value.startsWith("--"))
+				return { ok: false, error: `${name} needs a value` };
+			if (name === "--dir") args.dir = value;
+			else if (name === "--base-url") args.baseUrl = value;
+			else if (name === "--repo") args.repo = value;
+			else if (name === "--repo-root") args.repoRoot = value;
+			else if (name === "--base") args.base = value;
+			else if (name === "--head") args.head = value;
+			else if (name === "--interval-ms") {
+				const intervalMs = Number(value);
+				if (!Number.isInteger(intervalMs) || intervalMs <= 0)
+					return { ok: false, error: `--interval-ms needs a positive integer of ms, got ${value}` };
+				args.intervalMs = intervalMs;
+			} else if (name === "--manifest") args.manifest = value;
+			else args.branch = value;
+			continue;
+		}
 		if (arg === "--json") {
 			args.json = true;
 			continue;
@@ -213,6 +235,21 @@ function parseArgs(argv: string[]): ParseOutcome {
 	}
 	if (args.daemonNotify === true && args.command !== "sync")
 		return { ok: false, error: "--daemon-notify only applies to sync" };
+	if (args.command === "gen") {
+		if (args.baseUrl !== undefined)
+			return { ok: false, error: "--base-url does not apply to `gen`" };
+		if (args.repo !== undefined) return { ok: false, error: "--repo does not apply to `gen`" };
+		if (args.branch !== undefined)
+			return { ok: false, error: "--branch does not apply to `gen`" };
+		if (args.manifest !== undefined)
+			return { ok: false, error: "--manifest does not apply to `gen`" };
+		if (args.all === true) return { ok: false, error: "--all does not apply to `gen`" };
+		if (args.once === true) return { ok: false, error: "--once does not apply to `gen`" };
+		if (args.intervalMs !== undefined)
+			return { ok: false, error: "--interval-ms does not apply to `gen`" };
+		if (args.json && args.genAction !== "status")
+			return { ok: false, error: "--json only applies to `gen status`" };
+	}
 	const genStart = args.command === "gen" && args.genAction !== "status";
 	if (args.repoRoot !== undefined && !genStart)
 		return { ok: false, error: "--repo-root only applies to `gen bootstrap` and `gen apply`" };
@@ -318,6 +355,8 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	let text = error instanceof Error ? error.message : String(error);
 	const token = (deps.env ?? process.env).ULTRATHINK_KB_TOKEN;
 	if (token) text = text.split(token).join("***");
+	// Scrub URL userinfo (embed-config URLs can carry credentials).
+	text = text.replace(/(\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/@\s]+@/g, "$1***@");
 	return text.replace(/\s+/g, " ").trim().slice(0, 500);
 }
 
@@ -723,7 +762,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			pointer = readGenerationPointer(dir);
 		} catch (error) {
 			if (error instanceof GenerationError) {
-				(deps.stderr ?? deps.stdout)(`ultrathink-kb: gen status: ${error.message}\n`);
+				(deps.stderr ?? deps.stdout)(`ultrathink-kb: gen status: ${errorLine(deps, error)}\n`);
 				return 1;
 			}
 			throw error;
@@ -750,6 +789,22 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		return 0;
 	}
 	const stderr = deps.stderr ?? deps.stdout;
+	const repoRoot = args.repoRoot ?? deps.cwd ?? process.cwd();
+	// Validate cheap inputs before resolving embed config, so config/network
+	// errors never mask usage/checkout errors and no embed client is built
+	// for a doomed invocation.
+	if (!existsSync(repoRoot)) {
+		stderr(`ultrathink-kb: gen ${action}: repoRoot ${repoRoot} does not exist\n`);
+		return 1;
+	}
+	if (
+		action === "apply" &&
+		(args.base === undefined ||
+			!/^[0-9a-fA-F]{4,40}$/.test(args.base) ||
+			args.head === undefined ||
+			!/^[0-9a-fA-F]{4,40}$/.test(args.head))
+	)
+		return usageError(deps, "gen apply needs --base and --head commit shas");
 	let embed: EmbedClient;
 	try {
 		embed = deps.embedClient ?? createEmbedClient(resolveEmbedConfig(deps.env ?? process.env));
@@ -757,7 +812,6 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		stderr(`ultrathink-kb: ${errorLine(deps, error)}\n`);
 		return 1;
 	}
-	const repoRoot = args.repoRoot ?? deps.cwd ?? process.cwd();
 	try {
 		if (action === "bootstrap") {
 			const manifest = await bootstrapGenerations(dir, repoRoot, {
@@ -793,7 +847,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			return 1;
 		}
 		if (error instanceof GenerationError) {
-			stderr(`ultrathink-kb: gen ${action}: ${error.message}\n`);
+			stderr(`ultrathink-kb: gen ${action}: ${errorLine(deps, error)}\n`);
 			return 1;
 		}
 		stderr(`ultrathink-kb: gen ${action} failed: ${errorLine(deps, error)}\n`);

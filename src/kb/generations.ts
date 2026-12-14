@@ -122,7 +122,10 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 			const rel = relative(resolve(repoRoot), resolve(target)).split(sep).join("/");
 			if (rel !== "" && rel !== ".." && !rel.startsWith("../")) return rel;
 			try {
-				const realRel = relative(realpathSync(resolve(repoRoot)), realpathSync(target))
+				const realRel = relative(
+					realpathSync(resolve(repoRoot)),
+					realpathSync(resolve(repoRoot, target)),
+				)
 					.split(sep)
 					.join("/");
 				if (realRel !== "" && realRel !== ".." && !realRel.startsWith("../")) return realRel;
@@ -160,6 +163,33 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 			}
 			return blobText(repoRoot, entry.oid);
 		}
+		// Intermediate symlink component: thread the remainder through the
+		// link target (e.g. `linkdir/file` where `linkdir` is a symlink).
+		let linkPath = "";
+		let linkEntry: HeadTreeEntry | undefined;
+		for (const [p, e] of tree) {
+			if (e.mode === "120000" && relPath.startsWith(`${p}/`) && p.length > linkPath.length) {
+				linkPath = p;
+				linkEntry = e;
+			}
+		}
+		if (linkEntry !== undefined) {
+			const key = `${repoRoot}\0${commit}\0${linkPath}`;
+			if (seen.has(key)) return null;
+			const targetRel = symlinkTargetRel(
+				repoRoot,
+				linkPath,
+				blobText(repoRoot, linkEntry.oid),
+			);
+			if (targetRel === null) return null;
+			const rest = relPath.slice(linkPath.length + 1);
+			return resolveInTree(
+				repoRoot,
+				commit,
+				rest === "" ? targetRel : `${targetRel}/${rest}`,
+				new Set([...seen, key]),
+			);
+		}
 		let bestPath = "";
 		let best: HeadTreeEntry | undefined;
 		for (const [p, e] of tree) {
@@ -175,12 +205,25 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 	};
 	const paths = new Set<string>();
 	const collect = (repoRoot: string, commit: string, prefix: string): void => {
-		for (const [p, entry] of treeOf(repoRoot, commit)) {
+		const tree = treeOf(repoRoot, commit);
+		for (const [p, entry] of tree) {
 			const full = prefix === "" ? p : `${prefix}/${p}`;
 			if (entry.mode === "160000") {
 				const subRoot = join(repoRoot, ...p.split("/"));
 				if (existsSync(join(subRoot, ".git"))) collect(subRoot, entry.oid, full);
 			} else paths.add(full);
+		}
+		// Expand symlinks to in-tree directories: files under the link
+		// prefix pin to the same blobs as under the canonical target, so a
+		// walked alias path is not dropped by the pinned-path filter.
+		for (const [p, entry] of tree) {
+			if (entry.mode !== "120000") continue;
+			const full = prefix === "" ? p : `${prefix}/${p}`;
+			const targetRel = symlinkTargetRel(repoRoot, p, blobText(repoRoot, entry.oid));
+			if (targetRel === null) continue;
+			for (const q of tree.keys()) {
+				if (q.startsWith(`${targetRel}/`)) paths.add(`${full}/${q.slice(targetRel.length + 1)}`);
+			}
 		}
 	};
 	collect(rootAbs, headSha, "");
@@ -470,6 +513,9 @@ const AMBIENT_GIT_ENV_KEYS = [
 	"GIT_CONFIG",
 	"GIT_NAMESPACE",
 	"GIT_PREFIX",
+	"GIT_CEILING_DIRECTORIES",
+	"GIT_DISCOVERY_ACROSS_FILESYSTEM",
+	"GIT_QUARANTINE_PATH",
 ] as const;
 function hardenedGitEnv(extra: Record<string, string | undefined> = {}): Record<string, string> {
 	const env: Record<string, string | undefined> = { ...process.env };
@@ -513,7 +559,16 @@ function gitOut(repoRoot: string, args: string[]): string {
 	// against the sanitized config copy where no driver command exists.
 	return execFileSync(
 		"git",
-		[...HARDENED_GIT_ARGS, "-c", `safe.directory=${resolve(repoRoot)}`, "-C", repoRoot, ...args],
+		[
+			...HARDENED_GIT_ARGS,
+			"-c",
+			`safe.directory=${resolve(repoRoot)}`,
+			"-c",
+			"safe.directory=*",
+			"-C",
+			repoRoot,
+			...args,
+		],
 		{
 			encoding: "utf8",
 			// No caller may re-enable real config/worktree attributes here:
@@ -555,7 +610,10 @@ function sanitizedGitConfig(commonDir: string): string {
 			const key = (kv[1] as string).toLowerCase();
 			const value = kv[2] ?? "true";
 			if (section === "core" && coreAllowed.has(key)) kept.core?.push(`\t${key} = ${value}`);
-			else if (section === "extensions" && key === "objectformat")
+			else if (
+				section === "extensions" &&
+				(key === "objectformat" || key === "refstorage")
+			)
 				kept.extensions?.push(`\t${key} = ${value}`);
 		}
 	} catch {
@@ -698,8 +756,16 @@ function gitStatusPorcelain(repoRoot: string): string {
 			mkdirSync(fakeCommon, { recursive: true });
 			mkdirSync(statusGitDir, { recursive: true });
 		}
-		symlinkSync(join(commonDir, "objects"), join(fakeCommon, "objects"), "dir");
-		symlinkSync(join(commonDir, "refs"), join(fakeCommon, "refs"), "dir");
+		if (existsSync(join(gitDir, "index.lock")))
+			throw new GenerationError(
+				`git index.lock present in ${gitDir}; refusing to copy a possibly torn index snapshot for status`,
+			);
+		if (existsSync(join(commonDir, "objects")))
+			symlinkSync(join(commonDir, "objects"), join(fakeCommon, "objects"), "dir");
+		if (existsSync(join(commonDir, "refs")))
+			symlinkSync(join(commonDir, "refs"), join(fakeCommon, "refs"), "dir");
+		if (existsSync(join(commonDir, "reftable")))
+			symlinkSync(join(commonDir, "reftable"), join(fakeCommon, "reftable"), "dir");
 		if (existsSync(join(commonDir, "packed-refs")))
 			symlinkSync(join(commonDir, "packed-refs"), join(fakeCommon, "packed-refs"), "file");
 		writeFileSync(join(statusGitDir, "HEAD"), readFileSync(join(gitDir, "HEAD"), "utf8"));
@@ -1028,13 +1094,13 @@ export function deriveChangedSet(
 	for (let i = 0; i < tokens.length; i += 1) {
 		const statusToken = tokens[i] as string;
 		if (statusToken === "") continue;
-		const match = /^([AMDRCT])\d*(?:\t(.*))?$/.exec(statusToken);
+		const match = /^([AMDRCT])\d*$/.exec(statusToken);
 		if (match === null)
 			throw new GenerationError(
 				`malformed git diff --name-status -z stream: unexpected status token ${JSON.stringify(statusToken)}`,
 			);
 		const letter = match[1] as string;
-		const paths: string[] = match[2] !== undefined ? [match[2]] : [];
+		const paths: string[] = [];
 		const needed = letter === "R" || letter === "C" ? 2 : 1;
 		while (paths.length < needed && i + 1 < tokens.length) {
 			i += 1;
@@ -1070,8 +1136,14 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 	const validPath = (path: unknown): path is string =>
 		typeof path === "string" &&
 		path !== "" &&
-		!path.includes("\0") &&
-		path.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
+		!isAbsolute(path) &&
+		!/[\0-\x1f\x7f\\]/.test(path) &&
+		path
+			.split("/")
+			.every(
+				(seg) =>
+					seg !== "" && seg !== "." && seg !== ".." && !/^[A-Za-z]:$/.test(seg),
+			);
 	const targets = new Set<string>();
 	const sources = new Set<string>();
 	for (const entry of changedSet) {
@@ -1157,7 +1229,9 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 			const orphan = /^generations\.lock\.(?:reclaim|release)-(\d+)-/.exec(name);
 			if (orphan === null) continue;
 			const owner = Number(orphan[1]);
-			if (owner !== pid && isAlive(owner)) continue;
+			// Never sweep same-pid orphans: a concurrent same-process call
+			// may own that reclaim/release claim (shared pid).
+			if (owner === pid || isAlive(owner)) continue;
 			rmSync(join(resolve(dir), name), { recursive: true, force: true });
 		}
 	} catch {
@@ -1381,7 +1455,10 @@ function markPruned(pointer: GenerationPointer): void {
 /** Deletes bundle files for entries already marked pruned in the committed pointer. */
 function pruneFiles(pointer: GenerationPointer, dir: string): void {
 	for (const entry of pointer.generations) {
-		if (entry.pruned === true) rmSync(join(generationsDir(dir), entry.bundleFile), { force: true });
+		if (entry.pruned === true) {
+			rmSync(join(generationsDir(dir), entry.bundleFile), { force: true });
+			rmSync(join(generationsDir(dir), entry.manifestFile), { force: true });
+		}
 	}
 }
 
@@ -1433,10 +1510,18 @@ function recordGeneration(
 		),
 	};
 	manifest.dbSha256 = entry.sha256;
-	writeJsonAtomic(join(generationsDir(dir), entry.manifestFile), manifest);
-	markPruned(next);
-	assertHeld?.();
-	writeJsonAtomic(pointerPath(dir), next);
+	try {
+		writeJsonAtomic(join(generationsDir(dir), entry.manifestFile), manifest);
+		markPruned(next);
+		assertHeld?.();
+		writeJsonAtomic(pointerPath(dir), next);
+	} catch (error) {
+		// No pointer entry was committed: remove the orphaned bundle and
+		// manifest so generation N is not left occupied by unrecorded files.
+		rmSync(bundlePath, { force: true });
+		rmSync(join(generationsDir(dir), entry.manifestFile), { force: true });
+		throw error;
+	}
 	pruneFiles(next, dir);
 	return next;
 }
@@ -1682,11 +1767,39 @@ export async function applyGeneration(
 			throw error;
 		}
 
+		// Effective size expands gitlink entries to indexed files under
+		// their prefix, so a submodule bump cannot bypass the threshold.
+		const indexedEarly = db
+			.query<{ path: string }, []>("SELECT path FROM kb_files")
+			.all()
+			.map((row) => row.path);
+		const gitlinkEarly = new Set<string>();
+		for (const sha of [opts.headSha, opts.baseSha]) {
+			try {
+				for (const record of gitOut(root, ["ls-tree", "-r", "-z", sha]).split("\0")) {
+					if (record === "") continue;
+					const tab = record.indexOf("\t");
+					if (tab >= 0 && record.slice(0, tab).split(" ")[0] === "160000")
+						gitlinkEarly.add(record.slice(tab + 1));
+				}
+			} catch {
+				// Incremental path re-derives gitlinks and fails closed there.
+			}
+		}
+		let effectiveChangedCount = changedSet.length;
+		for (const entry of changedSet) {
+			if (gitlinkEarly.has(entry.path))
+				effectiveChangedCount += indexedEarly.filter((p) =>
+					p.startsWith(`${entry.path}/`),
+				).length;
+		}
 		const escalate =
 			filesBefore === 0
-				? "current generation has no indexed files"
-				: changedSet.length > oversizeFraction * filesBefore
-					? `changed set of ${changedSet.length} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
+				? changedSet.length === 0
+					? null
+					: "current generation has no indexed files"
+				: effectiveChangedCount > oversizeFraction * filesBefore
+					? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
 					: null;
 
 		if (escalate !== null) {

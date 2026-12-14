@@ -20,6 +20,7 @@ import { dirname, join } from "node:path";
 import type { Run } from "../ship/types.ts";
 import { runKbCli } from "./cli.ts";
 import {
+	chunkCodeFile,
 	migrateIndexDb,
 	normalizeLineEndings,
 	OverBudgetError,
@@ -864,6 +865,75 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 
 	test("F-17: EOL normalization maps CRLF/CR worktree text to the LF blob form", () => {
 		expect(normalizeLineEndings("a\r\nb\rc\n")).toBe("a\nb\nc\n");
+	});
+
+	test("F-18r: whitespace-only file yields 0 chunks; blank separators stay in chunk text", () => {
+		expect(chunkCodeFile("src/x.ts", "\n\n")).toHaveLength(0);
+		const chunks = chunkCodeFile(
+			"src/x.ts",
+			"export const a = 1;\n\n\nexport const b = 2;\n",
+		);
+		expect(chunks).toHaveLength(1);
+		expect(chunks[0]?.text).toContain("\n\n");
+	});
+
+	test("F-19r: migrateIndexDb on a DB without chunks stamps the derived version", () => {
+		const db = new Database(":memory:");
+		try {
+			migrateIndexDb(db);
+			expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(1);
+			expect(
+				db.query<{ n: number }, []>(
+					"SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='kb_files'",
+				).get()?.n,
+			).toBe(1);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("F-30r: changed set rejects backslash and drive-letter paths", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change app");
+		for (const bad of ["src\\evil.ts", "C:/evil.ts", "C:evil.ts"]) {
+			const error = await applyGeneration(
+				dir,
+				{
+					repoRoot: root,
+					baseSha: base,
+					headSha: head,
+					changedSet: [{ path: bad, status: "M" }],
+					oversizeFraction: 1,
+				},
+				{ embed: fakeEmbed(), now: () => NOW },
+			).then(
+				() => undefined,
+				(e: unknown) => e,
+			);
+			expect(error).toBeInstanceOf(GenerationError);
+		}
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(0);
+	});
+
+	test("F-22r: gen bootstrap rejects inapplicable --base-url with usage error", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		let errOut = "";
+		const code = await runKbCli(["gen", "bootstrap", "--base-url", "http://x", "--dir", kbDir()], {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: () => {},
+			stderr: (t: string) => {
+				errOut += t;
+			},
+			cwd: root,
+			env: {},
+			embedClient: fakeEmbed(),
+			now: () => NOW,
+		});
+		expect(code).toBe(2);
+		expect(errOut).toContain("--base-url does not apply to `gen`");
 	});
 
 	test("F-16: smudge-filtered worktree bytes refuse fail-closed under sanitized status", async () => {
