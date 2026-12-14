@@ -316,7 +316,7 @@ function parseArgs(argv: string[]): ParseOutcome {
 		if (args.once === true) return { ok: false, error: "--once does not apply to `gen`" };
 		if (args.intervalMs !== undefined)
 			return { ok: false, error: "--interval-ms does not apply to `gen`" };
-		if (args.json && args.genAction !== "status")
+		if (args.json && args.genAction !== "status" && args.genAction !== "verify")
 			return { ok: false, error: "--json only applies to `gen status`" };
 	}
 	const genStart =

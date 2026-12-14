@@ -156,7 +156,7 @@ describe("kb harness", () => {
 		const bundle = currentBundle(dir);
 		const structural = inspectStructure(bundle);
 		expect(structural.ok).toBe(true);
-		expect(structural.builderVersion).toBe("kb-builder/1");
+		expect(structural.builderVersion).toBe("kb-builder/2");
 		const accounting = inspectAccounting(bundle);
 		expect(accounting.ok).toBe(true);
 		expect(accounting.files).toBe(2);
@@ -218,7 +218,7 @@ describe("kb harness", () => {
 		const other = join(mkdtempSync(join(tmpdir(), "kb-harness-ver-")), "other.db");
 		copyFileSync(currentBundle(dir), other);
 		const db = new Database(other);
-		db.query("UPDATE meta SET value = ? WHERE key = ?").run("kb-builder/2", "kb.builder_version");
+		db.query("UPDATE meta SET value = ? WHERE key = ?").run("kb-builder/1", "kb.builder_version");
 		db.close();
 		const report = await verifyEquivalence({
 			dbA: other,
@@ -238,7 +238,7 @@ describe("kb harness", () => {
 		expect(() => inspectStructure(copy)).toThrow(/sidecar/);
 		rmSync(`${copy}-wal`);
 		const db = new Database(copy);
-		db.query("UPDATE meta SET value = ? WHERE key = ?").run("kb-builder/2", "kb.builder_version");
+		db.query("UPDATE meta SET value = ? WHERE key = ?").run("kb-builder/1", "kb.builder_version");
 		db.query("DELETE FROM kb_files WHERE path = ?").run("src/util.ts");
 		db.close();
 		const report = await verifyEquivalence({

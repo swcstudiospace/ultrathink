@@ -2335,10 +2335,13 @@ export async function applyGeneration(
 
 		// Effective size expands gitlink entries to indexed files under
 		// their prefix, so a submodule bump cannot bypass the threshold.
-		const indexedEarly = db
-			.query<{ path: string }, []>("SELECT path FROM kb_files")
-			.all()
-			.map((row) => row.path);
+		const indexedEarly =
+			db === undefined
+				? []
+				: db
+						.query<{ path: string }, []>("SELECT path FROM kb_files")
+						.all()
+						.map((row) => row.path);
 		const gitlinkEarly = new Set<string>();
 		for (const sha of [opts.headSha, opts.baseSha]) {
 			try {
