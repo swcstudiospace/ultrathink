@@ -12,7 +12,11 @@ import {
 	resolveBootConfig,
 	resolveSnapshotPath,
 } from "./config.ts";
-import { attachBootManifest, runBootPipeline as runBootPipelineRaw } from "./pipeline.ts";
+import {
+	attachBootManifest,
+	type BootManifest,
+	runBootPipeline as runBootPipelineRaw,
+} from "./pipeline.ts";
 
 // F-27: no default snapshot base in production code; tests supply the
 // fixtures dir explicitly (an input-provided base still wins).
@@ -1069,8 +1073,11 @@ describe("offline assembly proof: all three legs", () => {
 		expect(partial.bootManifest.leg).toBe("muse");
 		const priorStages = [{ name: "kb", mode: "x", status: "ok" as const, detail: "prior" }];
 		expect(
-			attachBootManifest({ bootManifest: { stages: priorStages } } as Record<string, unknown>, next)
-				.bootManifest.stages,
+			(
+				attachBootManifest({ bootManifest: { stages: priorStages } }, next) as {
+					bootManifest: BootManifest;
+				}
+			).bootManifest.stages,
 		).toEqual(priorStages);
 		for (const bad of ["x", [], 42, null] as const) {
 			const merged = attachBootManifest({ bootManifest: bad } as Record<string, unknown>, next);
