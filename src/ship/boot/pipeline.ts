@@ -217,6 +217,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	const sortedStages = (): BootStageRecord[] => {
 		if (!stages.length) return [];
 		const [first, ...rest] = stages;
+		if (first === undefined) return [];
 		return [
 			{ ...first },
 			...rest.map((s) => ({ ...s })).sort((a, b) => toolOrderOf(a.name) - toolOrderOf(b.name)),
