@@ -36,7 +36,7 @@ import {
 	writeFileSync,
 	writeSync,
 } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { EmbedClient } from "./embed.ts";
 
 /** Chunk source kind: repo source, markdown docs, or an ADR. */
@@ -399,11 +399,24 @@ export interface WalkedFile {
  * null. Callers must read through this instead of joining paths directly, so a
  * committed symlink cannot leak out-of-tree host file content into the index.
  */
+/** True when `target` is `rootReal` itself or under it; `relative()` keeps root `/` contained (no `//` prefix trap) and both paths are realpaths, so case differences cannot smuggle an escape. */
+function isContainedPath(rootReal: string, target: string): boolean {
+	const rel = relative(rootReal, target);
+	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+function containedRepoPathFromReal(rootReal: string, relPath: string): string | null {
+	try {
+		const target = realpathSync(join(rootReal, ...relPath.split("/")));
+		return isContainedPath(rootReal, target) ? target : null;
+	} catch {
+		return null;
+	}
+}
+
 function containedRepoPath(root: string, relPath: string): string | null {
 	try {
-		const rootReal = realpathSync(resolve(root));
-		const target = realpathSync(join(rootReal, ...relPath.split("/")));
-		return target === rootReal || target.startsWith(`${rootReal}${sep}`) ? target : null;
+		return containedRepoPathFromReal(realpathSync(resolve(root)), relPath);
 	} catch {
 		return null;
 	}
@@ -424,7 +437,8 @@ export function readContainedRepoFile(
 ): string | null {
 	let fd: number | undefined;
 	try {
-		const target = containedRepoPath(root, relPath);
+		const rootReal = realpathSync(resolve(root));
+		const target = containedRepoPathFromReal(rootReal, relPath);
 		if (target === null) return null;
 		// Capture the validated target's identity before open: an intermediate
 		// component swapped between validation and open yields a different
@@ -436,9 +450,8 @@ export function readContainedRepoFile(
 		const opened = fstatSync(fd);
 		if (opened.size > maxBytes) return null;
 		if (validated.dev !== opened.dev || validated.ino !== opened.ino) return null;
-		const rootReal = realpathSync(resolve(root));
 		const again = realpathSync(target);
-		if (!(again === rootReal || again.startsWith(`${rootReal}${sep}`))) return null;
+		if (!isContainedPath(rootReal, again)) return null;
 		const chunks: Buffer[] = [];
 		const buf = Buffer.alloc(64 * 1024);
 		let total = 0;
@@ -713,7 +726,9 @@ export function migrateIndexDb(db: Database): void {
 		// version is not bumped, so the migration retries on the next open.
 		return;
 	}
-	if (backfillComplete) db.exec(`PRAGMA user_version = ${KB_SCHEMA_VERSION};`);
+	// PRAGMA cannot bind a parameter; `| 0` coerces the module constant to an
+	// int32, so the interpolated token is an integer literal only.
+	if (backfillComplete) db.exec(`PRAGMA user_version = ${KB_SCHEMA_VERSION | 0};`);
 }
 
 /** Opens `dbPath` in WAL mode, failing fast on corruption before migrations run. */

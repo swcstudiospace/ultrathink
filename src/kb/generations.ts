@@ -36,6 +36,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
 	closeSync,
 	existsSync,
+	fstatSync,
 	mkdirSync,
 	mkdtempSync,
 	openSync,
@@ -620,6 +621,61 @@ export function deriveChangedSet(
 	return out;
 }
 
+/**
+ * Rejects an ambiguous changed set before any write: duplicate target paths
+ * (including a `D` paired with a later add of the same path, where deleting
+ * first and inserting last would silently let one entry clobber the other),
+ * duplicate rename sources, a rename without `oldPath`, a self-rename, an
+ * `oldPath` on a non-rename entry, and empty/absolute/`..` path segments.
+ * A rename source that is another entry's target (chained rename A->B, B->C)
+ * stays legal: targets remain unique and the delete-before-insert
+ * transaction plus per-entry integrity check handle it.
+ */
+function validateChangedSet(changedSet: ChangedFile[]): void {
+	const validPath = (path: unknown): path is string =>
+		typeof path === "string" &&
+		path !== "" &&
+		!path.includes("\0") &&
+		path.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
+	const targets = new Set<string>();
+	const sources = new Set<string>();
+	for (const entry of changedSet) {
+		if (
+			typeof entry !== "object" ||
+			entry === null ||
+			!validPath(entry.path) ||
+			!(["A", "M", "D", "R", "T"] as const).includes(entry.status)
+		)
+			throw new GenerationError(
+				`invalid changed-set entry ${JSON.stringify(entry)}: path must be a non-empty relative path and status one of A/M/D/R/T`,
+			);
+		if (targets.has(entry.path))
+			throw new GenerationError(
+				`invalid changed set: duplicate path ${entry.path}; each path may appear only once (a delete and a re-add of the same path cannot share one changed set)`,
+			);
+		targets.add(entry.path);
+		if (entry.status === "R") {
+			if (!validPath(entry.oldPath))
+				throw new GenerationError(
+					`invalid changed-set entry for ${entry.path}: rename requires a valid oldPath`,
+				);
+			if (entry.oldPath === entry.path)
+				throw new GenerationError(
+					`invalid changed-set entry for ${entry.path}: rename oldPath is the path itself`,
+				);
+			if (sources.has(entry.oldPath))
+				throw new GenerationError(
+					`invalid changed set: duplicate rename oldPath ${entry.oldPath}`,
+				);
+			sources.add(entry.oldPath);
+		} else if (entry.oldPath !== undefined) {
+			throw new GenerationError(
+				`invalid changed-set entry for ${entry.path}: oldPath is only valid on a rename entry`,
+			);
+		}
+	}
+}
+
 interface HeldLock {
 	events: LockEvent[];
 	release: () => void;
@@ -695,9 +751,15 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 				try {
 					renameSync(claimedPath, lockPath);
 				} catch {
-					// A newer lock now occupies lockPath; remove only our
-					// claimed copy so it is not orphaned forever.
-					rmSync(claimedPath, { recursive: true, force: true });
+					// A newer lock now occupies lockPath. Remove our claimed
+					// copy only when its holder is gone: if the holder wrote
+					// its pid after our recheck and is still live, deleting
+					// the claimed dir would delete a live holder's lock (it
+					// fails its own revalidation and refuses, fail-closed,
+					// so leaving the orphan cannot double-hold the lock).
+					const claimedPid = holderPidOfAt(claimedPath);
+					if (claimedPid === null || claimedPid === pid || !isAlive(claimedPid))
+						rmSync(claimedPath, { recursive: true, force: true });
 				}
 				continue;
 			}
@@ -715,11 +777,30 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 	// lockPath while we were suspended before the pid write, the inode differs
 	// and the wx pid write below cannot overwrite the successor's pid/token.
 	const lockIdentity = ((): { dev: bigint; ino: bigint } | null => {
+		// Identity comes from an fd opened on the dir we just created, not a
+		// later path stat: a path stat taken after a >EMPTY_LOCK_STALE_MS
+		// suspension could capture a successor's recreated dir and defeat
+		// revalidation. The fd binds the inode that existed at open time.
+		let dirFd: number | undefined;
 		try {
-			const stats = statSync(lockPath, { bigint: true });
+			dirFd = openSync(lockPath, "r");
+			const stats = fstatSync(dirFd, { bigint: true });
 			return { dev: stats.dev, ino: stats.ino };
 		} catch {
-			return null;
+			try {
+				const stats = statSync(lockPath, { bigint: true });
+				return { dev: stats.dev, ino: stats.ino };
+			} catch {
+				return null;
+			}
+		} finally {
+			if (dirFd !== undefined) {
+				try {
+					closeSync(dirFd);
+				} catch {
+					// Already closed.
+				}
+			}
 		}
 	})();
 	const sameLockDir = (path: string = lockPath): boolean => {
@@ -921,9 +1002,10 @@ export async function bootstrapGenerations(
 			pid,
 		});
 		rmSync(`${bundlePath}.state.json`, { force: true });
+		const buildSha = result.state.buildSha.toLowerCase();
 		try {
 			assertCheckoutAtHead(root, bootstrapHead);
-			if (result.state.buildSha.toLowerCase() !== bootstrapHead)
+			if (buildSha !== bootstrapHead)
 				throw new GenerationError(
 					`checkout moved during bootstrap: expected head ${bootstrapHead}, bundle buildSha ${result.state.buildSha || "<none>"}; refusing to record it`,
 				);
@@ -940,8 +1022,8 @@ export async function bootstrapGenerations(
 			try {
 				stampKbProvenance(stampDb, {
 					generation: 0,
-					baseSha: result.state.buildSha,
-					headSha: result.state.buildSha,
+					baseSha: buildSha,
+					headSha: buildSha,
 					builderVersion,
 					generatedAt: result.state.builtAt,
 				});
@@ -958,8 +1040,8 @@ export async function bootstrapGenerations(
 			repo: deps.repo ?? deriveRepoSlug(root),
 			generation: 0,
 			parentGeneration: -1,
-			baseSha: result.state.buildSha,
-			headSha: result.state.buildSha,
+			baseSha: buildSha,
+			headSha: buildSha,
 			builderVersion,
 			createdAt: now().toISOString(),
 			changedSet: [],
@@ -1036,6 +1118,7 @@ export async function applyGeneration(
 		assertCheckoutAtHead(root, opts.headSha);
 
 		const changedSet = opts.changedSet ?? deriveChangedSet(root, opts.baseSha, opts.headSha);
+		validateChangedSet(changedSet);
 		const generation = pointer.currentGeneration + 1;
 		const bundlePath = join(generationsDir(dir), bundleFileName(generation));
 		const repo = deps.repo ?? pointer.repo;
@@ -1068,7 +1151,18 @@ export async function applyGeneration(
 		try {
 			const srcDb = new Database(currentBundlePath, { readonly: true });
 			try {
-				srcDb.exec(`VACUUM INTO '${scratchPath.replaceAll("'", "''")}'`);
+				if (scratchPath.includes("\0"))
+					throw new GenerationError("scratch bundle path contains a NUL byte");
+				// VACUUM INTO cannot take a bound parameter; quote() renders
+				// the path as a correctly escaped SQLite string literal, so a
+				// caller-controlled dir (quotes/newlines included) cannot
+				// break out of the literal.
+				const quoted = srcDb
+					.query<{ q: string }, [string]>("SELECT quote(?) AS q")
+					.get(scratchPath)?.q;
+				if (quoted === undefined)
+					throw new GenerationError("cannot quote scratch bundle path for VACUUM INTO");
+				srcDb.exec(`VACUUM INTO ${quoted}`);
 			} finally {
 				srcDb.close();
 			}

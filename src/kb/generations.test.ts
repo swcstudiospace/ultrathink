@@ -17,13 +17,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Run } from "../ship/types.ts";
 import { runKbCli } from "./cli.ts";
-import { migrateIndexDb } from "./code-index.ts";
+import { migrateIndexDb, readContainedRepoFile } from "./code-index.ts";
 import type { EmbedClient } from "./embed.ts";
 import {
 	applyGeneration,
 	bootstrapGenerations,
 	deriveChangedSet,
 	readGenerationPointer,
+	GenerationError,
 	WrongBaseError,
 	type ChangedFile,
 } from "./generations.ts";
@@ -752,5 +753,46 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		});
 		expect(manifest.builderVersion).toBe("custom-builder-9");
 		expect(metaValue(bundlePath(dir), "kb.builder_version")).toBe("custom-builder-9");
+	});
+
+	test("F-16: explicit changed set with duplicate/conflicting paths is rejected without a new generation", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change app");
+		const invalid: ChangedFile[][] = [
+			[
+				{ path: "src/app.ts", status: "M" },
+				{ path: "src/app.ts", status: "M" },
+			],
+			[
+				{ path: "src/app.ts", status: "D" },
+				{ path: "src/app.ts", status: "A" },
+			],
+			[{ path: "src/app.ts", status: "R" }],
+			[{ path: "src/app.ts", status: "R", oldPath: "src/app.ts" }],
+			[
+				{ path: "src/a.ts", status: "R", oldPath: "src/old.ts" },
+				{ path: "src/b.ts", status: "R", oldPath: "src/old.ts" },
+			],
+		];
+		for (const changedSet of invalid) {
+			const error = await applyGeneration(
+				dir,
+				{ repoRoot: root, baseSha: base, headSha: head, changedSet, oversizeFraction: 1 },
+				{ embed: fakeEmbed(), now: () => NOW },
+			).then(
+				() => undefined,
+				(e: unknown) => e,
+			);
+			expect(error).toBeInstanceOf(GenerationError);
+			expect(readGenerationPointer(dir)?.currentGeneration).toBe(0);
+		}
+	});
+
+	test("F-17: containment with root '/' accepts in-tree files", () => {
+		if (process.platform === "win32") return;
+		expect(readContainedRepoFile("/", "etc/hosts")).not.toBeNull();
 	});
 });
