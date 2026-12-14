@@ -10,6 +10,7 @@
  */
 import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export type BootLeg = "muse" | "qwen" | "openrouter";
 type BootTool = "uplift" | "swarm" | "kb" | "substrate" | "core";
@@ -29,9 +30,20 @@ export const TOOL_TRANSPORTS: Record<BootTool, BootTransport[]> = {
 	core: ["live", "off"],
 };
 export interface ResolveBootConfigOptions {
-	/** Containment root for tools.substrate.snapshotPath; defaults to process.cwd(). */
+	/**
+	 * Containment root for tools.substrate.snapshotPath (F-33). When omitted,
+	 * defaults to this module's fixtures snapshot directory — never
+	 * process.cwd() — so an omitting caller cannot point snapshotPath at any
+	 * in-checkout JSON. Pass an explicit base for any other snapshot location.
+	 */
 	snapshotBaseDir?: string;
 }
+
+/** Default snapshot containment root: the boot fixtures directory (F-33). */
+export const DEFAULT_SNAPSHOT_BASE_DIR = join(
+	dirname(fileURLToPath(import.meta.url)),
+	"fixtures",
+);
 
 /** Realpath of the deepest existing ancestor plus the remaining suffix (F-23). */
 function realpathOrResolve(p: string): string {
@@ -57,7 +69,7 @@ function realpathOrResolve(p: string): string {
  * Returns the resolved absolute path. Throws BootConfigError naming snapshotPath.
  */
 export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): string {
-	const base = realpathOrResolve(resolve(baseDir ?? process.cwd()));
+	const base = realpathOrResolve(resolve(baseDir ?? DEFAULT_SNAPSHOT_BASE_DIR));
 	const resolved = realpathOrResolve(resolve(base, snapshotPath));
 	const rel = relative(base, resolved);
 	if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
@@ -67,6 +79,12 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
 		);
 	if (!resolved.endsWith(".json"))
 		throw new BootConfigError("tools.substrate.snapshotPath", "must be a .json snapshot path");
+	// F-38: only the final segment may carry .json; e.g. snap.json/x.json is a directory, not a snapshot file.
+	if (rel.split(sep).slice(0, -1).some((seg) => seg.endsWith(".json")))
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"must be a .json snapshot path (no intermediate .json directory segment)",
+		);
 	return resolved;
 }
 type BootTransport = "live" | "snapshot" | "off";
@@ -182,7 +200,7 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 		if (legOrders.has(e.order as number))
 			throw new BootConfigError(`legs.${leg}.order`, "duplicate leg order");
 		legOrders.add(e.order as number);
-		legs[leg] = { ...(e as unknown as BootLegConfig) };
+		legs[leg] = structuredClone(e as unknown as BootLegConfig);
 	}
 	const tools = {} as Record<string, unknown>;
 	const toolOrders = new Set<number>();
@@ -198,7 +216,7 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 			throw new BootConfigError(`tools.${tool}.order`, "duplicate tool order");
 		toolOrders.add(e.order as number);
 		// Clone before any rewriting (F-24): resolveBootConfig must not mutate raw.
-		const entry: Record<string, unknown> = { ...e };
+		const entry: Record<string, unknown> = structuredClone(e);
 		if (tool === "substrate") {
 			if (e.snapshotPath !== null && typeof e.snapshotPath !== "string")
 				throw new BootConfigError("tools.substrate.snapshotPath", "must be a string path or null");

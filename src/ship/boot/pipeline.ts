@@ -60,7 +60,7 @@ export interface BootPipelineInput {
 	kbPack?: (diff: string, deps?: KbPackDeps) => Promise<KbPackResult>;
 	/** Snapshot reader seam; defaults to reading the configured path. */
 	readSnapshot?: (path: string) => string;
-	/** Allowed directory containing snapshotPath; defaults to process.cwd(). */
+	/** Allowed directory containing snapshotPath; defaults to the boot fixtures directory (F-33). */
 	snapshotBaseDir?: string;
 	now?: () => number;
 }
@@ -76,9 +76,11 @@ export interface BootPipelineResult {
 }
 
 class BootStageError extends Error {
-	constructor(stage: string, detail: string) {
+	readonly stages?: BootStageRecord[];
+	constructor(stage: string, detail: string, stages?: BootStageRecord[]) {
 		super(`boot stage ${stage} aborted: ${detail}`);
 		this.name = "BootStageError";
+		if (stages) this.stages = stages;
 	}
 }
 
@@ -109,22 +111,38 @@ function hashJson(v: unknown): string {
 
 /** Collapses/escapes/truncates manifest detail so file content cannot leak into it (F-18). */
 function sanitizeDetail(v: string): string {
-	return v
+	const escaped = v
 		.replace(/[\r\n]+/g, " ")
 		.replace(/&/g, "&amp;")
 		.replace(/</g, "&lt;")
-		.replace(/>/g, "&gt;")
-		.slice(0, 300);
+		.replace(/>/g, "&gt;");
+	if (escaped.length <= 300) return escaped;
+	// F-36: never split an HTML entity at the cut; backtrack past a dangling '&'.
+	let cut = escaped.slice(0, 300);
+	const lastAmp = cut.lastIndexOf("&");
+	if (lastAmp !== -1 && cut.indexOf(";", lastAmp) === -1) cut = cut.slice(0, lastAmp);
+	return cut;
 }
-function stageFailure(
+function stageFailureOrdered(
 	tool: BootToolConfig,
 	stage: string,
 	detail: string,
 	stages: BootStageRecord[],
 	mode: string,
+	orderOf?: (name: string) => number,
 ): void {
 	const safe = sanitizeDetail(detail);
-	if (tool.failure === "abort") throw new BootStageError(stage, safe);
+	if (tool.failure === "abort") {
+		// F-35: sort stages into configured order before the abort throw escapes,
+		// so a caller catching BootStageError never sees code order.
+		if (orderOf) {
+			const [first, ...rest] = stages;
+			stages.length = 0;
+			if (first) stages.push(first);
+			stages.push(...rest.sort((a, b) => orderOf(a.name) - orderOf(b.name)));
+		}
+		throw new BootStageError(stage, safe, [...stages]);
+	}
 	stages.push({ name: stage, mode, status: "degraded", detail: safe });
 }
 
@@ -182,6 +200,22 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 		status: "ok",
 		detail: `configVersion ${sanitizeDetail(config.configVersion)} legOrder ${config.legs[input.leg].order}`,
 	});
+	// F-35: configured tool order is applied to `stages` before any abort throw can escape.
+	const toolOrderOf = (name: string): number =>
+		(config.tools as Record<string, { order: number }>)[name]?.order ?? Number.MAX_SAFE_INTEGER;
+	const sortToolStages = (): void => {
+		const [first, ...rest] = stages;
+		stages.length = 0;
+		if (first) stages.push(first);
+		stages.push(...rest.sort((a, b) => toolOrderOf(a.name) - toolOrderOf(b.name)));
+	};
+	const stageFailure = (
+		tool: BootToolConfig,
+		stage: string,
+		detail: string,
+		stageList: BootStageRecord[],
+		mode: string,
+	): void => stageFailureOrdered(tool, stage, detail, stageList, mode, toolOrderOf);
 	const legConfig = config.legs[input.leg];
 	if (!legConfig.enabled)
 		throw new BootStageError("resolve-config", `leg ${input.leg} is disabled in boot config`);
@@ -203,9 +237,11 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 		substrate: "snapshot-v1",
 		core: "gsd-poteto-prefix-v1",
 	};
+	// F-34: validate every tool's promptVariant unconditionally (enabled or not,
+	// off or not), matching swarm below — a disabled-but-misnamed variant fails closed.
 	for (const [toolName, expected] of Object.entries(TOOL_PROMPT_VARIANTS)) {
 		const t = (config.tools as Record<string, BootToolConfig>)[toolName]!;
-		if (t.enabled && t.transport !== "off" && t.promptVariant !== expected)
+		if (t.promptVariant !== expected)
 			throw new BootStageError(
 				"resolve-config",
 				`tool ${toolName} promptVariant ${sanitizeDetail(t.promptVariant)} is unsupported (expected ${expected}; fail-closed)`,
@@ -256,11 +292,14 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	const variant = Object.values(SWARM_VARIANTS).find(
 		(v) => wantedVariant === v.name || wantedVariant === `${v.name}@${v.version}`,
 	);
-	if (!variant)
+	if (!variant) {
+		sortToolStages();
 		throw new BootStageError(
 			"resolve-config",
 			`swarm promptVariant ${sanitizeDetail(wantedVariant)} does not name a known swarm variant (fail-closed)`,
+			[...stages],
 		);
+	}
 	const swarmLabel = variant.mode;
 	let swarmVariant = "off";
 	if (!swarmTool.enabled || swarmTool.transport === "off") {
@@ -446,13 +485,8 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 		);
 	}
 
-	// F-28: emit tool stages in configured tool order (resolve-config first, spawn last).
-	const toolOrderOf = (name: string): number =>
-		(config.tools as Record<string, { order: number }>)[name]?.order ?? Number.MAX_SAFE_INTEGER;
-	const [firstStage, ...toolStages] = stages;
-	stages.length = 0;
-	if (firstStage) stages.push(firstStage);
-	stages.push(...toolStages.sort((a, b) => toolOrderOf(a.name) - toolOrderOf(b.name)));
+	// F-28/F-35: emit tool stages in configured tool order (resolve-config first, spawn last).
+	sortToolStages();
 	const prompt = sectionEntries
 		.sort((a, b) => a.order - b.order || a.seq - b.seq)
 		.map((e) => e.text)

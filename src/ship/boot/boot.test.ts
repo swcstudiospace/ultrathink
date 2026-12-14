@@ -311,6 +311,46 @@ describe("offline assembly proof: all three legs", () => {
 		(bogusCfg.tools as Record<string, Record<string, unknown>>).swarm!.promptVariant = "bogus-v1";
 		await expect(runBootPipeline({ ...base, config: bogusCfg })).rejects.toThrow(/promptVariant/);
 	});
+	test("F-33/F-34/F-35/F-36/F-38: default snapshot base, disabled-variant fail-closed, abort stage order, entity-safe truncation", async () => {
+		const base = { leg: "muse" as const, repo: "acme/widgets", prNumber: 1, headSha: "x", changedFiles: [] as string[], diff: "", now: NOW, kbPack: kbPackOk as never, spawn: async () => "ok" };
+		// F-33: omitting snapshotBaseDir confines to fixtures, not cwd/checkout.
+		const outsideFixtures = fixtureConfig();
+		(outsideFixtures.tools as Record<string, Record<string, unknown>>).substrate!.snapshotPath = join(FIXTURES, "..", "boot-config.json");
+		expect(() => resolveBootConfig(outsideFixtures)).toThrow(/snapshotPath/);
+		expect(() => resolveBootConfig(outsideFixtures, { snapshotBaseDir: join(FIXTURES, "..") })).not.toThrow();
+		// F-38: intermediate .json segment is not a snapshot file.
+		const intermediate = fixtureConfig();
+		(intermediate.tools as Record<string, Record<string, unknown>>).substrate!.snapshotPath = "snap.json/x.json";
+		expect(() => resolveBootConfig(intermediate, { snapshotBaseDir: FIXTURES })).toThrow(/snapshotPath/);
+		// F-34: bogus promptVariant fails closed even when the tool is disabled/off.
+		for (const tool of ["uplift", "kb", "substrate", "core", "swarm"] as const) {
+			const cfg = fixtureConfig();
+			const t = (cfg.tools as Record<string, Record<string, unknown>>)[tool]!;
+			t.enabled = false;
+			t.transport = "off";
+			t.promptVariant = "bogus-v1";
+			await expect(runBootPipeline({ ...base, config: cfg })).rejects.toThrow(/promptVariant/);
+		}
+		// F-35: an abort throw carries stages already in configured order.
+		const reordered = fixtureConfig();
+		const rt = reordered.tools as Record<string, Record<string, unknown>>;
+		rt.kb!.order = 1;
+		rt.kb!.failure = "abort";
+		rt.uplift!.order = 5;
+		let caught: unknown;
+		try {
+			await runBootPipeline({ ...base, config: reordered, kbPack: kbPackMissing as never });
+		} catch (e) {
+			caught = e;
+		}
+		expect((caught as { stages?: { name: string }[] }).stages?.map((s) => s.name)).toEqual(["resolve-config", "swarm", "uplift"]);
+		// F-36: truncation never splits an escaped entity.
+		const longCause = async () => ({ pack: null as never, truncated: 0 as const, cause: { code: "index_missing" as const, detail: `${"x".repeat(260)}&<${"y".repeat(50)}` } });
+		const res = await runBootPipeline({ ...base, config: fixtureConfig(), kbPack: longCause as never });
+		const detail = res.manifest.stages.find((s) => s.name === "kb")!.detail;
+		expect(detail.length).toBeLessThanOrEqual(300);
+		expect(detail).not.toMatch(/&(?!amp;|lt;|gt;)/);
+	});
 	test("attachBootManifest is additive", () => {
 		const merged = attachBootManifest(
 			{ existing: 1 },
