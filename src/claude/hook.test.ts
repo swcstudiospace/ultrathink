@@ -3781,7 +3781,7 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 			// stops at its first (for clarify, its only) call.
 			const expected: Phase[] =
 				at === "fill"
-					? ["uplift", "graph", ...Array.from({ length: 6 }, () => "fill" as const)]
+					? ["uplift", "graph", ...Array.from({ length: 5 }, () => "fill" as const)]
 					: phases.slice(0, phases.indexOf(at) + 1);
 			expect(run.phases).toEqual(expected);
 			expect(run).toMatchObject({ name: "AbortError", aborted: false, tracked: 0, written: false });

@@ -42,7 +42,6 @@ import {
 	buildShapeBlock,
 	buildTotEvidence,
 	defaultBranchesForKind,
-	derivedTopLevelCalls,
 	TOT_LENSES,
 	type ShapeBlock,
 } from "./shape.ts";
@@ -172,6 +171,13 @@ class BranchPhaseError extends FillRejectedError {
 		this.name = "BranchPhaseError";
 		this.failedBranches = failedBranches;
 		this.cause = cause;
+		// Keep the root provider failure visible: degradeNode records
+		// describeCause(error), and the generic fill-rejected text would
+		// hide why every branch actually failed. A cause carrying its own
+		// message (for example a provider error) becomes the message; a
+		// cause without one keeps the generic rejection text.
+		const rootText = cause instanceof Error ? cause.message : String(cause ?? "");
+		if (rootText) this.message = rootText;
 	}
 }
 
@@ -422,7 +428,6 @@ async function attemptSelection(
 	return verdict;
 }
 
-
 /**
  * The branch phase of one fill attempt: a depth-1 tree of the node's allocated branches in parallel
  * (SHAPE §4), returning every surviving branch in lens order. An abort in any branch wins over every
@@ -461,9 +466,7 @@ async function attemptBranches(
 		.map((result) => result.value)
 		.sort((a, b) => a.branchIndex - b.branchIndex);
 	const failed: FailedBranch[] = settled.flatMap((result, i) =>
-		result.status === "rejected"
-			? [{ branchIndex: i, lens: TOT_LENSES[i]!.name }]
-			: [],
+		result.status === "rejected" ? [{ branchIndex: i, lens: TOT_LENSES[i]!.name }] : [],
 	);
 	if (successes.length === 0) {
 		const first = settled.find(
@@ -481,7 +484,11 @@ function mergeBranches(prior: BranchFill[], next: BranchFill[]): BranchFill[] {
 	return [...byIndex.values()].sort((a, b) => a.branchIndex - b.branchIndex);
 }
 
-function mergeFailed(prior: FailedBranch[], next: FailedBranch[], survivors: BranchFill[]): FailedBranch[] {
+function mergeFailed(
+	prior: FailedBranch[],
+	next: FailedBranch[],
+	survivors: BranchFill[],
+): FailedBranch[] {
 	const alive = new Set(survivors.map((b) => b.branchIndex));
 	const byIndex = new Map<number, FailedBranch>();
 	for (const f of [...prior, ...next]) if (!alive.has(f.branchIndex)) byIndex.set(f.branchIndex, f);
@@ -497,7 +504,14 @@ function treeFillFrom(
 	failedBranches: FailedBranch[] = [],
 ): TreeFill {
 	const selected = successes[selectedBranch]!;
-	return { ...selected.fill, branches: successes, failedBranches, selectedBranch, selectorMode, selectorReason };
+	return {
+		...selected.fill,
+		branches: successes,
+		failedBranches,
+		selectedBranch,
+		selectorMode,
+		selectorReason,
+	};
 }
 
 /**
@@ -562,6 +576,10 @@ async function attemptFill(
  */
 const classifyFill: typeof isTransientFailure = (error, now) => {
 	const root = unwrapRetryError(error);
+	// A BranchPhaseError wraps the lowest-index branch failure; classify by
+	// that cause (a permanent provider error must not become a retried
+	// fill rejection just because every branch failed the same way).
+	if (root instanceof BranchPhaseError) return classifyFill(root.cause, now);
 	if (root instanceof FillRejectedError) return { transient: true, reason: "fill rejected" };
 	if (isAbortError(root)) return { transient: false, reason: "aborted" };
 	if (readReport(root) !== undefined)
@@ -641,21 +659,47 @@ function noteBranchCall(ctx: FillContext): void {
 	ctx.branchCalls++;
 }
 
-const SELECTOR_FALLBACK_PRIORITY = ["evidence", "robust", "complete", "direct", "contrarian", "evidence-2", "robust-2", "complete-2"];
+const SELECTOR_FALLBACK_PRIORITY = [
+	"evidence",
+	"robust",
+	"complete",
+	"direct",
+	"contrarian",
+	"evidence-2",
+	"robust-2",
+	"complete-2",
+];
 
 /** Selector reply stayed unusable after retries (per-node/repair path only): deliver the
  * highest-priority surviving lens instead of discarding successful branch work. The wave
  * path keeps its per-node degradation on missing verdicts (SHAPE §5.2). */
-function applySelectorFallback(ctx: FillContext, node: ThoughtNode, error: SelectorFailedError): void {
+function applySelectorFallback(
+	ctx: FillContext,
+	node: ThoughtNode,
+	error: SelectorFailedError,
+): void {
 	const branches = error.branches;
 	let pick = 0;
 	let best = Number.POSITIVE_INFINITY;
 	for (const [i, branch] of branches.entries()) {
 		const rank = SELECTOR_FALLBACK_PRIORITY.indexOf(branch.lens);
 		const score = rank === -1 ? SELECTOR_FALLBACK_PRIORITY.length + branch.branchIndex : rank;
-		if (score < best) { best = score; pick = i; }
+		if (score < best) {
+			best = score;
+			pick = i;
+		}
 	}
-	applyFill(ctx, node, treeFillFrom(branches, pick, "selector-fallback", "selector reply unusable after retries; highest-priority surviving lens delivered (selector fallback)", error.failedBranches));
+	applyFill(
+		ctx,
+		node,
+		treeFillFrom(
+			branches,
+			pick,
+			"selector-fallback",
+			"selector reply unusable after retries; highest-priority surviving lens delivered (selector fallback)",
+			error.failedBranches,
+		),
+	);
 }
 
 function nodeEventBase(graph: ThoughtGraph, node: ThoughtNode) {
@@ -719,7 +763,8 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 		if (isAbortError(root)) throw root;
 		await ensureLive(opts.signal);
 		// Per-node selector failure after retries: deliver the highest-priority survivor.
-		if (root instanceof SelectorFailedError && root.branches.length > 0) applySelectorFallback(ctx, node, root);
+		if (root instanceof SelectorFailedError && root.branches.length > 0)
+			applySelectorFallback(ctx, node, root);
 		else degradeNode(ctx, node, root);
 	}
 	const steps = nodeStepTitles(node);
@@ -756,7 +801,11 @@ async function fillWave(
 		if (doneNodes.has(node.id)) return;
 		doneNodes.add(node.id);
 		const steps = nodeStepTitles(node);
-		ctx.emit(node.degraded ? { type: "node", phase: "done", ...nodeEventBase(graph, node), fallback: true, steps } : { type: "node", phase: "done", ...nodeEventBase(graph, node), steps });
+		ctx.emit(
+			node.degraded
+				? { type: "node", phase: "done", ...nodeEventBase(graph, node), fallback: true, steps }
+				: { type: "node", phase: "done", ...nodeEventBase(graph, node), steps },
+		);
 	};
 	let cursor = 0;
 	const worker = async (): Promise<void> => {
@@ -772,14 +821,9 @@ async function fillWave(
 				const { value } = await withRetry(
 					async () => {
 						try {
-							const outcome = await attemptBranches(
-								opts,
-								graph,
-								node,
-								() => {
-									noteBranchCall(ctx);
-								},
-							);
+							const outcome = await attemptBranches(opts, graph, node, () => {
+								noteBranchCall(ctx);
+							});
 							prior = mergeBranches(prior, outcome.branches);
 							priorFailed = mergeFailed(priorFailed, outcome.failed, prior);
 							return { branches: prior, failed: priorFailed };
@@ -858,7 +902,11 @@ async function fillWave(
 				{ classify: classifyFill, signal: opts.signal, sleep: opts.sleep, random: opts.random },
 			);
 			await ensureLive(opts.signal);
-			applyFill(ctx, node, treeFillFrom(branches, verdict.selected, "per-node", verdict.reason, failedBranches));
+			applyFill(
+				ctx,
+				node,
+				treeFillFrom(branches, verdict.selected, "per-node", verdict.reason, failedBranches),
+			);
 		} catch (error) {
 			const root = unwrapRetryError(error);
 			if (isAbortError(root)) throw root; // F-16: no synthetic done on abort

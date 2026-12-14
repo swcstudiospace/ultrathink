@@ -5,7 +5,6 @@ import { runThink } from "./pipeline.ts";
 import {
 	GRAPH_SYSTEM_PROMPT,
 	TOT_BRANCH_SYSTEM_PROMPT,
-	TOT_SELECTOR_SYSTEM_PROMPT,
 } from "./prompts.ts";
 import {
 	allocateBranches,

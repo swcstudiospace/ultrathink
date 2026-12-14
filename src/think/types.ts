@@ -21,7 +21,7 @@ export const MIN_BRANCHES = 5;
 export const MAX_BRANCHES = 8;
 
 /** Candidate branches generated per node before selection: the floor; the per-node count is allocated by kind (SHAPE §4). */
-export const TOT_BRANCHES = MIN_BRANCHES;
+export const TOT_BRANCHES: number = MIN_BRANCHES;
 
 /** How a node's selected branch was produced (SHAPE §5.4). */
 export type SelectorMode =

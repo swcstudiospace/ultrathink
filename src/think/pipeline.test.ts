@@ -1189,9 +1189,10 @@ describe("runThink per-node ToT", () => {
 		expect(selectorPayloads).toHaveLength(4);
 		for (const payload of selectorPayloads) {
 			const owner = nodeId(payload);
-			expect(payload).toContain(`done ${owner} `);
+			const candidates = payload.slice(payload.indexOf("<candidates>"));
+			expect(candidates).toContain(`done ${owner} `);
 			for (const sibling of ["n1", "n2", "n3", "n4"]) {
-				if (sibling !== owner) expect(payload).not.toContain(`done ${sibling} `);
+				if (sibling !== owner) expect(candidates).not.toContain(`done ${sibling} `);
 			}
 		}
 		for (const node of result.graph.nodes) {
@@ -1218,7 +1219,8 @@ describe("runThink per-node ToT", () => {
 				if (system === TOT_SELECTOR_SYSTEM_PROMPT) {
 					// n2: unusable reply; n3: provider failure on every selector attempt.
 					if (nodeId(user) === "n2") return "the second one, probably";
-					if (nodeId(user) === "n3") throw Object.assign(new Error("selector provider down"), { status: 503 });
+					if (nodeId(user) === "n3")
+						throw Object.assign(new Error("selector provider down"), { status: 503 });
 					return SELECTOR_REPLY;
 				}
 				return fillXml(`done ${nodeId(user)} ${lensOf(user)}`);

@@ -356,7 +356,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		...(nodes.length > 0
 			? {
 					// F-42: prefer the recorded (measured) line; derive from allocatedBranches otherwise.
-					promptAccounting: record.promptAccounting ?? promptAccounting(nodes),
+					promptAccounting: record.promptAccounting ?? promptAccounting(graph?.nodes ?? []),
 				}
 			: {}),
 		...(projectDispatchGate(record)

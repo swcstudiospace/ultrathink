@@ -68,11 +68,15 @@ export function promptAccounting(
 	nodeCountOrNodes: number | readonly ThoughtNode[],
 	totals?: { branches: number; selections: number },
 ): string {
-	const nodeCount = Array.isArray(nodeCountOrNodes) ? nodeCountOrNodes.length : nodeCountOrNodes;
+	const nodeCount: number =
+		typeof nodeCountOrNodes === "number" ? nodeCountOrNodes : nodeCountOrNodes.length;
 	if (totals) {
 		return `1 graph + ${nodeCount} node trees (${totals.branches} branches + ${totals.selections} selections) + 2 uplifts = ${totals.branches + totals.selections + 3}`;
 	}
-	if (Array.isArray(nodeCountOrNodes) && nodeCountOrNodes.some((n) => n.allocatedBranches !== undefined)) {
+	if (
+		Array.isArray(nodeCountOrNodes) &&
+		nodeCountOrNodes.some((n) => n.allocatedBranches !== undefined)
+	) {
 		const branches = nodeCountOrNodes.reduce(
 			(sum, n) => sum + (n.allocatedBranches ?? defaultBranchesForKind(n.kind)),
 			0,
@@ -83,7 +87,9 @@ export function promptAccounting(
 		const depthOf = (n: ThoughtNode, seen = new Set<string>()): number => {
 			if (seen.has(n.id)) return 0;
 			seen.add(n.id);
-			const preds = n.dependsOn.map((id) => byId.get(id)).filter((p): p is ThoughtNode => Boolean(p));
+			const preds = n.dependsOn
+				.map((id) => byId.get(id))
+				.filter((p): p is ThoughtNode => Boolean(p));
 			return preds.length === 0 ? 0 : 1 + Math.max(...preds.map((p) => depthOf(p, new Set(seen))));
 		};
 		const waveLevels = new Set<string>();
@@ -94,7 +100,7 @@ export function promptAccounting(
 			if (mode === "per-node") selections++;
 			else if (mode === "wave-bundled") waveLevels.add(`${depthOf(n)}`);
 		}
-		selections += waveLevels.size;
+		selections += waveLevels.size + 1;
 		return `1 graph + ${nodeCount} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
 	}
 	return `1 graph + ${nodeCount} node trees (${TOT_BRANCHES} branches + 1 selection each) + 2 uplifts = ${nodeCount * (TOT_BRANCHES + 1) + 3}`;
