@@ -206,23 +206,23 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 			// exist by design (e.g. macOS/Windows). Re-resolving the pathname
 			// after open must still land on the resolved contained path, and
 			// that path's dev/ino must match the fd.
-		{
-			let portableOk = false;
-			try {
-				const pathStat = statSync(resolved);
-				portableOk =
-					realpathSync(resolved) === resolved &&
-					pathStat.dev === stat.dev &&
-					pathStat.ino === stat.ino;
-			} catch {
-				portableOk = false;
+			{
+				let portableOk = false;
+				try {
+					const pathStat = statSync(resolved);
+					portableOk =
+						realpathSync(resolved) === resolved &&
+						pathStat.dev === stat.dev &&
+						pathStat.ino === stat.ino;
+				} catch {
+					portableOk = false;
+				}
+				if (!portableOk)
+					throw new BootConfigError(
+						"tools.substrate.snapshotPath",
+						"must resolve inside the allowed snapshot directory",
+					);
 			}
-			if (!portableOk)
-				throw new BootConfigError(
-					"tools.substrate.snapshotPath",
-					"must resolve inside the allowed snapshot directory",
-				);
-		}
 		}
 		// F-22: bounded read - at most MAX+1 bytes, so growth after the
 		// fstat above cannot force an unbounded allocation before rejection.
