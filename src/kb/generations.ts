@@ -2593,13 +2593,13 @@ export async function applyGeneration(
 			opts.forceFullBuild === true
 				? (opts.escalationReason ?? "forced full build")
 				: filesBefore === 0
-						? changedSet.length === 0
-							? null
-							: "current generation has no indexed files"
-						: effectiveChangedCount > oversizeFraction * filesBefore ||
-								touchedIndexed.size > oversizeFraction * filesBefore
-							? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
-							: null;
+					? changedSet.length === 0
+						? null
+						: "current generation has no indexed files"
+					: effectiveChangedCount > oversizeFraction * filesBefore ||
+							touchedIndexed.size > oversizeFraction * filesBefore
+						? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
+						: null;
 		if (escalate !== null) {
 			// F-105: escalation must not silently chain a new generation from a
 			// tampered parent. Only a forced full build (reconciliation) or an

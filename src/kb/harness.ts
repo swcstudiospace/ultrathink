@@ -163,45 +163,49 @@ const REQUIRED_META_KEYS = [
 
 /** Layer 1: schema shape and provenance sanity for one index DB. */
 export function inspectStructure(dbPath: string, alreadySnapshot = false): StructuralReport {
-	return withReadonlyDb(dbPath, (db) => {
-		const problems: string[] = [];
-		const tables = db
-			.query<{ name: string }, []>(
-				"SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
-			)
-			.all()
-			.map((row) => row.name);
-		for (const table of REQUIRED_TABLES)
-			if (!tables.includes(table)) problems.push(`missing table ${table}`);
-		const versionRow = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
-		const userVersion = versionRow?.user_version ?? -1;
-		if (userVersion < 1) problems.push(`user_version is ${userVersion}, expected >= 1`);
-		const meta = tables.includes("meta") ? readMeta(db) : new Map<string, string>();
-		// kb.* provenance is always required: a legacy DB missing it must not
-		// pass structural checks or certify equivalence.
-		const requiredKeys = REQUIRED_META_KEYS;
-		for (const key of requiredKeys) {
-			const value = meta.get(key);
-			// kb.base_sha may legitimately be empty (generation 0 of a non-git tree).
-			if (value === undefined || (value === "" && key !== "kb.base_sha"))
-				problems.push(`meta key ${key} missing or empty`);
-		}
-		const builderVersion = meta.get("kb.builder_version") ?? null;
-		const headSha = meta.get("kb.head_sha") ?? null;
-		if (headSha !== null && headSha !== "" && !/^[0-9a-f]{40}$/.test(headSha))
-			problems.push(`meta kb.head_sha is not a commit sha: ${headSha}`);
-		return {
-			ok: problems.length === 0,
-			tables,
-			userVersion,
-			builderVersion,
-			model: meta.get("model") ?? null,
-			headSha,
-			generation: meta.get("kb.generation") ?? null,
-			baseSha: meta.get("kb.base_sha") ?? null,
-			problems,
-		};
-	}, alreadySnapshot);
+	return withReadonlyDb(
+		dbPath,
+		(db) => {
+			const problems: string[] = [];
+			const tables = db
+				.query<{ name: string }, []>(
+					"SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+				)
+				.all()
+				.map((row) => row.name);
+			for (const table of REQUIRED_TABLES)
+				if (!tables.includes(table)) problems.push(`missing table ${table}`);
+			const versionRow = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
+			const userVersion = versionRow?.user_version ?? -1;
+			if (userVersion < 1) problems.push(`user_version is ${userVersion}, expected >= 1`);
+			const meta = tables.includes("meta") ? readMeta(db) : new Map<string, string>();
+			// kb.* provenance is always required: a legacy DB missing it must not
+			// pass structural checks or certify equivalence.
+			const requiredKeys = REQUIRED_META_KEYS;
+			for (const key of requiredKeys) {
+				const value = meta.get(key);
+				// kb.base_sha may legitimately be empty (generation 0 of a non-git tree).
+				if (value === undefined || (value === "" && key !== "kb.base_sha"))
+					problems.push(`meta key ${key} missing or empty`);
+			}
+			const builderVersion = meta.get("kb.builder_version") ?? null;
+			const headSha = meta.get("kb.head_sha") ?? null;
+			if (headSha !== null && headSha !== "" && !/^[0-9a-f]{40}$/.test(headSha))
+				problems.push(`meta kb.head_sha is not a commit sha: ${headSha}`);
+			return {
+				ok: problems.length === 0,
+				tables,
+				userVersion,
+				builderVersion,
+				model: meta.get("model") ?? null,
+				headSha,
+				generation: meta.get("kb.generation") ?? null,
+				baseSha: meta.get("kb.base_sha") ?? null,
+				problems,
+			};
+		},
+		alreadySnapshot,
+	);
 }
 
 /** Layer 2 result for one DB. */
@@ -217,39 +221,43 @@ export interface AccountingReport {
 
 /** Layer 2: the per-file inventory must reconcile with the chunk rows it indexes. */
 export function inspectAccounting(dbPath: string, alreadySnapshot = false): AccountingReport {
-	return withReadonlyDb(dbPath, (db) => {
-		const problems: string[] = [];
-		const one = (sql: string): number => db.query<{ n: number }, []>(sql).get()?.n ?? -1;
-		const files = one("SELECT COUNT(*) AS n FROM kb_files");
-		const distinctChunkPaths = one("SELECT COUNT(DISTINCT path) AS n FROM chunks");
-		const chunks = one("SELECT COUNT(*) AS n FROM chunks");
-		const sumChunkCount = one("SELECT COALESCE(SUM(chunk_count), 0) AS n FROM kb_files");
-		const lexicalRows = one("SELECT COUNT(*) AS n FROM lexical");
-		const zeroChunkFiles = one(
-			"SELECT COUNT(*) AS n FROM kb_files WHERE COALESCE(chunk_count, 0) = 0",
-		);
-		if (files !== distinctChunkPaths + zeroChunkFiles)
-			problems.push(
-				`kb_files rows ${files} != distinct chunk paths ${distinctChunkPaths} + zero-chunk kb_files rows ${zeroChunkFiles}`,
+	return withReadonlyDb(
+		dbPath,
+		(db) => {
+			const problems: string[] = [];
+			const one = (sql: string): number => db.query<{ n: number }, []>(sql).get()?.n ?? -1;
+			const files = one("SELECT COUNT(*) AS n FROM kb_files");
+			const distinctChunkPaths = one("SELECT COUNT(DISTINCT path) AS n FROM chunks");
+			const chunks = one("SELECT COUNT(*) AS n FROM chunks");
+			const sumChunkCount = one("SELECT COALESCE(SUM(chunk_count), 0) AS n FROM kb_files");
+			const lexicalRows = one("SELECT COUNT(*) AS n FROM lexical");
+			const zeroChunkFiles = one(
+				"SELECT COUNT(*) AS n FROM kb_files WHERE COALESCE(chunk_count, 0) = 0",
 			);
-		if (sumChunkCount !== chunks)
-			problems.push(`sum(kb_files.chunk_count) ${sumChunkCount} != chunk rows ${chunks}`);
-		if (lexicalRows !== chunks)
-			problems.push(`lexical rows ${lexicalRows} != chunk rows ${chunks}`);
-		const orphan = one(
-			"SELECT COUNT(*) AS n FROM chunks c LEFT JOIN kb_files f ON f.path = c.path WHERE f.path IS NULL",
-		);
-		if (orphan !== 0) problems.push(`${orphan} chunk rows have no kb_files row`);
-		return {
-			ok: problems.length === 0,
-			files,
-			distinctChunkPaths,
-			chunks,
-			sumChunkCount,
-			lexicalRows,
-			problems,
-		};
-	}, alreadySnapshot);
+			if (files !== distinctChunkPaths + zeroChunkFiles)
+				problems.push(
+					`kb_files rows ${files} != distinct chunk paths ${distinctChunkPaths} + zero-chunk kb_files rows ${zeroChunkFiles}`,
+				);
+			if (sumChunkCount !== chunks)
+				problems.push(`sum(kb_files.chunk_count) ${sumChunkCount} != chunk rows ${chunks}`);
+			if (lexicalRows !== chunks)
+				problems.push(`lexical rows ${lexicalRows} != chunk rows ${chunks}`);
+			const orphan = one(
+				"SELECT COUNT(*) AS n FROM chunks c LEFT JOIN kb_files f ON f.path = c.path WHERE f.path IS NULL",
+			);
+			if (orphan !== 0) problems.push(`${orphan} chunk rows have no kb_files row`);
+			return {
+				ok: problems.length === 0,
+				files,
+				distinctChunkPaths,
+				chunks,
+				sumChunkCount,
+				lexicalRows,
+				problems,
+			};
+		},
+		alreadySnapshot,
+	);
 }
 
 /** One file whose chunk record set differs between the two DBs, itemised per chunk record. */
@@ -358,7 +366,9 @@ function dumpFromRecords(
 
 /** Canonicalised dump: sorted per-file records stamped with the builder version; hashed for filing. */
 export function canonicalDump(dbPath: string): { dump: string; hash: string } {
-	return withReadonlyDb(dbPath, (db) => dumpFromRecords(readMetaSafe(db), perFileRecords(db).byPath));
+	return withReadonlyDb(dbPath, (db) =>
+		dumpFromRecords(readMetaSafe(db), perFileRecords(db).byPath),
+	);
 }
 
 /** Layer 4: exact per-file record-set comparison between two DBs of the same head. */
@@ -367,55 +377,61 @@ export function compareExact(
 	dbPathB: string,
 	alreadySnapshot = false,
 ): ExactReport {
-	return withReadonlyDb(dbPathA, (dbA) =>
-		withReadonlyDb(dbPathB, (dbB) => {
-			const aRec = perFileRecords(dbA);
-			const bRec = perFileRecords(dbB);
-			const a = aRec.byPath;
-			const b = bRec.byPath;
-			const dumpHashA = dumpFromRecords(readMetaSafe(dbA), a).hash;
-			const dumpHashB = dumpFromRecords(readMetaSafe(dbB), b).hash;
-			const filesOnlyInA = [...a.keys()].filter((path) => !b.has(path)).sort();
-			const filesOnlyInB = [...b.keys()].filter((path) => !a.has(path)).sort();
-			const differingFiles: FileDelta[] = [];
-			for (const [path, recordsA] of a) {
-				const recordsB = b.get(path);
-				if (recordsB === undefined) continue;
-				// Multiset diff: surplus duplicates are differences too (Set
-				// semantics would mask a record present with wrong multiplicity).
-				const surplus = (source: string[], other: string[]): string[] => {
-					const counts = new Map<string, number>();
-					for (const record of other) counts.set(record, (counts.get(record) ?? 0) + 1);
-					const extra: string[] = [];
-					for (const record of source) {
-						const available = counts.get(record) ?? 0;
-						if (available > 0) counts.set(record, available - 1);
-						else extra.push(record);
+	return withReadonlyDb(
+		dbPathA,
+		(dbA) =>
+			withReadonlyDb(
+				dbPathB,
+				(dbB) => {
+					const aRec = perFileRecords(dbA);
+					const bRec = perFileRecords(dbB);
+					const a = aRec.byPath;
+					const b = bRec.byPath;
+					const dumpHashA = dumpFromRecords(readMetaSafe(dbA), a).hash;
+					const dumpHashB = dumpFromRecords(readMetaSafe(dbB), b).hash;
+					const filesOnlyInA = [...a.keys()].filter((path) => !b.has(path)).sort();
+					const filesOnlyInB = [...b.keys()].filter((path) => !a.has(path)).sort();
+					const differingFiles: FileDelta[] = [];
+					for (const [path, recordsA] of a) {
+						const recordsB = b.get(path);
+						if (recordsB === undefined) continue;
+						// Multiset diff: surplus duplicates are differences too (Set
+						// semantics would mask a record present with wrong multiplicity).
+						const surplus = (source: string[], other: string[]): string[] => {
+							const counts = new Map<string, number>();
+							for (const record of other) counts.set(record, (counts.get(record) ?? 0) + 1);
+							const extra: string[] = [];
+							for (const record of source) {
+								const available = counts.get(record) ?? 0;
+								if (available > 0) counts.set(record, available - 1);
+								else extra.push(record);
+							}
+							return extra;
+						};
+						const onlyInA = surplus(recordsA, recordsB);
+						const onlyInB = surplus(recordsB, recordsA);
+						if (onlyInA.length > 0 || onlyInB.length > 0)
+							differingFiles.push({ path, onlyInA, onlyInB });
 					}
-					return extra;
-				};
-				const onlyInA = surplus(recordsA, recordsB);
-				const onlyInB = surplus(recordsB, recordsA);
-				if (onlyInA.length > 0 || onlyInB.length > 0)
-					differingFiles.push({ path, onlyInA, onlyInB });
-			}
-			differingFiles.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
-			return {
-				// F-123: a side that read zero rows due to a caught error never certifies ok.
-				ok:
-					!aRec.hadError &&
-					!bRec.hadError &&
-					filesOnlyInA.length === 0 &&
-					filesOnlyInB.length === 0 &&
-					differingFiles.length === 0,
-				filesCompared: new Set([...a.keys(), ...b.keys()]).size,
-				filesOnlyInA,
-				filesOnlyInB,
-				differingFiles,
-				dumpHashA,
-				dumpHashB,
-			};
-		}, alreadySnapshot),
+					differingFiles.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
+					return {
+						// F-123: a side that read zero rows due to a caught error never certifies ok.
+						ok:
+							!aRec.hadError &&
+							!bRec.hadError &&
+							filesOnlyInA.length === 0 &&
+							filesOnlyInB.length === 0 &&
+							differingFiles.length === 0,
+						filesCompared: new Set([...a.keys(), ...b.keys()]).size,
+						filesOnlyInA,
+						filesOnlyInB,
+						differingFiles,
+						dumpHashA,
+						dumpHashB,
+					};
+				},
+				alreadySnapshot,
+			),
 		alreadySnapshot,
 	);
 }
@@ -443,7 +459,8 @@ async function runProbes(
 	embed: Pick<EmbedClient, "embedBatch">,
 	probes: KbProbe[],
 ): Promise<ProbeComparison[]> {
-	if (probes.length === 0) throw new Error("probe set is empty: refusing to certify equivalence with no semantic layer");
+	if (probes.length === 0)
+		throw new Error("probe set is empty: refusing to certify equivalence with no semantic layer");
 	const out: ProbeComparison[] = [];
 	// Snapshot via O_NOFOLLOW fds so a swap after assertSafeSqliteDbFile
 	// cannot redirect queryUnifiedIndex's path-based SQLite opens (F-108).
@@ -737,175 +754,172 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 		throw error;
 	}
 	try {
-	const structuralA = inspectStructure(snapA, true);
-	const structuralB = inspectStructure(snapB, true);
-	// F-119: a regular SQLite DB missing chunks/kb_files/lexical/meta tables
-	// must yield a MISMATCH report, not an escaped exception from the
-	// accounting/exact/probe layers. Unsafe-file refusals still throw.
-	const isUnsafeOpenError = (error: unknown): boolean =>
-		error instanceof Error && /refusing to open|sidecar|non-regular/i.test(error.message);
-	const failedAccounting = (structural: StructuralReport, error?: unknown): AccountingReport => ({
-		ok: false,
-		files: 0,
-		distinctChunkPaths: 0,
-		chunks: 0,
-		sumChunkCount: 0,
-		lexicalRows: 0,
-		problems: [
-			...structural.problems,
-			...(error !== undefined
-				? [`accounting unreadable: ${error instanceof Error ? error.message : String(error)}`]
-				: []),
-		],
-	});
-	const safeAccounting = (path: string, structural: StructuralReport): AccountingReport => {
-		if (REQUIRED_TABLES.some((t) => !structural.tables.includes(t)))
-			return failedAccounting(structural);
-		try {
-			return inspectAccounting(path, true);
-		} catch (error) {
-			if (isUnsafeOpenError(error)) throw error;
-			return failedAccounting(structural, error);
-		}
-	};
-	const accountingA = safeAccounting(snapA, structuralA);
-	const accountingB = safeAccounting(snapB, structuralB);
-	const missingCore =
-		REQUIRED_TABLES.some((t) => !structuralA.tables.includes(t)) ||
-		REQUIRED_TABLES.some((t) => !structuralB.tables.includes(t));
-	// F-121: an explicit empty probe array certifies nothing.
-	let probesFailed = missingCore || (opts.probes !== undefined && opts.probes.length === 0);
-	const failedExact = (): ExactReport => ({
-		ok: false,
-		filesCompared: 0,
-		filesOnlyInA: [],
-		filesOnlyInB: [],
-		differingFiles: [],
-		dumpHashA: "",
-		dumpHashB: "",
-	});
-	let exact: ExactReport;
-	if (missingCore) {
-		exact = failedExact();
-	} else {
-		try {
-			exact = compareExact(snapA, snapB, true);
-		} catch (error) {
-			if (isUnsafeOpenError(error)) throw error;
-			probesFailed = true;
-			exact = failedExact();
-		}
-	}
-	let probes: ProbeComparison[] = [];
-	if (!missingCore) {
-		try {
-			probes = await runProbes(
-				snapA,
-				snapB,
-				opts.embed,
-				opts.probes ?? loadProbeSet().probes,
-			);
-		} catch (error) {
-			if (isUnsafeOpenError(error)) throw error;
-			probesFailed = true;
-			probes = [];
-		}
-	}
-	const chain = opts.chainDir !== undefined ? checkPointerChain(opts.chainDir) : null;
-	// F-70: with a chainDir, dbA must be the current pointer entry's bundle
-	// (canonical path, recorded sha256, pointer headSha) - not any pair of
-	// DBs that happen to agree with each other.
-	let chainBindingOk = true;
-	if (opts.chainDir !== undefined) {
-		let pointer: GenerationPointer | null;
-		try {
-			pointer = readGenerationPointer(opts.chainDir);
-		} catch {
-			pointer = null;
-		}
-		const entry = pointer?.generations.find((e) => e.generation === pointer.currentGeneration);
-		const expected =
-			pointer !== null && entry !== undefined ? generationBundlePath(opts.chainDir, entry) : null;
-		let shaOk = false;
-		if (entry !== undefined) {
+		const structuralA = inspectStructure(snapA, true);
+		const structuralB = inspectStructure(snapB, true);
+		// F-119: a regular SQLite DB missing chunks/kb_files/lexical/meta tables
+		// must yield a MISMATCH report, not an escaped exception from the
+		// accounting/exact/probe layers. Unsafe-file refusals still throw.
+		const isUnsafeOpenError = (error: unknown): boolean =>
+			error instanceof Error && /refusing to open|sidecar|non-regular/i.test(error.message);
+		const failedAccounting = (structural: StructuralReport, error?: unknown): AccountingReport => ({
+			ok: false,
+			files: 0,
+			distinctChunkPaths: 0,
+			chunks: 0,
+			sumChunkCount: 0,
+			lexicalRows: 0,
+			problems: [
+				...structural.problems,
+				...(error !== undefined
+					? [`accounting unreadable: ${error instanceof Error ? error.message : String(error)}`]
+					: []),
+			],
+		});
+		const safeAccounting = (path: string, structural: StructuralReport): AccountingReport => {
+			if (REQUIRED_TABLES.some((t) => !structural.tables.includes(t)))
+				return failedAccounting(structural);
 			try {
-				shaOk = sha256SafeRegularFile(opts.dbA) === entry.sha256;
-			} catch {
-				shaOk = false;
+				return inspectAccounting(path, true);
+			} catch (error) {
+				if (isUnsafeOpenError(error)) throw error;
+				return failedAccounting(structural, error);
+			}
+		};
+		const accountingA = safeAccounting(snapA, structuralA);
+		const accountingB = safeAccounting(snapB, structuralB);
+		const missingCore =
+			REQUIRED_TABLES.some((t) => !structuralA.tables.includes(t)) ||
+			REQUIRED_TABLES.some((t) => !structuralB.tables.includes(t));
+		// F-121: an explicit empty probe array certifies nothing.
+		let probesFailed = missingCore || (opts.probes !== undefined && opts.probes.length === 0);
+		const failedExact = (): ExactReport => ({
+			ok: false,
+			filesCompared: 0,
+			filesOnlyInA: [],
+			filesOnlyInB: [],
+			differingFiles: [],
+			dumpHashA: "",
+			dumpHashB: "",
+		});
+		let exact: ExactReport;
+		if (missingCore) {
+			exact = failedExact();
+		} else {
+			try {
+				exact = compareExact(snapA, snapB, true);
+			} catch (error) {
+				if (isUnsafeOpenError(error)) throw error;
+				probesFailed = true;
+				exact = failedExact();
 			}
 		}
-		chainBindingOk =
-			pointer !== null &&
-			entry !== undefined &&
-			isLiveGenerationEntry(entry) &&
-			expected !== null &&
-			resolve(opts.dbA) === resolve(expected) &&
-			structuralA.headSha === pointer.headSha &&
-			structuralA.generation === String(entry.generation) &&
-			// F-113: --against must not be any recorded generation bundle
-			// (a copy/path reuse of a chain bundle is not a full build).
-			(shaB === null || !pointer.generations.some((e) => e.sha256 === shaB)) &&
-			shaOk;
-	}
-	const versionChange = structuralA.builderVersion !== structuralB.builderVersion;
-	const meanProbeOverlap =
-		probes.length === 0 ? 1 : probes.reduce((sum, probe) => sum + probe.overlap, 0) / probes.length;
-	const minProbeOverlap =
-		probes.length === 0 ? 1 : Math.min(...probes.map((probe) => probe.overlap));
-	// F-113: dbB must carry genuine full-build provenance (generation 0,
-	// base == head as stamped by buildUnifiedIndex), not an incremental
-	// bundle stamped with its generation/base.
-	const fullBuildB =
-		structuralB.generation === "0" &&
-		structuralB.baseSha !== null &&
-		structuralB.baseSha === structuralB.headSha;
-	const hardOk =
-		!byteIdentical &&
-		!probesFailed &&
-		fullBuildB &&
-		structuralA.ok &&
-		structuralB.ok &&
-		structuralA.model === structuralB.model &&
-		accountingA.ok &&
-		accountingB.ok &&
-		exact.ok &&
-		// Provenance is part of equivalence: identical records stamped with
-		// different headSha/builder provenance (dump hashes differ) must not
-		// certify EQUIVALENT.
-		exact.dumpHashA === exact.dumpHashB &&
-		structuralA.headSha === structuralB.headSha &&
-		// Probes share one embedded vector per probe, so identical DBs must
-		// rank identically; a degraded overlap must never certify EQUIVALENT.
-		probes.every((probe) => probe.overlap === 1 && probe.top1Equal) &&
-		(chain === null || chain.ok) &&
-		chainBindingOk;
-	// F-102: hardOk includes dump-hash equality (builder-version stamped), so
-	// it is false whenever versions differ. VERSION_CHANGE is only honest
-	// when every non-version hard layer passes; otherwise MISMATCH.
-	const hardCoreOk =
-		!byteIdentical &&
-		!probesFailed &&
-		fullBuildB &&
-		structuralA.ok &&
-		structuralB.ok &&
-		structuralA.model === structuralB.model &&
-		accountingA.ok &&
-		accountingB.ok &&
-		exact.ok &&
-		structuralA.headSha === structuralB.headSha &&
-		probes.every((probe) => probe.overlap === 1 && probe.top1Equal) &&
-		(chain === null || chain.ok) &&
-		chainBindingOk;
-	return {
-		verdict: hardOk ? "EQUIVALENT" : versionChange && hardCoreOk ? "VERSION_CHANGE" : "MISMATCH",
-		structural: { a: structuralA, b: structuralB, ok: structuralA.ok && structuralB.ok },
-		accounting: { a: accountingA, b: accountingB, ok: accountingA.ok && accountingB.ok },
-		exact,
-		probes,
-		meanProbeOverlap,
-		minProbeOverlap,
-		chain,
-	};
+		let probes: ProbeComparison[] = [];
+		if (!missingCore) {
+			try {
+				probes = await runProbes(snapA, snapB, opts.embed, opts.probes ?? loadProbeSet().probes);
+			} catch (error) {
+				if (isUnsafeOpenError(error)) throw error;
+				probesFailed = true;
+				probes = [];
+			}
+		}
+		const chain = opts.chainDir !== undefined ? checkPointerChain(opts.chainDir) : null;
+		// F-70: with a chainDir, dbA must be the current pointer entry's bundle
+		// (canonical path, recorded sha256, pointer headSha) - not any pair of
+		// DBs that happen to agree with each other.
+		let chainBindingOk = true;
+		if (opts.chainDir !== undefined) {
+			let pointer: GenerationPointer | null;
+			try {
+				pointer = readGenerationPointer(opts.chainDir);
+			} catch {
+				pointer = null;
+			}
+			const entry = pointer?.generations.find((e) => e.generation === pointer.currentGeneration);
+			const expected =
+				pointer !== null && entry !== undefined ? generationBundlePath(opts.chainDir, entry) : null;
+			let shaOk = false;
+			if (entry !== undefined) {
+				try {
+					shaOk = sha256SafeRegularFile(opts.dbA) === entry.sha256;
+				} catch {
+					shaOk = false;
+				}
+			}
+			chainBindingOk =
+				pointer !== null &&
+				entry !== undefined &&
+				isLiveGenerationEntry(entry) &&
+				expected !== null &&
+				resolve(opts.dbA) === resolve(expected) &&
+				structuralA.headSha === pointer.headSha &&
+				structuralA.generation === String(entry.generation) &&
+				// F-113: --against must not be any recorded generation bundle
+				// (a copy/path reuse of a chain bundle is not a full build).
+				(shaB === null || !pointer.generations.some((e) => e.sha256 === shaB)) &&
+				shaOk;
+		}
+		const versionChange = structuralA.builderVersion !== structuralB.builderVersion;
+		const meanProbeOverlap =
+			probes.length === 0
+				? 1
+				: probes.reduce((sum, probe) => sum + probe.overlap, 0) / probes.length;
+		const minProbeOverlap =
+			probes.length === 0 ? 1 : Math.min(...probes.map((probe) => probe.overlap));
+		// F-113: dbB must carry genuine full-build provenance (generation 0,
+		// base == head as stamped by buildUnifiedIndex), not an incremental
+		// bundle stamped with its generation/base.
+		const fullBuildB =
+			structuralB.generation === "0" &&
+			structuralB.baseSha !== null &&
+			structuralB.baseSha === structuralB.headSha;
+		const hardOk =
+			!byteIdentical &&
+			!probesFailed &&
+			fullBuildB &&
+			structuralA.ok &&
+			structuralB.ok &&
+			structuralA.model === structuralB.model &&
+			accountingA.ok &&
+			accountingB.ok &&
+			exact.ok &&
+			// Provenance is part of equivalence: identical records stamped with
+			// different headSha/builder provenance (dump hashes differ) must not
+			// certify EQUIVALENT.
+			exact.dumpHashA === exact.dumpHashB &&
+			structuralA.headSha === structuralB.headSha &&
+			// Probes share one embedded vector per probe, so identical DBs must
+			// rank identically; a degraded overlap must never certify EQUIVALENT.
+			probes.every((probe) => probe.overlap === 1 && probe.top1Equal) &&
+			(chain === null || chain.ok) &&
+			chainBindingOk;
+		// F-102: hardOk includes dump-hash equality (builder-version stamped), so
+		// it is false whenever versions differ. VERSION_CHANGE is only honest
+		// when every non-version hard layer passes; otherwise MISMATCH.
+		const hardCoreOk =
+			!byteIdentical &&
+			!probesFailed &&
+			fullBuildB &&
+			structuralA.ok &&
+			structuralB.ok &&
+			structuralA.model === structuralB.model &&
+			accountingA.ok &&
+			accountingB.ok &&
+			exact.ok &&
+			structuralA.headSha === structuralB.headSha &&
+			probes.every((probe) => probe.overlap === 1 && probe.top1Equal) &&
+			(chain === null || chain.ok) &&
+			chainBindingOk;
+		return {
+			verdict: hardOk ? "EQUIVALENT" : versionChange && hardCoreOk ? "VERSION_CHANGE" : "MISMATCH",
+			structural: { a: structuralA, b: structuralB, ok: structuralA.ok && structuralB.ok },
+			accounting: { a: accountingA, b: accountingB, ok: accountingA.ok && accountingB.ok },
+			exact,
+			probes,
+			meanProbeOverlap,
+			minProbeOverlap,
+			chain,
+		};
 	} finally {
 		removeSafeSnapshot(snapA);
 		removeSafeSnapshot(snapB);
