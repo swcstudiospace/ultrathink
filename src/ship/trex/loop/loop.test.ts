@@ -831,7 +831,9 @@ describe("trex full loop fixtures", () => {
 			expect(readFileSync(join(dir, "big.bin")).equals(big)).toBe(true);
 			// F-34: oversized tampered file is restored from spool, not deleted.
 			expect(existsSync(join(dir, "huge.bin"))).toBe(true);
-			expect(readFileSync(join(dir, "huge.bin")).equals(Buffer.alloc(16 * 1024 * 1024 + 1, "c"))).toBe(true);
+			expect(
+				readFileSync(join(dir, "huge.bin")).equals(Buffer.alloc(16 * 1024 * 1024 + 1, "c")),
+			).toBe(true);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			rmSync(outside, { recursive: true, force: true });

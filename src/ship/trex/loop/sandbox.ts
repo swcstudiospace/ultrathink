@@ -301,9 +301,9 @@ export function buildTrexSandboxArgs(
 				: []),
 		]),
 	];
-	const bunAncestorDirs = [
-		...new Set(interpreterFiles.flatMap((f) => ancestorDirsFor(f))),
-	].sort((a, b) => a.split(sep).length - b.split(sep).length);
+	const bunAncestorDirs = [...new Set(interpreterFiles.flatMap((f) => ancestorDirsFor(f)))].sort(
+		(a, b) => a.split(sep).length - b.split(sep).length,
+	);
 	const bunBindArgs = [
 		...bunAncestorDirs.flatMap((d) => ["--dir", d]),
 		...interpreterFiles.flatMap((f) => ["--ro-bind-try", f, f]),
@@ -435,9 +435,34 @@ export function buildTrexSandboxArgs(
 }
 
 const SOURCE_EXTENSIONS = new Set([
-	".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".py", ".rb",
-	".go", ".rs", ".java", ".kt", ".kts", ".c", ".h", ".cpp", ".cc", ".cs", ".php",
-	".swift", ".scala", ".sh", ".bash", ".zsh", ".md", ".mdx",
+	".ts",
+	".tsx",
+	".js",
+	".jsx",
+	".mjs",
+	".cjs",
+	".mts",
+	".cts",
+	".py",
+	".rb",
+	".go",
+	".rs",
+	".java",
+	".kt",
+	".kts",
+	".c",
+	".h",
+	".cpp",
+	".cc",
+	".cs",
+	".php",
+	".swift",
+	".scala",
+	".sh",
+	".bash",
+	".zsh",
+	".md",
+	".mdx",
 ]);
 
 /** Basenames that must never be readable inside the sandbox even under /work (F-17/F-33).
@@ -461,8 +486,15 @@ function isSensitiveName(name: string, isDir = false): boolean {
 	if (!isDir && dot > 0 && SOURCE_EXTENSIONS.has(name.slice(dot).toLowerCase())) return false;
 	if (isDir) {
 		return [
-			".git", ".env", ".ssh", ".aws", ".gnupg", ".kube", ".docker",
-			".config", ".azure",
+			".git",
+			".env",
+			".ssh",
+			".aws",
+			".gnupg",
+			".kube",
+			".docker",
+			".config",
+			".azure",
 		].includes(name);
 	}
 	return (
