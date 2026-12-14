@@ -397,7 +397,7 @@ describe("totEvidence provenance (F-25)", () => {
 		const forged = evidenceNode();
 		forged.totEvidence!.branches[0]!.conclusion = "evil";
 		expect(view(shaped([forged])).nodes[0]!.totEvidence).toBeUndefined();
-		const holed = evidenceNode({ totEvidence: { allocatedBranches: 2, branches: [{ index: 1, lens: "direct", steps: 5, conclusion: "win", survived: true }, null as unknown as ThoughtNode["totEvidence"]["branches"][number]], selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "per-node" } } });
+		const holed = evidenceNode({ totEvidence: { allocatedBranches: 2, branches: [{ index: 1, lens: "direct", steps: 5, conclusion: "win", survived: true }, null as unknown as NonNullable<ThoughtNode["totEvidence"]>["branches"][number]], selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "per-node" } } });
 		expect(view({ goal: "g", nodes: [holed] }).nodes[0]!.totEvidence).toBeUndefined();
 		const badSel = evidenceNode();
 		badSel.totEvidence!.selectedBranch = { index: 9, lens: "direct", reason: "r", selectorMode: "per-node" };
