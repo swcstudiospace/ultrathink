@@ -55,9 +55,10 @@ function isDepthExempt(node: SpecNode): boolean {
 	if (node.name === "GUARD" && p.name === "TRANSITION") return true;
 	if ((node.name === "ENTRY_ACTION" || node.name === "EXIT_ACTION") && p.name === "STATE") return true;
 	if (node.name === "STATE" && p.name === "STATES") return true;
-	// F-32: a direct TRANSITION at the same depth as the container form is exempt
-	// too (its parent is within the cap); rogue nesting still fails via ancestors.
-	if (node.name === "TRANSITION" && (p.name === "TRANSITIONS" || p.depth <= MAX_DEPTH)) return true;
+	// F-8 (round 7): only the container form is exempt. A direct TRANSITION beyond
+	// the cap (parent depth <= MAX_DEPTH) is NOT exempt, nor is its GUARD chain
+	// able to escape via it - depth5/6 FSM no longer passes where non-FSM fails.
+	if (node.name === "TRANSITION" && p.name === "TRANSITIONS") return true;
 	return false;
 }
 
@@ -109,6 +110,8 @@ export interface SpecNode {
 	name: string;
 	/** Raw qualified name as written (`ns:TAG`); absent on hand-built nodes. */
 	qname?: string;
+	/** Expanded namespace URI resolved from the binding in scope (F-4); "" when none. */
+	namespaceURI?: string;
 	attrs: Record<string, string>;
 	children: SpecNode[];
 	parent: SpecNode | null;
@@ -192,9 +195,13 @@ function pathOf(node: SpecNode | null): string {
 // Anchored tag token (F-7/F-40): double- or single-quoted attribute values may contain `>`.
 // Attribute values are REQUIRED (real XML rejects bare attributes). Namespaced names are
 // accepted only when the prefix is bound (see parseSpec, F-28).
+// F-1: XML forbids a literal "<" in attribute values, so [^"<] / [^'<] reject it
+// (a literal "<" makes the whole tag fail to match and records a parse failure).
 const TAG_AT_RE =
-	/^<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/y;
-const ENTITY_AT_RE = /&(#x[0-9A-Fa-f]+|#[0-9]+|[A-Za-z_][\w.-]*);/y;
+	/^<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
+// F-2: also match malformed forms (&;, &0;, &#;, &#x;, &#X..;) so they are recorded
+// as malformed entities rather than slipping through the bare-"&" fallthrough.
+const ENTITY_AT_RE = /&(#x[0-9A-Fa-f]+|#X[0-9A-Fa-f]*|#[0-9]*|[A-Za-z_][\w.-]*|[0-9][\w.-]*|);/y;
 
 /** A real-XML qualified name: at most one colon, each part an NCName-shaped token (F-57). */
 function isValidQName(name: string): boolean {
@@ -239,7 +246,7 @@ function decodeEntities(value: string): string {
 
 function parseAttrs(raw: string): Record<string, string> {
 	const attrs: Record<string, string> = {};
-	for (const m of raw.matchAll(/([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+	for (const m of raw.matchAll(/([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/g)) {
 		const key = m[1]!;
 		const value = decodeEntities(m[2] ?? m[3] ?? "");
 		attrs[key] = value;
@@ -595,10 +602,28 @@ export function parseSpec(xml: string): ParseOutcome {
 			truncated = true;
 			break;
 		}
+		const nodeAttrs = parseAttrs(rawAttrs ?? "");
+		// F-4: resolve the expanded namespace URI from the binding in scope
+		// (self, then ancestors; default xmlns for unprefixed names), so FSM
+		// checks can require URI equality instead of merging by local name.
+		const nsUriOf = (attrName: string): string => {
+			if (attrName in nodeAttrs) return nodeAttrs[attrName]!;
+			for (let anc = parent; anc; anc = anc.parent) if (attrName in anc.attrs) return anc.attrs[attrName]!;
+			return "";
+		};
+		const qPrefix = name.includes(":") ? name.slice(0, name.indexOf(":")) : "";
+		const namespaceURI = qPrefix
+			? qPrefix === "xml"
+				? "http://www.w3.org/XML/1998/namespace"
+				: qPrefix === "xmlns"
+					? "http://www.w3.org/2000/xmlns/"
+					: nsUriOf(`xmlns:${qPrefix}`)
+			: nsUriOf("xmlns");
 		const node: SpecNode = {
 			name: localName,
 			qname: name,
-			attrs: parseAttrs(rawAttrs ?? ""),
+			namespaceURI,
+			attrs: nodeAttrs,
 			children: [],
 			parent,
 			depth: parent ? parent.depth + 1 : 1,
@@ -614,7 +639,7 @@ export function parseSpec(xml: string): ParseOutcome {
 		{
 			const seenAttrs = new Set<string>();
 			const seenLocals = new Map<string, string>();
-			for (const am of (rawAttrs ?? "").matchAll(/([A-Za-z_][\w:.-]*)\s*=\s*(?:"[^"]*"|'[^']*')/g)) {
+			for (const am of (rawAttrs ?? "").matchAll(/([A-Za-z_][\w:.-]*)\s*=\s*(?:"[^"<]*"|'[^'<]*')/g)) {
 				const attrName = am[1]!;
 				const attrPath = pathOf(parent) === "/" ? `/${name}` : `${pathOf(parent)}/${name}`;
 				if (!isValidQName(attrName)) {
@@ -894,30 +919,36 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 		// child). STATES may nest at any depth / in a sibling sub-surface of that
 		// surface; never union multiple ancestor scopes, never cross to another surface.
 		// A root-level transition sees only root-direct STATES sections.
-		const declaredCache = new Map<SpecNode, Set<string>>();
+		// F-4: declared states are scoped by expanded namespace URI as well as
+		// surface - a TRANSITION in urn:b never sees STATEs declared in urn:a
+		// (or rebound prefixes), matching a namespace-aware consumer.
+		const declaredCache = new Map<SpecNode, Map<string, Set<string>>>();
 		const declaredFor = (t: SpecNode): Set<string> => {
-			if (t.parent === root) {
-				if (!declaredCache.has(root)) {
-					const declared = new Set<string>();
-					for (const s of root.children) {
-						if (s.name !== "STATES") continue;
-						for (const state of s.children) if (state.name === "STATE" && state.attrs.name?.trim()) declared.add(state.attrs.name);
-					}
-					declaredCache.set(root, declared);
-				}
-				return declaredCache.get(root)!;
-			}
-			let top = t;
-			while (top.parent && top.parent !== root) top = top.parent;
-			if (!declaredCache.has(top)) {
+			const uri = t.namespaceURI ?? "";
+			const top = (() => {
+				if (t.parent === root) return root;
+				let n = t;
+				while (n.parent && n.parent !== root) n = n.parent;
+				return n;
+			})();
+			let byUri = declaredCache.get(top);
+			if (!byUri) { byUri = new Map(); declaredCache.set(top, byUri); }
+			if (!byUri.has(uri)) {
 				const declared = new Set<string>();
-				walk(top, (n) => {
-					if (n.name !== "STATES") return;
-					walk(n, (s) => { if (s.name === "STATE" && s.attrs.name?.trim()) declared.add(s.attrs.name); });
-				});
-				declaredCache.set(top, declared);
+				if (top === root && t.parent === root) {
+					for (const s of root.children) {
+						if (s.name !== "STATES" || (s.namespaceURI ?? "") !== uri) continue;
+						for (const state of s.children) if (state.name === "STATE" && (state.namespaceURI ?? "") === uri && state.attrs.name?.trim()) declared.add(state.attrs.name);
+					}
+				} else {
+					walk(top, (n) => {
+						if (n.name !== "STATES" || (n.namespaceURI ?? "") !== uri) return;
+						walk(n, (s) => { if (s.name === "STATE" && (s.namespaceURI ?? "") === uri && s.attrs.name?.trim()) declared.add(s.attrs.name); });
+					});
+				}
+				byUri.set(uri, declared);
 			}
-			return declaredCache.get(top)!;
+			return byUri.get(uri)!;
 		};
 		for (const t of transitions) {
 			const declared = declaredFor(t);
@@ -945,7 +976,8 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 					);
 				}
 			}
-			const guards = t.children.filter((c) => c.name === "GUARD").length;
+			// F-4: only a GUARD in the transition's own namespace counts.
+			const guards = t.children.filter((c) => c.name === "GUARD" && (c.namespaceURI ?? "") === (t.namespaceURI ?? "")).length;
 			if (guards !== 1) {
 				failures.push(
 					failure(
@@ -1002,8 +1034,8 @@ function innerSlice(xml: string, node: SpecNode): string {
  * `missing_child` is never repairable - never renames a tag, and is a single pass: callers
  * must not loop it. The repaired record is re-validated in full; a still-failing result is a
  * rejection carrying the failure list.
- * F-41: each phase caps at 100 one-repair reparses, bounding work to O(100) parses per phase
- * even for pathological duplicate/orphan counts; the cap is a safety bound, not a hang risk.
+ * F-41/F-6: all phases share one budget of 100 one-repair reparses in total
+ * (not 100 per phase), bounding work even for pathological counts near the size cap.
  */
 export function repairSpecOnce(input: string): RepairOutcome {
 	// F-67: oversize input is rejected without the per-phase reparse loops.
@@ -1039,7 +1071,10 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	};
 	const openAttrs = (node: SpecNode): string =>
 		xml.slice(node.start + 1 + (node.qname ?? node.name).length, node.openEnd).replace(/>$/, "").replace(/\s*\/\s*$/, "");
-	for (let iter = 0; iter < 100; iter++) {
+	// F-6: shared reparse budget across all three phases (100 total, not per phase).
+	let repairParses = 0;
+	for (let iter = 0; iter < 100 && repairParses < 100; iter++) {
+		repairParses++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
 		const s = parsed.root.children.find((c) => SINGULAR_DOUBLET_OF.has(c.name) && subtreeWellFormed(c)) ?? null;
@@ -1077,7 +1112,8 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	// 2. Merge exact duplicate sibling sections into the first, in document order (F-5).
 	// Both spans come from ONE parse and splice in descending-offset order - no re-parse
 	// first/second-match hunting by parent.start, which could hit the wrong element.
-	for (let iter = 0; iter < 100; iter++) {
+	for (let iter = 0; iter < 100 && repairParses < 100; iter++) {
+		repairParses++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
 		let dup: { first: SpecNode; later: SpecNode } | null = null;
@@ -1119,10 +1155,15 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	// 3. Re-nest an orphan spawn under its surface when exactly one candidate exists (F-6).
 	// Self-closing surfaces are never candidates (insertion would corrupt them); removal
 	// and insertion splice from ONE parse in descending-offset order.
-	for (let iter = 0; iter < 100; iter++) {
+	// F-5: only inherently surface-bound types may be re-nested. Spec-wide-capable
+	// groupings (decision/risk, e.g. HOSTING_DECISION) are never laundered into a
+	// surface by repair; they stay orphan failures for a human/model to place.
+	const RENESTABLE_TYPES = new Set(["surface", "fsm", "workflow", "constraint", "data-flow"]);
+	for (let iter = 0; iter < 100 && repairParses < 100; iter++) {
+		repairParses++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
-		const orphan = parsed.root.children.find((c) => isOrphanAtRoot(c) && subtreeWellFormed(c)) ?? null; // F-49/F-55
+		const orphan = parsed.root.children.find((c) => isOrphanAtRoot(c) && subtreeWellFormed(c) && RENESTABLE_TYPES.has(registryEntry(c.name)?.type ?? "")) ?? null; // F-49/F-55/F-5
 		if (!orphan) break;
 		const candidates = new Map<string, SpecNode>();
 		for (const child of parsed.root.children) {
@@ -1213,7 +1254,7 @@ export function toCanonicalSpecRecord(
 			at = e;
 		} else break;
 	}
-	const openRe = /^<([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/y;
+	const openRe = /^<([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
 	openRe.lastIndex = at;
 	const open = openRe.exec(record);
 	if (!open || !ROOT_TAGS.includes(open[1] as (typeof ROOT_TAGS)[number])) {

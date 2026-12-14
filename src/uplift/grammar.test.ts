@@ -586,13 +586,13 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		expect(canonicalSpecPath("s1")).toBe("state/s1.spec.xml");
 	});
 
-	test("F-31/F-32: empty non-self-closing surface is an orphan-repair candidate; direct TRANSITION depth parity", () => {
+	test("F-31/F-8: empty surface is an orphan-repair candidate; direct TRANSITION beyond cap is NOT depth-exempt", () => {
 		const lone = canonical("BUILD_PROMPT", CORE + "<LONE_SURFACE></LONE_SURFACE><CURRENT_STATE>x</CURRENT_STATE>");
 		const ro = repairSpecOnce(lone);
 		expect(ro.repairs.join(" ")).toContain("re-nested");
 		expect(ro.xml).toContain("<CURRENT_STATE>x</CURRENT_STATE></LONE_SURFACE>");
 		const direct = canonical("BUILD_PROMPT", CORE + '<SURF><A><B><C><STATES><STATE name="A" /></STATES></C><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></B></A></SURF>');
-		expect(validateSpecGrammar(direct).failures.filter((f) => f.code === "depth_exceeded" && f.tag === "TRANSITION").length).toBe(0);
+		expect(validateSpecGrammar(direct).failures.filter((f) => f.code === "depth_exceeded" && f.tag === "TRANSITION").length).toBeGreaterThan(0);
 	});
 });
 
@@ -694,5 +694,41 @@ describe("review findings F-66..F-67 (round-6 regressions)", () => {
 		expect(r.repairs).toEqual([]);
 		expect(r.result.ok).toBe(false);
 		expect(() => toCanonicalSpecRecord(wide, "o", "s1")).toThrow();
+	});
+});
+
+describe("review findings F-1..F-8 (round-7 regressions)", () => {
+	test("F-1: literal < in attribute value fails parse and canonical stamping", () => {
+		const bad = canonical("BUILD_PROMPT", CORE + `<SURF data-x='<b>'>x</SURF>`);
+		expect(parseSpec(bad).failures.map((f) => f.code)).toContain("malformed");
+		expect(validateSpecGrammar(bad).ok).toBe(false);
+		const esc = canonical("BUILD_PROMPT", CORE + `<SURF data-x="&lt;b&gt;">x</SURF>`);
+		expect(parseSpec(esc).failures.filter((f) => f.check === "parse")).toEqual([]);
+	});
+	test("F-2: &; &0; &#; &#x; &#X41; and bare & are malformed entities", () => {
+		for (const ent of ["&;", "&0;", "&#;", "&#x;", "&#X41;", "&amp B"]) {
+			const xml = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", `<SCOPE>a ${ent} b</SCOPE>`));
+			expect(parseSpec(xml).failures.map((f) => f.code)).toContain("malformed");
+		}
+	});
+	test("F-4: STATEs in a different namespace URI do not satisfy a TRANSITION", () => {
+		const xml = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:a="urn:a" xmlns:b="urn:b"><a:STATES><a:STATE name="A" /></a:STATES><b:TRANSITIONS><b:TRANSITION from="A" to="A"><b:GUARD>always</b:GUARD></b:TRANSITION></b:TRANSITIONS></SURF>');
+		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).toContain("fsm_dangling_transition");
+		const same = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:a="urn:a"><a:STATES><a:STATE name="A" /></a:STATES><a:TRANSITIONS><a:TRANSITION from="A" to="A"><a:GUARD>always</a:GUARD></a:TRANSITION></a:TRANSITIONS></SURF>');
+		expect(validateSpecGrammar(same).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
+	});
+	test("F-5/F-3: root HOSTING_DECISION is orphan and never re-nested under a sole surface", () => {
+		const xml = canonical("BUILD_PROMPT", CORE + "<SURF>s</SURF><HOSTING_DECISION>cloud</HOSTING_DECISION>");
+		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).toContain("orphan_spawn");
+		const r = repairSpecOnce(xml);
+		expect(r.repairs.join(" ")).not.toContain("re-nested");
+		expect(r.xml).toContain("<HOSTING_DECISION>cloud</HOSTING_DECISION></BUILD_PROMPT>");
+		expect(r.result.ok).toBe(false);
+	});
+	test("F-6: repair reparse budget is shared across phases (<=100 repairs)", () => {
+		const wide = canonical("BUILD_PROMPT", CORE + "<SURF>x</SURF>".repeat(150));
+		const r = repairSpecOnce(wide);
+		expect(r.repairs.length).toBeLessThanOrEqual(100);
+		expect(r.result.ok).toBe(false);
 	});
 });

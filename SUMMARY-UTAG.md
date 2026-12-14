@@ -66,7 +66,7 @@ evidence: the only writer of `state/<id>.*` session files is `bin/ultrathink-loo
 - `src/uplift/grammar.test.ts` - NEW: property acceptance (§8.1), malformed fixture (§8.2), baseline regression
 - `src/uplift/fixtures/baseline-specs.json` - NEW: the 10 forensic baseline spec fragments (FORENSIC §2.5 sessions)
 - `SUMMARY-UTAG.md` - this file
-- `.muse-review-artifacts/shadow-1.json`, `.muse-review-artifacts/shadow-2.json`, `.muse-review-artifacts/shadow-3.json`, `.muse-review-artifacts/shadow-4.json`, `.muse-review-artifacts/shadow-5.json` - STALE shadow-review artifacts for superseded heads `fb366e17`/`4f6e6335`/`83ac8a43`/`5cc1c9d0`/`264af9c9`, all emptied to `{}` (F-46/F-60/F-68); none is evidence for the current head and none must be cited for score/signature/spend
+- `.muse-review-artifacts/shadow-1.json`, `.muse-review-artifacts/shadow-2.json`, `.muse-review-artifacts/shadow-3.json`, `.muse-review-artifacts/shadow-4.json`, `.muse-review-artifacts/shadow-5.json`, `.muse-review-artifacts/shadow-6.json` - STALE shadow-review artifacts for superseded heads (`fb366e17`/`4f6e6335`/`83ac8a43`/`5cc1c9d0`/`264af9c9`/`665bf7e`), all emptied to `{}` (F-46/F-60/F-68/F-7); none is evidence for the current head and none must be cited for score/signature/spend
 
 ## Property results per request type (§8.1)
 All asserted in `grammar.test.ts` over benchmark specs per type (13 tests, all pass):
