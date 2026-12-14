@@ -27,6 +27,7 @@ import {
 	KbPathError,
 	localDocPath,
 	readIndexState,
+	readRegistryState,
 	readState,
 	resolveKbDir,
 	syncKb,
@@ -153,10 +154,16 @@ function syncDeps(dir: string, fetchFn: KbFetch, run: Run = fakeRun()) {
 
 describe("resolveKbDir", () => {
 	test("flag beats env beats knowledgeDir beats the .ultrathink/kb default, all cwd-relative", () => {
-		expect(resolveKbDir({ cwd: "/repo", env: {} })).toBe("/repo/.ultrathink/kb");
-		expect(resolveKbDir({ cwd: "/repo", env: {}, knowledgeDir: "from-config" })).toBe(
-			"/repo/from-config",
-		);
+		expect(
+			resolveKbDir({ cwd: "/repo", env: { XDG_CONFIG_HOME: "/no-shared-kb-for-tests" } }),
+		).toBe("/repo/.ultrathink/kb");
+		expect(
+			resolveKbDir({
+				cwd: "/repo",
+				env: { XDG_CONFIG_HOME: "/no-shared-kb-for-tests" },
+				knowledgeDir: "from-config",
+			}),
+		).toBe("/repo/from-config");
 		expect(resolveKbDir({ cwd: "/repo", env: {}, knowledgeDir: "/srv/kb" })).toBe("/srv/kb");
 		expect(
 			resolveKbDir({
@@ -179,7 +186,33 @@ describe("resolveKbDir", () => {
 		expect(
 			resolveKbDir({ cwd: "/repo", env: { ULTRATHINK_KB_DIR: "  " }, knowledgeDir: "from-config" }),
 		).toBe("/repo/from-config");
-		expect(resolveKbDir({ cwd: "/repo", env: {}, knowledgeDir: "" })).toBe("/repo/.ultrathink/kb");
+		expect(
+			resolveKbDir({
+				cwd: "/repo",
+				env: { XDG_CONFIG_HOME: "/no-shared-kb-for-tests" },
+				knowledgeDir: "",
+			}),
+		).toBe("/repo/.ultrathink/kb");
+	});
+
+	test("fallback: existing cwd-local KB beats shared, shared beats the default", () => {
+		const root = mkdtempSync(join(tmpdir(), "ultrathink-resolve-"));
+		const sharedHome = join(root, "config-home");
+		const shared = join(sharedHome, "ultrathink", "kb");
+		mkdirSync(shared, { recursive: true });
+		const env = { XDG_CONFIG_HOME: sharedHome };
+		expect(resolveKbDir({ cwd: root, env })).toBe(shared);
+		const local = join(root, ".ultrathink", "kb");
+		mkdirSync(local, { recursive: true });
+		expect(resolveKbDir({ cwd: root, env })).toBe(local);
+		expect(resolveKbDir({ cwd: root, env, dir: "/abs/kb" })).toBe("/abs/kb");
+	});
+
+	test("fallback: neither local nor shared exists -> cwd-local default", () => {
+		const root = mkdtempSync(join(tmpdir(), "ultrathink-resolve-none-"));
+		expect(resolveKbDir({ cwd: root, env: { XDG_CONFIG_HOME: join(root, "no-config") } })).toBe(
+			join(root, ".ultrathink", "kb"),
+		);
 	});
 });
 
@@ -207,6 +240,43 @@ describe("computeStatus", () => {
 		expect(computeStatus(empty, git)).toBe("fresh");
 		expect(computeStatus(empty, { branch: "main", headSha: "different" })).toBe("stale");
 		expect(computeStatus(empty, null)).toBe("stale");
+	});
+
+	test("multi-repo registry: never missing; fresh on any entry match, stale otherwise, empty with no docs", () => {
+		const git = { branch: "main", headSha: SHA };
+		const dir = tmpKbDir();
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "kb-state.json"),
+			JSON.stringify({
+				docCount: 2,
+				repos: [
+					{ repo: "acme/widgets", branch: "main", headSha: SHA, docCount: 1 },
+					{ repo: "acme/gadgets", branch: "main", headSha: "othersha", docCount: 1 },
+				],
+			}),
+		);
+		expect(readRegistryState(dir)).toEqual({
+			docCount: 2,
+			repos: [
+				{ repo: "acme/widgets", branch: "main", headSha: SHA, docCount: 1 },
+				{ repo: "acme/gadgets", branch: "main", headSha: "othersha", docCount: 1 },
+			],
+		});
+		expect(readState(dir)?.repos).toHaveLength(2);
+		expect(readState(dir)?.docCount).toBe(2);
+		expect(computeStatus(dir, git)).toBe("empty");
+		writeFileSync(join(dir, "overview.md"), "# Overview\n");
+		expect(computeStatus(dir, git)).toBe("fresh");
+		expect(computeStatus(dir, { branch: "main", headSha: "othersha" })).toBe("fresh");
+		expect(computeStatus(dir, { branch: "main", headSha: "different" })).toBe("stale");
+		expect(computeStatus(dir, null)).toBe("stale");
+		const described = describeKbStatus(dir, git);
+		const joined = described.lines.join("\n");
+		expect(joined).toContain("status: fresh");
+		expect(joined).toContain("repos: 2");
+		expect(joined).toContain("docCount: 2");
+		expect(described.repos).toHaveLength(2);
 	});
 });
 

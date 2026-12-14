@@ -42,6 +42,7 @@ import {
 	KbPathError,
 	listLocalDocs,
 	readGitInfo,
+	readRegistryState,
 	readState,
 	resolveKbDir,
 	syncKb,
@@ -52,7 +53,7 @@ import {
 } from "./lifecycle.ts";
 
 const USAGE =
-	"usage: ultrathink-kb status [--dir path] [--json] | ultrathink-kb sync [--dir path] [--base-url url] [--repo org/name] [--branch name] [--daemon-notify] [--all] [--manifest path] | ultrathink-kb reconcile [--dir path] [--base-url url] [--repo org/name] [--branch name] | ultrathink-kb daemon (start [--interval-ms ms] [--once] | stop | status [--json]) [--dir path]";
+	"usage: ultrathink-kb status [--dir path] [--json] | ultrathink-kb sync [--dir path] [--base-url url] [--repo org/name] [--branch name] [--daemon-notify] [--all] [--manifest path] | ultrathink-kb reconcile [--dir path] [--base-url url] [--repo org/name] [--branch name] [--manifest path] | ultrathink-kb daemon (start [--interval-ms ms] [--once] | stop | status [--json]) [--dir path]";
 
 export interface KbCliDeps {
 	/** Ship-style synchronous exec for git; never throws. */
@@ -158,7 +159,7 @@ function parseArgs(argv: string[]): ParseOutcome {
 		return { ok: false, error: "--interval-ms only applies to `daemon start`" };
 	if (args.all === true && args.command !== "sync")
 		return { ok: false, error: "--all only applies to sync" };
-	if (args.manifest !== undefined && args.all !== true)
+	if (args.manifest !== undefined && args.all !== true && args.command !== "reconcile")
 		return { ok: false, error: "--manifest only applies with --all" };
 	if (args.manifest !== undefined && args.manifest.trim() === "")
 		return { ok: false, error: "--manifest needs a path" };
@@ -245,21 +246,24 @@ function usageError(deps: KbCliDeps, error: string): number {
 function runStatus(deps: KbCliDeps, args: ParsedArgs, dir: string, git: GitInfo | null): number {
 	const status = computeStatus(dir, git);
 	const state = readState(dir);
+	const registry = readRegistryState(dir);
 	const docCount = listLocalDocs(dir).length;
+	const repos = registry !== null ? registry.repos : (state?.repos ?? null);
 	if (args.json) {
-		deps.stdout(`${JSON.stringify({ status, dir, state, docCount, git })}\n`);
+		deps.stdout(`${JSON.stringify({ status, dir, state, repos, docCount, git })}\n`);
 		return 0;
 	}
 	const lines = [
 		`status: ${status}`,
 		`dir: ${dir}`,
-		`repo: ${state?.repo ?? "-"}`,
-		`branch: ${state?.branch ?? "-"}`,
+		`repo: ${state?.repo || "-"}`,
+		`branch: ${state?.branch || "-"}`,
 		`headSha: ${state?.headSha || "-"}`,
-		`builtAt: ${state?.builtAt ?? "-"}`,
-		`source: ${state?.source ?? "-"}`,
-		`docCount: ${docCount}`,
+		`builtAt: ${state?.builtAt || "-"}`,
+		`source: ${state?.source || "-"}`,
+		`docCount: ${registry !== null ? registry.docCount : docCount}`,
 	];
+	if (registry !== null) lines.push(`repos: ${registry.repos.length}`);
 	if (git !== null) lines.push(`gitHeadSha: ${git.headSha}`);
 	deps.stdout(`${lines.join("\n")}\n`);
 	return 0;
@@ -580,6 +584,14 @@ export async function runKbCli(argv: string[], deps: KbCliDeps): Promise<number>
 		const status = computeStatus(dir, git);
 		if (status === "fresh") {
 			deps.stdout(`reconcile: already fresh at ${git.headSha} in ${dir}\n`);
+			return 0;
+		}
+		if (args.manifest !== undefined) return runSyncAll(deps, args, dir);
+		if (readRegistryState(dir) !== null) {
+			// Never single-repo sync over a multi-repo registry root.
+			deps.stdout(
+				`reconcile skipped: multi-repo KB in ${dir} is ${status}; run bin/ultrathink-kb sync --all --manifest kb/repos.json to refresh it\n`,
+			);
 			return 0;
 		}
 		return runSync(deps, args, dir);

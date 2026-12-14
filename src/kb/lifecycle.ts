@@ -30,7 +30,23 @@ import {
 	writeSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { userConfigPath } from "../config.ts";
 import type { Run } from "../ship/types.ts";
+
+/** One repo entry of the multi-repo registry `kb-state.json` written by `syncAllKb`. */
+export interface KbRepoState {
+	repo: string;
+	branch: string;
+	/** Git HEAD of that repo at sync time, or "" when git was unavailable. */
+	headSha: string;
+	docCount: number;
+}
+
+/** The multi-repo registry shape at the KB root: total + per-repo entries, no top-level repo. */
+export interface KbRegistryState {
+	docCount: number;
+	repos: KbRepoState[];
+}
 
 /** `kb-state.json` at the KB dir root: the sync that produced the dir. */
 export interface KbState {
@@ -51,6 +67,11 @@ export interface KbState {
 	embedModel?: string;
 	/** Unified index chunk count; defaults to `docCount` when unknown. */
 	chunkCount?: number;
+	/**
+	 * Per-repo entries when the state file is the `syncAllKb` multi-repo registry
+	 * (top-level repo fields are then "" — never invented). Absent for single-repo syncs.
+	 */
+	repos?: KbRepoState[];
 }
 
 /** Dir states: missing (no state file), empty (state but no docs), stale (HEAD moved), fresh. */
@@ -109,11 +130,17 @@ export const DEFAULT_KB_BASE_URL = "http://localhost:5265";
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const MAX_DOC_FETCH_CONCURRENCY = 4;
 
+/** Shared multi-repo KB dir beside the user config: `join(dirname(userConfigPath(env)), "kb")`. */
+export function sharedKbDir(env: { [key: string]: string | undefined } = process.env): string {
+	return join(dirname(userConfigPath(env)), "kb");
+}
+
 /**
  * The local KB dir: `--dir` flag > `ULTRATHINK_KB_DIR` > `knowledgeDir` (the merged
- * config's `hitl.knowledgeDir`, passed in by the caller - this module never reads
- * config files) > `<cwd>/.ultrathink/kb`. Empty/whitespace values fall through to
- * the next tier, matching the knowledge reader; relative values resolve against `cwd`.
+ * config's `hitl.knowledgeDir`, passed in by the caller) > an existing
+ * per-repo `.ultrathink/kb` dir under cwd > the shared KB dir when it exists >
+ * the per-repo default. Empty/whitespace explicit values fall through to the
+ * next tier; relative values resolve against `cwd`.
  */
 export function resolveKbDir(
 	opts: {
@@ -125,12 +152,13 @@ export function resolveKbDir(
 ): string {
 	const cwd = opts.cwd ?? process.cwd();
 	const env = opts.env ?? process.env;
-	const chosen =
-		opts.dir?.trim() ||
-		env.ULTRATHINK_KB_DIR?.trim() ||
-		opts.knowledgeDir?.trim() ||
-		join(".ultrathink", "kb");
-	return resolve(cwd, chosen);
+	const explicit = opts.dir?.trim() || env.ULTRATHINK_KB_DIR?.trim() || opts.knowledgeDir?.trim();
+	if (explicit) return resolve(cwd, explicit);
+	const local = resolve(cwd, join(".ultrathink", "kb"));
+	if (existsSync(local)) return local;
+	const shared = resolve(cwd, sharedKbDir(env));
+	if (existsSync(shared)) return shared;
+	return local;
 }
 
 /** Single-segment subdir for `org/name` inside a multi-repo KB root: `org--name`. */
@@ -140,7 +168,58 @@ export function kbRepoSubdir(repo: string): string {
 	return `${org}--${name}`;
 }
 
-/** Parses `kb-state.json`; null when absent or not a usable KbState. */
+/** Valid per-repo entries of a registry `repos` array; malformed entries are dropped. Null when absent/not an array. */
+function parseRepoEntries(value: unknown): KbRepoState[] | null {
+	if (!Array.isArray(value)) return null;
+	const repos: KbRepoState[] = [];
+	for (const item of value) {
+		if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+		const entry = item as { [key: string]: unknown };
+		if (
+			typeof entry.repo !== "string" ||
+			typeof entry.branch !== "string" ||
+			typeof entry.headSha !== "string" ||
+			typeof entry.docCount !== "number" ||
+			!Number.isFinite(entry.docCount)
+		)
+			continue;
+		repos.push({
+			repo: entry.repo,
+			branch: entry.branch,
+			headSha: entry.headSha,
+			docCount: entry.docCount,
+		});
+	}
+	return repos;
+}
+
+/** The registry view of a parsed state file; null when it carries no `repos` array. */
+function parseRegistry(parsed: { [key: string]: unknown }): KbRegistryState | null {
+	const repos = parseRepoEntries(parsed.repos);
+	if (repos === null) return null;
+	const docCount =
+		typeof parsed.docCount === "number" && Number.isFinite(parsed.docCount)
+			? parsed.docCount
+			: repos.reduce((total, entry) => total + entry.docCount, 0);
+	return { docCount, repos };
+}
+
+/**
+ * Parses the multi-repo registry `kb-state.json` (`syncAllKb` shape); null when
+ * absent, unparsable, or not a registry file. Never throws.
+ */
+export function readRegistryState(dir: string): KbRegistryState | null {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(readFileSync(join(dir, KB_STATE_FILE), "utf8")) as unknown;
+	} catch {
+		return null;
+	}
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+	return parseRegistry(parsed as { [key: string]: unknown });
+}
+
+/** Parses `kb-state.json` (single-repo or multi-repo registry); null when absent or unusable. */
 export function readState(dir: string): KbState | null {
 	let raw: string;
 	try {
@@ -150,6 +229,7 @@ export function readState(dir: string): KbState | null {
 	}
 	try {
 		const parsed = JSON.parse(raw) as Record<string, unknown>;
+		const repos = parseRepoEntries(parsed.repos);
 		if (
 			typeof parsed.repo !== "string" ||
 			typeof parsed.branch !== "string" ||
@@ -157,8 +237,24 @@ export function readState(dir: string): KbState | null {
 			typeof parsed.builtAt !== "string" ||
 			typeof parsed.source !== "string" ||
 			typeof parsed.docCount !== "number"
-		)
-			return null;
+		) {
+			// Multi-repo registry file: no top-level repo fields, only docCount + repos.
+			// Adapt it (empty strings, never invented) so callers see a usable state.
+			const registry = parseRegistry(parsed);
+			if (registry === null) return null;
+			return {
+				repo: "",
+				branch: "",
+				headSha: "",
+				builtAt: "",
+				source: "",
+				docCount: registry.docCount,
+				buildSha: "",
+				embedModel: "",
+				chunkCount: registry.docCount,
+				repos: registry.repos,
+			};
+		}
 		// New provenance fields are optional: pre-index state files predate them.
 		// `buildSha` backfills from `headSha` so disclosure keeps working; a wrong
 		// type never fails the read, it falls back to the default.
@@ -178,6 +274,7 @@ export function readState(dir: string): KbState | null {
 			buildSha,
 			embedModel,
 			chunkCount,
+			...(repos !== null ? { repos } : {}),
 		};
 	} catch {
 		return null;
@@ -211,6 +308,14 @@ export function computeStatus(dir: string, git: GitInfo | null): KbStatus {
 	const state = readState(dir);
 	if (state === null) return "missing";
 	if (listLocalDocs(dir).length === 0) return "empty";
+	if (state.repos !== undefined) {
+		// Multi-repo registry: fresh when HEAD matches any synced repo entry.
+		if (git === null || git.headSha === "") return "stale";
+		if (state.headSha !== "" && state.headSha === git.headSha) return "fresh";
+		return state.repos.some((entry) => entry.headSha !== "" && entry.headSha === git.headSha)
+			? "fresh"
+			: "stale";
+	}
 	if (git === null || git.headSha === "" || state.headSha === "") return "stale";
 	return state.headSha === git.headSha ? "fresh" : "stale";
 }
@@ -859,27 +964,29 @@ export function describeKbStatus(
 	dir: string,
 	git: GitInfo | null,
 	now: () => Date = () => new Date(),
-): { status: KbStatus; index: KbIndexStatus; lines: string[] } {
+): { status: KbStatus; index: KbIndexStatus; lines: string[]; repos?: KbRepoState[] } {
 	const status = computeStatus(dir, git);
 	const index = computeIndexStatus(dir, git, now);
 	const state = readState(dir);
+	const registry = readRegistryState(dir);
 	const indexState = readIndexState(dir);
 	const provenance = indexState ?? state;
 	const lines = [
 		`status: ${status}`,
 		`index: ${index}`,
 		`dir: ${resolve(dir)}`,
-		`repo: ${state?.repo ?? "-"}`,
-		`branch: ${state?.branch ?? "-"}`,
+		`repo: ${state?.repo || "-"}`,
+		`branch: ${state?.branch || "-"}`,
 		`headSha: ${state?.headSha || "-"}`,
-		`builtAt: ${state?.builtAt ?? "-"}`,
+		`builtAt: ${state?.builtAt || "-"}`,
 		`buildSha: ${provenance?.buildSha || "-"}`,
 		`embedModel: ${provenance?.embedModel || "-"}`,
 		`chunkCount: ${typeof provenance?.chunkCount === "number" ? provenance.chunkCount : "-"}`,
-		`docCount: ${state?.docCount ?? "-"}`,
-		`source: ${state?.source ?? "-"}`,
+		`docCount: ${state?.docCount ?? registry?.docCount ?? "-"}`,
+		`source: ${state?.source || "-"}`,
 		formatProvenance(provenance),
 	];
+	if (registry !== null) lines.push(`repos: ${registry.repos.length}`);
 	if (git !== null) lines.push(`gitHeadSha: ${git.headSha}`);
-	return { status, index, lines };
+	return { status, index, lines, ...(registry !== null ? { repos: registry.repos } : {}) };
 }
