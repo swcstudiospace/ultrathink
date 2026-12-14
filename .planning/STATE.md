@@ -25,9 +25,9 @@ See: .planning/PROJECT.md (updated 2026-11-27)
 ## Current Position
 
 Phase: Not started (defining requirements)
-Plan: —
+Plan: -
 Status: Defining requirements
-Last activity: 2026-12-14 — Milestone v1.42 started
+Last activity: 2026-12-14 - Milestone v1.42 started
 
 ## Graph Association (GSD phases to Ultrathink graphId) - Tab6a complete for v1.23
 
