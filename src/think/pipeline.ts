@@ -1187,7 +1187,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 	// carried-survivor path) while a malformed reply does not retry at all.
 	if (root instanceof SelectorFailedError && root.providerCause !== undefined)
 		return classifyFill(root.providerCause, now);
-	if (root instanceof FillRejectedError) return { transient: true, reason: "fill rejected" };
+	if (root instanceof FillRejectedError) return { transient: false, reason: "fill rejected" };
 	if (isAbortError(root)) return { transient: false, reason: "aborted" };
 	if (readReport(root) !== undefined)
 		return { transient: false, reason: "the completer already classified it" };
