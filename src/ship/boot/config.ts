@@ -106,7 +106,7 @@ export function resolveBootConfig(raw: unknown): BootConfig {
 		if (legOrders.has(e.order as number))
 			throw new BootConfigError(`legs.${leg}.order`, "duplicate leg order");
 		legOrders.add(e.order as number);
-		legs[leg] = e as unknown as BootLegConfig;
+		legs[leg] = { ...(e as unknown as BootLegConfig) };
 	}
 	const tools = {} as Record<string, unknown>;
 	const toolOrders = new Set<number>();
@@ -119,8 +119,24 @@ export function resolveBootConfig(raw: unknown): BootConfig {
 		if (tool === "substrate") {
 			if (e.snapshotPath !== null && typeof e.snapshotPath !== "string")
 				throw new BootConfigError("tools.substrate.snapshotPath", "must be a string path or null");
-			if (typeof e.maxAgeSeconds !== "number" || !(e.maxAgeSeconds > 0))
-				throw new BootConfigError("tools.substrate.maxAgeSeconds", "must be a positive number");
+			if (
+				typeof e.snapshotPath === "string" &&
+				/placeholder/i.test(e.snapshotPath)
+			)
+				throw new BootConfigError(
+					"tools.substrate.snapshotPath",
+					"must be a real snapshot path, not a placeholder",
+				);
+			if (
+				typeof e.maxAgeSeconds !== "number" ||
+				!Number.isFinite(e.maxAgeSeconds) ||
+				!Number.isInteger(e.maxAgeSeconds) ||
+				!(e.maxAgeSeconds > 0)
+			)
+				throw new BootConfigError(
+					"tools.substrate.maxAgeSeconds",
+					"must be a positive finite integer",
+				);
 			if (
 				e.transport === "snapshot" &&
 				(typeof e.snapshotPath !== "string" || e.snapshotPath.trim() === "")
@@ -130,7 +146,7 @@ export function resolveBootConfig(raw: unknown): BootConfig {
 					"snapshot transport requires a snapshot path",
 				);
 		}
-		tools[tool] = e;
+		tools[tool] = { ...e };
 	}
 	return {
 		configVersion: raw.configVersion,

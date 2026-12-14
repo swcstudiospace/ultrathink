@@ -70,6 +70,29 @@ class BootStageError extends Error {
 	}
 }
 
+function escapeXmlAttr(v: string): string {
+	return v
+		.replace(/&/g, "&amp;")
+		.replace(/"/g, "&quot;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/\r/g, "&#13;")
+		.replace(/\n/g, "&#10;");
+}
+function escapeXmlText(v: string): string {
+	return v
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/[\r\n]+/g, " ");
+}
+function embedSnapshotJson(v: unknown): string {
+	return JSON.stringify(v)
+		.replace(/</g, "\\u003c")
+		.replace(/>/g, "\\u003e")
+		.replace(/&/g, "\\u0026");
+}
+
 function stageFailure(
 	tool: BootToolConfig,
 	stage: string,
@@ -126,6 +149,16 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	const legConfig = config.legs[input.leg];
 	if (!legConfig.enabled)
 		throw new BootStageError("resolve-config", `leg ${input.leg} is disabled in boot config`);
+	if (legConfig.transport === "off")
+		throw new BootStageError(
+			"resolve-config",
+			`leg ${input.leg} transport is off in boot config`,
+		);
+	if (legConfig.transport === "snapshot")
+		throw new BootStageError(
+			"resolve-config",
+			`leg ${input.leg} transport snapshot is unsupported for a leg (fail-closed)`,
+		);
 
 	const sections: string[] = [];
 
@@ -191,10 +224,13 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 		try {
 			const result = await (input.kbPack ?? buildKbPack)(input.diff, input.kbDeps ?? {});
 			if (result.pack) {
-				const sources = result.pack.chunks.map((c) => c.path);
+				const sources = result.pack.chunks.map((c) => String(c.path));
 				const extract = [
-					`<boot_kb buildSha="${result.pack.buildSha}">`,
-					...result.pack.chunks.map((c) => `- ${c.path} (score ${c.score})`),
+					`<boot_kb buildSha="${escapeXmlAttr(String(result.pack.buildSha))}">`,
+					...result.pack.chunks.map(
+						(c) =>
+							`- ${escapeXmlText(String(c.path))} (score ${Number.isFinite(c.score) ? c.score : 0})`,
+					),
 					"</boot_kb>",
 				].join("\n");
 				sections.push(extract);
@@ -246,6 +282,8 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			const path = subTool.snapshotPath as string;
 			const text = input.readSnapshot ? input.readSnapshot(path) : readFileSync(path, "utf8");
 			const snapshot = JSON.parse(text) as SnapshotShape;
+			if (typeof snapshot !== "object" || snapshot === null || Array.isArray(snapshot))
+				throw new Error("snapshot must be a JSON object");
 			if (snapshot.repo !== input.repo)
 				throw new Error(
 					`snapshot repo ${String(snapshot.repo)} does not match reviewed repo ${input.repo}`,
@@ -254,12 +292,29 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				typeof snapshot.generatedAt === "string" ? Date.parse(snapshot.generatedAt) : Number.NaN;
 			if (Number.isNaN(generatedAt))
 				throw new Error("snapshot generatedAt is missing or unparseable");
-			const ageSeconds = Math.max(0, Math.floor((now() - generatedAt) / 1000));
+			const ageMs = now() - generatedAt;
+			if (ageMs < 0)
+				throw new Error("snapshot generatedAt is in the future (clock skew or forged timestamp)");
+			const ageSeconds = Math.floor(ageMs / 1000);
 			if (ageSeconds > subTool.maxAgeSeconds)
 				throw new Error(
 					`snapshot is stale: age ${ageSeconds}s exceeds maxAgeSeconds ${subTool.maxAgeSeconds}`,
 				);
-			const extract = `<boot_substrate_snapshot repo="${input.repo}" generatedAt="${String(snapshot.generatedAt)}" ageSeconds="${ageSeconds}">\n${JSON.stringify({ decisions: snapshot.decisions ?? [], conventions: snapshot.conventions ?? [], priorReviewOutcomes: snapshot.priorReviewOutcomes ?? [] })}\n</boot_substrate_snapshot>`;
+			const stringArray = (v: unknown, name: string): string[] => {
+				if (v === undefined) return [];
+				if (!Array.isArray(v) || !v.every((x) => typeof x === "string"))
+					throw new Error(`snapshot ${name} must be an array of strings`);
+				return v as string[];
+			};
+			const decisions = stringArray(snapshot.decisions, "decisions");
+			const conventions = stringArray(snapshot.conventions, "conventions");
+			const prior = snapshot.priorReviewOutcomes ?? [];
+			if (
+				!Array.isArray(prior) ||
+				!prior.every((x) => typeof x === "object" && x !== null && !Array.isArray(x))
+			)
+				throw new Error("snapshot priorReviewOutcomes must be an array of objects");
+			const extract = `<boot_substrate_snapshot repo="${escapeXmlAttr(input.repo)}" generatedAt="${escapeXmlAttr(String(snapshot.generatedAt))}" ageSeconds="${ageSeconds}">\n${embedSnapshotJson({ decisions, conventions, priorReviewOutcomes: prior })}\n</boot_substrate_snapshot>`;
 			sections.push(extract);
 			substrate = { mode: "snapshot", snapshotAgeSeconds: ageSeconds };
 			stages.push({
@@ -309,13 +364,24 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	// Stage 7: spawn via the leg's proven channel (channel named in config; delivery itself stays in qwen.ts / omp-openrouter.ts / muse-review.ts).
 	let spawnOutput: string | undefined;
 	if (input.spawn) {
-		spawnOutput = await input.spawn(prompt, legConfig.spawnChannel);
-		stages.push({
-			name: "spawn",
-			mode: legConfig.spawnChannel,
-			status: "ok",
-			detail: `spawned via ${legConfig.spawnChannel}`,
-		});
+		try {
+			spawnOutput = await input.spawn(prompt, legConfig.spawnChannel);
+			stages.push({
+				name: "spawn",
+				mode: legConfig.spawnChannel,
+				status: "ok",
+				detail: `spawned via ${legConfig.spawnChannel}`,
+			});
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			stageFailure(
+				legConfig,
+				"spawn",
+				`spawn failed via ${legConfig.spawnChannel}: ${reason}`,
+				stages,
+				legConfig.spawnChannel,
+			);
+		}
 	} else {
 		stages.push({
 			name: "spawn",

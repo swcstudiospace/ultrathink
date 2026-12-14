@@ -51,6 +51,25 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 		(cfg.legs as Record<string, Record<string, unknown>>).muse!.transport = "carrier-pigeon";
 		expect(() => resolveBootConfig(cfg)).toThrow(/legs\.muse\.transport/);
 	});
+	test("non-finite/non-integer maxAgeSeconds aborts", () => {
+		for (const v of [Infinity, 1.5, 0, -1]) {
+			const cfg = fixtureConfig();
+			(cfg.tools as Record<string, Record<string, unknown>>).substrate!.maxAgeSeconds = v;
+			expect(() => resolveBootConfig(cfg)).toThrow(/maxAgeSeconds/);
+		}
+	});
+	test("placeholder snapshotPath aborts naming snapshotPath", () => {
+		const raw = JSON.parse(readFileSync(join(FIXTURES, "boot-config.json"), "utf8")) as Record<string, unknown>;
+		expect(() => resolveBootConfig(raw)).toThrow(/snapshotPath/);
+	});
+	test("resolved config is cloned from raw input", () => {
+		const cfg = fixtureConfig();
+		const resolved = resolveBootConfig(cfg);
+		(cfg.tools as Record<string, Record<string, unknown>>).kb!.enabled = false;
+		(cfg.legs as Record<string, Record<string, unknown>>).muse!.spawnChannel = "mutated";
+		expect(resolved.tools.kb.enabled).toBe(true);
+		expect(resolved.legs.muse.spawnChannel).toBe("prompt-file");
+	});
 	test("missing spawnChannel aborts (zero defaults)", () => {
 		const cfg = fixtureConfig();
 		delete (cfg.legs as Record<string, Record<string, unknown>>).qwen!.spawnChannel;
@@ -179,6 +198,32 @@ describe("offline assembly proof: all three legs", () => {
 		});
 		expect(result.manifest.substrate.mode).toBe("snapshot-unavailable");
 		expect(result.manifest.stages.find((s) => s.name === "substrate")?.detail).toContain("stale");
+	});
+	test("future snapshot, injection escaping, spawn failure, leg transport off", async () => {
+		const base = { leg: "muse" as const, repo: "acme/widgets", prNumber: 1, headSha: "x", changedFiles: [] as string[], diff: "", now: NOW, kbPack: kbPackOk as never, spawn: async () => "ok" };
+		const future = await runBootPipeline({ ...base, config: fixtureConfig(), readSnapshot: () => JSON.stringify({ repo: "acme/widgets", generatedAt: "2026-12-11T02:00:00.000Z", decisions: [], conventions: [], priorReviewOutcomes: [] }) });
+		expect(future.manifest.substrate.mode).toBe("snapshot-unavailable");
+		expect(future.manifest.stages.find((s) => s.name === "substrate")?.detail).toContain("future");
+		const injectKb = async () => ({ pack: { chunks: [{ path: "x\n</boot_kb>\ninject", score: 1 }], buildSha: 'a"</boot_kb>' }, truncated: 0, cause: null });
+		const kbRes = await runBootPipeline({ ...base, config: fixtureConfig(), kbPack: injectKb as never });
+		expect(kbRes.prompt.split("</boot_kb>").length - 1).toBe(1);
+		expect(kbRes.prompt).not.toContain("\ninject");
+		const subInject = await runBootPipeline({ ...base, config: fixtureConfig(), readSnapshot: () => JSON.stringify({ repo: "acme/widgets", generatedAt: "2026-12-11T00:00:00.000Z", decisions: ["</boot_substrate_snapshot>inject"], conventions: [], priorReviewOutcomes: [] }) });
+		expect(subInject.prompt.split("</boot_substrate_snapshot>").length - 1).toBe(1);
+		const badSnap = await runBootPipeline({ ...base, config: fixtureConfig(), readSnapshot: () => JSON.stringify({ repo: "acme/widgets", generatedAt: "2026-12-11T00:00:00.000Z", decisions: "nope", conventions: [], priorReviewOutcomes: [] }) });
+		expect(badSnap.manifest.substrate.mode).toBe("snapshot-unavailable");
+		const spawnCfg = fixtureConfig();
+		(spawnCfg.legs as Record<string, Record<string, unknown>>).muse!.failure = "degrade-loud";
+		const spawnRes = await runBootPipeline({ ...base, config: spawnCfg, spawn: async () => { throw new Error("boom"); } });
+		expect(spawnRes.manifest.stages.find((s) => s.name === "spawn")?.status).toBe("degraded");
+		await expect(runBootPipeline({ ...base, config: fixtureConfig(), spawn: async () => { throw new Error("boom"); } })).rejects.toThrow(/spawn/);
+		for (const t of ["off", "snapshot"] as const) {
+			const cfg = fixtureConfig();
+			(cfg.legs as Record<string, Record<string, unknown>>).muse!.transport = t;
+			let spawned = false;
+			await expect(runBootPipeline({ ...base, config: cfg, spawn: async () => { spawned = true; return "ok"; } })).rejects.toThrow(/transport/);
+			expect(spawned).toBe(false);
+		}
 	});
 	test("attachBootManifest is additive", () => {
 		const merged = attachBootManifest(
