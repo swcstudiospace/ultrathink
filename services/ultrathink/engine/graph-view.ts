@@ -227,7 +227,9 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	}
 
 	const evidenceFlagged = new Set<string>();
-	for (const f of graph.shape?.flags ?? []) if (f.code === "tot_evidence_missing" && typeof f.nodeId === "string") evidenceFlagged.add(f.nodeId);
+	for (const f of graph.shape?.flags ?? [])
+		if (f.code === "tot_evidence_missing" && typeof f.nodeId === "string")
+			evidenceFlagged.add(f.nodeId);
 	const sourceById = new Map<string, ThoughtNode>();
 	for (const [i, item] of read.entries()) sourceById.set(ids[i]!, item);
 	const dependsById = new Map(acyclic.map((node) => [node.id, node.dependsOn] as const));
@@ -306,7 +308,12 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 }
 
 /** Bounds a node's totEvidence for the view: every field capped/coerced, nothing spread from the stored record. Renders only a shapeOk cross-checked record; a forged/mismatched branch omits the whole evidence, an out-of-range/flawed verdict drops only the verdict. */
-function viewTotEvidence(source: ThoughtNode, ctx: Ctx, evidenceFlagged = false, shapeOk = false): TotEvidence | undefined {
+function viewTotEvidence(
+	source: ThoughtNode,
+	ctx: Ctx,
+	evidenceFlagged = false,
+	shapeOk = false,
+): TotEvidence | undefined {
 	const recorded = source.totEvidence;
 	if (!recorded || typeof recorded !== "object" || !shapeOk || evidenceFlagged) return undefined;
 	const modes = ["wave-bundled", "per-node", "single-survivor-skip", "selector-fallback"];
@@ -315,10 +322,24 @@ function viewTotEvidence(source: ThoughtNode, ctx: Ctx, evidenceFlagged = false,
 	// sub-floor allocation) is not authenticated evidence. Measured attempts
 	// (F-23) must cover this node's allocation when recorded.
 	const floor = source.kind === "critique" ? MIN_BRANCHES + 1 : MIN_BRANCHES;
-	if (!Number.isInteger(recorded.allocatedBranches) || recorded.allocatedBranches < floor || recorded.allocatedBranches > MAX_BRANCHES) return undefined;
-	if (source.allocatedBranches === undefined || recorded.allocatedBranches !== source.allocatedBranches) return undefined;
-	if (typeof source.branchAttempts === "number" && source.branchAttempts < recorded.allocatedBranches) return undefined;
-	if (!Array.isArray(recorded.branches) || recorded.branches.length !== recorded.allocatedBranches) return undefined;
+	if (
+		!Number.isInteger(recorded.allocatedBranches) ||
+		recorded.allocatedBranches < floor ||
+		recorded.allocatedBranches > MAX_BRANCHES
+	)
+		return undefined;
+	if (
+		source.allocatedBranches === undefined ||
+		recorded.allocatedBranches !== source.allocatedBranches
+	)
+		return undefined;
+	if (
+		typeof source.branchAttempts === "number" &&
+		source.branchAttempts < recorded.allocatedBranches
+	)
+		return undefined;
+	if (!Array.isArray(recorded.branches) || recorded.branches.length !== recorded.allocatedBranches)
+		return undefined;
 	if (!Array.isArray(source.branches)) return undefined;
 	const branches: TotEvidence["branches"] = [];
 	const survivors: Array<{ at: number; conclusion: string }> = [];
@@ -326,11 +347,29 @@ function viewTotEvidence(source: ThoughtNode, ctx: Ctx, evidenceFlagged = false,
 		const b = recorded.branches[i] as unknown;
 		if (!b || typeof b !== "object" || Array.isArray(b)) return undefined;
 		const r = b as Record<string, unknown>;
-		if (r.index !== i + 1 || typeof r.lens !== "string" || r.lens === "" || !TOT_LENSES.some((l) => l.name === r.lens)) return undefined;
-		if (!Number.isInteger(r.steps) || (r.steps as number) < 0 || typeof r.conclusion !== "string" || typeof r.survived !== "boolean") return undefined;
+		if (
+			r.index !== i + 1 ||
+			typeof r.lens !== "string" ||
+			r.lens === "" ||
+			!TOT_LENSES.some((l) => l.name === r.lens)
+		)
+			return undefined;
+		if (
+			!Number.isInteger(r.steps) ||
+			(r.steps as number) < 0 ||
+			typeof r.conclusion !== "string" ||
+			typeof r.survived !== "boolean"
+		)
+			return undefined;
 		if (r.survived) survivors.push({ at: i, conclusion: r.conclusion as string });
 		else if (r.conclusion !== "" || r.steps !== 0) return undefined;
-		branches.push({ index: i + 1, lens: bound(flat(r.lens), 40, ctx), steps: r.steps as number, conclusion: bound(block(r.conclusion), 2000, ctx), survived: r.survived as boolean });
+		branches.push({
+			index: i + 1,
+			lens: bound(flat(r.lens), 40, ctx),
+			steps: r.steps as number,
+			conclusion: bound(block(r.conclusion), 2000, ctx),
+			survived: r.survived as boolean,
+		});
 	}
 	if (survivors.length !== source.branches.length) return undefined;
 	for (let j = 0; j < survivors.length; j++) {
@@ -339,12 +378,29 @@ function viewTotEvidence(source: ThoughtNode, ctx: Ctx, evidenceFlagged = false,
 	let selectedBranch: TotEvidence["selectedBranch"] = null;
 	const sel = recorded.selectedBranch as unknown;
 	if (sel !== null && sel !== undefined) {
-		if (!sel || typeof sel !== "object" || Array.isArray(sel)) return { allocatedBranches: recorded.allocatedBranches, branches, selectedBranch: null };
+		if (!sel || typeof sel !== "object" || Array.isArray(sel))
+			return { allocatedBranches: recorded.allocatedBranches, branches, selectedBranch: null };
 		const s = sel as Record<string, unknown>;
 		const idx = s.index;
 		const survPos = typeof idx === "number" ? survivors.findIndex((x) => x.at === idx - 1) : -1;
-		const ok = Number.isInteger(idx) && (idx as number) >= 1 && (idx as number) <= branches.length && survPos >= 0 && typeof s.lens === "string" && s.lens === branches[(idx as number) - 1]!.lens && typeof s.reason === "string" && typeof s.selectorMode === "string" && modes.includes(s.selectorMode) && (source.selectedBranch === undefined || source.selectedBranch === survPos);
-		if (ok) selectedBranch = { index: idx as number, lens: bound(flat(s.lens as string), 40, ctx), reason: bound(flat(s.reason as string), 500, ctx), selectorMode: s.selectorMode as NonNullable<TotEvidence["selectedBranch"]>["selectorMode"] };
+		const ok =
+			Number.isInteger(idx) &&
+			(idx as number) >= 1 &&
+			(idx as number) <= branches.length &&
+			survPos >= 0 &&
+			typeof s.lens === "string" &&
+			s.lens === branches[(idx as number) - 1]!.lens &&
+			typeof s.reason === "string" &&
+			typeof s.selectorMode === "string" &&
+			modes.includes(s.selectorMode) &&
+			(source.selectedBranch === undefined || source.selectedBranch === survPos);
+		if (ok)
+			selectedBranch = {
+				index: idx as number,
+				lens: bound(flat(s.lens as string), 40, ctx),
+				reason: bound(flat(s.reason as string), 500, ctx),
+				selectorMode: s.selectorMode as NonNullable<TotEvidence["selectedBranch"]>["selectorMode"],
+			};
 	}
 	return { allocatedBranches: recorded.allocatedBranches, branches, selectedBranch };
 }
