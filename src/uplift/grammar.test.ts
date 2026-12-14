@@ -358,7 +358,7 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 		expect(validateSpecGrammar(nested).ok).toBe(true);
 		const rogue = canonical(
 			"BUILD_PROMPT",
-			CORE + "<SURF><A><B><C><GUARD>x</GUARD></C></B></A></SURF>",
+			`${CORE}<SURF><A><B><C><GUARD>x</GUARD></C></B></A></SURF>`,
 		);
 		expect(validateSpecGrammar(rogue).failures.map((f) => f.code)).toContain("depth_exceeded");
 	});
@@ -380,8 +380,7 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 		expect(validateSpecGrammar(direct).failures.map((f) => f.code)).toContain("fsm_guard_count");
 		const noStates = canonical(
 			"BUILD_PROMPT",
-			CORE +
-				'<SURF><TRANSITION from="X" to="Y"><GUARD>always</GUARD></TRANSITION></SURF>',
+			`${CORE}<SURF><TRANSITION from="X" to="Y"><GUARD>always</GUARD></TRANSITION></SURF>`,
 		);
 		expect(
 			validateSpecGrammar(noStates).failures.filter((f) => f.code === "fsm_dangling_transition")
@@ -390,13 +389,13 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 	});
 
 	test("F-4/F-14: doublet repair is order-independent and handles every root singular; nested singular is local", () => {
-		const before = canonical("BUILD_PROMPT", "<AMBIGUITY>before</AMBIGUITY>" + CORE);
+		const before = canonical("BUILD_PROMPT", `<AMBIGUITY>before</AMBIGUITY>${CORE}`);
 		const r1 = repairSpecOnce(before);
 		expect(r1.result.ok).toBe(true);
 		expect(r1.xml.match(/before/g)?.length).toBe(1);
 		const multi = canonical(
 			"BUILD_PROMPT",
-			"<AMBIGUITY>aaa</AMBIGUITY><ASSUMPTION>bbb</ASSUMPTION>" + CORE,
+			`<AMBIGUITY>aaa</AMBIGUITY><ASSUMPTION>bbb</ASSUMPTION>${CORE}`,
 		);
 		const r2 = repairSpecOnce(multi);
 		expect(r2.result.ok).toBe(true);
@@ -404,7 +403,7 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 		expect(r2.xml).toContain("bbb");
 		const nestedLocal = canonical(
 			"BUILD_PROMPT",
-			CORE + "<SURF><ASSUMPTION>local</ASSUMPTION><CONSTRAINT>localc</CONSTRAINT></SURF>",
+			`${CORE}<SURF><ASSUMPTION>local</ASSUMPTION><CONSTRAINT>localc</CONSTRAINT></SURF>`,
 		);
 		expect(validateSpecGrammar(nestedLocal).failures.map((f) => f.code)).not.toContain(
 			"vocabulary_doublet",
@@ -430,7 +429,7 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 		expect(r.xml).toContain("one");
 		const lone = canonical(
 			"BUILD_PROMPT",
-			CORE + "<LONE_SURFACE/><CURRENT_STATE>x</CURRENT_STATE>",
+			`${CORE}<LONE_SURFACE/><CURRENT_STATE>x</CURRENT_STATE>`,
 		);
 		const ro = repairSpecOnce(lone);
 		expect(ro.repairs.join(" ")).not.toContain("re-nested");
@@ -449,13 +448,19 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 		expect(v.warnings.map((w) => w.code)).not.toContain("grammar_stamp_missing");
 		const fancy = canonical(
 			"BUILD_PROMPT",
-			CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE><!-- <div> --><?pi x?><![CDATA[<span>]]>text</SCOPE>"),
+			CORE.replace(
+				"<SCOPE>s</SCOPE>",
+				"<SCOPE><!-- <div> --><?pi x?><![CDATA[<span>]]>text</SCOPE>",
+			),
 		);
 		expect(parseSpec(fancy).failures).toEqual([]);
-		const stray = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE>a < b</SCOPE>"));
+		const stray = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE>a < b</SCOPE>"),
+		);
 		expect(parseSpec(stray).failures.map((f) => f.code)).toContain("malformed");
-		expect(parseSpec("junk" + fancy).failures.map((f) => f.code)).toContain("malformed");
-		expect(parseSpec(fancy + "<EXTRA>x</EXTRA>").failures.map((f) => f.code)).toContain(
+		expect(parseSpec(`junk${fancy}`).failures.map((f) => f.code)).toContain("malformed");
+		expect(parseSpec(`${fancy}<EXTRA>x</EXTRA>`).failures.map((f) => f.code)).toContain(
 			"malformed",
 		);
 	});
@@ -483,54 +488,108 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 			CORE.replace(
 				"<ACCEPTANCE_CRITERIA>observable outcome</ACCEPTANCE_CRITERIA>",
 				"<ACCEPTANCE_CRITERIA><CRITERION>a</CRITERION><CRITERION>b</CRITERION></ACCEPTANCE_CRITERIA>",
-			).replace(
-				"<SCOPE>s</SCOPE>",
-				"<SCOPE><ITEM>a</ITEM><ITEM>b</ITEM></SCOPE>",
-			),
+			).replace("<SCOPE>s</SCOPE>", "<SCOPE><ITEM>a</ITEM><ITEM>b</ITEM></SCOPE>"),
 		);
 		const v = validateSpecGrammar(rows);
 		expect(v.failures.map((f) => f.code)).not.toContain("duplicate_surface");
 		expect(v.ok).toBe(true);
 		// F-37: DECISION is a single choice and CRITERION repeats only under
 		// ACCEPTANCE_CRITERIA - repeated DECISION / CRITERION-under-surface are duplicates.
-		const badRows = canonical("BUILD_PROMPT", CORE + "<SURF><DECISION>d1</DECISION><DECISION>d2</DECISION><CRITERION>a</CRITERION><CRITERION>b</CRITERION></SURF>");
+		const badRows = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				"<SURF><DECISION>d1</DECISION><DECISION>d2</DECISION><CRITERION>a</CRITERION><CRITERION>b</CRITERION></SURF>",
+		);
 		expect(validateSpecGrammar(badRows).failures.map((f) => f.code)).toContain("duplicate_surface");
 	});
 });
 
 describe("review findings F-16..F-22 (round-2 regressions)", () => {
 	test("F-16: missing/empty endpoints and unnamed STATE fail", () => {
-		const missing = canonical("BUILD_PROMPT", CORE + '<SURF><STATES><STATE name="A" /></STATES><TRANSITION><GUARD>always</GUARD></TRANSITION></SURF>');
-		expect(validateSpecGrammar(missing).failures.filter((f) => f.code === "fsm_dangling_transition").length).toBe(2);
-		const empty = canonical("BUILD_PROMPT", CORE + '<SURF><STATES><STATE name="A" /></STATES><TRANSITION from="" to="A"><GUARD>always</GUARD></TRANSITION></SURF>');
-		expect(validateSpecGrammar(empty).failures.map((f) => f.code)).toContain("fsm_dangling_transition");
-		const unnamed = canonical("BUILD_PROMPT", CORE + '<SURF><STATES><STATE /><STATE name="A" /></STATES></SURF>');
+		const missing = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF><STATES><STATE name="A" /></STATES><TRANSITION><GUARD>always</GUARD></TRANSITION></SURF>',
+		);
+		expect(
+			validateSpecGrammar(missing).failures.filter((f) => f.code === "fsm_dangling_transition")
+				.length,
+		).toBe(2);
+		const empty = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF><STATES><STATE name="A" /></STATES><TRANSITION from="" to="A"><GUARD>always</GUARD></TRANSITION></SURF>',
+		);
+		expect(validateSpecGrammar(empty).failures.map((f) => f.code)).toContain(
+			"fsm_dangling_transition",
+		);
+		const unnamed = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF><STATES><STATE /><STATE name="A" /></STATES></SURF>`,
+		);
 		expect(validateSpecGrammar(unnamed).failures.map((f) => f.code)).toContain("fsm_unnamed_state");
 	});
 
 	test("F-17: sibling surface STATES do not satisfy a transition; same-surface does", () => {
-		const cross = canonical("BUILD_PROMPT", CORE + '<SURF_A><STATES><STATE name="A" /></STATES></SURF_A><SURF_B><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></SURF_B>');
-		expect(validateSpecGrammar(cross).failures.filter((f) => f.code === "fsm_dangling_transition").length).toBe(2);
-		const rootFsm = canonical("BUILD_PROMPT", CORE + '<STATES><STATE name="A" /></STATES><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION>');
-		expect(validateSpecGrammar(rootFsm).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
+		const cross = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF_A><STATES><STATE name="A" /></STATES></SURF_A><SURF_B><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></SURF_B>',
+		);
+		expect(
+			validateSpecGrammar(cross).failures.filter((f) => f.code === "fsm_dangling_transition")
+				.length,
+		).toBe(2);
+		const rootFsm = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<STATES><STATE name="A" /></STATES><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION>',
+		);
+		expect(validateSpecGrammar(rootFsm).failures.map((f) => f.code)).not.toContain(
+			"fsm_dangling_transition",
+		);
 	});
 
 	test("F-18: prompt-permitted root placements are not orphans", () => {
-		const xml = canonical("BUILD_PROMPT", CORE + "<WORKFLOW>subject steps</WORKFLOW><SECURITY_AND_VALIDATION>spec-wide risk</SECURITY_AND_VALIDATION><GRACEFUL_DEGRADATION>spec-wide fallback</GRACEFUL_DEGRADATION><DECISION>spec-wide choice</DECISION><DATA_FLOWS>flows</DATA_FLOWS>");
+		const xml = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				"<WORKFLOW>subject steps</WORKFLOW><SECURITY_AND_VALIDATION>spec-wide risk</SECURITY_AND_VALIDATION><GRACEFUL_DEGRADATION>spec-wide fallback</GRACEFUL_DEGRADATION><DECISION>spec-wide choice</DECISION><DATA_FLOWS>flows</DATA_FLOWS>",
+		);
 		const v = validateSpecGrammar(xml);
 		expect(v.failures.map((f) => f.code)).not.toContain("orphan_spawn");
 		expect(v.ok).toBe(true);
 	});
 
 	test("F-19: RESEARCH AMBIGUITIES must be non-empty; descendant rows count", () => {
-		const emptyXml = canonical("RESEARCH_PROMPT", CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "<AMBIGUITIES/>"));
-		expect(validateSpecGrammar(emptyXml).failures.map((f) => f.code)).toContain("empty_ambiguities");
-		const rows = canonical("RESEARCH_PROMPT", CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "<AMBIGUITIES><AMBIGUITY>which?</AMBIGUITY></AMBIGUITIES>"));
+		const emptyXml = canonical(
+			"RESEARCH_PROMPT",
+			CORE.replace(
+				"<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>",
+				"<AMBIGUITIES/>",
+			),
+		);
+		expect(validateSpecGrammar(emptyXml).failures.map((f) => f.code)).toContain(
+			"empty_ambiguities",
+		);
+		const rows = canonical(
+			"RESEARCH_PROMPT",
+			CORE.replace(
+				"<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>",
+				"<AMBIGUITIES><AMBIGUITY>which?</AMBIGUITY></AMBIGUITIES>",
+			),
+		);
 		expect(validateSpecGrammar(rows).ok).toBe(true);
 	});
 
 	test("F-20: pathological nesting returns depth_exceeded, never throws", () => {
-		const deep = "<BUILD_PROMPT><ORIGINAL>o</ORIGINAL>" + CORE + "<A>".repeat(5000) + "x" + "</A>".repeat(5000) + "</BUILD_PROMPT>";
+		const deep =
+			"<BUILD_PROMPT><ORIGINAL>o</ORIGINAL>" +
+			CORE +
+			"<A>".repeat(5000) +
+			"x" +
+			"</A>".repeat(5000) +
+			"</BUILD_PROMPT>";
 		expect(() => parseSpec(deep)).not.toThrow();
 		expect(parseSpec(deep).failures.map((f) => f.code)).toContain("depth_exceeded");
 		const v = validateSpecGrammar(deep);
@@ -539,17 +598,34 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 	});
 
 	test("F-21: DOCTYPE internal subset, entities and namespaced attrs agree with XML", () => {
-		const xml = '<!DOCTYPE BUILD_PROMPT [<!ENTITY x "a>b">]><BUILD_PROMPT corr="' + CORR + '" grammar="' + GRAMMAR_EDITION + '"><ORIGINAL>o</ORIGINAL>' + CORE + '<SURF><STATES><STATE name="A&amp;B" /></STATES><TRANSITION from="A&amp;B" to="A&amp;B"><GUARD>always</GUARD></TRANSITION></SURF></BUILD_PROMPT>';
-		expect(validateSpecGrammar(xml).failures.filter((f) => f.code === "fsm_dangling_transition")).toEqual([]);
-		const ns = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:ns="urn:x"><STATES><STATE ns:name="A" /></STATES><TRANSITION ns:from="A" ns:to="A"><GUARD>always</GUARD></TRANSITION></SURF>');
-		expect(validateSpecGrammar(ns).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
+		const xml =
+			'<!DOCTYPE BUILD_PROMPT [<!ENTITY x "a>b">]><BUILD_PROMPT corr="' +
+			CORR +
+			'" grammar="' +
+			GRAMMAR_EDITION +
+			'"><ORIGINAL>o</ORIGINAL>' +
+			CORE +
+			'<SURF><STATES><STATE name="A&amp;B" /></STATES><TRANSITION from="A&amp;B" to="A&amp;B"><GUARD>always</GUARD></TRANSITION></SURF></BUILD_PROMPT>';
+		expect(
+			validateSpecGrammar(xml).failures.filter((f) => f.code === "fsm_dangling_transition"),
+		).toEqual([]);
+		const ns = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF xmlns:ns="urn:x"><STATES><STATE ns:name="A" /></STATES><TRANSITION ns:from="A" ns:to="A"><GUARD>always</GUARD></TRANSITION></SURF>',
+		);
+		expect(validateSpecGrammar(ns).failures.map((f) => f.code)).not.toContain(
+			"fsm_dangling_transition",
+		);
 	});
 
 	test("F-22 (F-35): actual baseline fragments re-wrapped parse standalone (parse-only claim)", () => {
 		// Replaces the tautological fabricated-shaped-spec test (F-35): this asserts the
 		// honest claim over the ACTUAL fragments - parse-clean, root present - and makes
 		// NO full-gate-pass claim for pre-grammar baselines (see the F-11 test above).
-		const baseline = JSON.parse(readFileSync(`${import.meta.dir}/fixtures/baseline-specs.json`, "utf8")) as { session: string; fragment: string }[];
+		const baseline = JSON.parse(
+			readFileSync(`${import.meta.dir}/fixtures/baseline-specs.json`, "utf8"),
+		) as { session: string; fragment: string }[];
 		expect(baseline.length).toBe(10);
 		for (const spec of baseline) {
 			const record = `<UPLIFTED_PROMPT corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>baseline</ORIGINAL>${spec.fragment}</UPLIFTED_PROMPT>`;
@@ -559,28 +635,54 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 	});
 
 	test("F-27/F-48: sibling sub-surface of same top surface satisfies; other top surface does not", () => {
-		const cross = canonical("BUILD_PROMPT", CORE + '<SURF><SUB_A><STATES><STATE name="A" /></STATES></SUB_A><SUB_B><TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SUB_B></SURF>');
-		expect(validateSpecGrammar(cross).failures.filter((f) => f.code === "fsm_dangling_transition").length).toBe(0);
-		const same = canonical("BUILD_PROMPT", CORE + '<SURF><SUB_B><STATES><STATE name="A" /></STATES><TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SUB_B></SURF>');
-		expect(validateSpecGrammar(same).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
+		const cross = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF><SUB_A><STATES><STATE name="A" /></STATES></SUB_A><SUB_B><TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SUB_B></SURF>',
+		);
+		expect(
+			validateSpecGrammar(cross).failures.filter((f) => f.code === "fsm_dangling_transition")
+				.length,
+		).toBe(0);
+		const same = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF><SUB_B><STATES><STATE name="A" /></STATES><TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SUB_B></SURF>',
+		);
+		expect(validateSpecGrammar(same).failures.map((f) => f.code)).not.toContain(
+			"fsm_dangling_transition",
+		);
 	});
 
 	test("F-28/F-39/F-40: custom entities, invalid numeric refs, duplicate/bare attrs, unbound prefixes fail parse", () => {
-		const ent = canonical("BUILD_PROMPT", CORE + '<SURF><STATES><STATE name="&x;" /></STATES></SURF>');
+		const ent = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF><STATES><STATE name="&x;" /></STATES></SURF>`,
+		);
 		expect(parseSpec(ent).failures.map((f) => f.code)).toContain("malformed");
-		const badNum = canonical("BUILD_PROMPT", CORE + "<SURF>&#0;&#xD800;</SURF>");
+		const badNum = canonical("BUILD_PROMPT", `${CORE}<SURF>&#0;&#xD800;</SURF>`);
 		expect(parseSpec(badNum).failures.filter((f) => f.check === "parse").length).toBeGreaterThan(0);
-		const dup = canonical("BUILD_PROMPT", CORE + '<SURF><STATES><STATE name="A" name="B" /></STATES></SURF>');
+		const dup = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF><STATES><STATE name="A" name="B" /></STATES></SURF>`,
+		);
 		expect(parseSpec(dup).failures.map((f) => f.code)).toContain("malformed");
-		const bare = canonical("BUILD_PROMPT", CORE + "<SURF><STATES><STATE name /></STATES></SURF>");
+		const bare = canonical("BUILD_PROMPT", `${CORE}<SURF><STATES><STATE name /></STATES></SURF>`);
 		expect(parseSpec(bare).failures.map((f) => f.code)).toContain("malformed");
-		const unbound = canonical("BUILD_PROMPT", CORE + '<SURF><STATES><STATE ns:name="A" /></STATES></SURF>');
+		const unbound = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF><STATES><STATE ns:name="A" /></STATES></SURF>`,
+		);
 		expect(parseSpec(unbound).failures.map((f) => f.code)).toContain("malformed");
 	});
 
 	test("F-29/F-30: canonical producer rejects malformed/missing-core records; path rejects trailing dot/reserved/long ids", () => {
-		expect(() => toCanonicalSpecRecord(`<BUILD_PROMPT>${CORE}</BUILD_PROMPT><EXTRA>x</EXTRA>`, "o", "s1")).toThrow();
-		expect(() => toCanonicalSpecRecord("<BUILD_PROMPT><SCOPE>s</SCOPE></BUILD_PROMPT>", "o", "s1")).toThrow();
+		expect(() =>
+			toCanonicalSpecRecord(`<BUILD_PROMPT>${CORE}</BUILD_PROMPT><EXTRA>x</EXTRA>`, "o", "s1"),
+		).toThrow();
+		expect(() =>
+			toCanonicalSpecRecord("<BUILD_PROMPT><SCOPE>s</SCOPE></BUILD_PROMPT>", "o", "s1"),
+		).toThrow();
 		expect(() => canonicalSpecPath("evil.")).toThrow();
 		expect(() => canonicalSpecPath("CON")).toThrow();
 		expect(() => canonicalSpecPath("a".repeat(129))).toThrow();
@@ -588,79 +690,131 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 	});
 
 	test("F-31/F-8: empty surface is an orphan-repair candidate; direct TRANSITION beyond cap is NOT depth-exempt", () => {
-		const lone = canonical("BUILD_PROMPT", CORE + "<LONE_SURFACE></LONE_SURFACE><CURRENT_STATE>x</CURRENT_STATE>");
+		const lone = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<LONE_SURFACE></LONE_SURFACE><CURRENT_STATE>x</CURRENT_STATE>`,
+		);
 		const ro = repairSpecOnce(lone);
 		expect(ro.repairs.join(" ")).toContain("re-nested");
 		expect(ro.xml).toContain("<CURRENT_STATE>x</CURRENT_STATE></LONE_SURFACE>");
-		const direct = canonical("BUILD_PROMPT", CORE + '<SURF><A><B><C><STATES><STATE name="A" /></STATES></C><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></B></A></SURF>');
-		expect(validateSpecGrammar(direct).failures.filter((f) => f.code === "depth_exceeded" && f.tag === "TRANSITION").length).toBeGreaterThan(0);
+		const direct = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF><A><B><C><STATES><STATE name="A" /></STATES></C><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></B></A></SURF>',
+		);
+		expect(
+			validateSpecGrammar(direct).failures.filter(
+				(f) => f.code === "depth_exceeded" && f.tag === "TRANSITION",
+			).length,
+		).toBeGreaterThan(0);
 	});
 });
 
 describe("review findings F-47..F-50 (round-4 regressions)", () => {
 	test("F-47: bound ns: elements are visible to FSM/skeleton checks", () => {
-		const xml = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:ns="urn:x"><ns:STATES><ns:STATE name="A" /></ns:STATES><ns:TRANSITIONS><ns:TRANSITION from="A" to="GONE"><ns:GUARD>always</ns:GUARD></ns:TRANSITION></ns:TRANSITIONS></SURF>');
+		const xml = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF xmlns:ns="urn:x"><ns:STATES><ns:STATE name="A" /></ns:STATES><ns:TRANSITIONS><ns:TRANSITION from="A" to="GONE"><ns:GUARD>always</ns:GUARD></ns:TRANSITION></ns:TRANSITIONS></SURF>',
+		);
 		const v = validateSpecGrammar(xml);
 		expect(v.failures.map((f) => f.code)).toContain("fsm_dangling_transition");
-		expect(parseSpec(xml).root?.children.find((c) => c.name === "SURF")?.children[0]?.name).toBe("STATES");
+		expect(parseSpec(xml).root?.children.find((c) => c.name === "SURF")?.children[0]?.name).toBe(
+			"STATES",
+		);
 	});
 	test("F-48: STATES nested deeper under same surface satisfies its transition", () => {
-		const xml = canonical("BUILD_PROMPT", CORE + '<SURF><WRAP><STATES><STATE name="A" /></STATES></WRAP><TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SURF>');
-		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
+		const xml = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF><WRAP><STATES><STATE name="A" /></STATES></WRAP><TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SURF>',
+		);
+		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).not.toContain(
+			"fsm_dangling_transition",
+		);
 	});
 	test("F-49: unclosed duplicate/orphan is never spliced, content not stranded as passing", () => {
-		const dup = canonical("BUILD_PROMPT", CORE + "<SURF>one</SURF><SURF>two-unclosed");
+		const dup = canonical("BUILD_PROMPT", `${CORE}<SURF>one</SURF><SURF>two-unclosed`);
 		const r = repairSpecOnce(dup);
 		expect(r.result.ok).toBe(false);
 		expect(r.result.failures.map((f) => f.code)).toContain("malformed");
-		const orphan = canonical("BUILD_PROMPT", CORE + "<SURF>s</SURF><CURRENT_STATE>unclosed-orphan");
+		const orphan = canonical("BUILD_PROMPT", `${CORE}<SURF>s</SURF><CURRENT_STATE>unclosed-orphan`);
 		const ro = repairSpecOnce(orphan);
 		expect(ro.repairs.join(" ")).not.toContain("re-nested");
 		expect(ro.result.ok).toBe(false);
 	});
 	test("F-50: truncation reports unclosed_root/malformed; depth_exceeded emitted once per path", () => {
-		const deep = "<BUILD_PROMPT><ORIGINAL>o</ORIGINAL>" + CORE + "<A>".repeat(1500) + "x" + "</A>".repeat(1500) + "</BUILD_PROMPT>";
+		const deep =
+			"<BUILD_PROMPT><ORIGINAL>o</ORIGINAL>" +
+			CORE +
+			"<A>".repeat(1500) +
+			"x" +
+			"</A>".repeat(1500) +
+			"</BUILD_PROMPT>";
 		const p = parseSpec(deep);
 		expect(p.failures.map((f) => f.code)).toContain("depth_exceeded");
 		expect(p.failures.map((f) => f.code)).toContain("unclosed_root");
 		expect(p.failures.map((f) => f.code)).toContain("malformed");
 		const v = validateSpecGrammar(deep);
-		expect(v.failures.filter((f) => f.check === "nesting" && f.code === "depth_exceeded").length).toBe(1);
+		expect(
+			v.failures.filter((f) => f.check === "nesting" && f.code === "depth_exceeded").length,
+		).toBe(1);
 	});
 });
 
 describe("review findings F-54..F-59 (round-5 regressions)", () => {
 	test("F-54: canonical producer rejects trailing content after the single root", () => {
 		const base = `<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`;
-		expect(() => toCanonicalSpecRecord(base + "<![CDATA[x]]>", "o", "s1")).toThrow();
-		expect(() => toCanonicalSpecRecord(base + "junk", "o", "s1")).toThrow();
-		expect(() => toCanonicalSpecRecord(base + "<EXTRA>x</EXTRA>", "o", "s1")).toThrow();
+		expect(() => toCanonicalSpecRecord(`${base}<![CDATA[x]]>`, "o", "s1")).toThrow();
+		expect(() => toCanonicalSpecRecord(`${base}junk`, "o", "s1")).toThrow();
+		expect(() => toCanonicalSpecRecord(`${base}<EXTRA>x</EXTRA>`, "o", "s1")).toThrow();
 	});
 	test("F-55/F-56: subtree-unclosed splices refused; empty surface re-nests orphan", () => {
-		const bad = canonical("BUILD_PROMPT", CORE + "<AMBIGUITY><B>bold</AMBIGUITY>");
+		const bad = canonical("BUILD_PROMPT", `${CORE}<AMBIGUITY><B>bold</AMBIGUITY>`);
 		const r = repairSpecOnce(bad);
 		expect(r.xml).toContain("<AMBIGUITY>");
 		expect(r.result.ok).toBe(false);
-		const lone = canonical("BUILD_PROMPT", CORE + "<CURRENT_STATE>x</CURRENT_STATE><LONE_SURFACE></LONE_SURFACE>");
+		const lone = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<CURRENT_STATE>x</CURRENT_STATE><LONE_SURFACE></LONE_SURFACE>`,
+		);
 		const ro = repairSpecOnce(lone);
 		expect(ro.repairs.join(" ")).toContain("re-nested");
 		expect(ro.xml).toContain("<CURRENT_STATE>x</CURRENT_STATE></LONE_SURFACE>");
 	});
 	test("F-57: qname-mismatched close, multi-colon names, local-duplicate attrs, ns root fail parse", () => {
-		const mismatch = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:ns="urn:x"><ns:STATES><ns:STATE name="A" /></STATES></SURF>');
+		const mismatch = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF xmlns:ns="urn:x"><ns:STATES><ns:STATE name="A" /></STATES></SURF>`,
+		);
 		expect(parseSpec(mismatch).failures.map((f) => f.code)).toContain("malformed");
-		const multi = canonical("BUILD_PROMPT", CORE + "<SURF><a:b:STATE /></SURF>");
+		const multi = canonical("BUILD_PROMPT", `${CORE}<SURF><a:b:STATE /></SURF>`);
 		expect(parseSpec(multi).failures.map((f) => f.code)).toContain("malformed");
-		const localDup = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:ns="urn:x"><STATES><STATE name="A" ns:name="B" /></STATES></SURF>');
+		const localDup = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF xmlns:ns="urn:x"><STATES><STATE name="A" ns:name="B" /></STATES></SURF>`,
+		);
 		expect(parseSpec(localDup).failures.filter((f) => f.check === "parse")).toEqual([]); // F-6: differing expanded names are legal
-		const sameUri = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:a="urn:x" xmlns:b="urn:x"><STATES><STATE a:name="A" b:name="B" /></STATES></SURF>');
+		const sameUri = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF xmlns:a="urn:x" xmlns:b="urn:x"><STATES><STATE a:name="A" b:name="B" /></STATES></SURF>',
+		);
 		expect(parseSpec(sameUri).failures.map((f) => f.code)).toContain("malformed"); // F-6: same expanded name is a duplicate
-		const closeAttrs = canonical("BUILD_PROMPT", CORE + '<SURF></SURF foo="x">');
+		const closeAttrs = canonical("BUILD_PROMPT", `${CORE}<SURF></SURF foo="x">`);
 		expect(parseSpec(closeAttrs).failures.map((f) => f.code)).toContain("malformed");
-		expect(parseSpec(`<ns:BUILD_PROMPT xmlns:ns="urn:x">${CORE}</ns:BUILD_PROMPT>`).failures.map((f) => f.code)).toContain("no_root");
+		expect(
+			parseSpec(`<ns:BUILD_PROMPT xmlns:ns="urn:x">${CORE}</ns:BUILD_PROMPT>`).failures.map(
+				(f) => f.code,
+			),
+		).toContain("no_root");
 	});
 	test("F-58: spec-wide risk tags at root are not orphans and are never re-nested", () => {
-		const xml = canonical("BUILD_PROMPT", CORE + "<SURF>s</SURF><SECURITY_REVIEW>r</SECURITY_REVIEW><HARDENING>h</HARDENING><SECRETS>k</SECRETS>");
+		const xml = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				"<SURF>s</SURF><SECURITY_REVIEW>r</SECURITY_REVIEW><HARDENING>h</HARDENING><SECRETS>k</SECRETS>",
+		);
 		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).not.toContain("orphan_spawn");
 		expect(repairSpecOnce(xml).repairs.join(" ")).not.toContain("re-nested");
 	});
@@ -674,16 +828,28 @@ describe("review findings F-54..F-59 (round-5 regressions)", () => {
 
 describe("review findings F-66..F-67 (round-6 regressions)", () => {
 	test("F-66: bare & in text/attrs and in-content declarations fail parse; valid forms pass", () => {
-		const bareText = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE>a & b</SCOPE>"));
+		const bareText = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE>a & b</SCOPE>"),
+		);
 		expect(parseSpec(bareText).failures.map((f) => f.code)).toContain("malformed");
 		expect(validateSpecGrammar(bareText).ok).toBe(false);
-		const bareAttr = canonical("BUILD_PROMPT", CORE + '<SURF><STATES><STATE name="A & B" /></STATES></SURF>');
+		const bareAttr = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF><STATES><STATE name="A & B" /></STATES></SURF>`,
+		);
 		expect(parseSpec(bareAttr).failures.map((f) => f.code)).toContain("malformed");
-		const declInContent = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE><!DOCTYPE SCOPE>x</SCOPE>"));
+		const declInContent = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE><!DOCTYPE SCOPE>x</SCOPE>"),
+		);
 		expect(parseSpec(declInContent).failures.map((f) => f.code)).toContain("malformed");
-		const entityInContent = canonical("BUILD_PROMPT", CORE + '<SURF><!ENTITY x "y">z</SURF>');
+		const entityInContent = canonical("BUILD_PROMPT", `${CORE}<SURF><!ENTITY x "y">z</SURF>`);
 		expect(parseSpec(entityInContent).failures.map((f) => f.code)).toContain("malformed");
-		const good = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE>a &amp; b</SCOPE>"));
+		const good = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE>a &amp; b</SCOPE>"),
+		);
 		expect(parseSpec(good).failures.filter((f) => f.check === "parse")).toEqual([]);
 	});
 	test("F-67: oversize wide input is a bounded size_exceeded rejection, repair does not reparse-loop", () => {
@@ -702,26 +868,44 @@ describe("review findings F-66..F-67 (round-6 regressions)", () => {
 
 describe("review findings F-1..F-8 (round-7 regressions)", () => {
 	test("F-1: literal < in attribute value fails parse and canonical stamping", () => {
-		const bad = canonical("BUILD_PROMPT", CORE + `<SURF data-x='<b>'>x</SURF>`);
+		const bad = canonical("BUILD_PROMPT", `${CORE}<SURF data-x='<b>'>x</SURF>`);
 		expect(parseSpec(bad).failures.map((f) => f.code)).toContain("malformed");
 		expect(validateSpecGrammar(bad).ok).toBe(false);
-		const esc = canonical("BUILD_PROMPT", CORE + `<SURF data-x="&lt;b&gt;">x</SURF>`);
+		const esc = canonical("BUILD_PROMPT", `${CORE}<SURF data-x="&lt;b&gt;">x</SURF>`);
 		expect(parseSpec(esc).failures.filter((f) => f.check === "parse")).toEqual([]);
 	});
 	test("F-2: &; &0; &#; &#x; &#X41; and bare & are malformed entities", () => {
 		for (const ent of ["&;", "&0;", "&#;", "&#x;", "&#X41;", "&amp B"]) {
-			const xml = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", `<SCOPE>a ${ent} b</SCOPE>`));
+			const xml = canonical(
+				"BUILD_PROMPT",
+				CORE.replace("<SCOPE>s</SCOPE>", `<SCOPE>a ${ent} b</SCOPE>`),
+			);
 			expect(parseSpec(xml).failures.map((f) => f.code)).toContain("malformed");
 		}
 	});
 	test("F-4: STATEs in a different namespace URI do not satisfy a TRANSITION", () => {
-		const xml = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:a="urn:a" xmlns:b="urn:b"><a:STATES><a:STATE name="A" /></a:STATES><b:TRANSITIONS><b:TRANSITION from="A" to="A"><b:GUARD>always</b:GUARD></b:TRANSITION></b:TRANSITIONS></SURF>');
-		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).toContain("fsm_dangling_transition");
-		const same = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:a="urn:a"><a:STATES><a:STATE name="A" /></a:STATES><a:TRANSITIONS><a:TRANSITION from="A" to="A"><a:GUARD>always</a:GUARD></a:TRANSITION></a:TRANSITIONS></SURF>');
-		expect(validateSpecGrammar(same).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
+		const xml = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF xmlns:a="urn:a" xmlns:b="urn:b"><a:STATES><a:STATE name="A" /></a:STATES><b:TRANSITIONS><b:TRANSITION from="A" to="A"><b:GUARD>always</b:GUARD></b:TRANSITION></b:TRANSITIONS></SURF>',
+		);
+		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).toContain(
+			"fsm_dangling_transition",
+		);
+		const same = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF xmlns:a="urn:a"><a:STATES><a:STATE name="A" /></a:STATES><a:TRANSITIONS><a:TRANSITION from="A" to="A"><a:GUARD>always</a:GUARD></a:TRANSITION></a:TRANSITIONS></SURF>',
+		);
+		expect(validateSpecGrammar(same).failures.map((f) => f.code)).not.toContain(
+			"fsm_dangling_transition",
+		);
 	});
 	test("F-5/F-3: root HOSTING_DECISION is orphan and never re-nested under a sole surface", () => {
-		const xml = canonical("BUILD_PROMPT", CORE + "<SURF>s</SURF><HOSTING_DECISION>cloud</HOSTING_DECISION>");
+		const xml = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF>s</SURF><HOSTING_DECISION>cloud</HOSTING_DECISION>`,
+		);
 		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).toContain("orphan_spawn");
 		const r = repairSpecOnce(xml);
 		expect(r.repairs.join(" ")).not.toContain("re-nested");
@@ -739,7 +923,12 @@ describe("review findings F-1..F-8 (round-7 regressions)", () => {
 describe("review findings F-1..F-4 (round-8 regressions)", () => {
 	test("F-1: leading comment/PI/DOCTYPE before root still gets ORIGINAL inserted", () => {
 		for (const prolog of ["<!--c-->", "<?pi x?>", "<!DOCTYPE BUILD_PROMPT>"]) {
-			const rec = toCanonicalSpecRecord(`${prolog}<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "orig text", "s1", CORR);
+			const rec = toCanonicalSpecRecord(
+				`${prolog}<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`,
+				"orig text",
+				"s1",
+				CORR,
+			);
 			expect(rec.xml.startsWith(prolog)).toBe(true);
 			expect(rec.xml).toContain("<ORIGINAL>orig text</ORIGINAL>");
 			expect(validateSpecGrammar(rec.xml).ok).toBe(true);
@@ -755,39 +944,68 @@ describe("review findings F-1..F-4 (round-8 regressions)", () => {
 		expect(section).toContain("DESIGN_SYSTEM_CONTINUITY under its surface");
 	});
 	test("F-3: namespaced duplicate/doublet repair preserves qualified names", () => {
-		const dup = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:ns="urn:x"><ns:WIDGET/><ns:WIDGET>inner</ns:WIDGET></SURF>');
+		const dup = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF xmlns:ns="urn:x"><ns:WIDGET/><ns:WIDGET>inner</ns:WIDGET></SURF>`,
+		);
 		const rd = repairSpecOnce(dup);
 		expect(rd.xml).toContain("<ns:WIDGET>inner</ns:WIDGET>");
 		expect(rd.xml).not.toContain("<WIDGET>");
-		const noPlural = `<BUILD_PROMPT xmlns:ns="urn:x" corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>o</ORIGINAL>` +
+		const noPlural =
+			`<BUILD_PROMPT xmlns:ns="urn:x" corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>o</ORIGINAL>` +
 			CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "") +
 			"<ns:AMBIGUITY>only</ns:AMBIGUITY></BUILD_PROMPT>";
 		expect(repairSpecOnce(noPlural).xml).toContain("<ns:AMBIGUITIES>only</ns:AMBIGUITIES>");
-		const selfClosingPlural = `<BUILD_PROMPT xmlns:ns="urn:x" corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>o</ORIGINAL>` +
-			CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "<ns:AMBIGUITIES/>") +
+		const selfClosingPlural =
+			`<BUILD_PROMPT xmlns:ns="urn:x" corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>o</ORIGINAL>` +
+			CORE.replace(
+				"<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>",
+				"<ns:AMBIGUITIES/>",
+			) +
 			"<ns:AMBIGUITY>x</ns:AMBIGUITY></BUILD_PROMPT>";
 		expect(repairSpecOnce(selfClosingPlural).xml).toContain("<ns:AMBIGUITIES>x</ns:AMBIGUITIES>");
 	});
 	test("F-4: PHASE repeats only under PHASES or a surface-like depth-2 parent, not a core section", () => {
-		const underCore = canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE><PHASE>a</PHASE><PHASE>b</PHASE></SCOPE>"));
-		expect(validateSpecGrammar(underCore).failures.map((f) => f.code)).toContain("duplicate_surface");
-		const underSurface = canonical("BUILD_PROMPT", CORE + "<SURF><PHASE>a</PHASE><PHASE>b</PHASE></SURF>");
-		expect(validateSpecGrammar(underSurface).failures.map((f) => f.code)).not.toContain("duplicate_surface");
-		const underPhases = canonical("BUILD_PROMPT", CORE + "<SURF><PHASES><PHASE>a</PHASE><PHASE>b</PHASE></PHASES></SURF>");
-		expect(validateSpecGrammar(underPhases).failures.map((f) => f.code)).not.toContain("duplicate_surface");
+		const underCore = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE><PHASE>a</PHASE><PHASE>b</PHASE></SCOPE>"),
+		);
+		expect(validateSpecGrammar(underCore).failures.map((f) => f.code)).toContain(
+			"duplicate_surface",
+		);
+		const underSurface = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF><PHASE>a</PHASE><PHASE>b</PHASE></SURF>`,
+		);
+		expect(validateSpecGrammar(underSurface).failures.map((f) => f.code)).not.toContain(
+			"duplicate_surface",
+		);
+		const underPhases = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF><PHASES><PHASE>a</PHASE><PHASE>b</PHASE></PHASES></SURF>`,
+		);
+		expect(validateSpecGrammar(underPhases).failures.map((f) => f.code)).not.toContain(
+			"duplicate_surface",
+		);
 	});
 });
 
 describe("review findings F-1..F-7 (round-9 regressions)", () => {
 	test("F-1: CONTEXT and APP_CONTEXT together fail skeleton", () => {
-		const both = canonical("BUILD_PROMPT", CORE.replace("<CONTEXT>c</CONTEXT>", "<CONTEXT>c</CONTEXT><APP_CONTEXT>app</APP_CONTEXT>"));
+		const both = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<CONTEXT>c</CONTEXT>", "<CONTEXT>c</CONTEXT><APP_CONTEXT>app</APP_CONTEXT>"),
+		);
 		const v = validateSpecGrammar(both);
 		expect(v.ok).toBe(false);
 		expect(v.failures.some((f) => f.check === "skeleton")).toBe(true);
 	});
 	test("F-2: sole spec-wide root section is never an orphan-repair candidate", () => {
 		for (const wide of ["MERGE_GATE", "SECURITY_REVIEW", "WORKFLOW", "DATA_FLOWS"]) {
-			const xml = canonical("BUILD_PROMPT", CORE + `<${wide}>wide</${wide}><CURRENT_STATE>x</CURRENT_STATE>`);
+			const xml = canonical(
+				"BUILD_PROMPT",
+				`${CORE}<${wide}>wide</${wide}><CURRENT_STATE>x</CURRENT_STATE>`,
+			);
 			const r = repairSpecOnce(xml);
 			expect(r.repairs.join(" ")).not.toContain("re-nested");
 			expect(r.xml).toContain("<CURRENT_STATE>x</CURRENT_STATE></BUILD_PROMPT>");
@@ -795,19 +1013,36 @@ describe("review findings F-1..F-7 (round-9 regressions)", () => {
 		}
 	});
 	test("F-3: root TRANSITIONS container / root wrapper transitions see root-direct STATES", () => {
-		const container = canonical("BUILD_PROMPT", CORE + '<STATES><STATE name="A" /></STATES><TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS>');
-		expect(validateSpecGrammar(container).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
-		const wrapper = canonical("BUILD_PROMPT", CORE + '<STATES><STATE name="A" /></STATES><WRAP><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></WRAP>');
-		expect(validateSpecGrammar(wrapper).failures.map((f) => f.code)).toContain("fsm_dangling_transition"); // F-4: surface-like WRAP does not leak root scope
+		const container = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<STATES><STATE name="A" /></STATES><TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS>',
+		);
+		expect(validateSpecGrammar(container).failures.map((f) => f.code)).not.toContain(
+			"fsm_dangling_transition",
+		);
+		const wrapper = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<STATES><STATE name="A" /></STATES><WRAP><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></WRAP>',
+		);
+		expect(validateSpecGrammar(wrapper).failures.map((f) => f.code)).toContain(
+			"fsm_dangling_transition",
+		); // F-4: surface-like WRAP does not leak root scope
 	});
 	test("F-4: DOCTYPE subset comments terminate promptly; terminated subset comment parses", () => {
-		const bad = "<!DOCTYPE BUILD_PROMPT [<!--" + "<!--x".repeat(1000) + "]>" + canonical("BUILD_PROMPT", CORE);
+		const bad =
+			"<!DOCTYPE BUILD_PROMPT [<!--" +
+			"<!--x".repeat(1000) +
+			"]>" +
+			canonical("BUILD_PROMPT", CORE);
 		expect(parseSpec(bad).failures.map((f) => f.code)).toContain("malformed");
-		const good = "<!DOCTYPE BUILD_PROMPT [<!-- a > b -->]>" + canonical("BUILD_PROMPT", CORE);
+		const good = `<!DOCTYPE BUILD_PROMPT [<!-- a > b -->]>${canonical("BUILD_PROMPT", CORE)}`;
 		expect(validateSpecGrammar(good).ok).toBe(true);
 	});
 	test("F-5: self-closing namespaced singular doublet rename preserves prefix", () => {
-		const noPlural = `<BUILD_PROMPT xmlns:ns="urn:x" corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>o</ORIGINAL>` +
+		const noPlural =
+			`<BUILD_PROMPT xmlns:ns="urn:x" corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>o</ORIGINAL>` +
 			CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "") +
 			"<ns:AMBIGUITY/></BUILD_PROMPT>";
 		const r = repairSpecOnce(noPlural);
@@ -815,44 +1050,86 @@ describe("review findings F-1..F-7 (round-9 regressions)", () => {
 		expect(r.xml).not.toContain("<AMBIGUITIES>");
 	});
 	test("F-6: repeated PHASE under a spec-wide root section is a duplicate", () => {
-		const underWorkflow = canonical("BUILD_PROMPT", CORE + "<WORKFLOW><PHASE>a</PHASE><PHASE>b</PHASE></WORKFLOW>");
-		expect(validateSpecGrammar(underWorkflow).failures.map((f) => f.code)).toContain("duplicate_surface");
+		const underWorkflow = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<WORKFLOW><PHASE>a</PHASE><PHASE>b</PHASE></WORKFLOW>`,
+		);
+		expect(validateSpecGrammar(underWorkflow).failures.map((f) => f.code)).toContain(
+			"duplicate_surface",
+		);
 	});
 	test("F-7: combined prologs get ORIGINAL; unterminated prolog comment rejects", () => {
-		for (const prolog of [`<?xml version="1.0"?><!--c-->`, `<!--c--><?pi x?>`, `<!DOCTYPE BUILD_PROMPT><!--c-->`]) {
-			const rec = toCanonicalSpecRecord(`${prolog}<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "orig text", "s1", CORR);
+		for (const prolog of [
+			`<?xml version="1.0"?><!--c-->`,
+			`<!--c--><?pi x?>`,
+			`<!DOCTYPE BUILD_PROMPT><!--c-->`,
+		]) {
+			const rec = toCanonicalSpecRecord(
+				`${prolog}<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`,
+				"orig text",
+				"s1",
+				CORR,
+			);
 			expect(rec.xml).toContain("<ORIGINAL>orig text</ORIGINAL>");
 			expect(validateSpecGrammar(rec.xml).ok).toBe(true);
 		}
-		expect(() => toCanonicalSpecRecord(`<!--unterminated<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "o", "s1")).toThrow();
+		expect(() =>
+			toCanonicalSpecRecord(`<!--unterminated<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "o", "s1"),
+		).toThrow();
 	});
 });
 
 describe("review findings F-4..F-9 (round-10 regressions)", () => {
 	test("F-4: surface with no STATES does not see root-direct STATES", () => {
-		const xml = canonical("BUILD_PROMPT", CORE + '<STATES><STATE name="A" /></STATES><SURF><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></SURF>');
-		expect(validateSpecGrammar(xml).failures.filter((f) => f.code === "fsm_dangling_transition").length).toBe(2);
+		const xml = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<STATES><STATE name="A" /></STATES><SURF><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></SURF>',
+		);
+		expect(
+			validateSpecGrammar(xml).failures.filter((f) => f.code === "fsm_dangling_transition").length,
+		).toBe(2);
 	});
 	test("F-5: root TRANSITIONS with nested STATES sees only its own scope", () => {
-		const toRoot = canonical("BUILD_PROMPT", CORE + '<STATES><STATE name="A" /></STATES><TRANSITIONS><STATES><STATE name="B" /></STATES><TRANSITION from="A" to="B"><GUARD>always</GUARD></TRANSITION></TRANSITIONS>');
-		expect(validateSpecGrammar(toRoot).failures.filter((f) => f.code === "fsm_dangling_transition").length).toBe(1);
-		const toOwn = canonical("BUILD_PROMPT", CORE + '<STATES><STATE name="A" /></STATES><TRANSITIONS><STATES><STATE name="B" /></STATES><TRANSITION from="B" to="B"><GUARD>always</GUARD></TRANSITION></TRANSITIONS>');
-		expect(validateSpecGrammar(toOwn).failures.map((f) => f.code)).not.toContain("fsm_dangling_transition");
+		const toRoot = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<STATES><STATE name="A" /></STATES><TRANSITIONS><STATES><STATE name="B" /></STATES><TRANSITION from="A" to="B"><GUARD>always</GUARD></TRANSITION></TRANSITIONS>',
+		);
+		expect(
+			validateSpecGrammar(toRoot).failures.filter((f) => f.code === "fsm_dangling_transition")
+				.length,
+		).toBe(1);
+		const toOwn = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<STATES><STATE name="A" /></STATES><TRANSITIONS><STATES><STATE name="B" /></STATES><TRANSITION from="B" to="B"><GUARD>always</GUARD></TRANSITION></TRANSITIONS>',
+		);
+		expect(validateSpecGrammar(toOwn).failures.map((f) => f.code)).not.toContain(
+			"fsm_dangling_transition",
+		);
 	});
 	test("F-6: unprefixed name wins local alias over ns:name", () => {
-		const xml = canonical("BUILD_PROMPT", CORE + '<SURF xmlns:ns="urn:x"><STATES><STATE name="A" ns:name="B" /></STATES></SURF>');
-		const state = parseSpec(xml).root!.children.find((c) => c.name === "SURF")!.children[0]!.children[0]!;
+		const xml = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF xmlns:ns="urn:x"><STATES><STATE name="A" ns:name="B" /></STATES></SURF>`,
+		);
+		const state = parseSpec(xml).root!.children.find((c) => c.name === "SURF")!.children[0]!
+			.children[0]!;
 		expect(state.attrs.name).toBe("A");
 		expect(state.attrs["ns:name"]).toBe("B");
 	});
 	test("F-7: deep chain repair completes without quadratic rescans", () => {
-		const deep = canonical("BUILD_PROMPT", CORE + "<A>".repeat(900) + "x" + "</A>".repeat(900));
+		const deep = canonical("BUILD_PROMPT", `${CORE + "<A>".repeat(900)}x${"</A>".repeat(900)}`);
 		const r = repairSpecOnce(deep);
 		expect(r.result.ok).toBe(false);
 		expect(r.result.failures.map((f) => f.code)).toContain("depth_exceeded");
 	});
 	test("F-8: sole generic <ITEM> is never an orphan re-nesting candidate", () => {
-		const xml = canonical("BUILD_PROMPT", CORE + "<ITEM><CURRENT_STATE>x</CURRENT_STATE></ITEM><CURRENT_STATE>y</CURRENT_STATE>");
+		const xml = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<ITEM><CURRENT_STATE>x</CURRENT_STATE></ITEM><CURRENT_STATE>y</CURRENT_STATE>`,
+		);
 		const r = repairSpecOnce(xml);
 		expect(r.repairs.join(" ")).not.toContain("re-nested");
 		expect(r.result.failures.map((f) => f.code)).toContain("orphan_spawn");
