@@ -217,7 +217,7 @@ describe("SHAPE §7 shape block and flags", () => {
 			n.allocatedBranches = 7;
 			n.branches = Array.from({ length: 7 }, () => ({ thinking: "t", conclusion: "c" }));
 		}
-		expect(derivedTopLevelCalls(graphOf(nodes))).toBe(4 + 1 + 3);
+		expect(derivedTopLevelCalls(graphOf(nodes))).toBe(4 + 1 + 1);
 	});
 	test("the fallback graph stays inside the budget at its default allocations", () => {
 		const nodes = FALLBACK_GRAPH.nodes.map((n) => ({ ...n, dependsOn: [...n.dependsOn] }));
@@ -274,23 +274,23 @@ describe("SHAPE wave-bundled selection end to end", () => {
 				return fillXml(`done ${id} ${lens}`);
 			},
 		});
-		expect(waveSelectorCalls).toBe(0);
-		// Per-node selection for every node (F-26): no cross-node selector call.
-		expect(perNodeSelectorCalls).toBe(4);
+		expect(waveSelectorCalls).toBe(1);
+		// Per-node selection only for the singleton waves (n1, n4); n2/n3 share the wave call.
+		expect(perNodeSelectorCalls).toBe(2);
 		for (const n of result.graph.nodes) {
 			expect(n.totEvidence).toBeDefined();
 			expect(n.totEvidence?.branches).toHaveLength(n.totEvidence?.allocatedBranches ?? 0);
 			expect(n.totEvidence?.selectedBranch).not.toBeNull();
 		}
 		const n2 = result.graph.nodes.find((n) => n.id === "n2")!;
-		expect(n2.totEvidence?.selectedBranch?.selectorMode).toBe("per-node");
-		expect(n2.totEvidence?.selectedBranch?.reason).toBe("single pick");
+		expect(n2.totEvidence?.selectedBranch?.selectorMode).toBe("wave-bundled");
+		expect(n2.totEvidence?.selectedBranch?.reason).toBe("wave pick");
 		expect(n2.conclusion).toBe("done n2 robust");
 		expect(result.shape?.shapeEdition).toBe("got-tot-shape/1");
 		expect(result.shape?.flags.map((f) => f.code)).not.toContain("tot_evidence_missing");
 		expect(result.shape?.branchBudget.used).toBe(6 + 7 + 8 + 6);
 		// Derived (§6): 4 fixed + 3 levels + 3 select levels = 10 for this 4-level-deep diamond;
 		// the diamond has 3 dependency levels, each needing selection.
-		expect(derivedTopLevelCalls(result.graph)).toBe(4 + 3 + 4);
+		expect(derivedTopLevelCalls(result.graph)).toBe(4 + 3 + 3);
 	});
 });

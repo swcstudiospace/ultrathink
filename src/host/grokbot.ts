@@ -37,10 +37,12 @@ import {
 	parseBranchSelection,
 	readNodeText,
 } from "../think/graph.ts";
+import { parseWaveSelections } from "../think/shape.ts";
 import {
 	GRAPH_SYSTEM_PROMPT,
 	TOT_BRANCH_SYSTEM_PROMPT,
 	TOT_SELECTOR_SYSTEM_PROMPT,
+	TOT_WAVE_SELECTOR_SYSTEM_PROMPT,
 } from "../think/prompts.ts";
 import {
 	MAX_BRANCHES,
@@ -174,9 +176,7 @@ export function stageOf(system: string): Stage {
 	if (system === GRAPH_SYSTEM_PROMPT) return "graph";
 	if (system === TOT_BRANCH_SYSTEM_PROMPT) return "tot";
 	if (system === TOT_SELECTOR_SYSTEM_PROMPT) return "tot-select";
-	// F-37: the wave-bundled selector prompt is deliberately NOT classified here:
-	// fillWave performs per-node selection only, so a wave prompt reaching the
-	// journal is an unrecognised request whose answer is refused, never validated.
+	if (system === TOT_WAVE_SELECTOR_SYSTEM_PROMPT) return "tot-select";
 	if (system.startsWith(CLARIFY_SYSTEM_PROMPT.slice(0, 48))) return "clarify";
 	if (system === DISTILL_SYSTEM) return "distill";
 	return "other";
@@ -509,7 +509,9 @@ export function validateBranchSelection(
 	request?: Pick<PendingRequest, "user">,
 ): Validation {
 	const presented = (request?.user ?? "").match(/<candidate\b/g)?.length ?? 0;
-	const bound = presented > 0 ? presented : MAX_BRANCHES;
+	// Fail closed: with no presented candidates the surviving count is unknown,
+	// so no index is acceptable (never fall back to the global MAX_BRANCHES bound).
+	const bound = presented;
 	const selected = parseBranchSelection(raw, bound);
 	return selected === undefined
 		? {
@@ -519,6 +521,30 @@ export function validateBranchSelection(
 				],
 			}
 		: { ok: true, errors: [], info: { selected: selected + 1 } };
+}
+
+/** Wave-bundled verdicts bounded per node by that node's presented candidate count; every node must have a verdict. */
+export function validateWaveSelection(raw: string, user: string): Validation {
+	const counts = new Map<string, number>();
+	for (const match of user.matchAll(/<node_to_select id="([^"]+)"/g)) {
+		const start = match.index + match[0].length;
+		const rest = user.slice(start);
+		const next = rest.indexOf("<node_to_select");
+		const section = next === -1 ? rest : rest.slice(0, next);
+		counts.set(match[1]!, section.match(/<candidate\b/g)?.length ?? 0);
+	}
+	if (counts.size === 0)
+		return { ok: false, errors: ["wave payload presents no nodes to select"] };
+	const verdicts = parseWaveSelections(raw, counts);
+	const missing = [...counts.keys()].filter((id) => !verdicts.has(id));
+	return missing.length > 0
+		? {
+				ok: false,
+				errors: [
+					`answer must give one in-range <selection node="…"> per node (missing/out-of-range: ${missing.join(", ")})`,
+				],
+			}
+		: { ok: true, errors: [], info: { nodes: verdicts.size } };
 }
 
 function validateDistill(raw: string): Validation {
@@ -545,7 +571,9 @@ function validateAnswer(
 		case "tot":
 			return validateNodeFill(raw, request.nodeKind);
 		case "tot-select":
-			return validateBranchSelection(raw, request);
+			return request.system === TOT_WAVE_SELECTOR_SYSTEM_PROMPT
+				? validateWaveSelection(raw, request.user)
+				: validateBranchSelection(raw, request);
 		case "clarify":
 			return validateClarify(raw);
 		case "distill":

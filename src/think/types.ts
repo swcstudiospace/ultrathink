@@ -27,8 +27,7 @@ export const TOT_BRANCHES = MIN_BRANCHES;
 export type SelectorMode =
 	| "wave-bundled"
 	| "per-node"
-	| "single-survivor-skip"
-	| "fallback-lens-order";
+	| "single-survivor-skip";
 
 /**
  * The ToT evidence a finished plan record retains for one node (SHAPE §5.4, the F5 fix):

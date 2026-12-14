@@ -230,8 +230,7 @@ type ShapeFlagCode =
 	| "branch_budget_exceeded"
 	| "wave_depth_exceeds_call_budget"
 	| "top_level_calls_out_of_range"
-	| "tot_evidence_missing"
-	| "selector_fallback_used";
+	| "tot_evidence_missing";
 
 interface ShapeFlag {
 	code: ShapeFlagCode;
@@ -254,7 +253,11 @@ export interface ShapeBlock {
  * the caller derived the request's sizing signals; padding detection is a
  * graph-stage self-check and is never inferred here by string equality.
  */
-function computeShapeFlags(graph: ThoughtGraph, prescribed?: number): ShapeFlag[] {
+function computeShapeFlags(
+	graph: ThoughtGraph,
+	prescribed?: number,
+	actualBranchCalls?: number,
+): ShapeFlag[] {
 	const flags: ShapeFlag[] = [];
 	const nodes = graph.nodes;
 	if (nodes.length < MIN_NODES || nodes.length > MAX_NODES) {
@@ -311,17 +314,14 @@ function computeShapeFlags(graph: ThoughtGraph, prescribed?: number): ShapeFlag[
 							: "branches short of allocatedBranches",
 				});
 			}
-			if (evidence?.selectedBranch?.selectorMode === "fallback-lens-order") {
-				flags.push({
-					code: "selector_fallback_used",
-					nodeId: node.id,
-					lens: evidence.selectedBranch.lens,
-				});
-			}
 		}
 	}
-	if (used > BRANCH_BUDGET)
-		flags.push({ code: "branch_budget_exceeded", budget: BRANCH_BUDGET, actual: used });
+	if ((actualBranchCalls ?? used) > BRANCH_BUDGET)
+		flags.push({
+			code: "branch_budget_exceeded",
+			budget: BRANCH_BUDGET,
+			actual: actualBranchCalls ?? used,
+		});
 	const levels = dependencyLevels(nodes).length;
 	if (levels > guidanceMaxLevels(nodes.length)) {
 		flags.push({
@@ -334,19 +334,24 @@ function computeShapeFlags(graph: ThoughtGraph, prescribed?: number): ShapeFlag[
 	return flags;
 }
 
-/** The §7.2 shape block for a finished graph. */
-export function buildShapeBlock(graph: ThoughtGraph, prescribed?: number): ShapeBlock {
-	const used = graph.nodes.reduce(
+/** The §7.2 shape block for a finished graph. `actualBranchCalls` (when given) is the real spend including retries, so `used` and the exceeded flag reflect actual calls, not just the per-attempt allocation. */
+export function buildShapeBlock(
+	graph: ThoughtGraph,
+	prescribed?: number,
+	actualBranchCalls?: number,
+): ShapeBlock {
+	const allocated = graph.nodes.reduce(
 		(sum, node) => sum + (node.allocatedBranches ?? defaultBranchesForKind(node.kind)),
 		0,
 	);
+	const used = actualBranchCalls ?? allocated;
 	return {
 		shapeEdition: SHAPE_EDITION,
 		nodeCount: graph.nodes.length,
 		branchBudget: { ceiling: BRANCH_BUDGET, used },
 		topLevelCalls: null,
 		dependencyLevels: dependencyLevels(graph.nodes).length,
-		flags: computeShapeFlags(graph, prescribed),
+		flags: computeShapeFlags(graph, prescribed, actualBranchCalls),
 	};
 }
 
@@ -359,11 +364,6 @@ export function buildShapeBlock(graph: ThoughtGraph, prescribed?: number): Shape
 export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 	const levels = dependencyLevels(graph.nodes);
 	let selectCalls = 0;
-	const fallbackAttempts = (node: ThoughtNode): number => {
-		const reason = node.totEvidence?.selectedBranch?.reason ?? "";
-		const parsed = Number(reason.match(/attempts=(\d+)/)?.[1]);
-		return Number.isInteger(parsed) && parsed >= 1 ? parsed : 1;
-	};
 	for (const level of levels) {
 		const modes = level.map((node) => node.totEvidence?.selectedBranch?.selectorMode);
 		if (modes.some((mode) => mode !== undefined)) {
@@ -373,22 +373,18 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 			// reading for wave nodes (and their wave-missing fallbacks cost no extra).
 			const wave = modes.filter((m) => m === "wave-bundled").length;
 			const perNode = modes.filter((m) => m === "per-node").length;
-			const fallback = level.filter(
-				(node) => node.totEvidence?.selectedBranch?.selectorMode === "fallback-lens-order",
-			);
-			selectCalls +=
-				(wave > 0 ? 1 : 0) +
-				perNode +
-				(wave > 0 ? 0 : fallback.reduce((sum, node) => sum + fallbackAttempts(node), 0));
+			selectCalls += (wave > 0 ? 1 : 0) + perNode;
 			continue;
 		}
-		// Pre-fill derivation (F-36): per-node selection, so every multi-branch node
-		// in the level needs its own call — a 3-node wave with 7 survivors each is 3.
-		selectCalls += level.filter((node) => {
+		// Pre-fill derivation: wave-bundled selection is ONE call per level that
+		// has any node needing selection (multi-branch), matching fillWave.
+		selectCalls += level.some((node) => {
 			if (node.degraded) return false;
 			const count = node.branches?.length ?? node.allocatedBranches ?? 0;
 			return count >= 2;
-		}).length;
+		})
+			? 1
+			: 0;
 	}
 	return 4 + levels.length + selectCalls;
 }

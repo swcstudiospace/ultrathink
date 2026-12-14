@@ -36,13 +36,16 @@ import {
 	GRAPH_SYSTEM_PROMPT,
 	TOT_BRANCH_SYSTEM_PROMPT,
 	TOT_SELECTOR_SYSTEM_PROMPT,
+	TOT_WAVE_SELECTOR_SYSTEM_PROMPT,
 } from "./prompts.ts";
 import {
 	allocateBranches,
+	BRANCH_BUDGET,
 	buildShapeBlock,
 	buildTotEvidence,
 	defaultBranchesForKind,
 	derivedTopLevelCalls,
+	parseWaveSelections,
 	TOT_LENSES,
 	type ShapeBlock,
 } from "./shape.ts";
@@ -141,18 +144,6 @@ class FillRejectedError extends Error {
 		this.name = "FillRejectedError";
 	}
 }
-
-/** Lens priority when the selector reply is unusable after retries: evidence first, contrarian last. */
-const SELECTOR_FALLBACK_LENS_ORDER = [
-	"evidence",
-	"evidence-2",
-	"robust",
-	"robust-2",
-	"complete",
-	"complete-2",
-	"direct",
-	"contrarian",
-];
 
 /**
  * The selector reply was unusable after retries, but branches survived: carry them so the node
@@ -434,6 +425,54 @@ async function attemptSelection(
 	return verdict;
 }
 
+/** Wave payload (SHAPE §5.2): every needing node with its candidates, one selector call for the wave. */
+function waveSelectorUserPayload(
+	uplift: UpliftResult,
+	graph: ThoughtGraph,
+	needing: Array<{ node: ThoughtNode; branches: BranchFill[] }>,
+): string {
+	const sections = needing.map(({ node, branches }) =>
+		[
+			`<node_to_select id="${escapeXml(node.id)}" kind="${escapeXml(node.kind)}" title="${escapeXml(node.title)}">`,
+			escapeXml(node.question),
+			"<candidates>",
+			...branches.map(
+				(branch, index) =>
+					`<candidate index="${index + 1}" lens="${escapeXml(branch.lens)}"><rationale>${escapeXml(branch.fill.thinking)}</rationale><conclusion>${escapeXml(branch.fill.conclusion)}</conclusion></candidate>`,
+			),
+			"</candidates>",
+			"</node_to_select>",
+		].join("\n"),
+	);
+	return [
+		`<original>${escapeXml(uplift.original)}</original>`,
+		"",
+		xmlWithoutOriginal(uplift.xml),
+		"",
+		`<graph_goal>${escapeXml(graph.goal)}</graph_goal>`,
+		"",
+		...sections,
+	].join("\n");
+}
+
+/** ONE wave-bundled selector call over all needing nodes; missing/out-of-range verdicts stay absent. */
+async function attemptWaveSelection(
+	opts: RunThinkOptions,
+	graph: ThoughtGraph,
+	needing: Array<{ node: ThoughtNode; branches: BranchFill[] }>,
+): Promise<Map<string, { selected: number; reason: string }>> {
+	const raw = await rawCompletion(
+		opts,
+		TOT_WAVE_SELECTOR_SYSTEM_PROMPT,
+		waveSelectorUserPayload(opts.uplift, graph, needing),
+	);
+	const counts = new Map(needing.map(({ node, branches }) => [node.id, branches.length] as const));
+	const verdicts = parseWaveSelections(raw, counts);
+	if (verdicts.size === 0) throw new FillRejectedError();
+	opts.throttle?.noteSuccess();
+	return verdicts;
+}
+
 /**
  * The branch phase of one fill attempt: a depth-1 tree of the node's allocated branches in parallel
  * (SHAPE §4), returning every surviving branch in lens order. An abort in any branch wins over every
@@ -521,14 +560,14 @@ async function attemptFill(
 	opts: RunThinkOptions,
 	graph: ThoughtGraph,
 	node: ThoughtNode,
-	prior: BranchFill[] = [],
-	priorFailed: FailedBranch[] = [],
+	_prior: BranchFill[] = [],
+	_priorFailed: FailedBranch[] = [],
 	noteSelection?: () => void,
 	noteBranch?: () => void,
 ): Promise<TreeFill> {
 	const outcome = await attemptBranches(opts, graph, node, noteBranch);
-	const successes = mergeBranches(prior, outcome.branches);
-	const failed = mergeFailed(priorFailed, outcome.failed, successes);
+	const successes = outcome.branches;
+	const failed = outcome.failed;
 	if (successes.length === 1) {
 		return treeFillFrom(
 			successes,
@@ -636,37 +675,10 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 	else ctx.providerFailed.add(node.id);
 }
 
-/**
- * The selector reply stayed unusable through retries: fill the node from the highest-priority
- * surviving lens instead of degrading it. The branches and the fallback pick stay on the node,
- * so a surprising fill can still be audited against the candidates it beat.
- */
-function applySelectorFallback(
-	ctx: FillContext,
-	node: ThoughtNode,
-	branches: BranchFill[],
-	failedBranches: FailedBranch[] = [],
-): void {
-	let selectedBranch = 0;
-	let bestRank = Number.MAX_SAFE_INTEGER;
-	for (const [index, branch] of branches.entries()) {
-		const rank = SELECTOR_FALLBACK_LENS_ORDER.indexOf(branch.lens);
-		if (rank !== -1 && rank < bestRank) {
-			bestRank = rank;
-			selectedBranch = index;
-		}
-	}
-	applyFill(
-		ctx,
-		node,
-		treeFillFrom(
-			branches,
-			selectedBranch,
-			"fallback-lens-order",
-			`selector-unusable; fallback lens order applied; attempts=${ctx.policy.maxAttempts}`,
-			failedBranches,
-		),
-	);
+/** Counts one branch call against the plan-wide branch budget; over budget the branch is refused without a provider call. */
+function noteBranchCall(ctx: FillContext): void {
+	if (ctx.branchCalls >= BRANCH_BUDGET) throw new FillRejectedError();
+	ctx.branchCalls++;
 }
 
 function nodeEventBase(graph: ThoughtGraph, node: ThoughtNode) {
@@ -701,16 +713,12 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 							ctx.selectionCalls++;
 						},
 						() => {
-							ctx.branchCalls++;
+							noteBranchCall(ctx);
 						},
 					);
 				} catch (error) {
-					if (error instanceof SelectorFailedError) {
-						prior = mergeBranches(prior, error.branches);
-						priorFailed = mergeFailed(priorFailed, error.failedBranches, prior);
-					} else if (error instanceof BranchPhaseError) {
-						priorFailed = mergeFailed(priorFailed, error.failedBranches, prior);
-					}
+					// No cross-attempt survivor carry-over: a failed attempt's branches are discarded,
+					// never re-presented to a later selector attempt.
 					throw error;
 				}
 			},
@@ -728,10 +736,8 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 		const root = unwrapRetryError(error);
 		if (isAbortError(root)) throw root;
 		await ensureLive(opts.signal);
-		if (root instanceof SelectorFailedError)
-			applySelectorFallback(ctx, node, mergeBranches(prior, root.branches), root.failedBranches);
-		else if (prior.length > 0) applySelectorFallback(ctx, node, prior, priorFailed);
-		else degradeNode(ctx, node, root);
+		// Selector failure degrades the node; no fallback branch is delivered as a fill.
+		degradeNode(ctx, node, root);
 	}
 	const steps = nodeStepTitles(node);
 	ctx.emit(
@@ -779,12 +785,12 @@ async function fillWave(
 								graph,
 								node,
 								() => {
-									ctx.branchCalls++;
+									noteBranchCall(ctx);
 								},
 							);
 							prior = mergeBranches(prior, outcome.branches);
 							priorFailed = mergeFailed(priorFailed, outcome.failed, prior);
-							return { branches: prior, failed: priorFailed };
+							return { branches: outcome.branches, failed: outcome.failed };
 						} catch (error) {
 							if (error instanceof BranchPhaseError)
 								priorFailed = mergeFailed(priorFailed, error.failedBranches, prior);
@@ -810,11 +816,7 @@ async function fillWave(
 				const root = unwrapRetryError(error);
 				if (isAbortError(root)) throw root;
 				await ensureLive(opts.signal);
-				// Preserve cross-attempt survivors into selection/fallback instead of degrading (F-17).
-				if (prior.length > 0) {
-					survivors.set(node.id, prior);
-					survivorsFailed.set(node.id, priorFailed);
-				} else degradeNode(ctx, node, root);
+				degradeNode(ctx, node, root);
 			}
 		}
 	};
@@ -841,22 +843,16 @@ async function fillWave(
 		}
 	}
 
-	// Per-node selection only (F-26/F-27): one selector call per node confines each node's
-	// candidates to its own verdict, and attemptSelection parses inside withRetry.
-	// F-41: selections run concurrency-limited like the branch phase (not serialised),
-	// with a liveness check before each node and before every install below.
-	await ensureLive(opts.signal);
-	let selCursor = 0;
-	const selWorker = async (): Promise<void> => {
-		while (selCursor < needing.length) {
-			await ensureLive(opts.signal);
-			const { node, branches } = needing[selCursor++]!;
-			const failedBranches = survivorsFailed.get(node.id) ?? [];
+	// Wave-bundled selection (SHAPE §5.2): ONE selector call for the whole wave.
+	// A node missing/out-of-range in the reply, or any selector failure after
+	// retries, degrades that node only — no lens-order fallback fill is delivered.
+	if (needing.length > 0) {
+		await ensureLive(opts.signal);
 		try {
-			const { value: verdict } = await withRetry(
+			const { value: verdicts } = await withRetry(
 				async () => {
 					ctx.selectionCalls++;
-					return attemptSelection(opts, graph, node, branches);
+					return attemptWaveSelection(opts, graph, needing);
 				},
 				ctx.policy,
 				{
@@ -867,21 +863,26 @@ async function fillWave(
 				},
 			);
 			await ensureLive(opts.signal);
-			applyFill(
-				ctx,
-				node,
-				treeFillFrom(branches, verdict.selected, "per-node", verdict.reason, failedBranches),
-			);
+			for (const { node, branches } of needing) {
+				const verdict = verdicts.get(node.id);
+				const failedBranches = survivorsFailed.get(node.id) ?? [];
+				if (verdict) {
+					applyFill(
+						ctx,
+						node,
+						treeFillFrom(branches, verdict.selected, "wave-bundled", verdict.reason, failedBranches),
+					);
+				} else {
+					degradeNode(ctx, node, new FillRejectedError());
+				}
+			}
 		} catch (error) {
 			const root = unwrapRetryError(error);
 			if (isAbortError(root)) throw root;
 			await ensureLive(opts.signal);
-			if (root instanceof FillRejectedError) applySelectorFallback(ctx, node, branches, failedBranches);
-			else degradeNode(ctx, node, root);
+			for (const { node } of needing) degradeNode(ctx, node, root);
 		}
-		}
-	};
-	await Promise.all(Array.from({ length: Math.min(limit, needing.length) }, selWorker));
+	}
 
 	for (const node of group) {
 		const steps = nodeStepTitles(node);
@@ -953,7 +954,7 @@ async function repairPass(
 					ctx.selectionCalls++;
 				},
 				() => {
-					ctx.branchCalls++;
+					noteBranchCall(ctx);
 				},
 			);
 			await ensureLive(opts.signal);
@@ -963,7 +964,8 @@ async function repairPass(
 			await ensureLive(opts.signal);
 			// The repair pass is already the second chance: a selector failure here falls back at once.
 			if (error instanceof SelectorFailedError) {
-				applySelectorFallback(ctx, node, error.branches, error.failedBranches);
+				degradeNode(ctx, node, error);
+				continue;
 			} else {
 				if (ctx.failed.has(node.id)) ctx.causes.set(node.id, describeCause(error));
 				continue;
@@ -1049,7 +1051,7 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	const causes = Object.fromEntries(
 		fills.map((id) => [id, ctx.causes.get(id) ?? "unknown failure"]),
 	);
-	graph.shape = buildShapeBlock(graph);
+	graph.shape = buildShapeBlock(graph, undefined, ctx.branchCalls);
 	const finalXml = injectGraphXml(opts.uplift.xml, graph);
 	return {
 		...opts.uplift,
