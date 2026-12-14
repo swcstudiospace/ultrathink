@@ -392,7 +392,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		if (v) text = text.split(v).join("***");
 	}
 	text = text
-		.replace(/(\bBearer\s+["']?)[A-Za-z0-9._~+/=-]+/gi, "$1***")
+		.replace(/(\bBearer\s+["']?)[^\s"']+/gi, "$1***")
 		.replace(/(\bAuthorization["']?\s*[:=]\s*["']?(?:Bearer\s+["']?)?)[^\s,;"']+/gi, "$1***")
 		.replace(/(\b(?:x-api-key|api-key|apikey|api_key)["']?\s*[:=]\s*["']?)[^\s,;"']+/gi, "$1***")
 		.replace(

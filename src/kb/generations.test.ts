@@ -847,9 +847,25 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		}
 	});
 
-	test("F-17: containment with root '/' accepts in-tree files", () => {
-		if (process.platform === "win32") return;
-		expect(readContainedRepoFile("/", "etc/hosts")).not.toBeNull();
+	test("F-16/F-17: containment is hermetic at root '/' and rejects ../ escapes", async () => {
+		const { isContainedPath } = await import("./code-index.ts");
+		// Root-boundary unit checks (no host file read): "/" contains
+		// "/etc/hosts" without requiring a "//" prefix.
+		expect(isContainedPath("/", "/etc/hosts")).toBe(true);
+		expect(isContainedPath("/", "/")).toBe(true);
+		expect(isContainedPath("/tmp/root", "/tmp/root-evil/file")).toBe(false);
+		expect(isContainedPath("/tmp/root", "/tmp/root/../evil")).toBe(false);
+		// Hermetic temp-root read: exact content, not mere non-null.
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		expect(readContainedRepoFile(root, "src/app.ts", 1_000_000, { allowNoFollowFallback: true })).toBe(
+			APP_V1,
+		);
+		expect(
+			readContainedRepoFile(root, "../outside.ts", 1_000_000, { allowNoFollowFallback: true }),
+		).toBeNull();
+		// A ../ escape under root "/" is rejected lexically, without
+		// depending on /etc/hosts existing or being readable.
+		expect(readContainedRepoFile("/", "../etc/hosts")).toBeNull();
 	});
 
 	test("F-16: contained reader re-checks exclusions on the canonical target", () => {
@@ -1278,6 +1294,77 @@ PRAGMA user_version = 1;
 		} finally {
 			db.close();
 		}
+	});
+
+	test("F-18: version>=1 missing-paths probe runs only behind explicit repair", () => {
+		const db = new Database(":memory:");
+		try {
+			db.exec(`
+CREATE TABLE chunks (chunk_id TEXT PRIMARY KEY, path TEXT NOT NULL, span TEXT NOT NULL,
+	kind TEXT NOT NULL, text TEXT NOT NULL, tokens INTEGER NOT NULL, embedding BLOB, model TEXT);
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE kb_files (path TEXT PRIMARY KEY, content_hash TEXT NOT NULL, chunk_count INTEGER NOT NULL, head_sha TEXT NOT NULL);
+INSERT INTO chunks VALUES ('src/a.ts#0', 'src/a.ts', '1-1', 'code', 'x', 1, NULL, 'm');
+INSERT INTO chunks VALUES ('src/b.ts#0', 'src/b.ts', '1-1', 'code', 'y', 1, NULL, 'm');
+INSERT INTO kb_files VALUES ('src/a.ts', '', 1, '');
+PRAGMA user_version = 1;
+`);
+			migrateIndexDb(db);
+			expect(
+				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
+			).toEqual([{ path: "src/a.ts" }]);
+			migrateIndexDb(db, { repair: true });
+			expect(
+				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
+			).toEqual([{ path: "src/a.ts" }, { path: "src/b.ts" }]);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("F-19: pinned build with empty buildSha refuses to stamp kb_files", async () => {
+		const { buildUnifiedIndex } = await import("./code-index.ts");
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dbPath = join(kbDir(), "index.db");
+		await expect(
+			buildUnifiedIndex({
+				repoRoot: root,
+				dbPath,
+				embed: fakeEmbed(),
+				gitHead: "",
+				pinnedHeadText: () => APP_V1,
+				now: () => NOW,
+			}),
+		).rejects.toThrow(/buildSha/);
+		expect(existsSync(dbPath)).toBe(false);
+	});
+
+	test("F-20: gen error line fully scrubs a Bearer token containing ':' and '$'", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (text: string) => {
+				out += text;
+			},
+			stderr: (text: string) => {
+				out += text;
+			},
+			cwd: root,
+			env: {},
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1" },
+				embedBatch: async () => {
+					throw new Error("embed failed Bearer abc:def$ghi-secret tail");
+				},
+			} as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).not.toContain("ghi-secret");
+		expect(out).not.toContain("abc:def");
+		expect(out).toContain("***");
 	});
 
 	test("F-20: symlink files under an alias dir are reported under canonical paths", () => {

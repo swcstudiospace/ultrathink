@@ -412,12 +412,23 @@ export interface WalkedFile {
  * committed symlink cannot leak out-of-tree host file content into the index.
  */
 /** True when `target` is `rootReal` itself or under it; `relative()` keeps root `/` contained (no `//` prefix trap) and both paths are realpaths, so case differences cannot smuggle an escape. */
-function isContainedPath(rootReal: string, target: string): boolean {
+export function isContainedPath(rootReal: string, target: string): boolean {
 	const rel = relative(rootReal, target);
 	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 function containedRepoPathFromReal(rootReal: string, relPath: string): string | null {
+	// Lexical escape check first: a `..` segment that climbs above the root
+	// is rejected even when the root is `/` (where POSIX join would clamp
+	// `../etc/hosts` back inside the root and containment would pass).
+	let depth = 0;
+	for (const seg of relPath.split(/[\\/]/)) {
+		if (seg === "" || seg === ".") continue;
+		if (seg === "..") {
+			depth -= 1;
+			if (depth < 0) return null;
+		} else depth += 1;
+	}
 	try {
 		const target = realpathSync(join(rootReal, ...relPath.split("/")));
 		return isContainedPath(rootReal, target) ? target : null;
@@ -484,10 +495,10 @@ export function readContainedRepoFile(
 		if (validated.dev !== opened.dev || validated.ino !== opened.ino) return null;
 		const again = realpathSync(target);
 		if (!isContainedPath(rootReal, again)) return null;
-		// Re-bind the opened fd to the path resolved after open: any
-		// intermediate-component swap since validation changes `again`
-		// (or its inode), even when the swapped target stays in-tree.
-		if (again !== target) return null;
+		// Re-bind the opened fd to the path resolved after open by dev/ino
+		// alone: a strict string compare spuriously rejects case variants
+		// on case-insensitive filesystems (macOS APFS, Windows) where the
+		// same inode realpaths with different component casing.
 		const reopenedPath = statSync(again);
 		if (reopenedPath.dev !== opened.dev || reopenedPath.ino !== opened.ino) return null;
 		// F-17: exclusions are the walk's decision, not the reader's.
@@ -767,7 +778,7 @@ CREATE TABLE IF NOT EXISTS kb_files (
  * `KB_SCHEMA_VERSION`, adding the per-file `kb_files` table. Existing tables
  * and rows are never touched; safe to run on every open.
  */
-export function migrateIndexDb(db: Database): void {
+export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void {
 	const row = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
 	const version = row?.user_version ?? 0;
 	const kbFilesExisted =
@@ -783,22 +794,27 @@ export function migrateIndexDb(db: Database): void {
 		// migration below, or the inventory stays empty while chunks exist.
 		// Also repair a stamped DB whose kb_files exists but is truncated
 		// or empty while chunks remain: backfill inserts the missing paths.
+		// Never scan all chunks on every open (see legacy comment below):
+		// by default only a missing table or an empty kb_files with chunks
+		// present (O(1) EXISTS probes) triggers backfill. The full
+		// missing-paths probe runs only behind the explicit repair flag.
 		let needsBackfill = kbFilesExisted === 0;
-		if (!needsBackfill) {
-			const chunksExisted =
+		if (!needsBackfill && opts?.repair === true) {
+			const missing =
 				db
 					.query<{ n: number }, []>(
-						"SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'chunks'",
+						"SELECT COUNT(*) AS n FROM (SELECT DISTINCT path FROM chunks WHERE path NOT IN (SELECT path FROM kb_files))",
 					)
 					.get()?.n ?? 0;
-			if (chunksExisted > 0) {
-				const missing =
-					db
-						.query<{ n: number }, []>(
-							"SELECT COUNT(*) AS n FROM (SELECT DISTINCT path FROM chunks WHERE path NOT IN (SELECT path FROM kb_files))",
-						)
-						.get()?.n ?? 0;
-				needsBackfill = missing > 0;
+			needsBackfill = missing > 0;
+		}
+		if (!needsBackfill) {
+			const kbFilesEmpty =
+				db.query<Record<string, never>, []>("SELECT 1 FROM kb_files LIMIT 1").get() === undefined;
+			if (kbFilesEmpty) {
+				const chunksExist =
+					db.query<Record<string, never>, []>("SELECT 1 FROM chunks LIMIT 1").get() !== undefined;
+				needsBackfill = chunksExist;
 			}
 		}
 		if (needsBackfill)
@@ -1498,6 +1514,13 @@ export async function buildUnifiedIndex(
 				// per-file inventory + provenance so an incremental apply can chain
 				// onto this DB. Additive only - the legacy meta keys above and the
 				// chunks/lexical layout are unchanged for existing consumers.
+				if (
+					(deps.pinnedHeadText !== undefined || deps.pinnedHeadPaths !== undefined) &&
+					!/^[0-9a-fA-F]{40}$/.test(state.buildSha)
+				)
+					throw new Error(
+						`refusing to stamp kb_files/provenance for a HEAD-pinned build with empty/invalid buildSha ${JSON.stringify(state.buildSha)}; generation builds require a resolvable 40-hex HEAD`,
+					);
 				for (const [path, hashes] of fileHashByPath) {
 					upsertKbFile(db, {
 						path,
