@@ -1130,6 +1130,7 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 		typeof path === "string" &&
 		path !== "" &&
 		!isAbsolute(path) &&
+		!/^[A-Za-z]:/.test(path) &&
 		!/[\0-\x1f\x7f\\]/.test(path) &&
 		path
 			.split("/")
