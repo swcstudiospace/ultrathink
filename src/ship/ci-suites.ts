@@ -895,6 +895,11 @@ export async function createCiSuitesSession(
 						);
 					}),
 				]);
+				// F-55: never abandon a timed-out loop still mutating the shared
+				// cwd -- abort it and await its settlement before this round
+				// (and any next round in the same cwd) proceeds. A late
+				// artefact is discarded; the timeout verdict below stands.
+				if (timedOut) await loopPromise.catch(() => undefined);
 				if (loopArtefact) {
 					writeArtifact(`trex-loop-${input.round}.json`, redactArtefact(loopArtefact, secrets));
 					trex = { ...trexBeforeLoop, loopOutcome: loopArtefact.outcome };

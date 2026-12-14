@@ -10,6 +10,8 @@ import {
 	buildSandboxEnv,
 	buildTrexSandboxArgs,
 	createSandboxRunner,
+	isSensitiveName,
+	normalizeWritablePath,
 	SandboxRefusal,
 } from "./sandbox.ts";
 
@@ -66,6 +68,17 @@ describe("trex sandbox bubblewrap containment", () => {
 		expect(dedicated[tmpfsAt - 1]).toBe("--tmpfs");
 		expect(dedicated).not.toContain("/host/scratch-1");
 		expect(dedicated).not.toContain("/host-tmp");
+	});
+
+	test("F-45/F-46: secret-named source dirs are not sensitive; explicit artifact kinds/slash normalize", () => {
+		expect(isSensitiveName("secrets", true)).toBe(false);
+		expect(isSensitiveName("credentials", true)).toBe(false);
+		expect(isSensitiveName(".ssh", true)).toBe(true);
+		expect(isSensitiveName("token.ts")).toBe(false);
+		expect(isSensitiveName("credentials.json")).toBe(true);
+		expect(normalizeWritablePath({ path: "dist.v1", kind: "directory" })).toEqual({ path: "dist.v1", kind: "directory" });
+		expect(normalizeWritablePath("dist.v1/")).toEqual({ path: "dist.v1", kind: "directory" });
+		expect(normalizeWritablePath({ path: "out", kind: "file" })).toEqual({ path: "out", kind: "file" });
 	});
 
 	test("F-28/F-31: writable symlink binds refused; only interpreter files bound for a broad bunDir", async () => {

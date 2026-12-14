@@ -114,9 +114,31 @@ export function buildSandboxEnv(
 	return { env, stripped };
 }
 
+/** A writable required artifact: bare string (legacy) or explicit kind (F-46:
+ * a missing artifact's file-vs-dir type must never be guessed from a dot). */
+export interface TrexWritablePath {
+	path: string;
+	kind?: "file" | "directory";
+}
+export type WritablePathSpec = string | TrexWritablePath;
+const KNOWN_DIR_STEMS = new Set(["dist", "build", "out", "output", "target", "bin", "obj", "coverage", "artifacts", "result", "results", "bundle"]);
+export function normalizeWritablePath(spec: WritablePathSpec): { path: string; kind?: "file" | "directory" } {
+	if (typeof spec !== "string") return { path: spec.path.replace(/\/+$/, ""), ...(spec.kind ? { kind: spec.kind } : spec.path.endsWith("/") ? { kind: "directory" as const } : {}) };
+	return { path: spec.replace(/\/+$/, ""), ...(spec.endsWith("/") ? { kind: "directory" as const } : {}) };
+}
+/** Fallback kind for an absent, unannotated artifact (F-46): explicit kind or
+ * trailing slash wins; otherwise known output-dir stems are directories and
+ * dotted/other names are files. Callers that know the type must pass it. */
+export function guessedWritableKind(path: string): "file" | "directory" {
+	const base = path.split("/").pop() ?? path;
+	const stem = base.split(".")[0] ?? base;
+	if (KNOWN_DIR_STEMS.has(base.toLowerCase()) || KNOWN_DIR_STEMS.has(stem.toLowerCase())) return "directory";
+	return "file";
+}
+
 export type TrexCommandRunner = (
 	command: readonly string[],
-	options: { cwd: string; writablePaths?: readonly string[]; signal?: AbortSignal },
+	options: { cwd: string; writablePaths?: readonly WritablePathSpec[]; signal?: AbortSignal },
 ) => Promise<SandboxedRunResult>;
 
 function readRssKb(pid: number): number | undefined {
@@ -271,7 +293,7 @@ export function buildTrexSandboxArgs(
 		bunDir?: string;
 		tmpDirPath?: string;
 		shadowPaths?: readonly string[];
-		writablePaths?: readonly string[];
+		writablePaths?: readonly WritablePathSpec[];
 		binaryPaths?: readonly string[];
 	},
 ): string[] {
@@ -369,7 +391,8 @@ export function buildTrexSandboxArgs(
 	// a parent/ancestor, so siblings stay read-only.
 	const boundWritable = new Set<string>();
 	const boundWritableRel: string[] = [];
-	for (const rel of opts.writablePaths ?? []) {
+	for (const rawRel of opts.writablePaths ?? []) {
+		const rel = normalizeWritablePath(rawRel).path;
 		if (!rel || rel.includes("..") || rel.startsWith("/")) continue;
 		// F-28: refuse symlink components / paths escaping cwd; a bind of
 		// the symlink target would persist sandbox writes on the host.
@@ -472,8 +495,18 @@ const SOURCE_EXTENSIONS = new Set([
  * F-30: legitimate source modules (token.ts, secret.ts, credentials.ts,
  * a secrets/ module dir) are NOT sensitive: source extensions are exempt
  * and bare-word matching applies only to non-directory, non-source files. */
-function isSensitiveName(name: string, isDir = false): boolean {
+export function isSensitiveName(name: string, isDir = false): boolean {
 	const lower = name.toLowerCase();
+	// F-45: a directory is sensitive only for hard credential-dir shapes.
+	// Source dirs named secrets/credentials/ are NOT shadowed whole (their
+	// contents are checked individually by the discovery walk), matching the
+	// comment above -- shadowing them made in-sandbox imports read empty.
+	if (isDir) {
+		return (
+			[".git", ".env", ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config", ".azure"].includes(lower) ||
+			lower.startsWith(".env.")
+		);
+	}
 	// Hard credential shapes first (any extension): env files, key material,
 	// exact credential files, SSH private-key files.
 	if (
@@ -647,7 +680,9 @@ export function createSandboxRunner(
 		// an empty file for dotted basenames, a dir otherwise) so exactly
 		// that path can be bound writable -- never an ancestor subtree.
 		// Refused when any existing component is a symlink.
-		for (const rel of options.writablePaths ?? []) {
+		for (const rawSpec of options.writablePaths ?? []) {
+			const spec = normalizeWritablePath(rawSpec);
+			const rel = spec.path;
 			const segs = rel.split("/").filter((s) => s.length > 0 && s !== ".");
 			if (segs.length === 0 || segs.some((s) => s === "..")) continue;
 			let cur = options.cwd;
@@ -668,8 +703,11 @@ export function createSandboxRunner(
 				try {
 					lstatSync(dest);
 				} catch {
-					const base = segs[segs.length - 1] as string;
-					if (base.lastIndexOf(".") > 0) writeFileSync(dest, "");
+					// F-46: explicit kind (or trailing slash) decides; the dot
+					// heuristic alone created dist.v1 as a file and bare
+					// extensionless files (out) as directories.
+					const kind = spec.kind ?? guessedWritableKind(rel);
+					if (kind === "file") writeFileSync(dest, "");
 					else mkdirSync(dest, { recursive: true });
 				}
 			} catch {
