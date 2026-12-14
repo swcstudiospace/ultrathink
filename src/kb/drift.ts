@@ -7,12 +7,12 @@
  * Drift signals are computed per upgrade from the manifest + pointer history
  * of a generations dir, against the live bundle:
  *
- *  (a) counts coherence — the manifest's recorded counts vs the bundle's own
+ *  (a) counts coherence - the manifest's recorded counts vs the bundle's own
  *      accounting layer (harness layer 2);
- *  (b) hash coherence — the bundle file's recomputed sha256 vs the pointer
+ *  (b) hash coherence - the bundle file's recomputed sha256 vs the pointer
  *      entry and the manifest's `dbSha256` (this is also the consumer-side
  *      check: `verifyBundle` must pass before a bundle is used);
- *  (c) probe spot-check — a subset of the versioned probe set re-run against
+ *  (c) probe spot-check - a subset of the versioned probe set re-run against
  *      the current bundle and compared with the previous generation's filed
  *      results; a probe whose top-1 changed while none of its files were in
  *      the generation's changed set is a signal.

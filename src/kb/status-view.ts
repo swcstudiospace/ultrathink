@@ -137,7 +137,7 @@ export function buildStatusView(
 /** Renders the status view as Markdown. */
 export function renderStatusMarkdown(view: StatusView): string {
 	const lines: string[] = [
-		`# KB generations — ${view.repo}`,
+		`# KB generations - ${view.repo}`,
 		"",
 		`- Current generation: ${view.currentGeneration}`,
 		`- Indexed head: ${view.indexedHead}`,
@@ -153,7 +153,7 @@ export function renderStatusMarkdown(view: StatusView): string {
 		`- Last reconciliation: ${
 			view.lastReconciliation === null
 				? "none recorded"
-				: `gen ${view.lastReconciliation.generation} — ${view.lastReconciliation.trigger} (${view.lastReconciliation.at})`
+				: `gen ${view.lastReconciliation.generation} - ${view.lastReconciliation.trigger} (${view.lastReconciliation.at})`
 		}`,
 		`- Quarantined generations: ${
 			view.quarantinedGenerations.length === 0 ? "none" : view.quarantinedGenerations.join(", ")

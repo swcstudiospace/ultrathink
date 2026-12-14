@@ -3,8 +3,8 @@
 /**
  * KB generation equivalence harness (KB incremental-upgrade programme, Phase D).
  *
- * Compares two index DBs of the SAME repo head — an incremental generation
- * bundle and an independent full build — across four layers:
+ * Compares two index DBs of the SAME repo head - an incremental generation
+ * bundle and an independent full build - across four layers:
  *
  *  1. structural: tables present, `user_version`, `meta` provenance keys sane;
  *  2. accounting: `kb_files` row count == distinct paths in `chunks`,
@@ -12,14 +12,14 @@
  *  3. semantic probes: the versioned probe set (`probe-set.json`) run against
  *     both DBs through the consumer's own ranking code path
  *     (`queryUnifiedIndex`, the function `buildKbPack` searches with) and the
- *     same injected embed client — top-k overlap is reported per probe and is
+ *     same injected embed client - top-k overlap is reported per probe and is
  *     the only toleranced layer (embedding float noise lives here);
  *  4. exact: per-file record sets (path → sorted `chunk_id|sha256(text)`
  *     records) must be EXACTLY equal; any difference is itemised per file and
  *     per chunk. Zero tolerance.
  *
  * Builder versions are read from each DB's `meta` (`kb.builder_version`): a
- * mismatch is reported as a VERSION_CHANGE verdict, never as drift — the two
+ * mismatch is reported as a VERSION_CHANGE verdict, never as drift - the two
  * sides were built by different builders, so record differences say nothing
  * about the incremental updater. Canonicalised dumps (per-file records,
  * sorted, builder-version stamped) are hashed so reports can be filed and
