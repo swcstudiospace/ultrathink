@@ -53,7 +53,8 @@ function isDepthExempt(node: SpecNode): boolean {
 	const p = node.parent;
 	if (!p) return false;
 	if (node.name === "GUARD" && p.name === "TRANSITION") return true;
-	if ((node.name === "ENTRY_ACTION" || node.name === "EXIT_ACTION") && p.name === "STATE") return true;
+	if ((node.name === "ENTRY_ACTION" || node.name === "EXIT_ACTION") && p.name === "STATE")
+		return true;
 	if (node.name === "STATE" && p.name === "STATES") return true;
 	// F-8 (round 7): only the container form is exempt. A direct TRANSITION beyond
 	// the cap (parent depth <= MAX_DEPTH) is NOT exempt, nor is its GUARD chain
@@ -89,7 +90,10 @@ function isRepeatableSibling(parent: SpecNode, childName: string): boolean {
 		case "EXIT_ACTION":
 			return parent.name === "STATE";
 		case "PHASE":
-			return parent.name === "PHASES" || (parent.depth === 2 && !isCore(parent.name) && isSurfaceLikeTag(parent.name));
+			return (
+				parent.name === "PHASES" ||
+				(parent.depth === 2 && !isCore(parent.name) && isSurfaceLikeTag(parent.name))
+			);
 		case "WAVE":
 			return parent.name === "PHASE" || parent.name === "PHASES";
 		case "CRITERION":
@@ -226,23 +230,18 @@ function isValidXmlCode(code: number): boolean {
  * Custom DOCTYPE entities (&x;) are left unexpanded here and flagged as parse failures
  * in parseSpec, failing closed rather than diverging from a downstream XML consumer. */
 function decodeEntities(value: string): string {
-	return value.replace(
-		/&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g,
-		(entity, body: string) => {
-			if (body === "amp") return "&";
-			if (body === "lt") return "<";
-			if (body === "gt") return ">";
-			if (body === "quot") return '"';
-			if (body === "apos") return "'";
-			const code =
-				body[1] === "x" || body[1] === "X"
-					? Number.parseInt(body.slice(2), 16)
-					: Number.parseInt(body.slice(1), 10);
-			return Number.isFinite(code) && isValidXmlCode(code)
-				? String.fromCodePoint(code)
-				: entity;
-		},
-	);
+	return value.replace(/&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g, (entity, body: string) => {
+		if (body === "amp") return "&";
+		if (body === "lt") return "<";
+		if (body === "gt") return ">";
+		if (body === "quot") return '"';
+		if (body === "apos") return "'";
+		const code =
+			body[1] === "x" || body[1] === "X"
+				? Number.parseInt(body.slice(2), 16)
+				: Number.parseInt(body.slice(1), 10);
+		return Number.isFinite(code) && isValidXmlCode(code) ? String.fromCodePoint(code) : entity;
+	});
 }
 
 function parseAttrs(raw: string): Record<string, string> {
@@ -342,10 +341,7 @@ function cleanTextSlice(slice: string): string {
 		} else if (slice.startsWith("<![CDATA[", i)) {
 			flush(i);
 			const endCdata = slice.indexOf("]]>", i + 9);
-			out +=
-				endCdata === -1
-					? slice.slice(i + 9)
-					: slice.slice(i + 9, endCdata);
+			out += endCdata === -1 ? slice.slice(i + 9) : slice.slice(i + 9, endCdata);
 			i = endCdata === -1 ? slice.length : endCdata + 3;
 			pendingStart = i;
 		} else if (slice.startsWith("<?", i)) {
@@ -392,7 +388,13 @@ export function parseSpec(xml: string): ParseOutcome {
 	// F-67: bounded rejection for oversize (wide/shallow or otherwise) input, before any scan.
 	if (xml.length > MAX_PARSE_INPUT_LENGTH) {
 		failures.push(
-			failure("parse", "size_exceeded", "", "/", `input length ${xml.length} exceeds the parser safety cap of ${MAX_PARSE_INPUT_LENGTH}; refusing to parse`),
+			failure(
+				"parse",
+				"size_exceeded",
+				"",
+				"/",
+				`input length ${xml.length} exceeds the parser safety cap of ${MAX_PARSE_INPUT_LENGTH}; refusing to parse`,
+			),
 		);
 		return { root: null, failures };
 	}
@@ -441,7 +443,13 @@ export function parseSpec(xml: string): ParseOutcome {
 				// F-66: a bare "&" not opening a valid entity is malformed in real XML
 				// (text and attribute values alike); never silently treat it as text.
 				failures.push(
-					failure("parse", "malformed", "", "/", 'bare "&" is not a valid entity reference; escape it as &amp;'),
+					failure(
+						"parse",
+						"malformed",
+						"",
+						"/",
+						'bare "&" is not a valid entity reference; escape it as &amp;',
+					),
 				);
 			}
 		}
@@ -461,13 +469,7 @@ export function parseSpec(xml: string): ParseOutcome {
 		if (segEnd > cursor) {
 			if (stack.length === 0 && xml.slice(cursor, segEnd).trim() !== "") {
 				failures.push(
-					failure(
-						"parse",
-						"malformed",
-						root?.name ?? "",
-						"/",
-						"text outside the document element",
-					),
+					failure("parse", "malformed", root?.name ?? "", "/", "text outside the document element"),
 				);
 			}
 			cursor = segEnd;
@@ -477,7 +479,13 @@ export function parseSpec(xml: string): ParseOutcome {
 			const endComment = xml.indexOf("-->", cursor + 4);
 			if (endComment === -1) {
 				failures.push(
-					failure("parse", "malformed", root?.name ?? "", pathOf(stack[stack.length - 1] ?? null), "unterminated comment"),
+					failure(
+						"parse",
+						"malformed",
+						root?.name ?? "",
+						pathOf(stack[stack.length - 1] ?? null),
+						"unterminated comment",
+					),
 				);
 				break;
 			}
@@ -487,13 +495,25 @@ export function parseSpec(xml: string): ParseOutcome {
 		if (xml.startsWith("<![CDATA[", cursor)) {
 			if (stack.length === 0) {
 				failures.push(
-					failure("parse", "malformed", root?.name ?? "", "/", "CDATA section outside the document element"),
+					failure(
+						"parse",
+						"malformed",
+						root?.name ?? "",
+						"/",
+						"CDATA section outside the document element",
+					),
 				);
 			}
 			const endCdata = xml.indexOf("]]>", cursor + 9);
 			if (endCdata === -1) {
 				failures.push(
-					failure("parse", "malformed", root?.name ?? "", pathOf(stack[stack.length - 1] ?? null), "unterminated CDATA section"),
+					failure(
+						"parse",
+						"malformed",
+						root?.name ?? "",
+						pathOf(stack[stack.length - 1] ?? null),
+						"unterminated CDATA section",
+					),
 				);
 				break;
 			}
@@ -504,7 +524,13 @@ export function parseSpec(xml: string): ParseOutcome {
 			const endPi = xml.indexOf("?>", cursor + 2);
 			if (endPi === -1) {
 				failures.push(
-					failure("parse", "malformed", root?.name ?? "", pathOf(stack[stack.length - 1] ?? null), "unterminated processing instruction"),
+					failure(
+						"parse",
+						"malformed",
+						root?.name ?? "",
+						pathOf(stack[stack.length - 1] ?? null),
+						"unterminated processing instruction",
+					),
 				);
 				break;
 			}
@@ -525,7 +551,9 @@ export function parseSpec(xml: string): ParseOutcome {
 						"malformed",
 						stack[stack.length - 1]?.name ?? root?.name ?? "",
 						pathOf(stack[stack.length - 1] ?? null),
-						inProlog && isDoctype ? "duplicate DOCTYPE declaration" : "declaration is only allowed as a single DOCTYPE in the prolog before the document element",
+						inProlog && isDoctype
+							? "duplicate DOCTYPE declaration"
+							: "declaration is only allowed as a single DOCTYPE in the prolog before the document element",
 					),
 				);
 			}
@@ -533,7 +561,13 @@ export function parseSpec(xml: string): ParseOutcome {
 			const endDecl = declarationEnd(xml, cursor);
 			if (endDecl === -1) {
 				failures.push(
-					failure("parse", "malformed", root?.name ?? "", pathOf(stack[stack.length - 1] ?? null), "unterminated declaration"),
+					failure(
+						"parse",
+						"malformed",
+						root?.name ?? "",
+						pathOf(stack[stack.length - 1] ?? null),
+						"unterminated declaration",
+					),
 				);
 				break;
 			}
@@ -568,10 +602,26 @@ export function parseSpec(xml: string): ParseOutcome {
 		// F-57: a real XML consumer rejects multi-colon/empty-part qualified names and
 		// any attribute or self-closing slash on a close tag.
 		if (!isValidQName(name)) {
-			failures.push(failure("parse", "malformed", name, pathOf(stack[stack.length - 1] ?? null), `invalid qualified element name ${name}`));
+			failures.push(
+				failure(
+					"parse",
+					"malformed",
+					name,
+					pathOf(stack[stack.length - 1] ?? null),
+					`invalid qualified element name ${name}`,
+				),
+			);
 		}
 		if (slash === "/" && ((rawAttrs ?? "").trim() !== "" || selfClose === "/")) {
-			failures.push(failure("parse", "malformed", name, pathOf(stack[stack.length - 1] ?? null), `close tag </${name}> must not carry attributes or a self-closing slash`));
+			failures.push(
+				failure(
+					"parse",
+					"malformed",
+					name,
+					pathOf(stack[stack.length - 1] ?? null),
+					`close tag </${name}> must not carry attributes or a self-closing slash`,
+				),
+			);
 		}
 		// F-47: element names are local-name normalised like attribute names, so a bound
 		// ns:TRANSITION/ns:STATE/core child is visible to skeleton/FSM/orphan checks.
@@ -637,7 +687,8 @@ export function parseSpec(xml: string): ParseOutcome {
 		// checks can require URI equality instead of merging by local name.
 		const nsUriOf = (attrName: string): string => {
 			if (attrName in nodeAttrs) return nodeAttrs[attrName]!;
-			for (let anc = parent; anc; anc = anc.parent) if (attrName in anc.attrs) return anc.attrs[attrName]!;
+			for (let anc = parent; anc; anc = anc.parent)
+				if (attrName in anc.attrs) return anc.attrs[attrName]!;
 			return "";
 		};
 		const qPrefix = name.includes(":") ? name.slice(0, name.indexOf(":")) : "";
@@ -667,11 +718,21 @@ export function parseSpec(xml: string): ParseOutcome {
 		// prefixes (element or attribute names) fail closed instead of passing here only.
 		{
 			const seenAttrs = new Set<string>();
-			for (const am of (rawAttrs ?? "").matchAll(/([A-Za-z_][\w:.-]*)\s*=\s*(?:"[^"<]*"|'[^'<]*')/g)) {
+			for (const am of (rawAttrs ?? "").matchAll(
+				/([A-Za-z_][\w:.-]*)\s*=\s*(?:"[^"<]*"|'[^'<]*')/g,
+			)) {
 				const attrName = am[1]!;
 				const attrPath = pathOf(parent) === "/" ? `/${name}` : `${pathOf(parent)}/${name}`;
 				if (!isValidQName(attrName)) {
-					failures.push(failure("parse", "malformed", name, attrPath, `invalid qualified attribute name ${attrName} on <${name}>`));
+					failures.push(
+						failure(
+							"parse",
+							"malformed",
+							name,
+							attrPath,
+							`invalid qualified attribute name ${attrName} on <${name}>`,
+						),
+					);
 				}
 				// F-6: duplicates are by expanded name (namespace URI + local), not local
 				// name alone: unprefixed `name` (no namespace) and bound `ns:name` differ.
@@ -687,18 +748,37 @@ export function parseSpec(xml: string): ParseOutcome {
 								: "";
 				const expanded = `${attrUri}\u0000${attrLocal}`;
 				if (seenAttrs.has(expanded)) {
-					failures.push(failure("parse", "malformed", name, attrPath, `duplicate attribute ${attrName} on <${name}>`));
+					failures.push(
+						failure(
+							"parse",
+							"malformed",
+							name,
+							attrPath,
+							`duplicate attribute ${attrName} on <${name}>`,
+						),
+					);
 				}
 				seenAttrs.add(expanded);
 			}
 			const prefixes = new Set<string>();
 			if (name.includes(":")) prefixes.add(name.slice(0, name.indexOf(":")));
-			for (const k of Object.keys(node.attrs)) if (k.includes(":")) prefixes.add(k.slice(0, k.indexOf(":")));
+			for (const k of Object.keys(node.attrs))
+				if (k.includes(":")) prefixes.add(k.slice(0, k.indexOf(":")));
 			for (const prefix of prefixes) {
 				if (prefix === "xmlns" || prefix === "xml") continue;
 				let bound = `xmlns:${prefix}` in node.attrs;
-				for (let anc = parent; anc && !bound; anc = anc.parent) bound = `xmlns:${prefix}` in anc.attrs;
-				if (!bound) failures.push(failure("parse", "malformed", name, pathOf(node), `unbound namespace prefix ${prefix}: on <${name}>`));
+				for (let anc = parent; anc && !bound; anc = anc.parent)
+					bound = `xmlns:${prefix}` in anc.attrs;
+				if (!bound)
+					failures.push(
+						failure(
+							"parse",
+							"malformed",
+							name,
+							pathOf(node),
+							`unbound namespace prefix ${prefix}: on <${name}>`,
+						),
+					);
 			}
 		}
 		if (parent) parent.children.push(node);
@@ -720,7 +800,10 @@ export function parseSpec(xml: string): ParseOutcome {
 	// F-50: truncation must not suppress unclosed failures - report root + deepest
 	// still-open element (bounded, not one line per truncated ancestor).
 	const unclosedReport = truncated
-		? [...(root && stack.includes(root) ? [root] : []), ...(stack.length > 0 && stack[stack.length - 1] !== root ? [stack[stack.length - 1]!] : [])]
+		? [
+				...(root && stack.includes(root) ? [root] : []),
+				...(stack.length > 0 && stack[stack.length - 1] !== root ? [stack[stack.length - 1]!] : []),
+			]
 		: stack;
 	for (const unclosed of unclosedReport) {
 		if (unclosed === root) {
@@ -739,7 +822,11 @@ export function parseSpec(xml: string): ParseOutcome {
 			);
 		}
 	}
-	if (!root || root.qname !== root.name || !ROOT_TAGS.includes(root.name as (typeof ROOT_TAGS)[number])) {
+	if (
+		!root ||
+		root.qname !== root.name ||
+		!ROOT_TAGS.includes(root.name as (typeof ROOT_TAGS)[number])
+	) {
 		failures.unshift(
 			failure(
 				"parse",
@@ -892,17 +979,21 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 			// F-50: report only the first exceeding node on each root-to-leaf path.
 			let alreadyReported = false;
 			for (let anc = node.parent; anc; anc = anc.parent) {
-				if (anc.depth > MAX_DEPTH && !isDepthExempt(anc)) { alreadyReported = true; break; }
+				if (anc.depth > MAX_DEPTH && !isDepthExempt(anc)) {
+					alreadyReported = true;
+					break;
+				}
 			}
-			if (!alreadyReported) failures.push(
-				failure(
-					"nesting",
-					"depth_exceeded",
-					node.name,
-					pathOf(node),
-					`depth ${node.depth} exceeds the cap of ${MAX_DEPTH} (W3); promote a surface or use prose`,
-				),
-			);
+			if (!alreadyReported)
+				failures.push(
+					failure(
+						"nesting",
+						"depth_exceeded",
+						node.name,
+						pathOf(node),
+						`depth ${node.depth} exceeds the cap of ${MAX_DEPTH} (W3); promote a surface or use prose`,
+					),
+				);
 		}
 		if (isOrphanAtRoot(node)) {
 			failures.push(
@@ -993,20 +1084,32 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 				return n;
 			})();
 			let byUri = declaredCache.get(top);
-			if (!byUri) { byUri = new Map(); declaredCache.set(top, byUri); }
+			if (!byUri) {
+				byUri = new Map();
+				declaredCache.set(top, byUri);
+			}
 			if (!byUri.has(uri)) {
 				const declared = new Set<string>();
 				if (top === root && t.parent === root) {
 					for (const s of root.children) {
 						if (s.name !== "STATES" || (s.namespaceURI ?? "") !== uri) continue;
-						for (const state of s.children) if (state.name === "STATE" && (state.namespaceURI ?? "") === uri && state.attrs.name?.trim()) declared.add(state.attrs.name);
+						for (const state of s.children)
+							if (
+								state.name === "STATE" &&
+								(state.namespaceURI ?? "") === uri &&
+								state.attrs.name?.trim()
+							)
+								declared.add(state.attrs.name);
 					}
 				} else {
 					let hasOwnStates = false;
 					walk(top, (n) => {
 						if (n.name !== "STATES" || (n.namespaceURI ?? "") !== uri) return;
 						hasOwnStates = true;
-						walk(n, (s) => { if (s.name === "STATE" && (s.namespaceURI ?? "") === uri && s.attrs.name?.trim()) declared.add(s.attrs.name); });
+						walk(n, (s) => {
+							if (s.name === "STATE" && (s.namespaceURI ?? "") === uri && s.attrs.name?.trim())
+								declared.add(s.attrs.name);
+						});
 					});
 					// F-4/F-5: exactly one scope. Only a non-surface root wrapper
 					// (e.g. a root TRANSITIONS container, whose top is not surface-like)
@@ -1016,7 +1119,13 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 					if (!hasOwnStates && !isSurfaceLikeTag(top.name)) {
 						for (const s of root.children) {
 							if (s.name !== "STATES" || (s.namespaceURI ?? "") !== uri) continue;
-							for (const state of s.children) if (state.name === "STATE" && (state.namespaceURI ?? "") === uri && state.attrs.name?.trim()) declared.add(state.attrs.name);
+							for (const state of s.children)
+								if (
+									state.name === "STATE" &&
+									(state.namespaceURI ?? "") === uri &&
+									state.attrs.name?.trim()
+								)
+									declared.add(state.attrs.name);
 						}
 					}
 				}
@@ -1051,7 +1160,9 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 				}
 			}
 			// F-4: only a GUARD in the transition's own namespace counts.
-			const guards = t.children.filter((c) => c.name === "GUARD" && (c.namespaceURI ?? "") === (t.namespaceURI ?? "")).length;
+			const guards = t.children.filter(
+				(c) => c.name === "GUARD" && (c.namespaceURI ?? "") === (t.namespaceURI ?? ""),
+			).length;
 			if (guards !== 1) {
 				failures.push(
 					failure(
@@ -1124,9 +1235,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	// before the plural cannot shift the removal target (order-independent). All root
 	// singulars are handled (loop, not first-only); with no plural present the first
 	// singular is renamed to the plural (content-preserving) and the rest merge into it.
-	const spliceDesc = (
-		ops: { start: number; end: number; text: string }[],
-	): void => {
+	const spliceDesc = (ops: { start: number; end: number; text: string }[]): void => {
 		for (const op of [...ops].sort((a, b) => b.start - a.start)) {
 			xml = xml.slice(0, op.start) + op.text + xml.slice(op.end);
 		}
@@ -1158,14 +1267,19 @@ export function repairSpecOnce(input: string): RepairOutcome {
 		return wfMemo.get(node) === true;
 	};
 	const openAttrs = (node: SpecNode): string =>
-		xml.slice(node.start + 1 + (node.qname ?? node.name).length, node.openEnd).replace(/>$/, "").replace(/\s*\/\s*$/, "");
+		xml
+			.slice(node.start + 1 + (node.qname ?? node.name).length, node.openEnd)
+			.replace(/>$/, "")
+			.replace(/\s*\/\s*$/, "");
 	// F-6: shared reparse budget across all three phases (100 total, not per phase).
 	let repairParses = 0;
 	for (let iter = 0; iter < 100 && repairParses < 100; iter++) {
 		repairParses++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
-		const s = parsed.root.children.find((c) => SINGULAR_DOUBLET_OF.has(c.name) && subtreeWellFormed(c)) ?? null;
+		const s =
+			parsed.root.children.find((c) => SINGULAR_DOUBLET_OF.has(c.name) && subtreeWellFormed(c)) ??
+			null;
 		if (!s) break;
 		const plural = SINGULAR_DOUBLET_OF.get(s.name)!;
 		const p = parsed.root.children.find((c) => c.name === plural) ?? null;
@@ -1251,7 +1365,13 @@ export function repairSpecOnce(input: string): RepairOutcome {
 		repairParses++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
-		const orphan = parsed.root.children.find((c) => isOrphanAtRoot(c) && subtreeWellFormed(c) && RENESTABLE_TYPES.has(registryEntry(c.name)?.type ?? "")) ?? null; // F-49/F-55/F-5
+		const orphan =
+			parsed.root.children.find(
+				(c) =>
+					isOrphanAtRoot(c) &&
+					subtreeWellFormed(c) &&
+					RENESTABLE_TYPES.has(registryEntry(c.name)?.type ?? ""),
+			) ?? null; // F-49/F-55/F-5
 		if (!orphan) break;
 		const candidates = new Map<string, SpecNode>();
 		for (const child of parsed.root.children) {
@@ -1272,7 +1392,9 @@ export function repairSpecOnce(input: string): RepairOutcome {
 			{ start: surface.closeStart, end: surface.closeStart, text: slice },
 			{ start: orphan.start, end: orphan.end, text: "" },
 		]);
-		repairs.push(`re-nested orphan <${orphan.qname ?? orphan.name}> under <${surface.qname ?? surface.name}>`);
+		repairs.push(
+			`re-nested orphan <${orphan.qname ?? orphan.name}> under <${surface.qname ?? surface.name}>`,
+		);
 	}
 
 	return { xml, repairs, result: validateSpecGrammar(xml) };
@@ -1362,7 +1484,9 @@ export function toCanonicalSpecRecord(
 			`canonical spec record requires a valid root element (one of ${ROOT_TAGS.join(", ")}); got no root element`,
 		);
 	}
-	const record0 = withoutDecl.slice(0, rootAt) + ensureOriginal(withoutDecl.slice(rootAt), original, correlationId);
+	const record0 =
+		withoutDecl.slice(0, rootAt) +
+		ensureOriginal(withoutDecl.slice(rootAt), original, correlationId);
 	let record = record0;
 	let at = 0;
 	for (;;) {
@@ -1382,7 +1506,8 @@ export function toCanonicalSpecRecord(
 			at = e;
 		} else break;
 	}
-	const openRe = /^<([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
+	const openRe =
+		/^<([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
 	openRe.lastIndex = at;
 	const open = openRe.exec(record);
 	if (!open || !ROOT_TAGS.includes(open[1] as (typeof ROOT_TAGS)[number])) {
@@ -1396,13 +1521,19 @@ export function toCanonicalSpecRecord(
 		record = record.slice(0, at) + stamped + record.slice(at + open[0]!.length);
 	}
 	const verify = parseSpec(record);
-	if (!verify.root || verify.root.name !== open[1] || verify.root.attrs.grammar !== GRAMMAR_EDITION) {
+	if (
+		!verify.root ||
+		verify.root.name !== open[1] ||
+		verify.root.attrs.grammar !== GRAMMAR_EDITION
+	) {
 		throw new Error("canonical spec record failed grammar-stamp verification");
 	}
 	// F-29/F-33: a "canonical" record must be well-formed AND pass the full grammar gate
 	// (no second root, outside text, unclosed elements, missing core children, dangling FSM).
 	if (verify.failures.length > 0) {
-		throw new Error(`canonical spec record failed parse verification: ${verify.failures.map((f) => f.line).join("; ")}`);
+		throw new Error(
+			`canonical spec record failed parse verification: ${verify.failures.map((f) => f.line).join("; ")}`,
+		);
 	}
 	// F-54: single root only - after the root element closes, only whitespace,
 	// comments and PIs (XML Misc) may follow; anything else rejects explicitly.
@@ -1422,12 +1553,16 @@ export function toCanonicalSpecRecord(
 			} else break;
 		}
 		if (tail.slice(off).trim() !== "") {
-			throw new Error("canonical spec record has content after the document element (single root required)");
+			throw new Error(
+				"canonical spec record has content after the document element (single root required)",
+			);
 		}
 	}
 	const gated = validateSpecGrammar(record);
 	if (!gated.ok) {
-		throw new Error(`canonical spec record failed grammar verification: ${gated.failures.map((f) => f.line).join("; ")}`);
+		throw new Error(
+			`canonical spec record failed grammar verification: ${gated.failures.map((f) => f.line).join("; ")}`,
+		);
 	}
 	if (!record.includes(escapeXml(original))) {
 		throw new Error("canonical spec record does not contain the escaped ORIGINAL text");
