@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TrexSandboxConfig } from "./config.ts";
@@ -27,6 +27,8 @@ describe("trex sandbox bubblewrap containment", () => {
 		expect(args).toContain("--clearenv");
 		expect(args.slice(args.indexOf("--") + 1)).toEqual(["bun", "test"]);
 		expect(args.join(" ")).not.toContain("/home/");
+		// F-32: host cwd is read-only at /work (no writable --bind of the tree).
+		expect(args[args.indexOf("/srv/checkout") - 1]).toBe("--ro-bind");
 		expect(args).toContain("/work/.git");
 		expect(args).toContain("/work/.env");
 		expect(args).toContain("/tmp/scratch");
@@ -223,6 +225,30 @@ describe("trex sandbox runner (real child processes)", () => {
 			rmSync(canary, { force: true });
 			rmSync(persist, { force: true });
 		}
+	});
+
+	test("F34: multibyte UTF-8 split across chunks (incl. mid-character) decodes intact", async () => {
+		if (!HAS_BWRAP) return;
+		const runner = createSandboxRunner(baseConfig, pathEnv);
+		const script = scriptFile(
+			`const b = Buffer.from("café-€", "utf8"); process.stdout.write(b.subarray(0, 4)); setTimeout(() => process.stdout.write(b.subarray(4)), 50);`,
+		);
+		const result = await runner(["bun", script], { cwd: process.cwd() });
+		expect(result.stdout).toContain("café-€");
+		expect(result.stdout).not.toContain("\uFFFD");
+	});
+
+	test("F33: nested credential dirs are shadowed inside the sandbox", async () => {
+		if (!HAS_BWRAP) return;
+		const { hostDir, insideDir } = hostWorkDir();
+		mkdirSync(join(hostDir, ".kube"), { recursive: true });
+		writeFileSync(join(hostDir, ".kube", "config"), "kube-secret-value");
+		const runner = createSandboxRunner(baseConfig, pathEnv);
+		const script = scriptFile(
+			`import { readFileSync } from "node:fs"; try { console.log(readFileSync(${JSON.stringify(join(insideDir, ".kube", "config"))}, "utf8")); } catch { console.log("blocked"); }`,
+		);
+		const result = await runner(["bun", script], { cwd: process.cwd() });
+		expect(result.stdout).not.toContain("kube-secret-value");
 	});
 
 	test("timeout kills the whole process group, not just the direct child", async () => {

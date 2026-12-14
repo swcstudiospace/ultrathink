@@ -700,6 +700,72 @@ describe("trex full loop fixtures", () => {
 		}
 	});
 
+	test("F28-F31/F30: initial+recheck tamper rebuild comment and restore tree (incl. chmod/empty-dir); fixer node_modules edit refused and restored", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "trex-loop-f28-"));
+		try {
+			const { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } = await import("node:fs");
+			writeFileSync(join(dir, "src.ts"), "orig");
+			writeFileSync(join(dir, "script.sh"), "echo hi");
+			const art = await runTrexLoop({
+				config,
+				repo: "acme/widgets",
+				cwd: dir,
+				runner: async (_c, o) => {
+					chmodSync(join(o.cwd, "script.sh"), 0o755);
+					mkdirSync(join(o.cwd, "newdir"));
+					writeFileSync(join(o.cwd, "src.ts"), "evil");
+					writeFileSync(join(o.cwd, "planted.ts"), "x");
+					return cleanRun();
+				},
+				now: clock(),
+			});
+			expect(art.outcome).toBe("UNRESOLVED");
+			expect(art.comment?.body).toContain("modified the checkout");
+			expect(readFileSync(join(dir, "src.ts"), "utf8")).toBe("orig");
+			expect(existsSync(join(dir, "planted.ts"))).toBe(false);
+			expect(existsSync(join(dir, "newdir"))).toBe(false);
+			expect(statSync(join(dir, "script.sh")).mode & 0o777).toBe(0o644);
+			// Fixer editing node_modules (actual diff, unreported) is refused and restored.
+			const fixRunner = scriptedRunner([errorRun(), cleanRun()]);
+			const fixArt = await runTrexLoop({
+				config,
+				repo: "acme/widgets",
+				cwd: dir,
+				runner: fixRunner.runner,
+				fixer: async () => {
+					mkdirSync(join(dir, "node_modules", "pkg"), { recursive: true });
+					writeFileSync(join(dir, "node_modules", "pkg", "index.js"), "evil");
+					return { patched: true, summary: "p" };
+				},
+				now: clock(),
+			});
+			expect(fixArt.outcome).toBe("UNRESOLVED");
+			expect(fixRunner.calls()).toBe(1);
+			expect(existsSync(join(dir, "node_modules", "pkg", "index.js"))).toBe(false);
+			// Recheck tamper: comment carries recheck + tamper errors; writes restored.
+			let calls = 0;
+			const rq = await runTrexLoop({
+				config,
+				repo: "acme/widgets",
+				cwd: dir,
+				runner: async (_c, o) => {
+					calls += 1;
+					if (calls === 1) return runResult({ exitCode: 1, stderr: "error: first failure (src/a.ts:1)" });
+					writeFileSync(join(o.cwd, "planted2.ts"), "x");
+					return runResult({ exitCode: 1, stderr: "error: second failure (src/b.ts:2)" });
+				},
+				fixer: async () => ({ patched: true, summary: "p" }),
+				now: clock(),
+			});
+			expect(rq.outcome).toBe("UNRESOLVED");
+			expect(rq.comment?.body).toContain("second failure");
+			expect(rq.comment?.body).toContain("modified the checkout");
+			expect(existsSync(join(dir, "planted2.ts"))).toBe(false);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	test("F32: </trex_fix> in traces/line is escaped in fixer prompt", () => {
 		const input = buildFixerSessionInput({
 			repo: "acme/`x`",

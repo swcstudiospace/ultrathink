@@ -47,12 +47,18 @@ import {
 	fstatSync,
 	lstatSync,
 	openSync,
+	readFileSync,
 	readSync,
 	readlinkSync,
 	readdirSync,
+	chmodSync,
+	mkdirSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
 	type Dirent,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { resolveRuntimeCheck, type TrexLoopConfig, type TrexRepoCheck } from "./config.ts";
 import {
 	extractErrors,
@@ -309,61 +315,114 @@ function isTestHarnessFile(path: string): boolean {
 			word === "setuptests",
 	);
 }
-/** Max bytes content-hashed per file / per snapshot walk (F-19 budgets). */
+/** Max bytes content-hashed per file (decision is per-file size only, so the fingerprint format for an unchanged file can never flip between snapshots, F-35). Capture for restore is separately bounded per file/total. */
 const SNAPSHOT_MAX_FILE_BYTES = 16 * 1024 * 1024;
-const SNAPSHOT_MAX_HASH_BYTES = 128 * 1024 * 1024;
-const SNAPSHOT_MAX_ENTRIES = 50_000;
-const SNAPSHOT_DEADLINE_MS = 10_000;
+const SNAPSHOT_MAX_CAPTURE_FILE_BYTES = 1024 * 1024;
+const SNAPSHOT_MAX_CAPTURE_BYTES = 32 * 1024 * 1024;
 
-/** Streamed content hash capped at maxBytes (F-19/F-20). O_NOFOLLOW+fstat
- * refuse FIFOs/symlink swaps without blocking; a file growing past the
- * cap during the read falls back to a meta fingerprint (size/mtime/ino),
- * which still differs from the pre-run content hash so it is flagged. */
-function hashFileContent(path: string, maxBytes: number = SNAPSHOT_MAX_FILE_BYTES): string {
-	const hash = createHash("sha256");
+interface TreeSnapshot {
+	fingerprints: Map<string, string>;
+	/** Pre-run contents for restore (only when captured, bounded). */
+	contents: Map<string, Buffer>;
+}
+
+/** Stat-keyed hash cache: repeated snapshots over an unchanged tree (the common case) cost lstats, not re-hashing every byte (F-35). Keyed on ctimeMs too, which utimes cannot restore, so a same-size rewrite with restored mtime still misses and is re-hashed. */
+const fingerprintCache = new Map<string, { size: number; mtimeMs: number; ctimeMs: number; ino: number; mode: number; fp: string }>();
+
+function readFileUpTo(path: string, maxBytes: number): Buffer | null {
 	const fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
 	try {
-		const st = fstatSync(fd);
-		if (!st.isFile()) return `other:${st.mode}:${st.ino}:${st.size}:${st.mtimeMs}`;
-		if (st.size > maxBytes) return `meta:${st.size}:${st.mtimeMs}:${st.ino}:${st.mode}`;
-		const buf = Buffer.alloc(65_536);
+		if (!fstatSync(fd).isFile()) return null;
+		const chunks: Buffer[] = [];
 		let total = 0;
+		const buf = Buffer.alloc(65_536);
 		let read = readSync(fd, buf, 0, buf.length, null);
 		while (read > 0) {
 			total += read;
-			if (total > maxBytes) return `meta:${st.size}:${st.mtimeMs}:${st.ino}:${st.mode}`;
-			hash.update(buf.subarray(0, read));
+			if (total > maxBytes) return null;
+			chunks.push(Buffer.from(buf.subarray(0, read)));
 			read = readSync(fd, buf, 0, buf.length, null);
 		}
+		return Buffer.concat(chunks, total);
 	} finally {
 		closeSync(fd);
 	}
-	return hash.digest("hex");
+}
+
+/** Stable per-file fingerprint (F-30/F-35): hashed files are `h:<mode>:<sha256>` (mode included, so chmod-only changes diff), oversized files are `m:<mode>:<size>:<mtime>:<ctime>:<ino>`; the branch depends only on the file's own size, never on walk position/budgets/deadline. */
+function fingerprintFile(abs: string, stat: ReturnType<typeof lstatSync>, captureContent: boolean): { fp: string; content?: Buffer } {
+	const hit = fingerprintCache.get(abs);
+	if (hit && hit.size === stat.size && hit.mtimeMs === stat.mtimeMs && hit.ctimeMs === stat.ctimeMs && hit.ino === stat.ino && hit.mode === stat.mode) {
+		if (captureContent) {
+			try {
+				const content = readFileSync(abs);
+				if (content.byteLength === stat.size) return { fp: hit.fp, content };
+			} catch { /* fall through to hash-only */ }
+		}
+		return { fp: hit.fp };
+	}
+	const metaFp = `m:${stat.mode}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`;
+	if (stat.size > SNAPSHOT_MAX_FILE_BYTES) {
+		fingerprintCache.set(abs, { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, ino: stat.ino, mode: stat.mode, fp: metaFp });
+		return { fp: metaFp };
+	}
+	const bytes = readFileUpTo(abs, SNAPSHOT_MAX_FILE_BYTES);
+	if (bytes === null) return { fp: metaFp };
+	const fp = `h:${stat.mode}:${createHash("sha256").update(bytes).digest("hex")}`;
+	fingerprintCache.set(abs, { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, ino: stat.ino, mode: stat.mode, fp });
+	return captureContent ? { fp, content: bytes } : { fp };
+}
+
+function snapshotMode(fp: string): number {
+	return Number(fp.split(":")[1] ?? "") & 0o7777;
+}
+
+/** Restore tampered paths to the `before` snapshot (F-29): created paths are deleted, modified/deleted files, dirs, and symlinks are recreated from captured contents/targets. Paths whose contents were not captured (oversized/beyond capture budget) are left in place - the run is already quarantined UNRESOLVED. */
+function restorePaths(root: string, before: TreeSnapshot, paths: readonly string[]): void {
+	const depth = (p: string): number => p.split("/").length;
+	for (const path of [...paths].sort((a, b) => depth(b) - depth(a))) {
+		if (before.fingerprints.has(path)) continue;
+		const abs = join(root, path);
+		try { rmSync(abs, { recursive: true, force: true }); } catch { /* best-effort */ }
+		fingerprintCache.delete(abs);
+	}
+	for (const path of [...paths].sort((a, b) => depth(a) - depth(b))) {
+		const fp = before.fingerprints.get(path);
+		if (fp === undefined) continue;
+		const abs = join(root, path);
+		try {
+			if (fp.startsWith("d:")) {
+				try { if (!lstatSync(abs).isDirectory()) rmSync(abs, { recursive: true, force: true }); } catch { /* absent */ }
+				mkdirSync(abs, { recursive: true });
+				try { chmodSync(abs, snapshotMode(fp)); } catch { /* best-effort */ }
+			} else if (fp.startsWith("link:")) {
+				rmSync(abs, { recursive: true, force: true });
+				symlinkSync(fp.slice(5), abs);
+			} else {
+				const content = before.contents.get(path);
+				if (content === undefined) continue;
+				mkdirSync(dirname(abs), { recursive: true });
+				try { if (lstatSync(abs).isDirectory()) rmSync(abs, { recursive: true, force: true }); } catch { /* absent */ }
+				writeFileSync(abs, content);
+				try { chmodSync(abs, snapshotMode(fp)); } catch { /* best-effort */ }
+			}
+			fingerprintCache.delete(abs);
+		} catch { /* best-effort restore; quarantine already recorded */ }
+	}
 }
 
 /**
- * Content fingerprint of EVERY file under root (symlinks not followed),
- * including .git, node_modules, large files, and .trex-sandbox-* paths:
- * a run that reaches any of them is reported by changedSince().
+ * Fingerprint of EVERY entry under root (symlinks not followed), including
+ * .git, node_modules, large files, and .trex-sandbox-* paths: a run that
+ * reaches any of them is reported by changedSince(). Directories are
+ * recorded (`d:<mode>`) so empty-directory creation/removal and chmod-only
+ * changes diff (F-30). No walk-position budgets: an unchanged file's
+ * fingerprint is identical across snapshots (F-35).
  */
-function snapshotTree(root: string): Map<string, string> {
-	// F-19 bounded walk (entry/byte/time budgets; beyond them files get
-	// meta fingerprints - still change-detecting - instead of unbounded
-	// content hashing) and F-20: non-regular entries (FIFO/socket/device)
-	// are fingerprinted via lstat, never skipped or opened.
-	const out = new Map<string, string>();
-	const started = Date.now();
-	let entriesSeen = 0;
-	let hashedBytes = 0;
-	const metaOf = (path: string): string => {
-		try {
-			const s = lstatSync(join(root, path));
-			if (s.isFile()) return `meta:${s.size}:${s.mtimeMs}:${s.ino}:${s.mode}`;
-			return `other:${s.mode}:${s.ino}:${s.size}:${s.mtimeMs}`;
-		} catch {
-			return "unreadable";
-		}
-	};
+function snapshotTree(root: string, opts: { captureContents?: boolean } = {}): TreeSnapshot {
+	const fingerprints = new Map<string, string>();
+	const contents = new Map<string, Buffer>();
+	let capturedBytes = 0;
 	const walk = (rel: string): void => {
 		let entries: Dirent[];
 		try {
@@ -373,44 +432,38 @@ function snapshotTree(root: string): Map<string, string> {
 		}
 		for (const entry of entries) {
 			const path = rel ? `${rel}/${entry.name}` : entry.name;
-			entriesSeen += 1;
-			const over = entriesSeen > SNAPSHOT_MAX_ENTRIES || Date.now() - started > SNAPSHOT_DEADLINE_MS;
-			if (entry.isDirectory()) {
-				if (over) out.set(path, metaOf(path));
-				else walk(path);
-			} else if (entry.isSymbolicLink()) {
-				try {
-					out.set(path, `link:${readlinkSync(join(root, path))}`);
-				} catch {
-					out.set(path, "link:unreadable");
+			const abs = join(root, path);
+			try {
+				const stat = lstatSync(abs);
+				if (stat.isDirectory()) {
+					fingerprints.set(path, `d:${stat.mode}`);
+					walk(path);
+				} else if (stat.isSymbolicLink()) {
+					let target = "unreadable";
+					try { target = readlinkSync(abs); } catch { /* unreadable link */ }
+					fingerprints.set(path, `link:${target}`);
+				} else if (stat.isFile()) {
+					const capture = opts.captureContents === true && stat.size <= SNAPSHOT_MAX_CAPTURE_FILE_BYTES && capturedBytes + stat.size <= SNAPSHOT_MAX_CAPTURE_BYTES;
+					const { fp, content } = fingerprintFile(abs, stat, capture);
+					fingerprints.set(path, fp);
+					if (content !== undefined) { contents.set(path, content); capturedBytes += content.byteLength; }
+				} else {
+					fingerprints.set(path, `o:${stat.mode}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`);
 				}
-			} else if (entry.isFile()) {
-				if (over) { out.set(path, metaOf(path)); continue; }
-				try {
-					const stat = lstatSync(join(root, path));
-					if (!stat.isFile() || stat.size > SNAPSHOT_MAX_FILE_BYTES || hashedBytes + stat.size > SNAPSHOT_MAX_HASH_BYTES) {
-						out.set(path, `meta:${stat.size}:${stat.mtimeMs}:${stat.ino}:${stat.mode}`);
-					} else {
-						hashedBytes += stat.size;
-						out.set(path, hashFileContent(join(root, path)));
-					}
-				} catch {
-					out.set(path, metaOf(path));
-				}
-			} else {
-				out.set(path, metaOf(path));
+			} catch {
+				fingerprints.set(path, "unreadable");
 			}
 		}
 	};
 	walk("");
-	return out;
+	return { fingerprints, contents };
 }
 
 /** Added/modified/deleted paths between two snapshots, sorted. */
-function changedSince(before: Map<string, string>, after: Map<string, string>): string[] {
+function changedSince(before: TreeSnapshot, after: TreeSnapshot): string[] {
 	const changed: string[] = [];
-	for (const path of new Set([...before.keys(), ...after.keys()])) {
-		if (before.get(path) !== after.get(path)) changed.push(path);
+	for (const path of new Set([...before.fingerprints.keys(), ...after.fingerprints.keys()])) {
+		if (before.fingerprints.get(path) !== after.fingerprints.get(path)) changed.push(path);
 	}
 	return changed.sort();
 }
@@ -424,6 +477,32 @@ function isAllowedRunWrite(path: string, requiredArtifacts: readonly string[]): 
 		const base = artifact.replace(/\/$/, "");
 		return path === base || path.startsWith(`${base}/`);
 	});
+}
+
+const FORBIDDEN_FIXER_BASENAMES = new Set([
+	"package-lock.json",
+	"yarn.lock",
+	"pnpm-lock.yaml",
+	"bun.lock",
+	"bun.lockb",
+	"Cargo.lock",
+	"poetry.lock",
+	"Pipfile.lock",
+	"composer.lock",
+	"go.sum",
+	"Gemfile.lock",
+	"flake.lock",
+]);
+
+/** Files a fixer must never edit (F-31): test-harness files (isTestHarnessFile), anything under node_modules/ or .git/ (including .git/hooks and .git/config), lockfiles, and credential-shaped files. A patch touching these is refused and restored, never trusted via a clean recheck. */
+function isForbiddenFixerFile(path: string): boolean {
+	const normalized = path.replace(/\\/g, "/").replace(/^\.\//, "");
+	const segments = normalized.split("/").filter((segment) => segment.length > 0);
+	const base = segments[segments.length - 1] ?? normalized;
+	if (segments.includes("node_modules") || segments.includes(".git")) return true;
+	if (FORBIDDEN_FIXER_BASENAMES.has(base)) return true;
+	if (/^\.env($|\.)/.test(base) || /\.(pem|key|p12|pfx|keystore)$/i.test(base)) return true;
+	return isTestHarnessFile(path);
 }
 
 function classify(
@@ -637,10 +716,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	// the same cwd. Snapshot before the run and diff-audit afterwards:
 	// unexpected sandbox writes quarantine the loop (see below) rather
 	// than being trusted as part of a fix.
-	const beforeInitial = snapshotTree(input.cwd);
+	const beforeInitial = snapshotTree(input.cwd, { captureContents: true });
 	let result: SandboxedRunResult;
 	try {
-		result = await runner(check.command, { cwd: input.cwd });
+		result = await runner(check.command, { cwd: input.cwd, writablePaths: check.requiredArtifacts });
 	} catch (error) {
 		// Any runner failure finishes with an artefact (never throws):
 		// the caller records loopOutcome + trex-loop JSON from it.
@@ -680,14 +759,25 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			for (const error of classified.errors) errorsById.set(error.id, error);
 		}
 		errorsById.set(tamper.id, tamper);
+		// F-29/F-28: restore the tree to its pre-run state and rebuild the
+		// comment from the full unresolved set (initial errors + tamper),
+		// instead of leaving writes in the host checkout / no comment.
+		restorePaths(input.cwd, beforeInitial, initialWrites);
+		const initialUnresolved = classified.kind === "errors" ? [...classified.errors, tamper] : [tamper];
+		const initialExcerpt = classified.kind === "errors" ? classified.excerpt : outputOf(result).slice(0, OUTPUT_EXCERPT_CHARS);
+		comment = {
+			body: buildTrexCommentBody({
+				repo: input.repo,
+				prNumber: input.prNumber,
+				outcome: "UNRESOLVED",
+				traces: await buildTracesFor(initialUnresolved, `${initialExcerpt}\n${tamper.line}`.slice(0, OUTPUT_EXCERPT_CHARS), result.exitCode),
+			}),
+		};
 		transition(
 			"UNRESOLVED",
-			`sandbox run wrote ${initialWrites.join(", ")} in the checkout; a recheck in the same tree could be masked by the run's own writes`,
+			`sandbox run wrote ${initialWrites.join(", ")} in the checkout; writes restored, a recheck in the same tree could be masked by the run's own writes`,
 		);
-		return finish(
-			"UNRESOLVED",
-			classified.kind === "errors" ? [...classified.errors, tamper] : [tamper],
-		);
+		return finish("UNRESOLVED", initialUnresolved);
 	}
 	if (classified.kind === "clean") {
 		transition("NO_ERRORS");
@@ -754,7 +844,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// measured from a fresh snapshot taken here, after the prior
 		// run's allowed (non-harness) writes were audited - never
 		// silently from a sandbox-written afterRecheck snapshot.
-		preFixerSnapshot = snapshotTree(input.cwd);
+		preFixerSnapshot = snapshotTree(input.cwd, { captureContents: true });
 		roundsConsumed += 1;
 		let fixerResult: FixerResult;
 		try {
@@ -771,26 +861,22 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			transition("UNRESOLVED", `fixer applied no patch: ${fixerResult.summary}`);
 			return finish("UNRESOLVED", current.errors);
 		}
-		const testEdit = fixerResult.changedFiles?.find(isTestHarnessFile);
-		if (testEdit !== undefined) {
-			transition(
-				"UNRESOLVED",
-				`fixer reported editing a test file (${testEdit}); refusing to trust the patched result`,
-			);
-			return finish("UNRESOLVED", current.errors);
-		}
-		// Independent diff audit: a fixer that omits changedFiles (the
-		// field is optional) cannot bypass the test-edit refusal by
-		// silence - files it actually changed on disk are audited here.
-		// The whole diff is inspected (not just self-reported files)
-		// before a patched+clean recheck can be trusted.
-		const afterFixerSnapshot = snapshotTree(input.cwd);
+		// F-31: audit BOTH the self-reported changedFiles and the actual
+		// on-disk diff (a fixer omitting changedFiles cannot bypass by
+		// silence) against the full forbidden set - test-harness files,
+		// node_modules/, .git/ (hooks/config), lockfiles, credential
+		// files - not test files alone. Forbidden edits are restored to
+		// the pre-fixer snapshot and never trusted via a clean recheck.
+		const afterFixerSnapshot = snapshotTree(input.cwd, { captureContents: true });
 		const actualChangedFiles = changedSince(preFixerSnapshot, afterFixerSnapshot);
-		const actualTestEdit = actualChangedFiles.find(isTestHarnessFile);
-		if (actualTestEdit !== undefined) {
+		const reportedForbidden = fixerResult.changedFiles?.find(isForbiddenFixerFile);
+		const actualForbidden = actualChangedFiles.find(isForbiddenFixerFile);
+		const forbiddenEdit = actualForbidden ?? reportedForbidden;
+		if (forbiddenEdit !== undefined) {
+			restorePaths(input.cwd, preFixerSnapshot, actualChangedFiles.filter(isForbiddenFixerFile));
 			transition(
 				"UNRESOLVED",
-				`fixer edited a test file (${actualTestEdit}, detected by diff audit); refusing to trust the patched result`,
+				`fixer edited a forbidden file (${forbiddenEdit}${actualForbidden !== undefined ? ", detected by diff audit" : ", fixer-reported"}); edit restored, refusing to trust the patched result`,
 			);
 			return finish("UNRESOLVED", current.errors);
 		}
@@ -798,7 +884,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		transition("RECHECK", "runtime check re-run after the fixer patch");
 		let recheckResult: SandboxedRunResult;
 		try {
-			recheckResult = await runner(check.command, { cwd: input.cwd });
+			recheckResult = await runner(check.command, { cwd: input.cwd, writablePaths: check.requiredArtifacts });
 		} catch (error) {
 			// NOT_RUNNABLE artefacts carry no scored findings (see
 			// TrexLoopArtefact.errors), so a refused/failed recheck after
@@ -839,10 +925,6 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			if (recheck.kind === "errors") {
 				for (const error of recheck.errors) errorsById.set(error.id, error);
 			}
-			transition(
-				"UNRESOLVED",
-				`recheck run wrote ${recheckWrites.join(", ")} in the checkout; its result cannot be trusted in the same tree`,
-			);
 			const unresolved: TrexError[] = [];
 			const seenIds = new Set<string>();
 			for (const error of [
@@ -854,6 +936,23 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				seenIds.add(error.id);
 				unresolved.push(error);
 			}
+			// F-29/F-28: restore the tree to its post-fixer state and
+			// rebuild the comment from the full unresolved set (current
+			// + recheck + tamper), like the RECURRED/budget paths.
+			restorePaths(input.cwd, afterFixerSnapshot, recheckWrites);
+			const recheckExcerpt = recheck.kind === "errors" ? recheck.excerpt : current.excerpt;
+			comment = {
+				body: buildTrexCommentBody({
+					repo: input.repo,
+					prNumber: input.prNumber,
+					outcome: "UNRESOLVED",
+					traces: await buildTracesFor(unresolved, `${recheckExcerpt}\n${tamper.line}`.slice(0, OUTPUT_EXCERPT_CHARS), recheckResult.exitCode),
+				}),
+			};
+			transition(
+				"UNRESOLVED",
+				`recheck run wrote ${recheckWrites.join(", ")} in the checkout; writes restored, its result cannot be trusted in the same tree`,
+			);
 			return finish("UNRESOLVED", unresolved);
 		}
 		if (recheck.kind === "clean") {

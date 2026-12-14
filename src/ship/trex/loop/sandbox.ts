@@ -32,7 +32,8 @@
  *    grandchildren do not survive the runner.
  */
 import { spawn } from "node:child_process";
-import { accessSync, constants as fsConstants, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, type Dirent } from "node:fs";
+import { StringDecoder } from "node:string_decoder";
+import { accessSync, constants as fsConstants, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, type Dirent } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
@@ -99,7 +100,7 @@ export function buildSandboxEnv(
 
 export type TrexCommandRunner = (
 	command: readonly string[],
-	options: { cwd: string },
+	options: { cwd: string; writablePaths?: readonly string[] },
 ) => Promise<SandboxedRunResult>;
 
 function readRssKb(pid: number): number | undefined {
@@ -154,13 +155,18 @@ const TREX_SANDBOX_TMP = "/tmp/scratch";
  * no network, pid/ipc/uts/user namespaces, cleared env, host fs invisible
  * except /usr, the interpreter dir, a dedicated empty scratch directory
  * (opts.tmpDirPath, created per run by the runner) bound at
- * TREX_SANDBOX_TMP, and the run cwd bound writable at /work so required
- * artifacts can be produced. The host tmpdir as a whole is never bound:
+ * TREX_SANDBOX_TMP, and the run cwd bound READ-ONLY at /work so PR code
+ * can neither persist writes into the host checkout nor overwrite a
+ * loaded module mid-run and restore it before exit (before/after
+ * snapshot diffs cannot see that). Only explicitly listed existing
+ * required-artifact paths (opts.writablePaths) are re-bound writable
+ * over the read-only tree; scratch writes go to TREX_SANDBOX_TMP. The
+ * host tmpdir as a whole is never bound:
  * other host /tmp files are invisible and nothing written inside the
  * sandbox persists on the host after the run. */
 export function buildTrexSandboxArgs(
 	command: readonly string[],
-	opts: { cwd: string; env: Record<string, string>; bunDir?: string; tmpDirPath?: string; shadowPaths?: readonly string[] },
+	opts: { cwd: string; env: Record<string, string>; bunDir?: string; tmpDirPath?: string; shadowPaths?: readonly string[]; writablePaths?: readonly string[] },
 ): string[] {
 	const bunDir = opts.bunDir ?? dirname(process.execPath);
 	const tmpDirPath = opts.tmpDirPath ?? "/tmp/trex-scratch";
@@ -211,12 +217,19 @@ export function buildTrexSandboxArgs(
 		"--ro-bind-try",
 		bunDir,
 		bunDir,
-		"--bind",
+		"--ro-bind",
 		opts.cwd,
 		"/work",
 		"--chdir",
 		"/work",
 	];
+	// Only explicitly listed, already-existing required-artifact paths
+	// are writable, re-bound over the read-only /work tree (F-32/F-29).
+	for (const rel of opts.writablePaths ?? []) {
+		if (!rel || rel.includes("..") || rel.startsWith("/")) continue;
+		const hostPath = join(opts.cwd, rel);
+		if (existsSync(hostPath)) args.push("--bind", hostPath, `/work/${rel}`);
+	}
 	// Shadow host secrets/.git inside the writable /work bind (F-17), by
 	// host shape: a directory takes a tmpfs mount, while a regular file or
 	// symlink (a linked worktree's .git is a gitfile) takes a read-only
@@ -234,7 +247,7 @@ export function buildTrexSandboxArgs(
 		if (isDir) args.push("--tmpfs", `/work/${rel}`);
 		else args.push("--ro-bind", "/dev/null", `/work/${rel}`);
 	};
-	for (const rel of [".git", ".env", ".ssh", ".aws", ...(opts.shadowPaths ?? [])]) pushShadow(rel);
+	for (const rel of [".git", ".env", ".ssh", ".aws", ".gnupg", ".kube", ".docker", ...(opts.shadowPaths ?? [])]) pushShadow(rel);
 	for (const [name, value] of Object.entries(opts.env)) {
 		if (name === "PATH" || name === "HOME") continue;
 		args.push("--setenv", name, name === "TMPDIR" ? TREX_SANDBOX_TMP : value);
@@ -243,37 +256,38 @@ export function buildTrexSandboxArgs(
 	return args;
 }
 
-/** Basenames that must never be readable inside the sandbox even under /work (F-17). */
+/** Basenames that must never be readable inside the sandbox even under /work (F-17/F-33). */
 function isSensitiveName(name: string): boolean {
 	return (
 		name === ".git" || name === ".env" || name.startsWith(".env.") || name === ".ssh" ||
-		name === ".aws" || name === ".gnupg" || name === ".npmrc" || name === ".netrc" ||
+		name === ".aws" || name === ".gnupg" || name === ".kube" || name === ".docker" ||
+		name === ".config" || name === ".azure" || name === ".npmrc" || name === ".netrc" ||
 		name === ".pypirc" || name === "credentials" || name.startsWith("id_rsa") ||
 		name.startsWith("id_ed25519") || name.startsWith("id_ecdsa") || name.startsWith("id_dsa") ||
-		/\.(pem|key|p12|pfx|keystore)$/i.test(name)
+		/\.(pem|key|p12|pfx|keystore)$/i.test(name) ||
+		/(^|[-_.])(credentials?|secrets?|tokens?|passwords?|passwd|api[-_]?keys?|service[-_]?accounts?)([-_.]|$)/i.test(name)
 	);
 }
 
-/** Bounded discovery of sensitive paths under cwd to shadow inside /work (F-17). */
+/** Discovery (unbounded depth/count, F-33) of sensitive paths under cwd to shadow inside /work. Descends everywhere except node_modules/.git (shadowed/huge); symlinks with a sensitive name or sensitive target basename are shadowed too. */
 function discoverShadowPaths(cwd: string): string[] {
 	const out: string[] = [];
-	let seen = 0;
-	const walk = (rel: string, depth: number): void => {
-		if (depth > 3 || seen > 4000) return;
+	const walk = (rel: string): void => {
 		let entries: Dirent[];
 		try { entries = readdirSync(rel ? join(cwd, rel) : cwd, { withFileTypes: true }); } catch { return; }
 		for (const entry of entries) {
-			seen += 1;
 			const path = rel ? `${rel}/${entry.name}` : entry.name;
-			// Symlinks are not shadowed: a linked checkout's .git is a regular
-			// file (tmpfs over a file fails in bubblewrap), and shadowing a
-			// link target would need the target's own containment check.
-			if (entry.isSymbolicLink()) continue;
+			if (entry.isSymbolicLink()) {
+				let targetBase = "";
+				try { targetBase = readlinkSync(join(cwd, path)).split(/[\\/]/).pop() ?? ""; } catch { /* unreadable link */ }
+				if (isSensitiveName(entry.name) || isSensitiveName(targetBase)) out.push(path);
+				continue;
+			}
 			if (isSensitiveName(entry.name)) { out.push(path); continue; }
-			if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git") walk(path, depth + 1);
+			if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git") walk(path);
 		}
 	};
-	walk("", 0);
+	walk("");
 	return out;
 }
 
@@ -339,6 +353,7 @@ export function createSandboxRunner(
 						bunDir: dirname(process.execPath),
 						tmpDirPath: scratchDir,
 						shadowPaths: discoverShadowPaths(options.cwd),
+						writablePaths: options.writablePaths ?? [],
 					}),
 					{ cwd: options.cwd, env: {}, stdio: ["ignore", "pipe", "pipe"], detached: true },
 				);
@@ -351,6 +366,11 @@ export function createSandboxRunner(
 			}
 			let stdout = "";
 			let stderr = "";
+			// F-34: stateful decoders buffer partial multibyte sequences
+			// across pipe chunks (and the cap slice) instead of corrupting
+			// them into U+FFFD per independent chunk decode.
+			const stdoutDecoder = new StringDecoder("utf8");
+			const stderrDecoder = new StringDecoder("utf8");
 			let stdoutBytes = 0;
 			let stderrBytes = 0;
 			let timedOut = false;
@@ -455,7 +475,7 @@ export function createSandboxRunner(
 				const curBytes = isStdout ? stdoutBytes : stderrBytes;
 				const exceedsCap = curBytes + chunk.byteLength > cap;
 				if (curBytes < cap) {
-					const kept = chunk.subarray(0, cap - curBytes).toString("utf8");
+					const kept = (isStdout ? stdoutDecoder : stderrDecoder).write(chunk.subarray(0, cap - curBytes));
 					if (isStdout) stdout += kept;
 					else stderr += kept;
 				}
