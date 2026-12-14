@@ -243,7 +243,7 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 		if (known !== undefined) return known;
 		visiting.add(node.id);
 		let deepest = 0;
-		for (const dep of node.dependsOn) {
+		for (const dep of Array.isArray(node.dependsOn) ? node.dependsOn : []) {
 			const target = byId.get(dep);
 			if (!target || target === node || visiting.has(target.id)) continue;
 			deepest = Math.max(deepest, depthOf(target) + 1);

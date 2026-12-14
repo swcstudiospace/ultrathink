@@ -306,7 +306,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			title: node.title,
 			kind: node.kind,
 			wave: waveOf.get(node.id) ?? 0,
-			dependsOn: [...node.dependsOn],
+			dependsOn: Array.isArray(node.dependsOn) ? [...node.dependsOn] : [],
 			...(node.conclusion ? { conclusion: node.conclusion } : {}),
 			...(issue ? { issue: { identifier: issue.identifier, url: issue.url } } : {}),
 			...(notionUrl ? { notionUrl } : {}),

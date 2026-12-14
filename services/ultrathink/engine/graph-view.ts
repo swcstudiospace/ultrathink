@@ -35,9 +35,10 @@ export interface GraphViewNode {
 	/** This node's fill was boilerplate (record.degraded has "fill:<id>"). */
 	fallback?: true;
 	/**
-	 * Tree of Thought evidence (SHAPE S5.4): every branch and the selector verdict.
-	 * Present only when the record's node carries totEvidence; older records, whose
-	 * verdict metadata was never recorded, omit it rather than inventing a verdict.
+	 * Tree of Thought evidence (SHAPE S5.4). Never populated by `buildGraphView`:
+	 * a persisted record carries no provenance, so its `totEvidence` cannot be
+	 * authenticated as a genuine selector verdict and is always omitted here.
+	 * (In-memory evidence at plan time is unaffected.)
 	 */
 	totEvidence?: TotEvidence;
 }
@@ -223,34 +224,15 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			degraded.add(entry.slice("fill:".length).trim());
 	}
 
-	const evidenceFlagged = new Set<string>();
-	for (const f of graph.shape?.flags ?? [])
-		if (f.code === "tot_evidence_missing" && typeof f.nodeId === "string")
-			evidenceFlagged.add(f.nodeId);
 	const sourceById = new Map<string, ThoughtNode>();
 	for (const [i, item] of read.entries()) sourceById.set(ids[i]!, item);
 	const dependsById = new Map(acyclic.map((node) => [node.id, node.dependsOn] as const));
 	const waveOf = new Map<string, number>();
 	for (const wave of waves) for (const id of wave.ids) waveOf.set(id, wave.wave);
-	// F-27 measured-accounting gate: consistency among attacker-controlled
-	// node fields alone cannot authenticate evidence, so also require the
-	// graph's stamped shape block to cross-check (edition, node count,
-	// dependency levels, and measured branch spend covering the summed
-	// allocation). No/stale shape block omits evidence entirely.
-	const shape = graph.shape;
-	// F-23: no graph-wide spend gate. branchBudget.used is measured ctx.branchCalls,
-	// which is legitimately below the summed allocation when a later node degraded
-	// or was skipped after graph failure (allocated stamped, 0 calls); that must not
-	// strip evidence from nodes that did fill. Per-node spend is checked in
-	// viewTotEvidence (branchAttempts vs this node's allocation) instead.
-	const shapeOk =
-		!!shape &&
-		shape.shapeEdition === "got-tot-shape/1" &&
-		shape.nodeCount === items.length &&
-		shape.branchBudget?.ceiling === 48 &&
-		Number.isInteger(shape.branchBudget?.used) &&
-		shape.branchBudget.used >= 0 &&
-		shape.dependencyLevels === waves.length;
+	// F-23/F-26: persisted totEvidence is never rendered (see viewTotEvidence
+	// note on GraphViewNode.totEvidence), so the shape flags/shape block that
+	// used to gate it are not read at all here -- a forged flags value (null
+	// entries, non-iterable) cannot throw and needs no evidence omission.
 
 	const built = new Map<string, GraphViewNode>();
 	for (const id of position.keys()) {
@@ -279,8 +261,6 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			conclusion: bound(conclusion, CONCLUSION_MAX, ctx),
 		};
 		if (degraded.has(raw) && byRaw.get(raw) === id) node.fallback = true;
-		const evidence = viewTotEvidence(source, ctx, evidenceFlagged.has(raw), shapeOk);
-		if (evidence) node.totEvidence = evidence;
 		built.set(id, node);
 	}
 
@@ -302,29 +282,6 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	};
 	if (ctx.truncated) view.truncated = true;
 	return view;
-}
-
-/**
- * F-24: a persisted SessionRecord carries no signature/provenance, so every
- * field the old gate cross-checked (totEvidence, branches, shape block,
- * flags, measured attempts) is attacker-suppliable together; an internally
- * consistent forged record is indistinguishable from a genuine one. The
- * view therefore never renders persisted totEvidence as authenticated
- * selector evidence (this also removes the F-23 dereference of forged
- * `source.branches[j]` elements). Internal in-memory evidence at plan time
- * is unaffected.
- */
-function viewTotEvidence(
-	source: ThoughtNode,
-	ctx: Ctx,
-	evidenceFlagged = false,
-	shapeOk = false,
-): TotEvidence | undefined {
-	void source;
-	void ctx;
-	void evidenceFlagged;
-	void shapeOk;
-	return undefined;
 }
 
 /** A Mermaid label body: whitelisted characters only, so no quote, bracket, tag or directive can survive. */

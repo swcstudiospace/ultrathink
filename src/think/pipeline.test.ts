@@ -1200,7 +1200,7 @@ describe("runThink per-node ToT", () => {
 		}
 	});
 
-	test("F-15: a selector failure in a multi-node wave falls back per node instead of degrading it", async () => {
+	test("F-15: a selector failure in a multi-node wave degrades that node only (F-26)", async () => {
 		const graph = JSON.stringify({
 			goal: "g",
 			nodes: [

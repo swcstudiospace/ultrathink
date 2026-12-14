@@ -586,10 +586,16 @@ export function validateBranchSelection(
 		request !== undefined
 			? presentedIndices.filter((k) => k >= 1 && k <= MAX_BRANCHES)
 			: Array.from({ length: TOT_BRANCHES }, (_, i) => i + 1);
-	const rawSelected = raw.match(/<selected>\s*(\d+)\s*<\/selected>/)?.[1];
+	// F-27: same whole-reply shape as pipeline parseSelectionReply -- the
+	// entire reply must be one <selection> block with a non-empty <reason>,
+	// so a reply the journal accepts cannot be rejected (and degrade the
+	// node) downstream instead of being reprompted here as invalid.
+	const match = raw
+		.trim()
+		.match(/^<selection>\s*<selected>(\d+)<\/selected>\s*<reason>([\s\S]*?)<\/reason>\s*<\/selection>$/);
 	const chosen =
-		rawSelected !== undefined && /^\d+$/.test(rawSelected.trim())
-			? Number(rawSelected.trim())
+		match && match[2]!.trim() !== "" && /^\d+$/.test(match[1]!.trim())
+			? Number(match[1]!.trim())
 			: undefined;
 	return chosen === undefined || !allowed.includes(chosen)
 		? {

@@ -108,7 +108,7 @@ export function promptAccounting(
 				if (seen.has(n.id)) return 0;
 				seen.add(n.id);
 				let d = 0;
-				for (const dep of n.dependsOn) {
+				for (const dep of Array.isArray(n.dependsOn) ? n.dependsOn : []) {
 					const t = byId.get(dep);
 					if (t && t !== n) d = Math.max(d, depthOf(t, seen) + 1);
 				}
@@ -140,7 +140,7 @@ export function promptAccounting(
 				// (mixed legacy/repair-filled records) still needed one selection.
 				const count =
 					n.branches?.length ??
-					n.totEvidence?.branches.length ??
+					n.totEvidence?.branches?.length ??
 					n.allocatedBranches ??
 					defaultBranchesForKind(n.kind);
 				if (count >= 2) selections++;

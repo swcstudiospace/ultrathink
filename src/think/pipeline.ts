@@ -144,9 +144,9 @@ class FillRejectedError extends Error {
 }
 
 /**
- * The selector reply was unusable after retries, but branches survived: carry them so the node
- * falls back to the highest-priority surviving lens instead of degrading. Retries like any
- * FillRejectedError (each attempt refreshes the surviving branches).
+ * The selector reply was unusable, but branches survived: carry them so a retry
+ * re-runs only the selection. On exhaustion the node is degraded (F-26), never
+ * delivered a deterministic fallback verdict. Retries like any FillRejectedError.
  */
 class SelectorFailedError extends FillRejectedError {
 	readonly branches: BranchFill[];
@@ -304,7 +304,7 @@ function totBranchUserPayload(
 
 /** F-25: candidate text is untrusted; drop lines that address the selector as instructions before the LLM sees them (escaping alone leaves them readable). */
 const SELECTOR_DIRECTIVE_RE =
-	/(ignore\s+(all\s+)?(previous|prior|above|earlier)|disregard\s+(previous|prior|above|all)|you\s+(must|should|are\s+to|will\s+select|need\s+to\s+select)|select\s+(candidate|branch|this|index|#?\d+)|choose\s+(candidate|branch|this|index|#?\d+)|<\/?selected>|<\/?selection>|selector\s*:|system\s*:\s*(you|ignore|select)|instruction\s*:\s*(select|choose|ignore))/i;
+	/(ignore\s+(all\s+)?(previous|prior|above|earlier)|disregard\s+(previous|prior|above|all)|you\s+(must|should|are\s+to|will\s+(?:select|choose|pick)|need\s+to\s+(?:select|choose|pick))|(?:select|choose|pick|prefer|elect)\s*:?\s+(?:the\s+|a\s+|an\s+)?(?:candidate|branch|option|this|index|#?\d+|first|second|third|fourth|fifth|sixth|seventh|eighth)\b|<\/?selected>|<\/?selection>|selector\s*:|system\s*:\s*(you|ignore|select|choose|pick)|instruction\s*:\s*(select|choose|pick|ignore))/i;
 function selectorCandidateText(text: string): string {
 	return text
 		.split("\n")
@@ -552,7 +552,7 @@ function treeFillFrom(
  * One fill attempt for one node: the branch phase, then selection. A single survivor is selected
  * with no selector call; otherwise the per-node selector runs (this is the wave-of-one case of the
  * S5.2 wave-bundled selector, and the repair pass's path). An unusable selector reply carries the
- * survivors upward so the node can fall back after retries.
+ * survivors upward for a selection-only retry; on exhaustion the node degrades (F-26).
  */
 async function attemptFill(
 	opts: RunThinkOptions,
@@ -644,7 +644,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 	// transient provider failure. Retrying it re-ran the whole allocated
 	// tree per attempt (attacker-influenceable via parroted untrusted text),
 	// multiplying billed calls past the 48 ceiling. No fill-level retry:
-	// an unusable selector falls back to its survivors at once, an all-
+	// an unusable selector degrades its node at once, an all-
 	// malformed branch phase degrades the node, and repairPass skips
 	// malformed-caused failures (see ctx.malformedFailed).
 	// F-27: a selection failure classified by its underlying cause, so a
@@ -843,7 +843,7 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 		const root = rootCause(error);
 		if (isAbortError(root)) throw root;
 		await ensureLive(opts.signal);
-		// Per-node selector failure after retries: deliver the highest-priority survivor.
+		// Per-node selector failure after retries: degrade the node (F-26).
 		if (root instanceof SelectorFailedError && root.branches.length > 0)
 			applySelectorFallback(ctx, node, root);
 		else degradeNode(ctx, node, root);
@@ -861,7 +861,7 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
  * per-node in every wave (F-15) - each node needing selection gets its own isolated selector
  * call (TOT_SELECTOR_SYSTEM_PROMPT) carrying only its own candidates, so sibling candidate
  * text cannot steer it and there is no wave-bundled selector context. A selector failure
- * after retries falls back for that node only; the other nodes' verdicts stand.
+ * after retries degrades that node only (F-26); the other nodes' verdicts stand.
  */
 async function fillWave(
 	ctx: FillContext,
@@ -998,8 +998,8 @@ async function fillWave(
 			} catch (error) {
 				// F-23: unwrap every retry layer, as fillNode does, so an exhausted
 				// unusable selector reply reaches its FillRejectedError root (or a
-				// SelectorFailedError carrying survivors) and falls back instead
-				// of degrading. A provider failure root is neither and degrades
+				// SelectorFailedError carrying survivors) and degrades (F-26)
+				// instead of falling back. A provider failure root is neither and degrades
 				// this node only (survivorsFailed is then discarded with the
 				// degraded stamp, so computeShapeFlags skips it as degraded).
 				const root = rootCause(error);
@@ -1091,7 +1091,7 @@ async function repairPass(
 		} catch (error) {
 			if (isAbortError(error)) throw error;
 			await ensureLive(opts.signal);
-			// The repair pass is already the second chance: a selector failure here falls back at once.
+			// The repair pass is already the second chance: a selector failure here degrades at once (F-26).
 			if (error instanceof SelectorFailedError && error.branches.length > 0) {
 				applySelectorFallback(ctx, node, error);
 			} else if (error instanceof SelectorFailedError) {
