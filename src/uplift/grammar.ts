@@ -458,7 +458,17 @@ function localAttrValue(node: SpecNode, local: string): string | undefined {
 	// are never reached through a prefixed alias (`foo:grammar`, `ns:xmlns`
 	// junk keys are not ordinary attributes); only the exact unprefixed raw
 	// key qualifies for those names.
-	if (local in node.attrs && !Object.keys(node.attrs).some((k) => k === local && k.includes(":")))
+	// parseAttrs also stores a local-name alias for the FIRST prefixed
+	// candidate (a:from -> from=x), which must not shadow expanded-name
+	// resolution below when any prefixed candidate for this name exists.
+	const hasPrefixedCandidate = Object.keys(node.attrs).some(
+		(k) => k.includes(":") && !k.startsWith("xmlns:") && k.slice(k.lastIndexOf(":") + 1) === local,
+	);
+	if (
+		!hasPrefixedCandidate &&
+		local in node.attrs &&
+		!Object.keys(node.attrs).some((k) => k === local && k.includes(":"))
+	)
 		return node.attrs[local];
 	if (local === "grammar" || local === "xmlns") return undefined;
 	// F-11: a prefixed candidate resolves by expanded name - prefer the first
