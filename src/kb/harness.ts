@@ -220,16 +220,51 @@ export interface ExactReport {
 	dumpHashB: string;
 }
 
-/** path → sorted `chunk_id|sha256(text)` records for one DB. */
+function sha256Bytes(bytes: Uint8Array | string | null): string {
+	if (bytes === null) return "";
+	return createHash("sha256").update(bytes).digest("hex");
+}
+
+/**
+ * path → sorted records hashing every consumer-visible chunk field: id, span,
+ * kind, tokens, model, text, embedding blob, and lexical terms/content.
+ * Hashing only text would certify corrupted embeddings/lexical rows.
+ */
 function perFileRecords(db: Database): Map<string, string[]> {
 	const rows = db
-		.query<{ chunk_id: string; path: string; text: string }, []>(
-			"SELECT chunk_id, path, text FROM chunks ORDER BY path, chunk_id",
+		.query<
+			{
+				chunk_id: string;
+				path: string;
+				span: string;
+				kind: string;
+				text: string;
+				tokens: number;
+				embedding: Uint8Array | null;
+				model: string | null;
+			},
+			[]
+		>(
+			"SELECT chunk_id, path, span, kind, text, tokens, embedding, model FROM chunks ORDER BY path, chunk_id",
 		)
 		.all();
+	const lexical = new Map<string, string>();
+	try {
+		for (const row of db
+			.query<{ chunk_id: string; terms: string; content: string }, []>(
+				"SELECT chunk_id, terms, content FROM lexical",
+			)
+			.all())
+			lexical.set(row.chunk_id, sha256Hex(`${row.terms}\0${row.content}`));
+	} catch {
+		// Missing lexical table is a structural failure elsewhere; records then
+		// hash the absent lexical row as empty instead of throwing here.
+	}
 	const byPath = new Map<string, string[]>();
 	for (const row of rows) {
-		const record = `${row.chunk_id}|${sha256Hex(row.text)}`;
+		const record =
+			`${row.chunk_id}|${row.span}|${row.kind}|${row.tokens}|${row.model ?? ""}|` +
+			`${sha256Hex(row.text)}|${sha256Bytes(row.embedding)}|${lexical.get(row.chunk_id) ?? ""}`;
 		const list = byPath.get(row.path);
 		if (list === undefined) byPath.set(row.path, [record]);
 		else list.push(record);
@@ -274,10 +309,21 @@ export function compareExact(dbPathA: string, dbPathB: string): ExactReport {
 		for (const [path, recordsA] of a) {
 			const recordsB = b.get(path);
 			if (recordsB === undefined) continue;
-			const setB = new Set(recordsB);
-			const setA = new Set(recordsA);
-			const onlyInA = recordsA.filter((record) => !setB.has(record));
-			const onlyInB = recordsB.filter((record) => !setA.has(record));
+			// Multiset diff: surplus duplicates are differences too (Set
+			// semantics would mask a record present with wrong multiplicity).
+			const surplus = (source: string[], other: string[]): string[] => {
+				const counts = new Map<string, number>();
+				for (const record of other) counts.set(record, (counts.get(record) ?? 0) + 1);
+				const extra: string[] = [];
+				for (const record of source) {
+					const available = counts.get(record) ?? 0;
+					if (available > 0) counts.set(record, available - 1);
+					else extra.push(record);
+				}
+				return extra;
+			};
+			const onlyInA = surplus(recordsA, recordsB);
+			const onlyInB = surplus(recordsB, recordsA);
 			if (onlyInA.length > 0 || onlyInB.length > 0) differingFiles.push({ path, onlyInA, onlyInB });
 		}
 		differingFiles.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
@@ -442,9 +488,13 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 	const hardOk =
 		structuralA.ok &&
 		structuralB.ok &&
+		structuralA.model === structuralB.model &&
 		accountingA.ok &&
 		accountingB.ok &&
 		exact.ok &&
+		// Probes share one embedded vector per probe, so identical DBs must
+		// rank identically; a degraded overlap must never certify EQUIVALENT.
+		probes.every((probe) => probe.overlap === 1 && probe.top1Equal) &&
 		(chain === null || chain.ok);
 	return {
 		verdict: versionChange ? "VERSION_CHANGE" : hardOk ? "EQUIVALENT" : "MISMATCH",

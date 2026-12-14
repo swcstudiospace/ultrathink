@@ -376,6 +376,39 @@ function manifestFileName(generation: number): string {
 	return `gen-${generation}.manifest.json`;
 }
 
+/**
+ * Resolves a pointer-supplied bundle/manifest filename inside the generations
+ * dir, or null when it is not exactly the canonical name for its generation.
+ * A crafted `generations.json` must never point reads/writes outside the
+ * generations dir or at another generation's file.
+ */
+export function generationBundlePath(dir: string, entry: GenerationPointerEntry): string | null {
+	return safeGenerationFilePath(dir, entry.generation, entry.bundleFile, "bundle");
+}
+
+export function generationManifestPath(dir: string, entry: GenerationPointerEntry): string | null {
+	return safeGenerationFilePath(dir, entry.generation, entry.manifestFile, "manifest");
+}
+
+function safeGenerationFilePath(
+	dir: string,
+	generation: number,
+	file: string,
+	kind: "bundle" | "manifest",
+): string | null {
+	if (typeof file !== "string" || generation < 0) return null;
+	const expected = kind === "bundle" ? bundleFileName(generation) : manifestFileName(generation);
+	if (file !== expected || basename(file) !== file) return null;
+	const base = resolve(generationsDir(dir));
+	const candidate = resolve(join(base, file));
+	return dirname(candidate) === base ? candidate : null;
+}
+
+/** A pruned or quarantined entry is history, never a live bundle source. */
+export function isLiveGenerationEntry(entry: GenerationPointerEntry): boolean {
+	return entry.pruned !== true && entry.status !== "quarantined";
+}
+
 function sha256File(path: string): string {
 	const hash = createHash("sha256");
 	const fd = openSync(path, "r");
@@ -568,10 +601,10 @@ export function readGenerationManifest(dir: string, generation: number): Generat
 	const pointer = readGenerationPointer(dir);
 	const entry = pointer?.generations.find((e) => e.generation === generation);
 	if (pointer === null || entry === undefined) return null;
+	const manifestPath = generationManifestPath(dir, entry);
+	if (manifestPath === null) return null;
 	try {
-		const parsed = JSON.parse(
-			readFileSync(join(generationsDir(dir), entry.manifestFile), "utf8"),
-		) as GenerationManifest;
+		const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as GenerationManifest;
 		return typeof parsed.generation === "number" && typeof parsed.headSha === "string"
 			? parsed
 			: null;
@@ -1648,7 +1681,7 @@ function setMeta(db: Database, key: string, value: string): void {
 function markPruned(pointer: GenerationPointer): void {
 	const keepFrom = pointer.currentGeneration - RETAINED_GENERATIONS;
 	for (const entry of pointer.generations) {
-		if (entry.generation < keepFrom) entry.pruned = true;
+		if (entry.generation < keepFrom && entry.pruned !== true) entry.pruned = true;
 	}
 }
 
@@ -1887,9 +1920,9 @@ export async function applyGeneration(
 		if (pointer === null)
 			throw new GenerationError(`no generations in ${resolve(dir)}; run bootstrap first`);
 		const current = pointer.generations.find((e) => e.generation === pointer.currentGeneration);
-		if (current === undefined || current.pruned === true)
+		if (current === undefined || !isLiveGenerationEntry(current))
 			throw new GenerationError(
-				`current generation ${pointer.currentGeneration} bundle is missing or pruned`,
+				`current generation ${pointer.currentGeneration} bundle is missing, pruned, or quarantined`,
 			);
 		if (current.headSha !== opts.baseSha) throw new WrongBaseError(opts.baseSha, current.headSha);
 		assertCheckoutAtHead(root, opts.headSha);
@@ -1899,7 +1932,12 @@ export async function applyGeneration(
 		const generation = pointer.currentGeneration + 1;
 		const bundlePath = join(generationsDir(dir), bundleFileName(generation));
 		const repo = deps.repo ?? pointer.repo;
-		const currentBundlePath = join(generationsDir(dir), current.bundleFile);
+		const resolvedCurrentBundle = generationBundlePath(dir, current);
+		if (resolvedCurrentBundle === null)
+			throw new GenerationError(
+				`current generation ${pointer.currentGeneration} has an unsafe bundleFile in the pointer`,
+			);
+		const currentBundlePath = resolvedCurrentBundle;
 		try {
 			const actualSha = sha256File(currentBundlePath);
 			if (actualSha !== current.sha256)

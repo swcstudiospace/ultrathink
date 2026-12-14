@@ -241,4 +241,27 @@ describe("kb harness", () => {
 		expect(chain.ok).toBe(false);
 		expect(chain.problems.some((problem) => problem.includes("headSha"))).toBe(true);
 	});
+
+	test("corrupted embedding or lexical content (text intact) fails exact comparison", async () => {
+		const { root, dir, head } = await fixtureChain();
+		const full = await fullBuild(root, head);
+		for (const sql of [
+			"UPDATE chunks SET embedding = X'00010203'",
+			"UPDATE lexical SET terms = 'bogus terms', content = 'bogus content'",
+		]) {
+			const corrupted = join(mkdtempSync(join(tmpdir(), "kb-harness-corrupt2-")), "corrupt.db");
+			copyFileSync(currentBundle(dir), corrupted);
+			const db = new Database(corrupted);
+			db.exec(sql);
+			db.close();
+			expect(compareExact(corrupted, full).ok).toBe(false);
+			const report = await verifyEquivalence({
+				dbA: corrupted,
+				dbB: full,
+				embed: fakeEmbed(),
+				probes: PROBES,
+			});
+			expect(report.verdict).toBe("MISMATCH");
+		}
+	});
 });

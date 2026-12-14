@@ -10,7 +10,7 @@
  * quarantined generations. Read-only: nothing here writes to the chain.
  */
 import { execFileSync } from "node:child_process";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import {
 	lastReconciliationManifest,
 	readDriftState,
@@ -19,6 +19,8 @@ import {
 } from "./drift.ts";
 import {
 	type GenerationManifest,
+	generationBundlePath,
+	isLiveGenerationEntry,
 	readGenerationManifest,
 	readGenerationPointer,
 } from "./generations.ts";
@@ -134,26 +136,39 @@ export function buildStatusView(
 	return { view, markdown: renderStatusMarkdown(view) };
 }
 
+/**
+ * Collapses pointer/manifest strings to one safe Markdown line: no raw
+ * newlines (crafted metadata must not inject headings/lists), no unescaped
+ * table pipes, no backticks closing inline code.
+ */
+function mdInline(value: string): string {
+	return value
+		.replace(/\r\n|\r|\n+/g, " ")
+		.replace(/\|/g, "\\|")
+		.replace(/`/g, "'")
+		.trim();
+}
+
 /** Renders the status view as Markdown. */
 function renderStatusMarkdown(view: StatusView): string {
 	const lines: string[] = [
-		`# KB generations - ${view.repo}`,
+		`# KB generations - ${mdInline(view.repo)}`,
 		"",
 		`- Current generation: ${view.currentGeneration}`,
-		`- Indexed head: ${view.indexedHead}`,
-		`- Repo main head: ${view.repoHead ?? "unknown"}`,
+		`- Indexed head: ${mdInline(view.indexedHead)}`,
+		`- Repo main head: ${mdInline(view.repoHead ?? "unknown")}`,
 		`- Lag: ${view.lagCommits === null ? "unknown" : `${view.lagCommits} commit(s) behind`}`,
-		`- Pointer updated: ${view.updatedAt}`,
+		`- Pointer updated: ${mdInline(view.updatedAt)}`,
 		`- Last drift check: ${
 			view.lastDrift === null
 				? "never run"
 				: `${view.lastDrift.ok ? "ok" : `${view.lastDrift.signals.length} signal(s)`} ` +
-					`(gen ${view.lastDrift.generation}, ${view.lastDrift.at})`
+					`(gen ${view.lastDrift.generation}, ${mdInline(view.lastDrift.at)})`
 		}`,
 		`- Last reconciliation: ${
 			view.lastReconciliation === null
 				? "none recorded"
-				: `gen ${view.lastReconciliation.generation} - ${view.lastReconciliation.trigger} (${view.lastReconciliation.at})`
+				: `gen ${view.lastReconciliation.generation} - ${mdInline(view.lastReconciliation.trigger)} (${mdInline(view.lastReconciliation.at)})`
 		}`,
 		`- Quarantined generations: ${
 			view.quarantinedGenerations.length === 0 ? "none" : view.quarantinedGenerations.join(", ")
@@ -163,16 +178,16 @@ function renderStatusMarkdown(view: StatusView): string {
 		"| --- | --- | --- | --- | --- |",
 		...view.generations.map(
 			(gen) =>
-				`| ${gen.generation}${gen.generation === view.currentGeneration ? " (current)" : ""} | ${gen.headSha.slice(0, 12)} | ${
-					gen.status ?? (gen.pruned ? "pruned" : "ok")
-				} | ${gen.createdAt ?? "?"} | ${gen.escalatedToFullBuild ? "yes" : "no"} |`,
+				`| ${gen.generation}${gen.generation === view.currentGeneration ? " (current)" : ""} | ${mdInline(gen.headSha.slice(0, 12))} | ${mdInline(
+					gen.status ?? (gen.pruned ? "pruned" : "ok"),
+				)} | ${mdInline(gen.createdAt ?? "?")} | ${gen.escalatedToFullBuild ? "yes" : "no"} |`,
 		),
 		"",
 	];
 	if (view.lastDrift !== null && view.lastDrift.signals.length > 0) {
 		lines.push("## Drift signals", "");
 		for (const signal of view.lastDrift.signals)
-			lines.push(`- gen ${signal.generation} \`${signal.kind}\`: ${signal.detail}`);
+			lines.push(`- gen ${signal.generation} \`${mdInline(signal.kind)}\`: ${mdInline(signal.detail)}`);
 		lines.push("");
 	}
 	return lines.join("\n");
@@ -183,6 +198,6 @@ export function currentBundlePath(dir: string): string | null {
 	const pointer = readGenerationPointer(dir);
 	if (pointer === null) return null;
 	const entry = pointer.generations.find((e) => e.generation === pointer.currentGeneration);
-	if (entry === undefined) return null;
-	return join(resolve(dir), "generations", entry.bundleFile);
+	if (entry === undefined || !isLiveGenerationEntry(entry)) return null;
+	return generationBundlePath(dir, entry);
 }

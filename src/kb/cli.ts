@@ -32,7 +32,7 @@
  * independent full-build DB and exits non-zero unless the verdict is
  * EQUIVALENT. `status-view` renders the chain status (see status-view.ts).
  */
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, openSync, readFileSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { resolve as resolvePath } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
@@ -898,21 +898,36 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		}
 		if (args.out !== undefined) {
 			const outPath = resolvePath(args.out);
-			if (existsSync(outPath) && !statSync(outPath).isFile()) {
-				(deps.stderr ?? deps.stdout)(`ultrathink-kb: --out ${args.out} is not a regular file\n`);
-				return 1;
-			}
+			// Single O_EXCL|O_NOFOLLOW open: no exists/stat pre-check to race,
+			// and a symlink planted at --out (dangling or live) is refused
+			// instead of followed. Refuse to silently overwrite anything.
+			const flags =
+				constants.O_WRONLY |
+				constants.O_CREAT |
+				constants.O_EXCL |
+				(constants.O_NOFOLLOW ?? 0);
+			let fd: number;
 			try {
-				// "wx": refuse to silently overwrite any existing file.
-				writeFileSync(outPath, built.markdown, { flag: "wx" });
+				fd = openSync(outPath, flags);
 			} catch (error) {
-				if (error instanceof Error && "code" in error && error.code === "EEXIST") {
+				if (
+					error instanceof Error &&
+					"code" in error &&
+					(error.code === "EEXIST" || error.code === "ELOOP")
+				) {
 					(deps.stderr ?? deps.stdout)(
-						`ultrathink-kb: --out ${args.out} already exists; refusing to overwrite it\n`,
+						`ultrathink-kb: --out ${args.out} already exists (or is a symlink); refusing to overwrite it\n`,
 					);
 					return 1;
 				}
 				throw error;
+			}
+			try {
+				const bytes = Buffer.from(built.markdown, "utf8");
+				let offset = 0;
+				while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset);
+			} finally {
+				closeSync(fd);
 			}
 		}
 		deps.stdout(args.json ? `${JSON.stringify(built.view, null, "\t")}\n` : built.markdown);

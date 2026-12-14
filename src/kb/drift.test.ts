@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Run } from "../ship/types.ts";
@@ -26,7 +26,7 @@ import {
 	runReconciliation,
 	verifyBundle,
 } from "./drift.ts";
-import { buildStatusView } from "./status-view.ts";
+import { buildStatusView, currentBundlePath } from "./status-view.ts";
 
 const NOW = new Date("2026-12-13T00:00:00.000Z");
 
@@ -321,5 +321,85 @@ describe("kb drift", () => {
 		out = "";
 		expect(await runKbCli(["gen", "status-view", "--dir", dir, "--repo-head", head], deps)).toBe(0);
 		expect(out).toContain("# KB generations");
+	});
+
+	test("pointer traversal, pruned and quarantined entries are never treated as live", async () => {
+		const { dir } = await fixtureChain();
+		const pointerPath = join(dir, "generations.json");
+		const tamper = (mutate: (pointer: Record<string, unknown>) => void): void => {
+			const pointer = JSON.parse(readFileSync(pointerPath, "utf8")) as Record<string, unknown>;
+			mutate(pointer);
+			writeFileSync(pointerPath, JSON.stringify(pointer));
+		};
+		tamper((pointer) => {
+			const gens = pointer.generations as Record<string, unknown>[];
+			(gens.find((g) => g.generation === 1) as Record<string, unknown>).bundleFile =
+				"../gen-0.db";
+		});
+		expect(verifyBundle(dir).ok).toBe(false);
+		expect(currentBundlePath(dir)).toBeNull();
+		expect(readGenerationManifest(dir, 1)?.generation).toBe(1);
+		tamper((pointer) => {
+			const gens = pointer.generations as Record<string, unknown>[];
+			const gen1 = gens.find((g) => g.generation === 1) as Record<string, unknown>;
+			gen1.bundleFile = "gen-1.db";
+			gen1.manifestFile = "../../escape.json";
+		});
+		expect(readGenerationManifest(dir, 1)).toBeNull();
+		tamper((pointer) => {
+			const gens = pointer.generations as Record<string, unknown>[];
+			const gen1 = gens.find((g) => g.generation === 1) as Record<string, unknown>;
+			gen1.manifestFile = "gen-1.manifest.json";
+			gen1.pruned = true;
+		});
+		expect(verifyBundle(dir).ok).toBe(false);
+		expect(currentBundlePath(dir)).toBeNull();
+	});
+
+	test("quarantine record write failure leaves the pointer untouched", async () => {
+		const { dir } = await fixtureChain();
+		mkdirSync(join(dir, "generations", "quarantine-gen-1.json"));
+		expect(() => quarantineGeneration(dir, 1, "record must fail", NOW)).toThrow();
+		const pointer = readGenerationPointer(dir);
+		expect(pointer?.currentGeneration).toBe(1);
+		expect(pointer?.generations.find((e) => e.generation === 1)?.status).toBeUndefined();
+	});
+
+	test("missing manifest still surfaces the bundle hash signal in the same check", async () => {
+		const { dir } = await fixtureChain();
+		const path = bundlePath(dir, 1);
+		const bytes = readFileSync(path);
+		bytes[100] = (bytes[100] ?? 0) ^ 0xff;
+		writeFileSync(path, bytes);
+		rmSync(join(dir, "generations", "gen-1.manifest.json"));
+		const report = await checkGenerationDrift(dir, { now: () => NOW });
+		expect(report.ok).toBe(false);
+		expect(report.signals.some((s) => s.kind === "missing-manifest")).toBe(true);
+		expect(report.signals.some((s) => s.kind === "hash-mismatch")).toBe(true);
+		expect(report.bundle.detail).toContain("sha256");
+	});
+
+	test("status markdown escapes crafted metadata and --out refuses a planted symlink", async () => {
+		const { dir } = await fixtureChain();
+		const manifestPath = join(dir, "generations", "gen-1.manifest.json");
+		const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+		manifest.escalatedToFullBuild = true;
+		manifest.escalationReason = "reconciliation:x\n# injected heading";
+		writeFileSync(manifestPath, JSON.stringify(manifest));
+		const built = buildStatusView(dir, {});
+		expect(built?.markdown).not.toContain("\n# injected heading");
+		const target = join(dir, "link-target.md");
+		const link = join(dir, "status-link.md");
+		symlinkSync(target, link);
+		const run: Run = () => ({ exitCode: 1, stdout: "", stderr: "unused" });
+		const code = await runKbCli(["gen", "status-view", "--dir", dir, "--out", link], {
+			run,
+			stdout: () => {},
+			stderr: () => {},
+			env: {},
+			now: () => NOW,
+		});
+		expect(code).toBe(1);
+		expect(existsSync(target)).toBe(false);
 	});
 });

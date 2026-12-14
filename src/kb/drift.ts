@@ -35,11 +35,12 @@
  * local TEI embeddings client); nothing in this module calls a chat LLM.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { EmbedClient } from "./embed.ts";
 import {
 	applyGeneration,
+	generationBundlePath,
 	GenerationError,
 	type GenerationDeps,
 	type GenerationManifest,
@@ -113,7 +114,25 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 			actualSha256: null,
 			detail: `generation ${target} is not in the pointer`,
 		};
-	const bundlePath = join(generationsDir(dir), entry.bundleFile);
+	const bundlePath = generationBundlePath(dir, entry);
+	if (bundlePath === null)
+		return {
+			ok: false,
+			generation: target,
+			bundleFile: entry.bundleFile,
+			expectedSha256: entry.sha256,
+			actualSha256: null,
+			detail: `generation ${target} has an unsafe bundleFile in the pointer`,
+		};
+	if (entry.pruned === true || entry.status === "quarantined")
+		return {
+			ok: false,
+			generation: target,
+			bundleFile: entry.bundleFile,
+			expectedSha256: entry.sha256,
+			actualSha256: null,
+			detail: `generation ${target} is ${entry.pruned === true ? "pruned" : "quarantined"} and must not be treated as live`,
+		};
 	if (!existsSync(bundlePath))
 		return {
 			ok: false,
@@ -227,41 +246,35 @@ export async function checkGenerationDrift(
 	const entry = pointer.generations.find((e) => e.generation === generation);
 	const manifest = readGenerationManifest(dir, generation);
 	const signals: DriftSignal[] = [];
+	// One bundle verification for the whole check (never a second read on an
+	// early-return path): a missing manifest must still surface hash and
+	// accounting signals for a tampered-but-readable bundle.
+	const bundle = verifyBundle(dir, generation);
 	if (entry === undefined || manifest === null) {
 		signals.push({
 			kind: "missing-manifest",
 			generation,
 			detail: `generation ${generation} has no readable manifest`,
 		});
-		const state: DriftState = { at: now().toISOString(), generation, ok: false, signals };
-		writeJsonAtomic(driftStatePath(dir), state);
-		return {
-			generation,
-			ok: false,
-			signals,
-			bundle: verifyBundle(dir, generation),
-		};
 	}
-
-	const bundle = verifyBundle(dir, generation);
 	if (!bundle.ok)
 		signals.push({
 			kind: bundle.actualSha256 === null ? "missing-bundle" : "hash-mismatch",
 			generation,
 			detail: bundle.detail,
 		});
-	if (manifest.dbSha256 !== entry.sha256)
+	if (entry !== undefined && manifest !== null && manifest.dbSha256 !== entry.sha256)
 		signals.push({
 			kind: "hash-mismatch",
 			generation,
 			detail: `manifest dbSha256 ${manifest.dbSha256} != pointer sha256 ${entry.sha256}`,
 		});
 
-	const bundlePath = join(generationsDir(dir), entry.bundleFile);
+	const bundlePath = entry === undefined ? null : generationBundlePath(dir, entry);
 	// Accounting runs whenever the bundle file exists and opens, even when its
 	// hash already mismatched: a tampered-but-valid DB must surface its counts
 	// incoherence too, not just the hash signal.
-	if (existsSync(bundlePath)) {
+	if (bundlePath !== null && existsSync(bundlePath)) {
 		try {
 			const accounting = inspectAccounting(bundlePath);
 			if (!accounting.ok)
@@ -271,8 +284,9 @@ export async function checkGenerationDrift(
 					detail: `bundle accounting incoherent: ${accounting.problems.join("; ")}`,
 				});
 			if (
-				accounting.files !== manifest.counts.filesAfter ||
-				accounting.chunks !== manifest.counts.chunksAfter
+				manifest !== null &&
+				(accounting.files !== manifest.counts.filesAfter ||
+					accounting.chunks !== manifest.counts.chunksAfter)
 			)
 				signals.push({
 					kind: "counts-mismatch",
@@ -290,7 +304,7 @@ export async function checkGenerationDrift(
 		}
 	}
 
-	if (opts.embed !== undefined && bundle.ok) {
+	if (opts.embed !== undefined && bundle.ok && manifest !== null && bundlePath !== null) {
 		const probes = opts.probes ?? loadProbeSet().probes;
 		// Two independent rankings: each run embeds afresh, so embedder
 		// nondeterminism surfaces as a top-1 disagreement instead of being
@@ -493,8 +507,11 @@ export function quarantineGeneration(
 	const entry = pointer.generations.find((e) => e.generation === generation);
 	if (entry === undefined)
 		throw new GenerationError(`generation ${generation} is not in the pointer`);
+	// Compute the revert target from the unmutated pointer first; only a
+	// detached clone is mutated, so a failure leaves no partial state behind.
 	const previousCurrentGeneration = pointer.currentGeneration;
 	let revertedTo = pointer.currentGeneration;
+	let revertHeadSha = pointer.headSha;
 	if (pointer.currentGeneration === generation) {
 		const prior = pointer.generations
 			.filter((e) => e.generation < generation && e.pruned !== true && e.status !== "quarantined")
@@ -504,11 +521,18 @@ export function quarantineGeneration(
 				`generation ${generation} is current and no prior non-quarantined generation exists to revert to`,
 			);
 		revertedTo = prior.generation;
-		pointer.currentGeneration = prior.generation;
-		pointer.headSha = prior.headSha;
+		revertHeadSha = prior.headSha;
 	}
-	entry.status = "quarantined";
-	pointer.updatedAt = now.toISOString();
+	const nextPointer = JSON.parse(JSON.stringify(pointer)) as GenerationPointer;
+	const nextEntry = nextPointer.generations.find((e) => e.generation === generation);
+	if (nextEntry === undefined)
+		throw new GenerationError(`generation ${generation} is not in the pointer`);
+	nextEntry.status = "quarantined";
+	if (pointer.currentGeneration === generation) {
+		nextPointer.currentGeneration = revertedTo;
+		nextPointer.headSha = revertHeadSha;
+	}
+	nextPointer.updatedAt = now.toISOString();
 	const record: QuarantineRecord = {
 		repo: pointer.repo,
 		generation,
@@ -517,8 +541,16 @@ export function quarantineGeneration(
 		previousCurrentGeneration,
 		revertedToGeneration: revertedTo,
 	};
-	writeJsonAtomic(pointerPath(dir), pointer);
-	writeJsonAtomic(join(generationsDir(dir), `quarantine-gen-${generation}.json`), record);
+	// Record first, pointer second: if the record write fails the pointer is
+	// untouched; if the pointer write fails the orphan record is removed.
+	const recordPath = join(generationsDir(dir), `quarantine-gen-${generation}.json`);
+	writeJsonAtomic(recordPath, record);
+	try {
+		writeJsonAtomic(pointerPath(dir), nextPointer);
+	} catch (error) {
+		rmSync(recordPath, { force: true });
+		throw error;
+	}
 	return record;
 }
 
