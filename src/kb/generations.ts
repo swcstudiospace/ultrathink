@@ -514,7 +514,7 @@ export function assertSafeSqliteDbFile(dbPath: string): void {
  * temp write, immediately before renaming.
  */
 export function assertSafeWriteParentDir(path: string): { dev: number; ino: number } {
-	const checkDir = (dirPath: string): ReturnType<typeof lstatSync> => {
+	const checkDir = (dirPath: string): Exclude<ReturnType<typeof lstatSync>, undefined> => {
 		let st: ReturnType<typeof lstatSync>;
 		try {
 			st = lstatSync(dirPath);

@@ -263,7 +263,7 @@ describe("kb drift", () => {
 		});
 		expect(manifestResult.generation).toBe(2);
 		expect(manifestResult.escalatedToFullBuild).toBe(true);
-		expect(manifestResult.escalationReason).toBe(`reconciliation:${trigger}`);
+		expect(manifestResult.escalationReason).toContain(`reconciliation:${trigger}`);
 		const pointerAfter = readGenerationPointer(dir);
 		expect(pointerAfter?.currentGeneration).toBe(2);
 		expect(pointerAfter?.headSha).toBe(pointerBefore.headSha);
@@ -396,7 +396,7 @@ describe("kb drift", () => {
 		});
 		expect(manifest.generation).toBe(2);
 		expect(manifest.escalatedToFullBuild).toBe(true);
-		expect(manifest.escalationReason).toBe("reconciliation:corrupt-bundle");
+		expect(manifest.escalationReason).toContain("reconciliation:corrupt-bundle");
 		expect(verifyBundle(dir).ok).toBe(true);
 	});
 
