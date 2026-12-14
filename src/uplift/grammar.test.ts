@@ -991,7 +991,9 @@ describe("review findings F-66..F-67 (round-6 regressions)", () => {
 		expect(rec.xml).not.toContain("evil");
 		expect(validateSpecGrammar(rec.xml).ok).toBe(true);
 		const oversize =
-			`<BUILD_PROMPT>${CORE}<x:ORIGINAL>evil</x:ORIGINAL>` + "<SURF>x</SURF>".repeat(100_000) + "</BUILD_PROMPT>";
+			`<BUILD_PROMPT>${CORE}<x:ORIGINAL>evil</x:ORIGINAL>` +
+			"<SURF>x</SURF>".repeat(100_000) +
+			"</BUILD_PROMPT>";
 		expect(() => toCanonicalSpecRecord(oversize, "o", "s1")).toThrow();
 	});
 	test("F-9 round-1: huge duplicate set repair budget is size-bounded", () => {
