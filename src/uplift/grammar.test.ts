@@ -1352,6 +1352,30 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 			`<BUILD_PROMPT corr="${CORR}" grammar="${GRAMMAR_EDITION}" xmlns:ns="urn:root"><ORIGINAL>o</ORIGINAL>${CORE}` +
 			`<SURF>s</SURF><CURRENT_STATE><ns:WIDGET>w</ns:WIDGET></CURRENT_STATE></BUILD_PROMPT>`;
 		expect(repairSpecOnce(orphanSafe).repairs.join(" ")).toContain("re-nested");
+		// Default-namespace analogue (F-4): unprefixed elements relying on the
+		// default xmlns are uses too (prefix ""). A surface binding a different
+		// default must refuse the re-nest; a surface binding only a prefixed
+		// xmlns:a leaves the default unchanged and may re-nest.
+		const defOrphanLossy =
+			`<BUILD_PROMPT corr="${CORR}" grammar="${GRAMMAR_EDITION}" xmlns="urn:root"><ORIGINAL>o</ORIGINAL>${CORE}` +
+			`<SURF xmlns="urn:surf">s</SURF><CURRENT_STATE><WIDGET>w</WIDGET></CURRENT_STATE></BUILD_PROMPT>`;
+		const rDefLossy = repairSpecOnce(defOrphanLossy);
+		expect(rDefLossy.repairs.join(" ")).not.toContain("re-nested");
+		expect(rDefLossy.result.failures.map((f) => f.code)).toContain("orphan_spawn");
+		const defOrphanSafe =
+			`<BUILD_PROMPT corr="${CORR}" grammar="${GRAMMAR_EDITION}" xmlns="urn:root"><ORIGINAL>o</ORIGINAL>${CORE}` +
+			`<SURF xmlns:a="urn:a">s</SURF><CURRENT_STATE><WIDGET>w</WIDGET></CURRENT_STATE></BUILD_PROMPT>`;
+		expect(repairSpecOnce(defOrphanSafe).repairs.join(" ")).toContain("re-nested");
+		// Merge analogue: later's discarded open tag carries the default xmlns
+		// its unprefixed child relies on; first/later share the expanded name.
+		const defDupLossy = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<WRAP xmlns:ns="urn:x"><ns:SURF xmlns:ns="urn:x">one</ns:SURF>` +
+				`<ns:SURF xmlns:ns="urn:x" xmlns="urn:y"><WIDGET>inner</WIDGET></ns:SURF></WRAP>`,
+		);
+		const rDefDup = repairSpecOnce(defDupLossy);
+		expect(rDefDup.repairs.join(" ")).not.toContain("merged duplicate");
+		expect(rDefDup.result.failures.map((f) => f.code)).toContain("duplicate_surface");
 	});
 	test("F-8: producer rejects whitespace before <?xml; quoted > in declaration handled", () => {
 		expect(() =>

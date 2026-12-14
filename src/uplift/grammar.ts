@@ -1730,7 +1730,9 @@ export function repairSpecOnce(input: string): RepairOutcome {
 			for (let n: SpecNode | null = use.node; n && n !== later && dest === undefined; n = n.parent)
 				dest = bindingOf(n, use.prefix);
 			if (dest === undefined) dest = bindingOf(first, use.prefix);
-			for (let n = later.parent; n && dest === undefined; n = n.parent)
+			// Destination ancestors are first's (the moved slice lands inside
+			// first), including the default-namespace binding (prefix "").
+			for (let n = first.parent; n && dest === undefined; n = n.parent)
 				dest = bindingOf(n, use.prefix);
 			if ((orig ?? "") !== (dest ?? "")) return false;
 		}
