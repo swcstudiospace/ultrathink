@@ -573,7 +573,14 @@ export function snapshotSafeRegularFile(
 	maxBytes: number = MAX_GENERATION_BUNDLE_BYTES,
 ): string {
 	const fd = openSafeRegularFile(path, maxBytes);
-	const dir = mkdtempSync(join(tmpdir(), "kb-safe-snapshot-"));
+	let dir: string;
+	try {
+		dir = mkdtempSync(join(tmpdir(), "kb-safe-snapshot-"));
+	} catch (error) {
+		// F-123: mkdtempSync throwing must not leak the source fd.
+		closeSync(fd);
+		throw error;
+	}
 	const out = join(dir, "snapshot.db");
 	try {
 		const outFd = openSync(
@@ -651,12 +658,15 @@ function writeJsonAtomic(path: string, value: unknown): void {
 	// after the check cannot redirect the write; identity is re-verified
 	// on the fd itself. Falls back to the checked plain path off Linux.
 	let parentFd: number | undefined;
+	// F-123: `walked` tracked outside try so failed component open/fstat closes it.
+	let walked: number | undefined;
 	try {
 		const dirFlags =
 			fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_DIRECTORY ?? 0);
-		let walked = openSync("/", dirFlags);
+		walked = openSync("/", dirFlags);
 		if (!existsSync(`/proc/self/fd/${walked}`)) {
 			closeSync(walked);
+			walked = undefined;
 		} else {
 			for (const part of dirname(absPath)
 				.split("/")
@@ -668,13 +678,23 @@ function writeJsonAtomic(path: string, value: unknown): void {
 			const pst = fstatSync(walked);
 			if (!pst.isDirectory() || pst.dev !== parentIdentity.dev || pst.ino !== parentIdentity.ino) {
 				closeSync(walked);
+				walked = undefined;
 				throw new GenerationError(
 					`refusing to write ${path}: parent directory changed during write`,
 				);
 			}
 			parentFd = walked;
+			walked = undefined;
 		}
 	} catch (error) {
+		if (walked !== undefined) {
+			try {
+				closeSync(walked);
+			} catch {
+				// Already closed.
+			}
+			walked = undefined;
+		}
 		if (parentFd !== undefined) {
 			try {
 				closeSync(parentFd);
@@ -691,8 +711,11 @@ function writeJsonAtomic(path: string, value: unknown): void {
 			: `${path}.tmp-${process.pid}-${randomBytes(8).toString("hex")}`;
 	const flags =
 		fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0);
-	let fd = openSync(tmp, flags, 0o600);
+	// F-123: fd starts at -1 inside the try so an openSync(tmp) throw still
+	// reaches the catch that closes parentFd.
+	let fd = -1;
 	try {
+		fd = openSync(tmp, flags, 0o600);
 		const buf = Buffer.from(data, "utf8");
 		let offset = 0;
 		while (offset < buf.length) {
@@ -2338,8 +2361,14 @@ export async function applyGeneration(
 		let currentMetaOk = false;
 		if (currentSidecarProblem === null && isSafeRegularFile(currentBundlePath)) {
 			let metaDb: Database | undefined;
+			let metaSnapshot: string | undefined;
 			try {
-				metaDb = new Database(currentBundlePath, { readonly: true });
+				// F-120: open only an O_NOFOLLOW fd snapshot (hash-bound to the
+				// recorded sha), never the caller path after lstat checks.
+				metaSnapshot = snapshotSafeRegularFile(currentBundlePath);
+				if (sha256SafeRegularFile(metaSnapshot) !== current.sha256)
+					throw new GenerationError("current bundle snapshot sha256 mismatch");
+				metaDb = new Database(metaSnapshot, { readonly: true });
 				const metaRows = metaDb
 					.query<{ key: string; value: string }, []>(
 						"SELECT key, value FROM meta WHERE key IN ('kb.head_sha', 'kb.generation')",
@@ -2353,6 +2382,7 @@ export async function applyGeneration(
 				currentMetaOk = false;
 			} finally {
 				metaDb?.close();
+				if (metaSnapshot !== undefined) removeSafeSnapshot(metaSnapshot);
 			}
 		}
 		const currentIntegrityOk =
@@ -2388,8 +2418,15 @@ export async function applyGeneration(
 					`refusing to open non-regular or oversize current bundle ${currentBundlePath}`,
 				);
 			assertSafeSqliteDbFile(currentBundlePath);
-			const srcDb = new Database(currentBundlePath, { readonly: true });
+			// F-120: VACUUM INTO from an O_NOFOLLOW snapshot copy bound to the
+			// recorded sha256, never by path on the original (swap-to-FIFO/DB
+			// between check and open cannot hang or launder unchecked rows).
+			const snapshotPath = snapshotSafeRegularFile(currentBundlePath);
+			let srcDb: Database | undefined;
 			try {
+				if (sha256SafeRegularFile(snapshotPath) !== current.sha256)
+					throw new GenerationError("current bundle snapshot sha256 mismatch");
+				srcDb = new Database(snapshotPath, { readonly: true });
 				if (/[\0-\x1f\x7f]/.test(scratchPath))
 					throw new GenerationError(
 						"scratch bundle path contains a NUL/control character; refusing to snapshot",
@@ -2405,7 +2442,8 @@ export async function applyGeneration(
 					throw new GenerationError("cannot quote scratch bundle path for VACUUM INTO");
 				srcDb.exec(`VACUUM INTO ${quoted}`);
 			} finally {
-				srcDb.close();
+				srcDb?.close();
+				removeSafeSnapshot(snapshotPath);
 			}
 		} catch (error) {
 			for (const suffix of ["", "-wal", "-shm", "-journal"])

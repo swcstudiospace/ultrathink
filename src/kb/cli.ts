@@ -483,6 +483,14 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	return text.replace(/\s+/g, " ").trim().slice(0, 500);
 }
 
+/** F-121: one safe line for untrusted text printed in non-JSON mode: strip ANSI/C0-C1/bidi controls. */
+function oneLine(value: string): string {
+	return value
+		.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
 function usageError(deps: KbCliDeps, error: string): number {
 	const stderr = deps.stderr ?? deps.stdout;
 	stderr(`${USAGE}\nultrathink-kb: ${error}\n`);
@@ -912,10 +920,30 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		return 0;
 	}
 	if (action === "status-view") {
-		const built = buildStatusView(dir, { repoRoot: args.repoRoot, repoHead: args.repoHead });
+		let built = buildStatusView(dir, { repoRoot: args.repoRoot, repoHead: args.repoHead });
 		if (built === null) {
-			deps.stdout(`generations: none in ${dir}\n`);
-			return 0;
+			// F-122: honour --out/--json on the no-generations path by falling
+			// through with a synthetic empty view (same anchored --out write
+			// and JSON printing as the built path); plain text is unchanged.
+			built = {
+				view: {
+					repo: "",
+					dir,
+					currentGeneration: -1,
+					indexedHead: "",
+					repoHead:
+						args.repoHead !== undefined && /^[0-9a-f]{40}$/.test(args.repoHead)
+							? args.repoHead
+							: null,
+					lagCommits: null,
+					updatedAt: "",
+					generations: [],
+					lastDrift: null,
+					lastReconciliation: null,
+					quarantinedGenerations: [],
+				},
+				markdown: `generations: none in ${dir}\n`,
+			};
 		}
 		if (args.out !== undefined) {
 			const outPath = resolvePath(args.out);
@@ -1137,7 +1165,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 					`accounting: ${report.accounting.ok ? "ok" : "FAILED"}`,
 					`exact: ${report.exact.ok ? "ok" : `FAILED (${report.exact.differingFiles.length} differing files, ${report.exact.filesOnlyInA.length + report.exact.filesOnlyInB.length} one-sided files)`}`,
 					`probes: mean overlap ${report.meanProbeOverlap.toFixed(4)}, min ${report.minProbeOverlap.toFixed(4)} over ${report.probes.length} probes`,
-					`chain: ${report.chain === null ? "not checked" : report.chain.ok ? "ok" : `FAILED (${report.chain.problems.join("; ")})`}`,
+					`chain: ${report.chain === null ? "not checked" : report.chain.ok ? "ok" : `FAILED (${report.chain.problems.map((p) => oneLine(p)).join("; ")})`}`,
 				];
 				deps.stdout(`${lines.join("\n")}\n`);
 			}

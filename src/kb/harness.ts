@@ -270,24 +270,38 @@ function sha256Bytes(bytes: Uint8Array | string | null): string {
  * kind, tokens, model, text, embedding blob, and lexical terms/content.
  * Hashing only text would certify corrupted embeddings/lexical rows.
  */
+/** readMeta that tolerates a missing meta table (structural layer reports it; never throw here). */
+function readMetaSafe(db: Database): Map<string, string> {
+	try {
+		return readMeta(db);
+	} catch {
+		return new Map<string, string>();
+	}
+}
+
 function perFileRecords(db: Database): Map<string, string[]> {
-	const rows = db
-		.query<
-			{
-				chunk_id: string;
-				path: string;
-				span: string;
-				kind: string;
-				text: string;
-				tokens: number;
-				embedding: Uint8Array | null;
-				model: string | null;
-			},
-			[]
-		>(
-			"SELECT chunk_id, path, span, kind, text, tokens, embedding, model FROM chunks ORDER BY path, chunk_id",
-		)
-		.all();
+	type ChunkRow = {
+		chunk_id: string;
+		path: string;
+		span: string;
+		kind: string;
+		text: string;
+		tokens: number;
+		embedding: Uint8Array | null;
+		model: string | null;
+	};
+	let rows: ChunkRow[] = [];
+	try {
+		rows = db
+			.query<ChunkRow, []>(
+				"SELECT chunk_id, path, span, kind, text, tokens, embedding, model FROM chunks ORDER BY path, chunk_id",
+			)
+			.all();
+	} catch {
+		// Missing chunks table is a structural failure elsewhere; empty records
+		// (never an exception escaping verifyEquivalence) - F-119.
+		rows = [];
+	}
 	const lexical = new Map<string, string>();
 	try {
 		for (const row of db
@@ -330,7 +344,7 @@ function dumpFromRecords(
 
 /** Canonicalised dump: sorted per-file records stamped with the builder version; hashed for filing. */
 export function canonicalDump(dbPath: string): { dump: string; hash: string } {
-	return withReadonlyDb(dbPath, (db) => dumpFromRecords(readMeta(db), perFileRecords(db)));
+	return withReadonlyDb(dbPath, (db) => dumpFromRecords(readMetaSafe(db), perFileRecords(db)));
 }
 
 /** Layer 4: exact per-file record-set comparison between two DBs of the same head. */
@@ -339,8 +353,8 @@ export function compareExact(dbPathA: string, dbPathB: string): ExactReport {
 		withReadonlyDb(dbPathB, (dbB) => {
 			const a = perFileRecords(dbA);
 			const b = perFileRecords(dbB);
-			const dumpHashA = dumpFromRecords(readMeta(dbA), a).hash;
-			const dumpHashB = dumpFromRecords(readMeta(dbB), b).hash;
+			const dumpHashA = dumpFromRecords(readMetaSafe(dbA), a).hash;
+			const dumpHashB = dumpFromRecords(readMetaSafe(dbB), b).hash;
 			const filesOnlyInA = [...a.keys()].filter((path) => !b.has(path)).sort();
 			const filesOnlyInB = [...b.keys()].filter((path) => !a.has(path)).sort();
 			const differingFiles: FileDelta[] = [];
@@ -680,15 +694,80 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 		);
 	const structuralA = inspectStructure(opts.dbA);
 	const structuralB = inspectStructure(opts.dbB);
-	const accountingA = inspectAccounting(opts.dbA);
-	const accountingB = inspectAccounting(opts.dbB);
-	const exact = compareExact(opts.dbA, opts.dbB);
-	const probes = await runProbes(
-		opts.dbA,
-		opts.dbB,
-		opts.embed,
-		opts.probes ?? loadProbeSet().probes,
-	);
+	// F-119: a regular SQLite DB missing chunks/kb_files/lexical/meta tables
+	// must yield a MISMATCH report, not an escaped exception from the
+	// accounting/exact/probe layers. Unsafe-file refusals still throw.
+	const isUnsafeOpenError = (error: unknown): boolean =>
+		error instanceof Error && /refusing to open|sidecar|non-regular/i.test(error.message);
+	const failedAccounting = (
+		structural: StructuralReport,
+		error?: unknown,
+	): AccountingReport => ({
+		ok: false,
+		files: 0,
+		distinctChunkPaths: 0,
+		chunks: 0,
+		sumChunkCount: 0,
+		lexicalRows: 0,
+		problems: [
+			...structural.problems,
+			...(error !== undefined
+				? [`accounting unreadable: ${error instanceof Error ? error.message : String(error)}`]
+				: []),
+		],
+	});
+	const safeAccounting = (path: string, structural: StructuralReport): AccountingReport => {
+		if (REQUIRED_TABLES.some((t) => !structural.tables.includes(t)))
+			return failedAccounting(structural);
+		try {
+			return inspectAccounting(path);
+		} catch (error) {
+			if (isUnsafeOpenError(error)) throw error;
+			return failedAccounting(structural, error);
+		}
+	};
+	const accountingA = safeAccounting(opts.dbA, structuralA);
+	const accountingB = safeAccounting(opts.dbB, structuralB);
+	const missingCore =
+		REQUIRED_TABLES.some((t) => !structuralA.tables.includes(t)) ||
+		REQUIRED_TABLES.some((t) => !structuralB.tables.includes(t));
+	let probesFailed = missingCore;
+	const failedExact = (): ExactReport => ({
+		ok: false,
+		filesCompared: 0,
+		filesOnlyInA: [],
+		filesOnlyInB: [],
+		differingFiles: [],
+		dumpHashA: "",
+		dumpHashB: "",
+	});
+	let exact: ExactReport;
+	if (missingCore) {
+		exact = failedExact();
+	} else {
+		try {
+			exact = compareExact(opts.dbA, opts.dbB);
+		} catch (error) {
+			if (isUnsafeOpenError(error)) throw error;
+			probesFailed = true;
+			exact = failedExact();
+		}
+	}
+	let probes: ProbeComparison[] = [];
+	if (!missingCore) {
+		try {
+			probes = await runProbes(
+				opts.dbA,
+				opts.dbB,
+				opts.embed,
+				opts.probes ?? loadProbeSet().probes,
+			);
+		} catch (error) {
+			if (isUnsafeOpenError(error)) throw error;
+			probesFailed = true;
+			probes = [];
+		}
+	}
 	const chain = opts.chainDir !== undefined ? checkPointerChain(opts.chainDir) : null;
 	// F-70: with a chainDir, dbA must be the current pointer entry's bundle
 	// (canonical path, recorded sha256, pointer headSha) - not any pair of
@@ -738,6 +817,7 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 		structuralB.baseSha !== null &&
 		structuralB.baseSha === structuralB.headSha;
 	const hardOk =
+		!probesFailed &&
 		fullBuildB &&
 		structuralA.ok &&
 		structuralB.ok &&
@@ -759,6 +839,7 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 	// it is false whenever versions differ. VERSION_CHANGE is only honest
 	// when every non-version hard layer passes; otherwise MISMATCH.
 	const hardCoreOk =
+		!probesFailed &&
 		fullBuildB &&
 		structuralA.ok &&
 		structuralB.ok &&

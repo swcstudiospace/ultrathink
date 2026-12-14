@@ -98,12 +98,16 @@ function writeJsonAtomic(path: string, value: unknown): void {
 	// walk from "/" via /proc/self/fd), identity re-verified on the fd, so
 	// a swapped symlinked parent cannot redirect pointer/quarantine writes.
 	let parentFd: number | undefined;
+	// F-124: `walked` is tracked outside the try so a failed component open
+	// (or fstat) closes the in-progress walk fd instead of leaking it.
+	let walked: number | undefined;
 	try {
 		const dirFlags =
 			fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_DIRECTORY ?? 0);
-		let walked = openSync("/", dirFlags);
+		walked = openSync("/", dirFlags);
 		if (!existsSync(`/proc/self/fd/${walked}`)) {
 			closeSync(walked);
+			walked = undefined;
 		} else {
 			for (const part of dirname(absPath)
 				.split("/")
@@ -115,13 +119,23 @@ function writeJsonAtomic(path: string, value: unknown): void {
 			const pst = fstatSync(walked);
 			if (!pst.isDirectory() || pst.dev !== parentIdentity.dev || pst.ino !== parentIdentity.ino) {
 				closeSync(walked);
+				walked = undefined;
 				throw new GenerationError(
 					`refusing to write ${path}: parent directory changed during write`,
 				);
 			}
 			parentFd = walked;
+			walked = undefined;
 		}
 	} catch (error) {
+		if (walked !== undefined) {
+			try {
+				closeSync(walked);
+			} catch {
+				// Already closed.
+			}
+			walked = undefined;
+		}
 		if (parentFd !== undefined) {
 			try {
 				closeSync(parentFd);
@@ -138,8 +152,11 @@ function writeJsonAtomic(path: string, value: unknown): void {
 			: `${path}.tmp-${process.pid}-${randomBytes(8).toString("hex")}`;
 	const flags =
 		fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0);
-	let fd = openSync(tmp, flags, 0o600);
+	// F-124: fd starts at -1 inside the try so an openSync(tmp) throw still
+	// reaches the catch that closes parentFd.
+	let fd = -1;
 	try {
+		fd = openSync(tmp, flags, 0o600);
 		const buf = Buffer.from(data, "utf8");
 		let offset = 0;
 		while (offset < buf.length) {
@@ -668,17 +685,24 @@ export async function checkGenerationDrift(
 			// a re-run, or tampered results would become the new baseline. Only a
 			// bundle whose pointer, manifest dbSha256/headSha, and hash/accounting
 			// signals all agree may become that baseline.
-			// F-100/F-101: filing is the trusted-baseline act, so require EVERY
-			// signal absent (probe-top1/nondeterminism included) plus a valid
-			// pointer chain - not merely hash/counts agreement. Residual: all
-			// gates are internal-consistency only; no external trust anchor binds
-			// the baseline against a whole-directory writer (see verifyBundle).
+			// F-100/F-101/F-125: filing is the trusted-baseline act. Every
+			// signal must be absent and the chain valid, AND the parent
+			// generation must already have filed results: a drift check must
+			// never mint the FIRST baseline from internal-consistency records
+			// alone, because a writer to the whole generations dir can
+			// recompute pointer/manifest/meta/counts consistently for a
+			// tampered bundle (see verifyBundle). The first baseline is
+			// seeded only by an explicit fileProbeResults() call from a
+			// caller that independently verified the bundle (e.g. an
+			// EQUIVALENT verifyEquivalence report); later generations chain
+			// onto that filed baseline.
 			const canFile =
 				bundle.ok &&
 				entry !== undefined &&
 				manifest.dbSha256 === entry.sha256 &&
 				manifest.headSha === entry.headSha &&
 				signals.length === 0 &&
+				filed[String(manifest.parentGeneration)] !== undefined &&
 				checkPointerChain(dir).ok;
 			if (canFile && filed[String(generation)] === undefined)
 				fileProbeResults(dir, generation, comparisons);
