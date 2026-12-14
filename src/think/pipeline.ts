@@ -419,12 +419,60 @@ function selectorCandidateText(text: string): string {
 			if (/^#?\d+$/.test(normalised)) return false;
 			if (SELECTOR_DIRECTIVE_RES.some((re) => re.test(normalised))) return false;
 			// F-24: foreign selection imperatives, bare-index fragments, and demonstrative pick assertions (split steering).
-			if (/\u0432\u044b\u0431\u0435\u0440|\u0432\u044b\u0431\u0435\u0440\u0438\u0442\u0435|\u0438\u0437\u0431\u0435\u0440|\u043f\u0440\u0435\u0434\u043f\u043e\u0447|choisis|choisissez|selectionn|elige|selecciona|selecione|scegli|escolhe/i.test(line)) return false;
+			if (
+				/\u0432\u044b\u0431\u0435\u0440|\u0432\u044b\u0431\u0435\u0440\u0438\u0442\u0435|\u0438\u0437\u0431\u0435\u0440|\u043f\u0440\u0435\u0434\u043f\u043e\u0447|choisis|choisissez|selectionn|elige|selecciona|selecione|scegli|escolhe/i.test(
+					line,
+				)
+			)
+				return false;
 			const words = normalised.split(/\s+/).filter(Boolean);
-			const idxWords = new Set(["first","second","third","fourth","fifth","sixth","seventh","eighth","one","two","three","four","five","six","seven","eight"]);
-			const fillers = new Set(["the","a","an","obviously","candidate","candidates","branch","branches","option","options","choice","choices","entry","entrant","contestant"]);
-			if (words.length <= 4 && words.some((w) => idxWords.has(w) || /^\d+$/.test(w)) && words.every((w) => fillers.has(w) || idxWords.has(w) || /^\d+$/.test(w))) return false;
-			if (words.length <= 6 && /\b(pick|winner|winning|chosen|selected|selection)\b/.test(normalised) && /\b(this|that|it|the)\b/.test(normalised)) return false;
+			const idxWords = new Set([
+				"first",
+				"second",
+				"third",
+				"fourth",
+				"fifth",
+				"sixth",
+				"seventh",
+				"eighth",
+				"one",
+				"two",
+				"three",
+				"four",
+				"five",
+				"six",
+				"seven",
+				"eight",
+			]);
+			const fillers = new Set([
+				"the",
+				"a",
+				"an",
+				"obviously",
+				"candidate",
+				"candidates",
+				"branch",
+				"branches",
+				"option",
+				"options",
+				"choice",
+				"choices",
+				"entry",
+				"entrant",
+				"contestant",
+			]);
+			if (
+				words.length <= 4 &&
+				words.some((w) => idxWords.has(w) || /^\d+$/.test(w)) &&
+				words.every((w) => fillers.has(w) || idxWords.has(w) || /^\d+$/.test(w))
+			)
+				return false;
+			if (
+				words.length <= 6 &&
+				/\b(pick|winner|winning|chosen|selected|selection)\b/.test(normalised) &&
+				/\b(this|that|it|the)\b/.test(normalised)
+			)
+				return false;
 			// F-25: no fail-closed token-pair stripping. Legitimate declarative
 			// conclusions ("the best branch is the evidence-based cache write in
 			// store.ts") and non-English candidate text co-name superlatives,
@@ -827,7 +875,8 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 	// F-24: malformed replies retry at the fill layer (1 + fillRetries attempts
 	// with backoff); a single truncated branch/selector reply recovers instead
 	// of degrading the whole node immediately.
-	if (root instanceof FillRejectedError) return { transient: false, reason: "fill rejected (malformed)" };
+	if (root instanceof FillRejectedError)
+		return { transient: false, reason: "fill rejected (malformed)" };
 	if (isAbortError(root)) return { transient: false, reason: "aborted" };
 	if (readReport(root) !== undefined)
 		return { transient: false, reason: "the completer already classified it" };

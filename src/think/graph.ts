@@ -244,7 +244,10 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 	};
 	const indegree = new Map<string, number>();
 	const children = new Map<string, string[]>();
-	for (const id of byId.keys()) { indegree.set(id, 0); children.set(id, []); }
+	for (const id of byId.keys()) {
+		indegree.set(id, 0);
+		children.set(id, []);
+	}
 	for (const node of byId.values()) {
 		const deps = depsOf(node);
 		indegree.set(node.id, deps.length);
@@ -268,7 +271,10 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 			if (indegree.get(node.id) === 0) continue;
 			for (const d of depsOf(node)) {
 				const want = (depth.get(d) ?? 0) + 1;
-				if (want > (depth.get(node.id) ?? 0)) { depth.set(node.id, want); changed = true; }
+				if (want > (depth.get(node.id) ?? 0)) {
+					depth.set(node.id, want);
+					changed = true;
+				}
 			}
 		}
 		if (!changed) break;

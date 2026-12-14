@@ -167,8 +167,7 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 					(a.allocatedBranches ?? defaultBranchesForKind(a.kind)),
 			)[0];
 		if (!node) break;
-		node.allocatedBranches =
-			(node.allocatedBranches ?? defaultBranchesForKind(node.kind)) - 1;
+		node.allocatedBranches = (node.allocatedBranches ?? defaultBranchesForKind(node.kind)) - 1;
 	}
 	// F-27: kind floors are the invariant that wins. If floors alone exceed
 	// the ceiling (only possible past MAX_NODES, since 8 nodes at the
