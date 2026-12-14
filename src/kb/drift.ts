@@ -89,7 +89,7 @@ function sha256File(path: string): string {
 	return sha256SafeRegularFile(path);
 }
 
-function writeJsonAtomicLegacyUnused(path: string, value: unknown): void {
+function writeJsonAtomic(path: string, value: unknown): void {
 	const parentIdentity = assertSafeWriteParentDir(path);
 	const data = `${JSON.stringify(value, null, "\t")}\n`;
 	const absPath = resolve(path);
@@ -576,7 +576,9 @@ export async function checkGenerationDrift(
 	// surface its bundle signal.
 	// F-117: verifyBundle always sets failures; no hash-equality legacy branch.
 	const onlyMissingManifest =
-		bundle.failures !== undefined && bundle.failures.length === 1 && bundle.failures[0] === "manifest";
+		bundle.failures !== undefined &&
+		bundle.failures.length === 1 &&
+		bundle.failures[0] === "manifest";
 	if (!bundle.ok && !onlyMissingManifest)
 		signals.push({
 			kind: !live ? "not-live" : bundle.actualSha256 === null ? "missing-bundle" : "hash-mismatch",
@@ -660,7 +662,10 @@ export async function checkGenerationDrift(
 			// apply flow), freshly re-rank the verified parent bundle now and
 			// compare against that, instead of the spot-check being dead.
 			let freshParent: Record<string, { top1: string | null; ranked: string[] }> | undefined;
-			if (filed[String(manifest.parentGeneration)] === undefined && manifest.parentGeneration >= 0) {
+			if (
+				filed[String(manifest.parentGeneration)] === undefined &&
+				manifest.parentGeneration >= 0
+			) {
 				try {
 					const parentEntry = pointer.generations.find(
 						(e) => e.generation === manifest.parentGeneration,
