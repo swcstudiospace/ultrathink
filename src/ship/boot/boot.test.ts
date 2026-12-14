@@ -662,14 +662,21 @@ describe("offline assembly proof: all three legs", () => {
 		// F-25: unconfigured-leg abort (before the resolve-config record) still defines error.stages.
 		let caught: unknown;
 		try {
-			await runBootPipeline({ ...base, config: fixtureConfig(), leg: "bogus" as never, kbPack: kbPackOk as never });
+			await runBootPipeline({
+				...base,
+				config: fixtureConfig(),
+				leg: "bogus" as never,
+				kbPack: kbPackOk as never,
+			});
 		} catch (e) {
 			caught = e;
 		}
 		expect((caught as Error).message).toMatch(/not a configured leg/);
 		expect((caught as { stages?: unknown[] }).stages).toEqual([]);
 		// F-24: a legitimate contained snapshot still reads through the fd path on this platform.
-		expect(readContainedSnapshotFile("substrate-snapshot.json", FIXTURES)).toContain("acme/widgets");
+		expect(readContainedSnapshotFile("substrate-snapshot.json", FIXTURES)).toContain(
+			"acme/widgets",
+		);
 	});
 	test("attachBootManifest is additive", () => {
 		const merged = attachBootManifest(

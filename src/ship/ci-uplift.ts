@@ -21,12 +21,14 @@ const MAX_LISTED_FILES = 50;
 
 /** Escapes PR-derived text like the KB extract (F-5): no tag breakout, no newline injection. */
 function escapeXmlText(v: string): string {
-	return v
-		.replace(/&/g, "&amp;")
-		.replace(/</g, "&lt;")
-		.replace(/>/g, "&gt;")
-		// F-23: collapse all C0/C1 controls and U+2028/U+2029, not only CR/LF.
-		.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ");
+	return (
+		v
+			.replace(/&/g, "&amp;")
+			.replace(/</g, "&lt;")
+			.replace(/>/g, "&gt;")
+			// F-23: collapse all C0/C1 controls and U+2028/U+2029, not only CR/LF.
+			.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+	);
 }
 
 export interface CiUpliftPrefixInput {

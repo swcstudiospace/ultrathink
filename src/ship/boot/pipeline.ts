@@ -86,26 +86,30 @@ class BootStageError extends Error {
 }
 
 function escapeXmlAttr(v: string): string {
-	return v
-		.replace(/&/g, "&amp;")
-		.replace(/"/g, "&quot;")
-		.replace(/</g, "&lt;")
-		.replace(/>/g, "&gt;")
-		// F-23: collapse every C0/C1 control and line-separator other than
-		// tab/CR/LF (encoded below), not only CR/LF.
-		.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
-		.replace(/\t/g, "&#9;")
-		.replace(/\r/g, "&#13;")
-		.replace(/\n/g, "&#10;");
+	return (
+		v
+			.replace(/&/g, "&amp;")
+			.replace(/"/g, "&quot;")
+			.replace(/</g, "&lt;")
+			.replace(/>/g, "&gt;")
+			// F-23: collapse every C0/C1 control and line-separator other than
+			// tab/CR/LF (encoded below), not only CR/LF.
+			.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+			.replace(/\t/g, "&#9;")
+			.replace(/\r/g, "&#13;")
+			.replace(/\n/g, "&#10;")
+	);
 }
 function escapeXmlText(v: string): string {
-	return v
-		.replace(/&/g, "&amp;")
-		.replace(/</g, "&lt;")
-		.replace(/>/g, "&gt;")
-		// F-23: same single-line sanitization as F-25 - all C0/C1 controls
-		// and U+2028/U+2029 collapse, not only CR/LF.
-		.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ");
+	return (
+		v
+			.replace(/&/g, "&amp;")
+			.replace(/</g, "&lt;")
+			.replace(/>/g, "&gt;")
+			// F-23: same single-line sanitization as F-25 - all C0/C1 controls
+			// and U+2028/U+2029 collapse, not only CR/LF.
+			.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+	);
 }
 /** Collapses control/newline characters so a value cannot inject summary lines (F-25/F-26). */
 function singleLine(v: string): string {
@@ -240,17 +244,13 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	): void => stageFailureOrdered(tool, stage, detail, stageList, mode, toolOrderOf);
 	const legConfig = config.legs[input.leg];
 	if (!legConfig.enabled)
-		throw new BootStageError(
-			"resolve-config",
-			`leg ${input.leg} is disabled in boot config`,
-			[...stages],
-		);
+		throw new BootStageError("resolve-config", `leg ${input.leg} is disabled in boot config`, [
+			...stages,
+		]);
 	if (legConfig.transport === "off")
-		throw new BootStageError(
-			"resolve-config",
-			`leg ${input.leg} transport is off in boot config`,
-			[...stages],
-		);
+		throw new BootStageError("resolve-config", `leg ${input.leg} transport is off in boot config`, [
+			...stages,
+		]);
 	if (legConfig.transport === "snapshot")
 		throw new BootStageError(
 			"resolve-config",
