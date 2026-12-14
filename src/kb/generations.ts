@@ -62,9 +62,9 @@ import {
 import type { EmbedClient } from "./embed.ts";
 
 /** Default oversize threshold: a changed set over this fraction of indexed files escalates. */
-export const DEFAULT_OVERSIZE_FRACTION = 0.35;
+const DEFAULT_OVERSIZE_FRACTION = 0.35;
 /** Bundles retained: the current generation plus this many predecessors. */
-export const RETAINED_GENERATIONS = 5;
+const RETAINED_GENERATIONS = 5;
 
 /** One changed file in a generation's changed set. `R` carries `oldPath`. */
 export interface ChangedFile {
@@ -74,7 +74,7 @@ export interface ChangedFile {
 }
 
 /** A lock-file event recorded into the manifest that observed it. */
-export interface LockEvent {
+interface LockEvent {
 	type: string;
 	pid?: number;
 	at: string;
@@ -104,7 +104,7 @@ export interface GenerationManifest {
 }
 
 /** One generation's entry in the pointer history. */
-export interface GenerationPointerEntry {
+interface GenerationPointerEntry {
 	generation: number;
 	headSha: string;
 	bundleFile: string;
@@ -149,7 +149,7 @@ export class WrongBaseError extends Error {
 }
 
 /** A live process holds the generations lock. */
-export class GenerationLockError extends Error {
+class GenerationLockError extends Error {
 	readonly lockPath: string;
 	readonly holderPid: number | null;
 	constructor(lockPath: string, holderPid: number | null) {
@@ -163,7 +163,7 @@ export class GenerationLockError extends Error {
 }
 
 /** Generic generations failure (missing pointer, unreadable bundle, integrity mismatch). */
-export class GenerationError extends Error {
+class GenerationError extends Error {
 	constructor(message: string) {
 		super(message);
 		this.name = "GenerationError";
