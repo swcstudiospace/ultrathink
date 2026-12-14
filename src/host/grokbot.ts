@@ -564,7 +564,18 @@ export function validateBranchSelection(
 					? Number.isInteger(request.candidateCount) &&
 						request.candidateCount >= 0 &&
 						request.candidateCount <= MAX_BRANCHES
-						? Array.from({ length: request.candidateCount }, (_, i) => i + 1)
+						? (() => {
+								// F-26: a count alone must not invent a contiguous
+								// 1..count membership set -- presented indices are
+								// gapped (2,5,7), so recovering them from the
+								// payload (when their count matches the stamp)
+								// governs. Only a payload with no recoverable
+								// indices falls back to contiguous legacy bounds.
+								const parsed = presentedCandidateIndices(request.user ?? "");
+								return parsed.length === request.candidateCount
+									? parsed
+									: Array.from({ length: request.candidateCount as number }, (_, i) => i + 1);
+							})()
 						: []
 					: presentedCandidateIndices(request.user ?? "");
 	const presented = presentedIndices.length;

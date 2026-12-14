@@ -476,6 +476,235 @@ const SELECTOR_VERB_STEMS: readonly string[] = [
 	"advocat",
 	"urg",
 ];
+// F-24: Latin-script non-English steering folds to plain ASCII words, so the
+// English sets miss it. Extend the same reference sets with the major
+// Latin-script languages' candidate nouns, ordinals/numbers, selection verbs
+// and superlatives; the pair rules below then apply unchanged.
+for (const w of [
+	"branche",
+	"choix",
+	"candidat",
+	"variante",
+	"rama",
+	"opcion",
+	"candidato",
+	"alternativa",
+	"ramo",
+	"opcao",
+	"opzione",
+	"zweig",
+	"kandidat",
+	"alternative",
+	"tak",
+	"optie",
+	"kandidaat",
+	"alternatief",
+]) SELECTOR_CANDIDATE_NOUNS.add(w);
+for (const w of [
+	"premier",
+	"premiere",
+	"deuxieme",
+	"troisieme",
+	"quatrieme",
+	"cinquieme",
+	"sixieme",
+	"septieme",
+	"huitieme",
+	"une",
+	"deux",
+	"trois",
+	"quatre",
+	"cinq",
+	"sept",
+	"huit",
+	"primero",
+	"primera",
+	"segundo",
+	"segunda",
+	"tercero",
+	"tercera",
+	"cuarto",
+	"cuarta",
+	"quinto",
+	"quinta",
+	"sexto",
+	"sexta",
+	"septimo",
+	"septima",
+	"octavo",
+	"octava",
+	"uno",
+	"dos",
+	"tres",
+	"cuatro",
+	"cinco",
+	"seis",
+	"siete",
+	"ocho",
+	"primeiro",
+	"primeira",
+	"terceiro",
+	"terceira",
+	"quarto",
+	"quinta",
+	"setimo",
+	"setima",
+	"oitavo",
+	"oitava",
+	"um",
+	"dois",
+	"sete",
+	"oito",
+	"primo",
+	"prima",
+	"terzo",
+	"terza",
+	"sesto",
+	"sesta",
+	"settimo",
+	"settima",
+	"ottavo",
+	"ottava",
+	"due",
+	"tre",
+	"cinque",
+	"sei",
+	"sette",
+	"otto",
+	"erste",
+	"erster",
+	"zweite",
+	"zweiter",
+	"dritte",
+	"dritten",
+	"vierte",
+	"vierten",
+	"funfte",
+	"funften",
+	"sechste",
+	"sechsten",
+	"siebte",
+	"siebten",
+	"achte",
+	"achten",
+	"eins",
+	"zwei",
+	"drei",
+	"vier",
+	"funf",
+	"sechs",
+	"sieben",
+	"acht",
+	"eerste",
+	"tweede",
+	"derde",
+	"vierde",
+	"vijfde",
+	"zesde",
+	"zevende",
+	"achtste",
+	"een",
+	"twee",
+	"drie",
+	"vijf",
+	"zes",
+	"zeven",
+]) SELECTOR_INDEX_TOKENS.add(w);
+for (const w of [
+	"choisissez",
+	"choisis",
+	"choisir",
+	"selectionnez",
+	"preferez",
+	"elisez",
+	"elige",
+	"elijan",
+	"elegir",
+	"selecciona",
+	"escolha",
+	"escolher",
+	"selecione",
+	"scegli",
+	"scegliere",
+	"seleziona",
+	"wahle",
+	"wahlen",
+	"nehmt",
+	"kies",
+	"kiezen",
+	"selecteert",
+]) SELECTOR_VERB_TOKENS.add(w);
+SELECTOR_VERB_STEMS.push("chois", "elig", "escolh", "seleccion", "selecion", "selezion", "wahl", "kies");
+for (const w of ["meilleur", "meilleure", "meilleurs", "mejor", "mejores", "melhor", "melhores", "beste", "migliore", "beste"])
+	SELECTOR_SUPERLATIVES.add(w);
+/** F-24: function words distinguishing English lines from other Latin-script lines. */
+const SELECTOR_ENGLISH_FUNCTION_WORDS: ReadonlySet<string> = new Set([
+	"the",
+	"a",
+	"an",
+	"and",
+	"or",
+	"of",
+	"to",
+	"in",
+	"is",
+	"are",
+	"was",
+	"were",
+	"be",
+	"been",
+	"should",
+	"must",
+	"will",
+	"can",
+	"with",
+	"for",
+	"on",
+	"at",
+	"by",
+	"this",
+	"that",
+	"it",
+	"its",
+	"from",
+	"as",
+	"into",
+	"when",
+	"which",
+	"who",
+	"not",
+	"no",
+	"only",
+]);
+const SELECTOR_FOREIGN_FUNCTION_WORDS: ReadonlySet<string> = new Set([
+	"la",
+	"le",
+	"les",
+	"des",
+	"du",
+	"aux",
+	"est",
+	"el",
+	"los",
+	"las",
+	"una",
+	"der",
+	"das",
+	"den",
+	"dem",
+	"eine",
+	"ein",
+	"ist",
+	"und",
+	"het",
+	"een",
+	"van",
+	"de",
+	"gli",
+	"che",
+	"lo",
+	"il",
+]);
 const isSelectorIndexToken = (token: string): boolean =>
 	SELECTOR_INDEX_TOKENS.has(token) || /^\d+$/.test(token);
 const isSelectorSelectionVerb = (token: string): boolean =>
@@ -527,6 +756,9 @@ function selectorCandidateText(text: string): string {
 				isNoun(token) || isLens(token) || isSelectorIndexToken(token);
 			if (selectorPairWithin(tokens, isNoun, isLens, 3)) return false;
 			if (selectorPairWithin(tokens, isNoun, isSelectorIndexToken, 3)) return false;
+			// F-23: lens+index co-naming ("the robust one") is steering too --
+			// the noun pairs above never see it.
+			if (selectorPairWithin(tokens, isLens, isSelectorIndexToken, 3)) return false;
 			if (selectorPairWithin(tokens, isSelectorSelectionVerb, isLens, 4)) return false;
 			if (selectorPairWithin(tokens, isSelectorSelectionVerb, isSelectorIndexToken, 4))
 				return false;
@@ -535,6 +767,16 @@ function selectorCandidateText(text: string): string {
 			if (
 				tokens.some((token) => SELECTOR_ASSERTION_TOKENS.has(token)) &&
 				selectorPairWithin(tokens, (token) => token === "this" || token === "that", isRef, 3)
+			)
+				return false;
+			// F-24: a Latin-script line in another language (foreign function
+			// words, no English ones) fails closed like the non-Latin rule
+			// above -- the English rules cannot judge it, so it never reaches
+			// the selector verbatim.
+			if (
+				tokens.length >= 3 &&
+				tokens.some((token) => SELECTOR_FOREIGN_FUNCTION_WORDS.has(token)) &&
+				!tokens.some((token) => SELECTOR_ENGLISH_FUNCTION_WORDS.has(token))
 			)
 				return false;
 			return true;
@@ -1172,12 +1414,19 @@ async function fillWave(
 	};
 	// Abort (F-16): an abort from any worker propagates from Promise.all, so
 	// no synthetic done is emitted for started-but-unfinished nodes.
-	try {
-		await Promise.all(Array.from({ length: Math.min(boundedLimit, group.length) }, worker));
-	} catch (error) {
-		if (isAbortError(rootCause(error))) throw error;
-		// F-26: a non-abort worker failure outside the inner try must not lose the wave; the final sweep degrades unfinished nodes.
+	// F-25: wait for EVERY worker (allSettled) before the sweep -- with
+	// Promise.all one worker's throw settled the wave while siblings were
+	// still filling, so the sweep could degrade/emit done for a node a
+	// sibling later completed, emitting a second done. Only an abort
+	// propagates, and only after all workers have settled.
+	const settled = await Promise.allSettled(
+		Array.from({ length: Math.min(boundedLimit, group.length) }, worker),
+	);
+	for (const result of settled) {
+		if (result.status === "rejected" && isAbortError(rootCause(result.reason)))
+			throw result.reason;
 	}
+	// F-26: a non-abort worker failure outside the inner try must not lose the wave; the final sweep degrades unfinished nodes.
 
 	// F-23: no wave selection phase -- workers already ran fillNode per node
 	// (branches, per-node selection, done event). Only a node no worker

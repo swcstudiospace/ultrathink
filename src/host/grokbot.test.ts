@@ -679,6 +679,27 @@ describe("grok-bot validators", () => {
 		expect(
 			validateBranchSelection("<selection><selected>4</selected></selection>", gapped).ok,
 		).toBe(false);
+		// F-26: candidateCount alone must not invent contiguous 1..count
+		// membership; the gapped indices recovered from the payload govern.
+		const gappedCountOnly = { ...gapped, candidateCount: 3 };
+		expect(
+			validateBranchSelection(
+				"<selection><selected>7</selected><reason>ok</reason></selection>",
+				gappedCountOnly,
+			).ok,
+		).toBe(true);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>3</selected><reason>ok</reason></selection>",
+				gappedCountOnly,
+			).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>1</selected><reason>ok</reason></selection>",
+				gappedCountOnly,
+			).ok,
+		).toBe(false);
 		// F-27: only presented index 9 (over MAX_BRANCHES) fails closed at journal time.
 		const onlyNine = { user: `<candidates><candidate index="9">x</candidate></candidates>` };
 		expect(
