@@ -23,7 +23,7 @@
  *    grandchildren do not survive the runner.
  */
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
 
 export interface SandboxedRunResult {
@@ -86,7 +86,13 @@ export function createSandboxRunner(
 ): TrexCommandRunner {
 	return async (command, options) => {
 		const started = Date.now();
-		const binary = (command[0] ?? "").split("/").pop() ?? "";
+		const rawBinary = command[0] ?? "";
+		if (rawBinary.includes("/") || rawBinary.includes("\\")) {
+			throw new SandboxRefusal(
+				`executable "${rawBinary}" must be a bare allowlisted name, not a path (fail-closed)`,
+			);
+		}
+		const binary = rawBinary;
 		if (command.length === 0 || !config.commandAllowlist.includes(binary)) {
 			throw new SandboxRefusal(
 				`executable "${binary || "(empty)"}" is not on the sandbox command allowlist`,
@@ -99,6 +105,8 @@ export function createSandboxRunner(
 			);
 		}
 		const { env, stripped } = buildSandboxEnv(sourceEnv, config.envAllowlist);
+		// Never expose the host home to PR code; pin HOME inside the run cwd.
+		if (env.HOME !== undefined) env.HOME = options.cwd;
 		const cap = config.maxOutputBytes;
 		return await new Promise<SandboxedRunResult>((resolve) => {
 			const child = spawn(command[0] as string, command.slice(1), {
@@ -117,26 +125,41 @@ export function createSandboxRunner(
 			let memoryEnforced = false;
 			let settled = false;
 			let killSent = false;
+			let grace: ReturnType<typeof setTimeout> | undefined;
 			const killGroup = (): void => {
 				if (killSent) return;
 				killSent = true;
+				// Kill every known descendant (incl. detached grandchildren
+				// in their own process group) by pid, best-effort via /proc.
 				if (child.pid !== undefined) {
+					const byParent = new Map<number, number[]>();
 					try {
-						process.kill(-child.pid, "SIGKILL");
-						return;
-					} catch {
-						// Group already gone; fall through to direct kill.
+						for (const name of readdirSync("/proc")) {
+							const m = /^(\d+)$/.exec(name);
+							if (!m) continue;
+							const stat = readFileSync(`/proc/${m[1]}/stat`, "utf8");
+							const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+							byParent.set(ppid, [...(byParent.get(ppid) ?? []), Number(m[1])]);
+						}
+					} catch { /* /proc unavailable */ }
+					const queue = [child.pid];
+					while (queue.length) {
+						const pid = queue.shift() as number;
+						for (const c of byParent.get(pid) ?? []) { queue.push(c); try { process.kill(c, "SIGKILL"); } catch {} }
 					}
+					try { process.kill(-child.pid, "SIGKILL"); } catch {}
 				}
-				try {
-					child.kill("SIGKILL");
-				} catch {
-					// Already exited.
-				}
+				try { child.kill("SIGKILL"); } catch {}
+				child.stdout?.destroy();
+				child.stderr?.destroy();
+				// Hard bound: settle even if a pipe-holding grandchild
+				// prevents the child `close` event from ever firing.
+				grace = setTimeout(() => finish(null), 250);
 			};
 			const finish = (exitCode: number | null) => {
 				if (settled) return;
 				settled = true;
+				if (grace !== undefined) clearTimeout(grace);
 				clearTimeout(timer);
 				clearInterval(poll);
 				resolve({

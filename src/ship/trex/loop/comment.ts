@@ -36,10 +36,12 @@ export interface TrexTrace {
 export type CodeblockProvider = (error: TrexError) => string | Promise<string>;
 
 export function escapeFence(value: string): string {
-	return value.replace(/```/g, "``'");
+	return value
+		.replace(/```/g, "``'")
+		.replace(/<\s*\/\s*trex_fix\s*>/gi, "<\\/trex_fix>");
 }
 
-function escapeInlineCode(value: string): string {
+export function escapeInlineCode(value: string): string {
 	return value.replace(/`/g, "'").replace(/[\r\n]+/g, " ");
 }
 

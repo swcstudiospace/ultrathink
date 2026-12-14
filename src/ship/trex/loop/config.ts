@@ -169,7 +169,14 @@ export function resolveTrexLoopConfig(raw: unknown): TrexLoopConfig {
 		if (!isRecord(entry)) throw new TrexLoopConfigError(at, "must be an object");
 		exactKeys(entry, ["command", "requiredArtifacts"], at);
 		const command = stringList(entry.command, `${at}.command`, false);
-		const binary = (command[0] as string).split("/").pop() as string;
+		const rawBinary = command[0] as string;
+		if (rawBinary.includes("/") || rawBinary.includes("\\")) {
+			throw new TrexLoopConfigError(
+				`${at}.command`,
+				`executable "${rawBinary}" must be a bare allowlisted name, not a path (fail-closed)`,
+			);
+		}
+		const binary = rawBinary;
 		if (!sandbox.commandAllowlist.includes(binary)) {
 			throw new TrexLoopConfigError(
 				`${at}.command`,

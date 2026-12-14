@@ -61,6 +61,12 @@ describe("trex sandbox runner (real child processes)", () => {
 		);
 	});
 
+	test("F31: path-form executable is refused before spawn", async () => {
+		const runner = createSandboxRunner(baseConfig, pathEnv);
+		await expect(runner(["./bun", "-v"], { cwd: process.cwd() })).rejects.toBeInstanceOf(SandboxRefusal);
+		await expect(runner(["/tmp/evil/bun", "-v"], { cwd: process.cwd() })).rejects.toBeInstanceOf(SandboxRefusal);
+	});
+
 	test("inline-code interpreter flags are refused (allowlist is not a boundary)", async () => {
 		const runner = createSandboxRunner(baseConfig, pathEnv);
 		await expect(

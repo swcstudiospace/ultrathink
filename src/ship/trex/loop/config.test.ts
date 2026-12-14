@@ -50,6 +50,15 @@ describe("trex loop config (fail-closed, boot-config discipline)", () => {
 		expect(() => resolveTrexLoopConfig(bad)).toThrow(/inline-code/);
 	});
 
+	test("F31: path-form executable is rejected even when its basename is allowlisted", () => {
+		const bad = structuredClone(fixture) as { repos: Record<string, { command: string[] }> };
+		bad.repos["swcstudiospace/katalyst"]!.command = ["./bun", "test"];
+		expect(() => resolveTrexLoopConfig(bad)).toThrow(/bare allowlisted/);
+		const bad2 = structuredClone(fixture) as { repos: Record<string, { command: string[] }> };
+		bad2.repos["swcstudiospace/katalyst"]!.command = ["/tmp/evil/bun", "test"];
+		expect(() => resolveTrexLoopConfig(bad2)).toThrow(/bare allowlisted/);
+	});
+
 	test("unknown repo resolves NOT_RUNNABLE, never a guessed command", () => {
 		const config = resolveTrexLoopConfig(fixture);
 		const resolution = resolveRuntimeCheck(config, "acme/never-configured");

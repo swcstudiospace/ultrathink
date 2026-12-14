@@ -50,7 +50,6 @@ import {
 	type TrexError,
 } from "./errors.ts";
 import {
-	createSandboxRunner,
 	SandboxRefusal,
 	type SandboxedRunResult,
 	type TrexCommandRunner,
@@ -121,7 +120,7 @@ export interface TrexLoopArtefact {
 	outcome: TrexLoopOutcome;
 	transitions: readonly TrexTransition[];
 	rounds: readonly TrexRoundRecord[];
-	/** Every distinct error seen across rounds, by stable ID. Empty for NO_ERRORS / NOT_RUNNABLE / ENV_GAP. */
+	/** Every distinct error seen across rounds, by stable ID. Empty for NO_ERRORS / NOT_RUNNABLE / initial ENV_GAP; a recheck ENV_GAP retains prior unresolved errors. */
 	errors: readonly TrexError[];
 	/** Scored-category view of the unresolved errors (category "trex"); empty when nothing is scored. */
 	findings: readonly TrexScoredFinding[];
@@ -204,6 +203,8 @@ function classify(
 		return { kind: "env-gap", result, excerpt };
 	}
 	if (
+		result.exitCode !== null &&
+		result.exitCode !== 0 &&
 		!result.timedOut &&
 		!result.memoryExceeded &&
 		!result.outputExceeded &&
@@ -277,7 +278,7 @@ function classify(
 export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefact> {
 	const { config } = input;
 	const now = input.now ?? Date.now;
-	const runner = input.runner ?? createSandboxRunner(config.sandbox);
+	const runner = input.runner;
 	const roundBudget = Math.max(
 		0,
 		Math.min(config.maxFixerRounds, input.roundBudget ?? config.maxFixerRounds),
@@ -334,6 +335,12 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	};
 
 	transition("SANDBOX_PREPARE");
+	if (!runner) {
+		// Fail closed: the local runner is not FS/network isolation, so
+		// the loop never defaults to executing PR code unsandboxed.
+		transition("NOT_RUNNABLE", "no isolated command runner injected (fail-closed)");
+		return finish("NOT_RUNNABLE", []);
+	}
 	const resolution = resolveRuntimeCheck(config, input.repo);
 	if (resolution.state === "not-runnable") {
 		transition("NOT_RUNNABLE", resolution.reason);
@@ -393,12 +400,18 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		transition("TRACE", "literal sandbox output quoted beside the offending codeblock");
 		const traces: TrexTrace[] = [];
 		for (const error of current.errors) {
+			let codeblock = "";
+			try {
+				codeblock = input.codeblocks ? await input.codeblocks(error) : "";
+			} catch {
+				codeblock = "";
+			}
 			traces.push({
 				errorId: error.id,
 				command: check.command.join(" "),
 				exitCode: current.result.exitCode,
 				stderrExcerpt: current.excerpt,
-				codeblock: input.codeblocks ? await input.codeblocks(error) : "",
+				codeblock,
 				line: error.line,
 			});
 		}
@@ -429,12 +442,18 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			traces,
 		});
 		fixerInputs.push(fixerInput);
-		roundsConsumed += 1;
 		if (!input.fixer) {
 			transition("UNRESOLVED", "no fixer seam injected; session input is the deliverable");
 			return finish("UNRESOLVED", current.errors);
 		}
-		const fixerResult = await input.fixer(fixerInput);
+		roundsConsumed += 1;
+		let fixerResult: FixerResult;
+		try {
+			fixerResult = await input.fixer(fixerInput);
+		} catch (error) {
+			transition("UNRESOLVED", `fixer failed: ${error instanceof Error ? error.message : String(error)}`);
+			return finish("UNRESOLVED", current.errors);
+		}
 		fixerResults.push(fixerResult);
 		if (!fixerResult.patched) {
 			transition("UNRESOLVED", `fixer applied no patch: ${fixerResult.summary}`);
@@ -468,8 +487,17 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		}
 		if (recheck.kind === "env-gap") {
 			labels = ["environment-gap"];
-			transition("ENV_GAP", "environment gap on recheck; labelled environment-gap, never scored");
-			return finish("ENV_GAP", []);
+			transition("ENV_GAP", "environment gap on recheck; labelled environment-gap, prior errors remain unresolved");
+			comment = {
+				body: buildTrexCommentBody({
+					repo: input.repo,
+					prNumber: input.prNumber,
+					outcome: "ENV_GAP",
+					traces,
+					labels,
+				}),
+			};
+			return finish("ENV_GAP", current.errors);
 		}
 		const recurring = recheck.errors.filter((error) => seenBefore.has(error.id));
 		if (recurring.length === recheck.errors.length) {

@@ -11,7 +11,7 @@
  * that seam is scripted. Actually spawning a live fixer session in CI
  * is out of scope for the fixture proof.
  */
-import { escapeFence, type TrexTrace } from "./comment.ts";
+import { escapeFence, escapeInlineCode, type TrexTrace } from "./comment.ts";
 
 /** The artefact handed to a separate fixer session. */
 export interface FixerSessionInput {
@@ -46,15 +46,15 @@ export function buildFixerSessionInput(input: {
 	const errorIds = input.traces.map((trace) => trace.errorId);
 	const prompt = [
 		"<trex_fix>",
-		`Fix the runtime-check errors below in \`${input.repo}\`${input.prNumber !== undefined ? ` (PR #${input.prNumber})` : ""}.`,
+		`Fix the runtime-check errors below in \`${escapeInlineCode(input.repo)}\`${input.prNumber !== undefined ? ` (PR #${input.prNumber})` : ""}.`,
 		"Each error carries a stable TREX ID; a fix counts only when the recheck no longer reproduces that ID.",
 		"Change the minimum code needed; do not edit tests to make the errors disappear.",
 		"",
 		...input.traces.map((trace) =>
 			[
-				`## ${trace.errorId}`,
-				`Command: \`${trace.command}\` (exit ${String(trace.exitCode)})`,
-				`Error line: ${trace.line}`,
+				`## ${escapeInlineCode(trace.errorId)}`,
+				`Command: \`${escapeInlineCode(trace.command)}\` (exit ${String(trace.exitCode)})`,
+				`Error line: ${escapeFence(trace.line)}`,
 				"Sandbox output (literal):",
 				"```",
 				escapeFence(trace.stderrExcerpt) || "(empty)",
