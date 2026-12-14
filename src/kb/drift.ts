@@ -42,6 +42,7 @@ import {
 	openSync,
 	renameSync,
 	rmSync,
+	statSync,
 	writeSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -204,7 +205,13 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 		manifest.headSha === entry.headSha &&
 		manifest.dbSha256 === entry.sha256;
 	const anchored = pointer.generations[0]?.generation === 0;
-	const hashMismatch = actual !== entry.sha256;
+	// A published bundle is immutable and sidecar-free (assertBundleFolded
+	// deletes -wal/-shm/-journal at publish). A non-empty -wal sidecar means
+	// a post-publish write landed outside the hashed main file -- readers
+	// would see it, the sha would not. Count it as a hash mismatch.
+	const walPath = `${bundlePath}-wal`;
+	const walNonEmpty = existsSync(walPath) && statSync(walPath).size > 0;
+	const hashMismatch = actual !== entry.sha256 || walNonEmpty;
 	if (hashMismatch || !manifestOk || !anchored)
 		return {
 			ok: false,
@@ -213,7 +220,9 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 			expectedSha256: entry.sha256,
 			actualSha256: actual,
 			detail: hashMismatch
-				? `bundle sha256 ${actual} != pointer record ${entry.sha256}`
+				? walNonEmpty && actual === entry.sha256
+					? `bundle ${entry.bundleFile} has a non-empty WAL sidecar after publication (post-publish writes are not covered by the recorded sha256)`
+					: `bundle sha256 ${actual} != pointer record ${entry.sha256}`
 				: !manifestOk
 					? `manifest for generation ${target} missing or dbSha256/headSha disagrees with pointer`
 					: "pointer chain not anchored at generation 0",
