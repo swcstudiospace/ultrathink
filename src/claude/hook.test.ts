@@ -3779,11 +3779,18 @@ describe("caller cancellation and the resolution record (D-12)", () => {
 			// A fill abort lands in the first node's tree, whose branches all start and abort together: the run
 			// stops after those branch calls, with no selector, no later node and no clarify. Any other stage
 			// stops at its first (for clarify, its only) call.
-			const expected: Phase[] =
-				at === "fill"
-					? ["uplift", "graph", ...Array.from({ length: 6 }, () => "fill" as const)]
-					: phases.slice(0, phases.indexOf(at) + 1);
-			expect(run.phases).toEqual(expected);
+			if (at === "fill") {
+				// The abort race settles as soon as the first branch aborts, so
+				// branches still queued on the throttle may never start: 1..6
+				// fill calls recorded, never a selector (7th) or later node.
+				expect(run.phases.slice(0, 2)).toEqual(["uplift", "graph"]);
+				const fills = run.phases.slice(2);
+				expect(fills.length).toBeGreaterThanOrEqual(1);
+				expect(fills.length).toBeLessThanOrEqual(6);
+				expect(fills.every((p) => p === "fill")).toBe(true);
+			} else {
+				expect(run.phases).toEqual(phases.slice(0, phases.indexOf(at) + 1));
+			}
 			expect(run).toMatchObject({ name: "AbortError", aborted: false, tracked: 0, written: false });
 			expect(
 				run.events.some(
