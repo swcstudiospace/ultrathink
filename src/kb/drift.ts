@@ -203,7 +203,7 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 		};
 	// Internal-consistency only: this binds the bundle file to the pointer/
 	// manifest records in the same dir (and, via meta, to its headSha). It is
-	// NOT a provenance signature — an attacker with write access to the whole
+	// NOT a provenance signature - an attacker with write access to the whole
 	// generations dir can recompute all records consistently; an external
 	// trust anchor would be needed to close that, which does not exist here.
 	let metaOk = false;
