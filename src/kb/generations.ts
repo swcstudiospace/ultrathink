@@ -37,6 +37,7 @@ import {
 	closeSync,
 	existsSync,
 	fstatSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	openSync,
@@ -221,63 +222,83 @@ const HEX40 = /^[0-9a-fA-F]{40}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /**
- * Reads the pointer file, or null when no generations exist in `dir` yet - or
- * when the pointer is corrupt: every entry must carry a 40-hex headSha, a
- * 64-hex sha256, and canonical bundle/manifest names, generations must be
- * unique and strictly increasing, the current generation must be the newest
- * (last) entry, and its headSha must match the pointer headSha (all SHAs
- * normalised to lowercase on return).
+ * Reads the pointer file: null only when no pointer exists in `dir` yet. An
+ * existing but corrupt/invalid pointer (bad JSON, unreadable, duplicate or
+ * non-monotonic generations, mismatched current headSha, malformed entries)
+ * throws `GenerationError` instead of masquerading as "no generations" - so
+ * bootstrap/status refuse rather than overwriting generation history. Every
+ * entry must carry a 40-hex headSha, a 64-hex sha256, and canonical
+ * bundle/manifest names, generations must be unique and strictly increasing,
+ * the current generation must be the newest (last) entry, and its headSha
+ * must match the pointer headSha (all SHAs normalised to lowercase).
  */
 export function readGenerationPointer(dir: string): GenerationPointer | null {
+	const corrupt = (detail: string): GenerationError =>
+		new GenerationError(
+			`corrupt generations pointer in ${resolve(dir)}: ${detail}; refusing to treat it as "no generations" (repair or remove generations.json manually)`,
+		);
+	let raw: string;
 	try {
-		const parsed = JSON.parse(readFileSync(pointerPath(dir), "utf8")) as GenerationPointer;
-		if (
-			typeof parsed.repo !== "string" ||
-			typeof parsed.currentGeneration !== "number" ||
-			!Number.isInteger(parsed.currentGeneration) ||
-			parsed.currentGeneration < 0 ||
-			typeof parsed.headSha !== "string" ||
-			!HEX40.test(parsed.headSha) ||
-			!Array.isArray(parsed.generations) ||
-			parsed.generations.length === 0
-		) {
-			return null;
-		}
-		let previous = -1;
-		for (const entry of parsed.generations) {
-			if (
-				typeof entry !== "object" ||
-				entry === null ||
-				typeof entry.generation !== "number" ||
-				!Number.isInteger(entry.generation) ||
-				entry.generation < 0 ||
-				entry.generation <= previous ||
-				typeof entry.headSha !== "string" ||
-				!HEX40.test(entry.headSha) ||
-				typeof entry.sha256 !== "string" ||
-				!SHA256_HEX.test(entry.sha256) ||
-				entry.bundleFile !== bundleFileName(entry.generation) ||
-				entry.manifestFile !== manifestFileName(entry.generation)
-			) {
-				return null;
-			}
-			previous = entry.generation;
-			entry.headSha = entry.headSha.toLowerCase();
-		}
-		parsed.headSha = parsed.headSha.toLowerCase();
-		const current = parsed.generations.find((e) => e.generation === parsed.currentGeneration);
-		const newest = parsed.generations[parsed.generations.length - 1];
-		if (
-			current === undefined ||
-			newest === undefined ||
-			newest.generation !== parsed.currentGeneration ||
-			current.headSha !== parsed.headSha
-		)
-			return null;
-		return parsed;
-	} catch {
-		return null;
+		raw = readFileSync(pointerPath(dir), "utf8");
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+		throw corrupt(
+			`unreadable generations pointer: ${error instanceof Error ? error.message : String(error)}`,
+		);
 	}
+	let parsed: GenerationPointer;
+	try {
+		parsed = JSON.parse(raw) as GenerationPointer;
+	} catch {
+		throw corrupt("generations pointer is not valid JSON");
+	}
+	if (
+		typeof parsed !== "object" ||
+		parsed === null ||
+		typeof parsed.repo !== "string" ||
+		typeof parsed.currentGeneration !== "number" ||
+		!Number.isInteger(parsed.currentGeneration) ||
+		parsed.currentGeneration < 0 ||
+		typeof parsed.headSha !== "string" ||
+		!HEX40.test(parsed.headSha) ||
+		!Array.isArray(parsed.generations) ||
+		parsed.generations.length === 0
+	) {
+		throw corrupt("generations pointer has missing or malformed top-level fields");
+	}
+	let previous = -1;
+	for (const entry of parsed.generations) {
+		if (
+			typeof entry !== "object" ||
+			entry === null ||
+			typeof entry.generation !== "number" ||
+			!Number.isInteger(entry.generation) ||
+			entry.generation < 0 ||
+			entry.generation <= previous ||
+			typeof entry.headSha !== "string" ||
+			!HEX40.test(entry.headSha) ||
+			typeof entry.sha256 !== "string" ||
+			!SHA256_HEX.test(entry.sha256) ||
+			entry.bundleFile !== bundleFileName(entry.generation) ||
+			entry.manifestFile !== manifestFileName(entry.generation)
+		) {
+			throw corrupt("generations pointer has a duplicate, non-monotonic, or malformed entry");
+		}
+		previous = entry.generation;
+		entry.headSha = entry.headSha.toLowerCase();
+	}
+	parsed.headSha = parsed.headSha.toLowerCase();
+	const current = parsed.generations.find((e) => e.generation === parsed.currentGeneration);
+	const newest = parsed.generations[parsed.generations.length - 1];
+	if (
+		current === undefined ||
+		newest === undefined ||
+		newest.generation !== parsed.currentGeneration ||
+		current.headSha !== parsed.headSha
+	) {
+		throw corrupt("current generation is not the newest entry or its headSha mismatches");
+	}
+	return parsed;
 }
 
 const EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -458,6 +479,17 @@ function gitStatusPorcelain(repoRoot: string): string {
 		if (existsSync(join(gitDir, "index")))
 			writeFileSync(join(statusGitDir, "index"), readFileSync(join(gitDir, "index")));
 		writeFileSync(join(fakeCommon, "config"), sanitizedGitConfig(commonDir));
+		// Honour .git/info/exclude: without it, files ignored only there look
+		// untracked/dirty against the sanitized config and falsely refuse.
+		try {
+			const excludeSrc = join(commonDir, "info", "exclude");
+			if (existsSync(excludeSrc)) {
+				mkdirSync(join(fakeCommon, "info"), { recursive: true });
+				writeFileSync(join(fakeCommon, "info", "exclude"), readFileSync(excludeSrc));
+			}
+		} catch {
+			// Unreadable exclude file: status falls back to tracked-files-only view.
+		}
 		if (linked) writeFileSync(join(statusGitDir, "commondir"), `${fakeCommon}\n`);
 		return execFileSync(
 			"git",
@@ -522,6 +554,33 @@ function normalizeShaArg(repoRoot: string, sha: string): string {
 	return "";
 }
 
+/** Fails unless every gitlink (submodule) recorded at `headSha` is checked out at that commit. Porcelain runs with --ignore-submodules=all against the sanitized fake git dir, so this explicit check is the gate. */
+function assertSubmodulesAtHead(repoRoot: string, headSha: string): void {
+	let raw: string;
+	try {
+		raw = gitOut(repoRoot, ["ls-tree", "-r", "-z", headSha]);
+	} catch {
+		throw new GenerationError(`repoRoot ${repoRoot} cannot list tree at ${headSha}; cannot verify submodules`);
+	}
+	for (const record of raw.split("\0")) {
+		if (record === "") continue;
+		const tab = record.indexOf("\t");
+		const meta = tab >= 0 ? record.slice(0, tab).split(" ") : [];
+		if (meta[0] !== "160000" || meta[2] === undefined) continue;
+		const expected = (meta[2] as string).toLowerCase();
+		const subPath = tab >= 0 ? record.slice(tab + 1) : "";
+		const subAbs = join(resolve(repoRoot), ...subPath.split("/"));
+		let actual = "";
+		try {
+			actual = execFileSync("git", [...HARDENED_GIT_ARGS, "-c", `safe.directory=${subAbs}`, "-c", `safe.directory=${resolve(repoRoot)}`, "-C", subAbs, "rev-parse", "HEAD"], { encoding: "utf8", env: hardenedGitEnv(), maxBuffer: GIT_MAX_BUFFER }).trim().toLowerCase();
+		} catch {
+			actual = "";
+		}
+		if (actual !== expected)
+			throw new GenerationError(`submodule ${subPath} in ${repoRoot} is at ${actual || "<unresolvable>"}, not ${expected} recorded at headSha ${headSha}; update the submodule before applying`);
+	}
+}
+
 /** Fails unless `repoRoot` is a clean git checkout exactly at `headSha`. */
 function assertCheckoutAtHead(repoRoot: string, headSha: string): void {
 	const treeHead = gitHeadSha(repoRoot);
@@ -541,6 +600,7 @@ function assertCheckoutAtHead(repoRoot: string, headSha: string): void {
 			`repoRoot ${repoRoot} is not a clean git checkout; cannot verify working tree`,
 		);
 	}
+	assertSubmodulesAtHead(repoRoot, headSha);
 	if (status.trim() !== "")
 		throw new GenerationError(
 			`repoRoot ${repoRoot} has a dirty working tree; commit or stash changes before applying`,
@@ -1384,12 +1444,47 @@ export async function applyGeneration(
 			// Indexability at head is whatever the full builder's walk accepts -
 			// the same exclusion set decides, so a changed binary/lockfile/oversize
 			// file is treated exactly as a full build treats it (not indexed).
-			const walkedPaths = new Set(walkRepoSource(root).map((file) => file.path));
+			const walkedList = walkRepoSource(root).map((file) => file.path);
+			const walkedPaths = new Set(walkedList);
+			// Expand gitlink (submodule) entries: the gitlink path itself is a
+			// directory, never in walkedPaths, so index/prune every walked or
+			// previously-indexed path under its prefix instead of the bare path.
+			const indexedPaths = db
+				.query<{ path: string }, []>("SELECT path FROM kb_files")
+				.all()
+				.map((row) => row.path);
+			const isPrefixPath = (p: string): boolean =>
+				walkedList.some((w) => w.startsWith(`${p}/`)) ||
+				indexedPaths.some((w) => w.startsWith(`${p}/`)) ||
+				(() => {
+					try {
+						return lstatSync(join(root, ...p.split("/"))).isDirectory();
+					} catch {
+						return false;
+					}
+				})();
+			const effectiveByPath = new Map<string, ChangedFile>();
+			const addEffective = (e: ChangedFile): void => {
+				if (!effectiveByPath.has(e.path)) effectiveByPath.set(e.path, e);
+			};
+			for (const entry of changedSet) {
+				addEffective(entry);
+				if (!isPrefixPath(entry.path) && !(entry.status === "R" && entry.oldPath !== undefined && isPrefixPath(entry.oldPath))) continue;
+				if (entry.status !== "D")
+					for (const w of walkedList.filter((x) => x.startsWith(`${entry.path}/`)))
+						addEffective({ path: w, status: entry.status === "A" ? "A" : "M" });
+				for (const p of indexedPaths.filter((x) => x.startsWith(`${entry.path}/`) && !walkedPaths.has(x)))
+					addEffective({ path: p, status: "D" });
+				if (entry.status === "R" && entry.oldPath !== undefined)
+					for (const p of indexedPaths.filter((x) => x.startsWith(`${entry.oldPath as string}/`)))
+						addEffective({ path: p, status: "D" });
+			}
+			const effectiveChangedSet = [...effectiveByPath.values()];
 
 			// Embeddings are computed BEFORE the transaction opens (they are async
 			// network calls); every DB write then happens inside the one transaction.
 			const prepared: PreparedFile[] = [];
-			for (const entry of changedSet) {
+			for (const entry of effectiveChangedSet) {
 				if (entry.status === "D" || !walkedPaths.has(entry.path)) {
 					prepared.push({ entry, indexed: null, contentHash: "", wasRead: false });
 					continue;

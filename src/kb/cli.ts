@@ -718,7 +718,16 @@ function formatManifestLine(manifest: GenerationManifest): string {
 async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<number> {
 	const action = args.genAction ?? "status";
 	if (action === "status") {
-		const pointer = readGenerationPointer(dir);
+		let pointer: ReturnType<typeof readGenerationPointer>;
+		try {
+			pointer = readGenerationPointer(dir);
+		} catch (error) {
+			if (error instanceof GenerationError) {
+				(deps.stderr ?? deps.stdout)(`ultrathink-kb: gen status: ${error.message}\n`);
+				return 1;
+			}
+			throw error;
+		}
 		if (args.json) {
 			deps.stdout(`${JSON.stringify(pointer)}\n`);
 			return 0;

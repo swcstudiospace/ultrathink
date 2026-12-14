@@ -1,16 +1,16 @@
 {
-  "briefHash": "9a28ffe869c00a2cf17ed1b981ddcfe33a6558ea185f4026996eae035dab8e86",
+  "briefHash": "4439317b865e6adfda26e359de1827118b9182ecd4f3220dc72b4ebfe89de40b",
   "verdict": {
-    "briefHash": "9a28ffe869c00a2cf17ed1b981ddcfe33a6558ea185f4026996eae035dab8e86",
+    "briefHash": "4439317b865e6adfda26e359de1827118b9182ecd4f3220dc72b4ebfe89de40b",
     "repo": "swcstudiospace/ultrathink",
     "pr": 508,
-    "headSha": "440f818c1b56895c0dab33352fd2a56c2dc42193",
+    "headSha": "3acd4d983aeabee3f596c48d0005ebadb0ef1e21",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 6,
+      "openMajors": 5,
       "openMinors": 0,
       "openNits": 0,
       "minorDeduction": 0,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "440f818c1b56895c0dab33352fd2a56c2dc42193",
+        "headSha": "3acd4d983aeabee3f596c48d0005ebadb0ef1e21",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/kb/generations.ts: submodule gitlink changes are not expanded. deriveChangedSet surfaces an initialized submodule update as one M entry for the gitlink path, but the prepared loop only indexes ent",
-        "body": "src/kb/generations.ts: submodule gitlink changes are not expanded. deriveChangedSet surfaces an initialized submodule update as one M entry for the gitlink path, but the prepared loop only indexes entries present as files in walkedPaths, so rows under the submodule prefix are never deleted or reindexed while the new headSha is recorded, even though a full build indexes those files; gitStatusPorcelain also uses --ignore-submodules=all, so a submodule checked out at the wrong commit still passes assertCheckoutAtHead. Expand gitlink entries to walked paths under their prefix (pruning vanished ones) or escalate gitlink changes to a full build.",
+        "title": "src/kb/generations.ts deriveChangedSet/applyGeneration: a submodule gitlink change surfaces as a single M entry for the submodule path, but the prepared loop only reindexes entries present in walkedPa",
+        "body": "src/kb/generations.ts deriveChangedSet/applyGeneration: a submodule gitlink change surfaces as a single M entry for the submodule path, but the prepared loop only reindexes entries present in walkedPaths, so files under the submodule prefix are neither deleted nor reindexed while the new headSha is stamped, diverging from a full build which walks submodule files; gitStatusPorcelain also passes --ignore-submodules=all, so assertCheckoutAtHead passes a submodule checked out at the wrong commit. Expand gitlink entries to walked paths under the prefix or escalate gitlink changes to a full build, and stop ignoring submodule state.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "440f818c1b56895c0dab33352fd2a56c2dc42193",
+        "headSha": "3acd4d983aeabee3f596c48d0005ebadb0ef1e21",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/kb/generations.ts and src/kb/cli.ts: readGenerationPointer conflates missing with corrupt, returning null for both, and bootstrapGenerations treats null as no generations yet. A corrupt generation",
-        "body": "src/kb/generations.ts and src/kb/cli.ts: readGenerationPointer conflates missing with corrupt, returning null for both, and bootstrapGenerations treats null as no generations yet. A corrupt generations.json (duplicate generation or mismatched headSha reads as null by design) therefore lets bootstrap overwrite gen-0.db and write a fresh pointer, discarding existing generation history instead of refusing, and gen status reports corrupt state as none with exit 0. Distinguish missing from exists-but-invalid and refuse bootstrap and status on a corrupt pointer.",
+        "title": "src/kb/generations.ts readGenerationPointer + bootstrapGenerations (and src/kb/cli.ts gen status): readGenerationPointer returns null for both a missing pointer and a corrupt one (duplicate generation",
+        "body": "src/kb/generations.ts readGenerationPointer + bootstrapGenerations (and src/kb/cli.ts gen status): readGenerationPointer returns null for both a missing pointer and a corrupt one (duplicate generations, mismatched headSha, invalid entries), and bootstrap treats null as no existing generations, so it overwrites the generation-0 bundle and history instead of refusing; gen status likewise reports corrupt state as none with exit 0. Distinguish missing from exists-but-invalid and refuse bootstrap/status on a corrupt pointer.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "440f818c1b56895c0dab33352fd2a56c2dc42193",
+        "headSha": "3acd4d983aeabee3f596c48d0005ebadb0ef1e21",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/kb/code-index.ts readContainedRepoFile: the post-open revalidation can be defeated by swap-and-restore of an intermediate component, because the validated dev/ino are taken by path with statSync(t",
-        "body": "src/kb/code-index.ts readContainedRepoFile: the post-open revalidation can be defeated by swap-and-restore of an intermediate component, because the validated dev/ino are taken by path with statSync(target) after the initial realpath; if that component is briefly swapped to an outside symlink before statSync and restored before realpathSync(target), the opened fd points outside yet dev/ino match and containment passes. The fstatSync result is also never checked with isFile(), so a FIFO or special file can block in open/read instead of returning null. Use fd-relative resolution (for example openat2 RESOLVE_BENEATH or equivalent) and require a regular file.",
+        "title": "src/kb/generations.ts gitStatusPorcelain: the sanitized fake git dir symlinks/copies only objects/refs/packed-refs/HEAD/index/config and the sanitized config drops core.excludesFile (with global/syste",
+        "body": "src/kb/generations.ts gitStatusPorcelain: the sanitized fake git dir symlinks/copies only objects/refs/packed-refs/HEAD/index/config and the sanitized config drops core.excludesFile (with global/system config nulled), and no info/exclude is copied into the fake common dir, so files ignored only via .git/info/exclude or a custom excludesFile appear untracked and assertCheckoutAtHead falsely refuses bootstrap/apply on a clean checkout. Copy info/exclude (and honour a safe excludesFile) into the fake dir.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "440f818c1b56895c0dab33352fd2a56c2dc42193",
+        "headSha": "3acd4d983aeabee3f596c48d0005ebadb0ef1e21",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/kb/generations.ts gitStatusPorcelain: the sanitized fake git dir symlinks only objects/refs and copies HEAD/index/config, but not info/exclude, and the repo core.excludesFile is not allowlisted wi",
-        "body": "src/kb/generations.ts gitStatusPorcelain: the sanitized fake git dir symlinks only objects/refs and copies HEAD/index/config, but not info/exclude, and the repo core.excludesFile is not allowlisted with global config nulled, so a checkout that is clean under real git but has files ignored only via .git/info/exclude appears untracked/dirty and bootstrap/apply falsely refuse. Copy info/exclude patterns into the fake common dir.",
+        "title": "src/kb/code-index.ts readContainedRepoFile: all containment/identity checks (validated statSync, fstatSync comparison, realpathSync, reopenedPath statSync) are path-based and complete before the readS",
+        "body": "src/kb/code-index.ts readContainedRepoFile: all containment/identity checks (validated statSync, fstatSync comparison, realpathSync, reopenedPath statSync) are path-based and complete before the readSync loop, so a rename swap of the final file or an intermediate directory that is in place through those checks and restored afterwards still yields bytes read from the swapped fd under the in-tree path; the code also never checks isFile() on the validated stat before openSync, so a FIFO can block indefinitely in open instead of returning null. Revalidate path identity after reading, pin resolution to the opened fd where possible, and require a regular file before opening.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,36 +93,13 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "440f818c1b56895c0dab33352fd2a56c2dc42193",
-        "kind": "security",
-        "severity": "major",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/kb/code-index.ts",
-          "lineStart": 731,
-          "side": "RIGHT"
-        },
-        "title": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an ar",
-        "body": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an argument array (execFile/spawn) instead.\n\nMatched line: `if (backfillComplete) db.exec(`PRAGMA user_version = ${KB_SCHEMA_VERSION | 0};`);`",
-        "evidence": "Opengrep 2.1.0, rule corpus v1; CWE-78: Improper Neutralization of Special Elements used in an OS Command",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 508,
-        "headSha": "440f818c1b56895c0dab33352fd2a56c2dc42193",
+        "headSha": "3acd4d983aeabee3f596c48d0005ebadb0ef1e21",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "src/kb/generations.ts",
-          "lineStart": 1165,
+          "lineStart": 1232,
           "side": "RIGHT"
         },
         "title": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an ar",
@@ -145,7 +122,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.62"
+        "detail": "score 1 confidence 0.78"
       },
       {
         "stage": "claude",
@@ -155,7 +132,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -165,7 +142,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "2 finding(s) from 2 match(es) on added lines (5 file(s) scanned, engine cache)"
+        "detail": "1 finding(s) from 1 match(es) on added lines (5 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -274,14 +251,14 @@
         }
       ]
     },
-    "synthesisAt": 1797259783067,
-    "signature": "3476706be562d04007f5382c8c91420f530c305c56aa34bc87568a608b318051"
+    "synthesisAt": 1797260758807,
+    "signature": "d66f8925cf39f47e0ea7e0e1655e48a864db0c52bec48ab16a6884f082d7844f"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
+    "openMajors": 5,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
@@ -295,10 +272,10 @@
     "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 1,
-    "openNits": 3,
-    "minorDeduction": 0.5,
+    "openMajors": 3,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -316,32 +293,30 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "2 finding(s) from 2 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
+      "detail": "1 finding(s) from 1 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [
-      "src/kb/code-index.ts|security|child_process exec/execSync called with a template literal that interpolates values into a shell command string: any int",
       "src/kb/generations.ts|security|child_process exec/execSync called with a template literal that interpolates values into a shell command string: any int"
     ],
     "panelOnly": [
-      "|correctness|src/kb/code-index.ts readContainedRepoFile: the post-open revalidation can be defeated by swap-and-restore of an interme",
-      "|correctness|src/kb/generations.ts and src/kb/cli.ts: readGenerationPointer conflates missing with corrupt, returning null for both, ",
-      "|correctness|src/kb/generations.ts gitStatusPorcelain: the sanitized fake git dir symlinks only objects/refs and copies HEAD/index/co",
-      "|correctness|src/kb/generations.ts: submodule gitlink changes are not expanded. deriveChangedSet surfaces an initialized submodule up"
+      "|correctness|src/kb/code-index.ts readContainedRepoFile: all containment/identity checks (validated statSync, fstatSync comparison, r",
+      "|correctness|src/kb/generations.ts deriveChangedSet/applyGeneration: a submodule gitlink change surfaces as a single M entry for the ",
+      "|correctness|src/kb/generations.ts gitStatusPorcelain: the sanitized fake git dir symlinks/copies only objects/refs/packed-refs/HEAD/",
+      "|correctness|src/kb/generations.ts readGenerationPointer + bootstrapGenerations (and src/kb/cli.ts gen status): readGenerationPointer"
     ],
     "incumbentOnly": [
-      "src/kb/cli.ts|correctness|CLI gen apply validates --base/--head as 4-40 hex in both parseArgs and runGen, then normalizeShaArg resolves short SHAs",
-      "src/kb/code-index.ts|correctness|readContainedRepoFile TOCTOU: validated stat is taken from realpath target, then openSync(target) with O_NOFOLLOW only p",
-      "src/kb/code-index.ts|security|PRAGMA user_version template interpolates KB_SCHEMA_VERSION|0 constant (1), not user input — no SQL injection. Using db.",
-      "src/kb/generations.ts|correctness|applyGeneration stale-lock reclaim race remains: holderPidOf() rechecked, then renameSync(lockPath, claimedPath); betwee",
-      "src/kb/generations.ts|correctness|bootstrapGenerations restamp opens bundle via openIndexDb which runs MIGRATIONS and migrateIndexDb; if buildUnifiedIndex",
-      "src/kb/generations.ts|security|VACUUM INTO quoting: uses SELECT quote(?) bound parameter — safe for scratchPath. However scratchPath is built from gene"
+      "src/kb/code-index.ts|correctness|readContainedRepoFile never requires a regular file: neither the validated stat nor fstatSync(fd) is checked with isFile",
+      "src/kb/generations.ts|correctness|Submodule gitlink changes are not expanded: deriveChangedSet returns the gitlink path itself (e.g. \"sub\", status M), but",
+      "src/kb/generations.ts|correctness|gitStatusPorcelain builds a sanitized fake git dir containing only objects/refs symlinks and HEAD/index/sanitized-config",
+      "src/kb/generations.ts|correctness|readGenerationPointer returns null both for a missing pointer and for a corrupt/invalid one (bad JSON, duplicate/non-mon",
+      "src/kb/generations.ts|security|D1 flags srcDb.exec(`VACUUM INTO ${quoted}`) as shell interpolation, but in context this is bun:sqlite Database.exec, an"
     ]
   },
   "perLens": [
@@ -368,10 +343,10 @@
     },
     {
       "lens": "security",
-      "raised": 2,
-      "matched": 2,
+      "raised": 1,
+      "matched": 1,
       "precision": 1,
-      "recall": 0.25
+      "recall": 0.16666666666666666
     },
     {
       "lens": "adversary",
@@ -382,7 +357,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-508-440f818c1b56",
+    "runId": "ci-swcstudiospace/ultrathink-508-3acd4d983aea",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

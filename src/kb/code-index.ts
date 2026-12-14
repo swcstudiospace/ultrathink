@@ -445,9 +445,16 @@ export function readContainedRepoFile(
 		// inode, which the fstat comparison below rejects (both post-open
 		// path checks alone would see the swapped file consistently).
 		const validated = statSync(target);
+		if (!validated.isFile()) return null;
 		if (validated.size > maxBytes) return null;
-		fd = openSync(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+		// O_NONBLOCK: a FIFO/device swapped in after validation must fail the
+		// fstat isFile check below instead of blocking the open indefinitely.
+		fd = openSync(
+			target,
+			constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+		);
 		const opened = fstatSync(fd);
+		if (!opened.isFile()) return null;
 		if (opened.size > maxBytes) return null;
 		if (validated.dev !== opened.dev || validated.ino !== opened.ino) return null;
 		const again = realpathSync(target);

@@ -646,7 +646,7 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		expect(deriveChangedSet(root, base, head)).toEqual([{ path: "src/with\ttab.ts", status: "M" }]);
 	});
 
-	test("corrupt pointer (duplicate generation, mismatched current head) reads as null", async () => {
+	test("corrupt pointer (duplicate generation, mismatched current head) throws and bootstrap/status refuse", async () => {
 		const { root } = makeRepo({ "src/app.ts": APP_V1 });
 		const dir = kbDir();
 		await bootstrap(root, dir);
@@ -655,11 +655,19 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		const duplicate = structuredClone(good);
 		duplicate.generations.push(structuredClone(good.generations[0]));
 		writeFileSync(pointerFile, JSON.stringify(duplicate));
-		expect(readGenerationPointer(dir)).toBeNull();
+		expect(() => readGenerationPointer(dir)).toThrow(GenerationError);
 		const mismatched = structuredClone(good);
 		mismatched.generations[0].headSha = "f".repeat(40);
 		writeFileSync(pointerFile, JSON.stringify(mismatched));
-		expect(readGenerationPointer(dir)).toBeNull();
+		expect(() => readGenerationPointer(dir)).toThrow(GenerationError);
+		writeFileSync(pointerFile, "{not json");
+		expect(() => readGenerationPointer(dir)).toThrow(GenerationError);
+		const bootError = await bootstrapGenerations(dir, root, { embed: fakeEmbed(), now: () => NOW }).then(() => undefined, (e: unknown) => e);
+		expect(bootError).toBeInstanceOf(GenerationError);
+		let errOut = "";
+		const code = await runKbCli(["gen", "status", "--dir", dir], { run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run, stdout: (t: string) => { errOut += t; }, stderr: (t: string) => { errOut += t; }, cwd: root, env: {}, embedClient: fakeEmbed(), now: () => NOW });
+		expect(code).toBe(1);
+		expect(errOut).toContain("corrupt");
 	});
 
 	test("symlink out of tree is not indexed; zero-chunk file keeps its kb_files row through apply; uppercase/short SHAs resolve", async () => {
