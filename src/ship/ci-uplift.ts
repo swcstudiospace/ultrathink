@@ -76,7 +76,7 @@ export function buildCiUpliftPrefix(input: CiUpliftPrefixInput): string {
 	// newline instructions, regardless of the section's configured order.
 	const lines: string[] = [
 		"<ci_uplift>",
-		`Ultrathink CI uplift context for ${escapeXmlText(input.repo)}#${input.prNumber} (head ${escapeXmlText(input.headSha)}).`,
+		`Ultrathink CI uplift context for ${escapeXmlText(input.repo)}#${escapeXmlText(String(input.prNumber))} (head ${escapeXmlText(input.headSha)}).`,
 	];
 	const goal = input.goal?.trim();
 	if (goal) lines.push(`Goal: ${escapeXmlText(goal)}`);

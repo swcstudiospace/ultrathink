@@ -16,6 +16,7 @@ import {
 	openSync,
 	readSync,
 	realpathSync,
+	statSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -122,12 +123,15 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
  * Reads a snapshot file with containment re-checked on the opened file:
  * resolves (inside the explicit baseDir, F-27) immediately before open,
  * opens with O_NOFOLLOW (a swapped-in final symlink fails closed), verifies
- * the opened fd is the resolved file itself (its /proc/self/fd real path
- * must equal the resolved path). On hosts without /proc (macOS, Windows)
- * this FAILS CLOSED (F-24): a dev/ino comparison against a fresh
- * statSync(resolved) follows any intermediate symlink swapped in after
- * resolution, so both stats would describe the swapped outside file and
- * containment would falsely pass. Enforces MAX_SNAPSHOT_BYTES from the
+ * the opened fd is the resolved file itself. Where /proc exists its
+ * /proc/self/fd real path must equal the resolved path; on hosts without
+ * /proc (macOS, Windows) a portable re-verification runs instead (F-23):
+ * the pathname is re-resolved after open and must still equal the resolved
+ * contained path with the same dev/ino as the fd's fstat. A swap to an
+ * outside file fails the re-resolution, a swap-and-restore fails dev/ino,
+ * and a swap after re-verification cannot redirect bytes read through the
+ * already-open fd. The portable check runs on every platform, so the
+ * legitimate-read path is exercised by tests everywhere. Enforces MAX_SNAPSHOT_BYTES from the
  * fd's stat before reading any bytes, and reads at most
  * MAX_SNAPSHOT_BYTES+1 bytes from the fd so a file grown between the stat
  * and the read is rejected without unbounded allocation. Reading via the
@@ -167,21 +171,14 @@ export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string
 		// F-22/F-26/F-24: the opened fd must be the resolved file itself, not
 		// merely some file inside the base - an intermediate directory
 		// swapped in after resolve to a different in-base (or outside) file
-		// is rejected. Without /proc there is no path-based identity for the
-		// fd, and a dev/ino check against a fresh statSync(resolved) follows
-		// the very swap it is meant to detect, so fail closed instead.
+		// is rejected.
 		let openedReal: string | null = null;
 		try {
 			openedReal = realpathSync(`/proc/self/fd/${fd}`);
 		} catch {
 			openedReal = null;
 		}
-		if (openedReal === null)
-			throw new BootConfigError(
-				"tools.substrate.snapshotPath",
-				"must resolve inside the allowed snapshot directory (opened file could not be verified: /proc unavailable; fail-closed)",
-			);
-		{
+		if (openedReal !== null) {
 			const rel = relative(base, openedReal);
 			if (
 				openedReal !== resolved ||
@@ -190,6 +187,30 @@ export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string
 				rel.startsWith(`..${sep}`) ||
 				isAbsolute(rel)
 			)
+				throw new BootConfigError(
+					"tools.substrate.snapshotPath",
+					"must resolve inside the allowed snapshot directory",
+				);
+		}
+		// F-23: portable re-verification (the only identity check available
+		// where /proc is absent, e.g. macOS/Windows, so it must not fail
+		// closed unconditionally there). Re-resolving the pathname after
+		// open must still land on the resolved contained path, and that
+		// path's dev/ino must match the fd: an outside swap fails the
+		// re-resolution, a swap-and-restore fails dev/ino, and a later swap
+		// cannot redirect bytes read through the pinned fd.
+		{
+			let portableOk = false;
+			try {
+				const pathStat = statSync(resolved);
+				portableOk =
+					realpathSync(resolved) === resolved &&
+					pathStat.dev === stat.dev &&
+					pathStat.ino === stat.ino;
+			} catch {
+				portableOk = false;
+			}
+			if (!portableOk)
 				throw new BootConfigError(
 					"tools.substrate.snapshotPath",
 					"must resolve inside the allowed snapshot directory",
@@ -356,8 +377,11 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 		if (toolOrders.has(e.order as number))
 			throw new BootConfigError(`tools.${tool}.order`, "duplicate tool order");
 		toolOrders.add(e.order as number);
-		// Clone before any rewriting (F-24): resolveBootConfig must not mutate raw.
-		const entry: Record<string, unknown> = structuredClone(e);
+		// F-24: type-check the substrate-only fields BEFORE structuredClone,
+		// so an uncloneable value (function/symbol from a JS caller) fails
+		// closed with a BootConfigError naming the key, not a raw
+		// DataCloneError. All other entry fields were type-checked by
+		// checkEntry, so the clone below only sees primitives here.
 		if (tool === "substrate") {
 			if (e.snapshotPath !== null && typeof e.snapshotPath !== "string")
 				throw new BootConfigError("tools.substrate.snapshotPath", "must be a string path or null");
@@ -376,6 +400,10 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 					"tools.substrate.maxAgeSeconds",
 					"must be a positive finite integer",
 				);
+		}
+		// Clone before any rewriting (F-24): resolveBootConfig must not mutate raw.
+		const entry: Record<string, unknown> = structuredClone(e);
+		if (tool === "substrate") {
 			if (typeof e.snapshotPath === "string" && e.snapshotPath.trim() !== "") {
 				// Containment (F-18/F-23): resolved path stored only on the clone.
 				entry.snapshotPath = resolveSnapshotPath(e.snapshotPath, options?.snapshotBaseDir);

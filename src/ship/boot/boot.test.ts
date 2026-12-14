@@ -91,6 +91,25 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 			expect(() => resolveBootConfig(cfg)).toThrow(/maxAgeSeconds/);
 		}
 	});
+	test("F-24: uncloneable substrate fields fail closed with BootConfigError, not DataCloneError", () => {
+		for (const [field, value, key] of [
+			["snapshotPath", () => {}, /snapshotPath/],
+			["snapshotPath", Symbol("x"), /snapshotPath/],
+			["maxAgeSeconds", () => {}, /maxAgeSeconds/],
+			["maxAgeSeconds", Symbol("x"), /maxAgeSeconds/],
+		] as const) {
+			const cfg = fixtureConfig();
+			(cfg.tools as Record<string, Record<string, unknown>>).substrate![field] = value;
+			let err: unknown;
+			try {
+				resolveBootConfig(cfg, { snapshotBaseDir: FIXTURES });
+			} catch (e) {
+				err = e;
+			}
+			expect(err).toBeInstanceOf(BootConfigError);
+			expect((err as Error).message).toMatch(key);
+		}
+	});
 	test("F-7: oversized snapshot is rejected from the fd stat before reading", () => {
 		const dir = mkdtempSync(join(tmpdir(), "boot-big-"));
 		try {
