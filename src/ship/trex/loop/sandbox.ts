@@ -32,7 +32,7 @@
  *    grandchildren do not survive the runner.
  */
 import { spawn } from "node:child_process";
-import { accessSync, constants as fsConstants, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { accessSync, constants as fsConstants, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, type Dirent } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
@@ -214,23 +214,27 @@ export function buildTrexSandboxArgs(
 		"--bind",
 		opts.cwd,
 		"/work",
-		// Shadow host secrets/.git inside the writable /work bind (F-17):
-		// tmpfs mounts over them so PR code cannot read-and-print them.
-		"--tmpfs",
-		"/work/.git",
-		"--tmpfs",
-		"/work/.env",
-		"--tmpfs",
-		"/work/.ssh",
-		"--tmpfs",
-		"/work/.aws",
 		"--chdir",
 		"/work",
 	];
-	for (const rel of opts.shadowPaths ?? []) {
-		if (!rel || rel.includes("..") || rel.startsWith("/")) continue;
-		args.push("--tmpfs", `/work/${rel}`);
-	}
+	// Shadow host secrets/.git inside the writable /work bind (F-17), by
+	// host shape: a directory takes a tmpfs mount, while a regular file or
+	// symlink (a linked worktree's .git is a gitfile) takes a read-only
+	// /dev/null bind, because tmpfs over a non-directory fails bubblewrap
+	// setup and a file bind over a directory fails the other way.
+	const pushShadow = (rel: string): void => {
+		if (!rel || rel.includes("..") || rel.startsWith("/")) return;
+		let isDir = true;
+		try {
+			isDir = lstatSync(join(opts.cwd, rel)).isDirectory();
+		} catch {
+			// Absent on the host: shadow with tmpfs anyway, matching the
+			// pre-existing argv contract for checkouts without these paths.
+		}
+		if (isDir) args.push("--tmpfs", `/work/${rel}`);
+		else args.push("--ro-bind", "/dev/null", `/work/${rel}`);
+	};
+	for (const rel of [".git", ".env", ".ssh", ".aws", ...(opts.shadowPaths ?? [])]) pushShadow(rel);
 	for (const [name, value] of Object.entries(opts.env)) {
 		if (name === "PATH" || name === "HOME") continue;
 		args.push("--setenv", name, name === "TMPDIR" ? TREX_SANDBOX_TMP : value);
@@ -256,11 +260,15 @@ function discoverShadowPaths(cwd: string): string[] {
 	let seen = 0;
 	const walk = (rel: string, depth: number): void => {
 		if (depth > 3 || seen > 4000) return;
-		let entries: ReturnType<typeof readdirSync>;
+		let entries: Dirent[];
 		try { entries = readdirSync(rel ? join(cwd, rel) : cwd, { withFileTypes: true }); } catch { return; }
 		for (const entry of entries) {
 			seen += 1;
 			const path = rel ? `${rel}/${entry.name}` : entry.name;
+			// Symlinks are not shadowed: a linked checkout's .git is a regular
+			// file (tmpfs over a file fails in bubblewrap), and shadowing a
+			// link target would need the target's own containment check.
+			if (entry.isSymbolicLink()) continue;
 			if (isSensitiveName(entry.name)) { out.push(path); continue; }
 			if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git") walk(path, depth + 1);
 		}

@@ -40,7 +40,7 @@ export type CodeblockProvider = (error: TrexError) => string | Promise<string>;
 /** F-24: sanitize PR-controlled trace text before publication: strip
  * ANSI/control chars, HTML comments/tags, markdown links/mentions/headings,
  * and break any fence run so content cannot escape the code block. */
-export function sanitizeTraceText(value: string): string {
+function sanitizeTraceText(value: string): string {
 	let out = value
 		.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
 		.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
