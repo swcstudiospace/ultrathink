@@ -131,6 +131,10 @@ export interface StructuralReport {
 	builderVersion: string | null;
 	model: string | null;
 	headSha: string | null;
+	/** kb.generation stamp ("0" for a genuine full build), null when absent. */
+	generation: string | null;
+	/** kb.base_sha stamp (equals headSha for a full build), null when absent. */
+	baseSha: string | null;
 	problems: string[];
 }
 
@@ -183,6 +187,8 @@ export function inspectStructure(dbPath: string): StructuralReport {
 			builderVersion,
 			model: meta.get("model") ?? null,
 			headSha,
+			generation: meta.get("kb.generation") ?? null,
+			baseSha: meta.get("kb.base_sha") ?? null,
 			problems,
 		};
 	});
@@ -653,6 +659,25 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 		if (sameFile)
 			throw new Error("dbA and dbB must be different files (independent full-build DB required)");
 	}
+	// F-113: a byte copy at a distinct path is not an independent full
+	// build however distinct its dev/ino. Identical bytes can never
+	// certify equivalence against itself.
+	let shaA: string | null = null;
+	let shaB: string | null = null;
+	try {
+		shaA = sha256SafeRegularFile(opts.dbA);
+	} catch {
+		// Surfaces via the structural layer below.
+	}
+	try {
+		shaB = sha256SafeRegularFile(opts.dbB);
+	} catch {
+		// Surfaces via the structural layer below.
+	}
+	if (shaA !== null && shaA === shaB)
+		throw new Error(
+			"dbA and dbB are byte-identical (independent full-build DB required; a copy of the bundle is not a full build)",
+		);
 	const structuralA = inspectStructure(opts.dbA);
 	const structuralB = inspectStructure(opts.dbB);
 	const accountingA = inspectAccounting(opts.dbA);
@@ -694,6 +719,10 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 			expected !== null &&
 			resolve(opts.dbA) === resolve(expected) &&
 			structuralA.headSha === pointer.headSha &&
+			structuralA.generation === String(entry.generation) &&
+			// F-113: --against must not be any recorded generation bundle
+			// (a copy/path reuse of a chain bundle is not a full build).
+			(shaB === null || !pointer.generations.some((e) => e.sha256 === shaB)) &&
 			shaOk;
 	}
 	const versionChange = structuralA.builderVersion !== structuralB.builderVersion;
@@ -701,7 +730,15 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 		probes.length === 0 ? 1 : probes.reduce((sum, probe) => sum + probe.overlap, 0) / probes.length;
 	const minProbeOverlap =
 		probes.length === 0 ? 1 : Math.min(...probes.map((probe) => probe.overlap));
+	// F-113: dbB must carry genuine full-build provenance (generation 0,
+	// base == head as stamped by buildUnifiedIndex), not an incremental
+	// bundle stamped with its generation/base.
+	const fullBuildB =
+		structuralB.generation === "0" &&
+		structuralB.baseSha !== null &&
+		structuralB.baseSha === structuralB.headSha;
 	const hardOk =
+		fullBuildB &&
 		structuralA.ok &&
 		structuralB.ok &&
 		structuralA.model === structuralB.model &&
@@ -722,6 +759,7 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 	// it is false whenever versions differ. VERSION_CHANGE is only honest
 	// when every non-version hard layer passes; otherwise MISMATCH.
 	const hardCoreOk =
+		fullBuildB &&
 		structuralA.ok &&
 		structuralB.ok &&
 		structuralA.model === structuralB.model &&

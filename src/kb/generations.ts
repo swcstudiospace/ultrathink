@@ -2723,6 +2723,7 @@ export async function applyGeneration(
 			// its prefix; an ordinary tracked directory named in an explicit
 			// changed set must not synthesize M/D entries under it.
 			const gitlinkPaths = new Set<string>();
+			const symlinkPaths = new Set<string>();
 			for (const sha of [opts.headSha, opts.baseSha]) {
 				let raw: string;
 				try {
@@ -2736,8 +2737,9 @@ export async function applyGeneration(
 					if (record === "") continue;
 					const tab = record.indexOf("\t");
 					if (tab < 0) continue;
-					if (record.slice(0, tab).split(" ")[0] === "160000")
-						gitlinkPaths.add(record.slice(tab + 1));
+					const mode = record.slice(0, tab).split(" ")[0];
+					if (mode === "160000") gitlinkPaths.add(record.slice(tab + 1));
+					else if (mode === "120000") symlinkPaths.add(record.slice(tab + 1));
 				}
 			}
 			const isPrefixPath = (p: string): boolean => gitlinkPaths.has(p);

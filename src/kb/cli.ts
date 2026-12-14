@@ -987,15 +987,13 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			}
 			try {
 				if (parentFd === undefined || !existsSync(`/proc/self/fd/${parentFd}`)) {
-					// F-98: no /proc anchoring (non-Linux): strict plain-path
-					// fallback - every ancestor must exist as a non-symlink
-					// directory at open time (refuse on any lstat failure),
-					// and the final open is O_EXCL|O_NOFOLLOW. Residual: a
-					// parent swapped between walk and open on non-Linux is
-					// not anchored; Linux uses the dir-fd path above.
-					if (!lstatSync(canonicalParent).isDirectory())
-						throw new Error(`--out ${args.out} parent directory changed; refusing`);
-					fd = openSync(join(canonicalParent, basename(outPath)), flags);
+					// F-115: no dir-fd anchoring (non-Linux/no /proc): refuse
+					// rather than opening by plain path, where a parent
+					// component swapped to a symlink after realpathSync
+					// would redirect the O_EXCL write outside the named dir.
+					throw new Error(
+						`--out ${args.out} parent cannot be anchored without /proc/self/fd; refusing unanchored write`,
+					);
 				} else fd = openSync(join(`/proc/self/fd/${parentFd}`, basename(outPath)), flags);
 				try {
 					const bytes = Buffer.from(built.markdown, "utf8");
