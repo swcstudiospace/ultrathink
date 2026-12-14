@@ -549,6 +549,50 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 		).toThrow();
 	});
 
+	test("F-4/F-5/F-6: expanded-name STATE/TRANSITION resolution is consistent; ORIGINAL stripping is span-based and context-aware", () => {
+		const fsm = (stateAttrs: string, from: string) =>
+			canonical(
+				"BUILD_PROMPT",
+				CORE +
+					`<SURF><b:STATES><b:STATE ${stateAttrs} /></b:STATES>` +
+					`<b:TRANSITIONS><b:TRANSITION b:from="${from}" b:to="${from}"><b:GUARD>always</b:GUARD></b:TRANSITION></b:TRANSITIONS></SURF>`,
+			).replace(
+				"<BUILD_PROMPT ",
+				'<BUILD_PROMPT xmlns:a="urn:a" xmlns:b="urn:b" ',
+			);
+		// b:name (element-namespace candidate) is the declared name in both cases.
+		expect(
+			validateSpecGrammar(fsm('a:name="X" b:name="A"', "A")).failures.map((f) => f.code),
+		).not.toContain("fsm_dangling_transition");
+		expect(
+			validateSpecGrammar(fsm('a:name="A" b:name="X"', "A")).failures.map((f) => f.code),
+		).toContain("fsm_dangling_transition");
+		expect(
+			validateSpecGrammar(fsm('a:name="A" b:name="X"', "X")).failures.map((f) => f.code),
+		).not.toContain("fsm_dangling_transition");
+		// ORIGINAL-like text in a comment/CDATA and a quoted ">" survive; the real
+		// prefixed model ORIGINAL is stripped by parsed span, exactly one remains.
+		const tricky = CORE.replace(
+			"<SCOPE>s</SCOPE>",
+			'<SCOPE data-x="a>b"><!-- <ORIGINAL>fake</ORIGINAL> --><![CDATA[<x:ORIGINAL>fake2</x:ORIGINAL>]]>s</SCOPE>',
+		).replace("<CONTEXT>c</CONTEXT>", '<CONTEXT>c</CONTEXT><x:ORIGINAL>paraphrase</x:ORIGINAL>');
+		const rec = toCanonicalSpecRecord(
+			`<BUILD_PROMPT xmlns="urn:spec" xmlns:x="urn:other">${tricky}</BUILD_PROMPT>`,
+			"verbatim",
+			"s1",
+			CORR,
+		);
+		expect(rec.xml).not.toContain("paraphrase");
+		expect(rec.xml).toContain("<!-- <ORIGINAL>fake</ORIGINAL> -->");
+		expect(rec.xml).toContain("<![CDATA[<x:ORIGINAL>fake2</x:ORIGINAL>]]>");
+		expect(rec.xml).toContain('data-x="a>b"');
+		expect(validateSpecGrammar(rec.xml).ok).toBe(true);
+		const rootNs = parseSpec(rec.xml).root!.namespaceURI ?? "";
+		const originals = parseSpec(rec.xml).root!.children.filter((c) => c.name === "ORIGINAL");
+		expect(originals.length).toBe(1);
+		expect(originals[0]!.namespaceURI).toBe(rootNs);
+	});
+
 	test("F-13: repeated CRITERION/ITEM/DECISION rows under list parents are not duplicates", () => {
 		const rows = canonical(
 			"BUILD_PROMPT",

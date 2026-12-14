@@ -1576,8 +1576,8 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 				rootDeclaredByUri.set(uri, set);
 			}
 			for (const state of s.children)
-				if (state.name === "STATE" && nsOf(state) === uri && state.attrs.name?.trim())
-					set.add(state.attrs.name);
+				if (state.name === "STATE" && nsOf(state) === uri && localAttrValue(state, "name")?.trim())
+					set.add(localAttrValue(state, "name")!);
 		}
 		const pendingTop: { node: SpecNode; top: SpecNode }[] = [{ node: root, top: root }];
 		while (pendingTop.length > 0) {
@@ -1589,7 +1589,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 				n.name === "STATE" &&
 				n.parent?.name === "STATES" &&
 				nsOf(n) === nsOf(n.parent) &&
-				!n.attrs.name?.trim() &&
+				!localAttrValue(n, "name")?.trim() &&
 				failures.length < MAX_GRAMMAR_FAILURES
 			) {
 				failures.push(
@@ -1621,8 +1621,8 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 					byUri.set(uri, declared);
 				}
 				for (const s of n.children)
-					if (s.name === "STATE" && nsOf(s) === uri && s.attrs.name?.trim())
-						declared.add(s.attrs.name);
+					if (s.name === "STATE" && nsOf(s) === uri && localAttrValue(s, "name")?.trim())
+						declared.add(localAttrValue(s, "name")!);
 			}
 			for (let i = n.children.length - 1; i >= 0; i--) {
 				const child = n.children[i]!;
@@ -2053,27 +2053,32 @@ export interface CanonicalSpecRecord {
  * code-owned element. Mirrors removeOriginal's open/close tracking.
  */
 function stripModelOriginals(xml: string): string {
-	const tag = /<(\/?)(?:[A-Za-z_][\w.-]*:)?ORIGINAL\b/gi;
+	// F-5/F-6: locate ORIGINAL elements by parsed span, not regex over raw bytes -
+	// parseSpec skips comments/CDATA/PIs and quoted attribute values as units, so an
+	// ORIGINAL-like string in those contexts is not an element and is never stripped,
+	// while every real ORIGINAL element (any prefix/namespace, incl. nested in another
+	// ORIGINAL) is removed by its span. An unclosed ORIGINAL's span is just its open
+	// tag, so following content is kept, matching the old opener-drop behaviour.
+	const { root } = parseSpec(xml);
+	if (!root) return xml;
+	const spans: { start: number; end: number }[] = [];
+	const collect = (n: SpecNode): void => {
+		if (n.name === "ORIGINAL") spans.push({ start: n.start, end: n.end });
+		for (const c of n.children) collect(c);
+	};
+	collect(root);
+	if (spans.length === 0) return xml;
+	spans.sort((a, b) => a.start - b.start);
 	let out = "";
 	let copied = 0;
-	let openAt = -1;
-	for (let match = tag.exec(xml); match; match = tag.exec(xml)) {
-		const end = xml.indexOf(">", match.index);
-		if (end === -1) break;
-		const isClose = match[1] === "/";
-		const selfClosing = !isClose && xml[end - 1] === "/";
-		if (!isClose && !selfClosing) {
-			if (openAt === -1) openAt = match.index;
-			continue;
-		}
-		out += xml.slice(copied, isClose && openAt !== -1 ? openAt : match.index);
-		copied = end + 1;
-		if (isClose) openAt = -1;
-		tag.lastIndex = copied;
+	let coveredUntil = -1;
+	for (const span of spans) {
+		if (span.start < coveredUntil) continue;
+		out += xml.slice(copied, span.start);
+		copied = span.end;
+		coveredUntil = span.end;
 	}
-	out += xml.slice(copied);
-	// An opener the model never closed: drop the tag, keep what follows it.
-	return out.replace(/<(?:[A-Za-z_][\w.-]*:)?ORIGINAL\b[^>]*>/gi, "");
+	return out + xml.slice(copied);
 }
 
 /**
@@ -2235,10 +2240,14 @@ export function toCanonicalSpecRecord(
 	}
 	// F-4: exactly one ORIGINAL root child, in the root's namespace (the
 	// default-namespace case), carrying the escaped verbatim text.
-	const originals = verify.root.children.filter((c) => c.name === "ORIGINAL");
+	// F-6: exactly one ORIGINAL by expanded name - one root-namespace ORIGINAL and
+	// no other ORIGINAL (foreign-namespace or duplicate) root child at all.
+	const rootNs = verify.root.namespaceURI ?? "";
+	const allOriginals = verify.root.children.filter((c) => c.name === "ORIGINAL");
+	const originals = allOriginals.filter((c) => (c.namespaceURI ?? "") === rootNs);
 	if (
+		allOriginals.length !== 1 ||
 		originals.length !== 1 ||
-		(originals[0]!.namespaceURI ?? "") !== (verify.root.namespaceURI ?? "") ||
 		!record.slice(originals[0]!.start, originals[0]!.end).includes(escapeXml(original))
 	) {
 		throw new Error(

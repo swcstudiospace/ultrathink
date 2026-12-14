@@ -86,28 +86,72 @@ function hasElement(lowerInner: string, name: string): boolean {
 	return lowerInner.lastIndexOf(`</${tag}>`) > open.index;
 }
 
-/** Every model-written ORIGINAL block (or lone tag) is removed; the code, not the model, owns that text. */
+/** Quote-aware end (`>` index) of the tag starting at `start`, or -1. */
+function tagEndAt(xml: string, start: number): number {
+	let quote = "";
+	for (let i = start + 1; i < xml.length; i++) {
+		const ch = xml[i]!;
+		if (quote) {
+			if (ch === quote) quote = "";
+		} else if (ch === '"' || ch === "'") quote = ch;
+		else if (ch === ">") return i;
+	}
+	return -1;
+}
+
+/**
+ * Every model-written ORIGINAL block (or lone tag) is removed; the code, not the model, owns that text.
+ * Context-aware (F-5): comments, CDATA, PIs and declarations are skipped as units and other
+ * tags are jumped quote-aware, so an ORIGINAL-like string inside an attribute value,
+ * comment, CDATA or PI is text, never an element to strip.
+ */
 function removeOriginal(xml: string): string {
-	const tag = /<(\/?)ORIGINAL\b/gi;
+	const spans: { start: number; end: number }[] = [];
+	let openAt = -1;
+	let openEnd = -1;
+	for (let i = 0; i < xml.length; ) {
+		if (xml.startsWith("<!--", i)) {
+			const e = xml.indexOf("-->", i + 4);
+			i = e === -1 ? xml.length : e + 3;
+		} else if (xml.startsWith("<![CDATA[", i)) {
+			const e = xml.indexOf("]]>", i + 9);
+			i = e === -1 ? xml.length : e + 3;
+		} else if (xml.startsWith("<?", i)) {
+			const e = xml.indexOf("?>", i + 2);
+			i = e === -1 ? xml.length : e + 2;
+		} else if (xml.startsWith("<!", i)) {
+			const e = tagEndAt(xml, i);
+			i = e === -1 ? xml.length : e + 1;
+		} else if (xml[i] === "<") {
+			const e = tagEndAt(xml, i);
+			if (e === -1) break;
+			const m = /^<(\/?)ORIGINAL\b/i.exec(xml.slice(i, e + 1));
+			if (!m) {
+				i = e + 1;
+				continue;
+			}
+			const selfClosing = m[1] !== "/" && xml[e - 1] === "/";
+			if (m[1] !== "/" && !selfClosing) {
+				if (openAt === -1) {
+					openAt = i;
+					openEnd = e + 1;
+				}
+			} else {
+				spans.push({ start: m[1] === "/" && openAt !== -1 ? openAt : i, end: e + 1 });
+				openAt = -1;
+			}
+			i = e + 1;
+		} else i++;
+	}
+	// An opener the model never closed: drop the tag, keep what follows it.
+	if (openAt !== -1) spans.push({ start: openAt, end: openEnd });
 	let out = "";
 	let copied = 0;
-	let openAt = -1;
-	for (let match = tag.exec(xml); match; match = tag.exec(xml)) {
-		const end = xml.indexOf(">", match.index);
-		if (end === -1) break;
-		if (match[1] === "") {
-			if (openAt === -1) openAt = match.index;
-			continue;
-		}
-		const start = openAt === -1 ? match.index : openAt;
-		out += xml.slice(copied, start);
-		copied = end + 1;
-		openAt = -1;
-		tag.lastIndex = copied;
+	for (const s of spans) {
+		out += xml.slice(copied, s.start);
+		copied = Math.max(copied, s.end);
 	}
-	out += xml.slice(copied);
-	// An opener the model never closed: drop the tag, keep what follows it.
-	return out.replace(/<ORIGINAL\b[^>]*>/gi, "");
+	return out + xml.slice(copied);
 }
 
 /** Replaces any model-written ORIGINAL with the escaped verbatim user text, inserted as the first child of the root. */
