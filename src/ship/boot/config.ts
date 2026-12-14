@@ -305,7 +305,11 @@ function exactKeys(obj: Record<string, unknown>, expected: string[], at: string)
 		if (!expected.includes(k)) throw new BootConfigError(`${at}.${k}`, "unknown key");
 	}
 	for (const k of expected) {
-		if (!(k in obj))
+		// Own-property only (F-24 round-1): `k in obj` traverses the prototype
+		// chain, but structuredClone copies only own enumerable properties, so
+		// an inherited-only required field would pass here then vanish from
+		// the resolved config. Match the leg-lookup hasOwnProperty hardening.
+		if (!Object.prototype.hasOwnProperty.call(obj, k))
 			throw new BootConfigError(`${at}.${k}`, "missing required key (zero defaults)");
 	}
 }

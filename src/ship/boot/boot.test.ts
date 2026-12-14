@@ -145,6 +145,25 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 		delete (cfg.legs as Record<string, Record<string, unknown>>).qwen!.spawnChannel;
 		expect(() => resolveBootConfig(cfg)).toThrow(/legs\.qwen\.spawnChannel/);
 	});
+	test("F-24 (round-1): required key supplied only via prototype fails closed (own-property check)", () => {
+		for (const field of ["promptVariant", "spawnChannel"] as const) {
+			const cfg = fixtureConfig();
+			const legs = cfg.legs as Record<string, Record<string, unknown>>;
+			const muse = legs.muse!;
+			const inherited = { [field]: muse[field] };
+			delete muse[field];
+			legs.muse = Object.assign(Object.create(inherited), muse);
+			let err: unknown;
+			try {
+				resolveBootConfig(cfg, { snapshotBaseDir: FIXTURES });
+			} catch (e) {
+				err = e;
+			}
+			expect(err).toBeInstanceOf(BootConfigError);
+			expect((err as Error).message).toMatch(new RegExp(`legs\\.muse\\.${field}`));
+			expect((err as Error).message).toMatch(/missing required key/);
+		}
+	});
 	test("F-17/F-18/F-19: per-leg channel, snapshot containment, tool transports fail closed", () => {
 		for (const [leg, ch] of [
 			["muse", "stdin"],
@@ -295,6 +314,28 @@ describe("offline assembly proof: all three legs", () => {
 		});
 		expect(result.manifest.substrate.mode).toBe("snapshot-unavailable");
 		expect(result.manifest.stages.find((s) => s.name === "substrate")?.detail).toContain("stale");
+	});
+	test("F-23 (round-1): non-finite now() clock fails the snapshot closed (no NaN age)", async () => {
+		for (const badNow of [NaN, Infinity, -Infinity] as const) {
+			const result = await runBootPipeline({
+				config: fixtureConfig(),
+				leg: "muse",
+				repo: "acme/widgets",
+				prNumber: 42,
+				headSha: "abc",
+				changedFiles: [],
+				diff: "",
+				now: () => badNow,
+				kbPack: kbPackOk as never,
+				spawn: async () => "ok",
+			});
+			expect(result.manifest.substrate.mode).toBe("snapshot-unavailable");
+			expect(result.manifest.substrate.snapshotAgeSeconds).toBeUndefined();
+			expect(result.manifest.stages.find((s) => s.name === "substrate")?.detail).toContain(
+				"clock is invalid",
+			);
+			expect(result.summary).not.toContain("NaN");
+		}
 	});
 	test("future snapshot, injection escaping, spawn failure, leg transport off", async () => {
 		const base = {

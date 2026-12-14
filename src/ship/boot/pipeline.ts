@@ -522,8 +522,14 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			const generatedAt = Date.parse(snapshot.generatedAt);
 			if (Number.isNaN(generatedAt))
 				throw new Error("snapshot generatedAt is missing or unparseable");
-			const ageMs = now() - generatedAt;
-			if (ageMs < 0)
+			// F-23 (round-1): fail closed on a non-finite clock like the
+			// generatedAt NaN guard above - NaN/Infinity ageMs would make both
+			// age comparisons false and record snapshotAgeSeconds NaN.
+			const nowMs = now();
+			if (!Number.isFinite(nowMs))
+				throw new Error("snapshot clock is invalid (now() returned a non-finite value)");
+			const ageMs = nowMs - generatedAt;
+			if (!Number.isFinite(ageMs) || ageMs < 0)
 				throw new Error("snapshot generatedAt is in the future (clock skew or forged timestamp)");
 			const ageSeconds = Math.floor(ageMs / 1000);
 			if (ageSeconds > subTool.maxAgeSeconds)
