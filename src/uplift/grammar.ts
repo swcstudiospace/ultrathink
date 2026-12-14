@@ -286,8 +286,7 @@ function isValidXmlDeclaration(content: string): boolean {
 function doctypeRejection(decl: string): string | null {
 	const malformed =
 		"malformed DOCTYPE declaration; expected <!DOCTYPE Name (ExternalID)? (subset)?> with only whitespace, comments and PIs in any internal subset";
-	const external =
-		"DOCTYPE external subset is not allowed in a canonical spec record";
+	const external = "DOCTYPE external subset is not allowed in a canonical spec record";
 	const subsetBad =
 		"DOCTYPE internal subset with markup declarations (e.g. ATTLIST defaults) is not allowed in a canonical spec record; only whitespace, comments and PIs may appear in an internal subset";
 	if (!decl.startsWith("<!DOCTYPE")) return malformed;
@@ -1123,8 +1122,7 @@ export function parseSpec(xml: string): ParseOutcome {
 				// Reserved prefixes/URIs fail closed: xmlns must never be declared, xml
 				// only to its standard URI, and the reserved URIs only to their prefix.
 				if (attrName === "xmlns" || attrName.startsWith("xmlns:")) {
-					const declaredPrefix =
-						attrName === "xmlns" ? "" : attrName.slice("xmlns:".length);
+					const declaredPrefix = attrName === "xmlns" ? "" : attrName.slice("xmlns:".length);
 					let reservedDetail: string | null = null;
 					if (declaredPrefix === "xmlns")
 						reservedDetail = `namespace prefix xmlns must not be declared (${attrName} on <${name}>)`;
@@ -1554,8 +1552,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 			if (t.parent === root) return rootDeclaredByUri.get(uri) ?? EMPTY_DECLARED;
 			let top = t;
 			while (top.parent && top.parent !== root) top = top.parent;
-			if (scopeHasOwn.get(top)?.has(uri))
-				return scopeDeclared.get(top)?.get(uri) ?? EMPTY_DECLARED;
+			if (scopeHasOwn.get(top)?.has(uri)) return scopeDeclared.get(top)?.get(uri) ?? EMPTY_DECLARED;
 			// F-4/F-5: exactly one scope - only a non-surface root wrapper with no
 			// STATES of its own (for this URI) falls back to root-direct STATES.
 			if (!isSurfaceLikeTag(top.name)) return rootDeclaredByUri.get(uri) ?? EMPTY_DECLARED;

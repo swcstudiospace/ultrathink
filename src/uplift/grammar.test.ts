@@ -1372,8 +1372,9 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 		const good = canonical("BUILD_PROMPT", CORE);
 		const hasMalformed = (xml: string) =>
 			validateSpecGrammar(xml).failures.some((f) => f.code === "malformed");
-		expect(hasMalformed("\u00A0" + good)).toBe(true);
-		expect(hasMalformed(good + "\u00A0")).toBe(true);
+		const NBSP = "\u00A0";
+		expect(hasMalformed(NBSP + good)).toBe(true);
+		expect(hasMalformed(good + NBSP)).toBe(true);
 		expect(
 			hasMalformed(
 				`<BUILD_PROMPT\u00A0corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>o</ORIGINAL>${CORE}</BUILD_PROMPT>`,
@@ -1435,11 +1436,15 @@ describe("review findings F-4..F-8 (PI escape, hot-scan cap, DOCTYPE name/subset
 		expect(hasMalformed(`<!DOCTYPE BUILD_PROMPT [<!-- a --->]>${good}`)).toBe(true);
 		expect(hasMalformed(`<!DOCTYPE BUILD_PROMPT [<?9foo x?>]>${good}`)).toBe(true);
 		expect(hasMalformed(`<!DOCTYPE BUILD_PROMPT [<?xml x?>]>${good}`)).toBe(true);
-		expect(hasMalformed(`<!DOCTYPE OTHER [<!-- ok -->]><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`)).toBe(true);
+		expect(hasMalformed(`<!DOCTYPE OTHER [<!-- ok -->]><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`)).toBe(
+			true,
+		);
 		expect(hasMalformed(`<!DOCTYPE OTHER><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`)).toBe(true);
 		expect(() =>
 			toCanonicalSpecRecord(`<!DOCTYPE OTHER><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "o", "s1"),
 		).toThrow();
-		expect(validateSpecGrammar(`<!DOCTYPE BUILD_PROMPT [<!-- ok --><?pi x?>]>${good}`).ok).toBe(true);
+		expect(validateSpecGrammar(`<!DOCTYPE BUILD_PROMPT [<!-- ok --><?pi x?>]>${good}`).ok).toBe(
+			true,
+		);
 	});
 });
