@@ -495,9 +495,43 @@ CREATE TABLE IF NOT EXISTS kb_files (
 export function migrateIndexDb(db: Database): void {
 	const row = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
 	const version = row?.user_version ?? 0;
-	if (version >= KB_SCHEMA_VERSION) return;
 	db.exec(KB_FILES_DDL);
-	db.exec(`PRAGMA user_version = ${KB_SCHEMA_VERSION};`);
+	// Backfill kb_files for legacy DBs that already have chunks (and for DBs
+	// migrated by the pre-backfill schema), so sum(chunk_count) reconciles.
+	try {
+		let headSha = "";
+		try {
+			const metaRow = db
+				.query<{ value: string }, [string]>(
+					"SELECT value FROM meta WHERE key IN ('buildSha', 'kb.head_sha') ORDER BY key DESC LIMIT 1",
+				)
+				.get();
+			headSha = metaRow?.value ?? "";
+		} catch {
+			headSha = "";
+		}
+		const chunkRows = db
+			.query<{ path: string; text: string }, []>(
+				"SELECT path, text FROM chunks ORDER BY path, chunk_id",
+			)
+			.all();
+		const byPath = new Map<string, string[]>();
+		for (const chunkRow of chunkRows) {
+			const list = byPath.get(chunkRow.path);
+			if (list) list.push(chunkRow.text);
+			else byPath.set(chunkRow.path, [chunkRow.text]);
+		}
+		const insert = db.query(
+			`INSERT INTO kb_files (path, content_hash, chunk_count, head_sha) VALUES (?, ?, ?, ?)
+			 ON CONFLICT(path) DO NOTHING`,
+		);
+		for (const [path, texts] of byPath) {
+			insert.run(path, contentHashOf(texts.join("\n")), texts.length, headSha);
+		}
+	} catch {
+		// No chunks table yet (fresh DB): nothing to backfill.
+	}
+	if (version < KB_SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${KB_SCHEMA_VERSION};`);
 }
 
 /** Opens `dbPath` in WAL mode, failing fast on corruption before migrations run. */
@@ -662,11 +696,17 @@ export async function indexOneFile(
 	for (let i = 0; i < chunks.length; i += size) {
 		const batch = chunks.slice(i, i + size);
 		const result = await embed.embedBatch(batch.map((chunk) => chunk.text));
+		if (!Array.isArray(result.vectors) || result.vectors.length < batch.length)
+			throw new Error(
+				`embed client returned ${Array.isArray(result.vectors) ? result.vectors.length : 0} vectors for ${batch.length} chunks of ${relPath}`,
+			);
 		if (result.model) model = result.model;
 		const rowModel = result.model ?? "";
 		for (let b = 0; b < batch.length; b += 1) {
 			const chunk = batch[b] as CodeChunk;
-			const vector = (result.vectors[b] ?? []) as number[];
+			const vector = result.vectors[b] as number[] | undefined;
+			if (vector === undefined || vector.length === 0)
+				throw new Error(`embed client returned an empty vector for chunk ${chunk.id}`);
 			rows.push({
 				chunk,
 				embedding: Buffer.from(new Float64Array(vector).buffer),
@@ -946,11 +986,17 @@ export async function buildUnifiedIndex(
 						const result = await deps.embed.embedBatch(
 							batchIndices.map((idx) => (chunks[idx] as CodeChunk).text),
 						);
+						if (!Array.isArray(result.vectors) || result.vectors.length < batchIndices.length)
+							throw new Error(
+								`embed client returned ${Array.isArray(result.vectors) ? result.vectors.length : 0} vectors for ${batchIndices.length} chunks`,
+							);
 						if (result.model) resolvedModel = result.model;
 						const batchModel = result.model ?? "";
 						for (let b = 0; b < batchIndices.length; b += 1) {
 							const chunk = chunks[batchIndices[b] as number] as CodeChunk;
-							const vector = (result.vectors[b] ?? []) as number[];
+							const vector = result.vectors[b] as number[] | undefined;
+							if (vector === undefined || vector.length === 0)
+								throw new Error(`embed client returned an empty vector for chunk ${chunk.id}`);
 							const blob = Buffer.from(new Float64Array(vector).buffer);
 							insertChunkRow(chunk, blob, batchModel);
 							embeddedChunks += 1;
@@ -997,7 +1043,7 @@ export async function buildUnifiedIndex(
 					builtAt: now().toISOString(),
 					model,
 					chunkCount: chunks.length,
-					docCount: new Set(chunks.map((chunk) => chunk.path)).size,
+					docCount: fileTextByPath.size,
 					source: repoRoot,
 					reusedChunks,
 					embeddedChunks,
@@ -1019,11 +1065,11 @@ export async function buildUnifiedIndex(
 				// per-file inventory + provenance so an incremental apply can chain
 				// onto this DB. Additive only - the legacy meta keys above and the
 				// chunks/lexical layout are unchanged for existing consumers.
-				for (const [path, fileChunks] of perFileChunks) {
+				for (const [path, text] of fileTextByPath) {
 					upsertKbFile(db, {
 						path,
-						contentHash: contentHashOf(fileTextByPath.get(path) ?? ""),
-						chunkCount: fileChunks.length,
+						contentHash: contentHashOf(text),
+						chunkCount: perFileChunks.get(path)?.length ?? 0,
 						headSha: state.buildSha,
 					});
 				}

@@ -36,6 +36,7 @@ import { createHash } from "node:crypto";
 import {
 	closeSync,
 	copyFileSync,
+	existsSync,
 	mkdirSync,
 	openSync,
 	readFileSync,
@@ -69,7 +70,7 @@ const RETAINED_GENERATIONS = 5;
 /** One changed file in a generation's changed set. `R` carries `oldPath`. */
 export interface ChangedFile {
 	path: string;
-	status: "A" | "M" | "D" | "R";
+	status: "A" | "M" | "D" | "R" | "T";
 	oldPath?: string;
 }
 
@@ -208,6 +209,21 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 		) {
 			return null;
 		}
+		for (const entry of parsed.generations) {
+			if (
+				typeof entry !== "object" ||
+				entry === null ||
+				typeof entry.generation !== "number" ||
+				!Number.isInteger(entry.generation) ||
+				entry.generation < 0 ||
+				typeof entry.headSha !== "string" ||
+				typeof entry.sha256 !== "string" ||
+				entry.bundleFile !== bundleFileName(entry.generation) ||
+				entry.manifestFile !== manifestFileName(entry.generation)
+			) {
+				return null;
+			}
+		}
 		return parsed;
 	} catch {
 		return null;
@@ -225,6 +241,40 @@ function gitHeadSha(repoRoot: string): string {
 	} catch {
 		return "";
 	}
+}
+
+/** Fails unless `repoRoot` is a clean git checkout exactly at `headSha`. */
+function assertCheckoutAtHead(repoRoot: string, headSha: string): void {
+	const treeHead = gitHeadSha(repoRoot);
+	if (treeHead === "")
+		throw new GenerationError(
+			`repoRoot ${repoRoot} is not a git checkout (rev-parse HEAD failed); cannot verify it is at headSha ${headSha}`,
+		);
+	if (treeHead !== headSha)
+		throw new GenerationError(
+			`repoRoot ${repoRoot} is at ${treeHead}, not headSha ${headSha}; check out the head commit before applying`,
+		);
+	let status: string;
+	try {
+		status = gitOut(repoRoot, ["status", "--porcelain"]);
+	} catch {
+		throw new GenerationError(`repoRoot ${repoRoot} is not a clean git checkout; cannot verify working tree`);
+	}
+	if (status.trim() !== "")
+		throw new GenerationError(
+			`repoRoot ${repoRoot} has a dirty working tree; commit or stash changes before applying`,
+		);
+}
+
+/** Checkpoints the WAL into the main DB file, failing when the checkpoint is busy. */
+function walCheckpointTruncate(db: Database): void {
+	const row = db
+		.query<{ busy: number; log: number; checkpointed: number }, []>(
+			"PRAGMA wal_checkpoint(TRUNCATE)",
+		)
+		.get();
+	if (row !== null && row !== undefined && row.busy !== 0)
+		throw new GenerationError("wal_checkpoint(TRUNCATE) was busy; refusing to copy a partial bundle");
 }
 
 /** Best-effort `org/name` from the repo's origin remote; "" when unavailable. */
@@ -251,19 +301,28 @@ export function deriveChangedSet(
 	baseSha: string,
 	headSha: string,
 ): ChangedFile[] {
-	const raw = gitOut(repoRoot, ["diff", "--name-status", "-M", `${baseSha}..${headSha}`]);
+	const raw = gitOut(repoRoot, ["diff", "--name-status", "-z", "-M", `${baseSha}..${headSha}`]);
 	const out: ChangedFile[] = [];
-	for (const line of raw.split("\n")) {
-		if (line.trim() === "") continue;
-		const parts = line.split("\t");
-		const token = parts[0] as string;
-		const letter = token.charAt(0);
-		if (letter === "R" && parts.length >= 3) {
-			out.push({ path: parts[2] as string, status: "R", oldPath: parts[1] as string });
-		} else if (letter === "A" || letter === "M" || letter === "D") {
-			out.push({ path: parts[1] as string, status: letter });
-		} else if (letter === "C" && parts.length >= 3) {
-			out.push({ path: parts[2] as string, status: "A" });
+	const tokens = raw.split("\0");
+	for (let i = 0; i < tokens.length; i += 1) {
+		const token = tokens[i] as string;
+		if (token === "") continue;
+		const parts = token.split("\t");
+		const statusToken = parts[0] as string;
+		const letter = statusToken.charAt(0);
+		const paths = parts.slice(1);
+		const needed = letter === "R" || letter === "C" ? 2 : 1;
+		while (paths.length < needed && i + 1 < tokens.length) {
+			i += 1;
+			paths.push(tokens[i] as string);
+		}
+		if (paths.length < needed) continue;
+		if (letter === "R") {
+			out.push({ path: paths[1] as string, status: "R", oldPath: paths[0] as string });
+		} else if (letter === "A" || letter === "M" || letter === "D" || letter === "T") {
+			out.push({ path: paths[0] as string, status: letter });
+		} else if (letter === "C") {
+			out.push({ path: paths[1] as string, status: "A" });
 		}
 	}
 	out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -490,6 +549,7 @@ export async function applyGeneration(
 				`current generation ${pointer.currentGeneration} bundle is missing or pruned`,
 			);
 		if (pointer.headSha !== opts.baseSha) throw new WrongBaseError(opts.baseSha, pointer.headSha);
+		assertCheckoutAtHead(root, opts.headSha);
 
 		const changedSet = opts.changedSet ?? deriveChangedSet(root, opts.baseSha, opts.headSha);
 		const generation = pointer.currentGeneration + 1;
@@ -504,6 +564,10 @@ export async function applyGeneration(
 		for (const suffix of ["", "-wal", "-shm", "-journal"])
 			rmSync(`${scratchPath}${suffix}`, { force: true });
 		copyFileSync(currentBundlePath, scratchPath);
+		for (const suffix of ["-wal", "-shm"]) {
+			if (existsSync(`${currentBundlePath}${suffix}`))
+				copyFileSync(`${currentBundlePath}${suffix}`, `${scratchPath}${suffix}`);
+		}
 		const db = openIndexDb(scratchPath);
 		migrateIndexDb(db);
 		const filesBefore = countRows(db, "kb_files");
@@ -540,7 +604,7 @@ export async function applyGeneration(
 					builderVersion,
 					generatedAt: now().toISOString(),
 				});
-				stampDb.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+				walCheckpointTruncate(stampDb);
 			} finally {
 				stampDb.close();
 			}
@@ -572,14 +636,6 @@ export async function applyGeneration(
 		let filesAfter = 0;
 		let chunksAfter = 0;
 		try {
-			// The working tree must be at headSha: per-file content is read from
-			// it, exactly as the full builder reads the tree it is pointed at.
-			const treeHead = gitHeadSha(root);
-			if (treeHead !== "" && treeHead !== opts.headSha)
-				throw new GenerationError(
-					`repoRoot ${root} is at ${treeHead}, not headSha ${opts.headSha}; check out the head commit before applying`,
-				);
-
 			// Indexability at head is whatever the full builder's walk accepts -
 			// the same exclusion set decides, so a changed binary/lockfile/oversize
 			// file is treated exactly as a full build treats it (not indexed).
@@ -659,7 +715,7 @@ export async function applyGeneration(
 				chunksAfter = countRows(db, "chunks");
 			});
 			applyTx();
-			db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+			walCheckpointTruncate(db);
 		} catch (error) {
 			try {
 				db.close();
@@ -672,6 +728,10 @@ export async function applyGeneration(
 		}
 		db.close();
 		renameSync(scratchPath, bundlePath);
+		for (const suffix of ["-wal", "-shm", "-journal"]) {
+			if (existsSync(`${scratchPath}${suffix}`))
+				renameSync(`${scratchPath}${suffix}`, `${bundlePath}${suffix}`);
+		}
 
 		const manifest: GenerationManifest = {
 			repo,
