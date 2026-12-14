@@ -1665,13 +1665,22 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 			// section (SCOPE, CONSTRAINTS, ...) or a registered spec-wide
 			// section (WORKFLOW, SECURITY_REVIEW, ...) that merely lacks STATES
 			// of its own; scope must not leak by registration accident.
-			if (top.name === "TRANSITIONS" || top.name === "STATES")
+			// F-11 (round-1): only a TRANSITION directly under that container
+			// qualifies - one nested under a WRAP inside root TRANSITIONS must
+			// not leak root scope, matching a WRAP at root under a surface.
+			if (
+				(top.name === "TRANSITIONS" || top.name === "STATES") &&
+				t.parent === top
+			)
 				return rootDeclaredByUri.get(uri) ?? EMPTY_DECLARED;
 			return EMPTY_DECLARED;
 		};
 		for (const t of transitions) {
 			const declared = declaredFor(t);
 			for (const endpoint of ["from", "to"] as const) {
+				// F-17 (round-1): cap emission during the scan, as for unnamed
+				// STATE above - cappedList bounds retention, this bounds formatting.
+				if (failures.length >= MAX_GRAMMAR_FAILURES) break;
 				const target = localAttrValue(t, endpoint);
 				if (!target?.trim()) {
 					failures.push(
@@ -1699,7 +1708,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 			const guards = t.children.filter(
 				(c) => c.name === "GUARD" && (c.namespaceURI ?? "") === (t.namespaceURI ?? ""),
 			).length;
-			if (guards !== 1) {
+			if (guards !== 1 && failures.length < MAX_GRAMMAR_FAILURES) {
 				failures.push(
 					failure(
 						"nesting",
@@ -2037,6 +2046,8 @@ export function canonicalSpecPath(sessionId: string): string {
 	// F-4: normalize trailing dot/space/hyphen/underscore forms other OS layers
 	// strip before testing reserved device names, and reject such trailing
 	// punctuation outright. COM0/LPT0 and the CONSOLE alias are reserved too.
+	// F-4 (round-1): the COM/LPT alternative is single-digit on purpose -
+	// Windows reserves only COM1-COM9/LPT1-LPT9, so COM10/LPT10 ids are safe.
 	const stem = sessionId
 		.replace(/[.\-_ ]+$/u, "")
 		.split(".")[0]!
@@ -2135,6 +2146,11 @@ export function toCanonicalSpecRecord(
 		}
 		if (declEnd === -1)
 			throw new Error("canonical spec record has an unterminated XML declaration");
+		// F-5 (round-1): validate the declaration before stripping it, so a
+		// version-less/malformed declaration (`<?xml?>`) fails closed here
+		// instead of being silently dropped while parseSpec standalone rejects it.
+		if (!isValidXmlDeclaration(xml.slice(2, declEnd - 2)))
+			throw new Error("canonical spec record has an invalid XML declaration");
 		withoutDecl = xml.slice(declEnd);
 	}
 	// F-1: ensureOriginal anchors at string start, so locate the root first

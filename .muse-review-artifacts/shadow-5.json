@@ -2,5 +2,9 @@
   "tombstone": true,
   "stale": true,
   "status": "superseded",
-  "detail": "Stale shadow-review artifact for a superseded head (previous contents described an old head and were removed). Must not be cited for score/signature/spend. Consumers must fail closed: missing briefHash/verdict/incumbentScore/panelScore/spend/signature here is an error (no evidence), never empty/zero evidence. Current-head evidence is regenerated per head by shadow-review tooling (see SUMMARY-UTAG.md)."
+  "briefHash": null,
+  "verdict": null,
+  "incumbentScore": null,
+  "panelScore": null,
+  "detail": "Stale shadow-review artifact for a superseded head (previous contents described an old head and were removed). Must not be cited for score/signature/spend. Consumers must fail closed: tombstone/null briefHash/verdict/incumbentScore/panelScore here is an error (no evidence), never empty/zero evidence. Current-head evidence is regenerated per head by shadow-review tooling (see SUMMARY-UTAG.md)."
 }

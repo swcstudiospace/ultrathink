@@ -1383,6 +1383,47 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 			"fsm_dangling_transition",
 		);
 	});
+	test("F-4/F-5/F-11 (round-1): COM10 allowed, invalid XML declaration rejected, root WRAP does not leak scope", () => {
+		// F-4 round-1: only single-digit COM/LPT names are Windows-reserved.
+		expect(canonicalSpecPath("COM10")).toBe("state/COM10.spec.xml");
+		expect(canonicalSpecPath("LPT10")).toBe("state/LPT10.spec.xml");
+		// F-5 round-1: a version-less/malformed declaration fails closed in the
+		// producer instead of being silently stripped; a valid one is stripped.
+		expect(() =>
+			toCanonicalSpecRecord('<?xml?><BUILD_PROMPT><SCOPE>s</SCOPE></BUILD_PROMPT>', "o", "s1"),
+		).toThrow();
+		expect(() =>
+			toCanonicalSpecRecord(
+				'<?xml version="2.0"?>' + canonical("BUILD_PROMPT", CORE),
+				"the brief",
+				"s1",
+			),
+		).toThrow();
+		const rec = toCanonicalSpecRecord(
+			'<?xml version="1.0"?>' + canonical("BUILD_PROMPT", CORE),
+			"the brief",
+			"s1",
+		);
+		expect(rec.xml.startsWith("<BUILD_PROMPT")).toBe(true);
+		// F-11 round-1: TRANSITION under WRAP inside root TRANSITIONS sees no
+		// root STATES, while the direct root-container form still does.
+		const wrapped = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<STATES><STATE name="A" /></STATES><TRANSITIONS><WRAP><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></WRAP></TRANSITIONS>',
+		);
+		expect(validateSpecGrammar(wrapped).failures.map((f) => f.code)).toContain(
+			"fsm_dangling_transition",
+		);
+		const direct = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<STATES><STATE name="A" /></STATES><TRANSITIONS><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS>',
+		);
+		expect(validateSpecGrammar(direct).failures.map((f) => f.code)).not.toContain(
+			"fsm_dangling_transition",
+		);
+	});
 	test("F-7: expanded-name duplicate/skeleton/orphan/doublet checks", () => {
 		const diffNs = canonical(
 			"BUILD_PROMPT",

@@ -65,6 +65,17 @@ describe("ensureOriginal", () => {
 		expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
 	});
 
+	test("F-8 (round-1): close pairs with most recent opener; earlier unclosed opener keeps intervening content", () => {
+		const out = ensureOriginal(
+			"<BUILD_PROMPT><ORIGINAL>unclosed <SCOPE>s</SCOPE> <ORIGINAL>second</ORIGINAL></BUILD_PROMPT>",
+			"orig",
+		);
+		expect(out).toContain("<SCOPE>s</SCOPE>");
+		expect(out).not.toContain("second");
+		expect(out.match(/<ORIGINAL>/g)?.length).toBe(1);
+		expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
+	});
+
 	test("a stray '<' before a model-written ORIGINAL does not leave it unclosed in the output", () => {
 		for (const prefix of ["a < b ", "a <3 ", "a <FOO "]) {
 			const out = ensureOriginal(

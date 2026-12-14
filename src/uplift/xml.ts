@@ -154,8 +154,11 @@ function removeOriginal(xml: string): string {
 			} else if (selfClosing) {
 				spans.push({ start: i, end: e + 1 });
 			} else {
-				spans.push({ start: unclosed.length > 0 ? unclosed[0]!.start : i, end: e + 1 });
-				unclosed.length = 0;
+				// F-8 (round-1): a close pairs with the most recent opener, so an
+				// earlier unclosed opener drops only its tag (trailing pass below)
+				// and keeps intervening content instead of swallowing it here.
+				const opener = unclosed.pop();
+				spans.push({ start: opener ? opener.start : i, end: e + 1 });
 			}
 			i = e + 1;
 		} else i++;

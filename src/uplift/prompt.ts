@@ -32,7 +32,7 @@ Shared FSM vocabulary (use these words exactly - they are also the FSM graph-sta
     <TRANSITION from="AWAITING_INPUT" to="DONE"><GUARD>checkable predicate, or the word always</GUARD></TRANSITION>
   </TRANSITIONS>
 </SURFACE_NAME>
-State names are SCREAMING_SNAKE VALUES of the name attribute - never coin a tag per state. Every TRANSITION carries exactly one GUARD (write <GUARD>always</GUARD> for an unconditional jump) and its from/to must name STATEs declared in the same STATES section.
+State names are SCREAMING_SNAKE VALUES of the name attribute - never coin a tag per state. Every TRANSITION carries exactly one GUARD (write <GUARD>always</GUARD> for an unconditional jump) and its from/to must name STATEs declared in the same top-level surface section (the surface subtree containing the TRANSITIONS; a sibling subspace of that surface counts, another surface's STATES do not).
 
 Nesting discipline: every named surface gets its own section; content about a surface may not live inside another surface's section or in a generic list. Depth target is 3-4, counted with the root as depth 1 (root -> surface section -> subsection -> sub-subsection); depth beyond 4 is forbidden - promote the content to its own surface section or write it as prose. Only core tags, spec-wide sections and surface sections sit directly under the root; everything else nests under its surface or core parent. Generic containers are forbidden: never spawn <ITEM>, <CONTENT>, <SECTION>, <SURFACE> or <SUBSECTION> - name the instance, not the category (USSR_TOOLKIT_PAGE, not PAGE).
 
