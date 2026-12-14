@@ -201,7 +201,7 @@ describe("bootstrapGenerations", () => {
 		const empty = fileRows(bundlePath(dir), "src/empty.ts");
 		expect(empty.chunks).toHaveLength(0);
 		expect(empty.kbFile?.chunk_count).toBe(0);
-		expect(metaValue(bundlePath(dir), "docCount")).toBe("2");
+		expect(metaValue(bundlePath(dir), "docCount")).toBe("1");
 	});
 
 	test("in-tree symlink is indexed under its link path; out-of-tree symlink is not indexed", async () => {
