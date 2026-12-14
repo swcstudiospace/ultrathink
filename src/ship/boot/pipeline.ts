@@ -66,7 +66,7 @@ export interface BootPipelineInput {
 	 * production to get the contained fd read. Size/schema checks apply either way.
 	 */
 	readSnapshot?: (path: string) => string;
-	/** Allowed directory containing snapshotPath; defaults to the boot fixtures directory (F-33). */
+	/** Allowed directory containing snapshotPath; REQUIRED (no default root, F-27) whenever a snapshot path is set. */
 	snapshotBaseDir?: string;
 	now?: () => number;
 }
@@ -458,14 +458,20 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			// F-18: containment re-checked at read time; F-16: snapshot is
 			// untrusted data - schema-validated, size-limited, escaped, and
 			// framed below as data, never as instructions.
-			const path = resolveSnapshotPath(subTool.snapshotPath as string, input.snapshotBaseDir);
-			// Default read re-resolves and reads via an O_NOFOLLOW fd verified
-			// as the resolved file, so a symlink swapped in after resolve is
-			// not followed. A supplied seam reader is trusted (F-26): the
-			// pipeline only guarantees the path handed to it is contained.
+			// F-25: the default read resolves exactly once, inside
+			// readContainedSnapshotFile (config already stored the
+			// resolve-config-time path; the reader's own resolution is the
+			// single authoritative one its /proc fd check binds to). The
+			// pipeline must not pre-resolve and hand that path to a second
+			// resolution - the gap between two resolutions is a check-then-
+			// act race window. Only the seam path is resolved here, to hand
+			// the trusted reader a contained path (F-26: no containment
+			// claim for what the seam itself opens).
 			const text = input.readSnapshot
-				? input.readSnapshot(path)
-				: readContainedSnapshotFile(path, input.snapshotBaseDir);
+				? input.readSnapshot(
+						resolveSnapshotPath(subTool.snapshotPath as string, input.snapshotBaseDir),
+					)
+				: readContainedSnapshotFile(subTool.snapshotPath as string, input.snapshotBaseDir);
 			if (Buffer.byteLength(text) > MAX_SNAPSHOT_BYTES)
 				throw new Error("snapshot exceeds size limit");
 			const snapshot = JSON.parse(text) as SnapshotShape;
@@ -533,11 +539,12 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 						"snapshot priorReviewOutcomes note must be a string of at most 200 chars",
 					);
 			}
-			// F-27: the snapshot is self-asserted with NO integrity/signature
-			// check, so none of its values (counts, hashes, generatedAt) are
-			// trusted metadata - omit counts/hashes from the prompt entirely
-			// rather than anchoring the reviewer on forgeable numbers.
-			const extract = `<boot_substrate_snapshot repo="${escapeXmlAttr(input.repo)}" generatedAt="${escapeXmlAttr(String(snapshot.generatedAt))}" ageSeconds="${ageSeconds}" integrity="unverified-unsigned">\nSnapshot content, counts, hashes and priorReviewOutcomes are omitted from this prompt by design: this snapshot is unverified, self-asserted data with no integrity check, so its values must not anchor this review.\n</boot_substrate_snapshot>`;
+			// F-27/F-26: the snapshot is self-asserted with NO integrity/signature
+			// check, so none of its values (counts, hashes, generatedAt,
+			// ageSeconds) are trusted metadata - omit every snapshot-derived
+			// value from the prompt entirely (age/generatedAt are still
+			// validated above and recorded in the manifest, never prompted).
+			const extract = `<boot_substrate_snapshot repo="${escapeXmlAttr(input.repo)}" integrity="unverified-unsigned">\nSnapshot content, counts, hashes and priorReviewOutcomes are omitted from this prompt by design: this snapshot is unverified, self-asserted data with no integrity check, so its values must not anchor this review.\n</boot_substrate_snapshot>`;
 			pushSection("substrate", extract);
 			substrate = { mode: "snapshot", snapshotAgeSeconds: ageSeconds };
 			stages.push({

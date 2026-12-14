@@ -11,7 +11,14 @@ import {
 	readContainedSnapshotFile,
 	resolveBootConfig,
 } from "./config.ts";
-import { attachBootManifest, runBootPipeline } from "./pipeline.ts";
+import { attachBootManifest, runBootPipeline as runBootPipelineRaw } from "./pipeline.ts";
+
+// F-27: no default snapshot base in production code; tests supply the
+// fixtures dir explicitly (an input-provided base still wins).
+const runBootPipeline = (
+	input: Parameters<typeof runBootPipelineRaw>[0],
+): ReturnType<typeof runBootPipelineRaw> =>
+	runBootPipelineRaw({ snapshotBaseDir: FIXTURES, ...input });
 import { SWARM_VARIANTS } from "./variants.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures");
@@ -40,7 +47,10 @@ const kbPackMissing = async () => ({
 
 describe("boot config resolver (fail-closed, zero defaults)", () => {
 	test("accepts the fixture config", () => {
-		expect(parseBootConfig(JSON.stringify(fixtureConfig())).configVersion).toBe("1.0.0");
+		expect(
+			parseBootConfig(JSON.stringify(fixtureConfig()), { snapshotBaseDir: FIXTURES })
+				.configVersion,
+		).toBe("1.0.0");
 	});
 	test("missing key aborts naming the key", () => {
 		const cfg = fixtureConfig();
@@ -106,7 +116,7 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 	});
 	test("resolved config is cloned from raw input", () => {
 		const cfg = fixtureConfig();
-		const resolved = resolveBootConfig(cfg);
+		const resolved = resolveBootConfig(cfg, { snapshotBaseDir: FIXTURES });
 		(cfg.tools as Record<string, Record<string, unknown>>).kb!.enabled = false;
 		(cfg.legs as Record<string, Record<string, unknown>>).muse!.spawnChannel = "mutated";
 		expect(resolved.tools.kb.enabled).toBe(true);
@@ -396,6 +406,10 @@ describe("offline assembly proof: all three legs", () => {
 		expect(framed.prompt).not.toContain("<snapshot_data>");
 		expect(framed.prompt).not.toContain('decisionsCount="1"');
 		expect(framed.prompt).not.toContain("decisionsSha256=");
+		// F-26: snapshot-derived timestamps must not anchor the prompt either.
+		expect(framed.prompt).not.toContain("generatedAt=");
+		expect(framed.prompt).not.toContain("ageSeconds=");
+		expect(framed.prompt).not.toContain("2026-12-11T00:00:00.000Z");
 		expect(framed.prompt).toContain('integrity="unverified-unsigned"');
 		expect(framed.prompt).toContain("Snapshot content, counts, hashes and priorReviewOutcomes are omitted");
 		// F-6: self-asserted prior scores never reach the prompt.
@@ -527,11 +541,15 @@ describe("offline assembly proof: all three legs", () => {
 			kbPack: kbPackOk as never,
 			spawn: async () => "ok",
 		};
-		// F-33: omitting snapshotBaseDir confines to fixtures, not cwd/checkout.
+		// F-27/F-33: omitting snapshotBaseDir fails closed - there is no
+		// default root (fixtures is a test dir, not a trust boundary), so an
+		// omitting caller cannot read any .json under fixtures by default.
 		const outsideFixtures = fixtureConfig();
 		(outsideFixtures.tools as Record<string, Record<string, unknown>>).substrate!.snapshotPath =
 			join(FIXTURES, "..", "boot-config.json");
 		expect(() => resolveBootConfig(outsideFixtures)).toThrow(/snapshotPath/);
+		expect(() => resolveBootConfig(outsideFixtures)).toThrow(/snapshotBaseDir/);
+		expect(() => resolveBootConfig(fixtureConfig())).toThrow(/snapshotBaseDir/);
 		expect(() =>
 			resolveBootConfig(outsideFixtures, { snapshotBaseDir: join(FIXTURES, "..") }),
 		).not.toThrow();

@@ -16,10 +16,8 @@ import {
 	openSync,
 	readSync,
 	realpathSync,
-	statSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 
 export type BootLeg = "muse" | "qwen" | "openrouter";
 type BootTool = "uplift" | "swarm" | "kb" | "substrate" | "core";
@@ -40,16 +38,13 @@ export const TOOL_TRANSPORTS: Record<BootTool, BootTransport[]> = {
 };
 export interface ResolveBootConfigOptions {
 	/**
-	 * Containment root for tools.substrate.snapshotPath (F-33). When omitted,
-	 * defaults to this module's fixtures snapshot directory - never
-	 * process.cwd() - so an omitting caller cannot point snapshotPath at any
-	 * in-checkout JSON. Pass an explicit base for any other snapshot location.
+	 * Containment root for tools.substrate.snapshotPath (F-27/F-33). REQUIRED
+	 * whenever snapshotPath is a non-empty string: there is no default root,
+	 * because the fixtures directory is a test directory inside the checkout,
+	 * not a production trust boundary. Omitting it fails closed.
 	 */
 	snapshotBaseDir?: string;
 }
-
-/** Default snapshot containment root: the boot fixtures directory (F-33). */
-const DEFAULT_SNAPSHOT_BASE_DIR = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 
 /** Maximum snapshot size in bytes; enforced from the opened fd's stat before any read. */
 export const MAX_SNAPSHOT_BYTES = 65_536;
@@ -92,7 +87,14 @@ function realpathOrResolve(p: string): string {
  * Returns the resolved absolute path. Throws BootConfigError naming snapshotPath.
  */
 export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): string {
-	const base = realpathOrResolve(resolve(baseDir ?? DEFAULT_SNAPSHOT_BASE_DIR));
+	// F-27: no default containment root - an omitting caller must fail closed
+	// rather than silently read any .json under the in-checkout fixtures dir.
+	if (!baseDir)
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"explicit snapshotBaseDir is required (no default containment root; fail-closed)",
+		);
+	const base = realpathOrResolve(resolve(baseDir));
 	const resolved = realpathOrResolve(resolve(base, snapshotPath));
 	const rel = relative(base, resolved);
 	if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
@@ -118,18 +120,26 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
 
 /**
  * Reads a snapshot file with containment re-checked on the opened file:
- * re-resolves immediately before open, opens with O_NOFOLLOW (a swapped-in
- * final symlink fails closed), verifies the opened fd is the resolved file
- * (its /proc/self/fd real path must equal the resolved path where /proc
- * exists; on hosts without /proc - macOS, Windows - the fd's dev/ino is
- * compared against the resolved path instead, F-22), enforces
- * MAX_SNAPSHOT_BYTES from the fd's stat before reading any bytes, and reads
- * at most MAX_SNAPSHOT_BYTES+1 bytes from the fd so a file grown between
- * the stat and the read is rejected without unbounded allocation. Reading
- * via the fd means a later swap cannot redirect the bytes actually read.
+ * resolves (inside the explicit baseDir, F-27) immediately before open,
+ * opens with O_NOFOLLOW (a swapped-in final symlink fails closed), verifies
+ * the opened fd is the resolved file itself (its /proc/self/fd real path
+ * must equal the resolved path). On hosts without /proc (macOS, Windows)
+ * this FAILS CLOSED (F-24): a dev/ino comparison against a fresh
+ * statSync(resolved) follows any intermediate symlink swapped in after
+ * resolution, so both stats would describe the swapped outside file and
+ * containment would falsely pass. Enforces MAX_SNAPSHOT_BYTES from the
+ * fd's stat before reading any bytes, and reads at most
+ * MAX_SNAPSHOT_BYTES+1 bytes from the fd so a file grown between the stat
+ * and the read is rejected without unbounded allocation. Reading via the
+ * fd means a later swap cannot redirect the bytes actually read.
  */
 export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string): string {
-	const base = realpathOrResolve(resolve(baseDir ?? DEFAULT_SNAPSHOT_BASE_DIR));
+	if (!baseDir)
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"explicit snapshotBaseDir is required (no default containment root; fail-closed)",
+		);
+	const base = realpathOrResolve(resolve(baseDir));
 	const resolved = resolveSnapshotPath(snapshotPath, baseDir);
 	let fd: number;
 	try {
@@ -154,18 +164,24 @@ export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string
 				"tools.substrate.snapshotPath",
 				`exceeds the ${MAX_SNAPSHOT_BYTES}-byte snapshot size limit`,
 			);
-		// F-22/F-26: the opened fd must be the resolved file itself, not
+		// F-22/F-26/F-24: the opened fd must be the resolved file itself, not
 		// merely some file inside the base - an intermediate directory
-		// swapped in after resolve to a different in-base file is rejected.
-		// Where /proc is unavailable (macOS, Windows), fall back to a
-		// dev/ino identity check against the resolved path.
+		// swapped in after resolve to a different in-base (or outside) file
+		// is rejected. Without /proc there is no path-based identity for the
+		// fd, and a dev/ino check against a fresh statSync(resolved) follows
+		// the very swap it is meant to detect, so fail closed instead.
 		let openedReal: string | null = null;
 		try {
 			openedReal = realpathSync(`/proc/self/fd/${fd}`);
 		} catch {
 			openedReal = null;
 		}
-		if (openedReal !== null) {
+		if (openedReal === null)
+			throw new BootConfigError(
+				"tools.substrate.snapshotPath",
+				"must resolve inside the allowed snapshot directory (opened file could not be verified: /proc unavailable; fail-closed)",
+			);
+		{
 			const rel = relative(base, openedReal);
 			if (
 				openedReal !== resolved ||
@@ -174,21 +190,6 @@ export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string
 				rel.startsWith(`..${sep}`) ||
 				isAbsolute(rel)
 			)
-				throw new BootConfigError(
-					"tools.substrate.snapshotPath",
-					"must resolve inside the allowed snapshot directory",
-				);
-		} else {
-			let pathStat: ReturnType<typeof statSync>;
-			try {
-				pathStat = statSync(resolved);
-			} catch {
-				throw new BootConfigError(
-					"tools.substrate.snapshotPath",
-					"must resolve inside the allowed snapshot directory (opened file could not be verified; fail-closed)",
-				);
-			}
-			if (pathStat.dev !== stat.dev || pathStat.ino !== stat.ino)
 				throw new BootConfigError(
 					"tools.substrate.snapshotPath",
 					"must resolve inside the allowed snapshot directory",
@@ -278,8 +279,9 @@ function sanitizeErrorKey(k: string): string {
 }
 function exactKeys(obj: Record<string, unknown>, expected: string[], at: string): void {
 	for (const k of Object.keys(obj)) {
-		if (!expected.includes(k))
-			throw new BootConfigError(`${at}.${sanitizeErrorKey(k)}`, "unknown key");
+		// F-23: pass the raw key; BootConfigError sanitizes exactly once
+		// (pre-sanitizing here double-escapes '&' to '&amp;').
+		if (!expected.includes(k)) throw new BootConfigError(`${at}.${k}`, "unknown key");
 	}
 	for (const k of expected) {
 		if (!(k in obj))
