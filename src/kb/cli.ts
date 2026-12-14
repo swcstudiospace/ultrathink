@@ -655,6 +655,16 @@ export async function runKbCli(argv: string[], deps: KbCliDeps): Promise<number>
 		return runSync(deps, args, dir);
 	}
 	if (args.command === "sync" && args.all === true) return runSyncAll(deps, args, dir);
+	if (args.command === "sync" && readRegistryState(dir) !== null) {
+		// Never single-repo sync over a multi-repo registry root: it would
+		// overwrite the registry and delete every subdir doc as "removed".
+		const stderr = deps.stderr ?? deps.stdout;
+		stderr(
+			`ultrathink-kb: refusing single-repo sync over multi-repo KB in ${dir}; ` +
+				`run bin/ultrathink-kb sync --all --manifest kb/repos.json to refresh it\n`,
+		);
+		return 1;
+	}
 	return runSync(deps, args, dir);
 }
 

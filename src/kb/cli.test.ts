@@ -362,6 +362,23 @@ describe("runKbCli reconcile", () => {
 		expect(existsSync(join(dir, "acme--widgets"))).toBe(false);
 	});
 
+	test("single-repo sync over a multi-repo registry refuses and fetches nothing", async () => {
+		const { fetch: fetchFn, calls } = fakeFetch();
+		const { deps, errors, dir } = harness({ fetch: fetchFn });
+		mkdirSync(dir, { recursive: true });
+		const registry = {
+			docCount: 1,
+			repos: [{ repo: "acme/widgets", branch: "main", headSha: "oldsha", docCount: 1 }],
+		};
+		writeFileSync(join(dir, "kb-state.json"), JSON.stringify(registry));
+		writeFileSync(join(dir, "overview.md"), "# Overview\n");
+		expect(await runKbCli(["sync", "--repo", "acme/widgets"], deps)).toBe(1);
+		expect(errors()).toContain("refusing single-repo sync over multi-repo KB");
+		expect(calls).toEqual([]);
+		expect(JSON.parse(readFileSync(join(dir, "kb-state.json"), "utf8"))).toEqual(registry);
+		expect(readFileSync(join(dir, "overview.md"), "utf8")).toBe("# Overview\n");
+	});
+
 	test("a stale multi-repo registry with --manifest runs sync --all instead of a single-repo sync", async () => {
 		const { deps, output, dir } = harness();
 		mkdirSync(dir, { recursive: true });

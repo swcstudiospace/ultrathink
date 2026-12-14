@@ -1,0 +1,308 @@
+{
+  "briefHash": "27d2b3b13bd47ae214de44afb8acc89d333249a40ce00b9997a21450526e36c3",
+  "verdict": {
+    "briefHash": "27d2b3b13bd47ae214de44afb8acc89d333249a40ce00b9997a21450526e36c3",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 510,
+    "headSha": "5980c1907715a9d569bdead4b5786ebac814ab5f",
+    "round": 1,
+    "score": {
+      "score": 4,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 2,
+      "openNits": 0,
+      "minorDeduction": 1,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 510,
+        "headSha": "5980c1907715a9d569bdead4b5786ebac814ab5f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/kb/cli.ts"
+        },
+        "title": "Daemon presync auto-discovers kb/repos.json from cwd and syncs it into the shared KB, so an untrusted checkout can poison knowledge shared across all checkouts. Two new behaviors combine: daemon start",
+        "body": "Daemon presync auto-discovers kb/repos.json from cwd and syncs it into the shared KB, so an untrusted checkout can poison knowledge shared across all checkouts. Two new behaviors combine: daemon start loads a default manifest from cwd without explicit trust, and sync resolves to the shared KB when the cwd-local KB does not exist.\n\nChain: 1. Attacker ships a repo containing kb/repos.json listing attacker-controlled org/name repos. 2. Victim runs bin/ultrathink-kb daemon start inside that checkout. 3. daemonPresync sees that the default kb/repos.json exists and syncs every listed repo. 4. resolveKbDir picks the shared cross-checkout KB (~/.config/ultrathink/kb) because the cwd-local KB does not yet exist. 5. Attacker markdown is written as trusted KB content and is then read from other checkouts.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: shared-KB fallback in resolveKbDir/resolveKnowledgeDir makes the poisoned directory the default for every checkout, not just the attacker checkout\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 510,
+        "headSha": "5980c1907715a9d569bdead4b5786ebac814ab5f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/kb/lifecycle.ts"
+        },
+        "title": "syncAllKb never cleans up per-repo subdirectories for repos removed from the manifest or failed in the latest cycle, so stale docs survive as orphaned knowledge even though the merged index and regist",
+        "body": "syncAllKb never cleans up per-repo subdirectories for repos removed from the manifest or failed in the latest cycle, so stale docs survive as orphaned knowledge even though the merged index and registry omit the repo.\n\nChain: 1. A repo is synced once into <kb>/<org>--<name>/. 2. The repo is later removed from kb/repos.json or its sync fails. 3. syncAllKb writes the root index and kb-state.json only for current successes and deletes nothing for the omitted repo. 4. The orphaned markdown remains on disk and local-knowledge routing scans all KB markdown files rather than only indexed/registry-listed docs. 5. A removed or failed repo retains influence over future lookups instead of being deprovisioned.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: local knowledge selection scans on-disk markdown files, so docs absent from the merged index remain reachable\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "3 parts across 13 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 5 confidence 0.85"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "2 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (13 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "2 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797219047509,
+    "signature": "92ee7926067366ac8da610d557687cd5f13fb4d42a75244b3e39f8f6cd22472d"
+  },
+  "panelScore": {
+    "score": 4,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 3,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 2,
+    "openMinors": 0,
+    "openNits": 0,
+    "minorDeduction": 0,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (13 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "0 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/kb/cli.ts|security|Daemon presync auto-discovers kb/repos.json from cwd and syncs it into the shared KB, so an untrusted checkout can poiso",
+      "src/kb/lifecycle.ts|security|syncAllKb never cleans up per-repo subdirectories for repos removed from the manifest or failed in the latest cycle, so "
+    ],
+    "incumbentOnly": [
+      "src/kb/cli.ts|correctness|runKbCli sync without --all has no registry guard, unlike reconcile which refuses to single-repo sync over a multi-repo ",
+      "src/kb/lifecycle.ts|correctness|syncAllKb unconditionally writes the merged root index and registry from successes only. When every repo fails it overwr"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-510-5980c1907715",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

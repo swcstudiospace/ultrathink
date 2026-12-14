@@ -822,10 +822,18 @@ export interface SyncAllKbResult {
  * root index.md (paths prefixed with the subdir) and a multi-repo root
  * kb-state.json (no top-level repo/headSha: the reader treats absence as
  * multi-repo). A failed repo is recorded and never aborts the rest.
+ *
+ * Last-known-good at the root too: a requested repo that fails keeps its
+ * prior registry entry and merged-index section (its subdir docs stay on
+ * disk), and when every repo fails the root files are left byte-untouched
+ * rather than overwritten with an empty registry.
  */
 export async function syncAllKb(deps: SyncAllKbDeps) {
 	const baseDir = resolve(deps.dir);
 	const { repos, branch: defaultBranch, ...rest } = deps;
+	const priorByRepo = new Map(
+		(readRegistryState(baseDir)?.repos ?? []).map((entry) => [entry.repo, entry]),
+	);
 	const synced: SyncAllKbResult["synced"] = [];
 	const failed: SyncAllKbResult["failed"] = [];
 	const successes: {
@@ -866,10 +874,46 @@ export async function syncAllKb(deps: SyncAllKbDeps) {
 			});
 		}
 	}
+	if (successes.length === 0) {
+		// Every repo failed (or none was requested): leave the last-known-good
+		// root index and registry byte-untouched instead of writing an empty one.
+		return { dir: baseDir, synced, failed, docCount: readRegistryState(baseDir)?.docCount ?? 0 };
+	}
+	// Retained entries, in manifest order: fresh successes, plus prior entries
+	// for failed repos whose docs remain on disk in their subdirs.
+	const successByRepo = new Map(successes.map((success) => [success.repo, success]));
+	const retained: typeof successes = [];
+	for (const entry of repos) {
+		const success = successByRepo.get(entry.repo);
+		if (success !== undefined) {
+			retained.push(success);
+			continue;
+		}
+		const priorEntry = priorByRepo.get(entry.repo);
+		if (priorEntry === undefined) continue;
+		let subdir: string;
+		try {
+			subdir = kbRepoSubdir(entry.repo);
+		} catch {
+			continue;
+		}
+		retained.push({
+			repo: entry.repo,
+			subdir,
+			branch: priorEntry.branch,
+			headSha: priorEntry.headSha,
+			docCount: priorEntry.docCount,
+		});
+	}
 	const indexLines = ["# Knowledge Base", ""];
-	for (const success of successes) {
+	for (const success of retained) {
 		indexLines.push(`## ${success.repo} (${success.docCount} docs)`, "");
-		const subIndex = readFileSync(join(baseDir, success.subdir, KB_INDEX_FILE), "utf8");
+		let subIndex = "";
+		try {
+			subIndex = readFileSync(join(baseDir, success.subdir, KB_INDEX_FILE), "utf8");
+		} catch {
+			// Retained subdir index unreadable: keep the section header alone.
+		}
 		for (const line of subIndex.split("\n")) {
 			if (line.startsWith("# Knowledge Base -") || line.trim() === "") continue;
 			const match = /^- (.*) -> \[`([^`]+)`]\(([^)]+)\)$/.exec(line.trim());
@@ -882,12 +926,12 @@ export async function syncAllKb(deps: SyncAllKbDeps) {
 		}
 		indexLines.push("");
 	}
-	const docCount = successes.reduce((total, success) => total + success.docCount, 0);
+	const docCount = retained.reduce((total, success) => total + success.docCount, 0);
 	const mergedIndex = `${indexLines.join("\n").trimEnd()}\n`;
 	const registryState = `${JSON.stringify(
 		{
 			docCount,
-			repos: successes.map((success) => ({
+			repos: retained.map((success) => ({
 				repo: success.repo,
 				branch: success.branch,
 				headSha: success.headSha,
