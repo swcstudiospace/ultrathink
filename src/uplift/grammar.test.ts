@@ -556,10 +556,7 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 				CORE +
 					`<SURF><b:STATES><b:STATE ${stateAttrs} /></b:STATES>` +
 					`<b:TRANSITIONS><b:TRANSITION b:from="${from}" b:to="${from}"><b:GUARD>always</b:GUARD></b:TRANSITION></b:TRANSITIONS></SURF>`,
-			).replace(
-				"<BUILD_PROMPT ",
-				'<BUILD_PROMPT xmlns:a="urn:a" xmlns:b="urn:b" ',
-			);
+			).replace("<BUILD_PROMPT ", '<BUILD_PROMPT xmlns:a="urn:a" xmlns:b="urn:b" ');
 		// b:name (element-namespace candidate) is the declared name in both cases.
 		expect(
 			validateSpecGrammar(fsm('a:name="X" b:name="A"', "A")).failures.map((f) => f.code),
@@ -575,7 +572,7 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 		const tricky = CORE.replace(
 			"<SCOPE>s</SCOPE>",
 			'<SCOPE data-x="a>b"><!-- <ORIGINAL>fake</ORIGINAL> --><![CDATA[<x:ORIGINAL>fake2</x:ORIGINAL>]]>s</SCOPE>',
-		).replace("<CONTEXT>c</CONTEXT>", '<CONTEXT>c</CONTEXT><x:ORIGINAL>paraphrase</x:ORIGINAL>');
+		).replace("<CONTEXT>c</CONTEXT>", "<CONTEXT>c</CONTEXT><x:ORIGINAL>paraphrase</x:ORIGINAL>");
 		const rec = toCanonicalSpecRecord(
 			`<BUILD_PROMPT xmlns="urn:spec" xmlns:x="urn:other">${tricky}</BUILD_PROMPT>`,
 			"verbatim",
