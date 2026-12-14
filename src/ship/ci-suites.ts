@@ -899,7 +899,15 @@ export async function createCiSuitesSession(
 				// cwd -- abort it and await its settlement before this round
 				// (and any next round in the same cwd) proceeds. A late
 				// artefact is discarded; the timeout verdict below stands.
-				if (timedOut) await loopPromise.catch(() => undefined);
+				// F-49: bounded second deadline -- never await a seam that
+				// ignores AbortSignal indefinitely; abandon after a grace.
+				if (timedOut) {
+					let graceTimer: ReturnType<typeof setTimeout> | undefined;
+					await Promise.race([
+						loopPromise.catch(() => undefined),
+						new Promise<void>((r) => { graceTimer = setTimeout(r, Math.min(1_000, Math.max(1, options.timeoutMs))); }),
+					]).finally(() => { if (graceTimer !== undefined) clearTimeout(graceTimer); });
+				}
 				if (loopArtefact) {
 					writeArtifact(`trex-loop-${input.round}.json`, redactArtefact(loopArtefact, secrets));
 					trex = { ...trexBeforeLoop, loopOutcome: loopArtefact.outcome };

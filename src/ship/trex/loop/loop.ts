@@ -428,6 +428,21 @@ function isTransientRestore(beforeFp: string | undefined, afterFp: string | unde
 	const hb = fpHashPart(beforeFp);
 	return hb !== undefined && hb === fpHashPart(afterFp);
 }
+/** F-46: dirs whose meta changed but subtree fingerprints identical = create-then-delete. */
+function transientDirTamperPaths(before: TreeSnapshot, after: TreeSnapshot): Set<string> {
+	const out = new Set<string>();
+	const changed = new Set(changedSince(before, after));
+	for (const p of changed) {
+		const b = before.fingerprints.get(p); const a = after.fingerprints.get(p);
+		if (!b?.startsWith("d:") || !a?.startsWith("d:")) continue;
+		const modeB = b.split(":")[1]; const modeA = a.split(":")[1];
+		if (modeB !== modeA) continue; // pure chmod: visible change, not transient-hide
+		let descendantDiff = false;
+		for (const q of changed) if (q.startsWith(`${p}/`)) { descendantDiff = true; break; }
+		if (!descendantDiff) out.add(p);
+	}
+	return out;
+}
 
 interface TreeSnapshot {
 	fingerprints: Map<string, string>;
@@ -719,6 +734,16 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 				// F-30: restore captured through-link target bytes (only
 				// through the recreated link, whose text matches baseline).
 				const targetBytes = before.contents.get(path);
+				// F-47: dir-link targets have no single-file bytes; report
+				// unrestored unless child paths (restored through link) handle it.
+				if (targetBytes === undefined) {
+					const mm = /:t:(\d+):/.exec(fp);
+					const tmode = mm ? Number(mm[1]) : 0;
+					const isDirTarget = (tmode & 61440) === 16384;
+					const hasChild = [...before.fingerprints.keys()].some((k) => k.startsWith(`${path}/`));
+					const childInPaths = paths.some((p) => p.startsWith(`${path}/`));
+					if (isDirTarget && hasChild && !childInPaths) unrestored.push(path);
+				}
 				if (targetBytes !== undefined) {
 					try {
 						const wfd = openSync(abs, fsConstants.O_WRONLY | fsConstants.O_TRUNC);
@@ -742,7 +767,13 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 					unrestored.push(path);
 					continue;
 				}
-				ensureRealParents(abs);
+				// F-47: through a baseline dir-link, write through the link
+				// instead of replacing it with a real directory.
+				const throughLink = ancestorsOf(abs).some((a) => {
+					const rel = a.slice(rootTrim.length + 1);
+					return before.fingerprints.get(rel)?.startsWith("link:");
+				});
+				if (!throughLink) ensureRealParents(abs);
 				removePathNoFollow(abs);
 				if (content !== undefined) writeFileNoFollow(abs, content);
 				else copyFileNoFollow(spill as string, abs);
@@ -786,7 +817,7 @@ function snapshotTree(
 	const shouldAbortCheck = (): void => {
 		if (opts.signal?.aborted || Date.now() > deadline) throw new SnapshotAborted();
 	};
-	const walk = (rel: string, depth = 0): void => {
+	const walk = (rel: string, depth = 0, symlinkAncestors: readonly string[] = []): void => {
 		if (truncated) return;
 		if (
 			depth > SNAPSHOT_MAX_DEPTH ||
@@ -824,8 +855,9 @@ function snapshotTree(
 			try {
 				const stat = lstatSync(abs);
 				if (stat.isDirectory()) {
-					fingerprints.set(path, `d:${stat.mode}`);
-					walk(path, depth + 1);
+					// F-46: include meta so create-then-delete under dir diffs.
+					fingerprints.set(path, `d:${stat.mode}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`);
+					walk(path, depth + 1, symlinkAncestors);
 				} else if (stat.isSymbolicLink()) {
 					let target = "unreadable";
 					try {
@@ -881,6 +913,15 @@ function snapshotTree(
 						suffix = ":t:unreadable";
 					}
 					fingerprints.set(path, `link:${target}${suffix}`);
+					// F-47: walk symlinked dirs (cycle-guarded) so in-place
+					// edits through the link fingerprint as <link>/<name>.
+					try {
+						const tStat2 = statSync(abs);
+						if (tStat2.isDirectory()) {
+							const real = realpathSync(abs);
+							if (!symlinkAncestors.includes(real)) walk(path, depth + 1, [...symlinkAncestors, real]);
+						}
+					} catch { /* unreadable/broken link */ }
 				} else if (stat.isFile()) {
 					totalBytes += stat.size;
 					if (totalBytes > SNAPSHOT_MAX_TOTAL_BYTES) {
@@ -1074,6 +1115,8 @@ function classify(
 	result: SandboxedRunResult,
 	check: TrexRepoCheck,
 	input: TrexLoopInput,
+	baseline?: TreeSnapshot,
+	after?: TreeSnapshot,
 ): CheckClassification {
 	const output = outputOf(result);
 	// F-33: keep full output (bounded by the runner's per-stream cap) so
@@ -1104,7 +1147,17 @@ function classify(
 		((cwd: string, paths: readonly string[]) =>
 			paths.filter((path) => existsSync(join(cwd, path))));
 	const found = new Set(checker(input.cwd, check.requiredArtifacts));
-	const missing = check.requiredArtifacts.filter((artifact) => !found.has(artifact));
+	// F-45: an artifact absent in baseline that is only an empty file in
+	// after (runner placeholder or empty touch) does not count as produced.
+	const EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+	const missing = check.requiredArtifacts.filter((artifact) => {
+		if (!found.has(artifact)) return true;
+		if (!input.artifactChecker && baseline && after && !baseline.fingerprints.has(artifact.replace(/\/+$/, ""))) {
+			const fp = after.fingerprints.get(artifact.replace(/\/+$/, ""));
+			if (fp?.endsWith(`:${EMPTY_SHA}`)) return true;
+		}
+		return false;
+	});
 	if (
 		result.exitCode === 0 &&
 		!result.signal &&
@@ -1393,13 +1446,18 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			/* best-effort */
 		}
 		if (error instanceof SandboxRefusal) {
-			transition("NOT_RUNNABLE", detail);
-			return finish("NOT_RUNNABLE", []);
+			// F-48: a refusal (e.g. shadow-discovery flood) must not fail
+			// open unscored in gate mode; score it as an unresolved error.
+			const refusalError = syntheticError(`error: runtime check refused by sandbox: ${detail}`, check.command);
+			errorsById.set(refusalError.id, refusalError);
+			transition("UNRESOLVED", `sandbox refused initial run: ${detail}; scored as unresolved, not NOT_RUNNABLE`);
+			return finish("UNRESOLVED", [refusalError]);
 		}
 		transition("NOT_RUNNABLE", `runner failed: ${detail}`);
 		return finish("NOT_RUNNABLE", []);
 	}
-	const classified = classify(result, check, input);
+	const afterInitialEarly = snap();
+	const classified = classify(result, check, input, beforeInitial, afterInitialEarly);
 	rounds.push({
 		round: 0,
 		phase: "initial",
@@ -1419,10 +1477,12 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	// F-31: a truncated snapshot is fail-closed -- every visible change is
 	// treated as a tamper write and restored, never trusted as clean.
 	const initialTruncated = beforeInitial.truncated || afterInitial.truncated;
+	const transientDirsInitial = transientDirTamperPaths(beforeInitial, afterInitial);
 	const initialWrites = initialTruncated
 		? initialChanged
 		: initialChanged.filter(
 				(path) =>
+					transientDirsInitial.has(path) ||
 					!isAllowedRunWrite(path, check.requiredArtifacts, beforeInitial) ||
 					// F-47: transient overwrite-and-restore under a writable
 					// artifact (hash equal, ctime advanced) is a tamper write.
@@ -1679,7 +1739,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		const reportedSymlink = fixerResult.changedFiles?.find((p) =>
 			touchesSymlinkPath(preFixerSnapshot, afterFixerSnapshot, p),
 		);
-		const forbiddenEdit = actualForbidden ?? reportedSymlink ?? reportedForbidden;
+		const transientFixer = transientDirTamperPaths(preFixerSnapshot, afterFixerSnapshot);
+		const forbiddenEdit = actualForbidden ?? reportedSymlink ?? reportedForbidden ?? [...transientFixer][0];
 		const fixerTruncated = preFixerSnapshot.truncated || afterFixerSnapshot.truncated;
 		if (forbiddenEdit !== undefined || fixerTruncated) {
 			const unrestoredFixer = restorePaths(
@@ -1753,7 +1814,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			);
 			return finish("UNRESOLVED", current.errors);
 		}
-		const recheck = classify(recheckResult, check, input);
+		const afterRecheckEarly = snap();
+		const recheck = classify(recheckResult, check, input, afterFixerSnapshot, afterRecheckEarly);
 		rounds.push({
 			round: roundsConsumed,
 			phase: "recheck",
@@ -1770,10 +1832,12 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		const afterRecheckSnapshot = snap();
 		const recheckChanged = changedSince(afterFixerSnapshot, afterRecheckSnapshot);
 		const recheckTruncated = afterFixerSnapshot.truncated || afterRecheckSnapshot.truncated;
+		const transientDirsRecheck = transientDirTamperPaths(afterFixerSnapshot, afterRecheckSnapshot);
 		const recheckWrites = recheckTruncated
 			? recheckChanged
 			: recheckChanged.filter(
 					(path) =>
+						transientDirsRecheck.has(path) ||
 						!isAllowedRunWrite(path, check.requiredArtifacts, afterFixerSnapshot) ||
 						isTransientRestore(
 							afterFixerSnapshot.fingerprints.get(path),

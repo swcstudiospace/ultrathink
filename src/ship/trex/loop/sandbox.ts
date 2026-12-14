@@ -709,6 +709,20 @@ export function createSandboxRunner(
 		// an empty file for dotted basenames, a dir otherwise) so exactly
 		// that path can be bound writable -- never an ancestor subtree.
 		// Refused when any existing component is a symlink.
+		// F-45: track runner-created placeholders; untouched ones are
+		// removed before settle so classify() cannot count them as produced.
+		const precreated: { abs: string; kind: "file" | "directory"; ino: number; mtimeMs: number; ctimeMs: number }[] = [];
+		const cleanupPrecreated = (): void => {
+			for (const p of [...precreated].reverse()) {
+				try {
+					const st = lstatSync(p.abs);
+					if (st.ino !== p.ino || st.mtimeMs !== p.mtimeMs || st.ctimeMs !== p.ctimeMs) continue;
+					if (p.kind === "file") {
+						if (st.size === 0) rmSync(p.abs, { force: true });
+					} else if (st.isDirectory() && readdirSync(p.abs).length === 0) rmSync(p.abs, { force: true });
+				} catch { /* already gone */ }
+			}
+		};
 		for (const rawSpec of options.writablePaths ?? []) {
 			const spec = normalizeWritablePath(rawSpec);
 			const rel = spec.path;
@@ -738,6 +752,10 @@ export function createSandboxRunner(
 					const kind = spec.kind ?? guessedWritableKind(rel);
 					if (kind === "file") writeFileSync(dest, "");
 					else mkdirSync(dest, { recursive: true });
+					try {
+						const st = lstatSync(dest);
+						precreated.push({ abs: dest, kind, ino: st.ino, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs });
+					} catch { /* best-effort */ }
 				}
 			} catch {
 				/* no bind emitted for an uncreatable artifact */
@@ -771,6 +789,7 @@ export function createSandboxRunner(
 				);
 			} catch (error) {
 				removeScratch();
+				cleanupPrecreated();
 				const code = (error as NodeJS.ErrnoException).code;
 				if (code === "E2BIG") {
 					// PR-tree-forced argv overflow is scored, never a trusted env gap.
@@ -855,6 +874,7 @@ export function createSandboxRunner(
 					}
 				}
 				removeScratch();
+				cleanupPrecreated();
 				if (grace !== undefined) clearTimeout(grace);
 				clearTimeout(timer);
 				clearInterval(poll);
