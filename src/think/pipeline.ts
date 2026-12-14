@@ -153,7 +153,11 @@ class SelectorFailedError extends FillRejectedError {
 	readonly failedBranches: FailedBranch[];
 	/** F-27: the underlying selection failure (provider or malformed), so retries classify by it and retry only the selection. */
 	readonly providerCause?: unknown;
-	constructor(branches: BranchFill[], failedBranches: FailedBranch[] = [], providerCause?: unknown) {
+	constructor(
+		branches: BranchFill[],
+		failedBranches: FailedBranch[] = [],
+		providerCause?: unknown,
+	) {
 		super();
 		this.name = "SelectorFailedError";
 		this.branches = branches;
@@ -624,9 +628,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 	// malformed or completer-classified cause anywhere is non-transient
 	// (no amplified retry); otherwise transient only when every cause is.
 	if (root instanceof BranchPhaseError) {
-		const roots = (root.causes.length > 0 ? root.causes : [root.cause]).map((c) =>
-			rootCause(c),
-		);
+		const roots = (root.causes.length > 0 ? root.causes : [root.cause]).map((c) => rootCause(c));
 		if (roots.some((r) => isAbortError(r))) return { transient: false, reason: "aborted" };
 		if (roots.some((r) => r instanceof FillRejectedError))
 			return { transient: false, reason: "fill rejected" };
@@ -636,7 +638,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 		const first = verdicts.find((v) => v.transient) ?? verdicts[0];
 		return verdicts.every((v) => v.transient)
 			? first!
-			: { transient: false, reason: first?.reason };
+			: { transient: false, reason: first!.reason };
 	}
 	// F-29: a malformed branch/selector reply is a content failure, not a
 	// transient provider failure. Retrying it re-ran the whole allocated
@@ -724,9 +726,7 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 	// a mixed malformed+transient failure leaves repair eligible. Provider
 	// failure when any branch cause carries a completer report.
 	if (root instanceof BranchPhaseError) {
-		const roots = (root.causes.length > 0 ? root.causes : [root.cause]).map((c) =>
-			rootCause(c),
-		);
+		const roots = (root.causes.length > 0 ? root.causes : [root.cause]).map((c) => rootCause(c));
 		if (roots.length > 0 && roots.every((r) => r instanceof FillRejectedError))
 			ctx.malformedFailed.add(node.id);
 		ctx.causes.set(node.id, describeCause(error));
