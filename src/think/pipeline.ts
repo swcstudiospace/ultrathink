@@ -843,8 +843,15 @@ async function fillWave(
 
 	// Per-node selection only (F-26/F-27): one selector call per node confines each node's
 	// candidates to its own verdict, and attemptSelection parses inside withRetry.
-	for (const { node, branches } of needing) {
-		const failedBranches = survivorsFailed.get(node.id) ?? [];
+	// F-41: selections run concurrency-limited like the branch phase (not serialised),
+	// with a liveness check before each node and before every install below.
+	await ensureLive(opts.signal);
+	let selCursor = 0;
+	const selWorker = async (): Promise<void> => {
+		while (selCursor < needing.length) {
+			await ensureLive(opts.signal);
+			const { node, branches } = needing[selCursor++]!;
+			const failedBranches = survivorsFailed.get(node.id) ?? [];
 		try {
 			const { value: verdict } = await withRetry(
 				async () => {
@@ -859,6 +866,7 @@ async function fillWave(
 					random: opts.random,
 				},
 			);
+			await ensureLive(opts.signal);
 			applyFill(
 				ctx,
 				node,
@@ -867,10 +875,13 @@ async function fillWave(
 		} catch (error) {
 			const root = unwrapRetryError(error);
 			if (isAbortError(root)) throw root;
+			await ensureLive(opts.signal);
 			if (root instanceof FillRejectedError) applySelectorFallback(ctx, node, branches, failedBranches);
 			else degradeNode(ctx, node, root);
 		}
-}
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(limit, needing.length) }, selWorker));
 
 	for (const node of group) {
 		const steps = nodeStepTitles(node);
@@ -905,6 +916,10 @@ function noteRepairSkipped(ctx: FillContext): void {
 function skipFillsAfterGraphFailure(ctx: FillContext, graph: ThoughtGraph, failure: string): void {
 	const cause = clip(`graph call failed: ${failure}`, CAUSE_MAX_CHARS).text;
 	for (const node of graph.nodes) {
+		// F-35: a skipped fill is degraded, not evidence-missing — stamp it like
+		// degradeNode does so computeShapeFlags classifies it consistently.
+		node.degraded = true;
+		node.totEvidence = undefined;
 		ctx.failed.add(node.id);
 		ctx.providerFailed.add(node.id);
 		ctx.causes.set(node.id, cause);

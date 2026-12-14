@@ -119,11 +119,8 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 	const total = () => nodes.reduce((sum, node) => sum + (node.allocatedBranches ?? 0), 0);
 	if (total() <= BRANCH_BUDGET) return total();
 	const trim = (node: ThoughtNode, to: number): void => {
-		const floor = Math.max(
-			MIN_BRANCHES,
-			BRANCH_ALLOCATION[node.kind].floor === 6 && to >= 6 ? 6 : MIN_BRANCHES,
-		);
-		const target = Math.max(to, node.kind === "critique" ? 6 : floor);
+		const floor = BRANCH_ALLOCATION[node.kind].floor;
+		const target = Math.max(to, floor);
 		if ((node.allocatedBranches ?? 0) > target) node.allocatedBranches = target;
 	};
 	const generates = nodes.filter((node) => node.kind === "generate");
@@ -137,10 +134,13 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 			trim(node, kind === "compare" ? 6 : MIN_BRANCHES);
 		}
 	}
-	// Hard-ceiling backstop (F-15): the kinds above may still leave critique-heavy
+	// Hard-ceiling backstop (F-15/F-38): the kinds above may still leave critique-heavy
 	// graphs over budget. Trim critique to its floor of 6, the first generate to 5,
 	// then decrement the largest allocations one step at a time, never below a
-	// node's floor. Floor sum is at most 8 nodes x 6 = 48, so this always terminates <=48.
+	// node's floor. If the floors alone still exceed the ceiling (more than 8
+	// nodes, or every node at the critique floor of 6), the hard ceiling wins over
+	// the floor: keep decrementing the largest allocation (to at least 1) so the
+	// returned total is always <= BRANCH_BUDGET when that is reachable at all.
 	for (const node of nodes.filter((item) => item.kind === "critique")) {
 		if (total() <= BRANCH_BUDGET) break;
 		trim(node, 6);
@@ -149,6 +149,13 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 	while (total() > BRANCH_BUDGET) {
 		const node = [...nodes]
 			.filter((item) => (item.allocatedBranches ?? 0) > (item.kind === "critique" ? 6 : MIN_BRANCHES))
+			.sort((a, b) => (b.allocatedBranches ?? 0) - (a.allocatedBranches ?? 0))[0];
+		if (!node) break;
+		node.allocatedBranches = (node.allocatedBranches ?? 0) - 1;
+	}
+	while (total() > BRANCH_BUDGET) {
+		const node = [...nodes]
+			.filter((item) => (item.allocatedBranches ?? 0) > 1)
 			.sort((a, b) => (b.allocatedBranches ?? 0) - (a.allocatedBranches ?? 0))[0];
 		if (!node) break;
 		node.allocatedBranches = (node.allocatedBranches ?? 0) - 1;
@@ -277,7 +284,16 @@ function computeShapeFlags(graph: ThoughtGraph, prescribed?: number): ShapeFlag[
 				actual: delivered ?? allocated,
 			});
 		}
-		if (!node.degraded) {
+		// F-35: flag only a completed, shape-stamped node. Degraded nodes (including
+		// graph-failure skips, stamped degraded by skipFillsAfterGraphFailure) and
+		// legacy/pre-shape records (no allocatedBranches, never evidence-stamped)
+		// are not evidence-missing; a node with no conclusion and no evidence was
+		// never filled, not filled-without-evidence.
+		if (
+			!node.degraded &&
+			node.allocatedBranches !== undefined &&
+			(node.conclusion?.trim() || node.totEvidence)
+		) {
 			const evidence = node.totEvidence;
 			if (
 				!evidence ||
@@ -343,20 +359,36 @@ export function buildShapeBlock(graph: ThoughtGraph, prescribed?: number): Shape
 export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 	const levels = dependencyLevels(graph.nodes);
 	let selectCalls = 0;
+	const fallbackAttempts = (node: ThoughtNode): number => {
+		const reason = node.totEvidence?.selectedBranch?.reason ?? "";
+		const parsed = Number(reason.match(/attempts=(\d+)/)?.[1]);
+		return Number.isInteger(parsed) && parsed >= 1 ? parsed : 1;
+	};
 	for (const level of levels) {
 		const modes = level.map((node) => node.totEvidence?.selectedBranch?.selectorMode);
 		if (modes.some((mode) => mode !== undefined)) {
-			// Evidence-based: one wave call covers every wave-bundled (and wave-fallback) node
-			// in the level; each per-node verdict cost its own call; a fallback-only level cost
-			// one failed attempt (one wave call, or the sole needing node's per-node call).
+			// Evidence-based (F-36): selection is per-node now, so each per-node verdict
+			// costs its own call and each fallback node cost its recorded attempt count
+			// of selector calls. Legacy wave-bundled records keep the one-call-per-level
+			// reading for wave nodes (and their wave-missing fallbacks cost no extra).
 			const wave = modes.filter((m) => m === "wave-bundled").length;
 			const perNode = modes.filter((m) => m === "per-node").length;
-			const fallback = modes.filter((m) => m === "fallback-lens-order").length;
-			selectCalls += (wave > 0 ? 1 : 0) + perNode + (wave === 0 && perNode === 0 && fallback > 0 ? 1 : 0);
+			const fallback = level.filter(
+				(node) => node.totEvidence?.selectedBranch?.selectorMode === "fallback-lens-order",
+			);
+			selectCalls +=
+				(wave > 0 ? 1 : 0) +
+				perNode +
+				(wave > 0 ? 0 : fallback.reduce((sum, node) => sum + fallbackAttempts(node), 0));
 			continue;
 		}
-		// Pre-fill derivation: one bundled call per level with any multi-branch node.
-		if (level.some((node) => !node.degraded && (node.branches?.length ?? 0) >= 2)) selectCalls++;
+		// Pre-fill derivation (F-36): per-node selection, so every multi-branch node
+		// in the level needs its own call — a 3-node wave with 7 survivors each is 3.
+		selectCalls += level.filter((node) => {
+			if (node.degraded) return false;
+			const count = node.branches?.length ?? node.allocatedBranches ?? 0;
+			return count >= 2;
+		}).length;
 	}
 	return 4 + levels.length + selectCalls;
 }
@@ -402,8 +434,11 @@ export function parseWaveSelections(
 		const reasonRaw = match[2]!.match(REASON_RE)?.[1] ?? "";
 		// A reason carrying a literal selection tag is injection from echoed candidate
 		// text forging a block boundary: reject this verdict entirely.
-		if (/<\/?selection\b/i.test(reasonRaw)) continue;
-		verdicts.set(nodeId, { selected: value - 1, reason: unescapeXmlEntities(reasonRaw).trim() });
+		// F-43: test the unescaped form too — `&lt;selection` must not survive into
+		// the stored reason once unescaping turns it back into a literal tag.
+		const reason = unescapeXmlEntities(reasonRaw).trim();
+		if (/<\/?selection\b/i.test(reasonRaw) || /<\/?selection\b/i.test(reason)) continue;
+		verdicts.set(nodeId, { selected: value - 1, reason });
 	}
 	return verdicts;
 }

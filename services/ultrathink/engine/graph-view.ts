@@ -288,29 +288,40 @@ function viewTotEvidence(source: ThoughtNode, ctx: Ctx): TotEvidence | undefined
 	const recorded = source.totEvidence;
 	if (!recorded || typeof recorded !== "object") return undefined;
 	const rawBranches = Array.isArray(recorded.branches) ? recorded.branches : [];
-	if (rawBranches.length > 8) ctx.truncated = true;
 	const intIn = (v: unknown, fallback: number): number =>
 		typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : fallback;
-	return {
-		allocatedBranches: Math.max(0, intIn(recorded.allocatedBranches, 0)),
-		branches: rawBranches.slice(0, 8).map((branch, i) => ({
-			index: Math.max(1, intIn(branch?.index, i + 1)),
-			lens: bound(flat(branch?.lens), TITLE_MAX, ctx),
-			steps: Math.min(8, Math.max(0, intIn(branch?.steps, 0))),
-			conclusion: bound(block(branch?.conclusion), CONCLUSION_MAX, ctx),
-			survived: branch?.survived !== false,
-		})),
-		selectedBranch: recorded.selectedBranch
-			? {
-					index: Math.max(1, intIn(recorded.selectedBranch.index, 1)),
-					lens: bound(flat(recorded.selectedBranch.lens), TITLE_MAX, ctx),
-					reason: bound(flat(recorded.selectedBranch.reason), QUESTION_MAX, ctx),
-					selectorMode: SELECTOR_MODES.has(recorded.selectedBranch.selectorMode)
-						? recorded.selectedBranch.selectorMode
-						: "fallback-lens-order",
-				}
-			: null,
-	};
+	// F-39: bound against the allocation, not just the display cap — a record with
+	// allocatedBranches=8 and 100 branches shows 8, and selectedBranch.index is
+	// clamped into the displayed branches so it can never point at nothing.
+	const rawAllocated = intIn(recorded.allocatedBranches, 0);
+	const allocated = Math.min(8, Math.max(0, rawAllocated));
+	if (rawAllocated !== allocated) ctx.truncated = true;
+	const limit = allocated > 0 ? allocated : 8;
+	if (rawBranches.length > limit) ctx.truncated = true;
+	const branches = rawBranches.slice(0, limit).map((branch, i) => ({
+		index: Math.min(limit, Math.max(1, intIn(branch?.index, i + 1))),
+		lens: bound(flat(branch?.lens), TITLE_MAX, ctx),
+		steps: Math.min(8, Math.max(0, intIn(branch?.steps, 0))),
+		conclusion: bound(block(branch?.conclusion), CONCLUSION_MAX, ctx),
+		survived: branch?.survived !== false,
+	}));
+	let selectedBranch: TotEvidence["selectedBranch"] = null;
+	if (recorded.selectedBranch && branches.length > 0) {
+		const rawIndex = intIn(recorded.selectedBranch.index, 1);
+		const index = Math.min(branches.length, Math.max(1, rawIndex));
+		if (index !== rawIndex) ctx.truncated = true;
+		selectedBranch = {
+			index,
+			lens: bound(flat(recorded.selectedBranch.lens), TITLE_MAX, ctx),
+			reason: bound(flat(recorded.selectedBranch.reason), QUESTION_MAX, ctx),
+			selectorMode: SELECTOR_MODES.has(recorded.selectedBranch.selectorMode)
+				? recorded.selectedBranch.selectorMode
+				: "fallback-lens-order",
+		};
+	} else if (recorded.selectedBranch) {
+		ctx.truncated = true;
+	}
+	return { allocatedBranches: allocated, branches, selectedBranch };
 }
 
 /** A Mermaid label body: whitelisted characters only, so no quote, bracket, tag or directive can survive. */

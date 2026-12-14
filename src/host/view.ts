@@ -355,7 +355,8 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		...(projectStageMetrics(record) ? { stageMetrics: projectStageMetrics(record) } : {}),
 		...(nodes.length > 0
 			? {
-					promptAccounting: promptAccounting(nodes.length),
+					// F-42: prefer the recorded (measured) line; derive from allocatedBranches otherwise.
+					promptAccounting: record.promptAccounting ?? promptAccounting(nodes),
 				}
 			: {}),
 		...(projectDispatchGate(record)

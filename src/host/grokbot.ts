@@ -41,9 +41,7 @@ import {
 	GRAPH_SYSTEM_PROMPT,
 	TOT_BRANCH_SYSTEM_PROMPT,
 	TOT_SELECTOR_SYSTEM_PROMPT,
-	TOT_WAVE_SELECTOR_SYSTEM_PROMPT,
 } from "../think/prompts.ts";
-import { unescapeXmlEntities } from "../think/shape.ts";
 import {
 	MAX_BRANCHES,
 	MAX_NODES,
@@ -176,7 +174,9 @@ export function stageOf(system: string): Stage {
 	if (system === GRAPH_SYSTEM_PROMPT) return "graph";
 	if (system === TOT_BRANCH_SYSTEM_PROMPT) return "tot";
 	if (system === TOT_SELECTOR_SYSTEM_PROMPT) return "tot-select";
-	if (system === TOT_WAVE_SELECTOR_SYSTEM_PROMPT) return "tot-select";
+	// F-37: the wave-bundled selector prompt is deliberately NOT classified here:
+	// fillWave performs per-node selection only, so a wave prompt reaching the
+	// journal is an unrecognised request whose answer is refused, never validated.
 	if (system.startsWith(CLARIFY_SYSTEM_PROMPT.slice(0, 48))) return "clarify";
 	if (system === DISTILL_SYSTEM) return "distill";
 	return "other";
@@ -504,48 +504,6 @@ export function validateClarify(raw: string, maxQuestions = 4): Validation {
 	return { ok: errors.length === 0, errors, info: { questions: questions.length } };
 }
 
-/**
- * Validates a wave-bundled selector reply (SHAPE S5.2): a <selections> wrapper holding at
- * least one <selection node="..."> with a numeric <selected>. Per-node range checks happen
- * in the pipeline, which knows each node's surviving branch count.
- */
-function validateWaveSelection(raw: string, request?: PendingRequest): Validation {
-	const fail = (errors: string[]): Validation => ({ ok: false, errors });
-	if (!raw.includes("<selections>")) return fail(["answer must hold a <selections> element"]);
-	// Requested nodes and their candidate counts come from the wave payload itself.
-	const requested = new Map<string, number>();
-	for (const m of (request?.user ?? "").matchAll(/<candidates node="([^"]+)">([\s\S]*?)<\/candidates>/g)) {
-		requested.set(unescapeXmlEntities(m[1]!), (m[2]!.match(/<candidate\b/g) ?? []).length || MAX_BRANCHES);
-	}
-	if (requested.size === 0) {
-		for (const m of (request?.user ?? "").matchAll(/<node_to_select id="([^"]+)"/g))
-			requested.set(unescapeXmlEntities(m[1]!), MAX_BRANCHES);
-	}
-	const errors: string[] = [];
-	const seen = new Set<string>();
-	for (const m of raw.matchAll(/<selection\b[^>]*\bnode="([^"]+)"[^>]*>([\s\S]*?)<\/selection>/g)) {
-		const nodeId = unescapeXmlEntities(m[1]!);
-		const body = m[2]!;
-		if (seen.has(nodeId)) errors.push(`duplicate selection for node ${nodeId}`);
-		seen.add(nodeId);
-		const count = requested.get(nodeId);
-		if (count === undefined) errors.push(`selection for unrequested node ${nodeId}`);
-		const selected = body.match(/<selected>\s*(\d+)\s*<\/selected>/)?.[1];
-		const reason = body.match(/<reason>([\s\S]*?)<\/reason>/)?.[1];
-		if (selected === undefined) errors.push(`selection for ${nodeId} has no numeric <selected>`);
-		else if (count !== undefined && (Number(selected) < 1 || Number(selected) > count))
-			errors.push(`selection for ${nodeId} ($${selected}) out of range 1..$${count}`);
-		if (reason === undefined) errors.push(`selection for ${nodeId} has no <reason>`);
-		else if (/<\/?selection\b/i.test(reason)) errors.push(`selection for ${nodeId} reason carries a selection tag`);
-	}
-	for (const nodeId of requested.keys())
-		if (!seen.has(nodeId)) errors.push(`missing selection for node ${nodeId}`);
-	if (seen.size === 0) errors.push("no usable <selection> blocks");
-	return errors.length === 0
-		? { ok: true, errors: [], info: { selections: seen.size } }
-		: fail(errors);
-}
-
 export function validateBranchSelection(
 	raw: string,
 	request?: Pick<PendingRequest, "user">,
@@ -587,9 +545,7 @@ function validateAnswer(
 		case "tot":
 			return validateNodeFill(raw, request.nodeKind);
 		case "tot-select":
-			return request.system === TOT_WAVE_SELECTOR_SYSTEM_PROMPT
-				? validateWaveSelection(raw, request)
-				: validateBranchSelection(raw, request);
+			return validateBranchSelection(raw, request);
 		case "clarify":
 			return validateClarify(raw);
 		case "distill":

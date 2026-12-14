@@ -16,7 +16,8 @@
  * `finalPromptLanded` and `specialistsBeforeFinal` is always 0 here (there is no dispatch
  * callsite in this file).
  */
-import { TOT_BRANCHES, type ThoughtGraph } from "./types.ts";
+import { defaultBranchesForKind } from "./shape.ts";
+import { TOT_BRANCHES, type ThoughtGraph, type ThoughtNode } from "./types.ts";
 import { escapeXmlText, checkUpliftXml } from "../uplift/xml.ts";
 
 /** One gateway-returned tracker reference for a node (ISSUES injection, FR-2/AC-54). */
@@ -56,15 +57,30 @@ export interface DispatchGate {
 	final_prompt_landed: boolean;
 }
 
-/** Prompt accounting (FR-4/AC-56): 1 graph + N node trees (TOT_BRANCHES branches + 1 selection each) + 2 uplifts. */
+/**
+ * Prompt accounting (FR-4/AC-56). One semantics (F-42): either measured totals (counted at
+ * the call sites in pipeline.ts, retries and repair included), or a derivation from the
+ * nodes' own allocatedBranches — never a silent switch between the shaped count and the
+ * old TOT_BRANCHES-per-node formula. The legacy formula remains only for a bare node
+ * count with no shaped nodes to derive from (pre-shape records).
+ */
 export function promptAccounting(
-	nodeCount: number,
+	nodeCountOrNodes: number | readonly ThoughtNode[],
 	totals?: { branches: number; selections: number },
 ): string {
-	// Shaped plans pass their measured branch-call and selection-call counts (counted at the
-	// call sites in pipeline.ts, retries and repair included); unshaped callers keep the nominal formula.
+	const nodeCount = Array.isArray(nodeCountOrNodes) ? nodeCountOrNodes.length : nodeCountOrNodes;
 	if (totals) {
 		return `1 graph + ${nodeCount} node trees (${totals.branches} branches + ${totals.selections} selections) + 2 uplifts = ${totals.branches + totals.selections + 3}`;
+	}
+	if (Array.isArray(nodeCountOrNodes) && nodeCountOrNodes.some((n) => n.allocatedBranches !== undefined)) {
+		const branches = nodeCountOrNodes.reduce(
+			(sum, n) => sum + (n.allocatedBranches ?? defaultBranchesForKind(n.kind)),
+			0,
+		);
+		const selections = nodeCountOrNodes.filter(
+			(n) => !n.degraded && n.totEvidence?.selectedBranch?.selectorMode !== "single-survivor-skip",
+		).length;
+		return `1 graph + ${nodeCount} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
 	}
 	return `1 graph + ${nodeCount} node trees (${TOT_BRANCHES} branches + 1 selection each) + 2 uplifts = ${nodeCount * (TOT_BRANCHES + 1) + 3}`;
 }
