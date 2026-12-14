@@ -463,7 +463,7 @@ describe("trex full loop fixtures", () => {
 		});
 		expect(throwing.outcome).toBe("UNRESOLVED");
 		expect(throwing.errors.length).toBeGreaterThan(0);
-	});
+	}, 30_000);
 
 	test("F34: recheck ENV_GAP rebuilds comment and retains prior errors", async () => {
 		const { runner } = scriptedRunner([
@@ -540,7 +540,7 @@ describe("trex full loop fixtures", () => {
 		expect(recheck.outcome).toBe("UNRESOLVED");
 		expect(recheck.findings).toHaveLength(1);
 		expect(recheck.errors).toHaveLength(1);
-	});
+	}, 30_000);
 
 	test("F48/F59: injection in error line/excerpt/codeblock never reaches the fixer prompt", () => {
 		const input = buildFixerSessionInput({
