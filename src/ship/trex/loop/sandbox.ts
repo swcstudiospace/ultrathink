@@ -116,7 +116,7 @@ export function buildSandboxEnv(
 
 /** A writable required artifact: bare string (legacy) or explicit kind (F-46:
  * a missing artifact's file-vs-dir type must never be guessed from a dot). */
-export interface TrexWritablePath {
+interface TrexWritablePath {
 	path: string;
 	kind?: "file" | "directory";
 }
@@ -156,7 +156,7 @@ export function normalizeWritablePath(spec: WritablePathSpec): {
 /** Fallback kind for an absent, unannotated artifact (F-46): explicit kind or
  * trailing slash wins; otherwise known output-dir stems are directories and
  * dotted/other names are files. Callers that know the type must pass it. */
-export function guessedWritableKind(path: string): "file" | "directory" {
+function guessedWritableKind(path: string): "file" | "directory" {
 	const base = path.split("/").pop() ?? path;
 	const stem = base.split(".")[0] ?? base;
 	if (KNOWN_DIR_STEMS.has(base.toLowerCase()) || KNOWN_DIR_STEMS.has(stem.toLowerCase()))
