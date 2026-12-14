@@ -77,8 +77,7 @@ export function promptAccounting(
 		// F-30: forged/legacy entries may be non-objects or carry a bogus kind;
 		// skip non-objects and let defaultBranchesForKind floor unknown kinds.
 		const safeNodes = nodeCountOrNodes.filter(
-			(n): n is ThoughtNode =>
-				typeof n === "object" && n !== null && !Array.isArray(n),
+			(n): n is ThoughtNode => typeof n === "object" && n !== null && !Array.isArray(n),
 		);
 		const branches = safeNodes.reduce(
 			(sum, n) =>
