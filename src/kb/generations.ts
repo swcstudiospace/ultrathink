@@ -52,7 +52,133 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+
+/** One HEAD-tree entry from `git ls-tree -r`. */
+interface HeadTreeEntry {
+	mode: string;
+	oid: string;
+}
+
+/** HEAD pin for a generation build/apply: tracked paths + blob text by path. */
+interface HeadPin {
+	paths: ReadonlySet<string>;
+	text: (relPath: string) => string | null;
+}
+
+/**
+ * Builds the HEAD pin for `headSha`: every blob path in the HEAD tree
+ * (recursing into initialized submodules at their recorded commits) plus
+ * blob text per path, following HEAD symlinks to their target blob.
+ * Uninitialized submodules contribute no paths (their files are absent,
+ * as `assertSubmodulesAtHead` already allows).
+ */
+function makeHeadPin(root: string, headSha: string): HeadPin {
+	const rootAbs = resolve(root);
+	const cache = new Map<string, Map<string, HeadTreeEntry>>();
+	const treeOf = (repoRoot: string, commit: string): Map<string, HeadTreeEntry> => {
+		const key = `${repoRoot}\0${commit}`;
+		const hit = cache.get(key);
+		if (hit !== undefined) return hit;
+		let raw: string;
+		try {
+			raw = gitOut(repoRoot, ["ls-tree", "-r", "-z", commit]);
+		} catch {
+			throw new GenerationError(
+				`cannot list tree at ${commit} in ${repoRoot}; cannot pin indexed content to HEAD`,
+			);
+		}
+		const map = new Map<string, HeadTreeEntry>();
+		for (const record of raw.split("\0")) {
+			if (record === "") continue;
+			const tab = record.indexOf("\t");
+			if (tab < 0) continue;
+			const meta = record.slice(0, tab).split(" ");
+			if (meta[0] === undefined || meta[2] === undefined) continue;
+			map.set(record.slice(tab + 1), { mode: meta[0], oid: meta[2] });
+		}
+		cache.set(key, map);
+		return map;
+	};
+	const blobText = (repoRoot: string, oid: string): string => {
+		try {
+			return gitOut(repoRoot, ["cat-file", "blob", oid]);
+		} catch {
+			throw new GenerationError(
+				`cannot read HEAD blob ${oid} in ${repoRoot}; cannot pin indexed content to HEAD`,
+			);
+		}
+	};
+	const symlinkTargetRel = (repoRoot: string, linkRel: string, target: string): string | null => {
+		if (target === "") return null;
+		if (isAbsolute(target)) {
+			const rel = relative(resolve(repoRoot), resolve(target)).split(sep).join("/");
+			if (rel !== "" && rel !== ".." && !rel.startsWith("../")) return rel;
+			try {
+				const realRel = relative(realpathSync(resolve(repoRoot)), realpathSync(target))
+					.split(sep)
+					.join("/");
+				if (realRel !== "" && realRel !== ".." && !realRel.startsWith("../")) return realRel;
+			} catch {
+				// Fall through to null below.
+			}
+			return null;
+		}
+		const segs = linkRel.includes("/") ? linkRel.slice(0, linkRel.lastIndexOf("/")).split("/") : [];
+		for (const seg of target.split("/")) {
+			if (seg === "" || seg === ".") continue;
+			if (seg === "..") {
+				if (segs.length === 0) return null;
+				segs.pop();
+			} else segs.push(seg);
+		}
+		return segs.length > 0 ? segs.join("/") : null;
+	};
+	const resolveInTree = (
+		repoRoot: string,
+		commit: string,
+		relPath: string,
+		seen: ReadonlySet<string>,
+	): string | null => {
+		const tree = treeOf(repoRoot, commit);
+		const entry = tree.get(relPath);
+		if (entry !== undefined) {
+			if (entry.mode === "160000") return null;
+			if (entry.mode === "120000") {
+				const key = `${repoRoot}\0${commit}\0${relPath}`;
+				if (seen.has(key)) return null;
+				const targetRel = symlinkTargetRel(repoRoot, relPath, blobText(repoRoot, entry.oid));
+				if (targetRel === null) return null;
+				return resolveInTree(repoRoot, commit, targetRel, new Set([...seen, key]));
+			}
+			return blobText(repoRoot, entry.oid);
+		}
+		let bestPath = "";
+		let best: HeadTreeEntry | undefined;
+		for (const [p, e] of tree) {
+			if (e.mode === "160000" && relPath.startsWith(`${p}/`) && p.length > bestPath.length) {
+				bestPath = p;
+				best = e;
+			}
+		}
+		if (best === undefined) return null;
+		const subRoot = join(repoRoot, ...bestPath.split("/"));
+		if (!existsSync(join(subRoot, ".git"))) return null;
+		return resolveInTree(subRoot, best.oid, relPath.slice(bestPath.length + 1), seen);
+	};
+	const paths = new Set<string>();
+	const collect = (repoRoot: string, commit: string, prefix: string): void => {
+		for (const [p, entry] of treeOf(repoRoot, commit)) {
+			const full = prefix === "" ? p : `${prefix}/${p}`;
+			if (entry.mode === "160000") {
+				const subRoot = join(repoRoot, ...p.split("/"));
+				if (existsSync(join(subRoot, ".git"))) collect(subRoot, entry.oid, full);
+			} else paths.add(full);
+		}
+	};
+	collect(rootAbs, headSha, "");
+	return { paths, text: (relPath) => resolveInTree(rootAbs, headSha, relPath, new Set()) };
+}
 import {
 	buildUnifiedIndex,
 	contentHashOf,
@@ -1315,11 +1441,14 @@ export async function bootstrapGenerations(
 		assertCheckoutAtHead(root, bootstrapHead);
 		mkdirSync(generationsDir(dir), { recursive: true });
 		const bundlePath = join(generationsDir(dir), bundleFileName(0));
+		const bootstrapPin = makeHeadPin(root, bootstrapHead);
 		const result = await buildUnifiedIndex({
 			repoRoot: root,
 			dbPath: bundlePath,
 			embed: deps.embed,
 			batchSize: deps.batchSize,
+			pinnedHeadPaths: bootstrapPin.paths,
+			pinnedHeadText: bootstrapPin.text,
 			now,
 			pid,
 		});
@@ -1552,12 +1681,15 @@ export async function applyGeneration(
 			cleanEscalated();
 			let fullResult: Awaited<ReturnType<typeof buildUnifiedIndex>>;
 			try {
+				const escalatedPin = makeHeadPin(root, opts.headSha);
 				fullResult = await buildUnifiedIndex({
 					repoRoot: root,
 					dbPath: escalatedScratchPath,
 					embed: deps.embed,
 					batchSize: deps.batchSize,
 					gitHead: opts.headSha,
+					pinnedHeadPaths: escalatedPin.paths,
+					pinnedHeadText: escalatedPin.text,
 					now,
 					pid,
 				});
@@ -1642,7 +1774,10 @@ export async function applyGeneration(
 			// Indexability at head is whatever the full builder's walk accepts -
 			// the same exclusion set decides, so a changed binary/lockfile/oversize
 			// file is treated exactly as a full build treats it (not indexed).
-			const walkedList = walkRepoSource(root).map((file) => file.path);
+			const headPin = makeHeadPin(root, opts.headSha);
+			const walkedList = walkRepoSource(root)
+				.map((file) => file.path)
+				.filter((p) => headPin.paths.has(p));
 			const walkedPaths = new Set(walkedList);
 			// Expand gitlink (submodule) entries: the gitlink path itself is a
 			// directory, never in walkedPaths, so index/prune every walked or
@@ -1694,21 +1829,22 @@ export async function applyGeneration(
 					continue;
 				}
 				const text = readContainedRepoFile(root, entry.path);
-				if (text === null) {
-					prepared.push({ entry, indexed: null, contentHash: "", wasRead: false });
-					continue;
-				}
+				if (text === null)
+					throw new GenerationError(
+						`file ${entry.path} was walked at HEAD ${opts.headSha} but could not be read; refusing to treat it as deleted`,
+					);
 				const indexed = await indexOneFile(deps.embed, entry.path, text, deps.batchSize);
 				prepared.push({ entry, indexed, contentHash: contentHashOf(text), wasRead: true });
 			}
 
-			// Pin the bytes actually indexed: re-read every prepared file and
-			// compare hashes, so a file changed during the embeds and restored
-			// before the clean-tree assert cannot be stamped under headSha.
+			// Pin the bytes actually indexed against the HEAD blob itself: a
+			// mere re-read cannot catch a file modified before its first
+			// read, left modified through that re-read, and restored before
+			// the clean-tree assert below.
 			for (const item of prepared) {
 				if (!item.wasRead) continue;
-				const reread = readContainedRepoFile(root, item.entry.path);
-				if (reread === null || contentHashOf(reread) !== item.contentHash)
+				const headText = headPin.text(item.entry.path);
+				if (headText === null || contentHashOf(headText) !== item.contentHash)
 					throw new GenerationError(
 						`file ${item.entry.path} changed during apply (content read for indexing no longer matches the worktree); refusing to stamp it under headSha ${opts.headSha}`,
 					);

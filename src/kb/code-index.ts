@@ -1082,6 +1082,16 @@ export interface BuildUnifiedIndexDeps {
 	batchSize?: number;
 	/** Overrides git HEAD discovery (tests plant a fixed SHA). */
 	gitHead?: string;
+	/**
+	 * Generation builds only: restrict local walked files to this HEAD-tree
+	 * path set (so ignored/untracked worktree files the clean-tree assert
+	 * cannot see are never stamped under the build head) and require every
+	 * read local file to equal `pinnedHeadText(path)` at pin time; an
+	 * unreadable pinned file refuses instead of being skipped. Absent for
+	 * daemon/local builds, which keep their walk-and-skip behaviour.
+	 */
+	pinnedHeadPaths?: ReadonlySet<string>;
+	pinnedHeadText?: (relPath: string) => string | null;
 	/** Overrides the clock (tests plant a fixed time). */
 	now?: () => Date;
 	/** Lock-holder label, defaulting to `process.pid`. */
@@ -1156,7 +1166,12 @@ export async function buildUnifiedIndex(
 			// Remote GitHub-source docs (ADR-0026): already allowlisted,
 			// filtered, and decoded by `./github-source.ts`. Local paths win on
 			// collision; an absent list is a local-only build.
-			const localWalked = walkRepoSource(repoRoot, Number.POSITIVE_INFINITY);
+			const allLocalWalked = walkRepoSource(repoRoot, Number.POSITIVE_INFINITY);
+			const pinnedHeadPaths = deps.pinnedHeadPaths;
+			const localWalked =
+				pinnedHeadPaths !== undefined
+					? allLocalWalked.filter((file) => pinnedHeadPaths.has(file.path))
+					: allLocalWalked;
 			const localPaths = new Set(localWalked.map((file) => file.path));
 			const remoteByPath = new Map(
 				(deps.remoteDocs ?? [])
@@ -1199,6 +1214,10 @@ export async function buildUnifiedIndex(
 				} else {
 					const containedText = readContainedRepoFile(repoRoot, file.path, budgets.maxFileBytes);
 					if (containedText === null) {
+						if (deps.pinnedHeadText !== undefined)
+							throw new Error(
+								`file ${file.path} was walked for a HEAD-pinned build but could not be read; refusing to skip it under the build head`,
+							);
 						skipped.push(file.path);
 						continue;
 					}
@@ -1301,11 +1320,21 @@ export async function buildUnifiedIndex(
 					else perFileChunks.set(chunk.path, [chunk]);
 				}
 				await embedIndices(mismatchedIndices);
-				// Pin the bytes actually indexed: re-read local files after the
-				// embeds so a mid-build change restored before any later
-				// clean-tree assert cannot be stamped under the build head.
+				// Pin the bytes actually indexed: HEAD-pinned builds compare
+				// the prepared text itself against the HEAD blob (a mere
+				// re-read cannot catch a file modified before its first read
+				// and restored before a later clean-tree assert); other
+				// builds re-read after the embeds as before.
 				for (const [path, text] of fileTextByPath) {
 					if (remoteByPath.has(path)) continue;
+					if (deps.pinnedHeadText !== undefined) {
+						const expected = deps.pinnedHeadText(path);
+						if (expected === null || expected !== text)
+							throw new Error(
+								`file ${path} content read for indexing does not match its HEAD blob; refusing to stamp it under the build head`,
+							);
+						continue;
+					}
 					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes);
 					if (reread === null || reread !== text)
 						throw new Error(
