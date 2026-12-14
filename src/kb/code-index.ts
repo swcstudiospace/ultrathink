@@ -1017,7 +1017,7 @@ export async function buildUnifiedIndex(
 				}
 				// A full build IS generation 0 of the generations chain: record the
 				// per-file inventory + provenance so an incremental apply can chain
-				// onto this DB. Additive only — the legacy meta keys above and the
+				// onto this DB. Additive only - the legacy meta keys above and the
 				// chunks/lexical layout are unchanged for existing consumers.
 				for (const [path, fileChunks] of perFileChunks) {
 					upsertKbFile(db, {

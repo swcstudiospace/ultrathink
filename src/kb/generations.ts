@@ -9,8 +9,8 @@
  * full builder (`buildUnifiedIndex`) once to create generation 0. `apply`
  * chains one commit range onto the current generation: it derives the changed
  * set from `git diff --name-status -M base..head` (or takes an explicit set),
- * then — on a scratch copy of the current bundle, with every write inside ONE
- * transaction — deletes each changed file's rows by path and re-indexes it
+ * then - on a scratch copy of the current bundle, with every write inside ONE
+ * transaction - deletes each changed file's rows by path and re-indexes it
  * through the SAME per-file indexer the full builder uses (`indexOneFile` in
  * `./code-index.ts`). Unchanged files keep their rows and their embeddings:
  * no TEI call is made for them. Any failure rolls the transaction back and
@@ -24,7 +24,7 @@
  *
  * Locking: the updater takes its own lock file beside the pointer. A lock
  * whose PID is dead is reclaimed and the reclaim is recorded as a lockEvent in
- * the manifest — the designed answer to a wedged builder lock. A lock held by
+ * the manifest - the designed answer to a wedged builder lock. A lock held by
  * a live PID refuses (`GenerationLockError`).
  *
  * No model calls exist here beyond the injected `EmbedClient` (the existing
@@ -277,7 +277,7 @@ interface HeldLock {
 
 /**
  * Takes the generations lock beside the pointer. A lock whose PID is dead (or
- * unreadable, or our own PID — a same-process leftover) is reclaimed and the
+ * unreadable, or our own PID - a same-process leftover) is reclaimed and the
  * reclaim recorded; a lock held by a live foreign PID throws.
  */
 function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
@@ -580,7 +580,7 @@ export async function applyGeneration(
 					`repoRoot ${root} is at ${treeHead}, not headSha ${opts.headSha}; check out the head commit before applying`,
 				);
 
-			// Indexability at head is whatever the full builder's walk accepts —
+			// Indexability at head is whatever the full builder's walk accepts -
 			// the same exclusion set decides, so a changed binary/lockfile/oversize
 			// file is treated exactly as a full build treats it (not indexed).
 			const walkedPaths = new Set(walkRepoSource(root).map((file) => file.path));
