@@ -83,6 +83,14 @@ describe("promptAccounting", (): void => {
 		expect(promptAccounting(zero)).toBe(
 			"1 graph + 2 node trees (13 branches + 0 selections) + 2 uplifts = 16",
 		);
+		// F-25: mixed record — a verdict-less multi-branch node still counts one
+		// selection even though a sibling carries a verdict.
+		const mixed = graph(2).nodes;
+		mixed[0]!.totEvidence = evidence(6, "per-node");
+		mixed[1]!.allocatedBranches = 7;
+		expect(promptAccounting(mixed)).toBe(
+			"1 graph + 2 node trees (13 branches + 2 selections) + 2 uplifts = 18",
+		);
 	});
 });
 

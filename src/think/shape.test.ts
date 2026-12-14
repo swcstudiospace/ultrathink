@@ -193,6 +193,38 @@ describe("SHAPE §7 shape block and flags", () => {
 		}
 		expect(derivedTopLevelCalls(graphOf(nodes))).toBe(4 + 1 + 3);
 	});
+	test("F-24: legacy wave-bundled records derive one selection call per level, not per node", () => {
+		const nodes = [node("n1", "generate"), node("n2", "generate"), node("n3", "generate")];
+		for (const n of nodes) {
+			n.allocatedBranches = 7;
+			n.totEvidence = {
+				allocatedBranches: 7,
+				branches: [],
+				selectedBranch: { index: 1, lens: "direct", reason: "r", selectorMode: "wave-bundled" },
+			};
+		}
+		expect(derivedTopLevelCalls(graphOf(nodes))).toBe(4 + 1 + 1);
+	});
+	test("F-31/F-32: selector-fallback is not evidence-missing; measured spend is used, allocation bounds the flag", () => {
+		const n = node("n1", "understand");
+		allocateBranches([n]);
+		n.conclusion = "done";
+		n.totEvidence = {
+			allocatedBranches: n.allocatedBranches!,
+			branches: Array.from({ length: n.allocatedBranches! }, (_, i) => ({
+				index: i + 1,
+				lens: "direct",
+				steps: 5,
+				conclusion: "c",
+				survived: true,
+			})),
+			selectedBranch: { index: 1, lens: "evidence", reason: "fallback", selectorMode: "selector-fallback" },
+		};
+		const shape = buildShapeBlock(graphOf([n]), undefined, 100);
+		expect(shape.flags.map((f) => f.code)).not.toContain("tot_evidence_missing");
+		expect(shape.branchBudget.used).toBe(100);
+		expect(shape.flags.map((f) => f.code)).not.toContain("branch_budget_exceeded");
+	});
 	test("the fallback graph stays inside the budget at its default allocations", () => {
 		const nodes = FALLBACK_GRAPH.nodes.map((n) => ({ ...n, dependsOn: [...n.dependsOn] }));
 		expect(allocateBranches(nodes)).toBeLessThanOrEqual(BRANCH_BUDGET);

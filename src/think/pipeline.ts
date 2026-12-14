@@ -573,8 +573,18 @@ async function attemptFill(
  * round here would multiply the completer's calls. The repair pass gives a failed node one more go after the other
  * fills, which spreads the load in time.
  */
+/** Unwraps every RetryExhaustedError layer (F-23): exhaustion after exhaustion (nested withRetry) must still reach the FillRejectedError/SelectorFailedError root, in fillNode and fillWave alike. */
+function rootCause(error: unknown): unknown {
+	let root: unknown = error;
+	for (;;) {
+		const unwrapped = unwrapRetryError(root);
+		if (unwrapped === root) return root;
+		root = unwrapped;
+	}
+}
+
 const classifyFill: typeof isTransientFailure = (error, now) => {
-	const root = unwrapRetryError(error);
+	const root = rootCause(error);
 	// A BranchPhaseError wraps the lowest-index branch failure; classify by
 	// that cause (a permanent provider error must not become a retried
 	// fill rejection just because every branch failed the same way).
@@ -758,7 +768,7 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 		await ensureLive(opts.signal);
 		applyFill(ctx, node, value);
 	} catch (error) {
-		const root = unwrapRetryError(error);
+		const root = rootCause(error);
 		if (isAbortError(root)) throw root;
 		await ensureLive(opts.signal);
 		// Per-node selector failure after retries: deliver the highest-priority survivor.
@@ -907,13 +917,18 @@ async function fillWave(
 					treeFillFrom(branches, verdict.selected, "per-node", verdict.reason, failedBranches),
 				);
 			} catch (error) {
-				const root = unwrapRetryError(error);
+				// F-23: unwrap every retry layer, as fillNode does, so an exhausted
+				// unusable selector reply reaches its FillRejectedError root (or a
+				// SelectorFailedError carrying survivors) and falls back instead
+				// of degrading. A provider failure root is neither and degrades
+				// this node only (survivorsFailed is then discarded with the
+				// degraded stamp, so computeShapeFlags skips it as degraded).
+				const root = rootCause(error);
 				if (isAbortError(root)) throw root; // F-16: no synthetic done on abort
 				await ensureLive(opts.signal);
-				// F-26: only an unusable selector reply (FillRejectedError) falls back.
-				// A provider failure that exhausted retries degrades this node only,
-				// never a selector-fallback verdict with no selector verdict behind it.
-				if (root instanceof FillRejectedError && branches.length > 0)
+				if (root instanceof SelectorFailedError && root.branches.length > 0)
+					applySelectorFallback(ctx, node, root);
+				else if (root instanceof FillRejectedError && branches.length > 0)
 					applySelectorFallback(ctx, node, new SelectorFailedError(branches, failedBranches));
 				else degradeNode(ctx, node, root);
 			}
@@ -1084,11 +1099,11 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	const causes = Object.fromEntries(
 		fills.map((id) => [id, ctx.causes.get(id) ?? "unknown failure"]),
 	);
-	// F-30: the budget flag bounds the allocation, not attempt spend. Retries and
-	// repair inflate ctx.branchCalls, so passing it would flag an in-budget plan
-	// for a single fill retry. Prescribed sizing is caller-supplied opt-in
-	// (opts.prescribedNodeCount); runThink derives no signals itself.
-	graph.shape = buildShapeBlock(graph, opts.prescribedNodeCount, undefined);
+	// F-32: measured spend (ctx.branchCalls, retries included) is branchBudget.used;
+	// the branch_budget_exceeded flag itself bounds the allocation (computeShapeFlags),
+	// so a retry never flags an in-budget plan. Prescribed sizing is caller-supplied
+	// opt-in (opts.prescribedNodeCount); runThink derives no signals itself.
+	graph.shape = buildShapeBlock(graph, opts.prescribedNodeCount, ctx.branchCalls);
 	const finalXml = injectGraphXml(opts.uplift.xml, graph);
 	return {
 		...opts.uplift,

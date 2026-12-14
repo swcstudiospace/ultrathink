@@ -114,6 +114,8 @@ export interface PendingRequest {
 	nodeId?: string;
 	nodeKind?: string;
 	nodeTitle?: string;
+	/** Structured candidate count for tot-select requests, stamped at journal time (F-27). */
+	candidateCount?: number;
 	system: string;
 	user: string;
 	createdAt: number;
@@ -198,6 +200,7 @@ function describeRequest(system: string, user: string, now = Date.now()): Pendin
 			request.nodeTitle = match[3];
 		}
 	}
+	if (stage === "tot-select") request.candidateCount = presentedCandidateCount(user);
 	return request;
 }
 
@@ -501,15 +504,39 @@ export function validateClarify(raw: string, maxQuestions = 4): Validation {
 	return { ok: errors.length === 0, errors, info: { questions: questions.length } };
 }
 
+/**
+ * Structured presented-candidate count from a selector payload (F-27): only
+ * the `<candidates>…</candidates>` section counts, and only sequential
+ * `<candidate index="k">` openings (the production shape; branch conclusions
+ * are XML-escaped there, so a literal `<candidate` inside one cannot match).
+ * Legacy index-less candidates inside the section count as openings. Text
+ * outside the section never counts. Returns 0 when no usable section exists.
+ */
+function presentedCandidateCount(user: string): number {
+	const open = user.indexOf("<candidates>");
+	const close = user.lastIndexOf("</candidates>");
+	if (open === -1 || close === -1 || close < open) return 0;
+	const section = user.slice(open + "<candidates>".length, close);
+	const indices = [...section.matchAll(/<candidate index="(\d+)"/g)].map((m) => Number(m[1]));
+	if (indices.length > 0)
+		return indices.every((k, i) => k === i + 1) ? indices.length : 0;
+	return section.match(/<candidate[\s>]/g)?.length ?? 0;
+}
+
 export function validateBranchSelection(
 	raw: string,
-	request?: Pick<PendingRequest, "user">,
+	request?: Pick<PendingRequest, "user" | "candidateCount">,
 ): Validation {
-	const presented = (request?.user ?? "").match(/<candidate\b/g)?.length ?? 0;
+	// F-27: prefer the structured count stamped at journal time; never bound
+	// by a regex over the whole (untrusted-conclusion-bearing) payload.
+	const presented =
+		request === undefined
+			? 0
+			: (request.candidateCount ?? presentedCandidateCount(request.user ?? ""));
 	// F-28: a payload spanning several nodes (wave-style) cannot bound a
 	// per-node selection — the presented count would be the sum across nodes.
 	// Fail closed; production selector payloads carry exactly one current_node.
-	if (request !== undefined && ((request.user ?? "").match(/<current_node\b/g)?.length ?? 0) > 1)
+	if (request !== undefined && ((request.user ?? "").match(/<current_node id="/g)?.length ?? 0) > 1)
 		return {
 			ok: false,
 			errors: ["selector payload spans multiple nodes; per-node selection required"],

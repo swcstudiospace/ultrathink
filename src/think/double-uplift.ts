@@ -86,13 +86,22 @@ export function promptAccounting(
 		// Selector-fallback and single-survivor-skip delivered no verdict: zero.
 		// A shaped array with no recorded verdicts assumes one selection per
 		// non-degraded node, the pre-fill derivation, instead of the bare-count formula.
-		const hasVerdict = nodeCountOrNodes.some((n) => n.totEvidence?.selectedBranch !== undefined);
 		let selections = 0;
 		for (const n of nodeCountOrNodes) {
 			if (n.degraded) continue;
 			const mode = n.totEvidence?.selectedBranch?.selectorMode;
 			if (mode === "per-node" || mode === "wave-bundled") selections++;
-			else if (!hasVerdict && mode === undefined) selections++;
+			else if (mode === undefined) {
+				// F-25: per-node pre-fill/mixed derivation, not a global hasVerdict
+				// switch: a non-degraded multi-branch node with no recorded verdict
+				// (mixed legacy/repair-filled records) still needed one selection.
+				const count =
+					n.branches?.length ??
+					n.totEvidence?.branches.length ??
+					n.allocatedBranches ??
+					defaultBranchesForKind(n.kind);
+				if (count >= 2) selections++;
+			}
 		}
 		return `1 graph + ${nodeCount} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
 	}

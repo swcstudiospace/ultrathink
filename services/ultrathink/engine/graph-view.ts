@@ -308,18 +308,28 @@ function viewTotEvidence(source: ThoughtNode, ctx: Ctx): TotEvidence | undefined
 	}
 	const limit = allocated;
 	if (rawBranches.length > limit) ctx.truncated = true;
-	const displayed = Math.min(limit, rawBranches.length);
 	const textOrEmpty = (v: unknown): string => (typeof v === "string" ? v : "");
-	const branches = rawBranches.slice(0, limit).map((branch, i) => {
-		const rec = branch && typeof branch === "object" ? branch : undefined;
-		return {
-			index: Math.min(displayed, Math.max(1, intIn(rec?.index, i + 1))),
-			lens: bound(flat(textOrEmpty(rec?.lens)), TITLE_MAX, ctx),
-			steps: Math.min(8, Math.max(0, intIn(rec?.steps, 0))),
-			conclusion: bound(block(textOrEmpty(rec?.conclusion)), CONCLUSION_MAX, ctx),
-			survived: rec?.survived === true,
-		};
-	});
+	// F-26: only object branch records are evidence; a non-object entry must not
+	// render as a fabricated empty-lens/empty-conclusion branch. Drop it (and
+	// mark truncated) instead of inventing its shape.
+	const valid = rawBranches
+		.slice(0, limit)
+		.filter((branch): branch is Record<string, unknown> => !!branch && typeof branch === "object");
+	if (valid.length !== Math.min(limit, rawBranches.length)) ctx.truncated = true;
+	const displayed = valid.length;
+	const branches = valid.map((rec, i) => ({
+		index: Math.min(displayed, Math.max(1, intIn(rec.index, i + 1))),
+		lens: bound(flat(textOrEmpty(rec.lens)), TITLE_MAX, ctx),
+		steps: Math.min(8, Math.max(0, intIn(rec.steps, 0))),
+		conclusion: bound(block(textOrEmpty(rec.conclusion)), CONCLUSION_MAX, ctx),
+		survived: rec.survived === true,
+	}));
+	// F-26: an allocated record with no usable branches carries no evidence
+	// object (present-but-empty would read as present evidence downstream).
+	if (branches.length === 0) {
+		ctx.truncated = true;
+		return undefined;
+	}
 	const recordedSel = recorded.selectedBranch && typeof recorded.selectedBranch === "object" ? recorded.selectedBranch : undefined;
 	let selectedBranch: TotEvidence["selectedBranch"] = null;
 	if (recordedSel && branches.length > 0) {

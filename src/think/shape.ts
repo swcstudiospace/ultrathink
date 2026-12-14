@@ -253,11 +253,7 @@ export interface ShapeBlock {
  * the caller derived the request's sizing signals; padding detection is a
  * graph-stage self-check and is never inferred here by string equality.
  */
-function computeShapeFlags(
-	graph: ThoughtGraph,
-	prescribed?: number,
-	actualBranchCalls?: number,
-): ShapeFlag[] {
+function computeShapeFlags(graph: ThoughtGraph, prescribed?: number): ShapeFlag[] {
 	const flags: ShapeFlag[] = [];
 	const nodes = graph.nodes;
 	if (nodes.length < MIN_NODES || nodes.length > MAX_NODES) {
@@ -298,12 +294,14 @@ function computeShapeFlags(
 			(node.conclusion?.trim() || node.totEvidence)
 		) {
 			const evidence = node.totEvidence;
+			// F-31: a selector-fallback node carries full branch evidence and a
+			// selected branch; only the verdict is synthetic. Flagging it
+			// tot_evidence_missing conflates fallback with missing evidence.
 			if (
 				!evidence ||
 				evidence.branches.length !== evidence.allocatedBranches ||
 				evidence.selectedBranch === null ||
-				evidence.selectedBranch === undefined ||
-				evidence.selectedBranch?.selectorMode === "selector-fallback"
+				evidence.selectedBranch === undefined
 			) {
 				flags.push({
 					code: "tot_evidence_missing",
@@ -312,18 +310,20 @@ function computeShapeFlags(
 						? "totEvidence absent"
 						: evidence.selectedBranch == null
 							? "selectedBranch null"
-							: evidence.selectedBranch?.selectorMode === "selector-fallback"
-								? "selector fallback; no selector verdict"
-								: "branches short of allocatedBranches",
+							: "branches short of allocatedBranches",
 				});
 			}
 		}
 	}
-	if ((actualBranchCalls ?? used) > BRANCH_BUDGET)
+	// F-32: the budget flag bounds the allocation (`used` above), never attempt
+	// spend: retries/repair inflating measured calls must not flag an
+	// in-budget plan. Measured spend is reported separately as
+	// branchBudget.used by buildShapeBlock when actualBranchCalls is given.
+	if (used > BRANCH_BUDGET)
 		flags.push({
 			code: "branch_budget_exceeded",
 			budget: BRANCH_BUDGET,
-			actual: actualBranchCalls ?? used,
+			actual: used,
 		});
 	const levels = dependencyLevels(nodes).length;
 	if (levels > guidanceMaxLevels(nodes.length)) {
@@ -354,7 +354,7 @@ export function buildShapeBlock(
 		branchBudget: { ceiling: BRANCH_BUDGET, used },
 		topLevelCalls: null,
 		dependencyLevels: dependencyLevels(graph.nodes).length,
-		flags: computeShapeFlags(graph, prescribed, actualBranchCalls),
+		flags: computeShapeFlags(graph, prescribed),
 	};
 }
 
@@ -370,15 +370,13 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 	for (const level of levels) {
 		const modes = level.map((node) => node.totEvidence?.selectedBranch?.selectorMode);
 		if (modes.some((mode) => mode !== undefined)) {
-			// Evidence-based (F-36): selection is per-node now, so each per-node verdict
-			// costs its own call and each fallback node cost its recorded attempt count
-			// of selector calls. Legacy wave-bundled records keep the one-call-per-level
-			// reading for wave nodes (and their wave-missing fallbacks cost no extra).
-			const wave = modes.filter((m) => m === "wave-bundled").length;
+			// Evidence-based: per-node verdicts cost one call each (production).
+			// Legacy wave-bundled records cost one call per level, as actually
+			// made (F-24): counting one per wave node would inflate legacy
+			// records past the §6 sequence this helper documents.
+			// Selector-fallback/single-survivor-skip delivered no verdict: zero.
 			const perNode = modes.filter((m) => m === "per-node").length;
-			// F-23: count each verdict-carrying node once (legacy wave-bundled
-			// included) so a record without measured totals cannot under-report.
-			// Selector-fallback delivered no verdict and counts zero here.
+			const wave = modes.some((m) => m === "wave-bundled") ? 1 : 0;
 			selectCalls += wave + perNode;
 			continue;
 		}
