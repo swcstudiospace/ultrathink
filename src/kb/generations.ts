@@ -648,7 +648,7 @@ function sha256File(path: string): string {
 	return sha256SafeRegularFile(path);
 }
 
-export function writeJsonAtomic(path: string, value: unknown): void {
+function writeJsonAtomic(path: string, value: unknown): void {
 	const parentIdentity = assertSafeWriteParentDir(path);
 	const data = `${JSON.stringify(value, null, "\t")}\n`;
 	const absPath = resolve(path);
