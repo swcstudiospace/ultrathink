@@ -2045,6 +2045,38 @@ export interface CanonicalSpecRecord {
 }
 
 /**
+ * F-4: remove every model-written ORIGINAL element regardless of prefix
+ * (`<u:ORIGINAL>`, `<x:ORIGINAL/>`, lone close). ensureOriginal's
+ * removeOriginal only matches the unprefixed form, so a prefixed model
+ * ORIGINAL bound to the root namespace survived as a duplicate expanded
+ * name, and one bound to a foreign namespace survived silently beside the
+ * code-owned element. Mirrors removeOriginal's open/close tracking.
+ */
+function stripModelOriginals(xml: string): string {
+	const tag = /<(\/?)(?:[A-Za-z_][\w.-]*:)?ORIGINAL\b/gi;
+	let out = "";
+	let copied = 0;
+	let openAt = -1;
+	for (let match = tag.exec(xml); match; match = tag.exec(xml)) {
+		const end = xml.indexOf(">", match.index);
+		if (end === -1) break;
+		const isClose = match[1] === "/";
+		const selfClosing = !isClose && xml[end - 1] === "/";
+		if (!isClose && !selfClosing) {
+			if (openAt === -1) openAt = match.index;
+			continue;
+		}
+		out += xml.slice(copied, isClose && openAt !== -1 ? openAt : match.index);
+		copied = end + 1;
+		if (isClose) openAt = -1;
+		tag.lastIndex = copied;
+	}
+	out += xml.slice(copied);
+	// An opener the model never closed: drop the tag, keep what follows it.
+	return out.replace(/<(?:[A-Za-z_][\w.-]*:)?ORIGINAL\b[^>]*>/gi, "");
+}
+
+/**
  * Produce the canonical spec record (GRAMMAR §2): root intact, ORIGINAL code-owned via
  * ensureOriginal(), grammar edition stamped on the root (V7), digest computed over the final
  * bytes. Repo-side artefact production only - the driver-side write of the sibling file
@@ -2133,9 +2165,16 @@ export function toCanonicalSpecRecord(
 			);
 		}
 	}
+	// F-4: strip prefixed model ORIGINALs first (see stripModelOriginals).
+	// The pre-check above guarantees an unprefixed ROOT_TAGS root, so the
+	// unprefixed ORIGINAL ensureOriginal inserts inherits any default
+	// namespace binding on the root and shares the root's expanded
+	// namespace - the skeleton check then finds it. A prefixed root is
+	// rejected above, before ensureOriginal can mangle it, matching
+	// parseSpec's no_root contract for qname !== name.
 	const record0 =
 		withoutDecl.slice(0, rootAt) +
-		ensureOriginal(withoutDecl.slice(rootAt), original, correlationId);
+		ensureOriginal(stripModelOriginals(withoutDecl.slice(rootAt)), original, correlationId);
 	let record = record0;
 	let at = 0;
 	for (;;) {
@@ -2193,6 +2232,18 @@ export function toCanonicalSpecRecord(
 		verify.root.attrs.grammar !== GRAMMAR_EDITION
 	) {
 		throw new Error("canonical spec record failed grammar-stamp verification");
+	}
+	// F-4: exactly one ORIGINAL root child, in the root's namespace (the
+	// default-namespace case), carrying the escaped verbatim text.
+	const originals = verify.root.children.filter((c) => c.name === "ORIGINAL");
+	if (
+		originals.length !== 1 ||
+		(originals[0]!.namespaceURI ?? "") !== (verify.root.namespaceURI ?? "") ||
+		!record.slice(originals[0]!.start, originals[0]!.end).includes(escapeXml(original))
+	) {
+		throw new Error(
+			"canonical spec record does not contain exactly one code-owned ORIGINAL in the root namespace",
+		);
 	}
 	// F-29/F-33: a "canonical" record must be well-formed AND pass the full grammar gate
 	// (no second root, outside text, unclosed elements, missing core children, dangling FSM).

@@ -512,6 +512,45 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 		expect(() => canonicalSpecPath("..")).toThrow();
 	});
 
+	test("F-4: default-namespace root keeps one code-owned ORIGINAL; prefixed model ORIGINAL stripped; prefixed root rejected", () => {
+		const nsRoot = (extraAttrs: string, body: string) =>
+			`<BUILD_PROMPT xmlns="urn:spec"${extraAttrs}>${body}</BUILD_PROMPT>`;
+		const rec1 = toCanonicalSpecRecord(nsRoot("", CORE), "orig", "s1", CORR);
+		expect(validateSpecGrammar(rec1.xml).ok).toBe(true);
+		const orig1 = parseSpec(rec1.xml).root!.children.filter((c) => c.name === "ORIGINAL");
+		expect(orig1.length).toBe(1);
+		expect(orig1[0]!.namespaceURI).toBe("urn:spec");
+
+		const rec2 = toCanonicalSpecRecord(
+			nsRoot(' xmlns:u="urn:spec"', `<u:ORIGINAL>paraphrase</u:ORIGINAL>${CORE}`),
+			"verbatim",
+			"s1",
+			CORR,
+		);
+		expect(rec2.xml).not.toContain("paraphrase");
+		expect(validateSpecGrammar(rec2.xml).ok).toBe(true);
+
+		const rec3 = toCanonicalSpecRecord(
+			nsRoot(' xmlns:x="urn:other"', `<x:ORIGINAL>paraphrase</x:ORIGINAL><x:ORIGINAL/>${CORE}`),
+			"verbatim",
+			"s1",
+			CORR,
+		);
+		expect(rec3.xml).not.toContain("paraphrase");
+		expect(validateSpecGrammar(rec3.xml).ok).toBe(true);
+		expect(
+			parseSpec(rec3.xml).root!.children.filter((c) => c.name === "ORIGINAL").length,
+		).toBe(1);
+
+		expect(() =>
+			toCanonicalSpecRecord(
+				`<u:BUILD_PROMPT xmlns:u="urn:spec">${CORE}</u:BUILD_PROMPT>`,
+				"verbatim",
+				"s1",
+			),
+		).toThrow();
+	});
+
 	test("F-13: repeated CRITERION/ITEM/DECISION rows under list parents are not duplicates", () => {
 		const rows = canonical(
 			"BUILD_PROMPT",
