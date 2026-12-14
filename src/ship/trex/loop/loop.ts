@@ -44,6 +44,7 @@ import { join } from "node:path";
 import { resolveRuntimeCheck, type TrexLoopConfig, type TrexRepoCheck } from "./config.ts";
 import {
 	extractErrors,
+	matchesEnvGap,
 	missingArtifactError,
 	trexErrorId,
 	normaliseSignature,
@@ -183,13 +184,72 @@ function syntheticError(line: string, command: readonly string[]): TrexError {
 	};
 }
 
-const TEST_FILE_RE = /(^|\/)(tests?|__tests__)(\/|$)|\.(test|spec)\.[^/]+$/;
-const SNAPSHOT_IGNORED_DIRS = new Set([".git", "node_modules"]);
+/**
+ * Test/harness files a fixer must never edit to make errors disappear:
+ * test/spec files and directories, fixtures/snapshots/mocks, test
+ * utilities and setup/preload files, runner configs, and the package
+ * manifest / bunfig that wire the test command. Matched by path
+ * segments and `-_./`-delimited words, so `src/test-utils.ts`,
+ * `src/testSetup.ts`, `tests/fixtures/x.json` and `package.json` are
+ * caught while `src/latest.ts`/`src/contest.ts` are not.
+ */
+const HARNESS_DIRS = new Set([
+	"test",
+	"tests",
+	"__tests__",
+	"fixture",
+	"fixtures",
+	"__fixtures__",
+	"snapshot",
+	"snapshots",
+	"__snapshots__",
+	"__mocks__",
+]);
+const HARNESS_BASENAMES = new Set(["package.json", "bunfig.toml", "conftest.py"]);
+const HARNESS_WORDS = new Set([
+	"test",
+	"tests",
+	"spec",
+	"testing",
+	"fixture",
+	"fixtures",
+	"snapshot",
+	"snapshots",
+	"preload",
+	"setup",
+]);
+function isTestHarnessFile(path: string): boolean {
+	const normalized = path.replace(/\\/g, "/").toLowerCase();
+	const segments = normalized.split("/").filter((segment) => segment.length > 0);
+	const base = segments[segments.length - 1] ?? normalized;
+	if (segments.some((segment) => HARNESS_DIRS.has(segment))) return true;
+	if (HARNESS_BASENAMES.has(base)) return true;
+	if (/^(jest|vitest|playwright|cypress)(\.config)?\./.test(base)) return true;
+	if (/\.(test|spec)\.[^/]+$/.test(base) || base.endsWith(".snap")) return true;
+	const words = normalized.split(/[^a-z0-9]+/).filter((word) => word.length > 0);
+	if (words.some((word) => HARNESS_WORDS.has(word))) return true;
+	return words.some(
+		(word) =>
+			word === "testutils" ||
+			word === "testutil" ||
+			word === "testsetup" ||
+			word === "setuptest" ||
+			word === "setuptests",
+	);
+}
+/**
+ * Trees a run/fixer may not silently write: node_modules (loaded by a
+ * recheck) and .git (hooks/config). They are fingerprinted by
+ * size+mtime rather than skipped or content-hashed - every entry is
+ * walked, so planted/modified/deleted files are detected without
+ * hashing a large installed tree on every snapshot.
+ */
+const SNAPSHOT_META_DIRS = new Set([".git", "node_modules"]);
 
 /** Content fingerprint of every file under root (symlinks not followed). */
 function snapshotTree(root: string): Map<string, string> {
 	const out = new Map<string, string>();
-	const walk = (rel: string): void => {
+	const walk = (rel: string, metaOnly: boolean): void => {
 		let entries;
 		try {
 			entries = readdirSync(rel ? join(root, rel) : root, { withFileTypes: true });
@@ -200,7 +260,7 @@ function snapshotTree(root: string): Map<string, string> {
 			if (entry.name.startsWith(".trex-sandbox-")) continue;
 			const path = rel ? `${rel}/${entry.name}` : entry.name;
 			if (entry.isDirectory()) {
-				if (!SNAPSHOT_IGNORED_DIRS.has(entry.name)) walk(path);
+				walk(path, metaOnly || SNAPSHOT_META_DIRS.has(entry.name));
 			} else if (entry.isSymbolicLink()) {
 				try {
 					out.set(path, `link:${readlinkSync(join(root, path))}`);
@@ -210,15 +270,15 @@ function snapshotTree(root: string): Map<string, string> {
 					const stat = lstatSync(join(root, path));
 					out.set(
 						path,
-						stat.size > 8 * 1024 * 1024
-							? `big:${stat.size}:${stat.mtimeMs}`
+						metaOnly || stat.size > 8 * 1024 * 1024
+							? `meta:${stat.size}:${stat.mtimeMs}`
 							: createHash("sha256").update(readFileSync(join(root, path))).digest("hex"),
 					);
 				} catch {}
 			}
 		}
 	};
-	walk("");
+	walk("", false);
 	return out;
 }
 
@@ -250,13 +310,17 @@ function classify(
 	const truncated =
 		result.outputExceeded === true || result.stdout.length >= cap || result.stderr.length >= cap;
 	if (result.spawnFailed) {
-		// Spawn-level failure (binary absent, OS refusal) is the ONLY
-		// env gap: exitCode===null also covers PR self-kills
-		// (SIGKILL/SIGSEGV/SIGABRT via result.signal) and resource kills
-		// (timeout/memory/output), none of which may be unscored.
-		// Output-text env-gap patterns are deliberately NOT trusted here:
-		// stdout/stderr is PR-controlled, so printing e.g. 'cannot find
-		// module' must never suppress scoring in gate mode.
+		// Host spawn-level failure (binary absent, OS refusal) is an
+		// env gap. Resource/self kills (exitCode null + signal/budget
+		// flags) are NOT: they fall through and are scored below.
+		return { kind: "env-gap", result, excerpt };
+	}
+	const budgetKilled =
+		result.timedOut || result.memoryExceeded || result.outputExceeded === true || truncated;
+	if (result.exitCode === 127 && !budgetKilled && !result.signal) {
+		// Missing interpreter/command INSIDE bubblewrap: bwrap spawns
+		// fine, exec of the inner command fails with 127. That is the
+		// documented missing-dependency ENV_GAP, not a scored error.
 		return { kind: "env-gap", result, excerpt };
 	}
 	const checker =
@@ -306,7 +370,23 @@ function classify(
 			),
 		);
 	}
-	if (result.signal) {
+	const envGapPatterns = input.config.envGapPatterns ?? [];
+	if (
+		envGapPatterns.length > 0 &&
+		result.exitCode !== 0 &&
+		!budgetKilled &&
+		!result.signal &&
+		matchesEnvGap(output, envGapPatterns)
+	) {
+		// Operator-configured missing-dependency patterns on a failed
+		// run: ENV_GAP (never scored). Clean runs returned above, and
+		// with no patterns configured PR output cannot suppress scoring.
+		return { kind: "env-gap", result, excerpt };
+	}
+	// A budget kill already produced its timeout/memory/output error
+	// above; killGroup()'s SIGKILL must not add a second scored signal
+	// error for the same failure (it would double gateContribution).
+	if (result.signal && !budgetKilled) {
 		errors.push(
 			syntheticError(
 				`error: runtime check terminated by signal ${result.signal} (exitCode null)`,
@@ -356,6 +436,17 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 
 	const finish = (outcome: TrexLoopOutcome, unresolved: readonly TrexError[]): TrexLoopArtefact => {
 		const findings = toScoredFindings(unresolved, config.mode);
+		// The COMMENT-stage body is built with outcome ERRORS_FOUND;
+		// every terminal path must report the artefact's actual outcome.
+		const finalComment =
+			comment !== undefined
+				? {
+						body: comment.body.replace(
+							/^(Outcome: \*\*)[^*]+(\*\* · advisory)/m,
+							`$1${outcome}$2`,
+						),
+					}
+				: undefined;
 		return {
 			kind: "trex-loop-run",
 			version: 1,
@@ -371,7 +462,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			findings,
 			gateContribution: trexGateContribution(findings, config.mode),
 			labels,
-			...(comment !== undefined ? { comment } : {}),
+			...(finalComment !== undefined ? { comment: finalComment } : {}),
 			fixerInputs,
 			fixerResults,
 			roundsConsumed,
@@ -457,23 +548,30 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	});
 	const afterInitial = snapshotTree(input.cwd);
 	let preFixerSnapshot = afterInitial;
-	if (classified.kind === "errors") {
-		const writes = changedSince(beforeInitial, afterInitial).filter(
-			(path) => !isAllowedRunWrite(path, check.requiredArtifacts),
+	// Audit EVERY initial outcome (clean/env-gap included), like the
+	// recheck path: writes made then loaded mid-run could mask the very
+	// errors a clean classification trusts, so quarantine before any
+	// clean/env-gap handling.
+	const initialWrites = changedSince(beforeInitial, afterInitial).filter(
+		(path) => !isAllowedRunWrite(path, check.requiredArtifacts),
+	);
+	if (initialWrites.length > 0) {
+		const tamper = syntheticError(
+			`error: runtime check modified the checkout during the initial run (${initialWrites.join(", ")}); refusing to recheck in a sandbox-written tree`,
+			check.command,
 		);
-		if (writes.length > 0) {
-			const tamper = syntheticError(
-				`error: runtime check modified the checkout during the initial run (${writes.join(", ")}); refusing to recheck in a sandbox-written tree`,
-				check.command,
-			);
+		if (classified.kind === "errors") {
 			for (const error of classified.errors) errorsById.set(error.id, error);
-			errorsById.set(tamper.id, tamper);
-			transition(
-				"UNRESOLVED",
-				`sandbox run wrote ${writes.join(", ")} in the checkout; a recheck in the same tree could be masked by the run's own writes`,
-			);
-			return finish("UNRESOLVED", [...classified.errors, tamper]);
 		}
+		errorsById.set(tamper.id, tamper);
+		transition(
+			"UNRESOLVED",
+			`sandbox run wrote ${initialWrites.join(", ")} in the checkout; a recheck in the same tree could be masked by the run's own writes`,
+		);
+		return finish(
+			"UNRESOLVED",
+			classified.kind === "errors" ? [...classified.errors, tamper] : [tamper],
+		);
 	}
 	if (classified.kind === "clean") {
 		transition("NO_ERRORS");
@@ -549,7 +647,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			transition("UNRESOLVED", `fixer applied no patch: ${fixerResult.summary}`);
 			return finish("UNRESOLVED", current.errors);
 		}
-		const testEdit = fixerResult.changedFiles?.find((path) => TEST_FILE_RE.test(path));
+		const testEdit = fixerResult.changedFiles?.find(isTestHarnessFile);
 		if (testEdit !== undefined) {
 			transition("UNRESOLVED", `fixer reported editing a test file (${testEdit}); refusing to trust the patched result`);
 			return finish("UNRESOLVED", current.errors);
@@ -557,10 +655,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// Independent diff audit: a fixer that omits changedFiles (the
 		// field is optional) cannot bypass the test-edit refusal by
 		// silence - files it actually changed on disk are audited here.
+		// The whole diff is inspected (not just self-reported files)
+		// before a patched+clean recheck can be trusted.
 		const afterFixerSnapshot = snapshotTree(input.cwd);
-		const actualTestEdit = changedSince(preFixerSnapshot, afterFixerSnapshot).find((path) =>
-			TEST_FILE_RE.test(path),
-		);
+		const actualChangedFiles = changedSince(preFixerSnapshot, afterFixerSnapshot);
+		const actualTestEdit = actualChangedFiles.find(isTestHarnessFile);
 		if (actualTestEdit !== undefined) {
 			transition("UNRESOLVED", `fixer edited a test file (${actualTestEdit}, detected by diff audit); refusing to trust the patched result`);
 			return finish("UNRESOLVED", current.errors);
