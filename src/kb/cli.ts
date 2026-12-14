@@ -929,6 +929,14 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			let fd: number;
 			try {
 				fd = openSync(outPath, flags);
+				try {
+					const bytes = Buffer.from(built.markdown, "utf8");
+					let offset = 0;
+					while (offset < bytes.length)
+						offset += writeSync(fd, bytes, offset, bytes.length - offset);
+				} finally {
+					closeSync(fd);
+				}
 			} catch (error) {
 				if (
 					error instanceof Error &&
@@ -940,14 +948,10 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 					);
 					return 1;
 				}
-				throw error;
-			}
-			try {
-				const bytes = Buffer.from(built.markdown, "utf8");
-				let offset = 0;
-				while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset);
-			} finally {
-				closeSync(fd);
+				(deps.stderr ?? deps.stdout)(
+					`ultrathink-kb: could not write --out ${args.out}: ${errorLine(deps, error)}\n`,
+				);
+				return 1;
 			}
 		}
 		deps.stdout(args.json ? `${JSON.stringify(built.view, null, "\t")}\n` : built.markdown);

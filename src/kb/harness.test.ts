@@ -242,6 +242,19 @@ describe("kb harness", () => {
 		expect(chain.problems.some((problem) => problem.includes("headSha"))).toBe(true);
 	});
 
+	test("pointer chain truncated above generation 0 fails even if remainder is contiguous", async () => {
+		const { dir } = await fixtureChain();
+		const pointerPath = join(dir, "generations.json");
+		const pointer = JSON.parse(readFileSync(pointerPath, "utf8")) as { generations: unknown[] };
+		pointer.generations = pointer.generations.filter(
+			(g) => (g as { generation: number }).generation > 0,
+		);
+		writeFileSync(pointerPath, JSON.stringify(pointer));
+		const chain = checkPointerChain(dir);
+		expect(chain.ok).toBe(false);
+		expect(chain.problems.some((p) => p.includes("generation 0"))).toBe(true);
+	});
+
 	test("corrupted embedding or lexical content (text intact) fails exact comparison", async () => {
 		const { root, dir, head } = await fixtureChain();
 		const full = await fullBuild(root, head);

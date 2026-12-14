@@ -423,6 +423,14 @@ export function checkPointerChain(dir: string): ChainReport {
 		}
 		if (!seen.has(pointer.currentGeneration))
 			problems.push(`pointer currentGeneration ${pointer.currentGeneration} has no entry`);
+		// Anchor at generation 0 (bootstrap): a truncated pointer starting
+		// above 0 is not a valid chain even if the remainder is contiguous.
+		if (pointer.generations.length === 0)
+			problems.push("pointer has no generations (expected chain anchored at generation 0)");
+		else if (pointer.generations[0]?.generation !== 0)
+			problems.push(
+				`pointer chain not anchored at generation 0 (first entry is gen ${pointer.generations[0]?.generation})`,
+			);
 	}
 	const manifests = new Map<number, GenerationManifest>();
 	for (const entry of pointer.generations) {

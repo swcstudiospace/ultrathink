@@ -393,6 +393,22 @@ describe("kb drift", () => {
 		expect(report.bundle.detail).toContain("sha256");
 	});
 
+	test("gen status-view --out with missing parent returns 1 instead of throwing", async () => {
+		const { dir } = await fixtureChain();
+		const run: Run = () => ({ exitCode: 1, stdout: "", stderr: "unused" });
+		const code = await runKbCli(
+			["gen", "status-view", "--dir", dir, "--out", join(dir, "no-such-dir", "out.md")],
+			{ run, stdout: () => {}, stderr: () => {}, env: {}, now: () => NOW },
+		);
+		expect(code).toBe(1);
+	});
+
+	test("escalated full build refuses a tree not at headSha", async () => {
+		const { root, dir, base } = await fixtureChain();
+		git(root, "checkout", "-q", base);
+		await expect(runReconciliation(dir, root, "wrong-tree", { embed: fakeEmbed(), now: () => NOW })).rejects.toThrow(/not headSha/);
+	});
+
 	test("status markdown escapes crafted metadata and --out refuses a planted symlink", async () => {
 		const { dir } = await fixtureChain();
 		const manifestPath = join(dir, "generations", "gen-1.manifest.json");

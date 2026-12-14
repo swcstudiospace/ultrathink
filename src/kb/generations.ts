@@ -36,7 +36,6 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
 	closeSync,
 	constants as fsConstants,
-	copyFileSync,
 	existsSync,
 	fstatSync,
 	fsyncSync,
@@ -1974,9 +1973,9 @@ export async function applyGeneration(
 			currentManifest !== null &&
 			currentManifest.dbSha256 === current.sha256;
 		if (!currentIntegrityOk) {
-			const detail = `current generation ${pointer.currentGeneration} bundle sha256 ${currentSha256 || "<unreadable>"} != pointer/manifest record (pointer ${current.sha256}, manifest ${currentManifest?.dbSha256 ?? "<missing>"})`;
+			const currentIntegrityDetail = `current generation ${pointer.currentGeneration} bundle sha256 ${currentSha256 || "<unreadable>"} != pointer/manifest record (pointer ${current.sha256}, manifest ${currentManifest?.dbSha256 ?? "<missing>"})`;
 			throw new GenerationError(
-				`kb generation apply refused (integrity): ${detail}; re-bootstrap or reconcile with a full build`,
+				`kb generation apply refused (integrity): ${currentIntegrityDetail}; re-bootstrap or reconcile with a full build`,
 			);
 		}
 

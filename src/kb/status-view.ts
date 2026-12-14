@@ -15,6 +15,7 @@ import {
 	lastReconciliationManifest,
 	readDriftState,
 	readQuarantineRecords,
+	verifyBundle,
 	type DriftState,
 } from "./drift.ts";
 import {
@@ -213,5 +214,8 @@ export function currentBundlePath(dir: string): string | null {
 	if (pointer === null) return null;
 	const entry = pointer.generations.find((e) => e.generation === pointer.currentGeneration);
 	if (entry === undefined || !isLiveGenerationEntry(entry)) return null;
+	// Consumers must not receive a bundle that fails full internal-integrity
+	// enforcement (pointer+manifest+hash+provenance+gen-0 anchor).
+	if (!verifyBundle(dir, entry.generation).ok) return null;
 	return generationBundlePath(dir, entry);
 }

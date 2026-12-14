@@ -175,6 +175,27 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 			actualSha256: null,
 			detail: `bundle ${entry.bundleFile} is missing`,
 		};
+	// Enforce ALL internal records, not just the pointer: the manifest must
+	// exist and agree on generation/headSha/dbSha256, and the pointer must be
+	// anchored at generation 0. Callers must gate consumption on this result.
+	const manifest = readGenerationManifest(dir, target);
+	const manifestOk =
+		manifest !== null &&
+		manifest.generation === target &&
+		manifest.headSha === entry.headSha &&
+		manifest.dbSha256 === entry.sha256;
+	const anchored = pointer.generations[0]?.generation === 0;
+	if (!manifestOk || !anchored)
+		return {
+			ok: false,
+			generation: target,
+			bundleFile: entry.bundleFile,
+			expectedSha256: entry.sha256,
+			actualSha256: null,
+			detail: !anchored
+				? "pointer chain not anchored at generation 0"
+				: `manifest for generation ${target} missing or dbSha256/headSha disagrees with pointer`,
+		};
 	const actual = sha256File(bundlePath);
 	// Internal-consistency only: this binds the bundle file to the pointer/
 	// manifest records in the same dir (and, via meta, to its headSha). It is
