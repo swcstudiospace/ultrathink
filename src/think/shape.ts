@@ -373,18 +373,16 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 			// reading for wave nodes (and their wave-missing fallbacks cost no extra).
 			const wave = modes.filter((m) => m === "wave-bundled").length;
 			const perNode = modes.filter((m) => m === "per-node").length;
+			// F-18: selector-fallback delivered no verdict and counts zero here.
 			selectCalls += (wave > 0 ? 1 : 0) + perNode;
 			continue;
 		}
-		// Pre-fill derivation: wave-bundled selection is ONE call per level that
-		// has any node needing selection (multi-branch), matching fillWave.
-		selectCalls += level.some((node) => {
+		// Pre-fill derivation (F-15): per-node selection is one call per node needing it.
+		selectCalls += level.filter((node) => {
 			if (node.degraded) return false;
 			const count = node.branches?.length ?? node.allocatedBranches ?? 0;
 			return count >= 2;
-		})
-			? 1
-			: 0;
+		}).length;
 	}
 	return 4 + levels.length + selectCalls;
 }

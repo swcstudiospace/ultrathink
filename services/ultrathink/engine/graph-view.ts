@@ -281,7 +281,7 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	return view;
 }
 
-const SELECTOR_MODES = new Set(["wave-bundled", "per-node", "single-survivor-skip"]);
+const SELECTOR_MODES = new Set(["wave-bundled", "per-node", "single-survivor-skip", "selector-fallback"]);
 
 /** Bounds a node's totEvidence for the view: every field capped/coerced, nothing spread from the stored record. */
 function viewTotEvidence(source: ThoughtNode, ctx: Ctx): TotEvidence | undefined {
@@ -322,7 +322,7 @@ function viewTotEvidence(source: ThoughtNode, ctx: Ctx): TotEvidence | undefined
 			reason: bound(flat(textOrEmpty(recordedSel.reason)), QUESTION_MAX, ctx),
 			selectorMode: SELECTOR_MODES.has(recordedSel.selectorMode)
 				? recordedSel.selectorMode
-				: "per-node",
+				: "selector-fallback",
 		};
 	} else if (recordedSel) {
 		ctx.truncated = true;

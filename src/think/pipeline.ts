@@ -36,7 +36,6 @@ import {
 	GRAPH_SYSTEM_PROMPT,
 	TOT_BRANCH_SYSTEM_PROMPT,
 	TOT_SELECTOR_SYSTEM_PROMPT,
-	TOT_WAVE_SELECTOR_SYSTEM_PROMPT,
 } from "./prompts.ts";
 import {
 	allocateBranches,
@@ -44,7 +43,6 @@ import {
 	buildTotEvidence,
 	defaultBranchesForKind,
 	derivedTopLevelCalls,
-	parseWaveSelections,
 	TOT_LENSES,
 	type ShapeBlock,
 } from "./shape.ts";
@@ -424,53 +422,6 @@ async function attemptSelection(
 	return verdict;
 }
 
-/** Wave payload (SHAPE §5.2): every needing node with its candidates, one selector call for the wave. */
-function waveSelectorUserPayload(
-	uplift: UpliftResult,
-	graph: ThoughtGraph,
-	needing: Array<{ node: ThoughtNode; branches: BranchFill[] }>,
-): string {
-	const sections = needing.map(({ node, branches }) =>
-		[
-			`<node_to_select id="${escapeXml(node.id)}" kind="${escapeXml(node.kind)}" title="${escapeXml(node.title)}">`,
-			escapeXml(node.question),
-			"<candidates>",
-			...branches.map(
-				(branch, index) =>
-					`<candidate index="${index + 1}" lens="${escapeXml(branch.lens)}"><rationale>${escapeXml(branch.fill.thinking)}</rationale><conclusion>${escapeXml(branch.fill.conclusion)}</conclusion></candidate>`,
-			),
-			"</candidates>",
-			"</node_to_select>",
-		].join("\n"),
-	);
-	return [
-		`<original>${escapeXml(uplift.original)}</original>`,
-		"",
-		xmlWithoutOriginal(uplift.xml),
-		"",
-		`<graph_goal>${escapeXml(graph.goal)}</graph_goal>`,
-		"",
-		...sections,
-	].join("\n");
-}
-
-/** ONE wave-bundled selector call over all needing nodes; missing/out-of-range verdicts stay absent. */
-async function attemptWaveSelection(
-	opts: RunThinkOptions,
-	graph: ThoughtGraph,
-	needing: Array<{ node: ThoughtNode; branches: BranchFill[] }>,
-): Promise<Map<string, { selected: number; reason: string }>> {
-	const raw = await rawCompletion(
-		opts,
-		TOT_WAVE_SELECTOR_SYSTEM_PROMPT,
-		waveSelectorUserPayload(opts.uplift, graph, needing),
-	);
-	const counts = new Map(needing.map(({ node, branches }) => [node.id, branches.length] as const));
-	const verdicts = parseWaveSelections(raw, counts);
-	if (verdicts.size === 0) throw new FillRejectedError();
-	opts.throttle?.noteSuccess();
-	return verdicts;
-}
 
 /**
  * The branch phase of one fill attempt: a depth-1 tree of the node's allocated branches in parallel
@@ -704,7 +655,7 @@ function applySelectorFallback(ctx: FillContext, node: ThoughtNode, error: Selec
 		const score = rank === -1 ? SELECTOR_FALLBACK_PRIORITY.length + branch.branchIndex : rank;
 		if (score < best) { best = score; pick = i; }
 	}
-	applyFill(ctx, node, treeFillFrom(branches, pick, "per-node", "selector reply unusable after retries; highest-priority surviving lens delivered (selector fallback)", error.failedBranches));
+	applyFill(ctx, node, treeFillFrom(branches, pick, "selector-fallback", "selector reply unusable after retries; highest-priority surviving lens delivered (selector fallback)", error.failedBranches));
 }
 
 function nodeEventBase(graph: ThoughtGraph, node: ThoughtNode) {
@@ -865,7 +816,7 @@ async function fillWave(
 	try {
 		await Promise.all(Array.from({ length: Math.min(limit, group.length) }, worker));
 	} catch (error) {
-		for (const node of group) if (startedNodes.has(node.id)) emitDone(node);
+		// Abort (F-16): no synthetic done for started-but-unfinished nodes, matching fillNode.
 		throw error;
 	}
 
@@ -891,49 +842,30 @@ async function fillWave(
 		}
 	}
 
-	// Wave-bundled selection (SHAPE §5.2): ONE selector call for the whole wave.
-	// A node missing/out-of-range in the reply, or any selector failure after
-	// retries, degrades that node only — no lens-order fallback fill is delivered.
-	if (needing.length > 0) {
-		await ensureLive(opts.signal);
+	// Per-node selection (F-15): each needing node gets an isolated selector call
+	// containing only its own candidates, so sibling candidate text cannot steer it.
+	// A selector failure after retries degrades that node only.
+	for (const { node, branches } of needing) {
+		const failedBranches = survivorsFailed.get(node.id) ?? [];
 		try {
-			const { value: verdicts } = await withRetry(
+			await ensureLive(opts.signal);
+			const { value: verdict } = await withRetry(
 				async () => {
 					ctx.selectionCalls++;
-					return attemptWaveSelection(opts, graph, needing);
+					return attemptSelection(opts, graph, node, branches);
 				},
 				ctx.policy,
-				{
-					classify: classifyFill,
-					signal: opts.signal,
-					sleep: opts.sleep,
-					random: opts.random,
-				},
+				{ classify: classifyFill, signal: opts.signal, sleep: opts.sleep, random: opts.random },
 			);
 			await ensureLive(opts.signal);
-			for (const { node, branches } of needing) {
-				const verdict = verdicts.get(node.id);
-				const failedBranches = survivorsFailed.get(node.id) ?? [];
-				if (verdict) {
-					applyFill(
-						ctx,
-						node,
-						treeFillFrom(branches, verdict.selected, "wave-bundled", verdict.reason, failedBranches),
-					);
-				} else {
-					degradeNode(ctx, node, new FillRejectedError());
-				}
-				emitDone(node);
-			}
+			applyFill(ctx, node, treeFillFrom(branches, verdict.selected, "per-node", verdict.reason, failedBranches));
 		} catch (error) {
 			const root = unwrapRetryError(error);
-			if (isAbortError(root)) {
-				for (const { node } of needing) emitDone(node);
-				throw root;
-			}
+			if (isAbortError(root)) throw root; // F-16: no synthetic done on abort
 			await ensureLive(opts.signal);
-			for (const { node } of needing) { degradeNode(ctx, node, root); emitDone(node); }
+			degradeNode(ctx, node, root);
 		}
+		emitDone(node);
 	}
 
 	for (const node of group) emitDone(node);

@@ -77,9 +77,24 @@ export function promptAccounting(
 			(sum, n) => sum + (n.allocatedBranches ?? defaultBranchesForKind(n.kind)),
 			0,
 		);
-		const selections = nodeCountOrNodes.filter(
-			(n) => !n.degraded && n.totEvidence?.selectedBranch?.selectorMode !== undefined && n.totEvidence.selectedBranch.selectorMode !== "single-survivor-skip",
-		).length;
+		// F-17/F-18: legacy wave-bundled verdicts cost one call per dependency level
+		// (not per node); selector-fallback delivered no verdict and counts zero.
+		const byId = new Map(nodeCountOrNodes.map((n) => [n.id, n] as const));
+		const depthOf = (n: ThoughtNode, seen = new Set<string>()): number => {
+			if (seen.has(n.id)) return 0;
+			seen.add(n.id);
+			const preds = n.dependsOn.map((id) => byId.get(id)).filter((p): p is ThoughtNode => Boolean(p));
+			return preds.length === 0 ? 0 : 1 + Math.max(...preds.map((p) => depthOf(p, new Set(seen))));
+		};
+		const waveLevels = new Set<string>();
+		let selections = 0;
+		for (const n of nodeCountOrNodes) {
+			if (n.degraded) continue;
+			const mode = n.totEvidence?.selectedBranch?.selectorMode;
+			if (mode === "per-node") selections++;
+			else if (mode === "wave-bundled") waveLevels.add(`${depthOf(n)}`);
+		}
+		selections += waveLevels.size;
 		return `1 graph + ${nodeCount} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
 	}
 	return `1 graph + ${nodeCount} node trees (${TOT_BRANCHES} branches + 1 selection each) + 2 uplifts = ${nodeCount * (TOT_BRANCHES + 1) + 3}`;

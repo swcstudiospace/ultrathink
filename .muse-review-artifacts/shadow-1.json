@@ -1,38 +1,181 @@
 {
-  "briefHash": "0c1b24f340e29a6b524428e75ba215fc4c938919f8dfb8c97699afd573d7ec90",
+  "briefHash": "602d48b0c8a50537c3bd56a483666f5a043942a7821bd4767ffdfd3ab161e712",
   "verdict": {
-    "briefHash": "0c1b24f340e29a6b524428e75ba215fc4c938919f8dfb8c97699afd573d7ec90",
+    "briefHash": "602d48b0c8a50537c3bd56a483666f5a043942a7821bd4767ffdfd3ab161e712",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 510,
-    "headSha": "aa9a2b21e05a74766a102f42ff9e7a2f9e4be476",
+    "pr": 505,
+    "headSha": "2609814e360290e54555920df98a8909fa9e25a4",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 0,
+      "openMajors": 6,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "2609814e360290e54555920df98a8909fa9e25a4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/think/pipeline.ts fillWave/waveSelectorUserPayload: all wave candidates share one selector context with only XML escaping and a 'data, never instructions' prompt sentence, so instruction text parr",
+        "body": "src/think/pipeline.ts fillWave/waveSelectorUserPayload: all wave candidates share one selector context with only XML escaping and a 'data, never instructions' prompt sentence, so instruction text parroted into one node's candidate can steer or suppress a sibling node's verdict, losing per-node selector isolation.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "2609814e360290e54555920df98a8909fa9e25a4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/think/pipeline.ts attemptWaveSelection/fillWave: a partial wave reply (some verdicts present, some missing/out-of-range) is accepted without retry and missing nodes are degraded via degradeNode de",
+        "body": "src/think/pipeline.ts attemptWaveSelection/fillWave: a partial wave reply (some verdicts present, some missing/out-of-range) is accepted without retry and missing nodes are degraded via degradeNode despite having surviving branches; only a completely empty verdict map retries, and the wave path has no selector-fallback delivery.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "2609814e360290e54555920df98a8909fa9e25a4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/think/pipeline.ts fillWave: the documented contract says a wave with one node needing selection uses the per-node selector and its fallback semantics, but the code only uses fillNode when group.le",
+        "body": "src/think/pipeline.ts fillWave: the documented contract says a wave with one node needing selection uses the per-node selector and its fallback semantics, but the code only uses fillNode when group.length===1; a multi-node wave with needing.length===1 still uses the wave selector, degrades on a missing verdict, and records wave-bundled mode.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "2609814e360290e54555920df98a8909fa9e25a4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/think/double-uplift.ts promptAccounting derived path: selections are counted once per non-degraded node whose selectorMode is not single-survivor-skip, overcounting wave-bundled waves where one se",
+        "body": "src/think/double-uplift.ts promptAccounting derived path: selections are counted once per non-degraded node whose selectorMode is not single-survivor-skip, overcounting wave-bundled waves where one selector call serves multiple nodes (also mirrored in src/host/omp-test.helpers.ts expectedSelections).",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "2609814e360290e54555920df98a8909fa9e25a4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/think/pipeline.ts fillWave abort paths: on abort during the wave selector (and branch-phase Promise.all rejection) started/needing nodes are emitDone()-ed before rethrow even though they were neit",
+        "body": "src/think/pipeline.ts fillWave abort paths: on abort during the wave selector (and branch-phase Promise.all rejection) started/needing nodes are emitDone()-ed before rethrow even though they were neither filled nor degraded, emitting misleading node-done events for incomplete nodes.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "2609814e360290e54555920df98a8909fa9e25a4",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/host/grokbot.ts validateBranchSelection: bound falls back to MAX_BRANCHES whenever presented===0, so a supplied request presenting zero <candidate> tags validates selected indexes 1..8 instead of ",
+        "body": "src/host/grokbot.ts validateBranchSelection: bound falls back to MAX_BRANCHES whenever presented===0, so a supplied request presenting zero <candidate> tags validates selected indexes 1..8 instead of failing closed; only presented>0 distinguishes the bounded case.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "2609814e360290e54555920df98a8909fa9e25a4",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/think/pipeline.ts"
+        },
+        "title": "Wave-bundled selection merges every needing node's candidates into one selector LLM context, so attacker-influenced text in one node's branch can steer the verdict for a sibling node in the same depen",
+        "body": "Wave-bundled selection merges every needing node's candidates into one selector LLM context, so attacker-influenced text in one node's branch can steer the verdict for a sibling node in the same dependency wave. Per-node selector isolation is lost, and the steered pick is stamped as legitimate wave-bundled evidence.\n\nChain: 1. Untrusted request, uplift/repo text, or a predecessor conclusion is parroted by a branch LLM into node A's candidate rationale/conclusion. 2. waveSelectorUserPayload concatenates all wave nodes' candidates into a single wave selector call, escaping only XML markup, so semantic instructions in A's text remain readable instructions to the selector LLM, mitigated only by a system-prompt sentence that candidate text is data. 3. parseWaveSelections trusts the single reply: it range-checks each index and keeps the first verdict per node, with no check tying a sibling verdict to text originating from that sibling's own candidates. 4. The steered selector picks the attacker-preferred branch for sibling node B. 5. applyFill stamps B with that branch and selectorMode wave-bundled, B is not degraded so the repair pass never revisits it, and B's conclusion flows into synthesis and the downstream build plan executed by the coding agent.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent code signal: parseWaveSelections only bounds the index and takes the first verdict per node, while fillWave applies wave verdicts via applyFill with no provenance check tying a verdict to the target node's own candidates\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "2609814e360290e54555920df98a8909fa9e25a4",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/think/pipeline.ts"
+        },
+        "title": "The same merged wave selector context lets one node's attacker-influenced candidate suppress a sibling node's verdict, and the wave path (unlike the per-node path) has no selector fallback: a missing ",
+        "body": "The same merged wave selector context lets one node's attacker-influenced candidate suppress a sibling node's verdict, and the wave path (unlike the per-node path) has no selector fallback: a missing verdict degrades the sibling and discards its successful branch work.\n\nChain: 1. Attacker-influenced text in node A's candidate instructs the wave selector to omit node B's verdict or emit it out of range/malformed. 2. attemptWaveSelection/parseWaveSelections returns a verdict map missing B while other nodes' verdicts stand. 3. fillWave calls degradeNode for B only, clearing its branches and totEvidence despite B's branches having succeeded; unlike fillNode's per-node path, no applySelectorFallback lens-priority fill is delivered on the wave path. 4. B's empty conclusion propagates as predecessor-unavailable/degraded into downstream waves and synthesis, and recovery depends entirely on the later repair pass re-running B's branches (skipped when no fill succeeded).",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent code signal: fillWave degrades every needing node missing a verdict and degradeNode clears branches/totEvidence, while applySelectorFallback is applied only on the per-node/repair path in fillNode and repairPass\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "4 parts across 14 files"
+        "detail": "7 parts across 27 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 5 confidence 0.9"
+        "detail": "score 3 confidence 0.75"
       },
       {
         "stage": "claude",
@@ -42,7 +185,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "0 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -52,17 +195,17 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 1 match(es) on added lines (27 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       }
     ],
     "panelComplete": false,
@@ -161,33 +304,31 @@
         }
       ]
     },
-    "synthesisAt": 1797220397873,
-    "signature": "964b5ddfabac1eaf920b3e44e64553cf1863b40a148a085c5ef93063da8677a3"
+    "synthesisAt": 1797250467842,
+    "signature": "221bbb0157b35335c3be16afa228135fde3988eb59fecaeeb40ea8c1efbe2a69"
   },
   "panelScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 0,
+    "openMajors": 6,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4.5,
+    "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 1,
+    "openMajors": 3,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -205,19 +346,33 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 1 match(es) on added lines (27 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
+    "panelOnly": [
+      "src/think/pipeline.ts|security|The same merged wave selector context lets one node's attacker-influenced candidate suppress a sibling node's verdict, a",
+      "src/think/pipeline.ts|security|Wave-bundled selection merges every needing node's candidates into one selector LLM context, so attacker-influenced text",
+      "|correctness|src/host/grokbot.ts validateBranchSelection: bound falls back to MAX_BRANCHES whenever presented===0, so a supplied requ",
+      "|correctness|src/think/double-uplift.ts promptAccounting derived path: selections are counted once per non-degraded node whose select",
+      "|correctness|src/think/pipeline.ts attemptWaveSelection/fillWave: a partial wave reply (some verdicts present, some missing/out-of-ra",
+      "|correctness|src/think/pipeline.ts fillWave abort paths: on abort during the wave selector (and branch-phase Promise.all rejection) s",
+      "|correctness|src/think/pipeline.ts fillWave/waveSelectorUserPayload: all wave candidates share one selector context with only XML esc",
+      "|correctness|src/think/pipeline.ts fillWave: the documented contract says a wave with one node needing selection uses the per-node se"
+    ],
     "incumbentOnly": [
-      "src/kb/cli.ts|correctness|When the manifest contains only null-branch (skipped) repos, runSyncAll takes the repos.length===0 shortcut and reports "
+      "src/think/double-uplift.ts|correctness|promptAccounting's derived (non-measured) path counts one selection per non-degraded node with a selectorMode, but wave-",
+      "src/think/pipeline.ts|correctness|applySelectorFallback stamps selectorMode 'per-node' although no selector verdict was delivered; totEvidence therefore r",
+      "src/think/pipeline.ts|runtime|On abort in a multi-node wave, fillWave emits synthetic node 'done' events for started/needing nodes that never complete",
+      "src/think/pipeline.ts|security|Wave-bundled selection removes per-node selector isolation and launders a cross-node forged or steered verdict as legiti",
+      "src/think/pipeline.ts|security|Wave-bundled selection sends all sibling candidates into one selector LLM context (waveSelectorUserPayload) with only XM",
+      "src/think/shape.ts|security|A suppressed wave verdict silently degrades the victim sibling node and is then hidden from shape auditing: fillWave deg"
     ]
   },
   "perLens": [
@@ -230,9 +385,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 6,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -244,9 +399,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 2,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -258,7 +413,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-510-aa9a2b21e05a",
+    "runId": "ci-swcstudiospace/ultrathink-505-2609814e3602",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
