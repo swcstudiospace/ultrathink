@@ -213,6 +213,8 @@ export interface BundleVerification {
 	expectedSha256: string;
 	actualSha256: string | null;
 	detail: string;
+	/** Every failure found, e.g. "manifest" alone vs "manifest"+"meta"; absent on legacy literals. */
+	failures?: string[];
 }
 
 /**
@@ -221,7 +223,22 @@ export interface BundleVerification {
  * NOT be used; the pointer is left untouched either way.
  */
 export function verifyBundle(dir: string, generation?: number): BundleVerification {
-	const pointer = readGenerationPointer(dir);
+	// Never-throw contract: a corrupt pointer (crafted generations.json) is a
+	// verification failure (ok:false), not a GenerationError for callers.
+	let pointer: GenerationPointer | null;
+	try {
+		pointer = readGenerationPointer(dir);
+	} catch (error) {
+		return {
+			ok: false,
+			generation: generation ?? -1,
+			bundleFile: "",
+			expectedSha256: "",
+			actualSha256: null,
+			detail: `corrupt generations pointer in ${resolve(dir)}: ${error instanceof Error ? error.message : String(error)}`,
+			failures: ["corrupt-pointer"],
+		};
+	}
 	if (pointer === null)
 		return {
 			ok: false,
@@ -230,6 +247,7 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 			expectedSha256: "",
 			actualSha256: null,
 			detail: `no generations pointer in ${resolve(dir)}`,
+			failures: ["missing-pointer"],
 		};
 	const target = generation ?? pointer.currentGeneration;
 	const entry = pointer.generations.find((e) => e.generation === target);
@@ -290,7 +308,12 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 	// Enforce ALL internal records, not just the pointer: the manifest must
 	// exist and agree on generation/headSha/dbSha256, and the pointer must be
 	// anchored at generation 0. Callers must gate consumption on this result.
-	const manifest = readGenerationManifest(dir, target);
+	let manifest: GenerationManifest | null;
+	try {
+		manifest = readGenerationManifest(dir, target);
+	} catch {
+		manifest = null;
+	}
 	const manifestOk =
 		manifest !== null &&
 		manifest.generation === target &&
@@ -305,27 +328,35 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 	// symlink -wal reports size 0 / exists=false under stat and must not pass.
 	const sidecarProblem = sqliteSidecarProblem(bundlePath);
 	const walNonEmpty = sidecarProblem !== null;
-	const hashMismatch = actual !== entry.sha256 || walNonEmpty;
-	if (hashMismatch || !manifestOk || !anchored)
-		return {
-			ok: false,
-			generation: target,
-			bundleFile: entry.bundleFile,
-			expectedSha256: entry.sha256,
-			actualSha256: actual,
-			detail: hashMismatch
-				? walNonEmpty && actual === entry.sha256
-					? `bundle ${entry.bundleFile} has an unsafe SQLite sidecar after publication: ${sidecarProblem} (post-publish writes are not covered by the recorded sha256)`
-					: `bundle sha256 ${actual} != pointer record ${entry.sha256}`
-				: !manifestOk
-					? `manifest for generation ${target} missing or dbSha256/headSha disagrees with pointer`
-					: "pointer chain not anchored at generation 0",
-		};
+	const failures: string[] = [];
+	const details: string[] = [];
+	if (actual !== entry.sha256) {
+		failures.push("hash");
+		details.push(`bundle sha256 ${actual} != pointer record ${entry.sha256}`);
+	}
+	if (walNonEmpty) {
+		failures.push("sidecar");
+		details.push(
+			`bundle ${entry.bundleFile} has an unsafe SQLite sidecar after publication: ${sidecarProblem} (post-publish writes are not covered by the recorded sha256)`,
+		);
+	}
+	if (!manifestOk) {
+		failures.push("manifest");
+		details.push(
+			`manifest for generation ${target} missing or dbSha256/headSha disagrees with pointer`,
+		);
+	}
+	if (!anchored) {
+		failures.push("anchor");
+		details.push("pointer chain not anchored at generation 0");
+	}
 	// Internal-consistency only: this binds the bundle file to the pointer/
 	// manifest records in the same dir (and, via meta, to its headSha). It is
 	// NOT a provenance signature - an attacker with write access to the whole
 	// generations dir can recompute all records consistently; an external
 	// trust anchor would be needed to close that, which does not exist here.
+	// Checked even when manifest/anchor already failed (hash matching), so a
+	// missing manifest never hides provenance incoherence (F-107).
 	let metaOk = false;
 	let metaDetail = "bundle kb provenance missing, empty, or unreadable";
 	if (actual === entry.sha256 && isSafeRegularFile(bundlePath)) {
@@ -346,18 +377,18 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 			metaDetail = "bundle kb provenance unreadable";
 		}
 	}
+	if (actual === entry.sha256 && !metaOk) {
+		failures.push("meta");
+		details.push(metaDetail);
+	}
 	return {
-		ok: actual === entry.sha256 && metaOk,
+		ok: failures.length === 0,
 		generation: target,
 		bundleFile: entry.bundleFile,
 		expectedSha256: entry.sha256,
 		actualSha256: actual,
-		detail:
-			actual !== entry.sha256
-				? `bundle sha256 ${actual} != pointer record ${entry.sha256}`
-				: metaOk
-					? "bundle sha256 matches the pointer"
-					: metaDetail,
+		detail: failures.length === 0 ? "bundle sha256 matches the pointer" : details.join("; "),
+		failures,
 	};
 }
 
@@ -478,12 +509,35 @@ export async function checkGenerationDrift(
 	opts: DriftCheckOptions = {},
 ): Promise<DriftReport> {
 	const now = opts.now ?? (() => new Date());
-	const pointer = readGenerationPointer(dir);
+	let pointer: GenerationPointer | null;
+	try {
+		pointer = readGenerationPointer(dir);
+	} catch (error) {
+		// Corrupt pointer: report drift (ok:false) instead of throwing (F-104).
+		const bundle = verifyBundle(dir);
+		return {
+			generation: bundle.generation,
+			ok: false,
+			signals: [
+				{
+					kind: "hash-mismatch",
+					generation: bundle.generation,
+					detail: `corrupt generations pointer: ${error instanceof Error ? error.message : String(error)}`,
+				},
+			],
+			bundle,
+		};
+	}
 	if (pointer === null)
 		throw new GenerationError(`no generations in ${resolve(dir)}; run bootstrap first`);
 	const generation = pointer.currentGeneration;
 	const entry = pointer.generations.find((e) => e.generation === generation);
-	const manifest = readGenerationManifest(dir, generation);
+	let manifest: GenerationManifest | null;
+	try {
+		manifest = readGenerationManifest(dir, generation);
+	} catch {
+		manifest = null;
+	}
 	const signals: DriftSignal[] = [];
 	// One bundle verification for the whole check (never a second read on an
 	// early-return path): a missing manifest must still surface hash and
@@ -499,16 +553,17 @@ export async function checkGenerationDrift(
 	// A pruned/quarantined current entry is not live (F-78: signal it as
 	// not-live, not the misleading missing-bundle its null sha suggests).
 	const live = entry !== undefined && isLiveGenerationEntry(entry);
-	// A hash-matching bundle whose only failure is a missing manifest is
-	// already signalled as missing-manifest above, not hash-mismatch.
-	if (
-		!bundle.ok &&
-		!(
-			manifest === null &&
-			bundle.actualSha256 !== null &&
-			bundle.actualSha256 === bundle.expectedSha256
-		)
-	)
+	// A hash-matching bundle whose ONLY failure is a missing manifest is
+	// already signalled as missing-manifest above, not hash-mismatch. Any
+	// other failure alongside it (meta/anchor/sidecar/hash, F-107) must still
+	// surface its bundle signal.
+	const onlyMissingManifest =
+		bundle.failures !== undefined
+			? bundle.failures.length === 1 && bundle.failures[0] === "manifest"
+			: manifest === null &&
+				bundle.actualSha256 !== null &&
+				bundle.actualSha256 === bundle.expectedSha256;
+	if (!bundle.ok && !onlyMissingManifest)
 		signals.push({
 			kind: !live ? "not-live" : bundle.actualSha256 === null ? "missing-bundle" : "hash-mismatch",
 			generation,

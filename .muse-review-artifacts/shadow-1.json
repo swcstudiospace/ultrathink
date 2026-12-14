@@ -1,0 +1,356 @@
+{
+  "briefHash": "358302af4f62bc26d091936f3e9489af2827ff95c72465d20a1f138b3cf94124",
+  "verdict": {
+    "briefHash": "358302af4f62bc26d091936f3e9489af2827ff95c72465d20a1f138b3cf94124",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 509,
+    "headSha": "878d2996be143607cdf92bf079cc910ec610983e",
+    "round": 1,
+    "score": {
+      "score": 3,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 4,
+      "openNits": 0,
+      "minorDeduction": 2,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 509,
+        "headSha": "878d2996be143607cdf92bf079cc910ec610983e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/kb/harness.ts"
+        },
+        "title": "The F-108 snapshot hardening only covers the probe layer. inspectStructure, inspectAccounting and compareExact (used by gen verify) and verifyBundle's inspectStructure plus drift accounting open the o",
+        "body": "The F-108 snapshot hardening only covers the probe layer. inspectStructure, inspectAccounting and compareExact (used by gen verify) and verifyBundle's inspectStructure plus drift accounting open the original DB path by name with bun:sqlite after an lstat-based isSafeRegularFile/assertSafeSqliteDbFile check, so a swap of the DB path or a planted -wal/-shm/-journal sidecar between check and open is not anchored to the checked inode.\n\nChain: 1) Attacker with write access to the directory containing the bundle or the --against DB (the planted-file scenario the new tests model) watches for the verify/drift check to pass. 2) Between the lstat/sidecar check in openReadonly and new Database(path), or between the structural/accounting/exact opens, attacker swaps the regular file for a FIFO/symlink or plants a symlinked/non-empty sidecar. 3) SQLite opens the swapped path/sidecar in-process: FIFO open hangs the verify/drift process, and a sidecar symlink redirects SQLite's auto-opened -wal/-shm handling outside the intended DB directory. 4) runProbes' fd snapshot does not protect these earlier layers, so the hardened probe path sees a different, safe file than the layers that already ran.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: harness.ts runProbes snapshots via snapshotSafeRegularFile with an F-108 comment, while openReadonly/inspectStructure/inspectAccounting/compareExact in the same file open by path; drift.ts likewise snapshots only for probes after verifyBundle/accounting opened the original path.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 509,
+        "headSha": "878d2996be143607cdf92bf079cc910ec610983e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/kb/status-view.ts"
+        },
+        "title": "mdInline collapses CR/LF and escapes Markdown/HTML metacharacters but passes other C0 controls (ESC, BEL, BS) and Unicode bidi controls through unchanged into status-view Markdown emitted to stdout or",
+        "body": "mdInline collapses CR/LF and escapes Markdown/HTML metacharacters but passes other C0 controls (ESC, BEL, BS) and Unicode bidi controls through unchanged into status-view Markdown emitted to stdout or written via --out. Crafted pointer/manifest/drift metadata (repo, escalationReason/trigger, drift signal detail) containing ESC/OSC sequences therefore reaches the operator's terminal or the rendered status file.\n\nChain: 1) Attacker crafts a generations dir (shared backup/artifact or writes manifest fields, the crafted-metadata scenario status-view tests already model for newline/HTML/link injection). 2) Victim runs gen status-view, whose new stdout/--out path renders those fields through mdInline. 3) Newline/HTML/link injection is escaped, but ESC/BEL/bidi controls survive mdInline. 4) Terminal displaying stdout (or a viewer rendering the --out file) interprets escape/OSC sequences (title/clipboard/hyperlink spoofing) or bidi reordering spoofs the displayed generation/head/drift state.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: status-view.ts mdInline only replaces \\r\\n|\\r|\\n plus Markdown/HTML characters, while drift.test.ts status markdown escapes crafted metadata test establishes crafted manifest fields as attacker-controlled input to this renderer and cli.ts emits built.markdown to stdout/--out verbatim.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 509,
+        "headSha": "878d2996be143607cdf92bf079cc910ec610983e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/kb/cli.ts"
+        },
+        "title": "gen verify's independence guarantee is only distinct-file identity (lexical resolve, dev/ino, realpath). A byte copy of the current bundle placed at the --against path is a distinct file, passes every",
+        "body": "gen verify's independence guarantee is only distinct-file identity (lexical resolve, dev/ino, realpath). A byte copy of the current bundle placed at the --against path is a distinct file, passes every identity check, and trivially satisfies all four equivalence layers against itself, certifying an internally consistent but wrong incremental bundle as EQUIVALENT.\n\nChain: 1) Incremental bundle is wrong/stale but internally consistent (pointer/manifest hashes and meta provenance agree, as verifyBundle only checks internal consistency). 2) Attacker or compromised artifact supply copies the current bundle to the path the operator/CI passes as --against (e.g. a shared full-build artifact location). 3) cli.ts same-file checks pass because the copy has a different inode and path. 4) verifyEquivalence structural/accounting/exact/probe layers compare the bundle to its clone: exact records equal, probe overlap 1, dump hashes equal. 5) gen verify exits 0 with EQUIVALENT, so the gate that was supposed to catch incremental-vs-full-build divergence certifies the bad generation for consumers.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: cli.ts and harness.ts same-file checks (resolve/dev-ino/realpath, F-70/F-103) pass for a cp copy, and drift.ts verifyBundle explicitly states its check is internal-consistency only with no external trust anchor binding the bundle to a genuine independent build.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 509,
+        "headSha": "878d2996be143607cdf92bf079cc910ec610983e",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/kb/generations.ts"
+        },
+        "title": "Incremental apply refreshes only entries in the changed set, so a committed in-tree symlink indexed under its link path keeps stale chunk/kb_files rows when only its target changes. The new drift/veri",
+        "body": "Incremental apply refreshes only entries in the changed set, so a committed in-tree symlink indexed under its link path keeps stale chunk/kb_files rows when only its target changes. The new drift/verifyBundle layers certify such a bundle clean because counts, recorded sha256 and meta provenance are all self-consistent for the stale rows, and currentBundlePath then serves it to consumers under the new headSha.\n\nChain: 1) Committer adds an in-tree symlink that walkRepoSource indexes under the link path with the target's content. 2) A later commit changes only the target file; incremental apply prepares only the target path from the changed set, leaving link-path rows stale but stamps the generation with the new headSha and a correctly recorded sha256. 3) checkGenerationDrift/verifyBundle see matching manifest counts, matching bundle sha256, clean sidecars and matching meta headSha; the probe spot-check only compares shipped probes whose filePaths are unchanged real paths, not the arbitrary link path, so no signal fires. 4) currentBundlePath passes verifyBundle().ok and consumers (KB search/pack) retrieve stale link-path chunks presented as current-head content, masking the target's new content under that path.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: drift.ts verifyBundle/checkGenerationDrift signals are counts/hash/provenance internal-consistency checks and probe spot-checks keyed to manifest.changedSet/filePaths, while generations.ts applyGeneration's non-escalated path publishes changed-set-only refreshes without running the new harness equivalence check.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 11 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "4 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 1 match(es) on added lines (10 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "4 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797281342875,
+    "signature": "9257d2846014414b1eb4f4917fd85b11ca9f47708c34df706e9b6e361c9454f8"
+  },
+  "panelScore": {
+    "score": 3,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 4,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 1 match(es) on added lines (10 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "0 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/kb/cli.ts|security|gen verify's independence guarantee is only distinct-file identity (lexical resolve, dev/ino, realpath). A byte copy of ",
+      "src/kb/generations.ts|security|Incremental apply refreshes only entries in the changed set, so a committed in-tree symlink indexed under its link path ",
+      "src/kb/harness.ts|security|The F-108 snapshot hardening only covers the probe layer. inspectStructure, inspectAccounting and compareExact (used by ",
+      "src/kb/status-view.ts|security|mdInline collapses CR/LF and escapes Markdown/HTML metacharacters but passes other C0 controls (ESC, BEL, BS) and Unicod"
+    ],
+    "incumbentOnly": [
+      "src/kb/cli.ts|correctness|gen verify uses currentBundlePath(dir) which returns null whenever verifyBundle().ok is false (hash/meta/manifest mismat",
+      "src/kb/cli.ts|correctness|status-view --out lstat-walks every ancestor to '/' and refuses if any component is a symlink or missing. Legitimate sym",
+      "src/kb/drift.ts|correctness|In checkGenerationDrift the hash/meta suppression when manifest===null && actualSha===expectedSha suppresses the bundle ",
+      "src/kb/drift.ts|correctness|verifyBundle() calls readGenerationPointer() and readGenerationManifest() (which re-reads the pointer) without catching ",
+      "src/kb/generations.ts|security|snapshotSafeRegularFile() streams the source fd to the snapshot without any total-bytes cap during the copy. openSafeReg",
+      "src/kb/harness.ts|security|openReadonly() checks isSafeRegularFile/assertSafeSqliteDbFile then opens the DB by path with new Database(dbPath). The "
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 4,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-509-878d2996be14",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

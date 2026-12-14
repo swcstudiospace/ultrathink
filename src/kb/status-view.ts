@@ -222,6 +222,22 @@ function renderStatusMarkdown(view: StatusView): string {
 	return lines.join("\n");
 }
 
+/**
+ * The current bundle's canonical path for verification only, regardless of
+ * `verifyBundle().ok` (hash/meta/manifest mismatch, quarantined/pruned):
+ * `gen verify` must run the four-layer harness and report MISMATCH on a
+ * drifted bundle, not mistake it for "no generations". Consumers that need a
+ * trusted bundle must use `currentBundlePath` instead. Null only when no
+ * pointer/entry or a non-canonical bundleFile.
+ */
+export function currentBundlePathForVerify(dir: string): string | null {
+	const pointer = readGenerationPointer(dir);
+	if (pointer === null) return null;
+	const entry = pointer.generations.find((e) => e.generation === pointer.currentGeneration);
+	if (entry === undefined) return null;
+	return generationBundlePath(dir, entry);
+}
+
 /** The current bundle path for a generations dir, or null when no chain exists. */
 export function currentBundlePath(dir: string): string | null {
 	const pointer = readGenerationPointer(dir);

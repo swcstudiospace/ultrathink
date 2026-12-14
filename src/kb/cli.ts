@@ -84,7 +84,7 @@ import {
 	type KbFetch,
 	type SyncAllKbResult,
 } from "./lifecycle.ts";
-import { buildStatusView, currentBundlePath } from "./status-view.ts";
+import { buildStatusView, currentBundlePathForVerify } from "./status-view.ts";
 
 const USAGE =
 	"usage: ultrathink-kb status [--dir path] [--json] | ultrathink-kb sync [--dir path] [--base-url url] [--repo org/name] [--branch name] [--daemon-notify] [--all] [--manifest path] | ultrathink-kb reconcile [--dir path] [--base-url url] [--repo org/name] [--branch name] [--manifest path] | ultrathink-kb daemon (start [--interval-ms ms] [--once] [--manifest path] | stop | status [--json]) [--dir path] | ultrathink-kb gen bootstrap [--dir path] [--repo-root path] | ultrathink-kb gen apply [--dir path] [--repo-root path] --base sha --head sha | ultrathink-kb gen status [--dir path] [--json] | ultrathink-kb gen verify [--dir path] --against path [--json] | ultrathink-kb gen status-view [--dir path] [--repo-root path] [--repo-head sha] [--out path] [--json]";
@@ -926,19 +926,18 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			// F-99: a missing/unreadable ancestor is a refusal, not a pass:
 			// continuing the walk on ENOENT let a missing-then-swapped
 			// component redirect the later open undetected.
-			let parentLinked = false;
-			for (let dir = dirname(outPath); ; dir = dirname(dir)) {
-				try {
-					const st = lstatSync(dir);
-					if (st.isSymbolicLink() || !st.isDirectory()) parentLinked = true;
-				} catch {
-					parentLinked = true;
-				}
-				if (dirname(dir) === dir) break;
-			}
-			if (parentLinked) {
+			// Canonicalise the caller-named parent instead of refusing every
+			// symlinked ancestor (F-108: /tmp -> private/tmp on macOS, symlinked
+			// $HOME tmpdirs are legitimate explicit paths). The anchored walk
+			// below then uses canonical components with O_NOFOLLOW, so a
+			// component swapped to a symlink after canonicalisation is refused.
+			let canonicalParent: string;
+			try {
+				canonicalParent = realpathSync(dirname(outPath));
+				if (!lstatSync(canonicalParent).isDirectory()) throw new Error("not a directory");
+			} catch {
 				(deps.stderr ?? deps.stdout)(
-					`ultrathink-kb: --out ${args.out} has a symlinked parent component; refusing\n`,
+					`ultrathink-kb: --out ${args.out} parent directory is missing or unreadable; refusing\n`,
 				);
 				return 1;
 			}
@@ -960,7 +959,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 				const dirFlags =
 					constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_DIRECTORY ?? 0);
 				parentFd = openSync("/", dirFlags);
-				for (const part of dirname(outPath)
+				for (const part of canonicalParent
 					.split("/")
 					.filter((p) => p !== "")) {
 					const next = openSync(join(`/proc/self/fd/${parentFd}`, part), dirFlags);
@@ -996,13 +995,9 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 					// and the final open is O_EXCL|O_NOFOLLOW. Residual: a
 					// parent swapped between walk and open on non-Linux is
 					// not anchored; Linux uses the dir-fd path above.
-					for (let dir = dirname(outPath); ; dir = dirname(dir)) {
-						const st = lstatSync(dir);
-						if (st.isSymbolicLink() || !st.isDirectory())
-							throw new Error(`--out ${args.out} has a symlinked parent component; refusing`);
-						if (dirname(dir) === dir) break;
-					}
-					fd = openSync(outPath, flags);
+					if (!lstatSync(canonicalParent).isDirectory())
+						throw new Error(`--out ${args.out} parent directory changed; refusing`);
+					fd = openSync(join(canonicalParent, basename(outPath)), flags);
 				} else fd = openSync(join(`/proc/self/fd/${parentFd}`, basename(outPath)), flags);
 				try {
 					const bytes = Buffer.from(built.markdown, "utf8");
@@ -1086,7 +1081,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			}
 			let bundle: string | null;
 			try {
-				bundle = currentBundlePath(dir);
+				bundle = currentBundlePathForVerify(dir);
 			} catch (error) {
 				stderr(`ultrathink-kb: gen verify failed: ${errorLine(deps, error)}\n`);
 				return 1;

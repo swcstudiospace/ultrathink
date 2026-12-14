@@ -361,7 +361,11 @@ describe("kb drift", () => {
 		});
 		// F-74: canonical names are structural - a traversal bundleFile
 		// makes the whole pointer corrupt, never a live read.
-		expect(() => verifyBundle(dir)).toThrow();
+		// F-104: verifyBundle never throws on a corrupt pointer - ok:false report.
+		expect(verifyBundle(dir).ok).toBe(false);
+		const corruptDrift = await checkGenerationDrift(dir, { now: () => NOW });
+		expect(corruptDrift.ok).toBe(false);
+		expect(corruptDrift.signals.length).toBeGreaterThan(0);
 		expect(() => currentBundlePath(dir)).toThrow();
 		expect(() => readGenerationManifest(dir, 1)).toThrow();
 		tamper((pointer) => {

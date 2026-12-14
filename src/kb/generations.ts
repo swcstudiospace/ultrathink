@@ -583,11 +583,19 @@ export function snapshotSafeRegularFile(
 		);
 		try {
 			const buf = Buffer.alloc(64 * 1024);
+			let total = 0;
 			for (;;) {
 				const n = readSync(fd, buf, 0, buf.length, null);
 				if (n <= 0) break;
+				total += n;
+				if (total > maxBytes)
+					throw new GenerationError(`refusing to snapshot oversize file ${path}`);
 				let off = 0;
-				while (off < n) off += writeSync(outFd, buf, off, n - off);
+				while (off < n) {
+					const written = writeSync(outFd, buf, off, n - off);
+					if (written <= 0) throw new GenerationError(`short write to ${out}`);
+					off += written;
+				}
 			}
 		} finally {
 			closeSync(outFd);

@@ -89,7 +89,14 @@ function sha256Hex(text: string): string {
 	return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-function openReadonly(dbPath: string): Database {
+/**
+ * Opens a DB readonly via an fd-snapshotted copy (F-105): the safety check
+ * and the SQLite open are not raced by a swap of the original path (or its
+ * sidecars) to a symlink/FIFO/device, because SQLite opens our private
+ * snapshot copy, never the caller-supplied path. The snapshot is removed
+ * when `fn` returns (after the DB is closed).
+ */
+function withReadonlyDb<T>(dbPath: string, fn: (db: Database) => T): T {
 	// F-69/F-95: never hand a symlink/FIFO/oversize path - or a DB with an
 	// unsafe/non-empty SQLite sidecar (readonly opens auto-open -wal/-shm) -
 	// to SQLite in-process.
@@ -98,7 +105,17 @@ function openReadonly(dbPath: string): Database {
 			`refusing to open non-regular or oversize index DB ${dbPath} (only verify regular files from a trusted source)`,
 		);
 	assertSafeSqliteDbFile(dbPath);
-	return new Database(dbPath, { readonly: true });
+	const snapshot = snapshotSafeRegularFile(dbPath);
+	try {
+		const db = new Database(snapshot, { readonly: true });
+		try {
+			return fn(db);
+		} finally {
+			db.close();
+		}
+	} finally {
+		removeSafeSnapshot(snapshot);
+	}
 }
 
 function readMeta(db: Database): Map<string, string> {
@@ -132,8 +149,7 @@ const REQUIRED_META_KEYS = [
 
 /** Layer 1: schema shape and provenance sanity for one index DB. */
 export function inspectStructure(dbPath: string): StructuralReport {
-	const db = openReadonly(dbPath);
-	try {
+	return withReadonlyDb(dbPath, (db) => {
 		const problems: string[] = [];
 		const tables = db
 			.query<{ name: string }, []>(
@@ -169,9 +185,7 @@ export function inspectStructure(dbPath: string): StructuralReport {
 			headSha,
 			problems,
 		};
-	} finally {
-		db.close();
-	}
+	});
 }
 
 /** Layer 2 result for one DB. */
@@ -187,8 +201,7 @@ export interface AccountingReport {
 
 /** Layer 2: the per-file inventory must reconcile with the chunk rows it indexes. */
 export function inspectAccounting(dbPath: string): AccountingReport {
-	const db = openReadonly(dbPath);
-	try {
+	return withReadonlyDb(dbPath, (db) => {
 		const problems: string[] = [];
 		const one = (sql: string): number => db.query<{ n: number }, []>(sql).get()?.n ?? -1;
 		const files = one("SELECT COUNT(*) AS n FROM kb_files");
@@ -220,9 +233,7 @@ export function inspectAccounting(dbPath: string): AccountingReport {
 			lexicalRows,
 			problems,
 		};
-	} finally {
-		db.close();
-	}
+	});
 }
 
 /** One file whose chunk record set differs between the two DBs, itemised per chunk record. */
@@ -313,19 +324,13 @@ function dumpFromRecords(
 
 /** Canonicalised dump: sorted per-file records stamped with the builder version; hashed for filing. */
 export function canonicalDump(dbPath: string): { dump: string; hash: string } {
-	const db = openReadonly(dbPath);
-	try {
-		return dumpFromRecords(readMeta(db), perFileRecords(db));
-	} finally {
-		db.close();
-	}
+	return withReadonlyDb(dbPath, (db) => dumpFromRecords(readMeta(db), perFileRecords(db)));
 }
 
 /** Layer 4: exact per-file record-set comparison between two DBs of the same head. */
 export function compareExact(dbPathA: string, dbPathB: string): ExactReport {
-	const dbA = openReadonly(dbPathA);
-	const dbB = openReadonly(dbPathB);
-	try {
+	return withReadonlyDb(dbPathA, (dbA) =>
+		withReadonlyDb(dbPathB, (dbB) => {
 		const a = perFileRecords(dbA);
 		const b = perFileRecords(dbB);
 		const dumpHashA = dumpFromRecords(readMeta(dbA), a).hash;
@@ -363,10 +368,8 @@ export function compareExact(dbPathA: string, dbPathB: string): ExactReport {
 			dumpHashA,
 			dumpHashB,
 		};
-	} finally {
-		dbA.close();
-		dbB.close();
-	}
+		}),
+	);
 }
 
 /** Layer 3 result for one probe: ranked paths from both DBs and their top-k overlap. */
@@ -441,7 +444,18 @@ export interface ChainReport {
 /** Verifies the pointer/manifest chain in a generations dir: linkage, hashes of record, head continuity. */
 export function checkPointerChain(dir: string): ChainReport {
 	const problems: string[] = [];
-	const pointer: GenerationPointer | null = readGenerationPointer(dir);
+	let pointer: GenerationPointer | null;
+	try {
+		pointer = readGenerationPointer(dir);
+	} catch (error) {
+		// Corrupt pointer is a chain problem (ok:false), never a throw (F-104).
+		return {
+			ok: false,
+			problems: [
+				`corrupt generations pointer in ${dir}: ${error instanceof Error ? error.message : String(error)}`,
+			],
+		};
+	}
 	if (pointer === null) return { ok: false, problems: [`no generations pointer in ${dir}`] };
 	// Pointer shape: strictly ascending, contiguous from the first entry,
 	// no duplicates, and the current generation must have an entry.
@@ -516,7 +530,12 @@ export function checkPointerChain(dir: string): ChainReport {
 			}
 		}
 		const live = isLiveGenerationEntry(entry);
-		const manifest = readGenerationManifest(dir, entry.generation);
+		let manifest: GenerationManifest | null;
+		try {
+			manifest = readGenerationManifest(dir, entry.generation);
+		} catch {
+			manifest = null;
+		}
 		if (manifest === null) {
 			if (live) problems.push(`gen ${entry.generation}: manifest ${entry.manifestFile} unreadable`);
 			continue;
@@ -650,7 +669,12 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 	// DBs that happen to agree with each other.
 	let chainBindingOk = true;
 	if (opts.chainDir !== undefined) {
-		const pointer = readGenerationPointer(opts.chainDir);
+		let pointer: GenerationPointer | null;
+		try {
+			pointer = readGenerationPointer(opts.chainDir);
+		} catch {
+			pointer = null;
+		}
 		const entry = pointer?.generations.find((e) => e.generation === pointer.currentGeneration);
 		const expected =
 			pointer !== null && entry !== undefined ? generationBundlePath(opts.chainDir, entry) : null;
