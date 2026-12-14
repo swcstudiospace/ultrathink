@@ -913,7 +913,17 @@ export async function createCiSuitesSession(
 				// seam contract requires honouring AbortSignal. A late
 				// artefact is discarded; the timeout verdict below stands.
 				if (timedOut) {
-					await loopPromise.catch(() => undefined);
+					// F-45: bound the post-abort wait -- a seam that ignores
+					// AbortSignal must be abandoned after a short grace, not
+					// awaited indefinitely (blocks this and later rounds).
+					let grace: ReturnType<typeof setTimeout> | undefined;
+					await Promise.race([
+						loopPromise.catch(() => undefined),
+						new Promise<void>((resolve) => {
+							grace = setTimeout(resolve, 250);
+						}),
+					]);
+					if (grace !== undefined) clearTimeout(grace);
 				}
 				if (loopArtefact) {
 					writeArtifact(`trex-loop-${input.round}.json`, redactArtefact(loopArtefact, secrets));

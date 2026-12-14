@@ -731,6 +731,27 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 				return false;
 			}
 		});
+	// F-48/F-49: true when abs (or its nearest existing ancestor) resolves
+	// inside the real checkout root -- the only case where writing/removing
+	// through a symlinked ancestor stays contained.
+	const resolveContained = (abs: string): boolean => {
+		try {
+			const rootReal = realpathSync(root);
+			let cur = abs;
+			for (;;) {
+				try {
+					const r = realpathSync(cur);
+					return r === rootReal || r.startsWith(`${rootReal}/`);
+				} catch {
+					const parent = dirname(cur);
+					if (parent === cur) return false;
+					cur = parent;
+				}
+			}
+		} catch {
+			return false;
+		}
+	};
 	const ensureRealParents = (abs: string): void => {
 		for (const ancestor of ancestorsOf(abs)) {
 			let stat: Stats;
@@ -751,6 +772,11 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 		const abs = join(root, path);
 		try {
 			if (!hasSymlinkAncestor(abs)) removePathNoFollow(abs);
+			// F-49: a created path under a symlink ancestor is removed only
+			// when it resolves inside root; otherwise leave it but report
+			// it unrestored instead of silently claiming restoration.
+			else if (resolveContained(abs)) removePathNoFollow(abs);
+			else unrestored.push(path);
 		} catch {
 			/* best-effort */
 		}
@@ -837,6 +863,13 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 					return before.fingerprints.get(rel)?.startsWith("link:");
 				});
 				if (!throughLink) ensureRealParents(abs);
+				// F-48: never write/delete through a baseline link escaping
+				// cwd (O_NOFOLLOW guards only the final component).
+				if (throughLink && !resolveContained(abs)) {
+					unrestored.push(path);
+					fingerprintCache.delete(abs);
+					continue;
+				}
 				removePathNoFollow(abs);
 				if (content !== undefined) writeFileNoFollow(abs, content);
 				else copyFileNoFollow(spill as string, abs);

@@ -89,31 +89,41 @@ export function dangerousInterpreterFlag(
 	binary: string,
 	args: readonly string[],
 ): string | undefined {
-	const name = binary.split("/").pop() ?? binary;
-	// F-48: deno global flags may precede the subcommand (`deno --log-level
-	// debug eval ...`); the subcommand is the first non-flag operand.
+	const rawName = (binary.split("/").pop() ?? binary).replace(/\.exe$/i, "").toLowerCase();
+	const name = rawName.startsWith("python") ? "python" : rawName;
+	// F-48/F-46: deno global flags may precede the subcommand. A valueless
+	// boolean flag (`--allow-read`) must not swallow `eval` as its "value":
+	// scan every operand before `--`, skipping only an `eval` that is the
+	// value of a known value-taking global flag without `=`.
 	if (name === "deno") {
-		let prevWasFlag = false;
-		for (const arg of args) {
+		const valueFlags = new Set([
+			"--log-level",
+			"--config",
+			"-c",
+			"--lock",
+			"--cert",
+			"--v8-flags",
+			"--seed",
+			"--location",
+			"--import-map",
+			"--allow-import",
+		]);
+		for (let i = 0; i < args.length; i += 1) {
+			const arg = args[i] as string;
 			if (arg === "--") break;
-			if (prevWasFlag) {
-				prevWasFlag = false;
-				continue;
-			}
-			if (arg.startsWith("-")) {
-				prevWasFlag = !arg.includes("=");
-				continue;
-			}
-			if (arg === "eval") return "eval";
-			break;
+			if (arg === "eval" && !(i > 0 && valueFlags.has(args[i - 1] as string))) return "eval";
 		}
 	}
 	const flags: readonly string[] =
-		name === "bun" || name === "node"
+		name === "bun" || name === "node" || name === "deno"
 			? ["-e", "--eval", ...(name === "node" ? ["-p", "--print"] : [])]
-			: name === "python" || name === "python3"
+			: name === "python"
 				? ["-c"]
-				: [];
+				: name === "ruby" || name === "perl" || name === "lua" || name === "luajit" || name === "rscript"
+					? ["-e", "--eval"]
+					: name === "php"
+						? ["-r"]
+						: [];
 	for (const arg of args) {
 		// F-48: operands after `--` are script/test operands, not interpreter
 		// flags (`bun test -- -e` must not be falsely refused).

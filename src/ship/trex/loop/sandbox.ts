@@ -991,6 +991,8 @@ export function createSandboxRunner(
 					// bare host-uid spawn of PR code.
 					settled = true;
 					removeScratch();
+					// F-47: like finish()/sync-throw, drop runner placeholders.
+					cleanupPrecreated();
 					clearTimeout(timer);
 					clearInterval(poll);
 					reject(
