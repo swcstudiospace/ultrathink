@@ -473,7 +473,11 @@ export function walkRepoSource(
 	} catch {
 		// Unreadable root: visit() below fails on readdir as before.
 	}
-	const visitedDirs = new Set<string>();
+	// realDir -> visited canonically (logical path == realpath/root).
+	// An alias-first visit must not suppress the canonical visit: a later
+	// canonical arrival walks again (duplicates deduped at the end), while
+	// an alias arriving after the canonical visit is suppressed.
+	const visitedDirs = new Map<string, boolean>();
 	const out: WalkedFile[] = [];
 	const visit = (dir: string, isRoot = false): void => {
 		let realDir = dir;
@@ -483,8 +487,11 @@ export function walkRepoSource(
 			if (isRoot) throw error;
 			return;
 		}
-		if (visitedDirs.has(realDir)) return;
-		visitedDirs.add(realDir);
+		const isCanonical = isRoot || realDir === resolve(dir);
+		const wasCanonical = visitedDirs.get(realDir);
+		if (wasCanonical === true) return;
+		if (wasCanonical === false && !isCanonical) return;
+		visitedDirs.set(realDir, isCanonical);
 		const entries = readdirSync(dir, { withFileTypes: true })
 			.slice()
 			.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -571,8 +578,9 @@ export function walkRepoSource(
 		}
 	};
 	visit(abs, true);
-	out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-	return out;
+	const deduped = [...new Map(out.map((f) => [f.path, f])).values()];
+	deduped.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+	return deduped;
 }
 
 const MIGRATIONS = `
@@ -653,7 +661,13 @@ export function migrateIndexDb(db: Database): void {
 		db.query<{ n: number }, []>(
 			"SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'kb_files'",
 		).get()?.n ?? 0;
-	if (version >= KB_SCHEMA_VERSION) return;
+	if (version >= KB_SCHEMA_VERSION) {
+		// Version stamp alone must not skip DDL: a DB stamped 1 without
+		// kb_files (partial/manual/external bump) would otherwise throw
+		// "no such table" forever. IF NOT EXISTS makes ensuring it cheap.
+		if (kbFilesExisted === 0) db.exec(KB_FILES_DDL);
+		return;
+	}
 	let backfillComplete = kbFilesExisted === 0;
 	// Backfill kb_files only on the one-way migration from a legacy DB, never
 	// on every open (the full chunks scan would grow with the corpus). The
@@ -956,6 +970,19 @@ export function stampKbProvenance(db: Database, stamp: KbProvenanceStamp): void 
 	}
 }
 
+/** Ambient GIT_* vars that must never redirect git away from `repoRoot` (see generations.ts). */
+const AMBIENT_GIT_ENV_KEYS = [
+	"GIT_DIR",
+	"GIT_WORK_TREE",
+	"GIT_INDEX_FILE",
+	"GIT_COMMON_DIR",
+	"GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+	"GIT_CONFIG",
+	"GIT_NAMESPACE",
+	"GIT_PREFIX",
+] as const;
+
 function resolveBuildSha(repoRoot: string, override?: string): string {
 	if (override !== undefined) return override.toLowerCase();
 	try {
@@ -975,15 +1002,25 @@ function resolveBuildSha(repoRoot: string, override?: string): string {
 			{
 				cwd: repoRoot,
 				encoding: "utf8",
-				env: {
-					...process.env,
-					GIT_CONFIG_NOSYSTEM: "1",
-					GIT_CONFIG_GLOBAL: "/dev/null",
-					GIT_CONFIG_SYSTEM: "/dev/null",
-					GIT_CONFIG_COUNT: "0",
-					GIT_CONFIG_PARAMETERS: "",
-					GIT_TERMINAL_PROMPT: "0",
-				},
+				env: (() => {
+					const env: Record<string, string | undefined> = { ...process.env };
+					for (const key of Object.keys(env)) {
+						if (
+							(AMBIENT_GIT_ENV_KEYS as readonly string[]).includes(key) ||
+							/^GIT_CONFIG_(?:KEY|VALUE)_\d+$/.test(key)
+						)
+							delete env[key];
+					}
+					return {
+						...env,
+						GIT_CONFIG_NOSYSTEM: "1",
+						GIT_CONFIG_GLOBAL: "/dev/null",
+						GIT_CONFIG_SYSTEM: "/dev/null",
+						GIT_CONFIG_COUNT: "0",
+						GIT_CONFIG_PARAMETERS: "",
+						GIT_TERMINAL_PROMPT: "0",
+					} as Record<string, string>;
+				})(),
 			},
 		).trim();
 		return /^[0-9a-fA-F]{40}$/.test(sha) ? sha.toLowerCase() : "";

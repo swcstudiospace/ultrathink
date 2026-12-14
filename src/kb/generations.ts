@@ -294,9 +294,29 @@ const HARDENED_GIT_ARGS = [
 
 /** Explicit ceiling for git stdout: name-status diffs of large ranges exceed Node's 1 MiB default. */
 const GIT_MAX_BUFFER = 256 * 1024 * 1024;
+/** Ambient GIT_* location/config vars that must never redirect git away from `-C repoRoot`. */
+const AMBIENT_GIT_ENV_KEYS = [
+	"GIT_DIR",
+	"GIT_WORK_TREE",
+	"GIT_INDEX_FILE",
+	"GIT_COMMON_DIR",
+	"GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+	"GIT_CONFIG",
+	"GIT_NAMESPACE",
+	"GIT_PREFIX",
+] as const;
 function hardenedGitEnv(extra: Record<string, string> = {}): Record<string, string> {
+	const env: Record<string, string | undefined> = { ...process.env };
+	for (const key of Object.keys(env)) {
+		if (
+			(AMBIENT_GIT_ENV_KEYS as readonly string[]).includes(key) ||
+			/^GIT_CONFIG_(?:KEY|VALUE)_\d+$/.test(key)
+		)
+			delete env[key];
+	}
 	return {
-		...process.env,
+		...env,
 		GIT_CONFIG_NOSYSTEM: "1",
 		GIT_CONFIG_GLOBAL: "/dev/null",
 		GIT_CONFIG_SYSTEM: "/dev/null",
@@ -361,28 +381,36 @@ function gitStatusPorcelain(repoRoot: string): string {
 	const gitDir = execFileSync("git", [...HARDENED_GIT_ARGS, "-c", `safe.directory=${root}`, "-C", root, "rev-parse", "--absolute-git-dir"], { encoding: "utf8", env: hardenedGitEnv() }).trim();
 	const commonRaw = execFileSync("git", [...HARDENED_GIT_ARGS, "-c", `safe.directory=${root}`, "-C", root, "rev-parse", "--git-common-dir"], { encoding: "utf8", env: hardenedGitEnv() }).trim();
 	const commonDir = isAbsolute(commonRaw) ? commonRaw : resolve(root, commonRaw);
-	// Linked worktrees: HEAD/index are per-worktree while objects/refs live
-	// in the common dir; a temp GIT_DIR would lose the commondir pointer.
-	// Fall back to status on the original repo with hardened args.
-	if (resolve(gitDir) !== resolve(commonDir)) {
-		return execFileSync("git", ["--no-pager", "--no-optional-locks", ...HARDENED_GIT_ARGS, "-c", `safe.directory=${root}`, "-C", root, "status", "--porcelain", "--ignore-submodules=all"], {
-			encoding: "utf8",
-			maxBuffer: GIT_MAX_BUFFER,
-			env: hardenedGitEnv(),
-		});
-	}
 	const tmp = mkdtempSync(join(tmpdir(), "kb-gen-status-"));
 	try {
-		symlinkSync(join(commonDir, "objects"), join(tmp, "objects"), "dir");
-		symlinkSync(join(commonDir, "refs"), join(tmp, "refs"), "dir");
-		if (existsSync(join(commonDir, "packed-refs"))) symlinkSync(join(commonDir, "packed-refs"), join(tmp, "packed-refs"), "file");
-		writeFileSync(join(tmp, "HEAD"), readFileSync(join(gitDir, "HEAD"), "utf8"));
-		if (existsSync(join(gitDir, "index"))) writeFileSync(join(tmp, "index"), readFileSync(join(gitDir, "index")));
-		writeFileSync(join(tmp, "config"), sanitizedGitConfig(commonDir));
-		return execFileSync("git", ["--no-pager", "--no-optional-locks", ...HARDENED_GIT_ARGS, "-c", `safe.directory=${root}`, "-c", `safe.directory=${tmp}`, "-C", root, "status", "--porcelain", "--ignore-submodules=all"], {
+		// Linked worktrees split HEAD/index (per-worktree gitDir) from
+		// objects/refs/config (common dir). A sanitized fake common dir -
+		// symlinks to the real objects/refs, allowlisted config only, no
+		// info/attributes or driver sections - plus a per-worktree GIT_DIR
+		// pointing at it via commondir/GIT_COMMON_DIR keeps status off the
+		// untrusted checkout config entirely; never fall back to running
+		// status on the original repo, whose config could run filter
+		// drivers during index refresh.
+		const linked = resolve(gitDir) !== resolve(commonDir);
+		const fakeCommon = linked ? join(tmp, "common") : tmp;
+		const statusGitDir = linked ? join(tmp, "gitdir") : tmp;
+		if (linked) {
+			mkdirSync(fakeCommon, { recursive: true });
+			mkdirSync(statusGitDir, { recursive: true });
+		}
+		symlinkSync(join(commonDir, "objects"), join(fakeCommon, "objects"), "dir");
+		symlinkSync(join(commonDir, "refs"), join(fakeCommon, "refs"), "dir");
+		if (existsSync(join(commonDir, "packed-refs"))) symlinkSync(join(commonDir, "packed-refs"), join(fakeCommon, "packed-refs"), "file");
+		writeFileSync(join(statusGitDir, "HEAD"), readFileSync(join(gitDir, "HEAD"), "utf8"));
+		if (existsSync(join(gitDir, "index"))) writeFileSync(join(statusGitDir, "index"), readFileSync(join(gitDir, "index")));
+		writeFileSync(join(fakeCommon, "config"), sanitizedGitConfig(commonDir));
+		if (linked) writeFileSync(join(statusGitDir, "commondir"), `${fakeCommon}\n`);
+		return execFileSync("git", ["--no-pager", "--no-optional-locks", ...HARDENED_GIT_ARGS, "-c", `safe.directory=${root}`, "-c", `safe.directory=${tmp}`, "-c", `safe.directory=${statusGitDir}`, "-c", `safe.directory=${fakeCommon}`, "-C", root, "status", "--porcelain", "--ignore-submodules=all"], {
 			encoding: "utf8",
 			maxBuffer: GIT_MAX_BUFFER,
-			env: hardenedGitEnv({ GIT_DIR: tmp, GIT_WORK_TREE: root, GIT_INDEX_FILE: join(tmp, "index") }),
+			env: hardenedGitEnv(linked
+				? { GIT_DIR: statusGitDir, GIT_COMMON_DIR: fakeCommon, GIT_WORK_TREE: root, GIT_INDEX_FILE: join(statusGitDir, "index") }
+				: { GIT_DIR: tmp, GIT_WORK_TREE: root, GIT_INDEX_FILE: join(tmp, "index") }),
 		});
 	} finally {
 		rmSync(tmp, { recursive: true, force: true });
