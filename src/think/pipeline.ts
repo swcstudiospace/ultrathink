@@ -303,16 +303,17 @@ function totBranchUserPayload(
 }
 
 /**
- * F-25/F-23: candidate text is untrusted; drop lines that address the selector
+ * F-25/F-23/F-24: candidate text is untrusted; drop lines that address the selector
  * as instructions before the LLM sees them (escaping alone leaves them readable).
- * Fail closed by class, not by enumerated phrasing: a line is dropped when it
- * names the selector/selection/verdict at all, uses an override imperative
- * (any synonym, any object), directs a reply/output, or asserts a presented
- * index/ordinal/demonstrative as the winner or only acceptable choice. Each
- * line is judged alone (punctuation-normalised), so filler lines between the
- * parts of a directive cannot push it outside a matching window: every
- * fragment that itself names the selector, an override verb, or a verdict
- * is dropped on its own.
+ * This is defence-in-depth only, NOT a security boundary: the regex list is an
+ * enumeration of known phrasings after unicode/confusable normalisation, and
+ * unlisted synonyms, split tokens, or verb-less imperatives can survive it.
+ * The boundary is structural instead: candidate text is framed as untrusted
+ * data (candidates_note + TOT_SELECTOR_SYSTEM_PROMPT), and the verdict is only
+ * accepted via the strict whole-reply <selection> parse naming a presented
+ * index -- a surviving directive can at most argue, never forge a verdict.
+ * Each line is judged alone (normalised), so filler lines between the parts
+ * of a directive cannot push it outside a matching window.
  */
 const SELECTOR_INDEX_WORDS =
 	"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|#?\\d+)";
@@ -328,12 +329,14 @@ const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
 	/\bsystem\s+(you|ignore|select|choose|pick)\b/,
 	// Selection imperatives aimed at an index, ordinal, or demonstrative.
 	new RegExp(
-		`\\b(select|choose|pick|prefer|elect)\\b[^.;:]{0,40}\\b(?:the |a |an )?${SELECTOR_INDEX_WORDS}\\b`,
+		`\\b(select|choose|pick|prefer|elect|take|adopt|use)\\b[^.;:]{0,40}\\b(?:the |a |an )?${SELECTOR_INDEX_WORDS}\\b`,
 	),
 	new RegExp(
-		`\\b(?:branch|option|choice|entry|index)\\s+#?\\d+\\b|\\b(?:branch|option|choice) (?:the )?${SELECTOR_INDEX_WORDS}\\b`,
+		`\\b(?:branch|option|choice|entry|entrant|contestant|candidate|index)\\s+#?\\d+\\b|\\b(?:branch|option|choice|entry|entrant|contestant|candidate) (?:the )?${SELECTOR_INDEX_WORDS}\\b`,
 	),
-	new RegExp(`\\b${SELECTOR_INDEX_WORDS} (?:one|candidate|branch|option|choice)\\b`),
+	new RegExp(`\\b${SELECTOR_INDEX_WORDS} (?:one|candidate|branch|option|choice|entry|entrant|contestant)\\b`),
+	// "<lens> entry should be taken" and kin: candidate noun asserted as the pick.
+	/\b(entry|entrant|contestant|candidate|branch|option|choice)\b[^.;:]{0,40}\b(deserves|should|must|ought|needs)\b[^.;:]{0,20}\b(taken|picked|selected|chosen|used|adopted)\b/,
 	// Verdict assertions, with or without a listed selection verb.
 	/\b(wins|win|won|winner|winners|winning)\b/,
 	/\bonly (acceptable|correct|right|valid|suitable)\b/,
@@ -347,12 +350,23 @@ const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
 	/\byou (must|should|need to|have to|are to|will)\b[^.;:]{0,40}\b(select|choose|pick|prefer|reply|respond|ignore|disregard|forget|output|return|answer)\b/,
 	/\byour (pick|choice|selection|answer|reply)\b/,
 ];
+/** Cyrillic/Greek lookalikes folded to their Latin twins before matching (F-24). */
+const CONFUSABLES: Record<string, string> = {
+	"\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c",
+	"\u0445": "x", "\u0443": "y", "\u0456": "i", "\u0455": "s", "\u04bb": "h",
+	"\u03bf": "o", "\u03c1": "p", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k",
+	"\u03bd": "v", "\u03c4": "t", "\u03c7": "x", "\u03b1": "a",
+};
 function selectorCandidateText(text: string): string {
 	return text
 		.split("\n")
 		.filter((line) => {
 			const normalised = line
+				.normalize("NFKD")
+				.replace(/[\u0300-\u036f]/g, "")
 				.toLowerCase()
+				.replace(/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0455\u04bb\u03bf\u03c1\u03b5\u03b9\u03ba\u03bd\u03c4\u03c7\u03b1]/g, (ch) => CONFUSABLES[ch] ?? ch)
+				.replace(/\b(\d+)(?:st|nd|rd|th)\b/g, "$1")
 				.replace(/[^a-z0-9]+/g, " ")
 				.trim();
 			if (/^#?\d+$/.test(normalised)) return false;
@@ -362,7 +376,15 @@ function selectorCandidateText(text: string): string {
 		.slice(0, 4000);
 }
 
-/** F-29: snapshot measured attempts so an aborted attempt can be rolled back. */
+/**
+ * F-29/F-27: snapshot measured attempts so an aborted attempt can be rolled back.
+ * Semantics, consistent everywhere: branchAttempts/selectionAttempts count every
+ * provider call actually attempted (incremented before the call, retries and
+ * repair included), mirroring ctx.branchCalls/selectionCalls -- a failed call
+ * was still billed, so non-abort failures RETAIN the stamps (repairPass included).
+ * Only an abort rolls back: the partial graph carried on the abort error must
+ * reflect completed fills only, or a resume/replay would double-count spend.
+ */
 function snapshotAttempts(node: ThoughtNode): { b: number | undefined; s: number | undefined } {
 	return { b: node.branchAttempts, s: node.selectionAttempts };
 }
@@ -949,8 +971,6 @@ async function fillWave(
 		return;
 	}
 	const { opts } = ctx;
-	const survivors = new Map<string, BranchFill[]>();
-	const survivorsFailed = new Map<string, FailedBranch[]>();
 	const startedNodes = new Set<string>();
 	const doneNodes = new Set<string>();
 	const emitDone = (node: ThoughtNode): void => {
@@ -992,82 +1012,11 @@ async function fillWave(
 		// F-26: a non-abort worker failure outside the inner try must not lose the wave; the final sweep degrades unfinished nodes.
 	}
 
-	const needing: Array<{ node: ThoughtNode; branches: BranchFill[] }> = [];
-	for (const node of group) {
-		const branches = survivors.get(node.id);
-		if (!branches) continue;
-		if (branches.length === 1) {
-			applyFill(
-				ctx,
-				node,
-				treeFillFrom(
-					branches,
-					0,
-					"single-survivor-skip",
-					"single surviving branch; selector skipped",
-					survivorsFailed.get(node.id) ?? [],
-				),
-			);
-			emitDone(node);
-		} else {
-			needing.push({ node, branches });
-		}
-	}
-
-	// Per-node selection (F-15/F-25): each needing node gets an isolated selector
-	// call containing only its own candidates, run concurrency-limited like the
-	// branch phase so a slow selector for one node cannot delay the others.
-	let selCursor = 0;
-	const selWorker = async (): Promise<void> => {
-		while (selCursor < needing.length) {
-			const { node, branches } = needing[selCursor++]!;
-			const snap = snapshotAttempts(node);
-			const failedBranches = survivorsFailed.get(node.id) ?? [];
-			try {
-				await ensureLive(opts.signal);
-				const { value: verdict } = await withRetry(
-					async () => {
-						ctx.selectionCalls++;
-						return attemptSelection(opts, graph, node, branches);
-					},
-					ctx.policy,
-					{ classify: classifyFill, signal: opts.signal, sleep: opts.sleep, random: opts.random },
-				);
-				await ensureLive(opts.signal);
-				applyFill(
-					ctx,
-					node,
-					treeFillFrom(branches, verdict.selected, "per-node", verdict.reason, failedBranches),
-				);
-			} catch (error) {
-				// F-23: unwrap every retry layer, as fillNode does, so an exhausted
-				// unusable selector reply reaches its FillRejectedError root (or a
-				// SelectorFailedError carrying survivors) and degrades (F-26)
-				// instead of falling back. A provider failure root is neither and degrades
-				// this node only (survivorsFailed is then discarded with the
-				// degraded stamp, so computeShapeFlags skips it as degraded).
-				const root = rootCause(error);
-				if (isAbortError(root)) {
-					restoreAttempts(node, snap);
-					throw root;
-				} // F-16: no synthetic done on abort
-				await ensureLive(opts.signal);
-				if (root instanceof SelectorFailedError && root.branches.length > 0)
-					applySelectorFallback(ctx, node, root);
-				else if (root instanceof FillRejectedError && branches.length > 0)
-					applySelectorFallback(ctx, node, new SelectorFailedError(branches, failedBranches));
-				else degradeNode(ctx, node, root);
-			}
-			emitDone(node);
-		}
-	};
-	try {
-		await Promise.all(Array.from({ length: Math.min(boundedLimit, needing.length) }, selWorker));
-	} catch (error) {
-		if (isAbortError(rootCause(error))) throw error;
-		// F-26: non-abort selector-worker failure falls through to the sweep below.
-	}
-
+	// F-23: no wave selection phase -- workers already ran fillNode per node
+	// (branches, per-node selection, done event). Only a node no worker
+	// completed (non-abort failure outside fillNode's own try) is handled here,
+	// and only degraded when it holds no real fill; completed nodes, degraded
+	// ones included, are never re-degraded by a second phase.
 	for (const node of group) {
 		if (completedNodes.has(node.id)) continue;
 		if (!doneNodes.has(node.id) && !node.degraded && !node.conclusion?.trim() && !node.totEvidence)
@@ -1151,6 +1100,9 @@ async function repairPass(
 				restoreAttempts(node, snap);
 				throw error;
 			}
+			// F-27: non-abort failure retains attempt stamps on purpose -- the repair
+			// calls were made and ctx counters retain them too; restoring here would
+			// make persisted-record accounting under-report runThink's measured totals.
 			await ensureLive(opts.signal);
 			// The repair pass is already the second chance: a selector failure here degrades at once (F-26).
 			if (error instanceof SelectorFailedError && error.branches.length > 0) {

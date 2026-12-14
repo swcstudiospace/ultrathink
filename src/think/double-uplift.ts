@@ -16,6 +16,7 @@
  * `finalPromptLanded` and `specialistsBeforeFinal` is always 0 here (there is no dispatch
  * callsite in this file).
  */
+import { dependencyLevels } from "./graph.ts";
 import { defaultBranchesForKind } from "./shape.ts";
 import { TOT_BRANCHES, type ThoughtGraph, type ThoughtNode } from "./types.ts";
 import { escapeXmlText, checkUpliftXml } from "../uplift/xml.ts";
@@ -105,26 +106,20 @@ export function promptAccounting(
 		let selections = 0;
 		// F-27: legacy wave-bundled cost one call per dependency level (as derivedTopLevelCalls), not per node.
 		{
-			const byId = new Map(safeNodes.map((n) => [n.id, n] as const));
-			const depth = new Map<string, number>();
-			const depthOf = (n: ThoughtNode, seen: Set<string>): number => {
-				const hit = depth.get(n.id);
-				if (hit !== undefined) return hit;
-				if (seen.has(n.id)) return 0;
-				seen.add(n.id);
-				let d = 0;
-				for (const dep of Array.isArray(n.dependsOn) ? n.dependsOn : []) {
-					const t = byId.get(dep);
-					if (t && t !== n) d = Math.max(d, depthOf(t, seen) + 1);
-				}
-				depth.set(n.id, d);
-				return d;
-			};
+			// F-26: levels come from dependencyLevels (the acyclic topo result), never
+			// ad-hoc recursion memoising depths computed under a cycle-truncated
+			// seen set -- a revisit returning/caching 0 polluted later lookups.
+			const levelById = new Map<string, number>();
+			dependencyLevels(safeNodes).forEach((group, level) => {
+				for (const n of group) if (!levelById.has(n.id)) levelById.set(n.id, level);
+			});
 			const levelsWithBundled = new Set<number>();
 			for (const n of safeNodes) {
 				if (safeNum(n.selectionAttempts) !== undefined || n.degraded) continue;
-				if (n.totEvidence?.selectedBranch?.selectorMode === "wave-bundled")
-					levelsWithBundled.add(depthOf(n, new Set()));
+				if (n.totEvidence?.selectedBranch?.selectorMode === "wave-bundled") {
+					const level = levelById.get(n.id);
+					if (level !== undefined) levelsWithBundled.add(level);
+				}
 			}
 			selections += levelsWithBundled.size;
 		}

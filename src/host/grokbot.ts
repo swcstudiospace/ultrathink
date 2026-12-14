@@ -537,11 +537,6 @@ function presentedCandidateIndices(user: string): number[] {
 	return [];
 }
 
-function presentedCandidateCount(user: string): number {
-	return presentedCandidateIndices(user).length;
-}
-void presentedCandidateCount;
-
 export function validateBranchSelection(
 	raw: string,
 	request?: Pick<PendingRequest, "user" | "candidateCount" | "candidateIndices">,
