@@ -39,7 +39,7 @@ export interface FixerResult {
 	/** True when the fixer applied a patch the recheck should re-run against. */
 	patched: boolean;
 	summary: string;
-	/** Files the fixer reports changing; when present the loop refuses test-file edits. */
+	/** Files the fixer reports changing; when present the loop refuses test-file edits. Optional: the loop also diff-audits the checkout, so omitting it cannot bypass that refusal. */
 	changedFiles?: readonly string[];
 }
 

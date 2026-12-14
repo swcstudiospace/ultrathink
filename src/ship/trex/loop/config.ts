@@ -23,7 +23,7 @@ export interface TrexSandboxConfig {
 	timeoutMs: number;
 	/** Hard memory budget per sandboxed command, MiB (enforced where the host exposes RSS; always recorded). */
 	maxMemoryMb: number;
-	/** Hard cap on captured stdout+stderr bytes per command. */
+	/** Hard cap on captured bytes per stream (stdout and stderr each) per command; excess is discarded and the run is killed. */
 	maxOutputBytes: number;
 	/** The ONLY environment variable names a sandboxed command may see. Everything else is stripped. */
 	envAllowlist: readonly string[];

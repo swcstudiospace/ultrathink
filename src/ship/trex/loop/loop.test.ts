@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { resolveTrexLoopConfig, type TrexLoopConfig } from "./config.ts";
 import { runTrexLoop, type TrexLoopArtefact } from "./loop.ts";
 import { SandboxRefusal, type SandboxedRunResult, type TrexCommandRunner } from "./sandbox.ts";
@@ -393,6 +396,25 @@ describe("trex full loop fixtures", () => {
 		const artefact = await runTrexLoop({ config, repo: "acme/widgets", cwd: process.cwd(), runner, fixer: async () => ({ patched: true, summary: "p", changedFiles: ["src/pay.test.ts"] }), now: clock() });
 		expect(artefact.outcome).toBe("UNRESOLVED");
 		expect(calls()).toBe(1);
+	});
+
+	test("F65-F69: signalled exit-0 is not clean; combined streams under per-stream cap are clean; FS diff audit catches omitted-changedFiles test edits and sandbox-run checkout writes", async () => {
+		const sig = await runTrexLoop({ config, repo: "acme/widgets", cwd: process.cwd(), runner: scriptedRunner([runResult({ exitCode: 0, signal: "SIGTERM", stdout: "ok" })]).runner, roundBudget: 0, now: clock() });
+		expect(sig.outcome).toBe("UNRESOLVED");
+		const combined = await runTrexLoop({ config, repo: "acme/widgets", cwd: process.cwd(), runner: scriptedRunner([runResult({ exitCode: 0, stdout: "x".repeat(40_000), stderr: "y".repeat(40_000) })]).runner, now: clock() });
+		expect(combined.outcome).toBe("NO_ERRORS");
+		const dir = mkdtempSync(join(tmpdir(), "trex-loop-audit-"));
+		try {
+			const fix = scriptedRunner([errorRun(), cleanRun()]);
+			const edited = await runTrexLoop({ config, repo: "acme/widgets", cwd: dir, runner: fix.runner, fixer: async () => { writeFileSync(join(dir, "pay.test.ts"), "edited"); return { patched: true, summary: "p" }; }, now: clock() });
+			expect(edited.outcome).toBe("UNRESOLVED");
+			expect(fix.calls()).toBe(1);
+			let fixerCalls = 0;
+			const tamperRunner: TrexCommandRunner = async (_c, o) => { writeFileSync(join(o.cwd, "planted.ts"), "x"); return errorRun(); };
+			const tampered = await runTrexLoop({ config, repo: "acme/widgets", cwd: dir, runner: tamperRunner, fixer: async () => { fixerCalls += 1; return { patched: true, summary: "p" }; }, now: clock() });
+			expect(tampered.outcome).toBe("UNRESOLVED");
+			expect(fixerCalls).toBe(0);
+		} finally { rmSync(dir, { recursive: true, force: true }); }
 	});
 
 	test("F32: </trex_fix> in traces/line is escaped in fixer prompt", () => {

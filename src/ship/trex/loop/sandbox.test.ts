@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TrexSandboxConfig } from "./config.ts";
@@ -137,6 +137,21 @@ describe("trex sandbox runner (real child processes)", () => {
 		);
 		expect(result.outputExceeded).toBe(true);
 		expect(result.stdout.length).toBeLessThanOrEqual(1_024);
+	});
+
+	test("F65/F66: bad-cwd run settles without leaking scratch; combined streams under the per-stream cap do not trip outputExceeded", async () => {
+		const scratch = () => readdirSync(tmpdir()).filter((n) => n.startsWith("trex-scratch-")).length;
+		const before = scratch();
+		const bad = createSandboxRunner(baseConfig, pathEnv);
+		try { const r = await bad(["bun", "-v"], { cwd: "/nonexistent-trex-cwd-xyz" }); expect(r.spawnFailed).toBe(true); } catch { /* SandboxRefusal/rejection also settles */ }
+		expect(scratch()).toBe(before);
+		if (!HAS_BWRAP) return;
+		const runner = createSandboxRunner({ ...baseConfig, maxOutputBytes: 1_024 }, pathEnv);
+		const result = await runner(["bun", scriptFile('process.stdout.write("x".repeat(900)); process.stderr.write("y".repeat(900));')], { cwd: process.cwd() });
+		expect(result.exitCode).toBe(0);
+		expect(result.outputExceeded).toBeFalsy();
+		expect(result.stdout.length).toBe(900);
+		expect(result.stderr.length).toBe(900);
 	});
 
 	test("a self-SIGKILL run records the signal (never an env gap)", async () => {

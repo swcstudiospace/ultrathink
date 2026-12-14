@@ -38,7 +38,8 @@
  * and in advisory mode TREX findings contribute 0 to the gate
  * (scoring.ts). Findings inform; they do not block merges.
  */
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, readFileSync, readlinkSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { resolveRuntimeCheck, type TrexLoopConfig, type TrexRepoCheck } from "./config.ts";
 import {
@@ -182,6 +183,62 @@ function syntheticError(line: string, command: readonly string[]): TrexError {
 	};
 }
 
+const TEST_FILE_RE = /(^|\/)(tests?|__tests__)(\/|$)|\.(test|spec)\.[^/]+$/;
+const SNAPSHOT_IGNORED_DIRS = new Set([".git", "node_modules"]);
+
+/** Content fingerprint of every file under root (symlinks not followed). */
+function snapshotTree(root: string): Map<string, string> {
+	const out = new Map<string, string>();
+	const walk = (rel: string): void => {
+		let entries;
+		try {
+			entries = readdirSync(rel ? join(root, rel) : root, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		for (const entry of entries) {
+			if (entry.name.startsWith(".trex-sandbox-")) continue;
+			const path = rel ? `${rel}/${entry.name}` : entry.name;
+			if (entry.isDirectory()) {
+				if (!SNAPSHOT_IGNORED_DIRS.has(entry.name)) walk(path);
+			} else if (entry.isSymbolicLink()) {
+				try {
+					out.set(path, `link:${readlinkSync(join(root, path))}`);
+				} catch {}
+			} else if (entry.isFile()) {
+				try {
+					const stat = lstatSync(join(root, path));
+					out.set(
+						path,
+						stat.size > 8 * 1024 * 1024
+							? `big:${stat.size}:${stat.mtimeMs}`
+							: createHash("sha256").update(readFileSync(join(root, path))).digest("hex"),
+					);
+				} catch {}
+			}
+		}
+	};
+	walk("");
+	return out;
+}
+
+/** Added/modified/deleted paths between two snapshots, sorted. */
+function changedSince(before: Map<string, string>, after: Map<string, string>): string[] {
+	const changed: string[] = [];
+	for (const path of new Set([...before.keys(), ...after.keys()])) {
+		if (before.get(path) !== after.get(path)) changed.push(path);
+	}
+	return changed.sort();
+}
+
+/** Writes a sandboxed run may legitimately make: its required artifacts. */
+function isAllowedRunWrite(path: string, requiredArtifacts: readonly string[]): boolean {
+	return requiredArtifacts.some((artifact) => {
+		const base = artifact.replace(/\/$/, "");
+		return path === base || path.startsWith(`${base}/`);
+	});
+}
+
 function classify(
 	result: SandboxedRunResult,
 	check: TrexRepoCheck,
@@ -210,6 +267,7 @@ function classify(
 	const missing = check.requiredArtifacts.filter((artifact) => !found.has(artifact));
 	if (
 		result.exitCode === 0 &&
+		!result.signal &&
 		!result.timedOut &&
 		!result.memoryExceeded &&
 		!result.outputExceeded &&
@@ -221,7 +279,7 @@ function classify(
 	const errors = extractErrors(output, check.command);
 	// Missing artifacts only indict an otherwise-clean run; on a
 	// failed/killed run they are a consequence, not a separate error.
-	if (result.exitCode === 0 && !result.timedOut && !result.memoryExceeded && !result.outputExceeded) {
+	if (result.exitCode === 0 && !result.signal && !result.timedOut && !result.memoryExceeded && !result.outputExceeded) {
 		for (const artifact of missing) errors.push(missingArtifactError(artifact, check.command));
 	}
 	if (result.timedOut) {
@@ -367,6 +425,12 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	};
 
 	transition("RUNTIME_CHECK");
+	// The sandbox binds the checkout writable at /work, so PR code in a
+	// run can write files that would persist into the fixer/recheck in
+	// the same cwd. Snapshot before the run and diff-audit afterwards:
+	// unexpected sandbox writes quarantine the loop (see below) rather
+	// than being trusted as part of a fix.
+	const beforeInitial = snapshotTree(input.cwd);
 	let result: SandboxedRunResult;
 	try {
 		result = await runner(check.command, { cwd: input.cwd });
@@ -391,6 +455,26 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		outputExcerpt: outputOf(result).slice(0, OUTPUT_EXCERPT_CHARS),
 		errorIds: classified.kind === "errors" ? classified.errors.map((error) => error.id) : [],
 	});
+	const afterInitial = snapshotTree(input.cwd);
+	let preFixerSnapshot = afterInitial;
+	if (classified.kind === "errors") {
+		const writes = changedSince(beforeInitial, afterInitial).filter(
+			(path) => !isAllowedRunWrite(path, check.requiredArtifacts),
+		);
+		if (writes.length > 0) {
+			const tamper = syntheticError(
+				`error: runtime check modified the checkout during the initial run (${writes.join(", ")}); refusing to recheck in a sandbox-written tree`,
+				check.command,
+			);
+			for (const error of classified.errors) errorsById.set(error.id, error);
+			errorsById.set(tamper.id, tamper);
+			transition(
+				"UNRESOLVED",
+				`sandbox run wrote ${writes.join(", ")} in the checkout; a recheck in the same tree could be masked by the run's own writes`,
+			);
+			return finish("UNRESOLVED", [...classified.errors, tamper]);
+		}
+	}
 	if (classified.kind === "clean") {
 		transition("NO_ERRORS");
 		return finish("NO_ERRORS", []);
@@ -465,11 +549,20 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			transition("UNRESOLVED", `fixer applied no patch: ${fixerResult.summary}`);
 			return finish("UNRESOLVED", current.errors);
 		}
-		const testEdit = fixerResult.changedFiles?.find((path) =>
-			/(^|\/)(tests?|__tests__)(\/|$)|\.(test|spec)\.[^/]+$/.test(path),
-		);
+		const testEdit = fixerResult.changedFiles?.find((path) => TEST_FILE_RE.test(path));
 		if (testEdit !== undefined) {
 			transition("UNRESOLVED", `fixer reported editing a test file (${testEdit}); refusing to trust the patched result`);
+			return finish("UNRESOLVED", current.errors);
+		}
+		// Independent diff audit: a fixer that omits changedFiles (the
+		// field is optional) cannot bypass the test-edit refusal by
+		// silence - files it actually changed on disk are audited here.
+		const afterFixerSnapshot = snapshotTree(input.cwd);
+		const actualTestEdit = changedSince(preFixerSnapshot, afterFixerSnapshot).find((path) =>
+			TEST_FILE_RE.test(path),
+		);
+		if (actualTestEdit !== undefined) {
+			transition("UNRESOLVED", `fixer edited a test file (${actualTestEdit}, detected by diff audit); refusing to trust the patched result`);
 			return finish("UNRESOLVED", current.errors);
 		}
 
@@ -500,6 +593,29 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			outputExcerpt: outputOf(recheckResult).slice(0, OUTPUT_EXCERPT_CHARS),
 			errorIds: recheck.kind === "errors" ? recheck.errors.map((error) => error.id) : [],
 		});
+		// Same tamper audit as the initial run: writes the recheck run
+		// itself made (beyond required artifacts) could have masked the
+		// very errors it then reports as gone, and would persist into
+		// any later recheck, so quarantine instead of trusting it.
+		const afterRecheckSnapshot = snapshotTree(input.cwd);
+		const recheckWrites = changedSince(afterFixerSnapshot, afterRecheckSnapshot).filter(
+			(path) => !isAllowedRunWrite(path, check.requiredArtifacts),
+		);
+		if (recheckWrites.length > 0) {
+			const tamper = syntheticError(
+				`error: runtime check modified the checkout during the recheck run (${recheckWrites.join(", ")}); refusing to trust this recheck`,
+				check.command,
+			);
+			errorsById.set(tamper.id, tamper);
+			if (recheck.kind === "errors") {
+				for (const error of recheck.errors) errorsById.set(error.id, error);
+			}
+			transition(
+				"UNRESOLVED",
+				`recheck run wrote ${recheckWrites.join(", ")} in the checkout; its result cannot be trusted in the same tree`,
+			);
+			return finish("UNRESOLVED", [...current.errors, tamper]);
+		}
 		if (recheck.kind === "clean") {
 			transition("RESOLVED", "recheck clean after the fixer patch");
 			return finish("RESOLVED", []);
@@ -549,5 +665,6 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			return finish("UNRESOLVED", recheck.errors);
 		}
 		current = recheck;
+		preFixerSnapshot = afterRecheckSnapshot;
 	}
 }

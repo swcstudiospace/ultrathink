@@ -200,14 +200,22 @@ export function createSandboxRunner(
 			try { rmSync(scratchDir, { recursive: true, force: true }); } catch {}
 		};
 		return await new Promise<SandboxedRunResult>((resolve, reject) => {
-			const child = spawn(
-				"bwrap",
-				buildTrexSandboxArgs(command, { cwd: options.cwd, env, bunDir: dirname(process.execPath), tmpDirPath: scratchDir }),
-				{ cwd: options.cwd, env: {}, stdio: ["ignore", "pipe", "pipe"], detached: true },
-			);
+			let child: ReturnType<typeof spawn>;
+			try {
+				child = spawn(
+					"bwrap",
+					buildTrexSandboxArgs(command, { cwd: options.cwd, env, bunDir: dirname(process.execPath), tmpDirPath: scratchDir }),
+					{ cwd: options.cwd, env: {}, stdio: ["ignore", "pipe", "pipe"], detached: true },
+				);
+			} catch (error) {
+				// Synchronous spawn throw (invalid cwd/options): no child
+				// handlers will ever fire, so remove the scratch here.
+				removeScratch();
+				reject(error instanceof Error ? error : new Error(String(error)));
+				return;
+			}
 			let stdout = "";
 			let stderr = "";
-			let bytesSeen = 0;
 			let timedOut = false;
 			let memoryExceeded = false;
 			let outputExceeded = false;
@@ -282,15 +290,16 @@ export function createSandboxRunner(
 				}
 			}, 250);
 			const onData = (isStdout: boolean, chunk: Buffer): void => {
-				bytesSeen += chunk.length;
 				const current = isStdout ? stdout : stderr;
 				if (current.length < cap) {
 					const kept = current + chunk.toString("utf8").slice(0, cap - current.length);
 					if (isStdout) stdout = kept;
 					else stderr = kept;
 				}
-				// Excess is discarded, never accumulated; breach kills the group.
-				if (bytesSeen > cap * 2 || (isStdout ? stdout.length : stderr.length) >= cap) {
+				// Per-stream cap (config maxOutputBytes): excess on that
+				// stream is discarded, never accumulated, and the breach
+				// kills the group. Combined stdout+stderr is not capped.
+				if ((isStdout ? stdout.length : stderr.length) >= cap) {
 					outputExceeded = true;
 					killGroup();
 				}
