@@ -336,7 +336,7 @@ describe("offline assembly proof: all three legs", () => {
 		const rt = reordered.tools as Record<string, Record<string, unknown>>;
 		rt.kb!.order = 1;
 		rt.kb!.failure = "abort";
-		rt.uplift!.order = 5;
+		rt.uplift!.order = 3;
 		let caught: unknown;
 		try {
 			await runBootPipeline({ ...base, config: reordered, kbPack: kbPackMissing as never });

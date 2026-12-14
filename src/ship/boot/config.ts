@@ -16,7 +16,7 @@ export type BootLeg = "muse" | "qwen" | "openrouter";
 type BootTool = "uplift" | "swarm" | "kb" | "substrate" | "core";
 
 /** Per-leg spawn channel allowlist (F-17): the only channel each leg may use. */
-export const LEG_SPAWN_CHANNELS: Record<BootLeg, string> = {
+const LEG_SPAWN_CHANNELS: Record<BootLeg, string> = {
 	muse: "prompt-file",
 	qwen: "stdin",
 	openrouter: "file-attachment",
@@ -40,7 +40,7 @@ export interface ResolveBootConfigOptions {
 }
 
 /** Default snapshot containment root: the boot fixtures directory (F-33). */
-export const DEFAULT_SNAPSHOT_BASE_DIR = join(
+const DEFAULT_SNAPSHOT_BASE_DIR = join(
 	dirname(fileURLToPath(import.meta.url)),
 	"fixtures",
 );
