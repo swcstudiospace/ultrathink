@@ -38,7 +38,7 @@ export interface TrexTrace {
 export type CodeblockProvider = (error: TrexError) => string | Promise<string>;
 
 /** F-24: sanitize PR-controlled trace text before publication: strip
- * ANSI/control chars, HTML comments/tags, markdown links/mentions/headings,
+ * ANSI/control chars, escape HTML comments/tags, markdown links/mentions/headings,
  * and break any fence run so content cannot escape the code block. */
 function sanitizeTraceText(value: string): string {
 	const out = value
@@ -46,15 +46,13 @@ function sanitizeTraceText(value: string): string {
 		.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
 		.replace(/\r\n/g, "\n")
 		.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "")
-		.replace(/<!--[\s\S]*?-->/g, "")
-		.replace(/<!--/g, "&lt;!--")
 		.replace(/<(\/?[A-Za-z][^>\n]*)>/g, "&lt;$1&gt;")
 		.replace(/\[([^\]]*)\]\(([^)]*)\)/g, "$1 ($2)")
 		.replace(/@([A-Za-z][A-Za-z0-9_-]*)/g, "@\u200b$1")
 		.replace(/^([ \t]{0,3})#{1,6}[ \t]/gm, "$1#\u200b ")
 		.replace(/`{3,}/g, (run) => `${"`".repeat(Math.max(2, run.length - 1))}'`);
 	// Final escape LAST (after the trex_fix neutralisation reintroduces a
-	// literal "<"): no "<" from the input — and no "<!--" — can survive.
+	// literal "<"): no "<" from the input -- and no "<!--" -- can survive.
 	return out.replace(/<\s*\/\s*trex_fix\s*>/gi, "<\\/trex_fix>").replace(/</g, "&lt;");
 }
 
