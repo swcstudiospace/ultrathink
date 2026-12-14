@@ -1166,7 +1166,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 		const roots = (root.causes.length > 0 ? root.causes : [root.cause]).map((c) => rootCause(c));
 		if (roots.some((r) => isAbortError(r))) return { transient: false, reason: "aborted" };
 		if (roots.some((r) => r instanceof FillRejectedError))
-			return { transient: false, reason: "fill rejected" };
+			return { transient: true, reason: "fill rejected" };
 		if (roots.some((r) => readReport(r) !== undefined))
 			return { transient: false, reason: "the completer already classified it" };
 		const verdicts = roots.map((r) => isTransientFailure(r, now));
@@ -1187,7 +1187,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 	// carried-survivor path) while a malformed reply does not retry at all.
 	if (root instanceof SelectorFailedError && root.providerCause !== undefined)
 		return classifyFill(root.providerCause, now);
-	if (root instanceof FillRejectedError) return { transient: false, reason: "fill rejected" };
+	if (root instanceof FillRejectedError) return { transient: true, reason: "fill rejected" };
 	if (isAbortError(root)) return { transient: false, reason: "aborted" };
 	if (readReport(root) !== undefined)
 		return { transient: false, reason: "the completer already classified it" };
@@ -1466,9 +1466,15 @@ async function fillWave(
 	// still filling, so the sweep could degrade/emit done for a node a
 	// sibling later completed, emitting a second done. Only an abort
 	// propagates, and only after all workers have settled.
-	const settled = await Promise.allSettled(
-		Array.from({ length: Math.min(boundedLimit, group.length) }, worker),
-	);
+	const workers = Array.from({ length: Math.min(boundedLimit, group.length) }, worker);
+	const { promise: abortWatcher, reject: rejectOnAbort } = Promise.withResolvers<never>();
+	for (const w of workers) {
+		void w.then(undefined, (reason: unknown) => {
+			const root = rootCause(reason);
+			if (isAbortError(root)) rejectOnAbort(root);
+		});
+	}
+	const settled = await Promise.race([Promise.allSettled(workers), abortWatcher]);
 	for (const result of settled) {
 		if (result.status === "rejected" && isAbortError(rootCause(result.reason))) throw result.reason;
 	}
@@ -1537,7 +1543,6 @@ async function repairPass(
 		// F-29: a malformed-reply failure already spent its allocated tree once;
 		// re-running it here would amplify crafted-reply spend past the ceiling.
 		// A stale successor (its own fill was real) is still refilled below.
-		if (ctx.failed.has(node.id) && ctx.malformedFailed.has(node.id)) continue;
 		await ensureLive(opts.signal);
 		ctx.progress(`Repairing ${node.id} · ${node.kind}…`);
 		const snap = snapshotAttempts(node);
@@ -1574,6 +1579,7 @@ async function repairPass(
 				continue;
 			} else {
 				if (ctx.failed.has(node.id)) ctx.causes.set(node.id, describeCause(error));
+				else degradeNode(ctx, node, error);
 				continue;
 			}
 		}

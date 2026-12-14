@@ -448,8 +448,10 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 				// Pre-fill/mixed derivation (F-15): one call per node needing it.
 				if (node.degraded) continue;
 				const count =
-					(Array.isArray(node.branches) ? node.branches.length : undefined) ??
-					(Array.isArray(node.totEvidence?.branches)
+					(Array.isArray(node.branches) && node.branches.length > 0
+						? node.branches.length
+						: undefined) ??
+					(Array.isArray(node.totEvidence?.branches) && node.totEvidence.branches.length > 0
 						? node.totEvidence.branches.length
 						: undefined) ??
 					node.allocatedBranches ??

@@ -652,7 +652,7 @@ describe("grok-bot validators", () => {
 				"<selection><selected>5</selected><reason>ok</reason></selection>",
 				injected,
 			).ok,
-		).toBe(true);
+		).toBe(false);
 		expect(
 			validateBranchSelection("<selection><selected>6</selected></selection>", injected).ok,
 		).toBe(false);
@@ -699,6 +699,20 @@ describe("grok-bot validators", () => {
 			validateBranchSelection(
 				"<selection><selected>1</selected><reason>ok</reason></selection>",
 				gappedCountOnly,
+			).ok,
+		).toBe(false);
+		// F-24: mismatched stamped count fails closed -- never invent 1..count.
+		const gappedMismatched = { ...gapped, candidateCount: 5 };
+		expect(
+			validateBranchSelection(
+				"<selection><selected>1</selected><reason>ok</reason></selection>",
+				gappedMismatched,
+			).ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>7</selected><reason>ok</reason></selection>",
+				gappedMismatched,
 			).ok,
 		).toBe(false);
 		// F-27: only presented index 9 (over MAX_BRANCHES) fails closed at journal time.

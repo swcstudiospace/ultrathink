@@ -223,6 +223,12 @@ describe("SHAPE §7 shape block and flags", () => {
 		}
 		expect(derivedTopLevelCalls(graphOf(nodes))).toBe(4 + 1 + 3);
 	});
+	test("F-23: empty branches[] falls back to allocatedBranches for selection derivation", () => {
+		const n = node("n1", "generate");
+		n.allocatedBranches = 7;
+		n.branches = [];
+		expect(derivedTopLevelCalls(graphOf([n]))).toBe(4 + 1 + 1);
+	});
 	test("F-24: legacy wave-bundled records derive one selection call per level, not per node", () => {
 		const nodes = [node("n1", "generate"), node("n2", "generate"), node("n3", "generate")];
 		for (const n of nodes) {
