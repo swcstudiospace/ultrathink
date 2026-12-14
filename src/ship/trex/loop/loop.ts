@@ -39,9 +39,12 @@
  * (scoring.ts). Findings inform; they do not block merges.
  */
 import { createHash } from "node:crypto";
+import { redactSecrets } from "../../../redact.ts";
 import {
 	closeSync,
+	constants as fsConstants,
 	existsSync,
+	fstatSync,
 	lstatSync,
 	openSync,
 	readSync,
@@ -172,7 +175,9 @@ type CheckClassification =
 const OUTPUT_EXCERPT_CHARS = 2_000;
 
 function outputOf(result: SandboxedRunResult): string {
-	return [result.stdout, result.stderr].filter((part) => part.length > 0).join("\n");
+	// F-17: redact secret shapes before any excerpt/error/comment/artefact
+	// publication, whatever runner produced the text.
+	return redactSecrets([result.stdout, result.stderr].filter((part) => part.length > 0).join("\n"));
 }
 
 function syntheticError(line: string, command: readonly string[]): TrexError {
@@ -222,6 +227,13 @@ const HARNESS_DIRS = new Set([
 	"test_utils",
 	"helpers",
 	"harness",
+	"e2e",
+	"cypress",
+	"playwright",
+	"__setup__",
+	"setup",
+	"spec",
+	"specs",
 ]);
 const HARNESS_BASENAMES = new Set([
 	"package.json",
@@ -259,19 +271,35 @@ const HARNESS_WORDS = new Set([
 	"testsupport",
 	"testhelper",
 	"testhelpers",
+	"e2e",
+	"cypress",
+	"playwright",
+	"setupfiles",
+	"supporting",
+	"helperimpl",
 ]);
 function isTestHarnessFile(path: string): boolean {
-	const normalized = path.replace(/\\/g, "/").toLowerCase();
+	// F-22: split camelCase before lowercasing (setupFiles -> setup/files),
+	// strip surrounding underscores per segment (__setup__), and match
+	// harness-word prefixes (supporting->support, helperimpl->helper).
+	const camelSplit = path
+		.replace(/\\/g, "/")
+		.replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+		.replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+		.toLowerCase();
+	const normalized = camelSplit;
 	const segments = normalized.split("/").filter((segment) => segment.length > 0);
 	const base = segments[segments.length - 1] ?? normalized;
-	if (segments.some((segment) => HARNESS_DIRS.has(segment))) return true;
-	if (HARNESS_BASENAMES.has(base)) return true;
+	if (segments.some((segment) => HARNESS_DIRS.has(segment) || HARNESS_DIRS.has(segment.replace(/^_+|_+$/g, "")))) return true;
+	if (HARNESS_BASENAMES.has(base) || HARNESS_BASENAMES.has(path.split(/[\\/]/).pop()?.toLowerCase() ?? "")) return true;
 	if (/^(jest|vitest|playwright|cypress)(\.config)?\./.test(base)) return true;
 	if (/^tsconfig\..+\.json$/.test(base)) return true;
 	if (/^(babel|webpack|vite|rollup)(\.config)?\./.test(base)) return true;
 	if (/\.(test|spec)\.[^/]+$/.test(base) || base.endsWith(".snap")) return true;
 	const words = normalized.split(/[^a-z0-9]+/).filter((word) => word.length > 0);
 	if (words.some((word) => HARNESS_WORDS.has(word))) return true;
+	const prefixWords = ["setup", "helper", "support", "harness", "fixture", "mock"];
+	if (words.some((word) => prefixWords.some((p) => word.startsWith(p)) && !["settings", "setupjson"].includes(word))) return true;
 	return words.some(
 		(word) =>
 			word === "testutils" ||
@@ -281,14 +309,29 @@ function isTestHarnessFile(path: string): boolean {
 			word === "setuptests",
 	);
 }
-/** Streamed content hash (never size+mtime only, so same-size edits with restored mtime are caught). */
-function hashFileContent(path: string): string {
+/** Max bytes content-hashed per file / per snapshot walk (F-19 budgets). */
+const SNAPSHOT_MAX_FILE_BYTES = 16 * 1024 * 1024;
+const SNAPSHOT_MAX_HASH_BYTES = 128 * 1024 * 1024;
+const SNAPSHOT_MAX_ENTRIES = 50_000;
+const SNAPSHOT_DEADLINE_MS = 10_000;
+
+/** Streamed content hash capped at maxBytes (F-19/F-20). O_NOFOLLOW+fstat
+ * refuse FIFOs/symlink swaps without blocking; a file growing past the
+ * cap during the read falls back to a meta fingerprint (size/mtime/ino),
+ * which still differs from the pre-run content hash so it is flagged. */
+function hashFileContent(path: string, maxBytes: number = SNAPSHOT_MAX_FILE_BYTES): string {
 	const hash = createHash("sha256");
-	const fd = openSync(path, "r");
+	const fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
 	try {
+		const st = fstatSync(fd);
+		if (!st.isFile()) return `other:${st.mode}:${st.ino}:${st.size}:${st.mtimeMs}`;
+		if (st.size > maxBytes) return `meta:${st.size}:${st.mtimeMs}:${st.ino}:${st.mode}`;
 		const buf = Buffer.alloc(65_536);
+		let total = 0;
 		let read = readSync(fd, buf, 0, buf.length, null);
 		while (read > 0) {
+			total += read;
+			if (total > maxBytes) return `meta:${st.size}:${st.mtimeMs}:${st.ino}:${st.mode}`;
 			hash.update(buf.subarray(0, read));
 			read = readSync(fd, buf, 0, buf.length, null);
 		}
@@ -304,7 +347,23 @@ function hashFileContent(path: string): string {
  * a run that reaches any of them is reported by changedSince().
  */
 function snapshotTree(root: string): Map<string, string> {
+	// F-19 bounded walk (entry/byte/time budgets; beyond them files get
+	// meta fingerprints - still change-detecting - instead of unbounded
+	// content hashing) and F-20: non-regular entries (FIFO/socket/device)
+	// are fingerprinted via lstat, never skipped or opened.
 	const out = new Map<string, string>();
+	const started = Date.now();
+	let entriesSeen = 0;
+	let hashedBytes = 0;
+	const metaOf = (path: string): string => {
+		try {
+			const s = lstatSync(join(root, path));
+			if (s.isFile()) return `meta:${s.size}:${s.mtimeMs}:${s.ino}:${s.mode}`;
+			return `other:${s.mode}:${s.ino}:${s.size}:${s.mtimeMs}`;
+		} catch {
+			return "unreadable";
+		}
+	};
 	const walk = (rel: string): void => {
 		let entries: Dirent[];
 		try {
@@ -314,8 +373,11 @@ function snapshotTree(root: string): Map<string, string> {
 		}
 		for (const entry of entries) {
 			const path = rel ? `${rel}/${entry.name}` : entry.name;
+			entriesSeen += 1;
+			const over = entriesSeen > SNAPSHOT_MAX_ENTRIES || Date.now() - started > SNAPSHOT_DEADLINE_MS;
 			if (entry.isDirectory()) {
-				walk(path);
+				if (over) out.set(path, metaOf(path));
+				else walk(path);
 			} else if (entry.isSymbolicLink()) {
 				try {
 					out.set(path, `link:${readlinkSync(join(root, path))}`);
@@ -323,16 +385,20 @@ function snapshotTree(root: string): Map<string, string> {
 					out.set(path, "link:unreadable");
 				}
 			} else if (entry.isFile()) {
+				if (over) { out.set(path, metaOf(path)); continue; }
 				try {
-					out.set(path, hashFileContent(join(root, path)));
-				} catch {
-					try {
-						const stat = lstatSync(join(root, path));
-						out.set(path, `unreadable:${stat.size}:${stat.mtimeMs}:${stat.mode}`);
-					} catch {
-						out.set(path, "unreadable");
+					const stat = lstatSync(join(root, path));
+					if (!stat.isFile() || stat.size > SNAPSHOT_MAX_FILE_BYTES || hashedBytes + stat.size > SNAPSHOT_MAX_HASH_BYTES) {
+						out.set(path, `meta:${stat.size}:${stat.mtimeMs}:${stat.ino}:${stat.mode}`);
+					} else {
+						hashedBytes += stat.size;
+						out.set(path, hashFileContent(join(root, path)));
 					}
+				} catch {
+					out.set(path, metaOf(path));
 				}
+			} else {
+				out.set(path, metaOf(path));
 			}
 		}
 	};
@@ -349,8 +415,11 @@ function changedSince(before: Map<string, string>, after: Map<string, string>): 
 	return changed.sort();
 }
 
-/** Writes a sandboxed run may legitimately make: its required artifacts. */
+/** Writes a sandboxed run may legitimately make: its required artifacts.
+ * F-23: a required artifact that is itself a harness/test file is NEVER
+ * an allowed write - sandbox writes to it quarantine like any tamper. */
 function isAllowedRunWrite(path: string, requiredArtifacts: readonly string[]): boolean {
+	if (isTestHarnessFile(path)) return false;
 	return requiredArtifacts.some((artifact) => {
 		const base = artifact.replace(/\/$/, "");
 		return path === base || path.startsWith(`${base}/`);
@@ -365,29 +434,20 @@ function classify(
 	const output = outputOf(result);
 	const excerpt = output.slice(0, OUTPUT_EXCERPT_CHARS);
 	const cap = input.config.sandbox.maxOutputBytes;
+	// F-21: byte lengths, not JS string lengths.
 	const truncated =
-		result.outputExceeded === true || result.stdout.length > cap || result.stderr.length > cap;
-	if (result.spawnFailed) {
-		// Host spawn-level failure (binary absent, OS refusal) is an
-		// env gap. Resource/self kills (exitCode null + signal/budget
-		// flags) are NOT: they fall through and are scored below.
-		return { kind: "env-gap", result, excerpt };
-	}
+		result.outputExceeded === true ||
+		Buffer.byteLength(result.stdout, "utf8") > cap ||
+		Buffer.byteLength(result.stderr, "utf8") > cap;
 	const budgetKilled =
 		result.timedOut || result.memoryExceeded || result.outputExceeded === true || truncated;
-	if (result.exitCode === 127 && !budgetKilled && !result.signal) {
-		// Only bwrap's OWN exec failure (its stderr names itself and the
-		// configured binary, e.g. "bwrap: execvp bun: No such file or
-		// directory") is an ENV_GAP. PR code exiting 127 itself — with
-		// no such line — is a scored failure, never suppressed.
-		const binary = check.command[0] ?? "";
-		const bwrapExecFailure = output.split(/\r?\n/).some((line) => {
-			const t = line.trim();
-			if (!/^bwrap:/i.test(t)) return false;
-			if (binary !== "" && !t.includes(binary)) return false;
-			return /\bexec/i.test(t) || /no such file or directory/i.test(t);
-		});
-		if (bwrapExecFailure) return { kind: "env-gap", result, excerpt };
+	// F-18: ENV_GAP only from trusted runner metadata (spawnFailed /
+	// host-preflight execFailed), and never when a budget/signal kill
+	// explains the failure. PR-controlled stdout/stderr text (e.g. a
+	// forged "bwrap: execvp ..." line + exit 127) is scored, not trusted:
+	// no output-text check here can mint an unscored ENV_GAP.
+	if ((result.spawnFailed || result.execFailed) && !budgetKilled && !result.signal) {
+		return { kind: "env-gap", result, excerpt };
 	}
 	const checker =
 		input.artifactChecker ??
@@ -690,6 +750,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			transition("UNRESOLVED", "no fixer seam injected; session input is the deliverable");
 			return finish("UNRESOLVED", current.errors);
 		}
+		// F-23 explicit re-baseline: the fixer diff audit below is
+		// measured from a fresh snapshot taken here, after the prior
+		// run's allowed (non-harness) writes were audited - never
+		// silently from a sandbox-written afterRecheck snapshot.
+		preFixerSnapshot = snapshotTree(input.cwd);
 		roundsConsumed += 1;
 		let fixerResult: FixerResult;
 		try {
@@ -843,6 +908,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			return finish("UNRESOLVED", recheck.errors);
 		}
 		current = recheck;
-		preFixerSnapshot = afterRecheckSnapshot;
+		// F-23: no silent re-baseline here; next round re-baselines
+		// explicitly immediately before the fixer runs (above).
 	}
 }

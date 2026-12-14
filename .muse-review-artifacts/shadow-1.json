@@ -1,16 +1,16 @@
 {
-  "briefHash": "4fdab9cd3136d852c33d7ec6f1db8eea4531ef7cd647ff9fdcafeeba51b3223c",
+  "briefHash": "879a873b5c6bd5f1d6f37e19c0e81999abb8397827fbdc09a3022df899d5d61b",
   "verdict": {
-    "briefHash": "4fdab9cd3136d852c33d7ec6f1db8eea4531ef7cd647ff9fdcafeeba51b3223c",
+    "briefHash": "879a873b5c6bd5f1d6f37e19c0e81999abb8397827fbdc09a3022df899d5d61b",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "70716b760142363de2c0938c4e6cdce7b450a758",
+    "headSha": "433000bdbcc93fd6533c3fc0f1b623d05be3d524",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 7,
+      "openMajors": 9,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "70716b760142363de2c0938c4e6cdce7b450a758",
+        "headSha": "433000bdbcc93fd6533c3fc0f1b623d05be3d524",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "loop.ts classify(): any non-signal, non-budget exitCode===127 returns ENV_GAP before error extraction or artifact checks, so a PR-controlled runtime check that exits 127 (even while printing error lin",
-        "body": "loop.ts classify(): any non-signal, non-budget exitCode===127 returns ENV_GAP before error extraction or artifact checks, so a PR-controlled runtime check that exits 127 (even while printing error lines) is left unscored as an environment gap in gate mode.",
+        "title": "loop.ts classify(): exitCode 127 is ENV_GAP whenever any output line matches /^bwrap:/, contains the configured binary name, and mentions exec or No such file or directory; PR-controlled test code can",
+        "body": "loop.ts classify(): exitCode 127 is ENV_GAP whenever any output line matches /^bwrap:/, contains the configured binary name, and mentions exec or No such file or directory; PR-controlled test code can print exactly that line and exit 127, so a failing check is presented as an unscored environment gap in gate mode (initial ENV_GAP finish returns findings=[] and gateContribution 0).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "70716b760142363de2c0938c4e6cdce7b450a758",
+        "headSha": "433000bdbcc93fd6533c3fc0f1b623d05be3d524",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "loop.ts snapshotTree(): entries named .trex-sandbox-* are skipped at every level, while .git/node_modules and files over 8MiB are fingerprinted only by size+mtime (mode-only changes and empty director",
-        "body": "loop.ts snapshotTree(): entries named .trex-sandbox-* are skipped at every level, while .git/node_modules and files over 8MiB are fingerprinted only by size+mtime (mode-only changes and empty directories are not recorded); sandbox or fixer writes in those blind spots, or same-size writes with restored mtime, evade the initial/recheck tamper quarantine and the fixer filesystem test-edit audit and can be loaded by the recheck to produce a false RESOLVED.",
+        "title": "sandbox.ts buildTrexSandboxArgs() binds the whole host cwd read-write at /work including .git, with no exclusion or read-only overlay for .git or credential-bearing files present in the runner cwd (e.",
+        "body": "sandbox.ts buildTrexSandboxArgs() binds the whole host cwd read-write at /work including .git, with no exclusion or read-only overlay for .git or credential-bearing files present in the runner cwd (e.g. an authenticated remote URL/extraheader in .git/config or an untracked .env); PR code can read them and print secrets to stdout/stderr, which loop.ts copies into rounds outputExcerpt, traces and artefact.comment and ci-suites.ts persists as trex-loop-<round>.json.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "70716b760142363de2c0938c4e6cdce7b450a758",
+        "headSha": "433000bdbcc93fd6533c3fc0f1b623d05be3d524",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "loop.ts recheck-tamper path: recheck.errors are added to errorsById but finish('UNRESOLVED', [...current.errors, tamper]) excludes them from findings, gateContribution and the comment traces, so artef",
-        "body": "loop.ts recheck-tamper path: recheck.errors are added to errorsById but finish('UNRESOLVED', [...current.errors, tamper]) excludes them from findings, gateContribution and the comment traces, so artefact.errors contains errors that artefact.findings and artefact.comment omit and gate-mode scoring undercounts the final recheck.",
+        "title": "loop.ts tamper audits only detect sandbox writes via snapshot diffs and finish UNRESOLVED; they never restore or clean the tree, so writes to .git/config or hooks, or deletions, made by PR code in the",
+        "body": "loop.ts tamper audits only detect sandbox writes via snapshot diffs and finish UNRESOLVED; they never restore or clean the tree, so writes to .git/config or hooks, or deletions, made by PR code in the writable /work bind persist in the host checkout after the loop returns, available to later host git/CI steps in the same job.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "70716b760142363de2c0938c4e6cdce7b450a758",
+        "headSha": "433000bdbcc93fd6533c3fc0f1b623d05be3d524",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "loop.ts isTestHarnessFile(): both the fixer changedFiles check and the filesystem diff audit refuse only paths matching the HARNESS_* sets/regexes; loaded helpers such as src/testsupport.ts, src/harne",
-        "body": "loop.ts isTestHarnessFile(): both the fixer changedFiles check and the filesystem diff audit refuse only paths matching the HARNESS_* sets/regexes; loaded helpers such as src/testsupport.ts, src/harness.ts, src/support.ts, src/setupFiles.ts and e2e/run.ts do not match, so a fixer edit to those harness files is trusted via patched+clean recheck with no other diff inspection.",
+        "title": "loop.ts snapshotTree(): normal files are fingerprinted by content hash only and directories are not recorded at all, so mode-only changes (chmod +x), mtime-only touches, empty-directory creation/remov",
+        "body": "loop.ts snapshotTree(): normal files are fingerprinted by content hash only and directories are not recorded at all, so mode-only changes (chmod +x), mtime-only touches, empty-directory creation/removal and special-file changes by a run or fixer edit are invisible to changedSince(); sandbox code chmodding a script executable or touching an mtime-freshness cache during the initial run can persist into the recheck and turn a failure into a false RESOLVED without quarantine.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "70716b760142363de2c0938c4e6cdce7b450a758",
+        "headSha": "433000bdbcc93fd6533c3fc0f1b623d05be3d524",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "sandbox.ts buildTrexSandboxArgs() binds the entire host cwd readable and writable at /work with no exclusion for .git or credential-bearing files present in the runner cwd, while loop.ts/comment.ts ca",
-        "body": "sandbox.ts buildTrexSandboxArgs() binds the entire host cwd readable and writable at /work with no exclusion for .git or credential-bearing files present in the runner cwd, while loop.ts/comment.ts capture sandbox stdout/stderr literally into traces and artefact.comment and ci-suites.ts persists the artefact JSON; PR code can therefore read cwd files such as .git/config and print their contents into the publication path.",
+        "title": "loop.ts isTestHarnessFile(): the denylist still misses canonical harness files whose names collapse to unmatched words, e.g. src/setupFiles.ts (word setupfiles) and src/testUtility.ts (word testutilit",
+        "body": "loop.ts isTestHarnessFile(): the denylist still misses canonical harness files whose names collapse to unmatched words, e.g. src/setupFiles.ts (word setupfiles) and src/testUtility.ts (word testutility); a fixer edit to such a loaded setup/helper file passes both the changedFiles check and the filesystem diff audit and is trusted on patched+clean recheck.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "70716b760142363de2c0938c4e6cdce7b450a758",
+        "headSha": "433000bdbcc93fd6533c3fc0f1b623d05be3d524",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "sandbox.ts onData() and loop.ts classify() treat a stream reaching exactly maxOutputBytes as exceeded/truncated and kill/score it even when no byte exceeds the cap, and measure the cap in decoded stri",
-        "body": "sandbox.ts onData() and loop.ts classify() treat a stream reaching exactly maxOutputBytes as exceeded/truncated and kill/score it even when no byte exceeds the cap, and measure the cap in decoded string characters rather than bytes.",
+        "title": "loop.ts snapshotTree()/hashFileContent(): every run hashes the entire cwd (including .git, node_modules and arbitrarily large or sparse files) synchronously and repeatedly (before/after initial, after",
+        "body": "loop.ts snapshotTree()/hashFileContent(): every run hashes the entire cwd (including .git, node_modules and arbitrarily large or sparse files) synchronously and repeatedly (before/after initial, after fixer, after recheck), with no file-count, size or time bound and outside the sandbox timeout/memory budgets; a checkout containing a very large file makes runTrexLoop block in host-side hashing far beyond the bounded child run, defeating the fail-open wiring in ci-suites.ts.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,12 +127,12 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "70716b760142363de2c0938c4e6cdce7b450a758",
+        "headSha": "433000bdbcc93fd6533c3fc0f1b623d05be3d524",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "The diff commits .muse-review-artifacts/shadow-2.json through shadow-6.json (about 2300 lines) containing panel verdicts for superseded head SHAs 29480967, abb4cdd8, 3cfbf338, 065e664f and 6bfe1b24 ra",
-        "body": "The diff commits .muse-review-artifacts/shadow-2.json through shadow-6.json (about 2300 lines) containing panel verdicts for superseded head SHAs 29480967, abb4cdd8, 3cfbf338, 065e664f and 6bfe1b24 rather than the reviewed head 70716b76, shipping stale generated review state in the repository.",
+        "title": "loop.ts recheck-tamper path: findings include current errors, recheck errors and the tamper synthetic error, but finish() only rewrites the outcome word in the pre-fixer COMMENT body and never rebuild",
+        "body": "loop.ts recheck-tamper path: findings include current errors, recheck errors and the tamper synthetic error, but finish() only rewrites the outcome word in the pre-fixer COMMENT body and never rebuilds traces for the recheck errors or tamper, so artefact.comment omits errors that artefact.errors/findings contain, unlike the RECURRED and budget-exhausted paths which rebuild traces; the initial-tamper path likewise returns UNRESOLVED with comment undefined.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -144,16 +144,12 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "70716b760142363de2c0938c4e6cdce7b450a758",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/loop/loop.ts"
-        },
-        "title": "PR-controlled code can forge the missing-interpreter outcome: classify() returns env-gap for any exitCode 127 with no budget flags or signal, before extracting errors, and the initial ENV_GAP finish s",
-        "body": "PR-controlled code can forge the missing-interpreter outcome: classify() returns env-gap for any exitCode 127 with no budget flags or signal, before extracting errors, and the initial ENV_GAP finish scores no findings even in gate mode.\n\nChain: 1. PR test code executed inside bubblewrap calls process.exit(127) (or otherwise makes the configured check exit 127) without printing error/fail lines and without triggering timeout/memory/output/signal flags. 2. sandbox.ts faithfully returns exitCode=127 with timedOut/memoryExceeded/outputExceeded=false and no signal, indistinguishable from bwrap failing to exec a missing inner interpreter. 3. loop.ts classify() checks `exitCode===127 && !budgetKilled && !result.signal` before extractErrors()/synthetic errors and returns kind env-gap. 4. The initial-run path finishes ENV_GAP with findings=[]; trexGateContribution counts only scored findings, so gateContribution=0 even when mode=gate. 5. A genuinely failing/crashing runtime check is therefore presented as a missing-dependency environment gap and passes unscored.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: the exit-127 branch precedes error extraction and the synthetic-error fallthrough in classify(), while the sandbox result carries no field distinguishing bwrap exec failure from a PR-controlled process exit code.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "433000bdbcc93fd6533c3fc0f1b623d05be3d524",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "sandbox.ts onData() enforces config.maxOutputBytes on decoded string length (chunk.toString utf8, then text.length/slice) rather than bytes, despite config.ts documenting a hard per-stream byte cap, a",
+        "body": "sandbox.ts onData() enforces config.maxOutputBytes on decoded string length (chunk.toString utf8, then text.length/slice) rather than bytes, despite config.ts documenting a hard per-stream byte cap, and loop.ts classify() repeats the character-length comparison; multibyte output can exceed the documented byte cap before outputExceeded fires and per-chunk decoding can corrupt characters split across chunk boundaries.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -165,16 +161,12 @@
         "id": "F-9",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "70716b760142363de2c0938c4e6cdce7b450a758",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/loop/loop.ts"
-        },
-        "title": "The checkout-tamper audit is blind to same-size, mtime-restored writes under node_modules/.git, to files over 8MiB, and to .trex-sandbox-* paths, so sandbox writes to the shared writable /work bind ca",
-        "body": "The checkout-tamper audit is blind to same-size, mtime-restored writes under node_modules/.git, to files over 8MiB, and to .trex-sandbox-* paths, so sandbox writes to the shared writable /work bind can persist into the recheck and launder a failing check into RESOLVED.\n\nChain: 1. buildTrexSandboxArgs() binds the host cwd writable at /work for both the initial run and the recheck, with no snapshot/reset between rounds; pid-namespace teardown kills processes but not file writes. 2. During the initial run PR code overwrites a node_modules module that the recheck will load (or a >8MiB harness file) with a same-byte-length suppressor, then restores the original atime/mtime with utimes; alternatively it writes under a .trex-sandbox-* entry that snapshotTree skips entirely. 3. snapshotTree() fingerprints SNAPSHOT_META_DIRS (.git, node_modules) and files over 8MiB by `meta:<size>:<mtimeMs>` only and skips .trex-sandbox-* names, so changedSince() reports no unexpected write and no tamper quarantine fires. 4. The loop proceeds through TRACE/FIXER_SESSION and re-runs the same cwd at RECHECK, where the tampered module masks the original error and the run exits clean with no error lines. 5. classify() returns clean and runTrexLoop finishes RESOLVED with findings=[] and gateContribution=0 in gate mode, although the pass was produced by an unaudited sandbox write rather than a fix.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: sandbox.ts binds cwd writable at /work for initial and recheck runs alike, while loop.ts snapshotTree() uses size+mtime fingerprints for .git/node_modules and >8MiB files and continues past .trex-sandbox-* entries.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "433000bdbcc93fd6533c3fc0f1b623d05be3d524",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Diff commits .muse-review-artifacts/shadow-2.json through shadow-6.json as empty files (invalid JSON for .json artifacts) and updates shadow-1.json to a verdict for superseded PR 507 head 70716b760142",
+        "body": "Diff commits .muse-review-artifacts/shadow-2.json through shadow-6.json as empty files (invalid JSON for .json artifacts) and updates shadow-1.json to a verdict for superseded PR 507 head 70716b760142363de2c0938c4e6cdce7b450a758 rather than reviewed head 433000bdbcc93fd6533c3fc0f1b623d05be3d524, shipping stale and empty generated review state.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -186,16 +178,58 @@
         "id": "F-10",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "70716b760142363de2c0938c4e6cdce7b450a758",
+        "headSha": "433000bdbcc93fd6533c3fc0f1b623d05be3d524",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/ship/trex/loop/fixer.ts"
+          "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "Sanitising sandbox text out of the fixer prompt does not sanitise the PR-controlled repository the fixer must read, and the loop audits only test-harness path names before trusting patched plus a clea",
-        "body": "Sanitising sandbox text out of the fixer prompt does not sanitise the PR-controlled repository the fixer must read, and the loop audits only test-harness path names before trusting patched plus a clean recheck, so a repo comment can induce the higher-trust fixer to plant a credential or neuter the check in a non-harness source file that the recheck then prints into the published artefact.\n\nChain: 1. buildFixerSessionInput() now carries only stable IDs, the trusted command and a validated file path, closing direct trace-text injection, but the separate patch-capable fixer must still read PR-controlled source/test files in the shared checkout to fix the error. 2. An attacker comment beside the failing code instructs the fixer to ignore the no-test-edits rule and encode data from the fixer host environment (provider/GitHub tokens present in the fixer session but scrubbed from the sandbox child), or stub the failing helper, into a non-test source file. 3. The fixer, operating with host tool/credential access unlike the bubblewrap child, applies that patch. 4. loop.ts audits only self-reported changedFiles and the FS diff through isTestHarnessFile(); a source/helper file that does not match that path test passes, and patched=true is trusted with no diff-content inspection. 5a. If the harness was neutered via a non-matching helper, the recheck is clean and the loop finishes RESOLVED with findings cleared. 5b. If a credential was planted in a checkout file the recheck loads, sandbox code prints it to stdout/stderr, which loop.ts copies literally into traces/artefact.comment and ci-suites persists as trex-loop-<round>.json for the PR author, despite env scrubbing and --unshare-net.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: fixer.ts describes a ready-to-paste prompt for a separate patch-capable session that must reproduce/fix in the repo, while loop.ts gates RESOLVED solely on patched plus a clean recheck after a path-name-only test-edit audit, and comment.ts/ci-suites.ts publish literal sandbox output.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "The exit-127 ENV_GAP fix trusts output text that PR-controlled code can forge. classify() treats a run as a genuine bwrap exec failure when any output line matches /^bwrap:/, contains the configured b",
+        "body": "The exit-127 ENV_GAP fix trusts output text that PR-controlled code can forge. classify() treats a run as a genuine bwrap exec failure when any output line matches /^bwrap:/, contains the configured binary name, and contains 'exec' or 'no such file or directory'; sandbox stdout/stderr from the child are merged into the same result output with no provenance distinguishing bwrap's own stderr from PR code's stderr.\n\nChain: 1. PR test code run inside bubblewrap prints a forged line such as 'bwrap: execvp bun: No such file or directory' to stderr and exits 127. 2. bwrap propagates exit 127 and the host sandbox result carries that child-written line in result.stderr/output. 3. loop.ts classify() sees exitCode===127 with no signal/budget flags and finds the forged bwrap line, returning kind env-gap before extractErrors() or any synthetic error. 4. The initial-run path finishes ENV_GAP with findings=[]; trexGateContribution counts only scored findings, so gateContribution=0 even in gate mode. 5. A genuinely failing or crashing runtime check is presented as a missing-interpreter environment gap and passes unscored.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: sandbox.ts mergeably returns child stdout/stderr in SandboxedRunResult with no field separating bwrap-originated stderr from child output, while loop.ts uses a separate host-set spawnFailed field for host spawn failures but the 127 path relies only on matching free-text output lines.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-11",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "433000bdbcc93fd6533c3fc0f1b623d05be3d524",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/loop.ts"
+        },
+        "title": "The checkout-tamper audit only compares content-hash snapshots taken before and after a run, over a plain writable --bind of the cwd at /work with no copy-on-write overlay, write journal, or inotify-s",
+        "body": "The checkout-tamper audit only compares content-hash snapshots taken before and after a run, over a plain writable --bind of the cwd at /work with no copy-on-write overlay, write journal, or inotify-style interception. A run that tampers a loaded module/helper mid-run and restores the original bytes before exiting produces identical before/after hashes and is trusted.\n\nChain: 1. buildTrexSandboxArgs() binds the host cwd writable at /work for both initial and recheck runs, so PR code can modify any checkout file during the run. 2. PR test code reads the target module/helper into memory, overwrites it with a suppressor/stub, then loads it later in the same run via dynamic import or a lazily loaded dependency, masking the original error. 3. Before exiting cleanly it restores the original bytes (or deletes a file it added). 4. snapshotTree() content hashes before and after are identical, changedSince() reports no writes, and no quarantine fires despite the classification having been produced under the tampered tree. 5. classify() returns clean, so the loop finishes NO_ERRORS on the initial run or RESOLVED after a fixer round, with findings=[] and gateContribution=0 in gate mode, although the pass was manufactured by a transient unaudited write.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: sandbox.ts uses a plain '--bind cwd /work' with no read-only overlay or filesystem write accounting, and loop.ts snapshotTree()/changedSince() are purely before/after comparisons, so net-zero writes during the run are structurally invisible to the audit.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-12",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "433000bdbcc93fd6533c3fc0f1b623d05be3d524",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/sandbox.ts"
+        },
+        "title": "The sandbox binds the entire host cwd readable/writable at /work with no exclusion for .git or other credential-bearing files, while the loop copies literal sandbox output into traces, artefact.rounds",
+        "body": "The sandbox binds the entire host cwd readable/writable at /work with no exclusion for .git or other credential-bearing files, while the loop copies literal sandbox output into traces, artefact.rounds outputExcerpts and artefact.comment, and ci-suites.ts persists the full artefact as trex-loop-<round>.json. Env scrubbing and --unshare-net do not stop host-side republication of file contents the child prints.\n\nChain: 1. buildTrexSandboxArgs() binds opts.cwd wholesale at /work, including .git/config where a checkout credential (e.g. an http extraheader token) may be present in the runner cwd. 2. PR test code inside bubblewrap reads /work/.git/config (reading does not modify the tree, so snapshotTree detects nothing) and prints its contents as an 'error:' line or as the first output. 3. loop.ts records the output excerpt verbatim in rounds and buildTracesFor traces; comment.ts escapeFence only neutralises code fences, not secrets. 4. ci-suites.ts writeArtifact persists the artefact JSON containing those excerpts, and the host comment seam can post artefact.comment to the PR. 5. The PR author, who has no access to the runner, retrieves the credential from the published artefact/comment despite env scrubbing and network isolation.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: comment.ts renders stderrExcerpt literally into the comment body and loop.ts stores outputOf(result) excerpts in every TrexRoundRecord, while ci-suites.ts writes the complete TrexLoopArtefact to trex-loop-<round>.json, giving printed file contents a host-to-attacker publication path.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -208,7 +242,7 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 19 files"
+        "detail": "2 parts across 20 files"
       },
       {
         "stage": "ember",
@@ -233,7 +267,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (20 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -342,14 +376,14 @@
         }
       ]
     },
-    "synthesisAt": 1797251571532,
-    "signature": "7dade919f6c085259de964be6685821bcd4691f9de962a9a925876d6f97dfa3c"
+    "synthesisAt": 1797252460006,
+    "signature": "929e0c16ea6ea44b8ab9d248c67c89f5981abc09479099942b396111cac45592"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
+    "openMajors": 9,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -363,8 +397,8 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 4,
+    "openMajors": 7,
+    "openMinors": 6,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -384,7 +418,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (19 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (15 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -395,28 +429,33 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/trex/loop/fixer.ts|security|Sanitising sandbox text out of the fixer prompt does not sanitise the PR-controlled repository the fixer must read, and ",
-      "src/ship/trex/loop/loop.ts|security|PR-controlled code can forge the missing-interpreter outcome: classify() returns env-gap for any exitCode 127 with no bu",
-      "src/ship/trex/loop/loop.ts|security|The checkout-tamper audit is blind to same-size, mtime-restored writes under node_modules/.git, to files over 8MiB, and ",
-      "|correctness|The diff commits .muse-review-artifacts/shadow-2.json through shadow-6.json (about 2300 lines) containing panel verdicts",
-      "|correctness|loop.ts classify(): any non-signal, non-budget exitCode===127 returns ENV_GAP before error extraction or artifact checks",
-      "|correctness|loop.ts isTestHarnessFile(): both the fixer changedFiles check and the filesystem diff audit refuse only paths matching ",
-      "|correctness|loop.ts recheck-tamper path: recheck.errors are added to errorsById but finish('UNRESOLVED', [...current.errors, tamper]",
-      "|correctness|loop.ts snapshotTree(): entries named .trex-sandbox-* are skipped at every level, while .git/node_modules and files over",
-      "|correctness|sandbox.ts buildTrexSandboxArgs() binds the entire host cwd readable and writable at /work with no exclusion for .git or",
-      "|correctness|sandbox.ts onData() and loop.ts classify() treat a stream reaching exactly maxOutputBytes as exceeded/truncated and kill"
+      "src/ship/trex/loop/loop.ts|security|The checkout-tamper audit only compares content-hash snapshots taken before and after a run, over a plain writable --bin",
+      "src/ship/trex/loop/loop.ts|security|The exit-127 ENV_GAP fix trusts output text that PR-controlled code can forge. classify() treats a run as a genuine bwra",
+      "src/ship/trex/loop/sandbox.ts|security|The sandbox binds the entire host cwd readable/writable at /work with no exclusion for .git or other credential-bearing ",
+      "|correctness|Diff commits .muse-review-artifacts/shadow-2.json through shadow-6.json as empty files (invalid JSON for .json artifacts",
+      "|correctness|loop.ts classify(): exitCode 127 is ENV_GAP whenever any output line matches /^bwrap:/, contains the configured binary n",
+      "|correctness|loop.ts isTestHarnessFile(): the denylist still misses canonical harness files whose names collapse to unmatched words, ",
+      "|correctness|loop.ts recheck-tamper path: findings include current errors, recheck errors and the tamper synthetic error, but finish(",
+      "|correctness|loop.ts snapshotTree()/hashFileContent(): every run hashes the entire cwd (including .git, node_modules and arbitrarily ",
+      "|correctness|loop.ts snapshotTree(): normal files are fingerprinted by content hash only and directories are not recorded at all, so ",
+      "|correctness|loop.ts tamper audits only detect sandbox writes via snapshot diffs and finish UNRESOLVED; they never restore or clean t",
+      "|correctness|sandbox.ts buildTrexSandboxArgs() binds the whole host cwd read-write at /work including .git, with no exclusion or read",
+      "|correctness|sandbox.ts onData() enforces config.maxOutputBytes on decoded string length (chunk.toString utf8, then text.length/slice"
     ],
     "incumbentOnly": [
-      ".muse-review-artifacts/shadow-2.json|pattern-consistency|The diff commits five generated .muse-review-artifacts/shadow-*.json panel verdicts whose embedded headShas are supersed",
-      "src/ship/trex/loop/fixer.ts|security|The fixer prompt now omits sandbox trace text, but the fixer must still read PR-controlled source in the shared checkout",
-      "src/ship/trex/loop/loop.ts|correctness|On the recheck-write quarantine path, recheck.errors are added to errorsById (so artefact.errors contains them) but fini",
-      "src/ship/trex/loop/loop.ts|security|Sandbox budgets bound only the child process group inside bubblewrap; the host-side loop then synchronously walks and co",
-      "src/ship/trex/loop/loop.ts|security|classify() maps any exitCode===127 result with no signal/budget flags to ENV_GAP before error extraction or missing-arti",
-      "src/ship/trex/loop/loop.ts|security|classify() treats any non-budget exitCode 127 as ENV_GAP, but it cannot distinguish bwrap failing to exec a missing inne",
-      "src/ship/trex/loop/loop.ts|security|isTestHarnessFile() is a narrow denylist: basenames are only package.json/bunfig.toml/conftest.py and directory/word mat",
-      "src/ship/trex/loop/loop.ts|security|snapshotTree() fingerprints .git and node_modules (and any file over 8MiB) by size+mtime only and skips .trex-sandbox-* ",
-      "src/ship/trex/loop/loop.ts|security|snapshotTree() fingerprints node_modules/.git and any file over 8MiB by size+mtime only (meta:), and skips .trex-sandbox",
-      "src/ship/trex/loop/sandbox.ts|correctness|Output-cap enforcement triggers at exactly maxOutputBytes: sandbox onData sets outputExceeded and kills the group when a"
+      ".muse-review-artifacts/shadow-2.json|pattern-consistency|.muse-review-artifacts/shadow-2.json through shadow-6.json are committed in this PR (stale/generated panel state for sup",
+      "src/ship/trex/loop/comment.ts|security|comment.ts renderTrace/escapeFence only escapes ``` and </trex_fix>; stderrExcerpt/codeblock/line are inserted literally",
+      "src/ship/trex/loop/loop.ts|correctness|loop.ts initial-tamper quarantine: preFixerSnapshot is set to afterInitial even when initialWrites is empty, but if init",
+      "src/ship/trex/loop/loop.ts|correctness|loop.ts snapshotTree() skips non-regular/non-dir/non-symlink entries (FIFOs/sockets/devices) entirely and hashFileConten",
+      "src/ship/trex/loop/loop.ts|runtime|loop.ts snapshotTree() hashes every regular file contents including unbounded node_modules/.git and large files, synchro",
+      "src/ship/trex/loop/loop.ts|security|Sandbox budgets bound only child wall-clock, RSS and captured output; there is no disk quota on the host-backed /tmp/scr",
+      "src/ship/trex/loop/loop.ts|security|Sanitising trace text out of the fixer prompt does not sanitise PR-controlled repo files the patch-capable fixer must re",
+      "src/ship/trex/loop/loop.ts|security|classify() trusts a PR-controlled output line matching /^bwrap:/ that names the configured binary and exec failure as pr",
+      "src/ship/trex/loop/loop.ts|security|loop.ts classify(): spawnFailed returns ENV_GAP unconditionally before budget/signal checks, and in classify the bwrap e",
+      "src/ship/trex/loop/loop.ts|security|loop.ts isTestHarnessFile() remains a denylist: loaded helpers whose path/words contain none of HARNESS_DIRS/HARNESS_WOR",
+      "src/ship/trex/loop/sandbox.ts|correctness|sandbox.ts onData() measures maxOutputBytes in decoded JS string characters (chunk.toString('utf8').length) not bytes, a",
+      "src/ship/trex/loop/sandbox.ts|security|buildTrexSandboxArgs() binds the entire runner cwd writable at /work with no masking of .git or other credential-bearing",
+      "src/ship/trex/loop/sandbox.ts|security|sandbox.ts: buildTrexSandboxArgs binds the entire host cwd read-write at /work (including .git, .env and any credentials"
     ]
   },
   "perLens": [
@@ -429,7 +468,7 @@
     },
     {
       "lens": "ember",
-      "raised": 7,
+      "raised": 9,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -457,7 +496,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-70716b760142",
+    "runId": "ci-swcstudiospace/ultrathink-507-433000bdbcc9",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

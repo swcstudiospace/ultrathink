@@ -569,7 +569,8 @@ describe("trex full loop fixtures", () => {
 			expect(pr127.outcome).toBe("UNRESOLVED");
 			expect(pr127.gateContribution).toBe(1);
 			expect(pr127.labels).not.toContain("environment-gap");
-			// F17: genuine bwrap exec failure of the configured binary is ENV_GAP.
+			// F-18: a forged/stdout bwrap exec line is PR-controlled text,
+			// never trusted ENV_GAP metadata - it is scored (no fixer -> UNRESOLVED).
 			const bwrap127 = await runTrexLoop({
 				config,
 				repo: "acme/widgets",
@@ -577,9 +578,23 @@ describe("trex full loop fixtures", () => {
 				runner: scriptedRunner([
 					runResult({ exitCode: 127, stderr: "bwrap: execvp bun: No such file or directory" }),
 				]).runner,
+				roundBudget: 0,
 				now: clock(),
 			});
-			expect(bwrap127.outcome).toBe("ENV_GAP");
+			expect(bwrap127.outcome).toBe("UNRESOLVED");
+			expect(bwrap127.labels).not.toContain("environment-gap");
+			// F-18: spawnFailed combined with a budget kill is scored, not ENV_GAP.
+			const spawnBudget = await runTrexLoop({
+				config,
+				repo: "acme/widgets",
+				cwd: dir,
+				runner: scriptedRunner([
+					runResult({ exitCode: null, spawnFailed: true, timedOut: true }),
+				]).runner,
+				roundBudget: 0,
+				now: clock(),
+			});
+			expect(spawnBudget.outcome).toBe("UNRESOLVED");
 			// F21: exactly the per-stream cap completes cleanly.
 			const exactCap = await runTrexLoop({
 				config,
@@ -598,6 +613,11 @@ describe("trex full loop fixtures", () => {
 				"tsconfig.base.json",
 				"src/mocks/fake.ts",
 				"src/test-support/helpers.ts",
+				"src/setupFiles.ts",
+				"src/__setup__/x.ts",
+				"e2e/run.ts",
+				"src/helperimpl.ts",
+				"src/supporting.ts",
 			]) {
 				const s = scriptedRunner([errorRun(), cleanRun()]);
 				const art = await runTrexLoop({

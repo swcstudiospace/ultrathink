@@ -32,10 +32,11 @@
  *    grandchildren do not survive the runner.
  */
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { accessSync, constants as fsConstants, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
+import { redactSecrets } from "../../../redact.ts";
 
 /**
  * Bubblewrap reports a signal-killed namespace init as exit code
@@ -66,6 +67,8 @@ export interface SandboxedRunResult {
 	outputExceeded?: boolean;
 	/** True when spawn itself failed (e.g. ENOENT); an environment gap. */
 	spawnFailed?: boolean;
+	/** Trusted host-only flag: preflight found the configured binary absent on the host binds. Never set from PR-controlled output. */
+	execFailed?: boolean;
 	/** True when RSS polling was available (Linux /proc) for this run. */
 	memoryEnforced: boolean;
 	envNames: readonly string[];
@@ -157,7 +160,7 @@ const TREX_SANDBOX_TMP = "/tmp/scratch";
  * sandbox persists on the host after the run. */
 export function buildTrexSandboxArgs(
 	command: readonly string[],
-	opts: { cwd: string; env: Record<string, string>; bunDir?: string; tmpDirPath?: string },
+	opts: { cwd: string; env: Record<string, string>; bunDir?: string; tmpDirPath?: string; shadowPaths?: readonly string[] },
 ): string[] {
 	const bunDir = opts.bunDir ?? dirname(process.execPath);
 	const tmpDirPath = opts.tmpDirPath ?? "/tmp/trex-scratch";
@@ -211,15 +214,59 @@ export function buildTrexSandboxArgs(
 		"--bind",
 		opts.cwd,
 		"/work",
+		// Shadow host secrets/.git inside the writable /work bind (F-17):
+		// tmpfs mounts over them so PR code cannot read-and-print them.
+		"--tmpfs",
+		"/work/.git",
+		"--tmpfs",
+		"/work/.env",
+		"--tmpfs",
+		"/work/.ssh",
+		"--tmpfs",
+		"/work/.aws",
 		"--chdir",
 		"/work",
 	];
+	for (const rel of opts.shadowPaths ?? []) {
+		if (!rel || rel.includes("..") || rel.startsWith("/")) continue;
+		args.push("--tmpfs", `/work/${rel}`);
+	}
 	for (const [name, value] of Object.entries(opts.env)) {
 		if (name === "PATH" || name === "HOME") continue;
 		args.push("--setenv", name, name === "TMPDIR" ? TREX_SANDBOX_TMP : value);
 	}
 	args.push("--", ...command);
 	return args;
+}
+
+/** Basenames that must never be readable inside the sandbox even under /work (F-17). */
+function isSensitiveName(name: string): boolean {
+	return (
+		name === ".git" || name === ".env" || name.startsWith(".env.") || name === ".ssh" ||
+		name === ".aws" || name === ".gnupg" || name === ".npmrc" || name === ".netrc" ||
+		name === ".pypirc" || name === "credentials" || name.startsWith("id_rsa") ||
+		name.startsWith("id_ed25519") || name.startsWith("id_ecdsa") || name.startsWith("id_dsa") ||
+		/\.(pem|key|p12|pfx|keystore)$/i.test(name)
+	);
+}
+
+/** Bounded discovery of sensitive paths under cwd to shadow inside /work (F-17). */
+function discoverShadowPaths(cwd: string): string[] {
+	const out: string[] = [];
+	let seen = 0;
+	const walk = (rel: string, depth: number): void => {
+		if (depth > 3 || seen > 4000) return;
+		let entries: ReturnType<typeof readdirSync>;
+		try { entries = readdirSync(rel ? join(cwd, rel) : cwd, { withFileTypes: true }); } catch { return; }
+		for (const entry of entries) {
+			seen += 1;
+			const path = rel ? `${rel}/${entry.name}` : entry.name;
+			if (isSensitiveName(entry.name)) { out.push(path); continue; }
+			if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git") walk(path, depth + 1);
+		}
+	};
+	walk("", 0);
+	return out;
 }
 
 export function createSandboxRunner(
@@ -250,6 +297,19 @@ export function createSandboxRunner(
 		// HOME/PATH are pinned inside bubblewrap (buildTrexSandboxArgs); the
 		// host home is never bound in, so credential files there don't exist.
 		const cap = config.maxOutputBytes;
+		// Trusted host preflight (F-18): binary absence on the host binds
+		// is the ONLY exec-failure env-gap signal; PR stdout/stderr text
+		// claiming a bwrap exec failure is scored, never trusted.
+		{
+			const dirs = [dirname(process.execPath), "/usr/bin", "/bin"];
+			let found = false;
+			for (const d of dirs) {
+				try { accessSync(join(d, binary), fsConstants.X_OK); found = true; break; } catch { /* try next */ }
+			}
+			if (!found) {
+				return { exitCode: 127, stdout: "", stderr: "", timedOut: false, memoryExceeded: false, outputExceeded: false, spawnFailed: true, execFailed: true, memoryEnforced: false, envNames: [], envStripped: 0, durationMs: Date.now() - started };
+			}
+		}
 		// Dedicated empty scratch per run (never the host tmpdir); removed
 		// when the run settles so sandbox writes cannot persist on the host.
 		const scratchDir = mkdtempSync(join(tmpdir(), "trex-scratch-"));
@@ -270,6 +330,7 @@ export function createSandboxRunner(
 						env,
 						bunDir: dirname(process.execPath),
 						tmpDirPath: scratchDir,
+						shadowPaths: discoverShadowPaths(options.cwd),
 					}),
 					{ cwd: options.cwd, env: {}, stdio: ["ignore", "pipe", "pipe"], detached: true },
 				);
@@ -282,6 +343,8 @@ export function createSandboxRunner(
 			}
 			let stdout = "";
 			let stderr = "";
+			let stdoutBytes = 0;
+			let stderrBytes = 0;
 			let timedOut = false;
 			let memoryExceeded = false;
 			let outputExceeded = false;
@@ -341,8 +404,8 @@ export function createSandboxRunner(
 				resolve({
 					exitCode,
 					signal: signal ?? termSignal,
-					stdout,
-					stderr,
+					stdout: redactSecrets(stdout),
+					stderr: redactSecrets(stderr),
 					timedOut,
 					memoryExceeded,
 					outputExceeded,
@@ -378,18 +441,18 @@ export function createSandboxRunner(
 				}
 			}, 250);
 			const onData = (isStdout: boolean, chunk: Buffer): void => {
-				const current = isStdout ? stdout : stderr;
-				const text = chunk.toString("utf8");
-				// Per-stream cap (config maxOutputBytes): only output
-				// BEYOND the cap is discarded and kills the group; a run
-				// producing exactly the cap completes cleanly. Combined
-				// stdout+stderr is not capped.
-				const exceedsCap = current.length + text.length > cap;
-				if (current.length < cap) {
-					const kept = current + text.slice(0, cap - current.length);
-					if (isStdout) stdout = kept;
-					else stderr = kept;
+				// F-21: cap accounting is in BYTES (chunk.byteLength), not
+				// decoded-string characters (multibyte UTF-8 is up to
+				// 4 bytes/char); slicing is by byte subarray.
+				const curBytes = isStdout ? stdoutBytes : stderrBytes;
+				const exceedsCap = curBytes + chunk.byteLength > cap;
+				if (curBytes < cap) {
+					const kept = chunk.subarray(0, cap - curBytes).toString("utf8");
+					if (isStdout) stdout += kept;
+					else stderr += kept;
 				}
+				if (isStdout) stdoutBytes += chunk.byteLength;
+				else stderrBytes += chunk.byteLength;
 				if (exceedsCap) {
 					outputExceeded = true;
 					killGroup();

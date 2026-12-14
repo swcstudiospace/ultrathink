@@ -222,6 +222,16 @@ export interface CiSuitesSession {
 	close: () => Promise<void>;
 }
 
+/** F-17: deep-redact every string before an artefact is written/published. */
+function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
+	if (typeof value === "string") return redactSecrets(value, ...secrets);
+	if (Array.isArray(value)) return value.map((v) => redactArtefact(v, secrets));
+	if (typeof value === "object" && value !== null) {
+		return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactArtefact(v, secrets)]));
+	}
+	return value;
+}
+
 /** One line of a failure message, at most 200 chars, secrets masked. */
 function shortDetail(error: unknown, secrets: readonly string[]): string {
 	const message = error instanceof Error ? error.message : String(error);
@@ -858,7 +868,7 @@ export async function createCiSuitesSession(
 			try {
 				const loopArtefact = await seams.trexLoop({ round: input.round });
 				if (loopArtefact) {
-					writeArtifact(`trex-loop-${input.round}.json`, loopArtefact);
+					writeArtifact(`trex-loop-${input.round}.json`, redactArtefact(loopArtefact, secrets));
 					trex = { ...trexBeforeLoop, loopOutcome: loopArtefact.outcome };
 				}
 			} catch (error) {

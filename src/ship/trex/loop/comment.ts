@@ -37,8 +37,26 @@ export interface TrexTrace {
 /** Supplies the offending codeblock for an error's file; injected so the loop stays IO-free. */
 export type CodeblockProvider = (error: TrexError) => string | Promise<string>;
 
+/** F-24: sanitize PR-controlled trace text before publication: strip
+ * ANSI/control chars, HTML comments/tags, markdown links/mentions/headings,
+ * and break any fence run so content cannot escape the code block. */
+export function sanitizeTraceText(value: string): string {
+	let out = value
+		.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
+		.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+		.replace(/\r\n/g, "\n")
+		.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "")
+		.replace(/<!--[\s\S]*?-->/g, "")
+		.replace(/<(\/?[A-Za-z][^>\n]*)>/g, "&lt;$1&gt;")
+		.replace(/\[([^\]]*)\]\(([^)]*)\)/g, "$1 ($2)")
+		.replace(/@([A-Za-z][A-Za-z0-9_-]*)/g, "@\u200b$1")
+		.replace(/^([ \t]{0,3})#{1,6}[ \t]/gm, "$1#\u200b ")
+		.replace(/`{3,}/g, (run) => "`".repeat(Math.max(2, run.length - 1)) + "'");
+	return out.replace(/<\s*\/\s*trex_fix\s*>/gi, "<\\/trex_fix>");
+}
+
 function escapeFence(value: string): string {
-	return value.replace(/```/g, "``'").replace(/<\s*\/\s*trex_fix\s*>/gi, "<\\/trex_fix>");
+	return sanitizeTraceText(value);
 }
 
 export function escapeInlineCode(value: string): string {

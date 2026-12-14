@@ -27,6 +27,8 @@ describe("trex sandbox bubblewrap containment", () => {
 		expect(args).toContain("--clearenv");
 		expect(args.slice(args.indexOf("--") + 1)).toEqual(["bun", "test"]);
 		expect(args.join(" ")).not.toContain("/home/");
+		expect(args).toContain("/work/.git");
+		expect(args).toContain("/work/.env");
 		expect(args).toContain("/tmp/scratch");
 		expect(args.join(" ")).not.toContain("--bind /tmp /tmp");
 		const dedicated = buildTrexSandboxArgs(["bun", "test"], {
