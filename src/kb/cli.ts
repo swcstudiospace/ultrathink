@@ -45,6 +45,8 @@ import { createEmbedClient, resolveEmbedConfig, type EmbedClient } from "./embed
 import {
 	applyGeneration,
 	bootstrapGenerations,
+	GenerationError,
+	GenerationLockError,
 	readGenerationPointer,
 	type GenerationManifest,
 } from "./generations.ts";
@@ -747,6 +749,16 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		deps.stdout(formatManifestLine(manifest));
 		return 0;
 	} catch (error) {
+		if (error instanceof GenerationLockError) {
+			stderr(
+				`ultrathink-kb: gen ${action} refused: lock ${error.lockPath} held by pid ${error.holderPid ?? "unknown"}\n`,
+			);
+			return 1;
+		}
+		if (error instanceof GenerationError) {
+			stderr(`ultrathink-kb: gen ${action}: ${error.message}\n`);
+			return 1;
+		}
 		stderr(`ultrathink-kb: gen ${action} failed: ${errorLine(deps, error)}\n`);
 		return 1;
 	}

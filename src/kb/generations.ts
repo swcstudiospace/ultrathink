@@ -149,7 +149,7 @@ export class WrongBaseError extends Error {
 }
 
 /** A live process holds the generations lock. */
-class GenerationLockError extends Error {
+export class GenerationLockError extends Error {
 	readonly lockPath: string;
 	readonly holderPid: number | null;
 	constructor(lockPath: string, holderPid: number | null) {
@@ -163,7 +163,7 @@ class GenerationLockError extends Error {
 }
 
 /** Generic generations failure (missing pointer, unreadable bundle, integrity mismatch). */
-class GenerationError extends Error {
+export class GenerationError extends Error {
 	constructor(message: string) {
 		super(message);
 		this.name = "GenerationError";
