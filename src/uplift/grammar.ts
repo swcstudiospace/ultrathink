@@ -49,9 +49,17 @@ const CORE_TAGS = new Set(GRAMMAR_CORE_CHILDREN.flat());
  * under TRANSITIONS. A same-named tag buried elsewhere is never exempt, and a deep rogue
  * TRANSITION/GUARD still fails via its non-exempt TRANSITIONS/STATE ancestors.
  */
+function nsOf(node: SpecNode): string {
+	return node.namespaceURI ?? "";
+}
+
 function isDepthExempt(node: SpecNode): boolean {
 	const p = node.parent;
 	if (!p) return false;
+	// F-5: exemption requires the same expanded namespace URI as the parent -
+	// a foreign/rebound-prefix GUARD/STATE/TRANSITION under a same-local-name
+	// parent is not the FSM structural leaf, in validator and specMaxDepth alike.
+	if (nsOf(node) !== nsOf(p)) return false;
 	if (node.name === "GUARD" && p.name === "TRANSITION") return true;
 	if ((node.name === "ENTRY_ACTION" || node.name === "EXIT_ACTION") && p.name === "STATE")
 		return true;
@@ -78,7 +86,14 @@ const ITEM_LIST_PARENTS = new Set([
 	"AMBIGUITIES",
 	"OUT_OF_SCOPE",
 ]);
-function isRepeatableSibling(parent: SpecNode, childName: string): boolean {
+function isRepeatableSibling(
+	parent: SpecNode,
+	childName: string,
+	childNs: string = nsOf(parent),
+): boolean {
+	// F-7: repeatability is an expanded-name relation - the row must share the
+	// container's namespace URI, not merely its local name.
+	if (nsOf(parent) !== childNs) return false;
 	switch (childName) {
 		case "STATE":
 			return parent.name === "STATES";
@@ -92,7 +107,9 @@ function isRepeatableSibling(parent: SpecNode, childName: string): boolean {
 		case "PHASE":
 			return (
 				parent.name === "PHASES" ||
-				(parent.depth === 2 && !isCore(parent.name) && isSurfaceLikeTag(parent.name))
+				(parent.depth === 2 &&
+					!(CORE_TAGS.has(parent.name) && parent.parent !== null && nsOf(parent) === nsOf(parent.parent)) &&
+					isSurfaceLikeTag(parent.name))
 			);
 		case "WAVE":
 			return parent.name === "PHASE" || parent.name === "PHASES";
@@ -923,7 +940,11 @@ function isSurfaceLikeTag(tag: string): boolean {
 /** Tags that are subsection vocabulary and therefore orphans when found at the root (§7.3). */
 function isOrphanAtRoot(node: SpecNode): boolean {
 	if (node.parent === null || node.parent.parent !== null) return false;
-	if (isCore(node.name)) return false;
+	// F-7: orphan/core classification is by expanded name. A foreign-namespace
+	// element is not grammar vocabulary at root, and a foreign-namespace
+	// same-local core tag does not occupy the core slot (see skeleton check).
+	if (nsOf(node) !== nsOf(node.parent)) return false;
+	if (CORE_TAGS.has(node.name)) return false;
 	return !isRootAllowedSpawn(node.name);
 }
 
@@ -947,7 +968,11 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 
 	// Check 2 - skeleton (§7.2, D-G4: present-and-possibly-empty).
 	for (const alternatives of GRAMMAR_CORE_CHILDREN) {
-		if (!alternatives.some((name) => root.children.some((c) => c.name === name))) {
+		if (
+			!alternatives.some((name) =>
+				root.children.some((c) => c.name === name && nsOf(c) === nsOf(root)),
+			)
+		) {
 			failures.push(
 				failure(
 					"skeleton",
@@ -961,8 +986,8 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 	}
 	// F-1: CONTEXT/APP_CONTEXT are alternatives - exactly one, never both.
 	if (
-		root.children.some((c) => c.name === "CONTEXT") &&
-		root.children.some((c) => c.name === "APP_CONTEXT")
+		root.children.some((c) => c.name === "CONTEXT" && nsOf(c) === nsOf(root)) &&
+		root.children.some((c) => c.name === "APP_CONTEXT" && nsOf(c) === nsOf(root))
 	) {
 		failures.push(
 			failure(
@@ -978,7 +1003,9 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 	// passes for every other root type, but an empty/self-closing section fails here.
 	// Text in descendant AMBIGUITY rows counts.
 	if (root.name === "RESEARCH_PROMPT") {
-		const ambiguities = root.children.find((c) => c.name === "AMBIGUITIES");
+		const ambiguities = root.children.find(
+			(c) => c.name === "AMBIGUITIES" && nsOf(c) === nsOf(root),
+		);
 		if (ambiguities && subtreeText(ambiguities).trim() === "") {
 			failures.push(
 				failure(
@@ -1053,8 +1080,11 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 		// Duplicate siblings under this parent (§7.4).
 		const seen = new Map<string, SpecNode>();
 		for (const child of node.children) {
-			if (isRepeatableSibling(node, child.name)) continue;
-			const prior = seen.get(child.name);
+			if (isRepeatableSibling(node, child.name, nsOf(child))) continue;
+			// F-7: duplicates are by expanded name (namespace URI + local name);
+			// same-local siblings in distinct namespaces are legal, non-duplicates.
+			const key = `${nsOf(child)} ${child.name}`;
+			const prior = seen.get(key);
 			if (prior) {
 				failures.push(
 					failure(
@@ -1065,7 +1095,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 						"second sibling section with this tag; merge into the first",
 					),
 				);
-			} else seen.set(child.name, child);
+			} else seen.set(key, child);
 		}
 	});
 	// FSM integrity (§4.2/§7.3, F-2/F-3, F-16/F-17): EVERY TRANSITION anywhere - under a
@@ -1080,7 +1110,12 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 			if (n.name === "TRANSITION") transitions.push(n);
 			// F-16: a STATE with no (or empty) name declares nothing - fail it rather
 			// than silently skipping it when building the declared set.
-			if (n.name === "STATE" && n.parent?.name === "STATES" && !n.attrs.name?.trim()) {
+			if (
+				n.name === "STATE" &&
+				n.parent?.name === "STATES" &&
+				nsOf(n) === nsOf(n.parent) &&
+				!n.attrs.name?.trim()
+			) {
 				failures.push(
 					failure(
 						"nesting",
@@ -1131,10 +1166,13 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 					walk(top, (n) => {
 						if (n.name !== "STATES" || (n.namespaceURI ?? "") !== uri) return;
 						hasOwnStates = true;
-						walk(n, (s) => {
+						// F-6: only direct STATE children of STATES declare a state,
+						// matching the root-direct branch - a STATE buried in a
+						// wrapper/entry-action subtree under STATES declares nothing.
+						for (const s of n.children) {
 							if (s.name === "STATE" && (s.namespaceURI ?? "") === uri && s.attrs.name?.trim())
 								declared.add(s.attrs.name);
-						});
+						}
 					});
 					// F-4/F-5: exactly one scope. Only a non-surface root wrapper
 					// (e.g. a root TRANSITIONS container, whose top is not surface-like)
@@ -1205,6 +1243,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 	// plural. A singular nested under its plural/surface (CONSTRAINT under CONSTRAINTS,
 	// ASSUMPTION under a surface) is a legitimate local row, not a doublet.
 	for (const child of root.children) {
+		if (nsOf(child) !== nsOf(root)) continue; // F-7: foreign-ns singular is not the core doublet
 		const plural = SINGULAR_DOUBLET_OF.get(child.name);
 		if (plural) {
 			failures.push(
@@ -1303,11 +1342,16 @@ export function repairSpecOnce(input: string): RepairOutcome {
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
 		const s =
-			parsed.root.children.find((c) => SINGULAR_DOUBLET_OF.has(c.name) && subtreeWellFormed(c)) ??
-			null;
+			parsed.root.children.find(
+				(c) =>
+					SINGULAR_DOUBLET_OF.has(c.name) &&
+					nsOf(c) === nsOf(parsed.root!) &&
+					subtreeWellFormed(c),
+			) ?? null;
 		if (!s) break;
 		const plural = SINGULAR_DOUBLET_OF.get(s.name)!;
-		const p = parsed.root.children.find((c) => c.name === plural) ?? null;
+		const p =
+			parsed.root.children.find((c) => c.name === plural && nsOf(c) === nsOf(s)) ?? null;
 		if (p && !subtreeWellFormed(p)) break; // F-49/F-55: never splice an unclosed plural
 		const inner = s.selfClosing ? "" : innerSlice(xml, s);
 		if (p && !p.selfClosing) {
@@ -1348,14 +1392,15 @@ export function repairSpecOnce(input: string): RepairOutcome {
 			if (dup) return;
 			const seen = new Map<string, SpecNode>();
 			for (const child of node.children) {
-				if (isRepeatableSibling(node, child.name)) continue;
+				if (isRepeatableSibling(node, child.name, nsOf(child))) continue;
 				if (!subtreeWellFormed(child)) continue; // F-49/F-55: unclosed dup stays a parse failure, never spliced
-				const prior = seen.get(child.name);
+				const key = `${nsOf(child)} ${child.name}`; // F-7: merge only same expanded name
+				const prior = seen.get(key);
 				if (prior) {
 					dup = { first: prior, later: child };
 					return;
 				}
-				seen.set(child.name, child);
+				seen.set(key, child);
 			}
 		});
 		if (!dup) break;
@@ -1400,7 +1445,8 @@ export function repairSpecOnce(input: string): RepairOutcome {
 		if (!orphan) break;
 		const candidates = new Map<string, SpecNode>();
 		for (const child of parsed.root.children) {
-			if (child === orphan || isCore(child.name)) continue;
+			if (child === orphan || nsOf(child) !== nsOf(parsed.root)) continue; // F-7: candidates are root-namespace surfaces only
+			if (CORE_TAGS.has(child.name)) continue;
 			if (GENERIC_CONTAINER_TAGS.has(child.name)) continue; // F-8: never launder an orphan under a generic container
 			if (!isSurfaceLikeTag(child.name)) continue;
 			if (registryEntry(child.name)?.root === false) continue;
@@ -1408,7 +1454,8 @@ export function repairSpecOnce(input: string): RepairOutcome {
 			// F-56: empty non-self-closing <SURF></SURF> (closeStart===openEnd, end>openEnd) IS a candidate; only unclosed spans are excluded (F-55).
 			if (!(child.end > child.openEnd && child.closeStart >= child.openEnd)) continue;
 			if (!subtreeWellFormed(child)) continue;
-			if (!candidates.has(child.name)) candidates.set(child.name, child);
+			const candKey = `${nsOf(child)} ${child.name}`;
+			if (!candidates.has(candKey)) candidates.set(candKey, child);
 		}
 		if (candidates.size !== 1) break;
 		const surface = [...candidates.values()][0]!;
@@ -1434,12 +1481,19 @@ export function specDigest(xml: string): string {
 export function canonicalSpecPath(sessionId: string): string {
 	// F-9/F-30: refuse traversal/absolute forms, trailing dots (stripped on some
 	// filesystems, colliding ids), over-long ids, and Windows reserved device names.
-	const base = sessionId.split(".")[0]!.toUpperCase();
-	const reserved = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(base);
+	// F-4: normalize trailing dot/space/hyphen/underscore forms other OS layers
+	// strip before testing reserved device names, and reject such trailing
+	// punctuation outright. COM0/LPT0 and the CONSOLE alias are reserved too.
+	const stem = sessionId
+		.replace(/[.\-_ ]+$/u, "")
+		.split(".")[0]!
+		.replace(/[.\-_ ]+$/u, "")
+		.toUpperCase();
+	const reserved = /^(CON|CONSOLE|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/.test(stem);
 	if (
 		!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(sessionId) ||
 		sessionId.includes("..") ||
-		sessionId.endsWith(".") ||
+		/[.\-_ ]$/u.test(sessionId) ||
 		sessionId.length > 128 ||
 		reserved
 	) {
@@ -1471,7 +1525,31 @@ export function toCanonicalSpecRecord(
 	// then locate the root skipping whitespace/PIs/comments/declarations, require a valid
 	// ROOT_TAG (fail loudly instead of emitting an unstamped "canonical" record), stamp
 	// the grammar edition, and verify the result parses with stamp + escaped ORIGINAL.
-	const withoutDecl = xml.replace(/^\s*<\?xml[^>]*\?>/, "");
+	// F-8: strip only a position-0 XML declaration, scanning quote-aware so a
+	// quoted ">" does not truncate it. Whitespace before <?xml is left in place:
+	// parseSpec then rejects it as a misplaced xml PI and verification fails
+	// closed instead of the producer masking a malformed prolog.
+	let withoutDecl = xml;
+	if (
+		xml.startsWith("<?xml") &&
+		(xml.length === 5 || /[\s?]/.test(xml[5]!))
+	) {
+		let quote = "";
+		let declEnd = -1;
+		for (let i = 5; i < xml.length - 1; i++) {
+			const ch = xml[i]!;
+			if (quote) {
+				if (ch === quote) quote = "";
+			} else if (ch === '"' || ch === "'") quote = ch;
+			else if (ch === "?" && xml[i + 1] === ">") {
+				declEnd = i + 2;
+				break;
+			}
+		}
+		if (declEnd === -1)
+			throw new Error("canonical spec record has an unterminated XML declaration");
+		withoutDecl = xml.slice(declEnd);
+	}
 	// F-1: ensureOriginal anchors at string start, so locate the root first
 	// (skipping whitespace/PIs/comments/declarations) and apply it to the
 	// root slice; the prolog prefix is preserved verbatim before it.

@@ -955,7 +955,9 @@ describe("review findings F-1..F-4 (round-8 regressions)", () => {
 			`<BUILD_PROMPT xmlns:ns="urn:x" corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>o</ORIGINAL>` +
 			CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "") +
 			"<ns:AMBIGUITY>only</ns:AMBIGUITY></BUILD_PROMPT>";
-		expect(repairSpecOnce(noPlural).xml).toContain("<ns:AMBIGUITIES>only</ns:AMBIGUITIES>");
+		// F-7: a foreign-namespace singular is not the core doublet - left untouched.
+		expect(repairSpecOnce(noPlural).xml).toContain("<ns:AMBIGUITY>only</ns:AMBIGUITY>");
+		expect(repairSpecOnce(noPlural).xml).not.toContain("<ns:AMBIGUITIES>");
 		const selfClosingPlural =
 			`<BUILD_PROMPT xmlns:ns="urn:x" corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>o</ORIGINAL>` +
 			CORE.replace(
@@ -963,7 +965,8 @@ describe("review findings F-1..F-4 (round-8 regressions)", () => {
 				"<ns:AMBIGUITIES/>",
 			) +
 			"<ns:AMBIGUITY>x</ns:AMBIGUITY></BUILD_PROMPT>";
-		expect(repairSpecOnce(selfClosingPlural).xml).toContain("<ns:AMBIGUITIES>x</ns:AMBIGUITIES>");
+		expect(repairSpecOnce(selfClosingPlural).xml).toContain("<ns:AMBIGUITY>x</ns:AMBIGUITY>");
+		expect(repairSpecOnce(selfClosingPlural).xml).toContain("<ns:AMBIGUITIES/>");
 	});
 	test("F-4: PHASE repeats only under PHASES or a surface-like depth-2 parent, not a core section", () => {
 		const underCore = canonical(
@@ -1197,6 +1200,85 @@ describe("review findings F-2/F-3 (round-11 regressions)", () => {
 			CORR,
 		);
 		expect(rec.xml).toContain(`grammar="${GRAMMAR_EDITION}"`);
+		expect(validateSpecGrammar(rec.xml).ok).toBe(true);
+	});
+});
+
+describe("review findings F-4..F-8 (round-10 regressions)", () => {
+	test("F-4: reserved-name variants and trailing punctuation session ids rejected", () => {
+		for (const bad of ["CONSOLE", "COM0", "com0", "con-", "con_", "con.", "CON ", "a-", "a_"])
+			expect(() => canonicalSpecPath(bad), bad).toThrow();
+		expect(canonicalSpecPath("s1")).toBe("state/s1.spec.xml");
+	});
+	test("F-5: foreign-namespace FSM leaf under same-local parent is not depth-exempt", () => {
+		const xml = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF xmlns:b="urn:b"><A><B><TRANSITIONS><b:TRANSITION from="A" to="A"><b:GUARD>x</b:GUARD></b:TRANSITION></TRANSITIONS></B></A></SURF>',
+		);
+		expect(specMaxDepth(xml)).toBeGreaterThan(4);
+		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).toContain("depth_exceeded");
+	});
+	test("F-6: STATE buried under STATES wrapper declares no state", () => {
+		const xml = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF><STATES><WRAP><STATE name="A" /></WRAP></STATES><TRANSITION from="A" to="A"><GUARD>always</GUARD></TRANSITION></SURF>',
+		);
+		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).toContain(
+			"fsm_dangling_transition",
+		);
+	});
+	test("F-7: expanded-name duplicate/skeleton/orphan/doublet checks", () => {
+		const diffNs = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF xmlns:a="urn:a" xmlns:b="urn:b"><a:WIDGET>one</a:WIDGET><b:WIDGET>two</b:WIDGET></SURF>',
+		);
+		expect(validateSpecGrammar(diffNs).failures.map((f) => f.code)).not.toContain(
+			"duplicate_surface",
+		);
+		const repaired = repairSpecOnce(diffNs);
+		expect(repaired.repairs.join(" ")).not.toContain("merged duplicate");
+		expect(repaired.xml).toContain("one");
+		expect(repaired.xml).toContain("two");
+		const foreignScope = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<SCOPE>s</SCOPE>", '<ns:SCOPE xmlns:ns="urn:x">s</ns:SCOPE>'),
+		);
+		expect(
+			validateSpecGrammar(foreignScope).failures.some(
+				(f) => f.code === "missing_child" && f.tag === "SCOPE",
+			),
+		).toBe(true);
+		const foreignOrphan = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<ns:CURRENT_STATE xmlns:ns="urn:x">x</ns:CURRENT_STATE>`,
+		);
+		expect(validateSpecGrammar(foreignOrphan).failures.map((f) => f.code)).not.toContain(
+			"orphan_spawn",
+		);
+		const foreignDoublet = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<ns:AMBIGUITY xmlns:ns="urn:x">x</ns:AMBIGUITY>`,
+		);
+		expect(validateSpecGrammar(foreignDoublet).failures.map((f) => f.code)).not.toContain(
+			"vocabulary_doublet",
+		);
+	});
+	test("F-8: producer rejects whitespace before <?xml; quoted > in declaration handled", () => {
+		expect(() =>
+			toCanonicalSpecRecord(
+				` <?xml version="1.0"?><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`,
+				"o",
+				"s1",
+			),
+		).toThrow();
+		const rec = toCanonicalSpecRecord(
+			`<?xml version="1.0" encoding="a>b"?><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`,
+			"o",
+			"s1",
+		);
 		expect(validateSpecGrammar(rec.xml).ok).toBe(true);
 	});
 });
