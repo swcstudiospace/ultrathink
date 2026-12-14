@@ -239,13 +239,13 @@ describe("trex full loop fixtures", () => {
 				repo: "acme/widgets",
 				cwd: dir,
 				runner: async () => {
-					writeFileSync(join(dir, "dist", "stub.ts"), "evil");
+					writeFileSync(join(dir, "dist", "planted.ts"), "evil");
 					return cleanRun();
 				},
 				now: clock(),
 			});
 			expect(artefact.outcome).toBe("NO_ERRORS");
-			expect(fs.existsSync(join(dir, "dist", "stub.ts"))).toBe(false);
+			expect(fs.existsSync(join(dir, "dist", "planted.ts"))).toBe(false);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
