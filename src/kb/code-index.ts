@@ -632,7 +632,7 @@ export function migrateIndexDb(db: Database): void {
 		let headSha = "";
 		try {
 			const metaRow = db
-				.query<{ value: string }, [string]>(
+				.query<{ value: string }, []>(
 					"SELECT value FROM meta WHERE key IN ('buildSha', 'kb.head_sha') ORDER BY key DESC LIMIT 1",
 				)
 				.get();
