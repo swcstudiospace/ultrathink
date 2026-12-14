@@ -65,7 +65,7 @@ describe("buildPlanView double uplift projection", () => {
 		const view = buildPlanView(record7(), 0);
 		expect(view.nodes).toHaveLength(7);
 		expect(view.promptAccounting).toBe(
-			"1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59",
+			"1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59 (derived)",
 		);
 	});
 

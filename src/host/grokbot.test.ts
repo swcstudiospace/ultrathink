@@ -529,7 +529,7 @@ describe("grok-bot validators", () => {
 		).toMatch(/OUT_OF_SCOPE/);
 		expect(validateUplift("plain prose", PROMPT).ok).toBe(false);
 	});
-	test("graph needs 5-8 nodes, understand first, synthesize last and a critique", () => {
+	test("graph needs 6-8 nodes, understand first, synthesize last and a critique", () => {
 		expect(validateGraph(GRAPH, PROMPT).ok).toBe(true);
 		const five = JSON.parse(GRAPH);
 		five.nodes.splice(2, 1);
