@@ -414,14 +414,6 @@ function containedRepoPathFromReal(rootReal: string, relPath: string): string | 
 	}
 }
 
-function containedRepoPath(root: string, relPath: string): string | null {
-	try {
-		return containedRepoPathFromReal(realpathSync(resolve(root)), relPath);
-	} catch {
-		return null;
-	}
-}
-
 /**
  * Reads `relPath` under `root` without a check-then-read TOCTOU window: the
  * validated real target is opened with O_NOFOLLOW, the opened fd's dev/ino is
@@ -477,8 +469,7 @@ export function readContainedRepoFile(
 		const targetName = basename(again);
 		if (LOCKFILES.has(targetName)) return null;
 		const targetDot = targetName.lastIndexOf(".");
-		if (targetDot >= 0 && BINARY_EXTS.has(targetName.slice(targetDot).toLowerCase()))
-			return null;
+		if (targetDot >= 0 && BINARY_EXTS.has(targetName.slice(targetDot).toLowerCase())) return null;
 		const chunks: Buffer[] = [];
 		const buf = Buffer.alloc(64 * 1024);
 		let total = 0;
