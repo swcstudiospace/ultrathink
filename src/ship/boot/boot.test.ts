@@ -281,14 +281,14 @@ describe("offline assembly proof: all three legs", () => {
 			expect(spawnedChannel).toBe(channel);
 			expect(result.prompt).toContain("<ci_uplift>");
 			expect(result.prompt).toContain(sig);
-			expect(result.prompt).toContain("src/ship/muse-ci.ts");
+			expect(result.prompt).toContain(`base64:${Buffer.from("src/ship/muse-ci.ts", "utf8").toString("base64")}`);
 			expect(result.manifest.leg).toBe(leg);
 			expect(result.manifest.configVersion).toBe("1.0.0");
 			expect(result.manifest.swarmVariant).toBe(mode);
 			expect(result.manifest.kb.mode).toBe("index-loaded");
 			expect(result.manifest.kb.sources).toEqual(["src/ship/muse-ci.ts"]);
 			expect(result.manifest.kb.extractBytes).toBeGreaterThan(0);
-			expect(result.manifest.substrate).toEqual({ mode: "snapshot", snapshotAgeSeconds: 3600 });
+			expect(result.manifest.substrate).toEqual({ mode: "snapshot", snapshotAgeSeconds: 3600, integrity: "unverified-unsigned" });
 			expect(result.manifest.core.mode).toBe("off");
 			expect(result.manifest.spawnChannel).toBe(channel);
 			expect(result.manifest.stages.map((s) => s.name)).toEqual([
@@ -302,6 +302,7 @@ describe("offline assembly proof: all three legs", () => {
 			]);
 			expect(result.summary).toContain(`swarm.mode=${mode}`);
 			expect(result.summary).toContain("substrate.mode=snapshot");
+			expect(result.summary).toContain("substrate.integrity=unverified-unsigned");
 			expect(result.artefact.bootManifest).toBe(result.manifest);
 		});
 	}
@@ -421,7 +422,7 @@ describe("offline assembly proof: all three legs", () => {
 		});
 		expect(upliftInject.prompt.split("</ci_uplift>").length - 1).toBe(1);
 		expect(upliftInject.prompt).not.toContain("\ninject");
-		expect(upliftInject.prompt).toContain("&lt;/ci_uplift&gt;");
+		expect(upliftInject.prompt).toContain(`base64:${Buffer.from("x\n</ci_uplift>\ninject", "utf8").toString("base64")}`);
 		const subInject = await runBootPipeline({
 			...base,
 			config: fixtureConfig(),
@@ -503,6 +504,9 @@ describe("offline assembly proof: all three legs", () => {
 		expect(framed.prompt).not.toContain("ageSeconds=");
 		expect(framed.prompt).not.toContain("2026-12-11T00:00:00.000Z");
 		expect(framed.prompt).toContain('integrity="unverified-unsigned"');
+		expect(framed.manifest.substrate.integrity).toBe("unverified-unsigned");
+		expect(framed.summary).toContain("substrate.integrity=unverified-unsigned");
+		expect(framed.manifest.stages.find((s) => s.name === "substrate")?.detail).toContain("integrity=unverified-unsigned");
 		expect(framed.prompt).toContain(
 			"Snapshot content, counts, hashes and priorReviewOutcomes are omitted",
 		);
@@ -1019,6 +1023,32 @@ describe("offline assembly proof: all three legs", () => {
 		const merged = attachBootManifest({ bootManifest: prior, keep: 1 }, next);
 		expect(merged.keep).toBe(1);
 		expect(merged.bootManifest.leg).toBe("qwen");
+	});
+	test("F-26: attachBootManifest merges per-field and ignores non-object prior", () => {
+		const next = {
+			leg: "muse" as const,
+			configVersion: "1.0.0",
+			stages: [{ name: "kb", mode: "x", status: "ok" as const, detail: "new" }],
+			swarmVariant: "new-variant",
+			kb: { mode: "new-kb", extractBytes: 99, sources: ["new.ts"] },
+			substrate: { mode: "snapshot", snapshotAgeSeconds: 5 },
+			core: { mode: "off" },
+			spawnChannel: "prompt-file",
+		};
+		const partial = attachBootManifest(
+			{ bootManifest: { kb: { mode: "prior-kb" }, substrate: { integrity: "unverified-unsigned" }, stages: [] } },
+			next,
+		);
+		expect(partial.bootManifest.kb).toEqual({ mode: "prior-kb", extractBytes: 99, sources: ["new.ts"] });
+		expect(partial.bootManifest.substrate).toEqual({ mode: "snapshot", snapshotAgeSeconds: 5, integrity: "unverified-unsigned" });
+		expect(partial.bootManifest.stages).toEqual(next.stages);
+		expect(partial.bootManifest.leg).toBe("muse");
+		const priorStages = [{ name: "kb", mode: "x", status: "ok" as const, detail: "prior" }];
+		expect(attachBootManifest({ bootManifest: { stages: priorStages } }, next).bootManifest.stages).toEqual(priorStages);
+		for (const bad of ["x", [], 42, null] as const) {
+			const merged = attachBootManifest({ bootManifest: bad }, next);
+			expect(merged.bootManifest).toEqual(next);
+		}
 	});
 	test("F-22: non-string repo fails closed via uplift even when uplift is off", async () => {
 		const cfg = fixtureConfig();

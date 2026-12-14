@@ -38,7 +38,7 @@ export interface BootManifest {
 	stages: BootStageRecord[];
 	swarmVariant: string;
 	kb: { mode: string; extractBytes: number; sources: string[] };
-	substrate: { mode: string; snapshotAgeSeconds?: number };
+	substrate: { mode: string; snapshotAgeSeconds?: number; integrity?: string };
 	core: { mode: string };
 	spawnChannel: string;
 }
@@ -186,7 +186,7 @@ function renderBootSummary(manifest: BootManifest): string {
 		`Boot manifest (${singleLine(manifest.leg)}, config ${sanitizeDetail(manifest.configVersion)}):`,
 		`swarm.mode=${singleLine(manifest.swarmVariant)}`,
 		`kb.mode=${singleLine(manifest.kb.mode)} kb.extractBytes=${manifest.kb.extractBytes} kb.sources=${manifest.kb.sources.map((s) => escapeXmlText(s)).join(",") || "(none)"}`,
-		`substrate.mode=${singleLine(manifest.substrate.mode)}${manifest.substrate.snapshotAgeSeconds !== undefined ? ` substrate.snapshotAgeSeconds=${manifest.substrate.snapshotAgeSeconds}` : ""}`,
+		`substrate.mode=${singleLine(manifest.substrate.mode)}${manifest.substrate.integrity ? ` substrate.integrity=${singleLine(manifest.substrate.integrity)}` : ""}${manifest.substrate.snapshotAgeSeconds !== undefined ? ` substrate.snapshotAgeSeconds=${manifest.substrate.snapshotAgeSeconds}` : ""}`,
 		`core.mode=${singleLine(manifest.core.mode)}`,
 		`spawnChannel=${singleLine(manifest.spawnChannel)}`,
 		...manifest.stages.map(
@@ -197,7 +197,7 @@ function renderBootSummary(manifest: BootManifest): string {
 	return lines.join("\n");
 }
 
-/** Additively attaches a boot manifest; an existing bootManifest is preserved/merged (prior wins, new fills gaps), never silently clobbered. */
+/** Additively attaches a boot manifest; an existing bootManifest is preserved/merged (prior wins, new fills gaps) per-field, never silently clobbered. */
 export function attachBootManifest<T extends Record<string, unknown>>(
 	artefact: T,
 	manifest: BootManifest,
@@ -205,9 +205,29 @@ export function attachBootManifest<T extends Record<string, unknown>>(
 	if (!Object.prototype.hasOwnProperty.call(artefact, "bootManifest"))
 		return { ...artefact, bootManifest: manifest };
 	const prior = artefact.bootManifest;
-	if (prior !== null && typeof prior === "object" && !Array.isArray(prior))
-		return { ...artefact, bootManifest: { ...manifest, ...(prior as BootManifest) } };
-	return { ...artefact, bootManifest: prior as BootManifest };
+	const isRecord = (v: unknown): v is Record<string, unknown> =>
+		v !== null && typeof v === "object" && !Array.isArray(v);
+	// Non-object prior (string/array/number/etc.) cannot honour the declared
+	// BootManifest return type, so it is ignored in favour of the new manifest.
+	if (!isRecord(prior)) return { ...artefact, bootManifest: manifest };
+	const p = prior as Partial<BootManifest>;
+	const merged: BootManifest = { ...manifest };
+	// Scalar/top-level fields: prior wins only when actually supplied.
+	for (const k of ["leg", "configVersion", "swarmVariant", "spawnChannel"] as const) {
+		if (p[k] !== undefined) merged[k] = p[k] as never;
+	}
+	// Stages: a non-empty prior array wins; missing/empty/invalid is a gap the new manifest fills.
+	if (Array.isArray(p.stages) && p.stages.length > 0)
+		merged.stages = p.stages.map((s) => (isRecord(s) ? { ...(s as object) } : s)) as never;
+	// Nested objects merge per-key (prior wins, new fills gaps) instead of wholesale replacement.
+	for (const k of ["kb", "substrate", "core"] as const) {
+		if (isRecord(p[k])) merged[k] = { ...manifest[k], ...(p[k] as object) } as never;
+	}
+	// Preserve any extra prior fields without letting undefined clobber new values.
+	for (const [k, v] of Object.entries(prior)) {
+		if (v !== undefined && !(k in merged)) (merged as Record<string, unknown>)[k] = v;
+	}
+	return { ...artefact, bootManifest: merged };
 }
 
 interface SnapshotShape {
@@ -593,12 +613,12 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			// validated above and recorded in the manifest, never prompted).
 			const extract = `<boot_substrate_snapshot repo="${escapeXmlAttr(input.repo)}" integrity="unverified-unsigned">\nSnapshot content, counts, hashes and priorReviewOutcomes are omitted from this prompt by design: this snapshot is unverified, self-asserted data with no integrity check, so its values must not anchor this review.\n</boot_substrate_snapshot>`;
 			pushSection("substrate", extract);
-			substrate = { mode: "snapshot", snapshotAgeSeconds: ageSeconds };
+			substrate = { mode: "snapshot", snapshotAgeSeconds: ageSeconds, integrity: "unverified-unsigned" };
 			stages.push({
 				name: "substrate",
 				mode: "snapshot",
 				status: "ok",
-				detail: `substrate.mode=snapshot (unverified, unsigned) generatedAt ${String(snapshot.generatedAt)} age ${ageSeconds}s`,
+				detail: `substrate.mode=snapshot integrity=unverified-unsigned (unverified, unsigned) generatedAt ${String(snapshot.generatedAt)} age ${ageSeconds}s`,
 			});
 		} catch (error) {
 			const reason = error instanceof Error ? error.message : String(error);
