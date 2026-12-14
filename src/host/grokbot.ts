@@ -615,14 +615,22 @@ export function validateBranchSelection(
 		match && match[2]!.trim() !== "" && /^\d+$/.test(match[1]!.trim())
 			? Number(match[1]!.trim())
 			: undefined;
-	return chosen === undefined || !allowed.includes(chosen)
+	// F-28: legacy direct callers/journal replay with no request keep the previous loose contract (bare <selected>k</selected>, prose-surrounded, k within the no-request bound) instead of degrading on a missing <reason>. Strict whole-reply shape still governs whenever a request is supplied.
+	const looseChosen =
+		chosen === undefined && request === undefined
+			? (() => {
+					const m = raw.match(/<selected>\s*(\d+)\s*<\/selected>/);
+					return m ? Number(m[1]) : undefined;
+				})()
+			: chosen;
+	return looseChosen === undefined || !allowed.includes(looseChosen)
 		? {
 				ok: false,
 				errors: [
 					`answer must be <selection><selected>k</selected><reason>…</reason></selection> with k one of ${allowed.join(", ") || "(none presented)"}`,
 				],
 			}
-		: { ok: true, errors: [], info: { selected: chosen } };
+		: { ok: true, errors: [], info: { selected: looseChosen } };
 }
 
 function validateDistill(raw: string): Validation {

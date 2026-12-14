@@ -605,16 +605,17 @@ describe("grok-bot validators", () => {
 			validateBranchSelection("<selection><selected>5</selected><reason>ok</reason></selection>")
 				.ok,
 		).toBe(true);
-		// F-27: whole-reply shape like parseSelectionReply -- a reason is required.
-		expect(validateBranchSelection("<selection><selected>1</selected></selection>").ok).toBe(false);
+		// F-28: no-request legacy callers keep the loose contract (bare/prose-surrounded <selected>); strict reason shape governs only with a request (asserted below via req5).
+		expect(validateBranchSelection("<selection><selected>1</selected></selection>").ok).toBe(true);
+		expect(validateBranchSelection("<selected>1</selected>").ok).toBe(true);
 		expect(
 			validateBranchSelection("<selection><selected>1</selected><reason> </reason></selection>").ok,
-		).toBe(false);
+		).toBe(true);
 		expect(
 			validateBranchSelection(
 				"note: <selection><selected>1</selected><reason>ok</reason></selection>",
 			).ok,
-		).toBe(false);
+		).toBe(true);
 		// F-29: without a request the bound is TOT_BRANCHES (5), not MAX_BRANCHES (8).
 		expect(
 			validateBranchSelection("<selection><selected>6</selected><reason>ok</reason></selection>")

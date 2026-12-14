@@ -96,7 +96,8 @@ export function promptAccounting(
 				(safeNum(n.branchAttempts) ??
 					safeNum(n.allocatedBranches) ??
 					safeNum(n.totEvidence?.allocatedBranches) ??
-					(Array.isArray(n.branches) ? n.branches.length : undefined) ??
+					// F-29: an empty branches array (legacy pre-shape init []) is absent, not a measured 0 -- fall through to the kind default as the selections derivation does.
+					(Array.isArray(n.branches) && n.branches.length > 0 ? n.branches.length : undefined) ??
 					defaultBranchesForKind(n.kind)),
 			0,
 		);
@@ -143,8 +144,10 @@ export function promptAccounting(
 				// switch: a non-degraded multi-branch node with no recorded verdict
 				// (mixed legacy/repair-filled records) still needed one selection.
 				const count =
-					(Array.isArray(n.branches) ? n.branches.length : undefined) ??
-					(Array.isArray(n.totEvidence?.branches) ? n.totEvidence.branches.length : undefined) ??
+					(Array.isArray(n.branches) && n.branches.length > 0 ? n.branches.length : undefined) ??
+					(Array.isArray(n.totEvidence?.branches) && n.totEvidence.branches.length > 0
+						? n.totEvidence.branches.length
+						: undefined) ??
 					safeNum(n.allocatedBranches) ??
 					defaultBranchesForKind(n.kind);
 				if (count >= 2) selections++;

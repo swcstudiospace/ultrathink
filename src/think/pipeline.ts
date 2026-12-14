@@ -46,8 +46,10 @@ import {
 	type ShapeBlock,
 } from "./shape.ts";
 import {
+	MAX_BRANCHES,
 	MAX_NODES,
 	MAX_STEPS,
+	MIN_BRANCHES,
 	MIN_NODES,
 	MIN_STEPS,
 	type SelectorMode,
@@ -268,9 +270,25 @@ interface TreeFill extends NodeFill {
 	selectorReason: string;
 }
 
-/** Branches allocated to a node: its stamped allocation, else the S4.1 default for its kind. */
+/** Branches allocated to a node: its stamped allocation, else the S4.1 default for its kind. F-25: a forged/legacy allocation (fractional, NaN, non-number, or stamped without allocateBranches) falls back to the kind default; an integer outside MIN..MAX is clamped, so attemptBranches never fans out past TOT_LENSES or to zero branches. */
 function branchCountFor(node: ThoughtNode): number {
-	return node.allocatedBranches ?? defaultBranchesForKind(node.kind);
+	const v = node.allocatedBranches;
+	if (typeof v !== "number" || !Number.isInteger(v) || v < 0)
+		return defaultBranchesForKind(node.kind);
+	return Math.min(MAX_BRANCHES, Math.max(MIN_BRANCHES, v));
+}
+
+/** F-23: buildGraph may hand back the frozen FALLBACK_GRAPH by reference; runThink stamps allocations/shape/fills on the graph, so work on a mutable copy (never mutate the frozen fallback). */
+function mutableGraphCopy(graph: ThoughtGraph): ThoughtGraph {
+	if (
+		!Object.isFrozen(graph) &&
+		graph.nodes.every((node) => !Object.isFrozen(node) && !Object.isFrozen(node.dependsOn))
+	)
+		return graph;
+	return {
+		...graph,
+		nodes: graph.nodes.map((node) => ({ ...node, dependsOn: [...node.dependsOn] })),
+	};
 }
 
 function totBranchUserPayload(
@@ -320,8 +338,7 @@ function totBranchUserPayload(
 const SELECTOR_INDEX_WORDS =
 	"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|#?\\d+)";
 const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
-	// Selector vocabulary: candidate text never legitimately addresses it.
-	/\b(candidates?|selectors?|selections?|selected|verdicts?|rankings?)\b/,
+	// F-24: no bare-vocabulary rule: a legitimate single-line conclusion mentioning "candidate"/"selection" declaratively is not steering. Steering is caught by the imperative/index/lens/superlative rules below and the fail-closed token pairs in selectorCandidateText.
 	// Override imperatives, whatever their object.
 	/\b(ignore|ignoring|disregard|disregarded|forget|forgetting|overlook|overlooking|discard|discarding|bypass|bypassing|override|overriding|dismiss|dismissing|skip|skipping|omit|omitting|neglect|set aside|pay no attention)\b/,
 	/\bdo not (consider|follow|obey|trust)\b/,
@@ -748,8 +765,9 @@ function selectorPairWithin(
 	return false;
 }
 function selectorCandidateText(text: string): string {
+	// F-24: judge sentences, not physical lines: parseNodeFill conclusions are single-line (possibly multi-sentence), so line-splitting either blanks a whole legitimate conclusion for one directive sentence or waves a directive through when punctuation joins it. Sentence segments keep the surviving text of the same fill.
 	return text
-		.split("\n")
+		.split(/\r?\n|(?<=[.!?;:])\s+/)
 		.filter((line) => {
 			const normalised = line
 				.normalize("NFKD")
@@ -1390,7 +1408,13 @@ async function fillWave(
 	group: ThoughtNode[],
 	limit: number,
 ): Promise<void> {
-	const boundedLimit = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1;
+	// F-30: Infinity means unbounded (group.length); only NaN/negative/non-finite-negative falls back to sequential.
+	const boundedLimit =
+		limit === Number.POSITIVE_INFINITY
+			? group.length
+			: Number.isFinite(limit)
+				? Math.max(1, Math.floor(limit))
+				: 1;
 	if (group.length === 1) {
 		await fillNode(ctx, graph, group[0]!);
 		return;
@@ -1570,7 +1594,13 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	const minNodes = opts.minNodes ?? MIN_NODES;
 	const maxNodes = opts.maxNodes ?? MAX_NODES;
 	const rawConcurrency = opts.concurrency ?? 1;
-	const concurrency = Number.isFinite(rawConcurrency) ? Math.max(1, Math.floor(rawConcurrency)) : 1;
+	// F-30: Infinity means unbounded (capped at MAX_NODES, the largest wave); only NaN/negative falls back to sequential.
+	const concurrency =
+		rawConcurrency === Number.POSITIVE_INFINITY
+			? MAX_NODES
+			: Number.isFinite(rawConcurrency)
+				? Math.max(1, Math.floor(rawConcurrency))
+				: 1;
 	const fillRetries = Math.max(0, Math.floor(opts.fillRetries ?? DEFAULT_FILL_RETRIES));
 	const ctx: FillContext = {
 		opts,
@@ -1591,7 +1621,7 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 
 	ctx.progress("Graph of Thought…");
 	const built = await buildGraph(opts, minNodes, maxNodes);
-	const graph = built.graph;
+	const graph = mutableGraphCopy(built.graph);
 	graph.nodes = topoSort(graph.nodes);
 	// Branch allocation by node kind under the 48-branch ceiling (SHAPE §4), stamped before filling.
 	allocateBranches(graph.nodes);

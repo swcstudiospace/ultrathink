@@ -115,13 +115,16 @@ export function defaultBranchesForKind(kind: NodeKind): number {
  * on the nodes and returns the summed branch total.
  */
 export function allocateBranches(nodes: ThoughtNode[]): number {
-	for (const node of nodes) node.allocatedBranches = defaultBranchesForKind(node.kind);
+	// F-23: never stamp a frozen node (e.g. FALLBACK_GRAPH by reference) -- assignment throws in strict mode. Frozen nodes keep their (absent) allocation and read back the kind default via branchCountFor/defaultBranchesForKind; runThink copies the fallback before allocating.
+	for (const node of nodes)
+		if (!Object.isFrozen(node)) node.allocatedBranches = defaultBranchesForKind(node.kind);
 	const total = () => nodes.reduce((sum, node) => sum + (node.allocatedBranches ?? 0), 0);
 	if (total() <= BRANCH_BUDGET) return total();
 	const trim = (node: ThoughtNode, to: number): void => {
 		const floor = BRANCH_ALLOCATION[node.kind]?.floor ?? MIN_BRANCHES;
 		const target = Math.max(to, floor);
-		if ((node.allocatedBranches ?? 0) > target) node.allocatedBranches = target;
+		if (!Object.isFrozen(node) && (node.allocatedBranches ?? 0) > target)
+			node.allocatedBranches = target;
 	};
 	const generates = nodes.filter((node) => node.kind === "generate");
 	for (const node of generates.slice(1)) {
@@ -152,7 +155,7 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 				(item) => (item.allocatedBranches ?? 0) > (item.kind === "critique" ? 6 : MIN_BRANCHES),
 			)
 			.sort((a, b) => (b.allocatedBranches ?? 0) - (a.allocatedBranches ?? 0))[0];
-		if (!node) break;
+		if (!node || Object.isFrozen(node)) break;
 		node.allocatedBranches = (node.allocatedBranches ?? 0) - 1;
 	}
 	// F-27: kind floors are the invariant that wins. If floors alone exceed
@@ -322,6 +325,7 @@ function computeShapeFlags(
 				typeof evidence !== "object" ||
 				!Array.isArray(evidence.branches) ||
 				evidence.branches.length !== evidence.allocatedBranches ||
+				evidence.allocatedBranches !== node.allocatedBranches ||
 				evidence.selectedBranch === null ||
 				evidence.selectedBranch === undefined
 			) {
@@ -332,7 +336,9 @@ function computeShapeFlags(
 						? "totEvidence absent"
 						: evidence.selectedBranch == null
 							? "selectedBranch null"
-							: "branches short of allocatedBranches",
+							: evidence.allocatedBranches !== node.allocatedBranches
+								? "evidence allocatedBranches mismatch"
+								: "branches short of allocatedBranches",
 				});
 			}
 		}
@@ -419,9 +425,13 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 		// made (F-24): counting one per wave node would inflate legacy
 		// records past the §6 sequence this helper documents.
 		// F-24: selector-fallback attempted selection at least once: count 1 (measured may exceed with retries); single-survivor-skip: zero.
+		// F-26: a mixed level (a measured sibling beside a wave-bundled node) still cost the one bundled call for its unmeasured bundled nodes; measured stamps are counted per-node below, independently, as promptAccounting does.
 		if (
-			level.every((node) => measuredSelectionAttempts(node) === undefined) &&
-			level.some((node) => node.totEvidence?.selectedBranch?.selectorMode === "wave-bundled")
+			level.some(
+				(node) =>
+					measuredSelectionAttempts(node) === undefined &&
+					node.totEvidence?.selectedBranch?.selectorMode === "wave-bundled",
+			)
 		)
 			selectCalls += 1;
 		for (const node of level) {
