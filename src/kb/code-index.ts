@@ -510,8 +510,8 @@ interface ExistingEmbeddings {
 
 /**
  * Best-effort load of reusable embeddings from the DB currently at `dbPath`
- * (only hashes in `wanted` are copied). ANY failure — missing file, corrupt
- * DB, unexpected schema — yields an empty map so the build falls back to a
+ * (only hashes in `wanted` are copied). ANY failure - missing file, corrupt
+ * DB, unexpected schema - yields an empty map so the build falls back to a
  * full embed; reuse-loading never fails the build.
  */
 function loadExistingEmbeddings(dbPath: string, wanted: ReadonlySet<string>): ExistingEmbeddings {

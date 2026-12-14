@@ -77,7 +77,7 @@ export interface KbState {
 	docHashes?: { [key: string]: string };
 	/**
 	 * Per-repo entries when the state file is the `syncAllKb` multi-repo registry
-	 * (top-level repo fields are then "" — never invented). Absent for single-repo syncs.
+	 * (top-level repo fields are then "" - never invented). Absent for single-repo syncs.
 	 */
 	repos?: KbRepoState[];
 }
