@@ -875,4 +875,65 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		const sha = createHash("sha256").update(readFileSync(dbPath)).digest("hex");
 		expect(sha).toBe(manifest.dbSha256);
 	});
+
+	const makeSubmoduleRepo = (): { root: string; head: string } => {
+		const sub = makeRepo({ "src/sub.ts": "export const sub = 1;\n" });
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		git(root, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.root, "vendor/sub");
+		const head = commitAll(root, "add submodule");
+		return { root, head };
+	};
+
+	test("F-16: repo core.excludesFile ignored file does not refuse bootstrap", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const outside = mkdtempSync(join(tmpdir(), "kb-gen-excludes-"));
+		const excl = join(outside, "excludes");
+		writeFileSync(excl, "locally-ignored.ts\n");
+		git(root, "config", "core.excludesFile", excl);
+		writeFiles(root, { "locally-ignored.ts": "export const ignored = 1;\n" });
+		const manifest = await bootstrapGenerations(kbDir(), root, { embed: fakeEmbed(), now: () => NOW });
+		expect(manifest.generation).toBe(0);
+	});
+
+	test("F-16: global core.excludesFile ignored file does not refuse bootstrap", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const home = mkdtempSync(join(tmpdir(), "kb-gen-home-"));
+		const excl = join(home, "global-excludes");
+		writeFileSync(excl, "globally-ignored.ts\n");
+		writeFileSync(join(home, ".gitconfig"), `[core]\n\texcludesFile = ${excl}\n`);
+		writeFiles(root, { "globally-ignored.ts": "export const ignored = 1;\n" });
+		const prevHome = process.env.HOME;
+		const prevXdg = process.env.XDG_CONFIG_HOME;
+		process.env.HOME = home;
+		process.env.XDG_CONFIG_HOME = join(home, ".config");
+		try {
+			const manifest = await bootstrapGenerations(kbDir(), root, { embed: fakeEmbed(), now: () => NOW });
+			expect(manifest.generation).toBe(0);
+		} finally {
+			if (prevHome === undefined) delete process.env.HOME;
+			else process.env.HOME = prevHome;
+			if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+			else process.env.XDG_CONFIG_HOME = prevXdg;
+		}
+	});
+
+	test("F-18: uninitialized submodule does not refuse bootstrap", async () => {
+		const { root } = makeSubmoduleRepo();
+		git(root, "submodule", "deinit", "-f", "-q", "vendor/sub");
+		const manifest = await bootstrapGenerations(kbDir(), root, { embed: fakeEmbed(), now: () => NOW });
+		expect(manifest.generation).toBe(0);
+	});
+
+	test("F-17: dirty submodule at recorded HEAD refuses bootstrap", async () => {
+		const { root } = makeSubmoduleRepo();
+		const subAbs = join(root, "vendor", "sub");
+		writeFiles(subAbs, { "src/sub.ts": "export const sub = 2;\n" });
+		const modified = await bootstrapGenerations(kbDir(), root, { embed: fakeEmbed(), now: () => NOW }).then(() => undefined, (e: unknown) => e);
+		expect(modified).toBeInstanceOf(GenerationError);
+		expect((modified as Error).message).toContain("vendor/sub");
+		writeFiles(subAbs, { "src/sub.ts": "export const sub = 1;\n", "src/untracked.ts": "export const u = 1;\n" });
+		const untracked = await bootstrapGenerations(kbDir(), root, { embed: fakeEmbed(), now: () => NOW }).then(() => undefined, (e: unknown) => e);
+		expect(untracked).toBeInstanceOf(GenerationError);
+		expect((untracked as Error).message).toContain("vendor/sub");
+	});
 });

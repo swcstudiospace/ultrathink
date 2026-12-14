@@ -44,13 +44,14 @@ import {
 	readFileSync,
 	readdirSync,
 	readSync,
+	realpathSync,
 	renameSync,
 	rmSync,
 	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import {
 	buildUnifiedIndex,
@@ -419,6 +420,83 @@ function sanitizedGitConfig(commonDir: string): string {
 	return `[core]\n${core.join("\n")}\n${ext.length ? `[extensions]\n${ext.join("\n")}\n` : ""}`;
 }
 /**
+ * Effective `core.excludesFile` for `root`: queried with the real global/
+ * system config (the hardened status env nulls both), falling back to a
+ * manual parse of XDG global, `~/.gitconfig`, then repo config (last wins).
+ * Null when no config sets it (git then uses its default ignore file).
+ */
+function configuredExcludesFile(root: string, commonDir: string): string | null {
+	try {
+		const env: Record<string, string | undefined> = { ...process.env };
+		for (const key of Object.keys(env)) {
+			if (
+				(AMBIENT_GIT_ENV_KEYS as readonly string[]).includes(key) ||
+				/^GIT_CONFIG_(?:KEY|VALUE)_\d+$/.test(key) ||
+				key === "GIT_CONFIG_COUNT" ||
+				key === "GIT_CONFIG_PARAMETERS"
+			)
+				delete env[key];
+		}
+		env.GIT_TERMINAL_PROMPT = "0";
+		const raw = execFileSync(
+			"git",
+			[
+				...HARDENED_GIT_ARGS,
+				"-c",
+				`safe.directory=${resolve(root)}`,
+				"-C",
+				root,
+				"config",
+				"--get",
+				"core.excludesfile",
+			],
+			{ encoding: "utf8", env: env as Record<string, string>, maxBuffer: GIT_MAX_BUFFER },
+		).trim();
+		if (raw !== "") return raw;
+	} catch {
+		/* no configured value (or unreadable): manual parse below */
+	}
+	const home = process.env.HOME || homedir();
+	const xdg = process.env.XDG_CONFIG_HOME
+		? join(process.env.XDG_CONFIG_HOME, "git", "config")
+		: join(home, ".config", "git", "config");
+	let found: string | null = null;
+	for (const path of [xdg, join(home, ".gitconfig"), join(commonDir, "config")]) {
+		try {
+			let section = "";
+			for (const line of readFileSync(path, "utf8").split("\n")) {
+				const header =
+					/^\s*\[\s*([A-Za-z0-9_-]+)(?:\s+("[^"]*")|\s+[^\]]*)?\s*\]\s*(?:[#;].*)?$/.exec(line);
+				if (header) {
+					section = (header[1] as string).toLowerCase();
+					continue;
+				}
+				if (section !== "core") continue;
+				const kv = /^\s*([A-Za-z0-9-]+)\s*(?:=\s*(.*?))?\s*$/.exec(line);
+				if (kv && (kv[1] as string).toLowerCase() === "excludesfile")
+					found = (kv[2] ?? "").trim().replace(/^"(.*)"$/, "$1");
+			}
+		} catch {
+			/* missing file: keep any earlier value */
+		}
+	}
+	return found !== null && found !== "" ? found : null;
+}
+
+/** Expands `~`/`~/` and resolves a relative excludesFile to an existing file when one is found. */
+function expandExcludesPath(value: string, root: string, commonDir: string): string {
+	const v = value.trim().replace(/^"(.*)"$/, "$1");
+	const home = process.env.HOME || homedir();
+	if (v === "~") return home;
+	if (v.startsWith("~/")) return join(home, v.slice(2));
+	if (isAbsolute(v)) return v;
+	for (const candidate of [resolve(root, v), resolve(commonDir, v), resolve(home, v)]) {
+		if (existsSync(candidate)) return candidate;
+	}
+	return resolve(root, v);
+}
+
+/**
  * `git status --porcelain` against a throwaway GIT_DIR holding only a
  * sanitized config (allowlisted scalars, no includes, no driver commands), a
  * copy of HEAD and the index, and symlinks to the real objects/refs. A
@@ -490,6 +568,37 @@ function gitStatusPorcelain(repoRoot: string): string {
 		} catch {
 			// Unreadable exclude file: status falls back to tracked-files-only view.
 		}
+		// Honour core.excludesFile (repo/global config): the hardened env
+		// nulls global/system config and the sanitized config drops
+		// excludesfile, so without copying it (regular files only) a file
+		// ignored only there looks untracked/dirty and falsely refuses.
+		// A missing/unreadable configured file gets an empty copy so the
+		// default ignore file stays suppressed, matching real git.
+		try {
+			const configured = configuredExcludesFile(root, commonDir);
+			if (configured !== null && configured.trim() !== "") {
+				const dest = join(tmp, "excludesFile");
+				let copied = false;
+				try {
+					const src = expandExcludesPath(configured, root, commonDir);
+					const st = statSync(src);
+					if (st.isFile() && st.size <= 10 * 1024 * 1024) {
+						writeFileSync(dest, readFileSync(src));
+						copied = true;
+					}
+				} catch {
+					// Missing/unreadable: empty copy below.
+				}
+				if (!copied) writeFileSync(dest, "");
+				const cfgPath = join(fakeCommon, "config");
+				writeFileSync(
+					cfgPath,
+					`${readFileSync(cfgPath, "utf8").trimEnd()}\n[core]\n\texcludesfile = ${dest}\n`,
+				);
+			}
+		} catch {
+			// Unresolvable excludesFile: status proceeds without it.
+		}
 		if (linked) writeFileSync(join(statusGitDir, "commondir"), `${fakeCommon}\n`);
 		return execFileSync(
 			"git",
@@ -554,7 +663,15 @@ function normalizeShaArg(repoRoot: string, sha: string): string {
 	return "";
 }
 
-/** Fails unless every gitlink (submodule) recorded at `headSha` is checked out at that commit. Porcelain runs with --ignore-submodules=all against the sanitized fake git dir, so this explicit check is the gate. */
+/**
+ * Fails unless every *initialized* gitlink (submodule) recorded at `headSha`
+ * is checked out clean at that commit. Porcelain runs with
+ * --ignore-submodules=all against the sanitized fake git dir, so this
+ * explicit check is the gate for HEAD and cleanliness (recursing into
+ * nested submodules). Uninitialized submodules (no `.git` marker of their
+ * own, e.g. an empty placeholder dir) are skipped: their files are simply
+ * absent from the walk, as before this check existed.
+ */
 function assertSubmodulesAtHead(repoRoot: string, headSha: string): void {
 	let raw: string;
 	try {
@@ -570,14 +687,35 @@ function assertSubmodulesAtHead(repoRoot: string, headSha: string): void {
 		const expected = (meta[2] as string).toLowerCase();
 		const subPath = tab >= 0 ? record.slice(tab + 1) : "";
 		const subAbs = join(resolve(repoRoot), ...subPath.split("/"));
+		if (!existsSync(join(subAbs, ".git"))) continue;
 		let actual = "";
 		try {
 			actual = execFileSync("git", [...HARDENED_GIT_ARGS, "-c", `safe.directory=${subAbs}`, "-c", `safe.directory=${resolve(repoRoot)}`, "-C", subAbs, "rev-parse", "HEAD"], { encoding: "utf8", env: hardenedGitEnv(), maxBuffer: GIT_MAX_BUFFER }).trim().toLowerCase();
 		} catch {
 			actual = "";
 		}
+		// A `.git` marker resolving to a different toplevel (e.g. the parent
+		// repo discovered from an empty placeholder) is not an initialized
+		// submodule checkout: skip it rather than compare against the parent.
+		try {
+			const top = execFileSync("git", [...HARDENED_GIT_ARGS, "-c", `safe.directory=${subAbs}`, "-C", subAbs, "rev-parse", "--show-toplevel"], { encoding: "utf8", env: hardenedGitEnv(), maxBuffer: GIT_MAX_BUFFER }).trim();
+			if (realpathSync(top) !== realpathSync(subAbs)) continue;
+		} catch {
+			continue;
+		}
+		if (actual === "" || !HEX40.test(actual))
+			throw new GenerationError(`submodule ${subPath} in ${repoRoot} is present but its HEAD cannot be resolved, not ${expected} recorded at headSha ${headSha}; initialise/update the submodule before applying`);
 		if (actual !== expected)
-			throw new GenerationError(`submodule ${subPath} in ${repoRoot} is at ${actual || "<unresolvable>"}, not ${expected} recorded at headSha ${headSha}; update the submodule before applying`);
+			throw new GenerationError(`submodule ${subPath} in ${repoRoot} is at ${actual}, not ${expected} recorded at headSha ${headSha}; update the submodule before applying`);
+		let subStatus: string;
+		try {
+			subStatus = gitStatusPorcelain(subAbs);
+		} catch {
+			throw new GenerationError(`submodule ${subPath} in ${repoRoot} cannot be verified clean; refusing to index it at ${actual}`);
+		}
+		if (subStatus.trim() !== "")
+			throw new GenerationError(`submodule ${subPath} in ${repoRoot} has a dirty working tree at ${actual}; commit or stash submodule changes before applying`);
+		assertSubmodulesAtHead(subAbs, actual);
 	}
 }
 
