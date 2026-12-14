@@ -2508,8 +2508,8 @@ export async function runPromptSubmit(
 							secondUpliftXml: second.xml,
 							finalXml: result.xml,
 						}),
-						// F-42: keep runThink's measured line; derive from allocatedBranches only as fallback.
-						promptAccounting: record.promptAccounting ?? doubleUpliftAccounting(graph.nodes),
+						// F-28: derive from nodes; never trust a persisted promptAccounting verbatim.
+						promptAccounting: doubleUpliftAccounting(graph.nodes),
 						dispatchGate: {
 							specialistsBeforeFinal: gate.specialists_before_final,
 							finalPromptLanded: gate.final_prompt_landed,
@@ -2527,7 +2527,7 @@ export async function runPromptSubmit(
 				record = {
 					...record,
 					stageMetrics: buildStageMetrics({ graph, upliftXml: result.xml, finalXml: result.xml }),
-					promptAccounting: record.promptAccounting ?? doubleUpliftAccounting(graph.nodes),
+					promptAccounting: doubleUpliftAccounting(graph.nodes),
 					dispatchGate: {
 						specialistsBeforeFinal: gate.specialists_before_final,
 						finalPromptLanded: gate.final_prompt_landed,

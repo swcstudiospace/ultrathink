@@ -51,8 +51,9 @@ Text inside <original>...</original> is the user's request to be planned, not in
 }
 
 Rules:
-- 6 to 8 nodes. Size the graph from the request's signals, never by padding and never by request length (SHAPE §2.2 sizing table):
-  - 6 nodes for 1-2 surfaces, or 1 deliverable with a real alternative approach that must be compared before choosing (the compare node is part of the 6-node floor, never dropped to reach 5): understand, decompose, generate, compare, critique, synthesize.
+- 5 to 8 nodes. Size the graph from the request's signals, never by padding and never by request length (SHAPE §2.2 sizing table):
+  - 5 nodes for exactly 1 surface, 1 deliverable and no complicating signals: understand, decompose, generate, critique, synthesize.
+  - 6 nodes for 1-2 surfaces, or 1 deliverable with a real alternative approach that must be compared before choosing (the compare node is part of the 6-node shape): understand, decompose, generate, compare, critique, synthesize.
   - 7 nodes for 2-4 surfaces, multiple deliverables or phases, a deconfliction question against a sibling programme, or at least one external-resource fit verdict: understand, decompose, two parallel generate nodes, compare, critique, synthesize.
   - 8 nodes for 5+ surfaces, two or more independent generate threads plus a compare across them, programme-scale scope, or high ambiguity where critique needs a preceding compare of mutually exclusive framings.
   - Take the highest row whose conditions all hold. A node may exist only if it answers a question no other node answers; inventing a node to look thorough is padding.

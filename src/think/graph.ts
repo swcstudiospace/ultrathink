@@ -235,25 +235,50 @@ export function topoSort(nodes: ThoughtNode[]): ThoughtNode[] {
  * or cycle can place a node before a dependency. Unknown ids are ignored and an edge that closes a cycle is skipped.
  */
 export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
-	const byId = new Map(nodes.map((node) => [node.id, node]));
-	const depth = new Map<string, number>();
-	const visiting = new Set<string>();
-	const depthOf = (node: ThoughtNode): number => {
-		const known = depth.get(node.id);
-		if (known !== undefined) return known;
-		visiting.add(node.id);
-		let deepest = 0;
-		for (const dep of Array.isArray(node.dependsOn) ? node.dependsOn : []) {
-			const target = byId.get(dep);
-			if (!target || target === node || visiting.has(target.id)) continue;
-			deepest = Math.max(deepest, depthOf(target) + 1);
-		}
-		visiting.delete(node.id);
-		depth.set(node.id, deepest);
-		return deepest;
+	// Iterative Kahn: a deep acyclic forged chain must not overflow the stack.
+	const byId = new Map<string, ThoughtNode>();
+	for (const n of nodes) if (typeof n?.id === "string") byId.set(n.id, n);
+	const depsOf = (node: ThoughtNode): string[] => {
+		const raw = Array.isArray(node.dependsOn) ? node.dependsOn : [];
+		return [...new Set(raw.filter((d) => typeof d === "string" && d !== node.id && byId.has(d)))];
 	};
+	const indegree = new Map<string, number>();
+	const children = new Map<string, string[]>();
+	for (const id of byId.keys()) { indegree.set(id, 0); children.set(id, []); }
+	for (const node of byId.values()) {
+		const deps = depsOf(node);
+		indegree.set(node.id, deps.length);
+		for (const d of deps) children.get(d)?.push(node.id);
+	}
+	const depth = new Map<string, number>([...byId.keys()].map((id) => [id, 0] as const));
+	const queue = [...byId.values()].filter((n) => indegree.get(n.id) === 0).map((n) => n.id);
+	for (let head = 0; head < queue.length; head++) {
+		const id = queue[head]!;
+		for (const child of children.get(id) ?? []) {
+			depth.set(child, Math.max(depth.get(child) ?? 0, (depth.get(id) ?? 0) + 1));
+			const next = (indegree.get(child) ?? 0) - 1;
+			indegree.set(child, next);
+			if (next === 0) queue.push(child);
+		}
+	}
+	// Cycle remnants: bounded relaxation (each pass settles at least one node or stops).
+	for (let pass = 0; pass < byId.size; pass++) {
+		let changed = false;
+		for (const node of byId.values()) {
+			if (indegree.get(node.id) === 0) continue;
+			for (const d of depsOf(node)) {
+				const want = (depth.get(d) ?? 0) + 1;
+				if (want > (depth.get(node.id) ?? 0)) { depth.set(node.id, want); changed = true; }
+			}
+		}
+		if (!changed) break;
+	}
 	const levels: ThoughtNode[][] = [];
-	for (const node of nodes) (levels[depthOf(node)] ??= []).push(node);
+	for (const node of nodes) {
+		if (!node || typeof node !== "object") continue;
+		const d = depth.get(node.id) ?? 0;
+		(levels[d] ??= []).push(node);
+	}
 	return levels.filter((group) => group.length > 0);
 }
 

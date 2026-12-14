@@ -121,18 +121,13 @@ export function promptAccounting(
 			// level carrying both measured stamps and a wave-bundled verdict
 			// counts either the measured sum or one bundled call, never both
 			// (which would double-count), and never neither.
-			const levelsWithMeasured = new Set<number>();
-			for (const n of safeNodes) {
-				if (safeNum(n.selectionAttempts) === undefined) continue;
-				const level = levelById.get(n.id);
-				if (level !== undefined) levelsWithMeasured.add(level);
-			}
+			// F-30: match derivedTopLevelCalls: a mixed level counts measured attempts AND the one bundled call.
 			const levelsWithBundled = new Set<number>();
 			for (const n of safeNodes) {
 				if (safeNum(n.selectionAttempts) !== undefined || n.degraded) continue;
 				if (n.totEvidence?.selectedBranch?.selectorMode === "wave-bundled") {
 					const level = levelById.get(n.id);
-					if (level !== undefined && !levelsWithMeasured.has(level)) levelsWithBundled.add(level);
+					if (level !== undefined) levelsWithBundled.add(level);
 				}
 			}
 			selections += levelsWithBundled.size;
@@ -154,10 +149,10 @@ export function promptAccounting(
 				// switch: a non-degraded multi-branch node with no recorded verdict
 				// (mixed legacy/repair-filled records) still needed one selection.
 				const count =
-					(Array.isArray(n.branches) && n.branches.length > 0 ? n.branches.length : undefined) ??
 					(Array.isArray(n.totEvidence?.branches) && n.totEvidence.branches.length > 0
-						? n.totEvidence.branches.length
+						? n.totEvidence.branches.filter((b) => b?.survived !== false).length
 						: undefined) ??
+					(Array.isArray(n.branches) && n.branches.length > 0 ? n.branches.length : undefined) ??
 					safeNum(n.allocatedBranches) ??
 					defaultBranchesForKind(n.kind);
 				if (count >= 2) selections++;

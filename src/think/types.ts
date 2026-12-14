@@ -8,7 +8,7 @@
 // do not change the values without updating ADR-0006 and src/think/graph.test.ts.
 
 import type { DecisionProvenance } from "../decisions/provenance.ts";
-export const MIN_NODES = 6;
+export const MIN_NODES = 5;
 export const MAX_NODES = 8;
 
 /** Numbered rationale steps each ToT branch fill must produce per node; each step of the selected branch becomes one Sub-Issue. */

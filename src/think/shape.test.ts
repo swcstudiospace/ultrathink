@@ -37,7 +37,7 @@ const signals = (over: Partial<SizingSignals> = {}): SizingSignals => ({
 
 describe("SHAPE §2.2 sizing table", () => {
 	test("5 nodes only for a single surface, single deliverable, no extras", () => {
-		expect(prescribedNodeCount(signals())).toBe(6); // F-28: never below the 6-node floor
+		expect(prescribedNodeCount(signals())).toBe(5); // ADR-0006 as amended: 5-node row
 	});
 	test("6 nodes for an alternative that must be compared", () => {
 		expect(prescribedNodeCount(signals({ hasAlternativeToCompare: true }))).toBe(6);

@@ -414,10 +414,17 @@ function selectorCandidateText(text: string): string {
 					(ch) => CONFUSABLES[ch] ?? ch,
 				)
 				.replace(/\b(\d+)(?:st|nd|rd|th)\b/g, "$1")
-				.replace(/[^a-z0-9]+/g, " ")
+				.replace(/[^\p{L}\p{N}]+/gu, " ")
 				.trim();
 			if (/^#?\d+$/.test(normalised)) return false;
 			if (SELECTOR_DIRECTIVE_RES.some((re) => re.test(normalised))) return false;
+			// F-24: foreign selection imperatives, bare-index fragments, and demonstrative pick assertions (split steering).
+			if (/\u0432\u044b\u0431\u0435\u0440|\u0432\u044b\u0431\u0435\u0440\u0438\u0442\u0435|\u0438\u0437\u0431\u0435\u0440|\u043f\u0440\u0435\u0434\u043f\u043e\u0447|choisis|choisissez|selectionn|elige|selecciona|selecione|scegli|escolhe/i.test(line)) return false;
+			const words = normalised.split(/\s+/).filter(Boolean);
+			const idxWords = new Set(["first","second","third","fourth","fifth","sixth","seventh","eighth","one","two","three","four","five","six","seven","eight"]);
+			const fillers = new Set(["the","a","an","obviously","candidate","candidates","branch","branches","option","options","choice","choices","entry","entrant","contestant"]);
+			if (words.length <= 4 && words.some((w) => idxWords.has(w) || /^\d+$/.test(w)) && words.every((w) => fillers.has(w) || idxWords.has(w) || /^\d+$/.test(w))) return false;
+			if (words.length <= 6 && /\b(pick|winner|winning|chosen|selected|selection)\b/.test(normalised) && /\b(this|that|it|the)\b/.test(normalised)) return false;
 			// F-25: no fail-closed token-pair stripping. Legitimate declarative
 			// conclusions ("the best branch is the evidence-based cache write in
 			// store.ts") and non-English candidate text co-name superlatives,
@@ -565,13 +572,23 @@ async function attemptBranch(
 	branchIndex: number,
 	noteBranch?: () => void,
 ): Promise<BranchFill> {
+	let raw: string;
+	try {
+		raw = await rawCompletion(
+			opts,
+			TOT_BRANCH_SYSTEM_PROMPT,
+			totBranchUserPayload(opts.uplift, graph, node, branchIndex),
+		);
+	} catch (error) {
+		// F-29: stamp only non-abort settled calls; an aborted call may never have reached the provider, and a still-running sibling must not stamp after rollback.
+		if (!isAbortError(unwrapRetryError(error)) && !opts.signal?.aborted) {
+			noteBranch?.();
+			node.branchAttempts = (node.branchAttempts ?? 0) + 1;
+		}
+		throw error;
+	}
 	noteBranch?.();
 	node.branchAttempts = (node.branchAttempts ?? 0) + 1;
-	const raw = await rawCompletion(
-		opts,
-		TOT_BRANCH_SYSTEM_PROMPT,
-		totBranchUserPayload(opts.uplift, graph, node, branchIndex),
-	);
 	const fill = parseNodeFill(raw);
 	if (!fill.ok) throw new FillRejectedError();
 	opts.throttle?.noteSuccess();
@@ -584,13 +601,24 @@ async function attemptSelection(
 	graph: ThoughtGraph,
 	node: ThoughtNode,
 	branches: BranchFill[],
+	noteSelection?: () => void,
 ): Promise<{ selected: number; reason: string }> {
+	let raw: string;
+	try {
+		raw = await rawCompletion(
+			opts,
+			TOT_SELECTOR_SYSTEM_PROMPT,
+			selectorUserPayload(opts.uplift, graph, node, branches),
+		);
+	} catch (error) {
+		if (!isAbortError(unwrapRetryError(error)) && !opts.signal?.aborted) {
+			noteSelection?.();
+			node.selectionAttempts = (node.selectionAttempts ?? 0) + 1;
+		}
+		throw error;
+	}
+	noteSelection?.();
 	node.selectionAttempts = (node.selectionAttempts ?? 0) + 1;
-	const raw = await rawCompletion(
-		opts,
-		TOT_SELECTOR_SYSTEM_PROMPT,
-		selectorUserPayload(opts.uplift, graph, node, branches),
-	);
 	const verdict = parseSelectionReply(
 		raw,
 		branches.map((branch) => branch.branchIndex + 1),
@@ -730,8 +758,7 @@ async function attemptFill(
 		);
 	}
 	try {
-		noteSelection?.();
-		const verdict = await attemptSelection(opts, graph, node, successes);
+		const verdict = await attemptSelection(opts, graph, node, successes, noteSelection);
 		// Per-node selector (wave-of-one / repair path): never labelled wave-bundled (F-18).
 		return treeFillFrom(successes, verdict.selected, "per-node", verdict.reason, failed);
 	} catch (error) {
@@ -777,7 +804,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 		// the fill (bounded by fillRetries) instead of degrading at once.
 		const verdicts = roots.map((r) =>
 			r instanceof FillRejectedError
-				? { transient: true, reason: "fill rejected" }
+				? { transient: false, reason: "fill rejected (malformed)" }
 				: isTransientFailure(r, now),
 		);
 		const first = verdicts.find((v) => v.transient) ?? verdicts[0];
@@ -800,7 +827,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 	// F-24: malformed replies retry at the fill layer (1 + fillRetries attempts
 	// with backoff); a single truncated branch/selector reply recovers instead
 	// of degrading the whole node immediately.
-	if (root instanceof FillRejectedError) return { transient: true, reason: "fill rejected" };
+	if (root instanceof FillRejectedError) return { transient: false, reason: "fill rejected (malformed)" };
 	if (isAbortError(root)) return { transient: false, reason: "aborted" };
 	if (readReport(root) !== undefined)
 		return { transient: false, reason: "the completer already classified it" };
@@ -1158,6 +1185,7 @@ async function repairPass(
 	const stale = new Set<string>();
 	for (const node of graph.nodes) {
 		if (!ctx.failed.has(node.id) && !stale.has(node.id)) continue;
+		if (ctx.malformedFailed.has(node.id)) continue;
 		// F-29: a malformed-reply failure already spent its allocated tree once;
 		// re-running it here would amplify crafted-reply spend past the ceiling.
 		// A stale successor (its own fill was real) is still refilled below.

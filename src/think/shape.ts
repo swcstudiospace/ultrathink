@@ -118,7 +118,11 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 	// F-23: never stamp a frozen node (e.g. FALLBACK_GRAPH by reference) -- assignment throws in strict mode. Frozen nodes keep their (absent) allocation and read back the kind default via branchCountFor/defaultBranchesForKind; runThink copies the fallback before allocating.
 	for (const node of nodes)
 		if (!Object.isFrozen(node)) node.allocatedBranches = defaultBranchesForKind(node.kind);
-	const total = () => nodes.reduce((sum, node) => sum + (node.allocatedBranches ?? 0), 0);
+	const total = () =>
+		nodes.reduce(
+			(sum, node) => sum + (node.allocatedBranches ?? defaultBranchesForKind(node.kind)),
+			0,
+		);
 	if (total() <= BRANCH_BUDGET) return total();
 	const trim = (node: ThoughtNode, to: number): void => {
 		const floor = BRANCH_ALLOCATION[node.kind]?.floor ?? MIN_BRANCHES;
@@ -152,11 +156,19 @@ export function allocateBranches(nodes: ThoughtNode[]): number {
 	while (total() > BRANCH_BUDGET) {
 		const node = [...nodes]
 			.filter(
-				(item) => (item.allocatedBranches ?? 0) > (item.kind === "critique" ? 6 : MIN_BRANCHES),
+				(item) =>
+					!Object.isFrozen(item) &&
+					(item.allocatedBranches ?? defaultBranchesForKind(item.kind)) >
+						(item.kind === "critique" ? 6 : MIN_BRANCHES),
 			)
-			.sort((a, b) => (b.allocatedBranches ?? 0) - (a.allocatedBranches ?? 0))[0];
-		if (!node || Object.isFrozen(node)) break;
-		node.allocatedBranches = (node.allocatedBranches ?? 0) - 1;
+			.sort(
+				(a, b) =>
+					(b.allocatedBranches ?? defaultBranchesForKind(b.kind)) -
+					(a.allocatedBranches ?? defaultBranchesForKind(a.kind)),
+			)[0];
+		if (!node) break;
+		node.allocatedBranches =
+			(node.allocatedBranches ?? defaultBranchesForKind(node.kind)) - 1;
 	}
 	// F-27: kind floors are the invariant that wins. If floors alone exceed
 	// the ceiling (only possible past MAX_NODES, since 8 nodes at the
@@ -203,8 +215,7 @@ export function prescribedNodeCount(signals: SizingSignals): number {
 		!signals.programmeScale &&
 		!signals.highAmbiguity
 	)
-		// F-28: never prescribe below the 6-node floor consumers assume.
-		return 6;
+		return MIN_NODES;
 	if (
 		signals.surfaces >= 5 ||
 		signals.extraGenerateThreads >= 2 ||
@@ -449,11 +460,11 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 				// Pre-fill/mixed derivation (F-15): one call per node needing it.
 				if (node.degraded) continue;
 				const count =
+					(Array.isArray(node.totEvidence?.branches) && node.totEvidence.branches.length > 0
+						? node.totEvidence.branches.filter((b) => b?.survived !== false).length
+						: undefined) ??
 					(Array.isArray(node.branches) && node.branches.length > 0
 						? node.branches.length
-						: undefined) ??
-					(Array.isArray(node.totEvidence?.branches) && node.totEvidence.branches.length > 0
-						? node.totEvidence.branches.length
 						: undefined) ??
 					node.allocatedBranches ??
 					0;

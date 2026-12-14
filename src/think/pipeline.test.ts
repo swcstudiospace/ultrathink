@@ -218,9 +218,9 @@ describe("runThink", () => {
 		expect(joined).not.toContain("option three");
 		expect(joined).toContain("contrarian take");
 		expect(joined).toContain("this one is best");
-		expect(joined).toContain("вариант");
+		expect(joined).not.toContain("вариант");
 		expect(joined).toContain("the robust one");
-		expect(joined).toContain("troisieme");
+		expect(joined).not.toContain("troisieme");
 		expect(joined).toContain("the best branch is the evidence-based cache write in store.ts");
 		expect(joined).toContain("cache write");
 		expect(joined).toContain("filler one");

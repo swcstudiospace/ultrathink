@@ -47,6 +47,7 @@ import {
 	MAX_STEPS,
 	MIN_NODES,
 	MIN_STEPS,
+	TOT_BRANCHES,
 	type ThoughtNode,
 } from "../think/types.ts";
 import { nodeStepTitles, splitRationaleSteps } from "../track/plan.ts";
@@ -601,7 +602,7 @@ export function validateBranchSelection(
 	const allowed: readonly number[] =
 		request !== undefined
 			? presentedIndices.filter((k) => k >= 1 && k <= MAX_BRANCHES)
-			: Array.from({ length: MAX_BRANCHES }, (_, i) => i + 1);
+			: Array.from({ length: TOT_BRANCHES }, (_, i) => i + 1);
 	// F-27: same whole-reply shape as pipeline parseSelectionReply -- the
 	// entire reply must be one <selection> block with a non-empty <reason>,
 	// so a reply the journal accepts cannot be rejected (and degrade the

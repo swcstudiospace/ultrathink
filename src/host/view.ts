@@ -358,8 +358,8 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					// F-42/F-29: prefer the recorded (measured) line; a derived
 					// line is marked "(derived)" so it is never presented as
 					// measured fact.
-					promptAccounting:
-						record.promptAccounting ?? `${promptAccounting(graph?.nodes ?? [])} (derived)`,
+					// F-28: never trust a persisted promptAccounting verbatim; derive from nodes.
+					promptAccounting: `${promptAccounting(graph?.nodes ?? [])} (derived)`,
 				}
 			: {}),
 		...(projectDispatchGate(record)

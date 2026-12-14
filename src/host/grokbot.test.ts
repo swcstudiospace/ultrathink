@@ -618,16 +618,15 @@ describe("grok-bot validators", () => {
 				"note: <selection><selected>1</selected><reason>ok</reason></selection>",
 			).ok,
 		).toBe(false);
-		// F-27: without a request the bound is MAX_BRANCHES (8): a shaped 6-8
-		// branch node legitimately presents indexes 6-8.
+		// F-27: without a request the legacy bound is TOT_BRANCHES (5): indexes 6-8 were never presented.
 		expect(
 			validateBranchSelection("<selection><selected>6</selected><reason>ok</reason></selection>")
 				.ok,
-		).toBe(true);
+		).toBe(false);
 		expect(
 			validateBranchSelection("<selection><selected>8</selected><reason>ok</reason></selection>")
 				.ok,
-		).toBe(true);
+		).toBe(false);
 		// With a request, the bound is its presented candidate count (F-28), not the global ceiling.
 		const req5 = {
 			user: `<candidates>${[1, 2, 3, 4, 5].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,
