@@ -139,7 +139,7 @@ const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const MAX_DOC_FETCH_CONCURRENCY = 4;
 
 /** Shared multi-repo KB dir beside the user config: `join(dirname(userConfigPath(env)), "kb")`. */
-export function sharedKbDir(env: { [key: string]: string | undefined } = process.env): string {
+function sharedKbDir(env: { [key: string]: string | undefined } = process.env): string {
 	return join(dirname(userConfigPath(env)), "kb");
 }
 
