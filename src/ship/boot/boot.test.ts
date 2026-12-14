@@ -93,9 +93,9 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 	});
 	test("F-24: uncloneable substrate fields fail closed with BootConfigError, not DataCloneError", () => {
 		for (const [field, value, key] of [
-			["snapshotPath", () => {}, /snapshotPath/],
+			["snapshotPath", () => undefined, /snapshotPath/],
 			["snapshotPath", Symbol("x"), /snapshotPath/],
-			["maxAgeSeconds", () => {}, /maxAgeSeconds/],
+			["maxAgeSeconds", () => undefined, /maxAgeSeconds/],
 			["maxAgeSeconds", Symbol("x"), /maxAgeSeconds/],
 		] as const) {
 			const cfg = fixtureConfig();
