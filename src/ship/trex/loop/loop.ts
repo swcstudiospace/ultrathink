@@ -57,6 +57,7 @@ import {
 	symlinkSync,
 	writeFileSync,
 	type Dirent,
+	type Stats,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveRuntimeCheck, type TrexLoopConfig, type TrexRepoCheck } from "./config.ts";
@@ -296,8 +297,17 @@ function isTestHarnessFile(path: string): boolean {
 	const normalized = camelSplit;
 	const segments = normalized.split("/").filter((segment) => segment.length > 0);
 	const base = segments[segments.length - 1] ?? normalized;
-	if (segments.some((segment) => HARNESS_DIRS.has(segment) || HARNESS_DIRS.has(segment.replace(/^_+|_+$/g, "")))) return true;
-	if (HARNESS_BASENAMES.has(base) || HARNESS_BASENAMES.has(path.split(/[\\/]/).pop()?.toLowerCase() ?? "")) return true;
+	if (
+		segments.some(
+			(segment) => HARNESS_DIRS.has(segment) || HARNESS_DIRS.has(segment.replace(/^_+|_+$/g, "")),
+		)
+	)
+		return true;
+	if (
+		HARNESS_BASENAMES.has(base) ||
+		HARNESS_BASENAMES.has(path.split(/[\\/]/).pop()?.toLowerCase() ?? "")
+	)
+		return true;
 	if (/^(jest|vitest|playwright|cypress)(\.config)?\./.test(base)) return true;
 	if (/^tsconfig\..+\.json$/.test(base)) return true;
 	if (/^(babel|webpack|vite|rollup)(\.config)?\./.test(base)) return true;
@@ -305,7 +315,13 @@ function isTestHarnessFile(path: string): boolean {
 	const words = normalized.split(/[^a-z0-9]+/).filter((word) => word.length > 0);
 	if (words.some((word) => HARNESS_WORDS.has(word))) return true;
 	const prefixWords = ["setup", "helper", "support", "harness", "fixture", "mock"];
-	if (words.some((word) => prefixWords.some((p) => word.startsWith(p)) && !["settings", "setupjson"].includes(word))) return true;
+	if (
+		words.some(
+			(word) =>
+				prefixWords.some((p) => word.startsWith(p)) && !["settings", "setupjson"].includes(word),
+		)
+	)
+		return true;
 	return words.some(
 		(word) =>
 			word === "testutils" ||
@@ -327,7 +343,10 @@ interface TreeSnapshot {
 }
 
 /** Stat-keyed hash cache: repeated snapshots over an unchanged tree (the common case) cost lstats, not re-hashing every byte (F-35). Keyed on ctimeMs too, which utimes cannot restore, so a same-size rewrite with restored mtime still misses and is re-hashed. */
-const fingerprintCache = new Map<string, { size: number; mtimeMs: number; ctimeMs: number; ino: number; mode: number; fp: string }>();
+const fingerprintCache = new Map<
+	string,
+	{ size: number; mtimeMs: number; ctimeMs: number; ino: number; mode: number; fp: string }
+>();
 
 function readFileUpTo(path: string, maxBytes: number): Buffer | null {
 	const fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
@@ -350,26 +369,53 @@ function readFileUpTo(path: string, maxBytes: number): Buffer | null {
 }
 
 /** Stable per-file fingerprint (F-30/F-35): hashed files are `h:<mode>:<sha256>` (mode included, so chmod-only changes diff), oversized files are `m:<mode>:<size>:<mtime>:<ctime>:<ino>`; the branch depends only on the file's own size, never on walk position/budgets/deadline. */
-function fingerprintFile(abs: string, stat: ReturnType<typeof lstatSync>, captureContent: boolean): { fp: string; content?: Buffer } {
+function fingerprintFile(
+	abs: string,
+	stat: Stats,
+	captureContent: boolean,
+): { fp: string; content?: Buffer } {
 	const hit = fingerprintCache.get(abs);
-	if (hit && hit.size === stat.size && hit.mtimeMs === stat.mtimeMs && hit.ctimeMs === stat.ctimeMs && hit.ino === stat.ino && hit.mode === stat.mode) {
+	if (
+		hit &&
+		hit.size === stat.size &&
+		hit.mtimeMs === stat.mtimeMs &&
+		hit.ctimeMs === stat.ctimeMs &&
+		hit.ino === stat.ino &&
+		hit.mode === stat.mode
+	) {
 		if (captureContent) {
 			try {
 				const content = readFileSync(abs);
 				if (content.byteLength === stat.size) return { fp: hit.fp, content };
-			} catch { /* fall through to hash-only */ }
+			} catch {
+				/* fall through to hash-only */
+			}
 		}
 		return { fp: hit.fp };
 	}
 	const metaFp = `m:${stat.mode}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`;
 	if (stat.size > SNAPSHOT_MAX_FILE_BYTES) {
-		fingerprintCache.set(abs, { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, ino: stat.ino, mode: stat.mode, fp: metaFp });
+		fingerprintCache.set(abs, {
+			size: stat.size,
+			mtimeMs: stat.mtimeMs,
+			ctimeMs: stat.ctimeMs,
+			ino: stat.ino,
+			mode: stat.mode,
+			fp: metaFp,
+		});
 		return { fp: metaFp };
 	}
 	const bytes = readFileUpTo(abs, SNAPSHOT_MAX_FILE_BYTES);
 	if (bytes === null) return { fp: metaFp };
 	const fp = `h:${stat.mode}:${createHash("sha256").update(bytes).digest("hex")}`;
-	fingerprintCache.set(abs, { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, ino: stat.ino, mode: stat.mode, fp });
+	fingerprintCache.set(abs, {
+		size: stat.size,
+		mtimeMs: stat.mtimeMs,
+		ctimeMs: stat.ctimeMs,
+		ino: stat.ino,
+		mode: stat.mode,
+		fp,
+	});
 	return captureContent ? { fp, content: bytes } : { fp };
 }
 
@@ -383,7 +429,11 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 	for (const path of [...paths].sort((a, b) => depth(b) - depth(a))) {
 		if (before.fingerprints.has(path)) continue;
 		const abs = join(root, path);
-		try { rmSync(abs, { recursive: true, force: true }); } catch { /* best-effort */ }
+		try {
+			rmSync(abs, { recursive: true, force: true });
+		} catch {
+			/* best-effort */
+		}
 		fingerprintCache.delete(abs);
 	}
 	for (const path of [...paths].sort((a, b) => depth(a) - depth(b))) {
@@ -392,9 +442,17 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 		const abs = join(root, path);
 		try {
 			if (fp.startsWith("d:")) {
-				try { if (!lstatSync(abs).isDirectory()) rmSync(abs, { recursive: true, force: true }); } catch { /* absent */ }
+				try {
+					if (!lstatSync(abs).isDirectory()) rmSync(abs, { recursive: true, force: true });
+				} catch {
+					/* absent */
+				}
 				mkdirSync(abs, { recursive: true });
-				try { chmodSync(abs, snapshotMode(fp)); } catch { /* best-effort */ }
+				try {
+					chmodSync(abs, snapshotMode(fp));
+				} catch {
+					/* best-effort */
+				}
 			} else if (fp.startsWith("link:")) {
 				rmSync(abs, { recursive: true, force: true });
 				symlinkSync(fp.slice(5), abs);
@@ -402,12 +460,22 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 				const content = before.contents.get(path);
 				if (content === undefined) continue;
 				mkdirSync(dirname(abs), { recursive: true });
-				try { if (lstatSync(abs).isDirectory()) rmSync(abs, { recursive: true, force: true }); } catch { /* absent */ }
+				try {
+					if (lstatSync(abs).isDirectory()) rmSync(abs, { recursive: true, force: true });
+				} catch {
+					/* absent */
+				}
 				writeFileSync(abs, content);
-				try { chmodSync(abs, snapshotMode(fp)); } catch { /* best-effort */ }
+				try {
+					chmodSync(abs, snapshotMode(fp));
+				} catch {
+					/* best-effort */
+				}
 			}
 			fingerprintCache.delete(abs);
-		} catch { /* best-effort restore; quarantine already recorded */ }
+		} catch {
+			/* best-effort restore; quarantine already recorded */
+		}
 	}
 }
 
@@ -440,15 +508,28 @@ function snapshotTree(root: string, opts: { captureContents?: boolean } = {}): T
 					walk(path);
 				} else if (stat.isSymbolicLink()) {
 					let target = "unreadable";
-					try { target = readlinkSync(abs); } catch { /* unreadable link */ }
+					try {
+						target = readlinkSync(abs);
+					} catch {
+						/* unreadable link */
+					}
 					fingerprints.set(path, `link:${target}`);
 				} else if (stat.isFile()) {
-					const capture = opts.captureContents === true && stat.size <= SNAPSHOT_MAX_CAPTURE_FILE_BYTES && capturedBytes + stat.size <= SNAPSHOT_MAX_CAPTURE_BYTES;
+					const capture =
+						opts.captureContents === true &&
+						stat.size <= SNAPSHOT_MAX_CAPTURE_FILE_BYTES &&
+						capturedBytes + stat.size <= SNAPSHOT_MAX_CAPTURE_BYTES;
 					const { fp, content } = fingerprintFile(abs, stat, capture);
 					fingerprints.set(path, fp);
-					if (content !== undefined) { contents.set(path, content); capturedBytes += content.byteLength; }
+					if (content !== undefined) {
+						contents.set(path, content);
+						capturedBytes += content.byteLength;
+					}
 				} else {
-					fingerprints.set(path, `o:${stat.mode}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`);
+					fingerprints.set(
+						path,
+						`o:${stat.mode}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`,
+					);
 				}
 			} catch {
 				fingerprints.set(path, "unreadable");
@@ -719,7 +800,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	const beforeInitial = snapshotTree(input.cwd, { captureContents: true });
 	let result: SandboxedRunResult;
 	try {
-		result = await runner(check.command, { cwd: input.cwd, writablePaths: check.requiredArtifacts });
+		result = await runner(check.command, {
+			cwd: input.cwd,
+			writablePaths: check.requiredArtifacts,
+		});
 	} catch (error) {
 		// Any runner failure finishes with an artefact (never throws):
 		// the caller records loopOutcome + trex-loop JSON from it.
@@ -763,14 +847,22 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// comment from the full unresolved set (initial errors + tamper),
 		// instead of leaving writes in the host checkout / no comment.
 		restorePaths(input.cwd, beforeInitial, initialWrites);
-		const initialUnresolved = classified.kind === "errors" ? [...classified.errors, tamper] : [tamper];
-		const initialExcerpt = classified.kind === "errors" ? classified.excerpt : outputOf(result).slice(0, OUTPUT_EXCERPT_CHARS);
+		const initialUnresolved =
+			classified.kind === "errors" ? [...classified.errors, tamper] : [tamper];
+		const initialExcerpt =
+			classified.kind === "errors"
+				? classified.excerpt
+				: outputOf(result).slice(0, OUTPUT_EXCERPT_CHARS);
 		comment = {
 			body: buildTrexCommentBody({
 				repo: input.repo,
 				prNumber: input.prNumber,
 				outcome: "UNRESOLVED",
-				traces: await buildTracesFor(initialUnresolved, `${initialExcerpt}\n${tamper.line}`.slice(0, OUTPUT_EXCERPT_CHARS), result.exitCode),
+				traces: await buildTracesFor(
+					initialUnresolved,
+					`${initialExcerpt}\n${tamper.line}`.slice(0, OUTPUT_EXCERPT_CHARS),
+					result.exitCode,
+				),
 			}),
 		};
 		transition(
@@ -884,7 +976,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		transition("RECHECK", "runtime check re-run after the fixer patch");
 		let recheckResult: SandboxedRunResult;
 		try {
-			recheckResult = await runner(check.command, { cwd: input.cwd, writablePaths: check.requiredArtifacts });
+			recheckResult = await runner(check.command, {
+				cwd: input.cwd,
+				writablePaths: check.requiredArtifacts,
+			});
 		} catch (error) {
 			// NOT_RUNNABLE artefacts carry no scored findings (see
 			// TrexLoopArtefact.errors), so a refused/failed recheck after
@@ -946,7 +1041,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					repo: input.repo,
 					prNumber: input.prNumber,
 					outcome: "UNRESOLVED",
-					traces: await buildTracesFor(unresolved, `${recheckExcerpt}\n${tamper.line}`.slice(0, OUTPUT_EXCERPT_CHARS), recheckResult.exitCode),
+					traces: await buildTracesFor(
+						unresolved,
+						`${recheckExcerpt}\n${tamper.line}`.slice(0, OUTPUT_EXCERPT_CHARS),
+						recheckResult.exitCode,
+					),
 				}),
 			};
 			transition(
