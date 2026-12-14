@@ -412,8 +412,8 @@ export function isLiveGenerationEntry(entry: GenerationPointerEntry): boolean {
 }
 
 /** Size ceilings for planted-file defence: bundles and generation JSON state. */
-export const MAX_GENERATION_BUNDLE_BYTES = 512 * 1024 * 1024;
-export const MAX_GENERATION_JSON_BYTES = 8 * 1024 * 1024;
+const MAX_GENERATION_BUNDLE_BYTES = 512 * 1024 * 1024;
+const MAX_GENERATION_JSON_BYTES = 8 * 1024 * 1024;
 
 /**
  * Opens `path` only when it is a plain regular file (never a symlink, FIFO,
@@ -421,7 +421,7 @@ export const MAX_GENERATION_JSON_BYTES = 8 * 1024 * 1024;
  * check so a swap after lstat cannot redirect the read. Throws (ENOENT from
  * lstat/open preserved) for callers to treat as unreadable.
  */
-export function openSafeRegularFile(path: string, maxBytes: number): number {
+function openSafeRegularFile(path: string, maxBytes: number): number {
 	const lst = lstatSync(path);
 	if (lst.isSymbolicLink() || !lst.isFile())
 		throw new GenerationError(`refusing to read non-regular file ${path}`);
