@@ -203,7 +203,7 @@ function pathOf(node: SpecNode | null): string {
 // F-1: XML forbids a literal "<" in attribute values, so [^"<] / [^'<] reject it
 // (a literal "<" makes the whole tag fail to match and records a parse failure).
 const TAG_AT_RE =
-	/^<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
+	/<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
 // F-2: also match malformed forms (&;, &0;, &#;, &#x;, &#X..;) so they are recorded
 // as malformed entities rather than slipping through the bare-"&" fallthrough.
 const ENTITY_AT_RE = /&(#x[0-9A-Fa-f]+|#X[0-9A-Fa-f]*|#[0-9]*|[A-Za-z_][\w.-]*|[0-9][\w.-]*|);/y;
@@ -1507,7 +1507,7 @@ export function toCanonicalSpecRecord(
 		} else break;
 	}
 	const openRe =
-		/^<([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
+		/<([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
 	openRe.lastIndex = at;
 	const open = openRe.exec(record);
 	if (!open || !ROOT_TAGS.includes(open[1] as (typeof ROOT_TAGS)[number])) {
