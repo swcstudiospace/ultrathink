@@ -986,8 +986,39 @@ function assertSubmodulesAtHead(repoRoot: string, headSha: string): void {
 	}
 }
 
+/**
+ * F-16: fails unless `repoRoot`'s realpath is the worktree toplevel. A
+ * subdirectory root makes ls-tree/walk paths prefix-relative while diff
+ * paths stay toplevel-relative, silently splitting one corpus across bases.
+ */
+function assertRepoRootIsTopLevel(repoRoot: string): void {
+	let top: string;
+	try {
+		top = gitOut(repoRoot, ["rev-parse", "--show-toplevel"]).trim();
+	} catch {
+		throw new GenerationError(
+			`repoRoot ${repoRoot} is not a git checkout (rev-parse --show-toplevel failed); cannot verify it is the worktree toplevel`,
+		);
+	}
+	let topReal: string;
+	let rootReal: string;
+	try {
+		topReal = realpathSync(top);
+		rootReal = realpathSync(resolve(repoRoot));
+	} catch {
+		throw new GenerationError(
+			`repoRoot ${repoRoot} cannot be resolved to verify it is the worktree toplevel ${top || "<unknown>"}`,
+		);
+	}
+	if (topReal !== rootReal)
+		throw new GenerationError(
+			`repoRoot ${repoRoot} is not the worktree toplevel ${topReal}; pass --repo-root at the toplevel (or run from it) so indexed, pinned, and diff paths share one base`,
+		);
+}
+
 /** Fails unless `repoRoot` is a clean git checkout exactly at `headSha`. */
 function assertCheckoutAtHead(repoRoot: string, headSha: string): void {
+	assertRepoRootIsTopLevel(repoRoot);
 	const treeHead = gitHeadSha(repoRoot);
 	if (treeHead === "")
 		throw new GenerationError(
@@ -1065,6 +1096,7 @@ export function deriveChangedSet(
 	baseSha: string,
 	headSha: string,
 ): ChangedFile[] {
+	assertRepoRootIsTopLevel(repoRoot);
 	const raw = gitOut(repoRoot, ["diff", "--name-status", "-z", "-M", `${baseSha}..${headSha}`]);
 	const out: ChangedFile[] = [];
 	// With -z the stream is NUL-separated fields: STATUS, PATH[, PATH] per

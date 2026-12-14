@@ -455,11 +455,16 @@ export function readContainedRepoFile(
 	root: string,
 	relPath: string,
 	maxBytes: number = DEFAULT_BUDGETS.maxFileBytes,
+	opts?: { allowNoFollowFallback?: boolean },
 ): string | null {
 	let fd: number | undefined;
 	try {
 		const nofollow = constants.O_NOFOLLOW;
-		if (nofollow === undefined) return null;
+		// F-17: strict (default) callers fail closed when O_NOFOLLOW is
+		// unavailable. Unpinned builds may opt into the contained-realpath
+		// fallback below instead of silently skipping every file (which
+		// completed as an empty index); pinned builds keep the strict null.
+		if (nofollow === undefined && opts?.allowNoFollowFallback !== true) return null;
 		const rootReal = realpathSync(resolve(root));
 		const target = containedRepoPathFromReal(rootReal, relPath);
 		if (target === null) return null;
@@ -472,7 +477,7 @@ export function readContainedRepoFile(
 		if (validated.size > maxBytes) return null;
 		// O_NONBLOCK: a FIFO/device swapped in after validation must fail the
 		// fstat isFile check below instead of blocking the open indefinitely.
-		fd = openSync(target, constants.O_RDONLY | nofollow | (constants.O_NONBLOCK ?? 0));
+		fd = openSync(target, constants.O_RDONLY | (nofollow ?? 0) | (constants.O_NONBLOCK ?? 0));
 		const opened = fstatSync(fd);
 		if (!opened.isFile()) return null;
 		if (opened.size > maxBytes) return null;
@@ -1300,7 +1305,9 @@ export async function buildUnifiedIndex(
 				if (remote !== undefined) {
 					text = remote.text;
 				} else {
-					const containedText = readContainedRepoFile(repoRoot, file.path, budgets.maxFileBytes);
+					const containedText = readContainedRepoFile(repoRoot, file.path, budgets.maxFileBytes, {
+						allowNoFollowFallback: deps.pinnedHeadText === undefined,
+					});
 					if (containedText === null) {
 						// Oversize at read time (grew since the walk) refuses like
 						// the budget check, never a silent skip. Size only via
@@ -1452,7 +1459,9 @@ export async function buildUnifiedIndex(
 							);
 						continue;
 					}
-					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes);
+					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
+						allowNoFollowFallback: true,
+					});
 					if (reread === null || contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash)
 						throw new Error(
 							`file ${path} changed during build (content read for indexing no longer matches the worktree); refusing to stamp it under the build head`,

@@ -392,10 +392,10 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		if (v) text = text.split(v).join("***");
 	}
 	text = text
-		.replace(/(\bBearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1***")
-		.replace(/(\bAuthorization\s*[:=]\s*(?:Bearer\s+)?)[^\s,;"']+/gi, "$1***")
-		.replace(/(\b(?:x-api-key|api-key|apikey|api_key)\s*[:=]\s*)[^\s,;"']+/gi, "$1***")
-		.replace(/(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token)\s*[:=]\s*)[^\s,;"']+/gi, "$1***");
+		.replace(/(\bBearer\s+["']?)[A-Za-z0-9._~+/=-]+/gi, "$1***")
+		.replace(/(\bAuthorization["']?\s*[:=]\s*["']?(?:Bearer\s+["']?)?)[^\s,;"']+/gi, "$1***")
+		.replace(/(\b(?:x-api-key|api-key|apikey|api_key)["']?\s*[:=]\s*["']?)[^\s,;"']+/gi, "$1***")
+		.replace(/(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token)["']?\s*[:=]\s*["']?)[^\s,;"']+/gi, "$1***");
 	return text.replace(/\s+/g, " ").trim().slice(0, 500);
 }
 

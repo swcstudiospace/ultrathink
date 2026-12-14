@@ -217,6 +217,25 @@ describe("bootstrapGenerations", () => {
 		expect(fileRows(dbPath, "src/escape.ts").chunks).toHaveLength(0);
 		expect(fileRows(dbPath, "src/escape.ts").kbFile).toBeNull();
 	});
+
+	test("F-16: bootstrap from a worktree subdirectory fails closed", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		await expect(
+			bootstrapGenerations(dir, join(root, "src"), { embed: fakeEmbed(), now: () => NOW }),
+		).rejects.toThrow(/not the worktree toplevel/);
+		expect(readGenerationPointer(dir)).toBeNull();
+	});
+
+	test("F-17: nofollow-fallback reader still enforces containment", () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		expect(
+			readContainedRepoFile(root, "src/app.ts", 1_000_000, { allowNoFollowFallback: true }),
+		).toContain("alpha");
+		expect(
+			readContainedRepoFile(root, "../outside.ts", 1_000_000, { allowNoFollowFallback: true }),
+		).toBeNull();
+	});
 });
 
 describe("applyGeneration changed-set derivation", () => {
