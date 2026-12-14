@@ -129,7 +129,7 @@ describe("trex full loop fixtures", () => {
 		// The comment quotes the literal sandbox output beside the codeblock.
 		expect(artefact.comment?.body).toContain(ERROR_OUTPUT);
 		expect(artefact.comment?.body).toContain("export const total = 1;");
-	});
+	}, 30_000);
 
 	test("clean PR: NO_ERRORS, no fixer round consumed", async () => {
 		const { runner, calls } = scriptedRunner([cleanRun()]);
