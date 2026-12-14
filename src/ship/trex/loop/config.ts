@@ -75,7 +75,7 @@ function stringList(v: unknown, at: string, allowEmpty: boolean): readonly strin
 		throw new TrexLoopConfigError(at, "must be an array of non-empty strings");
 	}
 	if (!allowEmpty && v.length === 0) throw new TrexLoopConfigError(at, "must not be empty");
-	return v as readonly string[];
+	return [...(v as string[])];
 }
 
 /**
@@ -107,9 +107,9 @@ export function dangerousInterpreterFlag(
 	return undefined;
 }
 
-function positiveNumber(v: unknown, at: string): number {
-	if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) {
-		throw new TrexLoopConfigError(at, "must be a finite number > 0");
+function positiveNumber(v: unknown, at: string, max: number): number {
+	if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || v > max) {
+		throw new TrexLoopConfigError(at, `must be a finite number > 0 and <= ${max}`);
 	}
 	return v;
 }
@@ -147,9 +147,13 @@ export function resolveTrexLoopConfig(raw: unknown): TrexLoopConfig {
 		"sandbox",
 	);
 	const sandbox: TrexSandboxConfig = {
-		timeoutMs: positiveNumber(raw.sandbox.timeoutMs, "sandbox.timeoutMs"),
-		maxMemoryMb: positiveNumber(raw.sandbox.maxMemoryMb, "sandbox.maxMemoryMb"),
-		maxOutputBytes: positiveNumber(raw.sandbox.maxOutputBytes, "sandbox.maxOutputBytes"),
+		timeoutMs: positiveNumber(raw.sandbox.timeoutMs, "sandbox.timeoutMs", 2_147_483_647),
+		maxMemoryMb: positiveNumber(raw.sandbox.maxMemoryMb, "sandbox.maxMemoryMb", 65_536),
+		maxOutputBytes: positiveNumber(
+			raw.sandbox.maxOutputBytes,
+			"sandbox.maxOutputBytes",
+			16 * 1024 * 1024,
+		),
 		envAllowlist: stringList(raw.sandbox.envAllowlist, "sandbox.envAllowlist", false),
 		commandAllowlist: stringList(raw.sandbox.commandAllowlist, "sandbox.commandAllowlist", false),
 	};

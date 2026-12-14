@@ -112,7 +112,7 @@ export function buildSandboxEnv(
 
 export type TrexCommandRunner = (
 	command: readonly string[],
-	options: { cwd: string; writablePaths?: readonly string[] },
+	options: { cwd: string; writablePaths?: readonly string[]; signal?: AbortSignal },
 ) => Promise<SandboxedRunResult>;
 
 function readRssKb(pid: number): number | undefined {
@@ -204,16 +204,17 @@ function containedWritableRealpath(cwd: string, rel: string): string | null {
 		const cwdReal = realpathSync(cwd);
 		const prefix = cwdReal.endsWith(sep) ? cwdReal : `${cwdReal}${sep}`;
 		if (missingFrom >= 0) {
-			// Not-yet-existing tail (F-29): bind the nearest existing
-			// ancestor dir once its realpath is contained and no existing
-			// component is a symlink (checked above).
-			const ancestor = missingFrom === 0 ? cwd : join(cwd, ...segments.slice(0, missingFrom));
+			// No existing ancestor below cwd: refuse. Binding cwd itself
+			// would make the whole checkout writable at /work.
+			if (missingFrom === 0) return null;
+			const ancestor = join(cwd, ...segments.slice(0, missingFrom));
 			const real = realpathSync(ancestor);
 			if (real !== cwdReal && !real.startsWith(prefix)) return null;
 			return real;
 		}
 		const real = realpathSync(join(cwd, rel));
-		if (real !== cwdReal && !real.startsWith(prefix)) return null;
+		if (real === cwdReal) return null;
+		if (!real.startsWith(prefix)) return null;
 		return real;
 	} catch {
 		return null;
@@ -307,7 +308,6 @@ export function buildTrexSandboxArgs(
 		...bunAncestorDirs.flatMap((d) => ["--dir", d]),
 		...interpreterFiles.flatMap((f) => ["--ro-bind-try", f, f]),
 	];
-	const tmpDirPath = opts.tmpDirPath ?? "/tmp/trex-scratch";
 	const sandboxPath = [
 		...new Set([
 			...(opts.binaryPaths ?? []).map((f) => dirname(f)),
@@ -342,10 +342,9 @@ export function buildTrexSandboxArgs(
 		"/dev",
 		"--tmpfs",
 		"/tmp",
-		"--dir",
-		TREX_SANDBOX_TMP,
-		"--bind",
-		tmpDirPath,
+		// Size-bounded tmpfs (RAM-backed, never host disk) instead of a
+		// writable host-directory bind that PR code could use to fill disk.
+		"--tmpfs",
 		TREX_SANDBOX_TMP,
 		"--dir",
 		"/tmp/home",
@@ -390,7 +389,8 @@ export function buildTrexSandboxArgs(
 				break;
 			}
 		}
-		const inside = existing === 0 ? "/work" : `/work/${segments.slice(0, existing).join("/")}`;
+		if (existing === 0) continue;
+		const inside = `/work/${segments.slice(0, existing).join("/")}`;
 		if (boundWritable.has(inside)) continue;
 		boundWritable.add(inside);
 		args.push("--bind", contained, inside);
@@ -445,6 +445,17 @@ const SOURCE_EXTENSIONS = new Set([
  * a secrets/ module dir) are NOT sensitive: source extensions are exempt
  * and bare-word matching applies only to non-directory, non-source files. */
 function isSensitiveName(name: string, isDir = false): boolean {
+	const lower = name.toLowerCase();
+	// *.env (prod.env), .envrc, secrets//credentials/ dirs and credential-shaped files.
+	if (
+		lower === ".envrc" ||
+		lower.endsWith(".env") ||
+		lower.startsWith(".env.") ||
+		/(^|[-_.])(credentials?|secrets?|tokens?|passwords?|passwd|api[-_]?keys?|service[-_]?accounts?)([-_.]|$)/i.test(
+			name,
+		)
+	)
+		return true;
 	if (/\.(pem|key|p12|pfx|keystore)$/i.test(name)) return true;
 	const dot = name.lastIndexOf(".");
 	if (!isDir && dot > 0 && SOURCE_EXTENSIONS.has(name.slice(dot).toLowerCase())) return false;
@@ -482,6 +493,8 @@ function isSensitiveName(name: string, isDir = false): boolean {
 
 const SHADOW_MAX_DEPTH = 32;
 const SHADOW_MAX_ENTRIES = 50_000;
+/** Cap on emitted shadow binds so argv+envp can never approach ARG_MAX (E2BIG). */
+const SHADOW_MAX_EMITTED = 512;
 
 /** Bounded discovery (F-32) of sensitive paths under cwd to shadow inside /work. Descends everywhere except node_modules/.git (shadowed/huge); symlinks with a sensitive name or sensitive target basename are shadowed too. */
 function discoverShadowPaths(cwd: string): string[] {
@@ -506,11 +519,15 @@ function discoverShadowPaths(cwd: string): string[] {
 				} catch {
 					/* unreadable link */
 				}
-				if (isSensitiveName(entry.name) || isSensitiveName(targetBase)) out.push(path);
+				if (
+					out.length < SHADOW_MAX_EMITTED &&
+					(isSensitiveName(entry.name) || isSensitiveName(targetBase))
+				)
+					out.push(path);
 				continue;
 			}
 			if (isSensitiveName(entry.name, entry.isDirectory())) {
-				out.push(path);
+				if (out.length < SHADOW_MAX_EMITTED) out.push(path);
 				continue;
 			}
 			if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git")
@@ -614,9 +631,25 @@ export function createSandboxRunner(
 					{ cwd: options.cwd, env: {}, stdio: ["ignore", "pipe", "pipe"], detached: true },
 				);
 			} catch (error) {
-				// Synchronous spawn throw (invalid cwd/options): no child
-				// handlers will ever fire, so remove the scratch here.
 				removeScratch();
+				const code = (error as NodeJS.ErrnoException).code;
+				if (code === "E2BIG") {
+					// PR-tree-forced argv overflow is scored, never a trusted env gap.
+					resolve({
+						exitCode: null,
+						stdout: "",
+						stderr: "Error: spawn bwrap E2BIG argument list too long",
+						timedOut: false,
+						memoryExceeded: false,
+						outputExceeded: false,
+						spawnFailed: false,
+						memoryEnforced: false,
+						envNames: Object.keys(env).sort(),
+						envStripped: stripped,
+						durationMs: Date.now() - started,
+					});
+					return;
+				}
 				reject(error instanceof Error ? error : new Error(String(error)));
 				return;
 			}
@@ -724,6 +757,12 @@ export function createSandboxRunner(
 					killGroup();
 				}
 			}, 250);
+			const onAbort = (): void => {
+				timedOut = true;
+				killGroup();
+			};
+			options.signal?.addEventListener("abort", onAbort, { once: true });
+			if (options.signal?.aborted) onAbort();
 			const onData = (isStdout: boolean, chunk: Buffer): void => {
 				// F-21: cap accounting is in BYTES (chunk.byteLength), not
 				// decoded-string characters (multibyte UTF-8 is up to
@@ -759,7 +798,8 @@ export function createSandboxRunner(
 					);
 					return;
 				}
-				spawnFailed = true;
+				// E2BIG (PR-forced ARG_MAX overflow) is scored, not an env gap.
+				if ((error as NodeJS.ErrnoException).code !== "E2BIG") spawnFailed = true;
 				if (stderr.length < cap) stderr = `${stderr}${error.name}: ${error.message}`.slice(0, cap);
 				finish(null);
 			});
