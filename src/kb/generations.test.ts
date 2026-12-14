@@ -857,9 +857,9 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		expect(isContainedPath("/tmp/root", "/tmp/root/../evil")).toBe(false);
 		// Hermetic temp-root read: exact content, not mere non-null.
 		const { root } = makeRepo({ "src/app.ts": APP_V1 });
-		expect(readContainedRepoFile(root, "src/app.ts", 1_000_000, { allowNoFollowFallback: true })).toBe(
-			APP_V1,
-		);
+		expect(
+			readContainedRepoFile(root, "src/app.ts", 1_000_000, { allowNoFollowFallback: true }),
+		).toBe(APP_V1);
 		expect(
 			readContainedRepoFile(root, "../outside.ts", 1_000_000, { allowNoFollowFallback: true }),
 		).toBeNull();
