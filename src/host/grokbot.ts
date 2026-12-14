@@ -526,7 +526,7 @@ function presentedCandidateIndices(user: string): number[] {
 	const indices = [...section.matchAll(/<candidate index="(\d+)"/g)].map((m) => Number(m[1]));
 	// F-23: gaps are legitimate (survivors by allocated branch index after
 	// failures), so the presented index attributes themselves are the allowed
-	// set — selection is a membership test, not a count bound. Duplicates/zero
+	// set -- selection is a membership test, not a count bound. Duplicates/zero
 	// fail closed (empty set presented).
 	if (
 		indices.length > 0 &&
@@ -547,11 +547,11 @@ export function validateBranchSelection(
 	request?: Pick<PendingRequest, "user" | "candidateCount" | "candidateIndices">,
 ): Validation {
 	// F-23: membership in the presented index attributes governs, not a count
-	// bound — with gapped indexes (2,5,7) replying 7 is correct and 3 is not
+	// bound -- with gapped indexes (2,5,7) replying 7 is correct and 3 is not
 	// presented. Prefer indices stamped at journal time; a legacy
 	// candidateCount alone (no recoverable indexes) means contiguous 1..count.
 	// F-27: structured journal stamps (candidateIndices, then candidateCount)
-	// govern over the heuristic parse of untrusted user text — injected
+	// govern over the heuristic parse of untrusted user text -- injected
 	// `<candidate` markup in conclusions must never shrink or shift the bound.
 	// The text parse is only a legacy fallback for unstamped payloads.
 	const presentedIndices: readonly number[] =
@@ -564,14 +564,14 @@ export function validateBranchSelection(
 					: presentedCandidateIndices(request.user ?? "");
 	const presented = presentedIndices.length;
 	// F-28: a payload spanning several nodes (wave-style) cannot bound a
-	// per-node selection — the presented count would be the sum across nodes.
+	// per-node selection -- the presented count would be the sum across nodes.
 	// Fail closed; production selector payloads carry exactly one current_node.
 	if (request !== undefined && ((request.user ?? "").match(/<current_node id="/g)?.length ?? 0) > 1)
 		return {
 			ok: false,
 			errors: ["selector payload spans multiple nodes; per-node selection required"],
 		};
-	// F-16: a supplied request presenting zero candidates fails closed — an
+	// F-16: a supplied request presenting zero candidates fails closed -- an
 	// empty/truncated payload must never validate against the global ceiling.
 	// Without a request (legacy direct callers/tests that took only raw), keep
 	// the previous bounded contract: TOT_BRANCHES (5). F-29: widening this to
