@@ -8,7 +8,8 @@
  * a root object with per-leg and per-tool entries, each carrying
  * enabled / order / transport / failure / promptVariant.
  */
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export type BootLeg = "muse" | "qwen" | "openrouter";
 type BootTool = "uplift" | "swarm" | "kb" | "substrate" | "core";
@@ -32,14 +33,32 @@ export interface ResolveBootConfigOptions {
 	snapshotBaseDir?: string;
 }
 
+/** Realpath of the deepest existing ancestor plus the remaining suffix (F-23). */
+function realpathOrResolve(p: string): string {
+	let cur = resolve(p);
+	const suffix: string[] = [];
+	for (;;) {
+		try {
+			const real = realpathSync(cur);
+			return suffix.length ? join(real, ...suffix) : real;
+		} catch {
+			const parent = dirname(cur);
+			if (parent === cur) return resolve(p);
+			suffix.unshift(basename(cur));
+			cur = parent;
+		}
+	}
+}
+
 /**
- * Resolves snapshotPath inside snapshotBaseDir (F-18): rejects traversal,
- * absolute paths outside the base, and non-.json targets. Returns the
- * resolved absolute path. Throws BootConfigError naming snapshotPath.
+ * Resolves snapshotPath inside snapshotBaseDir (F-18, F-23): rejects traversal,
+ * absolute paths outside the base, non-.json targets, and symlink escapes
+ * (both base and target are realpath-resolved before the containment check).
+ * Returns the resolved absolute path. Throws BootConfigError naming snapshotPath.
  */
 export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): string {
-	const base = resolve(baseDir ?? process.cwd());
-	const resolved = resolve(base, snapshotPath);
+	const base = realpathOrResolve(resolve(baseDir ?? process.cwd()));
+	const resolved = realpathOrResolve(resolve(base, snapshotPath));
 	const rel = relative(base, resolved);
 	if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
 		throw new BootConfigError(
@@ -121,8 +140,14 @@ function checkEntry(raw: unknown, at: string, extra: string[]): Record<string, u
 		throw new BootConfigError(`${at}.transport`, `must be one of ${TRANSPORTS.join("|")}`);
 	if (!FAILURES.includes(raw.failure as BootFailure))
 		throw new BootConfigError(`${at}.failure`, `must be one of ${FAILURES.join("|")}`);
-	if (typeof raw.promptVariant !== "string" || raw.promptVariant.trim() === "")
-		throw new BootConfigError(`${at}.promptVariant`, "must be a non-empty string");
+	if (
+		typeof raw.promptVariant !== "string" ||
+		!/^[A-Za-z0-9][A-Za-z0-9._@+-]*$/.test(raw.promptVariant)
+	)
+		throw new BootConfigError(
+			`${at}.promptVariant`,
+			"must be a single-line identifier (no whitespace, control, or markup characters)",
+		);
 	return raw;
 }
 
@@ -130,8 +155,14 @@ function checkEntry(raw: unknown, at: string, extra: string[]): Record<string, u
 export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptions): BootConfig {
 	if (!isRecord(raw)) throw new BootConfigError("(root)", "boot config must be a JSON object");
 	exactKeys(raw, ["configVersion", "legs", "tools"], "(root)");
-	if (typeof raw.configVersion !== "string" || raw.configVersion.trim() === "")
-		throw new BootConfigError("configVersion", "must be a non-empty string");
+	if (
+		typeof raw.configVersion !== "string" ||
+		!/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(raw.configVersion)
+	)
+		throw new BootConfigError(
+			"configVersion",
+			"must be a single-line version identifier (no whitespace, control, or markup characters)",
+		);
 	if (!isRecord(raw.legs)) throw new BootConfigError("legs", "must be an object");
 	exactKeys(raw.legs, LEGS, "legs");
 	if (!isRecord(raw.tools)) throw new BootConfigError("tools", "must be an object");
@@ -166,6 +197,8 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 		if (toolOrders.has(e.order as number))
 			throw new BootConfigError(`tools.${tool}.order`, "duplicate tool order");
 		toolOrders.add(e.order as number);
+		// Clone before any rewriting (F-24): resolveBootConfig must not mutate raw.
+		const entry: Record<string, unknown> = { ...e };
 		if (tool === "substrate") {
 			if (e.snapshotPath !== null && typeof e.snapshotPath !== "string")
 				throw new BootConfigError("tools.substrate.snapshotPath", "must be a string path or null");
@@ -188,19 +221,19 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 					"must be a positive finite integer",
 				);
 			if (typeof e.snapshotPath === "string" && e.snapshotPath.trim() !== "") {
-				// Containment (F-18): store the resolved in-base absolute path.
-				e.snapshotPath = resolveSnapshotPath(e.snapshotPath, options?.snapshotBaseDir);
+				// Containment (F-18/F-23): resolved path stored only on the clone.
+				entry.snapshotPath = resolveSnapshotPath(e.snapshotPath, options?.snapshotBaseDir);
 			}
 			if (
 				e.transport === "snapshot" &&
-				(typeof e.snapshotPath !== "string" || e.snapshotPath.trim() === "")
+				(typeof entry.snapshotPath !== "string" || entry.snapshotPath.trim() === "")
 			)
 				throw new BootConfigError(
 					"tools.substrate.snapshotPath",
 					"snapshot transport requires a snapshot path",
 				);
 		}
-		tools[tool] = { ...e };
+		tools[tool] = entry;
 	}
 	return {
 		configVersion: raw.configVersion,
