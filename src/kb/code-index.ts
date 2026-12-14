@@ -23,7 +23,6 @@ import {
 	constants,
 	existsSync,
 	fstatSync,
-	lstatSync,
 	mkdirSync,
 	openSync,
 	readdirSync,
@@ -427,6 +426,19 @@ function containedRepoPathFromReal(rootReal: string, relPath: string): string | 
 	}
 }
 
+/** Size of a contained regular file, or null when out-of-tree/unreadable/not a file. Never stats through an unchecked join. */
+export function statContainedRepoFileSize(root: string, relPath: string): number | null {
+	try {
+		const rootReal = realpathSync(resolve(root));
+		const target = containedRepoPathFromReal(rootReal, relPath);
+		if (target === null) return null;
+		const st = statSync(target);
+		return st.isFile() ? st.size : null;
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Reads `relPath` under `root` without a check-then-read TOCTOU window: the
  * validated real target is opened with O_NOFOLLOW, the opened fd's dev/ino is
@@ -452,9 +464,9 @@ export function readContainedRepoFile(
 		// Fail closed where O_NOFOLLOW is unavailable (e.g. Windows): without
 		// it a final-component symlink swapped in after validation would be
 		// followed and the dev/ino revalidation could compare a symlink
-		// against itself. Also reject a final-component symlink outright.
+		// against itself. A validated in-tree final symlink is fine: we
+		// open its real target above, and O_NOFOLLOW refuses any swap.
 		if (constants.O_NOFOLLOW === undefined) return null;
-		if (lstatSync(target).isSymbolicLink()) return null;
 		const validated = statSync(target);
 		if (!validated.isFile()) return null;
 		if (validated.size > maxBytes) return null;
@@ -609,14 +621,21 @@ export function walkRepoSource(
 			// reveal an excluded segment in the resolved target path.
 			let entryTargetRel: string[];
 			try {
-				entryTargetRel = relative(rootReal, realpathSync(full)).split(sep);
+				const entryReal = realpathSync(full);
+				if (!isContainedPath(rootReal, entryReal)) continue;
+				entryTargetRel = relative(rootReal, entryReal).split(sep);
 				if (entryTargetRel.some((segment) => EXCLUDED_DIRS.has(segment))) continue;
 				if (entryTargetRel[0] === "kb") continue;
 			} catch {
-				// Fail closed: without the canonical target the exclusion
-				// checks above cannot run, so never fall back to entry-name
-				// checks or index under the logical alias path.
-				continue;
+				// Fail closed under an alias dir: without the canonical
+				// target the exclusion checks cannot run there. Under the
+				// canonical dir itself entry-name checks are exact, so a
+				// transient realpath failure (e.g. deleted mid-walk) falls
+				// back to the logical rel path instead of dropping files.
+				if (!isCanonical) continue;
+				entryTargetRel = [...logicalRel, entry.name];
+				if (entryTargetRel.some((segment) => EXCLUDED_DIRS.has(segment))) continue;
+				if (entryTargetRel[0] === "kb") continue;
 			}
 			if (entry.isDirectory()) {
 				if (EXCLUDED_DIRS.has(entry.name)) continue;
@@ -670,6 +689,37 @@ CREATE TABLE IF NOT EXISTS meta (
 	value TEXT NOT NULL
 );
 `;
+
+/** Inserts one kb_files row per chunk-bearing path (hash "" unknown), reconciling chunk_count. */
+function backfillKbFiles(db: Database): void {
+	let headSha = "";
+	try {
+		const metaRow = db
+			.query<{ value: string }, []>(
+				"SELECT value FROM meta WHERE key IN ('buildSha', 'kb.head_sha') ORDER BY key DESC LIMIT 1",
+			)
+			.get();
+		headSha = metaRow?.value ?? "";
+	} catch {
+		headSha = "";
+	}
+	const chunksExisted =
+		db
+			.query<{ n: number }, []>(
+				"SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'chunks'",
+			)
+			.get()?.n ?? 0;
+	if (chunksExisted === 0) return;
+	const insert = db.query(
+		`INSERT INTO kb_files (path, content_hash, chunk_count, head_sha) VALUES (?, ?, ?, ?)
+		 ON CONFLICT(path) DO NOTHING`,
+	);
+	for (const chunkRow of db
+		.query<{ path: string; n: number }, []>("SELECT path, COUNT(*) AS n FROM chunks GROUP BY path")
+		.all()) {
+		insert.run(chunkRow.path, "", chunkRow.n, headSha);
+	}
+}
 
 /** Lowercased unique whitespace/punctuation tokens for the degraded lexical path. */
 function lexicalTerms(text: string): string {
@@ -732,8 +782,13 @@ export function migrateIndexDb(db: Database): void {
 	if (version >= KB_SCHEMA_VERSION) {
 		// Version stamp alone must not skip DDL: a DB stamped 1 without
 		// kb_files (partial/manual/external bump) would otherwise throw
-		// "no such table" forever. IF NOT EXISTS makes ensuring it cheap.
-		if (kbFilesExisted === 0) db.transaction(() => db.exec(KB_FILES_DDL))();
+		// "no such table" forever. Backfill it exactly like the legacy
+		// migration below, or the inventory stays empty while chunks exist.
+		if (kbFilesExisted === 0)
+			db.transaction(() => {
+				db.exec(KB_FILES_DDL);
+				backfillKbFiles(db);
+			})();
 		return;
 	}
 	let backfillComplete = kbFilesExisted === 0;
@@ -745,38 +800,7 @@ export function migrateIndexDb(db: Database): void {
 	// reconciles, and the next full/incremental rebuild stamps the real hash.
 	const runMigration = db.transaction(() => {
 		db.exec(KB_FILES_DDL);
-		let headSha = "";
-		try {
-			const metaRow = db
-				.query<{ value: string }, []>(
-					"SELECT value FROM meta WHERE key IN ('buildSha', 'kb.head_sha') ORDER BY key DESC LIMIT 1",
-				)
-				.get();
-			headSha = metaRow?.value ?? "";
-		} catch {
-			headSha = "";
-		}
-		const chunksExisted =
-			db
-				.query<{ n: number }, []>(
-					"SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'chunks'",
-				)
-				.get()?.n ?? 0;
-		const chunkRows =
-			chunksExisted === 0
-				? []
-				: db
-						.query<{ path: string; n: number }, []>(
-							"SELECT path, COUNT(*) AS n FROM chunks GROUP BY path",
-						)
-						.all();
-		const insert = db.query(
-			`INSERT INTO kb_files (path, content_hash, chunk_count, head_sha) VALUES (?, ?, ?, ?)
-			 ON CONFLICT(path) DO NOTHING`,
-		);
-		for (const chunkRow of chunkRows) {
-			insert.run(chunkRow.path, "", chunkRow.n, headSha);
-		}
+		backfillKbFiles(db);
 		backfillComplete = true;
 	});
 	// Failures propagate: the transaction has rolled back (no partial
@@ -1082,8 +1106,6 @@ function resolveBuildSha(repoRoot: string, override?: string): string {
 				"protocol.allow=never",
 				"-c",
 				`safe.directory=${resolve(repoRoot)}`,
-				"-c",
-				"safe.directory=*",
 				"rev-parse",
 				"HEAD",
 			],
@@ -1268,12 +1290,9 @@ export async function buildUnifiedIndex(
 						// the budget check, never a silent skip. Size only via
 						// stat (walked size, refreshed) - never re-read an
 						// unbounded file into memory to measure it.
-						let probeBytes = file.bytes;
-						try {
-							probeBytes = statSync(join(repoRoot, ...file.path.split("/"))).size;
-						} catch {
-							// Keep the walked size.
-						}
+						// Contained stat only: an unchecked join would follow a
+						// swapped symlink out-of-tree and misclassify by its size.
+						const probeBytes = statContainedRepoFileSize(repoRoot, file.path) ?? file.bytes;
 						if (probeBytes > budgets.maxFileBytes)
 							throw new OverBudgetError(
 								"file-too-large",
@@ -1418,7 +1437,10 @@ export async function buildUnifiedIndex(
 					builtAt: now().toISOString(),
 					model,
 					chunkCount: chunks.length,
-					docCount: fileHashByPath.size,
+					// Legacy contract: docCount counts chunk-bearing docs only.
+					// Zero-chunk files still get kb_files rows below; they are
+					// counted by the generations manifest inventory, not here.
+					docCount: perFileChunks.size,
 					source: repoRoot,
 					reusedChunks,
 					embeddedChunks,

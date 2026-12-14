@@ -191,7 +191,7 @@ describe("bootstrapGenerations", () => {
 		expect(onDisk.dbSha256).toBe(manifest.dbSha256);
 	});
 
-	test("zero-chunk file: kb_files row exists and docCount/filesAfter count all read files", async () => {
+	test("zero-chunk file: kb_files row and filesAfter count it; docCount counts chunk-bearing docs only", async () => {
 		const { root } = makeRepo({ "src/app.ts": APP_V1, "src/empty.ts": "" });
 		const dir = kbDir();
 		const manifest = await bootstrapGenerations(dir, root, { embed: fakeEmbed(), now: () => NOW });
@@ -199,7 +199,7 @@ describe("bootstrapGenerations", () => {
 		const empty = fileRows(bundlePath(dir), "src/empty.ts");
 		expect(empty.chunks).toHaveLength(0);
 		expect(empty.kbFile?.chunk_count).toBe(0);
-		expect(metaValue(bundlePath(dir), "docCount")).toBe("2");
+		expect(metaValue(bundlePath(dir), "docCount")).toBe("1");
 	});
 
 	test("in-tree symlink is indexed under its link path; out-of-tree symlink is not indexed", async () => {
@@ -861,6 +861,35 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		const walked = walkRepoSource(root).map((f) => f.path);
 		expect(walked).not.toContain("src/package-lock.json");
 		expect(walked).not.toContain("src/foo.png");
+	});
+
+	test("F-21r: version>=1 DB missing kb_files is backfilled from chunks", () => {
+		const db = new Database(":memory:");
+		try {
+			db.exec(`
+CREATE TABLE chunks (chunk_id TEXT PRIMARY KEY, path TEXT NOT NULL, span TEXT NOT NULL,
+	kind TEXT NOT NULL, text TEXT NOT NULL, tokens INTEGER NOT NULL, embedding BLOB, model TEXT);
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT INTO chunks VALUES ('src/a.ts#0', 'src/a.ts', '1-1', 'code', 'x', 1, NULL, 'm');
+INSERT INTO chunks VALUES ('src/a.ts#1', 'src/a.ts', '2-2', 'code', 'y', 1, NULL, 'm');
+PRAGMA user_version = 1;
+`);
+			migrateIndexDb(db);
+			const rows = db
+				.query<{ path: string; chunk_count: number }, []>(
+					"SELECT path, chunk_count FROM kb_files ORDER BY path",
+				)
+				.all();
+			expect(rows).toEqual([{ path: "src/a.ts", chunk_count: 2 }]);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("F-16r: contained reader reads an in-tree final symlink under its link path", () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		symlinkSync(join(root, "src", "app.ts"), join(root, "src", "link.ts"));
+		expect(readContainedRepoFile(root, "src/link.ts")).toContain("alpha");
 	});
 
 	test("F-17: EOL normalization maps CRLF/CR worktree text to the LF blob form", () => {

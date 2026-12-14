@@ -239,6 +239,7 @@ import {
 	OverBudgetError,
 	readContainedRepoFile,
 	stampKbProvenance,
+	statContainedRepoFileSize,
 	upsertKbFile,
 	walkRepoSource,
 	type IndexedFile,
@@ -559,8 +560,6 @@ function gitOut(repoRoot: string, args: string[]): string {
 			...HARDENED_GIT_ARGS,
 			"-c",
 			`safe.directory=${resolve(repoRoot)}`,
-			"-c",
-			"safe.directory=*",
 			"-C",
 			repoRoot,
 			...args,
@@ -1423,7 +1422,7 @@ function countRows(db: Database, table: "chunks" | "kb_files"): number {
 	return row?.n ?? 0;
 }
 
-/** Manifest file count in every branch: all kb_files rows (matches `docCount`), incl. zero-chunk files. */
+/** Manifest file count in every branch: all kb_files rows, incl. zero-chunk files (docCount counts chunk-bearing docs only). */
 function countChunkFiles(db: Database): number {
 	return countRows(db, "kb_files");
 }
@@ -1576,9 +1575,11 @@ export async function bootstrapGenerations(
 		// buildUnifiedIndex stamps kb.builder_version with KB_BUILDER_VERSION;
 		// restamp with the effective builderVersion (as the incremental and
 		// escalated apply paths do) so bundle provenance matches the manifest.
+		let bootstrappedFiles = result.docCount;
 		try {
 			const stampDb = openIndexDb(bundlePath);
 			try {
+				bootstrappedFiles = countChunkFiles(stampDb);
 				stampKbProvenance(stampDb, {
 					generation: 0,
 					baseSha: buildSha,
@@ -1607,7 +1608,7 @@ export async function bootstrapGenerations(
 			changedSet: [],
 			counts: {
 				filesBefore: 0,
-				filesAfter: result.docCount,
+				filesAfter: bootstrappedFiles,
 				chunksBefore: 0,
 				chunksAfter: result.chunkCount,
 			},
@@ -1841,8 +1842,10 @@ export async function applyGeneration(
 				throw error;
 			}
 			let stampDb: Database | undefined;
+			let escalatedFiles = fullResult.docCount;
 			try {
 				stampDb = openIndexDb(escalatedScratchPath);
+				escalatedFiles = countChunkFiles(stampDb);
 				stampKbProvenance(stampDb, {
 					generation,
 					baseSha: opts.baseSha,
@@ -1890,7 +1893,7 @@ export async function applyGeneration(
 				changedSet,
 				counts: {
 					filesBefore,
-					filesAfter: fullResult.docCount,
+					filesAfter: escalatedFiles,
 					chunksBefore,
 					chunksAfter: fullResult.chunkCount,
 				},
@@ -1987,10 +1990,19 @@ export async function applyGeneration(
 						`${entry.path} is ${walkedSize} bytes (maxFileBytes=${DEFAULT_MAX_FILE_BYTES})`,
 					);
 				const text = readContainedRepoFile(root, entry.path);
-				if (text === null)
+				if (text === null) {
+					// Grew past the cap since the walk: same typed refusal as
+					// the walked-size check above, not a generic unreadable.
+					const rereadSize = statContainedRepoFileSize(root, entry.path);
+					if (rereadSize !== null && rereadSize > DEFAULT_MAX_FILE_BYTES)
+						throw new OverBudgetError(
+							"file-too-large",
+							`${entry.path} is ${rereadSize} bytes (maxFileBytes=${DEFAULT_MAX_FILE_BYTES})`,
+						);
 					throw new GenerationError(
 						`file ${entry.path} was walked at HEAD ${opts.headSha} but could not be read; refusing to treat it as deleted`,
 					);
+				}
 				const indexed = await indexOneFile(deps.embed, entry.path, text, deps.batchSize);
 				prepared.push({
 					entry,
@@ -2054,7 +2066,15 @@ export async function applyGeneration(
 				setMeta(db, "buildSha", opts.headSha);
 				setMeta(db, "builtAt", now().toISOString());
 				setMeta(db, "chunkCount", String(countRows(db, "chunks")));
-				setMeta(db, "docCount", String(countRows(db, "kb_files")));
+				setMeta(
+					db,
+					"docCount",
+					String(
+						db.query<{ n: number }, []>(
+							"SELECT COUNT(DISTINCT path) AS n FROM chunks",
+						).get()?.n ?? 0,
+					),
+				);
 				// Integrity, inside the transaction: totals must reconcile with the
 				// per-file inventory, and every changed file must be in its
 				// expected state. Any mismatch throws and rolls everything back.

@@ -152,11 +152,25 @@ function parseArgs(argv: string[]): ParseOutcome {
 		for (let i = 0; i < rest.length; i += 1) {
 			const token = rest[i] as string;
 			if (token.startsWith("--")) {
-				if (token.includes("=")) continue;
-				if (token in VALUE_FLAGS) {
-					if (i + 1 >= rest.length) return { ok: false, error: `${token} needs a value` };
-					i += 1;
+				if (token.includes("=")) {
+					const name = token.slice(0, token.indexOf("="));
+					if (!(name in VALUE_FLAGS)) return { ok: false, error: `unknown argument ${name}` };
+					continue;
 				}
+				if (token in VALUE_FLAGS) {
+					const next = rest[i + 1];
+					if (next === undefined || next.startsWith("--"))
+						return { ok: false, error: `${token} needs a value` };
+					i += 1;
+					continue;
+				}
+				if (
+					token !== "--json" &&
+					token !== "--all" &&
+					token !== "--once" &&
+					token !== "--daemon-notify"
+				)
+					return { ok: false, error: `unknown argument ${token}` };
 				continue;
 			}
 			actionIndex = i;
@@ -193,7 +207,8 @@ function parseArgs(argv: string[]): ParseOutcome {
 					return { ok: false, error: `--interval-ms needs a positive integer of ms, got ${value}` };
 				args.intervalMs = intervalMs;
 			} else if (name === "--manifest") args.manifest = value;
-			else args.branch = value;
+			else if (name === "--branch") args.branch = value;
+			else return { ok: false, error: `unknown argument ${name}` };
 			continue;
 		}
 		if (arg === "--json") {
@@ -228,7 +243,8 @@ function parseArgs(argv: string[]): ParseOutcome {
 					return { ok: false, error: `--interval-ms needs a positive integer of ms, got ${value}` };
 				args.intervalMs = intervalMs;
 			} else if (arg === "--manifest") args.manifest = value;
-			else args.branch = value;
+			else if (arg === "--branch") args.branch = value;
+			else return { ok: false, error: `unknown argument ${arg}` };
 			continue;
 		}
 		return { ok: false, error: `unknown argument ${arg}` };
