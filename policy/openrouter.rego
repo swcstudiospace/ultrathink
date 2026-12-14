@@ -65,6 +65,8 @@ openrouter_allowed := {
 	"src/review/omp-openrouter.ts": "Three-bot hierarchy OpenRouter leg via omp CLI: OPENROUTER_API_KEY env and completer symbols (owner decision 2026-12-10)",
 	"src/review/qwen.ts": "Qwen completer: OPENROUTER_API_KEY passthrough for OpenAI-compatible routes (owner decision 2026-12-10)",
 	"src/route-defaults.ts": "Scrub list: the Jev key variables are dropped from model-CLI child envs",
+	"src/ship/boot/config.ts": "Boot config schema: openrouter leg of the three-bot hierarchy named as a boot leg, no key handling (owner decision 2026-12-10)",
+	"src/ship/boot/fixtures/boot-config.json": "Boot config fixture: names the openrouter boot leg for resolver tests (owner decision 2026-12-10)",
 	"src/ship/review-hierarchy.ts": "Three-bot chain: openrouter leg credential check and model resolution (owner decision 2026-12-10)",
 	"src/stack/decisions.ts": "Jev: stack probe names the Jev key variables and the retired OPENROUTER_API_KEY export",
 	"src/uplift/commands.ts": "Jev: status line for the provider and its key source",

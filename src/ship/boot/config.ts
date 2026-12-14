@@ -9,11 +9,11 @@
  * enabled / order / transport / failure / promptVariant.
  */
 export type BootLeg = "muse" | "qwen" | "openrouter";
-export type BootTool = "uplift" | "swarm" | "kb" | "substrate" | "core";
-export type BootTransport = "live" | "snapshot" | "off";
-export type BootFailure = "abort" | "degrade-loud";
+type BootTool = "uplift" | "swarm" | "kb" | "substrate" | "core";
+type BootTransport = "live" | "snapshot" | "off";
+type BootFailure = "abort" | "degrade-loud";
 
-export interface BootLegConfig {
+interface BootLegConfig {
 	enabled: boolean;
 	order: number;
 	transport: BootTransport;
@@ -28,7 +28,7 @@ export interface BootToolConfig {
 	failure: BootFailure;
 	promptVariant: string;
 }
-export interface BootSubstrateConfig extends BootToolConfig {
+interface BootSubstrateConfig extends BootToolConfig {
 	snapshotPath: string | null;
 	maxAgeSeconds: number;
 }
@@ -152,5 +152,3 @@ export function parseBootConfig(text: string): BootConfig {
 	}
 	return resolveBootConfig(parsed);
 }
-export const BOOT_LEGS = LEGS;
-export const BOOT_TOOLS = TOOLS;

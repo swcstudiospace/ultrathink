@@ -19,7 +19,7 @@ import { buildCiUpliftPrefix } from "../ci-uplift.ts";
 import { resolveBootConfig, type BootConfig, type BootLeg, type BootToolConfig } from "./config.ts";
 import { SWARM_VARIANTS } from "./variants.ts";
 
-export interface BootStageRecord {
+interface BootStageRecord {
 	name: string;
 	mode: string;
 	status: "ok" | "degraded" | "off" | "skipped";
@@ -63,7 +63,7 @@ export interface BootPipelineResult {
 	artefact: { bootManifest: BootManifest };
 }
 
-export class BootStageError extends Error {
+class BootStageError extends Error {
 	constructor(stage: string, detail: string) {
 		super(`boot stage ${stage} aborted: ${detail}`);
 		this.name = "BootStageError";
@@ -82,7 +82,7 @@ function stageFailure(
 }
 
 /** Renders the manifest into job-summary text. */
-export function renderBootSummary(manifest: BootManifest): string {
+function renderBootSummary(manifest: BootManifest): string {
 	const lines = [
 		`Boot manifest (${manifest.leg}, config ${manifest.configVersion}):`,
 		`swarm.mode=${manifest.swarmVariant}`,
