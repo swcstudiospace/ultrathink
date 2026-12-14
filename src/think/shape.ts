@@ -203,7 +203,8 @@ export function prescribedNodeCount(signals: SizingSignals): number {
 		!signals.programmeScale &&
 		!signals.highAmbiguity
 	)
-		return 5;
+		// F-28: never prescribe below the 6-node floor consumers assume.
+		return 6;
 	if (
 		signals.surfaces >= 5 ||
 		signals.extraGenerateThreads >= 2 ||
@@ -426,7 +427,10 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 		// records past the §6 sequence this helper documents.
 		// F-24: selector-fallback attempted selection at least once: count 1 (measured may exceed with retries); single-survivor-skip: zero.
 		// F-26: a mixed level (a measured sibling beside a wave-bundled node) still cost the one bundled call for its unmeasured bundled nodes; measured stamps are counted per-node below, independently, as promptAccounting does.
+		// F-29: measured attempts govern their level -- a mixed level counts
+		// the measured sum below, not one bundled call on top of it.
 		if (
+			!level.some((node) => measuredSelectionAttempts(node) !== undefined) &&
 			level.some(
 				(node) =>
 					measuredSelectionAttempts(node) === undefined &&

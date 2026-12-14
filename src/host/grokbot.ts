@@ -47,7 +47,6 @@ import {
 	MAX_STEPS,
 	MIN_NODES,
 	MIN_STEPS,
-	TOT_BRANCHES,
 	type ThoughtNode,
 } from "../think/types.ts";
 import { nodeStepTitles, splitRationaleSteps } from "../track/plan.ts";
@@ -596,10 +595,13 @@ export function validateBranchSelection(
 			ok: false,
 			errors: ["selector payload presents no candidates to select from"],
 		};
+	// F-27: with no request, bound to the full presented range a shaped node
+	// can present (1..MAX_BRANCHES, indexes 6-8 included) -- the same range
+	// the strict whole-reply parse below accepts with a request.
 	const allowed: readonly number[] =
 		request !== undefined
 			? presentedIndices.filter((k) => k >= 1 && k <= MAX_BRANCHES)
-			: Array.from({ length: TOT_BRANCHES }, (_, i) => i + 1);
+			: Array.from({ length: MAX_BRANCHES }, (_, i) => i + 1);
 	// F-27: same whole-reply shape as pipeline parseSelectionReply -- the
 	// entire reply must be one <selection> block with a non-empty <reason>,
 	// so a reply the journal accepts cannot be rejected (and degrade the
@@ -613,14 +615,11 @@ export function validateBranchSelection(
 		match && match[2]!.trim() !== "" && /^\d+$/.test(match[1]!.trim())
 			? Number(match[1]!.trim())
 			: undefined;
-	// F-28: legacy direct callers/journal replay with no request keep the previous loose contract (bare <selected>k</selected>, prose-surrounded, k within the no-request bound) instead of degrading on a missing <reason>. Strict whole-reply shape still governs whenever a request is supplied.
-	const looseChosen =
-		chosen === undefined && request === undefined
-			? (() => {
-					const m = raw.match(/<selected>\s*(\d+)\s*<\/selected>/);
-					return m ? Number(m[1]) : undefined;
-				})()
-			: chosen;
+	// F-27: one strict whole-reply contract with or without a request -- a
+	// bare/prose-surrounded <selected> or a missing/empty <reason> is rejected
+	// here exactly as parseSelectionReply rejects it downstream, never
+	// accepted here only to degrade the node later.
+	const looseChosen = chosen;
 	return looseChosen === undefined || !allowed.includes(looseChosen)
 		? {
 				ok: false,

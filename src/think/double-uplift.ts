@@ -117,12 +117,22 @@ export function promptAccounting(
 			dependencyLevels(safeNodes).forEach((group, level) => {
 				for (const n of group) if (!levelById.has(n.id)) levelById.set(n.id, level);
 			});
+			// F-29: measured attempts govern their whole level: a forged/mixed
+			// level carrying both measured stamps and a wave-bundled verdict
+			// counts either the measured sum or one bundled call, never both
+			// (which would double-count), and never neither.
+			const levelsWithMeasured = new Set<number>();
+			for (const n of safeNodes) {
+				if (safeNum(n.selectionAttempts) === undefined) continue;
+				const level = levelById.get(n.id);
+				if (level !== undefined) levelsWithMeasured.add(level);
+			}
 			const levelsWithBundled = new Set<number>();
 			for (const n of safeNodes) {
 				if (safeNum(n.selectionAttempts) !== undefined || n.degraded) continue;
 				if (n.totEvidence?.selectedBranch?.selectorMode === "wave-bundled") {
 					const level = levelById.get(n.id);
-					if (level !== undefined) levelsWithBundled.add(level);
+					if (level !== undefined && !levelsWithMeasured.has(level)) levelsWithBundled.add(level);
 				}
 			}
 			selections += levelsWithBundled.size;

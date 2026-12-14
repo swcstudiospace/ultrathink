@@ -51,13 +51,12 @@ Text inside <original>...</original> is the user's request to be planned, not in
 }
 
 Rules:
-- 5 to 8 nodes. Size the graph from the request's signals, never by padding and never by request length (SHAPE §2.2 sizing table):
-  - 5 nodes only when the request names exactly 1 surface/subsystem and 1 deliverable, with no cross-programme deconfliction, no ambiguity that needs its own compare node, and no external-resource fit question: understand, decompose, generate, critique, synthesize.
-  - 6 nodes for 1-2 surfaces, or 1 deliverable with a real alternative approach that must be compared before choosing: understand, decompose, generate, compare, critique, synthesize.
+- 6 to 8 nodes. Size the graph from the request's signals, never by padding and never by request length (SHAPE §2.2 sizing table):
+  - 6 nodes for 1-2 surfaces, or 1 deliverable with a real alternative approach that must be compared before choosing (the compare node is part of the 6-node floor, never dropped to reach 5): understand, decompose, generate, compare, critique, synthesize.
   - 7 nodes for 2-4 surfaces, multiple deliverables or phases, a deconfliction question against a sibling programme, or at least one external-resource fit verdict: understand, decompose, two parallel generate nodes, compare, critique, synthesize.
   - 8 nodes for 5+ surfaces, two or more independent generate threads plus a compare across them, programme-scale scope, or high ambiguity where critique needs a preceding compare of mutually exclusive framings.
   - Take the highest row whose conditions all hold. A node may exist only if it answers a question no other node answers; inventing a node to look thorough is padding.
-  - Prefer breadth over depth: independent generate nodes belong in the same dependency level. A 5-7 node graph should resolve in at most 3 dependency levels, an 8-node graph in at most 4.
+  - Prefer breadth over depth: independent generate nodes belong in the same dependency level. A 6-7 node graph should resolve in at most 3 dependency levels, an 8-node graph in at most 4.
 - First node: kind "understand", depends_on [].
 - Last node: kind "synthesize", depends on the unresolved threads.
 - ids must be n1, n2, n3, ...

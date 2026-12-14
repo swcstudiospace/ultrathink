@@ -38,7 +38,7 @@ Dense default bound to component budget think-pipeline.dense_plan_render_ms; exp
 
 ## Amendment (2026-12-11, P-SPE-23 Wave 2 U-SHAPE, SPE-47652)
 
-MIN_NODES is amended from 6 to 5 (MAX_NODES stays 8), per SHAPE.md S2.1 of the
+MIN_NODES was amended from 6 to 5 (MAX_NODES stays 8), per SHAPE.md S2.1 of the
 Ultrathink GoT×ToT + XML tagging upgrade programme. Rationale: the measured
 distribution under 6-8 was {7: 7, 8: 3} (mean 7.3, zero plans at the 6 floor) -
 small, single-surface requests were forced to pad to 6 nodes, and padding nodes

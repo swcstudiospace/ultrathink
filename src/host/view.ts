@@ -355,8 +355,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		...(projectStageMetrics(record) ? { stageMetrics: projectStageMetrics(record) } : {}),
 		...(nodes.length > 0
 			? {
-					// F-42: prefer the recorded (measured) line; derive from allocatedBranches otherwise.
-					promptAccounting: record.promptAccounting ?? promptAccounting(graph?.nodes ?? []),
+					// F-42/F-29: prefer the recorded (measured) line; a derived
+					// line is marked "(derived)" so it is never presented as
+					// measured fact.
+					promptAccounting:
+						record.promptAccounting ?? `${promptAccounting(graph?.nodes ?? [])} (derived)`,
 				}
 			: {}),
 		...(projectDispatchGate(record)

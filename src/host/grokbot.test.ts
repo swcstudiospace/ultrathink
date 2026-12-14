@@ -605,26 +605,29 @@ describe("grok-bot validators", () => {
 			validateBranchSelection("<selection><selected>5</selected><reason>ok</reason></selection>")
 				.ok,
 		).toBe(true);
-		// F-28: no-request legacy callers keep the loose contract (bare/prose-surrounded <selected>); strict reason shape governs only with a request (asserted below via req5).
-		expect(validateBranchSelection("<selection><selected>1</selected></selection>").ok).toBe(true);
-		expect(validateBranchSelection("<selected>1</selected>").ok).toBe(true);
+		// F-27: no-request callers get the same strict whole-reply contract as
+		// parseSelectionReply/with-request paths: bare, prose-surrounded and
+		// reason-less replies are rejected, never accepted-then-degraded.
+		expect(validateBranchSelection("<selection><selected>1</selected></selection>").ok).toBe(false);
+		expect(validateBranchSelection("<selected>1</selected>").ok).toBe(false);
 		expect(
 			validateBranchSelection("<selection><selected>1</selected><reason> </reason></selection>").ok,
-		).toBe(true);
+		).toBe(false);
 		expect(
 			validateBranchSelection(
 				"note: <selection><selected>1</selected><reason>ok</reason></selection>",
 			).ok,
-		).toBe(true);
-		// F-29: without a request the bound is TOT_BRANCHES (5), not MAX_BRANCHES (8).
+		).toBe(false);
+		// F-27: without a request the bound is MAX_BRANCHES (8): a shaped 6-8
+		// branch node legitimately presents indexes 6-8.
 		expect(
 			validateBranchSelection("<selection><selected>6</selected><reason>ok</reason></selection>")
 				.ok,
-		).toBe(false);
+		).toBe(true);
 		expect(
 			validateBranchSelection("<selection><selected>8</selected><reason>ok</reason></selection>")
 				.ok,
-		).toBe(false);
+		).toBe(true);
 		// With a request, the bound is its presented candidate count (F-28), not the global ceiling.
 		const req5 = {
 			user: `<candidates>${[1, 2, 3, 4, 5].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,

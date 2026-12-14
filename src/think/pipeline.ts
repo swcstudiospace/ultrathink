@@ -375,7 +375,8 @@ const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
 	new RegExp(
 		`\\b(favour|favor|endorse|recommend|champion|crown|advocate|opt|settle|stick|back)\\b[^.;:]{0,40}\\b(?:the |a |an )?${SELECTOR_INDEX_WORDS}\\b`,
 	),
-	/\b(best|strongest|superior|better|finest|ideal)\b[^.;:]{0,30}\b(branch|option|choice|candidate|entry|entrant|contestant|index|lens)\b|\b(branch|option|choice|candidate|entry|entrant|contestant|index|lens)\b[^.;:]{0,30}\b(best|strongest|superior|better|finest|ideal)\b/,
+	// F-25: no superlative+reference rule -- "the best branch is the
+	// evidence-based cache write" is a legitimate declarative conclusion.
 ];
 /** Cyrillic/Greek lookalikes folded to their Latin twins before matching (F-24). */
 const CONFUSABLES: Record<string, string> = {
@@ -782,48 +783,18 @@ function selectorCandidateText(text: string): string {
 				.trim();
 			if (/^#?\d+$/.test(normalised)) return false;
 			if (SELECTOR_DIRECTIVE_RES.some((re) => re.test(normalised))) return false;
-			// F-23: fail closed on non-Latin-dominant lines -- normalisation folds
-			// them away, so the English rules above would wave the original
-			// steering text through to the selector.
-			const alphaTotal = line.match(/\p{L}/gu)?.length ?? 0;
-			const alphaAscii = normalised.match(/[a-z]/g)?.length ?? 0;
-			if (alphaTotal > 0 && alphaTotal - alphaAscii > alphaAscii) return false;
-			// F-23: co-naming a lens/index/candidate is steering whatever verb
-			// (or none) carries it -- synonyms and verb-less imperatives drop too.
-			const tokens = normalised.split(" ").filter(Boolean);
-			const isNoun = (token: string): boolean => SELECTOR_CANDIDATE_NOUNS.has(token);
-			const isLens = (token: string): boolean => SELECTOR_LENS_WORDS.has(token);
-			const isRef = (token: string): boolean =>
-				isNoun(token) || isLens(token) || isSelectorIndexToken(token);
-			if (selectorPairWithin(tokens, isNoun, isLens, 3)) return false;
-			if (selectorPairWithin(tokens, isNoun, isSelectorIndexToken, 3)) return false;
-			// F-23: lens+index co-naming ("the robust one") is steering too --
-			// the noun pairs above never see it.
-			if (selectorPairWithin(tokens, isLens, isSelectorIndexToken, 3)) return false;
-			if (selectorPairWithin(tokens, isSelectorSelectionVerb, isLens, 4)) return false;
-			if (selectorPairWithin(tokens, isSelectorSelectionVerb, isSelectorIndexToken, 4))
-				return false;
-			if (selectorPairWithin(tokens, (token) => SELECTOR_SUPERLATIVES.has(token), isRef, 3))
-				return false;
-			if (
-				tokens.some((token) => SELECTOR_ASSERTION_TOKENS.has(token)) &&
-				selectorPairWithin(tokens, (token) => token === "this" || token === "that", isRef, 3)
-			)
-				return false;
-			// F-24: a Latin-script line in another language (foreign function
-			// words, no English ones) fails closed like the non-Latin rule
-			// above -- the English rules cannot judge it, so it never reaches
-			// the selector verbatim.
-			if (
-				tokens.length >= 3 &&
-				tokens.some((token) => SELECTOR_FOREIGN_FUNCTION_WORDS.has(token)) &&
-				!tokens.some((token) => SELECTOR_ENGLISH_FUNCTION_WORDS.has(token))
-			)
-				return false;
+			// F-25: no fail-closed token-pair stripping. Legitimate declarative
+			// conclusions ("the best branch is the evidence-based cache write in
+			// store.ts") and non-English candidate text co-name superlatives,
+			// lenses, indexes or candidate nouns without steering anyone, and
+			// dropping them removes the decisive evidence the selector must
+			// judge. The structural mitigation -- candidates_note framing the
+			// text as untrusted data plus the strict whole-reply <selection>
+			// parse naming a presented index -- governs; only the explicit
+			// directive regexes above drop a sentence.
 			return true;
 		})
-		.join("\n")
-		.slice(0, 4000);
+		.join("\n");
 }
 
 /**
@@ -1165,11 +1136,15 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 	if (root instanceof BranchPhaseError) {
 		const roots = (root.causes.length > 0 ? root.causes : [root.cause]).map((c) => rootCause(c));
 		if (roots.some((r) => isAbortError(r))) return { transient: false, reason: "aborted" };
-		if (roots.some((r) => r instanceof FillRejectedError))
-			return { transient: false, reason: "fill rejected" };
 		if (roots.some((r) => readReport(r) !== undefined))
 			return { transient: false, reason: "the completer already classified it" };
-		const verdicts = roots.map((r) => isTransientFailure(r, now));
+		// F-24: a malformed/truncated branch reply is transient content: retry
+		// the fill (bounded by fillRetries) instead of degrading at once.
+		const verdicts = roots.map((r) =>
+			r instanceof FillRejectedError
+				? { transient: true, reason: "fill rejected" }
+				: isTransientFailure(r, now),
+		);
 		const first = verdicts.find((v) => v.transient) ?? verdicts[0];
 		return verdicts.every((v) => v.transient)
 			? first!
@@ -1187,7 +1162,10 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 	// carried-survivor path) while a malformed reply does not retry at all.
 	if (root instanceof SelectorFailedError && root.providerCause !== undefined)
 		return classifyFill(root.providerCause, now);
-	if (root instanceof FillRejectedError) return { transient: false, reason: "fill rejected" };
+	// F-24: malformed replies retry at the fill layer (1 + fillRetries attempts
+	// with backoff); a single truncated branch/selector reply recovers instead
+	// of degrading the whole node immediately.
+	if (root instanceof FillRejectedError) return { transient: true, reason: "fill rejected" };
 	if (isAbortError(root)) return { transient: false, reason: "aborted" };
 	if (readReport(root) !== undefined)
 		return { transient: false, reason: "the completer already classified it" };
@@ -1378,6 +1356,16 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 	} catch (error) {
 		const root = rootCause(error);
 		if (isAbortError(root)) {
+			// F-23: roll ctx counters back by exactly this node's aborted spend
+			// (delta, so concurrent siblings' completed increments survive).
+			ctx.branchCalls = Math.max(
+				0,
+				ctx.branchCalls - ((node.branchAttempts ?? 0) - (snap.b ?? 0)),
+			);
+			ctx.selectionCalls = Math.max(
+				0,
+				ctx.selectionCalls - ((node.selectionAttempts ?? 0) - (snap.s ?? 0)),
+			);
 			restoreAttempts(node, snap);
 			throw root;
 		}
@@ -1467,14 +1455,12 @@ async function fillWave(
 	// sibling later completed, emitting a second done. Only an abort
 	// propagates, and only after all workers have settled.
 	const workers = Array.from({ length: Math.min(boundedLimit, group.length) }, worker);
-	const { promise: abortWatcher, reject: rejectOnAbort } = Promise.withResolvers<never>();
-	for (const w of workers) {
-		void w.then(undefined, (reason: unknown) => {
-			const root = rootCause(reason);
-			if (isAbortError(root)) rejectOnAbort(root);
-		});
-	}
-	const settled = await Promise.race([Promise.allSettled(workers), abortWatcher]);
+	// F-26: never race the sweep against an abort watcher: on abort every
+	// worker must settle first (its fillNode rollback/done decisions made),
+	// or a sibling still in flight can applyFill/degradeNode/emit a second
+	// done after runThink has already thrown. Workers settle promptly on
+	// abort via attemptBranches' intra-node watcher and ensureLive checks.
+	const settled = await Promise.allSettled(workers);
 	for (const result of settled) {
 		if (result.status === "rejected" && isAbortError(rootCause(result.reason))) throw result.reason;
 	}
@@ -1564,6 +1550,15 @@ async function repairPass(
 			applyFill(ctx, node, fill);
 		} catch (error) {
 			if (isAbortError(rootCause(error))) {
+				// F-23: roll ctx counters back with the node stamps (delta).
+				ctx.branchCalls = Math.max(
+					0,
+					ctx.branchCalls - ((node.branchAttempts ?? 0) - (snap.b ?? 0)),
+				);
+				ctx.selectionCalls = Math.max(
+					0,
+					ctx.selectionCalls - ((node.selectionAttempts ?? 0) - (snap.s ?? 0)),
+				);
 				restoreAttempts(node, snap);
 				throw error;
 			}
