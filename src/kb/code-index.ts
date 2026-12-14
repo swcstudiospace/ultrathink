@@ -1472,10 +1472,7 @@ export async function buildUnifiedIndex(
 						continue;
 					}
 					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes);
-					if (
-						reread === null ||
-						contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash
-					)
+					if (reread === null || contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash)
 						throw new Error(
 							`file ${path} changed during build (content read for indexing no longer matches the worktree); refusing to stamp it under the build head`,
 						);

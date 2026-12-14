@@ -556,14 +556,7 @@ function gitOut(repoRoot: string, args: string[]): string {
 	// against the sanitized config copy where no driver command exists.
 	return execFileSync(
 		"git",
-		[
-			...HARDENED_GIT_ARGS,
-			"-c",
-			`safe.directory=${resolve(repoRoot)}`,
-			"-C",
-			repoRoot,
-			...args,
-		],
+		[...HARDENED_GIT_ARGS, "-c", `safe.directory=${resolve(repoRoot)}`, "-C", repoRoot, ...args],
 		{
 			encoding: "utf8",
 			// No caller may re-enable real config/worktree attributes here:
@@ -2075,9 +2068,8 @@ export async function applyGeneration(
 					db,
 					"docCount",
 					String(
-						db.query<{ n: number }, []>(
-							"SELECT COUNT(DISTINCT path) AS n FROM chunks",
-						).get()?.n ?? 0,
+						db.query<{ n: number }, []>("SELECT COUNT(DISTINCT path) AS n FROM chunks").get()?.n ??
+							0,
 					),
 				);
 				// Integrity, inside the transaction: totals must reconcile with the
