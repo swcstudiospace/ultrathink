@@ -257,11 +257,6 @@ function isValidXmlDeclaration(content: string): boolean {
 	}
 	return seen.has("version");
 }
-/** Round F-5: DOCTYPE external ID present, or `[` present, in a declaration slice (quote-aware). */
-function doctypeHasSubsetOrExternal(decl: string): boolean {
-	const noQuotes = decl.replace(/"[^"]*"|'[^']*'/g, '""');
-	return /\[/.test(noQuotes) || /<!DOCTYPE[ \t\r\n]+[^ \t\r\n>\[]+[ \t\r\n]+(SYSTEM|PUBLIC)\b/.test(noQuotes);
-}
 /** Round F-5: rejection reason for a DOCTYPE declaration, or null. Internal subsets
  * may contain only comments/PIs (inert); markup declarations (ATTLIST defaults,
  * ENTITY, ...) and external subsets are rejected fail-closed. */
