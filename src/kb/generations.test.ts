@@ -11,6 +11,7 @@ import {
 	rmSync,
 	symlinkSync,
 	writeFileSync,
+	utimesSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -691,5 +692,63 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		expect(manifest.headSha).toBe(head);
 		expect(fileRows(bundlePath(dir), "docs/empty.md").kbFile?.chunk_count).toBe(0);
 		expect(fileRows(bundlePath(dir), "src/link.ts").kbFile).toBeNull();
+	});
+
+	test("F-16: stale pid-less lock dir is reclaimed, recorded, and released", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		const lockPath = join(dir, "generations.lock");
+		mkdirSync(lockPath, { recursive: true });
+		const old = new Date(Date.now() - 60_000);
+		utimesSync(lockPath, old, old);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change app");
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.lockEvents.some((e) => e.type === "stale-lock-reclaimed")).toBe(true);
+		expect(existsSync(lockPath)).toBe(false);
+		expect(fileRows(bundlePath(dir), "src/app.ts").chunks[0]?.text).toContain("return 2");
+	});
+
+	test("F-17: chained rename A->B plus B->C applies without rollback", async () => {
+		const { root, head: base } = makeRepo({
+			"src/a.ts": APP_V1,
+			"src/b.ts": UTIL_V1,
+			"src/util.ts": "export const other = 5;\n",
+		});
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		git(root, "mv", "src/b.ts", "src/c.ts");
+		git(root, "mv", "src/a.ts", "src/b.ts");
+		const head = commitAll(root, "chained rename");
+		expect(deriveChangedSet(root, base, head)).toEqual([
+			{ path: "src/b.ts", status: "R", oldPath: "src/a.ts" },
+			{ path: "src/c.ts", status: "R", oldPath: "src/b.ts" },
+		]);
+		await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		const dbPath = bundlePath(dir);
+		expect(fileRows(dbPath, "src/a.ts").chunks).toHaveLength(0);
+		expect(fileRows(dbPath, "src/b.ts").chunks[0]?.text).toContain("return 1");
+		expect(fileRows(dbPath, "src/c.ts").chunks[0]?.text).toContain("gamma = 3");
+	});
+
+	test("F-18: bootstrap restamps kb.builder_version with overridden builderVersion", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		const manifest = await bootstrapGenerations(dir, root, {
+			embed: fakeEmbed(),
+			now: () => NOW,
+			builderVersion: "custom-builder-9",
+		});
+		expect(manifest.builderVersion).toBe("custom-builder-9");
+		expect(metaValue(bundlePath(dir), "kb.builder_version")).toBe("custom-builder-9");
 	});
 });

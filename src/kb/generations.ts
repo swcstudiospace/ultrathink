@@ -621,39 +621,98 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 		}
 	}
 	const token = randomUUID();
+	// Bind this acquire to the exact directory mkdir created: if a stale-lock
+	// reclaim renamed our (still pid-less) dir away and a successor recreated
+	// lockPath while we were suspended before the pid write, the inode differs
+	// and the wx pid write below cannot overwrite the successor's pid/token.
+	const lockIdentity = ((): { dev: bigint; ino: bigint } | null => {
+		try {
+			const stats = statSync(lockPath, { bigint: true });
+			return { dev: stats.dev, ino: stats.ino };
+		} catch {
+			return null;
+		}
+	})();
+	const sameLockDir = (path: string = lockPath): boolean => {
+		if (lockIdentity === null) return false;
+		try {
+			const stats = statSync(path, { bigint: true });
+			return stats.dev === lockIdentity.dev && stats.ino === lockIdentity.ino;
+		} catch {
+			return false;
+		}
+	};
+	const tokenOf = (raw: string): string | undefined => /token=([0-9a-fA-F-]+)/.exec(raw)?.[1];
 	try {
-		writeFileSync(join(lockPath, "pid"), `pid=${pid} token=${token} startedAt=${now().toISOString()}\n`);
+		writeFileSync(join(lockPath, "pid"), `pid=${pid} token=${token} startedAt=${now().toISOString()}\n`, {
+			flag: "wx",
+		});
 	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === "EEXIST")
+			throw new GenerationLockError(lockPath, holderPidOf());
 		// Do not leave a pid-less lock behind a swallowed failure: remove
 		// our (still pid-less) lock dir and fail the acquire.
 		try {
-			if (holderPidOf() === null) rmSync(lockPath, { recursive: true, force: true });
+			if (sameLockDir() && holderPidOf() === null) rmSync(lockPath, { recursive: true, force: true });
 		} catch {
 			// Age-based reclaim above covers a removal failure here.
 		}
 		throw error;
 	}
+	// Revalidate after the pid write: our dir may have been reclaimed and
+	// replaced between mkdir and the write above. Only proceed while lockPath
+	// is still the directory we created and its pid file still carries our
+	// token; never delete a successor's lock on this failure path.
+	if (!sameLockDir()) throw new GenerationLockError(lockPath, holderPidOf());
+	try {
+		const raw = readFileSync(join(lockPath, "pid"), "utf8");
+		const heldPid = /pid=(\d+)/.exec(raw);
+		if (tokenOf(raw) !== token || heldPid === null || Number(heldPid[1]) !== pid)
+			throw new GenerationLockError(lockPath, holderPidOf());
+	} catch (error) {
+		if (error instanceof GenerationLockError) throw error;
+		throw new GenerationLockError(lockPath, holderPidOf());
+	}
 	events.push({ type: "lock-acquired", pid, at: now().toISOString() });
 	return {
 		events,
 		release: () => {
+			// Claim the dir by atomic rename first, so only a dir verified
+			// (inode + token) as ours is ever deleted, never a successor's.
+			const releasePath = `${lockPath}.release-${pid}-${randomUUID()}`;
 			try {
-				const raw = readFileSync(join(lockPath, "pid"), "utf8");
-				const heldToken = /token=([0-9a-fA-F-]+)/.exec(raw)?.[1];
-				const heldPid = /pid=(\d+)/.exec(raw);
-				if (heldToken !== undefined ? heldToken !== token : heldPid === null || Number(heldPid[1]) !== pid)
-					return;
+				renameSync(lockPath, releasePath);
 			} catch {
-				// Pid file unreadable/missing: remove only if still pid-less,
-				// so a failed pid write cannot wedge the lock forever.
 				try {
-					if (holderPidOf() === null) rmSync(lockPath, { recursive: true, force: true });
+					if (sameLockDir() && holderPidOf() === null) rmSync(lockPath, { recursive: true, force: true });
 				} catch {
 					// Best-effort; age-based reclaim covers a stuck lock.
 				}
 				return;
 			}
-			rmSync(lockPath, { recursive: true, force: true });
+			let ours = false;
+			let pidLessOurs = false;
+			try {
+				const raw = readFileSync(join(releasePath, "pid"), "utf8");
+				const heldToken = tokenOf(raw);
+				const heldPid = /pid=(\d+)/.exec(raw);
+				ours =
+					sameLockDir(releasePath) &&
+					(heldToken !== undefined ? heldToken === token : heldPid !== null && Number(heldPid[1]) === pid);
+			} catch {
+				// Pid file unreadable/missing: still ours to remove only when
+				// the renamed dir is our inode and it is pid-less.
+				pidLessOurs = sameLockDir(releasePath) && holderPidOfAt(releasePath) === null;
+			}
+			if (ours || pidLessOurs) {
+				rmSync(releasePath, { recursive: true, force: true });
+				return;
+			}
+			try {
+				renameSync(releasePath, lockPath);
+			} catch {
+				rmSync(releasePath, { recursive: true, force: true });
+			}
 		},
 	};
 }
@@ -775,6 +834,28 @@ export async function bootstrapGenerations(
 				throw new GenerationError(
 					`checkout moved during bootstrap: expected head ${bootstrapHead}, bundle buildSha ${result.state.buildSha || "<none>"}; refusing to record it`,
 				);
+		} catch (error) {
+			for (const suffix of ["", "-wal", "-shm", "-journal"])
+				rmSync(`${bundlePath}${suffix}`, { force: true });
+			throw error;
+		}
+		// buildUnifiedIndex stamps kb.builder_version with KB_BUILDER_VERSION;
+		// restamp with the effective builderVersion (as the incremental and
+		// escalated apply paths do) so bundle provenance matches the manifest.
+		try {
+			const stampDb = openIndexDb(bundlePath);
+			try {
+				stampKbProvenance(stampDb, {
+					generation: 0,
+					baseSha: result.state.buildSha,
+					headSha: result.state.buildSha,
+					builderVersion,
+					generatedAt: result.state.builtAt,
+				});
+				walCheckpointTruncate(stampDb);
+			} finally {
+				stampDb.close();
+			}
 		} catch (error) {
 			for (const suffix of ["", "-wal", "-shm", "-journal"])
 				rmSync(`${bundlePath}${suffix}`, { force: true });
@@ -1062,10 +1143,16 @@ export async function applyGeneration(
 			assertCheckoutAtHead(root, opts.headSha);
 
 			const applyTx = db.transaction(() => {
+				// All deletions precede all inserts: in a chained rename
+				// A->B plus B->C, deleting B after inserting A's rows at B
+				// would erase the just-inserted B rows. Clearing every
+				// oldPath and target path first makes order irrelevant.
 				for (const item of prepared) {
 					if (item.entry.status === "R" && item.entry.oldPath !== undefined)
 						deleteIndexedFile(db, item.entry.oldPath);
 					deleteIndexedFile(db, item.entry.path);
+				}
+				for (const item of prepared) {
 					if (item.indexed !== null) insertIndexedFile(db, item.indexed);
 					// Mirror the full builder exactly: a walked+read file keeps a
 					// kb_files row even when it yields 0 chunks (chunk_count 0),
@@ -1102,14 +1189,19 @@ export async function applyGeneration(
 					throw new GenerationError(
 						"integrity check failed: chunk total does not equal sum of kb_files.chunk_count",
 					);
+				const targetPaths = new Set(prepared.map((item) => item.entry.path));
 				for (const item of prepared) {
 					const rowsFor = (path: string): number =>
 						db
 							.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM chunks WHERE path = ?")
 							.get(path)?.n ?? -1;
+					// An oldPath that is another entry's target (chained rename
+					// A->B, B->C) legitimately holds that entry's rows; its own
+					// expected-count check below validates it instead.
 					if (
 						item.entry.status === "R" &&
 						item.entry.oldPath !== undefined &&
+						!targetPaths.has(item.entry.oldPath) &&
 						rowsFor(item.entry.oldPath) !== 0
 					)
 						throw new GenerationError(
