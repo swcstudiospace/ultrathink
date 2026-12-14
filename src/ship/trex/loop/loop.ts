@@ -50,6 +50,7 @@ import {
 	readSync,
 	readlinkSync,
 	readdirSync,
+	realpathSync,
 	statSync,
 	chmodSync,
 	mkdirSync,
@@ -433,12 +434,18 @@ function transientDirTamperPaths(before: TreeSnapshot, after: TreeSnapshot): Set
 	const out = new Set<string>();
 	const changed = new Set(changedSince(before, after));
 	for (const p of changed) {
-		const b = before.fingerprints.get(p); const a = after.fingerprints.get(p);
+		const b = before.fingerprints.get(p);
+		const a = after.fingerprints.get(p);
 		if (!b?.startsWith("d:") || !a?.startsWith("d:")) continue;
-		const modeB = b.split(":")[1]; const modeA = a.split(":")[1];
+		const modeB = b.split(":")[1];
+		const modeA = a.split(":")[1];
 		if (modeB !== modeA) continue; // pure chmod: visible change, not transient-hide
 		let descendantDiff = false;
-		for (const q of changed) if (q.startsWith(`${p}/`)) { descendantDiff = true; break; }
+		for (const q of changed)
+			if (q.startsWith(`${p}/`)) {
+				descendantDiff = true;
+				break;
+			}
 		if (!descendantDiff) out.add(p);
 	}
 	return out;
@@ -856,7 +863,10 @@ function snapshotTree(
 				const stat = lstatSync(abs);
 				if (stat.isDirectory()) {
 					// F-46: include meta so create-then-delete under dir diffs.
-					fingerprints.set(path, `d:${stat.mode}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`);
+					fingerprints.set(
+						path,
+						`d:${stat.mode}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`,
+					);
 					walk(path, depth + 1, symlinkAncestors);
 				} else if (stat.isSymbolicLink()) {
 					let target = "unreadable";
@@ -919,9 +929,12 @@ function snapshotTree(
 						const tStat2 = statSync(abs);
 						if (tStat2.isDirectory()) {
 							const real = realpathSync(abs);
-							if (!symlinkAncestors.includes(real)) walk(path, depth + 1, [...symlinkAncestors, real]);
+							if (!symlinkAncestors.includes(real))
+								walk(path, depth + 1, [...symlinkAncestors, real]);
 						}
-					} catch { /* unreadable/broken link */ }
+					} catch {
+						/* unreadable/broken link */
+					}
 				} else if (stat.isFile()) {
 					totalBytes += stat.size;
 					if (totalBytes > SNAPSHOT_MAX_TOTAL_BYTES) {
@@ -1152,7 +1165,12 @@ function classify(
 	const EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 	const missing = check.requiredArtifacts.filter((artifact) => {
 		if (!found.has(artifact)) return true;
-		if (!input.artifactChecker && baseline && after && !baseline.fingerprints.has(artifact.replace(/\/+$/, ""))) {
+		if (
+			!input.artifactChecker &&
+			baseline &&
+			after &&
+			!baseline.fingerprints.has(artifact.replace(/\/+$/, ""))
+		) {
 			const fp = after.fingerprints.get(artifact.replace(/\/+$/, ""));
 			if (fp?.endsWith(`:${EMPTY_SHA}`)) return true;
 		}
@@ -1448,9 +1466,15 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		if (error instanceof SandboxRefusal) {
 			// F-48: a refusal (e.g. shadow-discovery flood) must not fail
 			// open unscored in gate mode; score it as an unresolved error.
-			const refusalError = syntheticError(`error: runtime check refused by sandbox: ${detail}`, check.command);
+			const refusalError = syntheticError(
+				`error: runtime check refused by sandbox: ${detail}`,
+				check.command,
+			);
 			errorsById.set(refusalError.id, refusalError);
-			transition("UNRESOLVED", `sandbox refused initial run: ${detail}; scored as unresolved, not NOT_RUNNABLE`);
+			transition(
+				"UNRESOLVED",
+				`sandbox refused initial run: ${detail}; scored as unresolved, not NOT_RUNNABLE`,
+			);
 			return finish("UNRESOLVED", [refusalError]);
 		}
 		transition("NOT_RUNNABLE", `runner failed: ${detail}`);
@@ -1740,7 +1764,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			touchesSymlinkPath(preFixerSnapshot, afterFixerSnapshot, p),
 		);
 		const transientFixer = transientDirTamperPaths(preFixerSnapshot, afterFixerSnapshot);
-		const forbiddenEdit = actualForbidden ?? reportedSymlink ?? reportedForbidden ?? [...transientFixer][0];
+		const forbiddenEdit =
+			actualForbidden ?? reportedSymlink ?? reportedForbidden ?? [...transientFixer][0];
 		const fixerTruncated = preFixerSnapshot.truncated || afterFixerSnapshot.truncated;
 		if (forbiddenEdit !== undefined || fixerTruncated) {
 			const unrestoredFixer = restorePaths(
