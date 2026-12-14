@@ -485,9 +485,7 @@ const AMBIENT_GIT_ENV_KEYS = [
 	"GIT_NAMESPACE",
 	"GIT_PREFIX",
 ] as const;
-function hardenedGitEnv(
-	extra: Record<string, string | undefined> = {},
-): Record<string, string> {
+function hardenedGitEnv(extra: Record<string, string | undefined> = {}): Record<string, string> {
 	const env: Record<string, string | undefined> = { ...process.env };
 	for (const key of Object.keys(env)) {
 		if (
@@ -514,11 +512,7 @@ function hardenedGitEnv(
 	}
 	return out as Record<string, string>;
 }
-function gitOut(
-	repoRoot: string,
-	args: string[],
-	opts?: { forFilters?: boolean },
-): string {
+function gitOut(repoRoot: string, args: string[], opts?: { forFilters?: boolean }): string {
 	// `status` is the one worktree-touching command: on an untrusted checkout
 	// its index refresh would run repo-defined filter drivers, so it runs
 	// against a sanitized copy of the git dir instead (see below).
@@ -1935,10 +1929,7 @@ export async function applyGeneration(
 			for (const item of prepared) {
 				if (!item.wasRead) continue;
 				const headText = headPin.text(item.entry.path);
-				if (
-					headText === null ||
-					contentHashOf(normalizeLineEndings(headText)) !== item.pinnedHash
-				)
+				if (headText === null || contentHashOf(normalizeLineEndings(headText)) !== item.pinnedHash)
 					throw new GenerationError(
 						`file ${item.entry.path} changed during apply (content read for indexing no longer matches the worktree); refusing to stamp it under headSha ${opts.headSha}`,
 					);

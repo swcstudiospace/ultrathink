@@ -581,8 +581,7 @@ export function walkRepoSource(
 					// foo.png symlinks to a text file are never indexed.
 					if (LOCKFILES.has(entry.name)) continue;
 					const linkDot = entry.name.lastIndexOf(".");
-					if (linkDot >= 0 && BINARY_EXTS.has(entry.name.slice(linkDot).toLowerCase()))
-						continue;
+					if (linkDot >= 0 && BINARY_EXTS.has(entry.name.slice(linkDot).toLowerCase())) continue;
 					if (st.size > maxFileBytes) continue;
 					const parentRel = relative(rootReal, realDir)
 						.split(sep)
@@ -1227,10 +1226,7 @@ export async function buildUnifiedIndex(
 			const skipped: string[] = [];
 			// Hashes only, never full texts: retaining every file's text until
 			// after embeds would hold the whole corpus in heap at once.
-			const fileHashByPath = new Map<
-				string,
-				{ contentHash: string; pinnedHash: string }
-			>();
+			const fileHashByPath = new Map<string, { contentHash: string; pinnedHash: string }>();
 			for (const file of walked) {
 				let text: string;
 				const remote = remoteByPath.get(file.path);
