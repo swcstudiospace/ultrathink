@@ -119,7 +119,11 @@ export function dangerousInterpreterFlag(
 			? ["-e", "--eval", ...(name === "node" ? ["-p", "--print"] : [])]
 			: name === "python"
 				? ["-c"]
-				: name === "ruby" || name === "perl" || name === "lua" || name === "luajit" || name === "rscript"
+				: name === "ruby" ||
+						name === "perl" ||
+						name === "lua" ||
+						name === "luajit" ||
+						name === "rscript"
 					? ["-e", "--eval"]
 					: name === "php"
 						? ["-r"]
