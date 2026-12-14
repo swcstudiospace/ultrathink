@@ -197,10 +197,94 @@ describe("createLocalKnowledge", () => {
 		).toBe("/env/kb");
 		expect(resolveKnowledgeDir(config, { cwd: "/work", env: {} })).toBe("/configured/kb");
 		const bare = defaultConfig();
-		expect(resolveKnowledgeDir(bare, { cwd: "/work", env: {} })).toBe("/work/.ultrathink/kb");
+		// Isolated XDG so a real shared KB on this host cannot divert the cwd-default expectation.
+		const noShared = { XDG_CONFIG_HOME: join(tempDir(), "absent-xdg") };
+		expect(resolveKnowledgeDir(bare, { cwd: "/work", env: noShared })).toBe("/work/.ultrathink/kb");
 		expect(resolveKnowledgeDir(bare, { cwd: "/work", env: { ULTRATHINK_KB_DIR: "rel/kb" } })).toBe(
 			"/work/rel/kb",
 		);
+	});
+
+	test("dir resolution: the cwd KB is preferred over the shared KB when both exist", () => {
+		const cwd = tempDir();
+		const localDir = join(cwd, ".ultrathink", "kb");
+		mkdirSync(localDir, { recursive: true });
+		const xdg = tempDir();
+		const sharedDir = join(xdg, "ultrathink", "kb");
+		mkdirSync(sharedDir, { recursive: true });
+		expect(resolveKnowledgeDir(defaultConfig(), { cwd, env: { XDG_CONFIG_HOME: xdg } })).toBe(
+			localDir,
+		);
+	});
+
+	test("dir resolution: the shared KB is used when the cwd KB is absent, and its routed doc is read", async () => {
+		const cwd = tempDir();
+		const xdg = tempDir();
+		const sharedDir = join(xdg, "ultrathink", "kb");
+		writeKb(sharedDir);
+		const config = defaultConfig();
+		config.hitl.knowledgeBase = true;
+		expect(resolveKnowledgeDir(config, { cwd, env: { XDG_CONFIG_HOME: xdg } })).toBe(sharedDir);
+		const { lookup, digest } = await createLocalKnowledge(config, {
+			cwd,
+			env: { XDG_CONFIG_HOME: xdg },
+			gitHead: () => "abc123",
+		})!
+			.start({ repo: "acme/widgets" })
+			.read(SHIP_TOPIC);
+		expect(lookup.outcome).toBe("used");
+		expect(lookup.docs).toContain("docs/shipping-workflow.md");
+		expect(digest).toContain("The merge step retries the shipping nudge.");
+	});
+
+	test("dir resolution: the cwd default is preserved when neither the cwd nor the shared KB exists", () => {
+		const cwd = tempDir();
+		const xdg = tempDir();
+		expect(resolveKnowledgeDir(defaultConfig(), { cwd, env: { XDG_CONFIG_HOME: xdg } })).toBe(
+			join(cwd, ".ultrathink", "kb"),
+		);
+	});
+
+	test("a KB with more than 1000 markdown files still routes to a late-alphabet document", async () => {
+		const kbDir = join(tempDir(), "kb");
+		mkdirSync(kbDir, { recursive: true });
+		writeFileSync(
+			join(kbDir, "index.md"),
+			[
+				"# Knowledge base",
+				"",
+				"- zebrafish migration procedure -> [`zzz-late.md`](zzz-late.md)",
+			].join("\n"),
+		);
+		let filler = 0;
+		while (filler !== 1_005) {
+			writeFileSync(join(kbDir, `a-filler-${String(filler).padStart(4, "0")}.md`), "# Filler\n");
+			filler++;
+		}
+		writeFileSync(
+			join(kbDir, "zzz-late.md"),
+			"# Late\n\nThe zebrafish migration procedure in detail.\n",
+		);
+		writeFileSync(
+			join(kbDir, "kb-state.json"),
+			JSON.stringify({
+				repo: "acme/widgets",
+				branch: "main",
+				headSha: "abc123",
+				builtAt: "2026-12-01T00:00:00.000Z",
+				source: "test",
+				docCount: 1_007,
+			}),
+		);
+		const { lookup, digest } = await createLocalKnowledge(configWith(kbDir), {
+			env: {},
+			gitHead: () => "abc123",
+		})!
+			.start({ repo: "acme/widgets" })
+			.read("zebrafish migration procedure detail");
+		expect(lookup.outcome).toBe("used");
+		expect(lookup.docs).toContain("zzz-late.md");
+		expect(digest).toContain("The zebrafish migration procedure in detail.");
 	});
 });
 

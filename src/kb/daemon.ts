@@ -483,6 +483,7 @@ export type DaemonLogEvent =
 			nextRunAt: string | null;
 			resume: string;
 	  }
+	| { event: "presync-fail"; dir: string; error: string }
 	| { event: "skip-locked"; dir: string; holder: string; nextRunAt: string }
 	| { event: "parked"; dir: string; reason: string; resume: string }
 	| { event: "unparked"; dir: string; trigger: string }
@@ -566,6 +567,8 @@ export async function defaultDaemonBuild(
 interface DaemonOptions {
 	dir: string;
 	build: DaemonBuild;
+	/** Optional pre-build sync (manifest repos); runs before every build cycle, fail-open. */
+	presync?: () => Promise<{ changedDocs: number }>;
 	intervalMs?: number;
 	staleAfterMs?: number;
 	maxRetries?: number;
@@ -594,6 +597,7 @@ type DaemonRunOutcome =
 export class Daemon {
 	private readonly dir: string;
 	private readonly build: DaemonBuild;
+	private readonly presync: DaemonOptions["presync"];
 	private readonly intervalMs: number;
 	private readonly staleAfterMs: number;
 	private readonly maxRetries: number;
@@ -618,6 +622,7 @@ export class Daemon {
 	constructor(opts: DaemonOptions) {
 		this.dir = resolve(opts.dir);
 		this.build = opts.build;
+		this.presync = opts.presync;
 		this.intervalMs = opts.intervalMs ?? DAEMON_DEFAULT_INTERVAL_MS;
 		this.staleAfterMs = opts.staleAfterMs ?? DAEMON_STALE_AFTER_MS;
 		this.maxRetries = opts.maxRetries ?? DAEMON_DEFAULT_MAX_RETRIES;
@@ -779,6 +784,13 @@ export class Daemon {
 			const startedMs = this.now().getTime();
 			const attempt = state.consecutiveFailures + 1;
 			this.log({ event: "run-start", dir: this.dir, attempt });
+			if (this.presync !== undefined) {
+				try {
+					await this.presync();
+				} catch (error) {
+					this.log({ event: "presync-fail", dir: this.dir, error: oneLineError(error) });
+				}
+			}
 			try {
 				const result = await this.build();
 				const durationMs = Math.max(0, this.now().getTime() - startedMs);

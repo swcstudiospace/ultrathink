@@ -11,9 +11,10 @@
  * degrades to lexical-only with an explicit `index_missing`/`embed_error` note, never an error lookup.
  */
 import { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
 import { open, readdir, readFile, realpath, stat } from "node:fs/promises";
-import { isAbsolute, join, resolve, sep } from "node:path";
-import type { UltrathinkConfig } from "../config.ts";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { userConfigPath, type UltrathinkConfig } from "../config.ts";
 import { redactSecrets } from "../redact.ts";
 import { asObj, asStr, collapseWhitespace, parseJson } from "../shared.ts";
 import { createGitRun } from "../track/git.ts";
@@ -54,8 +55,12 @@ export interface KnowledgeReader {
 const KNOWLEDGE_MAX_DOCS = 3;
 /** Most digest characters handed to the clarifier. */
 const KNOWLEDGE_MAX_CHARS = 24_000;
-/** Most markdown files listed per lookup; the scan stops there. */
-const KNOWLEDGE_MAX_FILES = 1_000;
+/**
+ * Most markdown files listed per lookup; the scan stops there. The synced KB is a multi-repo corpus (35 repos,
+ * ~60 docs each, plus per-repo index.md files), already at ~955 files, so this stays a finite safety bound well
+ * above the corpus rather than the previous single-repo ceiling.
+ */
+const KNOWLEDGE_MAX_FILES = 10_000;
 /** Most bytes read from one markdown file; anything past it is truncated, never fatal. */
 const KNOWLEDGE_MAX_FILE_BYTES = 256_000;
 /** Query-embed budget for the default client: fail fast to lexical, never stall the pre-clarify read. */
@@ -521,7 +526,15 @@ export interface LocalKnowledgeDeps {
 	embedTimeoutMs?: number;
 }
 
-/** The local KB directory: `ULTRATHINK_KB_DIR` > `hitl.knowledgeDir` > `<cwd>/.ultrathink/kb`. Relative values resolve against cwd. */
+/**
+ * The local KB directory, in order: `ULTRATHINK_KB_DIR` > `hitl.knowledgeDir` > the cwd-local KB at
+ * `join(cwd, ".ultrathink", "kb")` when that path exists > the shared KB at
+ * `join(dirname(userConfigPath(env)), "kb")` when it exists > `join(cwd, ".ultrathink", "kb")`.
+ * Relative values resolve against cwd. The shared fallback lets a KB synced once (the multi-repo corpus:
+ * per-repo subdirectories under one root index) be read from every checkout, not only the checkout whose
+ * sync populated the cwd-local KB; with neither present the cwd default is preserved so the lookup still
+ * reports `no_documents` at that path.
+ */
 export function resolveKnowledgeDir(
 	config: UltrathinkConfig,
 	deps: Pick<LocalKnowledgeDeps, "cwd" | "env"> = {},
@@ -530,7 +543,11 @@ export function resolveKnowledgeDir(
 	const env = deps.env ?? process.env;
 	const configured = env.ULTRATHINK_KB_DIR?.trim() || config.hitl.knowledgeDir?.trim();
 	if (configured) return isAbsolute(configured) ? configured : resolve(cwd, configured);
-	return join(cwd, ".ultrathink", "kb");
+	const localDir = join(cwd, ".ultrathink", "kb");
+	if (existsSync(localDir)) return localDir;
+	const sharedDir = join(dirname(userConfigPath(env)), "kb");
+	if (existsSync(sharedDir)) return sharedDir;
+	return localDir;
 }
 
 function defaultGitHead(cwd: string): () => string | undefined {

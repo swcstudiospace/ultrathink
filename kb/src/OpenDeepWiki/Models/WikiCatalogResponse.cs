@@ -52,6 +52,11 @@ public class WikiCatalogItemResponse
     public bool HasContent { get; set; }
 
     /// <summary>
+    /// 文档内容哈希（小写十六进制 SHA256）；不可用时为空
+    /// </summary>
+    public string Hash { get; set; } = string.Empty;
+
+    /// <summary>
     /// 子目录项
     /// </summary>
     public List<WikiCatalogItemResponse> Children { get; set; } = [];

@@ -17,6 +17,7 @@
  */
 import { Database } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
 	closeSync,
 	existsSync,
@@ -62,6 +63,10 @@ export interface BuildState {
 	docCount: number;
 	/** The repo root the index was built from. */
 	source: string;
+	/** Chunks whose stored embedding was reused from the previous index (same text hash + model). */
+	reusedChunks: number;
+	/** Chunks embedded fresh by this build. `reusedChunks + embeddedChunks === chunkCount`. */
+	embeddedChunks: number;
 }
 
 /** Named budget refusal reasons. */
@@ -485,6 +490,71 @@ function openIndexDb(dbPath: string): Database {
 	return db;
 }
 
+/** SHA-256 hex of a chunk's text: the reuse key matching stored rows by content. */
+function chunkTextHash(text: string): string {
+	return createHash("sha256").update(text).digest("hex");
+}
+
+/** One reusable embedding loaded from the previous index. */
+interface StoredEmbedding {
+	embedding: Buffer;
+	model: string;
+}
+
+/** Embeddings harvested from the existing index DB, keyed by chunk-text hash. */
+interface ExistingEmbeddings {
+	byHash: Map<string, StoredEmbedding>;
+	/** The `model` meta value of the existing DB, or "" when unavailable. */
+	metaModel: string;
+}
+
+/**
+ * Best-effort load of reusable embeddings from the DB currently at `dbPath`
+ * (only hashes in `wanted` are copied). ANY failure - missing file, corrupt
+ * DB, unexpected schema - yields an empty map so the build falls back to a
+ * full embed; reuse-loading never fails the build.
+ */
+function loadExistingEmbeddings(dbPath: string, wanted: ReadonlySet<string>): ExistingEmbeddings {
+	const empty: ExistingEmbeddings = { byHash: new Map(), metaModel: "" };
+	if (wanted.size === 0 || !existsSync(dbPath)) return empty;
+	let db: Database | undefined;
+	try {
+		db = new Database(dbPath, { readonly: true });
+		if (!quickCheck(db).ok) return empty;
+		let metaModel = "";
+		try {
+			const row = db
+				.query<{ value: string }, [string]>("SELECT value FROM meta WHERE key = 'model'")
+				.get("model");
+			if (row) metaModel = row.value;
+		} catch {
+			metaModel = "";
+		}
+		const rows = db
+			.query<{ text: string; embedding: Uint8Array | null; model: string | null }, []>(
+				"SELECT text, embedding, model FROM chunks ORDER BY chunk_id",
+			)
+			.all();
+		const byHash = new Map<string, StoredEmbedding>();
+		for (const row of rows) {
+			if (row.embedding === null || row.embedding.length === 0) continue;
+			if (byHash.size >= wanted.size) break;
+			const hash = chunkTextHash(row.text);
+			if (!wanted.has(hash) || byHash.has(hash)) continue;
+			byHash.set(hash, { embedding: Buffer.from(row.embedding), model: row.model ?? "" });
+		}
+		return { byHash, metaModel };
+	} catch {
+		return empty;
+	} finally {
+		try {
+			db?.close();
+		} catch {
+			// Already closed; reuse-loading is best-effort either way.
+		}
+	}
+}
+
 /** Removes a DB file plus its WAL sidecars. */
 function rmDb(dbPath: string): void {
 	for (const suffix of ["", "-wal", "-shm", "-journal"]) {
@@ -564,6 +634,10 @@ export interface BuildUnifiedIndexResult {
 	state: BuildState;
 	chunkCount: number;
 	docCount: number;
+	/** Chunks inserted with an embedding reused from the previous index. */
+	reusedChunks: number;
+	/** Chunks embedded fresh by this build. */
+	embeddedChunks: number;
 	/** Files skipped by the exclusion set (deterministic, sorted). */
 	skipped: string[];
 }
@@ -672,6 +746,9 @@ export async function buildUnifiedIndex(
 				);
 			}
 
+			const textHashes = chunks.map((chunk) => chunkTextHash(chunk.text));
+			const existing = loadExistingEmbeddings(dbPath, new Set(textHashes));
+
 			rmDb(tmpDb);
 			const db = openIndexDb(tmpDb);
 			try {
@@ -682,30 +759,64 @@ export async function buildUnifiedIndex(
 				const insertLexical = db.query(
 					`INSERT INTO lexical (chunk_id, terms, content) VALUES (?, ?, ?)`,
 				);
+				const insertChunkRow = (chunk: CodeChunk, embedding: Buffer, rowModel: string): void => {
+					insertChunk.run(
+						chunk.id,
+						chunk.path,
+						chunk.span,
+						chunk.kind,
+						chunk.text,
+						chunk.tokens,
+						embedding,
+						rowModel,
+					);
+					insertLexical.run(chunk.id, lexicalTerms(chunk.text), chunk.text);
+				};
 				let resolvedModel = "";
-				for (let i = 0; i < chunks.length; i += batchSize) {
-					const batch = chunks.slice(i, i + batchSize);
-					// Typed client errors propagate as-is; the temp DB is discarded below.
-					const result = await deps.embed.embedBatch(batch.map((chunk) => chunk.text));
-					if (result.model) resolvedModel = result.model;
-					const model = result.model ?? "";
-					for (let b = 0; b < batch.length; b += 1) {
-						const chunk = batch[b] as CodeChunk;
-						const vector = (result.vectors[b] ?? []) as number[];
-						const blob = Buffer.from(new Float64Array(vector).buffer);
-						insertChunk.run(
-							chunk.id,
-							chunk.path,
-							chunk.span,
-							chunk.kind,
-							chunk.text,
-							chunk.tokens,
-							blob,
-							model,
+				let reusedChunks = 0;
+				let embeddedChunks = 0;
+				const embedIndices = async (indices: number[]): Promise<void> => {
+					for (let i = 0; i < indices.length; i += batchSize) {
+						const batchIndices = indices.slice(i, i + batchSize);
+						// Typed client errors propagate as-is; the temp DB is discarded below.
+						const result = await deps.embed.embedBatch(
+							batchIndices.map((idx) => (chunks[idx] as CodeChunk).text),
 						);
-						insertLexical.run(chunk.id, lexicalTerms(chunk.text), chunk.text);
+						if (result.model) resolvedModel = result.model;
+						const batchModel = result.model ?? "";
+						for (let b = 0; b < batchIndices.length; b += 1) {
+							const chunk = chunks[batchIndices[b] as number] as CodeChunk;
+							const vector = (result.vectors[b] ?? []) as number[];
+							const blob = Buffer.from(new Float64Array(vector).buffer);
+							insertChunkRow(chunk, blob, batchModel);
+							embeddedChunks += 1;
+						}
+					}
+				};
+				const missIndices: number[] = [];
+				const hitIndices: number[] = [];
+				for (let i = 0; i < chunks.length; i += 1) {
+					if (existing.byHash.has(textHashes[i] as string)) hitIndices.push(i);
+					else missIndices.push(i);
+				}
+				// Embed misses first so a server-advertised model is learned before
+				// deciding which hits may be reused (no mixed-model vector spaces).
+				await embedIndices(missIndices);
+				if (missIndices.length === 0 && hitIndices.length > 0) {
+					const firstHit = existing.byHash.get(textHashes[hitIndices[0] as number] as string);
+					resolvedModel = existing.metaModel || firstHit?.model || "";
+				}
+				const mismatchedIndices: number[] = [];
+				for (const idx of hitIndices) {
+					const hit = existing.byHash.get(textHashes[idx] as string) as StoredEmbedding;
+					if (hit.model === resolvedModel) {
+						insertChunkRow(chunks[idx] as CodeChunk, hit.embedding, hit.model);
+						reusedChunks += 1;
+					} else {
+						mismatchedIndices.push(idx);
 					}
 				}
+				await embedIndices(mismatchedIndices);
 				const model: string = resolvedModel;
 				const state: BuildState = {
 					buildSha: resolveBuildSha(repoRoot, deps.gitHead),
@@ -714,6 +825,8 @@ export async function buildUnifiedIndex(
 					chunkCount: chunks.length,
 					docCount: new Set(chunks.map((chunk) => chunk.path)).size,
 					source: repoRoot,
+					reusedChunks,
+					embeddedChunks,
 				};
 				const insertMeta = db.query(`INSERT INTO meta (key, value) VALUES (?, ?)`);
 				for (const [key, value] of Object.entries({
@@ -723,6 +836,8 @@ export async function buildUnifiedIndex(
 					chunkCount: String(state.chunkCount),
 					docCount: String(state.docCount),
 					source: state.source,
+					reusedChunks: String(state.reusedChunks),
+					embeddedChunks: String(state.embeddedChunks),
 				})) {
 					insertMeta.run(key, value);
 				}
@@ -739,6 +854,8 @@ export async function buildUnifiedIndex(
 					state,
 					chunkCount: chunks.length,
 					docCount: state.docCount,
+					reusedChunks,
+					embeddedChunks,
 					skipped: skipped.slice().sort(),
 				};
 			} catch (error) {
@@ -785,6 +902,9 @@ export function readBuildState(dbPath: string): (BuildState & { skipped: string[
 			chunkCount: parsed.chunkCount,
 			docCount: parsed.docCount,
 			source: parsed.source,
+			reusedChunks: typeof parsed.reusedChunks === "number" ? parsed.reusedChunks : 0,
+			embeddedChunks:
+				typeof parsed.embeddedChunks === "number" ? parsed.embeddedChunks : parsed.chunkCount,
 			skipped: Array.isArray(parsed.skipped)
 				? parsed.skipped.filter((entry): entry is string => typeof entry === "string")
 				: [],

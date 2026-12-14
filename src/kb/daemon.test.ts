@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -25,6 +26,21 @@ const NOW_MS = new Date("2026-12-06T00:00:00.000Z").getTime();
 
 function sha256Hex(bytes: Buffer): string {
 	return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** Stable textual snapshot of serving chunk embeddings (id:model:blob-sha per row). */
+function chunkEmbeddingSnapshot(dbPath: string): string {
+	const db = new Database(dbPath, { readonly: true });
+	try {
+		const rows = db
+			.query("SELECT chunk_id, model, embedding FROM chunks ORDER BY chunk_id")
+			.all() as { chunk_id: string; model: string; embedding: Uint8Array }[];
+		return rows
+			.map((row) => `${row.chunk_id}:${row.model}:${sha256Hex(Buffer.from(row.embedding))}`)
+			.join("\n");
+	} finally {
+		db.close();
+	}
 }
 
 function mutableClock(startMs = NOW_MS): { now: () => Date; advance: (ms: number) => void } {
@@ -237,7 +253,7 @@ describe("daemon backoff then park", () => {
 });
 
 describe("daemon failed run preserves last-known-good", () => {
-	test("a failed supervised build leaves the serving DB and sidecar byte-identical", async () => {
+	test("unchanged-tree reuse skips a broken embed; changed-tree failure preserves the serving DB byte-identical", async () => {
 		const root = mkdtempSync(join(tmpdir(), "daemon-fixture-"));
 		writeTree(root, {
 			"src/app.ts": "export const app = 1;\n",
@@ -271,8 +287,7 @@ describe("daemon failed run preserves last-known-good", () => {
 		});
 		const ok = await good.runOnce();
 		expect(ok.outcome).toBe("ok");
-		const beforeDb = readFileSync(dbPath);
-		const beforeState = readFileSync(`${dbPath}.state.json`);
+		const servingChunks = chunkEmbeddingSnapshot(dbPath);
 		const doneEvents = seen.all.filter((event) => event.event === "run-done");
 		expect(doneEvents.length).toBe(1);
 		expect(doneEvents[0]).toMatchObject({ buildSha: SHA, model: "mini-1" });
@@ -280,7 +295,7 @@ describe("daemon failed run preserves last-known-good", () => {
 		const bad = new Daemon({
 			dir,
 			build: async () => {
-				await buildUnifiedIndex({
+				const result = await buildUnifiedIndex({
 					repoRoot: root,
 					dbPath,
 					embed: {
@@ -293,13 +308,37 @@ describe("daemon failed run preserves last-known-good", () => {
 					now: clock.now,
 					pid: 4242,
 				});
-				return { buildSha: "", model: "", chunkCount: 0, docCount: 0 };
+				return {
+					buildSha: result.state.buildSha,
+					model: result.state.model,
+					chunkCount: result.chunkCount,
+					docCount: result.docCount,
+				};
 			},
 			now: clock.now,
 			pid: 4242,
 			maxRetries: 5,
 			log: seen.log,
 		});
+		// Phase 1: unchanged tree is all embedding-reuse hits, so the throwing
+		// embed is never called and the build succeeds on reused embeddings.
+		const reused = await bad.runOnce();
+		expect(reused.outcome).toBe("ok");
+		if (reused.outcome === "ok") {
+			expect(reused.result.buildSha).toBe(SHA);
+			expect(reused.result.model).toBe("mini-1");
+		}
+		const doneAfterReuse = seen.all.filter((event) => event.event === "run-done");
+		expect(doneAfterReuse.length).toBe(2);
+		expect(doneAfterReuse[1]).toMatchObject({ buildSha: SHA, model: "mini-1" });
+		expect(chunkEmbeddingSnapshot(dbPath)).toBe(servingChunks);
+
+		// Phase 2: change a source file so its chunks miss reuse, the
+		// embedder is called and fails, and the serving DB + sidecar must
+		// stay byte-identical to before this failed attempt.
+		writeTree(root, { "src/app.ts": "export const app = 2;\n" });
+		const beforeDb = readFileSync(dbPath);
+		const beforeState = readFileSync(`${dbPath}.state.json`);
 		const failed = await bad.runOnce();
 		expect(failed.outcome).toBe("failed");
 		if (failed.outcome === "failed") expect(failed.error).toContain("mini unreachable");
@@ -412,5 +451,60 @@ describe("daemon status", () => {
 		expect(readDaemonState(dir)?.parked).toBe(true);
 		expect(seen.all.some((event) => event.event === "unparked")).toBe(true);
 		daemon.stop();
+	});
+});
+
+describe("daemon presync", () => {
+	test("presync runs before the build on every cycle", async () => {
+		const dir = daemonDir();
+		const clock = mutableClock();
+		const seen = events();
+		const order: string[] = [];
+		const daemon = new Daemon({
+			dir,
+			presync: async () => {
+				order.push("presync");
+				return { changedDocs: 2 };
+			},
+			build: async () => {
+				order.push("build");
+				return { buildSha: SHA, model: "m", chunkCount: 1, docCount: 1 };
+			},
+			now: clock.now,
+			pid: 4242,
+			log: seen.log,
+		});
+		expect((await daemon.runOnce()).outcome).toBe("ok");
+		expect((await daemon.runOnce()).outcome).toBe("ok");
+		expect(order).toEqual(["presync", "build", "presync", "build"]);
+	});
+
+	test("a presync failure is logged and the build still runs ok", async () => {
+		const dir = daemonDir();
+		const clock = mutableClock();
+		const seen = events();
+		const builds = { count: 0 };
+		const daemon = new Daemon({
+			dir,
+			presync: async () => {
+				throw new Error("kb endpoint down");
+			},
+			build: async () => {
+				builds.count += 1;
+				return { buildSha: SHA, model: "m", chunkCount: 1, docCount: 1 };
+			},
+			now: clock.now,
+			pid: 4242,
+			log: seen.log,
+		});
+		const outcome = await daemon.runOnce();
+		expect(outcome.outcome).toBe("ok");
+		expect(builds.count).toBe(1);
+		expect(seen.all).toContainEqual({
+			event: "presync-fail",
+			dir,
+			error: "kb endpoint down",
+		});
+		expect(readDaemonState(dir)?.lastRun?.ok).toBe(true);
 	});
 });

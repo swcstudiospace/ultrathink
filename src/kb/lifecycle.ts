@@ -12,9 +12,10 @@
  *   GET {base}/api/v1/wiki/{org}/{repo}/doc/{*path}    -> WikiDocResponse
  * JSON is camelCase (ASP.NET web defaults); PascalCase keys are accepted too.
  *
- * A sync is atomic and last-known-good: docs are fetched and written into a sibling temp
- * dir, then swapped into place. Any failure deletes the temp dir and leaves the existing
- * KB dir byte-untouched. A `<dir>.lock` file (O_EXCL) serializes syncs.
+ * A sync is last-known-good and incremental: the fetch phase completes before ANY write
+ * (a fetch failure leaves the existing KB dir byte-untouched), then only changed/new docs
+ * are staged to a temp file in the same dir and renamed over their target, removed docs
+ * are deleted, and `index.md`/`kb-state.json` are rewritten last. A `<dir>.lock` file (O_EXCL) serializes syncs.
  */
 import { createHash } from "node:crypto";
 import {
@@ -25,12 +26,29 @@ import {
 	readdirSync,
 	readFileSync,
 	renameSync,
+	rmdirSync,
 	rmSync,
 	writeFileSync,
 	writeSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { userConfigPath } from "../config.ts";
 import type { Run } from "../ship/types.ts";
+
+/** One repo entry of the multi-repo registry `kb-state.json` written by `syncAllKb`. */
+export interface KbRepoState {
+	repo: string;
+	branch: string;
+	/** Git HEAD of that repo at sync time, or "" when git was unavailable. */
+	headSha: string;
+	docCount: number;
+}
+
+/** The multi-repo registry shape at the KB root: total + per-repo entries, no top-level repo. */
+export interface KbRegistryState {
+	docCount: number;
+	repos: KbRepoState[];
+}
 
 /** `kb-state.json` at the KB dir root: the sync that produced the dir. */
 export interface KbState {
@@ -51,6 +69,17 @@ export interface KbState {
 	embedModel?: string;
 	/** Unified index chunk count; defaults to `docCount` when unknown. */
 	chunkCount?: number;
+	/**
+	 * sha256 hex of each doc's content, keyed by localPath, written on sync so a later
+	 * sync whose catalog carries matching per-doc hashes can skip content fetches for
+	 * unchanged docs. Absent in state files written before incremental sync.
+	 */
+	docHashes?: { [key: string]: string };
+	/**
+	 * Per-repo entries when the state file is the `syncAllKb` multi-repo registry
+	 * (top-level repo fields are then "" - never invented). Absent for single-repo syncs.
+	 */
+	repos?: KbRepoState[];
 }
 
 /** Dir states: missing (no state file), empty (state but no docs), stale (HEAD moved), fresh. */
@@ -109,11 +138,17 @@ export const DEFAULT_KB_BASE_URL = "http://localhost:5265";
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const MAX_DOC_FETCH_CONCURRENCY = 4;
 
+/** Shared multi-repo KB dir beside the user config: `join(dirname(userConfigPath(env)), "kb")`. */
+function sharedKbDir(env: { [key: string]: string | undefined } = process.env): string {
+	return join(dirname(userConfigPath(env)), "kb");
+}
+
 /**
  * The local KB dir: `--dir` flag > `ULTRATHINK_KB_DIR` > `knowledgeDir` (the merged
- * config's `hitl.knowledgeDir`, passed in by the caller - this module never reads
- * config files) > `<cwd>/.ultrathink/kb`. Empty/whitespace values fall through to
- * the next tier, matching the knowledge reader; relative values resolve against `cwd`.
+ * config's `hitl.knowledgeDir`, passed in by the caller) > an existing
+ * per-repo `.ultrathink/kb` dir under cwd > the shared KB dir when it exists >
+ * the per-repo default. Empty/whitespace explicit values fall through to the
+ * next tier; relative values resolve against `cwd`.
  */
 export function resolveKbDir(
 	opts: {
@@ -125,15 +160,74 @@ export function resolveKbDir(
 ): string {
 	const cwd = opts.cwd ?? process.cwd();
 	const env = opts.env ?? process.env;
-	const chosen =
-		opts.dir?.trim() ||
-		env.ULTRATHINK_KB_DIR?.trim() ||
-		opts.knowledgeDir?.trim() ||
-		join(".ultrathink", "kb");
-	return resolve(cwd, chosen);
+	const explicit = opts.dir?.trim() || env.ULTRATHINK_KB_DIR?.trim() || opts.knowledgeDir?.trim();
+	if (explicit) return resolve(cwd, explicit);
+	const local = resolve(cwd, join(".ultrathink", "kb"));
+	if (existsSync(local)) return local;
+	const shared = resolve(cwd, sharedKbDir(env));
+	if (existsSync(shared)) return shared;
+	return local;
 }
 
-/** Parses `kb-state.json`; null when absent or not a usable KbState. */
+/** Single-segment subdir for `org/name` inside a multi-repo KB root: `org--name`. */
+export function kbRepoSubdir(repo: string): string {
+	if (!REPO_PATTERN.test(repo)) throw new Error(`--repo must be org/name, got ${repo}`);
+	const [org, name] = repo.split("/") as [string, string];
+	return `${org}--${name}`;
+}
+
+/** Valid per-repo entries of a registry `repos` array; malformed entries are dropped. Null when absent/not an array. */
+function parseRepoEntries(value: unknown): KbRepoState[] | null {
+	if (!Array.isArray(value)) return null;
+	const repos: KbRepoState[] = [];
+	for (const item of value) {
+		if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+		const entry = item as { [key: string]: unknown };
+		if (
+			typeof entry.repo !== "string" ||
+			typeof entry.branch !== "string" ||
+			typeof entry.headSha !== "string" ||
+			typeof entry.docCount !== "number" ||
+			!Number.isFinite(entry.docCount)
+		)
+			continue;
+		repos.push({
+			repo: entry.repo,
+			branch: entry.branch,
+			headSha: entry.headSha,
+			docCount: entry.docCount,
+		});
+	}
+	return repos;
+}
+
+/** The registry view of a parsed state file; null when it carries no `repos` array. */
+function parseRegistry(parsed: { [key: string]: unknown }): KbRegistryState | null {
+	const repos = parseRepoEntries(parsed.repos);
+	if (repos === null) return null;
+	const docCount =
+		typeof parsed.docCount === "number" && Number.isFinite(parsed.docCount)
+			? parsed.docCount
+			: repos.reduce((total, entry) => total + entry.docCount, 0);
+	return { docCount, repos };
+}
+
+/**
+ * Parses the multi-repo registry `kb-state.json` (`syncAllKb` shape); null when
+ * absent, unparsable, or not a registry file. Never throws.
+ */
+export function readRegistryState(dir: string): KbRegistryState | null {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(readFileSync(join(dir, KB_STATE_FILE), "utf8")) as unknown;
+	} catch {
+		return null;
+	}
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+	return parseRegistry(parsed as { [key: string]: unknown });
+}
+
+/** Parses `kb-state.json` (single-repo or multi-repo registry); null when absent or unusable. */
 export function readState(dir: string): KbState | null {
 	let raw: string;
 	try {
@@ -143,6 +237,7 @@ export function readState(dir: string): KbState | null {
 	}
 	try {
 		const parsed = JSON.parse(raw) as Record<string, unknown>;
+		const repos = parseRepoEntries(parsed.repos);
 		if (
 			typeof parsed.repo !== "string" ||
 			typeof parsed.branch !== "string" ||
@@ -150,8 +245,24 @@ export function readState(dir: string): KbState | null {
 			typeof parsed.builtAt !== "string" ||
 			typeof parsed.source !== "string" ||
 			typeof parsed.docCount !== "number"
-		)
-			return null;
+		) {
+			// Multi-repo registry file: no top-level repo fields, only docCount + repos.
+			// Adapt it (empty strings, never invented) so callers see a usable state.
+			const registry = parseRegistry(parsed);
+			if (registry === null) return null;
+			return {
+				repo: "",
+				branch: "",
+				headSha: "",
+				builtAt: "",
+				source: "",
+				docCount: registry.docCount,
+				buildSha: "",
+				embedModel: "",
+				chunkCount: registry.docCount,
+				repos: registry.repos,
+			};
+		}
 		// New provenance fields are optional: pre-index state files predate them.
 		// `buildSha` backfills from `headSha` so disclosure keeps working; a wrong
 		// type never fails the read, it falls back to the default.
@@ -161,6 +272,13 @@ export function readState(dir: string): KbState | null {
 			typeof parsed.chunkCount === "number" && Number.isFinite(parsed.chunkCount)
 				? parsed.chunkCount
 				: parsed.docCount;
+		const docHashes: { [key: string]: string } = {};
+		const docHashesRecord = asRecord(parsed.docHashes);
+		if (docHashesRecord !== null) {
+			for (const [key, value] of Object.entries(docHashesRecord)) {
+				if (typeof value === "string") docHashes[key] = value;
+			}
+		}
 		return {
 			repo: parsed.repo,
 			branch: parsed.branch,
@@ -171,6 +289,8 @@ export function readState(dir: string): KbState | null {
 			buildSha,
 			embedModel,
 			chunkCount,
+			...(Object.keys(docHashes).length > 0 ? { docHashes } : {}),
+			...(repos !== null ? { repos } : {}),
 		};
 	} catch {
 		return null;
@@ -204,6 +324,14 @@ export function computeStatus(dir: string, git: GitInfo | null): KbStatus {
 	const state = readState(dir);
 	if (state === null) return "missing";
 	if (listLocalDocs(dir).length === 0) return "empty";
+	if (state.repos !== undefined) {
+		// Multi-repo registry: fresh when HEAD matches any synced repo entry.
+		if (git === null || git.headSha === "") return "stale";
+		if (state.headSha !== "" && state.headSha === git.headSha) return "fresh";
+		return state.repos.some((entry) => entry.headSha !== "" && entry.headSha === git.headSha)
+			? "fresh"
+			: "stale";
+	}
 	if (git === null || git.headSha === "" || state.headSha === "") return "stale";
 	return state.headSha === git.headSha ? "fresh" : "stale";
 }
@@ -232,6 +360,8 @@ interface CatalogEntry {
 	path: string;
 	/** Safe relative markdown path inside the KB dir. */
 	localPath: string;
+	/** Optional per-doc content hash (sha256 hex) served by the catalog, when present. */
+	hash?: string;
 }
 
 function field(obj: Record<string, unknown>, camel: string, pascal: string): unknown {
@@ -291,10 +421,12 @@ function flattenCatalog(items: unknown, url: string, status: number): CatalogEnt
 					throw new KbPathError(pathValue, `duplicate local doc path ${localPath}`);
 				seen.add(localPath);
 				const titleValue = field(record, "title", "Title");
+				const hashValue = field(record, "hash", "Hash");
 				entries.push({
 					title: typeof titleValue === "string" ? titleValue : pathValue,
 					path: pathValue,
 					localPath,
+					...(typeof hashValue === "string" && hashValue !== "" ? { hash: hashValue } : {}),
 				});
 			}
 			if (children.length > 0) visit(children);
@@ -345,6 +477,17 @@ async function fetchJson(
 
 function sha256Hex(content: string): string {
 	return createHash("sha256").update(content).digest("hex");
+}
+
+/** True when the stored doc hashes exactly match the freshly computed ones. */
+function hashesEqual(
+	a: { [key: string]: string } | undefined,
+	b: { [key: string]: string },
+): boolean {
+	if (a === undefined) return false;
+	const aKeys = Object.keys(a);
+	if (aKeys.length !== Object.keys(b).length) return false;
+	return aKeys.every((key) => a[key] === b[key]);
 }
 
 async function mapBounded<T, R>(
@@ -415,6 +558,10 @@ export interface SyncKbResult {
 	docs: string[];
 	/** True when the existing dir already matched HEAD + fetched doc hashes; nothing was rewritten. */
 	alreadyCurrent: boolean;
+	/** Local paths actually written this sync (changed or new); empty when alreadyCurrent. */
+	changedDocs: string[];
+	/** Local paths deleted this sync because the catalog no longer lists them. */
+	removedDocs: string[];
 }
 
 /**
@@ -456,8 +603,6 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 		// Lock is held regardless; holder info is best-effort.
 	}
 
-	const tmpDir = `${dir}.tmp-${pid}`;
-	const oldDir = `${dir}.old`;
 	try {
 		const git =
 			deps.git !== undefined ? deps.git : deps.run ? readGitInfo(deps.run, deps.cwd) : null;
@@ -474,7 +619,19 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 		if (entries.length === 0)
 			throw new KbFetchError(catalog.status, catalogUrl, "catalog contains no documents");
 
+		const existingState = readState(dir);
 		const contents = await mapBounded(entries, MAX_DOC_FETCH_CONCURRENCY, async (entry) => {
+			// Catalog-hash skip: the stored doc hash and the local file bytes both match
+			// the catalog hash, so the doc content is already on disk (null marker) and
+			// no content GET is issued for this entry.
+			if (entry.hash !== undefined && existingState?.docHashes?.[entry.localPath] === entry.hash) {
+				try {
+					const onDisk = readFileSync(join(dir, ...entry.localPath.split("/")), "utf8");
+					if (sha256Hex(onDisk) === entry.hash) return null;
+				} catch {
+					// Unreadable local copy: fall through and fetch.
+				}
+			}
 			const docUrl =
 				`${baseUrl}/api/v1/wiki/${encodeURIComponent(org)}/${encodeURIComponent(name)}` +
 				`/doc/${entry.path
@@ -489,16 +646,23 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 			return content;
 		});
 
-		// Idempotent fast path: the existing tree already equals the freshly generated
-		// one - same state identity (builtAt excluded: it legitimately differs per build,
-		// and the existing state file stays untouched), same doc bytes, same index.md
-		// bytes. Comparing the index too lets format upgrades self-heal on a re-sync.
+		// Incremental write phase: the fetch phase above completed before ANY write, so a
+		// fetch failure wrote nothing. A doc is changed when fetched content differs from
+		// the bytes on disk (hash-skipped docs carry a null marker and are never rewritten);
+		// local docs the catalog no longer lists are removed. index.md and kb-state.json are
+		// rewritten only when something changed or was removed, the state identity moved,
+		// the stored doc hashes differ, or index.md itself differs (format self-heal).
 		const indexContent = renderIndex(deps.repo, entries);
-		const existingState = readState(dir);
 		const wantBuildSha = deps.index?.buildSha ?? headSha;
 		const wantEmbedModel = deps.index?.embedModel ?? "";
 		const wantChunkCount = deps.index?.chunkCount ?? entries.length;
-		if (
+		const newDocHashes: { [key: string]: string } = {};
+		entries.forEach((entry, i) => {
+			const content = contents[i] as string | null;
+			newDocHashes[entry.localPath] =
+				content !== null ? sha256Hex(content) : (entry.hash as string);
+		});
+		const identityMatches =
 			existingState !== null &&
 			existingState.repo === deps.repo &&
 			existingState.branch === branch &&
@@ -507,8 +671,34 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 			existingState.docCount === entries.length &&
 			(existingState.buildSha ?? existingState.headSha) === wantBuildSha &&
 			(existingState.embedModel ?? "") === wantEmbedModel &&
-			(existingState.chunkCount ?? existingState.docCount) === wantChunkCount &&
-			treeMatchesExisting(dir, entries, contents, indexContent)
+			(existingState.chunkCount ?? existingState.docCount) === wantChunkCount;
+		const changed: { entry: CatalogEntry; content: string }[] = [];
+		entries.forEach((entry, i) => {
+			const content = contents[i] as string | null;
+			if (content === null) return;
+			let onDisk: string | null = null;
+			try {
+				onDisk = readFileSync(join(dir, ...entry.localPath.split("/")), "utf8");
+			} catch {
+				onDisk = null;
+			}
+			if (onDisk !== content) changed.push({ entry, content });
+		});
+		const newLocalPaths = new Set(entries.map((entry) => entry.localPath));
+		const removedDocs = listLocalDocs(dir).filter((rel) => !newLocalPaths.has(rel));
+		let indexDiffers = true;
+		try {
+			indexDiffers = readFileSync(join(dir, KB_INDEX_FILE), "utf8") !== indexContent;
+		} catch {
+			indexDiffers = true;
+		}
+		if (
+			identityMatches &&
+			existingState !== null &&
+			hashesEqual(existingState.docHashes, newDocHashes) &&
+			changed.length === 0 &&
+			removedDocs.length === 0 &&
+			!indexDiffers
 		) {
 			return {
 				dir,
@@ -516,18 +706,26 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 				docCount: entries.length,
 				docs: entries.map((entry) => entry.localPath),
 				alreadyCurrent: true,
+				changedDocs: [],
+				removedDocs: [],
 			};
 		}
 
-		rmSync(tmpDir, { recursive: true, force: true });
-		mkdirSync(tmpDir, { recursive: true });
-		entries.forEach((entry, i) => {
-			const content = contents[i] as string;
-			const target = join(tmpDir, ...entry.localPath.split("/"));
-			mkdirSync(dirname(target), { recursive: true });
-			writeFileSync(target, content);
-		});
-		writeFileSync(join(tmpDir, KB_INDEX_FILE), indexContent);
+		for (const changedDoc of changed) {
+			writeFileAtomically(join(dir, ...changedDoc.entry.localPath.split("/")), changedDoc.content);
+		}
+		for (const rel of removedDocs) {
+			rmSync(join(dir, ...rel.split("/")), { force: true });
+			const parentParts = rel.split("/").slice(0, -1);
+			while (parentParts.length > 0) {
+				try {
+					rmdirSync(join(dir, ...parentParts));
+				} catch {
+					break;
+				}
+				parentParts.pop();
+			}
+		}
 		const state: KbState = {
 			repo: deps.repo,
 			branch,
@@ -538,20 +736,21 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 			buildSha: wantBuildSha,
 			embedModel: wantEmbedModel,
 			chunkCount: wantChunkCount,
+			docHashes: newDocHashes,
 		};
-		writeFileSync(join(tmpDir, KB_STATE_FILE), `${JSON.stringify(state, null, "\t")}\n`);
-
-		swapIntoPlace(dir, tmpDir, oldDir);
+		writeFileAtomically(join(dir, KB_INDEX_FILE), indexContent);
+		writeFileAtomically(join(dir, KB_STATE_FILE), `${JSON.stringify(state, null, "\t")}\n`);
 		return {
 			dir,
 			state,
 			docCount: entries.length,
 			docs: entries.map((entry) => entry.localPath),
 			alreadyCurrent: false,
+			changedDocs: changed.map((changedDoc) => changedDoc.entry.localPath),
+			removedDocs,
 		};
 	} catch (error) {
-		rmSync(tmpDir, { recursive: true, force: true });
-		// A failed sync must write nothing: remove the dir we created up front.
+		// A failed sync must write nothing new: remove the dir we created up front.
 		if (!dirPreexisted) rmSync(dir, { recursive: true, force: true });
 		throw error;
 	} finally {
@@ -564,45 +763,223 @@ export async function syncKb(deps: SyncKbDeps): Promise<SyncKbResult> {
 	}
 }
 
-/** True when every doc file and index.md on disk byte-matches the freshly generated tree. */
-function treeMatchesExisting(
-	dir: string,
-	entries: CatalogEntry[],
-	contents: string[],
-	indexContent: string,
-): boolean {
-	const existing = listLocalDocs(dir);
-	const fetched = entries.map((entry) => entry.localPath).sort();
-	if (existing.length !== fetched.length) return false;
-	for (let i = 0; i < existing.length; i++) if (existing[i] !== fetched[i]) return false;
-	for (const [i, entry] of entries.entries()) {
-		const content = contents[i] as string;
-		try {
-			const onDisk = readFileSync(join(dir, ...entry.localPath.split("/")), "utf8");
-			if (sha256Hex(onDisk) !== sha256Hex(content)) return false;
-		} catch {
-			return false;
-		}
-	}
+/** Atomic-ish root-file write for the merged index/state: tmp file + rename in the same dir. */
+function writeFileAtomically(target: string, content: string): void {
+	mkdirSync(dirname(target), { recursive: true });
+	const tmpTarget = `${target}.tmp-${process.pid}`;
 	try {
-		return readFileSync(join(dir, KB_INDEX_FILE), "utf8") === indexContent;
-	} catch {
-		return false;
+		writeFileSync(tmpTarget, content);
+		renameSync(tmpTarget, target);
+	} catch (error) {
+		rmSync(tmpTarget, { force: true });
+		throw error;
 	}
 }
 
-/** Renames `tmpDir` into `dir`, restoring the previous dir if the second rename fails. */
-function swapIntoPlace(dir: string, tmpDir: string, oldDir: string): void {
-	rmSync(oldDir, { recursive: true, force: true });
-	const hadExisting = existsSync(dir);
-	if (hadExisting) renameSync(dir, oldDir);
+/** Writes `content` to `target` only when it differs from what is already there. */
+function writeFileIfChanged(target: string, content: string): void {
 	try {
-		renameSync(tmpDir, dir);
-	} catch (error) {
-		if (hadExisting && existsSync(oldDir)) renameSync(oldDir, dir);
-		throw error;
+		if (readFileSync(target, "utf8") === content) return;
+	} catch {
+		// Missing or unreadable target: write it.
 	}
-	if (hadExisting) rmSync(oldDir, { recursive: true, force: true });
+	writeFileAtomically(target, content);
+}
+
+/** SyncKbDeps minus `repo`, plus the repo list (and a default branch). */
+export interface SyncAllKbDeps {
+	fetch: KbFetch;
+	run?: Run;
+	git?: GitInfo | null;
+	dir: string;
+	baseUrl: string;
+	/** Default branch for repos that carry none; per-repo branch wins. */
+	branch?: string;
+	index?: { buildSha?: string; embedModel?: string; chunkCount?: number };
+	cwd?: string;
+	env?: { [key: string]: string | undefined };
+	now?: () => Date;
+	pid?: number;
+	repos: { repo: string; branch?: string }[];
+}
+
+export interface SyncAllKbResult {
+	dir: string;
+	synced: {
+		repo: string;
+		dir: string;
+		docCount: number;
+		changedDocs: string[];
+		removedDocs: string[];
+		alreadyCurrent: boolean;
+	}[];
+	failed: { repo: string; error: string }[];
+	docCount: number;
+}
+
+/**
+ * Syncs every repo into its own subdir of the KB root, then writes the merged
+ * root index.md (paths prefixed with the subdir) and a multi-repo root
+ * kb-state.json (no top-level repo/headSha: the reader treats absence as
+ * multi-repo). A failed repo is recorded and never aborts the rest.
+ *
+ * Last-known-good at the root too: a requested repo that fails keeps its
+ * prior registry entry and merged-index section (its subdir docs stay on
+ * disk), and when every repo fails the root files are left byte-untouched
+ * rather than overwritten with an empty registry.
+ */
+export async function syncAllKb(deps: SyncAllKbDeps) {
+	const baseDir = resolve(deps.dir);
+	const { repos: rawRepos, branch: defaultBranch, ...rest } = deps;
+	const seenRepoNames = new Set<string>();
+	const repos: SyncAllKbDeps["repos"] = [];
+	for (const entry of rawRepos) {
+		if (seenRepoNames.has(entry.repo)) continue;
+		seenRepoNames.add(entry.repo);
+		repos.push(entry);
+	}
+	const priorByRepo = new Map(
+		(readRegistryState(baseDir)?.repos ?? []).map((entry) => [entry.repo, entry]),
+	);
+	const synced: SyncAllKbResult["synced"] = [];
+	const failed: SyncAllKbResult["failed"] = [];
+	const successes: {
+		repo: string;
+		subdir: string;
+		branch: string;
+		headSha: string;
+		docCount: number;
+	}[] = [];
+	for (const entry of repos) {
+		try {
+			const subdir = kbRepoSubdir(entry.repo);
+			const result = await syncKb({
+				...rest,
+				dir: join(baseDir, subdir),
+				repo: entry.repo,
+				branch: entry.branch ?? defaultBranch,
+			});
+			synced.push({
+				repo: entry.repo,
+				dir: result.dir,
+				docCount: result.docCount,
+				changedDocs: result.changedDocs,
+				removedDocs: result.removedDocs,
+				alreadyCurrent: result.alreadyCurrent,
+			});
+			successes.push({
+				repo: entry.repo,
+				subdir,
+				branch: result.state.branch,
+				headSha: result.state.headSha,
+				docCount: result.docCount,
+			});
+		} catch (error) {
+			failed.push({
+				repo: entry.repo,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+	}
+	if (successes.length === 0) {
+		// Every repo failed (or none was requested): leave the last-known-good
+		// root index and registry byte-untouched instead of writing an empty one.
+		return { dir: baseDir, synced, failed, docCount: readRegistryState(baseDir)?.docCount ?? 0 };
+	}
+	// Retained entries, in manifest order: fresh successes, plus prior entries
+	// for failed repos whose docs remain on disk in their subdirs.
+	const successByRepo = new Map(successes.map((success) => [success.repo, success]));
+	const retained: typeof successes = [];
+	for (const entry of repos) {
+		const success = successByRepo.get(entry.repo);
+		if (success !== undefined) {
+			retained.push(success);
+			continue;
+		}
+		const priorEntry = priorByRepo.get(entry.repo);
+		if (priorEntry === undefined) continue;
+		let subdir: string;
+		try {
+			subdir = kbRepoSubdir(entry.repo);
+		} catch {
+			continue;
+		}
+		retained.push({
+			repo: entry.repo,
+			subdir,
+			branch: priorEntry.branch,
+			headSha: priorEntry.headSha,
+			docCount: priorEntry.docCount,
+		});
+	}
+	// Remove per-repo subdirs for repos removed from the manifest: knowledge
+	// lookup scans all on-disk markdown, so an orphaned subdir would keep
+	// influencing results after its repo leaves the manifest. Covers both
+	// prior-registry entries and orphaned on-disk `org--name` subdirs not
+	// retained (failed repos still in the manifest are retained above and kept).
+	const retainedSubdirs = new Set(retained.map((success) => success.subdir));
+	const requestedRepos = new Set(repos.map((entry) => entry.repo));
+	const orphanSubdirs = new Set<string>();
+	for (const repo of priorByRepo.keys()) {
+		if (requestedRepos.has(repo)) continue;
+		try {
+			orphanSubdirs.add(kbRepoSubdir(repo));
+		} catch {
+			continue;
+		}
+	}
+	try {
+		for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
+			if (!entry.isDirectory()) continue;
+			if (!/^[A-Za-z0-9_.-]+--[A-Za-z0-9_.-]+$/.test(entry.name)) continue;
+			if (retainedSubdirs.has(entry.name)) continue;
+			orphanSubdirs.add(entry.name);
+		}
+	} catch {
+		// Unreadable root: prior-registry orphans above are still pruned.
+	}
+	for (const subdir of orphanSubdirs) {
+		rmSync(join(baseDir, subdir), { recursive: true, force: true });
+	}
+	const indexLines = ["# Knowledge Base", ""];
+	for (const success of retained) {
+		indexLines.push(`## ${success.repo} (${success.docCount} docs)`, "");
+		let subIndex = "";
+		try {
+			subIndex = readFileSync(join(baseDir, success.subdir, KB_INDEX_FILE), "utf8");
+		} catch {
+			// Retained subdir index unreadable: keep the section header alone.
+		}
+		for (const line of subIndex.split("\n")) {
+			if (line.startsWith("# Knowledge Base -") || line.trim() === "") continue;
+			const match = /^- (.*) -> \[`([^`]+)`]\(([^)]+)\)$/.exec(line.trim());
+			if (match === null) {
+				indexLines.push(line);
+				continue;
+			}
+			const prefixed = `${success.subdir}/${match[2] as string}`;
+			indexLines.push(`- ${match[1] as string} -> [\`${prefixed}\`](${prefixed})`);
+		}
+		indexLines.push("");
+	}
+	const docCount = retained.reduce((total, success) => total + success.docCount, 0);
+	const mergedIndex = `${indexLines.join("\n").trimEnd()}\n`;
+	const registryState = `${JSON.stringify(
+		{
+			docCount,
+			repos: retained.map((success) => ({
+				repo: success.repo,
+				branch: success.branch,
+				headSha: success.headSha,
+				docCount: success.docCount,
+			})),
+		},
+		null,
+		"\t",
+	)}\n`;
+	writeFileIfChanged(join(baseDir, KB_INDEX_FILE), mergedIndex);
+	writeFileIfChanged(join(baseDir, KB_STATE_FILE), registryState);
+	return { dir: baseDir, synced, failed, docCount };
 }
 
 /**
@@ -736,27 +1113,29 @@ export function describeKbStatus(
 	dir: string,
 	git: GitInfo | null,
 	now: () => Date = () => new Date(),
-): { status: KbStatus; index: KbIndexStatus; lines: string[] } {
+): { status: KbStatus; index: KbIndexStatus; lines: string[]; repos?: KbRepoState[] } {
 	const status = computeStatus(dir, git);
 	const index = computeIndexStatus(dir, git, now);
 	const state = readState(dir);
+	const registry = readRegistryState(dir);
 	const indexState = readIndexState(dir);
 	const provenance = indexState ?? state;
 	const lines = [
 		`status: ${status}`,
 		`index: ${index}`,
 		`dir: ${resolve(dir)}`,
-		`repo: ${state?.repo ?? "-"}`,
-		`branch: ${state?.branch ?? "-"}`,
+		`repo: ${state?.repo || "-"}`,
+		`branch: ${state?.branch || "-"}`,
 		`headSha: ${state?.headSha || "-"}`,
-		`builtAt: ${state?.builtAt ?? "-"}`,
+		`builtAt: ${state?.builtAt || "-"}`,
 		`buildSha: ${provenance?.buildSha || "-"}`,
 		`embedModel: ${provenance?.embedModel || "-"}`,
 		`chunkCount: ${typeof provenance?.chunkCount === "number" ? provenance.chunkCount : "-"}`,
-		`docCount: ${state?.docCount ?? "-"}`,
-		`source: ${state?.source ?? "-"}`,
+		`docCount: ${state?.docCount ?? registry?.docCount ?? "-"}`,
+		`source: ${state?.source || "-"}`,
 		formatProvenance(provenance),
 	];
+	if (registry !== null) lines.push(`repos: ${registry.repos.length}`);
 	if (git !== null) lines.push(`gitHeadSha: ${git.headSha}`);
-	return { status, index, lines };
+	return { status, index, lines, ...(registry !== null ? { repos: registry.repos } : {}) };
 }

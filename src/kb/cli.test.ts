@@ -34,13 +34,15 @@ const DOCS: Record<string, string> = {
 	"guide/setup": "# Setup\n",
 };
 
-function fakeFetch(opts: { failDocPath?: string; failAll?: boolean } = {}): {
+function fakeFetch(opts: { failDocPath?: string; failAll?: boolean; failRepo?: string } = {}): {
 	fetch: KbFetch;
 	calls: { url: string; headers: Record<string, string> }[];
 } {
 	const calls: { url: string; headers: Record<string, string> }[] = [];
 	const fetchFn: KbFetch = async (url, init) => {
 		calls.push({ url, headers: init?.headers ?? {} });
+		if (opts.failRepo && url.includes(`/wiki/${opts.failRepo}/`))
+			return { status: 500, text: async () => "boom" };
 		if (opts.failAll) return { status: 500, text: async () => "boom" };
 		if (url.endsWith("/catalog")) return { status: 200, text: async () => CATALOG };
 		const path = decodeURIComponent(url.slice(url.indexOf("/doc/") + "/doc/".length));
@@ -93,9 +95,9 @@ function harness(overrides: Partial<KbCliDeps> = {}): {
 		stdout: (text) => chunks.push(text),
 		stderr: (text) => errorChunks.push(text),
 		cwd: root,
-		env: {},
 		now: () => FIXED_NOW,
 		...overrides,
+		env: { XDG_CONFIG_HOME: join(root, "no-shared-config"), ...(overrides.env ?? {}) },
 	};
 	return { deps, output: () => chunks.join(""), errors: () => errorChunks.join(""), dir };
 }
@@ -138,6 +140,42 @@ describe("runKbCli status", () => {
 		const parsed = JSON.parse(output()) as { status: string; docCount: number };
 		expect(parsed.status).toBe("missing");
 		expect(parsed.docCount).toBe(0);
+	});
+
+	test("multi-repo registry dir reports fresh with repos and docCount; JSON gains repos", async () => {
+		const { deps, output, dir } = harness();
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "kb-state.json"),
+			JSON.stringify({
+				docCount: 2,
+				repos: [
+					{ repo: "acme/widgets", branch: "main", headSha: SHA, docCount: 1 },
+					{ repo: "acme/gadgets", branch: "main", headSha: "othersha", docCount: 1 },
+				],
+			}),
+		);
+		writeFileSync(join(dir, "overview.md"), "# Overview\n");
+		writeFileSync(join(dir, "setup.md"), "# Setup\n");
+		expect(await runKbCli(["status"], deps)).toBe(0);
+		expect(output()).toContain("status: fresh");
+		expect(output()).toContain("repos: 2");
+		expect(output()).toContain("docCount: 2");
+		const chunks: string[] = [];
+		expect(
+			await runKbCli(["status", "--json"], {
+				...deps,
+				stdout: (text) => chunks.push(text),
+			}),
+		).toBe(0);
+		const parsed = JSON.parse(chunks.join("")) as {
+			status: string;
+			docCount: number;
+			repos: { repo: string }[];
+		};
+		expect(parsed.status).toBe("fresh");
+		expect(parsed.repos).toHaveLength(2);
+		expect(parsed.repos[0]?.repo).toBe("acme/widgets");
 	});
 
 	test("status and sync read deps.knowledgeDir when no --dir or env is set", async () => {
@@ -289,5 +327,231 @@ describe("runKbCli reconcile", () => {
 			await runKbCli(["reconcile", "--branch", "release", "--repo", "acme/widgets"], deps),
 		).toBe(0);
 		expect(output()).toContain("synced 2 docs");
+	});
+
+	test("a fresh multi-repo registry dir is already fresh and never single-repo synced", async () => {
+		const { fetch: fetchFn, calls } = fakeFetch();
+		const { deps, output, dir } = harness({ fetch: fetchFn });
+		mkdirSync(dir, { recursive: true });
+		const registry = {
+			docCount: 1,
+			repos: [{ repo: "acme/widgets", branch: "main", headSha: SHA, docCount: 1 }],
+		};
+		writeFileSync(join(dir, "kb-state.json"), JSON.stringify(registry));
+		writeFileSync(join(dir, "overview.md"), "# Overview\n");
+		expect(await runKbCli(["reconcile", "--repo", "acme/widgets"], deps)).toBe(0);
+		expect(output()).toContain("already fresh");
+		expect(calls).toEqual([]);
+		expect(JSON.parse(readFileSync(join(dir, "kb-state.json"), "utf8"))).toEqual(registry);
+	});
+
+	test("a stale multi-repo registry without a manifest instructs sync --all and fetches nothing", async () => {
+		const { fetch: fetchFn, calls } = fakeFetch();
+		const { deps, output, dir } = harness({ fetch: fetchFn });
+		mkdirSync(dir, { recursive: true });
+		const registry = {
+			docCount: 1,
+			repos: [{ repo: "acme/widgets", branch: "main", headSha: "oldsha", docCount: 1 }],
+		};
+		writeFileSync(join(dir, "kb-state.json"), JSON.stringify(registry));
+		writeFileSync(join(dir, "overview.md"), "# Overview\n");
+		expect(await runKbCli(["reconcile", "--repo", "acme/widgets"], deps)).toBe(0);
+		expect(output()).toContain("bin/ultrathink-kb sync --all --manifest");
+		expect(calls).toEqual([]);
+		expect(JSON.parse(readFileSync(join(dir, "kb-state.json"), "utf8"))).toEqual(registry);
+		expect(existsSync(join(dir, "acme--widgets"))).toBe(false);
+	});
+
+	test("single-repo sync over a multi-repo registry refuses and fetches nothing", async () => {
+		const { fetch: fetchFn, calls } = fakeFetch();
+		const { deps, errors, dir } = harness({ fetch: fetchFn });
+		mkdirSync(dir, { recursive: true });
+		const registry = {
+			docCount: 1,
+			repos: [{ repo: "acme/widgets", branch: "main", headSha: "oldsha", docCount: 1 }],
+		};
+		writeFileSync(join(dir, "kb-state.json"), JSON.stringify(registry));
+		writeFileSync(join(dir, "overview.md"), "# Overview\n");
+		expect(await runKbCli(["sync", "--repo", "acme/widgets"], deps)).toBe(1);
+		expect(errors()).toContain("refusing single-repo sync over multi-repo KB");
+		expect(calls).toEqual([]);
+		expect(JSON.parse(readFileSync(join(dir, "kb-state.json"), "utf8"))).toEqual(registry);
+		expect(readFileSync(join(dir, "overview.md"), "utf8")).toBe("# Overview\n");
+	});
+
+	test("a stale multi-repo registry with --manifest runs sync --all instead of a single-repo sync", async () => {
+		const { deps, output, dir } = harness();
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "kb-state.json"),
+			JSON.stringify({
+				docCount: 1,
+				repos: [{ repo: "acme/widgets", branch: "main", headSha: "oldsha", docCount: 1 }],
+			}),
+		);
+		writeFileSync(join(dir, "overview.md"), "# Overview\n");
+		const manifestDir = join(dir, "..", "..", "kb");
+		mkdirSync(manifestDir, { recursive: true });
+		writeFileSync(
+			join(manifestDir, "repos.json"),
+			JSON.stringify({ repos: [{ repo: "acme/widgets", branch: "main" }] }),
+		);
+		expect(await runKbCli(["reconcile", "--manifest", "kb/repos.json"], deps)).toBe(0);
+		expect(output()).toContain("sync --all:");
+		const rootState = JSON.parse(readFileSync(join(dir, "kb-state.json"), "utf8")) as {
+			repos: { repo: string; branch: string; headSha: string; docCount: number }[];
+		};
+		expect(rootState.repos).toEqual([
+			{ repo: "acme/widgets", branch: "main", headSha: SHA, docCount: 2 },
+		]);
+		expect(existsSync(join(dir, "acme--widgets", "overview.md"))).toBe(true);
+	});
+
+	test("reconcile --manifest with --repo is a usage error and fetches nothing", async () => {
+		const { fetch: fetchFn, calls } = fakeFetch();
+		const { deps, errors } = harness({ fetch: fetchFn });
+		expect(
+			await runKbCli(["reconcile", "--manifest", "kb/repos.json", "--repo", "acme/widgets"], deps),
+		).toBe(2);
+		expect(errors()).toContain("--manifest conflicts with --repo");
+		expect(calls).toEqual([]);
+	});
+});
+
+describe("runKbCli sync --all", () => {
+	function writeManifest(dir: string, repos: unknown[], name = join("kb", "repos.json")): string {
+		const path = join(dir, "..", "..", name);
+		mkdirSync(join(path, ".."), { recursive: true });
+		writeFileSync(path, JSON.stringify({ repos }));
+		return path;
+	}
+
+	test("syncs every manifest repo into per-repo subdirs and skips null-branch repos", async () => {
+		const { deps, output, errors, dir } = harness();
+		writeManifest(dir, [
+			{ repo: "acme/widgets", branch: "main" },
+			{ repo: "acme/gadgets", branch: null },
+			{ repo: "other/tools", branch: "main" },
+		]);
+		expect(await runKbCli(["sync", "--all"], deps)).toBe(0);
+		expect(errors()).toBe("");
+		expect(output()).toContain("synced 2 docs for acme/widgets");
+		expect(output()).toContain("synced 2 docs for other/tools");
+		expect(output()).toContain("skipped acme/gadgets");
+		expect(output()).toContain("sync --all: 2 synced, 0 failed, 1 skipped, 4 docs");
+		expect(readFileSync(join(dir, "acme--widgets", "overview.md"), "utf8")).toBe("# Overview\n");
+		expect(readFileSync(join(dir, "other--tools", "guide", "setup.md"), "utf8")).toBe("# Setup\n");
+		expect(existsSync(join(dir, "acme--gadgets"))).toBe(false);
+		const index = readFileSync(join(dir, "index.md"), "utf8");
+		expect(index).toContain("## other/tools (2 docs)");
+		expect(index).toContain("- Overview -> [`other--tools/overview.md`](other--tools/overview.md)");
+		const state = JSON.parse(readFileSync(join(dir, "kb-state.json"), "utf8")) as {
+			docCount: number;
+			repos: { repo: string; branch: string; headSha: string; docCount: number }[];
+		};
+		expect(state.docCount).toBe(4);
+		expect(state.repos).toEqual([
+			{ repo: "acme/widgets", branch: "main", headSha: SHA, docCount: 2 },
+			{ repo: "other/tools", branch: "main", headSha: SHA, docCount: 2 },
+		]);
+		expect(Object.keys(state).sort()).toEqual(["docCount", "repos"]);
+	});
+
+	test("--manifest selects the manifest and --all conflicts with --repo", async () => {
+		const { deps, output, errors, dir } = harness();
+		const manifest = writeManifest(
+			dir,
+			[{ repo: "acme/widgets", branch: "main" }],
+			join("custom", "repos.json"),
+		);
+		expect(await runKbCli(["sync", "--all", "--repo", "acme/widgets"], deps)).toBe(2);
+		expect(errors()).toContain("--all conflicts with --repo");
+		expect(await runKbCli(["sync", "--manifest", manifest], deps)).toBe(2);
+		expect(errors()).toContain("--manifest only applies with --all");
+		expect(await runKbCli(["sync", "--all", "--manifest", manifest], deps)).toBe(0);
+		expect(output()).toContain("synced 2 docs for acme/widgets");
+		expect(existsSync(join(dir, "acme--widgets", "overview.md"))).toBe(true);
+	});
+
+	test("a failing repo exits 1, is listed, and does not abort the rest", async () => {
+		const { deps, output, errors, dir } = harness({
+			fetch: fakeFetch({ failRepo: "acme/broken" }).fetch,
+		});
+		writeManifest(dir, [
+			{ repo: "acme/broken", branch: "main" },
+			{ repo: "acme/widgets", branch: "main" },
+		]);
+		expect(await runKbCli(["sync", "--all"], deps)).toBe(1);
+		expect(errors()).toContain("acme/broken");
+		expect(output()).toContain("synced 2 docs for acme/widgets");
+		expect(output()).toContain("sync --all: 1 synced, 1 failed, 0 skipped, 2 docs");
+		expect(existsSync(join(dir, "acme--widgets", "overview.md"))).toBe(true);
+		expect(existsSync(join(dir, "acme--broken"))).toBe(false);
+	});
+
+	test("a missing manifest is a usage error exit 2", async () => {
+		const { deps, errors } = harness();
+		expect(await runKbCli(["sync", "--all"], deps)).toBe(2);
+		expect(errors()).toContain("manifest");
+	});
+
+	test("all-skipped manifest reports prior registry docCount, not zero", async () => {
+		const { deps, output, dir } = harness();
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "kb-state.json"),
+			JSON.stringify({
+				docCount: 7,
+				repos: [{ repo: "acme/widgets", branch: "main", headSha: SHA, docCount: 7 }],
+			}),
+		);
+		writeFileSync(join(dir, "overview.md"), "# Overview\n");
+		writeManifest(dir, [{ repo: "acme/widgets", branch: null }]);
+		expect(await runKbCli(["sync", "--all"], deps)).toBe(0);
+		expect(output()).toContain("skipped acme/widgets");
+		expect(output()).toContain("7 docs in");
+		const chunks: string[] = [];
+		expect(
+			await runKbCli(["sync", "--all", "--json"], {
+				...deps,
+				stdout: (text) => chunks.push(text),
+			}),
+		).toBe(0);
+		const parsed = JSON.parse(chunks.join("")) as { docCount: number; skipped: string[] };
+		expect(parsed.docCount).toBe(7);
+		expect(parsed.skipped).toEqual(["acme/widgets"]);
+	});
+});
+
+describe("runKbCli daemon start --manifest", () => {
+	function writeDefaultManifest(dir: string): void {
+		const manifestDir = join(dir, "..", "..", "kb");
+		mkdirSync(manifestDir, { recursive: true });
+		writeFileSync(
+			join(manifestDir, "repos.json"),
+			JSON.stringify({ repos: [{ repo: "acme/widgets", branch: "main" }] }),
+		);
+	}
+
+	test("daemon start --manifest presyncs before the once build; sync --manifest without --all still exits 2", async () => {
+		const { deps, errors, dir } = harness();
+		writeDefaultManifest(dir);
+		expect(await runKbCli(["sync", "--manifest", "kb/repos.json"], deps)).toBe(2);
+		expect(errors()).toContain("--manifest only applies with --all");
+		// Parse is accepted for daemon start: presync syncs the manifest repo
+		// into the KB dir, then the build fails closed (no embed endpoint in
+		// the harness env), so the run exits 1 rather than usage-error 2.
+		expect(await runKbCli(["daemon", "start", "--once", "--manifest", "kb/repos.json"], deps)).toBe(
+			1,
+		);
+		expect(existsSync(join(dir, "acme--widgets", "overview.md"))).toBe(true);
+		expect(errors()).toContain('"event":"run-fail"');
+	});
+
+	test("daemon start without --manifest never auto-discovers kb/repos.json", async () => {
+		const { deps, dir } = harness();
+		writeDefaultManifest(dir);
+		expect(await runKbCli(["daemon", "start", "--once"], deps)).toBe(1);
+		expect(existsSync(join(dir, "acme--widgets", "overview.md"))).toBe(false);
 	});
 });

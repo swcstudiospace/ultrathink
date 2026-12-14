@@ -57,3 +57,16 @@ Per repo, in a loop over the table above:
 3. Status check: `bin/ultrathink-kb status` (add `--json` for scripting) and confirm the repo's docs appear under `.ultrathink/kb/`.
 
 After the drain, re-run the `docs/kb-probes.md` probe set and compare against the recorded 997/1005 baselines before changing any review-feeding decision.
+## Reading a KB by hand
+
+Synced KBs are plain markdown on disk; no service needed to read them. Shared root (all repos, used by Ultrathink from any checkout): `~/.config/ultrathink/kb/` (symlink to the ultrathink checkout's `.ultrathink/kb/` on this host). Per-repo copy: `
+.ultrathink/kb/
+in any checkout, one subdir per repo (org--name).
+Root index.md lists all docs; each repo subdir has its own index.md.
+Provenance: subdir kb-state.json holds repo, branch, headSha, builtAt, source.
+bin/ultrathink-kb status prints freshness, repos count and docCount.
+
+## Incremental refresh after PR merges
+Start the daemon with manifest presync: bin/ultrathink-kb daemon start --manifest kb/repos.json
+Each daemon cycle syncs changed docs only per repo, then rebuilds the unified index reusing embeddings for unchanged chunks.
+Manual equivalent: bin/ultrathink-kb sync --repo org/name (changed docs only; catalog hash skips unchanged fetches when the generator provides it).
