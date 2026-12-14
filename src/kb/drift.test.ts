@@ -409,6 +409,16 @@ describe("kb drift", () => {
 		expect(pointer?.generations.find((e) => e.generation === 1)?.status).toBeUndefined();
 	});
 
+	test("F-97: a symlinked -wal sidecar fails bundle verification", async () => {
+		const { dir } = await fixtureChain();
+		symlinkSync(join(dir, "generations", "gen-0.db"), `${bundlePath(dir, 1)}-wal`);
+		const verification = verifyBundle(dir);
+		expect(verification.ok).toBe(false);
+		expect(verification.detail).toContain("sidecar");
+		rmSync(`${bundlePath(dir, 1)}-wal`);
+		expect(verifyBundle(dir).ok).toBe(true);
+	});
+
 	test("missing manifest still surfaces the bundle hash signal in the same check", async () => {
 		const { dir } = await fixtureChain();
 		const path = bundlePath(dir, 1);

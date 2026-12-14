@@ -461,6 +461,83 @@ export function isSafeRegularFile(
 	}
 }
 
+/**
+ * SQLite sidecar gate (F-95/F-97): a readonly open auto-opens `<db>-wal`/
+ * `-shm`/`-journal`, so a symlinked/FIFO/device sidecar can hang the process
+ * and a non-empty `-wal`/`-journal` can carry rows absent from the hashed
+ * main file. Lstat-based (never stat/existsSync): dangling symlinks and
+ * FIFOs are caught. Returns a problem description, or null when clean.
+ */
+export function sqliteSidecarProblem(dbPath: string): string | null {
+	const check = (suffix: string, nonemptyIsProblem: boolean): string | null => {
+		const path = `${dbPath}${suffix}`;
+		let st: ReturnType<typeof lstatSync>;
+		try {
+			st = lstatSync(path);
+		} catch (error) {
+			return error instanceof Error && "code" in error && error.code === "ENOENT"
+				? null
+				: `unsafe SQLite sidecar ${path}: unreadable (${error instanceof Error ? error.message : String(error)})`;
+		}
+		if (st.isSymbolicLink() || !st.isFile())
+			return `unsafe SQLite sidecar ${path}: not a regular file (symlink/FIFO/device refused)`;
+		if (st.size > MAX_GENERATION_BUNDLE_BYTES)
+			return `unsafe SQLite sidecar ${path}: oversize (${st.size} bytes)`;
+		if (nonemptyIsProblem && st.size > 0)
+			return `non-empty SQLite sidecar ${path}: post-publication writes are not covered by the recorded sha256`;
+		return null;
+	};
+	return check("-wal", true) ?? check("-journal", true) ?? check("-shm", false);
+}
+
+/** True when the main DB file and all its sidecars are safe for a readonly SQLite open. */
+export function isSafeSqliteDbFile(
+	dbPath: string,
+	maxBytes: number = MAX_GENERATION_BUNDLE_BYTES,
+): boolean {
+	return isSafeRegularFile(dbPath, maxBytes) && sqliteSidecarProblem(dbPath) === null;
+}
+
+/** Throws unless the DB file and its sidecars are safe for a readonly SQLite open. */
+export function assertSafeSqliteDbFile(dbPath: string): void {
+	const problem = sqliteSidecarProblem(dbPath);
+	if (problem !== null) throw new GenerationError(problem);
+	if (!isSafeRegularFile(dbPath))
+		throw new GenerationError(
+			`refusing to open non-regular or oversize DB file ${dbPath}`,
+		);
+}
+
+/**
+ * Parent-dir gate for atomic JSON writes (F-106): the destination's parent
+ * and grandparent components (the generations dir and the KB dir itself)
+ * must be real directories, never symlinks swapped in to redirect the
+ * rename. Returns the parent identity so callers can re-check it after the
+ * temp write, immediately before renaming.
+ */
+export function assertSafeWriteParentDir(path: string): { dev: number; ino: number } {
+	const checkDir = (dirPath: string): ReturnType<typeof lstatSync> => {
+		let st: ReturnType<typeof lstatSync>;
+		try {
+			st = lstatSync(dirPath);
+		} catch {
+			throw new GenerationError(
+				`refusing to write ${path}: parent directory ${dirPath} is missing`,
+			);
+		}
+		if (st.isSymbolicLink() || !st.isDirectory())
+			throw new GenerationError(
+				`refusing to write ${path}: parent directory ${dirPath} is a symlink or non-directory`,
+			);
+		return st;
+	};
+	const parent = dirname(path);
+	const st = checkDir(parent);
+	const grand = dirname(parent);
+	if (grand !== parent) checkDir(grand);
+	return { dev: st.dev, ino: st.ino };
+}
+
 /** Streaming sha256 of a safe regular file; never slurps or follows a planted link/device. */
 export function sha256SafeRegularFile(
 	path: string,
@@ -512,6 +589,7 @@ function sha256File(path: string): string {
 }
 
 function writeJsonAtomic(path: string, value: unknown): void {
+	const parentIdentity = assertSafeWriteParentDir(path);
 	const data = `${JSON.stringify(value, null, "\t")}\n`;
 	const tmp = `${path}.tmp-${process.pid}-${randomUUID()}`;
 	const flags =
@@ -540,6 +618,9 @@ function writeJsonAtomic(path: string, value: unknown): void {
 		throw error;
 	}
 	try {
+		const nowSt = lstatSync(dirname(path));
+		if (nowSt.isSymbolicLink() || !nowSt.isDirectory() || nowSt.dev !== parentIdentity.dev || nowSt.ino !== parentIdentity.ino)
+			throw new GenerationError(`refusing to rename ${path}: parent directory changed during write`);
 		renameSync(tmp, path);
 	} catch (error) {
 		rmSync(tmp, { force: true });
@@ -1322,10 +1403,16 @@ function walCheckpointTruncate(db: Database): void {
  */
 function assertBundleFolded(bundlePath: string): void {
 	const walPath = `${bundlePath}-wal`;
-	if (existsSync(walPath) && statSync(walPath).size > 0)
-		throw new GenerationError(
-			`WAL sidecar ${walPath} is non-empty after checkpoint and close; refusing to hash or record a partial bundle`,
-		);
+	try {
+		const walSt = lstatSync(walPath);
+		if (walSt.isSymbolicLink() || !walSt.isFile() || walSt.size > 0)
+			throw new GenerationError(
+				`WAL sidecar ${walPath} is non-regular or non-empty after checkpoint and close; refusing to hash or record a partial bundle`,
+			);
+	} catch (error) {
+		if (error instanceof GenerationError) throw error;
+		if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+	}
 	for (const suffix of ["-wal", "-shm", "-journal"])
 		rmSync(`${bundlePath}${suffix}`, { force: true });
 }
@@ -2120,14 +2207,41 @@ export async function applyGeneration(
 		} catch {
 			currentSha256 = "";
 		}
+		// F-96: main-file sha alone is not enough - a non-empty/unsafe WAL
+		// sidecar or meta provenance mismatch must also fail the gate, or the
+		// VACUUM INTO snapshot below launders WAL-carried rows into the next
+		// generation while the recorded hash certifies only the main file.
+		const currentSidecarProblem = sqliteSidecarProblem(currentBundlePath);
+		let currentMetaOk = false;
+		if (currentSidecarProblem === null && isSafeRegularFile(currentBundlePath)) {
+			let metaDb: Database | undefined;
+			try {
+				metaDb = new Database(currentBundlePath, { readonly: true });
+				const metaRows = metaDb
+					.query<{ key: string; value: string }, []>(
+						"SELECT key, value FROM meta WHERE key IN ('kb.head_sha', 'kb.generation')",
+					)
+					.all();
+				const metaMap = new Map(metaRows.map((r) => [r.key, r.value]));
+				currentMetaOk =
+					metaMap.get("kb.head_sha") === current.headSha &&
+					metaMap.get("kb.generation") === String(pointer.currentGeneration);
+			} catch {
+				currentMetaOk = false;
+			} finally {
+				metaDb?.close();
+			}
+		}
 		const currentIntegrityOk =
 			currentSha256 !== "" &&
 			currentSha256 === current.sha256 &&
+			currentSidecarProblem === null &&
+			currentMetaOk &&
 			currentManifest !== null &&
 			currentManifest.generation === pointer.currentGeneration &&
 			currentManifest.headSha === current.headSha &&
 			currentManifest.dbSha256 === current.sha256;
-		const currentIntegrityDetail = `current generation ${pointer.currentGeneration} bundle sha256 ${currentSha256 || "<unreadable>"} != pointer/manifest record (pointer ${current.sha256}, manifest ${currentManifest?.dbSha256 ?? "<missing>"})`;
+		const currentIntegrityDetail = `current generation ${pointer.currentGeneration} bundle sha256 ${currentSha256 || "<unreadable>"} != pointer/manifest record (pointer ${current.sha256}, manifest ${currentManifest?.dbSha256 ?? "<missing>"}, sidecar ${currentSidecarProblem ?? "none"}, metaOk ${currentMetaOk})`;
 		// No early throw: the escalated full-build path below may still
 		// recover from a drifted bundle; the incremental path re-checks
 		// currentIntegrityOk before publishing and refuses there.
@@ -2150,6 +2264,7 @@ export async function applyGeneration(
 				throw new GenerationError(
 					`refusing to open non-regular or oversize current bundle ${currentBundlePath}`,
 				);
+			assertSafeSqliteDbFile(currentBundlePath);
 			const srcDb = new Database(currentBundlePath, { readonly: true });
 			try {
 				if (/[\0-\x1f\x7f]/.test(scratchPath))
@@ -2304,6 +2419,22 @@ export async function applyGeneration(
 							? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
 							: null;
 		if (escalate !== null) {
+			// F-105: escalation must not silently chain a new generation from a
+			// tampered parent. Only a forced full build (reconciliation) or an
+			// unreadable bundle may recover here, and the integrity failure is
+			// recorded in the escalation reason instead of discarded.
+			const integrityRecovery = opts.forceFullBuild === true || scratchUnreadable;
+			if (!currentIntegrityOk && !integrityRecovery) {
+				db?.close();
+				for (const suffix of ["", "-wal", "-shm", "-journal"])
+					rmSync(`${scratchPath}${suffix}`, { force: true });
+				throw new GenerationError(
+					`kb generation apply refused (integrity): ${currentIntegrityDetail}; re-bootstrap or reconcile with a full build (reconciliation:/forceFullBuild)`,
+				);
+			}
+			const recordedEscalationReason = !currentIntegrityOk
+				? `${escalate}; current bundle integrity failed (${currentIntegrityDetail}); full-build recovery`
+				: escalate;
 			db?.close();
 			for (const suffix of ["", "-wal", "-shm", "-journal"])
 				rmSync(`${scratchPath}${suffix}`, { force: true });
@@ -2416,7 +2547,7 @@ export async function applyGeneration(
 				dbSha256: "",
 				embeddingsPending: 0,
 				escalatedToFullBuild: true,
-				escalationReason: escalate,
+				escalationReason: recordedEscalationReason,
 				lockEvents: lock.events,
 			};
 			recordGeneration(dir, pointer, manifest, bundlePath, () => lock.assertHeld());

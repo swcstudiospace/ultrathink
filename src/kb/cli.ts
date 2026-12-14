@@ -63,6 +63,7 @@ import {
 	GenerationLockError,
 	readGenerationPointer,
 	isSafeRegularFile,
+	isSafeSqliteDbFile,
 	type GenerationManifest,
 } from "./generations.ts";
 import { verifyEquivalence } from "./harness.ts";
@@ -911,13 +912,16 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			// redirect the write outside the directory the caller named. Where
 			// O_NOFOLLOW is unavailable (e.g. Windows) fall back to O_EXCL
 			// alone below instead of refusing --out entirely.
+			// F-99: a missing/unreadable ancestor is a refusal, not a pass:
+			// continuing the walk on ENOENT let a missing-then-swapped
+			// component redirect the later open undetected.
 			let parentLinked = false;
 			for (let dir = dirname(outPath); ; dir = dirname(dir)) {
 				try {
-					if (lstatSync(dir).isSymbolicLink()) parentLinked = true;
+					const st = lstatSync(dir);
+					if (st.isSymbolicLink() || !st.isDirectory()) parentLinked = true;
 				} catch {
-					// Missing component: keep walking so higher ancestors are
-					// still checked rather than stopping at the first gap.
+					parentLinked = true;
 				}
 				if (dirname(dir) === dir) break;
 			}
@@ -974,9 +978,21 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 				// No /proc anchoring (non-Linux): fall back to the checked path.
 			}
 			try {
-				if (parentFd === undefined || !existsSync(`/proc/self/fd/${parentFd}`))
-					throw new Error("dir-fd anchoring unavailable for --out; refusing plain-path write");
-				fd = openSync(join(`/proc/self/fd/${parentFd}`, basename(outPath)), flags);
+				if (parentFd === undefined || !existsSync(`/proc/self/fd/${parentFd}`)) {
+					// F-98: no /proc anchoring (non-Linux): strict plain-path
+					// fallback - every ancestor must exist as a non-symlink
+					// directory at open time (refuse on any lstat failure),
+					// and the final open is O_EXCL|O_NOFOLLOW. Residual: a
+					// parent swapped between walk and open on non-Linux is
+					// not anchored; Linux uses the dir-fd path above.
+					for (let dir = dirname(outPath); ; dir = dirname(dir)) {
+						const st = lstatSync(dir);
+						if (st.isSymbolicLink() || !st.isDirectory())
+							throw new Error(`--out ${args.out} has a symlinked parent component; refusing`);
+						if (dirname(dir) === dir) break;
+					}
+					fd = openSync(outPath, flags);
+				} else fd = openSync(join(`/proc/self/fd/${parentFd}`, basename(outPath)), flags);
 				try {
 					const bytes = Buffer.from(built.markdown, "utf8");
 					let offset = 0;
@@ -1063,7 +1079,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 				return 1;
 			}
 			// F-69: gate both DBs on safe-regular-file before any SQLite open.
-			if (!isSafeRegularFile(bundle) || !isSafeRegularFile(args.against as string)) {
+			if (!isSafeSqliteDbFile(bundle) || !isSafeSqliteDbFile(args.against as string)) {
 				stderr(
 					`ultrathink-kb: gen verify failed: --against and the current bundle must be regular files (not symlinks/FIFOs/devices) within the size limit\n`,
 				);

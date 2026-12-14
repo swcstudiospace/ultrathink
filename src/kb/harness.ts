@@ -34,6 +34,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { EmbedClient } from "./embed.ts";
 import {
+	assertSafeSqliteDbFile,
 	generationBundlePath,
 	isLiveGenerationEntry,
 	isSafeRegularFile,
@@ -87,11 +88,14 @@ function sha256Hex(text: string): string {
 }
 
 function openReadonly(dbPath: string): Database {
-	// F-69: never hand a symlink/FIFO/oversize path to SQLite in-process.
+	// F-69/F-95: never hand a symlink/FIFO/oversize path - or a DB with an
+	// unsafe/non-empty SQLite sidecar (readonly opens auto-open -wal/-shm) -
+	// to SQLite in-process.
 	if (!isSafeRegularFile(dbPath))
 		throw new Error(
 			`refusing to open non-regular or oversize index DB ${dbPath} (only verify regular files from a trusted source)`,
 		);
+	assertSafeSqliteDbFile(dbPath);
 	return new Database(dbPath, { readonly: true });
 }
 
@@ -393,6 +397,10 @@ async function runProbes(
 		const embedded = await embed.embedBatch([probe.queryText]);
 		const vector = embedded.vectors[0];
 		if (vector === undefined) throw new Error(`probe ${probe.id}: embedder returned no vector`);
+		// F-103: re-gate at probe time; a DB swapped after the structural
+		// check (TOCTOU) must not be opened by queryUnifiedIndex unchecked.
+		assertSafeSqliteDbFile(dbPathA);
+		assertSafeSqliteDbFile(dbPathB);
 		const rankedA = queryUnifiedIndex(dbPathA, vector, probe.topK).paths.map((hit) => hit.path);
 		const rankedB = queryUnifiedIndex(dbPathB, vector, probe.topK).paths.map((hit) => hit.path);
 		const setB = new Set(rankedB);
@@ -502,7 +510,9 @@ export function checkPointerChain(dir: string): ChainReport {
 			continue;
 		}
 		manifests.set(entry.generation, manifest);
-		if (!live) continue;
+		// F-104: validate every readable manifest against its pointer entry,
+		// live or not - a quarantined/pruned parent manifest must not be able
+		// to satisfy linkage below while silently disagreeing with the pointer.
 		if (manifest.headSha !== entry.headSha)
 			problems.push(
 				`gen ${entry.generation}: manifest headSha ${manifest.headSha} != pointer headSha ${entry.headSha}`,
@@ -534,6 +544,17 @@ export function checkPointerChain(dir: string): ChainReport {
 			problems.push(
 				`gen ${cur.generation}: parentGeneration ${cur.parentGeneration} != previous live generation ${prev.generation}`,
 			);
+		const parentEntry = pointer.generations.find((e) => e.generation === cur.parentGeneration);
+		if (
+			parent !== undefined &&
+			(parentEntry === undefined ||
+				parent.headSha !== parentEntry.headSha ||
+				parent.dbSha256 !== parentEntry.sha256 ||
+				parent.generation !== parentEntry.generation)
+		)
+			problems.push(
+				`gen ${cur.generation}: parent gen ${cur.parentGeneration} manifest does not match its pointer entry`,
+			);
 		if (parent !== undefined && cur.baseSha !== parent.headSha)
 			problems.push(
 				`gen ${cur.generation}: baseSha ${cur.baseSha} != gen ${parent.generation} headSha ${parent.headSha}`,
@@ -545,7 +566,7 @@ export function checkPointerChain(dir: string): ChainReport {
 	return { ok: problems.length === 0, problems };
 }
 
-/** The four-layer verdict. `VERSION_CHANGE` outranks record differences: different builders, not drift. */
+/** The four-layer verdict. `VERSION_CHANGE` only when every other layer passes; any hard failure is `MISMATCH` even under version skew (F-102). */
 type EquivalenceVerdict = "EQUIVALENT" | "MISMATCH" | "VERSION_CHANGE";
 
 /** Full harness report over one pair of DBs. */
@@ -639,8 +660,22 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 		probes.every((probe) => probe.overlap === 1 && probe.top1Equal) &&
 		(chain === null || chain.ok) &&
 		chainBindingOk;
+	// F-102: hardOk includes dump-hash equality (builder-version stamped), so
+	// it is false whenever versions differ. VERSION_CHANGE is only honest
+	// when every non-version hard layer passes; otherwise MISMATCH.
+	const hardCoreOk =
+		structuralA.ok &&
+		structuralB.ok &&
+		structuralA.model === structuralB.model &&
+		accountingA.ok &&
+		accountingB.ok &&
+		exact.ok &&
+		structuralA.headSha === structuralB.headSha &&
+		probes.every((probe) => probe.overlap === 1 && probe.top1Equal) &&
+		(chain === null || chain.ok) &&
+		chainBindingOk;
 	return {
-		verdict: versionChange ? "VERSION_CHANGE" : hardOk ? "EQUIVALENT" : "MISMATCH",
+		verdict: hardOk ? "EQUIVALENT" : versionChange && hardCoreOk ? "VERSION_CHANGE" : "MISMATCH",
 		structural: { a: structuralA, b: structuralB, ok: structuralA.ok && structuralB.ok },
 		accounting: { a: accountingA, b: accountingB, ok: accountingA.ok && accountingB.ok },
 		exact,

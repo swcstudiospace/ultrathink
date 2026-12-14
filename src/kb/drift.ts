@@ -39,30 +39,40 @@ import {
 	closeSync,
 	constants as fsConstants,
 	existsSync,
+	lstatSync,
 	openSync,
 	renameSync,
 	rmSync,
 	statSync,
 	writeSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { EmbedClient } from "./embed.ts";
 import {
 	acquireLock,
 	applyGeneration,
+	assertSafeSqliteDbFile,
+	assertSafeWriteParentDir,
 	generationBundlePath,
 	GenerationError,
 	isLiveGenerationEntry,
 	isSafeRegularFile,
 	readSafeRegularFileText,
 	sha256SafeRegularFile,
+	sqliteSidecarProblem,
 	type GenerationDeps,
 	type GenerationManifest,
 	type GenerationPointer,
 	readGenerationManifest,
 	readGenerationPointer,
 } from "./generations.ts";
-import { inspectAccounting, inspectStructure, type KbProbe, loadProbeSet } from "./harness.ts";
+import {
+	checkPointerChain,
+	inspectAccounting,
+	inspectStructure,
+	type KbProbe,
+	loadProbeSet,
+} from "./harness.ts";
 import { queryUnifiedIndex } from "./local-knowledge.ts";
 
 function generationsDir(dir: string): string {
@@ -78,6 +88,7 @@ function sha256File(path: string): string {
 }
 
 function writeJsonAtomic(path: string, value: unknown): void {
+	const parentIdentity = assertSafeWriteParentDir(path);
 	const data = `${JSON.stringify(value, null, "\t")}\n`;
 	const tmp = `${path}.tmp-${process.pid}-${randomBytes(8).toString("hex")}`;
 	const flags =
@@ -105,6 +116,9 @@ function writeJsonAtomic(path: string, value: unknown): void {
 		throw error;
 	}
 	try {
+		const nowSt = lstatSync(dirname(path));
+		if (nowSt.isSymbolicLink() || !nowSt.isDirectory() || nowSt.dev !== parentIdentity.dev || nowSt.ino !== parentIdentity.ino)
+			throw new GenerationError(`refusing to rename ${path}: parent directory changed during write`);
 		renameSync(tmp, path);
 	} catch (error) {
 		rmSync(tmp, { force: true });
@@ -216,8 +230,10 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 	// deletes -wal/-shm/-journal at publish). A non-empty -wal sidecar means
 	// a post-publish write landed outside the hashed main file -- readers
 	// would see it, the sha would not. Count it as a hash mismatch.
-	const walPath = `${bundlePath}-wal`;
-	const walNonEmpty = existsSync(walPath) && statSync(walPath).size > 0;
+	// F-97: lstat-based gate (sqliteSidecarProblem) - a FIFO/device/dangling
+	// symlink -wal reports size 0 / exists=false under stat and must not pass.
+	const sidecarProblem = sqliteSidecarProblem(bundlePath);
+	const walNonEmpty = sidecarProblem !== null;
 	const hashMismatch = actual !== entry.sha256 || walNonEmpty;
 	if (hashMismatch || !manifestOk || !anchored)
 		return {
@@ -228,7 +244,7 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 			actualSha256: actual,
 			detail: hashMismatch
 				? walNonEmpty && actual === entry.sha256
-					? `bundle ${entry.bundleFile} has a non-empty WAL sidecar after publication (post-publish writes are not covered by the recorded sha256)`
+					? `bundle ${entry.bundleFile} has an unsafe SQLite sidecar after publication: ${sidecarProblem} (post-publish writes are not covered by the recorded sha256)`
 					: `bundle sha256 ${actual} != pointer record ${entry.sha256}`
 				: !manifestOk
 					? `manifest for generation ${target} missing or dbSha256/headSha disagrees with pointer`
@@ -477,6 +493,7 @@ export async function checkGenerationDrift(
 			const embedded = await opts.embed!.embedBatch([probe.queryText]);
 			const vector = embedded.vectors[0];
 			if (vector === undefined) throw new Error(`probe ${probe.id}: embedder returned no vector`);
+			assertSafeSqliteDbFile(bundlePath);
 			return queryUnifiedIndex(bundlePath, vector, probe.topK).paths.map((hit) => hit.path);
 		};
 		const comparisons: { id: string; top1: string | null; ranked: string[] }[] = [];
@@ -520,12 +537,18 @@ export async function checkGenerationDrift(
 		// a re-run, or tampered results would become the new baseline. Only a
 		// bundle whose pointer, manifest dbSha256/headSha, and hash/accounting
 		// signals all agree may become that baseline.
+		// F-100/F-101: filing is the trusted-baseline act, so require EVERY
+		// signal absent (probe-top1/nondeterminism included) plus a valid
+		// pointer chain - not merely hash/counts agreement. Residual: all
+		// gates are internal-consistency only; no external trust anchor binds
+		// the baseline against a whole-directory writer (see verifyBundle).
 		const canFile =
 			bundle.ok &&
 			entry !== undefined &&
 			manifest.dbSha256 === entry.sha256 &&
 			manifest.headSha === entry.headSha &&
-			!signals.some((s) => s.kind === "hash-mismatch" || s.kind === "counts-mismatch");
+			signals.length === 0 &&
+			checkPointerChain(dir).ok;
 		if (canFile && filed[String(generation)] === undefined)
 			fileProbeResults(dir, generation, comparisons);
 	}

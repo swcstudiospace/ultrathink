@@ -229,6 +229,27 @@ describe("kb harness", () => {
 		expect(report.verdict).toBe("VERSION_CHANGE");
 	});
 
+	test("F-95/F-102: non-empty -wal is refused, and version skew with a hard failure is MISMATCH", async () => {
+		const { root, dir, head } = await fixtureChain();
+		const full = await fullBuild(root, head);
+		const copy = join(mkdtempSync(join(tmpdir(), "kb-harness-wal-")), "copy.db");
+		copyFileSync(currentBundle(dir), copy);
+		writeFileSync(`${copy}-wal`, "wal-carried rows");
+		expect(() => inspectStructure(copy)).toThrow(/sidecar/);
+		rmSync(`${copy}-wal`);
+		const db = new Database(copy);
+		db.query("UPDATE meta SET value = ? WHERE key = ?").run("kb-builder/2", "kb.builder_version");
+		db.query("DELETE FROM kb_files WHERE path = ?").run("src/util.ts");
+		db.close();
+		const report = await verifyEquivalence({
+			dbA: copy,
+			dbB: full,
+			embed: fakeEmbed(),
+			probes: PROBES,
+		});
+		expect(report.verdict).toBe("MISMATCH");
+	});
+
 	test("canonical dumps are stable for identical DBs and differ after a text change", async () => {
 		const { dir } = await fixtureChain();
 		const bundle = currentBundle(dir);
