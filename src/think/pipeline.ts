@@ -533,17 +533,13 @@ async function attemptFill(
 ): Promise<TreeFill> {
 	let successes: BranchFill[];
 	let failed: FailedBranch[];
-	try {
-		const outcome = await attemptBranches(opts, graph, node, noteBranch);
-		successes = mergeBranches(prior, outcome.branches);
-		failed = mergeFailed(priorFailed, outcome.failed, successes);
-	} catch (error) {
-		// F-27: an attempt with no new survivors never presents a carried survivor
-		// from a superseded attempt (its payload may predate a repaired predecessor).
-		// Merge-on-success above still preserves survivors across attempts; a total
-		// branch failure retries fresh or degrades.
-		throw error;
-	}
+	// F-27: an attempt with no new survivors never presents a carried survivor
+	// from a superseded attempt (its payload may predate a repaired predecessor).
+	// Merge-on-success below still preserves survivors across attempts; a total
+	// branch failure retries fresh or degrades.
+	const outcome = await attemptBranches(opts, graph, node, noteBranch);
+	successes = mergeBranches(prior, outcome.branches);
+	failed = mergeFailed(priorFailed, outcome.failed, successes);
 	if (successes.length === 1) {
 		return treeFillFrom(
 			successes,
@@ -924,9 +920,7 @@ async function fillWave(
 			emitDone(node);
 		}
 	};
-	await Promise.all(
-		Array.from({ length: Math.min(limit, needing.length) }, selWorker),
-	);
+	await Promise.all(Array.from({ length: Math.min(limit, needing.length) }, selWorker));
 
 	for (const node of group) emitDone(node);
 }
