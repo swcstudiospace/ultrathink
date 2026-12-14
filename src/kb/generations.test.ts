@@ -866,6 +866,24 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		expect(normalizeLineEndings("a\r\nb\rc\n")).toBe("a\nb\nc\n");
 	});
 
+	test("F-16: HEAD pin compares smudge-filtered text, not the raw blob", async () => {
+		const { root } = makeRepo({
+			"src/app.ts": APP_V1,
+			".gitattributes": "*.txt filter=kbtest\n",
+			"src/data.txt": "hello\n",
+		});
+		git(root, "config", "filter.kbtest.smudge", "sed 's/^/X:/'");
+		git(root, "config", "filter.kbtest.clean", "sed 's/^X://'");
+		// Re-commit so the blob is the clean form, then present smudged worktree bytes.
+		commitAll(root, "plain after filter config");
+		writeFiles(root, { "src/data.txt": "X:hello\n" });
+		const manifest = await bootstrapGenerations(kbDir(), root, {
+			embed: fakeEmbed(),
+			now: () => NOW,
+		});
+		expect(manifest.generation).toBe(0);
+	});
+
 	test("F-16: oversize changed file refuses incremental apply like a full build", async () => {
 		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
 		const dir = kbDir();

@@ -108,6 +108,28 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 			);
 		}
 	};
+	// Worktree bytes are post-smudge (LFS/custom filters), so pin against the
+	// smudge-converted form via `cat-file --filters`, not the raw blob.
+	// Falls back to raw when no filter driver applies / git cannot convert:
+	// then worktree bytes are the raw form too, so the comparison still holds.
+	const blobTextFiltered = (
+		repoRoot: string,
+		oid: string,
+		relPath: string,
+		commit: string,
+	): string => {
+		for (const args of [
+			["cat-file", "--filters", oid, relPath],
+			["cat-file", "--filters", `${commit}:${relPath}`],
+		]) {
+			try {
+				return gitOut(repoRoot, args, { forFilters: true });
+			} catch {
+				// Try the next form, then raw.
+			}
+		}
+		return blobText(repoRoot, oid);
+	};
 	const symlinkTargetRel = (repoRoot: string, linkRel: string, target: string): string | null => {
 		if (target === "") return null;
 		if (isAbsolute(target)) {
@@ -150,7 +172,7 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 				if (targetRel === null) return null;
 				return resolveInTree(repoRoot, commit, targetRel, new Set([...seen, key]));
 			}
-			return blobText(repoRoot, entry.oid);
+			return blobTextFiltered(repoRoot, entry.oid, relPath, commit);
 		}
 		let bestPath = "";
 		let best: HeadTreeEntry | undefined;
@@ -492,7 +514,11 @@ function hardenedGitEnv(
 	}
 	return out as Record<string, string>;
 }
-function gitOut(repoRoot: string, args: string[]): string {
+function gitOut(
+	repoRoot: string,
+	args: string[],
+	opts?: { forFilters?: boolean },
+): string {
 	// `status` is the one worktree-touching command: on an untrusted checkout
 	// its index refresh would run repo-defined filter drivers, so it runs
 	// against a sanitized copy of the git dir instead (see below).
@@ -508,7 +534,23 @@ function gitOut(repoRoot: string, args: string[]): string {
 	return execFileSync(
 		"git",
 		[...HARDENED_GIT_ARGS, "-c", `safe.directory=${resolve(repoRoot)}`, "-C", repoRoot, ...args],
-		{ encoding: "utf8", env: hardenedGitEnv(), maxBuffer: GIT_MAX_BUFFER },
+		{
+			encoding: "utf8",
+			// Smudge conversion (--filters) needs worktree .gitattributes and
+			// the user's real global/system config (where e.g. the LFS driver
+			// is usually defined); ambient GIT_* location vars stay stripped.
+			env: opts?.forFilters
+				? hardenedGitEnv({
+						GIT_ATTR_SOURCE: undefined,
+						GIT_CONFIG_NOSYSTEM: undefined,
+						GIT_CONFIG_GLOBAL: undefined,
+						GIT_CONFIG_SYSTEM: undefined,
+						GIT_CONFIG_COUNT: undefined,
+						GIT_CONFIG_PARAMETERS: undefined,
+					})
+				: hardenedGitEnv(),
+			maxBuffer: GIT_MAX_BUFFER,
+		},
 	);
 }
 /** Allowlisted scalar core/extensions keys copied into the sanitized config. */

@@ -1,10 +1,10 @@
 {
-  "briefHash": "c42619eb57c0240632fe0714610681ddd9a9ec48615084c24040b3384c47cd88",
+  "briefHash": "56fd77b6ee240b9501eb14122515aaee72307ff1231c37d0281049edec1b422d",
   "verdict": {
-    "briefHash": "c42619eb57c0240632fe0714610681ddd9a9ec48615084c24040b3384c47cd88",
+    "briefHash": "56fd77b6ee240b9501eb14122515aaee72307ff1231c37d0281049edec1b422d",
     "repo": "swcstudiospace/ultrathink",
     "pr": 508,
-    "headSha": "51bde767e14398af0aace98e6a44bd017fb2d490",
+    "headSha": "7aa5e2457b88185c781da70347817020e7508600",
     "round": 1,
     "score": {
       "score": 4,
@@ -25,13 +25,13 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "51bde767e14398af0aace98e6a44bd017fb2d490",
+        "headSha": "7aa5e2457b88185c781da70347817020e7508600",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "src/kb/generations.ts",
-          "lineStart": 1608,
+          "lineStart": 1640,
           "side": "RIGHT"
         },
         "title": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an ar",
@@ -183,8 +183,8 @@
         }
       ]
     },
-    "synthesisAt": 1797268122681,
-    "signature": "a3f7055c1225078b4f95ef12f9b6d5bf2a98e50a58b2914e33f0a1dd7befdcf4"
+    "synthesisAt": 1797269623764,
+    "signature": "a0e9d1aea02f863bca45a080e04fcf45b56ee0d40cee18feecc1054a712871b9"
   },
   "panelScore": {
     "score": 4,
@@ -201,13 +201,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 2,
+    "openMajors": 3,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -239,9 +239,9 @@
     ],
     "panelOnly": [],
     "incumbentOnly": [
-      "src/kb/code-index.ts|correctness|Oversize-file handling diverges between paths and regresses daemon builds: buildUnifiedIndex now reads via readContained",
-      "src/kb/code-index.ts|correctness|Symlink lockfile/binary exclusions follow only the target basename: walkRepoSource's symlink-file branch and readContain",
-      "src/kb/generations.ts|correctness|Head-pinning compares raw blob text against worktree bytes: makeHeadPin.blobText uses git cat-file blob with no smudge/t"
+      "src/kb/code-index.ts|optimisation|buildUnifiedIndex now retains every file's full text in fileTextByPath for the whole build (until after all embeds compl",
+      "src/kb/code-index.ts|runtime|Oversize probe re-reads an unbounded file into memory: after readContainedRepoFile returns null due to the byte cap, bui",
+      "src/kb/generations.ts|correctness|False-positive-prone head-pinning: makeHeadPin reads raw blob text via `git cat-file blob` with no smudge/clean filter a"
     ]
   },
   "perLens": [
@@ -282,7 +282,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-508-51bde767e143",
+    "runId": "ci-swcstudiospace/ultrathink-508-7aa5e2457b88",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

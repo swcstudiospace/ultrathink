@@ -1225,7 +1225,12 @@ export async function buildUnifiedIndex(
 
 			const chunks: CodeChunk[] = [];
 			const skipped: string[] = [];
-			const fileTextByPath = new Map<string, string>();
+			// Hashes only, never full texts: retaining every file's text until
+			// after embeds would hold the whole corpus in heap at once.
+			const fileHashByPath = new Map<
+				string,
+				{ contentHash: string; pinnedHash: string }
+			>();
 			for (const file of walked) {
 				let text: string;
 				const remote = remoteByPath.get(file.path);
@@ -1235,16 +1240,19 @@ export async function buildUnifiedIndex(
 					const containedText = readContainedRepoFile(repoRoot, file.path, budgets.maxFileBytes);
 					if (containedText === null) {
 						// Oversize at read time (grew since the walk) refuses like
-						// the budget check, never a silent skip.
-						const probe = readContainedRepoFile(
-							repoRoot,
-							file.path,
-							Number.POSITIVE_INFINITY,
-						);
-						if (probe !== null && Buffer.byteLength(probe) > budgets.maxFileBytes)
+						// the budget check, never a silent skip. Size only via
+						// stat (walked size, refreshed) - never re-read an
+						// unbounded file into memory to measure it.
+						let probeBytes = file.bytes;
+						try {
+							probeBytes = statSync(join(repoRoot, ...file.path.split("/"))).size;
+						} catch {
+							// Keep the walked size.
+						}
+						if (probeBytes > budgets.maxFileBytes)
 							throw new OverBudgetError(
 								"file-too-large",
-								`${file.path} is ${Buffer.byteLength(probe)} bytes (maxFileBytes=${budgets.maxFileBytes})`,
+								`${file.path} is ${probeBytes} bytes (maxFileBytes=${budgets.maxFileBytes})`,
 							);
 						if (deps.pinnedHeadText !== undefined)
 							throw new Error(
@@ -1255,7 +1263,10 @@ export async function buildUnifiedIndex(
 					}
 					text = containedText;
 				}
-				fileTextByPath.set(file.path, text);
+				fileHashByPath.set(file.path, {
+					contentHash: contentHashOf(text),
+					pinnedHash: contentHashOf(normalizeLineEndings(text)),
+				});
 				for (const chunk of chunkFile(file.path, text)) chunks.push(chunk);
 			}
 			if (chunks.length > budgets.maxChunks) {
@@ -1357,13 +1368,13 @@ export async function buildUnifiedIndex(
 				// re-read cannot catch a file modified before its first read
 				// and restored before a later clean-tree assert); other
 				// builds re-read after the embeds as before.
-				for (const [path, text] of fileTextByPath) {
+				for (const [path, hashes] of fileHashByPath) {
 					if (remoteByPath.has(path)) continue;
 					if (deps.pinnedHeadText !== undefined) {
 						const expected = deps.pinnedHeadText(path);
 						if (
 							expected === null ||
-							normalizeLineEndings(expected) !== normalizeLineEndings(text)
+							contentHashOf(normalizeLineEndings(expected)) !== hashes.pinnedHash
 						)
 							throw new Error(
 								`file ${path} content read for indexing does not match its HEAD blob; refusing to stamp it under the build head`,
@@ -1371,7 +1382,7 @@ export async function buildUnifiedIndex(
 						continue;
 					}
 					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes);
-					if (reread === null || reread !== text)
+					if (reread === null || contentHashOf(reread) !== hashes.contentHash)
 						throw new Error(
 							`file ${path} changed during build (content read for indexing no longer matches the worktree); refusing to stamp it under the build head`,
 						);
@@ -1382,7 +1393,7 @@ export async function buildUnifiedIndex(
 					builtAt: now().toISOString(),
 					model,
 					chunkCount: chunks.length,
-					docCount: fileTextByPath.size,
+					docCount: fileHashByPath.size,
 					source: repoRoot,
 					reusedChunks,
 					embeddedChunks,
@@ -1404,10 +1415,10 @@ export async function buildUnifiedIndex(
 				// per-file inventory + provenance so an incremental apply can chain
 				// onto this DB. Additive only - the legacy meta keys above and the
 				// chunks/lexical layout are unchanged for existing consumers.
-				for (const [path, text] of fileTextByPath) {
+				for (const [path, hashes] of fileHashByPath) {
 					upsertKbFile(db, {
 						path,
-						contentHash: contentHashOf(text),
+						contentHash: hashes.contentHash,
 						chunkCount: perFileChunks.get(path)?.length ?? 0,
 						headSha: state.buildSha,
 					});
