@@ -44,7 +44,7 @@ function escapeInlineCode(value: string): string {
 }
 
 /** Renders one trace as markdown: literal output first, codeblock beside it. */
-export function renderTrace(trace: TrexTrace): string {
+function renderTrace(trace: TrexTrace): string {
 	const parts = [
 		`#### \`${escapeInlineCode(trace.errorId)}\` - \`${escapeInlineCode(trace.command)}\` (exit ${String(trace.exitCode)})`,
 		"",

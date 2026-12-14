@@ -65,10 +65,10 @@ import {
 import { toScoredFindings, trexGateContribution, type TrexScoredFinding } from "./scoring.ts";
 
 /** The vacuity caveat every TREX loop artefact must carry (see header). */
-export const TREX_VACUITY_CAVEAT =
+const TREX_VACUITY_CAVEAT =
 	"TREX ships advisory in Wave 3: the clean-case false-positive count behind it (0/3, FORENSIC-W3 §4.3) is vacuous in part - the echo host that produced it emits no findings, so it cannot false-positive one - and the live-Realm false-reproduction rate is unproven. TREX findings inform; they do not block merges.";
 
-export type TrexLoopState =
+type TrexLoopState =
 	| "SANDBOX_PREPARE"
 	| "RUNTIME_CHECK"
 	| "NO_ERRORS"
@@ -83,7 +83,7 @@ export type TrexLoopState =
 	| "UNRESOLVED"
 	| "RECURRED";
 
-export type TrexLoopOutcome =
+type TrexLoopOutcome =
 	| "NO_ERRORS"
 	| "NOT_RUNNABLE"
 	| "ENV_GAP"
@@ -91,7 +91,7 @@ export type TrexLoopOutcome =
 	| "UNRESOLVED"
 	| "RECURRED";
 
-export interface TrexTransition {
+interface TrexTransition {
 	from: TrexLoopState | "START";
 	to: TrexLoopState;
 	/** ISO-8601 timestamp from the injected clock. */
@@ -99,7 +99,7 @@ export interface TrexTransition {
 	detail?: string;
 }
 
-export interface TrexRoundRecord {
+interface TrexRoundRecord {
 	round: number;
 	phase: "initial" | "recheck";
 	command: string;
