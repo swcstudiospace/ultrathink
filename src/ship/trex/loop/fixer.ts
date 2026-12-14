@@ -46,9 +46,17 @@ export interface FixerResult {
 /** Consumes a FixerSessionInput and returns the session's outcome. Injected; scripted in fixtures. */
 export type TrexFixer = (input: FixerSessionInput) => Promise<FixerResult>;
 
-/** A file path safe to name in a prompt: no whitespace, quotes, backticks, or angle brackets. */
+/** A file path safe to name in a prompt: relative, no whitespace/quotes/
+ * backticks/angle brackets, and no absolute, `..`, `.`, empty-segment, or
+ * home-relative forms (trace.file is regex-extracted from PR-controlled
+ * sandbox output, so `/home/user/.ssh/config` and `../../outside.ts` must
+ * never reach a patch-capable fixer session). */
 function safeFile(file: string | undefined): string | undefined {
-	return file !== undefined && /^[A-Za-z0-9._/-]+$/.test(file) ? file : undefined;
+	if (file === undefined || !/^[A-Za-z0-9._/-]+$/.test(file)) return undefined;
+	if (file.startsWith("/") || file.startsWith("~")) return undefined;
+	const segments = file.split("/");
+	if (segments.some((s) => s === "" || s === "." || s === "..")) return undefined;
+	return file;
 }
 
 /** Builds the uplifted fix prompt for one fixer round. Pure. Contains no untrusted sandbox output. */

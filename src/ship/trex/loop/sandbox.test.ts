@@ -303,7 +303,10 @@ describe("trex sandbox runner (real child processes)", () => {
 			`import { spawn } from "node:child_process"; spawn("bun", [${JSON.stringify(grandchild)}], { stdio: "ignore" }); setTimeout(() => {}, 30_000);`,
 		);
 		const runner = createSandboxRunner({ ...baseConfig, timeoutMs: 200 }, pathEnv);
-		const result = await runner(["bun", parent], { cwd: process.cwd() });
+		// F-37: marker dir must be a writable bind (not read-only /work) or
+		// the grandchild's write fails EROFS regardless of the kill.
+		const relDir = hostDir.slice(process.cwd().length + 1);
+		const result = await runner(["bun", parent], { cwd: process.cwd(), writablePaths: [relDir] });
 		expect(result.timedOut).toBe(true);
 		await new Promise((r) => setTimeout(r, 1_000));
 		expect(existsSync(marker)).toBe(false);

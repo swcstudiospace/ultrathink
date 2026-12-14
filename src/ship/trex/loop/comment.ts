@@ -68,6 +68,8 @@ function renderTrace(trace: TrexTrace): string {
 	const parts = [
 		`#### \`${escapeInlineCode(trace.errorId)}\` - \`${escapeInlineCode(trace.command)}\` (exit ${String(trace.exitCode)})`,
 		"",
+		...(trace.file ? [`File: \`${escapeInlineCode(trace.file)}\``] : []),
+		`Error: \`${escapeInlineCode(trace.line)}\``,
 		"Sandbox output (literal):",
 		"```",
 		escapeFence(trace.stderrExcerpt) || "(empty)",
@@ -105,5 +107,6 @@ export function buildTrexCommentBody(input: TrexCommentInput): string {
 		);
 	}
 	if (input.traces.length === 0) return header.join("\n");
+	header.push("", `${input.traces.length} traced error(s) follow; each trace quotes its own error line.`);
 	return [...header, "", ...input.traces.map(renderTrace)].join("\n\n");
 }

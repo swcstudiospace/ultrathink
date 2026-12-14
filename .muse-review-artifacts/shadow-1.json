@@ -1,16 +1,16 @@
 {
-  "briefHash": "0f028a7b52a7751daadfef5b01ecebbb909cdb358c8b758d40298468c364b2e8",
+  "briefHash": "b864a305c6747dde7cd9dff2d53e65723193b649fc6592890358e67e806b5770",
   "verdict": {
-    "briefHash": "0f028a7b52a7751daadfef5b01ecebbb909cdb358c8b758d40298468c364b2e8",
+    "briefHash": "b864a305c6747dde7cd9dff2d53e65723193b649fc6592890358e67e806b5770",
     "repo": "swcstudiospace/ultrathink",
     "pr": 507,
-    "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+    "headSha": "102af5012d342e547645cea271f1d1391ff1959f",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 7,
+      "openMajors": 9,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "headSha": "102af5012d342e547645cea271f1d1391ff1959f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "loop.ts restorePaths file branch calls writeFileSync without first unlinking a symlink or using O_NOFOLLOW, and the fixer-audit restore passes only forbidden-filtered paths; a forbidden file or its pa",
-        "body": "loop.ts restorePaths file branch calls writeFileSync without first unlinking a symlink or using O_NOFOLLOW, and the fixer-audit restore passes only forbidden-filtered paths; a forbidden file or its parent replaced by a symlink can therefore be written through to a target outside cwd instead of being restored inside the checkout. The same restore leaves contents that snapshotTree did not capture (over 1MiB per file or over the 32MiB capture budget) in place while transition text claims the edit/writes were restored.",
+        "title": "src/ship/trex/loop/loop.ts: TrexLoopInput documents runner as defaulting to the hardened local sandbox runner, but runTrexLoop never imports or constructs createSandboxRunner and returns NOT_RUNNABLE ",
+        "body": "src/ship/trex/loop/loop.ts: TrexLoopInput documents runner as defaulting to the hardened local sandbox runner, but runTrexLoop never imports or constructs createSandboxRunner and returns NOT_RUNNABLE whenever runner is omitted, so a host following the documented default silently gets no runtime check.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "headSha": "102af5012d342e547645cea271f1d1391ff1959f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "sandbox.ts isSensitiveName plus discoverShadowPaths shadow any matching basename anywhere under /work, including legitimate source files such as token.ts, secret.ts, password.ts and credentials.ts, by",
-        "body": "sandbox.ts isSensitiveName plus discoverShadowPaths shadow any matching basename anywhere under /work, including legitimate source files such as token.ts, secret.ts, password.ts and credentials.ts, by binding /dev/null over them; tests importing those modules see empty files and can be falsely scored ERRORS_FOUND.",
+        "title": "src/ship/trex/loop/sandbox.ts buildTrexSandboxArgs only binds writablePaths when containedWritableRealpath succeeds, which requires every path segment to already exist on the host; loop.ts passes chec",
+        "body": "src/ship/trex/loop/sandbox.ts buildTrexSandboxArgs only binds writablePaths when containedWritableRealpath succeeds, which requires every path segment to already exist on the host; loop.ts passes check.requiredArtifacts themselves (not parent directories) while /work is bound read-only, so a clean run cannot create a not-yet-existing required artifact or its parent and is falsely scored with missingArtifactError.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "headSha": "102af5012d342e547645cea271f1d1391ff1959f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "loop.ts isForbiddenFixerFile and isTestHarnessFile omit common test/dependency wiring manifests that are allowed despite package.json, pyproject.toml, tsconfig.json, Cargo.lock and go.sum being forbid",
-        "body": "loop.ts isForbiddenFixerFile and isTestHarnessFile omit common test/dependency wiring manifests that are allowed despite package.json, pyproject.toml, tsconfig.json, Cargo.lock and go.sum being forbidden, including Cargo.toml, go.mod, deno.json and deno.jsonc; a fixer can change dependency patches, replace directives or import maps there and pass the recheck without editing a classified test file.",
+        "title": "src/ship/trex/loop/sandbox.ts isSensitiveName plus discoverShadowPaths shadow any matching basename anywhere under /work, including legitimate source files such as token.ts, secret.ts, password.ts and",
+        "body": "src/ship/trex/loop/sandbox.ts isSensitiveName plus discoverShadowPaths shadow any matching basename anywhere under /work, including legitimate source files such as token.ts, secret.ts, password.ts and credentials.ts, by binding /dev/null or tmpfs over them; tests importing those modules see empty files and can be falsely scored ERRORS_FOUND. Conversely the same name check misses .envrc.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "headSha": "102af5012d342e547645cea271f1d1391ff1959f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "loop.ts TrexLoopInput documents runner as defaulting to the hardened local sandbox runner, but runTrexLoop never constructs createSandboxRunner and instead returns NOT_RUNNABLE whenever runner is omit",
-        "body": "loop.ts TrexLoopInput documents runner as defaulting to the hardened local sandbox runner, but runTrexLoop never constructs createSandboxRunner and instead returns NOT_RUNNABLE whenever runner is omitted, so a host following the documented default silently gets no runtime check.",
+        "title": "src/ship/trex/loop/loop.ts isForbiddenFixerFile and isTestHarnessFile forbid package.json, pyproject.toml, tsconfig.json, Cargo.lock and go.sum but omit common dependency and import-map manifests incl",
+        "body": "src/ship/trex/loop/loop.ts isForbiddenFixerFile and isTestHarnessFile forbid package.json, pyproject.toml, tsconfig.json, Cargo.lock and go.sum but omit common dependency and import-map manifests including Cargo.toml, go.mod, go.work, deno.json and deno.jsonc; a fixer can change patches, replace directives or import maps there and pass the recheck without editing a classified test file.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "headSha": "102af5012d342e547645cea271f1d1391ff1959f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "sandbox.ts buildTrexSandboxArgs only binds writablePaths that already exist on the host, while loop.ts passes requiredArtifacts themselves (not parent directories) and binds /work read-only; a clean r",
-        "body": "sandbox.ts buildTrexSandboxArgs only binds writablePaths that already exist on the host, while loop.ts passes requiredArtifacts themselves (not parent directories) and binds /work read-only; a clean run therefore cannot create a not-yet-existing required artifact or its parent directory and is scored with missingArtifactError.",
+        "title": "src/ship/trex/loop/loop.ts classify and buildTracesFor quote only the first 2000 characters of combined output as every trace excerpt, and src/ship/trex/loop/comment.ts renderTrace never renders trace",
+        "body": "src/ship/trex/loop/loop.ts classify and buildTracesFor quote only the first 2000 characters of combined output as every trace excerpt, and src/ship/trex/loop/comment.ts renderTrace never renders trace.line; tamper traces built from excerpt plus tamper.line and re-sliced to 2000 also lose the tamper line when the excerpt is already full, so errors beyond the prefix are absent from the published comment despite the literal-output trace claim.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "headSha": "102af5012d342e547645cea271f1d1391ff1959f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "loop.ts classify and buildTracesFor quote only the first 2000 characters of combined output as every trace excerpt, and comment.ts renderTrace never renders trace.line; errors beyond that prefix (and ",
-        "body": "loop.ts classify and buildTracesFor quote only the first 2000 characters of combined output as every trace excerpt, and comment.ts renderTrace never renders trace.line; errors beyond that prefix (and tamper lines appended after a full 2000-char excerpt in the tamper paths) are absent from the published comment body despite the literal-output trace claim.",
+        "title": "src/ship/trex/loop/loop.ts snapshotTree synchronously walks and hashes the whole checkout including .git and node_modules with no total file, count or time budget, sandbox.ts discoverShadowPaths likew",
+        "body": "src/ship/trex/loop/loop.ts snapshotTree synchronously walks and hashes the whole checkout including .git and node_modules with no total file, count or time budget, sandbox.ts discoverShadowPaths likewise walks the tree before every run, the process-global fingerprintCache is only evicted for restored paths, and ci-suites.ts plus the fixer and codeblock seams awaited in loop.ts have no overall deadline; large or deep attacker trees can block the driver event loop well beyond the sandbox timeoutMs budgets.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,12 +127,12 @@
         "id": "F-7",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "headSha": "102af5012d342e547645cea271f1d1391ff1959f",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "loop.ts snapshotTree synchronously walks and hashes the whole checkout including .git and node_modules with no total file/count budget (per-file hashing up to 16MiB, contents captured up to 32MiB) and",
-        "body": "loop.ts snapshotTree synchronously walks and hashes the whole checkout including .git and node_modules with no total file/count budget (per-file hashing up to 16MiB, contents captured up to 32MiB) and the process-global fingerprintCache is only evicted for restored paths; ci-suites.ts awaits seams.trexLoop with no overall deadline, so large checkouts can block the review session well beyond the sandbox timeoutMs budgets.",
+        "title": "src/ship/trex/loop/loop.ts restorePaths deletes uncaptured files before checking captured content: files over the 16MiB capture limit or beyond the 32MiB total capture budget are removed rather than r",
+        "body": "src/ship/trex/loop/loop.ts restorePaths deletes uncaptured files before checking captured content: files over the 16MiB capture limit or beyond the 32MiB total capture budget are removed rather than restored, losing the original bytes while comments and transitions claim writes were restored or left in place.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -144,16 +144,12 @@
         "id": "F-8",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/loop/loop.ts"
-        },
-        "title": "loop.ts restorePaths() restores captured files with writeFileSync(abs, content) after only an isDirectory() check, with no lstat/O_NOFOLLOW validation that the path is still a regular file. If a track",
-        "body": "loop.ts restorePaths() restores captured files with writeFileSync(abs, content) after only an isDirectory() check, with no lstat/O_NOFOLLOW validation that the path is still a regular file. If a tracked file has been replaced by a symlink, the host-side restore (running in the driver process) follows the symlink and overwrites its target outside the checkout with the captured, attacker-controlled bytes.\n\nChain: 1) PR-influenced fixer replaces a forbidden tracked file whose contents were captured (<=1MiB, e.g. a test file) with a symlink to a host file outside cwd such as ~/.ssh/authorized_keys or .git/config. 2) The diff audit detects the forbidden edit and calls restorePaths() to undo it. 3) writeFileSync follows the symlink, overwriting the outside target with the captured file bytes the PR author controls. 4) Result: persistence or execution on the CI runner/user account (e.g. an SSH key line, shell rc, or git config hook source) — the undo mechanism itself becomes the write primitive escaping the checkout.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Independent contrast in the same diff: snapshot hashing reads files via openSync with O_NOFOLLOW (loop.ts readFileUpTo), so the authors treat symlink-following reads as unsafe, yet restorePaths writes without any equivalent guard; snapshotTree also records symlink fingerprints (link:<target>), proving symlink swaps are an anticipated, detected state that restorePaths then mishandles.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "102af5012d342e547645cea271f1d1391ff1959f",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/loop/loop.ts audits and restores fixer edits only on the patched:true path; when the fixer returns patched:false or throws, the loop finishes UNRESOLVED without diffing or restoring agai",
+        "body": "src/ship/trex/loop/loop.ts audits and restores fixer edits only on the patched:true path; when the fixer returns patched:false or throws, the loop finishes UNRESOLVED without diffing or restoring against preFixerSnapshot, so forbidden edits made before that return or throw persist in the checkout. On the patched path restore is also limited to actualChangedFiles.filter(isForbiddenFixerFile), leaving other fixer-planted changes such as a symlink at an allowed path in place.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -165,16 +161,12 @@
         "id": "F-9",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/trex/loop/sandbox.ts"
-        },
-        "title": "sandbox.ts buildTrexSandboxArgs() re-binds each writablePaths entry writable over the read-only /work bind using existsSync(join(cwd, rel)) and --bind, both of which follow symlinks, with no lstat che",
-        "body": "sandbox.ts buildTrexSandboxArgs() re-binds each writablePaths entry writable over the read-only /work bind using existsSync(join(cwd, rel)) and --bind, both of which follow symlinks, with no lstat check on the artifact path or its components. config.ts validates requiredArtifacts only as non-empty strings. A PR-committed symlink at (or above) a configured required-artifact path therefore mounts an arbitrary existing host file writable inside the sandbox, and loop.ts snapshotTree — which records symlinks as link:<target> and never follows them — cannot see writes through it.\n\nChain: 1) Host config for a repo lists a required artifact (the loop always passes check.requiredArtifacts as writablePaths). 2) PR replaces that path, or a parent component, with a symlink to an existing host file outside cwd (e.g. ~/.ssh/authorized_keys, ~/.bashrc). 3) existsSync follows the link and bwrap --bind mounts the outside target writable at /work/<rel>, defeating the read-only /work containment. 4) PR test code running under `bun test` writes attacker content through the bind. 5) Snapshot audit sees the symlink fingerprint unchanged and no in-tree diff, so the run can classify clean/RESOLVED while the host file outside the checkout has been overwritten.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in loop.ts: isAllowedRunWrite() and snapshotTree treat paths by in-tree relative name and lstat-based link: fingerprints, so by construction no audit step ever hashes or checks the symlink target outside cwd — the bind-time follow has no compensating detection.\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "102af5012d342e547645cea271f1d1391ff1959f",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/loop/fixer.ts safeFile accepts any path matching letters, digits, dot, underscore, slash and hyphen, including absolute paths and parent-traversal paths extracted from PR-controlled erro",
+        "body": "src/ship/trex/loop/fixer.ts safeFile accepts any path matching letters, digits, dot, underscore, slash and hyphen, including absolute paths and parent-traversal paths extracted from PR-controlled error lines, and buildFixerSessionInput presents it as the file to fix with no cwd-containment check, so crafted sandbox output can steer a patch-capable fixer session outside the checkout.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -186,16 +178,58 @@
         "id": "F-10",
         "repo": "swcstudiospace/ultrathink",
         "pr": 507,
-        "headSha": "2b8d59f05847ea732b928526123ddc50b050132c",
+        "headSha": "102af5012d342e547645cea271f1d1391ff1959f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/sandbox.ts"
+        },
+        "title": "sandbox.ts discoverShadowPaths() walks the whole checkout unbounded and buildTrexSandboxArgs() emits two bwrap arguments (--ro-bind /dev/null /work/<rel>) for every path matching the overbroad isSensi",
+        "body": "sandbox.ts discoverShadowPaths() walks the whole checkout unbounded and buildTrexSandboxArgs() emits two bwrap arguments (--ro-bind /dev/null /work/<rel>) for every path matching the overbroad isSensitiveName() patterns (e.g. secret-*, token-*, credentials-*). A PR containing tens of thousands of such small files makes the bwrap argv exceed the execve ARG_MAX limit. The spawn then fails before any PR code runs or is scored: asynchronously via E2BIG, which the runner records as spawnFailed and loop.ts classify() trusts as an unscored ENV_GAP, or synchronously, which runTrexLoop() converts to NOT_RUNNABLE with no findings. Either way gateContribution is 0 even in gate mode, and the published outcome misleadingly reports an environment gap instead of attacker-caused evasion.\n\nChain: 1) Attacker PR adds ~30k+ tiny files named secret-0001.txt, token-0002.txt, etc. under the checkout. 2) snapshotTree hashes them and createSandboxRunner's discoverShadowPaths() collects every one (isSensitiveName matches secret/token delimiters). 3) buildTrexSandboxArgs() appends --ro-bind /dev/null /work/<each> pushing total argv past ARG_MAX. 4) spawn('bwrap', args) fails E2BIG (spawnFailed=true, or a synchronous throw caught by runTrexLoop). 5) classify() sees trusted spawnFailed metadata with no budget kill/signal and returns env-gap (loop catch path returns NOT_RUNNABLE); finish() contributes 0 in both advisory and gate mode, so the runtime check is silently evaded.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in loop.ts classify(): spawnFailed/execFailed runner metadata is the sole ENV_GAP oracle and is never cross-checked against argv size or shadow-path count, so an attacker-controlled input (shadow discovery over the PR tree) can manufacture the trusted metadata value.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-11",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "102af5012d342e547645cea271f1d1391ff1959f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/sandbox.ts"
+        },
+        "title": "sandbox.ts isSensitiveName() shadows secret files by basename pattern only: it matches .env and .env.* but misses common forms such as prod.env, staging.env, app.env and .envrc, while loop.ts/sandbox.",
+        "body": "sandbox.ts isSensitiveName() shadows secret files by basename pattern only: it matches .env and .env.* but misses common forms such as prod.env, staging.env, app.env and .envrc, while loop.ts/sandbox.ts bind the entire checkout read-only at /work. PR test code therefore can read a checkout-resident secret file under a missed name inside the sandbox, print it, and have it quoted literally: loop.ts outputOf() applies only pattern-shaped redactSecrets(), comment.ts renderTrace() quotes the first 2000 chars of stderr verbatim inside the artefact comment body (sanitization covers markdown/ANSI, not secret values), and ci-suites.ts artefact redaction only substitutes values from its known secrets list, which need not include a secret that exists only as a working-tree file such as prod.env. The intended posting seam then publishes the TREX comment on the PR, disclosing the host/checkout secret to the untrusted PR author.\n\nChain: 1) Review checkout contains an unshadowed secret file (e.g. prod.env) missed by isSensitiveName. 2) Sandbox ro-binds the whole checkout at /work, so PR-controlled test code reads /work/prod.env. 3) Test prints the secret and exits 1 with a fabricated error line. 4) loop.ts builds traces quoting the literal output excerpt (redactSecrets pattern masking does not match arbitrary file contents; sanitizeTraceText does not redact secrets). 5) The comment body carrying the secret is stored on the artefact and, via the documented artefact-to-comment posting seam, published on the PR visible to its author.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in comment.ts/loop.ts: renderTrace deliberately quotes literal sandbox output and buildTracesFor sets stderrExcerpt to the raw classified excerpt for every error, while outputOf is the only redaction step and is pattern-based, so file-content secrets under shadow-missed names have no compensating detection on the publication path.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-12",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "102af5012d342e547645cea271f1d1391ff1959f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/trex/loop/loop.ts"
         },
-        "title": "loop.ts snapshotTree() fingerprints every entry under cwd including node_modules and .git with deliberately no walk coun/depth/time budgets, capturing up to 32MiB of contents and hashing files up to 1",
-        "body": "loop.ts snapshotTree() fingerprints every entry under cwd including node_modules and .git with deliberately no walk coun/depth/time budgets, capturing up to 32MiB of contents and hashing files up to 16MiB each. It runs host-side in the driver process before and after every sandboxed run, entirely outside the sandbox timeoutMs/maxMemoryMb/maxOutputBytes budgets that bound only the child.\n\nChain: 1) Attacker PR adds a very large or deep file tree (vendored files, huge node_modules/.git, thousands of nested dirs). 2) runTrexLoop calls snapshotTree(cwd, {captureContents:true}) before the initial run — hashing/reading the whole attacker-controlled tree in the driver process. 3) CPU, heap (fingerprints map + captured contents), and wall-clock grow without bound; the 60s sandbox timeout never applies because no child has spawned yet. 4) CI runner hangs or OOMs mid-review; the fail-open try/catch in ci-suites.ts cannot recover a killed process, so the verdict is lost — an untrusted-PR resource-exhaustion path around every sandbox budget.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Code-comment second signal: snapshotTree is documented as fingerprinting 'EVERY entry under root, including .git, node_modules, large files' with 'No walk-position budgets', and the fingerprint cache only helps unchanged repeat snapshots — the first, attacker-sized snapshot is unbounded while sandbox.ts budgets apply solely to the spawned child.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "loop.ts treats writes under configured requiredArtifacts as legitimate: isAllowedRunWrite() allows the artifact path and its whole subtree (unless harness-classified), initialWrites/recheckWrites filt",
+        "body": "loop.ts treats writes under configured requiredArtifacts as legitimate: isAllowedRunWrite() allows the artifact path and its whole subtree (unless harness-classified), initialWrites/recheckWrites filtering leaves those writes in place, and before the fixer round the loop explicitly re-baselines preFixerSnapshot from the post-initial-run tree, so sandbox-planted artifact files become the trusted baseline and are never restored. PR code executed in the initial sandbox run can therefore overwrite or plant files in a writable required-artifact directory (which sandbox.ts re-binds writable over the read-only /work tree) that persist into the fixer and recheck runs in the same cwd. If the runtime check loads code from that artifact location, the planted stub governs the recheck result: a superficial fixer patch plus a clean recheck against the stub yields RESOLVED with gateContribution 0, masking the still-broken source, and the planted artifact remains in the host checkout after the loop.\n\nChain: 1) Host config lists a required artifact directory (e.g. dist/) whose contents the test command loads. 2) Initial sandbox run executes PR test code, which writes a passing stub implementation into the writable artifact bind. 3) changedSince audit classifies the write as allowed (isAllowedRunWrite prefix match), so it is not restored and preFixerSnapshot re-baselines the tree including the stub. 4) Fixer applies any patch (even an ineffective one) and the audit passes. 5) Recheck loads the planted artifact stub, exits 0, and classify/finish return RESOLVED with no findings, so the underlying source error is scored as fixed in gate mode as well.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in loop.ts: the F-23 re-baseline comment and snapshotTree(input.cwd, {captureContents:true}) immediately before the fixer deliberately trust prior-run allowed writes as the new baseline, and restorePaths is only ever invoked for non-allowed writes, so no audit step re-validates artifact contents against the pre-run snapshot.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -213,7 +247,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.8"
+        "detail": "score 0 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -342,14 +376,14 @@
         }
       ]
     },
-    "synthesisAt": 1797259564251,
-    "signature": "f401e1134ead2f2740ffb935799fb75f83e70eae9e48abb158d5081688063ff0"
+    "synthesisAt": 1797260790479,
+    "signature": "6c3e6f6d94501df8f7045ab9811ac086eec4fe2f78ad75505a60db9c0d738bd7"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 7,
+    "openMajors": 9,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -363,7 +397,7 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
+    "openMajors": 8,
     "openMinors": 5,
     "openNits": 0,
     "minorDeduction": 2,
@@ -389,32 +423,39 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "4 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/trex/loop/loop.ts|security|loop.ts restorePaths() restores captured files with writeFileSync(abs, content) after only an isDirectory() check, with ",
-      "src/ship/trex/loop/loop.ts|security|loop.ts snapshotTree() fingerprints every entry under cwd including node_modules and .git with deliberately no walk coun",
-      "src/ship/trex/loop/sandbox.ts|security|sandbox.ts buildTrexSandboxArgs() re-binds each writablePaths entry writable over the read-only /work bind using existsS",
-      "|correctness|loop.ts TrexLoopInput documents runner as defaulting to the hardened local sandbox runner, but runTrexLoop never constru",
-      "|correctness|loop.ts classify and buildTracesFor quote only the first 2000 characters of combined output as every trace excerpt, and ",
-      "|correctness|loop.ts isForbiddenFixerFile and isTestHarnessFile omit common test/dependency wiring manifests that are allowed despite",
-      "|correctness|loop.ts restorePaths file branch calls writeFileSync without first unlinking a symlink or using O_NOFOLLOW, and the fixe",
-      "|correctness|loop.ts snapshotTree synchronously walks and hashes the whole checkout including .git and node_modules with no total fil",
-      "|correctness|sandbox.ts buildTrexSandboxArgs only binds writablePaths that already exist on the host, while loop.ts passes requiredAr",
-      "|correctness|sandbox.ts isSensitiveName plus discoverShadowPaths shadow any matching basename anywhere under /work, including legitim"
+      "src/ship/trex/loop/loop.ts|security|loop.ts treats writes under configured requiredArtifacts as legitimate: isAllowedRunWrite() allows the artifact path and",
+      "src/ship/trex/loop/sandbox.ts|security|sandbox.ts discoverShadowPaths() walks the whole checkout unbounded and buildTrexSandboxArgs() emits two bwrap arguments",
+      "src/ship/trex/loop/sandbox.ts|security|sandbox.ts isSensitiveName() shadows secret files by basename pattern only: it matches .env and .env.* but misses common",
+      "|correctness|src/ship/trex/loop/fixer.ts safeFile accepts any path matching letters, digits, dot, underscore, slash and hyphen, inclu",
+      "|correctness|src/ship/trex/loop/loop.ts audits and restores fixer edits only on the patched:true path; when the fixer returns patched",
+      "|correctness|src/ship/trex/loop/loop.ts classify and buildTracesFor quote only the first 2000 characters of combined output as every ",
+      "|correctness|src/ship/trex/loop/loop.ts isForbiddenFixerFile and isTestHarnessFile forbid package.json, pyproject.toml, tsconfig.json",
+      "|correctness|src/ship/trex/loop/loop.ts restorePaths deletes uncaptured files before checking captured content: files over the 16MiB ",
+      "|correctness|src/ship/trex/loop/loop.ts snapshotTree synchronously walks and hashes the whole checkout including .git and node_module",
+      "|correctness|src/ship/trex/loop/loop.ts: TrexLoopInput documents runner as defaulting to the hardened local sandbox runner, but runTr",
+      "|correctness|src/ship/trex/loop/sandbox.ts buildTrexSandboxArgs only binds writablePaths when containedWritableRealpath succeeds, whi",
+      "|correctness|src/ship/trex/loop/sandbox.ts isSensitiveName plus discoverShadowPaths shadow any matching basename anywhere under /work"
     ],
     "incumbentOnly": [
-      "src/ship/trex/loop/fixer.ts|security|buildFixerSessionInput presents trace.file to a patch-capable host fixer session as the File to fix, but safeFile only c",
-      "src/ship/trex/loop/loop.ts|correctness|Restore is incomplete for files larger than SNAPSHOT_MAX_CAPTURE_FILE_BYTES (1MiB, 32MiB total): restorePaths skips path",
-      "src/ship/trex/loop/loop.ts|security|Restore after a detected tamper/forbidden edit is best-effort only for captured contents: snapshotTree captures at most ",
-      "src/ship/trex/loop/loop.ts|security|restorePaths recreates modified regular files with writeFileSync(abs, content) followed by chmodSync(abs) without unlink",
-      "src/ship/trex/loop/sandbox.ts|security|Shadow coverage for secret-bearing files in the checkout is name-based and misses common forms: isSensitiveName matches ",
-      "src/ship/trex/loop/sandbox.ts|security|buildTrexSandboxArgs --ro-bind-try's the whole dirname(process.execPath) (bunDir) into the sandbox. When the interpreter",
-      "src/ship/trex/loop/sandbox.ts|security|buildTrexSandboxArgs bind-mounts each existing required-artifact path with existsSync(hostPath) and --bind, but a PR che",
-      "src/ship/trex/loop/sandbox.ts|security|buildTrexSandboxArgs binds writable required artifacts with only existsSync(join(cwd, rel)) and no lstat/realpath contai"
+      "src/ship/trex/loop/fixer.ts|security|Sandboxed PR code is contained by bubblewrap, but the fixer prompt still instructs the patch-capable host fixer session ",
+      "src/ship/trex/loop/fixer.ts|security|buildFixerSessionInput presents trace.file to a patch-capable host fixer session as the file to fix, but safeFile only c",
+      "src/ship/trex/loop/loop.ts|correctness|Restore is incomplete for uncaptured contents: files over the 16MiB capture limit, or beyond the 32MiB total capture bud",
+      "src/ship/trex/loop/loop.ts|correctness|TrexLoopInput documents runner as defaulting to the hardened local sandbox runner, but runTrexLoop never constructs crea",
+      "src/ship/trex/loop/loop.ts|correctness|classify/buildTracesFor use only the first 2000 characters of combined output as every trace excerpt and renderTrace nev",
+      "src/ship/trex/loop/loop.ts|correctness|isForbiddenFixerFile/isTestHarnessFile omit common test-wiring manifests that they intend to forbid alongside package.js",
+      "src/ship/trex/loop/loop.ts|security|isForbiddenFixerFile/isTestHarnessFile omit Cargo.toml, go.mod/go.work, deno.json/deno.jsonc, composer.json, Pipfile, Ge",
+      "src/ship/trex/loop/loop.ts|security|snapshotTree has no walk count/depth/time budget and discoverShadowPaths also walks unbounded recursively; both run host",
+      "src/ship/trex/loop/loop.ts|security|snapshotTree synchronously walks and hashes the entire checkout including .git and node_modules with no file-count, dept",
+      "src/ship/trex/loop/sandbox.test.ts|test-quality|The grandchild group-kill test writes its survival marker inside the read-only /work bind (.trex-sandbox-* under cwd), s",
+      "src/ship/trex/loop/sandbox.ts|correctness|buildTrexSandboxArgs only bind-mounts writablePaths that already exist on the host (containedWritableRealpath returns nu",
+      "src/ship/trex/loop/sandbox.ts|correctness|createSandboxRunner preflight only probes dirname(process.execPath), /usr/bin and /bin with accessSync, and the in-sandb",
+      "src/ship/trex/loop/sandbox.ts|correctness|isSensitiveName matches token/secret/password/credentials-type basenames anywhere under /work (e.g. token.ts, secret.ts,"
     ]
   },
   "perLens": [
@@ -427,7 +468,7 @@
     },
     {
       "lens": "ember",
-      "raised": 7,
+      "raised": 9,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -455,7 +496,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-507-2b8d59f05847",
+    "runId": "ci-swcstudiospace/ultrathink-507-102af5012d34",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

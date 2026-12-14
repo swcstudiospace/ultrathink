@@ -37,6 +37,7 @@ import {
 	accessSync,
 	constants as fsConstants,
 	lstatSync,
+	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
@@ -45,7 +46,7 @@ import {
 	rmSync,
 	type Dirent,
 } from "node:fs";
-import { constants, tmpdir } from "node:os";
+import { constants, homedir, tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
 import { redactSecrets } from "../../../redact.ts";
@@ -184,27 +185,80 @@ function ancestorDirsFor(file: string): string[] {
  * Returns the contained realpath to bind, or null to refuse the bind. */
 function containedWritableRealpath(cwd: string, rel: string): string | null {
 	const segments = rel.split("/").filter((s) => s.length > 0 && s !== ".");
+	if (segments.some((s) => s === "..")) return null;
 	if (segments.length === 0) return null;
 	let cur = cwd;
-	for (const segment of segments) {
-		cur = join(cur, segment);
+	let missingFrom = -1;
+	for (let i = 0; i < segments.length; i += 1) {
+		cur = join(cur, segments[i] as string);
 		let stat: ReturnType<typeof lstatSync>;
 		try {
 			stat = lstatSync(cur);
 		} catch {
-			return null;
+			missingFrom = i;
+			break;
 		}
 		if (stat.isSymbolicLink()) return null;
 	}
 	try {
 		const cwdReal = realpathSync(cwd);
-		const real = realpathSync(join(cwd, rel));
 		const prefix = cwdReal.endsWith(sep) ? cwdReal : `${cwdReal}${sep}`;
+		if (missingFrom >= 0) {
+			// Not-yet-existing tail (F-29): bind the nearest existing
+			// ancestor dir once its realpath is contained and no existing
+			// component is a symlink (checked above).
+			const ancestor = missingFrom === 0 ? cwd : join(cwd, ...segments.slice(0, missingFrom));
+			const real = realpathSync(ancestor);
+			if (real !== cwdReal && !real.startsWith(prefix)) return null;
+			return real;
+		}
+		const real = realpathSync(join(cwd, rel));
 		if (real !== cwdReal && !real.startsWith(prefix)) return null;
 		return real;
 	} catch {
 		return null;
 	}
+}
+
+/** Host dirs searched for an allowlisted binary (F-36): execPath dir,
+ * PATH entries, /usr/local/bin, ~/.cargo/bin, ~/.local/bin, rustup
+ * toolchain bins, /usr/bin, /bin. */
+function binarySearchDirs(sourceEnv: NodeJS.ProcessEnv): string[] {
+	const home = sourceEnv.HOME ?? homedir();
+	const dirs = [
+		dirname(process.execPath),
+		...(sourceEnv.PATH ?? "").split(":").filter((d) => d.length > 0 && d.startsWith("/")),
+		"/usr/local/bin",
+		join(home, ".cargo", "bin"),
+		join(home, ".local", "bin"),
+		"/usr/bin",
+		"/bin",
+	];
+	try {
+		for (const tc of readdirSync(join(home, ".rustup", "toolchains"))) {
+			dirs.push(join(home, ".rustup", "toolchains", tc, "bin"));
+		}
+	} catch {
+		/* no rustup */
+	}
+	return [...new Set(dirs)];
+}
+
+/** Resolve an allowlisted bare binary name to its host path, or undefined. */
+export function resolveCommandBinary(
+	binary: string,
+	sourceEnv: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+	for (const d of binarySearchDirs(sourceEnv)) {
+		const candidate = join(d, binary);
+		try {
+			accessSync(candidate, fsConstants.X_OK);
+			if (!lstatSync(candidate).isDirectory()) return candidate;
+		} catch {
+			/* try next */
+		}
+	}
+	return undefined;
 }
 
 /** Bubblewrap argv containing PR code (mirrors services/review-app/sandbox.ts):
@@ -229,6 +283,7 @@ export function buildTrexSandboxArgs(
 		tmpDirPath?: string;
 		shadowPaths?: readonly string[];
 		writablePaths?: readonly string[];
+		binaryPaths?: readonly string[];
 	},
 ): string[] {
 	const bunDir = opts.bunDir ?? dirname(process.execPath);
@@ -239,6 +294,7 @@ export function buildTrexSandboxArgs(
 		...new Set([
 			join(bunDir, basename(process.execPath)),
 			process.execPath,
+			...(opts.binaryPaths ?? []),
 			...(command[0] && !command[0].includes("/") && !command[0].includes("\\")
 				? [join(bunDir, command[0])]
 				: []),
@@ -252,6 +308,15 @@ export function buildTrexSandboxArgs(
 		...interpreterFiles.flatMap((f) => ["--ro-bind-try", f, f]),
 	];
 	const tmpDirPath = opts.tmpDirPath ?? "/tmp/trex-scratch";
+	const sandboxPath = [
+		...new Set([
+			...(opts.binaryPaths ?? []).map((f) => dirname(f)),
+			bunDir,
+			"/usr/local/bin",
+			"/usr/bin",
+			"/bin",
+		]),
+	].join(":");
 	const args = [
 		"--die-with-parent",
 		"--unshare-net",
@@ -270,7 +335,7 @@ export function buildTrexSandboxArgs(
 		"/tmp/home",
 		"--setenv",
 		"PATH",
-		`${bunDir}:/usr/bin:/bin`,
+		sandboxPath,
 		"--proc",
 		"/proc",
 		"--dev",
@@ -305,12 +370,30 @@ export function buildTrexSandboxArgs(
 	];
 	// Only explicitly listed, already-existing required-artifact paths
 	// are writable, re-bound over the read-only /work tree (F-32/F-29).
+	const boundWritable = new Set<string>();
 	for (const rel of opts.writablePaths ?? []) {
 		if (!rel || rel.includes("..") || rel.startsWith("/")) continue;
 		// F-28: refuse symlink components / paths escaping cwd; a bind of
 		// the symlink target would persist sandbox writes on the host.
+		// F-29: a not-yet-existing artifact binds its nearest existing
+		// ancestor dir writable so the run can create it (and parents the
+		// runner pre-creates) under the read-only /work tree.
 		const contained = containedWritableRealpath(opts.cwd, rel);
-		if (contained) args.push("--bind", contained, `/work/${rel}`);
+		if (!contained) continue;
+		const segments = rel.split("/").filter((s) => s.length > 0 && s !== ".");
+		let existing = segments.length;
+		for (let i = 0; i < segments.length; i += 1) {
+			try {
+				lstatSync(join(opts.cwd, ...segments.slice(0, i + 1)));
+			} catch {
+				existing = i;
+				break;
+			}
+		}
+		const inside = existing === 0 ? "/work" : `/work/${segments.slice(0, existing).join("/")}`;
+		if (boundWritable.has(inside)) continue;
+		boundWritable.add(inside);
+		args.push("--bind", contained, inside);
 	}
 	// Shadow host secrets/.git inside the writable /work bind (F-17), by
 	// host shape: a directory takes a tmpfs mount, while a regular file or
@@ -351,8 +434,26 @@ export function buildTrexSandboxArgs(
 	return args;
 }
 
-/** Basenames that must never be readable inside the sandbox even under /work (F-17/F-33). */
-function isSensitiveName(name: string): boolean {
+const SOURCE_EXTENSIONS = new Set([
+	".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".py", ".rb",
+	".go", ".rs", ".java", ".kt", ".kts", ".c", ".h", ".cpp", ".cc", ".cs", ".php",
+	".swift", ".scala", ".sh", ".bash", ".zsh", ".md", ".mdx",
+]);
+
+/** Basenames that must never be readable inside the sandbox even under /work (F-17/F-33).
+ * F-30: legitimate source modules (token.ts, secret.ts, credentials.ts,
+ * a secrets/ module dir) are NOT sensitive: source extensions are exempt
+ * and bare-word matching applies only to non-directory, non-source files. */
+function isSensitiveName(name: string, isDir = false): boolean {
+	if (/\.(pem|key|p12|pfx|keystore)$/i.test(name)) return true;
+	const dot = name.lastIndexOf(".");
+	if (!isDir && dot > 0 && SOURCE_EXTENSIONS.has(name.slice(dot).toLowerCase())) return false;
+	if (isDir) {
+		return [
+			".git", ".env", ".ssh", ".aws", ".gnupg", ".kube", ".docker",
+			".config", ".azure",
+		].includes(name);
+	}
 	return (
 		name === ".git" ||
 		name === ".env" ||
@@ -379,10 +480,15 @@ function isSensitiveName(name: string): boolean {
 	);
 }
 
-/** Discovery (unbounded depth/count, F-33) of sensitive paths under cwd to shadow inside /work. Descends everywhere except node_modules/.git (shadowed/huge); symlinks with a sensitive name or sensitive target basename are shadowed too. */
+const SHADOW_MAX_DEPTH = 32;
+const SHADOW_MAX_ENTRIES = 50_000;
+
+/** Bounded discovery (F-32) of sensitive paths under cwd to shadow inside /work. Descends everywhere except node_modules/.git (shadowed/huge); symlinks with a sensitive name or sensitive target basename are shadowed too. */
 function discoverShadowPaths(cwd: string): string[] {
 	const out: string[] = [];
-	const walk = (rel: string): void => {
+	let seen = 0;
+	const walk = (rel: string, depth = 0): void => {
+		if (depth > SHADOW_MAX_DEPTH || seen > SHADOW_MAX_ENTRIES) return;
 		let entries: Dirent[];
 		try {
 			entries = readdirSync(rel ? join(cwd, rel) : cwd, { withFileTypes: true });
@@ -390,6 +496,8 @@ function discoverShadowPaths(cwd: string): string[] {
 			return;
 		}
 		for (const entry of entries) {
+			seen += 1;
+			if (seen > SHADOW_MAX_ENTRIES) return;
 			const path = rel ? `${rel}/${entry.name}` : entry.name;
 			if (entry.isSymbolicLink()) {
 				let targetBase = "";
@@ -401,11 +509,12 @@ function discoverShadowPaths(cwd: string): string[] {
 				if (isSensitiveName(entry.name) || isSensitiveName(targetBase)) out.push(path);
 				continue;
 			}
-			if (isSensitiveName(entry.name)) {
+			if (isSensitiveName(entry.name, entry.isDirectory())) {
 				out.push(path);
 				continue;
 			}
-			if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git") walk(path);
+			if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git")
+				walk(path, depth + 1);
 		}
 	};
 	walk("");
@@ -443,18 +552,9 @@ export function createSandboxRunner(
 		// Trusted host preflight (F-18): binary absence on the host binds
 		// is the ONLY exec-failure env-gap signal; PR stdout/stderr text
 		// claiming a bwrap exec failure is scored, never trusted.
+		const resolvedBinary = resolveCommandBinary(binary, sourceEnv);
 		{
-			const dirs = [dirname(process.execPath), "/usr/bin", "/bin"];
-			let found = false;
-			for (const d of dirs) {
-				try {
-					accessSync(join(d, binary), fsConstants.X_OK);
-					found = true;
-					break;
-				} catch {
-					/* try next */
-				}
-			}
+			const found = resolvedBinary !== undefined;
 			if (!found) {
 				return {
 					exitCode: 127,
@@ -470,6 +570,21 @@ export function createSandboxRunner(
 					envStripped: 0,
 					durationMs: Date.now() - started,
 				};
+			}
+		}
+		// F-29: pre-create contained parent dirs of writable artifacts so
+		// a clean run can create a not-yet-existing artifact (its parent
+		// dir is bound writable in buildTrexSandboxArgs).
+		for (const rel of options.writablePaths ?? []) {
+			const segs = rel.split("/").filter((s) => s.length > 0 && s !== ".");
+			if (segs.length < 2 || segs.some((s) => s === "..")) continue;
+			const parentRel = segs.slice(0, -1).join("/");
+			if (containedWritableRealpath(options.cwd, parentRel) !== null) {
+				try {
+					mkdirSync(join(options.cwd, parentRel), { recursive: true });
+				} catch {
+					/* bind falls back to nearest existing ancestor */
+				}
 			}
 		}
 		// Dedicated empty scratch per run (never the host tmpdir); removed
@@ -494,6 +609,7 @@ export function createSandboxRunner(
 						tmpDirPath: scratchDir,
 						shadowPaths: discoverShadowPaths(options.cwd),
 						writablePaths: options.writablePaths ?? [],
+						binaryPaths: resolvedBinary ? [resolvedBinary] : [],
 					}),
 					{ cwd: options.cwd, env: {}, stdio: ["ignore", "pipe", "pipe"], detached: true },
 				);

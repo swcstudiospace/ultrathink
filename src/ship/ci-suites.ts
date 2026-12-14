@@ -868,7 +868,12 @@ export async function createCiSuitesSession(
 				detail: "no plan",
 			};
 			try {
-				const loopArtefact = await seams.trexLoop({ round: input.round });
+				const loopArtefact = await Promise.race([
+					seams.trexLoop({ round: input.round }),
+					new Promise<undefined>((resolve) =>
+						setTimeout(() => resolve(undefined), Math.max(1, options.timeoutMs)),
+					),
+				]);
 				if (loopArtefact) {
 					writeArtifact(`trex-loop-${input.round}.json`, redactArtefact(loopArtefact, secrets));
 					trex = { ...trexBeforeLoop, loopOutcome: loopArtefact.outcome };

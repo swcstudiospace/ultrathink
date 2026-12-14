@@ -52,7 +52,9 @@ import {
 	readlinkSync,
 	readdirSync,
 	chmodSync,
+	copyFileSync,
 	mkdirSync,
+	mkdtempSync,
 	rmSync,
 	symlinkSync,
 	unlinkSync,
@@ -60,6 +62,7 @@ import {
 	type Dirent,
 	type Stats,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { resolveRuntimeCheck, type TrexLoopConfig, type TrexRepoCheck } from "./config.ts";
 import {
@@ -69,7 +72,7 @@ import {
 	normaliseSignature,
 	type TrexError,
 } from "./errors.ts";
-import { SandboxRefusal, type SandboxedRunResult, type TrexCommandRunner } from "./sandbox.ts";
+import { createSandboxRunner, SandboxRefusal, type SandboxedRunResult, type TrexCommandRunner } from "./sandbox.ts";
 import { buildTrexCommentBody, type CodeblockProvider, type TrexTrace } from "./comment.ts";
 import {
 	buildFixerSessionInput,
@@ -253,6 +256,21 @@ const HARNESS_BASENAMES = new Set([
 	"setup.py",
 	"tox.ini",
 	"tsconfig.json",
+	"Cargo.toml",
+	"go.mod",
+	"go.work",
+	"deno.json",
+	"deno.jsonc",
+	"jsconfig.json",
+	"requirements.txt",
+	"Pipfile",
+	"Gemfile",
+	"composer.json",
+	"Makefile",
+	"makefile",
+	"GNUmakefile",
+	"justfile",
+	"Justfile",
 ]);
 const HARNESS_WORDS = new Set([
 	"test",
@@ -337,10 +355,20 @@ const SNAPSHOT_MAX_FILE_BYTES = 16 * 1024 * 1024;
 const SNAPSHOT_MAX_CAPTURE_FILE_BYTES = SNAPSHOT_MAX_FILE_BYTES;
 const SNAPSHOT_MAX_CAPTURE_BYTES = 32 * 1024 * 1024;
 
+const SNAPSHOT_MAX_ENTRIES = 200_000;
+const SNAPSHOT_MAX_DEPTH = 64;
+const SNAPSHOT_MAX_TOTAL_BYTES = 1024 * 1024 * 1024;
+const SNAPSHOT_DEADLINE_MS = 30_000;
+const liveSpoolDirs = new Set<string>();
+
 interface TreeSnapshot {
 	fingerprints: Map<string, string>;
-	/** Pre-run contents for restore (only when captured, bounded). */
+	/** Pre-run contents for restore: small files in memory, rest spooled to disk (F-34). */
 	contents: Map<string, Buffer>;
+	spilled: Map<string, string>;
+	spoolDir?: string;
+	/** True when a walk budget cut the snapshot short (F-32). */
+	truncated: boolean;
 }
 
 /** Stat-keyed hash cache: repeated snapshots over an unchanged tree (the common case) cost lstats, not re-hashing every byte (F-35). Keyed on ctimeMs too, which utimes cannot restore, so a same-size rewrite with restored mtime still misses and is re-hashed. */
@@ -425,7 +453,8 @@ function snapshotMode(fp: string): number {
 }
 
 /** Restore tampered paths to the `before` snapshot (F-29): created paths are deleted, modified/deleted files, dirs, and symlinks are recreated from captured contents/targets. Paths whose contents were not captured (oversized/beyond capture budget) are left in place - the run is already quarantined UNRESOLVED. */
-function restorePaths(root: string, before: TreeSnapshot, paths: readonly string[]): void {
+function restorePaths(root: string, before: TreeSnapshot, paths: readonly string[]): string[] {
+	const unrestored: string[] = [];
 	const depth = (p: string): number => p.split("/").length;
 	// F-29: never write/delete through a symlink planted at or above the
 	// destination — host restore must not overwrite outside targets.
@@ -506,25 +535,29 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 				symlinkSync(fp.slice(5), abs);
 			} else {
 				const content = before.contents.get(path);
+				const spill = before.spilled.get(path);
+				if (content === undefined && spill === undefined) {
+					// F-34: never delete an uncaptured pre-existing file;
+					// leave it and report it as unrestored to the caller.
+					unrestored.push(path);
+					continue;
+				}
 				ensureRealParents(abs);
-				// F-29/F-30: unlink any planted symlink/file first (never
-				// write through it); uncaptured oversized tampered files
-				// are removed rather than left in place with tampered bytes.
 				removePathNoFollow(abs);
-				if (content !== undefined) {
-					writeFileSync(abs, content);
-					try {
-						chmodSync(abs, snapshotMode(fp));
-					} catch {
-						/* best-effort */
-					}
+				if (content !== undefined) writeFileSync(abs, content);
+				else copyFileSync(spill as string, abs);
+				try {
+					chmodSync(abs, snapshotMode(fp));
+				} catch {
+					/* best-effort */
 				}
 			}
 			fingerprintCache.delete(abs);
 		} catch {
-			/* best-effort restore; quarantine already recorded */
+			unrestored.push(path);
 		}
 	}
+	return unrestored;
 }
 
 /**
@@ -536,10 +569,22 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
  * fingerprint is identical across snapshots (F-35).
  */
 function snapshotTree(root: string, opts: { captureContents?: boolean } = {}): TreeSnapshot {
+	if (fingerprintCache.size > 100_000) fingerprintCache.clear();
 	const fingerprints = new Map<string, string>();
 	const contents = new Map<string, Buffer>();
-	let capturedBytes = 0;
-	const walk = (rel: string): void => {
+	const spilled = new Map<string, string>();
+	let spoolDir: string | undefined;
+	let truncated = false;
+	let seen = 0;
+	let totalBytes = 0;
+	const deadline = Date.now() + SNAPSHOT_DEADLINE_MS;
+	const walk = (rel: string, depth = 0): void => {
+		if (truncated) return;
+		if (depth > SNAPSHOT_MAX_DEPTH || seen > SNAPSHOT_MAX_ENTRIES || Date.now() > deadline) {
+			truncated = true;
+			fingerprints.set("<truncated>", "truncated");
+			return;
+		}
 		let entries: Dirent[];
 		try {
 			entries = readdirSync(rel ? join(root, rel) : root, { withFileTypes: true });
@@ -547,13 +592,15 @@ function snapshotTree(root: string, opts: { captureContents?: boolean } = {}): T
 			return;
 		}
 		for (const entry of entries) {
+			seen += 1;
+			if (seen > SNAPSHOT_MAX_ENTRIES) { truncated = true; fingerprints.set("<truncated>", "truncated"); return; }
 			const path = rel ? `${rel}/${entry.name}` : entry.name;
 			const abs = join(root, path);
 			try {
 				const stat = lstatSync(abs);
 				if (stat.isDirectory()) {
 					fingerprints.set(path, `d:${stat.mode}`);
-					walk(path);
+					walk(path, depth + 1);
 				} else if (stat.isSymbolicLink()) {
 					let target = "unreadable";
 					try {
@@ -563,15 +610,23 @@ function snapshotTree(root: string, opts: { captureContents?: boolean } = {}): T
 					}
 					fingerprints.set(path, `link:${target}`);
 				} else if (stat.isFile()) {
-					const capture =
-						opts.captureContents === true &&
-						stat.size <= SNAPSHOT_MAX_CAPTURE_FILE_BYTES &&
-						capturedBytes + stat.size <= SNAPSHOT_MAX_CAPTURE_BYTES;
-					const { fp, content } = fingerprintFile(abs, stat, capture);
+					totalBytes += stat.size;
+					if (totalBytes > SNAPSHOT_MAX_TOTAL_BYTES) { truncated = true; fingerprints.set("<truncated>", "truncated"); return; }
+					const capture = opts.captureContents === true;
+					const { fp, content } = fingerprintFile(abs, stat, capture && stat.size <= SNAPSHOT_MAX_CAPTURE_FILE_BYTES);
 					fingerprints.set(path, fp);
 					if (content !== undefined) {
 						contents.set(path, content);
-						capturedBytes += content.byteLength;
+					} else if (capture) {
+						// F-34: spool uncaptured (oversized/over-budget) files
+						// to disk so restore can recreate them, not delete them.
+						try {
+							spoolDir ??= mkdtempSync(join(tmpdir(), "trex-spool-"));
+							liveSpoolDirs.add(spoolDir);
+							const dest = join(spoolDir, `${spilled.size}`);
+							copyFileSync(abs, dest);
+							spilled.set(path, dest);
+						} catch { /* unrestored is reported by restorePaths */ }
 					}
 				} else {
 					fingerprints.set(
@@ -585,7 +640,7 @@ function snapshotTree(root: string, opts: { captureContents?: boolean } = {}): T
 		}
 	};
 	walk("");
-	return { fingerprints, contents };
+	return { fingerprints, contents, spilled, ...(spoolDir ? { spoolDir } : {}), truncated };
 }
 
 /** Added/modified/deleted paths between two snapshots, sorted. */
@@ -640,7 +695,9 @@ function classify(
 	input: TrexLoopInput,
 ): CheckClassification {
 	const output = outputOf(result);
-	const excerpt = output.slice(0, OUTPUT_EXCERPT_CHARS);
+	// F-33: keep full output (bounded by the runner's per-stream cap) so
+	// per-error trace excerpts can quote errors beyond the first 2000 chars.
+	const excerpt = output;
 	const cap = input.config.sandbox.maxOutputBytes;
 	// F-21: byte lengths, not JS string lengths.
 	const truncated =
@@ -736,7 +793,6 @@ function classify(
 export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefact> {
 	const { config } = input;
 	const now = input.now ?? Date.now;
-	const runner = input.runner;
 	const roundBudget = Math.max(
 		0,
 		Math.min(config.maxFixerRounds, input.roundBudget ?? config.maxFixerRounds),
@@ -801,18 +857,15 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	};
 
 	transition("SANDBOX_PREPARE");
-	if (!runner) {
-		// Fail closed: the local runner is not FS/network isolation, so
-		// the loop never defaults to executing PR code unsandboxed.
-		transition("NOT_RUNNABLE", "no isolated command runner injected (fail-closed)");
-		return finish("NOT_RUNNABLE", []);
-	}
 	const resolution = resolveRuntimeCheck(config, input.repo);
 	if (resolution.state === "not-runnable") {
 		transition("NOT_RUNNABLE", resolution.reason);
 		return finish("NOT_RUNNABLE", []);
 	}
 	const check = resolution.check;
+	// F-28: documented default is the hardened local sandbox runner
+	// (fail-closed inside: refuses without bubblewrap, never bare spawn).
+	const runner: TrexCommandRunner = input.runner ?? createSandboxRunner(config.sandbox);
 	const buildTracesFor = async (
 		errors: readonly TrexError[],
 		excerpt: string,
@@ -826,11 +879,17 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			} catch {
 				codeblock = "";
 			}
+			// F-33: per-error excerpt quoting this error's own line (from
+			// anywhere in the output) plus following context, capped.
+			const lines = excerpt.split("\n");
+			const at = lines.findIndex((l) => l.includes(error.line) || error.line.includes(l.trim()) && l.trim().length > 0);
+			const windowText = at >= 0 ? lines.slice(at, at + 4).join("\n") : error.line;
+			const excerptForError = `${error.line}\n${windowText}`.slice(0, OUTPUT_EXCERPT_CHARS);
 			traces.push({
 				errorId: error.id,
 				command: check.command.join(" "),
 				exitCode,
-				stderrExcerpt: excerpt,
+				stderrExcerpt: excerptForError,
 				codeblock,
 				line: error.line,
 				file: error.file,
@@ -894,7 +953,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// F-29/F-28: restore the tree to its pre-run state and rebuild the
 		// comment from the full unresolved set (initial errors + tamper),
 		// instead of leaving writes in the host checkout / no comment.
-		restorePaths(input.cwd, beforeInitial, initialWrites);
+		const unrestoredInitial = restorePaths(input.cwd, beforeInitial, initialWrites);
 		const initialUnresolved =
 			classified.kind === "errors" ? [...classified.errors, tamper] : [tamper];
 		const initialExcerpt =
@@ -908,14 +967,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				outcome: "UNRESOLVED",
 				traces: await buildTracesFor(
 					initialUnresolved,
-					`${initialExcerpt}\n${tamper.line}`.slice(0, OUTPUT_EXCERPT_CHARS),
+					`${tamper.line}\n${initialExcerpt}`,
 					result.exitCode,
 				),
 			}),
 		};
 		transition(
 			"UNRESOLVED",
-			`sandbox run wrote ${initialWrites.join(", ")} in the checkout; writes restored, a recheck in the same tree could be masked by the run's own writes`,
+			`sandbox run wrote ${initialWrites.join(", ")} in the checkout; ${unrestoredInitial.length ? `UNRESTORED paths left in place: ${unrestoredInitial.join(", ")}` : "writes restored"}, a recheck in the same tree could be masked by the run's own writes`,
 		);
 		return finish("UNRESOLVED", initialUnresolved);
 	}
@@ -1082,7 +1141,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// F-29/F-28: restore the tree to its post-fixer state and
 			// rebuild the comment from the full unresolved set (current
 			// + recheck + tamper), like the RECURRED/budget paths.
-			restorePaths(input.cwd, afterFixerSnapshot, recheckWrites);
+			const unrestoredRecheck = restorePaths(input.cwd, afterFixerSnapshot, recheckWrites);
 			const recheckExcerpt = recheck.kind === "errors" ? recheck.excerpt : current.excerpt;
 			comment = {
 				body: buildTrexCommentBody({
@@ -1091,14 +1150,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					outcome: "UNRESOLVED",
 					traces: await buildTracesFor(
 						unresolved,
-						`${recheckExcerpt}\n${tamper.line}`.slice(0, OUTPUT_EXCERPT_CHARS),
+						`${tamper.line}\n${recheckExcerpt}`,
 						recheckResult.exitCode,
 					),
 				}),
 			};
 			transition(
 				"UNRESOLVED",
-				`recheck run wrote ${recheckWrites.join(", ")} in the checkout; writes restored, its result cannot be trusted in the same tree`,
+				`recheck run wrote ${recheckWrites.join(", ")} in the checkout; ${unrestoredRecheck.length ? `UNRESTORED paths left in place: ${unrestoredRecheck.join(", ")}` : "writes restored"}, its result cannot be trusted in the same tree`,
 			);
 			return finish("UNRESOLVED", unresolved);
 		}
