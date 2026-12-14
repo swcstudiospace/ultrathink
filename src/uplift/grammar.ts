@@ -331,10 +331,14 @@ function doctypeRejection(decl: string): string | null {
 			if (decl.startsWith("<!--", i)) {
 				const e = decl.indexOf("-->", i + 4);
 				if (e === -1) return malformed;
+				const content = decl.slice(i + 4, e);
+				if (content.includes("--") || content.endsWith("-")) return malformed;
 				i = e + 3;
 			} else if (decl.startsWith("<?", i)) {
 				const e = decl.indexOf("?>", i + 2);
 				if (e === -1) return malformed;
+				const piTarget = decl.slice(i + 2, e).match(/^[^ \t\r\n?>]+/)?.[0] ?? "";
+				if (!isValidQName(piTarget) || piTarget.toLowerCase() === "xml") return malformed;
 				i = e + 2;
 			} else return subsetBad;
 		}
@@ -623,7 +627,7 @@ export function parseSpec(xml: string): ParseOutcome {
 	// (character REFERENCES to such code points are rejected by the entity scan).
 	for (let i = 0; i < xml.length; ) {
 		const cp = xml.codePointAt(i)!;
-		if (!isValidXmlCode(cp)) {
+		if (!isValidXmlCode(cp) && failures.length < MAX_GRAMMAR_FAILURES) {
 			failures.push(
 				failure(
 					"parse",
@@ -665,7 +669,11 @@ export function parseSpec(xml: string): ParseOutcome {
 						? Number.parseInt(body.slice(2), 16)
 						: Number.parseInt(body.slice(1), 10)
 					: 0;
-				if (!isPredefined && (!isNumeric || !isValidXmlCode(code))) {
+				if (
+					!isPredefined &&
+					(!isNumeric || !isValidXmlCode(code)) &&
+					failures.length < MAX_GRAMMAR_FAILURES
+				) {
 					failures.push(
 						failure(
 							"parse",
@@ -677,7 +685,7 @@ export function parseSpec(xml: string): ParseOutcome {
 					);
 				}
 				i += m[0].length - 1;
-			} else {
+			} else if (failures.length < MAX_GRAMMAR_FAILURES) {
 				// F-66: a bare "&" not opening a valid entity is malformed in real XML
 				// (text and attribute values alike); never silently treat it as text.
 				failures.push(
@@ -696,6 +704,7 @@ export function parseSpec(xml: string): ParseOutcome {
 	let root: SpecNode | null = null;
 	let truncated = false;
 	let seenDoctype = false;
+	let doctypeName: string | null = null;
 	// Manual scan (F-7): comments, CDATA, processing instructions and declarations are
 	// skipped as units; non-whitespace text outside the document element is malformed;
 	// a stray "<" that opens no valid tag is reported and skipped one char at a time so
@@ -709,6 +718,7 @@ export function parseSpec(xml: string): ParseOutcome {
 			// CDATA terminator, which this main scan consumes as a unit above).
 			const seg = xml.slice(cursor, segEnd);
 			for (let at = seg.indexOf("]]>"); at !== -1; at = seg.indexOf("]]>", at + 3)) {
+				if (failures.length >= MAX_GRAMMAR_FAILURES) continue;
 				const parent = stack[stack.length - 1] ?? null;
 				failures.push(
 					failure(
@@ -825,7 +835,7 @@ export function parseSpec(xml: string): ParseOutcome {
 						"malformed",
 						root?.name ?? "",
 						pathOf(stack[stack.length - 1] ?? null),
-						`processing instruction target ${piTarget} is reserved for the XML declaration at the very start of the document`,
+						`processing instruction target ${escapeFailureValue(piTarget)} is reserved for the XML declaration at the very start of the document`,
 					),
 				);
 			} else if (!isValidQName(piTarget)) {
@@ -837,7 +847,7 @@ export function parseSpec(xml: string): ParseOutcome {
 						"malformed",
 						root?.name ?? "",
 						pathOf(stack[stack.length - 1] ?? null),
-						`processing instruction target ${JSON.stringify(piTarget)} is not a valid Name`,
+						`processing instruction target "${escapeFailureValue(piTarget)}" is not a valid Name`,
 					),
 				);
 			}
@@ -892,6 +902,10 @@ export function parseSpec(xml: string): ParseOutcome {
 				);
 			}
 			if (isDoctype) {
+				if (doctypeName === null)
+					doctypeName =
+						xml.slice(cursor, endDecl).match(/^<!DOCTYPE[ \t\r\n]+([A-Za-z_][\w:.-]*)/)?.[1] ??
+						null;
 				const rej = doctypeRejection(xml.slice(cursor, endDecl));
 				if (rej)
 					failures.push(
@@ -911,15 +925,16 @@ export function parseSpec(xml: string): ParseOutcome {
 		const m = TAG_AT_RE.exec(xml);
 		if (!m) {
 			const parent = stack[stack.length - 1] ?? null;
-			failures.push(
-				failure(
-					"parse",
-					"malformed",
-					parent?.name ?? "",
-					pathOf(parent),
-					'stray "<" in text; escape it as &lt;',
-				),
-			);
+			if (failures.length < MAX_GRAMMAR_FAILURES)
+				failures.push(
+					failure(
+						"parse",
+						"malformed",
+						parent?.name ?? "",
+						pathOf(parent),
+						'stray "<" in text; escape it as &lt;',
+					),
+				);
 			cursor += 1;
 			continue;
 		}
@@ -1212,6 +1227,21 @@ export function parseSpec(xml: string): ParseOutcome {
 		);
 		truncateFailures(failures);
 		return { root: null, failures };
+	}
+	if (
+		doctypeName !== null &&
+		(root.qname ?? root.name) !== doctypeName &&
+		failures.length < MAX_GRAMMAR_FAILURES
+	) {
+		failures.push(
+			failure(
+				"parse",
+				"malformed",
+				root.name,
+				pathOf(root),
+				`DOCTYPE name ${escapeFailureValue(doctypeName)} does not match the root element name`,
+			),
+		);
 	}
 	// Fill direct text for emptiness checks - iteratively, so nesting depth can
 	// never overflow the call stack before the depth checks run (F-20). Each node's

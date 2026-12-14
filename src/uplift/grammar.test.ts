@@ -1411,3 +1411,35 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 		expect(f!.line).toContain("\\nFORGED");
 	});
 });
+
+describe("review findings F-4..F-8 (PI escape, hot-scan cap, DOCTYPE name/subset)", () => {
+	test("F-4: invalid PI target with U+2028/U+2029/U+0085 is escaped in the one-line failure", () => {
+		for (const sep of ["\u2028", "\u2029", "\u0085"]) {
+			const out = parseSpec(`<?x${sep}GRAMMAR/parse/malformed?>${canonical("BUILD_PROMPT", CORE)}`);
+			const f = out.failures.find((x) => x.detail.includes("is not a valid Name"));
+			expect(f).toBeDefined();
+			expect(f!.line).not.toContain(sep);
+			expect(f!.line).not.toMatch(/[\n\r]/);
+		}
+	});
+	test("F-5: hot scans retain at most the failure cap", () => {
+		const noisy = ` `.repeat(500) + canonical("BUILD_PROMPT", CORE);
+		expect(parseSpec(noisy).failures.length).toBeLessThanOrEqual(100);
+		expect(parseSpec("&x;".repeat(500)).failures.length).toBeLessThanOrEqual(100);
+	});
+	test("F-6: DOCTYPE subset rejects bad comments/PIs internally; F-8: DOCTYPE name must match root", () => {
+		const good = canonical("BUILD_PROMPT", CORE);
+		const hasMalformed = (xml: string) =>
+			validateSpecGrammar(xml).failures.some((x) => x.code === "malformed");
+		expect(hasMalformed(`<!DOCTYPE BUILD_PROMPT [<!-- a -- b -->]>${good}`)).toBe(true);
+		expect(hasMalformed(`<!DOCTYPE BUILD_PROMPT [<!-- a --->]>${good}`)).toBe(true);
+		expect(hasMalformed(`<!DOCTYPE BUILD_PROMPT [<?9foo x?>]>${good}`)).toBe(true);
+		expect(hasMalformed(`<!DOCTYPE BUILD_PROMPT [<?xml x?>]>${good}`)).toBe(true);
+		expect(hasMalformed(`<!DOCTYPE OTHER [<!-- ok -->]><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`)).toBe(true);
+		expect(hasMalformed(`<!DOCTYPE OTHER><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`)).toBe(true);
+		expect(() =>
+			toCanonicalSpecRecord(`<!DOCTYPE OTHER><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "o", "s1"),
+		).toThrow();
+		expect(validateSpecGrammar(`<!DOCTYPE BUILD_PROMPT [<!-- ok --><?pi x?>]>${good}`).ok).toBe(true);
+	});
+});
