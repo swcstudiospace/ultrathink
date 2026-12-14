@@ -336,7 +336,10 @@ function doctypeRejection(decl: string): string | null {
 			} else if (decl.startsWith("<?", i)) {
 				const e = decl.indexOf("?>", i + 2);
 				if (e === -1) return malformed;
-				const piTarget = decl.slice(i + 2, e).match(/^[^ \t\r\n?>]+/)?.[0] ?? "";
+				const piBody = decl.slice(i + 2, e);
+				const piTarget = piBody.match(/^[^ \t\r\n?>]+/)?.[0] ?? "";
+				const piAfter = piBody[piTarget.length];
+				if (piAfter !== undefined && !/[ \t\r\n]/.test(piAfter)) return malformed;
 				if (!isValidQName(piTarget) || piTarget.toLowerCase() === "xml") return malformed;
 				i = e + 2;
 			} else return subsetBad;
@@ -824,7 +827,8 @@ export function parseSpec(xml: string): ParseOutcome {
 				);
 				break;
 			}
-			const piTarget = xml.slice(cursor + 2, endPi).match(/^[^ \t\r\n?>]+/)?.[0] ?? "";
+			const piBody = xml.slice(cursor + 2, endPi);
+			const piTarget = piBody.match(/^[^ \t\r\n?>]+/)?.[0] ?? "";
 			if (
 				cursor === 0 &&
 				piTarget === "xml" &&
@@ -847,6 +851,22 @@ export function parseSpec(xml: string): ParseOutcome {
 						root?.name ?? "",
 						pathOf(stack[stack.length - 1] ?? null),
 						`processing instruction target ${escapeFailureValue(piTarget)} is reserved for the XML declaration at the very start of the document`,
+					),
+				);
+			} else if (
+				piTarget.length < piBody.length &&
+				!/[ \t\r\n]/.test(piBody[piTarget.length]!)
+			) {
+				// F-5: extraction stops at '?'/'>', but a conforming parser requires
+				// whitespace or the closing "?>" immediately after the PITarget,
+				// so <?pi?x?> and <?pi>x?> are malformed, not target "pi".
+				failures.push(
+					failure(
+						"parse",
+						"malformed",
+						root?.name ?? "",
+						pathOf(stack[stack.length - 1] ?? null),
+						`processing instruction target "${escapeFailureValue(piTarget)}" must be followed by whitespace or the closing "?>"`,
 					),
 				);
 			} else if (!isValidQName(piTarget)) {
@@ -1460,7 +1480,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 			if (isRepeatableSibling(node, child.name, nsOf(child))) continue;
 			// F-7: duplicates are by expanded name (namespace URI + local name);
 			// same-local siblings in distinct namespaces are legal, non-duplicates.
-			const key = `${nsOf(child)} ${child.name}`;
+			const key = `${nsOf(child)}\u0000${child.name}`;
 			const prior = seen.get(key);
 			if (prior) {
 				failures.push(
@@ -1835,7 +1855,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 			for (const child of node.children) {
 				if (isRepeatableSibling(node, child.name, nsOf(child))) continue;
 				if (!subtreeWellFormed(child)) continue; // F-49/F-55: unclosed dup stays a parse failure, never spliced
-				const key = `${nsOf(child)} ${child.name}`; // F-7: merge only same expanded name
+				const key = `${nsOf(child)}\u0000${child.name}`; // F-7: merge only same expanded name
 				const prior = seen.get(key);
 				if (prior) {
 					// F-6: never merge when later's discarded xmlns declarations
@@ -1901,7 +1921,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 				// F-56: empty non-self-closing <SURF></SURF> (closeStart===openEnd, end>openEnd) IS a candidate; only unclosed spans are excluded (F-55).
 				if (!(child.end > child.openEnd && child.closeStart >= child.openEnd)) continue;
 				if (!subtreeWellFormed(child)) continue;
-				const candKey = `${nsOf(child)} ${child.name}`;
+				const candKey = `${nsOf(child)}\u0000${child.name}`;
 				if (!candidates.has(candKey)) candidates.set(candKey, child);
 			}
 			if (candidates.size !== 1) continue;

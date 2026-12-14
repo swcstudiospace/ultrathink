@@ -465,6 +465,36 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 		);
 	});
 
+	test("F-4: expanded-name keys do not collide across namespaces at '_' boundaries; repair does not merge them", () => {
+		const xml =
+			`<BUILD_PROMPT xmlns:a="urn:a" xmlns:b="urn:a_B" corr="${CORR}" grammar="${GRAMMAR_EDITION}">` +
+			`<ORIGINAL>o</ORIGINAL>${CORE}<b:C>one</b:C><a:B_C>two</a:B_C></BUILD_PROMPT>`;
+		const v = validateSpecGrammar(xml);
+		expect(v.failures.map((f) => f.code)).not.toContain("duplicate_surface");
+		const r = repairSpecOnce(xml);
+		expect(r.repairs.join(" ")).not.toContain("merged duplicate");
+		expect(r.xml).toContain("one");
+		expect(r.xml).toContain("two");
+	});
+
+	test("F-5: PI target must be followed by whitespace or ?> (<?pi?x?> is malformed; <?pi?> and <?pi x?> pass)", () => {
+		const bad = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE><?pi?x?>text</SCOPE>"),
+		);
+		expect(parseSpec(bad).failures.map((f) => f.code)).toContain("malformed");
+		const bare = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE><?pi?>text</SCOPE>"),
+		);
+		expect(parseSpec(bare).failures).toEqual([]);
+		const spaced = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<SCOPE>s</SCOPE>", "<SCOPE><?pi x?>text</SCOPE>"),
+		);
+		expect(parseSpec(spaced).failures).toEqual([]);
+	});
+
 	test("F-8/F-9/F-10: canonical record verifies root+stamp, escapes ORIGINAL, path rejects traversal", () => {
 		const rec = toCanonicalSpecRecord(
 			`<?xml version="1.0"?><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`,
