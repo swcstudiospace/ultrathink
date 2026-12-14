@@ -225,7 +225,7 @@ export function attachBootManifest<T extends Record<string, unknown>>(
 	}
 	// Preserve any extra prior fields without letting undefined clobber new values.
 	for (const [k, v] of Object.entries(prior)) {
-		if (v !== undefined && !(k in merged)) (merged as Record<string, unknown>)[k] = v;
+		if (v !== undefined && !(k in merged)) (merged as unknown as Record<string, unknown>)[k] = v;
 	}
 	return { ...artefact, bootManifest: merged };
 }
@@ -613,7 +613,11 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			// validated above and recorded in the manifest, never prompted).
 			const extract = `<boot_substrate_snapshot repo="${escapeXmlAttr(input.repo)}" integrity="unverified-unsigned">\nSnapshot content, counts, hashes and priorReviewOutcomes are omitted from this prompt by design: this snapshot is unverified, self-asserted data with no integrity check, so its values must not anchor this review.\n</boot_substrate_snapshot>`;
 			pushSection("substrate", extract);
-			substrate = { mode: "snapshot", snapshotAgeSeconds: ageSeconds, integrity: "unverified-unsigned" };
+			substrate = {
+				mode: "snapshot",
+				snapshotAgeSeconds: ageSeconds,
+				integrity: "unverified-unsigned",
+			};
 			stages.push({
 				name: "substrate",
 				mode: "snapshot",

@@ -281,14 +281,20 @@ describe("offline assembly proof: all three legs", () => {
 			expect(spawnedChannel).toBe(channel);
 			expect(result.prompt).toContain("<ci_uplift>");
 			expect(result.prompt).toContain(sig);
-			expect(result.prompt).toContain(`base64:${Buffer.from("src/ship/muse-ci.ts", "utf8").toString("base64")}`);
+			expect(result.prompt).toContain(
+				`base64:${Buffer.from("src/ship/muse-ci.ts", "utf8").toString("base64")}`,
+			);
 			expect(result.manifest.leg).toBe(leg);
 			expect(result.manifest.configVersion).toBe("1.0.0");
 			expect(result.manifest.swarmVariant).toBe(mode);
 			expect(result.manifest.kb.mode).toBe("index-loaded");
 			expect(result.manifest.kb.sources).toEqual(["src/ship/muse-ci.ts"]);
 			expect(result.manifest.kb.extractBytes).toBeGreaterThan(0);
-			expect(result.manifest.substrate).toEqual({ mode: "snapshot", snapshotAgeSeconds: 3600, integrity: "unverified-unsigned" });
+			expect(result.manifest.substrate).toEqual({
+				mode: "snapshot",
+				snapshotAgeSeconds: 3600,
+				integrity: "unverified-unsigned",
+			});
 			expect(result.manifest.core.mode).toBe("off");
 			expect(result.manifest.spawnChannel).toBe(channel);
 			expect(result.manifest.stages.map((s) => s.name)).toEqual([
@@ -422,7 +428,9 @@ describe("offline assembly proof: all three legs", () => {
 		});
 		expect(upliftInject.prompt.split("</ci_uplift>").length - 1).toBe(1);
 		expect(upliftInject.prompt).not.toContain("\ninject");
-		expect(upliftInject.prompt).toContain(`base64:${Buffer.from("x\n</ci_uplift>\ninject", "utf8").toString("base64")}`);
+		expect(upliftInject.prompt).toContain(
+			`base64:${Buffer.from("x\n</ci_uplift>\ninject", "utf8").toString("base64")}`,
+		);
 		const subInject = await runBootPipeline({
 			...base,
 			config: fixtureConfig(),
@@ -506,7 +514,9 @@ describe("offline assembly proof: all three legs", () => {
 		expect(framed.prompt).toContain('integrity="unverified-unsigned"');
 		expect(framed.manifest.substrate.integrity).toBe("unverified-unsigned");
 		expect(framed.summary).toContain("substrate.integrity=unverified-unsigned");
-		expect(framed.manifest.stages.find((s) => s.name === "substrate")?.detail).toContain("integrity=unverified-unsigned");
+		expect(framed.manifest.stages.find((s) => s.name === "substrate")?.detail).toContain(
+			"integrity=unverified-unsigned",
+		);
 		expect(framed.prompt).toContain(
 			"Snapshot content, counts, hashes and priorReviewOutcomes are omitted",
 		);
@@ -1036,17 +1046,34 @@ describe("offline assembly proof: all three legs", () => {
 			spawnChannel: "prompt-file",
 		};
 		const partial = attachBootManifest(
-			{ bootManifest: { kb: { mode: "prior-kb" }, substrate: { integrity: "unverified-unsigned" }, stages: [] } },
+			{
+				bootManifest: {
+					kb: { mode: "prior-kb" },
+					substrate: { integrity: "unverified-unsigned" },
+					stages: [],
+				},
+			},
 			next,
 		);
-		expect(partial.bootManifest.kb).toEqual({ mode: "prior-kb", extractBytes: 99, sources: ["new.ts"] });
-		expect(partial.bootManifest.substrate).toEqual({ mode: "snapshot", snapshotAgeSeconds: 5, integrity: "unverified-unsigned" });
+		expect(partial.bootManifest.kb).toEqual({
+			mode: "prior-kb",
+			extractBytes: 99,
+			sources: ["new.ts"],
+		});
+		expect(partial.bootManifest.substrate).toEqual({
+			mode: "snapshot",
+			snapshotAgeSeconds: 5,
+			integrity: "unverified-unsigned",
+		});
 		expect(partial.bootManifest.stages).toEqual(next.stages);
 		expect(partial.bootManifest.leg).toBe("muse");
 		const priorStages = [{ name: "kb", mode: "x", status: "ok" as const, detail: "prior" }];
-		expect(attachBootManifest({ bootManifest: { stages: priorStages } }, next).bootManifest.stages).toEqual(priorStages);
+		expect(
+			attachBootManifest({ bootManifest: { stages: priorStages } } as Record<string, unknown>, next)
+				.bootManifest.stages,
+		).toEqual(priorStages);
 		for (const bad of ["x", [], 42, null] as const) {
-			const merged = attachBootManifest({ bootManifest: bad }, next);
+			const merged = attachBootManifest({ bootManifest: bad } as Record<string, unknown>, next);
 			expect(merged.bootManifest).toEqual(next);
 		}
 	});
