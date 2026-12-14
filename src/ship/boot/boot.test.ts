@@ -344,11 +344,15 @@ describe("offline assembly proof: all three legs", () => {
 			caught = e;
 		}
 		expect((caught as { stages?: { name: string }[] }).stages?.map((s) => s.name)).toEqual(["resolve-config", "swarm", "uplift"]);
-		// F-36: truncation never splits an escaped entity.
-		const longCause = async () => ({ pack: null as never, truncated: 0 as const, cause: { code: "index_missing" as const, detail: `${"x".repeat(260)}&<${"y".repeat(50)}` } });
+		// F-36: truncation never splits an escaped entity. The detail prefix
+		// "kb.mode=index-unavailable: index_missing: " is 42 chars, so 257 x's
+		// puts the '&' of '&amp;' at index 299 — the last kept char of the
+		// 300-char cut — exercising the dangling-entity backtrack branch.
+		const longCause = async () => ({ pack: null as never, truncated: 0 as const, cause: { code: "index_missing" as const, detail: `${"x".repeat(257)}&<${"y".repeat(50)}` } });
 		const res = await runBootPipeline({ ...base, config: fixtureConfig(), kbPack: longCause as never });
 		const detail = res.manifest.stages.find((s) => s.name === "kb")!.detail;
-		expect(detail.length).toBeLessThanOrEqual(300);
+		expect(detail.length).toBe(299);
+		expect(detail.endsWith("x")).toBe(true);
 		expect(detail).not.toMatch(/&(?!amp;|lt;|gt;)/);
 	});
 	test("attachBootManifest is additive", () => {
