@@ -405,7 +405,10 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 				// Pre-fill/mixed derivation (F-15): one call per node needing it.
 				if (node.degraded) continue;
 				const count =
-					node.branches?.length ?? node.totEvidence?.branches?.length ?? node.allocatedBranches ?? 0;
+					node.branches?.length ??
+					node.totEvidence?.branches?.length ??
+					node.allocatedBranches ??
+					0;
 				if (count >= 2) selectCalls += 1;
 			}
 		}

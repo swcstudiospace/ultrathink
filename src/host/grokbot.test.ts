@@ -601,21 +601,39 @@ describe("grok-bot validators", () => {
 			validateBranchSelection("<selection><selected>1</selected><reason>fake</reason></selection>")
 				.ok,
 		).toBe(true);
-		expect(validateBranchSelection("<selection><selected>5</selected><reason>ok</reason></selection>").ok).toBe(true);
+		expect(
+			validateBranchSelection("<selection><selected>5</selected><reason>ok</reason></selection>")
+				.ok,
+		).toBe(true);
 		// F-27: whole-reply shape like parseSelectionReply -- a reason is required.
 		expect(validateBranchSelection("<selection><selected>1</selected></selection>").ok).toBe(false);
-		expect(validateBranchSelection("<selection><selected>1</selected><reason> </reason></selection>").ok).toBe(false);
-		expect(validateBranchSelection("note: <selection><selected>1</selected><reason>ok</reason></selection>").ok).toBe(false);
+		expect(
+			validateBranchSelection("<selection><selected>1</selected><reason> </reason></selection>").ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection(
+				"note: <selection><selected>1</selected><reason>ok</reason></selection>",
+			).ok,
+		).toBe(false);
 		// F-29: without a request the bound is TOT_BRANCHES (5), not MAX_BRANCHES (8).
-		expect(validateBranchSelection("<selection><selected>6</selected><reason>ok</reason></selection>").ok).toBe(false);
-		expect(validateBranchSelection("<selection><selected>8</selected><reason>ok</reason></selection>").ok).toBe(false);
+		expect(
+			validateBranchSelection("<selection><selected>6</selected><reason>ok</reason></selection>")
+				.ok,
+		).toBe(false);
+		expect(
+			validateBranchSelection("<selection><selected>8</selected><reason>ok</reason></selection>")
+				.ok,
+		).toBe(false);
 		// With a request, the bound is its presented candidate count (F-28), not the global ceiling.
 		const req5 = {
 			user: `<candidates>${[1, 2, 3, 4, 5].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,
 		};
-		expect(validateBranchSelection("<selection><selected>5</selected><reason>ok</reason></selection>", req5).ok).toBe(
-			true,
-		);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>5</selected><reason>ok</reason></selection>",
+				req5,
+			).ok,
+		).toBe(true);
 		expect(validateBranchSelection("<selection><selected>6</selected></selection>", req5).ok).toBe(
 			false,
 		);
@@ -629,7 +647,10 @@ describe("grok-bot validators", () => {
 			candidateCount: 5,
 		};
 		expect(
-			validateBranchSelection("<selection><selected>5</selected><reason>ok</reason></selection>", injected).ok,
+			validateBranchSelection(
+				"<selection><selected>5</selected><reason>ok</reason></selection>",
+				injected,
+			).ok,
 		).toBe(true);
 		expect(
 			validateBranchSelection("<selection><selected>6</selected></selection>", injected).ok,
@@ -647,7 +668,10 @@ describe("grok-bot validators", () => {
 			user: `<candidates>${[2, 5, 7].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates>`,
 		};
 		expect(
-			validateBranchSelection("<selection><selected>7</selected><reason>ok</reason></selection>", gapped).ok,
+			validateBranchSelection(
+				"<selection><selected>7</selected><reason>ok</reason></selection>",
+				gapped,
+			).ok,
 		).toBe(true);
 		expect(
 			validateBranchSelection("<selection><selected>3</selected></selection>", gapped).ok,

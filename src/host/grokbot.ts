@@ -592,7 +592,9 @@ export function validateBranchSelection(
 	// node) downstream instead of being reprompted here as invalid.
 	const match = raw
 		.trim()
-		.match(/^<selection>\s*<selected>(\d+)<\/selected>\s*<reason>([\s\S]*?)<\/reason>\s*<\/selection>$/);
+		.match(
+			/^<selection>\s*<selected>(\d+)<\/selected>\s*<reason>([\s\S]*?)<\/reason>\s*<\/selection>$/,
+		);
 	const chosen =
 		match && match[2]!.trim() !== "" && /^\d+$/.test(match[1]!.trim())
 			? Number(match[1]!.trim())
