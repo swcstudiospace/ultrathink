@@ -372,6 +372,8 @@ describe("buildDigest", () => {
 
 describe("unified index vector stage", () => {
 	const VEC_MODEL = "test-mini-1";
+	const IDX_SHA = "abc1230000000000000000000000000000000001";
+	const KB_SHA = "def4560000000000000000000000000000000002";
 	const BUILT_AT = "2026-12-06T00:00:00.000Z";
 	const LOOKUP_NOW = Date.parse("2026-12-06T01:00:00.000Z");
 
@@ -453,7 +455,7 @@ describe("unified index vector stage", () => {
 	});
 
 	test("queryUnifiedIndex ranks matching chunks first and drops zero scores", async () => {
-		const kbDir = await kbWithIndex("abc123", "abc123");
+		const kbDir = await kbWithIndex(IDX_SHA, IDX_SHA);
 		const { chunks, paths } = queryUnifiedIndex(join(kbDir, "index.db"), [1, 0, 0], 3);
 		expect(chunks).toBe(2);
 		expect(paths.length).toBe(1);
@@ -463,10 +465,10 @@ describe("unified index vector stage", () => {
 	});
 
 	test("vector hits merge with lexical routing within budgets and disclose the build", async () => {
-		const kbDir = await kbWithIndex("abc123", "abc123");
+		const kbDir = await kbWithIndex(IDX_SHA, IDX_SHA);
 		const reader = createLocalKnowledge(configWith(kbDir), {
 			env: {},
-			gitHead: () => "abc123",
+			gitHead: () => IDX_SHA,
 			now: () => LOOKUP_NOW,
 			embed: queryEmbed([1, 0, 0]),
 		});
@@ -484,17 +486,17 @@ describe("unified index vector stage", () => {
 		expect(stage(lookup, "vector_search")?.outCount ?? 0).toBeGreaterThanOrEqual(1);
 		expect(lookup.builtAt).toBe(BUILT_AT);
 		expect(lookup.embedModel).toBe(VEC_MODEL);
-		expect(digest).toContain("Unified index abc123");
+		expect(digest).toContain(`Unified index ${IDX_SHA}`);
 		expect(digest).toContain(`(model ${VEC_MODEL})`);
 		expect(digest).toContain("alpha retry path");
 		expect(digest).not.toContain("index_missing");
 	});
 
 	test("a topic with no lexical overlap is rescued by vector hits", async () => {
-		const kbDir = await kbWithIndex("abc123", "abc123");
+		const kbDir = await kbWithIndex(IDX_SHA, IDX_SHA);
 		const reader = createLocalKnowledge(configWith(kbDir), {
 			env: {},
-			gitHead: () => "abc123",
+			gitHead: () => IDX_SHA,
 			now: () => LOOKUP_NOW,
 			embed: queryEmbed([1, 0, 0]),
 		});
@@ -510,7 +512,7 @@ describe("unified index vector stage", () => {
 		writeKb(kbDir);
 		const { lookup, digest } = await createLocalKnowledge(configWith(kbDir), {
 			env: {},
-			gitHead: () => "abc123",
+			gitHead: () => IDX_SHA,
 		})!
 			.start({ repo: "acme/widgets" })
 			.read(SHIP_TOPIC);
@@ -523,10 +525,10 @@ describe("unified index vector stage", () => {
 	});
 
 	test("a failing query embed degrades with embed_error and keeps lexical results", async () => {
-		const kbDir = await kbWithIndex("abc123", "abc123");
+		const kbDir = await kbWithIndex(IDX_SHA, IDX_SHA);
 		const { lookup, digest } = await createLocalKnowledge(configWith(kbDir), {
 			env: {},
-			gitHead: () => "abc123",
+			gitHead: () => IDX_SHA,
 			now: () => LOOKUP_NOW,
 			embed: failingEmbed(),
 		})!
@@ -541,10 +543,10 @@ describe("unified index vector stage", () => {
 	});
 
 	test("a stale index is disclosed, never gated", async () => {
-		const kbDir = await kbWithIndex("abc123", "def456");
+		const kbDir = await kbWithIndex(IDX_SHA, KB_SHA);
 		const { lookup, digest } = await createLocalKnowledge(configWith(kbDir), {
 			env: {},
-			gitHead: () => "def456",
+			gitHead: () => KB_SHA,
 			now: () => LOOKUP_NOW,
 			embed: queryEmbed([1, 0, 0]),
 		})!
@@ -552,7 +554,7 @@ describe("unified index vector stage", () => {
 			.read(SHIP_TOPIC);
 		expect(lookup.outcome).toBe("used");
 		expect(stage(lookup, "index_state")).toMatchObject({ errorClass: "index_stale" });
-		expect(digest).toContain("stale: unified index built at abc123");
+		expect(digest).toContain(`stale: unified index built at ${IDX_SHA}`);
 		expect(lookup.docs).toContain("src/merge.ts");
 	});
 });
