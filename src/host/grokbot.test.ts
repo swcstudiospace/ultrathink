@@ -606,12 +606,12 @@ describe("grok-bot validators", () => {
 		expect(validateUplift("plain prose", PROMPT).errors.join()).toContain("root");
 	});
 	test("branch selections need a 1-based selected index within the branch count", () => {
-		// No request presented candidates: fail closed, no index is acceptable.
+		// No request: bounded fallback to the global MAX_BRANCHES ceiling (legacy direct-caller contract).
 		expect(
 			validateBranchSelection("<selection><selected>1</selected><reason>fake</reason></selection>").ok,
-		).toBe(false);
-		expect(validateBranchSelection("<selection><selected>5</selected></selection>").ok).toBe(false);
-		expect(validateBranchSelection("<selection><selected>8</selected></selection>").ok).toBe(false);
+		).toBe(true);
+		expect(validateBranchSelection("<selection><selected>5</selected></selection>").ok).toBe(true);
+		expect(validateBranchSelection("<selection><selected>8</selected></selection>").ok).toBe(true);
 		// With a request, the bound is its presented candidate count (F-28), not the global ceiling.
 		const req5 = { user: `<candidates>${"<candidate>x</candidate>".repeat(5)}</candidates>` };
 		expect(validateBranchSelection("<selection><selected>5</selected></selection>", req5).ok).toBe(true);

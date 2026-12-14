@@ -78,7 +78,7 @@ export function promptAccounting(
 			0,
 		);
 		const selections = nodeCountOrNodes.filter(
-			(n) => !n.degraded && n.totEvidence?.selectedBranch?.selectorMode !== "single-survivor-skip",
+			(n) => !n.degraded && n.totEvidence?.selectedBranch?.selectorMode !== undefined && n.totEvidence.selectedBranch.selectorMode !== "single-survivor-skip",
 		).length;
 		return `1 graph + ${nodeCount} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
 	}

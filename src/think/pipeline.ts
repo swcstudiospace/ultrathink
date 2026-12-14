@@ -40,7 +40,6 @@ import {
 } from "./prompts.ts";
 import {
 	allocateBranches,
-	BRANCH_BUDGET,
 	buildShapeBlock,
 	buildTotEvidence,
 	defaultBranchesForKind,
@@ -560,14 +559,23 @@ async function attemptFill(
 	opts: RunThinkOptions,
 	graph: ThoughtGraph,
 	node: ThoughtNode,
-	_prior: BranchFill[] = [],
-	_priorFailed: FailedBranch[] = [],
+	prior: BranchFill[] = [],
+	priorFailed: FailedBranch[] = [],
 	noteSelection?: () => void,
 	noteBranch?: () => void,
 ): Promise<TreeFill> {
-	const outcome = await attemptBranches(opts, graph, node, noteBranch);
-	const successes = outcome.branches;
-	const failed = outcome.failed;
+	let successes: BranchFill[];
+	let failed: FailedBranch[];
+	try {
+		const outcome = await attemptBranches(opts, graph, node, noteBranch);
+		successes = mergeBranches(prior, outcome.branches);
+		failed = mergeFailed(priorFailed, outcome.failed, successes);
+	} catch (error) {
+		// A branch phase with no new survivors still presents the carried survivors to selection.
+		if (!(error instanceof BranchPhaseError) || prior.length === 0) throw error;
+		successes = prior;
+		failed = mergeFailed(priorFailed, error.failedBranches, successes);
+	}
 	if (successes.length === 1) {
 		return treeFillFrom(
 			successes,
@@ -675,10 +683,28 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 	else ctx.providerFailed.add(node.id);
 }
 
-/** Counts one branch call against the plan-wide branch budget; over budget the branch is refused without a provider call. */
+/** Counts branch calls for measured prompt accounting only. The 48 ceiling bounds summed
+ * allocated branches per plan (shape.ts allocateBranches), not attempts: retries and
+ * repair must never starve later nodes whose allocation already fits the budget. */
 function noteBranchCall(ctx: FillContext): void {
-	if (ctx.branchCalls >= BRANCH_BUDGET) throw new FillRejectedError();
 	ctx.branchCalls++;
+}
+
+const SELECTOR_FALLBACK_PRIORITY = ["evidence", "robust", "complete", "direct", "contrarian", "evidence-2", "robust-2", "complete-2"];
+
+/** Selector reply stayed unusable after retries (per-node/repair path only): deliver the
+ * highest-priority surviving lens instead of discarding successful branch work. The wave
+ * path keeps its per-node degradation on missing verdicts (SHAPE §5.2). */
+function applySelectorFallback(ctx: FillContext, node: ThoughtNode, error: SelectorFailedError): void {
+	const branches = error.branches;
+	let pick = 0;
+	let best = Number.POSITIVE_INFINITY;
+	for (const [i, branch] of branches.entries()) {
+		const rank = SELECTOR_FALLBACK_PRIORITY.indexOf(branch.lens);
+		const score = rank === -1 ? SELECTOR_FALLBACK_PRIORITY.length + branch.branchIndex : rank;
+		if (score < best) { best = score; pick = i; }
+	}
+	applyFill(ctx, node, treeFillFrom(branches, pick, "per-node", "selector reply unusable after retries; highest-priority surviving lens delivered (selector fallback)", error.failedBranches));
 }
 
 function nodeEventBase(graph: ThoughtGraph, node: ThoughtNode) {
@@ -717,8 +743,13 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 						},
 					);
 				} catch (error) {
-					// No cross-attempt survivor carry-over: a failed attempt's branches are discarded,
-					// never re-presented to a later selector attempt.
+					// Carry survivors into the next attempt so they are re-presented to the selector (F-17).
+					if (error instanceof SelectorFailedError) {
+						prior = mergeBranches(prior, error.branches);
+						priorFailed = mergeFailed(priorFailed, error.failedBranches, prior);
+					} else if (error instanceof BranchPhaseError) {
+						priorFailed = mergeFailed(priorFailed, error.failedBranches, prior);
+					}
 					throw error;
 				}
 			},
@@ -736,8 +767,9 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 		const root = unwrapRetryError(error);
 		if (isAbortError(root)) throw root;
 		await ensureLive(opts.signal);
-		// Selector failure degrades the node; no fallback branch is delivered as a fill.
-		degradeNode(ctx, node, root);
+		// Per-node selector failure after retries: deliver the highest-priority survivor.
+		if (root instanceof SelectorFailedError && root.branches.length > 0) applySelectorFallback(ctx, node, root);
+		else degradeNode(ctx, node, root);
 	}
 	const steps = nodeStepTitles(node);
 	ctx.emit(
@@ -767,12 +799,21 @@ async function fillWave(
 	const { opts } = ctx;
 	const survivors = new Map<string, BranchFill[]>();
 	const survivorsFailed = new Map<string, FailedBranch[]>();
+	const startedNodes = new Set<string>();
+	const doneNodes = new Set<string>();
+	const emitDone = (node: ThoughtNode): void => {
+		if (doneNodes.has(node.id)) return;
+		doneNodes.add(node.id);
+		const steps = nodeStepTitles(node);
+		ctx.emit(node.degraded ? { type: "node", phase: "done", ...nodeEventBase(graph, node), fallback: true, steps } : { type: "node", phase: "done", ...nodeEventBase(graph, node), steps });
+	};
 	let cursor = 0;
 	const worker = async (): Promise<void> => {
 		while (cursor < group.length) {
 			await ensureLive(opts.signal);
 			const node = group[cursor++]!;
 			const base = nodeEventBase(graph, node);
+			startedNodes.add(node.id);
 			ctx.emit({ type: "node", phase: "start", ...base });
 			let prior: BranchFill[] = [];
 			let priorFailed: FailedBranch[] = [];
@@ -790,7 +831,7 @@ async function fillWave(
 							);
 							prior = mergeBranches(prior, outcome.branches);
 							priorFailed = mergeFailed(priorFailed, outcome.failed, prior);
-							return { branches: outcome.branches, failed: outcome.failed };
+							return { branches: prior, failed: priorFailed };
 						} catch (error) {
 							if (error instanceof BranchPhaseError)
 								priorFailed = mergeFailed(priorFailed, error.failedBranches, prior);
@@ -817,10 +858,16 @@ async function fillWave(
 				if (isAbortError(root)) throw root;
 				await ensureLive(opts.signal);
 				degradeNode(ctx, node, root);
+				emitDone(node);
 			}
 		}
 	};
-	await Promise.all(Array.from({ length: Math.min(limit, group.length) }, worker));
+	try {
+		await Promise.all(Array.from({ length: Math.min(limit, group.length) }, worker));
+	} catch (error) {
+		for (const node of group) if (startedNodes.has(node.id)) emitDone(node);
+		throw error;
+	}
 
 	const needing: Array<{ node: ThoughtNode; branches: BranchFill[] }> = [];
 	for (const node of group) {
@@ -838,6 +885,7 @@ async function fillWave(
 					survivorsFailed.get(node.id) ?? [],
 				),
 			);
+			emitDone(node);
 		} else {
 			needing.push({ node, branches });
 		}
@@ -875,23 +923,20 @@ async function fillWave(
 				} else {
 					degradeNode(ctx, node, new FillRejectedError());
 				}
+				emitDone(node);
 			}
 		} catch (error) {
 			const root = unwrapRetryError(error);
-			if (isAbortError(root)) throw root;
+			if (isAbortError(root)) {
+				for (const { node } of needing) emitDone(node);
+				throw root;
+			}
 			await ensureLive(opts.signal);
-			for (const { node } of needing) degradeNode(ctx, node, root);
+			for (const { node } of needing) { degradeNode(ctx, node, root); emitDone(node); }
 		}
 	}
 
-	for (const node of group) {
-		const steps = nodeStepTitles(node);
-		ctx.emit(
-			node.degraded
-				? { type: "node", phase: "done", ...nodeEventBase(graph, node), fallback: true, steps }
-				: { type: "node", phase: "done", ...nodeEventBase(graph, node), steps },
-		);
-	}
+	for (const node of group) emitDone(node);
 }
 
 const REPAIR_SKIPPED_NOTE = " · repair skipped: no fill succeeded";
@@ -963,7 +1008,9 @@ async function repairPass(
 			if (isAbortError(error)) throw error;
 			await ensureLive(opts.signal);
 			// The repair pass is already the second chance: a selector failure here falls back at once.
-			if (error instanceof SelectorFailedError) {
+			if (error instanceof SelectorFailedError && error.branches.length > 0) {
+				applySelectorFallback(ctx, node, error);
+			} else if (error instanceof SelectorFailedError) {
 				degradeNode(ctx, node, error);
 				continue;
 			} else {
@@ -1051,7 +1098,8 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	const causes = Object.fromEntries(
 		fills.map((id) => [id, ctx.causes.get(id) ?? "unknown failure"]),
 	);
-	graph.shape = buildShapeBlock(graph, undefined, ctx.branchCalls);
+	// Budget is over summed allocated branches, not attempts (retries included in promptAccounting only).
+	graph.shape = buildShapeBlock(graph, undefined, undefined);
 	const finalXml = injectGraphXml(opts.uplift.xml, graph);
 	return {
 		...opts.uplift,

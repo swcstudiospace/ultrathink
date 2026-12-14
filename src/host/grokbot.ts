@@ -509,9 +509,10 @@ export function validateBranchSelection(
 	request?: Pick<PendingRequest, "user">,
 ): Validation {
 	const presented = (request?.user ?? "").match(/<candidate\b/g)?.length ?? 0;
-	// Fail closed: with no presented candidates the surviving count is unknown,
-	// so no index is acceptable (never fall back to the global MAX_BRANCHES bound).
-	const bound = presented;
+	// With a request, bound by its presented candidates (selectorUserPayload emits
+	// literal <candidate> tags). Without one (legacy direct callers/tests that took
+	// only raw), keep the previous bounded contract: the global MAX_BRANCHES ceiling.
+	const bound = presented > 0 ? presented : MAX_BRANCHES;
 	const selected = parseBranchSelection(raw, bound);
 	return selected === undefined
 		? {

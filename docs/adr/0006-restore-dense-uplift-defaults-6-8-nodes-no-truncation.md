@@ -44,9 +44,13 @@ distribution under 6-8 was {7: 7, 8: 3} (mean 7.3, zero plans at the 6 floor) -
 small, single-surface requests were forced to pad to 6 nodes, and padding nodes
 add ToT abandonment surface without adding conclusions. A 5-node floor lets a
 genuinely small request run understand, decompose, generate, critique,
-synthesize with no filler node. Node count is now derived from the request
-signals in the SHAPE S2.2 sizing table, carried as normative text in the graph
-prompt; a graph smaller than the table prescribes is recorded as a
-node_count_below_sizing_table shape flag, not silently accepted. FALLBACK_GRAPH
+synthesize with no filler node. Node count guidance comes from the request
+signals in the SHAPE S2.2 sizing table, carried as normative prompt text in
+the graph prompt only: `runThink` does not derive sizing signals or a
+prescribed count in production, so the `node_count_below_sizing_table` flag
+in `computeShapeFlags` fires only when a caller supplies `prescribed`
+(tests/analysis), not as a record-level production check. Likewise
+`derivedTopLevelCalls` is an analysis/test helper; production
+`ShapeBlock.topLevelCalls` stays null. FALLBACK_GRAPH
 is unchanged at 6 nodes (an emergency shape, inside the new 5-8 window).
 MIN_STEPS 5 / MAX_STEPS 8 and the no-truncation decision are unchanged.

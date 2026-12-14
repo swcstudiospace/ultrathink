@@ -298,27 +298,33 @@ function viewTotEvidence(source: ThoughtNode, ctx: Ctx): TotEvidence | undefined
 	if (rawAllocated !== allocated) ctx.truncated = true;
 	const limit = allocated > 0 ? allocated : 8;
 	if (rawBranches.length > limit) ctx.truncated = true;
-	const branches = rawBranches.slice(0, limit).map((branch, i) => ({
-		index: Math.min(limit, Math.max(1, intIn(branch?.index, i + 1))),
-		lens: bound(flat(branch?.lens), TITLE_MAX, ctx),
-		steps: Math.min(8, Math.max(0, intIn(branch?.steps, 0))),
-		conclusion: bound(block(branch?.conclusion), CONCLUSION_MAX, ctx),
-		survived: branch?.survived !== false,
-	}));
+	const displayed = Math.min(limit, rawBranches.length);
+	const textOrEmpty = (v: unknown): string => (typeof v === "string" ? v : "");
+	const branches = rawBranches.slice(0, limit).map((branch, i) => {
+		const rec = branch && typeof branch === "object" ? branch : undefined;
+		return {
+			index: Math.min(displayed, Math.max(1, intIn(rec?.index, i + 1))),
+			lens: bound(flat(textOrEmpty(rec?.lens)), TITLE_MAX, ctx),
+			steps: Math.min(8, Math.max(0, intIn(rec?.steps, 0))),
+			conclusion: bound(block(textOrEmpty(rec?.conclusion)), CONCLUSION_MAX, ctx),
+			survived: rec?.survived === true,
+		};
+	});
+	const recordedSel = recorded.selectedBranch && typeof recorded.selectedBranch === "object" ? recorded.selectedBranch : undefined;
 	let selectedBranch: TotEvidence["selectedBranch"] = null;
-	if (recorded.selectedBranch && branches.length > 0) {
-		const rawIndex = intIn(recorded.selectedBranch.index, 1);
+	if (recordedSel && branches.length > 0) {
+		const rawIndex = intIn(recordedSel.index, 1);
 		const index = Math.min(branches.length, Math.max(1, rawIndex));
 		if (index !== rawIndex) ctx.truncated = true;
 		selectedBranch = {
 			index,
-			lens: bound(flat(recorded.selectedBranch.lens), TITLE_MAX, ctx),
-			reason: bound(flat(recorded.selectedBranch.reason), QUESTION_MAX, ctx),
-			selectorMode: SELECTOR_MODES.has(recorded.selectedBranch.selectorMode)
-				? recorded.selectedBranch.selectorMode
+			lens: bound(flat(textOrEmpty(recordedSel.lens)), TITLE_MAX, ctx),
+			reason: bound(flat(textOrEmpty(recordedSel.reason)), QUESTION_MAX, ctx),
+			selectorMode: SELECTOR_MODES.has(recordedSel.selectorMode)
+				? recordedSel.selectorMode
 				: "per-node",
 		};
-	} else if (recorded.selectedBranch) {
+	} else if (recordedSel) {
 		ctx.truncated = true;
 	}
 	return { allocatedBranches: allocated, branches, selectedBranch };
