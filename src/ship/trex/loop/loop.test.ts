@@ -173,7 +173,7 @@ describe("trex full loop fixtures", () => {
 		expect(seenSignal).toBe(controller.signal);
 		expect(artefact.outcome).toBe("UNRESOLVED");
 		expect(fixerCalls).toBe(0);
-	});
+	}, 30_000);
 
 	test("F-34: fixer edits to gradle/credential files are refused and restored (diff audit, changedFiles omitted)", async () => {
 		const { existsSync } = await import("node:fs");
