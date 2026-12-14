@@ -245,7 +245,7 @@ function decodeEntities(value: string): string {
 }
 
 function parseAttrs(raw: string): Record<string, string> {
-	const attrs: Record<string, string> = {};
+	const attrs: Record<string, string> = Object.create(null);
 	const entries: [string, string][] = [];
 	for (const m of raw.matchAll(/([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/g)) {
 		entries.push([m[1]!, decodeEntities(m[2] ?? m[3] ?? "")]);
@@ -534,6 +534,18 @@ export function parseSpec(xml: string): ParseOutcome {
 				);
 				break;
 			}
+			const piTarget = xml.slice(cursor + 2, endPi).match(/^[^\s?>]+/)?.[0] ?? "";
+			if (piTarget.toLowerCase() === "xml" && !(cursor === 0 && piTarget === "xml")) {
+				failures.push(
+					failure(
+						"parse",
+						"malformed",
+						root?.name ?? "",
+						pathOf(stack[stack.length - 1] ?? null),
+						`processing instruction target ${piTarget} is reserved for the XML declaration at the very start of the document`,
+					),
+				);
+			}
 			cursor = endPi + 2;
 			continue;
 		}
@@ -759,6 +771,19 @@ export function parseSpec(xml: string): ParseOutcome {
 					);
 				}
 				seenAttrs.add(expanded);
+			}
+			for (const [attrName, attrValue] of Object.entries(node.attrs)) {
+				if ((attrName === "xmlns" || attrName.startsWith("xmlns:")) && attrValue === "") {
+					failures.push(
+						failure(
+							"parse",
+							"malformed",
+							name,
+							pathOf(node),
+							`empty namespace binding ${attrName}="" on <${name}>; a namespace prefix must not be bound to an empty URI`,
+						),
+					);
+				}
 			}
 			const prefixes = new Set<string>();
 			if (name.includes(":")) prefixes.add(name.slice(0, name.indexOf(":")));

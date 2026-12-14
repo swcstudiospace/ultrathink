@@ -1134,4 +1134,33 @@ describe("review findings F-4..F-9 (round-10 regressions)", () => {
 		expect(r.repairs.join(" ")).not.toContain("re-nested");
 		expect(r.result.failures.map((f) => f.code)).toContain("orphan_spawn");
 	});
+	test("round2 F-4/F-5/F-6: proto attrs retained, reserved xml PI and empty ns bindings fail parse", () => {
+		const protoRoot = parseSpec(
+			canonical("BUILD_PROMPT", `${CORE}<SURF __proto__="p" constructor="c" toString="t">x</SURF>`),
+		).root!;
+		const surf = protoRoot.children.find((c) => c.name === "SURF")!;
+		expect(surf.attrs["__proto__"]).toBe("p");
+		expect(surf.attrs.constructor).toBe("c");
+		expect(surf.attrs.toString).toBe("t");
+		const plain = parseSpec(canonical("BUILD_PROMPT", `${CORE}<SURF>x</SURF>`)).root!
+			.children.find((c) => c.name === "SURF")!;
+		expect("constructor" in plain.attrs).toBe(false);
+		expect(plain.attrs.constructor).toBeUndefined();
+		for (const pi of ["<?xml v?>", "<?XML v?>", "<?Xml v?>"])
+			expect(
+				parseSpec(canonical("BUILD_PROMPT", CORE.replace("<SCOPE>s</SCOPE>", `<SCOPE>${pi}text</SCOPE>`)))
+					.failures.map((f) => f.code),
+			).toContain("malformed");
+		expect(parseSpec(`<?xml version="1.0"?>${canonical("BUILD_PROMPT", CORE)}`).failures).toEqual([]);
+		expect(
+			parseSpec(` <?xml version="1.0"?>${canonical("BUILD_PROMPT", CORE)}`).failures.map((f) => f.code),
+		).toContain("malformed");
+		expect(
+			parseSpec(canonical("BUILD_PROMPT", `${CORE}<SURF xmlns:ns=""><ns:WIDGET>x</ns:WIDGET></SURF>`))
+				.failures.map((f) => f.code),
+		).toContain("malformed");
+		expect(
+			parseSpec(canonical("BUILD_PROMPT", `${CORE}<SURF xmlns="">x</SURF>`)).failures.map((f) => f.code),
+		).toContain("malformed");
+	});
 });

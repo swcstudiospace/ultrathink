@@ -80,16 +80,16 @@ All asserted in `grammar.test.ts` over benchmark specs per type (13 tests, all p
 
 ## Malformed fixture (§8.2) - catch evidence
 Validator output on the fixture (unclosed surface, missing AMBIGUITIES, root-spawned
-GRACEFUL_DEGRADATION, duplicate MARKETING_WEBSITE, TRANSITION to undeclared ARCHIVED):
+CURRENT_STATE, duplicate MARKETING_WEBSITE, TRANSITION to undeclared ARCHIVED):
 ```
 GRAMMAR/parse/malformed: <KATALYST_ENGINE_3D> at /BUILD_PROMPT/KATALYST_ENGINE_3D &mdash; element not closed before </BUILD_PROMPT>
 GRAMMAR/skeleton/missing_child: <AMBIGUITIES> at /BUILD_PROMPT &mdash; grammar-required core child absent
 GRAMMAR/duplicate/duplicate_surface: <MARKETING_WEBSITE> at /BUILD_PROMPT &mdash; second sibling section with this tag; merge into the first
-GRAMMAR/nesting/orphan_spawn: <GRACEFUL_DEGRADATION> at /BUILD_PROMPT/GRACEFUL_DEGRADATION &mdash; spawned tag at root; belongs under its surface (GRAMMAR §3)
+GRAMMAR/nesting/orphan_spawn: <CURRENT_STATE> at /BUILD_PROMPT/CURRENT_STATE &mdash; spawned tag at root; belongs under its surface (GRAMMAR §3)
 GRAMMAR/nesting/fsm_dangling_transition: <TRANSITION> at /BUILD_PROMPT/MARKETING_WEBSITE/TRANSITIONS/TRANSITION &mdash; to="ARCHIVED" names no declared STATE
 ```
 `repairSpecOnce` repairs exactly (c) and (d)
-(`merged duplicate sibling <MARKETING_WEBSITE>…`, `re-nested orphan <GRACEFUL_DEGRADATION> under <MARKETING_WEBSITE>`);
+(`merged duplicate sibling <MARKETING_WEBSITE>…`, `re-nested orphan <CURRENT_STATE> under <MARKETING_WEBSITE>`);
 the re-run still fails on (a) parse/malformed, (b) skeleton/missing_child, (e)
 nesting/fsm_dangling_transition, no `<AMBIGUITIES>` is invented, and the spec is rejected with
 that list.
