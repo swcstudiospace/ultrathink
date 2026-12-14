@@ -181,12 +181,15 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 import {
 	buildUnifiedIndex,
 	contentHashOf,
+	DEFAULT_MAX_FILE_BYTES,
 	deleteIndexedFile,
 	indexOneFile,
 	insertIndexedFile,
 	KB_BUILDER_VERSION,
 	migrateIndexDb,
+	normalizeLineEndings,
 	openIndexDb,
+	OverBudgetError,
 	readContainedRepoFile,
 	stampKbProvenance,
 	upsertKbFile,
@@ -460,7 +463,9 @@ const AMBIENT_GIT_ENV_KEYS = [
 	"GIT_NAMESPACE",
 	"GIT_PREFIX",
 ] as const;
-function hardenedGitEnv(extra: Record<string, string> = {}): Record<string, string> {
+function hardenedGitEnv(
+	extra: Record<string, string | undefined> = {},
+): Record<string, string> {
 	const env: Record<string, string | undefined> = { ...process.env };
 	for (const key of Object.keys(env)) {
 		if (
@@ -469,7 +474,7 @@ function hardenedGitEnv(extra: Record<string, string> = {}): Record<string, stri
 		)
 			delete env[key];
 	}
-	return {
+	const out: Record<string, string | undefined> = {
 		...env,
 		GIT_CONFIG_NOSYSTEM: "1",
 		GIT_CONFIG_GLOBAL: "/dev/null",
@@ -478,8 +483,14 @@ function hardenedGitEnv(extra: Record<string, string> = {}): Record<string, stri
 		GIT_CONFIG_PARAMETERS: "",
 		GIT_TERMINAL_PROMPT: "0",
 		GIT_ATTR_SOURCE: EMPTY_TREE_SHA,
-		...extra,
-	} as Record<string, string>;
+	};
+	// An explicit undefined extra removes a hardened default (status unsets
+	// GIT_ATTR_SOURCE so worktree .gitattributes eol/text apply).
+	for (const [key, value] of Object.entries(extra)) {
+		if (value === undefined) delete out[key];
+		else out[key] = value;
+	}
+	return out as Record<string, string>;
 }
 function gitOut(repoRoot: string, args: string[]): string {
 	// `status` is the one worktree-touching command: on an untrusted checkout
@@ -693,6 +704,17 @@ function gitStatusPorcelain(repoRoot: string): string {
 		} catch {
 			// Unreadable exclude file: status falls back to tracked-files-only view.
 		}
+		// Copy info/attributes so eol/text assignments there apply to the
+		// sanitized status (driver commands still absent from its config).
+		try {
+			const attrsSrc = join(commonDir, "info", "attributes");
+			if (existsSync(attrsSrc)) {
+				mkdirSync(join(fakeCommon, "info"), { recursive: true });
+				writeFileSync(join(fakeCommon, "info", "attributes"), readFileSync(attrsSrc));
+			}
+		} catch {
+			// Unreadable attributes: eol assignments there are lost, fail-closed.
+		}
 		// Honour core.excludesFile (repo/global config): the hardened env
 		// nulls global/system config and the sanitized config drops
 		// excludesfile, so without copying it (regular files only) a file
@@ -755,8 +777,16 @@ function gitStatusPorcelain(repoRoot: string): string {
 								GIT_COMMON_DIR: fakeCommon,
 								GIT_WORK_TREE: root,
 								GIT_INDEX_FILE: join(statusGitDir, "index"),
+								// Worktree .gitattributes (eol/text) must apply or
+								// eol=crlf files report modified on a clean tree.
+								GIT_ATTR_SOURCE: undefined,
 							}
-						: { GIT_DIR: tmp, GIT_WORK_TREE: root, GIT_INDEX_FILE: join(tmp, "index") },
+						: {
+								GIT_DIR: tmp,
+								GIT_WORK_TREE: root,
+								GIT_INDEX_FILE: join(tmp, "index"),
+								GIT_ATTR_SOURCE: undefined,
+							},
 				),
 			},
 		);
@@ -1522,6 +1552,8 @@ interface PreparedFile {
 	contentHash: string;
 	/** True when the file was walked and read at head (even if it yielded 0 chunks). */
 	wasRead: boolean;
+	/** Hash of EOL-normalized worktree text, for HEAD-blob comparison. */
+	pinnedHash: string;
 }
 
 /**
@@ -1764,9 +1796,11 @@ export async function applyGeneration(
 			// the same exclusion set decides, so a changed binary/lockfile/oversize
 			// file is treated exactly as a full build treats it (not indexed).
 			const headPin = makeHeadPin(root, opts.headSha);
-			const walkedList = walkRepoSource(root)
-				.map((file) => file.path)
-				.filter((p) => headPin.paths.has(p));
+			const walkedFiles = walkRepoSource(root, Number.POSITIVE_INFINITY).filter((file) =>
+				headPin.paths.has(file.path),
+			);
+			const walkedBytes = new Map(walkedFiles.map((f) => [f.path, f.bytes] as const));
+			const walkedList = walkedFiles.map((file) => file.path);
 			const walkedPaths = new Set(walkedList);
 			// Expand gitlink (submodule) entries: the gitlink path itself is a
 			// directory, never in walkedPaths, so index/prune every walked or
@@ -1826,16 +1860,30 @@ export async function applyGeneration(
 			const prepared: PreparedFile[] = [];
 			for (const entry of effectiveChangedSet) {
 				if (entry.status === "D" || !walkedPaths.has(entry.path)) {
-					prepared.push({ entry, indexed: null, contentHash: "", wasRead: false });
+					prepared.push({ entry, indexed: null, contentHash: "", wasRead: false, pinnedHash: "" });
 					continue;
 				}
+				// Same refusal as a full build: an oversize changed file must
+				// never be silently unindexed under the new headSha.
+				const walkedSize = walkedBytes.get(entry.path) ?? 0;
+				if (walkedSize > DEFAULT_MAX_FILE_BYTES)
+					throw new OverBudgetError(
+						"file-too-large",
+						`${entry.path} is ${walkedSize} bytes (maxFileBytes=${DEFAULT_MAX_FILE_BYTES})`,
+					);
 				const text = readContainedRepoFile(root, entry.path);
 				if (text === null)
 					throw new GenerationError(
 						`file ${entry.path} was walked at HEAD ${opts.headSha} but could not be read; refusing to treat it as deleted`,
 					);
 				const indexed = await indexOneFile(deps.embed, entry.path, text, deps.batchSize);
-				prepared.push({ entry, indexed, contentHash: contentHashOf(text), wasRead: true });
+				prepared.push({
+					entry,
+					indexed,
+					contentHash: contentHashOf(text),
+					wasRead: true,
+					pinnedHash: contentHashOf(normalizeLineEndings(text)),
+				});
 			}
 
 			// Pin the bytes actually indexed against the HEAD blob itself: a
@@ -1845,7 +1893,10 @@ export async function applyGeneration(
 			for (const item of prepared) {
 				if (!item.wasRead) continue;
 				const headText = headPin.text(item.entry.path);
-				if (headText === null || contentHashOf(headText) !== item.contentHash)
+				if (
+					headText === null ||
+					contentHashOf(normalizeLineEndings(headText)) !== item.pinnedHash
+				)
 					throw new GenerationError(
 						`file ${item.entry.path} changed during apply (content read for indexing no longer matches the worktree); refusing to stamp it under headSha ${opts.headSha}`,
 					);

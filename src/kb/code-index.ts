@@ -101,6 +101,14 @@ const DEFAULT_BUDGETS: BuildBudgets = {
 	maxFileBytes: 1_000_000,
 };
 
+/** Default per-file byte cap, shared with the incremental generation updater so both paths refuse the same oversize files. */
+export const DEFAULT_MAX_FILE_BYTES = DEFAULT_BUDGETS.maxFileBytes;
+
+/** CRLF/CR -> LF: worktree bytes (eol=crlf/autocrlf checkout) vs raw blob text differ only by line endings on a clean tree. */
+export function normalizeLineEndings(text: string): string {
+	return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+}
+
 /** A budget was exceeded: `reason` names which one, `detail` names the file/count. */
 export class OverBudgetError extends Error {
 	readonly reason: BudgetReason;
@@ -470,6 +478,13 @@ export function readContainedRepoFile(
 		if (LOCKFILES.has(targetName)) return null;
 		const targetDot = targetName.lastIndexOf(".");
 		if (targetDot >= 0 && BINARY_EXTS.has(targetName.slice(targetDot).toLowerCase())) return null;
+		// The link name itself must also pass: a symlink called
+		// package-lock.json/foo.png pointing at a text file must not be
+		// indexed under that excluded-looking name.
+		const linkName = basename(relPath);
+		if (LOCKFILES.has(linkName)) return null;
+		const linkDot = linkName.lastIndexOf(".");
+		if (linkDot >= 0 && BINARY_EXTS.has(linkName.slice(linkDot).toLowerCase())) return null;
 		const chunks: Buffer[] = [];
 		const buf = Buffer.alloc(64 * 1024);
 		let total = 0;
@@ -562,6 +577,12 @@ export function walkRepoSource(
 					if (LOCKFILES.has(targetName)) continue;
 					const dot = targetName.lastIndexOf(".");
 					if (dot >= 0 && BINARY_EXTS.has(targetName.slice(dot).toLowerCase())) continue;
+					// Exclusions follow the link name too: package-lock.json/
+					// foo.png symlinks to a text file are never indexed.
+					if (LOCKFILES.has(entry.name)) continue;
+					const linkDot = entry.name.lastIndexOf(".");
+					if (linkDot >= 0 && BINARY_EXTS.has(entry.name.slice(linkDot).toLowerCase()))
+						continue;
 					if (st.size > maxFileBytes) continue;
 					const parentRel = relative(rootReal, realDir)
 						.split(sep)
@@ -1213,6 +1234,18 @@ export async function buildUnifiedIndex(
 				} else {
 					const containedText = readContainedRepoFile(repoRoot, file.path, budgets.maxFileBytes);
 					if (containedText === null) {
+						// Oversize at read time (grew since the walk) refuses like
+						// the budget check, never a silent skip.
+						const probe = readContainedRepoFile(
+							repoRoot,
+							file.path,
+							Number.POSITIVE_INFINITY,
+						);
+						if (probe !== null && Buffer.byteLength(probe) > budgets.maxFileBytes)
+							throw new OverBudgetError(
+								"file-too-large",
+								`${file.path} is ${Buffer.byteLength(probe)} bytes (maxFileBytes=${budgets.maxFileBytes})`,
+							);
 						if (deps.pinnedHeadText !== undefined)
 							throw new Error(
 								`file ${file.path} was walked for a HEAD-pinned build but could not be read; refusing to skip it under the build head`,
@@ -1328,7 +1361,10 @@ export async function buildUnifiedIndex(
 					if (remoteByPath.has(path)) continue;
 					if (deps.pinnedHeadText !== undefined) {
 						const expected = deps.pinnedHeadText(path);
-						if (expected === null || expected !== text)
+						if (
+							expected === null ||
+							normalizeLineEndings(expected) !== normalizeLineEndings(text)
+						)
 							throw new Error(
 								`file ${path} content read for indexing does not match its HEAD blob; refusing to stamp it under the build head`,
 							);

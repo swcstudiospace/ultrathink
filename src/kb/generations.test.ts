@@ -19,7 +19,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Run } from "../ship/types.ts";
 import { runKbCli } from "./cli.ts";
-import { migrateIndexDb, readContainedRepoFile } from "./code-index.ts";
+import {
+	migrateIndexDb,
+	normalizeLineEndings,
+	OverBudgetError,
+	readContainedRepoFile,
+	walkRepoSource,
+} from "./code-index.ts";
 import type { EmbedClient } from "./embed.ts";
 import {
 	applyGeneration,
@@ -843,6 +849,39 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		expect(readContainedRepoFile(root, "src/kb.ts")).toBeNull();
 		expect(readContainedRepoFile(root, "node_modules/pkg/secret.ts")).toBeNull();
 		expect(readContainedRepoFile(root, "src/app.ts")).toContain("alpha");
+	});
+
+	test("F-18: symlink named package-lock.json/foo.png to a text file is excluded by link name", () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		symlinkSync(join(root, "src/app.ts"), join(root, "src/package-lock.json"));
+		symlinkSync(join(root, "src/app.ts"), join(root, "src/foo.png"));
+		expect(readContainedRepoFile(root, "src/package-lock.json")).toBeNull();
+		expect(readContainedRepoFile(root, "src/foo.png")).toBeNull();
+		const walked = walkRepoSource(root).map((f) => f.path);
+		expect(walked).not.toContain("src/package-lock.json");
+		expect(walked).not.toContain("src/foo.png");
+	});
+
+	test("F-17: EOL normalization maps CRLF/CR worktree text to the LF blob form", () => {
+		expect(normalizeLineEndings("a\r\nb\rc\n")).toBe("a\nb\nc\n");
+	});
+
+	test("F-16: oversize changed file refuses incremental apply like a full build", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/big.ts": "x".repeat(1_000_001) });
+		const head = commitAll(root, "add oversize");
+		const error = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		).then(
+			() => undefined,
+			(e: unknown) => e,
+		);
+		expect(error).toBeInstanceOf(OverBudgetError);
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(0);
 	});
 
 	test("F-17: lock stolen mid-apply fails closed before recording a generation", async () => {
