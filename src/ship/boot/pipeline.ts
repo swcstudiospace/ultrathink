@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import { buildKbPack, type KbPackDeps, type KbPackResult } from "../../review/kb-context.ts";
 import { buildCiUpliftPrefix } from "../ci-uplift.ts";
 import {
+	MAX_SNAPSHOT_BYTES,
 	readContainedSnapshotFile,
 	resolveBootConfig,
 	resolveSnapshotPath,
@@ -405,7 +406,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			const text = input.readSnapshot
 				? input.readSnapshot(path)
 				: readContainedSnapshotFile(path, input.snapshotBaseDir);
-			if (Buffer.byteLength(text) > 65_536) throw new Error("snapshot exceeds size limit");
+			if (Buffer.byteLength(text) > MAX_SNAPSHOT_BYTES) throw new Error("snapshot exceeds size limit");
 			const snapshot = JSON.parse(text) as SnapshotShape;
 			if (typeof snapshot !== "object" || snapshot === null || Array.isArray(snapshot))
 				throw new Error("snapshot must be a JSON object");
@@ -438,18 +439,19 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			const rawPrior = snapshot.priorReviewOutcomes ?? [];
 			if (!Array.isArray(rawPrior) || rawPrior.length > 50)
 				throw new Error("snapshot priorReviewOutcomes must be an array of at most 50 objects");
-			const prior = rawPrior.map((x) => {
+			// Prior outcomes are schema-validated but never serialised into the
+			// prompt: a snapshot is self-asserted (no signature), so its
+			// numeric scores must not anchor the reviewer.
+			for (const x of rawPrior) {
 				if (typeof x !== "object" || x === null || Array.isArray(x)) throw new Error("snapshot priorReviewOutcomes entries must be objects");
 				const o = x as Record<string, unknown>;
 				for (const k of Object.keys(o)) if (!["pr", "score", "note"].includes(k)) throw new Error("snapshot priorReviewOutcomes has unknown keys");
 				if (o.pr !== undefined && (typeof o.pr !== "number" || !Number.isInteger(o.pr) || o.pr < 1)) throw new Error("snapshot priorReviewOutcomes pr must be a positive integer");
 				if (o.score !== undefined && (typeof o.score !== "number" || !Number.isFinite(o.score) || o.score < 0 || o.score > 5)) throw new Error("snapshot priorReviewOutcomes score must be within 0..5");
 				if (o.note !== undefined && (typeof o.note !== "string" || o.note.length > 200)) throw new Error("snapshot priorReviewOutcomes note must be a string of at most 200 chars");
-				// Note text is omitted from the prompt (F-27); only validated numeric pr/score are kept.
-				return { ...(o.pr !== undefined ? { pr: o.pr } : {}), ...(o.score !== undefined ? { score: o.score } : {}) };
-			});
-			// F-27: snapshot string content is omitted entirely — only counts, hashes, and validated numeric prior outcomes reach the prompt, so no embedded instruction text can be followed.
-			const extract = `<boot_substrate_snapshot repo="${escapeXmlAttr(input.repo)}" generatedAt="${escapeXmlAttr(String(snapshot.generatedAt))}" ageSeconds="${ageSeconds}" decisionsCount="${decisions.length}" conventionsCount="${conventions.length}" decisionsSha256="${hashJson(decisions)}" conventionsSha256="${hashJson(conventions)}" priorReviewOutcomes="${escapeXmlAttr(JSON.stringify(prior))}">\nSnapshot string content is omitted from this prompt by design (untrusted data); only the counts, hashes, and validated numeric prior outcomes above are shown.\n</boot_substrate_snapshot>`;
+			}
+			// F-27: snapshot string content and prior outcomes are omitted entirely — only counts and hashes reach the prompt, so no embedded instruction text or forged scores can be followed.
+			const extract = `<boot_substrate_snapshot repo="${escapeXmlAttr(input.repo)}" generatedAt="${escapeXmlAttr(String(snapshot.generatedAt))}" ageSeconds="${ageSeconds}" decisionsCount="${decisions.length}" conventionsCount="${conventions.length}" decisionsSha256="${hashJson(decisions)}" conventionsSha256="${hashJson(conventions)}">\nSnapshot string content and priorReviewOutcomes are omitted from this prompt by design (untrusted, unsigned data); only the counts and hashes above are shown.\n</boot_substrate_snapshot>`;
 			pushSection("substrate", extract);
 			substrate = { mode: "snapshot", snapshotAgeSeconds: ageSeconds };
 			stages.push({

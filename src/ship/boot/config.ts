@@ -45,6 +45,9 @@ const DEFAULT_SNAPSHOT_BASE_DIR = join(
 	"fixtures",
 );
 
+/** Maximum snapshot size in bytes; enforced from the opened fd's stat before any read. */
+export const MAX_SNAPSHOT_BYTES = 65_536;
+
 /** Realpath of the deepest existing ancestor plus the remaining suffix (F-23). */
 function realpathOrResolve(p: string): string {
 	let cur = resolve(p);
@@ -105,10 +108,12 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
 /**
  * Reads a snapshot file with containment re-checked on the opened file:
  * re-resolves immediately before open, opens with O_NOFOLLOW (a swapped-in
- * final symlink fails closed), and verifies the opened fd's real path is
- * still inside the base (an intermediate symlink swapped in after resolve
- * resolves outside the base and is rejected). Reading via the fd means a
- * later swap cannot redirect the bytes actually read.
+ * final symlink fails closed), verifies the opened fd's real path is still
+ * inside the base (an intermediate symlink swapped in after resolve resolves
+ * outside the base and is rejected; if the fd path cannot be verified, e.g.
+ * /proc is unavailable, fail closed), and enforces MAX_SNAPSHOT_BYTES from
+ * the fd's stat before reading any bytes. Reading via the fd means a later
+ * swap cannot redirect the bytes actually read.
  */
 export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string): string {
 	const base = realpathOrResolve(resolve(baseDir ?? DEFAULT_SNAPSHOT_BASE_DIR));
@@ -123,26 +128,37 @@ export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string
 		);
 	}
 	try {
-		if (!fstatSync(fd).isFile())
+		const stat = fstatSync(fd);
+		if (!stat.isFile())
 			throw new BootConfigError(
 				"tools.substrate.snapshotPath",
 				"must be a readable regular file inside the allowed snapshot directory",
+			);
+		if (stat.size > MAX_SNAPSHOT_BYTES)
+			throw new BootConfigError(
+				"tools.substrate.snapshotPath",
+				`exceeds the ${MAX_SNAPSHOT_BYTES}-byte snapshot size limit`,
 			);
 		let openedReal: string | null = null;
 		try {
 			openedReal = realpathSync(`/proc/self/fd/${fd}`);
 		} catch {
-			// No /proc (non-Linux): O_NOFOLLOW plus the pre-open re-resolve above
-			// still bounds the final component; nothing more is checkable here.
+			openedReal = null;
 		}
-		if (openedReal !== null) {
-			const rel = relative(base, openedReal);
-			if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
-				throw new BootConfigError(
-					"tools.substrate.snapshotPath",
-					"must resolve inside the allowed snapshot directory",
-				);
-		}
+		// Fail closed when the opened path cannot be verified: O_NOFOLLOW
+		// covers only the final component, not an intermediate symlink
+		// swapped in between resolve and open.
+		if (openedReal === null)
+			throw new BootConfigError(
+				"tools.substrate.snapshotPath",
+				"cannot verify the opened snapshot is inside the allowed snapshot directory (fail-closed)",
+			);
+		const rel = relative(base, openedReal);
+		if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
+			throw new BootConfigError(
+				"tools.substrate.snapshotPath",
+				"must resolve inside the allowed snapshot directory",
+			);
 		return readFileSync(fd, "utf8");
 	} finally {
 		closeSync(fd);

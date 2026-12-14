@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BootConfigError, parseBootConfig, resolveBootConfig } from "./config.ts";
+import { BootConfigError, MAX_SNAPSHOT_BYTES, parseBootConfig, readContainedSnapshotFile, resolveBootConfig } from "./config.ts";
 import { attachBootManifest, runBootPipeline } from "./pipeline.ts";
 import { SWARM_VARIANTS } from "./variants.ts";
 
@@ -57,6 +57,16 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 			const cfg = fixtureConfig();
 			(cfg.tools as Record<string, Record<string, unknown>>).substrate!.maxAgeSeconds = v;
 			expect(() => resolveBootConfig(cfg)).toThrow(/maxAgeSeconds/);
+		}
+	});
+	test("F-7: oversized snapshot is rejected from the fd stat before reading", () => {
+		const dir = mkdtempSync(join(tmpdir(), "boot-big-"));
+		try {
+			const big = join(dir, "big.json");
+			writeFileSync(big, "x".repeat(MAX_SNAPSHOT_BYTES + 1));
+			expect(() => readContainedSnapshotFile(big, dir)).toThrow(/size limit/);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 	test("placeholder snapshotPath aborts naming snapshotPath", () => {
@@ -258,6 +268,9 @@ describe("offline assembly proof: all three legs", () => {
 		expect(framed.prompt).not.toContain("<snapshot_data>");
 		expect(framed.prompt).toContain("decisionsCount=\"1\"");
 		expect(framed.prompt).toContain("Snapshot string content is omitted");
+		// F-6: self-asserted prior scores never reach the prompt.
+		expect(framed.prompt).not.toContain("priorReviewOutcomes=");
+		expect(framed.prompt).not.toContain('"score":5');
 		await expect(runBootPipeline({ ...base, config: fixtureConfig(), spawn: async () => { throw new Error("boom"); } })).rejects.toThrow(/spawn/);
 		for (const t of ["off", "snapshot"] as const) {
 			const cfg = fixtureConfig();
