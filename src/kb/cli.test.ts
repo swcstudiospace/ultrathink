@@ -492,6 +492,33 @@ describe("runKbCli sync --all", () => {
 		expect(await runKbCli(["sync", "--all"], deps)).toBe(2);
 		expect(errors()).toContain("manifest");
 	});
+
+	test("all-skipped manifest reports prior registry docCount, not zero", async () => {
+		const { deps, output, dir } = harness();
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "kb-state.json"),
+			JSON.stringify({
+				docCount: 7,
+				repos: [{ repo: "acme/widgets", branch: "main", headSha: SHA, docCount: 7 }],
+			}),
+		);
+		writeFileSync(join(dir, "overview.md"), "# Overview\n");
+		writeManifest(dir, [{ repo: "acme/widgets", branch: null }]);
+		expect(await runKbCli(["sync", "--all"], deps)).toBe(0);
+		expect(output()).toContain("skipped acme/widgets");
+		expect(output()).toContain("7 docs in");
+		const chunks: string[] = [];
+		expect(
+			await runKbCli(["sync", "--all", "--json"], {
+				...deps,
+				stdout: (text) => chunks.push(text),
+			}),
+		).toBe(0);
+		const parsed = JSON.parse(chunks.join("")) as { docCount: number; skipped: string[] };
+		expect(parsed.docCount).toBe(7);
+		expect(parsed.skipped).toEqual(["acme/widgets"]);
+	});
 });
 
 describe("runKbCli daemon start --manifest", () => {

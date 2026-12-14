@@ -399,7 +399,12 @@ async function runSyncAll(deps: KbCliDeps, args: ParsedArgs, dir: string) {
 	const stderr = deps.stderr ?? deps.stdout;
 	let result: SyncAllKbResult;
 	if (repos.length === 0) {
-		result = { dir, synced: [], failed: [], docCount: 0 };
+		result = {
+			dir,
+			synced: [],
+			failed: [],
+			docCount: readRegistryState(dir)?.docCount ?? 0,
+		};
 	} else {
 		try {
 			result = await syncAllKb({
