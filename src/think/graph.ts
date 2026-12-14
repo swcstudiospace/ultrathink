@@ -315,9 +315,18 @@ export function parseNodeFill(xml: string): NodeFill {
 /** Reads a selector completion with its reason: the 1-based <selected> index as 0-based plus the <reason> text, or undefined when the index is absent, non-numeric, or out of range. */
 export function parseSelectionReply(
 	xml: string,
-	branchCount: number,
+	branchCountOrPresentedIndices: number | readonly number[],
 ): { selected: number; reason: string } | undefined {
-	const selected = parseBranchSelection(xml, branchCount);
+	// F-23: presented indices are allocated branch indexes (gaps allowed); the
+	// reply names one of those index attributes, mapped back to its position.
+	if (Array.isArray(branchCountOrPresentedIndices)) {
+		const raw = extractTag(xml, "selected").trim();
+		if (!/^\d+$/.test(raw)) return undefined;
+		const at = branchCountOrPresentedIndices.indexOf(Number(raw));
+		if (at === -1) return undefined;
+		return { selected: at, reason: extractTag(xml, "reason").trim() };
+	}
+	const selected = parseBranchSelection(xml, branchCountOrPresentedIndices);
 	if (selected === undefined) return undefined;
 	return { selected, reason: extractTag(xml, "reason").trim() };
 }

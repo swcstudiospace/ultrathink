@@ -307,7 +307,8 @@ function computeShapeFlags(graph: ThoughtGraph, prescribed?: number, actualBranc
 				!evidence ||
 				evidence.branches.length !== evidence.allocatedBranches ||
 				evidence.selectedBranch === null ||
-				evidence.selectedBranch === undefined
+				evidence.selectedBranch === undefined ||
+				evidence.selectedBranch?.selectorMode === "selector-fallback"
 			) {
 				flags.push({
 					code: "tot_evidence_missing",
@@ -316,7 +317,9 @@ function computeShapeFlags(graph: ThoughtGraph, prescribed?: number, actualBranc
 						? "totEvidence absent"
 						: evidence.selectedBranch == null
 							? "selectedBranch null"
-							: "branches short of allocatedBranches",
+							: evidence.selectedBranch?.selectorMode === "selector-fallback"
+								? "selector-fallback: no selector approved a branch"
+								: "branches short of allocatedBranches",
 				});
 			}
 		}
@@ -388,9 +391,18 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 		// made (F-24): counting one per wave node would inflate legacy
 		// records past the §6 sequence this helper documents.
 		// F-24: selector-fallback attempted selection at least once: count 1 (measured may exceed with retries); single-survivor-skip: zero.
-		if (level.some((node) => node.totEvidence?.selectedBranch?.selectorMode === "wave-bundled"))
+		if (
+			level.every((node) => node.selectionAttempts === undefined) &&
+			level.some((node) => node.totEvidence?.selectedBranch?.selectorMode === "wave-bundled")
+		)
 			selectCalls += 1;
 		for (const node of level) {
+			// F-27: measured attempts (retries included) when the record carries
+			// them, instead of re-deriving one selection from the verdict mode.
+			if (typeof node.selectionAttempts === "number") {
+				selectCalls += node.selectionAttempts;
+				continue;
+			}
 			const mode = node.totEvidence?.selectedBranch?.selectorMode;
 			if (mode === "per-node" || mode === "selector-fallback") selectCalls += 1;
 			else if (mode === undefined) {

@@ -129,7 +129,7 @@ Return ONLY XML. No markdown fences, no commentary.
 
 <selection><selected>k</selected><reason>one or two sentences naming the decisive criterion</reason></selection>
 
-where k is the 1-based candidate index.`;
+where k is the index attribute shown on a <candidate> element (reply with that exact index, even when the shown indexes skip numbers after failed branches).`;
 }
 
 export const TOT_SELECTOR_SYSTEM_PROMPT = buildTotSelectorSystemPrompt();

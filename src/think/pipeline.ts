@@ -313,8 +313,8 @@ function selectorUserPayload(
 		"",
 		"<candidates>",
 		...branches.map(
-			(branch, index) =>
-				`<candidate index="${index + 1}" lens="${escapeXml(branch.lens)}"><rationale>${escapeXml(branch.fill.thinking)}</rationale><conclusion>${escapeXml(branch.fill.conclusion)}</conclusion></candidate>`,
+			(branch) =>
+				`<candidate index="${branch.branchIndex + 1}" lens="${escapeXml(branch.lens)}"><rationale>${escapeXml(branch.fill.thinking)}</rationale><conclusion>${escapeXml(branch.fill.conclusion)}</conclusion></candidate>`,
 		),
 		"</candidates>",
 	].join("\n");
@@ -401,6 +401,7 @@ async function attemptBranch(
 	noteBranch?: () => void,
 ): Promise<BranchFill> {
 	noteBranch?.();
+	node.branchAttempts = (node.branchAttempts ?? 0) + 1;
 	const raw = await rawCompletion(
 		opts,
 		TOT_BRANCH_SYSTEM_PROMPT,
@@ -419,12 +420,16 @@ async function attemptSelection(
 	node: ThoughtNode,
 	branches: BranchFill[],
 ): Promise<{ selected: number; reason: string }> {
+	node.selectionAttempts = (node.selectionAttempts ?? 0) + 1;
 	const raw = await rawCompletion(
 		opts,
 		TOT_SELECTOR_SYSTEM_PROMPT,
 		selectorUserPayload(opts.uplift, graph, node, branches),
 	);
-	const verdict = parseSelectionReply(raw, branches.length);
+	const verdict = parseSelectionReply(
+		raw,
+		branches.map((branch) => branch.branchIndex + 1),
+	);
 	if (verdict === undefined) throw new FillRejectedError();
 	opts.throttle?.noteSuccess();
 	return verdict;
@@ -668,47 +673,16 @@ function noteBranchCall(ctx: FillContext): void {
 	ctx.branchCalls++;
 }
 
-const SELECTOR_FALLBACK_PRIORITY = [
-	"evidence",
-	"robust",
-	"complete",
-	"direct",
-	"contrarian",
-	"evidence-2",
-	"robust-2",
-	"complete-2",
-];
-
-/** Selector reply stayed unusable after retries (per-node/repair path only): deliver the
- * highest-priority surviving lens instead of discarding successful branch work. The wave
- * path keeps its per-node degradation on missing verdicts (SHAPE §5.2). */
+/** Selector reply stayed unusable after retries: no selector ever approved a
+ * branch, so none is delivered as the node's conclusion (F-26). The surviving
+ * branches must not silently become evidence: the node degrades empty, like
+ * any other failed fill, instead of delivering the highest-priority lens. */
 function applySelectorFallback(
 	ctx: FillContext,
 	node: ThoughtNode,
 	error: SelectorFailedError,
 ): void {
-	const branches = error.branches;
-	let pick = 0;
-	let best = Number.POSITIVE_INFINITY;
-	for (const [i, branch] of branches.entries()) {
-		const rank = SELECTOR_FALLBACK_PRIORITY.indexOf(branch.lens);
-		const score = rank === -1 ? SELECTOR_FALLBACK_PRIORITY.length + branch.branchIndex : rank;
-		if (score < best) {
-			best = score;
-			pick = i;
-		}
-	}
-	applyFill(
-		ctx,
-		node,
-		treeFillFrom(
-			branches,
-			pick,
-			"selector-fallback",
-			"selector reply unusable after retries; highest-priority surviving lens delivered (selector fallback)",
-			error.failedBranches,
-		),
-	);
+	degradeNode(ctx, node, error);
 }
 
 function nodeEventBase(graph: ThoughtGraph, node: ThoughtNode) {

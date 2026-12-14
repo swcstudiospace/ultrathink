@@ -299,95 +299,20 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	return view;
 }
 
-// F-24: no wave-bundled selector exists in production, so a stored wave-bundled
-// verdict (legacy/forged) must not render as legitimate; it remaps to
-// selector-fallback below and marks the view truncated.
-const SELECTOR_MODES = new Set(["per-node", "single-survivor-skip", "selector-fallback"]);
-const REASON_MAX = 200;
-
 /** Bounds a node's totEvidence for the view: every field capped/coerced, nothing spread from the stored record. */
 function viewTotEvidence(source: ThoughtNode, ctx: Ctx, evidenceFlagged = false, shapeOk = false): TotEvidence | undefined {
 	const recorded = source.totEvidence;
 	if (!recorded || typeof recorded !== "object") return undefined;
-	if (!shapeOk) { ctx.truncated = true; return undefined; }
-	// F-25 provenance gate: stored evidence is trusted only when it cross-checks against the node's own fill fields and carries no shape flag; any mismatch omits it entirely (never renders forged branch text).
-	if (evidenceFlagged || source.degraded) { ctx.truncated = true; return undefined; }
-	if (source.allocatedBranches !== undefined && source.allocatedBranches !== recorded.allocatedBranches) { ctx.truncated = true; return undefined; }
-	const gateBranches = Array.isArray(recorded.branches) ? recorded.branches : [];
-	if (!Number.isInteger(recorded.allocatedBranches) || recorded.allocatedBranches < 1 || recorded.allocatedBranches > 8 || gateBranches.length !== recorded.allocatedBranches || !Array.isArray(source.branches)) { ctx.truncated = true; return undefined; }
-	const nodeBranches = source.branches;
-	let survivedSeen = 0;
-	for (const [bi, br] of gateBranches.entries()) {
-		if (!br || typeof br !== "object") { ctx.truncated = true; return undefined; }
-		const rec = br as Record<string, unknown>;
-		if (rec.index !== bi + 1 || rec.lens !== TOT_LENSES[bi]?.name) { ctx.truncated = true; return undefined; }
-		if (rec.survived === true) {
-			const nb = nodeBranches[survivedSeen++];
-			if (!nb || typeof nb !== "object" || block(str(nb.conclusion)) !== block(str(rec.conclusion)) || splitRationaleSteps(str(nb.thinking)).length !== rec.steps) { ctx.truncated = true; return undefined; }
-		} else if (rec.survived !== false || rec.conclusion !== "" || rec.steps !== 0) { ctx.truncated = true; return undefined; }
-	}
-	if (survivedSeen !== nodeBranches.length) { ctx.truncated = true; return undefined; }
-	const rawBranches = Array.isArray(recorded.branches) ? recorded.branches : [];
-	const intIn = (v: unknown, fallback: number): number =>
-		typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : fallback;
-	// F-39: bound against the allocation, not just the display cap — a record with
-	// allocatedBranches=8 and 100 branches shows 8, and selectedBranch.index is
-	// clamped into the displayed branches so it can never point at nothing.
-	const rawAllocated = intIn(recorded.allocatedBranches, 0);
-	const allocated = Math.min(8, Math.max(0, rawAllocated));
-	if (rawAllocated !== allocated) ctx.truncated = true;
-	// F-18: a record that allocated no branches carries no evidence shape to
-	// invent — omit it instead of falling back to the display cap.
-	if (allocated <= 0) {
-		ctx.truncated = true;
-		return undefined;
-	}
-	const limit = allocated;
-	if (rawBranches.length > limit) ctx.truncated = true;
-	const textOrEmpty = (v: unknown): string => (typeof v === "string" ? v : "");
-	// F-26: only object branch records are evidence; a non-object entry must not
-	// render as a fabricated empty-lens/empty-conclusion branch. Drop it (and
-	// mark truncated) instead of inventing its shape.
-	const valid = rawBranches
-		.slice(0, limit)
-		.filter((branch: unknown): branch is Record<string, unknown> => !!branch && typeof branch === "object");
-	if (valid.length !== Math.min(limit, rawBranches.length)) ctx.truncated = true;
-	void 0;
-	const branches = valid.map((rec, i) => ({
-		index: i + 1,
-		lens: bound(flat(textOrEmpty(rec.lens)), TITLE_MAX, ctx),
-		steps: Math.min(8, Math.max(0, intIn(rec.steps, 0))),
-		conclusion: bound(block(textOrEmpty(rec.conclusion)), CONCLUSION_MAX, ctx),
-		survived: rec.survived === true,
-	}));
-	// F-26: an allocated record with no usable branches carries no evidence
-	// object (present-but-empty would read as present evidence downstream).
-	if (branches.length === 0) {
-		ctx.truncated = true;
-		return undefined;
-	}
-	const recordedSel = recorded.selectedBranch && typeof recorded.selectedBranch === "object" ? recorded.selectedBranch : undefined;
-	let selectedBranch: TotEvidence["selectedBranch"] = null;
-	if (recordedSel && branches.length > 0) {
-		const rawIndex = intIn(recordedSel.index, 1);
-		const index = rawIndex;
-		if (index !== rawIndex) ctx.truncated = true;
-		const modeOk = SELECTOR_MODES.has(recordedSel.selectorMode);
-		const selBranch = branches[rawIndex - 1];
-		const selSurvivorPos = selBranch?.survived ? branches.slice(0, rawIndex - 1).filter((b) => b.survived).length : -1;
-		const selOk = modeOk && selBranch !== undefined && selBranch.survived && recordedSel.lens === selBranch.lens && bound(block(str(source.conclusion)), CONCLUSION_MAX, ctx) === selBranch.conclusion && (typeof source.selectedBranch !== "number" || source.selectedBranch === selSurvivorPos);
-		if (!selOk) ctx.truncated = true;
-		if (!modeOk) ctx.truncated = true;
-		if (selOk) selectedBranch = {
-			index,
-			lens: bound(flat(textOrEmpty(recordedSel.lens)), TITLE_MAX, ctx),
-			reason: bound(flat(textOrEmpty(recordedSel.selectorMode === "single-survivor-skip" ? "single surviving branch; selector skipped" : recordedSel.selectorMode === "selector-fallback" ? "selector reply unusable after retries; highest-priority surviving lens delivered (selector fallback)" : textOrEmpty(recordedSel.reason))), REASON_MAX, ctx),
-			selectorMode: recordedSel.selectorMode,
-		};
-	} else if (recordedSel) {
-		ctx.truncated = true;
-	}
-	return { allocatedBranches: allocated, branches, selectedBranch };
+	// F-24/F-25: every field that could cross-check totEvidence (node fields and
+	// the stamped shape block alike) lives in the same persisted record a
+	// forger controls, so no congruence among them authenticates the evidence —
+	// and a node omitting allocatedBranches/selectedBranch would bypass even
+	// those checks. Persisted totEvidence is therefore never rendered as
+	// recorded evidence in the view; omit it (and say the view was cut).
+	void evidenceFlagged;
+	void shapeOk;
+	ctx.truncated = true;
+	return undefined;
 }
 
 /** A Mermaid label body: whitelisted characters only, so no quote, bracket, tag or directive can survive. */

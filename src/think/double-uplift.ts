@@ -77,7 +77,12 @@ export function promptAccounting(
 		const branches = nodeCountOrNodes.reduce(
 			(sum, n) =>
 				sum +
-				(n.allocatedBranches ?? n.totEvidence?.allocatedBranches ?? defaultBranchesForKind(n.kind)),
+				// F-27: measured attempts (retries/repair included) when recorded,
+				// not the nominal allocation.
+				(n.branchAttempts ??
+					n.allocatedBranches ??
+					n.totEvidence?.allocatedBranches ??
+					defaultBranchesForKind(n.kind)),
 			0,
 		);
 		// F-23/F-32: count every node carrying a selector verdict once, wave-bundled
@@ -88,6 +93,13 @@ export function promptAccounting(
 		// non-degraded node, the pre-fill derivation, instead of the bare-count formula.
 		let selections = 0;
 		for (const n of nodeCountOrNodes) {
+			// F-27: measured selection attempts (incl. degraded/selector-fallback
+			// retries) govern when recorded; never re-derive zero/one from the
+			// verdict mode, and never drop a degraded node's measured spend.
+			if (typeof n.selectionAttempts === "number") {
+				selections += n.selectionAttempts;
+				continue;
+			}
 			if (n.degraded) continue;
 			const mode = n.totEvidence?.selectedBranch?.selectorMode;
 			if (mode === "per-node" || mode === "wave-bundled" || mode === "selector-fallback") selections++;

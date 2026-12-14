@@ -98,6 +98,10 @@ export interface ThoughtNode {
 	totEvidence?: TotEvidence;
 	/** Set when every fill attempt failed: thinking and conclusion stay empty and the spec XML marks the node. */
 	degraded?: boolean;
+	/** Measured branch provider calls for this node, retries/repair included (F-27); absent on legacy/hand-built nodes. */
+	branchAttempts?: number;
+	/** Measured selector provider calls for this node, retries included (F-27); absent on legacy/hand-built nodes. */
+	selectionAttempts?: number;
 	/** Where the decision that shaped this node came from (`jev` / `default` / `local-rubric`), set by `attachProvenance`. Absent on nodes written before U2. */
 	decisionProvenance?: DecisionProvenance;
 }

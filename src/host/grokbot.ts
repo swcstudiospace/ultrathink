@@ -116,6 +116,8 @@ export interface PendingRequest {
 	nodeTitle?: string;
 	/** Structured candidate count for tot-select requests, stamped at journal time (F-27). */
 	candidateCount?: number;
+	/** Presented candidate index attributes (allocated branch indexes, gaps allowed), stamped at journal time (F-23). */
+	candidateIndices?: number[];
 	system: string;
 	user: string;
 	createdAt: number;
@@ -200,7 +202,10 @@ function describeRequest(system: string, user: string, now = Date.now()): Pendin
 			request.nodeTitle = match[3];
 		}
 	}
-	if (stage === "tot-select") request.candidateCount = presentedCandidateCount(user);
+	if (stage === "tot-select") {
+		request.candidateIndices = presentedCandidateIndices(user);
+		request.candidateCount = request.candidateIndices.length;
+	}
 	return request;
 }
 
@@ -513,28 +518,45 @@ export function validateClarify(raw: string, maxQuestions = 4): Validation {
  * index a regex count is attacker-influenceable, so record zero presented
  * candidates and fail closed. Text outside the section never counts.
  */
-function presentedCandidateCount(user: string): number {
+function presentedCandidateIndices(user: string): number[] {
 	const open = user.indexOf("<candidates>");
 	const close = user.lastIndexOf("</candidates>");
-	if (open === -1 || close === -1 || close < open) return 0;
+	if (open === -1 || close === -1 || close < open) return [];
 	const section = user.slice(open + "<candidates>".length, close);
 	const indices = [...section.matchAll(/<candidate index="(\d+)"/g)].map((m) => Number(m[1]));
-	if (indices.length > 0)
-		// F-23: gaps are legitimate (survivors by allocated branch index after failures); bound by presented count, not contiguity from 1. Duplicates/zero fail closed.
-		return indices.every((k) => k >= 1) && new Set(indices).size === indices.length ? indices.length : 0;
-	return 0;
+	// F-23: gaps are legitimate (survivors by allocated branch index after
+	// failures), so the presented index attributes themselves are the allowed
+	// set — selection is a membership test, not a count bound. Duplicates/zero
+	// fail closed (empty set presented).
+	if (indices.length > 0 && indices.every((k) => k >= 1) && new Set(indices).size === indices.length)
+		return indices;
+	return [];
 }
+
+function presentedCandidateCount(user: string): number {
+	return presentedCandidateIndices(user).length;
+}
+void presentedCandidateCount;
 
 export function validateBranchSelection(
 	raw: string,
-	request?: Pick<PendingRequest, "user" | "candidateCount">,
+	request?: Pick<PendingRequest, "user" | "candidateCount" | "candidateIndices">,
 ): Validation {
-	// F-27: prefer the structured count stamped at journal time; never bound
-	// by a regex over the whole (untrusted-conclusion-bearing) payload.
-	const presented =
+	// F-23: membership in the presented index attributes governs, not a count
+	// bound — with gapped indexes (2,5,7) replying 7 is correct and 3 is not
+	// presented. Prefer indices stamped at journal time; a legacy
+	// candidateCount alone (no recoverable indexes) means contiguous 1..count.
+	const presentedIndices: readonly number[] =
 		request === undefined
-			? 0
-			: (request.candidateCount ?? presentedCandidateCount(request.user ?? ""));
+			? []
+			: request.candidateIndices !== undefined && request.candidateIndices.length > 0
+				? request.candidateIndices
+				: presentedCandidateIndices(request.user ?? "").length > 0
+					? presentedCandidateIndices(request.user ?? "")
+					: request.candidateCount !== undefined
+						? Array.from({ length: request.candidateCount }, (_, i) => i + 1)
+						: [];
+	const presented = presentedIndices.length;
 	// F-28: a payload spanning several nodes (wave-style) cannot bound a
 	// per-node selection — the presented count would be the sum across nodes.
 	// Fail closed; production selector payloads carry exactly one current_node.
@@ -552,16 +574,20 @@ export function validateBranchSelection(
 			ok: false,
 			errors: ["selector payload presents no candidates to select from"],
 		};
-	const bound = request !== undefined ? Math.min(presented, MAX_BRANCHES) : MAX_BRANCHES;
-	const selected = parseBranchSelection(raw, bound);
-	return selected === undefined
+	const allowed: readonly number[] =
+		request !== undefined
+			? presentedIndices.filter((k) => k >= 1 && k <= MAX_BRANCHES)
+			: Array.from({ length: MAX_BRANCHES }, (_, i) => i + 1);
+	const rawSelected = raw.match(/<selected>\s*(\d+)\s*<\/selected>/)?.[1];
+	const chosen = rawSelected !== undefined && /^\d+$/.test(rawSelected.trim()) ? Number(rawSelected.trim()) : undefined;
+	return chosen === undefined || !allowed.includes(chosen)
 		? {
 				ok: false,
 				errors: [
-					`answer must be <selection><selected>k</selected><reason>…</reason></selection> with k between 1 and ${bound}`,
+					`answer must be <selection><selected>k</selected><reason>…</reason></selection> with k one of ${allowed.join(", ") || "(none presented)"}`,
 				],
 			}
-		: { ok: true, errors: [], info: { selected: selected + 1 } };
+		: { ok: true, errors: [], info: { selected: chosen } };
 }
 
 function validateDistill(raw: string): Validation {
