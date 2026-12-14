@@ -518,7 +518,13 @@ function writeJsonAtomic(path: string, value: unknown): void {
 		fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0);
 	let fd = openSync(tmp, flags, 0o600);
 	try {
-		writeSync(fd, data);
+		const buf = Buffer.from(data, "utf8");
+		let offset = 0;
+		while (offset < buf.length) {
+			const written = writeSync(fd, buf, offset, buf.length - offset);
+			if (written <= 0) throw new GenerationError(`short write to ${tmp}`);
+			offset += written;
+		}
 		fsyncSync(fd);
 		closeSync(fd);
 		fd = -1;
@@ -1565,7 +1571,7 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 	}
 }
 
-interface HeldLock {
+export interface HeldLock {
 	events: LockEvent[];
 	/** Revalidates lock dir inode + pid-file token; throws GenerationLockError when stolen. */
 	assertHeld: () => void;
@@ -1581,7 +1587,7 @@ interface HeldLock {
  * means a concurrent same-process call) is reclaimed, and the reclaim is
  * recorded; any live or unreadable holder refuses.
  */
-function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
+export function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 	mkdirSync(resolve(dir), { recursive: true });
 	const lockPath = join(resolve(dir), "generations.lock");
 	const events: LockEvent[] = [];
@@ -2118,6 +2124,8 @@ export async function applyGeneration(
 			currentSha256 !== "" &&
 			currentSha256 === current.sha256 &&
 			currentManifest !== null &&
+			currentManifest.generation === pointer.currentGeneration &&
+			currentManifest.headSha === current.headSha &&
 			currentManifest.dbSha256 === current.sha256;
 		const currentIntegrityDetail = `current generation ${pointer.currentGeneration} bundle sha256 ${currentSha256 || "<unreadable>"} != pointer/manifest record (pointer ${current.sha256}, manifest ${currentManifest?.dbSha256 ?? "<missing>"})`;
 		// No early throw: the escalated full-build path below may still
@@ -2138,6 +2146,10 @@ export async function applyGeneration(
 		// Only the resulting main file is ever renamed into place (see below).
 		let scratchFailed = false;
 		try {
+			if (!isSafeRegularFile(currentBundlePath))
+				throw new GenerationError(
+					`refusing to open non-regular or oversize current bundle ${currentBundlePath}`,
+				);
 			const srcDb = new Database(currentBundlePath, { readonly: true });
 			try {
 				if (/[\0-\x1f\x7f]/.test(scratchPath))

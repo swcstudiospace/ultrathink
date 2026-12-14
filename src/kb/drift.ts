@@ -48,6 +48,7 @@ import {
 import { join, resolve } from "node:path";
 import type { EmbedClient } from "./embed.ts";
 import {
+	acquireLock,
 	applyGeneration,
 	generationBundlePath,
 	GenerationError,
@@ -83,7 +84,13 @@ function writeJsonAtomic(path: string, value: unknown): void {
 		fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0);
 	let fd = openSync(tmp, flags, 0o600);
 	try {
-		writeSync(fd, data);
+		const buf = Buffer.from(data, "utf8");
+		let offset = 0;
+		while (offset < buf.length) {
+			const written = writeSync(fd, buf, offset, buf.length - offset);
+			if (written <= 0) throw new GenerationError(`short write to ${tmp}`);
+			offset += written;
+		}
 		closeSync(fd);
 		fd = -1;
 	} catch (error) {
@@ -489,7 +496,11 @@ export async function checkGenerationDrift(
 		const filed = readFiledProbeResults(dir);
 		const previous = filed[String(manifest.parentGeneration)];
 		if (previous !== undefined) {
-			const changedPaths = new Set(manifest.changedSet.map((change) => change.path));
+			const changedPaths = new Set(
+				manifest.changedSet.flatMap((change) =>
+					change.oldPath !== undefined ? [change.path, change.oldPath] : [change.path],
+				),
+			);
 			for (const comparison of comparisons) {
 				const probe = probes.find((p) => p.id === comparison.id);
 				const before = previous[comparison.id];
@@ -688,6 +699,20 @@ export function quarantineGeneration(
 	generation: number,
 	reason: string,
 	now: Date = new Date(),
+): QuarantineRecord {
+	const lock = acquireLock(dir, process.pid, () => now);
+	try {
+		return quarantineGenerationLocked(dir, generation, reason, now);
+	} finally {
+		lock.release();
+	}
+}
+
+function quarantineGenerationLocked(
+	dir: string,
+	generation: number,
+	reason: string,
+	now: Date,
 ): QuarantineRecord {
 	const pointer = readGenerationPointer(dir);
 	if (pointer === null)

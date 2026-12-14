@@ -287,6 +287,12 @@ function perFileRecords(db: Database): Map<string, string[]> {
 		else list.push(record);
 	}
 	for (const list of byPath.values()) list.sort();
+	try {
+		for (const row of db.query<{ path: string }, []>("SELECT path FROM kb_files").all())
+			if (!byPath.has(row.path)) byPath.set(row.path, []);
+	} catch {
+		// Missing kb_files is a structural failure elsewhere.
+	}
 	return byPath;
 }
 

@@ -974,10 +974,9 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 				// No /proc anchoring (non-Linux): fall back to the checked path.
 			}
 			try {
-				fd =
-					parentFd !== undefined && existsSync(`/proc/self/fd/${parentFd}`)
-						? openSync(join(`/proc/self/fd/${parentFd}`, basename(outPath)), flags)
-						: openSync(outPath, flags);
+				if (parentFd === undefined || !existsSync(`/proc/self/fd/${parentFd}`))
+					throw new Error("dir-fd anchoring unavailable for --out; refusing plain-path write");
+				fd = openSync(join(`/proc/self/fd/${parentFd}`, basename(outPath)), flags);
 				try {
 					const bytes = Buffer.from(built.markdown, "utf8");
 					let offset = 0;
@@ -1069,6 +1068,19 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 					`ultrathink-kb: gen verify failed: --against and the current bundle must be regular files (not symlinks/FIFOs/devices) within the size limit\n`,
 				);
 				return 1;
+			}
+			{
+				const bundleStat = lstatSync(bundle);
+				const againstStat = lstatSync(args.against as string);
+				if (
+					resolvePath(bundle) === resolvePath(args.against as string) ||
+					(bundleStat.dev === againstStat.dev && bundleStat.ino === againstStat.ino)
+				) {
+					stderr(
+						`ultrathink-kb: gen verify failed: --against must be a different file from the current bundle (independent full-build DB required)\n`,
+					);
+					return 1;
+				}
 			}
 			stderr(
 				`ultrathink-kb: warning: --against ${args.against} will be parsed in-process by SQLite; only verify databases from a trusted source\n`,
