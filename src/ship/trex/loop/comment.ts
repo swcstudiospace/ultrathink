@@ -41,7 +41,7 @@ export type CodeblockProvider = (error: TrexError) => string | Promise<string>;
  * ANSI/control chars, HTML comments/tags, markdown links/mentions/headings,
  * and break any fence run so content cannot escape the code block. */
 function sanitizeTraceText(value: string): string {
-	let out = value
+	const out = value
 		.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
 		.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
 		.replace(/\r\n/g, "\n")
@@ -51,7 +51,7 @@ function sanitizeTraceText(value: string): string {
 		.replace(/\[([^\]]*)\]\(([^)]*)\)/g, "$1 ($2)")
 		.replace(/@([A-Za-z][A-Za-z0-9_-]*)/g, "@\u200b$1")
 		.replace(/^([ \t]{0,3})#{1,6}[ \t]/gm, "$1#\u200b ")
-		.replace(/`{3,}/g, (run) => "`".repeat(Math.max(2, run.length - 1)) + "'");
+		.replace(/`{3,}/g, (run) => `${"`".repeat(Math.max(2, run.length - 1))}'`);
 	return out.replace(/<\s*\/\s*trex_fix\s*>/gi, "<\\/trex_fix>");
 }
 

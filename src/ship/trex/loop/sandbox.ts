@@ -237,12 +237,15 @@ export function buildTrexSandboxArgs(
 	// setup and a file bind over a directory fails the other way.
 	const pushShadow = (rel: string): void => {
 		if (!rel || rel.includes("..") || rel.startsWith("/")) return;
-		let isDir = true;
+		let isDir: boolean;
 		try {
 			isDir = lstatSync(join(opts.cwd, rel)).isDirectory();
 		} catch {
-			// Absent on the host: shadow with tmpfs anyway, matching the
-			// pre-existing argv contract for checkouts without these paths.
+			// Absent on the host: nothing exists at /work/<rel> either (same
+			// bind), so there is nothing to shadow. Emitting a tmpfs mount
+			// would make bubblewrap mkdir inside the read-only /work bind
+			// and fail sandbox setup.
+			return;
 		}
 		if (isDir) args.push("--tmpfs", `/work/${rel}`);
 		else args.push("--ro-bind", "/dev/null", `/work/${rel}`);

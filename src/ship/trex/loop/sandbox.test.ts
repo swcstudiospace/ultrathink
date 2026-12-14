@@ -29,8 +29,21 @@ describe("trex sandbox bubblewrap containment", () => {
 		expect(args.join(" ")).not.toContain("/home/");
 		// F-32: host cwd is read-only at /work (no writable --bind of the tree).
 		expect(args[args.indexOf("/srv/checkout") - 1]).toBe("--ro-bind");
-		expect(args).toContain("/work/.git");
-		expect(args).toContain("/work/.env");
+		// Shadows only emit for paths present on the host (absent paths have
+		// nothing at /work/<rel> to hide, and /work is read-only).
+		const shadowCwd = mkdtempSync(join(tmpdir(), "trex-args-"));
+		try {
+			mkdirSync(join(shadowCwd, ".git"), { recursive: true });
+			mkdirSync(join(shadowCwd, ".env"), { recursive: true });
+			const shadowArgs = buildTrexSandboxArgs(["bun", "test"], {
+				cwd: shadowCwd,
+				env: { PATH: "/host" },
+			});
+			expect(shadowArgs).toContain("/work/.git");
+			expect(shadowArgs).toContain("/work/.env");
+		} finally {
+			rmSync(shadowCwd, { recursive: true, force: true });
+		}
 		expect(args).toContain("/tmp/scratch");
 		expect(args.join(" ")).not.toContain("--bind /tmp /tmp");
 		const dedicated = buildTrexSandboxArgs(["bun", "test"], {
