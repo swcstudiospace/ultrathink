@@ -1179,6 +1179,24 @@ PRAGMA user_version = 1;
 		);
 	});
 
+	test("F-16: many symlinks to one changed target count toward escalation", async () => {
+		const { root } = makeRepo({ "src/real.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		symlinkSync(join(root, "src", "real.ts"), join(root, "src", "link1.ts"));
+		symlinkSync(join(root, "src", "real.ts"), join(root, "src", "link2.ts"));
+		const base = commitAll(root, "add links");
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/real.ts": APP_V2 });
+		const head = commitAll(root, "change target only");
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 0.35 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(true);
+		expect(manifest.escalationReason).toContain("exceeds");
+	});
+
 	test("F-20: LF-containing filename fails closed in apply instead of mis-recording", async () => {
 		const { root, head: base } = makeRepo({ "src/with\nlf.ts": APP_V1, "src/util.ts": UTIL_V1 });
 		const dir = kbDir();

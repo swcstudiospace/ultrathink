@@ -1143,7 +1143,16 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 		if (target === "") return null;
 		if (isAbsolute(target)) {
 			const rel = relative(resolve(root), resolve(target)).split(sep).join("/");
-			return rel !== "" && rel !== ".." && !rel.startsWith("../") ? rel : null;
+			if (rel !== "" && rel !== ".." && !rel.startsWith("../")) return rel;
+			try {
+				const realRel = relative(realpathSync(resolve(root)), realpathSync(resolve(root, target)))
+					.split(sep)
+					.join("/");
+				if (realRel !== "" && realRel !== ".." && !realRel.startsWith("../")) return realRel;
+			} catch {
+				// Fall through to null below.
+			}
+			return null;
 		}
 		const segs = linkRel.includes("/") ? linkRel.slice(0, linkRel.lastIndexOf("/")).split("/") : [];
 		for (const seg of target.split("/")) {
@@ -1862,11 +1871,36 @@ export async function applyGeneration(
 				// Incremental path re-derives gitlinks and fails closed there.
 			}
 		}
-		let effectiveChangedCount = changedSet.length;
-		for (const entry of changedSet) {
-			if (gitlinkEarly.has(entry.path))
-				effectiveChangedCount += indexedEarly.filter((p) => p.startsWith(`${entry.path}/`)).length;
+		// Count the fully expanded set (mirroring the incremental expansion
+		// below): HEAD-walked files under a changed gitlink (new/bumped
+		// submodule) and every symlink resolving to a changed target count,
+		// not only previously-indexed paths under the prefix.
+		const effectiveEarlyPaths = new Set<string>(changedSet.map((e) => e.path));
+		try {
+			const earlyPin = makeHeadPin(root, opts.headSha);
+			const earlyWalked = walkRepoSource(root, Number.POSITIVE_INFINITY)
+				.filter((f) => earlyPin.paths.has(f.path))
+				.map((f) => f.path);
+			for (const entry of changedSet) {
+				if (gitlinkEarly.has(entry.path)) {
+					if (entry.status !== "D")
+						for (const w of earlyWalked.filter((p) => p.startsWith(`${entry.path}/`)))
+							effectiveEarlyPaths.add(w);
+					for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.path}/`)))
+						effectiveEarlyPaths.add(p);
+				}
+				if (entry.status === "R" && entry.oldPath !== undefined && gitlinkEarly.has(entry.oldPath))
+					for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.oldPath as string}/`)))
+						effectiveEarlyPaths.add(p);
+			}
+			const earlyTargets = new Set<string>(effectiveEarlyPaths);
+			for (const e of changedSet) if (e.oldPath !== undefined) earlyTargets.add(e.oldPath);
+			for (const [link, resolved] of symlinkTargetMap(root, opts.headSha))
+				if (earlyTargets.has(resolved)) effectiveEarlyPaths.add(link);
+		} catch {
+			// Incremental path re-derives the expansion and fails closed there.
 		}
+		const effectiveChangedCount = effectiveEarlyPaths.size;
 		const escalate =
 			filesBefore === 0
 				? changedSet.length === 0
@@ -1963,8 +1997,13 @@ export async function applyGeneration(
 			}
 			for (const suffix of ["-wal", "-shm", "-journal"])
 				rmSync(`${bundlePath}${suffix}`, { force: true });
-			lock.assertHeld();
-			renameSync(escalatedScratchPath, bundlePath);
+			try {
+				lock.assertHeld();
+				renameSync(escalatedScratchPath, bundlePath);
+			} catch (error) {
+				cleanEscalated();
+				throw error;
+			}
 			rmSync(`${bundlePath}.state.json`, { force: true });
 			const manifest: GenerationManifest = {
 				repo,
@@ -2240,8 +2279,14 @@ export async function applyGeneration(
 		}
 		for (const suffix of ["-wal", "-shm", "-journal"])
 			rmSync(`${bundlePath}${suffix}`, { force: true });
-		lock.assertHeld();
-		renameSync(scratchPath, bundlePath);
+		try {
+			lock.assertHeld();
+			renameSync(scratchPath, bundlePath);
+		} catch (error) {
+			for (const suffix of ["", "-wal", "-shm", "-journal"])
+				rmSync(`${scratchPath}${suffix}`, { force: true });
+			throw error;
+		}
 
 		const manifest: GenerationManifest = {
 			repo,
