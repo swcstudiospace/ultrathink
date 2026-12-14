@@ -1140,8 +1140,8 @@ describe("review findings F-4..F-9 (round-10 regressions)", () => {
 		).root!;
 		const surf = protoRoot.children.find((c) => c.name === "SURF")!;
 		expect(surf.attrs["__proto__"]).toBe("p");
-		expect(surf.attrs.constructor).toBe("c");
-		expect(surf.attrs.toString).toBe("t");
+		expect(surf.attrs["constructor"]).toBe("c");
+		expect(surf.attrs["toString"]).toBe("t");
 		const plain = parseSpec(canonical("BUILD_PROMPT", `${CORE}<SURF>x</SURF>`)).root!
 			.children.find((c) => c.name === "SURF")!;
 		expect("constructor" in plain.attrs).toBe(false);
@@ -1162,5 +1162,41 @@ describe("review findings F-4..F-9 (round-10 regressions)", () => {
 		expect(
 			parseSpec(canonical("BUILD_PROMPT", `${CORE}<SURF xmlns="">x</SURF>`)).failures.map((f) => f.code),
 		).toContain("malformed");
+	});
+});
+
+describe("review findings F-2/F-3 (round-11 regressions)", () => {
+	test("F-2: surface with no STATES never unions root-direct STATES", () => {
+		const xml = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<STATES><STATE name="root-state"/></STATES><SURFACE_A><TRANSITIONS><TRANSITION from="root-state" to="root-state"/></TRANSITIONS></SURFACE_A>`,
+		);
+		const dangling = validateSpecGrammar(xml).failures.filter(
+			(f) => f.code === "fsm_dangling_transition",
+		);
+		expect(dangling).toHaveLength(2);
+	});
+
+	test("F-2: non-surface wrapper with own STATES never unions root-direct STATES", () => {
+		const xml = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<STATES><STATE name="root-only"/></STATES><TRANSITIONS><STATES><STATE name="own-state"/></STATES><TRANSITION from="own-state" to="root-only"/></TRANSITIONS>`,
+		);
+		const dangling = validateSpecGrammar(xml).failures.filter(
+			(f) => f.code === "fsm_dangling_transition",
+		);
+		expect(dangling).toHaveLength(1);
+		expect(dangling[0]?.line ?? "").toContain('to="root-only"');
+	});
+
+	test("F-3: grammar= inside another attribute value does not suppress stamping", () => {
+		const rec = toCanonicalSpecRecord(
+			`<BUILD_PROMPT data-x=" grammar=">${CORE}</BUILD_PROMPT>`,
+			"orig",
+			"f3stamp",
+			CORR,
+		);
+		expect(rec.xml).toContain(`grammar="${GRAMMAR_EDITION}"`);
+		expect(validateSpecGrammar(rec.xml).ok).toBe(true);
 	});
 });

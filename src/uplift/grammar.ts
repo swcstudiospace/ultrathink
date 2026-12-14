@@ -1540,7 +1540,10 @@ export function toCanonicalSpecRecord(
 			`canonical spec record requires a valid root element (one of ${ROOT_TAGS.join(", ")}); got ${open ? `<${open[1]}>` : "no root element"}`,
 		);
 	}
-	if (!/[\s:]grammar\s*=/.test(open[2] ?? "")) {
+	// Strip quoted attribute values first: a " grammar=" inside another
+	// attribute's value must not suppress stamping the real grammar attr.
+	const attrsNoValues = (open[2] ?? "").replace(/"[^"]*"|'[^']*'/g, '""');
+	if (!/[\s:]grammar\s*=/.test(attrsNoValues)) {
 		const selfClose = open[3] === "/";
 		const stamped = `<${open[1]}${open[2] ?? ""} grammar="${GRAMMAR_EDITION}"${selfClose ? "/" : ""}>`;
 		record = record.slice(0, at) + stamped + record.slice(at + open[0]!.length);
