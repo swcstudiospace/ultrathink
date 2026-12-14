@@ -75,7 +75,10 @@ function safeFile(file: string | undefined, cwd?: string): string | undefined {
 		try {
 			const rootReal = realpathSync(cwd);
 			const real = realpathSync(join(cwd, file));
-			if (real !== rootReal && !real.startsWith(rootReal.endsWith(sep) ? rootReal : `${rootReal}${sep}`))
+			if (
+				real !== rootReal &&
+				!real.startsWith(rootReal.endsWith(sep) ? rootReal : `${rootReal}${sep}`)
+			)
 				return undefined;
 		} catch {
 			/* absent target: lexical result stands */

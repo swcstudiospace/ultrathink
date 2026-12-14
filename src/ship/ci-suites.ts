@@ -885,11 +885,14 @@ export async function createCiSuitesSession(
 				const loopArtefact = await Promise.race([
 					loopPromise,
 					new Promise<undefined>((resolve) => {
-						timer = setTimeout(() => {
-							timedOut = true;
-							controller.abort();
-							resolve(undefined);
-						}, Math.max(1, options.timeoutMs));
+						timer = setTimeout(
+							() => {
+								timedOut = true;
+								controller.abort();
+								resolve(undefined);
+							},
+							Math.max(1, options.timeoutMs),
+						);
 					}),
 				]);
 				if (loopArtefact) {

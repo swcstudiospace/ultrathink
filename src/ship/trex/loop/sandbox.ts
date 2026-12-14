@@ -488,14 +488,9 @@ function isSensitiveName(name: string, isDir = false): boolean {
 	// substring match (prod-secrets/, vault-config/, mysecrets/) rather than
 	// only regex-boundary names.
 	if (
-		[
-			".npmrc",
-			".netrc",
-			".pypirc",
-			"credentials",
-			"credential",
-			".git-credentials",
-		].includes(lower) ||
+		[".npmrc", ".netrc", ".pypirc", "credentials", "credential", ".git-credentials"].includes(
+			lower,
+		) ||
 		lower.startsWith("id_rsa") ||
 		lower.startsWith("id_ed25519") ||
 		lower.startsWith("id_ecdsa") ||
@@ -507,17 +502,9 @@ function isSensitiveName(name: string, isDir = false): boolean {
 	if (!isDir && dot > 0 && SOURCE_EXTENSIONS.has(name.slice(dot).toLowerCase())) return false;
 	if (isDir) {
 		return (
-			[
-				".git",
-				".env",
-				".ssh",
-				".aws",
-				".gnupg",
-				".kube",
-				".docker",
-				".config",
-				".azure",
-			].includes(name) ||
+			[".git", ".env", ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config", ".azure"].includes(
+				name,
+			) ||
 			/(secret|credential|passwd|password|vault|api[-_]?key|service[-_]?account|private[-_]?key)/i.test(
 				name,
 			)
@@ -583,9 +570,7 @@ function discoverShadowPaths(cwd: string): string[] {
 				}
 				if (isSensitiveName(entry.name) || isSensitiveName(targetBase)) {
 					if (out.length >= SHADOW_MAX_EMITTED)
-						throw new SandboxRefusal(
-							"shadow discovery truncated (emitted budget); refusing run",
-						);
+						throw new SandboxRefusal("shadow discovery truncated (emitted budget); refusing run");
 					out.push(path);
 				}
 				continue;

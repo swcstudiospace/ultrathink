@@ -47,6 +47,7 @@ function sanitizeTraceText(value: string): string {
 		.replace(/\r\n/g, "\n")
 		.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "")
 		.replace(/<!--[\s\S]*?-->/g, "")
+		.replace(/<!--/g, "&lt;!--")
 		.replace(/<(\/?[A-Za-z][^>\n]*)>/g, "&lt;$1&gt;")
 		.replace(/</g, "&lt;")
 		.replace(/\[([^\]]*)\]\(([^)]*)\)/g, "$1 ($2)")
