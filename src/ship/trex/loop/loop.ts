@@ -1288,9 +1288,24 @@ function classify(
 		if (fp?.startsWith("link:")) return true;
 		const base = key.split("/").pop() ?? key;
 		const stem = base.split(".")[0] ?? base;
-		const knownDir = new Set(["dist", "build", "out", "output", "target", "bin", "obj", "coverage", "artifacts", "result", "results", "bundle"]);
+		const knownDir = new Set([
+			"dist",
+			"build",
+			"out",
+			"output",
+			"target",
+			"bin",
+			"obj",
+			"coverage",
+			"artifacts",
+			"result",
+			"results",
+			"bundle",
+		]);
 		const expectedDir =
-			artifact.endsWith("/") || knownDir.has(base.toLowerCase()) || knownDir.has(stem.toLowerCase());
+			artifact.endsWith("/") ||
+			knownDir.has(base.toLowerCase()) ||
+			knownDir.has(stem.toLowerCase());
 		try {
 			const st = lstatSync(join(input.cwd, key));
 			if (st.isSymbolicLink()) return true;

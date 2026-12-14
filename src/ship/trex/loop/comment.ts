@@ -74,7 +74,10 @@ export function escapeInlineCode(value: string): string {
 	return value
 		.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
 		.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
-		.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
+		.replace(
+			/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g,
+			"",
+		)
 		.replace(/&/g, "&amp;")
 		.replace(/</g, "&lt;")
 		.replace(/>/g, "&gt;")
@@ -98,7 +101,13 @@ function renderTrace(trace: TrexTrace): string {
 		"```",
 	];
 	if (trace.codeblock) {
-		parts.push("", "Offending code:", "```", escapeFence(trace.codeblock.slice(0, CODEBLOCK_MAX_CHARS)), "```");
+		parts.push(
+			"",
+			"Offending code:",
+			"```",
+			escapeFence(trace.codeblock.slice(0, CODEBLOCK_MAX_CHARS)),
+			"```",
+		);
 	}
 	return parts.join("\n");
 }
