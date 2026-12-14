@@ -1135,6 +1135,81 @@ PRAGMA user_version = 1;
 		expect(manifest.generation).toBe(0);
 	});
 
+	test("F-17: tab-containing filename applies through validateChangedSet", async () => {
+		const { root, head: base } = makeRepo({ "src/with\ttab.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/with\ttab.ts": APP_V2 });
+		const head = commitAll(root, "change tab file");
+		await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(1);
+		expect(fileRows(bundlePath(dir), "src/with\ttab.ts").chunks[0]?.text).toContain("return 2");
+	});
+
+	test("F-19: version>=1 DB with empty kb_files but chunks is repaired", () => {
+		const db = new Database(":memory:");
+		try {
+			db.exec(`
+CREATE TABLE chunks (chunk_id TEXT PRIMARY KEY, path TEXT NOT NULL, span TEXT NOT NULL,
+	kind TEXT NOT NULL, text TEXT NOT NULL, tokens INTEGER NOT NULL, embedding BLOB, model TEXT);
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE kb_files (path TEXT PRIMARY KEY, content_hash TEXT NOT NULL, chunk_count INTEGER NOT NULL, head_sha TEXT NOT NULL);
+INSERT INTO chunks VALUES ('src/a.ts#0', 'src/a.ts', '1-1', 'code', 'x', 1, NULL, 'm');
+PRAGMA user_version = 1;
+`);
+			migrateIndexDb(db);
+			const rows = db
+				.query<{ path: string; chunk_count: number }, []>(
+					"SELECT path, chunk_count FROM kb_files ORDER BY path",
+				)
+				.all();
+			expect(rows).toEqual([{ path: "src/a.ts", chunk_count: 1 }]);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("F-20: symlink files under an alias dir are reported under canonical paths", () => {
+		const { root } = makeRepo({ "real/a.ts": APP_V1 });
+		symlinkSync(join(root, "real", "a.ts"), join(root, "real", "link.ts"));
+		symlinkSync(join(root, "real"), join(root, "alias"), "dir");
+		commitAll(root, "alias dir");
+		const walked = walkRepoSource(root).map((f) => f.path);
+		expect(walked).toContain("real/a.ts");
+		expect(walked).toContain("real/link.ts");
+		expect(walked).not.toContain("alias/link.ts");
+		expect(walked).not.toContain("alias/a.ts");
+	});
+
+	test("F-18: gen pre-action gen-inapplicable and -- value flags are usage errors", async () => {
+		let errOut = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				errOut += t;
+			},
+			stderr: (t: string) => {
+				errOut += t;
+			},
+			cwd: "/tmp",
+			env: {},
+			embedClient: fakeEmbed(),
+			now: () => NOW,
+		};
+		expect(await runKbCli(["gen", "--base-url", "http://x", "bootstrap"], deps)).toBe(2);
+		expect(errOut).toContain("--base-url does not apply to `gen`");
+		errOut = "";
+		expect(await runKbCli(["gen", "--all", "status"], deps)).toBe(2);
+		expect(errOut).toContain("--all does not apply to `gen`");
+		errOut = "";
+		expect(await runKbCli(["gen", "--dir=--json", "status"], deps)).toBe(2);
+		expect(errOut).toContain("--dir needs a value");
+	});
+
 	test("F-17: dirty submodule at recorded HEAD refuses bootstrap", async () => {
 		const { root } = makeSubmoduleRepo();
 		const subAbs = join(root, "vendor", "sub");

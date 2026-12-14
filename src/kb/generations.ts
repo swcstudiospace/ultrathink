@@ -1130,7 +1130,10 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 		path !== "" &&
 		!isAbsolute(path) &&
 		!/^[A-Za-z]:/.test(path) &&
-		!/[\0-\x1f\x7f\\]/.test(path) &&
+		// Allow tab/LF/CR: deriveChangedSet's -z parsing deliberately
+		// preserves them inside filenames, and full builds index such
+		// paths; only NUL/other C0 controls, DEL and backslash are invalid.
+		!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\\]/.test(path) &&
 		path
 			.split("/")
 			.every((seg) => seg !== "" && seg !== "." && seg !== ".." && !/^[A-Za-z]:$/.test(seg));
@@ -2007,7 +2010,9 @@ export async function applyGeneration(
 				prepared.push({
 					entry,
 					indexed,
-					contentHash: contentHashOf(text),
+					// EOL-normalized, matching the full builder and the
+					// HEAD-blob-derived hash (see code-index.ts).
+					contentHash: contentHashOf(normalizeLineEndings(text)),
 					wasRead: true,
 					pinnedHash: contentHashOf(normalizeLineEndings(text)),
 				});

@@ -149,29 +149,38 @@ function parseArgs(argv: string[]): ParseOutcome {
 		// Flags may precede the action (`gen --dir X apply ...`): the action is
 		// the first token that is not a flag or a flag value.
 		let actionIndex = -1;
+		// Only gen-applicable value flags may precede the action; daemon/sync
+		// flags are rejected here (same messages as the post-parse checks)
+		// instead of passing the scan and failing later inconsistently.
+		const genValueFlags = ["--dir", "--repo-root", "--base", "--head"];
 		for (let i = 0; i < rest.length; i += 1) {
 			const token = rest[i] as string;
 			if (token.startsWith("--")) {
 				if (token.includes("=")) {
 					const name = token.slice(0, token.indexOf("="));
+					const value = token.slice(token.indexOf("=") + 1);
 					if (!(name in VALUE_FLAGS)) return { ok: false, error: `unknown argument ${name}` };
+					if (!genValueFlags.includes(name))
+						return { ok: false, error: `${name} does not apply to \`gen\`` };
+					if (value === "" || value.startsWith("--"))
+						return { ok: false, error: `${name} needs a value` };
 					continue;
 				}
 				if (token in VALUE_FLAGS) {
+					if (!genValueFlags.includes(token))
+						return { ok: false, error: `${token} does not apply to \`gen\`` };
 					const next = rest[i + 1];
 					if (next === undefined || next.startsWith("--"))
 						return { ok: false, error: `${token} needs a value` };
 					i += 1;
 					continue;
 				}
-				if (
-					token !== "--json" &&
-					token !== "--all" &&
-					token !== "--once" &&
-					token !== "--daemon-notify"
-				)
-					return { ok: false, error: `unknown argument ${token}` };
-				continue;
+				if (token === "--json") continue;
+				if (token === "--all" || token === "--once")
+					return { ok: false, error: `${token} does not apply to \`gen\`` };
+				if (token === "--daemon-notify")
+					return { ok: false, error: "--daemon-notify only applies to sync" };
+				return { ok: false, error: `unknown argument ${token}` };
 			}
 			actionIndex = i;
 			break;

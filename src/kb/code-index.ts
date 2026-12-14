@@ -612,7 +612,15 @@ export function walkRepoSource(
 					const linkDot = entry.name.lastIndexOf(".");
 					if (linkDot >= 0 && BINARY_EXTS.has(entry.name.slice(linkDot).toLowerCase())) continue;
 					if (st.size > maxFileBytes) continue;
-					out.push({ path: [...logicalRel, entry.name].join("/"), bytes: st.size });
+					// Under an alias dir, report the canonical link path (the
+					// real dir's segments + link name) so pinned HEAD-path
+					// filtering and dedup see the canonical git path, not
+					// the alias-prefixed one.
+					const linkRel =
+						isCanonical || realRelSegs.some((seg) => seg === "..")
+							? [...logicalRel, entry.name]
+							: [...realRelSegs, entry.name];
+					out.push({ path: linkRel.join("/"), bytes: st.size });
 				}
 				continue;
 			}
@@ -784,7 +792,27 @@ export function migrateIndexDb(db: Database): void {
 		// kb_files (partial/manual/external bump) would otherwise throw
 		// "no such table" forever. Backfill it exactly like the legacy
 		// migration below, or the inventory stays empty while chunks exist.
-		if (kbFilesExisted === 0)
+		// Also repair a stamped DB whose kb_files exists but is truncated
+		// or empty while chunks remain: backfill inserts the missing paths.
+		let needsBackfill = kbFilesExisted === 0;
+		if (!needsBackfill) {
+			const chunksExisted =
+				db
+					.query<{ n: number }, []>(
+						"SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'chunks'",
+					)
+					.get()?.n ?? 0;
+			if (chunksExisted > 0) {
+				const missing =
+					db
+						.query<{ n: number }, []>(
+							"SELECT COUNT(*) AS n FROM (SELECT DISTINCT path FROM chunks WHERE path NOT IN (SELECT path FROM kb_files))",
+						)
+						.get()?.n ?? 0;
+				needsBackfill = missing > 0;
+			}
+		}
+		if (needsBackfill)
 			db.transaction(() => {
 				db.exec(KB_FILES_DDL);
 				backfillKbFiles(db);
@@ -1088,7 +1116,8 @@ const AMBIENT_GIT_ENV_KEYS = [
 
 function resolveBuildSha(repoRoot: string, override?: string): string {
 	if (/[\0-\x1f\x7f]/.test(repoRoot)) return "";
-	if (override !== undefined) return override.toLowerCase();
+	if (override !== undefined)
+		return /^[0-9a-fA-F]{40}$/.test(override) ? override.toLowerCase() : "";
 	try {
 		// Hardened like generations.ts gitOut: never honour config from an
 		// untrusted checkout (fsmonitor/pager/hooks/...) or ambient env config.
@@ -1292,11 +1321,25 @@ export async function buildUnifiedIndex(
 						// unbounded file into memory to measure it.
 						// Contained stat only: an unchecked join would follow a
 						// swapped symlink out-of-tree and misclassify by its size.
-						const probeBytes = statContainedRepoFileSize(repoRoot, file.path) ?? file.bytes;
+						const probeSize = statContainedRepoFileSize(repoRoot, file.path);
+						const probeBytes = probeSize ?? file.bytes;
 						if (probeBytes > budgets.maxFileBytes)
 							throw new OverBudgetError(
 								"file-too-large",
 								`${file.path} is ${probeBytes} bytes (maxFileBytes=${budgets.maxFileBytes})`,
+							);
+						// Fail closed, never skip-and-stamp: without O_NOFOLLOW
+						// (e.g. Windows) the contained reader returns null for
+						// every file, and a contained-but-unreadable file
+						// (e.g. a final-component symlink swap failing ELOOP)
+						// must not be silently omitted under the build head.
+						if (constants.O_NOFOLLOW === undefined)
+							throw new Error(
+								`cannot safely read ${file.path} without O_NOFOLLOW on this platform; refusing to skip it and stamp an incomplete index`,
+							);
+						if (probeSize !== null)
+							throw new Error(
+								`file ${file.path} was walked but could not be read through the contained reader; refusing to skip it`,
 							);
 						if (deps.pinnedHeadText !== undefined)
 							throw new Error(
@@ -1308,7 +1351,10 @@ export async function buildUnifiedIndex(
 					text = containedText;
 				}
 				fileHashByPath.set(file.path, {
-					contentHash: contentHashOf(text),
+					// Record the EOL-normalized hash (the pinnedHash) so a
+					// CRLF worktree file's kb_files hash matches the LF
+					// HEAD-blob-derived hash, not raw worktree bytes.
+					contentHash: contentHashOf(normalizeLineEndings(text)),
 					pinnedHash: contentHashOf(normalizeLineEndings(text)),
 				});
 				for (const chunk of chunkFile(file.path, text)) chunks.push(chunk);
@@ -1426,7 +1472,10 @@ export async function buildUnifiedIndex(
 						continue;
 					}
 					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes);
-					if (reread === null || contentHashOf(reread) !== hashes.contentHash)
+					if (
+						reread === null ||
+						contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash
+					)
 						throw new Error(
 							`file ${path} changed during build (content read for indexing no longer matches the worktree); refusing to stamp it under the build head`,
 						);
