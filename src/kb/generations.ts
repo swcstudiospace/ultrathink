@@ -30,12 +30,11 @@
  * No model calls exist here beyond the injected `EmbedClient` (the existing
  * local TEI embeddings client); nothing in this module calls a chat LLM.
  */
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	closeSync,
-	copyFileSync,
 	existsSync,
 	mkdirSync,
 	openSync,
@@ -48,6 +47,7 @@ import {
 import { basename, join, resolve } from "node:path";
 import {
 	buildUnifiedIndex,
+	containedRepoPath,
 	contentHashOf,
 	deleteIndexedFile,
 	indexOneFile,
@@ -197,18 +197,31 @@ function writeJsonAtomic(path: string, value: unknown): void {
 	renameSync(tmp, path);
 }
 
-/** Reads the pointer file, or null when no generations exist in `dir` yet. */
+const HEX40 = /^[0-9a-fA-F]{40}$/;
+
+/**
+ * Reads the pointer file, or null when no generations exist in `dir` yet - or
+ * when the pointer is corrupt: every entry must carry a 40-hex headSha and
+ * canonical bundle/manifest names, generations must be unique and strictly
+ * increasing, the current generation entry must exist, and its headSha must
+ * match the pointer headSha (all SHAs normalised to lowercase on return).
+ */
 export function readGenerationPointer(dir: string): GenerationPointer | null {
 	try {
 		const parsed = JSON.parse(readFileSync(pointerPath(dir), "utf8")) as GenerationPointer;
 		if (
 			typeof parsed.repo !== "string" ||
 			typeof parsed.currentGeneration !== "number" ||
+			!Number.isInteger(parsed.currentGeneration) ||
+			parsed.currentGeneration < 0 ||
 			typeof parsed.headSha !== "string" ||
-			!Array.isArray(parsed.generations)
+			!HEX40.test(parsed.headSha) ||
+			!Array.isArray(parsed.generations) ||
+			parsed.generations.length === 0
 		) {
 			return null;
 		}
+		let previous = -1;
 		for (const entry of parsed.generations) {
 			if (
 				typeof entry !== "object" ||
@@ -216,14 +229,23 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 				typeof entry.generation !== "number" ||
 				!Number.isInteger(entry.generation) ||
 				entry.generation < 0 ||
+				entry.generation <= previous ||
 				typeof entry.headSha !== "string" ||
+				!HEX40.test(entry.headSha) ||
 				typeof entry.sha256 !== "string" ||
 				entry.bundleFile !== bundleFileName(entry.generation) ||
 				entry.manifestFile !== manifestFileName(entry.generation)
 			) {
 				return null;
 			}
+			previous = entry.generation;
+			entry.headSha = entry.headSha.toLowerCase();
 		}
+		parsed.headSha = parsed.headSha.toLowerCase();
+		const current = parsed.generations.find(
+			(e) => e.generation === parsed.currentGeneration,
+		);
+		if (current === undefined || current.headSha !== parsed.headSha) return null;
 		return parsed;
 	} catch {
 		return null;
@@ -231,16 +253,56 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 }
 
 function gitOut(repoRoot: string, args: string[]): string {
-	return execFileSync("git", ["-C", repoRoot, ...args], { encoding: "utf8" });
+	// Hardened against an untrusted extracted checkout: repo config must not
+	// be able to run code (fsmonitor/pager/hooks/includes) with our rights.
+	return execFileSync(
+		"git",
+		[
+			"--no-pager",
+			"-c", "core.fsmonitor=",
+			"-c", "core.pager=cat",
+			"-c", "core.hooksPath=/dev/null",
+			"-c", "protocol.allow=never",
+			"-c", `safe.directory=${resolve(repoRoot)}`,
+			"-C", repoRoot,
+			...args,
+		],
+		{
+			encoding: "utf8",
+			env: {
+				...process.env,
+				GIT_CONFIG_NOSYSTEM: "1",
+				GIT_CONFIG_GLOBAL: "/dev/null",
+				GIT_CONFIG_SYSTEM: "/dev/null",
+				GIT_CONFIG_COUNT: "0",
+				GIT_CONFIG_PARAMETERS: "",
+				GIT_TERMINAL_PROMPT: "0",
+			},
+		},
+	);
 }
 
 function gitHeadSha(repoRoot: string): string {
 	try {
 		const sha = gitOut(repoRoot, ["rev-parse", "HEAD"]).trim();
-		return /^[0-9a-f]{40}$/.test(sha) ? sha : "";
+		return HEX40.test(sha) ? sha.toLowerCase() : "";
 	} catch {
 		return "";
 	}
+}
+
+/** Normalises a caller SHA (any case, full or short git-abbreviated) to full lowercase; "" when unresolvable. */
+function normalizeShaArg(repoRoot: string, sha: string): string {
+	if (HEX40.test(sha)) return sha.toLowerCase();
+	if (/^[0-9a-fA-F]{4,39}$/.test(sha)) {
+		try {
+			const full = gitOut(repoRoot, ["rev-parse", "--verify", `${sha}^{commit}`]).trim();
+			return HEX40.test(full) ? full.toLowerCase() : "";
+		} catch {
+			return "";
+		}
+	}
+	return "";
 }
 
 /** Fails unless `repoRoot` is a clean git checkout exactly at `headSha`. */
@@ -303,20 +365,24 @@ export function deriveChangedSet(
 ): ChangedFile[] {
 	const raw = gitOut(repoRoot, ["diff", "--name-status", "-z", "-M", `${baseSha}..${headSha}`]);
 	const out: ChangedFile[] = [];
+	// With -z the stream is NUL-separated fields: STATUS, PATH[, PATH] per
+	// entry (renames/copies carry both paths). Parse that field stream
+	// directly - a tab only appears inside a filename here, never as a
+	// status/path separator - so paths containing tabs/spaces stay intact.
 	const tokens = raw.split("\0");
 	for (let i = 0; i < tokens.length; i += 1) {
-		const token = tokens[i] as string;
-		if (token === "") continue;
-		const parts = token.split("\t");
-		const statusToken = parts[0] as string;
-		const letter = statusToken.charAt(0);
-		const paths = parts.slice(1);
+		const statusToken = tokens[i] as string;
+		if (statusToken === "") continue;
+		const match = /^([AMDRCT])\d*(?:\t(.*))?$/.exec(statusToken);
+		if (match === null) continue;
+		const letter = match[1] as string;
+		const paths: string[] = match[2] !== undefined ? [match[2]] : [];
 		const needed = letter === "R" || letter === "C" ? 2 : 1;
 		while (paths.length < needed && i + 1 < tokens.length) {
 			i += 1;
 			paths.push(tokens[i] as string);
 		}
-		if (paths.length < needed) continue;
+		if (paths.length < needed || paths.some((p) => p === "")) continue;
 		if (letter === "R") {
 			out.push({ path: paths[1] as string, status: "R", oldPath: paths[0] as string });
 		} else if (letter === "A" || letter === "M" || letter === "D" || letter === "T") {
@@ -439,7 +505,10 @@ function recordGeneration(
 		currentGeneration: manifest.generation,
 		headSha: manifest.headSha,
 		updatedAt: manifest.createdAt,
-		generations: [...(pointer?.generations ?? []), entry],
+		// Replace any pre-existing entry for this generation (never duplicate).
+		generations: [...(pointer?.generations ?? []).filter((e) => e.generation !== entry.generation), entry].sort(
+			(a, b) => a.generation - b.generation,
+		),
 	};
 	manifest.dbSha256 = entry.sha256;
 	writeJsonAtomic(join(generationsDir(dir), entry.manifestFile), manifest);
@@ -522,6 +591,8 @@ interface PreparedFile {
 	/** Null when the file is not indexable at head (binary/lockfile/oversize) or deleted. */
 	indexed: IndexedFile | null;
 	contentHash: string;
+	/** True when the file was walked and read at head (even if it yielded 0 chunks). */
+	wasRead: boolean;
 }
 
 /**
@@ -537,6 +608,13 @@ export async function applyGeneration(
 	const pid = deps.pid ?? process.pid;
 	const builderVersion = deps.builderVersion ?? KB_BUILDER_VERSION;
 	const root = resolve(opts.repoRoot);
+	const normalizedBase = normalizeShaArg(root, opts.baseSha);
+	const normalizedHead = normalizeShaArg(root, opts.headSha);
+	if (normalizedBase === "" || normalizedHead === "")
+		throw new GenerationError(
+			`kb generation apply needs resolvable base/head commit shas, got base ${opts.baseSha} head ${opts.headSha}`,
+		);
+	opts = { ...opts, baseSha: normalizedBase, headSha: normalizedHead };
 	const oversizeFraction = opts.oversizeFraction ?? DEFAULT_OVERSIZE_FRACTION;
 	const lock = acquireLock(dir, pid, now);
 	try {
@@ -548,7 +626,8 @@ export async function applyGeneration(
 			throw new GenerationError(
 				`current generation ${pointer.currentGeneration} bundle is missing or pruned`,
 			);
-		if (pointer.headSha !== opts.baseSha) throw new WrongBaseError(opts.baseSha, pointer.headSha);
+		if (current.headSha !== opts.baseSha)
+			throw new WrongBaseError(opts.baseSha, current.headSha);
 		assertCheckoutAtHead(root, opts.headSha);
 
 		const changedSet = opts.changedSet ?? deriveChangedSet(root, opts.baseSha, opts.headSha);
@@ -563,10 +642,24 @@ export async function applyGeneration(
 		const scratchPath = join(generationsDir(dir), `gen-${generation}.scratch-${pid}.db`);
 		for (const suffix of ["", "-wal", "-shm", "-journal"])
 			rmSync(`${scratchPath}${suffix}`, { force: true });
-		copyFileSync(currentBundlePath, scratchPath);
-		for (const suffix of ["-wal", "-shm"]) {
-			if (existsSync(`${currentBundlePath}${suffix}`))
-				copyFileSync(`${currentBundlePath}${suffix}`, `${scratchPath}${suffix}`);
+		// Consistent snapshot via sqlite itself: VACUUM INTO reads a coherent
+		// view (WAL included) instead of a torn copy of main file + sidecars.
+		// Only the resulting main file is ever renamed into place (see below).
+		try {
+			const srcDb = new Database(currentBundlePath, { readonly: true });
+			try {
+				srcDb.exec(`VACUUM INTO '${scratchPath.replaceAll("'", "''")}'`);
+			} finally {
+				srcDb.close();
+			}
+		} catch (error) {
+			for (const suffix of ["", "-wal", "-shm", "-journal"])
+				rmSync(`${scratchPath}${suffix}`, { force: true });
+			throw error instanceof Error
+				? new GenerationError(
+						`cannot snapshot current bundle ${currentBundlePath}: ${error.message}`,
+					)
+				: error;
 		}
 		const db = openIndexDb(scratchPath);
 		migrateIndexDb(db);
@@ -594,6 +687,18 @@ export async function applyGeneration(
 				pid,
 			});
 			rmSync(`${bundlePath}.state.json`, { force: true });
+			// The checkout may have moved during the long full build: never
+			// record head content under opts.headSha unless HEAD still is it.
+			if (
+				gitHeadSha(root) !== opts.headSha ||
+				fullResult.state.buildSha.toLowerCase() !== opts.headSha
+			) {
+				for (const suffix of ["", "-wal", "-shm", "-journal"])
+					rmSync(`${bundlePath}${suffix}`, { force: true });
+				throw new GenerationError(
+					`checkout moved during escalated full build: expected head ${opts.headSha}, bundle buildSha ${fullResult.state.buildSha || "<none>"}; refusing to record it`,
+				);
+			}
 			// Re-stamp provenance for this generation (the full builder stamps gen 0).
 			const stampDb = openIndexDb(bundlePath);
 			try {
@@ -605,6 +710,12 @@ export async function applyGeneration(
 					generatedAt: now().toISOString(),
 				});
 				walCheckpointTruncate(stampDb);
+			} catch (error) {
+				for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+					rmSync(`${scratchPath}${suffix}`, { force: true });
+					rmSync(`${bundlePath}${suffix}`, { force: true });
+				}
+				throw error;
 			} finally {
 				stampDb.close();
 			}
@@ -646,12 +757,17 @@ export async function applyGeneration(
 			const prepared: PreparedFile[] = [];
 			for (const entry of changedSet) {
 				if (entry.status === "D" || !walkedPaths.has(entry.path)) {
-					prepared.push({ entry, indexed: null, contentHash: "" });
+					prepared.push({ entry, indexed: null, contentHash: "", wasRead: false });
 					continue;
 				}
-				const text = readFileSync(join(root, ...entry.path.split("/")), "utf8");
+				const contained = containedRepoPath(root, entry.path);
+				if (contained === null) {
+					prepared.push({ entry, indexed: null, contentHash: "", wasRead: false });
+					continue;
+				}
+				const text = readFileSync(contained, "utf8");
 				const indexed = await indexOneFile(deps.embed, entry.path, text, deps.batchSize);
-				prepared.push({ entry, indexed, contentHash: contentHashOf(text) });
+				prepared.push({ entry, indexed, contentHash: contentHashOf(text), wasRead: true });
 			}
 
 			const applyTx = db.transaction(() => {
@@ -659,12 +775,15 @@ export async function applyGeneration(
 					if (item.entry.status === "R" && item.entry.oldPath !== undefined)
 						deleteIndexedFile(db, item.entry.oldPath);
 					if (item.entry.status !== "D") deleteIndexedFile(db, item.entry.path);
-					if (item.indexed !== null) {
-						insertIndexedFile(db, item.indexed);
+					if (item.indexed !== null) insertIndexedFile(db, item.indexed);
+					// Mirror the full builder exactly: a walked+read file keeps a
+					// kb_files row even when it yields 0 chunks (chunk_count 0),
+					// so full and chained-incremental inventories reconcile.
+					if (item.wasRead) {
 						upsertKbFile(db, {
 							path: item.entry.path,
 							contentHash: item.contentHash,
-							chunkCount: item.indexed.chunkCount,
+							chunkCount: item.indexed?.chunkCount ?? 0,
 							headSha: opts.headSha,
 						});
 					}
@@ -727,11 +846,14 @@ export async function applyGeneration(
 			throw error;
 		}
 		db.close();
-		renameSync(scratchPath, bundlePath);
+		// walCheckpointTruncate already folded the WAL into the main file:
+		// rename only that file, dropping stale scratch/target sidecars so the
+		// new bundle is never paired with mismatched -wal/-shm/-journal.
 		for (const suffix of ["-wal", "-shm", "-journal"]) {
-			if (existsSync(`${scratchPath}${suffix}`))
-				renameSync(`${scratchPath}${suffix}`, `${bundlePath}${suffix}`);
+			rmSync(`${scratchPath}${suffix}`, { force: true });
+			rmSync(`${bundlePath}${suffix}`, { force: true });
 		}
+		renameSync(scratchPath, bundlePath);
 
 		const manifest: GenerationManifest = {
 			repo,

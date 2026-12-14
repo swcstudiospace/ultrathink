@@ -25,6 +25,7 @@ import {
 	openSync,
 	readdirSync,
 	readFileSync,
+	realpathSync,
 	renameSync,
 	rmSync,
 	statSync,
@@ -383,6 +384,22 @@ export interface WalkedFile {
  * per-file byte sizes. Docs trees (including `.ultrathink/kb` markdown) are
  * descended into: they are chunk sources, not exclusions.
  */
+/**
+ * Resolves `relPath` under `root` and returns its real path only when every
+ * symlink component (file or parent directory) stays inside `root`; otherwise
+ * null. Callers must read through this instead of joining paths directly, so a
+ * committed symlink cannot leak out-of-tree host file content into the index.
+ */
+export function containedRepoPath(root: string, relPath: string): string | null {
+	try {
+		const rootReal = realpathSync(resolve(root));
+		const target = realpathSync(join(rootReal, ...relPath.split("/")));
+		return target === rootReal || target.startsWith(`${rootReal}${sep}`) ? target : null;
+	} catch {
+		return null;
+	}
+}
+
 export function walkRepoSource(
 	root: string,
 	maxFileBytes = DEFAULT_BUDGETS.maxFileBytes,
@@ -394,6 +411,9 @@ export function walkRepoSource(
 			.slice()
 			.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 		for (const entry of entries) {
+			// Never follow symlinks (file or directory): a symlinked component
+			// could point outside the repo and leak host file content.
+			if (entry.isSymbolicLink()) continue;
 			const full = join(dir, entry.name);
 			if (entry.isDirectory()) {
 				if (EXCLUDED_DIRS.has(entry.name)) continue;
@@ -496,8 +516,13 @@ export function migrateIndexDb(db: Database): void {
 	const row = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
 	const version = row?.user_version ?? 0;
 	db.exec(KB_FILES_DDL);
-	// Backfill kb_files for legacy DBs that already have chunks (and for DBs
-	// migrated by the pre-backfill schema), so sum(chunk_count) reconciles.
+	if (version >= KB_SCHEMA_VERSION) return;
+	// Backfill kb_files only on the one-way migration from a legacy DB, never
+	// on every open (the full chunks scan would grow with the corpus). The
+	// exact file text - and thus its content_hash - cannot be reconstructed
+	// from chunks, so migrated rows carry "" (unknown) instead of a fabricated
+	// hash that would masquerade as contentHashOf(fileText); chunk_count still
+	// reconciles, and the next full/incremental rebuild stamps the real hash.
 	try {
 		let headSha = "";
 		try {
@@ -526,7 +551,7 @@ export function migrateIndexDb(db: Database): void {
 			 ON CONFLICT(path) DO NOTHING`,
 		);
 		for (const [path, texts] of byPath) {
-			insert.run(path, contentHashOf(texts.join("\n")), texts.length, headSha);
+			insert.run(path, "", texts.length, headSha);
 		}
 	} catch {
 		// No chunks table yet (fresh DB): nothing to backfill.
@@ -793,13 +818,36 @@ export function stampKbProvenance(db: Database, stamp: KbProvenanceStamp): void 
 }
 
 function resolveBuildSha(repoRoot: string, override?: string): string {
-	if (override !== undefined) return override;
+	if (override !== undefined) return override.toLowerCase();
 	try {
-		const sha = execFileSync("git", ["rev-parse", "HEAD"], {
-			cwd: repoRoot,
-			encoding: "utf8",
-		}).trim();
-		return /^[0-9a-f]{40}$/.test(sha) ? sha : "";
+		// Hardened like generations.ts gitOut: never honour config from an
+		// untrusted checkout (fsmonitor/pager/hooks/...) or ambient env config.
+		const sha = execFileSync(
+			"git",
+			[
+				"--no-pager",
+				"-c", "core.fsmonitor=",
+				"-c", "core.pager=cat",
+				"-c", "core.hooksPath=/dev/null",
+				"-c", "protocol.allow=never",
+				"-c", `safe.directory=${resolve(repoRoot)}`,
+				"rev-parse", "HEAD",
+			],
+			{
+				cwd: repoRoot,
+				encoding: "utf8",
+				env: {
+					...process.env,
+					GIT_CONFIG_NOSYSTEM: "1",
+					GIT_CONFIG_GLOBAL: "/dev/null",
+					GIT_CONFIG_SYSTEM: "/dev/null",
+					GIT_CONFIG_COUNT: "0",
+					GIT_CONFIG_PARAMETERS: "",
+					GIT_TERMINAL_PROMPT: "0",
+				},
+			},
+		).trim();
+		return /^[0-9a-fA-F]{40}$/.test(sha) ? sha.toLowerCase() : "";
 	} catch {
 		return "";
 	}
@@ -933,8 +981,13 @@ export async function buildUnifiedIndex(
 				if (remote !== undefined) {
 					text = remote.text;
 				} else {
+					const contained = containedRepoPath(repoRoot, file.path);
+					if (contained === null) {
+						skipped.push(file.path);
+						continue;
+					}
 					try {
-						text = readFileSync(join(repoRoot, ...file.path.split("/")), "utf8");
+						text = readFileSync(contained, "utf8");
 					} catch {
 						skipped.push(file.path);
 						continue;

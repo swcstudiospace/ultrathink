@@ -1,19 +1,19 @@
 {
-  "briefHash": "738e497892efa83b7f4d8ff2cfa28c381cd34bb88b6f194dd027093f958c46b9",
+  "briefHash": "d14c1def9a63e958905d1be47f0da7ac6656e03e145b3b1de511c4db4b997bbe",
   "verdict": {
-    "briefHash": "738e497892efa83b7f4d8ff2cfa28c381cd34bb88b6f194dd027093f958c46b9",
+    "briefHash": "d14c1def9a63e958905d1be47f0da7ac6656e03e145b3b1de511c4db4b997bbe",
     "repo": "swcstudiospace/ultrathink",
     "pr": 508,
-    "headSha": "5590c251061804a310adb06fae2a62f7de52db63",
+    "headSha": "2ec62a80f98d5950e75b696f0726d3d862967345",
     "round": 1,
     "score": {
-      "score": 2.5,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 1,
-      "openMinors": 3,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 0.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,17 +25,17 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "5590c251061804a310adb06fae2a62f7de52db63",
+        "headSha": "2ec62a80f98d5950e75b696f0726d3d862967345",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "src/kb/code-index.ts",
-          "lineStart": 500,
+          "lineStart": 534,
           "side": "RIGHT"
         },
         "title": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an ar",
-        "body": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an argument array (execFile/spawn) instead.\n\nMatched line: `db.exec(`PRAGMA user_version = ${KB_SCHEMA_VERSION};`);`",
+        "body": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an argument array (execFile/spawn) instead.\n\nMatched line: `if (version < KB_SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${KB_SCHEMA_VERSION};`);`",
         "evidence": "Opengrep 2.1.0, rule corpus v1; CWE-78: Improper Neutralization of Special Elements used in an OS Command",
         "disposition": {
           "status": "open",
@@ -48,58 +48,18 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "5590c251061804a310adb06fae2a62f7de52db63",
+        "headSha": "2ec62a80f98d5950e75b696f0726d3d862967345",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/kb/generations.ts"
+          "path": "src/kb/generations.ts",
+          "lineStart": 685,
+          "side": "RIGHT"
         },
         "title": "Unchecked symlink traversal in incremental apply follows symlinked files/dirs outside repoRoot, indexing host files outside the repo into chunks sent to embed service and stored in shared KB bundle, d",
-        "body": "Unchecked symlink traversal in incremental apply follows symlinked files/dirs outside repoRoot, indexing host files outside the repo into chunks sent to embed service and stored in shared KB bundle, disclosable via later KB search. Window: apply checks only walkedPaths membership then readFileSync(join(root,entry.path)) with no lstat/realpath containment check on file or parent components; a committed symlink entry (or symlinked dir component present at head) in base..head passes the walk and reads target content (e.g. /home/<user>/.aws/credentials, /etc/passwd, or secrets adjacent to checkout) regardless of target location. Not corroborated by D1 (constant-only SQLite PRAGMA), so minor per ceiling despite disclosure impact.\n\nChain: 1) Attacker commits a text symlink in the indexed repo pointing outside the checkout, e.g. docs/leak -> ../../../../home/victim/.aws/credentials (or absolute target), within a commit range later applied. 2) Victim/daemon checks out head and runs `ultrathink-kb gen apply --base <sha> --head <sha>` (or bootstrap/full walk with same pattern). 3) deriveChangedSet emits the symlink path, walkRepoSource admits it (no realpath containment evident in new apply path), and readFileSync follows the link, reading host file content outside the repo. 4) indexOneFile chunks it, sends chunk text to the configured embedding endpoint, and inserts chunks/lexical/kb_files rows into the new generation bundle. 5) Anyone able to query/search the shared KB index (including the attacker if KB is shared downstream) retrieves the out-of-tree file content — cross-boundary disclosure no single deterministic finding shows.",
+        "body": "Unchecked symlink traversal in incremental apply follows symlinked files/dirs outside repoRoot, indexing host files outside the repo into chunks sent to embed service and stored in shared KB bundle, disclosable via later KB search.\n\nChain: 1) Attacker commits a text symlink in the indexed repo pointing outside the checkout, e.g. docs/leak -> ../../../../home/victim/.aws/credentials (or absolute target), within a commit range later applied. 2) Victim/daemon checks out head and runs gen apply (or bootstrap/full walk with same pattern). 3) deriveChangedSet emits the symlink path, walkRepoSource admits it (no realpath containment), and readFileSync(join(root,entry.path)) follows the link, reading host file content outside the repo. 4) indexOneFile chunks it, sends chunk text to the configured embedding endpoint, and inserts chunks/lexical/kb_files rows into the new generation bundle. 5) Anyone able to query/search the shared KB index retrieves the out-of-tree file content — cross-boundary disclosure no single deterministic finding shows (D1 is constant-only SQLite PRAGMA, not this path).",
         "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: generations.ts applyGeneration readFileSync(join(root,...entry.path.split('/'))) gated only by walkedPaths.has(entry.path), with no lstat/realpath/startsWith containment check in the diff\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 508,
-        "headSha": "5590c251061804a310adb06fae2a62f7de52db63",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/kb/generations.ts"
-        },
-        "title": "Generations pointer bundleFile is trusted as a relative path under generations/ and used for copy and, in prunePointer, rmSync deletion; a crafted generations.json (e.g. delivered in a synced/shared K",
-        "body": "Generations pointer bundleFile is trusted as a relative path under generations/ and used for copy and, in prunePointer, rmSync deletion; a crafted generations.json (e.g. delivered in a synced/shared KB dir) with bundleFile traversal sequences deletes arbitrary files outside the KB dir on prune, or copies arbitrary .db-like files as bundles. readGenerationPointer validates only types, not bundleFile/manifestFile shape, and prune does rmSync(join(generationsDir(dir), entry.bundleFile),{force:true}) for entries older than retained window. Impact is arbitrary file deletion with the KB user's privileges when a victim opens/applies an attacker-supplied KB generations directory and prunes. Not corroborated by D1, so minor per ceiling.\n\nChain: 1) Attacker supplies a KB directory (shared/synced/downloaded generations pack) containing generations.json whose old-generation entry has bundleFile='../../../../home/victim/important.db' (or similar traversal) and currentGeneration high enough that the entry is < keepFrom. 2) Victim runs a successful gen apply/bootstrap-record path that calls recordGeneration -> prunePointer. 3) prunePointer joins generationsDir with the attacker bundleFile (join does not confine '..') and rmSync(...,{force:true}) deletes the traversed target file. 4) Same pointer trust lets current.bundleFile point outside generations/ so apply copies an arbitrary file as scratch DB — code execution impact is limited to SQLite open of the copy, but the prune deletion is direct arbitrary-file deletion.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: readGenerationPointer type-only validation plus prunePointer rmSync(join(generationsDir(dir), entry.bundleFile)) with no basename/containment check in the diff\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 508,
-        "headSha": "5590c251061804a310adb06fae2a62f7de52db63",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/kb/generations.ts"
-        },
-        "title": "Git invocations on a caller-supplied repoRoot run in that repo's config context without hardened flags (no -c core.fsmonitor=false / pager off / no-textconv equivalents visible); an attacker-supplied ",
-        "body": "Git invocations on a caller-supplied repoRoot run in that repo's config context without hardened flags (no -c core.fsmonitor=false / pager off / no-textconv equivalents visible); an attacker-supplied local repo directory (tarball/extracted clone handed to the operator or daemon) can define config that git diff/rev-parse honors. CLI --repo-root/--dir and daemon indexing of a supplied checkout are the entry points; gitOut uses execFileSync('git',['-C',repoRoot,...]) so shell injection is avoided, but git config-driven command execution (fsmonitor/pager/textconv-style hooks where invoked by diff/status paths in buildUnifiedIndex/walk) is not neutralized in the new code. This is environment-dependent and git-version dependent, hence minor and uncorroborated by D1.\n\nChain: 1) Attacker provides a repo directory (not a fresh clone, so .git/config survives) with crafted config e.g. core.fsmonitor pointing to a script in the tree. 2) Victim runs gen bootstrap/apply/status with --repo-root pointing at it (or daemon indexes it). 3) gitOut/deriveRepoSlug/gitHeadSha/deriveChangedSet and the full builder's git calls execute git inside the untrusted repo; git loads local config and may invoke configured external commands during diff/status-type operations. 4) Attacker code runs with victim privileges on the indexing host. Mitigation would be invoking git with -c overrides / --no-pager / safe config, none present in the diff.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: gitOut execFileSync('git',['-C',repoRoot,...]) with no config-hardening flags (-c core.fsmonitor=, GIT_CONFIG_NOSYSTEM/protocol restrictions) in generations.ts\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -112,7 +72,7 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "1 parts across 4 files"
+        "detail": "2 parts across 5 files"
       },
       {
         "stage": "ember",
@@ -127,7 +87,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "4 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -137,12 +97,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "1 finding(s) from 1 match(es) on added lines (4 file(s) scanned, engine cache)"
+        "detail": "1 finding(s) from 1 match(es) on added lines (5 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -246,17 +206,17 @@
         }
       ]
     },
-    "synthesisAt": 1797247698119,
-    "signature": "aaa1b78e268874525cc642e3a7a1553d793d438b72282a1f3ccc3fe0f3bbcd45"
+    "synthesisAt": 1797248407348,
+    "signature": "677a16909ed775b2a123c286c6d2273ab4f6922619cc73d57d3f81f89fbaa5a1"
   },
   "panelScore": {
-    "score": 2.5,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 1,
-    "openMinors": 3,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -264,12 +224,12 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 8,
-    "openMinors": 4,
-    "openNits": 0,
+    "openMajors": 2,
+    "openMinors": 8,
+    "openNits": 1,
     "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
@@ -288,12 +248,12 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "1 finding(s) from 1 match(es) on added lines (4 file(s) scanned, engine pinned-download)"
+      "detail": "1 finding(s) from 1 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
@@ -301,22 +261,19 @@
       "src/kb/code-index.ts|security|child_process exec/execSync called with a template literal that interpolates values into a shell command string: any int"
     ],
     "panelOnly": [
-      "src/kb/generations.ts|security|Generations pointer bundleFile is trusted as a relative path under generations/ and used for copy and, in prunePointer, ",
-      "src/kb/generations.ts|security|Git invocations on a caller-supplied repoRoot run in that repo's config context without hardened flags (no -c core.fsmon",
       "src/kb/generations.ts|security|Unchecked symlink traversal in incremental apply follows symlinked files/dirs outside repoRoot, indexing host files outs"
     ],
     "incumbentOnly": [
-      "src/kb/code-index.ts|correctness|Full builds record kb_files only for files with at least one chunk (perFileChunks), while incremental apply upserts a kb",
-      "src/kb/code-index.ts|correctness|indexOneFile silently substitutes an empty vector when the embed client returns fewer vectors than chunks (`result.vecto",
-      "src/kb/code-index.ts|correctness|migrateIndexDb creates kb_files but never backfills it for legacy DBs that already have chunks. Such bundles then fail t",
-      "src/kb/generations.ts|correctness|Escalation to a full build bypasses the working-tree-at-head check entirely (that check lives only in the incremental br",
-      "src/kb/generations.ts|correctness|The head-tree check only throws when gitHeadSha() returns a non-empty value. If rev-parse fails it returns \"\" and apply ",
-      "src/kb/generations.ts|correctness|deriveChangedSet parses `git diff --name-status` without `-z`, and ignores T (typechange) entries entirely. Paths with t",
-      "src/kb/generations.ts|runtime|Incremental apply copies only the main bundle file via copyFileSync and renames only the scratch main file, ignoring -wa",
-      "src/kb/generations.ts|security|The incremental branch enforces that the working tree is at headSha (gitHeadSha check) before reading per-file content, ",
-      "src/kb/generations.ts|security|applyGeneration ingests changed files via readFileSync(join(repoRoot, ...entry.path.split('/'))) after only checking the",
-      "src/kb/generations.ts|security|readGenerationPointer validates only top-level field types, not generations[] entries. prunePointer then rmSync()s join(",
-      "src/kb/generations.ts|security|readGenerationPointer validates only top-level fields, not generation entries: bundleFile is later used in join(generati"
+      "src/kb/cli.ts|correctness|gen apply CLI validation requires --base/--head to match /^[0-9a-f]{40}$/ (lowercase only), rejecting valid uppercase SH",
+      "src/kb/code-index.ts|correctness|buildUnifiedIndex now sets docCount=fileTextByPath.size but records kb_files for every entry in fileTextByPath, includin",
+      "src/kb/code-index.ts|correctness|migrateIndexDb backfills kb_files from chunks by hashing texts.join('\\n'), which does not equal contentHashOf(fileText) ",
+      "src/kb/generations.ts|correctness|In the escalated-to-full-build branch, applyGeneration discards the scratch DB but leaves any gen-<generation>.scratch-<",
+      "src/kb/generations.ts|correctness|deriveChangedSet's -z parsing assumes the status token and the first path are in the same NUL-separated token (token.spl",
+      "src/kb/generations.ts|correctness|readGenerationPointer validates generation entries' bundleFile/manifestFile against the canonical gen-N names, but it do",
+      "src/kb/generations.ts|runtime|applyGeneration copies the current bundle and its -wal/-shm sidecars to scratch, but then renames only the scratch main ",
+      "src/kb/generations.ts|security|D1 is a false positive in isolation (db.exec is SQLite, KB_SCHEMA_VERSION is the constant 1), so it corroborates no shel",
+      "src/kb/generations.ts|security|Git is invoked with execFileSync('git',['-C',repoRoot,...]) on a caller-supplied repoRoot with no config hardening (-c c",
+      "src/kb/generations.ts|security|Incremental apply reads changed files from the working tree after only a membership check in walkRepoSource-rooted paths"
     ]
   },
   "perLens": [
@@ -343,10 +300,10 @@
     },
     {
       "lens": "security",
-      "raised": 4,
+      "raised": 2,
       "matched": 1,
-      "precision": 0.25,
-      "recall": 0.08333333333333333
+      "precision": 0.5,
+      "recall": 0.09090909090909091
     },
     {
       "lens": "adversary",
@@ -357,7 +314,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-508-5590c2510618",
+    "runId": "ci-swcstudiospace/ultrathink-508-2ec62a80f98d",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

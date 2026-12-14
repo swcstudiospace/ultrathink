@@ -146,7 +146,19 @@ function parseArgs(argv: string[]): ParseOutcome {
 		flags = actionRest;
 	}
 	if (command === "gen") {
-		const [action, ...actionRest] = rest;
+		// Flags may precede the action (`gen --dir X apply ...`): the action is
+		// the first token that is not a flag or a flag value.
+		let actionIndex = -1;
+		for (let i = 0; i < rest.length; i += 1) {
+			const token = rest[i] as string;
+			if (token.startsWith("--")) {
+				if (token in VALUE_FLAGS) i += 1;
+				continue;
+			}
+			actionIndex = i;
+			break;
+		}
+		const action = actionIndex >= 0 ? rest[actionIndex] : undefined;
 		if (action !== "bootstrap" && action !== "apply" && action !== "status")
 			return {
 				ok: false,
@@ -155,7 +167,7 @@ function parseArgs(argv: string[]): ParseOutcome {
 					: "gen needs an action: bootstrap|apply|status",
 			};
 		args.genAction = action;
-		flags = actionRest;
+		flags = rest.filter((_, i) => i !== actionIndex);
 	}
 	for (let i = 0; i < flags.length; i++) {
 		const arg = flags[i] as string;
@@ -207,10 +219,12 @@ function parseArgs(argv: string[]): ParseOutcome {
 	)
 		return { ok: false, error: "--base and --head only apply to `gen apply`" };
 	if (args.command === "gen" && args.genAction === "apply") {
-		if (args.base === undefined || !/^[0-9a-f]{40}$/.test(args.base))
-			return { ok: false, error: "--base needs a full 40-hex commit sha" };
-		if (args.head === undefined || !/^[0-9a-f]{40}$/.test(args.head))
-			return { ok: false, error: "--head needs a full 40-hex commit sha" };
+		if (args.base === undefined || !/^[0-9a-fA-F]{4,40}$/.test(args.base))
+			return { ok: false, error: "--base needs a commit sha (4-40 hex)" };
+		args.base = args.base.toLowerCase();
+		if (args.head === undefined || !/^[0-9a-fA-F]{4,40}$/.test(args.head))
+			return { ok: false, error: "--head needs a commit sha (4-40 hex)" };
+		args.head = args.head.toLowerCase();
 	}
 	const daemonStart = args.command === "daemon" && args.daemonAction === "start";
 	if (args.once === true && !daemonStart)
@@ -741,9 +755,20 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			deps.stdout(formatManifestLine(manifest));
 			return 0;
 		}
+		if (
+			args.base === undefined ||
+			!/^[0-9a-fA-F]{4,40}$/.test(args.base) ||
+			args.head === undefined ||
+			!/^[0-9a-fA-F]{4,40}$/.test(args.head)
+		)
+			return usageError(deps, "gen apply needs --base and --head commit shas");
 		const manifest = await applyGeneration(
 			dir,
-			{ repoRoot, baseSha: args.base as string, headSha: args.head as string },
+			{
+				repoRoot,
+				baseSha: (args.base as string).toLowerCase(),
+				headSha: (args.head as string).toLowerCase(),
+			},
 			{ embed, now: deps.now },
 		);
 		deps.stdout(formatManifestLine(manifest));

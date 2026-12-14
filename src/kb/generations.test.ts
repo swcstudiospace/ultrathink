@@ -3,7 +3,15 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Run } from "../ship/types.ts";
@@ -555,5 +563,65 @@ describe("gen CLI", () => {
 		).toBe(0);
 		expect(out).toContain("generation 1");
 		expect(fileRows(bundlePath(dir), "src/app.ts").chunks[0]?.text).toContain("return 2");
+	});
+});
+
+describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
+	test("-z parsing keeps a tab-containing filename intact", async () => {
+		const { root, head: base } = makeRepo({ "src/with\ttab.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		writeFiles(root, { "src/with\ttab.ts": APP_V2 });
+		const head = commitAll(root, "change tab file");
+		expect(deriveChangedSet(root, base, head)).toEqual([
+			{ path: "src/with\ttab.ts", status: "M" },
+		]);
+	});
+
+	test("corrupt pointer (duplicate generation, mismatched current head) reads as null", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		const pointerFile = join(dir, "generations.json");
+		const good = JSON.parse(readFileSync(pointerFile, "utf8"));
+		const duplicate = structuredClone(good);
+		duplicate.generations.push(structuredClone(good.generations[0]));
+		writeFileSync(pointerFile, JSON.stringify(duplicate));
+		expect(readGenerationPointer(dir)).toBeNull();
+		const mismatched = structuredClone(good);
+		mismatched.generations[0].headSha = "f".repeat(40);
+		writeFileSync(pointerFile, JSON.stringify(mismatched));
+		expect(readGenerationPointer(dir)).toBeNull();
+	});
+
+	test("symlink out of tree is not indexed; zero-chunk file keeps its kb_files row through apply; uppercase/short SHAs resolve", async () => {
+		const outside = mkdtempSync(join(tmpdir(), "kb-gen-outside-"));
+		writeFileSync(join(outside, "secret.ts"), "export const secret = 1;\n");
+		const { root } = makeRepo({ "src/app.ts": APP_V1, "docs/empty.md": "   \n" });
+		symlinkSync(join(outside, "secret.ts"), join(root, "src", "link.ts"));
+		const base = commitAll(root, "add out-of-tree symlink");
+		const dir = kbDir();
+		const boot = await bootstrapGenerations(dir, root, {
+			embed: fakeEmbed(),
+			now: () => NOW,
+		});
+		expect(boot.counts.filesAfter).toBe(2);
+		expect(fileRows(bundlePath(dir), "src/link.ts").chunks).toHaveLength(0);
+		expect(fileRows(bundlePath(dir), "src/link.ts").kbFile).toBeNull();
+		expect(fileRows(bundlePath(dir), "docs/empty.md").kbFile?.chunk_count).toBe(0);
+
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change app");
+		const manifest = await applyGeneration(
+			dir,
+			{
+				repoRoot: root,
+				baseSha: base.toUpperCase(),
+				headSha: head.slice(0, 8),
+			},
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.counts.filesAfter).toBe(boot.counts.filesAfter);
+		expect(manifest.headSha).toBe(head);
+		expect(fileRows(bundlePath(dir), "docs/empty.md").kbFile?.chunk_count).toBe(0);
+		expect(fileRows(bundlePath(dir), "src/link.ts").kbFile).toBeNull();
 	});
 });
