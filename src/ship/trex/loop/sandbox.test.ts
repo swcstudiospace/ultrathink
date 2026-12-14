@@ -32,7 +32,7 @@ describe("trex sandbox bubblewrap containment", () => {
 		args.forEach((arg, i) => {
 			if (arg === "--bind" || arg === "--ro-bind" || arg === "--ro-bind-try") {
 				expect(args[i + 1]).not.toBe(homedir());
-				expect(args[i + 1]?.startsWith(homedir() + "/.ssh")).not.toBe(true);
+				expect(args[i + 1]?.startsWith(`${homedir()}/.ssh`)).not.toBe(true);
 			}
 		});
 		// F-32: host cwd is read-only at /work (no writable --bind of the tree).

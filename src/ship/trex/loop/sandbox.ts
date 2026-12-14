@@ -306,9 +306,7 @@ export function buildTrexSandboxArgs(
 	const sandboxPath = [
 		...new Set([
 			...(needsSynthetic ? [TREX_SYNTHETIC_BIN] : []),
-			...(opts.binaryPaths ?? [])
-				.filter((f) => f.startsWith("/usr/"))
-				.map((f) => dirname(f)),
+			...(opts.binaryPaths ?? []).filter((f) => f.startsWith("/usr/")).map((f) => dirname(f)),
 			...(bunDir.startsWith("/usr/") ? [bunDir] : []),
 			"/usr/local/bin",
 			"/usr/bin",
@@ -411,9 +409,7 @@ export function buildTrexSandboxArgs(
 			// shadow. But under a WRITABLE artifact bind the runner can
 			// create this path mid-run, so shadow it anyway (F-38): the
 			// writable mount lets bubblewrap materialise the dest.
-			const underWritable = boundWritableRel.some(
-				(b) => rel === b || rel.startsWith(`${b}/`),
-			);
+			const underWritable = boundWritableRel.some((b) => rel === b || rel.startsWith(`${b}/`));
 			if (!underWritable) return;
 			isDir = [".git", ".ssh", ".aws", ".gnupg", ".kube", ".docker"].includes(
 				rel.split("/").pop() ?? "",
