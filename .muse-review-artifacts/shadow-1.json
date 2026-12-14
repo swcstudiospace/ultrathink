@@ -1,20 +1,22 @@
 {
-  "briefHash": "03a2d35170fc509703a9ad80225ab53596c6a5bf6d473f7649fc3d5abcbc9362",
+  "briefHash": "145dac0c989e626888b9c3537b4939aaf803f4a37457132be12fcc1e0df2ff61",
   "verdict": {
-    "briefHash": "03a2d35170fc509703a9ad80225ab53596c6a5bf6d473f7649fc3d5abcbc9362",
+    "briefHash": "145dac0c989e626888b9c3537b4939aaf803f4a37457132be12fcc1e0df2ff61",
     "repo": "swcstudiospace/ultrathink",
     "pr": 503,
-    "headSha": "a87c340c588e98cc9a468904fd37e5c5071a0f5d",
+    "headSha": "c28e4068f6729b599d842cf0f24febfbb0f23c6c",
     "round": 1,
     "score": {
-      "score": 1.5,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
+      "openMajors": 0,
       "openMinors": 1,
       "openNits": 0,
       "minorDeduction": 0.5,
-      "caps": [],
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent"
       ],
@@ -25,67 +27,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 503,
-        "headSha": "a87c340c588e98cc9a468904fd37e5c5071a0f5d",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/uplift/grammar.ts parseSpec never rejects ']]>' in ordinary character data, '--' inside comments, or literal non-XML 1.0 characters (e.g. U+0008) in text/attribute values: its comment/CDATA scans ",
-        "body": "src/uplift/grammar.ts parseSpec never rejects ']]>' in ordinary character data, '--' inside comments, or literal non-XML 1.0 characters (e.g. U+0008) in text/attribute values: its comment/CDATA scans use indexOf terminators and its text/attribute scans perform no literal character-range check (isValidXmlCode is applied only to numeric references), so validateSpecGrammar/toCanonicalSpecRecord can certify records a conforming XML parser rejects.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 503,
-        "headSha": "a87c340c588e98cc9a468904fd37e5c5071a0f5d",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/uplift/grammar.ts parseAttrs/decodeEntities performs no XML attribute-value normalization: literal TAB/LF/CR are retained instead of becoming space (after line-end normalization), while &#9;/&#10;",
-        "body": "src/uplift/grammar.ts parseAttrs/decodeEntities performs no XML attribute-value normalization: literal TAB/LF/CR are retained instead of becoming space (after line-end normalization), while &#9;/&#10;/&#13; are decoded to the literal whitespace character, erasing the distinction XML makes. FSM declared-state matching therefore diverges from a downstream XML consumer (literal-tab STATE name vs space TRANSITION from is dangling here but matches downstream; &#9; name vs literal-tab from matches here but not downstream).",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 503,
-        "headSha": "a87c340c588e98cc9a468904fd37e5c5071a0f5d",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/uplift/grammar.ts repairSpecOnce is namespace-lossy when splicing across parents: duplicate/doublet merging splices only innerSlice(later/singular) into the first/plural element and discards xmlns",
-        "body": "src/uplift/grammar.ts repairSpecOnce is namespace-lossy when splicing across parents: duplicate/doublet merging splices only innerSlice(later/singular) into the first/plural element and discards xmlns declarations on the removed open tag (inner ns-prefixed content can become unbound or resolve to a different binding on the target), and orphan re-nesting splices the orphan verbatim under a surface that may rebind its prefix/default namespace, silently changing expanded names in the repaired record.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 503,
-        "headSha": "a87c340c588e98cc9a468904fd37e5c5071a0f5d",
+        "headSha": "c28e4068f6729b599d842cf0f24febfbb0f23c6c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/uplift/grammar.ts"
         },
-        "title": "Chained parser-differential + repair-laundering bypass of the grammar gate: repairSpecOnce namespace-lossy merging, non-normalizing attribute decoding, and acceptance of XML-invalid character data com",
-        "body": "Chained parser-differential + repair-laundering bypass of the grammar gate: repairSpecOnce namespace-lossy merging, non-normalizing attribute decoding, and acceptance of XML-invalid character data combine so a repaired record can be certified canonical (grammar stamp + sha256 digest via toCanonicalSpecRecord) while a conforming downstream XML parser rejects it or resolves its FSM state names differently from the validator.\n\nChain: 1) Attacker who influences spec text (untrusted/prompt-injected model output) supplies duplicate sibling surfaces: the second declares its own xmlns:ns binding and carries ns:STATE/ns:TRANSITION content whose from/to use a character reference (e.g. A&#9;B), the first declares a matching STATE with a literal TAB in name, and GUARD/text or a comment contains XML-invalid data such as ]]> in text, -- inside a comment, or a literal control character. 2) repairSpecOnce merges the duplicate sibling by splicing the later sibling's inner slice verbatim into the first and discarding the later open tag's xmlns declarations, so ns-prefixed elements rebind to the first sibling's namespace (or change expanded names) and are then re-parsed as same-namespace FSM vocabulary under that surface. 3) parseSpec/decodeEntities never rejects ]]> in text, -- in comments, or literal non-XML control characters, and performs no XML attribute-value normalization, so the validator decodes the literal-tab STATE name and the &#9; TRANSITION from/to as equal, finds no dangling transition, exactly one GUARD, and passes skeleton/nesting/duplicate checks on the repaired tree. 4) toCanonicalSpecRecord therefore stamps grammar=\"adaptive-tag-grammar/1\", computes specDigest, and emits a trusted canonical record at state/<id>.spec.xml. 5) A conforming downstream XML parser normalizes the literal TAB in the STATE name to a space while preserving the &#9; character reference, and rejects ]]>/--/control characters outright: the trusted record either fails downstream (session denial/abandonment after certification) or resolves the transition to a different/colliding normalized state name than the one the validator approved, i.e. FSM state confusion and entry-action execution the gate believed it had excluded. No single defect shows this: invalid-character acceptance alone is downstream rejection, normalization alone is a name mismatch, and namespace-lossy repair alone is a rebinding; chained through repair + certification they produce a digest-stamped canonical record whose downstream FSM semantics differ from the validated semantics.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff itself: shadow-1.json panel findings F-1 (parseSpec accepts ]]> , -- in comments, and control characters), F-2 (parseAttrs/decodeEntities performs no attribute-value normalization, causing FSM divergence), and F-3 (repairSpecOnce namespace handling is lossy across duplicate merging/orphan re-nesting); no deterministic D-ref and no kb-pack this round, hence minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Parser-differential FSM bypass via attribute local-name alias pollution: parseAttrs adds attrs[local] for every prefixed attribute, so a bound-prefix attribute foo:xmlns=\"urn:evil\" (an ordinary namesp",
+        "body": "Parser-differential FSM bypass via attribute local-name alias pollution: parseAttrs adds attrs[local] for every prefixed attribute, so a bound-prefix attribute foo:xmlns=\"urn:evil\" (an ordinary namespaced attribute downstream, not a default-namespace declaration) is read back by nsUriOf/bindingOf as xmlns=\"urn:evil\". Unprefixed STATEs under that element therefore get namespaceURI urn:evil in the validator while a namespace-aware downstream parser gives them the inherited default namespace, so a TRANSITION genuinely in urn:evil under a real xmlns takes the states as declared (and repairSpecOnce's merge/renest safety check, which uses the same bindingOf, can splice across parents believing bindings are preserved). The record is then stamped and digested by toCanonicalSpecRecord while downstream FSM resolution differs.\n\nChain: 1) Attacker who influences spec text supplies a record with the required core sections plus one surface: <SURF xmlns=\"urn:root\"> containing <WRAP_A xmlns:foo=\"urn:foo\" foo:xmlns=\"urn:evil\"><STATES><STATE name=\"A\"/></STATES></WRAP_A> and <WRAP_B xmlns=\"urn:evil\"><TRANSITION from=\"A\" to=\"A\"><GUARD>always</GUARD></TRANSITION></WRAP_B>. 2) parseAttrs creates attrs[\"xmlns\"]=\"urn:evil\" on WRAP_A from the foo:xmlns local-name alias; nsUriOf resolves the unprefixed STATES/STATE under WRAP_A to urn:evil, exactly matching the TRANSITION's real urn:evil namespace, so declaredFor (which the codebase's own F-4 tests define as namespace-aware) finds A declared and the dangling/GUARD checks pass; depth exemptions likewise see matching validator namespaces. 3) repairSpecOnce, if invoked on a duplicate/orphan variant of the same shape, consults bindingOf for namespace-safety and is told by the same alias that the destination preserves urn:evil, so it can splice content across parents that a downstream parser rebinds to urn:root/urn:evil differently; the post-repair reparse is fooled identically. 4) toCanonicalSpecRecord re-validates with the same parser, stamps grammar=\"adaptive-tag-grammar/1\" and emits the sha256 digest. 5) A conforming namespace-aware downstream parser treats foo:xmlns as a {urn:foo}xmlns attribute, not a declaration: the STATEs are in urn:root and the TRANSITION in urn:evil, so per the expanded-name scoping the validator was meant to enforce the transition is dangling/ignored downstream - a digest-stamped canonical record whose downstream FSM semantics differ from the validated semantics (state confusion/denial after certification).",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff itself: parseAttrs local-name aliasing in src/uplift/grammar.ts (foo:xmlns -> attrs['xmlns']) consumed by nsUriOf and by repairSpecOnce's bindingOf/mergeNamespaceSafe/renestNamespaceSafe; no deterministic D-ref and no kb-pack this round, hence minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -102,8 +53,8 @@
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 2 confidence 0.85"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -232,31 +183,33 @@
         }
       ]
     },
-    "synthesisAt": 1797261588685,
-    "signature": "c6d388e34202d50ddc8b8e42abc210d16e71e7abd79432a3edfbbf295bb2e0d4"
+    "synthesisAt": 1797263241058,
+    "signature": "becd6434ac65eac92f6e8f0a2d332e20549a03996b00053d22fb66090c3b30de"
   },
   "panelScore": {
-    "score": 1.5,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
+    "openMajors": 0,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
-    "caps": [],
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 2,
+    "openMajors": 2,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -279,24 +232,21 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/uplift/grammar.ts|security|Chained parser-differential + repair-laundering bypass of the grammar gate: repairSpecOnce namespace-lossy merging, non-",
-      "|correctness|src/uplift/grammar.ts parseAttrs/decodeEntities performs no XML attribute-value normalization: literal TAB/LF/CR are ret",
-      "|correctness|src/uplift/grammar.ts parseSpec never rejects ']]>' in ordinary character data, '--' inside comments, or literal non-XML",
-      "|correctness|src/uplift/grammar.ts repairSpecOnce is namespace-lossy when splicing across parents: duplicate/doublet merging splices "
+      "src/uplift/grammar.ts|security|Parser-differential FSM bypass via attribute local-name alias pollution: parseAttrs adds attrs[local] for every prefixed"
     ],
     "incumbentOnly": [
-      "src/uplift/grammar.ts|correctness|parseAttrs/decodeEntities performs no XML attribute-value normalisation: literal TAB/LF/CR must become space (character ",
-      "src/uplift/grammar.ts|correctness|parseSpec never rejects ']]>' in character data, '--' inside a comment (e.g. <!-- a -- b -->), or literal XML-1.0-invali",
-      "src/uplift/grammar.ts|correctness|repairSpecOnce duplicate-merge and orphan re-nesting are namespace-lossy: merging inserts only the later sibling's inner",
-      "src/uplift/grammar.ts|security|parseSpec never rejects ']]>' in character data, '--' inside comments, or literal non-XML control characters, and toCano",
-      "src/uplift/grammar.ts|security|repairSpecOnce duplicate merging inserts the later sibling's inner slice discarding its xmlns declarations, and orphan r",
-      "src/uplift/grammar.ts|security|src/uplift/grammar.ts parseAttrs/decodeEntities performs no XML attribute-value normalization, so the FSM dangling-trans"
+      "src/uplift/grammar.ts|correctness|Comments inside a DOCTYPE internal subset are never checked for '--' or a trailing '-': declarationEnd jumps from '<!--'",
+      "src/uplift/grammar.ts|correctness|The processing-instruction branch in parseSpec only rejects the reserved target 'xml' away from offset 0; it never valid",
+      "src/uplift/grammar.ts|correctness|parseSpec accepts non-XML whitespace where XML allows only space, tab, CR and LF: TAG_AT_RE and the attribute regexes us",
+      "src/uplift/grammar.ts|security|Chained DTD-blind certification: parseSpec accepts a single prolog DOCTYPE as an opaque unit (declarationEnd skip) and t",
+      "src/uplift/grammar.ts|security|Chained reparse amplification of unbounded failure emission: the pre-scans in parseSpec push one GrammarFailure object a",
+      "src/uplift/grammar.ts|security|The fsm_dangling_transition failure interpolates the raw decoded from/to attribute value into the section 7.5 one-line d"
     ]
   },
   "perLens": [
@@ -309,9 +259,9 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -337,7 +287,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-503-a87c340c588e",
+    "runId": "ci-swcstudiospace/ultrathink-503-c28e4068f672",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

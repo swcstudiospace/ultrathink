@@ -219,8 +219,10 @@ function pathOf(node: SpecNode | null): string {
 // accepted only when the prefix is bound (see parseSpec, F-28).
 // F-1: XML forbids a literal "<" in attribute values, so [^"<] / [^'<] reject it
 // (a literal "<" makes the whole tag fail to match and records a parse failure).
+// F-4: separator whitespace is the XML production only (space, tab, CR, LF),
+// never the JS \s class (which also matches U+00A0, U+2028, U+3000, ...).
 const TAG_AT_RE =
-	/<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
+	/<(\/?)([A-Za-z_][\w:.-]*)((?:[ \t\r\n]+[A-Za-z_][\w:.-]*[ \t\r\n]*=[ \t\r\n]*(?:"[^"<]*"|'[^'<]*'))*)[ \t\r\n]*(\/?)>/y;
 // F-2: also match malformed forms (&;, &0;, &#;, &#x;, &#X..;) so they are recorded
 // as malformed entities rather than slipping through the bare-"&" fallthrough.
 const ENTITY_AT_RE = /&(#x[0-9A-Fa-f]+|#X[0-9A-Fa-f]*|#[0-9]*|[A-Za-z_][\w.-]*|[0-9][\w.-]*|);/y;
@@ -274,7 +276,7 @@ function normalizeAttrValue(raw: string): string {
 function parseAttrs(raw: string): Record<string, string> {
 	const attrs: Record<string, string> = Object.create(null);
 	const entries: [string, string][] = [];
-	for (const m of raw.matchAll(/([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/g)) {
+	for (const m of raw.matchAll(/([A-Za-z_][\w:.-]*)[ \t\r\n]*=[ \t\r\n]*(?:"([^"<]*)"|'([^'<]*)')/g)) {
 		entries.push([m[1]!, normalizeAttrValue(m[2] ?? m[3] ?? "")]);
 	}
 	for (const [key, value] of entries) attrs[key] = value;
@@ -345,6 +347,32 @@ function declarationEnd(xml: string, start: number): number {
 		else i++;
 	}
 	return -1;
+}
+
+/** F-5: starts of comments inside a declaration (e.g. a DOCTYPE internal subset)
+ * whose content contains "--" or ends with "-" - forbidden by the XML Comment
+ * production. Quoted spans and CDATA are skipped, as in declarationEnd. */
+function invalidCommentStarts(xml: string, start: number, end: number): number[] {
+	const invalid: number[] = [];
+	let i = start;
+	while (i < end) {
+		if (xml.startsWith("<!--", i)) {
+			const e = xml.indexOf("-->", i + 4);
+			if (e === -1 || e + 3 > end) break;
+			const content = xml.slice(i + 4, e);
+			if (content.includes("--") || content.endsWith("-")) invalid.push(i);
+			i = e + 3;
+		} else if (xml.startsWith("<![CDATA[", i)) {
+			const e = xml.indexOf("]]>", i + 9);
+			if (e === -1) break;
+			i = e + 3;
+		} else if (xml[i] === '"' || xml[i] === "'") {
+			const e = xml.indexOf(xml[i]!, i + 1);
+			if (e === -1) break;
+			i = e + 1;
+		} else i++;
+	}
+	return invalid;
 }
 
 /**
@@ -528,7 +556,7 @@ export function parseSpec(xml: string): ParseOutcome {
 					),
 				);
 			}
-			if (stack.length === 0 && xml.slice(cursor, segEnd).trim() !== "") {
+			if (stack.length === 0 && !/^[ \t\r\n]*$/.test(xml.slice(cursor, segEnd))) {
 				failures.push(
 					failure("parse", "malformed", root?.name ?? "", "/", "text outside the document element"),
 				);
@@ -611,7 +639,7 @@ export function parseSpec(xml: string): ParseOutcome {
 				);
 				break;
 			}
-			const piTarget = xml.slice(cursor + 2, endPi).match(/^[^\s?>]+/)?.[0] ?? "";
+			const piTarget = xml.slice(cursor + 2, endPi).match(/^[^ \t\r\n?>]+/)?.[0] ?? "";
 			if (piTarget.toLowerCase() === "xml" && !(cursor === 0 && piTarget === "xml")) {
 				failures.push(
 					failure(
@@ -620,6 +648,18 @@ export function parseSpec(xml: string): ParseOutcome {
 						root?.name ?? "",
 						pathOf(stack[stack.length - 1] ?? null),
 						`processing instruction target ${piTarget} is reserved for the XML declaration at the very start of the document`,
+					),
+				);
+			} else if (!isValidQName(piTarget)) {
+				// F-6: the PI target must be a Name - reject empty (from "<??>" or
+				// a whitespace-prefixed target) and digit-starting targets.
+				failures.push(
+					failure(
+						"parse",
+						"malformed",
+						root?.name ?? "",
+						pathOf(stack[stack.length - 1] ?? null),
+						`processing instruction target ${JSON.stringify(piTarget)} is not a valid Name`,
 					),
 				);
 			}
@@ -659,6 +699,19 @@ export function parseSpec(xml: string): ParseOutcome {
 					),
 				);
 				break;
+			}
+			// F-5: comments inside the declaration (internal subset) are checked
+			// for "--" / trailing "-" here - declarationEnd only skips over them.
+			for (const _bad of invalidCommentStarts(xml, cursor, endDecl)) {
+				failures.push(
+					failure(
+						"parse",
+						"malformed",
+						stack[stack.length - 1]?.name ?? root?.name ?? "",
+						pathOf(stack[stack.length - 1] ?? null),
+						'comment must not contain "--"',
+					),
+				);
 			}
 			cursor = endDecl;
 			continue;
@@ -701,7 +754,7 @@ export function parseSpec(xml: string): ParseOutcome {
 				),
 			);
 		}
-		if (slash === "/" && ((rawAttrs ?? "").trim() !== "" || selfClose === "/")) {
+		if (slash === "/" && (!/^[ \t\r\n]*$/.test(rawAttrs ?? "") || selfClose === "/")) {
 			failures.push(
 				failure(
 					"parse",
@@ -808,7 +861,7 @@ export function parseSpec(xml: string): ParseOutcome {
 		{
 			const seenAttrs = new Set<string>();
 			for (const am of (rawAttrs ?? "").matchAll(
-				/([A-Za-z_][\w:.-]*)\s*=\s*(?:"[^"<]*"|'[^'<]*')/g,
+				/([A-Za-z_][\w:.-]*)[ \t\r\n]*=[ \t\r\n]*(?:"[^"<]*"|'[^'<]*')/g,
 			)) {
 				const attrName = am[1]!;
 				const attrPath = pathOf(parent) === "/" ? `/${name}` : `${pathOf(parent)}/${name}`;
@@ -1277,7 +1330,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 							"fsm_dangling_transition",
 							"TRANSITION",
 							pathOf(t),
-							`${endpoint}="${target}" names no declared STATE in this surface`,
+							`${endpoint}="${target.replace(/\\/g, "\\\\").replace(/\r/g, "\\r").replace(/\n/g, "\\n")}" names no declared STATE in this surface`,
 						),
 					);
 				}
@@ -1669,7 +1722,7 @@ export function toCanonicalSpecRecord(
 	let withoutDecl = xml;
 	if (
 		xml.startsWith("<?xml") &&
-		(xml.length === 5 || /[\s?]/.test(xml[5]!))
+		(xml.length === 5 || /[ \t\r\n?]/.test(xml[5]!))
 	) {
 		let quote = "";
 		let declEnd = -1;
@@ -1692,7 +1745,7 @@ export function toCanonicalSpecRecord(
 	// root slice; the prolog prefix is preserved verbatim before it.
 	let rootAt = 0;
 	for (;;) {
-		const rest = withoutDecl.slice(rootAt).replace(/^\s+/, "");
+		const rest = withoutDecl.slice(rootAt).replace(/^[ \t\r\n]+/, "");
 		rootAt = withoutDecl.length - rest.length;
 		if (rest.startsWith("<?")) {
 			const e = rest.indexOf("?>");
@@ -1730,7 +1783,7 @@ export function toCanonicalSpecRecord(
 	let record = record0;
 	let at = 0;
 	for (;;) {
-		const rest = record.slice(at).replace(/^\s+/, "");
+		const rest = record.slice(at).replace(/^[ \t\r\n]+/, "");
 		at = record.length - rest.length;
 		if (rest.startsWith("<?")) {
 			const e = rest.indexOf("?>");
@@ -1747,7 +1800,7 @@ export function toCanonicalSpecRecord(
 		} else break;
 	}
 	const openRe =
-		/<([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
+		/<([A-Za-z_][\w:.-]*)((?:[ \t\r\n]+[A-Za-z_][\w:.-]*[ \t\r\n]*=[ \t\r\n]*(?:"[^"<]*"|'[^'<]*'))*)[ \t\r\n]*(\/?)>/y;
 	openRe.lastIndex = at;
 	const open = openRe.exec(record);
 	if (!open || !ROOT_TAGS.includes(open[1] as (typeof ROOT_TAGS)[number])) {
@@ -1758,7 +1811,7 @@ export function toCanonicalSpecRecord(
 	// Strip quoted attribute values first: a " grammar=" inside another
 	// attribute's value must not suppress stamping the real grammar attr.
 	const attrsNoValues = (open[2] ?? "").replace(/"[^"]*"|'[^']*'/g, '""');
-	if (!/[\s:]grammar\s*=/.test(attrsNoValues)) {
+	if (!/[ \t\r\n:]grammar[ \t\r\n]*=/.test(attrsNoValues)) {
 		const selfClose = open[3] === "/";
 		const stamped = `<${open[1]}${open[2] ?? ""} grammar="${GRAMMAR_EDITION}"${selfClose ? "/" : ""}>`;
 		record = record.slice(0, at) + stamped + record.slice(at + open[0]!.length);
@@ -1784,7 +1837,7 @@ export function toCanonicalSpecRecord(
 		const tail = record.slice(verify.root.end);
 		let off = 0;
 		for (;;) {
-			while (off < tail.length && /\s/.test(tail[off]!)) off++;
+			while (off < tail.length && /[ \t\r\n]/.test(tail[off]!)) off++;
 			if (tail.startsWith("<!--", off)) {
 				const e = tail.indexOf("-->", off + 4);
 				if (e === -1) break;
@@ -1795,7 +1848,7 @@ export function toCanonicalSpecRecord(
 				off = e + 2;
 			} else break;
 		}
-		if (tail.slice(off).trim() !== "") {
+		if (!/^[ \t\r\n]*$/.test(tail.slice(off))) {
 			throw new Error(
 				"canonical spec record has content after the document element (single root required)",
 			);

@@ -1366,4 +1366,46 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 		);
 		expect(validateSpecGrammar(rec.xml).ok).toBe(true);
 	});
+	test("F-4/F-5/F-6/F-7 (round 1): XML whitespace, subset comments, PI targets, dangling detail", () => {
+		const good = canonical("BUILD_PROMPT", CORE);
+		const hasMalformed = (xml: string) =>
+			validateSpecGrammar(xml).failures.some((f) => f.code === "malformed");
+		expect(hasMalformed("\u00A0" + good)).toBe(true);
+		expect(hasMalformed(good + "\u00A0")).toBe(true);
+		expect(
+			hasMalformed(
+				`<BUILD_PROMPT\u00A0corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>o</ORIGINAL>${CORE}</BUILD_PROMPT>`,
+			),
+		).toBe(true);
+		expect(() =>
+			toCanonicalSpecRecord(`\u00A0<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "o", "s1"),
+		).toThrow();
+		expect(hasMalformed(`<!DOCTYPE BUILD_PROMPT [ <!-- a -- b --> ]>${good}`)).toBe(true);
+		expect(
+			parseSpec(`<!DOCTYPE BUILD_PROMPT [ <!-- a - b --> ]>${good}`).failures.filter(
+				(f) => f.code === "malformed",
+			),
+		).toEqual([]);
+		expect(() =>
+			toCanonicalSpecRecord(
+				`<!DOCTYPE BUILD_PROMPT [ <!-- a -- b --> ]><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`,
+				"o",
+				"s1",
+			),
+		).toThrow();
+		expect(hasMalformed(`<??>${good}`)).toBe(true);
+		expect(hasMalformed(`<? foo?>${good}`)).toBe(true);
+		expect(hasMalformed(`<?9foo?>${good}`)).toBe(true);
+		const dangling = validateSpecGrammar(
+			canonical(
+				"BUILD_PROMPT",
+				`${CORE}<MARKETING_WEBSITE><STATES><STATE name="OPEN" /></STATES><TRANSITIONS><TRANSITION from="OPEN" to="&#10;FORGED"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></MARKETING_WEBSITE>`,
+			),
+		);
+		const f = dangling.failures.find((x) => x.code === "fsm_dangling_transition");
+		expect(f).toBeDefined();
+		expect(f!.line).not.toContain("\n");
+		expect(f!.line).not.toContain("\r");
+		expect(f!.line).toContain("\\nFORGED");
+	});
 });
