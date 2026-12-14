@@ -5,6 +5,7 @@ import { Database } from "bun:sqlite";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+	constants,
 	existsSync,
 	mkdtempSync,
 	mkdirSync,
@@ -890,6 +891,12 @@ PRAGMA user_version = 1;
 		const { root } = makeRepo({ "src/app.ts": APP_V1 });
 		symlinkSync(join(root, "src", "app.ts"), join(root, "src", "link.ts"));
 		expect(readContainedRepoFile(root, "src/link.ts")).toContain("alpha");
+	});
+
+	test("F-16: contained reader fails closed when O_NOFOLLOW is unavailable", () => {
+		if (constants.O_NOFOLLOW !== undefined) return;
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		expect(readContainedRepoFile(root, "src/app.ts")).toBeNull();
 	});
 
 	test("F-17: EOL normalization maps CRLF/CR worktree text to the LF blob form", () => {

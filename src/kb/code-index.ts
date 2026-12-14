@@ -445,7 +445,11 @@ export function statContainedRepoFileSize(root: string, relPath: string): number
  * revalidated against the (re-resolved) contained target after open, and the
  * bytes are read from that fd. A symlink swapped in at any component between
  * validation and read either fails the open (final component) or fails the
- * post-open dev/ino/containment revalidation. Null when not contained/readable.
+ * post-open dev/ino/containment revalidation. Null when not contained/readable,
+ * and null when O_NOFOLLOW is unavailable: without it the stat-then-open
+ * fallback cannot bind the opened fd to the validated target, because a swap
+ * before the stat makes the validated stat, the opened fd, and the post-open
+ * realpath all consistently describe the swapped file.
  */
 export function readContainedRepoFile(
 	root: string,
@@ -454,6 +458,8 @@ export function readContainedRepoFile(
 ): string | null {
 	let fd: number | undefined;
 	try {
+		const nofollow = constants.O_NOFOLLOW;
+		if (nofollow === undefined) return null;
 		const rootReal = realpathSync(resolve(root));
 		const target = containedRepoPathFromReal(rootReal, relPath);
 		if (target === null) return null;
@@ -461,21 +467,12 @@ export function readContainedRepoFile(
 		// component swapped between validation and open yields a different
 		// inode, which the fstat comparison below rejects (both post-open
 		// path checks alone would see the swapped file consistently).
-		// Where O_NOFOLLOW is unavailable (e.g. Windows) the open below
-		// follows a swapped-in final symlink, but the revalidations after
-		// it still fail closed: a swap after the stat mismatches dev/ino,
-		// and a swap before it resolves `again` to a path != the validated
-		// real target. So degrade to those checks instead of returning
-		// null for every file (which broke generation builds entirely).
 		const validated = statSync(target);
 		if (!validated.isFile()) return null;
 		if (validated.size > maxBytes) return null;
 		// O_NONBLOCK: a FIFO/device swapped in after validation must fail the
 		// fstat isFile check below instead of blocking the open indefinitely.
-		fd = openSync(
-			target,
-			constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
-		);
+		fd = openSync(target, constants.O_RDONLY | nofollow | (constants.O_NONBLOCK ?? 0));
 		const opened = fstatSync(fd);
 		if (!opened.isFile()) return null;
 		if (opened.size > maxBytes) return null;
@@ -1333,10 +1330,9 @@ export async function buildUnifiedIndex(
 							);
 						// Fail closed, never skip-and-stamp: a contained-but-
 						// unreadable file (e.g. a final-component symlink swap
-						// failing ELOOP) must not be silently omitted under
-						// the build head. The reader degrades without
-						// O_NOFOLLOW (see readContainedRepoFile), so a null
-						// here is a genuine unreadable, not a platform gap.
+						// failing ELOOP, or a platform without O_NOFOLLOW where
+						// the reader itself fails closed) must not be silently
+						// omitted under the build head.
 						if (probeSize !== null)
 							throw new Error(
 								`file ${file.path} was walked but could not be read through the contained reader; refusing to skip it`,
