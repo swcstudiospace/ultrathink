@@ -20,11 +20,14 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	closeSync,
+	constants,
 	existsSync,
+	fstatSync,
 	mkdirSync,
 	openSync,
 	readdirSync,
 	readFileSync,
+	readSync,
 	realpathSync,
 	renameSync,
 	rmSync,
@@ -400,21 +403,105 @@ export function containedRepoPath(root: string, relPath: string): string | null 
 	}
 }
 
+/**
+ * Reads `relPath` under `root` without a check-then-read TOCTOU window: the
+ * validated real target is opened with O_NOFOLLOW, the opened fd's dev/ino is
+ * revalidated against the (re-resolved) contained target after open, and the
+ * bytes are read from that fd. A symlink swapped in at any component between
+ * validation and read either fails the open (final component) or fails the
+ * post-open dev/ino/containment revalidation. Null when not contained/readable.
+ */
+export function readContainedRepoFile(root: string, relPath: string): string | null {
+	let fd: number | undefined;
+	try {
+		const target = containedRepoPath(root, relPath);
+		if (target === null) return null;
+		fd = openSync(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+		const opened = fstatSync(fd);
+		const rootReal = realpathSync(resolve(root));
+		const again = realpathSync(target);
+		if (!(again === rootReal || again.startsWith(`${rootReal}${sep}`))) return null;
+		const current = statSync(again);
+		if (current.dev !== opened.dev || current.ino !== opened.ino) return null;
+		const chunks: Buffer[] = [];
+		const buf = Buffer.alloc(64 * 1024);
+		for (;;) {
+			const n = readSync(fd, buf, 0, buf.length, null);
+			if (n <= 0) break;
+			chunks.push(Buffer.from(buf.subarray(0, n)));
+		}
+		return Buffer.concat(chunks).toString("utf8");
+	} catch {
+		return null;
+	} finally {
+		if (fd !== undefined) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Already closed.
+			}
+		}
+	}
+}
+
 export function walkRepoSource(
 	root: string,
 	maxFileBytes = DEFAULT_BUDGETS.maxFileBytes,
 ): WalkedFile[] {
 	const abs = resolve(root);
+	let rootReal = abs;
+	try {
+		rootReal = realpathSync(abs);
+	} catch {
+		// Unreadable root: visit() below fails on readdir as before.
+	}
+	const visitedDirs = new Set<string>();
 	const out: WalkedFile[] = [];
 	const visit = (dir: string): void => {
+		let realDir = dir;
+		try {
+			realDir = realpathSync(dir);
+		} catch {
+			return;
+		}
+		if (visitedDirs.has(realDir)) return;
+		visitedDirs.add(realDir);
 		const entries = readdirSync(dir, { withFileTypes: true })
 			.slice()
 			.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 		for (const entry of entries) {
-			// Never follow symlinks (file or directory): a symlinked component
-			// could point outside the repo and leak host file content.
-			if (entry.isSymbolicLink()) continue;
 			const full = join(dir, entry.name);
+			if (entry.isSymbolicLink()) {
+				// In-tree symlinks keep their pre-existing behaviour (indexed
+				// under the link path, read through the contained reader);
+				// out-of-tree targets are skipped so no host content leaks.
+				let targetReal: string;
+				try {
+					targetReal = realpathSync(full);
+				} catch {
+					continue;
+				}
+				if (!(targetReal === rootReal || targetReal.startsWith(`${rootReal}${sep}`)))
+					continue;
+				let st;
+				try {
+					st = statSync(full);
+				} catch {
+					continue;
+				}
+				if (st.isDirectory()) {
+					if (EXCLUDED_DIRS.has(entry.name)) continue;
+					if (entry.name === "kb" && dir === abs) continue;
+					visit(full);
+				} else if (st.isFile()) {
+					if (LOCKFILES.has(entry.name)) continue;
+					const dot = entry.name.lastIndexOf(".");
+					if (dot >= 0 && BINARY_EXTS.has(entry.name.slice(dot).toLowerCase())) continue;
+					if (st.size > maxFileBytes) continue;
+					out.push({ path: relative(abs, full).split(sep).join("/"), bytes: st.size });
+				}
+				continue;
+			}
 			if (entry.isDirectory()) {
 				if (EXCLUDED_DIRS.has(entry.name)) continue;
 				// Root-only `kb/` vendored-tree exclusion: nested `kb` dirs (e.g.
@@ -438,6 +525,7 @@ export function walkRepoSource(
 		}
 	};
 	visit(abs);
+	out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 	return out;
 }
 
@@ -975,17 +1063,12 @@ export async function buildUnifiedIndex(
 				if (remote !== undefined) {
 					text = remote.text;
 				} else {
-					const contained = containedRepoPath(repoRoot, file.path);
-					if (contained === null) {
+					const containedText = readContainedRepoFile(repoRoot, file.path);
+					if (containedText === null) {
 						skipped.push(file.path);
 						continue;
 					}
-					try {
-						text = readFileSync(contained, "utf8");
-					} catch {
-						skipped.push(file.path);
-						continue;
-					}
+					text = containedText;
 				}
 				fileTextByPath.set(file.path, text);
 				for (const chunk of chunkFile(file.path, text)) chunks.push(chunk);
@@ -1090,7 +1173,7 @@ export async function buildUnifiedIndex(
 					builtAt: now().toISOString(),
 					model,
 					chunkCount: chunks.length,
-					docCount: fileTextByPath.size,
+					docCount: perFileChunks.size,
 					source: repoRoot,
 					reusedChunks,
 					embeddedChunks,

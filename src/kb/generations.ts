@@ -32,7 +32,7 @@
  */
 import { Database } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
 	existsSync,
 	mkdirSync,
@@ -47,7 +47,6 @@ import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import {
 	buildUnifiedIndex,
-	containedRepoPath,
 	contentHashOf,
 	deleteIndexedFile,
 	indexOneFile,
@@ -55,6 +54,7 @@ import {
 	KB_BUILDER_VERSION,
 	migrateIndexDb,
 	openIndexDb,
+	readContainedRepoFile,
 	stampKbProvenance,
 	upsertKbFile,
 	walkRepoSource,
@@ -520,12 +520,14 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 			const holderPid = holderPidOf();
 			if (holderPid === null || holderPid === pid || isAlive(holderPid))
 				throw new GenerationLockError(lockPath, holderPid);
+			if (holderPidOf() !== holderPid) continue;
 			rmSync(lockPath, { recursive: true, force: true });
 			events.push({ type: "stale-lock-reclaimed", pid: holderPid, at: now().toISOString() });
 		}
 	}
+	const token = randomUUID();
 	try {
-		writeFileSync(join(lockPath, "pid"), `pid=${pid} startedAt=${now().toISOString()}\n`);
+		writeFileSync(join(lockPath, "pid"), `pid=${pid} token=${token} startedAt=${now().toISOString()}\n`);
 	} catch {
 		// Lock is held regardless; holder info is best-effort.
 	}
@@ -533,6 +535,15 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 	return {
 		events,
 		release: () => {
+			try {
+				const raw = readFileSync(join(lockPath, "pid"), "utf8");
+				const heldToken = /token=([0-9a-fA-F-]+)/.exec(raw)?.[1];
+				const heldPid = /pid=(\d+)/.exec(raw);
+				if (heldToken !== undefined ? heldToken !== token : heldPid === null || Number(heldPid[1]) !== pid)
+					return;
+			} catch {
+				return;
+			}
 			rmSync(lockPath, { recursive: true, force: true });
 		},
 	};
@@ -567,6 +578,13 @@ function recordGeneration(
 	manifest: GenerationManifest,
 	bundlePath: string,
 ): GenerationPointer {
+	if (
+		pointer !== null &&
+		pointer.generations.some((e) => e.generation >= manifest.generation)
+	)
+		throw new GenerationError(
+			`refusing to record generation ${manifest.generation} over existing generations in ${resolve(dir)}; generations must increase monotonically`,
+		);
 	const entry: GenerationPointerEntry = {
 		generation: manifest.generation,
 		headSha: manifest.headSha,
@@ -579,8 +597,7 @@ function recordGeneration(
 		currentGeneration: manifest.generation,
 		headSha: manifest.headSha,
 		updatedAt: manifest.createdAt,
-		// Replace any pre-existing entry for this generation (never duplicate).
-		generations: [...(pointer?.generations ?? []).filter((e) => e.generation !== entry.generation), entry].sort(
+		generations: [...(pointer?.generations ?? []), entry].sort(
 			(a, b) => a.generation - b.generation,
 		),
 	};
@@ -772,30 +789,40 @@ export async function applyGeneration(
 			db.close();
 			for (const suffix of ["", "-wal", "-shm", "-journal"])
 				rmSync(`${scratchPath}${suffix}`, { force: true });
-			const fullResult = await buildUnifiedIndex({
-				repoRoot: root,
-				dbPath: bundlePath,
-				embed: deps.embed,
-				batchSize: deps.batchSize,
-				gitHead: opts.headSha,
-				now,
-				pid,
-			});
-			rmSync(`${bundlePath}.state.json`, { force: true });
-			// The checkout may have moved or gone dirty during the long full
-			// build: never record head content under opts.headSha unless it
-			// is still exactly at that HEAD on a clean tree. (Comparing
-			// buildSha here would prove nothing: the build was handed
-			// gitHead=opts.headSha, which resolveBuildSha returns verbatim.)
+			const escalatedScratchPath = join(
+				generationsDir(dir),
+				`gen-${generation}.escalated-scratch-${pid}.db`,
+			);
+			const cleanEscalated = (): void => {
+				for (const suffix of ["", "-wal", "-shm", "-journal", ".old", "-wal.old", "-shm.old", "-journal.old"])
+					rmSync(`${escalatedScratchPath}${suffix}`, { force: true });
+				rmSync(`${escalatedScratchPath}.state.json`, { force: true });
+				rmSync(`${escalatedScratchPath}.lock`, { force: true });
+			};
+			cleanEscalated();
+			let fullResult: Awaited<ReturnType<typeof buildUnifiedIndex>>;
+			try {
+				fullResult = await buildUnifiedIndex({
+					repoRoot: root,
+					dbPath: escalatedScratchPath,
+					embed: deps.embed,
+					batchSize: deps.batchSize,
+					gitHead: opts.headSha,
+					now,
+					pid,
+				});
+			} catch (error) {
+				cleanEscalated();
+				throw error;
+			}
+			rmSync(`${escalatedScratchPath}.state.json`, { force: true });
 			try {
 				assertCheckoutAtHead(root, opts.headSha);
 			} catch (error) {
-				for (const suffix of ["", "-wal", "-shm", "-journal"])
-					rmSync(`${bundlePath}${suffix}`, { force: true });
+				cleanEscalated();
 				throw error;
 			}
-			// Re-stamp provenance for this generation (the full builder stamps gen 0).
-			const stampDb = openIndexDb(bundlePath);
+			const stampDb = openIndexDb(escalatedScratchPath);
 			try {
 				stampKbProvenance(stampDb, {
 					generation,
@@ -806,14 +833,15 @@ export async function applyGeneration(
 				});
 				walCheckpointTruncate(stampDb);
 			} catch (error) {
-				for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-					rmSync(`${scratchPath}${suffix}`, { force: true });
-					rmSync(`${bundlePath}${suffix}`, { force: true });
-				}
+				try { stampDb.close(); } catch { /* discarded below */ }
+				cleanEscalated();
 				throw error;
-			} finally {
-				stampDb.close();
 			}
+			stampDb.close();
+			for (const suffix of ["-wal", "-shm", "-journal"])
+				rmSync(`${bundlePath}${suffix}`, { force: true });
+			renameSync(escalatedScratchPath, bundlePath);
+			rmSync(`${bundlePath}.state.json`, { force: true });
 			const manifest: GenerationManifest = {
 				repo,
 				generation,
@@ -855,12 +883,11 @@ export async function applyGeneration(
 					prepared.push({ entry, indexed: null, contentHash: "", wasRead: false });
 					continue;
 				}
-				const contained = containedRepoPath(root, entry.path);
-				if (contained === null) {
+				const text = readContainedRepoFile(root, entry.path);
+				if (text === null) {
 					prepared.push({ entry, indexed: null, contentHash: "", wasRead: false });
 					continue;
 				}
-				const text = readFileSync(contained, "utf8");
 				const indexed = await indexOneFile(deps.embed, entry.path, text, deps.batchSize);
 				prepared.push({ entry, indexed, contentHash: contentHashOf(text), wasRead: true });
 			}
@@ -874,7 +901,7 @@ export async function applyGeneration(
 				for (const item of prepared) {
 					if (item.entry.status === "R" && item.entry.oldPath !== undefined)
 						deleteIndexedFile(db, item.entry.oldPath);
-					if (item.entry.status !== "D") deleteIndexedFile(db, item.entry.path);
+					deleteIndexedFile(db, item.entry.path);
 					if (item.indexed !== null) insertIndexedFile(db, item.indexed);
 					// Mirror the full builder exactly: a walked+read file keeps a
 					// kb_files row even when it yields 0 chunks (chunk_count 0),
@@ -898,7 +925,13 @@ export async function applyGeneration(
 				setMeta(db, "buildSha", opts.headSha);
 				setMeta(db, "builtAt", now().toISOString());
 				setMeta(db, "chunkCount", String(countRows(db, "chunks")));
-				setMeta(db, "docCount", String(countRows(db, "kb_files")));
+				setMeta(
+					db,
+					"docCount",
+					String(
+						db.query<{ n: number }, []>("SELECT COUNT(DISTINCT path) AS n FROM chunks").get()?.n ?? 0,
+					),
+				);
 				// Integrity, inside the transaction: totals must reconcile with the
 				// per-file inventory, and every changed file must be in its
 				// expected state. Any mismatch throws and rolls everything back.

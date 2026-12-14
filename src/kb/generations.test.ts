@@ -178,6 +178,32 @@ describe("bootstrapGenerations", () => {
 		) as { dbSha256: string };
 		expect(onDisk.dbSha256).toBe(manifest.dbSha256);
 	});
+
+	test("zero-chunk file: kb_files row exists but docCount/filesAfter count only chunk-bearing paths", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1, "src/empty.ts": "" });
+		const dir = kbDir();
+		const manifest = await bootstrapGenerations(dir, root, { embed: fakeEmbed(), now: () => NOW });
+		expect(manifest.counts.filesAfter).toBe(1);
+		const empty = fileRows(bundlePath(dir), "src/empty.ts");
+		expect(empty.chunks).toHaveLength(0);
+		expect(empty.kbFile?.chunk_count).toBe(0);
+		expect(metaValue(bundlePath(dir), "docCount")).toBe("1");
+	});
+
+	test("in-tree symlink is indexed under its link path; out-of-tree symlink is not indexed", async () => {
+		const { root } = makeRepo({ "src/real.ts": APP_V1 });
+		const outside = join(mkdtempSync(join(tmpdir(), "kb-gen-out-")), "secret.ts");
+		writeFileSync(outside, "export const secret = 1;\n");
+		symlinkSync(join(root, "src", "real.ts"), join(root, "src", "link.ts"));
+		symlinkSync(outside, join(root, "src", "escape.ts"));
+		commitAll(root, "symlinks");
+		const dir = kbDir();
+		await bootstrapGenerations(dir, root, { embed: fakeEmbed(), now: () => NOW });
+		const dbPath = bundlePath(dir);
+		expect(fileRows(dbPath, "src/link.ts").chunks).toHaveLength(1);
+		expect(fileRows(dbPath, "src/escape.ts").chunks).toHaveLength(0);
+		expect(fileRows(dbPath, "src/escape.ts").kbFile).toBeNull();
+	});
 });
 
 describe("applyGeneration changed-set derivation", () => {
