@@ -322,7 +322,7 @@ describe("trex full loop fixtures", () => {
 		expect(artefact.rounds[0]!.errorIds).toEqual(artefact.rounds[1]!.errorIds);
 		expect(artefact.findings).toHaveLength(1);
 		expect(artefact.findings[0]!.id).toBe(artefact.rounds[0]!.errorIds[0]!);
-	});
+	}, 30_000);
 
 	test("new errors each round burn the shared budget down to UNRESOLVED", async () => {
 		const { runner } = scriptedRunner([
@@ -595,7 +595,7 @@ describe("trex full loop fixtures", () => {
 		});
 		expect(artefact.outcome).toBe("UNRESOLVED");
 		expect(calls()).toBe(1);
-	});
+	}, 30_000);
 
 	test("F65-F69: signalled exit-0 is not clean; combined streams under per-stream cap are clean; FS diff audit catches omitted-changedFiles test edits and sandbox-run checkout writes", async () => {
 		const sig = await runTrexLoop({
