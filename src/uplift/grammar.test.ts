@@ -2,6 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { ROOT_TAGS } from "../types.ts";
 import {
 	GRAMMAR_CORE_CHILDREN,
 	GRAMMAR_EDITION,
@@ -1041,6 +1042,22 @@ describe("review findings F-1..F-4 (round-8 regressions)", () => {
 			expect(rec.xml).toContain("<ORIGINAL>orig text</ORIGINAL>");
 			expect(validateSpecGrammar(rec.xml).ok).toBe(true);
 		}
+	});
+	test("F-4: prompt root list stays in sync with ROOT_TAGS; unknown/prefixed roots rejected", () => {
+		const section = UPLIFT_SYSTEM_PROMPT.slice(
+			UPLIFT_SYSTEM_PROMPT.indexOf("Pick exactly one root:"),
+			UPLIFT_SYSTEM_PROMPT.indexOf("Required children"),
+		);
+		const listed = [...section.matchAll(/^- ([A-Z_]+) -/gm)].map((m) => m[1]);
+		expect(listed).toEqual([...ROOT_TAGS]);
+		const unknown = `<FOO_PROMPT>${CORE}</FOO_PROMPT>`;
+		const parsed = parseSpec(unknown);
+		expect(parsed.root).toBeNull();
+		expect(parsed.failures[0]?.code).toBe("no_root");
+		expect(() => toCanonicalSpecRecord(unknown, "o", "s1")).toThrow();
+		const prefixed = `<u:BUILD_PROMPT xmlns:u="urn:x">${CORE}</u:BUILD_PROMPT>`;
+		expect(parseSpec(prefixed).failures[0]?.code).toBe("no_root");
+		expect(() => toCanonicalSpecRecord(prefixed, "o", "s1")).toThrow();
 	});
 	test("F-2: prompt root list agrees with registry for DESIGN_SYSTEM_CONTINUITY (root:false)", () => {
 		expect(TAG_REGISTRY.find((e) => e.tag === "DESIGN_SYSTEM_CONTINUITY")?.root).toBe(false);
