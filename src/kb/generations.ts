@@ -39,6 +39,7 @@ import {
 	existsSync,
 	fstatSync,
 	fsyncSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	openSync,
@@ -2409,6 +2410,12 @@ export async function applyGeneration(
 			recordGeneration(dir, pointer, manifest, bundlePath, () => lock.assertHeld());
 			return manifest;
 		}
+
+		// Non-escalated path: the scratch snapshot opened successfully above.
+		if (db === undefined)
+			throw new GenerationError(
+				"kb generation apply: scratch database unavailable without escalation",
+			);
 
 		if (!currentIntegrityOk) {
 			try {
