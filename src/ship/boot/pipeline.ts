@@ -225,13 +225,13 @@ export function attachBootManifest<T extends Record<string, unknown>>(
 	for (const k of ["leg", "configVersion", "swarmVariant", "spawnChannel"] as const) {
 		if (p[k] !== undefined) merged[k] = clone(p[k]) as never;
 	}
-	if (Array.isArray(p.stages) && p.stages.length > 0)
-		merged.stages = clone(p.stages) as never;
+	if (Array.isArray(p.stages) && p.stages.length > 0) merged.stages = clone(p.stages) as never;
 	for (const k of ["kb", "substrate", "core"] as const) {
 		if (isRecord(p[k])) merged[k] = clone({ ...manifest[k], ...(p[k] as object) }) as never;
 	}
 	for (const [k, v] of Object.entries(prior)) {
-		if (v !== undefined && !(k in merged)) (merged as unknown as Record<string, unknown>)[k] = clone(v);
+		if (v !== undefined && !(k in merged))
+			(merged as unknown as Record<string, unknown>)[k] = clone(v);
 	}
 	return { ...artefact, bootManifest: merged };
 }
@@ -487,7 +487,9 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 							Number.isFinite((c as { score: number }).score),
 					)
 				)
-					throw new Error("kb pack is malformed (chunks must be a non-empty array of {path:string,score:finite number})");
+					throw new Error(
+						"kb pack is malformed (chunks must be a non-empty array of {path:string,score:finite number})",
+					);
 				// F-22: storage is data - single-line only, no HTML-escaping (a&b.ts stays a&b.ts);
 				// escaping happens at render (prompt extract above, summary in renderBootSummary).
 				const sources = result.pack.chunks.map((c) => singleLine(c.path));
