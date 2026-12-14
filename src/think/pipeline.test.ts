@@ -1494,9 +1494,9 @@ describe("runThink per-node ToT", () => {
 		// F-26: an unusable selector reply degrades the node -- never a
 		// deterministic highest-priority-survivor verdict with full evidence.
 		expect(result.degraded.fills).toHaveLength(6);
-		// F-25: a malformed reply is retried within the fillRetries budget
-		// (default 2 retries = 3 attempts per node) before degrading.
-		expect(selectorCalls).toBe(18);
+		// F-29: an unusable selector reply is a content failure and is not retried at the fill
+		// layer: one selector call per node, and repair skips malformed nodes.
+		expect(selectorCalls).toBe(6);
 		for (const node of result.graph.nodes) {
 			expect(node.degraded).toBe(true);
 			expect(node.totEvidence).toBeUndefined();

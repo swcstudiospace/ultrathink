@@ -1166,7 +1166,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 		const roots = (root.causes.length > 0 ? root.causes : [root.cause]).map((c) => rootCause(c));
 		if (roots.some((r) => isAbortError(r))) return { transient: false, reason: "aborted" };
 		if (roots.some((r) => r instanceof FillRejectedError))
-			return { transient: true, reason: "fill rejected" };
+			return { transient: false, reason: "fill rejected" };
 		if (roots.some((r) => readReport(r) !== undefined))
 			return { transient: false, reason: "the completer already classified it" };
 		const verdicts = roots.map((r) => isTransientFailure(r, now));
