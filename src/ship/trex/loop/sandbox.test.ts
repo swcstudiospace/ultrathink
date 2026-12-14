@@ -46,14 +46,17 @@ describe("trex sandbox bubblewrap containment", () => {
 		}
 		expect(args).toContain("/tmp/scratch");
 		expect(args.join(" ")).not.toContain("--bind /tmp /tmp");
+		// Scratch is a size-bounded in-sandbox tmpfs, never a host-directory
+		// bind: tmpDirPath/TMPDIR host paths must not appear in argv at all.
 		const dedicated = buildTrexSandboxArgs(["bun", "test"], {
 			cwd: "/srv/checkout",
 			env: { TMPDIR: "/host-tmp" },
 			tmpDirPath: "/host/scratch-1",
 		});
-		const bindAt = dedicated.indexOf("/host/scratch-1");
-		expect(bindAt).toBeGreaterThan(-1);
-		expect(dedicated[bindAt + 1]).toBe("/tmp/scratch");
+		const tmpfsAt = dedicated.indexOf("/tmp/scratch");
+		expect(tmpfsAt).toBeGreaterThan(-1);
+		expect(dedicated[tmpfsAt - 1]).toBe("--tmpfs");
+		expect(dedicated).not.toContain("/host/scratch-1");
 		expect(dedicated).not.toContain("/host-tmp");
 	});
 

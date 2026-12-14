@@ -264,8 +264,7 @@ function resolveCommandBinary(
 
 /** Bubblewrap argv containing PR code (mirrors services/review-app/sandbox.ts):
  * no network, pid/ipc/uts/user namespaces, cleared env, host fs invisible
- * except /usr, the interpreter dir, a dedicated empty scratch directory
- * (opts.tmpDirPath, created per run by the runner) bound at
+ * except /usr, the interpreter dir, a size-bounded tmpfs at
  * TREX_SANDBOX_TMP, and the run cwd bound READ-ONLY at /work so PR code
  * can neither persist writes into the host checkout nor overwrite a
  * loaded module mid-run and restore it before exit (before/after
