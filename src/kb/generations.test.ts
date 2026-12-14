@@ -1150,6 +1150,64 @@ PRAGMA user_version = 1;
 		expect(fileRows(bundlePath(dir), "src/with\ttab.ts").chunks[0]?.text).toContain("return 2");
 	});
 
+	test("F-16: changing only a symlink target re-indexes the link path", async () => {
+		const { root } = makeRepo({ "src/real.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		symlinkSync(join(root, "src", "real.ts"), join(root, "src", "link.ts"));
+		const base = commitAll(root, "add link");
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/real.ts": APP_V2 });
+		const head = commitAll(root, "change target only");
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(false);
+		const link = fileRows(bundlePath(dir), "src/link.ts");
+		expect(link.chunks.map((c) => c.text).join("\n")).toContain("return 2");
+		expect(link.kbFile?.head_sha).toBe(head);
+		expect(link.kbFile?.content_hash).toBe(fileRows(bundlePath(dir), "src/real.ts").kbFile?.content_hash);
+	});
+
+	test("F-20: LF-containing filename fails closed in apply instead of mis-recording", async () => {
+		const { root, head: base } = makeRepo({ "src/with\nlf.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/with\nlf.ts": APP_V2 });
+		const head = commitAll(root, "change lf file");
+		const error = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		).then(
+			() => undefined,
+			(e: unknown) => e,
+		);
+		expect(error).toBeInstanceOf(GenerationError);
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(0);
+	});
+
+	test("F-18: unknown --flag=value after gen action reports unknown argument", async () => {
+		let errOut = "";
+		const code = await runKbCli(["gen", "apply", "--bogus=1", "--base", "x"], {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				errOut += t;
+			},
+			stderr: (t: string) => {
+				errOut += t;
+			},
+			cwd: "/tmp",
+			env: {},
+			embedClient: fakeEmbed(),
+			now: () => NOW,
+		});
+		expect(code).toBe(2);
+		expect(errOut).toContain("unknown argument --bogus");
+		expect(errOut).not.toContain("--bogus needs a value");
+	});
+
 	test("F-19: version>=1 DB with empty kb_files but chunks is repaired", () => {
 		const db = new Database(":memory:");
 		try {

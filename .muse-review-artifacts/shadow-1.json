@@ -1,16 +1,16 @@
 {
-  "briefHash": "e05ecccb6d962d8b0fe76a8bb210a3c287ba9a869a23da5d6e171508976fd6b9",
+  "briefHash": "5895ac5c82d297c7fba1cbd9ffc76bbc50cc8fa593952fc71e83a26a531a855f",
   "verdict": {
-    "briefHash": "e05ecccb6d962d8b0fe76a8bb210a3c287ba9a869a23da5d6e171508976fd6b9",
+    "briefHash": "5895ac5c82d297c7fba1cbd9ffc76bbc50cc8fa593952fc71e83a26a531a855f",
     "repo": "swcstudiospace/ultrathink",
     "pr": 508,
-    "headSha": "fdad6bd6ee4d6f06a67906a5259624b9d89745a2",
+    "headSha": "8950c944978538b0ffc05a6fe96954722feffc05",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 3,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 5,
+      "openMajors": 2,
       "openMinors": 0,
       "openNits": 0,
       "minorDeduction": 0,
@@ -25,64 +25,13 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "fdad6bd6ee4d6f06a67906a5259624b9d89745a2",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/kb/code-index.ts readContainedRepoFile returns null for every file when constants.O_NOFOLLOW is undefined (Windows); the non-pinned buildUnifiedIndex path treats null as a skip (probe size <= maxF",
-        "body": "src/kb/code-index.ts readContainedRepoFile returns null for every file when constants.O_NOFOLLOW is undefined (Windows); the non-pinned buildUnifiedIndex path treats null as a skip (probe size <= maxFileBytes, no pinnedHeadText), so a Windows daemon build silently indexes zero local files and stamps the empty DB under HEAD instead of failing closed.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 508,
-        "headSha": "fdad6bd6ee4d6f06a67906a5259624b9d89745a2",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/kb/generations.ts validateChangedSet rejects /[\\0-\\x1f\\x7f\\\\]/ including tab (\\x09) and newline, so applyGeneration rejects derived changed sets for valid tab/newline-containing filenames even tho",
-        "body": "src/kb/generations.ts validateChangedSet rejects /[\\0-\\x1f\\x7f\\\\]/ including tab (\\x09) and newline, so applyGeneration rejects derived changed sets for valid tab/newline-containing filenames even though deriveChangedSet's -z parsing deliberately preserves them and full builds index such paths.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 508,
-        "headSha": "fdad6bd6ee4d6f06a67906a5259624b9d89745a2",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/kb/generations.ts incremental apply only prepares entries in the (gitlink-expanded) changed set; a committed in-tree final-component symlink indexed under its link path by walkRepoSource is never ",
-        "body": "src/kb/generations.ts incremental apply only prepares entries in the (gitlink-expanded) changed set; a committed in-tree final-component symlink indexed under its link path by walkRepoSource is never refreshed when its target file changes, leaving stale chunks/kb_files rows for the link path under the new headSha that a full build would not produce.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 508,
-        "headSha": "fdad6bd6ee4d6f06a67906a5259624b9d89745a2",
+        "headSha": "8950c944978538b0ffc05a6fe96954722feffc05",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "src/kb/code-index.ts",
-          "lineStart": 812,
+          "lineStart": 840,
           "side": "RIGHT"
         },
         "title": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an ar",
@@ -96,16 +45,16 @@
         "rubricVersion": "v2"
       },
       {
-        "id": "F-5",
+        "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "fdad6bd6ee4d6f06a67906a5259624b9d89745a2",
+        "headSha": "8950c944978538b0ffc05a6fe96954722feffc05",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "src/kb/generations.ts",
-          "lineStart": 1730,
+          "lineStart": 1726,
           "side": "RIGHT"
         },
         "title": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an ar",
@@ -123,12 +72,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 5 files"
+        "detail": "2 parts across 7 files"
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 1 confidence 0.8"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -148,7 +97,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "2 finding(s) from 2 match(es) on added lines (5 file(s) scanned, engine cache)"
+        "detail": "2 finding(s) from 2 match(es) on added lines (7 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -257,14 +206,14 @@
         }
       ]
     },
-    "synthesisAt": 1797279506902,
-    "signature": "173f6f9eeed105f1e4e9c59411e58cdad93197a2e305069377ee9dd7b95d05da"
+    "synthesisAt": 1797281242606,
+    "signature": "ce0f15bd3505319705186ecb260cf7306d4effa4f77ea3a254b6f550b6aec591"
   },
   "panelScore": {
-    "score": 0,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
+    "openMajors": 2,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
@@ -278,10 +227,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 6,
+    "openMajors": 5,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -299,7 +248,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "2 finding(s) from 2 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
+      "detail": "2 finding(s) from 2 match(es) on added lines (7 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -312,20 +261,13 @@
       "src/kb/code-index.ts|security|child_process exec/execSync called with a template literal that interpolates values into a shell command string: any int",
       "src/kb/generations.ts|security|child_process exec/execSync called with a template literal that interpolates values into a shell command string: any int"
     ],
-    "panelOnly": [
-      "|correctness|src/kb/code-index.ts readContainedRepoFile returns null for every file when constants.O_NOFOLLOW is undefined (Windows);",
-      "|correctness|src/kb/generations.ts incremental apply only prepares entries in the (gitlink-expanded) changed set; a committed in-tree",
-      "|correctness|src/kb/generations.ts validateChangedSet rejects /[\\0-\\x1f\\x7f\\\\]/ including tab (\\x09) and newline, so applyGeneration "
-    ],
+    "panelOnly": [],
     "incumbentOnly": [
-      "src/kb/cli.ts|correctness|In parseArgs gen-action scan, a VALUE_FLAGS token at end or followed by --flag is reported as needs a value, but the sca",
-      "src/kb/code-index.ts|correctness|migrateIndexDb: when version >= KB_SCHEMA_VERSION and kb_files missing, it creates the table and backfills, but when kbF",
-      "src/kb/code-index.ts|correctness|readContainedRepoFile returns null for every file when constants.O_NOFOLLOW is undefined (Windows), and the non-pinned b",
-      "src/kb/generations.ts|correctness|validateChangedSet rejects control characters including tab/newline via /[\\0-\\x1f\\x7f\\\\]/, so applyGeneration rejects de",
-      "|correctness|buildUnifiedIndex pinned verification compares contentHashOf(normalizeLineEndings(expected)) to hashes.pinnedHash which ",
-      "|correctness|readContainedRepoFile rejects any final-component symlink swap via O_NOFOLLOW even when the validated target was itself ",
-      "|correctness|walkRepoSource canonical-path reporting: entries reached via a non-canonical alias dir use entryTargetRel.join('/') as p",
-      "|security|resolveBuildSha lowercases override without validating it is 40-hex or non-empty, and generators bootstrap passes no git"
+      "src/kb/cli.ts|correctness|In parseArgs, the --flag=value form returns '<flag> needs a value' for any unknown flag (e.g. --bogus=1) because the eqF",
+      "src/kb/code-index.ts|correctness|readContainedRepoFile returns null for every file when constants.O_NOFOLLOW is undefined. The non-pinned buildUnifiedInd",
+      "src/kb/code-index.ts|correctness|resolveBuildSha now returns '' for any non-40-hex gitHead override instead of the planted override. Existing daemon/loca",
+      "src/kb/generations.ts|correctness|Incremental apply only expands gitlink prefixes, not in-tree final-component symlinks. walkRepoSource indexes a symlink ",
+      "src/kb/generations.ts|correctness|validateChangedSet's validPath now permits tab/LF/CR, but the derived-set validation is applied to explicit sets while d"
     ]
   },
   "perLens": [
@@ -338,9 +280,9 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -355,7 +297,7 @@
       "raised": 2,
       "matched": 2,
       "precision": 1,
-      "recall": 0.2
+      "recall": 0.2857142857142857
     },
     {
       "lens": "adversary",
@@ -366,7 +308,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-508-fdad6bd6ee4d",
+    "runId": "ci-swcstudiospace/ultrathink-508-8950c9449785",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

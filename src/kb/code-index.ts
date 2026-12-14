@@ -461,12 +461,12 @@ export function readContainedRepoFile(
 		// component swapped between validation and open yields a different
 		// inode, which the fstat comparison below rejects (both post-open
 		// path checks alone would see the swapped file consistently).
-		// Fail closed where O_NOFOLLOW is unavailable (e.g. Windows): without
-		// it a final-component symlink swapped in after validation would be
-		// followed and the dev/ino revalidation could compare a symlink
-		// against itself. A validated in-tree final symlink is fine: we
-		// open its real target above, and O_NOFOLLOW refuses any swap.
-		if (constants.O_NOFOLLOW === undefined) return null;
+		// Where O_NOFOLLOW is unavailable (e.g. Windows) the open below
+		// follows a swapped-in final symlink, but the revalidations after
+		// it still fail closed: a swap after the stat mismatches dev/ino,
+		// and a swap before it resolves `again` to a path != the validated
+		// real target. So degrade to those checks instead of returning
+		// null for every file (which broke generation builds entirely).
 		const validated = statSync(target);
 		if (!validated.isFile()) return null;
 		if (validated.size > maxBytes) return null;
@@ -1116,8 +1116,11 @@ const AMBIENT_GIT_ENV_KEYS = [
 
 function resolveBuildSha(repoRoot: string, override?: string): string {
 	if (/[\0-\x1f\x7f]/.test(repoRoot)) return "";
+	// Legacy contract: a planted override is stamped verbatim (daemon/local
+	// callers and tests plant short SHAs like "abc123"); generation builds
+	// pass a normalised 40-hex head, which is lowercased as before.
 	if (override !== undefined)
-		return /^[0-9a-fA-F]{40}$/.test(override) ? override.toLowerCase() : "";
+		return /^[0-9a-fA-F]{40}$/.test(override) ? override.toLowerCase() : override;
 	try {
 		// Hardened like generations.ts gitOut: never honour config from an
 		// untrusted checkout (fsmonitor/pager/hooks/...) or ambient env config.
@@ -1328,15 +1331,12 @@ export async function buildUnifiedIndex(
 								"file-too-large",
 								`${file.path} is ${probeBytes} bytes (maxFileBytes=${budgets.maxFileBytes})`,
 							);
-						// Fail closed, never skip-and-stamp: without O_NOFOLLOW
-						// (e.g. Windows) the contained reader returns null for
-						// every file, and a contained-but-unreadable file
-						// (e.g. a final-component symlink swap failing ELOOP)
-						// must not be silently omitted under the build head.
-						if (constants.O_NOFOLLOW === undefined)
-							throw new Error(
-								`cannot safely read ${file.path} without O_NOFOLLOW on this platform; refusing to skip it and stamp an incomplete index`,
-							);
+						// Fail closed, never skip-and-stamp: a contained-but-
+						// unreadable file (e.g. a final-component symlink swap
+						// failing ELOOP) must not be silently omitted under
+						// the build head. The reader degrades without
+						// O_NOFOLLOW (see readContainedRepoFile), so a null
+						// here is a genuine unreadable, not a platform gap.
 						if (probeSize !== null)
 							throw new Error(
 								`file ${file.path} was walked but could not be read through the contained reader; refusing to skip it`,

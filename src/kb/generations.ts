@@ -1108,6 +1108,83 @@ export function deriveChangedSet(
 }
 
 /**
+ * Maps each final-component symlink in the tree at `sha` to the canonical
+ * in-tree path it ultimately resolves to (following symlink chains and
+ * intermediate directory symlinks; dangling targets map to their lexical
+ * in-tree path). Full builds index such a link under its own path, so an
+ * incremental apply must re-index every link whose resolved target is in
+ * the changed set - otherwise the link keeps stale chunks stamped with
+ * the new headSha.
+ */
+function symlinkTargetMap(root: string, sha: string): Map<string, string> {
+	const tree = new Map<string, HeadTreeEntry>();
+	try {
+		for (const record of gitOut(root, ["ls-tree", "-r", "-z", sha]).split("\0")) {
+			if (record === "") continue;
+			const tab = record.indexOf("\t");
+			if (tab < 0) continue;
+			const meta = record.slice(0, tab).split(" ");
+			if (meta[0] === undefined || meta[2] === undefined) continue;
+			tree.set(record.slice(tab + 1), { mode: meta[0], oid: meta[2] });
+		}
+	} catch {
+		throw new GenerationError(`cannot list tree at ${sha} in ${root}; cannot identify symlink targets`);
+	}
+	const blobText = (oid: string): string | null => {
+		try {
+			return gitOut(root, ["cat-file", "blob", oid]);
+		} catch {
+			return null;
+		}
+	};
+	const lexicalTarget = (linkRel: string, target: string): string | null => {
+		if (target === "") return null;
+		if (isAbsolute(target)) {
+			const rel = relative(resolve(root), resolve(target)).split(sep).join("/");
+			return rel !== "" && rel !== ".." && !rel.startsWith("../") ? rel : null;
+		}
+		const segs = linkRel.includes("/") ? linkRel.slice(0, linkRel.lastIndexOf("/")).split("/") : [];
+		for (const seg of target.split("/")) {
+			if (seg === "" || seg === ".") continue;
+			if (seg === "..") {
+				if (segs.length === 0) return null;
+				segs.pop();
+			} else segs.push(seg);
+		}
+		return segs.length > 0 ? segs.join("/") : null;
+	};
+	const resolveCanonical = (rel: string, seen: ReadonlySet<string>): string => {
+		const entry = tree.get(rel);
+		if (entry !== undefined) {
+			if (entry.mode !== "120000" || seen.has(rel)) return rel;
+			const text = blobText(entry.oid);
+			const targetRel = text === null ? null : lexicalTarget(rel, text);
+			if (targetRel === null) return rel;
+			return resolveCanonical(targetRel, new Set([...seen, rel]));
+		}
+		let bestPath = "";
+		for (const [p, e] of tree) {
+			if (e.mode === "120000" && rel.startsWith(`${p}/`) && p.length > bestPath.length && !seen.has(p))
+				bestPath = p;
+		}
+		if (bestPath === "") return rel;
+		const bestEntry = tree.get(bestPath) as HeadTreeEntry;
+		const text = blobText(bestEntry.oid);
+		const targetRel = text === null ? null : lexicalTarget(bestPath, text);
+		if (targetRel === null) return rel;
+		const resolvedDir = resolveCanonical(targetRel, new Set([...seen, bestPath]));
+		return `${resolvedDir}/${rel.slice(bestPath.length + 1)}`;
+	};
+	const out = new Map<string, string>();
+	for (const [p, entry] of tree) {
+		if (entry.mode !== "120000") continue;
+		const resolved = resolveCanonical(p, new Set());
+		if (resolved !== p) out.set(p, resolved);
+	}
+	return out;
+}
+
+/**
  * Rejects an ambiguous changed set before any write: duplicate target paths
  * (including a `D` paired with a later add of the same path, where deleting
  * first and inserting last would silently let one entry clobber the other),
@@ -1123,10 +1200,14 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 		path !== "" &&
 		!isAbsolute(path) &&
 		!/^[A-Za-z]:/.test(path) &&
-		// Allow tab/LF/CR: deriveChangedSet's -z parsing deliberately
-		// preserves them inside filenames, and full builds index such
-		// paths; only NUL/other C0 controls, DEL and backslash are invalid.
+		// Allow tab: deriveChangedSet's -z parsing preserves it inside
+		// filenames and SQLite/manifests/git -z all carry it intact. LF/CR
+		// are rejected instead: several git/filesystem paths trim or
+		// normalise them, so accepting them would mis-record the path
+		// downstream rather than fail closed here.
 		!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\\]/.test(path) &&
+		!path.includes("\n") &&
+		!path.includes("\r") &&
 		path
 			.split("/")
 			.every((seg) => seg !== "" && seg !== "." && seg !== ".." && !/^[A-Za-z]:$/.test(seg));
@@ -1966,6 +2047,21 @@ export async function applyGeneration(
 				if (entry.status === "R" && entry.oldPath !== undefined)
 					for (const p of indexedPaths.filter((x) => x.startsWith(`${entry.oldPath as string}/`)))
 						addEffective({ path: p, status: "D" });
+			}
+			// Expand final-component symlinks: walkRepoSource indexes a link
+			// under its own path, so when only its target changed the link's
+			// rows would otherwise be carried into the new generation stale
+			// (old chunks/content_hash, new headSha). Re-index every HEAD
+			// link resolving to a changed path (or a rename's oldPath);
+			// a link no longer walked (target deleted) deletes its rows.
+			const changedTargets = new Set<string>();
+			for (const e of effectiveByPath.values()) {
+				changedTargets.add(e.path);
+				if (e.oldPath !== undefined) changedTargets.add(e.oldPath);
+			}
+			for (const [link, resolved] of symlinkTargetMap(root, opts.headSha)) {
+				if (!changedTargets.has(resolved) || effectiveByPath.has(link)) continue;
+				addEffective({ path: link, status: walkedPaths.has(link) ? "M" : "D" });
 			}
 			const effectiveChangedSet = [...effectiveByPath.values()];
 

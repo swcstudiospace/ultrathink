@@ -202,7 +202,8 @@ function parseArgs(argv: string[]): ParseOutcome {
 		if (eqForm !== null) {
 			const name = `--${eqForm[1] as string}`;
 			const value = eqForm[2] as string;
-			if (!(name in VALUE_FLAGS) || value === "" || value.startsWith("--"))
+			if (!(name in VALUE_FLAGS)) return { ok: false, error: `unknown argument ${name}` };
+			if (value === "" || value.startsWith("--"))
 				return { ok: false, error: `${name} needs a value` };
 			if (name === "--dir") args.dir = value;
 			else if (name === "--base-url") args.baseUrl = value;
