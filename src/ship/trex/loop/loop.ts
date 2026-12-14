@@ -40,9 +40,11 @@
  */
 import { createHash } from "node:crypto";
 import {
+	closeSync,
 	existsSync,
 	lstatSync,
-	readFileSync,
+	openSync,
+	readSync,
 	readlinkSync,
 	readdirSync,
 	type Dirent,
@@ -206,8 +208,32 @@ const HARNESS_DIRS = new Set([
 	"snapshots",
 	"__snapshots__",
 	"__mocks__",
+	"mock",
+	"mocks",
+	"support",
+	"test-support",
+	"testsupport",
+	"test_support",
+	"test-helpers",
+	"testhelpers",
+	"test_helpers",
+	"test-utilities",
+	"testutilities",
+	"test_utils",
+	"helpers",
+	"harness",
 ]);
-const HARNESS_BASENAMES = new Set(["package.json", "bunfig.toml", "conftest.py"]);
+const HARNESS_BASENAMES = new Set([
+	"package.json",
+	"bunfig.toml",
+	"conftest.py",
+	"pyproject.toml",
+	"pytest.ini",
+	"setup.cfg",
+	"setup.py",
+	"tox.ini",
+	"tsconfig.json",
+]);
 const HARNESS_WORDS = new Set([
 	"test",
 	"tests",
@@ -219,6 +245,20 @@ const HARNESS_WORDS = new Set([
 	"snapshots",
 	"preload",
 	"setup",
+	"mock",
+	"mocks",
+	"harness",
+	"support",
+	"helper",
+	"helpers",
+	"stub",
+	"stubs",
+	"fake",
+	"fakes",
+	"teardown",
+	"testsupport",
+	"testhelper",
+	"testhelpers",
 ]);
 function isTestHarnessFile(path: string): boolean {
 	const normalized = path.replace(/\\/g, "/").toLowerCase();
@@ -227,6 +267,8 @@ function isTestHarnessFile(path: string): boolean {
 	if (segments.some((segment) => HARNESS_DIRS.has(segment))) return true;
 	if (HARNESS_BASENAMES.has(base)) return true;
 	if (/^(jest|vitest|playwright|cypress)(\.config)?\./.test(base)) return true;
+	if (/^tsconfig\..+\.json$/.test(base)) return true;
+	if (/^(babel|webpack|vite|rollup)(\.config)?\./.test(base)) return true;
 	if (/\.(test|spec)\.[^/]+$/.test(base) || base.endsWith(".snap")) return true;
 	const words = normalized.split(/[^a-z0-9]+/).filter((word) => word.length > 0);
 	if (words.some((word) => HARNESS_WORDS.has(word))) return true;
@@ -239,19 +281,31 @@ function isTestHarnessFile(path: string): boolean {
 			word === "setuptests",
 	);
 }
-/**
- * Trees a run/fixer may not silently write: node_modules (loaded by a
- * recheck) and .git (hooks/config). They are fingerprinted by
- * size+mtime rather than skipped or content-hashed - every entry is
- * walked, so planted/modified/deleted files are detected without
- * hashing a large installed tree on every snapshot.
- */
-const SNAPSHOT_META_DIRS = new Set([".git", "node_modules"]);
+/** Streamed content hash (never size+mtime only, so same-size edits with restored mtime are caught). */
+function hashFileContent(path: string): string {
+	const hash = createHash("sha256");
+	const fd = openSync(path, "r");
+	try {
+		const buf = Buffer.alloc(65_536);
+		let read = readSync(fd, buf, 0, buf.length, null);
+		while (read > 0) {
+			hash.update(buf.subarray(0, read));
+			read = readSync(fd, buf, 0, buf.length, null);
+		}
+	} finally {
+		closeSync(fd);
+	}
+	return hash.digest("hex");
+}
 
-/** Content fingerprint of every file under root (symlinks not followed). */
+/**
+ * Content fingerprint of EVERY file under root (symlinks not followed),
+ * including .git, node_modules, large files, and .trex-sandbox-* paths:
+ * a run that reaches any of them is reported by changedSince().
+ */
 function snapshotTree(root: string): Map<string, string> {
 	const out = new Map<string, string>();
-	const walk = (rel: string, metaOnly: boolean): void => {
+	const walk = (rel: string): void => {
 		let entries: Dirent[];
 		try {
 			entries = readdirSync(rel ? join(root, rel) : root, { withFileTypes: true });
@@ -259,34 +313,30 @@ function snapshotTree(root: string): Map<string, string> {
 			return;
 		}
 		for (const entry of entries) {
-			if (entry.name.startsWith(".trex-sandbox-")) continue;
 			const path = rel ? `${rel}/${entry.name}` : entry.name;
 			if (entry.isDirectory()) {
-				walk(path, metaOnly || SNAPSHOT_META_DIRS.has(entry.name));
+				walk(path);
 			} else if (entry.isSymbolicLink()) {
 				try {
 					out.set(path, `link:${readlinkSync(join(root, path))}`);
 				} catch {
-					// Unreadable symlink: leave it out of the fingerprint.
+					out.set(path, "link:unreadable");
 				}
 			} else if (entry.isFile()) {
 				try {
-					const stat = lstatSync(join(root, path));
-					out.set(
-						path,
-						metaOnly || stat.size > 8 * 1024 * 1024
-							? `meta:${stat.size}:${stat.mtimeMs}`
-							: createHash("sha256")
-									.update(readFileSync(join(root, path)))
-									.digest("hex"),
-					);
+					out.set(path, hashFileContent(join(root, path)));
 				} catch {
-					// Unreadable file: leave it out of the fingerprint.
+					try {
+						const stat = lstatSync(join(root, path));
+						out.set(path, `unreadable:${stat.size}:${stat.mtimeMs}:${stat.mode}`);
+					} catch {
+						out.set(path, "unreadable");
+					}
 				}
 			}
 		}
 	};
-	walk("", false);
+	walk("");
 	return out;
 }
 
@@ -316,7 +366,7 @@ function classify(
 	const excerpt = output.slice(0, OUTPUT_EXCERPT_CHARS);
 	const cap = input.config.sandbox.maxOutputBytes;
 	const truncated =
-		result.outputExceeded === true || result.stdout.length >= cap || result.stderr.length >= cap;
+		result.outputExceeded === true || result.stdout.length > cap || result.stderr.length > cap;
 	if (result.spawnFailed) {
 		// Host spawn-level failure (binary absent, OS refusal) is an
 		// env gap. Resource/self kills (exitCode null + signal/budget
@@ -326,10 +376,18 @@ function classify(
 	const budgetKilled =
 		result.timedOut || result.memoryExceeded || result.outputExceeded === true || truncated;
 	if (result.exitCode === 127 && !budgetKilled && !result.signal) {
-		// Missing interpreter/command INSIDE bubblewrap: bwrap spawns
-		// fine, exec of the inner command fails with 127. That is the
-		// documented missing-dependency ENV_GAP, not a scored error.
-		return { kind: "env-gap", result, excerpt };
+		// Only bwrap's OWN exec failure (its stderr names itself and the
+		// configured binary, e.g. "bwrap: execvp bun: No such file or
+		// directory") is an ENV_GAP. PR code exiting 127 itself — with
+		// no such line — is a scored failure, never suppressed.
+		const binary = check.command[0] ?? "";
+		const bwrapExecFailure = output.split(/\r?\n/).some((line) => {
+			const t = line.trim();
+			if (!/^bwrap:/i.test(t)) return false;
+			if (binary !== "" && !t.includes(binary)) return false;
+			return /\bexec/i.test(t) || /no such file or directory/i.test(t);
+		});
+		if (bwrapExecFailure) return { kind: "env-gap", result, excerpt };
 	}
 	const checker =
 		input.artifactChecker ??
@@ -720,7 +778,18 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				"UNRESOLVED",
 				`recheck run wrote ${recheckWrites.join(", ")} in the checkout; its result cannot be trusted in the same tree`,
 			);
-			return finish("UNRESOLVED", [...current.errors, tamper]);
+			const unresolved: TrexError[] = [];
+			const seenIds = new Set<string>();
+			for (const error of [
+				...current.errors,
+				...(recheck.kind === "errors" ? recheck.errors : []),
+				tamper,
+			]) {
+				if (seenIds.has(error.id)) continue;
+				seenIds.add(error.id);
+				unresolved.push(error);
+			}
+			return finish("UNRESOLVED", unresolved);
 		}
 		if (recheck.kind === "clean") {
 			transition("RESOLVED", "recheck clean after the fixer patch");

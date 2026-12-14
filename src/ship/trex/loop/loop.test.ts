@@ -553,6 +553,133 @@ describe("trex full loop fixtures", () => {
 		}
 	});
 
+	test("F17-F21: 127 without bwrap exec line is scored; exactly-cap output is clean; expanded harness files refused; node_modules/.trex-sandbox writes quarantined; recheck-quarantine findings include recheck errors", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "trex-loop-f17-"));
+		try {
+			const { mkdirSync, statSync, utimesSync } = await import("node:fs");
+			// F17: PR code exiting 127 itself (no bwrap line) is scored, not ENV_GAP.
+			const pr127 = await runTrexLoop({
+				config: { ...config, mode: "gate" },
+				repo: "acme/widgets",
+				cwd: dir,
+				runner: scriptedRunner([runResult({ exitCode: 127 })]).runner,
+				roundBudget: 0,
+				now: clock(),
+			});
+			expect(pr127.outcome).toBe("UNRESOLVED");
+			expect(pr127.gateContribution).toBe(1);
+			expect(pr127.labels).not.toContain("environment-gap");
+			// F17: genuine bwrap exec failure of the configured binary is ENV_GAP.
+			const bwrap127 = await runTrexLoop({
+				config,
+				repo: "acme/widgets",
+				cwd: dir,
+				runner: scriptedRunner([
+					runResult({ exitCode: 127, stderr: "bwrap: execvp bun: No such file or directory" }),
+				]).runner,
+				now: clock(),
+			});
+			expect(bwrap127.outcome).toBe("ENV_GAP");
+			// F21: exactly the per-stream cap completes cleanly.
+			const exactCap = await runTrexLoop({
+				config,
+				repo: "acme/widgets",
+				cwd: dir,
+				runner: scriptedRunner([runResult({ exitCode: 0, stdout: "x".repeat(65_536) })]).runner,
+				now: clock(),
+			});
+			expect(exactCap.outcome).toBe("NO_ERRORS");
+			// F20: expanded harness wiring is refused from changedFiles.
+			for (const file of [
+				"pyproject.toml",
+				"pytest.ini",
+				"setup.cfg",
+				"tsconfig.json",
+				"tsconfig.base.json",
+				"src/mocks/fake.ts",
+				"src/test-support/helpers.ts",
+			]) {
+				const s = scriptedRunner([errorRun(), cleanRun()]);
+				const art = await runTrexLoop({
+					config,
+					repo: "acme/widgets",
+					cwd: dir,
+					runner: s.runner,
+					fixer: async () => ({ patched: true, summary: "p", changedFiles: [file] }),
+					now: clock(),
+				});
+				expect(art.outcome).toBe("UNRESOLVED");
+				expect(s.calls()).toBe(1);
+			}
+			// F18: same-size node_modules edit with restored mtime during recheck quarantines.
+			const modDir = join(dir, "node_modules", "pkg");
+			mkdirSync(modDir, { recursive: true });
+			const modFile = join(modDir, "index.js");
+			writeFileSync(modFile, "AAAA");
+			const modStat = statSync(modFile);
+			let modCalls = 0;
+			const modRunner: TrexCommandRunner = async () => {
+				modCalls += 1;
+				if (modCalls === 1) return errorRun();
+				writeFileSync(modFile, "BBBB");
+				utimesSync(modFile, modStat.atime, modStat.mtime);
+				return cleanRun();
+			};
+			const modArt = await runTrexLoop({
+				config,
+				repo: "acme/widgets",
+				cwd: dir,
+				runner: modRunner,
+				fixer: async () => ({ patched: true, summary: "p" }),
+				now: clock(),
+			});
+			expect(modArt.outcome).toBe("UNRESOLVED");
+			// F18: writes under .trex-sandbox-* during the initial run quarantine.
+			let fixerCalls = 0;
+			const sbRunner: TrexCommandRunner = async (_c, o) => {
+				mkdirSync(join(o.cwd, ".trex-sandbox-evil"), { recursive: true });
+				writeFileSync(join(o.cwd, ".trex-sandbox-evil", "planted.ts"), "x");
+				return errorRun();
+			};
+			const sbArt = await runTrexLoop({
+				config,
+				repo: "acme/widgets",
+				cwd: dir,
+				runner: sbRunner,
+				fixer: async () => {
+					fixerCalls += 1;
+					return { patched: true, summary: "p" };
+				},
+				now: clock(),
+			});
+			expect(sbArt.outcome).toBe("UNRESOLVED");
+			expect(fixerCalls).toBe(0);
+			rmSync(join(dir, ".trex-sandbox-evil"), { recursive: true, force: true });
+			// F19: recheck-write quarantine findings/gate include the recheck errors.
+			let rqCalls = 0;
+			const rqRunner: TrexCommandRunner = async (_c, o) => {
+				rqCalls += 1;
+				if (rqCalls === 1) return runResult({ exitCode: 1, stderr: "error: first failure (src/a.ts:1)" });
+				writeFileSync(join(o.cwd, "planted.ts"), "x");
+				return runResult({ exitCode: 1, stderr: "error: second failure (src/b.ts:2)" });
+			};
+			const rqArt = await runTrexLoop({
+				config: { ...config, mode: "gate" },
+				repo: "acme/widgets",
+				cwd: dir,
+				runner: rqRunner,
+				fixer: async () => ({ patched: true, summary: "p" }),
+				now: clock(),
+			});
+			expect(rqArt.outcome).toBe("UNRESOLVED");
+			expect(rqArt.findings.map((f) => f.id)).toContain(rqArt.rounds[1]!.errorIds[0]!);
+			expect(rqArt.gateContribution).toBe(rqArt.findings.length);
+			expect(rqArt.gateContribution).toBe(3);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	test("F32: </trex_fix> in traces/line is escaped in fixer prompt", () => {
 		const input = buildFixerSessionInput({
 			repo: "acme/`x`",

@@ -155,6 +155,17 @@ describe("trex sandbox runner (real child processes)", () => {
 		expect(result.stdout.length).toBeLessThanOrEqual(1_024);
 	});
 
+	test("exactly at the output cap completes without outputExceeded", async () => {
+		if (!HAS_BWRAP) return;
+		const runner = createSandboxRunner({ ...baseConfig, maxOutputBytes: 1_024 }, pathEnv);
+		const result = await runner(["bun", scriptFile('process.stdout.write("x".repeat(1_024))')], {
+			cwd: process.cwd(),
+		});
+		expect(result.exitCode).toBe(0);
+		expect(result.outputExceeded).toBeFalsy();
+		expect(result.stdout.length).toBe(1_024);
+	});
+
 	test("F65/F66: bad-cwd run settles without leaking scratch; combined streams under the per-stream cap do not trip outputExceeded", async () => {
 		const scratch = () => readdirSync(tmpdir()).filter((n) => n.startsWith("trex-scratch-")).length;
 		const before = scratch();

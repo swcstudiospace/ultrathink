@@ -354,15 +354,18 @@ export function createSandboxRunner(
 			}, 250);
 			const onData = (isStdout: boolean, chunk: Buffer): void => {
 				const current = isStdout ? stdout : stderr;
+				const text = chunk.toString("utf8");
+				// Per-stream cap (config maxOutputBytes): only output
+				// BEYOND the cap is discarded and kills the group; a run
+				// producing exactly the cap completes cleanly. Combined
+				// stdout+stderr is not capped.
+				const exceedsCap = current.length + text.length > cap;
 				if (current.length < cap) {
-					const kept = current + chunk.toString("utf8").slice(0, cap - current.length);
+					const kept = current + text.slice(0, cap - current.length);
 					if (isStdout) stdout = kept;
 					else stderr = kept;
 				}
-				// Per-stream cap (config maxOutputBytes): excess on that
-				// stream is discarded, never accumulated, and the breach
-				// kills the group. Combined stdout+stderr is not capped.
-				if ((isStdout ? stdout.length : stderr.length) >= cap) {
+				if (exceedsCap) {
 					outputExceeded = true;
 					killGroup();
 				}
