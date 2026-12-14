@@ -1,0 +1,359 @@
+{
+  "briefHash": "cf3d8775777896a85358a681d1c5ff6334418ec3d4aa29b3775dd0ee43050a01",
+  "verdict": {
+    "briefHash": "cf3d8775777896a85358a681d1c5ff6334418ec3d4aa29b3775dd0ee43050a01",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 505,
+    "headSha": "b4a73889af2063b58932dddfd123585552af1f57",
+    "round": 2,
+    "score": {
+      "score": 3,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 4,
+      "openNits": 0,
+      "minorDeduction": 2,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "b4a73889af2063b58932dddfd123585552af1f57",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/think/shape.ts"
+        },
+        "title": "allocateBranches enforces the 48-branch ceiling only per attempt, not per plan. fillWave/fillNode retry the whole branch phase (attemptBranches at the node's full allocated count) on transient or Fill",
+        "body": "allocateBranches enforces the 48-branch ceiling only per attempt, not per plan. fillWave/fillNode retry the whole branch phase (attemptBranches at the node's full allocated count) on transient or FillRejected failures, the repair pass re-runs failed trees, and host/native completers retry each branch internally, while promptAccounting reports only allocated branches plus selection calls. An attacker-shaped graph and content that makes branches fail parsing therefore multiplies the nominal 48-branch budget several-fold, with the shape flags record-only.\n\nChain: 1) Attacker-influenced uplift/graph yields a valid 8-node graph at the 48-branch allocation ceiling. 2) Attacker content in the brief or predecessor blocks makes branch completions malformed or otherwise retryable. 3) withRetry in fillNode/fillWave re-runs attemptBranches for every retry, repairPass re-runs the tree again, and completer-level retries multiply each branch call further. 4) Actual calls reach multiples of 48 per plan while shape.branchBudget.used still reports the per-attempt allocation, exhausting provider quota and rate limits and degrading all subsequent fills.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: pipeline.test.ts and drive.test.ts expectations show 3 attempts x allocated branches, repair trees doubling per-node branch calls (e.g. 14-21 calls for a 7-branch node), with no per-plan cap tying retries to BRANCH_BUDGET\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "b4a73889af2063b58932dddfd123585552af1f57",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/think/pipeline.ts"
+        },
+        "title": "Wave-bundling puts every candidate of every node in a dependency wave into one selector LLM call. Candidate text is XML-escaped but remains instruction-bearing natural language, and validateWaveSelect",
+        "body": "Wave-bundling puts every candidate of every node in a dependency wave into one selector LLM call. Candidate text is XML-escaped but remains instruction-bearing natural language, and validateWaveSelection/parseWaveSelections check only shape and index range. A poisoned branch for one node can steer the shared selector's verdict for a sibling node, and the result is then recorded in totEvidence as a legitimate wave-bundled verdict and propagated downstream.\n\nChain: 1) Untrusted brief or predecessor content shapes one node's branch fills. 2) fillWave serialises all wave nodes' candidates into a single TOT_WAVE_SELECTOR_SYSTEM_PROMPT call via waveSelectorUserPayload. 3) An injected instruction inside one candidate steers the shared selector to pick the attacker's preferred branch for a sibling node id. 4) parseWaveSelections accepts the in-range verdict and buildTotEvidence stamps it selectorMode=wave-bundled with the selector's reason verbatim. 5) applyFill installs that branch as the sibling's conclusion, which flows through predecessorBlock into later waves and the final spec XML, laundering single-branch poisoning into cross-node plan compromise.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: services/ultrathink/engine/graph-view.ts viewTotEvidence surfaces the wave verdict (selectedBranch, reason, selectorMode) as recorded evidence with no cross-node provenance check, and the incumbent diff list independently flags the same wave-bundled trust concentration in pipeline.ts\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "b4a73889af2063b58932dddfd123585552af1f57",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/think/pipeline.ts"
+        },
+        "title": "In a multi-node wave, one shared selector call decides every needing node, and its failure modes are correlated: a wave-level completion error empties all verdicts, and parseWaveSelections rejects any",
+        "body": "In a multi-node wave, one shared selector call decides every needing node, and its failure modes are correlated: a wave-level completion error empties all verdicts, and parseWaveSelections rejects any verdict whose reason carries a selection tag. Every affected node then falls back deterministically to applySelectorFallback, which picks by fixed lens order with evidence first. One poisoned or oversized candidate can therefore force predictable fallback selections across the whole wave instead of that node's own selection.\n\nChain: 1) Attacker content seeds a preferred conclusion into the evidence-lens branch of sibling nodes (every branch payload carries the same uplift and predecessor text). 2) One candidate in the wave is poisoned or inflated to make the single wave selector call fail, return malformed selections, or echo a selection tag into a reason. 3) fillWave's catch sets verdicts to an empty Map, or parseWaveSelections drops the affected verdicts. 4) The per-node loop calls applySelectorFallback for each needing node, deterministically selecting the evidence-ranked branch the attacker pre-positioned. 5) Those conclusions are delivered (recorded as fallback-lens-order, not degraded) and propagate to downstream waves and the final XML, so a single-node fault becomes wave-wide attacker-chosen plan content.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: fillWave catch block assigning an empty verdicts Map and looping applySelectorFallback over all needing nodes, combined with parseWaveSelections rejecting reason-tag verdicts and SELECTOR_FALLBACK_LENS_ORDER ranking evidence first in the same file\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "b4a73889af2063b58932dddfd123585552af1f57",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/host/grokbot.ts"
+        },
+        "title": "The grokbot journal validator validateBranchSelection now accepts any selected index up to MAX_BRANCHES=8 regardless of a node's allocated or surviving branch count, while the pipeline's parseSelectio",
+        "body": "The grokbot journal validator validateBranchSelection now accepts any selected index up to MAX_BRANCHES=8 regardless of a node's allocated or surviving branch count, while the pipeline's parseSelectionReply bounds the index by branches.length (survivors). A selector reply in the 6-8 range for a node with fewer survivors passes host validation but fails pipeline parsing as FillRejectedError/SelectorFailedError, and the retry wrapper re-runs the entire branch tree (attemptFill includes attemptBranches), not just the selector call.\n\nChain: 1) A node has fewer surviving branches than MAX_BRANCHES (partial branch failures, or a 5-branch allocation). 2) Attacker-influenced selector output returns an index above the survivor count but at or below 8. 3) validateBranchSelection at the journal boundary accepts it, so no host-side retry corrects it. 4) Pipeline parseSelectionReply rejects it, SelectorFailedError carries survivors upward, and withRetry re-runs attemptBranches plus the selector for up to maxAttempts. 5) Each such node multiplies branch-generation calls before eventually falling back to lens order, amplifying cost per node beyond the allocated ceiling.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: grokbot.ts validateBranchSelection changed from TOT_BRANCHES to MAX_BRANCHES with no per-request survivor count, versus pipeline.ts attemptSelection calling parseSelectionReply(raw, branches.length) and fillNode retrying attemptFill (branches plus selector) on SelectorFailedError\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "6 parts across 25 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "4 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 1 match(es) on added lines (25 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "4 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797247184571,
+    "signature": "343389fdd7d21993679640a90f1b6c1e7ce452484fd0bf91bcb30134a26b1119"
+  },
+  "panelScore": {
+    "score": 3,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 4,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 2,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 1,
+    "openMinors": 7,
+    "openNits": 1,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 1 match(es) on added lines (25 file(s) scanned, engine cache)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "3 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/host/grokbot.ts|security|The grokbot journal validator validateBranchSelection now accepts any selected index up to MAX_BRANCHES=8 regardless of ",
+      "src/think/pipeline.ts|security|In a multi-node wave, one shared selector call decides every needing node, and its failure modes are correlated: a wave-",
+      "src/think/pipeline.ts|security|Wave-bundling puts every candidate of every node in a dependency wave into one selector LLM call. Candidate text is XML-",
+      "src/think/shape.ts|security|allocateBranches enforces the 48-branch ceiling only per attempt, not per plan. fillWave/fillNode retry the whole branch"
+    ],
+    "incumbentOnly": [
+      "src/host/grokbot.ts|correctness|Comment says the journal FlightThrottle bound is MAX_NODES x MAX_BRANCHES, but the code still uses MAX_NODES x TOT_BRANC",
+      "src/host/grokbot.ts|correctness|validateBranchSelection now bounds selected by the global MAX_BRANCHES=8 rather than the node's allocated/survivor count",
+      "src/host/grokbot.ts|security|A single poisoned candidate can sabotage the shared wave selector reply, forcing deterministic lens-order fallback for s",
+      "src/host/omp.ts|pattern-consistency|MAX_BRANCHES is added to the imports but never used in omp.ts; the native completer cap remains TOT_BRANCHES (omp.test.t",
+      "src/think/pipeline.ts|correctness|In fillWave's multi-node wave path, parseWaveSelections runs after withRetry returns the raw reply, outside the retry la",
+      "src/think/pipeline.ts|correctness|promptAccounting reports branches as graph.shape.branchBudget.used (the allocated sum) and selections as ctx.selectionCa",
+      "src/think/pipeline.ts|security|The 48-branch ceiling bounds one attempt, not total spend: branch-phase retries, selector retries, fill retries, and the",
+      "src/think/pipeline.ts|security|Wave-bundled selection removes per-node selector isolation and records the shared verdict as authoritative totEvidence, ",
+      "src/think/pipeline.ts|security|waveSelectorUserPayload puts every candidate of every wave node into ONE selector call. XML escaping stops tag breakout "
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 4,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-505-b4a73889af20",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

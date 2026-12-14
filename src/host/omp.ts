@@ -59,7 +59,7 @@ import {
 } from "../resilience/retry.ts";
 import { abortableSleep } from "../resilience/sleep.ts";
 import { FlightThrottle } from "../resilience/throttle.ts";
-import { MAX_BRANCHES, TOT_BRANCHES } from "../think/types.ts";
+import { TOT_BRANCHES } from "../think/types.ts";
 import { DEFAULT_GROK_CONFIG } from "../grok/types.ts";
 import { runExplicitRecall } from "../recall/explicit.ts";
 import type { RecallSettings } from "../recall/config.ts";

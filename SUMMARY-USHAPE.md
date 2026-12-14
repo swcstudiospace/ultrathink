@@ -39,7 +39,7 @@ Benchmark baseline stamp: origin/main HEAD `290ceaff0723dd32836c9f8797a2c956b6ff
 - `bun run lint` (biome check --error-on-warnings): EXIT 0 (after `bun run format` on the touched files).
 - Full suite `bun run test`: 13,236 tests, 13,216 pass, 7 fail, EXIT 1. All 7 failures are ~5 s default-timeout expiries under VPS load (load average ~7) in areas untouched by this change (grok-bot answers/track-bridge, headless upstream breaker, tokenOpt session_start). Standalone re-run of those exact files with `--timeout 60000`: 209 pass / 0 fail, EXIT 0 - load flakes, not regressions.
 - Post-format re-run of every area this change touches (`bun test --timeout 60000 src/think/ src/host/ src/claude/hook.test.ts services/ultrathink/engine/ services/ultrathink/routes/app.test.ts services/ultrathink/chaos/pipeline/drive.test.ts`): 1,996 pass / 0 fail, EXIT 0.
-- Fan-out bounds follow the new ceiling: the per-flight throttles and the branch-selection validator that were sized from the fixed TOT_BRANCHES=5 now use MAX_BRANCHES=8 (hook MAX_FLIGHT_CONCURRENCY, grokbot journal throttle + selection bound, omp native completer cap), with their tests updated to the new cap (halving 8 -> 4 included).
+- Fan-out bounds follow the new ceiling: the per-flight throttles and the branch-selection validator that were sized from the fixed TOT_BRANCHES=5 now use MAX_BRANCHES=8 (hook MAX_FLIGHT_CONCURRENCY, grokbot journal throttle; omp native completer cap stays TOT_BRANCHES=5), with their tests updated to the new cap (halving 8 -> 4 included).
 
 ## Benchmark (SHAPE §8; derived method, labelled - no live re-run was possible)
 

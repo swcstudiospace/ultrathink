@@ -50,7 +50,6 @@ import {
 	MAX_STEPS,
 	MIN_NODES,
 	MIN_STEPS,
-	TOT_BRANCHES,
 	type ThoughtNode,
 } from "../think/types.ts";
 import { nodeStepTitles, splitRationaleSteps } from "../track/plan.ts";
@@ -547,13 +546,18 @@ function validateWaveSelection(raw: string, request?: PendingRequest): Validatio
 		: fail(errors);
 }
 
-export function validateBranchSelection(raw: string): Validation {
-	const selected = parseBranchSelection(raw, MAX_BRANCHES);
+export function validateBranchSelection(
+	raw: string,
+	request?: Pick<PendingRequest, "user">,
+): Validation {
+	const presented = (request?.user ?? "").match(/<candidate\b/g)?.length ?? 0;
+	const bound = presented > 0 ? presented : MAX_BRANCHES;
+	const selected = parseBranchSelection(raw, bound);
 	return selected === undefined
 		? {
 				ok: false,
 				errors: [
-					`answer must be <selection><selected>k</selected><reason>…</reason></selection> with k between 1 and ${MAX_BRANCHES}`,
+					`answer must be <selection><selected>k</selected><reason>…</reason></selection> with k between 1 and ${bound}`,
 				],
 			}
 		: { ok: true, errors: [], info: { selected: selected + 1 } };
@@ -585,7 +589,7 @@ function validateAnswer(
 		case "tot-select":
 			return request.system === TOT_WAVE_SELECTOR_SYSTEM_PROMPT
 				? validateWaveSelection(raw, request)
-				: validateBranchSelection(raw);
+				: validateBranchSelection(raw, request);
 		case "clarify":
 			return validateClarify(raw);
 		case "distill":
@@ -927,7 +931,7 @@ export async function runGrokbotPlan(input: GrokbotPlanInput): Promise<GrokbotPl
 					// reach the journal, splitting one dependency level's collection across passes. Pipeline fan-out
 					// stays bounded by fill concurrency x MAX_BRANCHES, and MAX_NODES x MAX_BRANCHES bounds any legal
 					// graph's branch fan-out if a consumer ever acquires it.
-					throttle: new FlightThrottle({ max: MAX_NODES * TOT_BRANCHES }),
+					throttle: new FlightThrottle({ max: MAX_NODES * MAX_BRANCHES }),
 					resolution,
 				}),
 				createTracker: () => undefined,

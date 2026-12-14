@@ -611,6 +611,10 @@ describe("grok-bot validators", () => {
 		).toMatchObject({ ok: true, errors: [], info: { selected: 1 } });
 		expect(validateBranchSelection("<selection><selected>5</selected></selection>").ok).toBe(true);
 		expect(validateBranchSelection("<selection><selected>8</selected></selection>").ok).toBe(true); // branch ceiling is now 8 (SHAPE §4)
+		// With a request, the bound is its presented candidate count (F-28), not the global ceiling.
+		const req5 = { user: `<candidates>${"<candidate>x</candidate>".repeat(5)}</candidates>` };
+		expect(validateBranchSelection("<selection><selected>5</selected></selection>", req5).ok).toBe(true);
+		expect(validateBranchSelection("<selection><selected>6</selected></selection>", req5).ok).toBe(false);
 		expect(validateBranchSelection("<selection><selected>9</selected></selection>").ok).toBe(false);
 		expect(validateBranchSelection("<selection><selected>0</selected></selection>").ok).toBe(false);
 		expect(validateBranchSelection("branch one, trust me").ok).toBe(false);
