@@ -662,10 +662,28 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		expect(() => readGenerationPointer(dir)).toThrow(GenerationError);
 		writeFileSync(pointerFile, "{not json");
 		expect(() => readGenerationPointer(dir)).toThrow(GenerationError);
-		const bootError = await bootstrapGenerations(dir, root, { embed: fakeEmbed(), now: () => NOW }).then(() => undefined, (e: unknown) => e);
+		const bootError = await bootstrapGenerations(dir, root, {
+			embed: fakeEmbed(),
+			now: () => NOW,
+		}).then(
+			() => undefined,
+			(e: unknown) => e,
+		);
 		expect(bootError).toBeInstanceOf(GenerationError);
 		let errOut = "";
-		const code = await runKbCli(["gen", "status", "--dir", dir], { run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run, stdout: (t: string) => { errOut += t; }, stderr: (t: string) => { errOut += t; }, cwd: root, env: {}, embedClient: fakeEmbed(), now: () => NOW });
+		const code = await runKbCli(["gen", "status", "--dir", dir], {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				errOut += t;
+			},
+			stderr: (t: string) => {
+				errOut += t;
+			},
+			cwd: root,
+			env: {},
+			embedClient: fakeEmbed(),
+			now: () => NOW,
+		});
 		expect(code).toBe(1);
 		expect(errOut).toContain("corrupt");
 	});
@@ -891,7 +909,10 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		writeFileSync(excl, "locally-ignored.ts\n");
 		git(root, "config", "core.excludesFile", excl);
 		writeFiles(root, { "locally-ignored.ts": "export const ignored = 1;\n" });
-		const manifest = await bootstrapGenerations(kbDir(), root, { embed: fakeEmbed(), now: () => NOW });
+		const manifest = await bootstrapGenerations(kbDir(), root, {
+			embed: fakeEmbed(),
+			now: () => NOW,
+		});
 		expect(manifest.generation).toBe(0);
 	});
 
@@ -907,7 +928,10 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		process.env.HOME = home;
 		process.env.XDG_CONFIG_HOME = join(home, ".config");
 		try {
-			const manifest = await bootstrapGenerations(kbDir(), root, { embed: fakeEmbed(), now: () => NOW });
+			const manifest = await bootstrapGenerations(kbDir(), root, {
+				embed: fakeEmbed(),
+				now: () => NOW,
+			});
 			expect(manifest.generation).toBe(0);
 		} finally {
 			if (prevHome === undefined) delete process.env.HOME;
@@ -920,7 +944,10 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 	test("F-18: uninitialized submodule does not refuse bootstrap", async () => {
 		const { root } = makeSubmoduleRepo();
 		git(root, "submodule", "deinit", "-f", "-q", "vendor/sub");
-		const manifest = await bootstrapGenerations(kbDir(), root, { embed: fakeEmbed(), now: () => NOW });
+		const manifest = await bootstrapGenerations(kbDir(), root, {
+			embed: fakeEmbed(),
+			now: () => NOW,
+		});
 		expect(manifest.generation).toBe(0);
 	});
 
@@ -928,11 +955,26 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		const { root } = makeSubmoduleRepo();
 		const subAbs = join(root, "vendor", "sub");
 		writeFiles(subAbs, { "src/sub.ts": "export const sub = 2;\n" });
-		const modified = await bootstrapGenerations(kbDir(), root, { embed: fakeEmbed(), now: () => NOW }).then(() => undefined, (e: unknown) => e);
+		const modified = await bootstrapGenerations(kbDir(), root, {
+			embed: fakeEmbed(),
+			now: () => NOW,
+		}).then(
+			() => undefined,
+			(e: unknown) => e,
+		);
 		expect(modified).toBeInstanceOf(GenerationError);
 		expect((modified as Error).message).toContain("vendor/sub");
-		writeFiles(subAbs, { "src/sub.ts": "export const sub = 1;\n", "src/untracked.ts": "export const u = 1;\n" });
-		const untracked = await bootstrapGenerations(kbDir(), root, { embed: fakeEmbed(), now: () => NOW }).then(() => undefined, (e: unknown) => e);
+		writeFiles(subAbs, {
+			"src/sub.ts": "export const sub = 1;\n",
+			"src/untracked.ts": "export const u = 1;\n",
+		});
+		const untracked = await bootstrapGenerations(kbDir(), root, {
+			embed: fakeEmbed(),
+			now: () => NOW,
+		}).then(
+			() => undefined,
+			(e: unknown) => e,
+		);
 		expect(untracked).toBeInstanceOf(GenerationError);
 		expect((untracked as Error).message).toContain("vendor/sub");
 	});

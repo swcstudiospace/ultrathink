@@ -677,7 +677,9 @@ function assertSubmodulesAtHead(repoRoot: string, headSha: string): void {
 	try {
 		raw = gitOut(repoRoot, ["ls-tree", "-r", "-z", headSha]);
 	} catch {
-		throw new GenerationError(`repoRoot ${repoRoot} cannot list tree at ${headSha}; cannot verify submodules`);
+		throw new GenerationError(
+			`repoRoot ${repoRoot} cannot list tree at ${headSha}; cannot verify submodules`,
+		);
 	}
 	for (const record of raw.split("\0")) {
 		if (record === "") continue;
@@ -690,7 +692,23 @@ function assertSubmodulesAtHead(repoRoot: string, headSha: string): void {
 		if (!existsSync(join(subAbs, ".git"))) continue;
 		let actual = "";
 		try {
-			actual = execFileSync("git", [...HARDENED_GIT_ARGS, "-c", `safe.directory=${subAbs}`, "-c", `safe.directory=${resolve(repoRoot)}`, "-C", subAbs, "rev-parse", "HEAD"], { encoding: "utf8", env: hardenedGitEnv(), maxBuffer: GIT_MAX_BUFFER }).trim().toLowerCase();
+			actual = execFileSync(
+				"git",
+				[
+					...HARDENED_GIT_ARGS,
+					"-c",
+					`safe.directory=${subAbs}`,
+					"-c",
+					`safe.directory=${resolve(repoRoot)}`,
+					"-C",
+					subAbs,
+					"rev-parse",
+					"HEAD",
+				],
+				{ encoding: "utf8", env: hardenedGitEnv(), maxBuffer: GIT_MAX_BUFFER },
+			)
+				.trim()
+				.toLowerCase();
 		} catch {
 			actual = "";
 		}
@@ -698,23 +716,43 @@ function assertSubmodulesAtHead(repoRoot: string, headSha: string): void {
 		// repo discovered from an empty placeholder) is not an initialized
 		// submodule checkout: skip it rather than compare against the parent.
 		try {
-			const top = execFileSync("git", [...HARDENED_GIT_ARGS, "-c", `safe.directory=${subAbs}`, "-C", subAbs, "rev-parse", "--show-toplevel"], { encoding: "utf8", env: hardenedGitEnv(), maxBuffer: GIT_MAX_BUFFER }).trim();
+			const top = execFileSync(
+				"git",
+				[
+					...HARDENED_GIT_ARGS,
+					"-c",
+					`safe.directory=${subAbs}`,
+					"-C",
+					subAbs,
+					"rev-parse",
+					"--show-toplevel",
+				],
+				{ encoding: "utf8", env: hardenedGitEnv(), maxBuffer: GIT_MAX_BUFFER },
+			).trim();
 			if (realpathSync(top) !== realpathSync(subAbs)) continue;
 		} catch {
 			continue;
 		}
 		if (actual === "" || !HEX40.test(actual))
-			throw new GenerationError(`submodule ${subPath} in ${repoRoot} is present but its HEAD cannot be resolved, not ${expected} recorded at headSha ${headSha}; initialise/update the submodule before applying`);
+			throw new GenerationError(
+				`submodule ${subPath} in ${repoRoot} is present but its HEAD cannot be resolved, not ${expected} recorded at headSha ${headSha}; initialise/update the submodule before applying`,
+			);
 		if (actual !== expected)
-			throw new GenerationError(`submodule ${subPath} in ${repoRoot} is at ${actual}, not ${expected} recorded at headSha ${headSha}; update the submodule before applying`);
+			throw new GenerationError(
+				`submodule ${subPath} in ${repoRoot} is at ${actual}, not ${expected} recorded at headSha ${headSha}; update the submodule before applying`,
+			);
 		let subStatus: string;
 		try {
 			subStatus = gitStatusPorcelain(subAbs);
 		} catch {
-			throw new GenerationError(`submodule ${subPath} in ${repoRoot} cannot be verified clean; refusing to index it at ${actual}`);
+			throw new GenerationError(
+				`submodule ${subPath} in ${repoRoot} cannot be verified clean; refusing to index it at ${actual}`,
+			);
 		}
 		if (subStatus.trim() !== "")
-			throw new GenerationError(`submodule ${subPath} in ${repoRoot} has a dirty working tree at ${actual}; commit or stash submodule changes before applying`);
+			throw new GenerationError(
+				`submodule ${subPath} in ${repoRoot} has a dirty working tree at ${actual}; commit or stash submodule changes before applying`,
+			);
 		assertSubmodulesAtHead(subAbs, actual);
 	}
 }
@@ -879,9 +917,7 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 					`invalid changed-set entry for ${entry.path}: rename oldPath is the path itself`,
 				);
 			if (sources.has(entry.oldPath))
-				throw new GenerationError(
-					`invalid changed set: duplicate rename oldPath ${entry.oldPath}`,
-				);
+				throw new GenerationError(`invalid changed set: duplicate rename oldPath ${entry.oldPath}`);
 			sources.add(entry.oldPath);
 		} else if (entry.oldPath !== undefined) {
 			throw new GenerationError(
@@ -1607,11 +1643,17 @@ export async function applyGeneration(
 			};
 			for (const entry of changedSet) {
 				addEffective(entry);
-				if (!isPrefixPath(entry.path) && !(entry.status === "R" && entry.oldPath !== undefined && isPrefixPath(entry.oldPath))) continue;
+				if (
+					!isPrefixPath(entry.path) &&
+					!(entry.status === "R" && entry.oldPath !== undefined && isPrefixPath(entry.oldPath))
+				)
+					continue;
 				if (entry.status !== "D")
 					for (const w of walkedList.filter((x) => x.startsWith(`${entry.path}/`)))
 						addEffective({ path: w, status: entry.status === "A" ? "A" : "M" });
-				for (const p of indexedPaths.filter((x) => x.startsWith(`${entry.path}/`) && !walkedPaths.has(x)))
+				for (const p of indexedPaths.filter(
+					(x) => x.startsWith(`${entry.path}/`) && !walkedPaths.has(x),
+				))
 					addEffective({ path: p, status: "D" });
 				if (entry.status === "R" && entry.oldPath !== undefined)
 					for (const p of indexedPaths.filter((x) => x.startsWith(`${entry.oldPath as string}/`)))
