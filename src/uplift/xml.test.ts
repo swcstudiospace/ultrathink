@@ -58,6 +58,16 @@ describe("ensureOriginal", () => {
 		expect(out).toContain("<SCOPE>a</SCOPE>");
 	});
 
+	test("F-6: every unclosed ORIGINAL opener is removed, nested or following", () => {
+		expect(ensureOriginal("<ORIGINAL>a <ORIGINAL>b", "x")).toBe("a b");
+		const out = ensureOriginal(
+			"<BUILD_PROMPT><ORIGINAL>a <ORIGINAL>b</BUILD_PROMPT>",
+			"orig",
+		);
+		expect(out.match(/<ORIGINAL>/g)?.length).toBe(1);
+		expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
+	});
+
 	test("replaces an existing model-written ORIGINAL instead of keeping it", () => {
 		const xml = "<BUILD_PROMPT><ORIGINAL>keep</ORIGINAL><SCOPE>a</SCOPE></BUILD_PROMPT>";
 		const out = ensureOriginal(xml, "other");

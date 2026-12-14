@@ -1222,15 +1222,32 @@ describe("review findings F-4..F-9 (round-10 regressions)", () => {
 			"fsm_dangling_transition",
 		);
 	});
-	test("F-6: unprefixed name wins local alias over ns:name", () => {
+	test("F-6/F-5: local alias matches validator resolution (prefixed shadows unprefixed)", () => {
 		const xml = canonical(
 			"BUILD_PROMPT",
 			`${CORE}<SURF xmlns:ns="urn:x"><STATES><STATE name="A" ns:name="B" /></STATES></SURF>`,
 		);
 		const state = parseSpec(xml).root!.children.find((c) => c.name === "SURF")!.children[0]!
 			.children[0]!;
-		expect(state.attrs.name).toBe("A");
+		// Validator (localAttrValue) declares B; attrs.name must agree (F-5).
+		expect(state.attrs.name).toBe("B");
 		expect(state.attrs["ns:name"]).toBe("B");
+		expect(state.attrs.name).toBe(state.attrs["ns:name"]);
+		const fsmXml = canonical(
+			"BUILD_PROMPT",
+			CORE +
+				'<SURF><b:STATES><b:STATE name="X" b:name="A" /></b:STATES>' +
+				'<b:TRANSITIONS><b:TRANSITION from="B" b:from="A" b:to="A" to="B"><b:GUARD>always</b:GUARD></b:TRANSITION></b:TRANSITIONS></SURF>',
+		).replace("<BUILD_PROMPT ", '<BUILD_PROMPT xmlns:b="urn:b" ');
+		const fsmRoot = parseSpec(fsmXml).root!;
+		const stateNode = findAll(fsmRoot, "STATE")[0]!;
+		const transitionNode = findAll(fsmRoot, "TRANSITION")[0]!;
+		expect(stateNode.attrs.name).toBe("A");
+		expect(transitionNode.attrs.from).toBe("A");
+		expect(transitionNode.attrs.to).toBe("A");
+		expect(validateSpecGrammar(fsmXml).failures.map((f) => f.code)).not.toContain(
+			"fsm_dangling_transition",
+		);
 	});
 	test("F-7: deep chain repair completes without quadratic rescans", () => {
 		const deep = canonical("BUILD_PROMPT", `${CORE + "<A>".repeat(900)}x${"</A>".repeat(900)}`);

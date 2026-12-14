@@ -1121,6 +1121,24 @@ export function parseSpec(xml: string): ParseOutcome {
 			selfClosing: selfClose === "/",
 			text: "",
 		};
+		// F-5: align the exported local-name alias with the validator's resolution
+		// (localAttrValue: any prefixed candidate shadows the unprefixed attribute;
+		// same-element-namespace prefixed wins, otherwise first prefixed), so
+		// attrs.* readers see the name/from/to the FSM gate certified.
+		{
+			const locals = new Set<string>();
+			for (const k of Object.keys(nodeAttrs)) {
+				if (k.startsWith("xmlns:")) continue;
+				const local = k.slice(k.lastIndexOf(":") + 1);
+				if (local === "xmlns" || local === "grammar") continue;
+				locals.add(local);
+			}
+			for (const local of locals) {
+				const resolved = localAttrValue(node, local);
+				if (resolved === undefined) delete nodeAttrs[local];
+				else nodeAttrs[local] = resolved;
+			}
+		}
 		// F-28/F-40: duplicate attributes are malformed in real XML; unbound namespace
 		// prefixes (element or attribute names) fail closed instead of passing here only.
 		{

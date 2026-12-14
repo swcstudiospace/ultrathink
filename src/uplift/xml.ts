@@ -107,8 +107,7 @@ function tagEndAt(xml: string, start: number): number {
  */
 function removeOriginal(xml: string): string {
 	const spans: { start: number; end: number }[] = [];
-	let openAt = -1;
-	let openEnd = -1;
+	const unclosed: { start: number; end: number }[] = [];
 	for (let i = 0; i < xml.length; ) {
 		if (xml.startsWith("<!--", i)) {
 			const e = xml.indexOf("-->", i + 4);
@@ -132,19 +131,19 @@ function removeOriginal(xml: string): string {
 			}
 			const selfClosing = m[1] !== "/" && xml[e - 1] === "/";
 			if (m[1] !== "/" && !selfClosing) {
-				if (openAt === -1) {
-					openAt = i;
-					openEnd = e + 1;
-				}
+				unclosed.push({ start: i, end: e + 1 });
+			} else if (selfClosing) {
+				spans.push({ start: i, end: e + 1 });
 			} else {
-				spans.push({ start: m[1] === "/" && openAt !== -1 ? openAt : i, end: e + 1 });
-				openAt = -1;
+				spans.push({ start: unclosed.length > 0 ? unclosed[0]!.start : i, end: e + 1 });
+				unclosed.length = 0;
 			}
 			i = e + 1;
 		} else i++;
 	}
-	// An opener the model never closed: drop the tag, keep what follows it.
-	if (openAt !== -1) spans.push({ start: openAt, end: openEnd });
+	// Openers the model never closed: drop every such tag, keep what follows each.
+	for (const u of unclosed) spans.push(u);
+	spans.sort((a, b) => a.start - b.start);
 	let out = "";
 	let copied = 0;
 	for (const s of spans) {
