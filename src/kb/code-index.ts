@@ -573,15 +573,17 @@ export function walkRepoSource(
 			// Per-entry target exclusions during recursion: when `dir` was
 			// reached through an in-tree symlink, entry names alone do not
 			// reveal an excluded segment in the resolved target path.
-			let entryTargetRel: string[] | null = null;
+			let entryTargetRel: string[];
 			try {
 				entryTargetRel = relative(rootReal, realpathSync(full)).split(sep);
 				if (entryTargetRel.some((segment) => EXCLUDED_DIRS.has(segment))) continue;
 				if (entryTargetRel[0] === "kb") continue;
 			} catch {
-				entryTargetRel = null;
+				// Fail closed: without the canonical target the exclusion
+				// checks above cannot run, so never fall back to entry-name
+				// checks or index under the logical alias path.
+				continue;
 			}
-			void entryTargetRel;
 			if (entry.isDirectory()) {
 				if (EXCLUDED_DIRS.has(entry.name)) continue;
 				// Root-only `kb/` vendored-tree exclusion: nested `kb` dirs (e.g.
@@ -595,10 +597,7 @@ export function walkRepoSource(
 				// Report the canonical (realpath) path: a directory reached via
 				// an in-tree symlink alias must index under the canonical git
 				// path, not the alias, regardless of sort order / visited set.
-				const rel =
-					entryTargetRel !== null && entryTargetRel[0] !== ""
-						? entryTargetRel.join("/")
-						: relative(abs, full).split(sep).join("/");
+				const rel = entryTargetRel.join("/");
 				let bytes: number;
 				try {
 					bytes = statSync(full).size;

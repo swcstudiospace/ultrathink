@@ -37,7 +37,6 @@ import {
 	closeSync,
 	existsSync,
 	fstatSync,
-	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	openSync,
@@ -816,20 +815,10 @@ function assertSubmodulesAtHead(repoRoot: string, headSha: string): void {
 		const subPath = tab >= 0 ? record.slice(tab + 1) : "";
 		const subAbs = join(resolve(repoRoot), ...subPath.split("/"));
 		if (!existsSync(join(subAbs, ".git"))) {
-			// Uninitialized placeholder (missing/empty dir) has no files to
-			// index and is skipped; a populated worktree without a .git
-			// marker cannot be verified at the recorded commit, so refuse
-			// rather than index unverified files under headSha.
-			let entries: string[] | null = null;
-			try {
-				entries = readdirSync(subAbs);
-			} catch {
-				entries = null;
-			}
-			if (entries !== null && entries.length > 0)
-				throw new GenerationError(
-					`submodule ${subPath} in ${repoRoot} is present but has no .git marker, so it cannot be verified at ${expected} recorded at headSha ${headSha}; initialise/update the submodule before applying`,
-				);
+			// Uninitialized submodule: skip regardless of placeholder
+			// contents (missing/empty dir, stale `.gitkeep`, leftovers).
+			// Its paths contribute nothing to the HEAD pin, so a full
+			// walk simply skips them instead of indexing unverified files.
 			continue;
 		}
 		let actual = "";
@@ -1786,16 +1775,28 @@ export async function applyGeneration(
 				.query<{ path: string }, []>("SELECT path FROM kb_files")
 				.all()
 				.map((row) => row.path);
-			const isPrefixPath = (p: string): boolean =>
-				walkedList.some((w) => w.startsWith(`${p}/`)) ||
-				indexedPaths.some((w) => w.startsWith(`${p}/`)) ||
-				(() => {
-					try {
-						return lstatSync(join(root, ...p.split("/"))).isDirectory();
-					} catch {
-						return false;
-					}
-				})();
+			// Only a gitlink (mode 160000) in the base/head tree expands to
+			// its prefix; an ordinary tracked directory named in an explicit
+			// changed set must not synthesize M/D entries under it.
+			const gitlinkPaths = new Set<string>();
+			for (const sha of [opts.headSha, opts.baseSha]) {
+				let raw: string;
+				try {
+					raw = gitOut(root, ["ls-tree", "-r", "-z", sha]);
+				} catch {
+					throw new GenerationError(
+						`cannot list tree at ${sha} in ${root}; cannot identify submodule prefixes`,
+					);
+				}
+				for (const record of raw.split("\0")) {
+					if (record === "") continue;
+					const tab = record.indexOf("\t");
+					if (tab < 0) continue;
+					if (record.slice(0, tab).split(" ")[0] === "160000")
+						gitlinkPaths.add(record.slice(tab + 1));
+				}
+			}
+			const isPrefixPath = (p: string): boolean => gitlinkPaths.has(p);
 			const effectiveByPath = new Map<string, ChangedFile>();
 			const addEffective = (e: ChangedFile): void => {
 				if (!effectiveByPath.has(e.path)) effectiveByPath.set(e.path, e);
