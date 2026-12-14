@@ -225,16 +225,27 @@ export interface CiSuitesSession {
 	close: () => Promise<void>;
 }
 
-/** F-17: deep-redact every string before an artefact is written/published. */
+/** F-17/F-47: deep-redact every string AND key before an artefact is
+ * written/published, then a whole-serialisation pass so a secret split
+ * across adjacent fields (line/signature, stdout-joined boundaries) is
+ * still matched against the joined text. */
 function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
-	if (typeof value === "string") return redactSecrets(value, ...secrets);
-	if (Array.isArray(value)) return value.map((v) => redactArtefact(v, secrets));
-	if (typeof value === "object" && value !== null) {
-		return Object.fromEntries(
-			Object.entries(value).map(([k, v]) => [k, redactArtefact(v, secrets)]),
-		);
+	const walk = (v: unknown): unknown => {
+		if (typeof v === "string") return redactSecrets(v, ...secrets);
+		if (Array.isArray(v)) return v.map(walk);
+		if (typeof v === "object" && v !== null) {
+			return Object.fromEntries(
+				Object.entries(v).map(([k, val]) => [redactSecrets(k, ...secrets), walk(val)]),
+			);
+		}
+		return v;
+	};
+	const redacted = walk(value);
+	try {
+		return JSON.parse(redactSecrets(JSON.stringify(redacted), ...secrets)) as unknown;
+	} catch {
+		return redacted;
 	}
-	return value;
 }
 
 /** One line of a failure message, at most 200 chars, secrets masked. */
@@ -895,22 +906,14 @@ export async function createCiSuitesSession(
 						);
 					}),
 				]);
-				// F-55: never abandon a timed-out loop still mutating the shared
-				// cwd -- abort it and await its settlement before this round
-				// (and any next round in the same cwd) proceeds. A late
+				// F-46: never abandon a timed-out loop still mutating the shared
+				// cwd -- abort it and await its FULL settlement before this
+				// round (and any next round in the same cwd) proceeds, so no
+				// zombie loop races the next round's snapshots/restores. The
+				// seam contract requires honouring AbortSignal. A late
 				// artefact is discarded; the timeout verdict below stands.
-				// F-49: bounded second deadline -- never await a seam that
-				// ignores AbortSignal indefinitely; abandon after a grace.
 				if (timedOut) {
-					let graceTimer: ReturnType<typeof setTimeout> | undefined;
-					await Promise.race([
-						loopPromise.catch(() => undefined),
-						new Promise<void>((r) => {
-							graceTimer = setTimeout(r, Math.min(1_000, Math.max(1, options.timeoutMs)));
-						}),
-					]).finally(() => {
-						if (graceTimer !== undefined) clearTimeout(graceTimer);
-					});
+					await loopPromise.catch(() => undefined);
 				}
 				if (loopArtefact) {
 					writeArtifact(`trex-loop-${input.round}.json`, redactArtefact(loopArtefact, secrets));

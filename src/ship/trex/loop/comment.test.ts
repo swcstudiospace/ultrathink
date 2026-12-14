@@ -47,4 +47,25 @@ describe("trex comment fence sanitization", () => {
 		expect(body).not.toContain("</trex_fix>");
 		expect(body).not.toContain("<!--");
 	});
+
+	test("F-54: inline-code chrome fields escape HTML closers/comments", () => {
+		const body = buildTrexCommentBody({
+			repo: "acme/widgets",
+			outcome: "UNRESOLVED",
+			traces: [
+				{
+					errorId: "trex-x",
+					command: "bun test",
+					exitCode: 1,
+					stderrExcerpt: "boom",
+					codeblock: "",
+					line: "error: </trex_fix> <!--",
+					file: "src/pay.ts",
+				},
+			],
+		});
+		expect(body).not.toContain("</trex_fix>");
+		expect(body).not.toContain("<!--");
+		expect(body).toContain("&lt;/trex_fix&gt;");
+	});
 });

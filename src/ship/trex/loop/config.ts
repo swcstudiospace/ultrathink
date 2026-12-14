@@ -90,7 +90,24 @@ export function dangerousInterpreterFlag(
 	args: readonly string[],
 ): string | undefined {
 	const name = binary.split("/").pop() ?? binary;
-	if (name === "deno" && args[0] === "eval") return "eval";
+	// F-48: deno global flags may precede the subcommand (`deno --log-level
+	// debug eval ...`); the subcommand is the first non-flag operand.
+	if (name === "deno") {
+		let prevWasFlag = false;
+		for (const arg of args) {
+			if (arg === "--") break;
+			if (prevWasFlag) {
+				prevWasFlag = false;
+				continue;
+			}
+			if (arg.startsWith("-")) {
+				prevWasFlag = !arg.includes("=");
+				continue;
+			}
+			if (arg === "eval") return "eval";
+			break;
+		}
+	}
 	const flags: readonly string[] =
 		name === "bun" || name === "node"
 			? ["-e", "--eval", ...(name === "node" ? ["-p", "--print"] : [])]
@@ -98,6 +115,9 @@ export function dangerousInterpreterFlag(
 				? ["-c"]
 				: [];
 	for (const arg of args) {
+		// F-48: operands after `--` are script/test operands, not interpreter
+		// flags (`bun test -- -e` must not be falsely refused).
+		if (arg === "--") break;
 		if (flags.includes(arg)) return arg;
 		if (arg.startsWith("--eval=") || arg.startsWith("--print=")) return arg.split("=")[0];
 		// Combined short form: `-e<code>` / `-c<code>`.

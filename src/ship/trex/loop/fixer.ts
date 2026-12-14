@@ -66,25 +66,32 @@ function safeFile(file: string | undefined, cwd?: string): string | undefined {
 	// follow the link outside cwd. When cwd is known, refuse any path with
 	// a symlink component or a realpath escaping cwd.
 	if (cwd !== undefined) {
+		// F-53: walk EVERY segment (never break on the first missing one --
+		// later components may exist through a symlinked ancestor resolved
+		// by the OS), then containment-check the nearest EXISTING ancestor:
+		// an absent final target fails closed when that ancestor (e.g.
+		// `linkdir -> /outside` for `linkdir/newfile.ts`) resolves outside cwd.
 		let cur = cwd;
+		let nearestExisting = cwd;
 		for (const segment of segments) {
 			cur = join(cur, segment);
 			try {
 				if (lstatSync(cur).isSymbolicLink()) return undefined;
+				nearestExisting = cur;
 			} catch {
-				break;
+				/* absent component: keep walking, ancestor check decides */
 			}
 		}
 		try {
 			const rootReal = realpathSync(cwd);
-			const real = realpathSync(join(cwd, file));
+			const real = realpathSync(nearestExisting);
 			if (
 				real !== rootReal &&
 				!real.startsWith(rootReal.endsWith(sep) ? rootReal : `${rootReal}${sep}`)
 			)
 				return undefined;
 		} catch {
-			/* absent target: lexical result stands */
+			return undefined;
 		}
 	}
 	return file;

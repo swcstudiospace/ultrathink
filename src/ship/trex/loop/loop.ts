@@ -536,11 +536,37 @@ function fingerprintFile(
 					nowStat.mtimeMs !== stat.mtimeMs ||
 					nowStat.ctimeMs !== stat.ctimeMs ||
 					nowStat.mode !== stat.mode;
-				if (drifted)
+				if (drifted) {
+					// F-49/F-51: a ctime-only drift during our own read is the
+					// O_NOATIME-fallback atime bump (relatime), not a writer:
+					// content hash matches the cached fp, so adopt the new
+					// ctime as the cache key but keep the fp string, keeping
+					// before/after fingerprints identical for untouched files.
+					const onlyCtimeDrift =
+						nowStat !== undefined &&
+						nowStat.ino === stat.ino &&
+						nowStat.size === stat.size &&
+						nowStat.mtimeMs === stat.mtimeMs &&
+						nowStat.mode === stat.mode;
+					if (onlyCtimeDrift) {
+						const hashMatches =
+							!hit.fp.startsWith("h:") ||
+							hit.fp ===
+								`h:${stat.mode}:${stat.ctimeMs}:${createHash("sha256").update(content).digest("hex")}`;
+						if (hashMatches) {
+							fingerprintCache.set(abs, { ...hit, ctimeMs: nowStat.ctimeMs });
+							return { fp: hit.fp, content };
+						}
+					}
+					// F-49: other drift returns the hash of the bytes actually
+					// read (uncached) instead of a meta fp, so a later hash fp
+					// for identical content compares hash-to-hash (transient
+					// logic) rather than meta-vs-hash false tamper.
 					return {
-						fp: `m:${stat.mode}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`,
+						fp: `h:${stat.mode}:${stat.ctimeMs}:${createHash("sha256").update(content).digest("hex")}`,
 						content,
 					};
+				}
 				if (hit.fp.startsWith("h:")) {
 					const fp = `h:${stat.mode}:${stat.ctimeMs}:${createHash("sha256").update(content).digest("hex")}`;
 					if (fp !== hit.fp) {
@@ -575,14 +601,30 @@ function fingerprintFile(
 	}
 	const bytes = readFileUpTo(abs, SNAPSHOT_MAX_FILE_BYTES, shouldAbort);
 	if (bytes === null) return { fp: metaFp };
+	// F-51: if our own plain-open fallback bumped ctime during the read
+	// (ctime-only drift), adopt the post-read ctime so the next snapshot
+	// cache-hits with an identical fp instead of self-quarantining.
+	let effectiveCtimeMs = stat.ctimeMs;
+	try {
+		const nowStat = lstatSync(abs);
+		if (
+			nowStat.ino === stat.ino &&
+			nowStat.size === stat.size &&
+			nowStat.mtimeMs === stat.mtimeMs &&
+			nowStat.mode === stat.mode
+		)
+			effectiveCtimeMs = nowStat.ctimeMs;
+	} catch {
+		/* keep pre-read ctime */
+	}
 	// F-47: ctime in the hashed fingerprint -- a transient overwrite-and-
 	// restore changes ctime (utimes cannot roll it back) even when the
 	// final hash matches; O_NOATIME snapshot reads keep untouched files stable.
-	const fp = `h:${stat.mode}:${stat.ctimeMs}:${createHash("sha256").update(bytes).digest("hex")}`;
+	const fp = `h:${stat.mode}:${effectiveCtimeMs}:${createHash("sha256").update(bytes).digest("hex")}`;
 	fingerprintCache.set(abs, {
 		size: stat.size,
 		mtimeMs: stat.mtimeMs,
-		ctimeMs: stat.ctimeMs,
+		ctimeMs: effectiveCtimeMs,
 		ino: stat.ino,
 		mode: stat.mode,
 		fp,
@@ -752,6 +794,22 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 					if (isDirTarget && hasChild && !childInPaths) unrestored.push(path);
 				}
 				if (targetBytes !== undefined) {
+					// F-50: never write through a recreated link whose resolved
+					// target escapes the checkout root (e.g. a captured
+					// `keep -> ~/.ssh/id_rsa` would otherwise truncate the
+					// host credential file); report unrestored instead.
+					let outsideTarget = true;
+					try {
+						const rootReal = realpathSync(root);
+						const targetReal = realpathSync(abs);
+						outsideTarget = !(
+							targetReal === rootReal || targetReal.startsWith(`${rootReal}/`)
+						);
+					} catch {
+						outsideTarget = true;
+					}
+					if (outsideTarget) unrestored.push(path);
+					else
 					try {
 						const wfd = openSync(abs, fsConstants.O_WRONLY | fsConstants.O_TRUNC);
 						try {
@@ -1141,12 +1199,17 @@ function classify(
 		result.outputExceeded === true ||
 		Buffer.byteLength(result.stdout, "utf8") > cap ||
 		Buffer.byteLength(result.stderr, "utf8") > cap;
+	// F-57: in gate mode a run whose memory budget could not be enforced
+	// (/proc enumeration failed) must never mint a false clean.
+	const memoryUnenforced =
+		input.config.mode === "gate" && result.memoryEnumerationFailed === true;
 	const budgetKilled =
 		result.timedOut ||
 		result.aborted === true ||
 		result.memoryExceeded ||
 		result.outputExceeded === true ||
-		truncated;
+		truncated ||
+		memoryUnenforced;
 	// F-18: ENV_GAP only from trusted runner metadata (spawnFailed /
 	// host-preflight execFailed), and never when a budget/signal kill
 	// explains the failure. PR-controlled stdout/stderr text (e.g. a
@@ -1165,14 +1228,24 @@ function classify(
 	const EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 	const missing = check.requiredArtifacts.filter((artifact) => {
 		if (!found.has(artifact)) return true;
-		if (
-			!input.artifactChecker &&
-			baseline &&
-			after &&
-			!baseline.fingerprints.has(artifact.replace(/\/+$/, ""))
-		) {
-			const fp = after.fingerprints.get(artifact.replace(/\/+$/, ""));
-			if (fp?.endsWith(`:${EMPTY_SHA}`)) return true;
+		if (input.artifactChecker || !baseline || !after) return false;
+		const key = artifact.replace(/\/+$/, "");
+		// F-52: a truncated baseline may not have fingerprinted the artifact
+		// yet seen it during enumeration; seenPaths counts as pre-existing.
+		const existedBefore =
+			baseline.fingerprints.has(key) || baseline.seenPaths?.has(key) === true;
+		if (existedBefore) return false;
+		const fp = after.fingerprints.get(key);
+		if (fp?.endsWith(`:${EMPTY_SHA}`)) return true;
+		// F-45: meta fingerprints (`m:...`, >16MiB or drift) carry size, not
+		// hash; an empty file is not produced regardless of fingerprint form,
+		// including a drift-kept runner placeholder cleanup left behind.
+		if (fp?.startsWith("m:") && Number(fp.split(":")[2]) === 0) return true;
+		try {
+			const st = lstatSync(join(input.cwd, key));
+			if (st.isFile() && st.size === 0) return true;
+		} catch {
+			/* absent: found-set already handled existence */
 		}
 		return false;
 	});
@@ -1183,6 +1256,7 @@ function classify(
 		!result.memoryExceeded &&
 		!result.outputExceeded &&
 		!truncated &&
+		!memoryUnenforced &&
 		missing.length === 0
 	) {
 		return { kind: "clean", result };
@@ -1190,12 +1264,17 @@ function classify(
 	const errors = extractErrors(output, check.command);
 	// Missing artifacts only indict an otherwise-clean run; on a
 	// failed/killed run they are a consequence, not a separate error.
+	// F-56: aborted/truncated runs are excluded too -- their missing
+	// artifacts must not persist as scored errors on the abort path.
 	if (
 		result.exitCode === 0 &&
 		!result.signal &&
 		!result.timedOut &&
 		!result.memoryExceeded &&
-		!result.outputExceeded
+		!result.outputExceeded &&
+		result.aborted !== true &&
+		!truncated &&
+		!memoryUnenforced
 	) {
 		for (const artifact of missing) errors.push(missingArtifactError(artifact, check.command));
 	}
@@ -1214,6 +1293,14 @@ function classify(
 		errors.push(
 			syntheticError(
 				`error: runtime check exceeded the ${input.config.sandbox.maxMemoryMb}MiB memory budget`,
+				check.command,
+			),
+		);
+	}
+	if (memoryUnenforced) {
+		errors.push(
+			syntheticError(
+				"error: runtime check memory budget could not be enforced (process enumeration failed)",
 				check.command,
 			),
 		);

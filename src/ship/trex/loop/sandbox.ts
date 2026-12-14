@@ -88,6 +88,8 @@ export interface SandboxedRunResult {
 	execFailed?: boolean;
 	/** True when RSS polling was available (Linux /proc) for this run. */
 	memoryEnforced: boolean;
+	/** F-57: true when descendant enumeration failed (/proc restricted), so memory was NOT actually enforced. */
+	memoryEnumerationFailed?: boolean;
 	envNames: readonly string[];
 	envStripped: number;
 	durationMs: number;
@@ -183,16 +185,20 @@ function readRssKb(pid: number): number | undefined {
  * tree via each task's children file under /proc (no full-/proc scan).
  * Per-pid errors are skipped individually (a process exiting
  * mid-enumeration must not abort it). */
-function descendantPids(rootPid: number): number[] {
+function descendantPids(rootPid: number): { pids: number[]; complete: boolean } {
 	const out: number[] = [];
 	const seen = new Set<number>([rootPid]);
 	const queue: number[] = [rootPid];
+	let complete = true;
 	while (queue.length > 0) {
 		const pid = queue.shift() as number;
 		let tids: string[] = [];
 		try {
 			tids = readdirSync(`/proc/${pid}/task`);
 		} catch {
+			// F-57: hidepid/restricted /proc -- enumeration is incomplete,
+			// never silently claim full coverage (memory budget evasion).
+			complete = false;
 			continue;
 		}
 		for (const tid of tids) {
@@ -211,7 +217,7 @@ function descendantPids(rootPid: number): number[] {
 			}
 		}
 	}
-	return out;
+	return { pids: out, complete };
 }
 
 /** In-sandbox scratch path backed by a dedicated empty host directory. */
@@ -843,6 +849,7 @@ export function createSandboxRunner(
 			let outputExceeded = false;
 			let spawnFailed = false;
 			let memoryEnforced = false;
+			let memoryEnumerationFailed = false;
 			let settled = false;
 			let killSent = false;
 			let termSignal: string | null = null;
@@ -856,7 +863,7 @@ export function createSandboxRunner(
 				// Inside the pid namespace a double-forked grandchild is
 				// reparented to the ns init and dies with the namespace too.
 				if (child.pid !== undefined) {
-					for (const pid of descendantPids(child.pid).reverse()) {
+					for (const pid of descendantPids(child.pid).pids.reverse()) {
 						try {
 							process.kill(pid, "SIGKILL");
 						} catch {
@@ -895,17 +902,27 @@ export function createSandboxRunner(
 				if (grace !== undefined) clearTimeout(grace);
 				clearTimeout(timer);
 				clearInterval(poll);
+				// F-58: a secret straddling the byte cap is sliced mid-token
+				// and its fragment no longer matches redaction patterns.
+				// On overflow, drop the trailing partial line/word (the
+				// cap-edge fragment) before redaction/publication.
+				const dropCapFragment = (s: string): string => {
+					if (!outputExceeded) return s;
+					const cut = Math.max(s.lastIndexOf("\n"), s.lastIndexOf(" "));
+					return cut > 0 ? s.slice(0, cut) : "";
+				};
 				resolve({
 					exitCode,
 					signal: signal ?? termSignal,
-					stdout: redactSecrets(stdout),
-					stderr: redactSecrets(stderr),
+					stdout: redactSecrets(dropCapFragment(stdout)),
+					stderr: redactSecrets(dropCapFragment(stderr)),
 					timedOut,
 					aborted,
 					memoryExceeded,
 					outputExceeded,
 					spawnFailed,
 					memoryEnforced,
+					memoryEnumerationFailed,
 					envNames: Object.keys(env).sort(),
 					envStripped: stripped,
 					durationMs: Date.now() - started,
@@ -921,7 +938,9 @@ export function createSandboxRunner(
 				// grandchild must not evade the memory budget.
 				let totalKb = 0;
 				let seen = false;
-				for (const pid of [child.pid, ...descendantPids(child.pid)]) {
+				const { pids: descendants, complete } = descendantPids(child.pid);
+				if (!complete) memoryEnumerationFailed = true;
+				for (const pid of [child.pid, ...descendants]) {
 					const rssKb = readRssKb(pid);
 					if (rssKb !== undefined) {
 						seen = true;

@@ -3,7 +3,12 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { resolveRuntimeCheck, resolveTrexLoopConfig, TrexLoopConfigError } from "./config.ts";
+import {
+	dangerousInterpreterFlag,
+	resolveRuntimeCheck,
+	resolveTrexLoopConfig,
+	TrexLoopConfigError,
+} from "./config.ts";
 
 const fixture = JSON.parse(
 	readFileSync(join(import.meta.dir, "fixtures", "trex-loop-config.json"), "utf8"),
@@ -65,6 +70,14 @@ describe("trex loop config (fail-closed, boot-config discipline)", () => {
 			envGapPatterns: ["cannot find module"],
 		});
 		expect((config as unknown as Record<string, unknown>).envGapPatterns).toBeUndefined();
+	});
+
+	test("F-48: operands after -- are not flags; deno eval after global flags is caught", () => {
+		expect(dangerousInterpreterFlag("bun", ["test", "--", "-e"])).toBeUndefined();
+		expect(dangerousInterpreterFlag("deno", ["--log-level", "debug", "eval", "x"])).toBe(
+			"eval",
+		);
+		expect(dangerousInterpreterFlag("bun", ["-e", "x"])).toBe("-e");
 	});
 
 	test("unknown repo resolves NOT_RUNNABLE, never a guessed command", () => {

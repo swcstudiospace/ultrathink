@@ -1,1 +1,367 @@
-{}
+{
+  "briefHash": "14e5e913dc147e20b888889c2378e8c90651e2db37f44fbeb52107e0928fcc96",
+  "verdict": {
+    "briefHash": "14e5e913dc147e20b888889c2378e8c90651e2db37f44fbeb52107e0928fcc96",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 507,
+    "headSha": "3e80a98f8c3185a3c373ae5c303cda21d9f83dcf",
+    "round": 1,
+    "score": {
+      "score": 0,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 5,
+      "openMinors": 0,
+      "openNits": 0,
+      "minorDeduction": 0,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "3e80a98f8c3185a3c373ae5c303cda21d9f83dcf",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/loop/sandbox.ts: the --tmpfs mounts for /tmp and /tmp/scratch pass no size limit, despite nearby comments describing the scratch tmpfs as size-bounded; untrusted code can fill the kernel",
+        "body": "src/ship/trex/loop/sandbox.ts: the --tmpfs mounts for /tmp and /tmp/scratch pass no size limit, despite nearby comments describing the scratch tmpfs as size-bounded; untrusted code can fill the kernel-default tmpfs with regular file writes that the RSS poller does not attribute to the process, exhausting host memory within the wall-clock budget.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "3e80a98f8c3185a3c373ae5c303cda21d9f83dcf",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/ci-suites.ts: on trexLoop timeout the code abandons loopPromise after a 1s grace even if it has not settled; the abandoned runTrexLoop can still execute loop.ts snapshot and restorePaths phas",
+        "body": "src/ship/ci-suites.ts: on trexLoop timeout the code abandons loopPromise after a 1s grace even if it has not settled; the abandoned runTrexLoop can still execute loop.ts snapshot and restorePaths phases concurrently with verdict handling or a later round in the same cwd, because the AbortSignal is only cooperative for seams that check it between stages.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "3e80a98f8c3185a3c373ae5c303cda21d9f83dcf",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/loop/loop.ts snapshotTree: captured symlink targets are read with a plain openSync after the followed-target stat suffix is computed, unlike regular files which are read with O_NOATIME; ",
+        "body": "src/ship/trex/loop/loop.ts snapshotTree: captured symlink targets are read with a plain openSync after the followed-target stat suffix is computed, unlike regular files which are read with O_NOATIME; on relatime filesystems that read can advance target atime/ctime, making capture and non-capture snapshots of an untouched symlink differ and falsely quarantine the run or refuse the fixer patch.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "3e80a98f8c3185a3c373ae5c303cda21d9f83dcf",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/trex/loop/loop.ts restorePaths: newly-created paths under a symlink ancestor are skipped by the hasSymlinkAncestor guard but are never pushed to unrestored, so writes through a baseline or pl",
+        "body": "src/ship/trex/loop/loop.ts restorePaths: newly-created paths under a symlink ancestor are skipped by the hasSymlinkAncestor guard but are never pushed to unrestored, so writes through a baseline or planted directory symlink can persist while transitions claim the writes were restored.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "3e80a98f8c3185a3c373ae5c303cda21d9f83dcf",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/ci-suites.ts: redactArtefact deep-redacts the artefact written to disk, but trex.loopOutcome is copied verbatim from loopArtefact.outcome into the verdict info without redactSecrets, unlike t",
+        "body": "src/ship/ci-suites.ts: redactArtefact deep-redacts the artefact written to disk, but trex.loopOutcome is copied verbatim from loopArtefact.outcome into the verdict info without redactSecrets, unlike the shortDetail path used for failures.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "2 parts across 21 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 3 confidence 0.78"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "0 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (21 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "0 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797283479433,
+    "signature": "20213a7a6363c6c57ac4e70a2c38dc669f7931b5f53e3c906cdf3a09314cda07"
+  },
+  "panelScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 5,
+    "openMinors": 0,
+    "openNits": 0,
+    "minorDeduction": 0,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 6,
+    "openMinors": 9,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (21 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "1 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "|correctness|src/ship/ci-suites.ts: on trexLoop timeout the code abandons loopPromise after a 1s grace even if it has not settled; th",
+      "|correctness|src/ship/ci-suites.ts: redactArtefact deep-redacts the artefact written to disk, but trex.loopOutcome is copied verbatim",
+      "|correctness|src/ship/trex/loop/loop.ts restorePaths: newly-created paths under a symlink ancestor are skipped by the hasSymlinkAnces",
+      "|correctness|src/ship/trex/loop/loop.ts snapshotTree: captured symlink targets are read with a plain openSync after the followed-targ",
+      "|correctness|src/ship/trex/loop/sandbox.ts: the --tmpfs mounts for /tmp and /tmp/scratch pass no size limit, despite nearby comments "
+    ],
+    "incumbentOnly": [
+      ".muse-review-artifacts/shadow-1.json|correctness|Shadow artifact files .muse-review-artifacts/shadow-1.json replaced with {} and shadow-2..6.json created as {} — these a",
+      "src/ship/ci-suites.ts|runtime|trexLoop seam timeout handling: the timer resolves the Promise.race with undefined and sets timedOut, then awaits loopPr",
+      "src/ship/ci-suites.ts|security|redactArtefact() recurses into every string value but does not redact object KEYS. A TrexLoopArtefact contains errors wh",
+      "src/ship/trex/loop/comment.ts|security|sanitizeTraceText() replaces backtick runs with a single apostrophe via /`+/g -> \"'\", which is safe for fences, but esca",
+      "src/ship/trex/loop/config.ts|correctness|dangerousInterpreterFlag() checks combined short forms only for flags of length 2 in the flags list (`-e`, `-c`, `-p`). ",
+      "src/ship/trex/loop/fixer.ts|security|Instruction-bearing filenames reach the patch-capable fixer prompt verbatim: safeFile() validates charset, traversal and",
+      "src/ship/trex/loop/fixer.ts|security|buildFixerSessionInput safeFile() refuses symlink components only when cwd is provided; ci-suites seam may construct tra",
+      "src/ship/trex/loop/loop.ts|correctness|In classify(), missing-artifact errors are only added when `result.exitCode===0 && !signal && !timedOut && !memoryExceed",
+      "src/ship/trex/loop/loop.ts|correctness|changedSince() iterates all fingerprint keys but snapshotTree truncates at SNAPSHOT_MAX_ENTRIES=200k / depth 64 / 1GiB /",
+      "src/ship/trex/loop/loop.ts|correctness|cleanupPrecreated() removes untouched runner-created placeholder artifacts in finish(), but classify() is called by loop",
+      "src/ship/trex/loop/loop.ts|correctness|isTransientRestore() flags any file whose hash part is equal but full fingerprint differs (ctime advanced) as tamper. sn",
+      "src/ship/trex/loop/loop.ts|correctness|snapshotTree() fingerprintCache is module-global keyed by absolute path with stat validation including ctimeMs. readFile",
+      "src/ship/trex/loop/loop.ts|security|outputOf() in loop.ts redacts secrets from joined stdout+stderr, and sandbox.ts finish() also redacts stdout/stderr sepa",
+      "src/ship/trex/loop/loop.ts|security|restorePaths() for link: fingerprints writes targetBytes through the recreated symlink via openSync(abs, O_WRONLY|O_TRUN",
+      "src/ship/trex/loop/sandbox.ts|runtime|sandbox.ts descendantPids() enumerates /proc/<pid>/task/*/children — on kernels with hidepid or in containers where /pro"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 5,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-507-3e80a98f8c31",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

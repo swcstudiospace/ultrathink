@@ -63,7 +63,14 @@ function escapeFence(value: string): string {
 }
 
 export function escapeInlineCode(value: string): string {
-	return value.replace(/`/g, "'").replace(/[\r\n]+/g, " ");
+	// F-54: inline code does not neutralise HTML parsing -- escape `<`/`>`
+	// (hence `</trex_fix>` and `<!--`) everywhere, not only inside fences.
+	return value
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/`/g, "'")
+		.replace(/[\r\n]+/g, " ");
 }
 
 /** Renders one trace as markdown: literal output first, codeblock beside it. */
