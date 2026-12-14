@@ -207,6 +207,77 @@ function warning(
 	};
 }
 
+/** Cap on retained failures (round F-6): pathological inputs must not allocate ~1M failure objects. */
+export const MAX_GRAMMAR_FAILURES = 100;
+function truncateFailures(list: GrammarFailure[]): void {
+	if (list.length > MAX_GRAMMAR_FAILURES) list.length = MAX_GRAMMAR_FAILURES;
+}
+/** Escape a value for the one-line §7.5 format (round F-8): backslash, all control
+ * and Unicode line-separator chars, bounded length. */
+function escapeFailureValue(value: string): string {
+	const MAXV = 80;
+	const cps = [...value];
+	const shown = cps.length > MAXV ? cps.slice(0, MAXV).join("") : value;
+	let out = "";
+	for (const ch of shown) {
+		const cp = ch.codePointAt(0)!;
+		if (ch === "\\") out += "\\\\";
+		else if (ch === "\r") out += "\\r";
+		else if (ch === "\n") out += "\\n";
+		else if (ch === "\t") out += "\\t";
+		else if (ch === '"' ) out += '\\"';
+		else if (cp < 0x20 || (cp >= 0x7f && cp <= 0x9f) || cp === 0x2028 || cp === 0x2029)
+			out += `\\u${cp.toString(16).padStart(4, "0")}`;
+		else out += ch;
+	}
+	return cps.length > MAXV ? `${out}...` : out;
+}
+/** Validate an offset-0 XML declaration body (between `<?` and `?>`, round F-7). */
+function isValidXmlDeclaration(content: string): boolean {
+	if (!content.startsWith("xml")) return false;
+	let rest = content.slice(3);
+	if (rest === "" || !/[ \t\r\n]/.test(rest[0]!)) return false;
+	const order = ["version", "encoding", "standalone"];
+	let idx = 0;
+	const seen = new Set<string>();
+	while (rest.trim() !== "") {
+		const m = rest.match(/^[ \t\r\n]+([A-Za-z]+)[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')/);
+		if (!m) return false;
+		const name = m[1]!;
+		const val = m[2] ?? m[3] ?? "";
+		if (seen.has(name)) return false;
+		seen.add(name);
+		const at = order.indexOf(name);
+		if (at === -1 || at < idx) return false;
+		idx = at + 1;
+		if (name === "version" && val !== "1.0" && val !== "1.1") return false;
+		if (name === "encoding" && !/^[A-Za-z][A-Za-z0-9._-]*$/.test(val)) return false;
+		if (name === "standalone" && val !== "yes" && val !== "no") return false;
+		rest = rest.slice(m[0].length);
+	}
+	return seen.has("version");
+}
+/** Round F-5: DOCTYPE external ID present, or `[` present, in a declaration slice (quote-aware). */
+function doctypeHasSubsetOrExternal(decl: string): boolean {
+	const noQuotes = decl.replace(/"[^"]*"|'[^']*'/g, '""');
+	return /\[/.test(noQuotes) || /<!DOCTYPE[ \t\r\n]+[^ \t\r\n>\[]+[ \t\r\n]+(SYSTEM|PUBLIC)\b/.test(noQuotes);
+}
+/** Round F-5: rejection reason for a DOCTYPE declaration, or null. Internal subsets
+ * may contain only comments/PIs (inert); markup declarations (ATTLIST defaults,
+ * ENTITY, ...) and external subsets are rejected fail-closed. */
+function doctypeRejection(decl: string): string | null {
+	const noQuotes = decl.replace(/"[^"]*"|'[^']*'/g, '""');
+	if (/<!DOCTYPE[ \t\r\n]+[^ \t\r\n>\[]+[ \t\r\n]+(SYSTEM|PUBLIC)\b/.test(noQuotes))
+		return "DOCTYPE external subset is not allowed in a canonical spec record";
+	const br = noQuotes.indexOf("[");
+	if (br !== -1) {
+		const subset = noQuotes.slice(br + 1);
+		if (/<!\s*(ATTLIST|ENTITY|ELEMENT|NOTATION)\b/i.test(subset) || /(^|[^A-Za-z0-9_])%[A-Za-z_]/.test(subset))
+			return "DOCTYPE internal subset with markup declarations (e.g. ATTLIST defaults) is not allowed in a canonical spec record";
+	}
+	return null;
+}
+
 function pathOf(node: SpecNode | null): string {
 	if (!node) return "/";
 	const parts: string[] = [];
@@ -286,9 +357,33 @@ function parseAttrs(raw: string): Record<string, string> {
 	// namespace) wins the local alias regardless of order; first prefixed wins otherwise.
 	for (const [key, value] of entries) {
 		const local = key.slice(key.lastIndexOf(":") + 1);
+		// Rounds F-4: never alias namespace declarations - `xmlns:*` (local would
+		// spoof a plain FSM/stamp attribute such as from/to/name/grammar) nor
+		// `*:xmlns` (local `xmlns` would spoof the default-namespace binding).
+		// Binding/FSM lookups below read raw qualified names, so such keys must
+		// not enter the local-alias map at all.
+		if (key.startsWith("xmlns:") || local === "xmlns") continue;
 		if (local !== key && !(local in attrs)) attrs[local] = value;
 	}
 	return attrs;
+}
+
+/**
+ * Raw qualified-name attribute lookup (round F-4): the unprefixed name wins,
+ * otherwise the first prefixed raw key with that local name - never a
+ * namespace declaration (`xmlns:*` is not a plain attribute, and `*:xmlns`
+ * is not the default binding). Binding and FSM/stamp resolution use this
+ * instead of reading through the local-alias map alone.
+ */
+function localAttrValue(node: SpecNode, local: string): string | undefined {
+	// Unprefixed raw key (or its non-xmlns prefixed alias, see parseAttrs) wins.
+	if (local !== "xmlns" && local in node.attrs) return node.attrs[local];
+	for (const k of Object.keys(node.attrs)) {
+		if (!k.includes(":") || k.startsWith("xmlns:")) continue;
+		if (k.slice(k.lastIndexOf(":") + 1) === local && local !== "xmlns")
+			return node.attrs[k];
+	}
+	return undefined;
 }
 
 /**
@@ -640,7 +735,17 @@ export function parseSpec(xml: string): ParseOutcome {
 				break;
 			}
 			const piTarget = xml.slice(cursor + 2, endPi).match(/^[^ \t\r\n?>]+/)?.[0] ?? "";
-			if (piTarget.toLowerCase() === "xml" && !(cursor === 0 && piTarget === "xml")) {
+			if (cursor === 0 && piTarget === "xml" && !isValidXmlDeclaration(xml.slice(cursor + 2, endPi))) {
+				failures.push(
+					failure(
+						"parse",
+						"malformed",
+						root?.name ?? "",
+						pathOf(stack[stack.length - 1] ?? null),
+						"malformed XML declaration at offset 0 (version pseudo-attribute required; pseudo-attributes must be well-formed, unique and in order)",
+					),
+				);
+			} else if (piTarget.toLowerCase() === "xml" && !(cursor === 0 && piTarget === "xml")) {
 				failures.push(
 					failure(
 						"parse",
@@ -712,6 +817,19 @@ export function parseSpec(xml: string): ParseOutcome {
 						'comment must not contain "--"',
 					),
 				);
+			}
+			if (isDoctype) {
+				const rej = doctypeRejection(xml.slice(cursor, endDecl));
+				if (rej)
+					failures.push(
+						failure(
+							"parse",
+							"malformed",
+							stack[stack.length - 1]?.name ?? root?.name ?? "",
+							pathOf(stack[stack.length - 1] ?? null),
+							rej,
+						),
+					);
 			}
 			cursor = endDecl;
 			continue;
@@ -1009,6 +1127,7 @@ export function parseSpec(xml: string): ParseOutcome {
 		node.text = text;
 		for (let i = node.children.length - 1; i >= 0; i--) stack2.push(node.children[i]!);
 	}
+	truncateFailures(failures);
 	return { root, failures };
 }
 
@@ -1312,7 +1431,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 		for (const t of transitions) {
 			const declared = declaredFor(t);
 			for (const endpoint of ["from", "to"] as const) {
-				const target = t.attrs[endpoint];
+				const target = localAttrValue(t, endpoint);
 				if (!target?.trim()) {
 					failures.push(
 						failure(
@@ -1330,7 +1449,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 							"fsm_dangling_transition",
 							"TRANSITION",
 							pathOf(t),
-							`${endpoint}="${target.replace(/\\/g, "\\\\").replace(/\r/g, "\\r").replace(/\n/g, "\\n")}" names no declared STATE in this surface`,
+							`${endpoint}="${escapeFailureValue(target)}" names no declared STATE in this surface`,
 						),
 					);
 				}
@@ -1370,6 +1489,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 			);
 		}
 	}
+	truncateFailures(failures);
 	return { ok: failures.length === 0, failures, warnings, root };
 }
 
