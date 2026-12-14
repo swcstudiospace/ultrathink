@@ -468,3 +468,36 @@ describe("runKbCli sync --all", () => {
 		expect(errors()).toContain("manifest");
 	});
 });
+
+describe("runKbCli daemon start --manifest", () => {
+	function writeDefaultManifest(dir: string): void {
+		const manifestDir = join(dir, "..", "..", "kb");
+		mkdirSync(manifestDir, { recursive: true });
+		writeFileSync(
+			join(manifestDir, "repos.json"),
+			JSON.stringify({ repos: [{ repo: "acme/widgets", branch: "main" }] }),
+		);
+	}
+
+	test("daemon start --manifest presyncs before the once build; sync --manifest without --all still exits 2", async () => {
+		const { deps, errors, dir } = harness();
+		writeDefaultManifest(dir);
+		expect(await runKbCli(["sync", "--manifest", "kb/repos.json"], deps)).toBe(2);
+		expect(errors()).toContain("--manifest only applies with --all");
+		// Parse is accepted for daemon start: presync syncs the manifest repo
+		// into the KB dir, then the build fails closed (no embed endpoint in
+		// the harness env), so the run exits 1 rather than usage-error 2.
+		expect(await runKbCli(["daemon", "start", "--once", "--manifest", "kb/repos.json"], deps)).toBe(
+			1,
+		);
+		expect(existsSync(join(dir, "acme--widgets", "overview.md"))).toBe(true);
+		expect(errors()).toContain('"event":"run-fail"');
+	});
+
+	test("daemon start without --manifest presyncs the default kb/repos.json when it exists", async () => {
+		const { deps, dir } = harness();
+		writeDefaultManifest(dir);
+		expect(await runKbCli(["daemon", "start", "--once"], deps)).toBe(1);
+		expect(existsSync(join(dir, "acme--widgets", "overview.md"))).toBe(true);
+	});
+});

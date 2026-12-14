@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using OpenDeepWiki.EFCore;
@@ -35,7 +37,26 @@ public class WikiService(IContext context)
             throw new InvalidOperationException("未找到 Wiki 目录");
         }
 
-        var rootItems = BuildCatalogTree(catalogs);
+        var docFileIds = catalogs
+            .Where(c => !string.IsNullOrEmpty(c.DocFileId))
+            .Select(c => c.DocFileId!)
+            .Distinct()
+            .ToList();
+        var hashes = new Dictionary<string, string>();
+        if (docFileIds.Count > 0)
+        {
+            var docFiles = await context.DocFiles
+                .AsNoTracking()
+                .Where(f => docFileIds.Contains(f.Id))
+                .Select(f => new { f.Id, f.Content })
+                .ToListAsync();
+            foreach (var docFile in docFiles)
+            {
+                hashes[docFile.Id] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(docFile.Content ?? string.Empty))).ToLowerInvariant();
+            }
+        }
+
+        var rootItems = BuildCatalogTree(catalogs, hashes);
         var defaultPath = FindFirstPath(rootItems);
 
         return new WikiCatalogResponse
@@ -146,25 +167,27 @@ public class WikiService(IContext context)
                ?? languages.OrderBy(l => l.CreatedAt).First();
     }
 
-    private static List<WikiCatalogItemResponse> BuildCatalogTree(List<DocCatalog> catalogs)
+    private static List<WikiCatalogItemResponse> BuildCatalogTree(List<DocCatalog> catalogs, IReadOnlyDictionary<string, string> hashes)
     {
         var lookup = catalogs.ToLookup(c => c.ParentId);
-        return BuildChildren(lookup, null);
+        return BuildChildren(lookup, null, hashes);
     }
 
-    private static List<WikiCatalogItemResponse> BuildChildren(ILookup<string?, DocCatalog> lookup, string? parentId)
+    private static List<WikiCatalogItemResponse> BuildChildren(ILookup<string?, DocCatalog> lookup, string? parentId, IReadOnlyDictionary<string, string> hashes)
     {
         return lookup[parentId]
             .OrderBy(c => c.Order)
             .Select(c =>
             {
-                var children = BuildChildren(lookup, c.Id);
+                var children = BuildChildren(lookup, c.Id, hashes);
+                var hash = !string.IsNullOrEmpty(c.DocFileId) && hashes.TryGetValue(c.DocFileId, out var docHash) ? docHash : string.Empty;
                 return new WikiCatalogItemResponse
                 {
                     Title = c.Title,
                     Path = c.Path,
                     Order = c.Order,
                     HasContent = children.Count == 0 && !string.IsNullOrEmpty(c.DocFileId),
+                    Hash = hash,
                     Children = children
                 };
             })

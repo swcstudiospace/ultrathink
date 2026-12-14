@@ -2,7 +2,7 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -91,6 +91,26 @@ function chunkRows(
 	} finally {
 		db.close();
 	}
+}
+
+function chunkEmbeddings(
+	dbPath: string,
+): { chunk_id: string; path: string; text: string; model: string; embedding: Uint8Array }[] {
+	const db = new Database(dbPath, { readonly: true });
+	try {
+		return db
+			.query<
+				{ chunk_id: string; path: string; text: string; model: string; embedding: Uint8Array },
+				[]
+			>("SELECT chunk_id, path, text, model, embedding FROM chunks ORDER BY chunk_id")
+			.all();
+	} finally {
+		db.close();
+	}
+}
+
+function blobHex(embedding: Uint8Array): string {
+	return sha256Hex(Buffer.from(embedding));
 }
 
 describe("chunkCodeFile", () => {
@@ -321,5 +341,116 @@ describe("buildUnifiedIndex", () => {
 		await buildUnifiedIndex({ ...opts, dbPath: first, embed: fakeEmbed("mini-1") });
 		await buildUnifiedIndex({ ...opts, dbPath: second, embed: fakeEmbed("mini-1") });
 		expect(chunkRows(first)).toEqual(chunkRows(second));
+	});
+
+	test("second build reuses unchanged chunks and embeds only the changed file", async () => {
+		const root = fixtureRoot();
+		const dbPath = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
+		const opts = { repoRoot: root, gitHead: SHA, now: () => NOW };
+		const first = await buildUnifiedIndex({ ...opts, dbPath, embed: fakeEmbed("mini-1") });
+		expect(first.reusedChunks).toBe(0);
+		expect(first.embeddedChunks).toBe(first.chunkCount);
+		const firstBlobs = new Map(
+			chunkEmbeddings(dbPath).map((row) => [row.text, blobHex(row.embedding)]),
+		);
+
+		// Unchanged rebuild: everything reused, the embed client is never called.
+		const secondEmbed = fakeEmbed("mini-1");
+		const second = await buildUnifiedIndex({ ...opts, dbPath, embed: secondEmbed });
+		expect(secondEmbed.calls).toEqual([]);
+		expect(second.reusedChunks).toBe(second.chunkCount);
+		expect(second.embeddedChunks).toBe(0);
+		expect(second.state.reusedChunks).toBe(second.chunkCount);
+		expect(readBuildState(dbPath)).toMatchObject({
+			reusedChunks: second.chunkCount,
+			embeddedChunks: 0,
+			model: "mini-1",
+		});
+
+		// Change one file and remove another: only the changed file's chunks embed.
+		const changedText = "export const gamma = 42;\nexport const delta = 4;\n";
+		writeFileSync(join(root, "src", "util.ts"), changedText);
+		rmSync(join(root, "docs", "guide.md"));
+		const changedChunks = chunkCodeFile("src/util.ts", changedText);
+		const thirdEmbed = fakeEmbed("mini-1");
+		const third = await buildUnifiedIndex({ ...opts, dbPath, embed: thirdEmbed });
+		expect(thirdEmbed.calls.flat()).toEqual(changedChunks.map((chunk) => chunk.text));
+		expect(third.embeddedChunks).toBe(changedChunks.length);
+		expect(third.reusedChunks).toBe(third.chunkCount - third.embeddedChunks);
+		expect(third.reusedChunks + third.embeddedChunks).toBe(third.chunkCount);
+		const rows = chunkEmbeddings(dbPath);
+		expect(rows.map((row) => row.path)).not.toContain("docs/guide.md");
+		expect(rows.length).toBe(third.chunkCount);
+		// Reused embeddings are byte-identical to the first build's blobs for the same text.
+		for (const row of rows) {
+			const prior = firstBlobs.get(row.text);
+			if (prior !== undefined) expect(blobHex(row.embedding)).toBe(prior);
+		}
+		// Querying still works over the swapped DB.
+		const db = new Database(dbPath, { readonly: true });
+		try {
+			const lexical = db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM lexical").get() as {
+				n: number;
+			};
+			expect(lexical.n).toBe(third.chunkCount);
+			const hits = db
+				.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM chunks WHERE text LIKE '%alpha%'")
+				.get() as { n: number };
+			expect(hits.n).toBeGreaterThan(0);
+		} finally {
+			db.close();
+		}
+	});
+
+	test("corrupt previous DB falls back to a full embed and still builds", async () => {
+		const root = fixtureRoot();
+		const dbPath = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
+		const opts = { repoRoot: root, gitHead: SHA, now: () => NOW };
+		const first = await buildUnifiedIndex({ ...opts, dbPath, embed: fakeEmbed("mini-1") });
+		writeFileSync(dbPath, "not a sqlite database");
+		for (const suffix of ["-wal", "-shm"]) rmSync(`${dbPath}${suffix}`, { force: true });
+		const embed = fakeEmbed("mini-1");
+		const second = await buildUnifiedIndex({ ...opts, dbPath, embed });
+		expect(second.reusedChunks).toBe(0);
+		expect(second.embeddedChunks).toBe(second.chunkCount);
+		expect(embed.calls.flat().length).toBe(second.chunkCount);
+		expect(chunkRows(dbPath).length).toBe(first.chunkCount);
+	});
+
+	test("a different embedding model re-embeds hits instead of mixing models", async () => {
+		const root = fixtureRoot();
+		const dbPath = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
+		const opts = { repoRoot: root, gitHead: SHA, now: () => NOW };
+		await buildUnifiedIndex({ ...opts, dbPath, embed: fakeEmbed("mini-1") });
+		writeFileSync(join(root, "src", "util.ts"), "export const gamma = 99;\n");
+		const embed = fakeEmbed("mini-2");
+		const second = await buildUnifiedIndex({ ...opts, dbPath, embed });
+		expect(second.reusedChunks).toBe(0);
+		expect(second.embeddedChunks).toBe(second.chunkCount);
+		expect(embed.calls.flat().length).toBe(second.chunkCount);
+		const rows = chunkEmbeddings(dbPath);
+		expect(rows.map((row) => row.model)).toEqual(rows.map(() => "mini-2"));
+		expect(second.state.model).toBe("mini-2");
+	});
+
+	test("readBuildState tolerates a state file without reuse counters", () => {
+		const dbPath = join(mkdtempSync(join(tmpdir(), "code-index-db-")), "index.db");
+		writeFileSync(
+			`${dbPath}.state.json`,
+			JSON.stringify({
+				buildSha: SHA,
+				builtAt: NOW.toISOString(),
+				model: "mini-1",
+				chunkCount: 7,
+				docCount: 3,
+				source: "/repo",
+				skipped: [],
+			}),
+		);
+		expect(readBuildState(dbPath)).toMatchObject({
+			chunkCount: 7,
+			reusedChunks: 0,
+			embeddedChunks: 7,
+		});
 	});
 });

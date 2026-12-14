@@ -20,7 +20,7 @@
  * (`--once` runs one supervised build and exits), `stop` SIGTERMs a live holder or
  * reclaims a stale lock, `status` reports running/parked/last-run/next-run.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { defaultRun } from "../ship/run.ts";
@@ -53,7 +53,7 @@ import {
 } from "./lifecycle.ts";
 
 const USAGE =
-	"usage: ultrathink-kb status [--dir path] [--json] | ultrathink-kb sync [--dir path] [--base-url url] [--repo org/name] [--branch name] [--daemon-notify] [--all] [--manifest path] | ultrathink-kb reconcile [--dir path] [--base-url url] [--repo org/name] [--branch name] [--manifest path] | ultrathink-kb daemon (start [--interval-ms ms] [--once] | stop | status [--json]) [--dir path]";
+	"usage: ultrathink-kb status [--dir path] [--json] | ultrathink-kb sync [--dir path] [--base-url url] [--repo org/name] [--branch name] [--daemon-notify] [--all] [--manifest path] | ultrathink-kb reconcile [--dir path] [--base-url url] [--repo org/name] [--branch name] [--manifest path] | ultrathink-kb daemon (start [--interval-ms ms] [--once] [--manifest path] | stop | status [--json]) [--dir path]";
 
 export interface KbCliDeps {
 	/** Ship-style synchronous exec for git; never throws. */
@@ -159,7 +159,12 @@ function parseArgs(argv: string[]): ParseOutcome {
 		return { ok: false, error: "--interval-ms only applies to `daemon start`" };
 	if (args.all === true && args.command !== "sync")
 		return { ok: false, error: "--all only applies to sync" };
-	if (args.manifest !== undefined && args.all !== true && args.command !== "reconcile")
+	if (
+		args.manifest !== undefined &&
+		args.all !== true &&
+		args.command !== "reconcile" &&
+		!daemonStart
+	)
 		return { ok: false, error: "--manifest only applies with --all" };
 	if (args.manifest !== undefined && args.manifest.trim() === "")
 		return { ok: false, error: "--manifest needs a path" };
@@ -455,6 +460,57 @@ function formatDaemonLastRun(
 	);
 }
 
+/**
+ * Daemon presync wiring: when a manifest is named, or the default
+ * `kb/repos.json` under cwd exists, sync every manifest repo before each
+ * build cycle, mirroring the `sync --all` deps. Returns undefined when no
+ * manifest resolves, leaving build-only behavior unchanged. The manifest is
+ * re-read each cycle so edits apply without a restart. Manifest load errors
+ * and per-repo sync failures throw, so the daemon logs `presync-fail` and
+ * builds on last-known docs (fail-open). The changed total sums the
+ * additive per-repo changed/removed doc lists when present, else 0.
+ */
+function daemonPresync(deps: KbCliDeps, args: ParsedArgs, dir: string) {
+	const cwd = deps.cwd ?? process.cwd();
+	const manifestPath = resolve(cwd, args.manifest ?? join("kb", "repos.json"));
+	if (args.manifest === undefined && !existsSync(manifestPath)) return undefined;
+	return async () => {
+		const loaded = loadManifest(manifestPath);
+		if ("error" in loaded) throw new Error(loaded.error);
+		const repos: { repo: string; branch?: string }[] = [];
+		for (const entry of loaded.entries) {
+			if (entry.branch !== null)
+				repos.push({ repo: entry.repo, branch: entry.branch ?? undefined });
+		}
+		if (repos.length === 0) return { changedDocs: 0 };
+		const result = await syncAllKb({
+			fetch: deps.fetch ?? defaultFetch,
+			run: deps.run,
+			dir,
+			baseUrl: args.baseUrl ?? DEFAULT_KB_BASE_URL,
+			repos,
+			branch: args.branch,
+			cwd: deps.cwd,
+			env: deps.env,
+			now: deps.now,
+		});
+		if (result.failed.length > 0) {
+			throw new Error(
+				`presync sync failed for ${result.failed.map((entry) => entry.repo).join(", ")}`,
+			);
+		}
+		let changedDocs = 0;
+		for (const entry of result.synced) {
+			const changed = entry as {
+				changedDocs?: readonly string[];
+				removedDocs?: readonly string[];
+			};
+			changedDocs += (changed.changedDocs?.length ?? 0) + (changed.removedDocs?.length ?? 0);
+		}
+		return { changedDocs };
+	};
+}
+
 async function runDaemon(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<number> {
 	const action = args.daemonAction ?? "status";
 	if (action === "status") {
@@ -501,10 +557,12 @@ async function runDaemon(deps: KbCliDeps, args: ParsedArgs, dir: string): Promis
 	}
 	const intervalMs = args.intervalMs ?? DAEMON_DEFAULT_INTERVAL_MS;
 	const stderr = deps.stderr ?? deps.stdout;
+	const presync = daemonPresync(deps, args, dir);
 	let daemon: Daemon;
 	try {
 		daemon = new Daemon({
 			dir,
+			...(presync !== undefined ? { presync } : {}),
 			build: () =>
 				defaultDaemonBuild(dir, {
 					repoRoot: deps.cwd ?? process.cwd(),

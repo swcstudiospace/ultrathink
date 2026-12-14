@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
 	existsSync,
 	mkdtempSync,
@@ -109,6 +110,46 @@ function fakeFetch(opts: FakeKbOptions = {}): {
 		return { status: 404, text: async () => "not found" };
 	};
 	return { fetch: fetchFn, urls, headers };
+}
+
+function sha256(content: string): string {
+	return createHash("sha256").update(content).digest("hex");
+}
+
+/** Fetch seam over a mutable path-to-content map; optionally serves per-doc catalog hashes. */
+function mutableFetch(
+	docs: { [path: string]: string },
+	opts: { hashes?: boolean; failPath?: string } = {},
+): { fetch: KbFetch; urls: string[] } {
+	const urls: string[] = [];
+	const fetchFn: KbFetch = async (url) => {
+		urls.push(url);
+		if (url.endsWith("/catalog")) {
+			const items = Object.entries(docs).map(([path, content], index) => ({
+				title: path,
+				path,
+				order: index,
+				hasContent: true,
+				children: [],
+				...(opts.hashes ? { hash: sha256(content) } : {}),
+			}));
+			return { status: 200, text: async () => JSON.stringify({ items }) };
+		}
+		const docMarker = "/doc/";
+		const at = url.indexOf(docMarker);
+		if (at >= 0) {
+			const path = decodeURIComponent(url.slice(at + docMarker.length));
+			if (path === opts.failPath) return { status: 500, text: async () => "internal error" };
+			const content = docs[path];
+			if (content === undefined) return { status: 404, text: async () => "not found" };
+			return {
+				status: 200,
+				text: async () => JSON.stringify({ path, title: path, content }),
+			};
+		}
+		return { status: 404, text: async () => "not found" };
+	};
+	return { fetch: fetchFn, urls };
 }
 
 function fakeRun(git: { branch?: string; headSha?: string; fail?: boolean } = {}): Run {
@@ -313,6 +354,10 @@ describe("syncKb", () => {
 			buildSha: SHA,
 			embedModel: "",
 			chunkCount: 2,
+			docHashes: {
+				"overview.md": sha256("# Overview\n\nHello.\n"),
+				"guide/setup.md": sha256("# Setup\n\nInstall it.\n"),
+			},
 		});
 		expect(urls[0]).toBe("http://localhost:5265/api/v1/wiki/acme/widgets/catalog");
 		expect(urls).toContain("http://localhost:5265/api/v1/wiki/acme/widgets/doc/guide/setup");
@@ -469,6 +514,79 @@ describe("syncKb", () => {
 		expect(result.state.headSha).toBe("");
 		expect(result.state.branch).toBe("unknown");
 		expect(result.docCount).toBe(2);
+	});
+
+	test("incremental sync writes only the changed doc, deletes removed docs, leaves others untouched", async () => {
+		const dir = tmpKbDir();
+		const docs: { [path: string]: string } = {
+			overview: "# Overview\n\nHello.\n",
+			"guide/setup": "# Setup\n\nInstall it.\n",
+			"guide/extra": "# Extra\n",
+			"solo/only": "# Only\n",
+		};
+		await syncKb(syncDeps(dir, mutableFetch(docs).fetch));
+		const past = new Date("2020-01-01T00:00:00.000Z");
+		utimesSync(join(dir, "overview.md"), past, past);
+
+		docs["guide/setup"] = "# Setup\n\nChanged.\n";
+		delete docs["guide/extra"];
+		delete docs["solo/only"];
+		const result = await syncKb(syncDeps(dir, mutableFetch(docs).fetch));
+
+		expect(result.alreadyCurrent).toBe(false);
+		expect(result.changedDocs).toEqual(["guide/setup.md"]);
+		expect(result.removedDocs).toEqual(["guide/extra.md", "solo/only.md"]);
+		expect(readFileSync(join(dir, "guide", "setup.md"), "utf8")).toBe("# Setup\n\nChanged.\n");
+		expect(readFileSync(join(dir, "overview.md"), "utf8")).toBe("# Overview\n\nHello.\n");
+		expect(statSync(join(dir, "overview.md")).mtimeMs).toBe(past.getTime());
+		expect(existsSync(join(dir, "guide", "extra.md"))).toBe(false);
+		expect(existsSync(join(dir, "solo"))).toBe(false);
+		expect(readState(dir)?.docCount).toBe(2);
+		expect(readState(dir)?.docHashes?.["guide/setup.md"]).toBe(sha256("# Setup\n\nChanged.\n"));
+		expect(readState(dir)?.docHashes?.["guide/extra.md"]).toBeUndefined();
+	});
+
+	test("catalog hashes skip doc content fetches for unchanged docs", async () => {
+		const dir = tmpKbDir();
+		const overviewContent = "# Overview\n\nHello.\n";
+		const docs: { [path: string]: string } = {
+			overview: overviewContent,
+			"guide/setup": "# Setup\n\nInstall it.\n",
+		};
+		await syncKb(syncDeps(dir, mutableFetch(docs, { hashes: true }).fetch));
+		expect(readState(dir)?.docHashes?.["overview.md"]).toBe(sha256(overviewContent));
+
+		const second = mutableFetch(docs, { hashes: true });
+		const result = await syncKb(syncDeps(dir, second.fetch));
+		expect(second.urls.filter((url) => url.includes("/doc/"))).toEqual([]);
+		expect(second.urls).toHaveLength(1);
+		expect(result.alreadyCurrent).toBe(true);
+		expect(result.changedDocs).toEqual([]);
+		expect(result.removedDocs).toEqual([]);
+
+		docs["overview"] = "# Overview\n\nChanged upstream.\n";
+		const third = mutableFetch(docs, { hashes: true });
+		const changed = await syncKb(syncDeps(dir, third.fetch));
+		const docUrls = third.urls.filter((url) => url.includes("/doc/"));
+		expect(docUrls).toHaveLength(1);
+		expect(docUrls[0]).toContain("/doc/overview");
+		expect(changed.changedDocs).toEqual(["overview.md"]);
+	});
+
+	test("a fetch failure mid-sync writes nothing on the incremental path", async () => {
+		const dir = tmpKbDir();
+		const docs: { [path: string]: string } = {
+			overview: "# Overview\n\nHello.\n",
+			"guide/setup": "# Setup\n\nInstall it.\n",
+		};
+		await syncKb(syncDeps(dir, mutableFetch(docs).fetch));
+		const before = snapshot(dir);
+
+		docs["overview"] = "# Overview\n\nChanged upstream.\n";
+		await expect(
+			syncKb(syncDeps(dir, mutableFetch(docs, { failPath: "overview" }).fetch)),
+		).rejects.toBeInstanceOf(KbFetchError);
+		expect(snapshot(dir)).toEqual(before);
 	});
 });
 
@@ -658,8 +776,22 @@ describe("syncAllKb", () => {
 		expect(result.failed).toEqual([]);
 		expect(result.docCount).toBe(4);
 		expect(result.synced).toEqual([
-			{ repo: "acme/widgets", dir: join(dir, "acme--widgets"), docCount: 2 },
-			{ repo: "acme/gadgets", dir: join(dir, "acme--gadgets"), docCount: 2 },
+			{
+				repo: "acme/widgets",
+				dir: join(dir, "acme--widgets"),
+				docCount: 2,
+				changedDocs: ["overview.md", "guide/setup.md"],
+				removedDocs: [],
+				alreadyCurrent: false,
+			},
+			{
+				repo: "acme/gadgets",
+				dir: join(dir, "acme--gadgets"),
+				docCount: 2,
+				changedDocs: ["overview.md", "guide/setup.md"],
+				removedDocs: [],
+				alreadyCurrent: false,
+			},
 		]);
 		expect(readFileSync(join(dir, "acme--widgets", "overview.md"), "utf8")).toBe(
 			"# Overview\n\nHello.\n",
@@ -722,7 +854,14 @@ describe("syncAllKb", () => {
 			repos: [{ repo: "acme/broken" }, { repo: "acme/widgets" }],
 		});
 		expect(result.synced).toEqual([
-			{ repo: "acme/widgets", dir: join(dir, "acme--widgets"), docCount: 2 },
+			{
+				repo: "acme/widgets",
+				dir: join(dir, "acme--widgets"),
+				docCount: 2,
+				changedDocs: ["overview.md", "guide/setup.md"],
+				removedDocs: [],
+				alreadyCurrent: false,
+			},
 		]);
 		expect(result.failed).toHaveLength(1);
 		expect(result.failed[0]?.repo).toBe("acme/broken");
@@ -738,5 +877,30 @@ describe("syncAllKb", () => {
 			{ repo: "acme/widgets", branch: "main", headSha: SHA, docCount: 2 },
 		]);
 		expect(readFileSync(join(dir, "index.md"), "utf8")).not.toContain("acme/broken");
+	});
+
+	test("a no-change syncAllKb does not rewrite the root index or registry state", async () => {
+		const dir = tmpKbDir();
+		const deps = {
+			fetch: fakeFetch().fetch,
+			run: fakeRun(),
+			dir,
+			baseUrl: "http://localhost:5265/",
+			env: {},
+			now: () => BUILT_AT,
+			repos: [{ repo: "acme/widgets" }],
+		};
+		await syncAllKb(deps);
+		const past = new Date("2020-01-01T00:00:00.000Z");
+		for (const file of ["index.md", "kb-state.json"]) utimesSync(join(dir, file), past, past);
+
+		const result = await syncAllKb({
+			...deps,
+			now: () => new Date("2026-12-06T00:00:00.000Z"),
+		});
+		expect(result.failed).toEqual([]);
+		expect(result.synced[0]?.alreadyCurrent).toBe(true);
+		expect(statSync(join(dir, "index.md")).mtimeMs).toBe(past.getTime());
+		expect(statSync(join(dir, "kb-state.json")).mtimeMs).toBe(past.getTime());
 	});
 });
