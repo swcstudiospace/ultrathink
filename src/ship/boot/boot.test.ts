@@ -9,6 +9,7 @@ import {
 	MAX_SNAPSHOT_BYTES,
 	parseBootConfig,
 	readContainedSnapshotFile,
+	readResolvedSnapshotFile,
 	resolveBootConfig,
 	resolveSnapshotPath,
 } from "./config.ts";
@@ -608,6 +609,43 @@ describe("offline assembly proof: all three legs", () => {
 		const degraded = await runBootPipeline({ ...base, config: cfg, repo: 42 as never });
 		expect(degraded.manifest.stages.find((s) => s.name === "uplift")?.status).toBe("degraded");
 		expect(degraded.prompt).not.toContain("<ci_uplift>");
+	});
+	test("F-26/F-24(r2): invalid prNumber aborts uplift; goal:null omits line", async () => {
+		const base = {
+			leg: "muse" as const,
+			repo: "acme/widgets",
+			prNumber: 1,
+			headSha: "x",
+			changedFiles: [] as string[],
+			diff: "",
+			now: NOW,
+			kbPack: kbPackOk as never,
+			spawn: async () => "ok",
+		};
+		for (const prNumber of ["42", 0, -1, 1.5, NaN, Infinity, null, {}] as never[]) {
+			await expect(
+				runBootPipeline({ ...base, config: fixtureConfig(), prNumber }),
+			).rejects.toThrow(/uplift field prNumber must be a positive safe integer/);
+		}
+		const nullGoal = await runBootPipeline({ ...base, config: fixtureConfig(), goal: null });
+		expect(nullGoal.prompt).toContain("<ci_uplift>");
+		expect(nullGoal.prompt).not.toContain("\nGoal:");
+	});
+	test("F-25(r2): readResolvedSnapshotFile accepts lexical-contained and symlinked-base paths", () => {
+		const dir = mkdtempSync(join(tmpdir(), "boot-resolved-"));
+		try {
+			writeFileSync(join(dir, "snap.json"), '{"ok":true}');
+			const { mkdirSync } = require("node:fs") as typeof import("node:fs");
+			mkdirSync(join(dir, "sub"));
+			expect(readResolvedSnapshotFile(join(dir, "sub", "..", "snap.json"), dir)).toContain('"ok"');
+			expect(readResolvedSnapshotFile(join(dir, ".", "snap.json"), join(dir, "sub", ".."))).toContain('"ok"');
+			const link = join(dir, "base-link");
+			symlinkSync(dir, link);
+			expect(readResolvedSnapshotFile(join(link, "snap.json"), link)).toContain('"ok"');
+			expect(() => readResolvedSnapshotFile(join(dir, "sub", "..", "..", "snap.json"), dir)).toThrow(/snapshotPath/);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 	test("F-23/F-24/F-26/F-28: symlink containment, resolve purity, configVersion, order+variant honoured", async () => {
 		const base = {

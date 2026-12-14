@@ -100,12 +100,14 @@ describe("buildCiUpliftPrefix", () => {
 		expect(prefix).toContain(`${b64("42")}#42`);
 		expect(prefix).toContain(`(head ${b64("99")})`);
 		expect(prefix).toContain(`- ${b64("123")}`);
-		for (const badGoal of [7, null, { toString: () => "x" }] as never[]) {
+		for (const badGoal of [7, { toString: () => "x" }] as never[]) {
 			expect(() => buildCiUpliftPrefix({ ...INPUT, goal: badGoal })).toThrow(TypeError);
 			expect(() => buildCiUpliftPrefix({ ...INPUT, goal: badGoal })).toThrow(
 				/goal must be a string/,
 			);
 		}
+		// F-24(r2): goal:null (runtime PR JSON) omits the line, never throws.
+		expect(buildCiUpliftPrefix({ ...INPUT, goal: null })).not.toContain("Goal:");
 		const nullish = buildCiUpliftPrefix({
 			...INPUT,
 			repo: null as never,

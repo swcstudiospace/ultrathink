@@ -52,7 +52,8 @@ export interface BootPipelineInput {
 	changedFiles: readonly string[];
 	/** Unified diff for the KB stage; empty string yields an honest no-pack. */
 	diff: string;
-	goal?: string;
+	/** Optional; null (runtime PR JSON) is treated as absent (F-24 r2). */
+	goal?: string | null;
 	/** Spawn seam: receives the assembled prompt, returns the leg's reply. Defaults to a no-spawn recorder. */
 	spawn?: (prompt: string, channel: string) => Promise<string>;
 	kbDeps?: KbPackDeps;
@@ -365,19 +366,27 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	const invalidUpliftField =
 		typeof input.repo !== "string"
 			? "repo"
-			: typeof input.headSha !== "string"
-				? "headSha"
-				: input.goal !== undefined && typeof input.goal !== "string"
-					? "goal"
-					: !Array.isArray(input.changedFiles) ||
-							input.changedFiles.some((f) => typeof f !== "string")
-						? "changedFiles"
-						: null;
+			: typeof input.prNumber !== "number" ||
+					!Number.isSafeInteger(input.prNumber) ||
+					input.prNumber <= 0
+				? "prNumber"
+				: typeof input.headSha !== "string"
+					? "headSha"
+					: input.goal !== undefined &&
+							input.goal !== null &&
+							typeof input.goal !== "string"
+						? "goal"
+						: !Array.isArray(input.changedFiles) ||
+								input.changedFiles.some((f) => typeof f !== "string")
+							? "changedFiles"
+							: null;
 	if (invalidUpliftField) {
 		stageFailure(
 			upliftTool,
 			"uplift",
-			`uplift field ${invalidUpliftField} must be a string (fail-closed)`,
+			invalidUpliftField === "prNumber"
+				? "uplift field prNumber must be a positive safe integer (fail-closed)"
+				: `uplift field ${invalidUpliftField} must be a string (fail-closed)`,
 			stages,
 			!upliftTool.enabled || upliftTool.transport === "off" ? "off" : "live",
 		);

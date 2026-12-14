@@ -279,41 +279,34 @@ export function readResolvedSnapshotFile(resolvedPath: string, baseDir?: string)
 			"must resolve inside the allowed snapshot directory",
 		);
 	const base = realpathOrResolve(resolve(baseDir));
-	const rel = relative(base, resolvedPath);
+	// F-23/F-25(r2): canonicalize the caller path first (resolve() inside
+	// realpathOrResolve normalizes ./.. segments; realpath resolves a
+	// historically non-canonical/symlinked base component). Containment
+	// and the fd binding are then checked against that canonical form -
+	// never by strict equality against the raw lexical input, which
+	// rejected legitimate contained paths like base/sub/../snap.json.
+	// Symlink escapes still fail: canonical form is the real target, so a
+	// link redirecting outside fails containment (dangling links fail
+	// closed inside realpathOrResolve).
+	const canonical = realpathOrResolve(resolvedPath);
+	const rel = relative(base, canonical);
 	if (
 		rel === "" ||
 		rel === ".." ||
 		rel.startsWith(`..${sep}`) ||
 		isAbsolute(rel) ||
-		!resolvedPath.endsWith(".json") ||
+		!canonical.endsWith(".json") ||
 		rel
 			.split(sep)
 			.slice(0, -1)
-			.some((s) => s.endsWith(".json"))
+			.some((s) => s.endsWith(".json")) ||
+		canonical !== join(base, rel)
 	)
 		throw new BootConfigError(
 			"tools.substrate.snapshotPath",
 			"must resolve inside the allowed snapshot directory",
 		);
-	// F-23: lexical containment is not containment - a symlink component
-	// inside base (intermediate or final, O_NOFOLLOW covers only the final
-	// one) must not redirect outside. The caller-supplied path must already
-	// be canonical: it must equal its own realpath resolution (dangling
-	// symlinks fail closed inside realpathOrResolve).
-	// F-23: require the exact canonical form join(baseReal, rel) - a lexical
-	// inside-check alone diverges from the fd check's base when the base or
-	// an intermediate segment is a symlink (including a nonexistent suffix
-	// under a symlinked base).
-	if (
-		realpathOrResolve(resolvedPath) !== resolvedPath ||
-		resolvedPath !== join(base, rel) ||
-		realpathOrResolve(resolvedPath) !== join(base, rel)
-	)
-		throw new BootConfigError(
-			"tools.substrate.snapshotPath",
-			"must resolve inside the allowed snapshot directory",
-		);
-	return readResolvedSnapshotFd(resolvedPath, base);
+	return readResolvedSnapshotFd(canonical, base);
 }
 type BootTransport = "live" | "snapshot" | "off";
 type BootFailure = "abort" | "degrade-loud";
