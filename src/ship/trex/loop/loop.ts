@@ -218,7 +218,11 @@ function syntheticError(line: string, command: readonly string[]): TrexError {
  * manifest / bunfig that wire the test command. Matched by path
  * segments and `-_./`-delimited words, so `src/test-utils.ts`,
  * `src/testSetup.ts`, `tests/fixtures/x.json` and `package.json` are
- * caught while `src/latest.ts`/`src/contest.ts` are not.
+ * caught while `src/latest.ts`/`src/contest.ts` are not. F-51 residual:
+ * this classification is necessarily heuristic and fail-closed -- a
+ * harness file whose name avoids every pattern can still be edited and
+ * a legitimate source file containing a harness word (e.g. `support.ts`)
+ * is refused; the diff-audit restore limits the damage either way.
  */
 const HARNESS_DIRS = new Set([
 	"test",
@@ -549,8 +553,11 @@ function fingerprintFile(
 						nowStat.mtimeMs === stat.mtimeMs &&
 						nowStat.mode === stat.mode;
 					if (onlyCtimeDrift && nowStat !== undefined) {
+						// F-52: ctime-only adoption requires a hashed fp whose
+						// hash matches the bytes just read; a meta fp carries
+						// no content hash to verify against, so it never adopts.
 						const hashMatches =
-							!hit.fp.startsWith("h:") ||
+							hit.fp.startsWith("h:") &&
 							hit.fp ===
 								`h:${stat.mode}:${stat.ctimeMs}:${createHash("sha256").update(content).digest("hex")}`;
 						if (hashMatches) {
@@ -733,7 +740,10 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 		});
 	// F-48/F-49: true when abs (or its nearest existing ancestor) resolves
 	// inside the real checkout root -- the only case where writing/removing
-	// through a symlinked ancestor stays contained.
+	// through a symlinked ancestor stays contained. F-53: when the target
+	// resolves OUTSIDE the root the path is reported unrestored (surfaced
+	// in transition details, run quarantined UNRESOLVED) -- failing to
+	// restore an outside target is the safe direction, never claimed restored.
 	const resolveContained = (abs: string): boolean => {
 		try {
 			const rootReal = realpathSync(root);
@@ -1244,7 +1254,9 @@ function classify(
 	// host-preflight execFailed), and never when a budget/signal kill
 	// explains the failure. PR-controlled stdout/stderr text (e.g. a
 	// forged "bwrap: execvp ..." line + exit 127) is scored, not trusted:
-	// no output-text check here can mint an unscored ENV_GAP.
+	// no output-text check here can mint an unscored ENV_GAP. F-54: a
+	// self-SIGKILL arrives via signalNameFromExitCode (exit 137 -> signal),
+	// so it is scored as a signal termination, never an env gap.
 	if ((result.spawnFailed || result.execFailed) && !budgetKilled && !result.signal) {
 		return { kind: "env-gap", result, excerpt };
 	}

@@ -71,6 +71,10 @@ function safeFile(file: string | undefined, cwd?: string): string | undefined {
 		// by the OS), then containment-check the nearest EXISTING ancestor:
 		// an absent final target fails closed when that ancestor (e.g.
 		// `linkdir -> /outside` for `linkdir/newfile.ts`) resolves outside cwd.
+		// F-50 residual: a TOCTOU window remains between this check and the
+		// fixer session opening the named file (a swapped-in symlink is not
+		// prevented here); the loop's on-disk diff audit + restore catches
+		// any such edit after the fact and quarantines the run.
 		let cur = cwd;
 		let nearestExisting = cwd;
 		for (const segment of segments) {

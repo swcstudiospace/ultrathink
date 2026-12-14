@@ -242,7 +242,16 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 	};
 	const redacted = walk(value);
 	try {
-		return JSON.parse(redactSecrets(JSON.stringify(redacted), ...secrets)) as unknown;
+		// F-47: also match the JSON-escaped form of each secret (quotes,
+		// backslashes, control chars) as it appears in the serialised text,
+		// so a secret containing JSON-significant characters is not missed
+		// by the whole-serialisation pass when it only appears escaped.
+		const escapedSecrets = secrets
+			.map((s) => JSON.stringify(s).slice(1, -1))
+			.filter((s) => s.length > 0);
+		return JSON.parse(
+			redactSecrets(JSON.stringify(redacted), ...secrets, ...escapedSecrets),
+		) as unknown;
 	} catch {
 		return redacted;
 	}
@@ -888,11 +897,31 @@ export async function createCiSuitesSession(
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			let timedOut = false;
 			try {
-				const loopPromise = seams.trexLoop({
-					round: input.round,
-					signal: controller.signal,
-				});
+				// F-45: convert a synchronous seam throw into a rejected
+				// promise so the .catch below is always attached (the outer
+				// catch would also record it, but via the rejection path).
+				let loopPromise: Promise<TrexLoopArtefact | undefined>;
+				try {
+					loopPromise = seams.trexLoop({
+						round: input.round,
+						signal: controller.signal,
+					});
+				} catch (error) {
+					loopPromise = Promise.reject(error);
+				}
 				loopPromise.catch(() => undefined);
+				// F-46: track settlement so an abandoned (signal-ignoring)
+				// seam is surfaced in the verdict, not claimed as stopped.
+				let loopSettled = false;
+				let abandoned = false;
+				void loopPromise.then(
+					() => {
+						loopSettled = true;
+					},
+					() => {
+						loopSettled = true;
+					},
+				);
 				const loopArtefact = await Promise.race([
 					loopPromise,
 					new Promise<undefined>((resolve) => {
@@ -924,6 +953,7 @@ export async function createCiSuitesSession(
 						}),
 					]);
 					if (grace !== undefined) clearTimeout(grace);
+					if (!loopSettled) abandoned = true;
 				}
 				if (loopArtefact) {
 					writeArtifact(`trex-loop-${input.round}.json`, redactArtefact(loopArtefact, secrets));
@@ -931,7 +961,12 @@ export async function createCiSuitesSession(
 				} else if (timedOut) {
 					// F-28: never silently abandon -- record the timeout; the
 					// loop's signal checks stop its mutating phases promptly.
-					trex = { ...trexBeforeLoop, loopOutcome: "timeout: aborted, late loop result discarded" };
+					trex = {
+						...trexBeforeLoop,
+						loopOutcome: abandoned
+							? "timeout: aborted, late loop result discarded; seam abandoned after grace and may still mutate shared cwd"
+							: "timeout: aborted, late loop result discarded",
+					};
 				}
 			} catch (error) {
 				trex = { ...trexBeforeLoop, loopOutcome: `failed: ${shortDetail(error, secrets)}` };

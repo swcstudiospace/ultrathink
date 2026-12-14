@@ -47,6 +47,9 @@ function sanitizeTraceText(value: string): string {
 		.replace(/\r\n/g, "\n")
 		.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "")
 		.replace(/<(\/?[A-Za-z][^>\n]*)>/g, "&lt;$1&gt;")
+		// F-48: a lone `>` (no opening tag) is escaped too, so no raw angle
+		// bracket survives sanitisation inside the fence.
+		.replace(/>/g, "&gt;")
 		.replace(/\[([^\]]*)\]\(([^)]*)\)/g, "$1 ($2)")
 		.replace(/@([A-Za-z][A-Za-z0-9_-]*)/g, "@\u200b$1")
 		.replace(/^([ \t]{0,3})#{1,6}[ \t]/gm, "$1#\u200b ")

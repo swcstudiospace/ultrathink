@@ -347,7 +347,10 @@ export function buildTrexSandboxArgs(
 	];
 	// F-31: /usr files bind in place (already public); every other file binds
 	// to /trex-bin/<basename> so HOME-derived ancestor dirs/PATH never appear
-	// in-sandbox. First file wins per destination basename.
+	// in-sandbox. First file wins per destination basename (F-55:
+	// binaryPaths are listed first, so the resolved command binary wins
+	// any basename collision; the execPath fallback shares a basename
+	// only when it is the same tool).
 	const seenDest = new Set<string>();
 	const bunBindArgs: string[] = [];
 	let needsSynthetic = false;
@@ -884,7 +887,9 @@ export function createSandboxRunner(
 				child.stdout?.destroy();
 				child.stderr?.destroy();
 				// Hard bound: settle even if a pipe-holding grandchild
-				// prevents the child `close` event from ever firing.
+				// prevents the child `close` event from ever firing. F-56:
+				// inside the pid namespace such a grandchild dies with the
+				// namespace, so this grace settle is bounded, not a leak.
 				grace = setTimeout(() => finish(null), 250);
 			};
 			const finish = (exitCode: number | null, signal: string | null = null) => {

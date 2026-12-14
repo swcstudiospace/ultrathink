@@ -75,6 +75,12 @@ describe("trex loop config (fail-closed, boot-config discipline)", () => {
 	test("F-48: operands after -- are not flags; deno eval after global flags is caught", () => {
 		expect(dangerousInterpreterFlag("bun", ["test", "--", "-e"])).toBeUndefined();
 		expect(dangerousInterpreterFlag("deno", ["--log-level", "debug", "eval", "x"])).toBe("eval");
+		// F-49: optional-value flags do not consume the next operand, so a
+		// following `eval` is the subcommand and must be flagged; a required-
+		// value flag's operand named `eval` is not.
+		expect(dangerousInterpreterFlag("deno", ["--allow-import", "eval", "x"])).toBe("eval");
+		expect(dangerousInterpreterFlag("deno", ["--lock", "eval", "x"])).toBe("eval");
+		expect(dangerousInterpreterFlag("deno", ["--config", "eval", "run", "x"])).toBeUndefined();
 		expect(dangerousInterpreterFlag("bun", ["-e", "x"])).toBe("-e");
 	});
 

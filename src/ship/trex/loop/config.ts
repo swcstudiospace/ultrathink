@@ -96,17 +96,20 @@ export function dangerousInterpreterFlag(
 	// scan every operand before `--`, skipping only an `eval` that is the
 	// value of a known value-taking global flag without `=`.
 	if (name === "deno") {
+		// F-49: ONLY flags that REQUIRE a separate-operand value belong here.
+		// Optional-value flags (`--lock[=FILE]`, `--allow-import[=path]`,
+		// the `--allow-*` family) take their value only via `=`, so a bare
+		// `--allow-import eval …` treats `eval` as the subcommand and must
+		// be flagged, not exempted as the flag's "value".
 		const valueFlags = new Set([
 			"--log-level",
 			"--config",
 			"-c",
-			"--lock",
 			"--cert",
 			"--v8-flags",
 			"--seed",
 			"--location",
 			"--import-map",
-			"--allow-import",
 		]);
 		for (let i = 0; i < args.length; i += 1) {
 			const arg = args[i] as string;

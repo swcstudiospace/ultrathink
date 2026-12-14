@@ -68,4 +68,24 @@ describe("trex comment fence sanitization", () => {
 		expect(body).not.toContain("<!--");
 		expect(body).toContain("&lt;/trex_fix&gt;");
 	});
+
+	test("F-48: lone > inside fenced trace text is escaped", () => {
+		const body = buildTrexCommentBody({
+			repo: "acme/widgets",
+			outcome: "UNRESOLVED",
+			traces: [
+				{
+					errorId: "trex-x",
+					command: "bun test",
+					exitCode: 1,
+					stderrExcerpt: "a > b and x>y",
+					codeblock: "if (a > b) {}",
+					line: "boom",
+				},
+			],
+		});
+		const literal = body.split("Sandbox output (literal):\n```\n")[1]?.split("\n```")[0] ?? "";
+		expect(literal).not.toContain(">");
+		expect(literal).toContain("&gt;");
+	});
 });
