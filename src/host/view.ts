@@ -301,13 +301,6 @@ function validatedRecordedAccounting(
 	record: SessionRecord,
 	nodes: PlanView["nodes"],
 ): string | undefined {
-	// F-25: the record is unauthenticated and supplies every corroborating
-	// field (its own nodes for the floor, its own shape.branchBudget.used for
-	// equality), so no checks within the record can authenticate its spend
-	// line -- a forged record can satisfy them exactly. Never render a
-	// persisted line verbatim; the caller falls back to the derived, marked
-	// line. (The checks below are retained unreachable for reference.)
-	return undefined;
 	const value = record.promptAccounting;
 	if (typeof value !== "string" || value === "" || value.length > 200) return undefined;
 	const shapeUsed = ((): number | undefined => {
