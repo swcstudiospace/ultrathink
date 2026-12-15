@@ -266,7 +266,8 @@ export function trailingStagedSiblingTags(raw: string): string[] | null {
 			const from = tail.startsWith("<![CDATA[", i) ? i + 9 : tail.startsWith("<!--", i) ? i + 4 : i + 2;
 			const e = tail.indexOf(endMark, from);
 			if (e === -1) {
-				tags.push("");
+				// F-7: unterminated inert tail is droppable prose (parity with
+				// hasElementAfterClose), never a ""/second_root sentinel.
 				break;
 			}
 			i = e + endMark.length;
@@ -275,7 +276,7 @@ export function trailingStagedSiblingTags(raw: string): string[] | null {
 		if (tail.startsWith("<!", i)) {
 			const e = declarationEndAt(tail, i);
 			if (e === -1) {
-				tags.push("");
+				// F-7: unterminated declaration tail is inert/droppable too.
 				break;
 			}
 			i = e + 1;
@@ -298,6 +299,16 @@ export function trailingStagedSiblingTags(raw: string): string[] | null {
 			// span, which swallows a nested '<' tag as attribute text (so a
 			// smuggled MERGE_GATE sibling was never classified). Rescan past
 			// this '<' so the nested tag is still classified.
+			// F-8: a malformed TOP-LEVEL opener is itself the first trailing
+			// element: record its qname and push it, so a rescanned nested
+			// spawn stays nested under it (second_root) instead of being
+			// rescanned at depth 0 and misclassified root_spawn.
+			if (!isClose && stack.length === 0 && qname) {
+				tags.push(qname);
+				stack.push(qname);
+				i++;
+				continue;
+			}
 			tags.push("");
 			// F-5: a malformed nested spawn counts only at tail top level or
 			// inside an allowed sibling, never under a disallowed element
@@ -855,19 +866,12 @@ function hasElement(
 						}
 					}
 				} else {
-					// F-7 round-2: a close matching no open frame (stray `</SCOPE>`
-					// under `<SCOPE_X>`, or a mixed-case close of an exact-case
-					// opener) can only belong to an unclosed wrapper: a conforming
-					// parser refuses the document outright. Discard every open
-					// frame uncredited so following well-formed siblings return to
-					// root level and credit again: a single broken child reports
-					// ONLY its own name missing.
-					for (const f of openStack) {
-						const c = (openCounts.get(f.name) ?? 1) - 1;
-						if (c <= 0) openCounts.delete(f.name);
-						else openCounts.set(f.name, c);
-					}
-					openStack.length = 0;
+					// F-9: a close matching no open frame is malformed, but the
+					// open frames STAY (grammar.ts/hasRootSpawnChild pop-through
+					// parity): following elements remain nested under an unclosed
+					// wrapper (e.g. `<WRAP></B><SCOPE>`) and never credit as direct
+					// root children. Poison credit until the stack drains.
+					broken = true;
 				}
 				// F-9: poisoning is scoped to the affected subtree: reaching
 				// root level (stack empty) ends it, so later well-formed root

@@ -10,6 +10,7 @@ import {
 	looksLikeUpliftXml,
 	sanitizeUpliftXml,
 	stripFences,
+	trailingStagedSiblingTags,
 } from "./xml.ts";
 
 const FULL_CHILDREN =
@@ -282,7 +283,16 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 
 	test("a longer tag name with the same prefix does not satisfy a required child", () => {
 		const scopeX = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE_X>x</SCOPE>");
+		// F-9: stray close keeps SCOPE_X open (grammar parity), so following
+		// siblings stay nested under it and are missing too.
 		expect(checkUpliftXml(`<BUILD_PROMPT>${scopeX}</BUILD_PROMPT>`, "o")).toEqual({
+			ok: false,
+			reason: "missing_child",
+			missing: ["SCOPE", "CONSTRAINTS", "ACCEPTANCE_CRITERIA"],
+		});
+		// F-9: required child under an unclosed wrapper + stray close never credits.
+		const wrapped = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<WRAP></B><SCOPE>s</SCOPE></WRAP>");
+		expect(checkUpliftXml(`<BUILD_PROMPT>${wrapped}</BUILD_PROMPT>`, "o")).toEqual({
 			ok: false,
 			reason: "missing_child",
 			missing: ["SCOPE"],
@@ -292,6 +302,13 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 			"<SCOPE_X>x</SCOPE_X><SCOPE>s</SCOPE>",
 		);
 		expect(checkUpliftXml(`<BUILD_PROMPT>${scoped}</BUILD_PROMPT>`, "o").ok).toBe(true);
+	});
+
+	test("F-7/F-8: unterminated inert trailing tail is droppable; malformed top-level tail tag keeps second_root order", () => {
+		const tail = (extra: string) => `${fullSpec()}${extra}`;
+		expect(trailingStagedSiblingTags(tail("<GRAPH_OF_THOUGHT/><GRAPH_OF_THOUGHT/>".slice(0, 0) + "<!--"))).toEqual([]);
+		expect(trailingStagedSiblingTags(tail("<FOO <MERGE_GATE>g</MERGE_GATE>"))?.[0]).toBe("FOO");
+		expect(checkUpliftXml(tail("<!--"), "o").ok).toBe(true);
 	});
 
 	test("F-4: additive grammar sections neither trip nor bypass the legacy five-child gate", () => {

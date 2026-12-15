@@ -152,6 +152,25 @@ describe("runUplift", () => {
 		expect(truncated.fallbackReason).toBe("unparseable_reply");
 	});
 
+	test("F-6: seam-tolerated divergences do not fall back in enforce (leading comment/PI, custom entity, oversize sanitised)", async () => {
+		const original = "add a clients list page";
+		for (const reply of [
+			`<!--c--><BUILD_PROMPT>${children}</BUILD_PROMPT>`,
+			`<?pi x?><BUILD_PROMPT>${children}</BUILD_PROMPT>`,
+			`<BUILD_PROMPT>${children.replace("<SCOPE>list</SCOPE>", "<SCOPE>&x;</SCOPE>")}</BUILD_PROMPT>`,
+			`<BUILD_PROMPT><!DOCTYPE X>${children}</BUILD_PROMPT>`,
+		]) {
+			const r = await runUplift({ original, grammarGate: "enforce", complete: async () => reply });
+			expect(r.source).toBe("llm");
+		}
+		const big = await runUplift({
+			original: "x".repeat(1_000_100),
+			grammarGate: "enforce",
+			complete: async () => `<BUILD_PROMPT>${children}</BUILD_PROMPT>`,
+		});
+		expect(big.source).toBe("llm");
+	});
+
 	test("llm empty uses fallback", async () => {
 		let called = 0;
 		const original = "hi";

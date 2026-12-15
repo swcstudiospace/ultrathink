@@ -137,8 +137,25 @@ export async function runUplift(input: {
 		// applied in both modes.
 		const grammar = validateSpecGrammar(xml);
 		const staged = new Set(["OUT_OF_SCOPE", "ASSUMPTIONS", "AMBIGUITIES"]);
+		// F-6: tolerate only the seam-vs-grammar divergences the legacy seam
+		// deliberately accepts: grammar's size cap on the sanitised document
+		// (the seam already capped the raw reply; the code-owned ORIGINAL can
+		// push the sanitised form over it) and its stricter entity/declaration
+		// rules (custom/DOCTYPe entities, DOCTYPE/declaration placement,
+		// prolog comment/PI/CDATA outside the root - all dropped or skipped by
+		// findRootOpen/the seam slice). Structural malformed (stray "<",
+		// unclosed/mismatched elements) still blocks.
+		const seamTolerated = (f: (typeof grammar.failures)[number]): boolean =>
+			f.code === "size_exceeded" ||
+			(f.check === "parse" &&
+				f.code === "malformed" &&
+				/entity reference|bare "&"|DOCTYPE|declaration|outside the document element|processing instruction|XML declaration/.test(
+					f.detail,
+				));
 		const blocking = grammar.failures.filter(
-			(f) => !(f.check === "skeleton" && f.code === "missing_child" && staged.has(f.tag)),
+			(f) =>
+				!(f.check === "skeleton" && f.code === "missing_child" && staged.has(f.tag)) &&
+				!seamTolerated(f),
 		);
 		if (input.grammarGate !== "advisory" && blocking.length > 0) {
 			// Prefer a parse failure for the reason: the retained list is capped
