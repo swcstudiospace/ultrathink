@@ -1159,10 +1159,10 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
  * changes diff (F-30). No walk-position budgets: an unchanged file's
  * fingerprint is identical across snapshots (F-35).
  */
-function snapshotTree(
+async function snapshotTree(
 	root: string,
 	opts: { captureContents?: boolean; signal?: AbortSignal } = {},
-): TreeSnapshot {
+): Promise<TreeSnapshot> {
 	// F-47: evict oldest entries instead of clearing wholesale mid-run.
 	while (fingerprintCache.size > 50_000) {
 		const oldest = fingerprintCache.keys().next().value;
@@ -1188,7 +1188,17 @@ function snapshotTree(
 	const shouldAbortCheck = (): void => {
 		if (opts.signal?.aborted || Date.now() > deadline) throw new SnapshotAborted();
 	};
-	const walk = (rel: string, depth = 0, symlinkAncestors: readonly string[] = []): void => {
+	// F-48: yield to the event loop periodically so timers (worktree
+	// heartbeat) run during long walks instead of starving past staleMs.
+	let lastYieldAt = Date.now();
+	const maybeYield = async (): Promise<void> => {
+		const now = Date.now();
+		if (now - lastYieldAt >= 2) {
+			lastYieldAt = now;
+			await new Promise<void>((resolve) => setImmediate(resolve));
+		}
+	};
+	const walk = async (rel: string, depth = 0, symlinkAncestors: readonly string[] = []): Promise<void> => {
 		if (truncated) return;
 		if (
 			depth > SNAPSHOT_MAX_DEPTH ||
@@ -1219,6 +1229,7 @@ function snapshotTree(
 				truncated = true;
 				return;
 			}
+			await maybeYield();
 			const path = rel ? `${rel}/${entry.name}` : entry.name;
 			seenPaths.add(path);
 			const abs = join(root, path);
@@ -1242,7 +1253,7 @@ function snapshotTree(
 					}
 					if (realDir !== "" && visitedLinkReals.has(realDir)) continue;
 					if (realDir !== "") visitedLinkReals.add(realDir);
-					walk(path, depth + 1, symlinkAncestors);
+					await walk(path, depth + 1, symlinkAncestors);
 				} else if (stat.isSymbolicLink()) {
 					let target = "unreadable";
 					try {
@@ -1352,7 +1363,7 @@ function snapshotTree(
 							// text nor target-dir stat, so link-only fp misses them.
 							if (!symlinkAncestors.includes(real) && !visitedLinkReals.has(real)) {
 								visitedLinkReals.add(real);
-								walk(path, depth + 1, [...symlinkAncestors, real]);
+								await walk(path, depth + 1, [...symlinkAncestors, real]);
 							}
 						}
 					} catch {
@@ -1382,12 +1393,14 @@ function snapshotTree(
 						contents.set(path, content);
 						capturedBytes += content.byteLength;
 					} else if (capture) {
-						// F-33/F-48: reuse a spool copy only under a content-hash
-						// fingerprint key -- a stat-only key reuses stale bytes
-						// after a same-size rewrite within one coarse timestamp
-						// tick. Meta fingerprints carry no hash, so never reuse.
+						// F-49: reuse spool copies for meta (m:) fingerprints
+						// too -- the reuse key carries the full stat fingerprint
+						// (dev:ino:mode:size:mtime:ctime:ino), and ctime cannot
+						// be rolled back, so a rewritten oversized file keys
+						// differently. Gating reuse to h: recopied GiB files
+						// into a fresh spool dir on every capture snapshot.
 						const reuseKey = `${abs}:${stat.dev}:${stat.ino}:${fp}`;
-						const reused = fp.startsWith("h:") ? spoolReuse.get(reuseKey) : undefined;
+						const reused = spoolReuse.get(reuseKey);
 						if (reused !== undefined) {
 							// F-54: pin a reused dir the moment this walk
 							// references it (once per dir per walk), so a later
@@ -1413,29 +1426,23 @@ function snapshotTree(
 									spoolReuse.delete(oldestKey);
 								}
 								spoolReuseDirs.add(spoolDir);
-								if (spoolReuseDirs.size > 8) {
-									// F-49: evict only an unpinned dir; pinned dirs another
-									// live loop references via spilled maps stay intact.
-									// F-54: never evict a dir still referenced by
-									// the spoolReuse map, even if no live snapshot
-									// pin currently names it.
-									const reuseReferencedDirs = new Set(
-										[...spoolReuse.values()].map((v) => dirname(v)),
-									);
+								// F-49: evict oldest unpinned dirs (loop until
+								// bounded). Pins + this walk's referenced dirs
+								// protect live material; spoolReuse-map
+								// references alone must not retain a dir for
+								// the process life -- eviction drops those
+								// map entries so a later snapshot recopies.
+								while (spoolReuseDirs.size > 8) {
 									const oldest = [...spoolReuseDirs].find(
-										(d) =>
-											!spoolDirPins.has(d) &&
-											!referencedSpoolDirs.has(d) &&
-											!reuseReferencedDirs.has(d),
+										(d) => !spoolDirPins.has(d) && !referencedSpoolDirs.has(d),
 									);
-									if (oldest !== undefined) {
-										spoolReuseDirs.delete(oldest);
-										for (const [k, v] of spoolReuse) if (v.startsWith(oldest)) spoolReuse.delete(k);
-										try {
-											rmSync(oldest, { recursive: true, force: true });
-										} catch {
-											/* best-effort */
-										}
+									if (oldest === undefined) break;
+									spoolReuseDirs.delete(oldest);
+									for (const [k, v] of spoolReuse) if (v.startsWith(oldest)) spoolReuse.delete(k);
+									try {
+										rmSync(oldest, { recursive: true, force: true });
+									} catch {
+										/* best-effort */
 									}
 								}
 							} catch {
@@ -1458,7 +1465,7 @@ function snapshotTree(
 			}
 		}
 	};
-	walk("");
+	await walk("");
 	// F-52: a truncated walk still records every current path name (cheap,
 	// no hashing) so restore can delete beyond-frontier creations while
 	// sparing pre-existing paths it merely never fingerprinted.
@@ -1684,6 +1691,17 @@ function isForbiddenFixerFile(path: string): boolean {
 			/\.(?:sh|bash|zsh|py|pl|rb|ps1|mjs|cjs|js|ts)$/i.test(base))
 	)
 		return true;
+	// F-47: canonical executable config-as-code files are code execution
+	// in CI/lint/install (pnpmfile.cjs runs on pnpm install, eslint.config.js
+	// on lint) -- a fixer edit to either must never pass the audit.
+	if (/^pnpmfile(?:\..*)?$/i.test(base)) return true;
+	if (
+		/^(?:eslint\.config(?:\..*)?|\.eslintrc(?:\..*)?|commitlint\.config(?:\..*)?|\.commitlintrc(?:\..*)?|lint-staged\.config(?:\..*)?|\.lintstagedrc(?:\..*)?|prettier\.config(?:\..*)?|\.prettierrc(?:\..*)?|release\.config(?:\..*)?|\.releaserc(?:\..*)?|semantic-release(?:\..*)?)$/i.test(
+			base,
+		)
+	)
+		return true;
+	if (segments.includes(".husky")) return true;
 	if (FORBIDDEN_FIXER_BASENAMES.has(base)) return true;
 	// F-34: .env, .env.*, *.env (prod.env), .envrc and *.envrc (app.envrc).
 	if (
@@ -1921,8 +1939,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	// F-33: this run's snapshots only -- finish() releases exactly these
 	// (contents + own spool dir), never another loop's restore material.
 	const runSnapshots: TreeSnapshot[] = [];
-	const snap = (opts: { captureContents?: boolean } = {}): TreeSnapshot => {
-		const s = snapshotTree(input.cwd, { ...opts, signal: input.signal });
+	const snap = async (opts: { captureContents?: boolean } = {}): Promise<TreeSnapshot> => {
+		const s = await snapshotTree(input.cwd, { ...opts, signal: input.signal });
 		runSnapshots.push(s);
 		// F-49: pin every spool dir this snapshot references so concurrent
 		// eviction cannot delete material a later restore still needs.
@@ -1937,6 +1955,19 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		if (s.spoolDir) dirs.add(s.spoolDir);
 		for (const spill of s.spilled.values()) dirs.add(dirname(spill));
 		for (const d of dirs) unpinSpoolDir(d);
+		// F-49: releasing can make a cached dir evictable -- bound retained
+		// spool dirs here too, not only on the next copy insertion.
+		while (spoolReuseDirs.size > 8) {
+			const oldest = [...spoolReuseDirs].find((d) => !spoolDirPins.has(d));
+			if (oldest === undefined) break;
+			spoolReuseDirs.delete(oldest);
+			for (const [k, v] of spoolReuse) if (v.startsWith(oldest)) spoolReuse.delete(k);
+			try {
+				rmSync(oldest, { recursive: true, force: true });
+			} catch {
+				/* best-effort */
+			}
+		}
 		s.contents.clear();
 		s.spilled.clear();
 		s.fingerprints.clear();
@@ -2135,7 +2166,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	// the same cwd. Snapshot before the run and diff-audit afterwards:
 	// unexpected sandbox writes quarantine the loop (see below) rather
 	// than being trusted as part of a fix.
-	const beforeInitial = snap({ captureContents: true });
+	const beforeInitial = await snap({ captureContents: true });
 	let result: SandboxedRunResult;
 	try {
 		result = await runner(check.command, {
@@ -2150,7 +2181,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// F-53: a failed/refused run may already have written artifacts.
 		let unrestoredCatch: string[] = [];
 		try {
-			const afterCatch = snap();
+			const afterCatch = await snap();
 			unrestoredCatch = restorePaths(
 				input.cwd,
 				beforeInitial,
@@ -2183,7 +2214,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		);
 		return finish("NOT_RUNNABLE", []);
 	}
-	const afterInitialEarly = snap();
+	const afterInitialEarly = await snap();
 	const classified = classify(result, check, input, beforeInitial, afterInitialEarly);
 	releaseAndForget(afterInitialEarly);
 	rounds.push({
@@ -2195,7 +2226,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		outputExcerpt: outputOf(result).slice(0, OUTPUT_EXCERPT_CHARS),
 		errorIds: classified.kind === "errors" ? classified.errors.map((error) => error.id) : [],
 	});
-	const afterInitial = snap();
+	const afterInitial = await snap();
 	let preFixerSnapshot = afterInitial;
 	// Audit EVERY initial outcome (clean/env-gap included), like the
 	// recheck path: writes made then loaded mid-run could mask the very
@@ -2401,7 +2432,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// silently from a sandbox-written afterRecheck snapshot.
 		{
 			const supersededPreFixer = preFixerSnapshot;
-			preFixerSnapshot = snap({ captureContents: true });
+			preFixerSnapshot = await snap({ captureContents: true });
 			releaseAndForget(supersededPreFixer);
 		}
 		let fixerResult: FixerResult;
@@ -2415,8 +2446,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const parts = p.split("/");
 			return parts.some((_, i) => linkKeys.has(parts.slice(0, i + 1).join("/")));
 		};
-		const auditFixerThrow = () => {
-			const after = snap();
+		const auditFixerThrow = async () => {
+			const after = await snap();
 			const actual = changedSince(preFixerSnapshot, after);
 			const truncated = preFixerSnapshot.truncated || after.truncated;
 			const unrestored = restorePaths(
@@ -2429,7 +2460,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// into downstream steps under a terminal UNRESOLVED verdict.
 			let extra: string[] = [];
 			try {
-				const nowSnap = snap();
+				const nowSnap = await snap();
 				const allowedInit = changedSince(beforeInitial, nowSnap).filter((p) =>
 					isAllowedRunWrite(p, check.requiredArtifacts, beforeInitial),
 				);
@@ -2452,7 +2483,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		try {
 			fixerResult = await input.fixer(fixerInput, { signal: input.signal });
 		} catch (error) {
-			const audit = auditFixerThrow();
+			const audit = await auditFixerThrow();
 			// F-29: a truncated audit snapshot may hide beyond-frontier fixer edits -- score a tamper error, never report a clean audited restore.
 			const unresolved = audit.truncated
 				? [
@@ -2472,7 +2503,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		}
 		fixerResults.push(fixerResult);
 		if (input.signal?.aborted) {
-			const audit = auditFixerThrow();
+			const audit = await auditFixerThrow();
 			transition(
 				"UNRESOLVED",
 				`aborted via AbortSignal during the fixer session; fixer edits audited/restored (${audit.actual.join(", ") || "none"}${audit.truncated ? "; snapshot truncated, audit fail-closed" : ""}${audit.unrestored.length ? `; UNRESTORED paths left in place: ${audit.unrestored.join(", ")}` : ""})`,
@@ -2480,7 +2511,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			return finish("UNRESOLVED", current.errors);
 		}
 		if (!fixerResult.patched) {
-			const audit = auditFixerThrow();
+			const audit = await auditFixerThrow();
 			const unresolved = audit.truncated
 				? [
 						...current.errors,
@@ -2503,7 +2534,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// node_modules/, .git/ (hooks/config), lockfiles, credential
 		// files - not test files alone. Forbidden edits are restored to
 		// the pre-fixer snapshot and never trusted via a clean recheck.
-		let afterFixerSnapshot = snap({ captureContents: true });
+		let afterFixerSnapshot = await snap({ captureContents: true });
 		const actualChangedFiles = changedSince(preFixerSnapshot, afterFixerSnapshot);
 		const reportedForbidden = fixerResult.changedFiles?.find(isForbiddenFixerFile);
 		const actualForbidden =
@@ -2567,7 +2598,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// artifacts a non-recreating recheck would then "restore" into place.
 		{
 			const supersededAfterFixer = afterFixerSnapshot;
-			afterFixerSnapshot = snap({ captureContents: true });
+			afterFixerSnapshot = await snap({ captureContents: true });
 			releaseAndForget(supersededAfterFixer);
 		}
 
@@ -2591,7 +2622,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// F-53: restore any writes the failed recheck attempt made.
 			let unrestoredRecheckCatch: string[] = [];
 			try {
-				const afterCatch = snap();
+				const afterCatch = await snap();
 				unrestoredRecheckCatch = restorePaths(
 					input.cwd,
 					afterFixerSnapshot,
@@ -2615,7 +2646,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			);
 			return finish("UNRESOLVED", current.errors);
 		}
-		const afterRecheckEarly = snap();
+		const afterRecheckEarly = await snap();
 		const recheck = classify(recheckResult, check, input, afterFixerSnapshot, afterRecheckEarly);
 		releaseAndForget(afterRecheckEarly);
 		rounds.push({
@@ -2631,7 +2662,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// itself made (beyond required artifacts) could have masked the
 		// very errors it then reports as gone, and would persist into
 		// any later recheck, so quarantine instead of trusting it.
-		const afterRecheckSnapshot = snap();
+		const afterRecheckSnapshot = await snap();
 		const recheckChanged = changedSince(afterFixerSnapshot, afterRecheckSnapshot);
 		const recheckTruncated = afterFixerSnapshot.truncated || afterRecheckSnapshot.truncated;
 		const transientDirsRecheck = transientDirTamperPaths(afterFixerSnapshot, afterRecheckSnapshot);

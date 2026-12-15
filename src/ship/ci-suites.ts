@@ -489,6 +489,34 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 			}
 			return false;
 		};
+		// F-46: labelled fragments published in an arbitrary permutation
+		// (part 3, then part 1, then part 2) reassemble by label yet match
+		// neither the in-order nor the reverse DP. Tile the secret with
+		// >=2 fragments (>=3 chars, scaled with secret length) sourced
+		// from any strings in any order; a whole-secret single fragment
+		// (dp==1) is already covered by the exact-match walk above.
+		const permutedFragmentLeak = (parts: readonly string[], s: string): boolean => {
+			if (s.length < 8) return false;
+			const minFrag = Math.max(3, Math.min(6, Math.floor(s.length / 6)));
+			const fragEnds: Set<number>[] = Array.from({ length: s.length }, () => new Set<number>());
+			for (const p of parts) {
+				for (let a = 0; a < p.length; a++) {
+					for (let i = 0; i < s.length; i++) {
+						if (p[a] !== s[i]) continue;
+						let k = 1;
+						while (a + k < p.length && i + k < s.length && p[a + k] === s[i + k]) k += 1;
+						for (let len = minFrag; len <= k; len += 1) fragEnds[i].add(i + len);
+					}
+				}
+			}
+			const dp = new Array<number>(s.length + 1).fill(Number.POSITIVE_INFINITY);
+			dp[0] = 0;
+			for (let i = 0; i < s.length; i++) {
+				if (!Number.isFinite(dp[i])) continue;
+				for (const j of fragEnds[i]) dp[j] = Math.min(dp[j], dp[i] + 1);
+			}
+			return Number.isFinite(dp[s.length]) && dp[s.length] >= 2;
+		};
 		const transformedLeak = (s: string): boolean =>
 			transformedForms(s).some(
 				(f) =>
@@ -499,7 +527,9 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 					splitAcrossStrings(valueStrings, f),
 			) ||
 			reversedFragmentLeak(allStrings, s) ||
-			reversedFragmentLeak(valueStrings, s);
+			reversedFragmentLeak(valueStrings, s) ||
+			permutedFragmentLeak(allStrings, s) ||
+			permutedFragmentLeak(valueStrings, s);
 		if (
 			leakSecrets.some(isSplitLeak) ||
 			leakSecrets.some(transformedLeak) ||
@@ -717,6 +747,33 @@ const abandonedTrexLoopsByCwd = new Map<string, Promise<unknown>>();
 /** F-46: cwds where a trexLoop left UNRESTORED paths in the shared tree;
  * later rounds must not re-invoke the loop (it would re-baseline pollution). */
 const unrestoredTrexCwds = new Set<string>();
+/** F-45: true when a settled trexLoop artefact reports UNRESTORED paths. */
+function artefactHasUnrestored(value: unknown): boolean {
+	if (typeof value !== "object" || value === null) return false;
+	const transitions = (value as { transitions?: unknown }).transitions;
+	return (
+		Array.isArray(transitions) &&
+		transitions.some(
+			(t) =>
+				typeof t === "object" &&
+				t !== null &&
+				typeof (t as { detail?: unknown }).detail === "string" &&
+				(t as { detail: string }).detail.includes("UNRESTORED"),
+		)
+	);
+}
+/** F-45: quarantine a cwd (in-memory + persistent marker) for UNRESTORED paths. */
+function quarantineCwdForUnrestored(cwd: string): void {
+	unrestoredTrexCwds.add(cwd);
+	try {
+		writeFileSync(
+			join(cwd, ".trex-loop-quarantine.json"),
+			`${JSON.stringify({ reason: "UNRESTORED paths left in shared cwd; refusing to re-baseline" })}\n`,
+		);
+	} catch {
+		/* in-memory quarantine still applies this process */
+	}
+}
 
 export async function createCiSuitesSession(
 	options: CiSuitesSessionOptions,
@@ -926,9 +983,15 @@ export async function createCiSuitesSession(
 			// On timeout stay quarantined and retain the pending promise
 			// for the next round's bounded retry.
 			let waitTimer: ReturnType<typeof setTimeout> | undefined;
+			// F-45: capture the settled artefact -- discarding it lost the
+			// UNRESTORED quarantine when the abandoned loop settled here.
+			let settledArtefact: unknown;
 			const settled = await Promise.race([
 				pending.then(
-					() => true,
+					(v) => {
+						settledArtefact = v;
+						return true;
+					},
 					() => true,
 				),
 				new Promise<boolean>((resolve) => {
@@ -944,7 +1007,12 @@ export async function createCiSuitesSession(
 				abandonedLoopPromise = pending;
 				trexLoopQuarantined = true;
 			} else {
-				trexLoopQuarantined = false;
+				// F-45: never clear quarantine on settlement alone -- an
+				// UNRESTORED artefact (or the on-disk marker it wrote)
+				// keeps later rounds out of the shared cwd.
+				if (artefactHasUnrestored(settledArtefact)) quarantineCwdForUnrestored(cwd);
+				trexLoopQuarantined =
+					unrestoredTrexCwds.has(cwd) || existsSync(join(cwd, ".trex-loop-quarantine.json"));
 				if (abandonedTrexLoopsByCwd.get(cwd) === pending) abandonedTrexLoopsByCwd.delete(cwd);
 			}
 		}
@@ -1267,9 +1335,16 @@ export async function createCiSuitesSession(
 					// F-49: derive abandonment from this race's own outcome,
 					// not the separately-attached loopSettled flag whose
 					// .then may not have run yet when checked synchronously.
+					// F-45: capture a grace-settled artefact -- discarding it
+					// lost quarantine (the UNRESTORED check below only ran
+					// for a timely loopArtefact, which stays undefined here).
+					let graceArtefact: TrexLoopArtefact | undefined;
 					const graceOutcome = await Promise.race([
 						loopPromise.then(
-							() => "settled" as const,
+							(v) => {
+								graceArtefact = v;
+								return "settled" as const;
+							},
 							() => "settled" as const,
 						),
 						new Promise<"timeout">((resolve) => {
@@ -1280,6 +1355,10 @@ export async function createCiSuitesSession(
 						}),
 					]);
 					if (grace !== undefined) clearTimeout(grace);
+					if (graceOutcome === "settled" && artefactHasUnrestored(graceArtefact)) {
+						quarantineCwdForUnrestored(cwd);
+						trexLoopQuarantined = true;
+					}
 					if (graceOutcome !== "settled") {
 						abandoned = true;
 						trexLoopQuarantined = true;
@@ -1290,11 +1369,18 @@ export async function createCiSuitesSession(
 						// trex-loop artefact (loopArtefact stays undefined).
 						abandonedLoopPromise = loopPromise;
 						abandonedTrexLoopsByCwd.set(cwd, loopPromise);
-						const forget = (): void => {
+						// F-45: recheck the settled artefact before forgetting --
+						// an abandoned loop settling with UNRESTORED paths
+						// must quarantine later rounds, not clear them.
+						const forget = (v?: unknown): void => {
+							if (artefactHasUnrestored(v)) {
+								quarantineCwdForUnrestored(cwd);
+								trexLoopQuarantined = true;
+							}
 							if (abandonedTrexLoopsByCwd.get(cwd) === loopPromise)
 								abandonedTrexLoopsByCwd.delete(cwd);
 						};
-						loopPromise.then(forget, forget);
+						loopPromise.then(forget, () => forget(undefined));
 						// F-45: do NOT await loopPromise here -- the grace race
 						// already timed out and a signal-ignoring seam would
 						// hang this round forever. Quarantine protects later
