@@ -297,41 +297,45 @@ const ACCOUNTING_RE =
 /** Node copies with every spend-bearing field removed: a persisted record is unauthenticated, so derivations from it never sum its stamps, allocations, branches, evidence, kind or degraded flag -- only the node count survives. */
 function unstampedNodes(record: SessionRecord): never[] {
 	const rawNodes = Array.isArray(record.graph?.nodes) ? record.graph.nodes : [];
-	return rawNodes.filter((n): n is Record<string, unknown> => typeof n === "object" && n !== null && !Array.isArray(n)).map((n) => {
-		// F-28: drop null/non-object entries entirely (matching view.nodes filtering); a placeholder inflated derived accounting vs shown nodes.
-		const copy = { ...(n as Record<string, unknown>) };
-		delete copy.branchAttempts;
-		delete copy.selectionAttempts;
-		delete copy.allocatedBranches;
-		delete copy.branches;
-		delete copy.totEvidence;
-		// F-29: strip degraded too: unstamping strips branches/evidence, so
-		// keeping degraded made promptAccounting count forged degraded nodes
-		// as zero despite present fills/kind defaults. Derived line uses kind defaults.
-		// F-23: only a valid kind survives unstamping (its §4 default derives branches); a bogus/missing kind is floored to critique below.
-		if (
-			typeof copy.kind !== "string" ||
-			!(
-				[
-					"understand",
-					"decompose",
-					"generate",
-					"compare",
-					"critique",
-					"synthesize",
-					"aggregate",
-					"refine",
-				] as string[]
-			).includes(copy.kind)
-		)
-			// F-23: a bogus/missing kind must not floor to MIN_BRANCHES and
-			// present a forged low-spend record as under-ceiling: derive it
-			// at the maximum kind default instead.
-			copy.kind = "critique";
-		delete copy.selectedBranch;
-		delete copy.degraded;
-		return copy;
-	}) as never[];
+	// F-28: drop null/non-object entries entirely (matching view.nodes filtering); a placeholder inflated derived accounting vs shown nodes.
+	// A `n is Record<string, unknown>` predicate is ill-typed against ThoughtNode
+	// (no index signature), so filter on the plain boolean and cast per copy.
+	return rawNodes
+		.filter((n) => typeof n === "object" && n !== null && !Array.isArray(n))
+		.map((n) => {
+			const copy = { ...(n as unknown as Record<string, unknown>) };
+			delete copy.branchAttempts;
+			delete copy.selectionAttempts;
+			delete copy.allocatedBranches;
+			delete copy.branches;
+			delete copy.totEvidence;
+			// F-29: strip degraded too: unstamping strips branches/evidence, so
+			// keeping degraded made promptAccounting count forged degraded nodes
+			// as zero despite present fills/kind defaults. Derived line uses kind defaults.
+			// F-23: only a valid kind survives unstamping (its §4 default derives branches); a bogus/missing kind is floored to critique below.
+			if (
+				typeof copy.kind !== "string" ||
+				!(
+					[
+						"understand",
+						"decompose",
+						"generate",
+						"compare",
+						"critique",
+						"synthesize",
+						"aggregate",
+						"refine",
+					] as string[]
+				).includes(copy.kind)
+			)
+				// F-23: a bogus/missing kind must not floor to MIN_BRANCHES and
+				// present a forged low-spend record as under-ceiling: derive it
+				// at the maximum kind default instead.
+				copy.kind = "critique";
+			delete copy.selectedBranch;
+			delete copy.degraded;
+			return copy;
+		}) as never[];
 }
 
 /** F-28: displayed derived accounting must use the same trim-aware floor as recordedBranchSpendExceeded (allocateBranches trims kind defaults to 48), so a compliant 8-node graph does not display an untrimmed >48 total without the flag. */
@@ -422,7 +426,11 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 		if (!isNonNegativeInt(raw.branchAttempts) || !isNonNegativeInt(raw.selectionAttempts))
 			return undefined;
 		// F-29: zero branch stamps on a node carrying a present fill are forged laundering, not measured spend.
-		const hasFill = (typeof raw.conclusion === "string" && raw.conclusion.trim() !== "") || (typeof raw.thinking === "string" && raw.thinking.trim() !== "") || (Array.isArray(raw.branches) && raw.branches.length > 0) || (typeof raw.totEvidence === "object" && raw.totEvidence !== null);
+		const hasFill =
+			(typeof raw.conclusion === "string" && raw.conclusion.trim() !== "") ||
+			(typeof raw.thinking === "string" && raw.thinking.trim() !== "") ||
+			(Array.isArray(raw.branches) && raw.branches.length > 0) ||
+			(typeof raw.totEvidence === "object" && raw.totEvidence !== null);
 		if (raw.branchAttempts === 0 && hasFill) return undefined;
 		stamped = true;
 		branches += raw.branchAttempts;
@@ -485,7 +493,10 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// never raw node.thinking via nodeStepTitles/splitRationaleSteps.
 		const sanitizedThinking = node.degraded
 			? ""
-			: sanitizeNodePair(typeof node.thinking === "string" ? node.thinking : "", typeof node.conclusion === "string" ? node.conclusion : "")[0];
+			: sanitizeNodePair(
+					typeof node.thinking === "string" ? node.thinking : "",
+					typeof node.conclusion === "string" ? node.conclusion : "",
+				)[0];
 		const derivedSteps = planSteps.length
 			? planSteps
 			: nodeStepTitles({ ...node, thinking: sanitizedThinking }).map((title, i) => ({
@@ -498,7 +509,10 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// the independent installed-text sanitisation, never verbatim steering.
 		const conclusion =
 			typeof node.conclusion === "string" && node.conclusion && !node.degraded
-				? sanitizeNodePair(typeof node.thinking === "string" ? node.thinking : "", node.conclusion)[1]
+				? sanitizeNodePair(
+						typeof node.thinking === "string" ? node.thinking : "",
+						node.conclusion,
+					)[1]
 				: "";
 		return {
 			id: node.id,
@@ -520,29 +534,29 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	const clarifications = (Array.isArray(record.clarifications) ? record.clarifications : [])
 		.filter((c) => typeof c === "object" && c !== null)
 		.map((c) => {
-		const options = Array.isArray(c.options) ? c.options : [];
-		// F-33: guard untrusted option labels/default before use in the view.
-		const defaultLabel = typeof c.default === "string" ? c.default : undefined;
-		const recommended =
-			options.find((o) => typeof o?.label === "string" && o.label === defaultLabel)?.label ??
-			defaultLabel;
-		// F-29: answers/recommended labels are forged-record text too: sanitise like question, never verbatim.
-		const answer =
-			typeof c.answer === "string" ? sanitizeInstalledText(selectorCandidateText(c.answer)) : "";
-		const sanitizedRecommended = recommended
-			? sanitizeInstalledText(selectorCandidateText(recommended))
-			: "";
-		return {
-			id: c.id,
-			// F-26: forged non-string question must fail closed like title/thinking/conclusion, never reach text.split.
-			question: sanitizeInstalledText(
-				selectorCandidateText(typeof c.question === "string" ? c.question : ""),
-			),
-			blocking: c.blocking,
-			...(answer ? { answer } : {}),
-			...(sanitizedRecommended ? { recommended: sanitizedRecommended } : {}),
-		};
-	});
+			const options = Array.isArray(c.options) ? c.options : [];
+			// F-33: guard untrusted option labels/default before use in the view.
+			const defaultLabel = typeof c.default === "string" ? c.default : undefined;
+			const recommended =
+				options.find((o) => typeof o?.label === "string" && o.label === defaultLabel)?.label ??
+				defaultLabel;
+			// F-29: answers/recommended labels are forged-record text too: sanitise like question, never verbatim.
+			const answer =
+				typeof c.answer === "string" ? sanitizeInstalledText(selectorCandidateText(c.answer)) : "";
+			const sanitizedRecommended = recommended
+				? sanitizeInstalledText(selectorCandidateText(recommended))
+				: "";
+			return {
+				id: c.id,
+				// F-26: forged non-string question must fail closed like title/thinking/conclusion, never reach text.split.
+				question: sanitizeInstalledText(
+					selectorCandidateText(typeof c.question === "string" ? c.question : ""),
+				),
+				blocking: c.blocking,
+				...(answer ? { answer } : {}),
+				...(sanitizedRecommended ? { recommended: sanitizedRecommended } : {}),
+			};
+		});
 	const modelResolution = projectResolution(record.modelResolution);
 	return {
 		root: record.result.root,
@@ -591,8 +605,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					// recorded (corroborated verbatim or marked measured); otherwise the
 					// derived line -- a lone recorded line is never honoured verbatim.
 					promptAccounting:
-						measuredPromptAccounting(record) ??
-						`${derivedPromptAccounting(record)} (derived)`,
+						measuredPromptAccounting(record) ?? `${derivedPromptAccounting(record)} (derived)`,
 				}
 			: {}),
 		...(projectDispatchGate(record)

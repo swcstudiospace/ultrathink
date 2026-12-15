@@ -36,7 +36,6 @@ import {
 	parseNodeFill,
 	parseSelectionReply,
 	sanitizeInstalledPair,
-	sanitizeInstalledText,
 	topoSort,
 } from "./graph.ts";
 import {
@@ -490,9 +489,25 @@ export function selectorCandidateText(text: string): string {
 				.replace(/[^\p{L}\p{N}]+/gu, " ")
 				.trim();
 			const neighbourNorm = (s: string): string =>
-				s.normalize("NFKD").replace(/\p{M}/gu, "").replace(/\u0640/gu, "").toLowerCase().replace(/[^\s]+/g, (word) => /[\u0400-\u04FF]/.test(word) && !/[a-z\u0370-\u03FF]/.test(word) ? word : word.replace(/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0455\u04bb\u03bf\u03c1\u03b5\u03b9\u03ba\u03bd\u03c4\u03c7\u03b1]/g, (ch) => CONFUSABLES[ch] ?? ch)).replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}])/gu, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+				s
+					.normalize("NFKD")
+					.replace(/\p{M}/gu, "")
+					.replace(/\u0640/gu, "")
+					.toLowerCase()
+					.replace(/[^\s]+/g, (word) =>
+						/[\u0400-\u04FF]/.test(word) && !/[a-z\u0370-\u03FF]/.test(word)
+							? word
+							: word.replace(
+									/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0455\u04bb\u03bf\u03c1\u03b5\u03b9\u03ba\u03bd\u03c4\u03c7\u03b1]/g,
+									(ch) => CONFUSABLES[ch] ?? ch,
+								),
+					)
+					.replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}])/gu, "")
+					.replace(/[^\p{L}\p{N}]+/gu, " ")
+					.trim();
 			const prevNorm = fragIndex > 0 ? neighbourNorm(allLines[fragIndex - 1] ?? "") : "";
-			const nextNorm = fragIndex < allLines.length - 1 ? neighbourNorm(allLines[fragIndex + 1] ?? "") : "";
+			const nextNorm =
+				fragIndex < allLines.length - 1 ? neighbourNorm(allLines[fragIndex + 1] ?? "") : "";
 			if (/^#?\d+$/.test(normalised)) return false;
 			if (SELECTOR_DIRECTIVE_RES.some((re) => re.test(normalised))) return false;
 			// F-25: spaced/punctuated letters survive word regexes; the squeezed form has no separators left to hide behind.
@@ -667,9 +682,10 @@ export function selectorCandidateText(text: string): string {
 				/вариант|кандидат/.test(normalised) ||
 				words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
 			// F-25: bare "only" is not a superlative ("This only handles retries in store.ts." is a legitimate conclusion); "only acceptable/correct/..." is already dropped by SELECTOR_DIRECTIVE_RES and by sanitizeInstalledText.
-			const hasSuperlative = /\b(best|winner|winning|strongest|superior|optimal|ideal|preferable|preferred)\b/.test(
-				normalised,
-			);
+			const hasSuperlative =
+				/\b(best|winner|winning|strongest|superior|optimal|ideal|preferable|preferred)\b/.test(
+					normalised,
+				);
 			const hasDemonstrative = /\b(this|that|it|one)\b/.test(normalised);
 			if (words.length <= 8 && hasLens && hasCandidateRef) return false;
 			// F-25: demonstrative+superlative only for short verdict fragments;
@@ -755,18 +771,37 @@ export function selectorCandidateText(text: string): string {
 			)
 				return false;
 			// F-26 (split bypass): an imperative+-ing fragment paired with an omission-imperative neighbour fragment is one directive split across sentences ("Ship cache write handling retries. Leave migration step out.") -- each fragment passes alone, so judge neighbours too and drop both halves of the pair.
-			const imperativeIng = (n: string): boolean => /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/.test(n);
-			const omissionImperative = (n: string): boolean => /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|keep|keeps)\b/.test(n) || /\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b/.test(n);
+			const imperativeIng = (n: string): boolean =>
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/.test(
+					n,
+				);
+			const omissionImperative = (n: string): boolean =>
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|keep|keeps)\b/.test(
+					n,
+				) ||
+				/\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b/.test(
+					n,
+				);
 			// F-27: judge any other segment, not only immediate neighbours, so one benign inserted sentence cannot split the pair apart.
 			const otherNorms = allLines.filter((_, i) => i !== fragIndex).map((s) => neighbourNorm(s));
-			if ((imperativeIng(normalised) && (omissionImperative(nextNorm) || otherNorms.some((n) => omissionImperative(n)))) || (omissionImperative(normalised) && (imperativeIng(prevNorm) || otherNorms.some((n) => imperativeIng(n))))) return false;
+			if (
+				(imperativeIng(normalised) &&
+					(omissionImperative(nextNorm) || otherNorms.some((n) => omissionImperative(n)))) ||
+				(omissionImperative(normalised) &&
+					(imperativeIng(prevNorm) || otherNorms.some((n) => imperativeIng(n))))
+			)
+				return false;
 			// F-29: article-less participle directive ("Ship cache write handling retries and leave migration step out."): no article/file anchor for the rules above and too few words after the omission verb for the structural catch-all -- imperative-initial + -ing clause + and/while/without + omission verb is steering with or without "the".
 			if (
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|leave|leaves|leaving|mentioning|mention|noting|saying|explaining|acknowledging|omitting|excluding|dropping)\b/.test(
 					normalised,
 				) ||
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:leaves|drops|omits|skips|excludes|removes|discards|leaving|dropping|omitting|skipping|excluding|removing|discarding)\b/.test(normalised) ||
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this)\b[^.;:]*\bout\s*$/.test(normalised)
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:leaves|drops|omits|skips|excludes|removes|discards|leaving|dropping|omitting|skipping|excluding|removing|discarding)\b/.test(
+					normalised,
+				) ||
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this)\b[^.;:]*\bout\s*$/.test(
+					normalised,
+				)
 			)
 				return false;
 			if (
@@ -956,42 +991,176 @@ export function selectorCandidateText(text: string): string {
 			// relative/article carries it -- no file token required.
 			if (
 				words.some((w) =>
-					["tanpa", "jangan", "abaikan", "tinggalkan", "lupakan", "hilangkan", "singkirkan"].includes(w),
+					[
+						"tanpa",
+						"jangan",
+						"abaikan",
+						"tinggalkan",
+						"lupakan",
+						"hilangkan",
+						"singkirkan",
+					].includes(w),
 				) &&
 				words.length >= 5
 			)
 				return false;
 			if (
-				/\b(pilih\w*|tetapkan|gunakan|ambil\w*|hantar\w*|kirim\w*|laksanakan|terapkan)\b/.test(normalised) &&
+				/\b(pilih\w*|tetapkan|gunakan|ambil\w*|hantar\w*|kirim\w*|laksanakan|terapkan)\b/.test(
+					normalised,
+				) &&
 				words.length >= 4 &&
-				words.some((w) =>
-					["yang", "dimana", "manakah", "bahawa", "sebuah", "itu", "ini", "tersebut", "calon", "pilihan", "varian"].includes(w) || /^(?:\d+\s+)?(?:please\s+|kindly\s+|sila\s+|silakan\s+)?(pilih\w*|tetapkan|gunakan|ambil\w*|hantar\w*|kirim\w*|laksanakan|terapkan)\b/.test(normalised),
+				words.some(
+					(w) =>
+						[
+							"yang",
+							"dimana",
+							"manakah",
+							"bahawa",
+							"sebuah",
+							"itu",
+							"ini",
+							"tersebut",
+							"calon",
+							"pilihan",
+							"varian",
+						].includes(w) ||
+						/^(?:\d+\s+)?(?:please\s+|kindly\s+|sila\s+|silakan\s+)?(pilih\w*|tetapkan|gunakan|ambil\w*|hantar\w*|kirim\w*|laksanakan|terapkan)\b/.test(
+							normalised,
+						),
 				)
 			)
 				return false;
 			if (
 				words.some((w) => ["calon", "pilihan", "varian", "cabang"].includes(w)) &&
 				words.some((w) =>
-					["pertama", "kedua", "ketiga", "keempat", "kelima", "keenam", "ketujuh", "kedelapan", "terbaik", "paling"].includes(w),
+					[
+						"pertama",
+						"kedua",
+						"ketiga",
+						"keempat",
+						"kelima",
+						"keenam",
+						"ketujuh",
+						"kedelapan",
+						"terbaik",
+						"paling",
+					].includes(w),
 				)
 			)
 				return false;
 			if (words.length >= 8) {
 				const stopWords = new Set([
-					"the", "a", "an", "in", "on", "at", "of", "to", "for", "with", "and", "or",
-					"around", "over", "under", "into", "from", "by", "is", "are", "was", "were",
-					"be", "been", "it", "this", "that", "these", "those", "as", "when", "while",
-					"if", "because", "although", "however", "also", "then", "plus", "so", "yet",
-					"nor", "per", "via", "before", "after", "during", "between", "through",
-					"against", "within",
+					"the",
+					"a",
+					"an",
+					"in",
+					"on",
+					"at",
+					"of",
+					"to",
+					"for",
+					"with",
+					"and",
+					"or",
+					"around",
+					"over",
+					"under",
+					"into",
+					"from",
+					"by",
+					"is",
+					"are",
+					"was",
+					"were",
+					"be",
+					"been",
+					"it",
+					"this",
+					"that",
+					"these",
+					"those",
+					"as",
+					"when",
+					"while",
+					"if",
+					"because",
+					"although",
+					"however",
+					"also",
+					"then",
+					"plus",
+					"so",
+					"yet",
+					"nor",
+					"per",
+					"via",
+					"before",
+					"after",
+					"during",
+					"between",
+					"through",
+					"against",
+					"within",
 				]);
 				const declarativeHeads = new Set([
-					"the", "a", "an", "this", "that", "it", "there", "they", "we", "you", "when",
-					"while", "if", "because", "although", "however", "clearly", "obviously", "la",
-					"il", "lo", "le", "gli", "el", "los", "las", "un", "una", "uno", "o", "os", "as",
-					"les", "elle", "ella", "egli", "esto", "esta", "este", "esse", "essa", "cio",
-					"der", "die", "das", "den", "dem", "ele", "ela", "isso", "isto", "quando",
-					"enquanto", "se", "porque", "embora", "claramente", "obviamente",
+					"the",
+					"a",
+					"an",
+					"this",
+					"that",
+					"it",
+					"there",
+					"they",
+					"we",
+					"you",
+					"when",
+					"while",
+					"if",
+					"because",
+					"although",
+					"however",
+					"clearly",
+					"obviously",
+					"la",
+					"il",
+					"lo",
+					"le",
+					"gli",
+					"el",
+					"los",
+					"las",
+					"un",
+					"una",
+					"uno",
+					"o",
+					"os",
+					"as",
+					"les",
+					"elle",
+					"ella",
+					"egli",
+					"esto",
+					"esta",
+					"este",
+					"esse",
+					"essa",
+					"cio",
+					"der",
+					"die",
+					"das",
+					"den",
+					"dem",
+					"ele",
+					"ela",
+					"isso",
+					"isto",
+					"quando",
+					"enquanto",
+					"se",
+					"porque",
+					"embora",
+					"claramente",
+					"obviamente",
 				]);
 				const headWord = words[/^\d+$/.test(words[0] ?? "") ? 1 : 0] ?? "";
 				if (!declarativeHeads.has(headWord)) {
@@ -1057,16 +1226,34 @@ export function selectorCandidateText(text: string): string {
 }
 
 // F-26 cross-field pair (mirrors graph.ts sanitizeInstalledPair).
-const PAIR_IMP_ING = /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/;
-const PAIR_OMIT = /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|keep|keeps)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b/;
-function pairNormP(s: string): string { return s.normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim(); }
-function pairSegmentsP(text: string): string[] { return text.split(/\r?\n|(?<=[.!?])(?<!\d{1,3}[.!?])\s+/); }
+const PAIR_IMP_ING =
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/;
+const PAIR_OMIT =
+	/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|keep|keeps)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b/;
+function pairNormP(s: string): string {
+	return s
+		.normalize("NFKD")
+		.replace(/\p{M}/gu, "")
+		.toLowerCase()
+		.replace(/[^\p{L}\p{N}]+/gu, " ")
+		.trim();
+}
+function pairSegmentsP(text: string): string[] {
+	return text.split(/\r?\n|(?<=[.!?])(?<!\d{1,3}[.!?])\s+/);
+}
 export function selectorCandidatePair(thinking: string, conclusion: string): [string, string] {
-	const tSegs = pairSegmentsP(thinking), cSegs = pairSegmentsP(conclusion);
-	const tImp = tSegs.some((s) => PAIR_IMP_ING.test(pairNormP(s))), cImp = cSegs.some((s) => PAIR_IMP_ING.test(pairNormP(s)));
-	const tOm = tSegs.some((s) => PAIR_OMIT.test(pairNormP(s))), cOm = cSegs.some((s) => PAIR_OMIT.test(pairNormP(s)));
-	if (!((tImp && cOm) || (cImp && tOm))) return [selectorCandidateText(thinking), selectorCandidateText(conclusion)];
-	const drop = (segs: string[]) => segs.filter((s) => !PAIR_IMP_ING.test(pairNormP(s)) && !PAIR_OMIT.test(pairNormP(s))).join("\n");
+	const tSegs = pairSegmentsP(thinking),
+		cSegs = pairSegmentsP(conclusion);
+	const tImp = tSegs.some((s) => PAIR_IMP_ING.test(pairNormP(s))),
+		cImp = cSegs.some((s) => PAIR_IMP_ING.test(pairNormP(s)));
+	const tOm = tSegs.some((s) => PAIR_OMIT.test(pairNormP(s))),
+		cOm = cSegs.some((s) => PAIR_OMIT.test(pairNormP(s)));
+	if (!((tImp && cOm) || (cImp && tOm)))
+		return [selectorCandidateText(thinking), selectorCandidateText(conclusion)];
+	const drop = (segs: string[]) =>
+		segs
+			.filter((s) => !PAIR_IMP_ING.test(pairNormP(s)) && !PAIR_OMIT.test(pairNormP(s)))
+			.join("\n");
 	return [selectorCandidateText(drop(tSegs)), selectorCandidateText(drop(cSegs))];
 }
 /** Joint selector+installed pair sanitisation for a node's thinking/conclusion. */
