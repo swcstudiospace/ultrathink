@@ -2006,6 +2006,60 @@ PRAGMA user_version = 1;
 		expect(out).toContain("bare end");
 	});
 
+	test("F-16: errorLine boundary-scrubs short AUTH-only env secrets echoed bare", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (text: string) => {
+				out += text;
+			},
+			stderr: (text: string) => {
+				out += text;
+			},
+			cwd: root,
+			env: { OAUTH: "abc123" },
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1" },
+				embedBatch: async () => {
+					throw new Error("failed abc123 xabc123y bare end");
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).not.toContain(" abc123 ");
+		expect(out).toContain("xabc123y");
+		expect(out).toContain("bare end");
+	});
+
+	test("F-17: gen pre-action --json=value is a does-not-take-a-value usage error", async () => {
+		let errOut = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				errOut += t;
+			},
+			stderr: (t: string) => {
+				errOut += t;
+			},
+			cwd: "/tmp",
+			env: {},
+			embedClient: fakeEmbed(),
+			now: () => NOW,
+		};
+		expect(await runKbCli(["gen", "--json=true", "bootstrap"], deps)).toBe(2);
+		expect(errOut).toContain("--json does not take a value");
+		expect(errOut).not.toContain("--json only applies to `gen status`");
+		errOut = "";
+		expect(await runKbCli(["gen", "--json=1", "status"], deps)).toBe(2);
+		expect(errOut).toContain("--json does not take a value");
+		errOut = "";
+		expect(await runKbCli(["gen", "--json", "bootstrap"], deps)).toBe(2);
+		expect(errOut).toContain("--json only applies to `gen status`");
+	});
+
 	test("F-18: gen pre-action gen-inapplicable and -- value flags are usage errors", async () => {
 		let errOut = "";
 		const deps = {

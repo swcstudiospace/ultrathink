@@ -190,10 +190,8 @@ function parseArgs(argv: string[]): ParseOutcome {
 						return { ok: false, error: "--daemon-notify only applies to sync" };
 					if (name === "--all" || name === "--once")
 						return { ok: false, error: `${name} does not apply to \`gen\`` };
-					if (name === "--json") {
-						sawJsonBeforeAction = true;
-						continue;
-					}
+					if (name === "--json")
+						return { ok: false, error: "--json does not take a value" };
 					if (!(name in VALUE_FLAGS)) return { ok: false, error: `unknown argument ${name}` };
 					if (!genValueFlags.includes(name))
 						return { ok: false, error: `${name} does not apply to \`gen\`` };
@@ -632,13 +630,19 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		if (authOnly) {
 			const trimmed = v.trim();
 			if (
-				trimmed.length < 8 ||
 				AUTH_MODE_VALUES.has(trimmed.toLowerCase()) ||
 				segments.some((s) => AUTH_MODE_KEY_SEGMENTS.has(s)) ||
 				trimmed.includes("://") ||
 				/^[0-9a-f]{40}$/i.test(trimmed)
 			)
 				continue;
+			// F-16: a short AUTH-only value that is not a known mode word /
+			// mode-key / URL / SHA is still boundary-scrubbed (not skipped),
+			// so a bare echo such as OAUTH='abc123' cannot leak verbatim.
+			if (trimmed.length < 8) {
+				shortSecretValues.push(v);
+				continue;
+			}
 		}
 		// BEARER/AUTHORIZATION-only names bypass both guards above (not
 		// strong, and excluded from authOnly), so a 1-3 char value would
