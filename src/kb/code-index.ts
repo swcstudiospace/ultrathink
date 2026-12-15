@@ -1541,7 +1541,7 @@ export async function buildUnifiedIndex(
 					// the contained-realpath fallback when O_NOFOLLOW is
 					// unavailable (e.g. Windows): the reader still binds the
 					// fd to the contained target by dev/ino + containment,
-					// and pinned builds additionally hash-check against HEAD.
+					// Pinned builds additionally hash-check against HEAD.
 					// Strict-only reads returned null for the whole corpus
 					// there, silently stamping an empty index.
 					const containedText = readContainedRepoFile(repoRoot, file.path, budgets.maxFileBytes, {
