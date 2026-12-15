@@ -1744,7 +1744,8 @@ export async function buildUnifiedIndex(
 				// onto this DB. Additive only - the legacy meta keys above and the
 				// chunks/lexical layout are unchanged for existing consumers.
 				if (
-					(deps.pinnedHeadText !== undefined && deps.pinnedHeadPaths !== undefined) &&
+					deps.pinnedHeadText !== undefined &&
+					deps.pinnedHeadPaths !== undefined &&
 					!/^[0-9a-fA-F]{40}$/.test(state.buildSha)
 				)
 					throw new Error(
