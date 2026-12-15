@@ -298,10 +298,22 @@ export interface ReconcileResult {
  * Folds one round's raw findings into the ledger. A raw finding matching an
  * open ledger finding (same match key) re-raises it: location and head move
  * to the new round's values, identity and disposition stay. An unmatched
- * raw finding becomes a new record with the next id. An open finding from
- * an earlier round that this round does not raise counts as addressed -
- * the fix landed, and the re-review of the fixed head no longer sees it.
- * Disputed findings are exempt from that auto-transition: a dispute is a
+ * raw finding becomes a new record with the next id. An open finding this
+ * round does not raise counts as addressed when the fold carries evidence
+ * that the finding no longer reproduces:
+ * - the fold reviews a LATER round of this ledger (`roundRaised < round`),
+ *   or
+ * - the fold reviews a DIFFERENT head than the one the finding was last
+ *   raised against. This is the cross-run case: a fresh driver run seeds its
+ *   ledger from the prior verdict comment and folds its first round at
+ *   round 1, where the same-round rule alone could never address anything -
+ *   stale already-fixed findings would latch the driver score down forever
+ *   (the 0/5 latch, SPE-47514 in-flight PRs). The reviewed head moving and
+ *   the finding not reappearing on it is the resolution evidence.
+ * Anti-gaming is preserved: a fold over the SAME head at the SAME round
+ * clears nothing - the reviewer saw that head and an unresolved finding
+ * must survive until a later round or a head change settles it. Disputed
+ * findings are exempt from the auto-transition either way: a dispute is a
  * human stance, and disappearance alone does not settle it.
  */
 export function reconcileRound(
@@ -370,9 +382,11 @@ export function reconcileRound(
 	}
 	const addressed: Finding[] = [];
 	for (const finding of ledger.findings) {
+		const laterRound = finding.roundRaised < input.round;
+		const reviewedNewHead = finding.headSha !== input.headSha;
 		if (
 			finding.disposition.status === "open" &&
-			finding.roundRaised < input.round &&
+			(laterRound || reviewedNewHead) &&
 			!seen.has(finding.id)
 		) {
 			finding.disposition = { status: "addressed", round: input.round };

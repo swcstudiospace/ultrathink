@@ -34,12 +34,16 @@ A finding is a record, not a sentence in a comment. Fields:
 | `rubric_version` | The rubric the finding is scored under. |
 
 Fix rounds bind to finding ids: the fixer is handed the ids it must
-address, and a finding counts as addressed only when a later round,
-reviewing the fixed head, no longer raises it. Identity across rounds is
-path + kind + the finding's opening text (the line number is not part of
-identity; fixes move lines). A disputed finding is not auto-addressed by
-disappearing from a later round; a dispute is settled by a human
-disposition, not by silence.
+address, and a finding counts as addressed only when a fold carries
+evidence it no longer reproduces: a later round of the same run, or any
+round of a fresh run whose ledger was seeded from the prior verdict
+comment, reviewing a head that has moved since the finding was last
+raised, no longer raises it. A fold over the same head at the same round
+clears nothing — the reviewer saw that head and the finding stands.
+Identity across rounds is path + kind + the finding's opening text (the
+line number is not part of identity; fixes move lines). A disputed
+finding is not auto-addressed by disappearing on any head; a dispute is
+settled by a human disposition, not by silence.
 
 The ledger of a PR's findings is stored in the PR's living verdict
 comment (base64 JSON in an HTML comment at the foot of the comment), so it
