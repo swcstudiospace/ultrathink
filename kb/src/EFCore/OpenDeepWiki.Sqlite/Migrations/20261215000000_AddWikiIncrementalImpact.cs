@@ -107,7 +107,7 @@ namespace OpenDeepWiki.Sqlite.Migrations
                 table: "IncrementalUpdateTasks",
                 columns: new[] { "RepositoryId", "BranchId", "MergeCommitSha" },
                 unique: true,
-                filter: "\"MergeCommitSha\" IS NOT NULL");
+                filter: "\"MergeCommitSha\" IS NOT NULL AND \"IsDeleted\" = false");
         }
 
         protected override void Down(MigrationBuilder migrationBuilder)

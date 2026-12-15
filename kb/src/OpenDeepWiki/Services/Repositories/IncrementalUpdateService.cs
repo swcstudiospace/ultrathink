@@ -341,6 +341,10 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             var totalImpacts = impactsByLanguage.Values.Sum(list => list.Count);
             var scoutMayRun = WikiImpactMapper.HasTopLevelDirectoryRename(changedPaths)
                 || orphansByLanguage.Values.Any(o => o.Count > _options.MaxOrphanAddsBeforeScout);
+            // F-8: sub-threshold orphans are unhandled; withholding the
+            // baseline lets later merges accumulate them past the threshold.
+            var hasUnhandledOrphans = !WikiImpactMapper.HasTopLevelDirectoryRename(changedPaths)
+                && orphansByLanguage.Values.Any(o => o.Count > 0 && o.Count <= _options.MaxOrphanAddsBeforeScout);
 
             // §3.1.4 hash-ledger detector: a page the last run wrote whose stored
             // content has since moved without belonging to this run's impact set is an
@@ -353,7 +357,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             // recording drift for it would block every uncovered docs/config
             // change and escalate the next run to full regeneration (F-2).
 
-            if (totalImpacts == 0 && !scoutMayRun && changedFiles.Length == 0 && !string.IsNullOrEmpty(previousCommitId))
+            if (totalImpacts == 0 && !scoutMayRun && !hasUnhandledOrphans && changedFiles.Length == 0 && !string.IsNullOrEmpty(previousCommitId))
             {
                 await AdvanceBranchStateAsync(repository, branch, currentCommitId, cancellationToken);
 
@@ -449,6 +453,15 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 // re-derives the full change set (or its verified ping set) and
                 // the pending-skipped load can still find the Skipped rows.
                 await EnqueueFollowUpTaskAsync(repository, branch, currentCommitId, changedPaths, task?.Id, cancellationToken);
+            }
+            else if (hasUnhandledOrphans)
+            {
+                // F-8: do not advance (and do not enqueue an immediate
+                // follow-up): the next merge diffs from this baseline, so
+                // sub-threshold orphans accumulate until the scout runs.
+                _logger.LogWarning(
+                    "Withholding baseline advance for sub-threshold orphan additions pending accumulation. RepositoryId: {RepositoryId}, CurrentCommit: {CurrentCommit}",
+                    repositoryId, currentCommitId);
             }
             else
             {
@@ -939,15 +952,17 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                     && !impactedPaths.Contains(row.CatalogPath)
                     && !string.Equals(row.AfterContentSha256, WikiContentHash.Sha256Hex(currentSha), StringComparison.Ordinal))
                 {
+                    // F-12: hash-ledger inconsistency is a recorded-drift
+                    // trigger (Phase 192 docs): record drift so the next
+                    // pickup escalates to full regeneration, instead of
+                    // re-logging the mismatch on every subsequent run.
                     _logger.LogWarning(
-                        "Hash-ledger mismatch: page content moved outside any recorded run. BranchLanguageId: {BranchLanguageId}, Path: {Path}",
+                        "Hash-ledger mismatch: recording drift. BranchLanguageId: {BranchLanguageId}, Path: {Path}",
                         branchLanguage.Id, row.CatalogPath);
-                    // Log only: manual wiki edits (EditDoc/WriteDoc outside incremental
-                    // runs) legitimately move content, so a hash mismatch alone must
-                    // not record drift or force a full regeneration.
-                    _logger.LogWarning(
-                        "Out-of-band content change observed (not recorded as drift). BranchLanguageId: {BranchLanguageId}, Path: {Path}",
-                        branchLanguage.Id, row.CatalogPath);
+                    var driftReason = $"hash-ledger-mismatch:{row.CatalogPath}";
+                    if (driftReason.Length > 500) driftReason = driftReason[..500];
+                    await _recordService.RecordDriftAsync(branchLanguage.Id, driftReason, "internal:detector", cancellationToken);
+                    break;
                 }
             }
         }

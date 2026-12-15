@@ -113,6 +113,7 @@ public sealed class RepositoryBranchProcessor(
             Dictionary<string, IReadOnlyList<PageImpact>>? impactsByLanguage = null;
             Dictionary<string, bool>? scoutMayRunByLanguage = null;
             Dictionary<string, bool>? metadataLessByLanguage = null;
+            Dictionary<string, int>? orphansByLanguage = null;
             var scoutMayRunAny = false;
             if (isIncremental)
             {
@@ -128,6 +129,7 @@ public sealed class RepositoryBranchProcessor(
                 impactsByLanguage = new Dictionary<string, IReadOnlyList<PageImpact>>();
                 scoutMayRunByLanguage = new Dictionary<string, bool>();
                 metadataLessByLanguage = new Dictionary<string, bool>();
+                orphansByLanguage = new Dictionary<string, int>();
                 var maxOrphans = incrementalOptions?.Value.MaxOrphanAddsBeforeScout ?? 3;
                 var topLevelRename = WikiImpactMapper.HasTopLevelDirectoryRename(changedPaths);
                 foreach (var language in languages)
@@ -136,6 +138,7 @@ public sealed class RepositoryBranchProcessor(
                         context, language.Id, cancellationToken);
                     // F-4: retain orphan information instead of discarding it.
                     impactsByLanguage[language.Id] = mapper.Compute(leaves, changedPaths, out var orphans);
+                    orphansByLanguage[language.Id] = orphans.Count;
                     scoutMayRunByLanguage[language.Id] = topLevelRename || orphans.Count > maxOrphans;
                     metadataLessByLanguage[language.Id] = WikiImpactMapper.HasMetadataLessDocPage(leaves);
                 }
@@ -197,6 +200,7 @@ public sealed class RepositoryBranchProcessor(
                     var state = await stateService.GetOrCreateStateAsync(langId, cancellationToken);
                     state.LastIncrementalRunId = incrementalRunId;
                     state.LastIncrementalMergeSha = workspace.CommitId;
+                    state.ConsecutiveFailures = 0;
                     state.NeedsFollowUpCount++;
                     if (state.NeedsFollowUpCount >= 2 && !state.DriftFlag)
                     {
@@ -270,7 +274,12 @@ public sealed class RepositoryBranchProcessor(
                 }
             }
 
-            if (!anyNeedsFollowUp)
+            // F-8: sub-threshold orphans withhold the baseline so later
+            // merges accumulate them past MaxOrphanAddsBeforeScout.
+            var hasUnhandledOrphans = orphansByLanguage is not null
+                && languages.Any(l => orphansByLanguage.GetValueOrDefault(l.Id) > 0
+                    && !(scoutMayRunByLanguage?.GetValueOrDefault(l.Id) ?? false));
+            if (!anyNeedsFollowUp && !hasUnhandledOrphans)
             {
                 branch.LastCommitId = workspace.CommitId;
             }

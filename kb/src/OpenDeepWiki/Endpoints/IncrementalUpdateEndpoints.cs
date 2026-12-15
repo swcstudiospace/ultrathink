@@ -99,6 +99,16 @@ public static class IncrementalUpdateEndpoints
             });
         }
 
+        if (request.MergeSha.Trim().Length > 40)
+        {
+            return Results.BadRequest(new IncrementalUpdateErrorResponse
+            {
+                Success = false,
+                Error = "mergeSha 长度不能超过 40",
+                ErrorCode = "INVALID_REQUEST"
+            });
+        }
+
         var branch = await context.RepositoryBranches
             .FirstOrDefaultAsync(b => b.Id == branchId && b.RepositoryId == repositoryId && !b.IsDeleted,
                 cancellationToken);
@@ -247,6 +257,16 @@ public static class IncrementalUpdateEndpoints
             {
                 Success = false,
                 Error = "owner、repo、reason 不能为空",
+                ErrorCode = "INVALID_REQUEST"
+            });
+        }
+
+        if (request.Reason.Length > 500)
+        {
+            return Results.BadRequest(new IncrementalUpdateErrorResponse
+            {
+                Success = false,
+                Error = "reason 长度不能超过 500",
                 ErrorCode = "INVALID_REQUEST"
             });
         }

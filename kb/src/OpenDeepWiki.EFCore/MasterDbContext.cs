@@ -387,7 +387,7 @@ public abstract class MasterDbContext : DbContext, IContext
         modelBuilder.Entity<IncrementalUpdateTask>()
             .HasIndex(t => new { t.RepositoryId, t.BranchId, t.MergeCommitSha })
             .IsUnique()
-            .HasAnnotation("Relational:Filter", "\"MergeCommitSha\" IS NOT NULL");
+            .HasAnnotation("Relational:Filter", "\"MergeCommitSha\" IS NOT NULL AND \"IsDeleted\" = false");
 
         // GraphifyArtifact 仓库分支唯一索引（每个分支保留一个最新图谱）
         modelBuilder.Entity<GraphifyArtifact>()

@@ -868,7 +868,7 @@ namespace OpenDeepWiki.Sqlite.Migrations
 
                     b.HasIndex("RepositoryId", "BranchId", "MergeCommitSha")
                         .IsUnique()
-                        .HasFilter("\"MergeCommitSha\" IS NOT NULL");
+                        .HasFilter("\"MergeCommitSha\" IS NOT NULL AND \"IsDeleted\" = false");
 
                     b.ToTable("IncrementalUpdateTasks");
                 });

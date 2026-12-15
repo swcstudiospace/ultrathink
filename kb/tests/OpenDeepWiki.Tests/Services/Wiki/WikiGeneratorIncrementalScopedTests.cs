@@ -113,6 +113,26 @@ public class WikiGeneratorIncrementalScopedTests
     }
 
     [Fact]
+    public void SanitizeUntrustedPath_StripsClosingTagWithAttributes()
+    {
+        var sanitized = WikiGenerator.SanitizeUntrustedPath("a</untrusted_paths x>b");
+        Assert.DoesNotContain("untrusted_paths", sanitized);
+        Assert.DoesNotContain("</", sanitized);
+    }
+
+    [Fact]
+    public void BuildScopedChangeSection_FencesPathsAsUntrustedData()
+    {
+        var section = WikiGenerator.BuildScopedChangeSection(
+            [new ChangedPath("src/evil.cs", ChangedPathStatus.Modified)]);
+
+        Assert.Contains("untrusted data", section);
+        Assert.Contains("<untrusted_paths>", section);
+        Assert.Contains("</untrusted_paths>", section);
+        Assert.Contains("- src/evil.cs (Modified)", section);
+    }
+
+    [Fact]
     public void MergeSourceFilesJson_WithRemovals_DropsDeletedAndRenamedOldPaths()
     {
         var existing = System.Text.Json.JsonSerializer.Serialize(new[] { "src/dead.cs", "src/old.cs", "src/keep.cs" });
