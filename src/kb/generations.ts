@@ -53,7 +53,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
 	buildUnifiedIndex,
 	contentHashOf,
@@ -3050,6 +3050,26 @@ export async function applyGeneration(
 			for (const item of prepared) {
 				if (item.wasRead || !headPin.paths.has(item.entry.path)) continue;
 				if (!isWalkIndexablePath(item.entry.path)) continue;
+				// Mirror the full build's canonicalCovered exemption: a link
+				// whose resolved target is walk-excluded (or was walked) is
+				// legitimately never walked/read under its own name, so it
+				// is treated as not indexed (its rows are deleted) rather
+				// than refused.
+				let canonicalCovered = false;
+				try {
+					const rootReal = realpathSync(resolve(root));
+					const canonicalRel = relative(
+						rootReal,
+						realpathSync(join(rootReal, ...item.entry.path.split("/"))),
+					)
+						.split(sep)
+						.join("/");
+					canonicalCovered =
+						walkedPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel);
+				} catch {
+					// Missing/dangling at coverage time: not covered.
+				}
+				if (canonicalCovered) continue;
 				if (headPin.text(item.entry.path) !== null)
 					throw new GenerationError(
 						`file ${item.entry.path} is in the HEAD pin at ${opts.headSha} but was not walked/read during apply; refusing to treat it as deleted`,

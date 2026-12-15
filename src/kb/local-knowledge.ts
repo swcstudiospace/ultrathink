@@ -474,9 +474,14 @@ export function buildDigest(input: {
 	/** Provenance/staleness line appended to the header (built-for repo@sha, stale note), already one line. */
 	note?: string;
 	docs: Array<{ path: string; content: string }>;
-	maxChars: number;
+	maxChars?: number;
 }): string {
-	const maxChars = Math.max(0, Math.floor(input.maxChars));
+	// Omitted/non-finite maxChars falls back to the shared default instead
+	// of propagating NaN through every budget below (which would silently
+	// drop the provenance note and all documents).
+	const maxChars = Number.isFinite(input.maxChars)
+		? Math.max(0, Math.floor(input.maxChars as number))
+		: KNOWLEDGE_MAX_CHARS;
 	const version = input.version
 		? ` (version ${capLine(collapseWhitespace(input.version), MAX_ID)})`
 		: "";
