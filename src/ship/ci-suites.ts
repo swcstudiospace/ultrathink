@@ -462,8 +462,8 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		};
 		// F-47: fragments of the secret published in reversed order (suffix fragment first) across strings.
 		const reversedFragmentLeak = (parts: readonly string[], s: string): boolean => {
-			if (s.length < 8) return false;
-			const minFrag = 2;
+			if (s.length < 4) return false;
+			const minFrag = 1;
 			const endFrag = (key: string): string | null => {
 				const [p, r, f] = key.split("|").map(Number);
 				if (r === 0) return key;
@@ -500,10 +500,8 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		// from any strings in any order; a whole-secret single fragment
 		// (dp==1) is already covered by the exact-match walk above.
 		const permutedFragmentLeak = (parts: readonly string[], s: string): boolean => {
-			if (s.length < 8) return false;
-			// F-45: stated threshold is >=3 chars per fragment (scaled comment
-			// above); 2-char fragments over-match honest artefacts.
-			const minFrag = 3;
+			if (s.length < 4) return false;
+			const minFrag = s.length < 8 ? 1 : 2;
 			const fragEnds: Set<number>[] = Array.from({ length: s.length }, () => new Set<number>());
 			for (const p of parts) {
 				for (let a = 0; a < p.length; a++) {
@@ -549,6 +547,8 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 					allStrings.some((p) => p.includes(f)) ||
 					splitAcrossStrings(allStrings, f) ||
 					splitAcrossStrings(valueStrings, f) ||
+					singleStringSplitLeak(allStrings, f) ||
+					singleStringSplitLeak(valueStrings, f) ||
 					// F-45: base64/hex/reversed forms published as labelled
 					// fragments OUT OF ORDER must fail closed too -- the
 					// in-order split DP alone misses a permutation.
@@ -780,20 +780,10 @@ const abandonedTrexLoopsByCwd = new Map<string, Promise<unknown>>();
 /** F-46: cwds where a trexLoop left UNRESTORED paths in the shared tree;
  * later rounds must not re-invoke the loop (it would re-baseline pollution). */
 const unrestoredTrexCwds = new Set<string>();
-/** F-45: true when a settled trexLoop artefact reports UNRESTORED paths. */
+/** F-48: only the loop's structured flag counts -- transition detail text interpolates fixer-controlled summary/error text, so a substring search there lets a fixer forge quarantine (DoS/suppression). */
 function artefactHasUnrestored(value: unknown): boolean {
 	if (typeof value !== "object" || value === null) return false;
-	const transitions = (value as { transitions?: unknown }).transitions;
-	return (
-		Array.isArray(transitions) &&
-		transitions.some(
-			(t) =>
-				typeof t === "object" &&
-				t !== null &&
-				typeof (t as { detail?: unknown }).detail === "string" &&
-				(t as { detail: string }).detail.includes("UNRESTORED"),
-		)
-	);
+	return (value as { hasUnrestoredPaths?: unknown }).hasUnrestoredPaths === true;
 }
 /** F-45: quarantine a cwd (in-memory + persistent marker) for UNRESTORED paths. */
 function quarantineCwdForUnrestored(cwd: string): void {
@@ -1423,7 +1413,7 @@ export async function createCiSuitesSession(
 					const redactedArtefact = redactArtefact(loopArtefact, secrets);
 					// F-46: an artefact reporting UNRESTORED paths left in the
 					// shared cwd quarantines later rounds from re-invoking the loop.
-					if (loopArtefact.transitions?.some((t) => t.detail?.includes("UNRESTORED"))) {
+					if (artefactHasUnrestored(loopArtefact)) {
 						unrestoredTrexCwds.add(cwd);
 						trexLoopQuarantined = true;
 						// F-50/F-47: persist quarantine for later processes via

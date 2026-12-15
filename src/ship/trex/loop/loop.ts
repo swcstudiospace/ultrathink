@@ -156,6 +156,8 @@ export interface TrexLoopArtefact {
 	comment?: { body: string };
 	fixerInputs: readonly FixerSessionInput[];
 	fixerResults: readonly FixerResult[];
+	/** Structured (never transition-text-derived) unrestored flag: fixer-controlled detail text cannot forge it. */
+	hasUnrestoredPaths?: boolean;
 	/** Fixer rounds consumed from the shared review-round budget. */
 	roundsConsumed: number;
 	roundBudget: number;
@@ -296,6 +298,17 @@ const HARNESS_BASENAMES = new Set([
 	"mvnw.cmd",
 	"CMakePresets.json",
 	".envrc",
+	".drone.yml",
+	".woodpecker.yml",
+	"noxfile.py",
+	"fastfile",
+	"podfile",
+	"gruntfile.js",
+	"gulpfile.js",
+	"dangerfile",
+	"turbo.json",
+	"nx.json",
+	".pre-commit-config.yaml",
 ]);
 const HARNESS_WORDS = new Set([
 	"test",
@@ -352,6 +365,11 @@ function isTestHarnessFile(path: string): boolean {
 	// F-48: hyphen/underscore variants (Jenkinsfile-x, Procfile-dev) too.
 	if (/^(?:procfile|earthfile|jenkinsfile)(?:[._-].*)?$/.test(base)) return true;
 	if (/^\.travis\.ya?ml$/.test(base) || /^cloudbuild\.ya?ml$/.test(base)) return true;
+	if (/^\.drone\.ya?ml$/.test(base) || /^\.woodpecker\.ya?ml$/.test(base)) return true;
+	if (/^noxfile\.py$/i.test(base) || /^(?:fastfile|podfile|dangerfile)$/i.test(base)) return true;
+	if (/^(?:gruntfile|gulpfile)(?:\..*)?$/i.test(base)) return true;
+	if (/^(?:turbo|nx)\.json$/i.test(base) || /^\.pre-commit-config\.ya?ml$/i.test(base)) return true;
+	if (segments.includes(".buildkite")) return true;
 	if (/^\.?justfile(?:[._-].*)?$/.test(base)) return true;
 	if (/^makefile\.(?:am|in)$/.test(base) || /^rakefile(?:[._-].*)?$/.test(base)) return true;
 	if (/^(?:gnumakefile|makefile)(?:[._-].*)?$/.test(base)) return true;
@@ -398,6 +416,8 @@ const spoolDirPins = new Map<string, number>();
 // F-46: cwds where a run left unrestored (e.g. truncated beyond-frontier)
 // paths in place; later runs in the same cwd must never re-baseline them.
 const unrestoredTrexCwds = new Set<string>();
+/** Roots restorePaths() actually left unrestored in this process; finish() reads/deletes its cwd entry (structured signal, never transition-detail substring). */
+const unrestoredRestoreRoots = new Set<string>();
 /** F-50/F-49: persistent quarantine marker OUTSIDE the checkout (keyed by
  * cwd hash under tmpdir), so a later process never re-baselines unrestored
  * edits as pristine -- but the marker itself can never be collected into
@@ -421,13 +441,14 @@ export function trexQuarantineMarkerPath(cwd: string): string {
 /** F-46/F-47: quarantine dir must be a real dir, never a planted symlink. */
 function trexQuarantineDirSafe(create: boolean): string | null {
 	const dir = join(tmpdir(), "trex-loop-quarantine");
+	const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
 	try {
 		const st = lstatSync(dir);
 		if (st.isSymbolicLink() || !st.isDirectory()) {
 			if (!create) return null;
 			rmSync(dir, { force: true });
 			mkdirSync(dir, { mode: 0o700 });
-		}
+		} else if ((euid !== undefined && st.uid !== euid) || (st.mode & 0o777) !== 0o700) return null;
 		return dir;
 	} catch {
 		if (!create) return null;
@@ -446,7 +467,11 @@ function trexQuarantineSecret(create: boolean): Buffer | null {
 	const path = join(dir, ".host-secret");
 	const readExisting = (): Buffer | null => {
 		try {
-			if (!lstatSync(path).isFile()) return null;
+			const st = lstatSync(path);
+			if (st.isSymbolicLink() || !st.isFile()) return null;
+			const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
+			if (euid !== undefined && st.uid !== euid) return null;
+			if ((st.mode & 0o777) !== 0o600) return null;
 			const buf = Buffer.from(readFileSync(path, "utf8").trim(), "hex");
 			return buf.length >= 32 ? buf : null;
 		} catch {
@@ -588,7 +613,10 @@ function enumeratePaths(
 				try {
 					if (statSync(abs).isDirectory()) {
 						const real = realpathSync(abs);
-						if (!ancestors.includes(real)) walkRel(p, depth + 1, [...ancestors, real]);
+						let rootRealEnum = root;
+						try { rootRealEnum = realpathSync(root); } catch { /* lexical */ }
+						const insideEnum = real === rootRealEnum || real.startsWith(`${rootRealEnum}/`);
+						if (insideEnum && !ancestors.includes(real)) walkRel(p, depth + 1, [...ancestors, real]);
 					}
 				} catch {
 					/* broken link */
@@ -1163,8 +1191,7 @@ async function restorePaths(
 		};
 		try {
 			if (!hasSymlinkAncestor(abs)) removePathNoFollow(abs);
-			else if (resolveContained(abs) || (throughBaselineLink(abs) && baselineLinksUnchanged(abs)))
-				removePathNoFollow(abs);
+			else if (resolveContained(abs)) removePathNoFollow(abs);
 			else unrestored.push(path);
 		} catch {
 			/* verified below */
@@ -1191,9 +1218,7 @@ async function restorePaths(
 			if (fp.startsWith("d:")) {
 				const throughLink = throughBaselineLink(abs);
 				if (!throughLink) ensureRealParents(abs);
-				// F-49: through an unchanged baseline link, recreate even
-				// outside root (undoes the edit instead of leaving it).
-				if (throughLink && !resolveContained(abs) && !baselineLinksUnchanged(abs)) {
+				if (throughLink && !resolveContained(abs)) {
 					unrestored.push(path);
 					fingerprintCache.delete(abs);
 					continue;
@@ -1212,7 +1237,7 @@ async function restorePaths(
 			} else if (fp.startsWith("link:")) {
 				const throughLink = throughBaselineLink(abs);
 				if (!throughLink) ensureRealParents(abs);
-				if (throughLink && !resolveContained(abs) && !baselineLinksUnchanged(abs)) {
+				if (throughLink && !resolveContained(abs)) {
 					unrestored.push(path);
 					fingerprintCache.delete(abs);
 					continue;
@@ -1261,45 +1286,7 @@ async function restorePaths(
 				const insideRoot = (r: string): boolean =>
 					resolvedTarget === r || resolvedTarget.startsWith(`${r}/`);
 				if (!insideRoot(rootRealForLink) && !insideRoot(rootTrim)) {
-					// F-49: never leave the outside target tampered -- restore
-					// captured bytes to the resolved real target (e.g.
-					// ~/.gitconfig) even though the outside link itself is
-					// not replanted (F-50), so host tools never load the
-					// attacker-modified config. Reported unrestored for the
-					// missing link recreation only.
-					const capturedOutside = before.contents.get(path);
-					if (capturedOutside !== undefined) {
-						try {
-							let writeTarget = resolvedTarget;
-							try {
-								writeTarget = realpathSync(resolvedTarget);
-							} catch {
-								/* nearest-existing-ancestor resolution above */
-							}
-							const wfd = openSync(
-								writeTarget,
-								fsConstants.O_WRONLY |
-									fsConstants.O_CREAT |
-									fsConstants.O_TRUNC |
-									(fsConstants.O_NOFOLLOW ?? 0),
-							);
-							try {
-								let off = 0;
-								while (off < capturedOutside.byteLength)
-									off += writeSync(
-										wfd,
-										capturedOutside,
-										off,
-										capturedOutside.byteLength - off,
-										off,
-									);
-							} finally {
-								closeSync(wfd);
-							}
-						} catch {
-							/* reported unrestored below */
-						}
-					}
+					// F-45: never write captured (possibly PR-controlled baseline) bytes to the outside resolved target, and never replant the link.
 					unrestored.push(path);
 					fingerprintCache.delete(abs);
 					continue;
@@ -1368,7 +1355,7 @@ async function restorePaths(
 				// hold captured bytes, in which case writing through restores
 				// the outside target's original bytes (undoing the edit)
 				// instead of leaving the host file tampered in place.
-				if (throughLink && !resolveContained(abs) && !baselineLinksUnchanged(abs)) {
+				if (throughLink && !resolveContained(abs)) {
 					unrestored.push(path);
 					fingerprintCache.delete(abs);
 					continue;
@@ -1378,7 +1365,7 @@ async function restorePaths(
 					fingerprintCache.delete(abs);
 					continue;
 				}
-				if (throughLink && !resolveContained(abs) && !baselineLinksUnchanged(abs)) {
+				if (throughLink && !resolveContained(abs)) {
 					unrestored.push(path);
 					fingerprintCache.delete(abs);
 					continue;
@@ -1442,12 +1429,7 @@ async function restorePaths(
 			}
 			const abs = join(root, p);
 			try {
-				if (
-					!hasSymlinkAncestor(abs) ||
-					resolveContained(abs) ||
-					(throughBaselineLink(abs) && baselineLinksUnchanged(abs))
-				)
-					removePathNoFollow(abs);
+				if (!hasSymlinkAncestor(abs) || resolveContained(abs)) removePathNoFollow(abs);
 				else if (!unrestored.includes(p)) unrestored.push(p);
 			} catch {
 				/* verified below */
@@ -1461,6 +1443,7 @@ async function restorePaths(
 			fingerprintCache.delete(abs);
 		}
 	}
+	if (unrestored.length > 0) unrestoredRestoreRoots.add(root);
 	return unrestored;
 }
 
@@ -1496,8 +1479,11 @@ async function snapshotTree(
 	let capturedBytes = 0;
 	const deadline = Date.now() + SNAPSHOT_DEADLINE_MS;
 	const seenPaths = new Set<string>();
-	// F-51: real targets of symlinked dirs already walked this snapshot.
-	const visitedLinkReals = new Set<string>();
+	let rootRealSnap = root;
+	try { rootRealSnap = realpathSync(root); } catch { /* lexical */ }
+	const snapTargetInside = (p: string): boolean => {
+		try { const r = realpathSync(p); return r === rootRealSnap || r.startsWith(`${rootRealSnap}/`); } catch { return false; }
+	};
 	// F-50: abort/deadline inside synchronous reads/hashes/copies, not only per entry.
 	const shouldAbortCheck = (): void => {
 		if (opts.signal?.aborted || Date.now() > deadline) throw new SnapshotAborted();
@@ -1556,19 +1542,15 @@ async function snapshotTree(
 						path,
 						`d:${stat.mode}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`,
 					);
-					// F-60: record direct dirs in the same visited-real set the
-					// symlink branch consults, and skip recursing into a direct
-					// dir whose real target was already walked via a link alias
-					// (one inode, one first path -- no duplicate logical paths).
+					// F-46: no global first-path-wins dedup: fingerprint children under BOTH direct and alias paths, else restore rescan deletes direct-path baseline files unreported. Cycle guard is per-ancestor-chain only.
 					let realDir = "";
 					try {
 						realDir = realpathSync(abs);
 					} catch {
 						/* lexical only */
 					}
-					if (realDir !== "" && visitedLinkReals.has(realDir)) continue;
-					if (realDir !== "") visitedLinkReals.add(realDir);
-					await walk(path, depth + 1, symlinkAncestors);
+					if (realDir !== "" && symlinkAncestors.includes(realDir)) continue;
+					await walk(path, depth + 1, realDir !== "" ? [...symlinkAncestors, realDir] : symlinkAncestors);
 				} else if (stat.isSymbolicLink()) {
 					let target = "unreadable";
 					try {
@@ -1591,6 +1573,7 @@ async function snapshotTree(
 						suffix = `:t:${tStat.mode}:${tStat.size}:${tStat.mtimeMs}:${tStat.ctimeMs}:${tStat.ino}`;
 						if (
 							opts.captureContents === true &&
+							snapTargetInside(abs) &&
 							tStat.isFile() &&
 							tStat.size <= SNAPSHOT_MAX_CAPTURE_FILE_BYTES
 						) {
@@ -1673,11 +1656,8 @@ async function snapshotTree(
 						const tStat2 = statSync(abs);
 						if (tStat2.isDirectory()) {
 							const real = realpathSync(abs);
-							// F-45: walk outside-root targets too (budget/cycle
-							// bounded): in-place edits there change neither link
-							// text nor target-dir stat, so link-only fp misses them.
-							if (!symlinkAncestors.includes(real) && !visitedLinkReals.has(real)) {
-								visitedLinkReals.add(real);
+							// F-52: never walk/capture outside-root symlinked dirs.
+							if (snapTargetInside(abs) && !symlinkAncestors.includes(real)) {
 								await walk(path, depth + 1, [...symlinkAncestors, real]);
 							}
 						}
@@ -2063,6 +2043,11 @@ function isForbiddenFixerFile(path: string): boolean {
 	)
 		return true;
 	if (segments.includes(".husky")) return true;
+	if (segments.includes(".buildkite")) return true;
+	if (/^\.(?:drone|woodpecker)\.ya?ml$/i.test(base) || /^noxfile\.py$/i.test(base)) return true;
+	if (/^(?:fastfile|podfile|dangerfile)$/i.test(base)) return true;
+	if (/^(?:gruntfile|gulpfile)(?:\..*)?$/i.test(base)) return true;
+	if (/^(?:turbo|nx)\.json$/i.test(base) || /^\.pre-commit-config\.ya?ml$/i.test(base)) return true;
 	if (FORBIDDEN_FIXER_BASENAMES.has(base)) return true;
 	// F-34: .env, .env.*, *.env (prod.env), .envrc and *.envrc (app.envrc).
 	if (
@@ -2397,9 +2382,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	};
 
 	const finish = (outcome: TrexLoopOutcome, unresolved: readonly TrexError[]): TrexLoopArtefact => {
-		if (transitions.some((t) => t.detail?.includes("UNRESTORED"))) {
+		const runHasUnrestored =
+			unrestoredRestoreRoots.delete(input.cwd) ||
+			(() => { try { return unrestoredRestoreRoots.delete(realpathSync(input.cwd)); } catch { return false; } })();
+		if (runHasUnrestored) {
 			unrestoredTrexCwds.add(input.cwd);
-			// F-50: persist the quarantine so a later process cannot re-baseline leftover edits.
 			writeTrexQuarantineMarker(input.cwd);
 		}
 		for (const s of runSnapshots) releaseSnapshot(s);
@@ -2437,6 +2424,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			...(finalComment !== undefined ? { comment: finalComment } : {}),
 			fixerInputs,
 			fixerResults,
+			hasUnrestoredPaths: runHasUnrestored,
 			roundsConsumed,
 			roundBudget,
 			sandbox: {
@@ -2860,7 +2848,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			for (const e of unresolved) errorsById.set(e.id, e);
 			transition(
 				"UNRESOLVED",
-				`fixer failed: ${error instanceof Error ? error.message : String(error)}; fixer edits audited/restored (${audit.actual.join(", ") || "none"}${audit.truncated ? "; snapshot truncated, audit fail-closed" : ""}${audit.unrestored.length ? `; UNRESTORED paths left in place: ${audit.unrestored.join(", ")}` : ""})`,
+				`fixer failed: ${(error instanceof Error ? error.message : String(error)).split("UNRESTORED").join("UNRE-STORED")}; fixer edits audited/restored (${audit.actual.join(", ") || "none"}${audit.truncated ? "; snapshot truncated, audit fail-closed" : ""}${audit.unrestored.length ? `; UNRESTORED paths left in place: ${audit.unrestored.join(", ")}` : ""})`,
 			);
 			return finish("UNRESOLVED", unresolved);
 		}
@@ -2887,7 +2875,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			for (const e of unresolved) errorsById.set(e.id, e);
 			transition(
 				"UNRESOLVED",
-				`fixer applied no patch: ${fixerResult.summary}; fixer edits audited/restored (${audit.actual.join(", ") || "none"}${audit.truncated ? "; snapshot truncated, audit fail-closed" : ""}${audit.unrestored.length ? `; UNRESTORED paths left in place: ${audit.unrestored.join(", ")}` : ""})`,
+				`fixer applied no patch: ${fixerResult.summary.split("UNRESTORED").join("UNRE-STORED")}; fixer edits audited/restored (${audit.actual.join(", ") || "none"}${audit.truncated ? "; snapshot truncated, audit fail-closed" : ""}${audit.unrestored.length ? `; UNRESTORED paths left in place: ${audit.unrestored.join(", ")}` : ""})`,
 			);
 			return finish("UNRESOLVED", unresolved);
 		}
