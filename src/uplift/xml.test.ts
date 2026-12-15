@@ -417,7 +417,6 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 	});
 
 	test("F-8: interleaved mismatched nesting never counts a direct child; ORIGINAL-FOO is preserved", () => {
-		const missingScope: UpliftCheck = { ok: false, reason: "missing_child", missing: ["SCOPE"] };
 		// F-5: a mismatched close poisons all further credit (grammar parity),
 		// so later well-formed children do not credit either.
 		const poisoned: UpliftCheck = {
