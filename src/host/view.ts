@@ -328,6 +328,10 @@ function validatedRecordedAccounting(
 		const nodeCount = Number(legacy[1]);
 		if (nodeCount !== nodes.length || Number(legacy[2]) !== nodeCount * 6 + 3) return undefined;
 		if (shapeUsed !== undefined && shapeUsed !== nodeCount * 5) return undefined;
+		// F-24: an understated legacy line (nodes allocating 6-8 branches)
+		// must not pass verbatim; it must still meet the allocation floor.
+		if (floorBranches === undefined || floorSelections === undefined) return undefined;
+		if (nodeCount * 5 < floorBranches || nodeCount < floorSelections) return undefined;
 		return value;
 	}
 	const match = ACCOUNTING_RE.exec(value);
@@ -340,6 +344,17 @@ function validatedRecordedAccounting(
 	if (shapeUsed !== undefined && branches !== shapeUsed) return undefined;
 	if (floorBranches === undefined || floorSelections === undefined) return undefined;
 	if (branches < floorBranches || selections < floorSelections) return undefined;
+	// F-23: with no shape block to corroborate measured spend, an
+	// unbounded claim (999 branches) is self-attested, not measured.
+	// Bound it by the maximum spend the pipeline can legitimately
+	// reach per node (allocated trees incl. retries/repair: 5 x 8
+	// branches, 6 selections); shape-corroborated lines above this
+	// remain honoured via the equality check above.
+	if (
+		shapeUsed === undefined &&
+		(branches > nodeCount * 40 || selections > nodeCount * 6)
+	)
+		return undefined;
 	return value;
 }
 

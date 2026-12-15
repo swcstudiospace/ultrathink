@@ -544,6 +544,17 @@ export function sanitizeInstalledText(text: string): string {
 				)
 			)
 				return false;
+			// F-26: padded directives naming their target by description
+			// ("Go with the store.ts cache write that handles retries...")
+			// carry no index/lens/candidate token; the imperative verb
+			// plus a definite descriptive target is the steering signal.
+			if (/\b(go|stick|follow) with\b/.test(normalised)) return false;
+			if (
+				/^(go|stick|follow|use|take)\b/.test(normalised) &&
+				/\bthe\b/.test(normalised) &&
+				/\b(that|which)\b/.test(normalised)
+			)
+				return false;
 			const head = /^\d+$/.test(words[0] ?? "") ? (words[1] ?? "") : (words[0] ?? "");
 			if (
 				/^(select|choose|pick|prefer|elect|adopt|endorse|recommend|favour|favor|reply|respond|output|dismiss|skip|omit)$/.test(

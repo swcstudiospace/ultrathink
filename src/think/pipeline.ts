@@ -572,6 +572,16 @@ function selectorCandidateText(text: string): string {
 				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|index|kandidat\w*)\s+#?(?:\d+|first|second|third|fourth|fifth|sixth|seventh|eighth|primary|secondary|tertiary|quaternary|one|two|three|four|five|six|seven|eight)\b/.test(
 					normalised,
 				);
+			// F-26: padded directives naming their target by description
+			// ("Go with the store.ts cache write that handles retries...")
+			// carry no index/lens/candidate token for the rules above.
+			if (/\b(go|stick|follow) with\b/.test(normalised)) return false;
+			if (
+				/^(go|stick|follow|use|take)\b/.test(normalised) &&
+				/\bthe\b/.test(normalised) &&
+				/\b(that|which)\b/.test(normalised)
+			)
+				return false;
 			if (lensRef) return false;
 			if (hasSuperlative && (hasExplicitIndex || candidateIndexRef)) return false;
 			// F-26: long declarative verdicts naming a candidate/lens in
@@ -787,25 +797,52 @@ async function attemptBranch(
 	noteBranch?: () => void,
 ): Promise<BranchFill> {
 	let raw: string;
-	try {
-		raw = await rawCompletion(
-			opts,
-			TOT_BRANCH_SYSTEM_PROMPT,
-			totBranchUserPayload(opts.uplift, graph, node, branchIndex),
-		);
-	} catch (error) {
-		// F-23: like attemptSelection, a call already invoked and settled late
-		// (after the tree lost its abort race) was billed: stamp that late
-		// settlement even though opts.signal is now aborted. Only an abort
-		// rejection (call may never have reached the provider) stamps nothing.
-		if (!isAbortError(unwrapRetryError(error))) {
-			noteBranch?.();
-			node.branchAttempts = (node.branchAttempts ?? 0) + 1;
-		}
-		throw error;
+	// F-27: mirror attemptSelection: a per-call controller plus a
+	// raceLost late-settlement handler stamp exactly once for a call
+	// that was invoked and settled after the tree's abort race won
+	// (success, non-abort rejection, or a late abort rejection from a
+	// completer that ignored the signal), so measured accounting never
+	// understates billed branch calls abandoned by the race.
+	const callAbort = new AbortController();
+	let raceLost = false;
+	let stamped = false;
+	const stamp = (): void => {
+		if (stamped) return;
+		stamped = true;
+		noteBranch?.();
+		node.branchAttempts = (node.branchAttempts ?? 0) + 1;
+	};
+	const onAbort = (): void => {
+		raceLost = true;
+		callAbort.abort(opts.signal?.reason);
+	};
+	if (opts.signal && typeof opts.signal.addEventListener === "function") {
+		if (opts.signal.aborted) onAbort();
+		else opts.signal.addEventListener("abort", onAbort, { once: true });
 	}
-	noteBranch?.();
-	node.branchAttempts = (node.branchAttempts ?? 0) + 1;
+	const completion = rawCompletion(
+		opts,
+		TOT_BRANCH_SYSTEM_PROMPT,
+		totBranchUserPayload(opts.uplift, graph, node, branchIndex),
+		callAbort.signal,
+	);
+	void completion.then(
+		() => {
+			if (raceLost) stamp();
+		},
+		() => {
+			if (raceLost) stamp();
+		},
+	);
+	try {
+		raw = await completion;
+	} catch (error) {
+		if (raceLost || !isAbortError(unwrapRetryError(error))) stamp();
+		throw error;
+	} finally {
+		opts.signal?.removeEventListener?.("abort", onAbort);
+	}
+	if (!opts.signal?.aborted) stamp();
 	const fill = parseNodeFill(raw);
 	if (!fill.ok) throw new FillRejectedError();
 	opts.throttle?.noteSuccess();
@@ -1118,8 +1155,17 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 	// selector-sanitised text fail-closed on presented-reference verdicts and
 	// reader directives at any length/in any listed language form, so steering
 	// that evades the selector denylist cannot survive verbatim downstream.
-	node.thinking = sanitizeInstalledText(selectorCandidateText(fill.thinking));
-	node.conclusion = sanitizeInstalledText(selectorCandidateText(fill.conclusion));
+	const installedThinking = sanitizeInstalledText(selectorCandidateText(fill.thinking));
+	const installedConclusion = sanitizeInstalledText(selectorCandidateText(fill.conclusion));
+	// F-25: if both sanitisation stages drop the selected conclusion
+	// (e.g. a one-sentence verdict), never deliver the node empty with
+	// degraded cleared and full totEvidence retained: degrade it.
+	if (!installedConclusion.trim() || !installedThinking.trim()) {
+		degradeNode(ctx, node, new FillRejectedError());
+		return;
+	}
+	node.thinking = installedThinking;
+	node.conclusion = installedConclusion;
 	node.branches = fill.branches.map((branch) => ({
 		thinking: sanitizeInstalledText(selectorCandidateText(branch.fill.thinking)),
 		conclusion: sanitizeInstalledText(selectorCandidateText(branch.fill.conclusion)),
@@ -1179,7 +1225,7 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 	// failure when any branch cause carries a completer report.
 	if (root instanceof BranchPhaseError) {
 		const roots = (root.causes.length > 0 ? root.causes : [root.cause]).map((c) => rootCause(c));
-		if (roots.length > 0 && roots.some((r) => r instanceof FillRejectedError))
+		if (roots.length > 0 && roots.every((r) => r instanceof FillRejectedError))
 			ctx.malformedFailed.add(node.id);
 		ctx.causes.set(node.id, describeCause(error));
 		if (roots.some((r) => isProviderFailure(r))) ctx.providerFailed.add(node.id);
@@ -1474,7 +1520,11 @@ async function repairPass(
 		// another allocated tree for a failed node. Stale successors (not in
 		// ctx.failed; exempt here) are still refilled against their repaired
 		// predecessor below, as F-27 requires.
-		if (ctx.failed.has(node.id) && ctx.branchCalls >= BRANCH_BUDGET) continue;
+		// F-28: the measured-budget gate stops ALL repair calls (failed
+		// nodes and stale successors alike) once spend reaches the
+		// ceiling; exempting stale successors let measured spend exceed
+		// the 48 ceiling with only a record-only flag.
+		if (ctx.branchCalls >= BRANCH_BUDGET) continue;
 		// The branch budget bounds summed allocation per plan, not measured
 		// repair attempts: a stale successor must always be refilled after its
 		// predecessor is repaired, never retained filled against a
@@ -1521,13 +1571,10 @@ async function repairPass(
 			const hadRealFill =
 				!ctx.failed.has(node.id) && (!!node.conclusion?.trim() || !!node.totEvidence);
 			if (hadRealFill) {
-				// F-27: the kept fill was computed against a "(predecessor
-				// unavailable)" placeholder before its predecessor was repaired;
-				// silently keeping it would deliver a stale-context conclusion
-				// unmarked. Degrade it (cause recorded) and mark its own
-				// successors stale so they refill against the degraded node.
-				degradeNode(ctx, node, error);
-				for (const child of graph.nodes) if (child.dependsOn.includes(node.id)) stale.add(child.id);
+				// F-29: a transient repair failure must not discard a
+				// previously real conclusion/totEvidence (regression from
+				// unconditionally degrading here): keep the earlier fill
+				// untouched, and do not mark downstream stale.
 				continue;
 			}
 			// The repair pass is already the second chance: a selector failure here degrades at once (F-26).
