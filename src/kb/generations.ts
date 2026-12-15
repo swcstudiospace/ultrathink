@@ -53,7 +53,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import {
 	buildUnifiedIndex,
 	contentHashOf,
@@ -2583,10 +2583,7 @@ export async function applyGeneration(
 			for (const item of prepared) {
 				if (!item.wasRead) continue;
 				const headText = headPin.text(item.entry.path);
-				if (
-					headText === null ||
-					item.contentHash !== contentHashOf(normalizeLineEndings(headText))
-				)
+				if (headText === null || item.contentHash !== contentHashOf(normalizeLineEndings(headText)))
 					throw new GenerationError(
 						`file ${item.entry.path} changed during apply (content read for indexing no longer matches the worktree); refusing to stamp it under headSha ${opts.headSha}`,
 					);
