@@ -431,7 +431,13 @@ class SnapshotAborted extends Error {
 /** F-52/F-45: name-only enumeration for truncated audits; symlinked dirs
  * (incl. outside-root) are descended with an ancestor-real cycle guard,
  * since Dirent.isDirectory() is false for links and would miss them. */
-function enumeratePaths(root: string, maxEntries = SNAPSHOT_MAX_ENTRIES, maxDepth = SNAPSHOT_MAX_DEPTH, signal?: AbortSignal, deadlineMs?: number): string[] {
+function enumeratePaths(
+	root: string,
+	maxEntries = SNAPSHOT_MAX_ENTRIES,
+	maxDepth = SNAPSHOT_MAX_DEPTH,
+	signal?: AbortSignal,
+	deadlineMs?: number,
+): string[] {
 	const out: string[] = [];
 	const deadline = deadlineMs ?? Date.now() + SNAPSHOT_DEADLINE_MS;
 	const walkRel = (rel: string, depth = 0, ancestors: readonly string[] = []): void => {
@@ -450,7 +456,11 @@ function enumeratePaths(root: string, maxEntries = SNAPSHOT_MAX_ENTRIES, maxDept
 			const abs = join(root, p);
 			if (e.isDirectory()) {
 				let real = p;
-				try { real = realpathSync(abs); } catch { /* lexical */ }
+				try {
+					real = realpathSync(abs);
+				} catch {
+					/* lexical */
+				}
 				if (!ancestors.includes(real)) walkRel(p, depth + 1, [...ancestors, real]);
 			} else if (e.isSymbolicLink()) {
 				try {
@@ -458,7 +468,9 @@ function enumeratePaths(root: string, maxEntries = SNAPSHOT_MAX_ENTRIES, maxDept
 						const real = realpathSync(abs);
 						if (!ancestors.includes(real)) walkRel(p, depth + 1, [...ancestors, real]);
 					}
-				} catch { /* broken link */ }
+				} catch {
+					/* broken link */
+				}
 			}
 		}
 	};
@@ -925,7 +937,10 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 	for (const path of [...paths].sort((a, b) => depth(b) - depth(a))) {
 		if (before.fingerprints.has(path)) continue;
 		// F-46: never delete a baseline-seen path we hold no contents for.
-		if (before.seenPaths?.has(path)) { unrestored.push(path); continue; }
+		if (before.seenPaths?.has(path)) {
+			unrestored.push(path);
+			continue;
+		}
 		// F-45: a path NOT seen in the baseline enumeration is a proven
 		// creation (snapshot enumeration uses expanded budgets, below) --
 		// delete it even when the fingerprint walk truncated. Pre-existing
@@ -941,7 +956,8 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 		};
 		try {
 			if (!hasSymlinkAncestor(abs)) removePathNoFollow(abs);
-			else if (resolveContained(abs) || (throughBaselineLink(abs) && baselineLinksUnchanged(abs))) removePathNoFollow(abs);
+			else if (resolveContained(abs) || (throughBaselineLink(abs) && baselineLinksUnchanged(abs)))
+				removePathNoFollow(abs);
 			else unrestored.push(path);
 		} catch {
 			/* verified below */
@@ -1612,7 +1628,13 @@ function isForbiddenFixerFile(path: string): boolean {
 	if (/^containerfile(?:\..*)?$/i.test(base)) return true;
 	if (/^chart(?:\.lock)?\.ya?ml$/i.test(base)) return true;
 	if (segments.some((s) => /^(?:helm|charts?|terraform)$/i.test(s))) return true;
-	if ((segments.includes("ci") || segments.includes(".ci") || segments.some((s, i) => s === "scripts" && segments[i + 1]?.toLowerCase() === "ci")) && /\.(?:sh|bash|zsh|py|ya?ml|mjs|cjs|js|ts)$/i.test(base)) return true;
+	if (
+		(segments.includes("ci") ||
+			segments.includes(".ci") ||
+			segments.some((s, i) => s === "scripts" && segments[i + 1]?.toLowerCase() === "ci")) &&
+		/\.(?:sh|bash|zsh|py|ya?ml|mjs|cjs|js|ts)$/i.test(base)
+	)
+		return true;
 	if (segments.includes("scripts") && /\.(?:sh|bash|zsh)$/i.test(base)) return true;
 	if (segments.includes(".github") || segments.includes(".gitlab")) return true;
 	// F-46 (round 3): a GitHub action definition at ANY depth (incl. a
@@ -1627,7 +1649,8 @@ function isForbiddenFixerFile(path: string): boolean {
 		/\.(?:ya?ml|json|sh|bash|zsh|py|mjs|cjs|js|ts|ps1|rb|pl)$/i.test(base)
 	)
 		return true;
-	if (/^(?:workflow|ci)(?:[._-].*)?\.(?:ya?ml|sh|bash|zsh|py|mjs|cjs|js|ts)$/i.test(base)) return true;
+	if (/^(?:workflow|ci)(?:[._-].*)?\.(?:ya?ml|sh|bash|zsh|py|mjs|cjs|js|ts)$/i.test(base))
+		return true;
 	if (
 		/^\.gitlab-ci\.ya?ml$/i.test(base) ||
 		/(?:^|[._-])dockerfile(?:[._-].*)?$|\.dockerfile$/i.test(base) ||
@@ -1645,8 +1668,12 @@ function isForbiddenFixerFile(path: string): boolean {
 		/\.tf\.json$/i.test(base) ||
 		segments.some((segment) => /^(?:k8s|kubernetes)$/i.test(segment)) ||
 		/(^|[-_.])(k8s|kubernetes)([-_.]|$)/i.test(base) ||
-		/^(?:install|release|publish|upload)(?:[._-].*)?\.(?:sh|bash|zsh|py|pl|rb|ps1|mjs|cjs|js|ts)$/i.test(base) ||
-		/^(?:install|release|publish|upload)\.(?:sh|bash|zsh|py|pl|rb|ps1|mjs|cjs|js|ts)$/i.test(base) ||
+		/^(?:install|release|publish|upload)(?:[._-].*)?\.(?:sh|bash|zsh|py|pl|rb|ps1|mjs|cjs|js|ts)$/i.test(
+			base,
+		) ||
+		/^(?:install|release|publish|upload)\.(?:sh|bash|zsh|py|pl|rb|ps1|mjs|cjs|js|ts)$/i.test(
+			base,
+		) ||
 		// F-48: executable scripts under tooling dirs execute in CI on merge.
 		(segments.some((s) => /^(?:tools?|bin)$/i.test(s)) &&
 			/\.(?:sh|bash|zsh|py|pl|rb|ps1|mjs|cjs|js|ts)$/i.test(base)) ||
@@ -1986,8 +2013,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// F-49: ENV_GAP is never scored -- on every path (initial or recheck),
 		// even in gate mode, it contributes no findings and no gate points.
 		// Prior errors stay recorded in `errors` below, unscored.
-		const findings =
-			outcome === "ENV_GAP" ? [] : toScoredFindings(unresolved, config.mode);
+		const findings = outcome === "ENV_GAP" ? [] : toScoredFindings(unresolved, config.mode);
 		// The COMMENT-stage body is built with outcome ERRORS_FOUND;
 		// every terminal path must report the artefact's actual outcome.
 		const finalComment =
@@ -2043,7 +2069,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			check.command,
 		);
 		errorsById.set(tamper.id, tamper);
-		transition("UNRESOLVED", "quarantined: prior run left UNRESTORED paths in shared cwd; refusing to re-baseline");
+		transition(
+			"UNRESOLVED",
+			"quarantined: prior run left UNRESTORED paths in shared cwd; refusing to re-baseline",
+		);
 		return finish("UNRESOLVED", [tamper]);
 	}
 	// F-46/F-48: typed writable specs -- kind from the baseline snapshot when
@@ -2272,8 +2301,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			);
 			errorsById.set(tamper.id, tamper);
 			if (classified.kind === "errors") for (const e of classified.errors) errorsById.set(e.id, e);
-			transition("UNRESOLVED", `UNRESTORED allowed initial writes left in place: ${unrestoredAllowed.join(", ")}`);
-			return finish("UNRESOLVED", classified.kind === "errors" ? [...classified.errors, tamper] : [tamper]);
+			transition(
+				"UNRESOLVED",
+				`UNRESTORED allowed initial writes left in place: ${unrestoredAllowed.join(", ")}`,
+			);
+			return finish(
+				"UNRESOLVED",
+				classified.kind === "errors" ? [...classified.errors, tamper] : [tamper],
+			);
 		}
 	}
 	if (classified.kind === "clean") {
@@ -2312,7 +2347,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					check.command,
 				);
 				errorsById.set(tamper.id, tamper);
-				transition("UNRESOLVED", `UNRESTORED allowed initial writes left in place: ${unrestoredAllowed.join(", ")}`);
+				transition(
+					"UNRESOLVED",
+					`UNRESTORED allowed initial writes left in place: ${unrestoredAllowed.join(", ")}`,
+				);
 				return finish("UNRESOLVED", [...classified.errors, tamper]);
 			}
 		}
@@ -2506,14 +2544,21 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			isAllowedRunWrite(p, check.requiredArtifacts, preFixerSnapshot),
 		);
 		if (fixerArtifactWrites.length > 0) {
-			const unrestoredFixerArtifacts = restorePaths(input.cwd, preFixerSnapshot, fixerArtifactWrites);
+			const unrestoredFixerArtifacts = restorePaths(
+				input.cwd,
+				preFixerSnapshot,
+				fixerArtifactWrites,
+			);
 			if (unrestoredFixerArtifacts.length > 0) {
 				const tamper = syntheticError(
 					`error: fixer artifact writes could not be restored (${unrestoredFixerArtifacts.join(", ")}); refusing to re-baseline before recheck`,
 					check.command,
 				);
 				errorsById.set(tamper.id, tamper);
-				transition("UNRESOLVED", `UNRESTORED fixer artifact writes left in place: ${unrestoredFixerArtifacts.join(", ")}`);
+				transition(
+					"UNRESOLVED",
+					`UNRESTORED fixer artifact writes left in place: ${unrestoredFixerArtifacts.join(", ")}`,
+				);
 				return finish("UNRESOLVED", [...current.errors, tamper]);
 			}
 		}
@@ -2674,7 +2719,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				!(recheck.kind === "clean" && isKeptArtifactPath(p, check.requiredArtifacts)),
 		);
 		if (allowedRecheckWrites.length > 0) {
-			const unrestoredRecheckWrites = restorePaths(input.cwd, afterFixerSnapshot, allowedRecheckWrites);
+			const unrestoredRecheckWrites = restorePaths(
+				input.cwd,
+				afterFixerSnapshot,
+				allowedRecheckWrites,
+			);
 			if (unrestoredRecheckWrites.length > 0) {
 				const tamper = syntheticError(
 					`error: allowed recheck writes could not be restored (${unrestoredRecheckWrites.join(", ")}); refusing to finish RESOLVED on a polluted tree`,
@@ -2682,8 +2731,16 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				);
 				errorsById.set(tamper.id, tamper);
 				if (recheck.kind === "errors") for (const e of recheck.errors) errorsById.set(e.id, e);
-				transition("UNRESOLVED", `UNRESTORED allowed recheck writes left in place: ${unrestoredRecheckWrites.join(", ")}`);
-				return finish("UNRESOLVED", recheck.kind === "errors" ? [...current.errors, ...recheck.errors, tamper] : [...current.errors, tamper]);
+				transition(
+					"UNRESOLVED",
+					`UNRESTORED allowed recheck writes left in place: ${unrestoredRecheckWrites.join(", ")}`,
+				);
+				return finish(
+					"UNRESOLVED",
+					recheck.kind === "errors"
+						? [...current.errors, ...recheck.errors, tamper]
+						: [...current.errors, tamper],
+				);
 			}
 		}
 		if (recheck.kind === "clean") {

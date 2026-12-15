@@ -364,7 +364,7 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 						const skipped = endFrag(key);
 						if (skipped) next.add(skipped);
 						const [m, r, f] = key.split("|").map(Number);
-						if ((m as number) < s.length && ch === s[(m as number)])
+						if ((m as number) < s.length && ch === s[m as number])
 							next.add(`${(m as number) + 1}|${Math.min(2, (r as number) + 1)}|${f}`);
 					}
 					states = next;
@@ -394,7 +394,7 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 					for (const key of states) {
 						const [m, r, f] = key.split("|").map(Number);
 						if ((r as number) > 0) next.add(`${m}|0|${Math.min(3, (f as number) + 1)}`);
-						if ((m as number) < s.length && ch === s[(m as number)])
+						if ((m as number) < s.length && ch === s[m as number])
 							next.add(`${(m as number) + 1}|${Math.min(2, (r as number) + 1)}|${f}`);
 					}
 					states = next;
@@ -927,7 +927,10 @@ export async function createCiSuitesSession(
 			// for the next round's bounded retry.
 			let waitTimer: ReturnType<typeof setTimeout> | undefined;
 			const settled = await Promise.race([
-				pending.then(() => true, () => true),
+				pending.then(
+					() => true,
+					() => true,
+				),
 				new Promise<boolean>((resolve) => {
 					waitTimer = setTimeout(() => resolve(false), 30_000);
 				}),
@@ -942,8 +945,7 @@ export async function createCiSuitesSession(
 				trexLoopQuarantined = true;
 			} else {
 				trexLoopQuarantined = false;
-				if (abandonedTrexLoopsByCwd.get(cwd) === pending)
-					abandonedTrexLoopsByCwd.delete(cwd);
+				if (abandonedTrexLoopsByCwd.get(cwd) === pending) abandonedTrexLoopsByCwd.delete(cwd);
 			}
 		}
 		const tier = tierForPaths([...input.changedFiles]);
@@ -1301,21 +1303,21 @@ export async function createCiSuitesSession(
 				}
 				if (loopArtefact) {
 					const redactedArtefact = redactArtefact(loopArtefact, secrets);
-				// F-46: an artefact reporting UNRESTORED paths left in the
-				// shared cwd quarantines later rounds from re-invoking the loop.
-				if (loopArtefact.transitions?.some((t) => t.detail?.includes("UNRESTORED"))) {
-					unrestoredTrexCwds.add(cwd);
-					trexLoopQuarantined = true;
-					// F-50: persist quarantine for later processes.
-					try {
-						writeFileSync(
-							join(cwd, ".trex-loop-quarantine.json"),
-							`${JSON.stringify({ reason: "UNRESTORED paths left in shared cwd; refusing to re-baseline" })}\n`,
-						);
-					} catch {
-						/* in-memory quarantine still applies this process */
+					// F-46: an artefact reporting UNRESTORED paths left in the
+					// shared cwd quarantines later rounds from re-invoking the loop.
+					if (loopArtefact.transitions?.some((t) => t.detail?.includes("UNRESTORED"))) {
+						unrestoredTrexCwds.add(cwd);
+						trexLoopQuarantined = true;
+						// F-50: persist quarantine for later processes.
+						try {
+							writeFileSync(
+								join(cwd, ".trex-loop-quarantine.json"),
+								`${JSON.stringify({ reason: "UNRESTORED paths left in shared cwd; refusing to re-baseline" })}\n`,
+							);
+						} catch {
+							/* in-memory quarantine still applies this process */
+						}
 					}
-				}
 					writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact);
 					// F-47/F-48: publish only the redacted artefact's outcome
 					// (host-supplied free-form outcome text is PR/host-controlled).

@@ -532,7 +532,20 @@ describe("trex full loop fixtures", () => {
 	}, 30_000);
 
 	test("F-47: fixer edits to CI/deployment paths are refused, never RESOLVED", async () => {
-		for (const file of ["Jenkinsfile", "infra/main.tf", "k8s/app.yaml", ".circleci/config.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml", "scripts/release.sh", ".github/actions/setup/action.yml", "Containerfile", "charts/app/values.yaml", "scripts/ci-run.sh", "ci/build.sh"]) {
+		for (const file of [
+			"Jenkinsfile",
+			"infra/main.tf",
+			"k8s/app.yaml",
+			".circleci/config.yml",
+			"azure-pipelines.yml",
+			"bitbucket-pipelines.yml",
+			"scripts/release.sh",
+			".github/actions/setup/action.yml",
+			"Containerfile",
+			"charts/app/values.yaml",
+			"scripts/ci-run.sh",
+			"ci/build.sh",
+		]) {
 			const artefact = await runTrexLoop({
 				config,
 				repo: "acme/widgets",
@@ -793,7 +806,12 @@ describe("trex full loop fixtures", () => {
 			}
 			// F-46: legitimate production files with helper/support word
 			// prefixes are NOT harness files and must not be refused.
-			for (const file of ["src/helperimpl.ts", "src/supporting.ts", "src/support.ts", "src/helpers.ts"]) {
+			for (const file of [
+				"src/helperimpl.ts",
+				"src/supporting.ts",
+				"src/support.ts",
+				"src/helpers.ts",
+			]) {
 				const s = scriptedRunner([errorRun(), cleanRun()]);
 				const art = await runTrexLoop({
 					config,

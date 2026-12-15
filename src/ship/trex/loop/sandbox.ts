@@ -673,7 +673,12 @@ export function discoverShadowPaths(cwd: string): string[] {
 	// inside them (secrets/prod.json) are shadowed whole.
 	const bareSensitiveDir = (name: string): boolean =>
 		["secrets", "secret", "credentials", "credential"].includes(name.toLowerCase());
-	const walk = (rel: string, depth = 0, inheritedSensitive = false, ancestorReals: readonly string[] = []): void => {
+	const walk = (
+		rel: string,
+		depth = 0,
+		inheritedSensitive = false,
+		ancestorReals: readonly string[] = [],
+	): void => {
 		// F-32: truncation is a refusal, never a partial shadow list -- a
 		// flooded walk must not leave a host secret readable at /work.
 		if (seen > SHADOW_MAX_ENTRIES)
@@ -712,8 +717,12 @@ export function discoverShadowPaths(cwd: string): string[] {
 				try {
 					targetReal = realpathSync(join(cwd, path));
 					targetIsDir = statSync(join(cwd, path)).isDirectory();
-				} catch { /* broken link */ }
-				const targetSegs = [...targetText.split(/[\\/]/), ...targetReal.split(/[\\/]/)].filter(Boolean);
+				} catch {
+					/* broken link */
+				}
+				const targetSegs = [...targetText.split(/[\\/]/), ...targetReal.split(/[\\/]/)].filter(
+					Boolean,
+				);
 				const targetSensitive =
 					isSensitiveName(targetBase) ||
 					targetSegs.some((s) => bareSensitiveDir(s)) ||
@@ -736,7 +745,18 @@ export function discoverShadowPaths(cwd: string): string[] {
 					continue;
 				}
 				if (targetIsDir && !ancestorReals.includes(targetReal))
-					walk(path, depth + 1, inheritedSensitive || bareSensitiveDir(entry.name) || /(secret|credential|passwd|password|vault|token)/i.test(entry.name) || targetSegs.some((s) => bareSensitiveDir(s) || /(secret|credential|passwd|password|vault|token)/i.test(s)), [...ancestorReals, targetReal]);
+					walk(
+						path,
+						depth + 1,
+						inheritedSensitive ||
+							bareSensitiveDir(entry.name) ||
+							/(secret|credential|passwd|password|vault|token)/i.test(entry.name) ||
+							targetSegs.some(
+								(s) =>
+									bareSensitiveDir(s) || /(secret|credential|passwd|password|vault|token)/i.test(s),
+							),
+						[...ancestorReals, targetReal],
+					);
 				continue;
 			}
 			if (inheritedSensitive || isSensitiveName(entry.name, entry.isDirectory())) {
@@ -747,9 +767,20 @@ export function discoverShadowPaths(cwd: string): string[] {
 			}
 			if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git") {
 				let dirReal = path;
-				try { dirReal = realpathSync(join(cwd, path)); } catch { /* lexical */ }
+				try {
+					dirReal = realpathSync(join(cwd, path));
+				} catch {
+					/* lexical */
+				}
 				if (!ancestorReals.includes(dirReal))
-					walk(path, depth + 1, inheritedSensitive || bareSensitiveDir(entry.name) || /(secret|credential|passwd|password|vault|token)/i.test(entry.name), [...ancestorReals, dirReal]);
+					walk(
+						path,
+						depth + 1,
+						inheritedSensitive ||
+							bareSensitiveDir(entry.name) ||
+							/(secret|credential|passwd|password|vault|token)/i.test(entry.name),
+						[...ancestorReals, dirReal],
+					);
 			}
 		}
 	};
