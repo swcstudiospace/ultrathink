@@ -623,10 +623,31 @@ function fingerprintFile(
 			const bytes = readFileUpTo(abs, SNAPSHOT_MAX_FILE_BYTES, shouldAbort);
 			if (bytes !== null && bytes.byteLength === stat.size) {
 				const fp = `h:${stat.mode}:${stat.ctimeMs}:${createHash("sha256").update(bytes).digest("hex")}`;
+				// F-49: the plain-open O_NOATIME fallback can bump ctime
+				// during this verify read; adopt a ctime-only drift (hash
+				// still matches) in the non-capture branch too, or the
+				// next snapshot self-quarantines an untouched file.
+				let effectiveHit = hit;
+				if (fp === hit.fp) {
+					try {
+						const nowStat = lstatSync(abs);
+						if (
+							nowStat.ino === stat.ino &&
+							nowStat.size === stat.size &&
+							nowStat.mtimeMs === stat.mtimeMs &&
+							nowStat.mode === stat.mode &&
+							nowStat.ctimeMs !== stat.ctimeMs
+						)
+							effectiveHit = { ...hit, ctimeMs: nowStat.ctimeMs };
+					} catch {
+						/* keep pre-read ctime */
+					}
+				}
 				if (fp !== hit.fp) {
 					fingerprintCache.set(abs, { ...hit, fp });
 					return captureContent ? { fp, content: bytes } : { fp };
 				}
+				if (effectiveHit !== hit) fingerprintCache.set(abs, effectiveHit);
 			}
 		}
 		return { fp: hit.fp };
@@ -859,7 +880,27 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 					rest,
 				);
 				const sepAt = suffixMatch ? suffixMatch.index : -1;
-				symlinkSync(sepAt >= 0 ? rest.slice(0, sepAt) : rest, abs);
+				const linkTarget = sepAt >= 0 ? rest.slice(0, sepAt) : rest;
+				// F-50: never (re)plant a baseline symlink resolving outside
+				// the checkout (e.g. -> ~/.ssh): later host tools could
+				// follow it. Leave it absent and report unrestored.
+				let rootRealForLink = root;
+				try {
+					rootRealForLink = realpathSync(root);
+				} catch {
+					/* lexical root */
+				}
+				const resolvedTarget = linkTarget.startsWith("/")
+					? linkTarget
+					: join(dirname(abs), linkTarget);
+				const insideRoot = (r: string): boolean =>
+					resolvedTarget === r || resolvedTarget.startsWith(`${r}/`);
+				if (!insideRoot(rootRealForLink) && !insideRoot(rootTrim)) {
+					unrestored.push(path);
+					fingerprintCache.delete(abs);
+					continue;
+				}
+				symlinkSync(linkTarget, abs);
 				// F-30: restore captured through-link target bytes (only
 				// through the recreated link, whose text matches baseline).
 				const targetBytes = before.contents.get(path);
@@ -1400,6 +1441,11 @@ function classify(
 	const EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 	const missing = check.requiredArtifacts.filter((artifact) => {
 		if (!found.has(artifact)) return true;
+		// F-48: a caller-injected checker is authoritative -- a scripted/
+		// fake runner that never touches the real fs (or a legitimate
+		// symlink/empty artifact) must not be reclassified missing by
+		// lstat checks against a disk state the checker did not report.
+		if (input.artifactChecker) return false;
 		const key = artifact.replace(/\/+$/, "");
 		// F-52: a truncated baseline may not have fingerprinted the artifact
 		// yet seen it during enumeration; seenPaths counts as pre-existing.

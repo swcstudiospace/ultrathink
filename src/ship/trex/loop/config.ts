@@ -134,8 +134,11 @@ export function dangerousInterpreterFlag(
 		const isEvalShort = (arg: string): boolean =>
 			arg === "-e" ||
 			(arg.startsWith("-e") && arg.length > 2) ||
-			/^-[hVAq]+e$/.test(arg) ||
-			/^-[A-Za-z]*e\d/.test(arg);
+			/^-[hVAql]+e$/.test(arg) ||
+			// F-47: only a cluster of known boolean shorts ending in `e`
+			// followed by a digit is inline code (-le2); an arbitrary
+			// single-dash cluster (-level2) is not.
+			/^-[hVAql]+e\d/.test(arg);
 		let seenSubcommand = false;
 		let unknownFlagMayTakeValue = false;
 		for (let i = 0; i < args.length; i += 1) {
@@ -168,7 +171,9 @@ export function dangerousInterpreterFlag(
 				}
 				if (arg === "--eval" || arg.startsWith("--eval=")) return "--eval";
 				if (!arg.startsWith("--") && isEvalShort(arg)) return "-e";
-				unknownFlagMayTakeValue = !arg.includes("=");
+				// F-47: --allow-* flags are boolean (value only via `=`), so
+				// they never consume the script operand as a presumed value.
+				unknownFlagMayTakeValue = !arg.includes("=") && !arg.startsWith("--allow-");
 				continue;
 			}
 			if (unknownFlagMayTakeValue) {

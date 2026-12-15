@@ -281,6 +281,7 @@ export function startWorktreeHeartbeat(
 	// refused beats -- stop only after repeated refusals, which mean
 	// ownership was genuinely lost, not one raced guard read.
 	let refusedBeats = 0;
+	let errorBeats = 0;
 	// F-46: a thrown transient IO error is not a refused beat -- retry
 	// indefinitely on the next ticks; only genuine refusals (ownership
 	// lost) count toward stopping, or a brief IO fault would go stale
@@ -295,14 +296,24 @@ export function startWorktreeHeartbeat(
 	// F-58: the synchronous first beat does NOT count toward refusals --
 	// it can race the acquirer's own first flush, and counting it (plus
 	// two short interval beats) would stop heartbeating a live owner.
-	beatOnce();
+	// F-54: count the first beat instead of discarding it, and bound
+	// consecutive error beats -- a permanently throwing beat (guard/dir
+	// gone) must stop the interval, not leak it for the session.
+	const firstBeat = beatOnce();
+	if (firstBeat === "refused") refusedBeats = 1;
+	else if (firstBeat === "error") errorBeats = 1;
 	const timer = setInterval(() => {
 		const beat = beatOnce();
 		if (beat === "ok") {
 			refusedBeats = 0;
+			errorBeats = 0;
 			return;
 		}
-		if (beat === "error") return;
+		if (beat === "error") {
+			errorBeats += 1;
+			if (errorBeats >= 3) clearInterval(timer);
+			return;
+		}
 		refusedBeats += 1;
 		if (refusedBeats >= 3) clearInterval(timer);
 	}, interval);

@@ -403,12 +403,14 @@ export function buildTrexSandboxArgs(
 		"/proc",
 		"--dev",
 		"/dev",
+		// F-53: both tmpfs mounts are size-bounded; a bare --tmpfs is
+		// unbounded (half of RAM) and PR code could fill RAM via /tmp.
 		"--tmpfs",
-		"/tmp",
+		"/tmp:size=64m",
 		// Size-bounded tmpfs (RAM-backed, never host disk) instead of a
 		// writable host-directory bind that PR code could use to fill disk.
 		"--tmpfs",
-		TREX_SANDBOX_TMP,
+		`${TREX_SANDBOX_TMP}:size=64m`,
 		"--dir",
 		"/tmp/home",
 		"--ro-bind",
@@ -566,6 +568,16 @@ export function isSensitiveName(name: string, isDir = false): boolean {
 			) || lower.startsWith(".env.")
 		);
 	}
+	// F-52: a source module named like a key file (id_rsa.ts) is readable
+	// source, not key material; the hard id_* shapes below apply only to
+	// non-source names (real keys carry no source extension).
+	const earlyDot = name.lastIndexOf(".");
+	if (
+		earlyDot > 0 &&
+		SOURCE_EXTENSIONS.has(name.slice(earlyDot).toLowerCase()) &&
+		/^id_(rsa|ed25519|ecdsa|dsa)/i.test(name)
+	)
+		return false;
 	// Hard credential shapes first (any extension): env files, key material,
 	// exact credential files, SSH private-key files.
 	if (
@@ -758,6 +770,9 @@ export function createSandboxRunner(
 			mtimeMs: number;
 			ctimeMs: number;
 		}[] = [];
+		// F-45: parent dirs created for nested artifacts are tracked too,
+		// so an aborted/refused run leaves no empty dirs in the checkout.
+		const precreatedDirs: { abs: string; ino: number; mtimeMs: number; ctimeMs: number }[] = [];
 		const cleanupPrecreated = (): void => {
 			for (const p of [...precreated].reverse()) {
 				try {
@@ -767,6 +782,23 @@ export function createSandboxRunner(
 						if (st.size === 0) rmSync(p.abs, { force: true });
 					} else if (st.isDirectory() && readdirSync(p.abs).length === 0)
 						rmSync(p.abs, { force: true });
+				} catch {
+					/* already gone */
+				}
+			}
+			for (const p of [...precreatedDirs].reverse()) {
+				try {
+					const st = lstatSync(p.abs);
+					if (
+						st.ino !== p.ino ||
+						st.mtimeMs !== p.mtimeMs ||
+						st.ctimeMs !== p.ctimeMs ||
+						!st.isDirectory() ||
+						st.isSymbolicLink() ||
+						readdirSync(p.abs).length !== 0
+					)
+						continue;
+					rmSync(p.abs, { force: true });
 				} catch {
 					/* already gone */
 				}
@@ -789,8 +821,33 @@ export function createSandboxRunner(
 			}
 			if (symlinked) continue;
 			try {
-				if (segs.length > 1)
+				if (segs.length > 1) {
+					const missingParents: string[] = [];
+					let parentCur = options.cwd;
+					for (const seg of segs.slice(0, -1)) {
+						parentCur = join(parentCur, seg);
+						try {
+							lstatSync(parentCur);
+						} catch {
+							missingParents.push(parentCur);
+						}
+					}
 					mkdirSync(join(options.cwd, ...segs.slice(0, -1)), { recursive: true });
+					for (const parentAbs of missingParents) {
+						try {
+							const st = lstatSync(parentAbs);
+							if (st.isDirectory() && !st.isSymbolicLink())
+								precreatedDirs.push({
+									abs: parentAbs,
+									ino: st.ino,
+									mtimeMs: st.mtimeMs,
+									ctimeMs: st.ctimeMs,
+								});
+						} catch {
+							/* best-effort */
+						}
+					}
+				}
 				const dest = join(options.cwd, ...segs);
 				try {
 					lstatSync(dest);

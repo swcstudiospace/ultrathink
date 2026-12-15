@@ -267,12 +267,11 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		// backslashes, control chars) as it appears in the serialised text,
 		// so a secret containing JSON-significant characters is not missed
 		// by the whole-serialisation pass when it only appears escaped.
-		const escapedSecrets = secrets
-			.map((s) => JSON.stringify(s).slice(1, -1))
-			.filter((s) => s.length > 0);
-		const parsed = JSON.parse(
-			redactSecrets(JSON.stringify(redacted), ...secrets, ...escapedSecrets),
-		) as unknown;
+		// F-46: never redactSecrets() the serialised JSON -- a short or
+		// structural secret corrupts JSON (parse fails, honest artefacts
+		// withheld). Per-string walk above already masked exact secrets;
+		// here we only verify, on the parsed value, that none survive.
+		const parsed = redacted;
 		// F-51: fail closed if any secret survives the joined pass.
 		const joined = JSON.stringify(parsed);
 		// F-46: also fail closed on JSON-escaped forms in the final text --
@@ -293,11 +292,22 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		};
 		collectStrings(parsed);
 		const concatenated = allStrings.join("");
+		// F-46: substring/concatenation leak checks apply only to secrets
+		// long enough to be unmistakable (>=8 trimmed chars) and never to
+		// a secret that is a substring of a redaction marker itself;
+		// short/common substrings would withhold honest artefacts.
+		const leakSecrets = secrets.filter(
+			(s) =>
+				s.trim().length >= 8 &&
+				!"[redacted]".includes(s.trim()) &&
+				!REDACT_FAIL_CLOSED.includes(s.trim()),
+		);
+		const leakEscaped = leakSecrets
+			.map((s) => JSON.stringify(s).slice(1, -1))
+			.filter((s) => s.length > 0);
 		if (
-			secrets.some((s) => s.length > 0 && joined.includes(s)) ||
-			escapedSecrets.some((s) => s.length > 0 && joined.includes(s)) ||
-			secrets.some((s) => s.length > 0 && concatenated.includes(s)) ||
-			escapedSecrets.some((s) => s.length > 0 && concatenated.includes(s))
+			leakSecrets.some((s) => joined.includes(s) || concatenated.includes(s)) ||
+			leakEscaped.some((s) => joined.includes(s) || concatenated.includes(s))
 		)
 			return failClosed();
 		return parsed;
@@ -992,7 +1002,9 @@ export async function createCiSuitesSession(
 								controller.abort();
 								resolve(undefined);
 							},
-							Math.max(1, options.timeoutMs),
+							// F-51: Math.max(1, undefined) is NaN (immediate
+							// timeout); fall back to a finite default.
+							Number.isFinite(options.timeoutMs) ? Math.max(1, options.timeoutMs) : 60_000,
 						);
 					}),
 				]);

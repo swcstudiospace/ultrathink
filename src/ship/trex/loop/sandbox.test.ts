@@ -63,7 +63,7 @@ describe("trex sandbox bubblewrap containment", () => {
 			env: { TMPDIR: "/host-tmp" },
 			tmpDirPath: "/host/scratch-1",
 		});
-		const tmpfsAt = dedicated.indexOf("/tmp/scratch");
+		const tmpfsAt = dedicated.findIndex((a) => a.startsWith("/tmp/scratch"));
 		expect(tmpfsAt).toBeGreaterThan(-1);
 		expect(dedicated[tmpfsAt - 1]).toBe("--tmpfs");
 		expect(dedicated).not.toContain("/host/scratch-1");
