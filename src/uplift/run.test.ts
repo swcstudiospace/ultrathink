@@ -86,7 +86,11 @@ describe("runUplift", () => {
 		const byDefault = await runUplift({ original, complete: async () => stray });
 		expect(byDefault.source).toBe("fallback");
 		expect(byDefault.fallbackReason).toContain("grammar_invalid:");
-		const advisory = await runUplift({ original, grammarGate: "advisory", complete: async () => stray });
+		const advisory = await runUplift({
+			original,
+			grammarGate: "advisory",
+			complete: async () => stray,
+		});
 		expect(advisory.source).toBe("llm");
 		const enforced = await runUplift({
 			original,

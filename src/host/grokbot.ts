@@ -420,7 +420,9 @@ export function validateUplift(raw: string, original: string): Validation {
 		if (checked.reason === "second_root")
 			return {
 				ok: false,
-				errors: ["the uplift reply carries more than one root element (answer with a single document)"],
+				errors: [
+					"the uplift reply carries more than one root element (answer with a single document)",
+				],
 			};
 		if (checked.reason === "oversize")
 			return {
