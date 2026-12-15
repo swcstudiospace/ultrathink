@@ -346,11 +346,14 @@ function isTestHarnessFile(path: string): boolean {
 	if (/\.(test|spec)\.[^/]+$/.test(base) || base.endsWith(".snap")) return true;
 	const words = normalized.split(/[^a-z0-9]+/).filter((word) => word.length > 0);
 	if (words.some((word) => HARNESS_WORDS.has(word))) return true;
-	// F-48: no prefix matching -- `supporting`/`mockery`/`helperimpl`
-	// and legitimate `support.ts`/`helper.ts`/`setup.ts` sources are
-	// not harness files by prefix alone.
+	// Fail-closed stems (see the HARNESS_DIRS header): `supporting`,
+	// `helperimpl` and split `setupFiles` are refused as harness-adjacent;
+	// the diff-audit restore bounds the cost of a false refusal.
 	return words.some(
 		(word) =>
+			word.startsWith("helper") ||
+			word.startsWith("support") ||
+			word === "setup" ||
 			word === "testutils" ||
 			word === "testutil" ||
 			word === "testsetup" ||
