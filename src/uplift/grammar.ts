@@ -263,7 +263,9 @@ function cappedList<T>(max: number): T[] {
 	// Object identity passes through: the no_root rebuild clears the list and
 	// re-pushes already-retained objects, which must survive.
 	const seenKeys = new Set<string>();
-	const registered = new WeakSet<T>();
+	// The list outlives nothing beyond the validation call; a strong identity
+	// set mirrors its lifetime exactly (the objects it holds are the list's).
+	const registered = new Set<T>();
 	list.push = (...items: T[]): number => {
 		const room = max - list.length;
 		if (room <= 0) return list.length;
