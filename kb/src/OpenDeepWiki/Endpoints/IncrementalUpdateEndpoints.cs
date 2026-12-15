@@ -109,6 +109,21 @@ public static class IncrementalUpdateEndpoints
             });
         }
 
+        // F-9: bound ChangedPaths count, path lengths, and Source length.
+        if ((request.ChangedPaths?.Count ?? 0) > IncrementalUpdateService.MaxMergePingChangedPaths
+            || (request.Source?.Length ?? 0) > IncrementalUpdateService.MaxMergePingSourceLength
+            || (request.ChangedPaths?.Any(p =>
+                p.Path is { Length: > IncrementalUpdateService.MaxMergePingPathLength }
+                || p.OldPath is { Length: > IncrementalUpdateService.MaxMergePingPathLength }) ?? false))
+        {
+            return Results.BadRequest(new IncrementalUpdateErrorResponse
+            {
+                Success = false,
+                Error = "changedPaths/source 超出允许上限",
+                ErrorCode = "INVALID_REQUEST"
+            });
+        }
+
         var branch = await context.RepositoryBranches
             .FirstOrDefaultAsync(b => b.Id == branchId && b.RepositoryId == repositoryId && !b.IsDeleted,
                 cancellationToken);

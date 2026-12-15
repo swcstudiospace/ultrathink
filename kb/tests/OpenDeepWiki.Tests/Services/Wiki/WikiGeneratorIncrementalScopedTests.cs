@@ -30,10 +30,12 @@ public class WikiGeneratorIncrementalScopedTests
     }
 
     [Fact]
-    public void ShouldRunStructuralScout_TriggersExactlyAboveThreshold()
+    public void ShouldRunStructuralScout_TriggersOnAnyOrphan()
     {
-        Assert.False(WikiGenerator.ShouldRunStructuralScout(3, false, 3));
+        Assert.True(WikiGenerator.ShouldRunStructuralScout(1, false, 3));
+        Assert.True(WikiGenerator.ShouldRunStructuralScout(3, false, 3));
         Assert.True(WikiGenerator.ShouldRunStructuralScout(4, false, 3));
+        Assert.False(WikiGenerator.ShouldRunStructuralScout(0, false, 3));
         Assert.True(WikiGenerator.ShouldRunStructuralScout(0, true, 3));
     }
 
@@ -171,6 +173,10 @@ public class WikiGeneratorIncrementalScopedTests
 
         var exact = new WikiCatalogLeaf("src/bar.cs", "Bar", 0, null, null);
         Assert.True(WikiGenerator.ScoutLeafCorresponds(exact, ["src/bar.cs"], changed));
+
+        // F-6: a broad ancestor leaf of an injected orphan must not correspond.
+        var broadAncestor = new WikiCatalogLeaf("src", "Src", 0, null, null);
+        Assert.False(WikiGenerator.ScoutLeafCorresponds(broadAncestor, ["src/bar.cs"], changed));
     }
 
     [Fact]

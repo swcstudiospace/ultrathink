@@ -703,9 +703,10 @@ Execute the workflow now. The runtime context already contains the directory tre
         var leavesAfterScout = leavesBefore;
         var droppedPathSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // F-9: begin the page-processing transaction before the scout so scout
-        // EditCatalog changes roll back with a failed page run.
-        var runTransaction = await EfContextTransaction.BeginIfSupportedAsync(_context, cancellationToken);
+        // F-4: no run-long transaction. Each page SaveChanges commits
+        // independently, so no locks are held across LLM calls and one
+        // failed page does not discard earlier pages (retry converges via
+        // the already-written exclusion).
         try
         {
             // DESIGN §1.4: bounded structural scout — the one escape hatch, catalog-scope only.
@@ -891,11 +892,6 @@ Execute the workflow now. The runtime context already contains the directory tre
         }
         catch
         {
-            if (runTransaction is not null)
-            {
-                await runTransaction.RollbackAsync(CancellationToken.None);
-                await runTransaction.DisposeAsync();
-            }
             throw;
         }
 
@@ -926,25 +922,22 @@ Execute the workflow now. The runtime context already contains the directory tre
             pageImpacts = OrderImpactsForRun(pageImpacts.Concat(deferredPages).ToList());
         }
 
-        // F-1/F-3: exclude pages already Written for this merge (exact tip
-        // only — NOT by PreviousCommitSha, which a moved tip shares) so
-        // capped follow-up runs progress past the first cap.
+        // F-2: exclude pages already Written for this withheld-baseline
+        // merge chain: exact tip OR rows whose PreviousCommitSha is the
+        // still-unadvanced baseline, so a newer tip does not discard the
+        // progress of a capped follow-up and re-run the first cap.
         var writtenPaths = await _context.WikiPageGenerationRecords
             .AsNoTracking()
             .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
                 && r.Status == WikiPageGenerationRecordStatus.Written
-                && r.MergeCommitSha == workspace.CommitId)
+                && (r.MergeCommitSha == workspace.CommitId
+                    || (workspace.PreviousCommitId != null && r.PreviousCommitSha == workspace.PreviousCommitId)))
             .Select(r => r.CatalogPath)
             .ToListAsync(cancellationToken);
         pageImpacts = ExcludeAlreadyWritten(pageImpacts, writtenPaths);
 
         if (pageImpacts.Count == 0)
         {
-            if (runTransaction is not null)
-            {
-                await runTransaction.CommitAsync(cancellationToken);
-                await runTransaction.DisposeAsync();
-            }
             stopwatch.Stop();
             _logger.LogInformation(
                 "Scoped incremental update: no affected pages. Repository: {Org}/{Repo}, Language: {Language}, ScoutRan: {ScoutRan}, Duration: {Duration}ms",
@@ -1053,12 +1046,11 @@ Execute the workflow now. The runtime context already contains the directory tre
                 var docFileId = afterDocFileId ?? beforeDocFileId ?? impact.DocFileId;
                 if (!string.IsNullOrEmpty(docFileId))
                 {
-                    // F-5: always repair — even with no attributed reads this
-                    // prunes deleted/renamed-old paths, and seeds provenance
-                    // from the page's attributed paths so a generated page
-                    // never keeps SourceFiles=null (mapper would skip it).
+                    // F-6: provenance is only files actually read (filtered
+                    // to attributed paths). Never seed SourceFiles from
+                    // attributed-but-unread paths: an injected orphan could
+                    // otherwise persist attribution it never earned.
                     var provenanceFiles = FilterReadFilesForProvenance(outcome.ReadFiles, pagePaths)
-                        .Concat(pagePaths.Where(p => p.Status != ChangedPathStatus.Deleted).Select(p => p.Path))
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToList();
                     await RepairSourceFilesAsync(docFileId!, provenanceFiles, cancellationToken, pagePaths);
@@ -1101,17 +1093,10 @@ Execute the workflow now. The runtime context already contains the directory tre
             }
             catch (Exception ex)
             {
-                // Rollback discards every page written so far in this transaction
-                // (and its ledger rows): never report them as written afterwards.
-                var rolledBackPagesWritten = runTransaction is not null ? pagesWritten : 0;
-                if (runTransaction is not null)
-                {
-                    await runTransaction.RollbackAsync(CancellationToken.None);
-                    await runTransaction.DisposeAsync();
-                    runTransaction = null;
-                    EfContextTransaction.ClearPendingChanges(_context);
-                    pagesWritten = 0;
-                }
+                // F-4: earlier pages already committed per-page; discard only
+                // this failed page's unpersisted changes, keep pagesWritten.
+                var rolledBackPagesWritten = 0;
+                EfContextTransaction.ClearPendingChanges(_context);
 
                 recordService.Append(
                     runId,
@@ -1144,12 +1129,6 @@ Execute the workflow now. The runtime context already contains the directory tre
                     workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode, impact.CatalogPath, stopwatch.ElapsedMilliseconds);
                 throw;
             }
-        }
-
-        if (runTransaction is not null)
-        {
-            await runTransaction.CommitAsync(cancellationToken);
-            await runTransaction.DisposeAsync();
         }
 
         stopwatch.Stop();
@@ -1212,8 +1191,10 @@ Execute the workflow now. The runtime context already contains the directory tre
             // file be auto-generated without approval (F-6).
             var c = WikiCatalogLeaf.NormalizePath(candidate);
             if (string.Equals(c, leafPath, StringComparison.OrdinalIgnoreCase)) return true;
-            if (c.StartsWith(leafPath.TrimEnd('/') + "/", StringComparison.OrdinalIgnoreCase)) return true;
-            if (leafPath.StartsWith(c + "/", StringComparison.OrdinalIgnoreCase)) return true;
+            // F-6: a leaf narrower than the candidate is fine; a broad
+            // ancestor leaf of an orphan is not (injected file steering a
+            // broad new page).
+            if (leafPath.StartsWith(c.TrimEnd('/') + "/", StringComparison.OrdinalIgnoreCase)) return true;
             return false;
         }
         return orphanAdditions.Any(Matches) || changedPaths.Any(p => Matches(p.Path) || (!string.IsNullOrEmpty(p.OldPath) && Matches(p.OldPath!)));
@@ -1551,8 +1532,11 @@ For minor deltas prefer EditDoc(oldContent, newContent, path) against this page 
         // Catalog-scope only, least privilege: read-only git tools (no write
         // tools reachable from mirrored-repo content) plus ReadCatalog/
         // EditCatalog — WriteCatalog excluded and no DocTool set at all.
+        // F-6: no ReadFile for the scout — file bodies must not enter the
+        // scout prompt where prose labels are the only guard. Paths/tree
+        // and grep lines suffice for catalog structure decisions.
         var readOnlyGitTools = gitTool.GetTools()
-            .Where(t => t.Name is "ListFiles" or "Grep" or "ReadFile" or "ListDirectory" or "GetDirectoryTree");
+            .Where(t => t.Name is "ListFiles" or "Grep" or "ListDirectory" or "GetDirectoryTree");
         var tools = BuildTools(
             readOnlyGitTools.Concat(catalogTool.GetTools().Where(t => t.Name is "ReadCatalog" or "EditCatalog")),
             toolSnapshot);

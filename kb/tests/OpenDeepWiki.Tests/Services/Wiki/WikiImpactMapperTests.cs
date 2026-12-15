@@ -262,8 +262,9 @@ public class WikiImpactMapperTests
     [Fact]
     public void ShouldRunStructuralScout_TriggersExactlyAboveThreshold()
     {
-        // Default threshold 3: 3 orphans stay below (not > 3), 4 trips it.
-        Assert.False(WikiImpactMapper.ShouldRunStructuralScout(3, false, 3));
+        // F-3: any orphan addition trips the scout (no withheld baseline).
+        Assert.True(WikiImpactMapper.ShouldRunStructuralScout(1, false, 3));
+        Assert.True(WikiImpactMapper.ShouldRunStructuralScout(3, false, 3));
         Assert.True(WikiImpactMapper.ShouldRunStructuralScout(4, false, 3));
         Assert.True(WikiImpactMapper.ShouldRunStructuralScout(0, true, 3));
         Assert.False(WikiImpactMapper.ShouldRunStructuralScout(0, false, 3));

@@ -539,8 +539,6 @@ public static class DbInitializer
                 Version BLOB
             )");
         await ctx.Database.ExecuteSqlRawAsync(
-            "DROP INDEX IF EXISTS IX_WikiRegenerationStates_BranchLanguageId");
-        await ctx.Database.ExecuteSqlRawAsync(
             "CREATE UNIQUE INDEX IF NOT EXISTS IX_WikiRegenerationStates_BranchLanguageId ON WikiRegenerationStates (BranchLanguageId) WHERE IsDeleted = 0");
         // Add Description column if not exists
         var connection = ctx.Database.GetDbConnection();
@@ -592,8 +590,6 @@ public static class DbInitializer
         await AddSqliteColumnIfMissingAsync(connection, ctx, "IncrementalUpdateTasks", "ChangedPathsJson", "TEXT");
         // Unique merge-ping index must be created only after MergeCommitSha exists
         // on upgraded databases (mirrors the Postgres block ordering).
-        await ctx.Database.ExecuteSqlRawAsync(
-            "DROP INDEX IF EXISTS IX_IncrementalUpdateTasks_RepositoryId_BranchId_MergeCommitSha");
         await ctx.Database.ExecuteSqlRawAsync(
             "CREATE UNIQUE INDEX IF NOT EXISTS IX_IncrementalUpdateTasks_RepositoryId_BranchId_MergeCommitSha ON IncrementalUpdateTasks (RepositoryId, BranchId, MergeCommitSha) WHERE MergeCommitSha IS NOT NULL AND IsDeleted = 0");
         await ctx.Database.ExecuteSqlRawAsync(
@@ -917,11 +913,7 @@ public static class DbInitializer
                 ""Version"" BYTEA
             )");
         await ctx.Database.ExecuteSqlRawAsync(@"
-            DROP INDEX IF EXISTS ""IX_WikiRegenerationStates_BranchLanguageId""");
-        await ctx.Database.ExecuteSqlRawAsync(@"
             CREATE UNIQUE INDEX IF NOT EXISTS ""IX_WikiRegenerationStates_BranchLanguageId"" ON ""WikiRegenerationStates"" (""BranchLanguageId"") WHERE ""IsDeleted"" = FALSE");
-        await ctx.Database.ExecuteSqlRawAsync(@"
-            DROP INDEX IF EXISTS ""IX_IncrementalUpdateTasks_RepositoryId_BranchId_MergeCommitSha""");
         await ctx.Database.ExecuteSqlRawAsync(@"
             CREATE UNIQUE INDEX IF NOT EXISTS ""IX_IncrementalUpdateTasks_RepositoryId_BranchId_MergeCommitSha"" ON ""IncrementalUpdateTasks"" (""RepositoryId"", ""BranchId"", ""MergeCommitSha"") WHERE ""MergeCommitSha"" IS NOT NULL AND ""IsDeleted"" = FALSE");
         await ctx.Database.ExecuteSqlRawAsync(@"

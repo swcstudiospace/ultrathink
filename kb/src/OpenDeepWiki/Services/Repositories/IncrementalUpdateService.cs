@@ -15,6 +15,10 @@ namespace OpenDeepWiki.Services.Repositories;
 /// </summary>
 public class IncrementalUpdateService : IIncrementalUpdateService
 {
+    internal const int MaxMergePingChangedPaths = 1000;
+    internal const int MaxMergePingPathLength = 1024;
+    internal const int MaxMergePingSourceLength = 200;
+
     private readonly IRepositoryAnalyzer _repositoryAnalyzer;
     private readonly IWikiGenerator _wikiGenerator;
     private readonly IRepositorySkillMarkdownBuilder _skillMarkdownBuilder;
@@ -239,7 +243,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             var currentCommitId = workspace.CommitId;
 
             var pingPathsEarly = WikiImpactMapper.DeserializeChangedPaths(task?.ChangedPathsJson);
-            var pendingSkippedPaths = await LoadPendingSkippedChangedPathsAsync(branchLanguageIds, currentCommitId, cancellationToken);
+            var pendingSkippedPaths = await LoadPendingSkippedChangedPathsAsync(branchLanguageIds, currentCommitId, previousCommitId, cancellationToken);
 
             if (previousCommitId == currentCommitId && pendingSkippedPaths.Count == 0
                 && (pingPathsEarly.Count == 0
@@ -357,12 +361,12 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             }
 
             var totalImpacts = impactsByLanguage.Values.Sum(list => list.Count);
+            // F-3: any orphan addition runs the scout in this run; never
+            // withhold the baseline pending accumulation (a single orphan
+            // would otherwise strand LastCommitId forever).
             var scoutMayRun = WikiImpactMapper.HasTopLevelDirectoryRename(changedPaths)
-                || orphansByLanguage.Values.Any(o => o.Count > _options.MaxOrphanAddsBeforeScout);
-            // F-8: sub-threshold orphans are unhandled; withholding the
-            // baseline lets later merges accumulate them past the threshold.
-            var hasUnhandledOrphans = !WikiImpactMapper.HasTopLevelDirectoryRename(changedPaths)
-                && orphansByLanguage.Values.Any(o => o.Count > 0 && o.Count <= _options.MaxOrphanAddsBeforeScout);
+                || orphansByLanguage.Values.Any(o => o.Count > 0);
+            var hasUnhandledOrphans = false;
 
             // §3.1.4 hash-ledger detector: a page the last run wrote whose stored
             // content has since moved without belonging to this run's impact set is an
@@ -417,7 +421,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
 
                 orphansByLanguage.TryGetValue(branchLanguage.Id, out var orphans);
                 var languageScoutMayRun = WikiImpactMapper.HasTopLevelDirectoryRename(changedPaths)
-                    || (orphans?.Count ?? 0) > _options.MaxOrphanAddsBeforeScout;
+                    || (orphans?.Count ?? 0) > 0;
 
                 // Re-check recorded drift per language before deciding to skip:
                 // a zero-impact language must still escalate rather than silently
@@ -487,11 +491,9 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             }
             else if (hasUnhandledOrphans)
             {
-                // F-8: do not advance (and do not enqueue an immediate
-                // follow-up): the next merge diffs from this baseline, so
-                // sub-threshold orphans accumulate until the scout runs.
+                // Unreachable: orphan additions always run the scout above.
                 _logger.LogWarning(
-                    "Withholding baseline advance for sub-threshold orphan additions pending accumulation. RepositoryId: {RepositoryId}, CurrentCommit: {CurrentCommit}",
+                    "Withholding baseline advance for unhandled orphan additions. RepositoryId: {RepositoryId}, CurrentCommit: {CurrentCommit}",
                     repositoryId, currentCommitId);
             }
             else
@@ -637,6 +639,29 @@ public class IncrementalUpdateService : IIncrementalUpdateService
         if (string.IsNullOrWhiteSpace(mergeSha))
         {
             throw new ArgumentException("mergeSha is required", nameof(mergeSha));
+        }
+
+        if (mergeSha.Trim().Length > 40)
+        {
+            throw new ArgumentException("mergeSha length cannot exceed 40", nameof(mergeSha));
+        }
+
+        // F-9: bound the persisted ping payload before serialization.
+        if (changedPaths is { Count: > MaxMergePingChangedPaths })
+        {
+            throw new ArgumentException($"changedPaths count cannot exceed {MaxMergePingChangedPaths}", nameof(changedPaths));
+        }
+
+        if (changedPaths is not null && changedPaths.Any(p =>
+                p.Path is { Length: > MaxMergePingPathLength }
+                || p.OldPath is { Length: > MaxMergePingPathLength }))
+        {
+            throw new ArgumentException($"changed path length cannot exceed {MaxMergePingPathLength}", nameof(changedPaths));
+        }
+
+        if (source is { Length: > MaxMergePingSourceLength })
+        {
+            throw new ArgumentException($"source length cannot exceed {MaxMergePingSourceLength}", nameof(source));
         }
 
         _logger.LogInformation(
@@ -916,16 +941,14 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             {
                 var state = await _recordService.GetOrCreateStateAsync(branchLanguageId, CancellationToken.None);
                 state.ConsecutiveFailures++;
-                if (state.ConsecutiveFailures >= _options.DriftEscalationFailureThreshold && !state.DriftFlag)
-                {
-                    state.DriftFlag = true;
-                    state.DriftReason = $"consecutive-failures:{state.ConsecutiveFailures}";
-                    state.DriftRecordedAt = DateTime.UtcNow;
-                    state.DriftRecordedBy = "internal:detector";
-                    _logger.LogWarning(
-                        "Consecutive incremental failures recorded drift. BranchLanguageId: {BranchLanguageId}, Count: {Count}, LastError: {Error}",
-                        branchLanguageId, state.ConsecutiveFailures, error);
-                }
+                // F-5: generation failures never set DriftFlag. Two failures
+                // against a withheld baseline must retry the scoped engine,
+                // not escalate to a branch-wide unscoped full regeneration
+                // at manual priority (which repeatable failing merges would
+                // retrigger indefinitely).
+                _logger.LogWarning(
+                    "Incremental run failed. BranchLanguageId: {BranchLanguageId}, ConsecutiveFailures: {Count}, LastError: {Error}",
+                    branchLanguageId, state.ConsecutiveFailures, error);
 
                 state.UpdateTimestamp();
                 try
@@ -975,36 +998,56 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             // last run — a mutation of a page written in an earlier run (or
             // never in the last run) must still be detected. PruneLedgerAsync
             // preserves these latest-per-page rows.
-            var writtenRows = (await _context.WikiPageGenerationRecords
+            // F-7: set-based latest-per-page (DB-side GROUP BY/MAX, then one
+            // joined fetch of those rows and one bulk content fetch) instead
+            // of loading every retained row and querying per page.
+            var latestPerPage = await _context.WikiPageGenerationRecords
                 .AsNoTracking()
                 .Where(r => !r.IsDeleted
                             && r.BranchLanguageId == branchLanguage.Id
                             && r.Status == WikiPageGenerationRecordStatus.Written
                             && r.AfterContentSha256 != null)
-                .Select(r => new { r.CatalogPath, r.AfterContentSha256, r.CreatedAt })
-                .ToListAsync(cancellationToken))
-                .GroupBy(r => r.CatalogPath, StringComparer.OrdinalIgnoreCase)
-                .Select(g => g.OrderByDescending(r => r.CreatedAt).First())
-                .ToList();
+                .GroupBy(r => r.CatalogPath)
+                .Select(g => new { CatalogPath = g.Key, Latest = g.Max(r => r.CreatedAt) })
+                .ToListAsync(cancellationToken);
 
-            if (writtenRows.Count == 0)
+            var candidates = latestPerPage
+                .Where(l => !impactedPaths.Contains(l.CatalogPath))
+                .ToList();
+            if (candidates.Count == 0)
             {
                 continue;
             }
 
+            var candidatePaths = candidates.Select(c => c.CatalogPath).ToList();
+            var writtenRows = await _context.WikiPageGenerationRecords
+                .AsNoTracking()
+                .Where(r => !r.IsDeleted
+                            && r.BranchLanguageId == branchLanguage.Id
+                            && r.Status == WikiPageGenerationRecordStatus.Written
+                            && r.AfterContentSha256 != null
+                            && candidatePaths.Contains(r.CatalogPath))
+                .Join(candidates,
+                    r => new { r.CatalogPath, r.CreatedAt },
+                    l => new { l.CatalogPath, CreatedAt = l.Latest },
+                    (r, _) => new { r.CatalogPath, r.AfterContentSha256 })
+                .ToListAsync(cancellationToken);
+
+            var contents = await _context.DocCatalogs
+                .AsNoTracking()
+                .Where(c => c.BranchLanguageId == branchLanguage.Id && candidatePaths.Contains(c.Path) && !c.IsDeleted)
+                .Join(_context.DocFiles.Where(d => !d.IsDeleted),
+                    catalog => catalog.DocFileId,
+                    doc => doc.Id,
+                    (catalog, doc) => new { catalog.Path, doc.Content })
+                .ToListAsync(cancellationToken);
+            var contentByPath = contents.ToDictionary(c => c.Path, c => c.Content, StringComparer.OrdinalIgnoreCase);
+
             foreach (var row in writtenRows)
             {
-                var currentSha = await _context.DocCatalogs
-                    .AsNoTracking()
-                    .Where(c => c.BranchLanguageId == branchLanguage.Id && c.Path == row.CatalogPath && !c.IsDeleted)
-                    .Join(_context.DocFiles.Where(d => !d.IsDeleted),
-                        catalog => catalog.DocFileId,
-                        doc => doc.Id,
-                        (catalog, doc) => doc.Content)
-                    .FirstOrDefaultAsync(cancellationToken);
+                var currentSha = contentByPath.GetValueOrDefault(row.CatalogPath);
 
                 if (currentSha is not null
-                    && !impactedPaths.Contains(row.CatalogPath)
                     && !string.Equals(row.AfterContentSha256, WikiContentHash.Sha256Hex(currentSha), StringComparison.Ordinal))
                 {
                     // F-12: hash-ledger inconsistency is a recorded-drift
@@ -1055,6 +1098,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     private async Task<List<ChangedPath>> LoadPendingSkippedChangedPathsAsync(
         IReadOnlyList<string> branchLanguageIds,
         string? currentCommitId,
+        string? previousCommitId,
         CancellationToken cancellationToken)
     {
         var result = new List<ChangedPath>();
@@ -1063,14 +1107,16 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             return result;
         }
 
-        // Skipped rows are written with MergeCommitSha = target commit (the
-        // baseline is deliberately not advanced on a capped run), so key on
-        // the current tip, never the previous baseline (F-4).
+        // F-2: key on the withheld baseline, not only the exact tip. Rows
+        // from a capped run carry PreviousCommitSha == the (unadvanced)
+        // baseline, so they stay pending when a newer merge moves the tip;
+        // MergeCommitSha == current covers the exact-tip case.
         var skippedRows = await _context.WikiPageGenerationRecords
             .AsNoTracking()
             .Where(r => !r.IsDeleted
                         && r.Status == WikiPageGenerationRecordStatus.Skipped
-                        && r.MergeCommitSha == currentCommitId
+                        && (r.MergeCommitSha == currentCommitId
+                            || (previousCommitId != null && r.PreviousCommitSha == previousCommitId))
                         && branchLanguageIds.Contains(r.BranchLanguageId)
                         && r.ChangedPathsJson != null)
             .Select(r => new { r.CatalogPath, r.ChangedPathsJson! })
@@ -1087,7 +1133,8 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 .AsNoTracking()
                 .Where(r => !r.IsDeleted
                             && r.Status == WikiPageGenerationRecordStatus.Written
-                            && r.MergeCommitSha == currentCommitId
+                            && (r.MergeCommitSha == currentCommitId
+                                || (previousCommitId != null && r.PreviousCommitSha == previousCommitId))
                             && branchLanguageIds.Contains(r.BranchLanguageId))
                 .Select(r => r.CatalogPath)
                 .ToListAsync(cancellationToken),

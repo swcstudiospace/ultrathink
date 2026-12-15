@@ -247,7 +247,7 @@ public class IncrementalUpdateServiceImpactTests
     }
 
     [Fact]
-    public async Task TwoConsecutiveFailures_RecordDriftOnState()
+    public async Task TwoConsecutiveFailures_DoNotRecordDriftOnState()
     {
         using var context = CreateContext();
         var repository = SeedRepository(context);
@@ -278,9 +278,9 @@ public class IncrementalUpdateServiceImpactTests
 
         var state = await context.WikiRegenerationStates.SingleAsync(s => s.BranchLanguageId == language.Id);
         Assert.Equal(2, state.ConsecutiveFailures);
-        Assert.True(state.DriftFlag);
-        Assert.Equal("consecutive-failures:2", state.DriftReason);
-        Assert.Equal("internal:detector", state.DriftRecordedBy);
+        // F-5: generation failures never escalate to drift/full regeneration.
+        Assert.False(state.DriftFlag);
+        Assert.Null(state.DriftReason);
     }
 
     [Fact]
@@ -302,7 +302,8 @@ public class IncrementalUpdateServiceImpactTests
                 It.IsAny<IReadOnlyList<PageImpact>>(),
                 It.IsAny<string>(),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new IncrementalPageUpdateResult { PagesConsidered = 20, PagesWritten = 12, PagesSkipped = 8, NeedsFollowUp = true });
+            // F-1: only a capped run that wrote nothing is a stall.
+            .ReturnsAsync(new IncrementalPageUpdateResult { PagesConsidered = 20, PagesWritten = 0, PagesSkipped = 20, NeedsFollowUp = true });
 
         var service = CreateService(context, analyzer, wikiGenerator);
         var taskId1 = Guid.NewGuid().ToString();
