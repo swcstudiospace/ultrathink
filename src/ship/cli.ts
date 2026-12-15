@@ -1956,6 +1956,7 @@ function isValidRepo(value: string): boolean {
 	const parts = value.split("/");
 	if (parts.length !== 2) return false;
 	const [owner, name] = parts;
+	if (owner === undefined || name === undefined) return false;
 	if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(owner) || owner.length > 39) return false;
 	if (!/^[A-Za-z0-9._-]+$/.test(name) || name === "." || name === ".." || name.includes("..")) return false;
 	return true;
