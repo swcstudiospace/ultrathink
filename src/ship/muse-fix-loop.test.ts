@@ -10,6 +10,7 @@ import { fileStore } from "../workflow/phase-loop-store.ts";
 import { runShip, type ShipDeps } from "./cli.ts";
 import type { Github } from "./github.ts";
 import {
+	changedPathsFromStatus,
 	fixMuseFindings,
 	MUSE_FIX_BOT_AUTHOR,
 	museFixPrompt,
@@ -307,6 +308,8 @@ describe("fixMuseFindings", () => {
 		ompExit?: number;
 		qwenExit?: number;
 		commitExit?: number;
+		/** Exit code for `bunx biome check ...`; only the verify leg can refuse a commit. */
+		biomeExit?: number;
 	}) {
 		const calls: string[][] = [];
 		let prompt = "";
@@ -331,6 +334,12 @@ describe("fixMuseFindings", () => {
 				return { exitCode: 0, stdout: opts.statusOut, stderr: "" };
 			}
 			if (argv[0] === "git" && argv[1] === "add") return { exitCode: 0, stdout: "", stderr: "" };
+			if (argv[0] === "bunx") {
+				if (opts.biomeExit !== undefined && opts.biomeExit !== 0) {
+					return { exitCode: opts.biomeExit, stdout: "lint problems", stderr: "" };
+				}
+				return { exitCode: 0, stdout: "", stderr: "" };
+			}
 			if (argv[0] === "git" && argv.includes("commit")) {
 				if (opts.commitExit !== undefined && opts.commitExit !== 0) {
 					return { exitCode: opts.commitExit, stdout: "", stderr: "hook declined" };
@@ -443,6 +452,67 @@ describe("fixMuseFindings", () => {
 		const result = await fixMuseFindings({ ...input, run });
 		expect(result).toEqual({ ok: false, error: "git commit failed: hook declined" });
 	});
+
+	test("formats the changed files before committing the fix", async () => {
+		const { run, calls } = fixRun({ statusOut: " M src/x.ts\n?? src/y.ts\n" });
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result).toEqual({ ok: true, headSha: "def456", committed: true, fixer: "muse" });
+		const autofix = calls.find(
+			(argv) => argv[0] === "bunx" && argv.includes("--write") && argv.includes("commit") === false,
+		);
+		expect(autofix).toEqual([
+			"bunx",
+			"biome",
+			"check",
+			"--write",
+			"--no-errors-on-unmatched",
+			"src/x.ts",
+			"src/y.ts",
+		]);
+		const verify = calls.filter((argv) => argv[0] === "bunx").at(-1);
+		expect(verify).toEqual([
+			"bunx",
+			"biome",
+			"check",
+			"--error-on-warnings",
+			"--no-errors-on-unmatched",
+			"src/x.ts",
+			"src/y.ts",
+		]);
+		// The verify leg runs after `git add -A` re-stages the autofixed files,
+		// and the commit leg runs after both.
+		const joined = calls.map((argv) => argv.join(" "));
+		const autofixAt = joined.indexOf(autofix?.join(" ") ?? "");
+		const restageAt = joined.lastIndexOf("git add -A");
+		const verifyAt = joined.findIndex((l) => l.includes("--error-on-warnings"));
+		const commitAt = joined.findIndex((l) => l.includes(" commit "));
+		expect(autofixAt).toBeGreaterThan(-1);
+		expect(restageAt).toBeGreaterThan(autofixAt);
+		expect(verifyAt).toBeGreaterThan(restageAt);
+		expect(commitAt).toBeGreaterThan(verifyAt);
+	});
+
+	test("refuses the commit when biome violations survive autofix", async () => {
+		const { run, calls } = fixRun({ statusOut: " M src/x.ts\n", biomeExit: 1 });
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.error).toContain("biome check still failing after autofix on src/x.ts");
+			expect(result.error).toContain("fix commit refused");
+		}
+		expect(calls.some((argv) => argv[0] === "git" && argv.includes("commit"))).toBe(false);
+	});
+});
+
+describe("changedPathsFromStatus", () => {
+	test("maps porcelain lines to workspace paths", () => {
+		expect(
+			changedPathsFromStatus(" M src/x.ts\n?? src/y.ts\n D old.ts\nR  a.ts -> b.ts\n"),
+		).toEqual(["src/x.ts", "src/y.ts", "old.ts", "b.ts"]);
+	});
+	test("drops blank output", () => {
+		expect(changedPathsFromStatus("  \n\n")).toEqual([]);
+	});
 });
 
 describe("reviewer gating", () => {
@@ -527,6 +597,7 @@ describe("ship review with reviewer muse", () => {
 			if (argv[0] === "git" && (argv[1] === "fetch" || argv[1] === "add")) {
 				return { exitCode: 0, stdout: "", stderr: "" };
 			}
+			if (argv[0] === "bunx") return { exitCode: 0, stdout: "", stderr: "" };
 			if (argv[0] === "git" && argv[1] === "diff") {
 				return { exitCode: 0, stdout: DIFF, stderr: "" };
 			}

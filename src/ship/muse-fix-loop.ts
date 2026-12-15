@@ -66,6 +66,23 @@ function shortError(text: string): string {
 }
 
 /**
+ * Workspace paths from `git status --porcelain` output: one per line, status
+ * columns stripped, renames reduced to their new side. Deletions are kept —
+ * Biome skips missing files under `--no-errors-on-unmatched`.
+ */
+export function changedPathsFromStatus(porcelain: string): string[] {
+	const paths = new Set<string>();
+	for (const line of porcelain.split("\n")) {
+		if (!line.trim()) continue;
+		const raw = line.slice(3);
+		const arrow = raw.indexOf(" -> ");
+		const path = (arrow === -1 ? raw : raw.slice(arrow + 4)).trim();
+		if (path) paths.add(path);
+	}
+	return [...paths];
+}
+
+/**
  * The fixer instruction for one round: the findings it must apply. The caller commits;
  * the child must not (no shell), must not push, and must keep the diff minimal.
  */
@@ -206,6 +223,43 @@ export async function fixMuseFindings(input: {
 	const author: MuseFixAuthor = input.author ?? MUSE_FIX_BOT_AUTHOR;
 	const add = run(["git", "add", "-A"], { cwd: input.cwd, timeoutMs });
 	if (add.exitCode !== 0) return failed(`git add failed: ${add.stderr}`);
+	// Gate parity (fix-loop churn): a fix commit that turns "Check and test (Bun
+	// latest)" red costs another full review round. Run the repo's own Biome
+	// autofix over exactly the files this round changed, re-stage, then verify.
+	// Violations that survive autofix abort the commit leg: the loop stops with
+	// the reason, which the verdict artefact records, and no red code is pushed.
+	// Scoring, the gate, and the merge decision are untouched.
+	const changed = changedPathsFromStatus(status.stdout);
+	if (changed.length > 0) {
+		const autofix = run(
+			["bunx", "biome", "check", "--write", "--no-errors-on-unmatched", ...changed],
+			{ cwd: input.cwd, timeoutMs },
+		);
+		// Exit 127 (spawn failure, e.g. bunx missing) or 124 (deadline): the tool
+		// could not run at all; still refuse to commit rather than push unchecked.
+		if (autofix.exitCode === 127 || autofix.exitCode === 124) {
+			return failed(`biome autofix could not run (exit ${autofix.exitCode}): ${autofix.stderr}`);
+		}
+		const restage = run(["git", "add", "-A"], { cwd: input.cwd, timeoutMs });
+		if (restage.exitCode !== 0) return failed(`git add after autofix failed: ${restage.stderr}`);
+		// Matches the CI lint gate (`biome check --error-on-warnings`).
+		const verify = run(
+			[
+				"bunx",
+				"biome",
+				"check",
+				"--error-on-warnings",
+				"--no-errors-on-unmatched",
+				...changed,
+			],
+			{ cwd: input.cwd, timeoutMs },
+		);
+		if (verify.exitCode !== 0) {
+			return failed(
+				`biome check still failing after autofix on ${changed.join(", ")}; fix commit refused: ${verify.stdout || verify.stderr}`,
+			);
+		}
+	}
 	const commit = run(
 		[
 			"git",
