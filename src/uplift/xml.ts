@@ -103,7 +103,7 @@ function findLastClose(text: string, name: string, min: number): number {
  * Valid XML 1.0 character range, mirroring grammar.ts `isValidXmlCode`:
  * rejects NUL, C0 controls (except tab/LF/CR), surrogates and FFFE/FFFF.
  */
-function isValidXmlCode(code: number): boolean {
+export function isValidXmlCode(code: number): boolean {
 	return (
 		code === 0x9 ||
 		code === 0xa ||
@@ -122,9 +122,8 @@ function isValidXmlCode(code: number): boolean {
  * invalid references (`&#0;`, controls, surrogates) stay unexpanded text.
  * Duplicated here because grammar.ts imports this module (no cycle).
  */
-function decodeAttrValue(raw: string): string {
-	const normalized = raw.replace(/\r\n|\r/g, "\n").replace(/[\t\n]/g, " ");
-	return normalized.replace(
+export function decodeEntities(raw: string): string {
+	return raw.replace(
 		/&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g,
 		(entity, body: string) => {
 			if (body === "amp") return "&";
@@ -137,6 +136,15 @@ function decodeAttrValue(raw: string): string {
 			return Number.isFinite(code) && isValidXmlCode(code) ? String.fromCodePoint(code) : entity;
 		},
 	);
+}
+
+/** Shared with grammar.ts (F-5): attribute-value normalisation, then entity decode. */
+export function normalizeAttrValue(raw: string): string {
+	return decodeEntities(raw.replace(/\r\n|\r/g, "\n").replace(/[\t\n]/g, " "));
+}
+
+function decodeAttrValue(raw: string): string {
+	return normalizeAttrValue(raw);
 }
 
 const ATTR_NAME_AT_RE = /[A-Za-z_][\w:.-]*/y;
@@ -212,6 +220,27 @@ function parseNamespaceBindings(inner: string): Map<string, string> {
  * openCounts makes unmatched closes O(1); matched-close scans pop what they
  * scan, so the pass is linear (F-6), like grammar.ts parseSpec.
  */
+export interface CheckUpliftXmlOptions {
+	/**
+	 * "strict" (default): direct root child only, root-namespace only,
+	 * case-sensitive, inert-region aware. "legacy": pre-tightening presence
+	 * (case-insensitive whole-tag search at any depth/namespace, including
+	 * inert regions) for callers migrating off the old contract (F-7).
+	 */
+	presence?: "strict" | "legacy";
+}
+
+/** Legacy presence scan (F-7 compat): lowercased whole-tag search, any depth/namespace. */
+function legacyHasElement(inner: string, wantedNames: ReadonlySet<string>): Set<string> {
+	const found = new Set<string>();
+	const lower = inner.toLowerCase();
+	for (const name of wantedNames) {
+		const re = new RegExp(`<(?:[a-z_][\\w.-]*:)?${name.toLowerCase()}(?=[\\s>/])`);
+		if (re.test(lower)) found.add(name);
+	}
+	return found;
+}
+
 function hasElement(
 	inner: string,
 	wantedNames: ReadonlySet<string>,
@@ -355,6 +384,10 @@ function hasElement(
 							openStack.pop();
 							if (n === qnameUpper) break;
 						}
+						// F-9: poisoning is scoped to the affected subtree: once
+						// the mismatched pop empties the stack, later well-formed
+						// root siblings may credit again.
+						if (openStack.length === 0) broken = false;
 					}
 				}
 			} else {
@@ -664,9 +697,11 @@ function removeOriginal(xml: string): string {
  * `checkUpliftXml` caps before calling this, so the live path never throws from here.
  */
 export function ensureOriginal(xml: string, original: string, correlationId?: string): string {
-	// F-7/F-4: oversize input is refused before removeOriginal can scan it.
-	if (xml.length > MAX_UPLIFT_INPUT_LENGTH)
-		throw new RangeError(`ensureOriginal: input exceeds ${MAX_UPLIFT_INPUT_LENGTH} chars`);
+	// F-7/F-4/F-10: oversize input is refused before removeOriginal can scan
+	// it, returning "" (the pre-cap graceful result) instead of throwing, so
+	// direct callers without a size guard fail closed rather than crash.
+	// checkUpliftXml caps before calling this, so the live path is unaffected.
+	if (xml.length > MAX_UPLIFT_INPUT_LENGTH) return "";
 	// removeOriginal always runs first (F-4), so even a malformed root tag
 	// cannot bypass stripping of model-written ORIGINAL elements.
 	const trimmed = removeOriginal(xml.trim());
@@ -718,7 +753,12 @@ export type UpliftCheck =
  * Accepts only a complete uplift: a closed root named in ROOT_TAGS carrying every required child. Everything before the
  * opener (prose, fences, declarations, thinking) and after the closer is dropped. A refusal says why.
  */
-export function checkUpliftXml(raw: string, original: string, correlationId?: string): UpliftCheck {
+export function checkUpliftXml(
+	raw: string,
+	original: string,
+	correlationId?: string,
+	opts?: CheckUpliftXmlOptions,
+): UpliftCheck {
 	// F-7: refuse oversize input before any scan (hasElement/removeOriginal);
 	// sanitizeUpliftXml delegates here, so the live path is capped throughout.
 	if (raw.length > MAX_UPLIFT_INPUT_LENGTH) return { ok: false, reason: "oversize" };
@@ -745,6 +785,8 @@ export function checkUpliftXml(raw: string, original: string, correlationId?: st
 		uri: rootBindings.get("") ?? "",
 		prefixes: rootPrefixes,
 	});
+	if (opts?.presence === "legacy")
+		for (const n of legacyHasElement(inner, new Set(REQUIRED_CHILDREN.flat()))) found.add(n);
 	const missing = REQUIRED_CHILDREN.filter(
 		(alternatives) => !alternatives.some((name) => found.has(name)),
 	).map((alternatives) => alternatives[0]!);
@@ -792,6 +834,12 @@ export function checkUpliftXml(raw: string, original: string, correlationId?: st
 			prefixes: sPrefixes,
 		},
 	);
+	if (opts?.presence === "legacy")
+		for (const n of legacyHasElement(
+			sanitized.slice(sOpenEnd + 1, sClose),
+			new Set(REQUIRED_CHILDREN.flat()),
+		))
+			sFound.add(n);
 	const sMissing = REQUIRED_CHILDREN.filter(
 		(alternatives) => !alternatives.some((name) => sFound.has(name)),
 	).map((alternatives) => alternatives[0]!);
@@ -804,7 +852,8 @@ export function sanitizeUpliftXml(
 	raw: string,
 	original: string,
 	correlationId?: string,
+	opts?: CheckUpliftXmlOptions,
 ): string | null {
-	const checked = checkUpliftXml(raw, original, correlationId);
+	const checked = checkUpliftXml(raw, original, correlationId, opts);
 	return checked.ok ? checked.xml : null;
 }

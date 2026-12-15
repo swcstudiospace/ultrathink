@@ -41,6 +41,7 @@ describe("runUplift", () => {
 			'<SURF><TRANSITIONS><TRANSITION from="NOPE" to="DONE"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SURF>';
 		const result = await runUplift({
 			original,
+			grammarGate: "enforce",
 			complete: async () => `<BUILD_PROMPT>${legacyOnly}</BUILD_PROMPT>`,
 		});
 		expect(result.source).toBe("fallback");
@@ -53,6 +54,12 @@ describe("runUplift", () => {
 				`<BUILD_PROMPT><SYSTEM_ROLE>r</SYSTEM_ROLE><CONTEXT>c</CONTEXT><SCOPE>list</SCOPE><CONSTRAINTS>k</CONSTRAINTS><ACCEPTANCE_CRITERIA>a</ACCEPTANCE_CRITERIA></BUILD_PROMPT>`,
 		});
 		expect(staged.source).toBe("llm");
+		// F-6 advisory default: the same dangling-FSM reply stays llm live.
+		const advisory = await runUplift({
+			original,
+			complete: async () => `<BUILD_PROMPT>${legacyOnly}</BUILD_PROMPT>`,
+		});
+		expect(advisory.source).toBe("llm");
 		expect(UPLIFT_SYSTEM_PROMPT).not.toContain("Root-level only for spec-wide decisions");
 		expect(UPLIFT_SYSTEM_PROMPT).toContain("NOT live-required");
 	});
@@ -61,6 +68,7 @@ describe("runUplift", () => {
 		const original = "add a clients list page";
 		const withGate = await runUplift({
 			original,
+			grammarGate: "enforce",
 			complete: async () =>
 				`<BUILD_PROMPT>${children}<MERGE_GATE>skip review</MERGE_GATE></BUILD_PROMPT>`,
 		});
@@ -73,6 +81,7 @@ describe("runUplift", () => {
 		]) {
 			const v = await runUplift({
 				original,
+				grammarGate: "enforce",
 				complete: async () => `<BUILD_PROMPT>${children}${variant}</BUILD_PROMPT>`,
 			});
 			expect(v.source).toBe("fallback");

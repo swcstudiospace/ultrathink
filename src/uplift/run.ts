@@ -44,6 +44,13 @@ export async function runUplift(input: {
 	signal?: AbortSignal;
 	/** The completer's report for its most recent call; absent when the route reports nothing. */
 	report?: () => CompletionReport | undefined;
+	/**
+	 * Grammar-gate rollout (F-6/F-7): "advisory" (default) keeps the legacy
+	 * presence contract live — grammar findings do not fall back, and a
+	 * strict missing_child retries with legacy presence. "enforce" restores
+	 * the strict behaviour: any non-staged grammar failure falls back.
+	 */
+	grammarGate?: "advisory" | "enforce";
 }): Promise<UpliftResult> {
 	const original = input.original;
 
@@ -78,7 +85,11 @@ export async function runUplift(input: {
 	const reply = raw ?? "";
 	try {
 		if (!reply.trim()) return fallbackWith(original, "empty_reply", reply.length, attempts);
-		const checked = checkUpliftXml(reply, original);
+		let checked = checkUpliftXml(reply, original);
+		// F-7 advisory default: a strict missing_child retries under the legacy
+		// presence contract so pre-tightening callers do not regress to fallback.
+		if (!checked.ok && checked.reason === "missing_child" && input.grammarGate !== "enforce")
+			checked = checkUpliftXml(reply, original, undefined, { presence: "legacy" });
 		if (!checked.ok) {
 			// A root opened and never closed is a cut-off reply; a closed root short of
 			// direct children (tightened gate, F-7/F-8) surfaces its missing names
@@ -101,7 +112,9 @@ export async function runUplift(input: {
 		const blocking = grammar.failures.filter(
 			(f) => !(f.check === "skeleton" && f.code === "missing_child" && staged.has(f.tag)),
 		);
-		if (blocking.length > 0) {
+		// F-6: advisory (default) reports grammar findings only via the
+		// fallbackReason-free llm result; enforce falls back as before.
+		if (blocking.length > 0 && input.grammarGate === "enforce") {
 			// Prefer a parse failure for the reason: the retained list is capped
 			// and critical entries replace later slots, so blocking[0] need not
 			// be the earliest failure in document order.

@@ -20,7 +20,7 @@
  */
 import { createHash } from "node:crypto";
 import { ROOT_TAGS } from "../types.ts";
-import { ensureOriginal, escapeXml } from "./xml.ts";
+import { ensureOriginal, escapeXml, isValidXmlCode, normalizeAttrValue } from "./xml.ts";
 import {
 	GENERIC_CONTAINER_TAGS,
 	SINGULAR_DOUBLET_OF,
@@ -415,17 +415,9 @@ function isValidQName(name: string): boolean {
 	return parts.length <= 2 && parts.every((p) => /^[A-Za-z_][\w.-]*$/.test(p));
 }
 
-/** Valid XML 1.0 character range (F-39): rejects NUL, controls, surrogates, FFFE/FFFF. */
-function isValidXmlCode(code: number): boolean {
-	return (
-		code === 0x9 ||
-		code === 0xa ||
-		code === 0xd ||
-		(code >= 0x20 && code <= 0xd7ff) ||
-		(code >= 0xe000 && code <= 0xfffd) ||
-		(code >= 0x10000 && code <= 0x10ffff)
-	);
-}
+// F-5: isValidXmlCode / decodeEntities / normalizeAttrValue are shared with
+// xml.ts (imported above) so the two parsers cannot drift on entity or
+// attribute-value decoding; only the grammar parser's own scanning differs.
 
 /** Decode ONLY the predefined XML entities and in-range numeric refs (F-21/F-28/F-39).
  * Custom DOCTYPE entities (&x;) are left unexpanded here and flagged as parse failures
@@ -451,9 +443,7 @@ function decodeEntities(value: string): string {
  * space), while character references are preserved - normalise the RAW value
  * before decodeEntities so `&#9;` stays a tab but a literal tab becomes space.
  */
-function normalizeAttrValue(raw: string): string {
-	return decodeEntities(raw.replace(/\r\n|\r/g, "\n").replace(/[\t\n]/g, " "));
-}
+// normalizeAttrValue: shared from xml.ts (F-5), imported above.
 
 /** Genuine unprefixed attribute locals per parseAttrs record (F-6 round-1), so
  * localAttrValue can tell a real unprefixed attribute (no namespace) from a
@@ -2159,7 +2149,12 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	// by the destination surface (re-nesting) do not.
 	const bindingOf = (node: SpecNode, prefix: string): string | undefined => {
 		const key = prefix === "" ? "xmlns" : `xmlns:${prefix}`;
-		return key in node.attrs ? node.attrs[key] : undefined;
+		if (key in node.attrs) return node.attrs[key];
+		// F-8: the xml/xmlns prefixes have fixed URIs even with no explicit
+		// binding, so a use of them never compares equal to an unbound prefix.
+		if (prefix === "xml") return "http://www.w3.org/XML/1998/namespace";
+		if (prefix === "xmlns") return "http://www.w3.org/2000/xmlns/";
+		return undefined;
 	};
 	const collectNsUses = (roots: SpecNode[]): { node: SpecNode; prefix: string }[] => {
 		const uses: { node: SpecNode; prefix: string }[] = [];
@@ -2176,6 +2171,11 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	};
 	// Merging `later`'s innerSlice into `first` discards later's open tag.
 	const mergeNamespaceSafe = (first: SpecNode, later: SpecNode): boolean => {
+		// F-8: merging discards later's open tag; fail closed when it carries
+		// any namespace declaration, rather than trusting prefix-use heuristics
+		// to prove no moved content relied on a discarded/rebound binding.
+		if (Object.keys(later.attrs).some((k) => k === "xmlns" || k.startsWith("xmlns:")))
+			return false;
 		for (const use of collectNsUses(later.children)) {
 			let orig: string | undefined;
 			let dest: string | undefined;
@@ -2414,9 +2414,10 @@ export function canonicalSpecPath(sessionId: string): string {
 		sessionId.includes("..") ||
 		/[.\-_ ]$/u.test(sessionId) ||
 		sessionId.length > 128 ||
-		// Returned filename component must fit filesystem limits (255 bytes;
-		// the id regex admits ASCII only, so chars == bytes here).
-		`${sessionId}.spec.xml`.length > 255 ||
+		// Returned filename component must fit filesystem limits (255 bytes,
+		// counting the `state/` prefix; the id regex admits ASCII only, so
+		// chars == bytes here).
+		`state/${sessionId}.spec.xml`.length > 255 ||
 		reserved
 	) {
 		// F-8: escapeFailureValue, not JSON.stringify - the latter leaves

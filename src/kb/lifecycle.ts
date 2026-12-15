@@ -925,7 +925,8 @@ export async function syncAllKb(deps: SyncAllKbDeps) {
 		try {
 			orphanSubdirs.add(kbRepoSubdir(repo));
 		} catch {
-			// Not a kb repo subdir; skip it.
+			// Not a kb repo subdir; skip it and move to the next repo.
+			continue;
 		}
 	}
 	try {

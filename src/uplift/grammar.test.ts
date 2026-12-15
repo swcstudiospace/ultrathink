@@ -946,6 +946,7 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		expect(() => canonicalSpecPath("evil.")).toThrow();
 		expect(() => canonicalSpecPath("CON")).toThrow();
 		expect(() => canonicalSpecPath("a".repeat(129))).toThrow();
+		expect(canonicalSpecPath("a".repeat(128))).toBe(`state/${"a".repeat(128)}.spec.xml`);
 		expect(canonicalSpecPath("s1")).toBe("state/s1.spec.xml");
 	});
 
@@ -971,6 +972,15 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 });
 
 describe("review findings F-47..F-50 (round-4 regressions)", () => {
+	test("F-8: duplicate merge refused when later open tag carries a namespace binding", () => {
+		const dup = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF xmlns="urn:x" xmlns:ns="urn:x"><WIDGET>one</WIDGET><WIDGET xmlns:ns="urn:other"><ns:INNER/></WIDGET></SURF>`,
+		);
+		const r = repairSpecOnce(dup);
+		expect(r.xml).toContain("<ns:INNER/>");
+		expect(r.result.ok).toBe(false);
+	});
 	test("F-47: bound ns: elements are visible to FSM/skeleton checks", () => {
 		const xml = canonical(
 			"BUILD_PROMPT",

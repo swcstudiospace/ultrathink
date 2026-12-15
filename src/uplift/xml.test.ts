@@ -419,10 +419,12 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 	test("F-8: interleaved mismatched nesting never counts a direct child; ORIGINAL-FOO is preserved", () => {
 		// F-5: a mismatched close poisons all further credit (grammar parity),
 		// so later well-formed children do not credit either.
+		// F-9: poisoning is scoped to the mismatched subtree; later
+		// well-formed siblings still credit, so only SCOPE is missing.
 		const poisoned: UpliftCheck = {
 			ok: false,
 			reason: "missing_child",
-			missing: ["SCOPE", "CONSTRAINTS", "ACCEPTANCE_CRITERIA"],
+			missing: ["SCOPE"],
 		};
 		const interleaved = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE><B>s</SCOPE></B>");
 		expect(checkUpliftXml(`<BUILD_PROMPT>${interleaved}</BUILD_PROMPT>`, "o")).toEqual(poisoned);
@@ -460,7 +462,7 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(checkUpliftXml(`<BUILD_PROMPT>${popped}</BUILD_PROMPT>`, "o")).toEqual({
 			ok: false,
 			reason: "missing_child",
-			missing: ["SCOPE", "CONSTRAINTS", "ACCEPTANCE_CRITERIA"],
+			missing: ["SCOPE"],
 		});
 		const interleavedDeep = FULL_CHILDREN.replace(
 			"<SCOPE>s</SCOPE>",
@@ -469,7 +471,7 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(checkUpliftXml(`<BUILD_PROMPT>${interleavedDeep}</BUILD_PROMPT>`, "o")).toEqual({
 			ok: false,
 			reason: "missing_child",
-			missing: ["SCOPE", "CONSTRAINTS", "ACCEPTANCE_CRITERIA"],
+			missing: ["SCOPE"],
 		});
 	});
 
@@ -665,8 +667,8 @@ describe("F-7: live-path size cap and linear malformed rescan", () => {
 		const oversize = "x".repeat(MAX_UPLIFT_INPUT_LENGTH + 1);
 		expect(checkUpliftXml(oversize, "o")).toEqual({ ok: false, reason: "oversize" });
 		expect(sanitizeUpliftXml(oversize, "o")).toBeNull();
-		// F-4: documented refusal (throws) instead of silently discarding input.
-		expect(() => ensureOriginal(oversize, "o")).toThrow(RangeError);
+		// F-10: oversize returns "" gracefully instead of throwing RangeError.
+		expect(ensureOriginal(oversize, "o")).toBe("");
 	});
 
 	test("repeated '<A a=<' with no '>' stays linear and still strips a later ORIGINAL", () => {
