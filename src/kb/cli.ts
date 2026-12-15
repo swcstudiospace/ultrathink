@@ -453,9 +453,15 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	]);
 	for (const [k, v] of Object.entries(envAll)) {
 		if (!v) continue;
-		// Never scrub innocuous boolean/literal values (AUTH_ENABLED=true).
-		if (/^(true|false|yes|no|on|off)$/i.test(v)) continue;
-		const segments = k.toUpperCase().split(/[_-]/);
+		const upperKey = k.toUpperCase();
+		const segments = upperKey.split(/[_-]/);
+		// F-16: AUTH-only names are collected too, including compound forms
+		// without a delimiter (OAUTH, AUTHKEY, MYAUTH) that are neither a
+		// whole AUTH segment nor a strong TOKEN/SECRET/etc. segment. An
+		// AUTHOR segment does not count. Every collected value below is
+		// split-joined and passed to redactSecrets regardless of length
+		// or strength, so a short credential echoed bare cannot leak.
+		const hasAuthSubstring = upperKey.includes("AUTH") && !segments.includes("AUTHOR");
 		const strong =
 			segments.some((s) =>
 				["TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS"].includes(s),
@@ -466,7 +472,8 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		// Short values scrub for any credential segment (strong or weak:
 		// AUTH/BEARER/AUTHORIZATION): exact split is safe there, and a short
 		// secret echoed bare must not leak into the error line.
-		if (segments.some((s) => CRED_SEGMENTS.has(s)) || strong) secretValues.push(v);
+		if (segments.some((s) => CRED_SEGMENTS.has(s)) || strong || hasAuthSubstring)
+			secretValues.push(v);
 	}
 	for (const v of secretValues) text = text.split(v).join("***");
 	text = text

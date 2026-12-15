@@ -200,10 +200,17 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 				repoRoot,
 				rawJoinAbs(resolve(repoRoot), [...dirSegs, ...target.split("/")]),
 			);
-			if (osRel !== undefined) return osRel;
+			// F-19: no lexical fallback when OS resolution is undefined
+			// (unresolvable root): fail closed (null) instead of mapping
+			// through a lexical segment stack that can differ from the
+			// walk's realpath resolution after a symlinked `..`.
+			return osRel ?? null;
 		} else {
+			// F-19: OS resolution is authoritative for absolute targets
+			// too (null = definitively out-of-tree, undefined = fail
+			// closed); no lexical/suffix fallback below is reached.
 			const osAbs = osResolvedSymlinkTarget(repoRoot, target);
-			if (typeof osAbs === "string") return osAbs;
+			return osAbs ?? null;
 		}
 		// F-16: an absolute target that host-resolves inside this checkout is
 		// in-tree, exactly as walkRepoSource classifies it by realpath
@@ -1458,10 +1465,14 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 				root,
 				rawJoinAbs(resolve(root), [...dirSegs, ...target.split("/")]),
 			);
-			if (osRel !== undefined) return osRel;
+			// F-19: fail closed (null) when OS resolution is undefined;
+			// never fall back to the lexical segment stack below.
+			return osRel ?? null;
 		} else {
+			// F-19: OS resolution is authoritative for absolute targets;
+			// no suffix-match or lexical fallback below is reached.
 			const osAbs = osResolvedSymlinkTarget(root, target);
-			if (typeof osAbs === "string") return osAbs;
+			return osAbs ?? null;
 		}
 		// Absolute targets resolving inside this checkout are in-tree,
 		// exactly as walkRepoSource (realpath containment) and
@@ -2169,8 +2180,6 @@ interface PreparedFile {
 	contentHash: string;
 	/** True when the file was walked and read at head (even if it yielded 0 chunks). */
 	wasRead: boolean;
-	/** Hash of EOL-normalized worktree text, for HEAD-blob comparison. */
-	pinnedHash: string;
 }
 
 /**
@@ -2257,9 +2266,14 @@ export async function applyGeneration(
 						`cannot quote scratch bundle path for VACUUM INTO: ${quoteError instanceof Error ? quoteError.message : String(quoteError)}`,
 					);
 				}
-				if (quoted === undefined || !quoted.startsWith("'"))
+				// F-20: VACUUM INTO takes no bound parameter, so assert the
+				// interpolated literal cannot break out: control chars were
+				// rejected above, and quote()'s output must exactly equal
+				// the single-quote-doubled literal we construct here.
+				const literal = `'${scratchPath.replaceAll("'", "''")}'`;
+				if (quoted === undefined || quoted !== literal || /[\0-\x1f\x7f]/.test(literal))
 					throw new GenerationError("cannot quote scratch bundle path for VACUUM INTO");
-				srcDb.exec(`VACUUM INTO ${quoted}`);
+				srcDb.exec(`VACUUM INTO ${literal}`);
 			} finally {
 				srcDb.close();
 			}
@@ -2621,7 +2635,7 @@ export async function applyGeneration(
 			const prepared: PreparedFile[] = [];
 			for (const entry of effectiveChangedSet) {
 				if (entry.status === "D" || !walkedPaths.has(entry.path)) {
-					prepared.push({ entry, indexed: null, contentHash: "", wasRead: false, pinnedHash: "" });
+					prepared.push({ entry, indexed: null, contentHash: "", wasRead: false });
 					continue;
 				}
 				// Same refusal as a full build: an oversize changed file must
@@ -2653,23 +2667,11 @@ export async function applyGeneration(
 				}
 				const indexed = await indexOneFile(deps.embed, entry.path, text, deps.batchSize);
 				const readHash = contentHashOf(normalizeLineEndings(text));
-				let pinnedText: string | null = null;
-				try {
-					pinnedText = headPin.text(entry.path);
-				} catch {
-					pinnedText = null;
-				}
-				prepared.push({
-					entry,
-					indexed,
-					// EOL-normalized, matching the full builder. pinnedHash
-					// derives from the HEAD blob when available (HEAD-vs-read
-					// comparison below), not a copy of the read hash.
-					contentHash: readHash,
-					wasRead: true,
-					pinnedHash:
-						pinnedText !== null ? contentHashOf(normalizeLineEndings(pinnedText)) : readHash,
-				});
+				// F-18: no stored pinnedHash (it fell back to readHash when
+				// the HEAD text was null at set time, weakening the pin);
+				// the check below compares readHash directly to a hash
+				// recomputed from the HEAD blob.
+				prepared.push({ entry, indexed, contentHash: readHash, wasRead: true });
 			}
 
 			// Pin the bytes actually indexed against the HEAD blob itself: a
@@ -2681,8 +2683,7 @@ export async function applyGeneration(
 				const headText = headPin.text(item.entry.path);
 				if (
 					headText === null ||
-					item.contentHash !== item.pinnedHash ||
-					contentHashOf(normalizeLineEndings(headText)) !== item.pinnedHash
+					item.contentHash !== contentHashOf(normalizeLineEndings(headText))
 				)
 					throw new GenerationError(
 						`file ${item.entry.path} changed during apply (content read for indexing no longer matches the worktree); refusing to stamp it under headSha ${opts.headSha}`,

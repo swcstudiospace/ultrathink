@@ -1441,7 +1441,7 @@ export async function buildUnifiedIndex(
 			const skipped: string[] = [];
 			// Hashes only, never full texts: retaining every file's text until
 			// after embeds would hold the whole corpus in heap at once.
-			const fileHashByPath = new Map<string, { contentHash: string; pinnedHash: string }>();
+			const fileHashByPath = new Map<string, { contentHash: string }>();
 			for (const file of walked) {
 				let text: string;
 				const remote = remoteByPath.get(file.path);
@@ -1506,18 +1506,13 @@ export async function buildUnifiedIndex(
 				{
 					// contentHash is the EOL-normalized hash (documented
 					// contract: equals contentHashOf(normalizeLineEndings(raw)),
-					// not raw CRLF bytes). pinnedHash is derived from the
-					// HEAD blob itself when a pin is supplied, so the later
-					// comparison is HEAD-vs-read, not read-vs-read.
+					// not raw CRLF bytes). F-18: no pinnedHash is stored here;
+					// the pin check below compares this read hash directly
+					// against a hash recomputed from the HEAD blob text, so
+					// a null HEAD text at set time cannot weaken the pin to
+					// a read-vs-read comparison.
 					const normalizedHash = contentHashOf(normalizeLineEndings(text));
-					const headText = deps.pinnedHeadText?.(file.path);
-					fileHashByPath.set(file.path, {
-						contentHash: normalizedHash,
-						pinnedHash:
-							headText !== undefined && headText !== null
-								? contentHashOf(normalizeLineEndings(headText))
-								: normalizedHash,
-					});
+					fileHashByPath.set(file.path, { contentHash: normalizedHash });
 				}
 				for (const chunk of chunkFile(file.path, text)) chunks.push(chunk);
 			}
@@ -1646,8 +1641,7 @@ export async function buildUnifiedIndex(
 							if (
 								expectedRemote === null
 									? collidesHeadPath
-									: hashes.contentHash !== hashes.pinnedHash ||
-										contentHashOf(normalizeLineEndings(expectedRemote)) !== hashes.pinnedHash
+									: hashes.contentHash !== contentHashOf(normalizeLineEndings(expectedRemote))
 							)
 								throw new Error(
 									`remote file ${path} content does not match its HEAD blob; refusing to stamp it under the build head`,
@@ -1659,8 +1653,7 @@ export async function buildUnifiedIndex(
 						const expected = deps.pinnedHeadText(path);
 						if (
 							expected === null ||
-							hashes.contentHash !== hashes.pinnedHash ||
-							contentHashOf(normalizeLineEndings(expected)) !== hashes.pinnedHash
+							hashes.contentHash !== contentHashOf(normalizeLineEndings(expected))
 						)
 							throw new Error(
 								`file ${path} content read for indexing does not match its HEAD blob; refusing to stamp it under the build head`,
@@ -1691,10 +1684,14 @@ export async function buildUnifiedIndex(
 							"file-too-large",
 							`${path} is ${probeSize} bytes (maxFileBytes=${budgets.maxFileBytes})`,
 						);
-					// F-16: strict probe (no fallback): a fallback-only read on
-					// O_NOFOLLOW-less platforms must not read as "changed".
+					// F-17: probe with the SAME fallback policy as the first
+					// read and the re-read above, so a file readable at
+					// first read, re-read, and probe is classified the same
+					// way on O_NOFOLLOW-less platforms (no strict-probe
+					// misclassification as unchanged, and no fallback-only
+					// read treated as a change by the strict path).
 					const nowReadable = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
-						allowNoFollowFallback: false,
+						allowNoFollowFallback: true,
 					});
 					if (nowReadable !== null)
 						throw new Error(

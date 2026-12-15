@@ -1,19 +1,19 @@
 {
-  "briefHash": "32cf9ed31575ed0fc3251c396c86693f45687cc0c605d9927f91fc054a468852",
+  "briefHash": "c2e573e4037bcf074429bb986bc1a297978635c5c98972b7ead919317dbbf5da",
   "verdict": {
-    "briefHash": "32cf9ed31575ed0fc3251c396c86693f45687cc0c605d9927f91fc054a468852",
+    "briefHash": "c2e573e4037bcf074429bb986bc1a297978635c5c98972b7ead919317dbbf5da",
     "repo": "swcstudiospace/ultrathink",
     "pr": 508,
-    "headSha": "771410e4fd0dc24c6652ae725d593ea4fabd06c7",
+    "headSha": "e3a8addf0e66c23a1eca7e7707ef0f95e406ad66",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 1,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 5,
-      "openMinors": 1,
+      "openMajors": 4,
+      "openMinors": 0,
       "openNits": 0,
-      "minorDeduction": 0.5,
+      "minorDeduction": 0,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "771410e4fd0dc24c6652ae725d593ea4fabd06c7",
+        "headSha": "e3a8addf0e66c23a1eca7e7707ef0f95e406ad66",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/kb/code-index.ts buildUnifiedIndex: pinnedHash is set to the hash of the HEAD blob text at read time (or the read hash when no pin text is available), and the later pin loop compares a recomputed ",
-        "body": "src/kb/code-index.ts buildUnifiedIndex: pinnedHash is set to the hash of the HEAD blob text at read time (or the read hash when no pin text is available), and the later pin loop compares a recomputed HEAD hash against pinnedHash rather than against the read contentHash; the comparison is tautological for a deterministic git pin, so bytes modified before the first read and restored before the clean-tree assert are indexed and stamped under the 40-hex buildSha without ever being compared to HEAD. src/kb/generations.ts applyGeneration PreparedFile repeats the pattern (pinnedHash from pinnedText, later loop compares headText hash to pinnedHash), so the same read-vs-HEAD mismatch is undetected on incremental applies.",
+        "title": "src/kb/code-index.ts buildUnifiedIndex: the first read and the unpinned reread pass allowNoFollowFallback:true unconditionally, contradicting the adjacent F-16 design/comments that only HEAD-pinned bu",
+        "body": "src/kb/code-index.ts buildUnifiedIndex: the first read and the unpinned reread pass allowNoFollowFallback:true unconditionally, contradicting the adjacent F-16 design/comments that only HEAD-pinned builds may use the fallback and that no fallback-read bytes are indexed without a pin; on O_NOFOLLOW-less platforms unpinned daemon/local builds therefore index fallback-read bytes with no HEAD pin, while the post-embed skipped-file probe uses strict reads that always return null on those platforms, making the fallback handling inconsistent.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "771410e4fd0dc24c6652ae725d593ea4fabd06c7",
+        "headSha": "e3a8addf0e66c23a1eca7e7707ef0f95e406ad66",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/kb/code-index.ts readContainedRepoFile/buildUnifiedIndex: on O_NOFOLLOW-less platforms (e.g. Windows) readContainedRepoFile returns null immediately unless allowNoFollowFallback is set, and buildU",
-        "body": "src/kb/code-index.ts readContainedRepoFile/buildUnifiedIndex: on O_NOFOLLOW-less platforms (e.g. Windows) readContainedRepoFile returns null immediately unless allowNoFollowFallback is set, and buildUnifiedIndex sets that fallback only when pinnedHeadText is defined; unpinned daemon/local builds stat successfully, take the skip-and-record path for every local file, pass the later skipped-file probe (strict reads also null), and stamp a successful index with no local chunks, regressing the prior readFileSync behavior instead of failing closed.",
+        "title": "src/kb/code-index.ts buildUnifiedIndex: a caller supplying pinnedHeadPaths without pinnedHeadText gets HEAD-path filtering but not HEAD verification - unreadable files are skip-and-recorded instead of",
+        "body": "src/kb/code-index.ts buildUnifiedIndex: a caller supplying pinnedHeadPaths without pinnedHeadText gets HEAD-path filtering but not HEAD verification - unreadable files are skip-and-recorded instead of refused (the throws are gated on pinnedHeadText), local files receive only a worktree reread and remote files none in the pin loop - yet the pinnedHeadText!==undefined || pinnedHeadPaths!==undefined gate then stamps kb_files and generation-0 provenance as a chain head; such a build can stamp a HEAD generation missing unreadable files and never compared to HEAD blobs (current src/kb/generations.ts callers pass both pins, so this hole is latent in the new API).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "771410e4fd0dc24c6652ae725d593ea4fabd06c7",
+        "headSha": "e3a8addf0e66c23a1eca7e7707ef0f95e406ad66",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/kb/generations.ts symlinkTargetMap.lexicalTarget and src/kb/generations.ts makeHeadPin symlinkTargetRel resolve '..' lexically with a segment stack, while walkRepoSource/readContainedRepoFile reso",
-        "body": "src/kb/generations.ts symlinkTargetMap.lexicalTarget and src/kb/generations.ts makeHeadPin symlinkTargetRel resolve '..' lexically with a segment stack, while walkRepoSource/readContainedRepoFile resolve through the OS via realpath; for a relative symlink whose target traverses an intermediate directory symlink followed by '..' (e.g. link -> aliasdir/../real.ts where aliasdir -> ../real/deep) the lexical map/canonical pin point at a different in-tree path than the walked content, so when only the real target changes the link is never expanded into the effective changed set and its stale chunks/content_hash are carried into the new generation stamped with the new headSha.",
+        "title": "src/kb/cli.ts errorLine: all credential-segment env values are exact split/join scrubbed regardless of length, but the innocuous-value filter excludes only true/false/yes/no/on/off, so a weak-segment ",
+        "body": "src/kb/cli.ts errorLine: all credential-segment env values are exact split/join scrubbed regardless of length, but the innocuous-value filter excludes only true/false/yes/no/on/off, so a weak-segment var such as AUTH_ENABLED=1 or =0 replaces every '1'/'0' in the error line and corrupts SHAs/numbers in diagnostics; sequential env-order replacement also lets a shorter secret that prefixes a longer env secret destroy the longer exact match and leave its tail, which only the header-shape scrubs partly compensate.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,56 +76,18 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "771410e4fd0dc24c6652ae725d593ea4fabd06c7",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/kb/cli.ts errorLine: env values with length < 4 are skipped unless the name is strong (TOKEN/SECRET/PASSWORD/PASSWD/CREDENTIALS segment, APIKEY, or _KEY suffix), so a bare short value of a weakly ",
-        "body": "src/kb/cli.ts errorLine: env values with length < 4 are skipped unless the name is strong (TOKEN/SECRET/PASSWORD/PASSWD/CREDENTIALS segment, APIKEY, or _KEY suffix), so a bare short value of a weakly credential-named var (bare AUTH segment) is neither split/join-scrubbed nor passed to redactSecrets and can leak when echoed outside Bearer/api-key header shapes.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 508,
-        "headSha": "771410e4fd0dc24c6652ae725d593ea4fabd06c7",
+        "headSha": "e3a8addf0e66c23a1eca7e7707ef0f95e406ad66",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "src/kb/generations.ts",
-          "lineStart": 2184,
+          "lineStart": 2262,
           "side": "RIGHT"
         },
         "title": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an ar",
         "body": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an argument array (execFile/spawn) instead.\n\nMatched line: `srcDb.exec(`VACUUM INTO ${quoted}`);`",
         "evidence": "Opengrep 2.1.0, rule corpus v1; CWE-78: Improper Neutralization of Special Elements used in an OS Command",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 508,
-        "headSha": "771410e4fd0dc24c6652ae725d593ea4fabd06c7",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/kb/generations.ts"
-        },
-        "title": "Incremental apply can retain stale chunks for a relative symlink whose target traverses a directory symlink followed by '..': symlinkTargetMap.lexicalTarget and makeHeadPin's symlinkTargetRel resolve ",
-        "body": "Incremental apply can retain stale chunks for a relative symlink whose target traverses a directory symlink followed by '..': symlinkTargetMap.lexicalTarget and makeHeadPin's symlinkTargetRel resolve '..' lexically with a plain segment stack, while walkRepoSource/readContainedRepoFile resolve the same target through the OS (realpath), so the link is mapped to a different in-tree path than the one actually indexed and is never re-indexed when its real target changes, yet its old chunks are carried into a generation stamped with the new headSha.\n\nChain: 1. Attacker commits src/real.ts and real/real.ts with identical v1 content, src/aliasdir as a symlink to ../real/deep, and src/link.ts as a symlink to aliasdir/../real.ts. OS resolution gives real/real.ts (aliasdir expands first, then '..' climbs from real/deep to real), so walkRepoSource indexes link.ts with real/real.ts v1 content; lexicalTarget instead pops aliasdir lexically, mapping link.ts to src/real.ts, and since both v1 contents are identical the makeHeadPin pin check passes and bootstrap succeeds. 2. Attacker commits real/real.ts v2 only; the link blob and src/real.ts are unchanged, so git diff lists only real/real.ts. 3. Victim runs gen apply: symlinkTargetMap maps link.ts to src/real.ts (unchanged), so link.ts is never added to the effective changed set, never re-read, and never HEAD-pin checked; only real/real.ts is re-indexed. 4. In-transaction integrity checks pass (chunk totals still reconcile, no empty hashes) and generation N+1 is recorded stamped with the new headSha in meta and the pointer, while link.ts still serves v1 chunks under that bundle, letting KB consumers trust stale content as current.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the diff: walkRepoSource and readContainedRepoFile classify/read the link via realpathSync (OS resolution through the intermediate directory symlink) while symlinkTargetMap.lexicalTarget and makeHeadPin's symlinkTargetRel apply '..' to a lexical segment stack, mapping the same link to different in-tree paths\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -143,7 +105,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.85"
+        "detail": "score 3 confidence 0.7"
       },
       {
         "stage": "claude",
@@ -153,7 +115,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -168,7 +130,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "0 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -272,17 +234,17 @@
         }
       ]
     },
-    "synthesisAt": 1797316173932,
-    "signature": "7e91a35e469e17f92fb690f63a16d5f66d0d3453467735ef4d7e1337d5f18b1c"
+    "synthesisAt": 1797317251900,
+    "signature": "1d2fa06631e5efa25996db1a7bb9c62fba110e89b6e3aa526a4936afbd33be79"
   },
   "panelScore": {
-    "score": 0,
+    "score": 1,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 5,
-    "openMinors": 1,
+    "openMajors": 4,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -290,13 +252,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0,
+    "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 1,
+    "openMajors": 3,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -319,7 +281,7 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "0 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
@@ -327,19 +289,16 @@
       "src/kb/generations.ts|security|child_process exec/execSync called with a template literal that interpolates values into a shell command string: any int"
     ],
     "panelOnly": [
-      "src/kb/generations.ts|security|Incremental apply can retain stale chunks for a relative symlink whose target traverses a directory symlink followed by ",
-      "|correctness|src/kb/cli.ts errorLine: env values with length < 4 are skipped unless the name is strong (TOKEN/SECRET/PASSWORD/PASSWD/",
-      "|correctness|src/kb/code-index.ts buildUnifiedIndex: pinnedHash is set to the hash of the HEAD blob text at read time (or the read ha",
-      "|correctness|src/kb/code-index.ts readContainedRepoFile/buildUnifiedIndex: on O_NOFOLLOW-less platforms (e.g. Windows) readContainedR",
-      "|correctness|src/kb/generations.ts symlinkTargetMap.lexicalTarget and src/kb/generations.ts makeHeadPin symlinkTargetRel resolve '..'"
+      "|correctness|src/kb/cli.ts errorLine: all credential-segment env values are exact split/join scrubbed regardless of length, but the i",
+      "|correctness|src/kb/code-index.ts buildUnifiedIndex: a caller supplying pinnedHeadPaths without pinnedHeadText gets HEAD-path filteri",
+      "|correctness|src/kb/code-index.ts buildUnifiedIndex: the first read and the unpinned reread pass allowNoFollowFallback:true unconditi"
     ],
     "incumbentOnly": [
-      "src/kb/cli.ts|security|errorLine exact-scrubs credential env values shorter than 4 chars only for strong names; values matching only weaker cre",
-      "src/kb/code-index.ts|correctness|On O_NOFOLLOW-less platforms (e.g. Windows), readContainedRepoFile returns null without the fallback, and buildUnifiedIn",
-      "src/kb/code-index.ts|security|HEAD-pin verification is tautological: pinnedHash is computed from pinnedHeadText(path), then verification recomputes pi",
-      "src/kb/generations.ts|correctness|symlinkTargetMap.lexicalTarget (and makeHeadPin's symlinkTargetRel) resolves '..' lexically, while walkRepoSource/readCo",
-      "src/kb/generations.ts|security|Incremental generation apply can carry stale chunks for a committed relative symlink whose target traverses a directory ",
-      "src/kb/generations.ts|security|Incremental pin verification has the same tautology: prepared.pinnedHash is derived from headPin.text(path), then verifi"
+      "src/kb/cli.ts|security|errorLine only collects env values under CRED_SEGMENTS/strong check, but if the matched segment list logic still relies ",
+      "src/kb/code-index.ts|correctness|On O_NOFOLLOW-less platforms the strict read returns null and unpinned builds have no fallback in the strict probe path,",
+      "src/kb/code-index.ts|correctness|The pin verification contains a tautological clause comparing the recomputed HEAD hash to pinnedHash derived from that s",
+      "src/kb/generations.ts|correctness|symlinkTargetRel/lexicalTarget still fall back to lexical segment-stack resolution when OS resolution returns undefined ",
+      "src/kb/generations.ts|security|srcDb.exec(`VACUUM INTO ${quoted}`) interpolates a value into an exec string; although quoted via SQLite quote(), this p"
     ]
   },
   "perLens": [
@@ -352,7 +311,7 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -366,10 +325,10 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 1,
       "matched": 1,
-      "precision": 0.5,
-      "recall": 0.14285714285714285
+      "precision": 1,
+      "recall": 0.16666666666666666
     },
     {
       "lens": "adversary",
@@ -380,7 +339,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-508-771410e4fd0d",
+    "runId": "ci-swcstudiospace/ultrathink-508-e3a8addf0e66",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
