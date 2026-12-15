@@ -22,6 +22,22 @@ export interface CompletionReport {
 
 const REPORT_KEY = Symbol.for("ultrathink.completionReport");
 
+/** F-23: success-side attempt channel. A completer that retried internally before succeeding reports its billed attempts here (per-call AsyncLocalStorage context installed by the pipeline); `successAttemptCount` reads it back, falling back to a report attached to a boxed-string result, else 1. */
+import { AsyncLocalStorage } from "node:async_hooks";
+const successAttemptsStore = new AsyncLocalStorage<{ attempts?: number }>();
+export function runWithAttemptReporting<T>(fn: () => Promise<T>): Promise<T> {
+	return successAttemptsStore.run({}, fn);
+}
+export function reportSuccessAttempts(attempts: number): void {
+	if (Number.isInteger(attempts) && attempts >= 1) {
+		const store = successAttemptsStore.getStore();
+		if (store) store.attempts = attempts;
+	}
+}
+export function reportedSuccessAttempts(): number | undefined {
+	return successAttemptsStore.getStore()?.attempts;
+}
+
 /**
  * Attaches a completion report to the error a completer throws, so the stage that catches it can say why the call failed.
  * Non-enumerable, so message snapshots and JSON stay clean; `Symbol.for` so two loaded copies of this module agree.

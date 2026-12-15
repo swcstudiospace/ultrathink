@@ -383,7 +383,19 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 	const measured = promptAccounting(rawNodes);
 	const recorded =
 		typeof record.promptAccounting === "string" ? record.promptAccounting : undefined;
-	if (recorded !== undefined && recorded !== measured) return undefined;
+	if (recorded !== undefined && recorded !== measured) {
+		// F-28: never launder amplified measured spend into the nominal derived line: a recorded/shape claim exceeding the stamp-derived total governs, marked measured.
+		const num = (line: string): number => Number(ACCOUNTING_RE.exec(line)?.[2] ?? NaN);
+		const shape: unknown = record.graph?.shape;
+		const used =
+			isRecord(shape) && isRecord(shape.branchBudget) && isNonNegativeInt(shape.branchBudget.used)
+				? shape.branchBudget.used
+				: undefined;
+		if (Number.isFinite(num(recorded)) && num(recorded) > num(measured)) return `${recorded} (measured)`;
+		if (used !== undefined && used > num(measured))
+			return promptAccounting(rawNodes.length, { branches: used, selections: 0 }) + " (measured)";
+		return undefined;
+	}
 	return recorded ?? `${measured} (measured)`;
 }
 
@@ -402,7 +414,8 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				const ref = tracking?.linear.steps[`${node.id}.${row.step}`];
 				return {
 					step: row.step,
-					title: row.item.replace(NODE_PREFIX, ""),
+					// F-25: step titles are persisted-record text too: sanitise before rendering, never verbatim.
+					title: sanitizeInstalledText(selectorCandidateText(row.item.replace(NODE_PREFIX, ""))),
 					...(ref ? { identifier: ref.identifier, url: ref.url } : {}),
 				};
 			});
