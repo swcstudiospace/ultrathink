@@ -853,7 +853,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// here, never an outcome change.
 			const postLines = input.postLineComments ?? postFindingLineComments;
 			await ensureFreshBotToken();
-			let lineResult = postLines({
+			const lineResult = postLines({
 				run,
 				cwd: input.cwd,
 				repo: input.repo,
@@ -869,7 +869,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			}
 			const driverScore = [...rounds].reverse().find((round) => round.driverScore)?.driverScore;
 			await ensureFreshBotToken();
-			let verdict = postVerdict({
+			const verdict = postVerdict({
 				run,
 				cwd: input.cwd,
 				repo: input.repo,
