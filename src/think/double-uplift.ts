@@ -18,7 +18,13 @@
  */
 import { dependencyLevels } from "./graph.ts";
 import { defaultBranchesForKind } from "./shape.ts";
-import { TOT_BRANCHES, type ThoughtGraph, type ThoughtNode } from "./types.ts";
+import {
+	MAX_BRANCHES,
+	MIN_BRANCHES,
+	TOT_BRANCHES,
+	type ThoughtGraph,
+	type ThoughtNode,
+} from "./types.ts";
 import { escapeXmlText, checkUpliftXml } from "../uplift/xml.ts";
 
 /** One gateway-returned tracker reference for a node (ISSUES injection, FR-2/AC-54). */
@@ -70,6 +76,11 @@ export interface DispatchGate {
 // yielding negative/fractional totals.
 const safeNum = (v: unknown): number | undefined =>
 	typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : undefined;
+/** F-26: one normalization everywhere -- an integer allocation is clamped to MIN..MAX (branchCountFor/normalizedAllocatedBranches), never summed raw. */
+const clampedAllocated = (v: unknown): number | undefined => {
+	const n = safeNum(v);
+	return n === undefined ? undefined : Math.min(MAX_BRANCHES, Math.max(MIN_BRANCHES, n));
+};
 
 export function promptAccounting(
 	nodeCountOrNodes: number | readonly ThoughtNode[],
@@ -101,8 +112,8 @@ export function promptAccounting(
 				// branches carries a branchAttempts stamp, which governs above.
 				(safeNum(n.branchAttempts) ??
 					(n.degraded ? 0 : undefined) ??
-					safeNum(n.allocatedBranches) ??
-					safeNum(n.totEvidence?.allocatedBranches) ??
+					clampedAllocated(n.allocatedBranches) ??
+					clampedAllocated(n.totEvidence?.allocatedBranches) ??
 					// F-29: an empty branches array (legacy pre-shape init []) is absent, not a measured 0 -- fall through to the kind default as the selections derivation does.
 					(Array.isArray(n.branches) && n.branches.length > 0 ? n.branches.length : undefined) ??
 					defaultBranchesForKind(n.kind)),
@@ -160,7 +171,7 @@ export function promptAccounting(
 						? n.totEvidence.branches.filter((b) => b?.survived !== false).length
 						: undefined) ??
 					(Array.isArray(n.branches) && n.branches.length > 0 ? n.branches.length : undefined) ??
-					safeNum(n.allocatedBranches) ??
+					clampedAllocated(n.allocatedBranches) ??
 					defaultBranchesForKind(n.kind);
 				if (count >= 2) selections++;
 			}

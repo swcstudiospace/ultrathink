@@ -237,7 +237,8 @@ export function topoSort(nodes: ThoughtNode[]): ThoughtNode[] {
 export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 	// Iterative Kahn: a deep acyclic forged chain must not overflow the stack.
 	const byId = new Map<string, ThoughtNode>();
-	for (const n of nodes) if (typeof n?.id === "string") byId.set(n.id, n);
+	// F-27: first occurrence wins so the node emitted below is the one levelled.
+	for (const n of nodes) if (typeof n?.id === "string" && !byId.has(n.id)) byId.set(n.id, n);
 	const depsOf = (node: ThoughtNode): string[] => {
 		const raw = Array.isArray(node.dependsOn) ? node.dependsOn : [];
 		return [...new Set(raw.filter((d) => typeof d === "string" && d !== node.id && byId.has(d)))];
@@ -290,17 +291,31 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 			}
 			pick ??= unsettled.values().next().value as string;
 			const node = byId.get(pick)!;
-			let level = settledMax + 1;
+			// F-27: level from assigned deps only (no settledMax floor for
+			// downstream-of-cycle nodes); the settledMax+1 floor applies only
+			// when breaking a cycle edge with no assigned dependency.
+			let level = 0;
+			let hasAssignedDep = false;
 			for (const d of depsOf(node))
-				if (assigned.has(d)) level = Math.max(level, (depth.get(d) ?? 0) + 1);
+				if (assigned.has(d)) {
+					hasAssignedDep = true;
+					level = Math.max(level, (depth.get(d) ?? 0) + 1);
+				}
+			if (!hasAssignedDep) level = settledMax + 1;
 			depth.set(pick, level);
 			assigned.add(pick);
 			unsettled.delete(pick);
 		}
 	}
 	const levels: ThoughtNode[][] = [];
+	// F-27: emit each levelled id once (first occurrence); duplicate ids and
+	// non-string ids (never in byId/depth) are dropped instead of collapsing
+	// onto depth 0 or duplicating the surviving entry's level.
+	const emitted = new Set<string>();
 	for (const node of nodes) {
 		if (!node || typeof node !== "object") continue;
+		if (typeof node.id !== "string" || emitted.has(node.id) || !depth.has(node.id)) continue;
+		emitted.add(node.id);
 		const d = depth.get(node.id) ?? 0;
 		(levels[d] ??= []).push(node);
 	}

@@ -82,13 +82,10 @@ describe("buildPlanView double uplift projection", () => {
 				})),
 			},
 		} as unknown as SessionRecord;
-		// F-25: stamps are in the same unauthenticated record, so even a
-		// stamp-matching line is never shown verbatim; it derives marked.
-		expect(buildPlanView({ ...stamped, promptAccounting: measured }, 0).promptAccounting).not.toBe(
+		// F-23/F-29: stamps summing exactly to the claim (and no corrupt shape)
+		// earn the measured line verbatim -- it carries retries/repair spend.
+		expect(buildPlanView({ ...stamped, promptAccounting: measured }, 0).promptAccounting).toBe(
 			measured,
-		);
-		expect(buildPlanView({ ...stamped, promptAccounting: measured }, 0).promptAccounting).toContain(
-			"(derived)",
 		);
 	});
 

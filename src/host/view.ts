@@ -345,12 +345,13 @@ function validatedRecordedAccounting(
 		const nodeCount = Number(legacy[1]);
 		if (nodeCount !== nodes.length || Number(legacy[2]) !== nodeCount * 6 + 3) return undefined;
 		if (shapeUsed !== undefined && shapeUsed !== nodeCount * 5) return undefined;
-		// Legacy lines carried no measured stamps: only provenance or an exact
-		// match to the current derivation earns verbatim (unmarked) display.
-		// F-25: stamp sums come from the same unauthenticated record, so
-		// they can never authenticate a verbatim (unmarked) line.
-		void hasProvenance;
-		return undefined;
+		// F-23/F-29: show verbatim only with stamp provenance summing exactly
+		// to the claim, or when the claim exactly equals the derivation from
+		// the record's own nodes; otherwise the caller marks it derived.
+		return hasProvenance(nodeCount * 5, nodeCount) ||
+			value === promptAccounting(record.graph?.nodes ?? [])
+			? value
+			: undefined;
 	}
 	const match = ACCOUNTING_RE.exec(value);
 	if (!match) return undefined;
@@ -360,18 +361,17 @@ function validatedRecordedAccounting(
 	if (nodeCount !== nodes.length || Number(match[4]) !== branches + selections + 3)
 		return undefined;
 	if (shapeUsed !== undefined && branches !== shapeUsed) return undefined;
-	if (derived) {
-		if (branches < Number(derived[2]) || selections < Number(derived[3])) return undefined;
-		// F-25: derived-equality and stamp provenance both read only the
-		// record's own unauthenticated fields (a forged record can stamp
-		// sums matching its claim, and degraded nodes with invalid stamps
-		// derive misleading totals), so no persisted line is ever shown
-		// verbatim; the caller renders the marked derivation instead.
-		void derivedBranches;
-		void derivedSelections;
-		void hasProvenance;
-	}
-	return undefined;
+	if (!derived) return hasProvenance(branches, selections) ? value : undefined;
+	if (branches < Number(derived[2]) || selections < Number(derived[3])) return undefined;
+	// F-23/F-29: a recorded measured line (retries/repair included) is shown
+	// verbatim when per-node stamps sum exactly to its totals, and an exact
+	// derivation match is shown verbatim too (it is the derivation); a merely
+	// plausible inflated line without stamp provenance falls back to the
+	// caller-marked derivation.
+	return hasProvenance(branches, selections) ||
+		(branches === derivedBranches && selections === derivedSelections)
+		? value
+		: undefined;
 }
 
 export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanView {

@@ -548,6 +548,36 @@ function selectorCandidateText(text: string): string {
 				(hasLens || hasCandidateRef)
 			)
 				return false;
+			// F-24: long declarative steering naming a PRESENTED reference is
+			// dropped whatever its length: a lens-as-noun ("the robust one"),
+			// a candidate+index, or a superlative next to an explicit index.
+			// A superlative about the branch's own solution ("the best branch
+			// is the evidence-based cache write...") names neither and stays.
+			const hasExplicitIndex = words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
+			const lensRef =
+				/\b(direct|robust|complete|contrarian|evidence)( 2)?\s+(one|candidate|branch|option|choice|entry|take|lens)\b/.test(
+					normalised,
+				);
+			const candidateIndexRef =
+				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|index|kandidat)\s+#?(?:\d+|first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight)\b/.test(
+					normalised,
+				);
+			if (lensRef) return false;
+			if (hasSuperlative && (hasExplicitIndex || candidateIndexRef)) return false;
+			// German/Arabic declarative superlative+candidate forms (unlisted
+			// languages cannot be enumerated; name the candidate/superlative).
+			if (
+				/\b(beste|besten|bester|bestem)\b/.test(normalised) &&
+				/\b(kandidat|optionen|option|wahl|zweig|variante)\b/.test(normalised)
+			)
+				return false;
+			if (
+				/[\u0600-\u06FF]/.test(line) &&
+				/(?:\u0627\u0644\u0623\u0641\u0636\u0644|\u0623\u0641\u0636\u0644|\u0623\u062d\u0633\u0646)/.test(
+					line,
+				)
+			)
+				return false;
 			return true;
 		})
 		.join("\n");
@@ -891,7 +921,10 @@ async function attemptFill(
 		successes = mergeBranches(prior, outcome.branches);
 		failed = mergeFailed(priorFailed, outcome.failed, successes);
 	}
-	if (successes.length === 1) {
+	// F-25: a sole survivor beside failed branches gets selector scrutiny
+	// (sanitised candidate text + candidates_note + strict verdict) instead
+	// of an unconditional install; only a lone allocated branch skips.
+	if (successes.length === 1 && failed.length === 0) {
 		return treeFillFrom(
 			successes,
 			0,
@@ -1146,14 +1179,11 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 	} catch (error) {
 		const root = rootCause(error);
 		if (isAbortError(root)) {
-			// F-23: roll ctx counters back by exactly this node's aborted spend
-			// (delta, so concurrent siblings' completed increments survive).
-			ctx.branchCalls = Math.max(0, ctx.branchCalls - ((node.branchAttempts ?? 0) - (snap.b ?? 0)));
-			ctx.selectionCalls = Math.max(
-				0,
-				ctx.selectionCalls - ((node.selectionAttempts ?? 0) - (snap.s ?? 0)),
-			);
-			restoreAttempts(node, snap);
+			// F-30: stamps/counters increment only for calls settled before the
+			// abort (attemptBranch/attemptSelection guards), i.e. spend that
+			// actually reached the provider -- retain it (snap kept for shape);
+			// calls that never settled were never stamped, so nothing to undo.
+			void snap;
 			throw root;
 		}
 		await ensureLive(opts.signal);
@@ -1345,16 +1375,9 @@ async function repairPass(
 			applyFill(ctx, node, fill);
 		} catch (error) {
 			if (isAbortError(rootCause(error))) {
-				// F-23: roll ctx counters back with the node stamps (delta).
-				ctx.branchCalls = Math.max(
-					0,
-					ctx.branchCalls - ((node.branchAttempts ?? 0) - (snap.b ?? 0)),
-				);
-				ctx.selectionCalls = Math.max(
-					0,
-					ctx.selectionCalls - ((node.selectionAttempts ?? 0) - (snap.s ?? 0)),
-				);
-				restoreAttempts(node, snap);
+				// F-30: retain stamps/counters for calls settled before the
+				// abort (real billed spend); unsettled calls never stamped.
+				void snap;
 				throw error;
 			}
 			// F-27: non-abort failure retains attempt stamps on purpose -- the repair

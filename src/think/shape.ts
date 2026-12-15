@@ -481,7 +481,7 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 					(typeof node.allocatedBranches === "number" &&
 					Number.isInteger(node.allocatedBranches) &&
 					node.allocatedBranches >= 0
-						? node.allocatedBranches
+						? Math.min(MAX_BRANCHES, Math.max(MIN_BRANCHES, node.allocatedBranches))
 						: undefined) ??
 					defaultBranchesForKind(node.kind);
 				if (count >= 2) selectCalls += 1;
