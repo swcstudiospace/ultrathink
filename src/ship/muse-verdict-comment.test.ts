@@ -16,6 +16,7 @@ import {
 import type { ReviewResult, Run } from "./types.ts";
 
 const SHA = "a".repeat(40);
+const SHA2 = "b".repeat(40);
 
 function result(over: Partial<ReviewResult>): ReviewResult {
 	return {
@@ -103,7 +104,9 @@ describe("buildVerdictComment", () => {
 					provenance: "incumbent",
 				},
 			],
-			{ round: 2, headSha: SHA },
+			// New contract (SPE-47514 latch fix): a later round clears a located
+			// finding only on a MOVED head whose diff touched the finding's file.
+			{ round: 2, headSha: SHA2, touchedPaths: ["src/c.ts"] },
 		);
 		const driverScore = computeDriverScore(ledger.findings, [
 			{ stage: "incumbent", status: "ran" },
