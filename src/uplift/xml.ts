@@ -91,14 +91,135 @@ function findRootOpen(text: string): { index: number; name: string } | undefined
 	return undefined;
 }
 
-/** Index of the last `</name>` (case-insensitive) at or after `min`, or -1. */
-function findLastClose(text: string, name: string, min: number): number {
-	const wanted = `${name.toUpperCase()}>`;
-	for (let at = text.lastIndexOf("</"); at >= min; at = text.lastIndexOf("</", at - 1)) {
-		if (text.slice(at + 2, at + 2 + wanted.length).toUpperCase() === wanted) return at;
-		if (at === 0) break;
+/**
+ * Index of the close matching the root opener (case-insensitive whole-qname),
+ * counting nested same-name elements, or -1. Inert regions and quoted
+ * attribute values are skipped whole, so a `</name>` there never matches;
+ * the FIRST matching close wins (single-root seam, F-5) - content after it
+ * is judged by the caller, never silently absorbed into `inner`.
+ */
+function findMatchingClose(text: string, name: string, min: number): number {
+	const wanted = name.toUpperCase();
+	let depth = 1;
+	for (let i = min; i < text.length; ) {
+		if (text[i] !== "<") {
+			const nextLt = text.indexOf("<", i);
+			i = nextLt === -1 ? text.length : nextLt;
+			continue;
+		}
+		if (text.startsWith("<!--", i)) {
+			const e = text.indexOf("-->", i + 4);
+			if (e === -1) return -1;
+			i = e + 3;
+			continue;
+		}
+		if (text.startsWith("<![CDATA[", i)) {
+			const e = text.indexOf("]]>", i + 9);
+			if (e === -1) return -1;
+			i = e + 3;
+			continue;
+		}
+		if (text.startsWith("<?", i)) {
+			const e = text.indexOf("?>", i + 2);
+			if (e === -1) return -1;
+			i = e + 2;
+			continue;
+		}
+		if (text.startsWith("<!", i)) {
+			const e = declarationEndAt(text, i);
+			if (e === -1) return -1;
+			i = e + 1;
+			continue;
+		}
+		const isClose = text[i + 1] === "/" && /[A-Za-z_]/.test(text[i + 2] ?? "");
+		const isOpen = !isClose && /[A-Za-z_]/.test(text[i + 1] ?? "");
+		if (!isClose && !isOpen) {
+			i++;
+			continue;
+		}
+		let e = tagEndAt(text, i);
+		if (e === -1) {
+			// Malformed tag: retokenise from a nested '<' outside quotes
+			// (unless it starts an attribute value), else jump the lenient
+			// span as one unit - never rescan its interior char-by-char.
+			let quote = "";
+			let nested = -1;
+			for (let j = i + 1; j < text.length; j++) {
+				const ch = text[j]!;
+				if (quote) {
+					if (ch === quote) quote = "";
+				} else if (ch === '"' || ch === "'") quote = ch;
+				else if (ch === "<") {
+					nested = j;
+					break;
+				} else if (ch === ">") break;
+			}
+			if (nested !== -1) {
+				let p = nested - 1;
+				while (p > i && /[ \t\r\n]/.test(text[p]!)) p--;
+				if (text[p] !== "=") {
+					i = nested;
+					continue;
+				}
+			}
+			e = tagEndAtLenient(text, i);
+			if (e === -1) return -1;
+		}
+		const nameStart = i + 1 + (isClose ? 1 : 0);
+		let nameEnd = nameStart;
+		while (nameEnd < text.length && QNAME_CHAR_RE.test(text[nameEnd]!)) nameEnd++;
+		if (text.slice(nameStart, nameEnd).toUpperCase() === wanted) {
+			if (isClose) {
+				depth--;
+				if (depth === 0) return i;
+			} else if (selfClosingSlashAt(text, i, e) === -1) depth++;
+		}
+		i = e + 1;
 	}
 	return -1;
+}
+
+/**
+ * True when `tail` (text after the matching root close) carries any element
+ * (open, close or self-closing, any name) outside inert regions - i.e. a
+ * second root/document element (F-5). Plain trailing prose is not an
+ * element and stays droppable, preserving the pre-existing contract.
+ */
+function hasElementAfterClose(tail: string): boolean {
+	for (let i = 0; i < tail.length; ) {
+		const lt = tail.indexOf("<", i);
+		if (lt === -1) return false;
+		i = lt;
+		if (tail.startsWith("<!--", i)) {
+			const e = tail.indexOf("-->", i + 4);
+			if (e === -1) return true;
+			i = e + 3;
+			continue;
+		}
+		if (tail.startsWith("<![CDATA[", i)) {
+			const e = tail.indexOf("]]>", i + 9);
+			if (e === -1) return true;
+			i = e + 3;
+			continue;
+		}
+		if (tail.startsWith("<?", i)) {
+			const e = tail.indexOf("?>", i + 2);
+			if (e === -1) return true;
+			i = e + 2;
+			continue;
+		}
+		if (tail.startsWith("<!", i)) {
+			const e = declarationEndAt(tail, i);
+			if (e === -1) return true;
+			i = e + 1;
+			continue;
+		}
+		const isClose = tail[i + 1] === "/" && /[A-Za-z_]/.test(tail[i + 2] ?? "");
+		const isOpen = !isClose && /[A-Za-z_]/.test(tail[i + 1] ?? "");
+		if (isClose || isOpen) return true;
+		i++;
+	}
+	return false;
 }
 
 /**
@@ -878,12 +999,13 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 /** Why a reply was refused: an unclosed known root (cut off), no usable known root, or a closed root short of children. */
 export type UpliftCheck =
 	| { ok: true; xml: string }
-	| { ok: false; reason: "unclosed_root" | "no_root" | "oversize" | "root_spawn" }
+	| { ok: false; reason: "unclosed_root" | "no_root" | "oversize" | "root_spawn" | "second_root" }
 	| { ok: false; reason: "missing_child"; missing: string[] };
 
 /**
  * Accepts only a complete uplift: a closed root named in ROOT_TAGS carrying every required child. Everything before the
- * opener (prose, fences, declarations, thinking) and after the closer is dropped. A refusal says why.
+ * opener (prose, fences, declarations, thinking) and plain trailing prose after the closer is dropped, but any
+ * element after the first matching root close is a second root and rejects (single-root seam, F-5). A refusal says why.
  */
 export function checkUpliftXml(
 	raw: string,
@@ -904,9 +1026,13 @@ export function checkUpliftXml(
 	if (openEnd === -1) return { ok: false, reason: "unclosed_root" };
 	if (selfClosingSlashAt(stripped, root.index, openEnd) !== -1)
 		return { ok: false, reason: "no_root" };
-	const close = findLastClose(stripped, root.name, openEnd + 1);
+	const close = findMatchingClose(stripped, root.name, openEnd + 1);
 	if (close === -1) return { ok: false, reason: "unclosed_root" };
 	const closeEnd = stripped.indexOf(">", close) + 1;
+	// F-5: single-root seam - slice to the FIRST matching close (above), never
+	// the last, and reject any element after it instead of absorbing a second
+	// root (whose spawn tags would otherwise nest and evade hasRootSpawnChild).
+	if (hasElementAfterClose(stripped.slice(closeEnd))) return { ok: false, reason: "second_root" };
 	const inner = stripped.slice(openEnd + 1, close);
 	const rootBindings = parseNamespaceBindings(
 		stripped.slice(root.index + 1 + root.name.length, openEnd),
@@ -942,7 +1068,7 @@ export function checkUpliftXml(
 		return { ok: false, reason: "missing_child", missing: allMissing };
 	let sOpenEnd = sRoot ? tagEndAt(sanitized, sRoot.index) : -1;
 	if (sRoot && sOpenEnd === -1) sOpenEnd = tagEndAtLenient(sanitized, sRoot.index);
-	const sClose = sRoot && sOpenEnd !== -1 ? findLastClose(sanitized, sRoot.name, sOpenEnd + 1) : -1;
+	const sClose = sRoot && sOpenEnd !== -1 ? findMatchingClose(sanitized, sRoot.name, sOpenEnd + 1) : -1;
 	// Minted self-closing expansion: `<TAG><ORIGINAL>..</ORIGINAL></TAG>rest`
 	// (children in `rest` were after a self-closing root, never its children).
 	if (
