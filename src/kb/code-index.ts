@@ -574,8 +574,7 @@ export function readContainedRepoFile(
 			// and fails closed. Strip only one marker per component so
 			// legitimate suffixes in other components are preserved.
 			const candidates = new Set<string>([fdPath]);
-			if (fdPath.endsWith(deletedSuffix))
-				candidates.add(fdPath.slice(0, -deletedSuffix.length));
+			if (fdPath.endsWith(deletedSuffix)) candidates.add(fdPath.slice(0, -deletedSuffix.length));
 			const parts = fdPath.split(sep);
 			parts.forEach((part, i) => {
 				if (!part.endsWith(deletedSuffix)) return;
