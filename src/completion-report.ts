@@ -40,12 +40,10 @@ export function runWithAttemptReporting<T>(fn: () => Promise<T>): AttemptTracked
 				return value;
 			},
 			(error: unknown) => {
-				if (store.attempts !== undefined) {
-					tracked.reportedAttempts = store.attempts;
-					// F-24: carry attempts on the error itself so rejection/late
-					// handlers that never see the tracked snapshot still count them.
-					if (readReport(error) === undefined) attachReport(error, { attempts: store.attempts });
-				}
+				// F-28: snapshot attempts on the tracked promise only. Attaching a bare
+				// {attempts} report here would make classifyFill treat an unclassified
+				// (e.g. transient) rejection as completer-classified and non-retryable.
+				if (store.attempts !== undefined) tracked.reportedAttempts = store.attempts;
 				throw error;
 			},
 		),

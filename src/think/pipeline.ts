@@ -490,7 +490,7 @@ export function selectorCandidateText(text: string): string {
 				.replace(/[^\p{L}\p{N}]+/gu, " ")
 				.trim();
 			const neighbourNorm = (s: string): string =>
-				s.normalize("NFKD").replace(/\p{M}/gu, "").replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}])/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+				s.normalize("NFKD").replace(/\p{M}/gu, "").replace(/\u0640/gu, "").toLowerCase().replace(/[^\s]+/g, (word) => /[\u0400-\u04FF]/.test(word) && !/[a-z\u0370-\u03FF]/.test(word) ? word : word.replace(/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0455\u04bb\u03bf\u03c1\u03b5\u03b9\u03ba\u03bd\u03c4\u03c7\u03b1]/g, (ch) => CONFUSABLES[ch] ?? ch)).replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}])/gu, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 			const prevNorm = fragIndex > 0 ? neighbourNorm(allLines[fragIndex - 1] ?? "") : "";
 			const nextNorm = fragIndex < allLines.length - 1 ? neighbourNorm(allLines[fragIndex + 1] ?? "") : "";
 			if (/^#?\d+$/.test(normalised)) return false;

@@ -520,6 +520,12 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		const recommended =
 			options.find((o) => typeof o?.label === "string" && o.label === defaultLabel)?.label ??
 			defaultLabel;
+		// F-29: answers/recommended labels are forged-record text too: sanitise like question, never verbatim.
+		const answer =
+			typeof c.answer === "string" ? sanitizeInstalledText(selectorCandidateText(c.answer)) : "";
+		const sanitizedRecommended = recommended
+			? sanitizeInstalledText(selectorCandidateText(recommended))
+			: "";
 		return {
 			id: c.id,
 			// F-26: forged non-string question must fail closed like title/thinking/conclusion, never reach text.split.
@@ -527,8 +533,8 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				selectorCandidateText(typeof c.question === "string" ? c.question : ""),
 			),
 			blocking: c.blocking,
-			...(c.answer ? { answer: c.answer } : {}),
-			...(recommended ? { recommended } : {}),
+			...(answer ? { answer } : {}),
+			...(sanitizedRecommended ? { recommended: sanitizedRecommended } : {}),
 		};
 	});
 	const modelResolution = projectResolution(record.modelResolution);
@@ -542,7 +548,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				: {}),
 		...(record.skill ? { skill: record.skill.name } : {}),
 		...(plan?.graphId ? { graphId: plan.graphId } : {}),
-		...(graph?.goal ? { goal: graph.goal } : {}),
+		...(typeof graph?.goal === "string" && sanitizeInstalledText(selectorCandidateText(graph.goal))
+			? { goal: sanitizeInstalledText(selectorCandidateText(graph.goal)) }
+			: {}),
 		// F-26: restore the persisted-view contract: a persisted record's
 		// final prompt is exposed as fullPromptXml (display-only projection;
 		// dispatch gating below still derives from the record's own gate
