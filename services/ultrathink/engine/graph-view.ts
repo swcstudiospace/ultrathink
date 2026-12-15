@@ -21,6 +21,7 @@ import {
 	type TotEvidence,
 } from "../../../src/think/types.ts";
 import { splitRationaleSteps } from "../../../src/track/plan.ts";
+import { promptAccounting } from "../../../src/think/double-uplift.ts";
 
 export interface GraphViewNode {
 	/** Model-supplied id, one line, at most 40 chars. */
@@ -68,6 +69,8 @@ export interface GraphView {
 	truncated?: true;
 	/** F-26: the persisted nodes claim >48 branches in sum (forged or amplified spend); flagged here since totEvidence is never rendered for persisted records. */
 	branchBudgetExceeded?: true;
+	/** F-27 (round 3): stamp-derived prompt accounting from the persisted nodes' measured branch/selection attempts (retries/repair/internal attempts included), present only when stamps are recorded; absent stamps derive nothing here rather than displaying the nominal allocation as measured spend. */
+	promptAccounting?: string;
 }
 
 const ID_MAX = 40;
@@ -309,6 +312,13 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		claimedBranches += candidates.length > 0 ? Math.max(...candidates) : 0;
 	}
 	if (claimedBranches > 48) view.branchBudgetExceeded = true;
+	// F-27 (round 3): surface measured spend from valid stamps instead of discarding it for the kind-derived nominal allocation.
+	const hasStamp = read.some(
+		(item) =>
+			(Number.isInteger(item.branchAttempts) && (item.branchAttempts ?? -1) >= 0) ||
+			(Number.isInteger(item.selectionAttempts) && (item.selectionAttempts ?? -1) >= 0),
+	);
+	if (hasStamp) view.promptAccounting = promptAccounting(read);
 	return view;
 }
 

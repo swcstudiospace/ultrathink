@@ -367,6 +367,26 @@ function recordedBranchSpendExceeded(record: SessionRecord): boolean {
 	return claimed > 48;
 }
 
+/**
+ * F-27 (round 3): measured spend is operator-facing accounting, not discarded for the nominal allocation. When per-node attempt stamps are recorded, the stamp-derived line governs -- verbatim when a recorded line corroborates the stamp sums exactly, marked `(measured)` when no line was recorded. A recorded line matching neither stamps nor derivation is unauthenticated and falls back to the derived line (undefined here).
+ */
+function measuredPromptAccounting(record: SessionRecord): string | undefined {
+	const rawNodes = record.graph?.nodes ?? [];
+	const hasStamp = rawNodes.some(
+		(n) =>
+			typeof n === "object" &&
+			n !== null &&
+			(isNonNegativeInt((n as { branchAttempts?: unknown }).branchAttempts) ||
+				isNonNegativeInt((n as { selectionAttempts?: unknown }).selectionAttempts)),
+	);
+	if (!hasStamp) return undefined;
+	const measured = promptAccounting(rawNodes);
+	const recorded =
+		typeof record.promptAccounting === "string" ? record.promptAccounting : undefined;
+	if (recorded !== undefined && recorded !== measured) return undefined;
+	return recorded ?? `${measured} (measured)`;
+}
+
 export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanView {
 	const { graph, plan, tracking } = record;
 	const levels = graph ? dependencyLevels(graph.nodes) : [];
@@ -452,9 +472,12 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		...(projectStageMetrics(record) ? { stageMetrics: projectStageMetrics(record) } : {}),
 		...(nodes.length > 0
 			? {
-					// F-27: always the derived line -- a recorded line is unauthenticated
-					// session data and is never honoured verbatim.
-					promptAccounting: `${promptAccounting(unstampedNodes(record))} (derived)`,
+					// F-27 (round 3): measured stamp-derived accounting when stamps are
+					// recorded (corroborated verbatim or marked measured); otherwise the
+					// derived line -- a lone recorded line is never honoured verbatim.
+					promptAccounting:
+						measuredPromptAccounting(record) ??
+						`${promptAccounting(unstampedNodes(record))} (derived)`,
 				}
 			: {}),
 		...(projectDispatchGate(record)

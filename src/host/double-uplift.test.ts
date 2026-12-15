@@ -82,13 +82,11 @@ describe("buildPlanView double uplift projection", () => {
 				})),
 			},
 		} as unknown as SessionRecord;
-		// F-24: stamps are stripped from a persisted record (unauthenticated),
-		// so a claim above the allocation floor/48 ceiling is not honoured
-		// verbatim; it falls back to the derived, marked line.
+		// F-27 (round 3): stamps summing exactly to the recorded line corroborate
+		// it, so measured spend (80 branches) is displayed, not the nominal 49.
 		const view = buildPlanView({ ...stamped, promptAccounting: measured }, 0);
-		expect(view.promptAccounting).toBe(
-			"1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59 (derived)",
-		);
+		expect(view.promptAccounting).toBe(measured);
+		expect(view.branchBudgetExceeded).toBe(true);
 	});
 
 	test("F-24/F-26: a shape-used-matching recorded line above the ceiling is forged-corroborated only -- derived fallback plus branchBudgetExceeded", () => {

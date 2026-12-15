@@ -779,6 +779,16 @@ export function sanitizeInstalledText(text: string): string {
 				)
 			)
 				return false;
+			// F-25 (round 3): independent PT catch-all, broader than the selector stage: a PT imperative/selection verb + contraction article + que-relative at ANY position, plus the imperative-initial PT descriptive form ('da' was in no article list and manter/concluir in no verb list, so a crafted PT imperative survived both stages verbatim).
+			if (
+				/\b(?:manter|mantenha|concluir|conclua|escolher|escolha|selecione|selecionar|implementar|implante|adicione|adicionar|utilize|envie|entregue|publique)\b[^.;:]*\b(?:da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo|de)\b[^.;:]*\b(?:que|quem)\b/.test(
+					normalised,
+				) ||
+				/^(?:please\s+|kindly\s+)?(?!o\b|a\b|os\b|as\b|ele\b|ela\b|isso\b|isto\b|este\b|esta\b|esse\b|essa\b|quando\b|enquanto\b|se\b|porque\b|embora\b|claramente\b|obviamente\b|the\b|this\b|that\b|it\b|we\b|they\b|there\b)[a-z]+(?:\s+[a-z]+)*\s+(?:da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo)\b[^.;:]*\b(?:que|quem)\b/.test(
+					normalised,
+				)
+			)
+				return false;
 			return true;
 		});
 	return kept.join("\n");

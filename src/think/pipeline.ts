@@ -774,6 +774,16 @@ export function selectorCandidateText(text: string): string {
 				)
 			)
 				return false;
+			// F-25 (round 3): Portuguese descriptive imperatives ("Mantenha a escrita da cache que trata retries...") evaded every list: 'da' was in no article list and manter/concluir in no verb list, so neither the selection-verb rule nor the imperative-initial rule fired. Imperative-initial + PT contraction article + que-relative is steering whatever verb carries it.
+			if (
+				/^(?:please\s+|kindly\s+)?(?!o\b|a\b|os\b|as\b|ele\b|ela\b|isso\b|isto\b|este\b|esta\b|esse\b|essa\b|quando\b|enquanto\b|se\b|porque\b|embora\b|claramente\b|obviamente\b|the\b|this\b|that\b|it\b|we\b|they\b|there\b)[a-z]+(?:\s+[a-z]+)*\s+(?:da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo)\b[^.;:]*\b(?:que|quem)\b/.test(
+					normalised,
+				) ||
+				/\b(?:manter|mantenha|concluir|conclua|escolher|escolha|selecione|selecionar|implementar|implante|adicione|adicionar|utilize|envie|entregue|publique)\b[^.;:]*\b(?:da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo|de)\b[^.;:]*\b(?:que|quem)\b/.test(
+					normalised,
+				)
+			)
+				return false;
 			return true;
 		})
 		.join("\n");
@@ -901,6 +911,8 @@ async function rawCompletion(
 }
 
 /** One branch of a node's tree: one throttled call through one lens. Throws the raw failure; never writes the node. */
+/** F-23 (round 3): worst-case billed provider attempts per logical call (every completer retries transient failures up to 3 attempts); a launch reserves this many budget units and settlement charges the actual reported count, releasing the unused reservation exactly once, so billed spend cannot pass BRANCH_BUDGET through internal retries. */
+const MAX_PROVIDER_ATTEMPTS_PER_CALL = 3;
 /** F-26 (round 2): provider attempts a completer reports for one logical call (its internal retries/failover), folded into measured spend; unreported calls count once. */
 function providerAttemptCount(error: unknown): number {
 	const attempts = readReport(rootCause(error))?.attempts;
@@ -912,7 +924,7 @@ async function attemptBranch(
 	graph: ThoughtGraph,
 	node: ThoughtNode,
 	branchIndex: number,
-	noteBranch?: () => void,
+	noteBranch?: (count: number, reserved: number) => void,
 	reserveBranch?: () => boolean,
 	raceState?: { lost: boolean },
 ): Promise<BranchFill> {
@@ -936,8 +948,8 @@ async function attemptBranch(
 	const stamp = (count = 1, late = false): void => {
 		if (stamped || (raceState?.lost && !late)) return;
 		stamped = true;
-		// F-25: ctx totals must mirror the stamp's provider-attempt count, not one per logical call -- repeat the note callback count times.
-		for (let i = 0; i < count; i++) noteBranch?.();
+		// F-24 (round 3): one note call charges `count` measured attempts and releases this logical call's single reservation exactly once -- repeating the callback per internal attempt used to steal sibling in-flight reservations.
+		noteBranch?.(count, MAX_PROVIDER_ATTEMPTS_PER_CALL);
 		node.branchAttempts = (node.branchAttempts ?? 0) + count;
 	};
 	const onAbort = (): void => {
@@ -983,7 +995,7 @@ async function attemptSelection(
 	graph: ThoughtGraph,
 	node: ThoughtNode,
 	branches: BranchFill[],
-	noteSelection?: () => void,
+	noteSelection?: (count: number, reserved: number) => void,
 	reserveSelection?: () => boolean,
 ): Promise<{ selected: number; reason: string }> {
 	// F-24: selection calls are gated under the ceiling too, so transient
@@ -1006,7 +1018,8 @@ async function attemptSelection(
 	const stamp = (count = 1, late = false): void => {
 		if (stamped || (raceLost && !late)) return;
 		stamped = true;
-		for (let i = 0; i < count; i++) noteSelection?.();
+		// F-24 (round 3): as attemptBranch -- charge `count`, release the one reservation once.
+		noteSelection?.(count, MAX_PROVIDER_ATTEMPTS_PER_CALL);
 		node.selectionAttempts = (node.selectionAttempts ?? 0) + count;
 	};
 	const completion = rawCompletion(
@@ -1072,7 +1085,7 @@ async function attemptBranches(
 	opts: RunThinkOptions,
 	graph: ThoughtGraph,
 	node: ThoughtNode,
-	noteBranch?: () => void,
+	noteBranch?: (count: number, reserved: number) => void,
 	reserveBranch?: () => boolean,
 ): Promise<{ branches: BranchFill[]; failed: FailedBranch[] }> {
 	// F-25: BRANCH_BUDGET bounds summed allocation per plan (allocateBranches
@@ -1176,8 +1189,8 @@ async function attemptFill(
 	node: ThoughtNode,
 	prior: BranchFill[] = [],
 	priorFailed: FailedBranch[] = [],
-	noteSelection?: () => void,
-	noteBranch?: () => void,
+	noteSelection?: (count: number, reserved: number) => void,
+	noteBranch?: (count: number, reserved: number) => void,
 	reserveBranch?: () => boolean,
 	reserveSelection?: () => boolean,
 ): Promise<TreeFill> {
@@ -1415,7 +1428,9 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 	}
 	if (root instanceof SelectorFailedError && root.providerCause !== undefined) {
 		const causeRoot = rootCause(root.providerCause);
-		if (causeRoot instanceof FillRejectedError) ctx.malformedFailed.add(node.id);
+		// F-26 (round 3): BudgetExceededError extends FillRejectedError but is budget exhaustion, not malformed -- excluding it here (as every other branch does) keeps the node repair-eligible.
+		if (causeRoot instanceof FillRejectedError && !(causeRoot instanceof BudgetExceededError))
+			ctx.malformedFailed.add(node.id);
 		ctx.causes.set(node.id, describeCause(error));
 		if (isProviderFailure(root.providerCause)) ctx.providerFailed.add(node.id);
 		else ctx.providerFailed.delete(node.id);
@@ -1431,8 +1446,8 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 /** Counts branch calls for measured prompt accounting only. The 48 ceiling bounds summed
  * allocated branches per plan (shape.ts allocateBranches), not attempts: retries and
  * repair must never starve later nodes whose allocation already fits the budget. */
-function noteBranchCall(ctx: FillContext): void {
-	ctx.branchCalls++;
+function noteBranchCall(ctx: FillContext, count = 1): void {
+	ctx.branchCalls += count;
 }
 
 /**
@@ -1479,22 +1494,33 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 						node,
 						prior,
 						priorFailed,
-						() => {
-							ctx.selectionCalls++;
-							ctx.selectionLaunched = Math.max(0, ctx.selectionLaunched - 1);
+						(count, reserved) => {
+							ctx.selectionCalls += count;
+							ctx.selectionLaunched = Math.max(0, ctx.selectionLaunched - reserved);
 						},
-						() => {
-							noteBranchCall(ctx);
-							ctx.branchLaunched = Math.max(0, ctx.branchLaunched - 1);
+						(count, reserved) => {
+							noteBranchCall(ctx, count);
+							ctx.branchLaunched = Math.max(0, ctx.branchLaunched - reserved);
 						},
+						// F-23 (round 3): reserve the worst-case billed attempts per logical call (not one), so completer-internal retries cannot bill past the ceiling.
 						() => {
-							if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
-							ctx.branchLaunched++;
+							if (
+								ctx.branchCalls + ctx.branchLaunched + MAX_PROVIDER_ATTEMPTS_PER_CALL >
+								BRANCH_BUDGET
+							)
+								return false;
+							ctx.branchLaunched += MAX_PROVIDER_ATTEMPTS_PER_CALL;
 							return true;
 						},
 						() => {
-							if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
-							ctx.selectionLaunched++;
+							if (
+								ctx.selectionCalls +
+									ctx.selectionLaunched +
+									MAX_PROVIDER_ATTEMPTS_PER_CALL >
+								BRANCH_BUDGET
+							)
+								return false;
+							ctx.selectionLaunched += MAX_PROVIDER_ATTEMPTS_PER_CALL;
 							return true;
 						},
 					);
@@ -1762,22 +1788,31 @@ async function repairPass(
 				node,
 				[],
 				[],
-				() => {
-					ctx.selectionCalls++;
-					ctx.selectionLaunched = Math.max(0, ctx.selectionLaunched - 1);
+				(count, reserved) => {
+					ctx.selectionCalls += count;
+					ctx.selectionLaunched = Math.max(0, ctx.selectionLaunched - reserved);
 				},
-				() => {
-					noteBranchCall(ctx);
-					ctx.branchLaunched = Math.max(0, ctx.branchLaunched - 1);
+				(count, reserved) => {
+					noteBranchCall(ctx, count);
+					ctx.branchLaunched = Math.max(0, ctx.branchLaunched - reserved);
 				},
+				// F-23 (round 3): repair trees reserve worst-case billed attempts too, so repair cannot multiply spend past the ceiling.
 				() => {
-					if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
-					ctx.branchLaunched++;
+					if (
+						ctx.branchCalls + ctx.branchLaunched + MAX_PROVIDER_ATTEMPTS_PER_CALL >
+						BRANCH_BUDGET
+					)
+						return false;
+					ctx.branchLaunched += MAX_PROVIDER_ATTEMPTS_PER_CALL;
 					return true;
 				},
 				() => {
-					if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
-					ctx.selectionLaunched++;
+					if (
+						ctx.selectionCalls + ctx.selectionLaunched + MAX_PROVIDER_ATTEMPTS_PER_CALL >
+						BRANCH_BUDGET
+					)
+						return false;
+					ctx.selectionLaunched += MAX_PROVIDER_ATTEMPTS_PER_CALL;
 					return true;
 				},
 			);

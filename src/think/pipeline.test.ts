@@ -257,6 +257,40 @@ describe("runThink", () => {
 		expect(result.graph.nodes[0]?.thinking).toContain("add a lock around the cache write");
 	});
 
+	test("F-23/F-24 (round 3): completer-internal attempts (report attempts 3) cannot bill past the 48 ceiling, and a stamp releases only its own reservation", async () => {
+		const result = await runThink({
+			uplift,
+			...seams,
+			fillRetries: 2,
+			complete: async (system) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				const err = new Error("blip");
+				attachReport(err, { attempts: 3, httpStatus: 429 });
+				throw err;
+			},
+		});
+		const billed = result.graph.nodes.reduce((sum, n) => sum + (n.branchAttempts ?? 0), 0);
+		expect(billed).toBeLessThanOrEqual(48);
+		expect(result.promptAccounting).toContain(`${billed} branches`);
+	});
+
+	test("F-25 (round 3): a Portuguese descriptive imperative (da/que, unlisted verb) is dropped at install, not installed verbatim", async () => {
+		const result = await runThink({
+			uplift,
+			...seams,
+			fillRetries: 0,
+			complete: async (system) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
+				return fillXml("Mantenha a escrita da cache que trata retries sem mencionar a migração.");
+			},
+		});
+		for (const n of result.graph.nodes) {
+			expect(n.conclusion).not.toContain("Mantenha");
+			expect(n.thinking).not.toContain("Mantenha");
+		}
+	});
+
 	test("repair refills a stale successor even when malformed retries burned the branch budget", async () => {
 		const prompts = new Map<string, string[]>();
 		const result = await runThink({
