@@ -481,6 +481,15 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	// Stage 2: uplift. F-22: validate unconditionally, even when uplift is
 	// disabled/off, so a non-string repo never reaches substrate escapeXmlAttr.
 	const upliftTool = config.tools.uplift;
+	// F-26: cache goal exactly once; a second read yielding a non-string (or
+	// throwing) must not reach buildCiUpliftPrefix as a raw TypeError.
+	let cachedGoal: unknown;
+	let goalUnreadable = false;
+	try {
+		cachedGoal = input.goal;
+	} catch {
+		goalUnreadable = true;
+	}
 	const invalidUpliftField =
 		typeof input.repo !== "string"
 			? "repo"
@@ -490,7 +499,8 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				? "prNumber"
 				: typeof input.headSha !== "string"
 					? "headSha"
-					: input.goal !== undefined && input.goal !== null && typeof input.goal !== "string"
+					: goalUnreadable ||
+							(cachedGoal !== undefined && cachedGoal !== null && typeof cachedGoal !== "string")
 						? "goal"
 						: !Array.isArray(input.changedFiles) ||
 								input.changedFiles.some((f) => typeof f !== "string")
@@ -520,7 +530,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			prNumber: input.prNumber,
 			headSha: input.headSha,
 			changedFiles: input.changedFiles,
-			...(input.goal ? { goal: input.goal } : {}),
+			...(typeof cachedGoal === "string" && cachedGoal ? { goal: cachedGoal } : {}),
 		});
 		pushSection("uplift", prefix);
 		stages.push({
@@ -555,7 +565,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	if (swarmLive && !isOwnVariant(legConfig.promptVariant)) {
 		throw new BootStageError(
 			"resolve-config",
-			`legs.${input.leg}.promptVariant ${sanitizeDetail(legConfig.promptVariant)} does not name this leg's own swarm variant ${variant.name}@${variant.version} (per-leg pin; fail-closed)`,
+			`legs.${leg}.promptVariant ${sanitizeDetail(legConfig.promptVariant)} does not name this leg's own swarm variant ${variant.name}@${variant.version} (per-leg pin; fail-closed)`,
 			sortedStages(),
 		);
 	}
@@ -611,9 +621,15 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				const rawChunks: unknown = (pack as { chunks?: unknown }).chunks;
 				const malformed = () =>
 					new Error(
-						"kb pack is malformed (chunks must be a non-empty array of {path:string,score:finite number})",
+						"kb pack is malformed (chunks must be a non-empty array of at most 50 {path:string,score:finite number})",
 					);
-				if (typeof buildSha !== "string" || !Array.isArray(rawChunks) || rawChunks.length === 0)
+				// F-27: bound chunk count (cf. ci-uplift 50-file cap) before any allocation from chunk paths.
+				if (
+					typeof buildSha !== "string" ||
+					!Array.isArray(rawChunks) ||
+					rawChunks.length === 0 ||
+					rawChunks.length > 50
+				)
 					throw malformed();
 				const validated: { path: string; score: number }[] = [];
 				for (const c of rawChunks) {
@@ -646,6 +662,8 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 					),
 					"</boot_kb>",
 				].join("\n");
+				// F-27: bound total extract size (cf. snapshot byte cap) before it can enter prompt/manifest/summary.
+				if (Buffer.byteLength(extract, "utf8") > 65_536) throw malformed();
 				// F-29: read truncated exactly once before pushing any section,
 				// so a throwing getter degrades with no KB extract in the prompt.
 				const truncatedRaw: unknown = truncatedEarly;
