@@ -416,10 +416,25 @@ export function sanitizeInstalledText(text: string): string {
 	// text (as pipeline selectorCandidateText does), so confusable-embedded
 	// steering is judged -- and rendered -- in its folded form at every view.
 	const CONFUSABLES: Record<string, string> = {
-		"\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c",
-		"\u0445": "x", "\u0443": "y", "\u0456": "i", "\u0455": "s", "\u04bb": "h",
-		"\u03bf": "o", "\u03c1": "p", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k",
-		"\u03bd": "v", "\u03c4": "t", "\u03c7": "x", "\u03b1": "a",
+		"\u0430": "a",
+		"\u0435": "e",
+		"\u043e": "o",
+		"\u0440": "p",
+		"\u0441": "c",
+		"\u0445": "x",
+		"\u0443": "y",
+		"\u0456": "i",
+		"\u0455": "s",
+		"\u04bb": "h",
+		"\u03bf": "o",
+		"\u03c1": "p",
+		"\u03b5": "e",
+		"\u03b9": "i",
+		"\u03ba": "k",
+		"\u03bd": "v",
+		"\u03c4": "t",
+		"\u03c7": "x",
+		"\u03b1": "a",
 	};
 	const idxWords = new Set([
 		"first",
