@@ -46,7 +46,7 @@ export async function runUplift(input: {
 	report?: () => CompletionReport | undefined;
 	/**
 	 * Grammar-gate rollout (F-6/F-7): "advisory" (default) keeps the legacy
-	 * presence contract live — grammar findings do not fall back, and a
+	 * presence contract live: grammar findings do not fall back, and a
 	 * strict missing_child retries with legacy presence. "enforce" restores
 	 * the strict behaviour: any non-staged grammar failure falls back.
 	 */
