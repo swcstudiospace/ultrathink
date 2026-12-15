@@ -801,6 +801,10 @@ export function parseSpec(xml: string): ParseOutcome {
 		} else i++;
 	}
 	const stack: SpecNode[] = [];
+	// F-5: open-element counts by qname, so an unmatched close tag is O(1) when
+	// its name is absent from the stack instead of a stack scan (plus pathOf
+	// formatting) per unmatched close tag long after the failure cap is hit.
+	const openCounts = new Map<string, number>();
 	let root: SpecNode | null = null;
 	let truncated = false;
 	let seenDoctype = false;
@@ -1089,6 +1093,23 @@ export function parseSpec(xml: string): ParseOutcome {
 		// ns:TRANSITION/ns:STATE/core child is visible to skeleton/FSM/orphan checks.
 		const localName = name.slice(name.lastIndexOf(":") + 1);
 		if (slash === "/") {
+			// F-5: absent qname => unmatched close; skip the stack scan, and
+			// skip pathOf/failure formatting entirely once the cap is reached.
+			if (!openCounts.has(name)) {
+				if (failures.length < MAX_GRAMMAR_FAILURES) {
+					const parent = stack[stack.length - 1] ?? null;
+					failures.push(
+						failure(
+							"parse",
+							"malformed",
+							name,
+							pathOf(parent),
+							`close tag </${name}> has no open element`,
+						),
+					);
+				}
+				continue;
+			}
 			// Find the matching open element on the stack.
 			let idx = -1;
 			for (let i = stack.length - 1; i >= 0; i--) {
@@ -1113,19 +1134,26 @@ export function parseSpec(xml: string): ParseOutcome {
 			// Anything still open above the match was never closed.
 			for (let i = stack.length - 1; i > idx; i--) {
 				const unclosed = stack[i]!;
-				failures.push(
-					failure(
-						"parse",
-						"malformed",
-						unclosed.name,
-						pathOf(unclosed),
-						`element not closed before </${name}>`,
-					),
-				);
+				if (failures.length < MAX_GRAMMAR_FAILURES)
+					failures.push(
+						failure(
+							"parse",
+							"malformed",
+							unclosed.name,
+							pathOf(unclosed),
+							`element not closed before </${name}>`,
+						),
+					);
 			}
 			const node = stack[idx]!;
 			node.closeStart = at;
 			node.end = at + m[0].length;
+			for (let i = idx; i < stack.length; i++) {
+				const q = stack[i]!.qname ?? stack[i]!.name;
+				const c = (openCounts.get(q) ?? 1) - 1;
+				if (c <= 0) openCounts.delete(q);
+				else openCounts.set(q, c);
+			}
 			stack.length = idx;
 			continue;
 		}
@@ -1315,7 +1343,10 @@ export function parseSpec(xml: string): ParseOutcome {
 				),
 			);
 		}
-		if (!node.selfClosing) stack.push(node);
+		if (!node.selfClosing) {
+			openCounts.set(name, (openCounts.get(name) ?? 0) + 1);
+			stack.push(node);
+		}
 	}
 	// F-50: truncation must not suppress unclosed failures - report root + deepest
 	// still-open element (bounded, not one line per truncated ancestor).
@@ -1691,9 +1722,23 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 				set = new Set();
 				rootDeclaredByUri.set(uri, set);
 			}
-			for (const state of s.children)
-				if (state.name === "STATE" && nsOf(state) === uri && localAttrValue(state, "name")?.trim())
-					set.add(localAttrValue(state, "name")!);
+			for (const state of s.children) {
+				// F-6/F-7: declare the trimmed name (matching the emptiness test
+				// and transition lookup); a repeat in the same scope is ambiguous.
+				const nm = localAttrValue(state, "name")?.trim();
+				if (state.name !== "STATE" || nsOf(state) !== uri || !nm) continue;
+				if (set.has(nm) && failures.length < MAX_GRAMMAR_FAILURES)
+					failures.push(
+						failure(
+							"nesting",
+							"fsm_duplicate_state",
+							"STATE",
+							pathOf(state),
+							`duplicate STATE name "${escapeFailureValue(nm)}" in this surface; merge into the first declaration`,
+						),
+					);
+				set.add(nm);
+			}
 		}
 		const pendingTop: { node: SpecNode; top: SpecNode }[] = [{ node: root, top: root }];
 		while (pendingTop.length > 0) {
@@ -1736,9 +1781,23 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 					declared = new Set();
 					byUri.set(uri, declared);
 				}
-				for (const s of n.children)
-					if (s.name === "STATE" && nsOf(s) === uri && localAttrValue(s, "name")?.trim())
-						declared.add(localAttrValue(s, "name")!);
+				for (const s of n.children) {
+					// F-6/F-7: trimmed declaration; duplicates in the same scope
+					// fail. Root-direct STATES are reported by the root loop above.
+					const nm = localAttrValue(s, "name")?.trim();
+					if (s.name !== "STATE" || nsOf(s) !== uri || !nm) continue;
+					if (declared.has(nm) && n.parent !== root && failures.length < MAX_GRAMMAR_FAILURES)
+						failures.push(
+							failure(
+								"nesting",
+								"fsm_duplicate_state",
+								"STATE",
+								pathOf(s),
+								`duplicate STATE name "${escapeFailureValue(nm)}" in this surface; merge into the first declaration`,
+							),
+						);
+					declared.add(nm);
+				}
 			}
 			for (let i = n.children.length - 1; i >= 0; i--) {
 				const child = n.children[i]!;
@@ -1770,6 +1829,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 				return rootDeclaredByUri.get(uri) ?? EMPTY_DECLARED;
 			return EMPTY_DECLARED;
 		};
+		const seenTransitions = new Map<SpecNode, Set<string>>();
 		for (const t of transitions) {
 			const declared = declaredFor(t);
 			for (const endpoint of ["from", "to"] as const) {
@@ -1787,7 +1847,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 							`${endpoint} attribute missing or empty on TRANSITION`,
 						),
 					);
-				} else if (!declared.has(target)) {
+				} else if (!declared.has(target.trim())) {
 					failures.push(
 						failure(
 							"nesting",
@@ -1813,6 +1873,37 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 						`transition carries ${guards} GUARD elements; exactly one is required (write <GUARD>always</GUARD> when unconditional)`,
 					),
 				);
+			}
+			// F-7: an identical TRANSITION (same surface scope + namespace,
+			// trimmed from/to, same guard text) is an ambiguous duplicate row.
+			{
+				let top: SpecNode = t.parent === root ? root : t;
+				while (top.parent && top.parent !== root) top = top.parent;
+				let seen = seenTransitions.get(top);
+				if (!seen) {
+					seen = new Set();
+					seenTransitions.set(top, seen);
+				}
+				const guardText = t.children
+					.filter(
+						(c) => c.name === "GUARD" && (c.namespaceURI ?? "") === (t.namespaceURI ?? ""),
+					)
+					.map((c) => subtreeText(c).trim())
+					.join("\u0000");
+				const fromT = localAttrValue(t, "from")?.trim() ?? "";
+				const toT = localAttrValue(t, "to")?.trim() ?? "";
+				const key = `${t.namespaceURI ?? ""}\u0000${fromT}\u0000${toT}\u0000${guardText}`;
+				if (seen.has(key) && failures.length < MAX_GRAMMAR_FAILURES)
+					failures.push(
+						failure(
+							"nesting",
+							"fsm_duplicate_transition",
+							"TRANSITION",
+							pathOf(t),
+							`duplicate TRANSITION from="${escapeFailureValue(fromT)}" to="${escapeFailureValue(toT)}" with identical guard in this surface`,
+						),
+					);
+				seen.add(key);
 			}
 		}
 	}
@@ -2169,7 +2260,11 @@ export function canonicalSpecPath(sessionId: string): string {
 		sessionId.length > 128 ||
 		reserved
 	) {
-		throw new Error(`unsafe session id for canonical spec path: ${JSON.stringify(sessionId)}`);
+		// F-8: escapeFailureValue, not JSON.stringify - the latter leaves
+		// U+2028/U+2029/U+0085 literal, able to forge log lines.
+		throw new Error(
+			`unsafe session id for canonical spec path: ${escapeFailureValue(sessionId)}`,
+		);
 	}
 	return `state/${sessionId}.spec.xml`;
 }
@@ -2468,7 +2563,12 @@ export function specTags(xml: string): string[] {
 /** Maximum section nesting depth of a canonical record, root = 1 (§5 W3; FSM leaves exempt, as in the validator). */
 export function specMaxDepth(xml: string): number {
 	const { root, failures } = parseSpec(xml);
-	if (!root) return 0;
+	// F-4: oversize input parses to root=null; surface it above the cap so a
+	// caller gating on specMaxDepth(xml) <= MAX_DEPTH fails it, never accepts 0.
+	if (!root)
+		return failures.some((f) => f.check === "parse" && f.code === "size_exceeded")
+			? MAX_DEPTH + 1
+			: 0;
 	let max = 0;
 	walk(root, (n) => {
 		if (isDepthExempt(n)) return;

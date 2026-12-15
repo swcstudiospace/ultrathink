@@ -1863,3 +1863,59 @@ describe("review findings F-4..F-11 (round-12 regressions)", () => {
 		);
 	});
 });
+
+describe("review findings F-4..F-9 (latest CI round)", () => {
+	test("F-4: oversize input surfaces above MAX_DEPTH, never 0", () => {
+		expect(specMaxDepth("x".repeat(MAX_PARSE_INPUT_LENGTH + 1))).toBeGreaterThan(MAX_DEPTH);
+	});
+	test("F-5: unmatched close flood stays within the failure cap", () => {
+		const xml = "<BUILD_PROMPT>" + "<A>".repeat(200) + "</B>".repeat(2000) + "</BUILD_PROMPT>";
+		expect(parseSpec(xml).failures.length).toBeLessThanOrEqual(100);
+	});
+	test("F-6/F-7: trimmed STATE names resolve; duplicate STATE/TRANSITION fail", () => {
+		const fsm = (states: string, transitions: string) =>
+			canonical(
+				"BUILD_PROMPT",
+				CORE + `<SURF><STATES>${states}</STATES><TRANSITIONS>${transitions}</TRANSITIONS></SURF>`,
+			);
+		const tr = (from: string, guard = "always") =>
+			`<TRANSITION from="${from}" to="${from}"><GUARD>${guard}</GUARD></TRANSITION>`;
+		const padded = fsm('<STATE name=" A " />', tr("A"));
+		expect(validateSpecGrammar(padded).failures.map((f) => f.code)).not.toContain(
+			"fsm_dangling_transition",
+		);
+		const paddedFrom = fsm('<STATE name="A" />', tr(" A "));
+		expect(validateSpecGrammar(paddedFrom).failures.map((f) => f.code)).not.toContain(
+			"fsm_dangling_transition",
+		);
+		const dupState = fsm('<STATE name="A" /><STATE name=" A " />', tr("A"));
+		expect(validateSpecGrammar(dupState).failures.map((f) => f.code)).toContain(
+			"fsm_duplicate_state",
+		);
+		const dupTr = fsm('<STATE name="A" /><STATE name="B" />', tr("A") + tr("A"));
+		expect(validateSpecGrammar(dupTr).failures.map((f) => f.code)).toContain(
+			"fsm_duplicate_transition",
+		);
+		const diffGuard = fsm('<STATE name="A" /><STATE name="B" />', tr("A") + tr("A", "ready"));
+		expect(validateSpecGrammar(diffGuard).failures.map((f) => f.code)).not.toContain(
+			"fsm_duplicate_transition",
+		);
+	});
+	test("F-8: canonicalSpecPath error escapes line separators; F-9: fixture is redacted", () => {
+		for (const sep of ["\u2028", "\u2029", "\u0085"]) {
+			let msg = "";
+			try {
+				canonicalSpecPath(`a${sep}b`);
+			} catch (e) {
+				msg = (e as Error).message;
+			}
+			expect(msg).not.toContain(sep);
+			expect(msg).toContain(`\\u${sep.codePointAt(0)!.toString(16).padStart(4, "0")}`);
+		}
+		const fixture = readFileSync(`${import.meta.dir}/fixtures/baseline-specs.json`, "utf8");
+		expect(fixture).not.toContain("~/src/repos/");
+		expect(fixture).not.toContain("~/workspace/");
+		expect(fixture).not.toContain("/opt/agent-substrate");
+		expect(fixture).not.toContain("bcd0465b52905adb644fa98a59225ec61baa38ce");
+	});
+});
