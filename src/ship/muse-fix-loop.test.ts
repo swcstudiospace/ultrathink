@@ -493,24 +493,40 @@ describe("fixMuseFindings", () => {
 		expect(commitAt).toBeGreaterThan(verifyAt);
 	});
 
-	test("rejects leading-dash paths and collapsed untracked dirs before biome (F-6/F-8)", async () => {
+	test("refuses the commit for leading-dash/collapsed paths instead of silently excluding them (F-6/F-8/F-15)", async () => {
 		const { run, calls } = fixRun({
 			statusOut: " M --config-path=evil.ts\0 M --write\0?? src/newdir/\0 M src/x.ts\0",
 		});
 		const result = await fixMuseFindings({ ...input, run });
-		expect(result.ok).toBe(true);
-		const biome = join("/repo", "node_modules", ".bin", "biome");
-		const biomeCalls = calls.filter((argv) => argv[0] === biome);
-		expect(biomeCalls.length).toBeGreaterThan(0);
-		for (const argv of biomeCalls) {
-			const dashDash = argv.indexOf("--");
-			expect(dashDash).toBeGreaterThan(-1);
-			expect(argv.slice(dashDash + 1)).toEqual(["src/x.ts"]);
-			expect(argv).not.toContain("--config-path=evil.ts");
-			expect(argv).not.toContain("src/newdir/");
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.error).toContain("dropped from biome verification");
+			expect(result.error).toContain("--config-path=evil.ts");
+			expect(result.error).toContain("src/newdir/");
+			expect(result.error).toContain("fix commit refused");
 		}
-		// the bare --write path must not appear as an extra flag after the first
-		expect(biomeCalls[0]?.filter((arg) => arg === "--write")).toHaveLength(1);
+		const biome = join("/repo", "node_modules", ".bin", "biome");
+		expect(calls.some((argv) => argv[0] === biome)).toBe(false);
+		expect(calls.some((argv) => argv[0] === "git" && argv.includes("commit"))).toBe(false);
+	});
+
+	test("drops unstatable and biome config paths in a real workspace (F-16/F-17)", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-safe-"));
+		try {
+			mkdirSync(join(repo, "src"), { recursive: true });
+			writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+			expect(biomeSafePaths(repo, ["src/missing.ts", "src/real.ts"])).toEqual(["src/real.ts"]);
+			expect(biomeSafePaths(repo, ["biome.json", "src/biome.jsonc", "src/real.ts"])).toEqual([
+				"src/real.ts",
+			]);
+			const { run, calls } = fixRun({ statusOut: " M biome.json\0 M src/real.ts\0" });
+			const result = await fixMuseFindings({ ...input, cwd: repo, run });
+			expect(result.ok).toBe(false);
+			if (!result.ok) expect(result.error).toContain("biome configuration");
+			expect(calls.some((argv) => argv[0] === "git" && argv.includes("commit"))).toBe(false);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
 	});
 
 	test("never passes a symlink to biome --write (F-7)", async () => {

@@ -21,7 +21,9 @@ import { createHash } from "node:crypto";
 import {
 	lstatSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
+	readlinkSync,
 	realpathSync,
 	rmSync,
 	statSync,
@@ -146,11 +148,22 @@ export function changedPathsFromStatus(porcelain: string): string[] {
 		const entries = porcelain.split("\0");
 		for (let i = 0; i < entries.length; i++) {
 			const entry = entries[i] as string;
-			if (entry.length < 3) continue;
+			// Porcelain v1 is XY + space + path (path at least one char). A
+			// shorter/mis-shaped entry is malformed: drop it without consuming
+			// the next field, which would misalign a following rename source.
+			if (entry.length < 4 || entry[2] !== " ") continue;
 			const xy = entry.slice(0, 2);
 			// `-z` renames/copies carry their source as the next NUL field
-			// (no ` -> `); the path here is already the new side.
-			if (xy.includes("R") || xy.includes("C")) i++;
+			// (no ` -> `); the path here is already the new side. Only consume
+			// that source when it exists; a rename at end-of-output (or with an
+			// empty source field) is malformed and its path is dropped. The
+			// source is consumed even for a rename whose new side was then
+			// deleted (D in either column), so the stream stays aligned.
+			if (xy.includes("R") || xy.includes("C")) {
+				const source = entries[i + 1];
+				if (source === undefined || source === "") continue;
+				i++;
+			}
 			if (xy.includes("D")) continue;
 			const path = entry.slice(3);
 			if (path) paths.add(path);
@@ -193,6 +206,46 @@ function biomeToolFailed(exitCode: number): boolean {
 	return exitCode !== 0 && exitCode !== 1;
 }
 
+/** Biome config file names at any depth: a fixer-edited config steers both legs. */
+function isBiomeConfigPath(path: string): boolean {
+	const base = path.split("/").at(-1);
+	return base === "biome.json" || base === "biome.jsonc";
+}
+
+/**
+ * Content hashes of every Biome config discoverable from `cwd` (walking to
+ * the filesystem root, as Biome's upward search does), taken before the
+ * fixer runs. Compared after the round: a config that appeared, vanished,
+ * or changed content (including an ancestor config outside the repo, which
+ * `git status` cannot see) refuses the commit. Changed config paths inside
+ * the repo are rejected outright by the caller, never committed weakened.
+ */
+function biomeConfigSnapshot(cwd: string): Map<string, string> {
+	const snapshot = new Map<string, string>();
+	let dir = resolve(cwd);
+	for (;;) {
+		for (const name of ["biome.json", "biome.jsonc"]) {
+			const candidate = join(dir, name);
+			try {
+				snapshot.set(candidate, createHash("sha256").update(readFileSync(candidate)).digest("hex"));
+			} catch {
+				// Absent/unreadable here: not a discoverable config (or the
+				// mocked-cwd tests). A later appearance is caught by the diff.
+			}
+		}
+		const parent = dirname(dir);
+		if (parent === dir) break;
+		dir = parent;
+	}
+	return snapshot;
+}
+
+function sameBiomeConfigSnapshot(a: Map<string, string>, b: Map<string, string>): boolean {
+	if (a.size !== b.size) return false;
+	for (const [path, hash] of a) if (b.get(path) !== hash) return false;
+	return true;
+}
+
 /**
  * Paths safe to hand to Biome from untrusted changed paths: leading-`-`
  * names are rejected (they would parse as CLI options, e.g.
@@ -222,6 +275,7 @@ export function biomeSafePaths(cwd: string, changed: string[]): string[] {
 		rootReal !== null && (real === rootReal || real.startsWith(`${rootReal}${sep}`));
 	return changed.filter((path) => {
 		if (!path || path.startsWith("-") || path.endsWith("/")) return false;
+		if (isBiomeConfigPath(path)) return false;
 		const abs = resolve(root, path);
 		if (abs !== root && !abs.startsWith(`${root}${sep}`)) return false;
 		try {
@@ -235,21 +289,13 @@ export function biomeSafePaths(cwd: string, changed: string[]): string[] {
 				}
 			}
 		} catch {
-			// Not stat-able (or a mocked cwd): realpath the nearest existing
-			// ancestor instead, so a symlinked parent escaping the repo still
-			// drops the path even when the leaf itself does not exist yet.
-			if (rootReal !== null) {
-				let ancestor = dirname(abs);
-				for (;;) {
-					try {
-						if (!insideRoot(realpathSync(ancestor))) return false;
-						break;
-					} catch {
-						if (ancestor === root || ancestor === dirname(ancestor)) break;
-						ancestor = dirname(ancestor);
-					}
-				}
-			}
+			// Fail closed: an unstatable path in a real workspace (missing,
+			// raced away, transient error) is dropped, never handed to Biome
+			// on the assumption it resolves safely later — the caller refuses
+			// the commit for any dropped path. Only when `cwd` itself cannot
+			// be realpathed (mocked cwd in unit tests, where the fake `run`
+			// stands in for Biome) is the lexical result kept.
+			if (rootReal !== null) return false;
 		}
 		return true;
 	});
@@ -259,17 +305,80 @@ export function biomeSafePaths(cwd: string, changed: string[]): string[] {
 interface BiomeFingerprint {
 	real: string;
 	hash: string;
+	/** Hash of the whole `@biomejs` scope tree (package + platform CLI pkgs). */
+	treeHash: string;
 }
 
 /**
- * Fingerprints `node_modules/.bin/biome` (realpath + content hash), or null
- * when it cannot be read here (absent, e.g. a mocked cwd in tests).
+ * Recursive content hash of a directory tree: sorted relative paths, file
+ * contents, symlink targets, and non-regular markers. Hashing only the bin
+ * entry would miss a shim imported by it from elsewhere in the package (or
+ * the native CLI package it spawns), so the gate fingerprints the tree.
+ */
+function biomeTreeHash(root: string): string | null {
+	try {
+		const hash = createHash("sha256");
+		const walk = (dir: string, rel: string): void => {
+			const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+				a.name.localeCompare(b.name),
+			);
+			for (const entry of entries) {
+				const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+				const child = join(dir, entry.name);
+				if (entry.isSymbolicLink()) {
+					hash.update(`L ${childRel} -> ${readlinkSync(child)}\n`);
+				} else if (entry.isDirectory()) {
+					hash.update(`D ${childRel}\n`);
+					walk(child, childRel);
+				} else if (entry.isFile()) {
+					hash.update(`F ${childRel}\0`);
+					hash.update(readFileSync(child));
+					hash.update("\n");
+				} else {
+					hash.update(`O ${childRel}\n`);
+				}
+			}
+		};
+		walk(root, "");
+		return hash.digest("hex");
+	} catch {
+		return null;
+	}
+}
+
+/** `@biomejs/biome` version recorded in the lockfile at `cwd`, if any. */
+function biomeLockfileVersion(cwd: string): string | null {
+	try {
+		const text = readFileSync(join(cwd, "bun.lock"), "utf8");
+		const match = text.match(/"@biomejs\/biome":\s*\[\s*"@biomejs\/biome@([^"]+)"/);
+		if (match?.[1]) return match[1];
+	} catch {
+		// No bun.lock (npm repo or mocked cwd): try package-lock.json below.
+	}
+	try {
+		const lock = JSON.parse(readFileSync(join(cwd, "package-lock.json"), "utf8")) as {
+			packages?: Record<string, { version?: unknown }>;
+		};
+		const version = lock.packages?.["node_modules/@biomejs/biome"]?.version;
+		return typeof version === "string" ? version : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Fingerprints `node_modules/.bin/biome` (realpath + content hash + the
+ * `@biomejs` scope tree it loads from), or null when it cannot be read here
+ * (absent, e.g. a mocked cwd in tests).
  */
 function biomeFingerprint(cwd: string): BiomeFingerprint | null {
 	try {
 		const real = realpathSync(join(cwd, "node_modules", ".bin", "biome"));
 		const hash = createHash("sha256").update(readFileSync(real)).digest("hex");
-		return { real, hash };
+		const pkgReal = realpathSync(join(cwd, "node_modules", "@biomejs", "biome"));
+		const treeHash = biomeTreeHash(dirname(pkgReal));
+		if (treeHash === null) return null;
+		return { real, hash, treeHash };
 	} catch {
 		return null;
 	}
@@ -325,15 +434,64 @@ function pinnedBiome(
 		}
 		const pkg = JSON.parse(readFileSync(join(pkgReal, "package.json"), "utf8")) as {
 			name?: unknown;
+			version?: unknown;
+			bin?: unknown;
 		};
 		if (pkg.name !== "@biomejs/biome") {
 			return {
 				error: "pinned biome package does not identify as @biomejs/biome; fix commit refused",
 			};
 		}
+		// Lockfile anchor: `package.json` inside the (fixer-writable) installed
+		// package is attacker-controlled, so cross-check its version against
+		// the lockfile (and an exact rootManifest pin when present). A package
+		// tampered before the fingerprint was taken, with a bumped/downgraded
+		// or unrecorded version, is refused here instead of passing before==now.
+		const lockVersion = biomeLockfileVersion(cwd);
+		if (lockVersion !== null && pkg.version !== lockVersion) {
+			return {
+				error: `pinned biome version ${String(pkg.version)} does not match lockfile ${lockVersion}; fix commit refused`,
+			};
+		}
+		try {
+			const rootPkg = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as {
+				devDependencies?: Record<string, unknown>;
+				dependencies?: Record<string, unknown>;
+			};
+			const pin =
+				rootPkg.devDependencies?.["@biomejs/biome"] ?? rootPkg.dependencies?.["@biomejs/biome"];
+			if (typeof pin === "string" && /^\d+\.\d+\.\d+/.test(pin) && pin !== pkg.version) {
+				return {
+					error: `pinned biome version ${String(pkg.version)} does not match package.json pin ${pin}; fix commit refused`,
+				};
+			}
+		} catch {
+			// No readable root manifest (mocked cwd): the lockfile check above
+			// and the tree fingerprint below still apply when present.
+		}
+		// The resolved bin must be the package's declared `bin` entry.
+		const declaredBin =
+			typeof pkg.bin === "string"
+				? pkg.bin
+				: pkg.bin !== null &&
+						typeof pkg.bin === "object" &&
+						typeof (pkg.bin as Record<string, unknown>).biome === "string"
+					? ((pkg.bin as Record<string, unknown>).biome as string)
+					: null;
+		if (declaredBin !== null && real !== realpathSync(join(pkgReal, declaredBin))) {
+			return {
+				error:
+					"pinned biome does not resolve to the package's declared bin entry; fix commit refused",
+			};
+		}
 		const hash = createHash("sha256").update(readFileSync(real)).digest("hex");
 		if (real !== before.real || hash !== before.hash) {
 			return { error: "pinned biome changed during the fix round; fix commit refused" };
+		}
+		if (biomeTreeHash(dirname(pkgReal)) !== before.treeHash) {
+			return {
+				error: "pinned biome package tree changed during the fix round; fix commit refused",
+			};
 		}
 	} catch (error) {
 		return {
@@ -401,6 +559,7 @@ export async function fixMuseFindings(input: {
 	// Fingerprint the pinned Biome binary before the untrusted fixer runs, so
 	// a shim swapped in during the round is detected at the gate below.
 	const biomeBefore = biomeFingerprint(input.cwd);
+	const biomeConfigBefore = biomeConfigSnapshot(input.cwd);
 	const prompt = `${input.promptPrefix ? `${input.promptPrefix}\n\n` : ""}${museFixPrompt(input.findings, input.headSha, input.round)}`;
 	const dir = mkdtempSync(join(tmpdir(), "ultrathink-muse-fix-"));
 	const promptFile = join(dir, "prompt.txt");
@@ -492,6 +651,30 @@ export async function fixMuseFindings(input: {
 	if (status.exitCode !== 0) return failed(`git status failed: ${status.stderr}`);
 	if (!status.stdout.trim()) return { ok: true, headSha: input.headSha, committed: false, fixer };
 	const author: MuseFixAuthor = input.author ?? MUSE_FIX_BOT_AUTHOR;
+	// Fail closed before staging/committing: a Biome config that appeared,
+	// vanished, or changed (in-repo or an ancestor outside `git status`)
+	// refuses the round, as does any changed config path — committing a
+	// weakened config would persist the bypass into later rounds and CI.
+	if (!sameBiomeConfigSnapshot(biomeConfigBefore, biomeConfigSnapshot(input.cwd))) {
+		return failed("biome configuration changed during the fix round; fix commit refused");
+	}
+	const rawChanged = changedPathsFromStatus(status.stdout);
+	const configChanged = rawChanged.filter(isBiomeConfigPath);
+	if (configChanged.length > 0) {
+		return failed(
+			`biome configuration file(s) changed (${configChanged.join(", ")}); fix commit refused`,
+		);
+	}
+	// Any path Biome cannot safely verify (unsafe, escaping, symlink,
+	// non-regular, unstatable, trailing-slash) refuses the commit instead of
+	// being silently excluded from verification while `git add -A` commits it.
+	const changed = biomeSafePaths(input.cwd, rawChanged);
+	const dropped = rawChanged.filter((path) => !changed.includes(path));
+	if (dropped.length > 0) {
+		return failed(
+			`unsafe or unverifiable changed path(s) dropped from biome verification (${dropped.join(", ")}); fix commit refused`,
+		);
+	}
 	const add = run(["git", "add", "-A"], { cwd: input.cwd, timeoutMs });
 	if (add.exitCode !== 0) return failed(`git add failed: ${add.stderr}`);
 	// Gate parity (fix-loop churn): a fix commit that turns "Check and test (Bun
@@ -500,7 +683,6 @@ export async function fixMuseFindings(input: {
 	// Violations that survive autofix abort the commit leg: the loop stops with
 	// the reason, which the verdict artefact records, and no red code is pushed.
 	// Scoring, the gate, and the merge decision are untouched.
-	const changed = biomeSafePaths(input.cwd, changedPathsFromStatus(status.stdout));
 	if (changed.length > 0) {
 		// The repo's own pinned Biome (package.json devDependency via the lockfile
 		// install), never a bare `bunx biome` fetch — parity with the CI gate.

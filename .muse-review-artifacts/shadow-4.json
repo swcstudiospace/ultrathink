@@ -1,0 +1,391 @@
+{
+  "briefHash": "8069ddce57cd233de893a140ab42bec4ed8925335eec25e1d3025f853447ea2b",
+  "verdict": {
+    "briefHash": "8069ddce57cd233de893a140ab42bec4ed8925335eec25e1d3025f853447ea2b",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 516,
+    "headSha": "3539d2e889144c40ae6be552467243f8b58b7739",
+    "round": 4,
+    "score": {
+      "score": 0.5,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 3,
+      "openMinors": 3,
+      "openNits": 0,
+      "minorDeduction": 1.5,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 516,
+        "headSha": "3539d2e889144c40ae6be552467243f8b58b7739",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/muse-fix-loop.ts fixMuseFindings/biomeSafePaths: paths filtered out (leading-dash, symlink, non-regular, trailing-slash, escaping) remain staged by the unconditional git add -A calls and are ",
+        "body": "src/ship/muse-fix-loop.ts fixMuseFindings/biomeSafePaths: paths filtered out (leading-dash, symlink, non-regular, trailing-slash, escaping) remain staged by the unconditional git add -A calls and are committed if the surviving subset passes, and if filtering empties the list the Biome legs are skipped entirely (changed.length>0 guard); a changed leading-dash or symlinked file is therefore committed unverified, contradicting the claimed exactly-the-changed-files gate (tests assert ok:true for dropped leading-dash/symlink paths).",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 516,
+        "headSha": "3539d2e889144c40ae6be552467243f8b58b7739",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/muse-fix-loop.ts biomeFingerprint/pinnedBiome: only the resolved node_modules/.bin/biome target is hashed and validated; the @biomejs/cli-* native binary that the @biomejs/biome bin wrapper s",
+        "body": "src/ship/muse-fix-loop.ts biomeFingerprint/pinnedBiome: only the resolved node_modules/.bin/biome target is hashed and validated; the @biomejs/cli-* native binary that the @biomejs/biome bin wrapper spawns, and other files it loads, are not fingerprinted, so replacing that binary in the fixer-edited workspace passes validation, executes in the ship runner, and can exit 0 to fabricate a clean autofix/verify gate.",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 516,
+        "headSha": "3539d2e889144c40ae6be552467243f8b58b7739",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/muse-fix-loop.ts fixMuseFindings: no trusted Biome config is pinned, and a changed biome.json/biome.jsonc (root or per-directory) is admitted by biomeSafePaths and auto-discovered by both Bio",
+        "body": "src/ship/muse-fix-loop.ts fixMuseFindings: no trusted Biome config is pinned, and a changed biome.json/biome.jsonc (root or per-directory) is admitted by biomeSafePaths and auto-discovered by both Biome legs; a fixer edit disabling linter/formatter rules or ignoring changed paths makes --write/--error-on-warnings pass under attacker rules, and git add -A then commits the weakened config together with the violating changes.",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 516,
+        "headSha": "3539d2e889144c40ae6be552467243f8b58b7739",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-fix-loop.ts"
+        },
+        "title": "The pinned-Biome defense is baseline-relative in two compounding ways: biomeFingerprint snapshots whatever .bin/biome resolves to at the start of a round, and pinnedBiome is only called when biomeSafe",
+        "body": "The pinned-Biome defense is baseline-relative in two compounding ways: biomeFingerprint snapshots whatever .bin/biome resolves to at the start of a round, and pinnedBiome is only called when biomeSafePaths leaves at least one path. A round whose entire change set is filtered out (leading-dash file, symlink leaf, trailing-slash or escaping path) therefore commits via git add -A with no pin check at all, and a shim planted in that round becomes the trusted fingerprint baseline for the next round. The containment and package-name checks are also self-referential: pkgReal and package.json are both read from the same workspace node_modules/@biomejs/biome, so a whole-directory replacement symlink to an in-repo directory containing bin/biome plus a package.json naming itself @biomejs/biome passes containment, name, and (against a poisoned baseline) hash checks tautologically.\n\nChain: 1) In fix round N the prompt-injected fixer replaces the real file inside node_modules/@biomejs/biome/bin/ (or symlinks the whole @biomejs/biome directory to a fixer-controlled in-repo dir with a self-naming package.json), and makes its only changed files ones biomeSafePaths drops, e.g. a leading-dash or symlink path. 2) changed.length === 0, so the pinnedBiome() call inside the changed.length > 0 block is skipped and no hash/containment validation runs this round. 3) git add -A and the bot commit proceed; the tampered package persists in the gitignored workspace. 4) In round N+1 any safe changed file triggers the Biome legs, but biomeBefore is now fingerprinted from the already-tampered binary, and pkgReal/package.json are read from the attacker-controlled replacement directory. 5) real === before.real, hash matches, real is under pkgReal, and name is @biomejs/biome, so pinnedBiome returns the attacker path; both autofix and verify execute it with ship-runner credentials and a shim exiting 0 fabricates a clean gate.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: pinnedBiome is invoked only inside the if (changed.length > 0) block after biomeSafePaths filtering, while git add -A and the commit leg run unconditionally on the full index, and pkgReal is derived via realpathSync from the same cwd-relative node_modules path it is meant to validate.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 516,
+        "headSha": "3539d2e889144c40ae6be552467243f8b58b7739",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-fix-loop.ts"
+        },
+        "title": "The fingerprint and pin check hash only the single real file behind node_modules/.bin/biome (the JS entry script) and read only the name field of package.json. The Biome npm entry script is a launcher",
+        "body": "The fingerprint and pin check hash only the single real file behind node_modules/.bin/biome (the JS entry script) and read only the name field of package.json. The Biome npm entry script is a launcher that execs a platform native binary and loads other files from sibling @biomejs packages under node_modules, none of which are hashed, statted, or compared to the lockfile. A fixer that tampers with that payload during the round — leaving bin/biome, its resolved path, and package.json name untouched — passes every pinnedBiome assertion while both mutating and gating legs execute attacker code.\n\nChain: 1) During the fixer round, the prompt-injected fixer overwrites the platform Biome binary (or another payload file the bin/biome launcher loads/execs) under node_modules/@biomejs/, leaving node_modules/.bin/biome, its realpath target, and @biomejs/biome/package.json name unchanged. 2) biomeBefore (taken before the fixer) still matches: pinnedBiome recomputes the hash of the untouched entry script only, confirms it resolves inside the @biomejs/biome package, and confirms package.json name === @biomejs/biome. 3) fixMuseFindings executes the launcher for biome check --write; the launcher spawns the tampered native payload with the ship runner environment/credentials. 4) The payload performs its action, then exits 0 (and produces no diagnostics) for both autofix and the --error-on-warnings verify leg, which reuses the same unrechecked launcher-to-payload chain. 5) biomeToolFailed sees exit 0 as clean, so restage and the trusted bot commit proceed, laundering the execution and any runner-state tampering into later ship steps.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: pinnedBiome validates only realpath containment, isFile, package.json name, and the sha256 of the single resolved entry file, and it is not re-run between the autofix and verify legs, so neither leg checks the payload the entry script actually executes.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 516,
+        "headSha": "3539d2e889144c40ae6be552467243f8b58b7739",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-fix-loop.ts"
+        },
+        "title": "Two partial bypasses in the diff cover each other's exposure when combined. biomeSafePaths silently drops leading-dash (and symlink/non-regular/escaping) paths from both Biome legs, but git add -A bef",
+        "body": "Two partial bypasses in the diff cover each other's exposure when combined. biomeSafePaths silently drops leading-dash (and symlink/non-regular/escaping) paths from both Biome legs, but git add -A before and after autofix stages the full index and the commit leg commits it, so dropped files land unverified by the fix loop. Separately, a changed tracked biome.json is a regular in-workspace path that biomeSafePaths keeps, and Biome auto-discovers it from cwd/file ancestry for both legs. A fixer that both drops a violating file out of the fix-loop gate and edits biome.json to ignore that path (or disable the rules) defeats not only the fix-loop verify but also the downstream CI gate, which will auto-discover the committed weakened config on the PR branch and after merge.\n\nChain: 1) The fixer creates a lint-violating file whose name biomeSafePaths drops (e.g. a root file named --evil.ts) and edits the tracked biome.json to ignore that path pattern / disable the relevant linter and formatter rules. 2) biomeSafePaths drops --evil.ts from changed but keeps biome.json; both biome check --write and --error-on-warnings run under the weakened auto-discovered config and never see the dropped file, exiting 0. 3) The surrounding git add -A stages both the dropped violating file and the weakened biome.json, and the commit leg lands them together under the trusted bot author. 4) On the PR branch, CI's biome check (invoked with no explicit file arguments, scanning the tree) would normally encounter --evil.ts, but it auto-discovers the now-committed biome.json that ignores it, so CI also passes. 5) If the PR merges, the weakened config persists in the base branch, permanently suppressing the gate for that path class in future changes.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: biomeSafePaths filtering applies only to the argv lists of the two Biome legs, while both git add -A invocations and the commit are unconditional with respect to the filtered list, and no trusted-config pinning or config-change rejection exists before Biome auto-discovers the changed biome.json.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 4
+        },
+        "roundRaised": 4,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "1 parts across 2 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 2 confidence 0.65"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "3 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (2 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "3 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797350763987,
+    "signature": "19631def783ae765701a26169b377efb379c3aa516c7bd0cea3c2434b96fdb4b"
+  },
+  "panelScore": {
+    "score": 0.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 4,
+    "openMinors": 5,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine cache)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "3 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/ship/muse-fix-loop.ts|security|The fingerprint and pin check hash only the single real file behind node_modules/.bin/biome (the JS entry script) and re",
+      "src/ship/muse-fix-loop.ts|security|The pinned-Biome defense is baseline-relative in two compounding ways: biomeFingerprint snapshots whatever .bin/biome re",
+      "src/ship/muse-fix-loop.ts|security|Two partial bypasses in the diff cover each other's exposure when combined. biomeSafePaths silently drops leading-dash (",
+      "|correctness|src/ship/muse-fix-loop.ts biomeFingerprint/pinnedBiome: only the resolved node_modules/.bin/biome target is hashed and v",
+      "|correctness|src/ship/muse-fix-loop.ts fixMuseFindings/biomeSafePaths: paths filtered out (leading-dash, symlink, non-regular, traili",
+      "|correctness|src/ship/muse-fix-loop.ts fixMuseFindings: no trusted Biome config is pinned, and a changed biome.json/biome.jsonc (root"
+    ],
+    "incumbentOnly": [
+      "src/ship/muse-fix-loop.ts|correctness|biomeToolFailed treats exit 1 from autofix leg as non-fatal (delegated to verify), but autofix exit 1 can also mean some",
+      "src/ship/muse-fix-loop.ts|correctness|changedPathsFromStatus -z rename handling increments i to skip source field but still processes entry as new side; howev",
+      "src/ship/muse-fix-loop.ts|security|biomeSafePaths admits a changed biome.json/biome.jsonc (and any ancestor config discoverable from cwd). Biome auto-disco",
+      "src/ship/muse-fix-loop.ts|security|biomeSafePaths admits a changed tracked biome.json, or a nested biome.json under a changed directory, as an ordinary reg",
+      "src/ship/muse-fix-loop.ts|security|biomeSafePaths is fail-open when lstatSync(abs) throws: except for the ancestor realpath check, the path is kept and han",
+      "src/ship/muse-fix-loop.ts|security|biomeSafePaths only filters the changed list handed to Biome; it does not remove dropped paths from the git index. fixMu",
+      "src/ship/muse-fix-loop.ts|security|biomeSafePaths silently drops unsafe changed paths (leading-dash, symlink, escaping, trailing-slash/non-regular) from bo",
+      "src/ship/muse-fix-loop.ts|security|pinnedBiome validates only the resolved entry file at node_modules/.bin/biome: its realpath must stay inside node_module",
+      "src/ship/muse-fix-loop.ts|security|pinnedBiome validation is incomplete against a fixer who tampered before the fingerprint was taken or who replaces node_"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 3,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 3,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-516-3539d2e88914",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}
