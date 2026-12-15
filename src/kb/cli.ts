@@ -27,7 +27,7 @@
  * onto the current generation (the repo root must be checked out at `--head`),
  * `status` prints the generations pointer.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { redactSecrets } from "../redact.ts";
@@ -430,6 +430,9 @@ function resolveRepo(deps: KbCliDeps, repoFlag: string | undefined): string | nu
 /** One error line: whitespace collapsed, bearer token (if configured) scrubbed. */
 function errorLine(deps: KbCliDeps, error: unknown): string {
 	let text = error instanceof Error ? error.message : String(error);
+	// Bound the scrub input before the O(secrets × text) split/join loops:
+	// a multi-MB embed error body must not make error formatting itself DoS-prone.
+	text = text.slice(0, 20_000);
 	const token = (deps.env ?? process.env).ULTRATHINK_KB_TOKEN;
 	// F-21: scrub the named KB token even when short (tests/dev use 4-char
 	// tokens); header regexes below catch shorter Bearer/API-key forms.
@@ -507,51 +510,53 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// F-26: tokens supplied from a config file, a token file, or an injected
 	// embed client are not env values: harvest their exact values too, so a
 	// bare echoed copy is scrubbed like env-sourced tokens.
-	try {
-		// F-18: harvest the injected client's top-level token AND any
-		// credential-named strings nested under it (e.g. config.token),
-		// propagating credential context into objects/arrays.
-		const harvest = (root: unknown): void => {
-			const walk = (o: unknown, depth: number, cred: boolean): void => {
-				if (depth > 4 || typeof o !== "object" || o === null) return;
-				for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
-					const isCred = cred || /token|secret|pass|credential|auth|api[_-]?key|_key$/i.test(k);
-					if (typeof v === "string") {
-						if (v && isCred && !INNOCUOUS_VALUES.has(v.trim().toLowerCase())) secretValues.push(v);
-					} else if (typeof v === "object" && v !== null) walk(v, depth + 1, isCred);
-				}
-			};
-			walk(root, 0, false);
+	// Harvested (non-env) values must be long, non-URL, non-SHA strings:
+	// a short innocuous value (model name, endpoint, hex SHA) nested under
+	// a credential-named key must not be exact-scrubbed out of diagnostics.
+	const harvestable = (v: string): boolean =>
+		v.length >= 8 &&
+		!INNOCUOUS_VALUES.has(v.trim().toLowerCase()) &&
+		!v.includes("://") &&
+		!/^[0-9a-f]{40}$/i.test(v.trim());
+	// F-18: recurse propagating credential context. Descriptor values only:
+	// never invoke getters on the injected client / loaded config objects.
+	const walkCred = (root: unknown): void => {
+		const walk = (o: unknown, depth: number, cred: boolean): void => {
+			if (depth > 4 || typeof o !== "object" || o === null) return;
+			for (const k of Object.getOwnPropertyNames(o as Record<string, unknown>)) {
+				const desc = Object.getOwnPropertyDescriptor(o, k);
+				if (desc === undefined || !("value" in desc)) continue;
+				const v: unknown = desc.value;
+				const isCred = cred || /token|secret|pass|credential|auth|api[_-]?key|_key$/i.test(k);
+				if (typeof v === "string") {
+					if (isCred && harvestable(v)) secretValues.push(v);
+				} else if (typeof v === "object" && v !== null) walk(v, depth + 1, isCred);
+			}
 		};
-		harvest(deps.embedClient);
+		walk(root, 0, false);
+	};
+	try {
+		walkCred(deps.embedClient);
 	} catch {
 		// Best-effort harvest; header-shape scrubs below still apply.
 	}
 	try {
 		const tokenFile = envAll.SUBSTRATE_TOKEN_FILE?.trim();
 		if (tokenFile) {
-			const v = readFileSync(tokenFile, "utf8").split(/\r?\n/)[0]?.trim();
-			if (v) secretValues.push(v);
+			// Validate before reading: regular file, bounded size (mirrors
+			// the substrate reader's 4096 cap). A FIFO/device or oversize
+			// path from a crafted env must not block or be read unbounded.
+			const st = statSync(tokenFile);
+			if (st.isFile() && st.size > 0 && st.size <= 4096) {
+				const v = readFileSync(tokenFile, "utf8").split(/\r?\n/)[0]?.trim();
+				if (v) secretValues.push(v);
+			}
 		}
 	} catch {
-		// Unreadable token file: nothing to harvest.
+		// Unreadable/invalid token file: nothing to harvest.
 	}
 	try {
-		const cfg: unknown = loadConfig(claudeConfigPaths(deps.cwd ?? process.cwd()));
-		// F-18: recurse into every object/array regardless of the key's
-		// credential shape, propagating credential context downwards, so a
-		// secret nested under a credential-named object/array (or under a
-		// sibling already harvested) is still exact-scrubbed.
-		const walk = (o: unknown, depth: number, cred: boolean): void => {
-			if (depth > 4 || typeof o !== "object" || o === null) return;
-			for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
-				const isCred = cred || /token|secret|pass|credential|auth|api[_-]?key|_key$/i.test(k);
-				if (typeof v === "string") {
-					if (v && isCred && !INNOCUOUS_VALUES.has(v.trim().toLowerCase())) secretValues.push(v);
-				} else if (typeof v === "object" && v !== null) walk(v, depth + 1, isCred);
-			}
-		};
-		walk(cfg, 0, false);
+		walkCred(loadConfig(claudeConfigPaths(deps.cwd ?? process.cwd())));
 	} catch {
 		// Unreadable config: nothing to harvest.
 	}

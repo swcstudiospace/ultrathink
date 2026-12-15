@@ -510,7 +510,19 @@ export function readContainedRepoFile(
 		const canonicalSegs = relative(rootReal, target)
 			.split(sep)
 			.filter((s) => s !== "");
-		const requestedSegs = repoRelSegs(relPath).filter((s) => s !== "" && s !== ".");
+		// Fold `..` lexically in the requested path before the exclusion
+		// check: `src/../kb/secret.ts` (or `alias/../kb/...` through a
+		// symlinked dir) must be judged as the `kb/...` path it names,
+		// not pass because segs[0] is not `kb`. Underflow is already
+		// rejected by containedRepoPathFromReal; fail closed anyway.
+		const requestedSegs: string[] = [];
+		for (const seg of repoRelSegs(relPath)) {
+			if (seg === "" || seg === ".") continue;
+			if (seg === "..") {
+				if (requestedSegs.length === 0) return null;
+				requestedSegs.pop();
+			} else requestedSegs.push(seg);
+		}
 		if (isExcludedPath(canonicalSegs) || isExcludedPath(requestedSegs)) return null;
 		// Capture the validated target's identity before open: an intermediate
 		// component swapped between validation and open yields a different
@@ -1724,6 +1736,16 @@ export async function buildUnifiedIndex(
 								throw new Error(
 									`remote file ${path} content does not match its HEAD blob; refusing to stamp it under the build head`,
 								);
+						} else if (
+							contentHashOf(normalizeLineEndings(remoteByPath.get(path)?.text ?? "")) !==
+							hashes.contentHash
+						) {
+							// Unpinned: the in-memory remote doc is the only
+							// source bytes; a mutation during embeds must not
+							// leave stale chunks stamped as current.
+							throw new Error(
+								`remote file ${path} changed during build; refusing to stamp it under the build head`,
+							);
 						}
 						continue;
 					}
@@ -1781,7 +1803,12 @@ export async function buildUnifiedIndex(
 					// zero-chunk). Unpinned builds stamp no kb_files rows,
 					// so keep the legacy contract: distinct chunk-bearing
 					// paths only, with no inventory rows implied.
-					docCount: deps.pinnedHeadText !== undefined ? fileHashByPath.size : perFileChunks.size,
+					docCount:
+						deps.pinnedHeadText !== undefined
+							? [...fileHashByPath.keys()].filter(
+									(p) => !remoteByPath.has(p) || deps.pinnedHeadPaths?.has(p),
+								).length
+							: perFileChunks.size,
 					source: repoRoot,
 					reusedChunks,
 					embeddedChunks,
@@ -1826,6 +1853,10 @@ export async function buildUnifiedIndex(
 				// non-40-hex buildSha above.
 				if (deps.pinnedHeadText !== undefined && deps.pinnedHeadPaths !== undefined) {
 					for (const [path, hashes] of fileHashByPath) {
+						// Remote-only paths have no HEAD blob: their chunks are
+						// indexed, but never stamped in the generation-0
+						// kb_files inventory under buildSha as if HEAD-verified.
+						if (remoteByPath.has(path) && !deps.pinnedHeadPaths.has(path)) continue;
 						upsertKbFile(db, {
 							path,
 							contentHash: hashes.contentHash,

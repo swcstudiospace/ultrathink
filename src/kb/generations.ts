@@ -435,9 +435,21 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 				const subRoot = join(repoRoot, ...bestGitlink.split("/"));
 				if (existsSync(join(subRoot, ".git"))) {
 					const suffix = targetRel.slice(bestGitlink.length + 1);
-					for (const q of treeOf(subRoot, bestGitlinkEntry.oid).keys()) {
-						if (q === suffix) paths.add(full);
-						else if (q.startsWith(`${suffix}/`)) paths.add(`${full}/${q.slice(suffix.length + 1)}`);
+					if (suffix === "") {
+						// Alias points at the gitlink itself: record the link
+						// path and expand the whole submodule under it.
+						paths.add(full);
+						collect(subRoot, bestGitlinkEntry.oid, full);
+					}
+					for (const [q, qe] of treeOf(subRoot, bestGitlinkEntry.oid)) {
+						if (q === suffix) {
+							paths.add(full);
+							if (qe.mode === "160000") {
+								const nestedRoot = join(subRoot, ...q.split("/"));
+								if (existsSync(join(nestedRoot, ".git"))) collect(nestedRoot, qe.oid, full);
+							}
+						} else if (q.startsWith(`${suffix}/`))
+							paths.add(`${full}/${q.slice(suffix.length + 1)}`);
 					}
 					// Nested gitlinks under the target also need expansion.
 					for (const [q, qe] of treeOf(subRoot, bestGitlinkEntry.oid)) {
@@ -1438,7 +1450,17 @@ export function deriveChangedSet(
 	headSha: string,
 ): ChangedFile[] {
 	assertRepoRootIsTopLevel(repoRoot);
-	const raw = gitOut(repoRoot, ["diff", "--name-status", "-z", "-M", `${baseSha}..${headSha}`]);
+	// Pin rename detection: repo config (diff.renames) must not change the
+	// derived changed set between invocations for the same range.
+	const raw = gitOut(repoRoot, [
+		"-c",
+		"diff.renames=true",
+		"diff",
+		"--name-status",
+		"-z",
+		"-M",
+		`${baseSha}..${headSha}`,
+	]);
 	const out: ChangedFile[] = [];
 	// With -z the stream is NUL-separated fields: STATUS, PATH[, PATH] per
 	// entry (renames/copies carry both paths). Parse that field stream
@@ -1680,7 +1702,16 @@ const generationLocksHeldHere = new Set<string>();
  */
 function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 	mkdirSync(resolve(dir), { recursive: true });
-	const lockPath = join(resolve(dir), "generations.lock");
+	// Canonicalise through realpath so symlinked/relative spellings of the
+	// same KB dir share one lockPath (and one generationLocksHeldHere key);
+	// resolve() alone lets same-process re-entry slip the held-set check.
+	let dirCanon = resolve(dir);
+	try {
+		dirCanon = realpathSync(dirCanon);
+	} catch {
+		// Fall back to the resolved path: mkdir above already succeeded.
+	}
+	const lockPath = join(dirCanon, "generations.lock");
 	const events: LockEvent[] = [];
 	const holderPidOfAt = (path: string): number | null => {
 		try {
@@ -2048,7 +2079,8 @@ function recordGeneration(
 		currentGeneration: manifest.generation,
 		headSha: manifest.headSha,
 		updatedAt: manifest.createdAt,
-		generations: [...(pointer?.generations ?? []), entry].sort(
+		// Copy entries: markPruned below must not mutate the caller's pointer.
+		generations: [...(pointer?.generations ?? []).map((e) => ({ ...e })), entry].sort(
 			(a, b) => a.generation - b.generation,
 		),
 	};
