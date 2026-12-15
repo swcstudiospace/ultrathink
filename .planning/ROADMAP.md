@@ -42,7 +42,7 @@ Verification correction (2026-11-17): the "complete" and "MARKED DONE" claims ab
 
 ### Phases
 
-- [ ] **Phase 187: GSD drift repair and v1.42 scaffolding** - Parseable current-milestone roadmap, STATE at v1.42, requirements mapped to phases
+- [x] **Phase 187: GSD drift repair and v1.42 scaffolding** - Parseable current-milestone roadmap, STATE at v1.42, requirements mapped to phases
 - [ ] **Phase 188: Stack landing A (uplift PRs)** - PR #503 and PR #505 merged at 5/5 with all-green CI
 - [ ] **Phase 189: Stack landing B (boot pipeline and TREX loop)** - PR #506 and PR #507 merged at 5/5 with all-green CI
 - [ ] **Phase 190: Stack landing C (KB generations stack plus dispositions)** - PR #508 then PR #509 merged at 5/5; PR #498 and the two local KB commits dispositioned with evidence
@@ -58,6 +58,7 @@ Verification correction (2026-11-17): the "complete" and "MARKED DONE" claims ab
 
 **Goal**: Make GSD tooling see this milestone again: STATE switched to v1.42 via the SDK, this current-milestone section in parseable shape, and requirements written and mapped to exactly one phase each.
 **Requirements**: GSD-42-01
+**Completed**: 2026-12-14, merged as PR #511 (commit `3b74d3b2`, driver 5/5, 0 findings, all required checks green).
 **Success Criteria**:
 1. `gsd-tools query roadmap.analyze` lists phases 187-195 for v1.42 and `init.milestone-op` reports v1.42.
 2. Every requirement in milestones/v1.42-REQUIREMENTS.md maps to exactly one phase; no phase has zero requirements.
