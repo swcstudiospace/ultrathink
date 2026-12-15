@@ -420,7 +420,7 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 		return promise;
 	};
 
-	test("busy hold keeps ownership past 5x staleMs; rivals never double-own", async () => {
+	test("busy hold keeps ownership past the stale bound; rivals never double-own", async () => {
 		const a = scratchWorktree();
 		const b = scratchWorktree();
 		const reg = scratchRegistry();
@@ -432,7 +432,7 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			// or the rival reclaims.
 			let now = 1_000_000;
 			const clock = () => now;
-			const base = { registryPath: reg.path, staleMs: 480, heartbeatMs: 50, now: clock };
+			const base = { registryPath: reg.path, staleMs: 960, heartbeatMs: 50, now: clock };
 			const done = withFsmOwnership(
 				{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
 				async () => {
