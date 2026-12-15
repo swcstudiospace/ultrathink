@@ -1030,8 +1030,7 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 	// F-5: model corr is always stripped (quote-aware); only a valid caller
 	// id is minted. With no/invalid caller id nothing is stamped.
 	const strippedInner = (inner: string): string => stripCorrAttributes(inner);
-	const mintCorr = (): string =>
-		isCorrelationId(correlationId) ? ` corr="${correlationId}"` : "";
+	const mintCorr = (): string => (isCorrelationId(correlationId) ? ` corr="${correlationId}"` : "");
 	// Strict root open tag (F-4/F-5): quoted attribute values (no `<` inside)
 	// and a separately captured self-closing slash, so a self-closing root or
 	// an attribute value ending in `/` can never be minted into `<TAG/ corr=..>`.
