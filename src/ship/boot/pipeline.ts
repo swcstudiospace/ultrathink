@@ -351,7 +351,6 @@ export function attachBootManifest<T extends Record<string, unknown>>(
 	} catch (e) {
 		// Hostile/cyclic prior: ignore it and attach the fresh manifest; a
 		// freshManifest() failure above rethrows its safe fail-closed Error.
-		if (e instanceof Error && e.message.includes("not safely clonable")) throw e;
 		return withManifest(freshManifest());
 	}
 }
@@ -642,15 +641,15 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 					),
 					"</boot_kb>",
 				].join("\n");
-				pushSection("kb", extract);
-				kb = { mode: "index-loaded", extractBytes: Buffer.byteLength(extract), sources };
-				// F-29: read truncated exactly once into a validated local; never
-				// invoke a hostile getter/valueOf on re-read/comparison.
+				// F-29: read truncated exactly once before pushing any section,
+				// so a throwing getter degrades with no KB extract in the prompt.
 				const truncatedRaw: unknown = result.truncated;
 				const truncatedCount =
 					typeof truncatedRaw === "number" && Number.isFinite(truncatedRaw) && truncatedRaw > 0
 						? Math.floor(truncatedRaw)
 						: 0;
+				pushSection("kb", extract);
+				kb = { mode: "index-loaded", extractBytes: Buffer.byteLength(extract), sources };
 				stages.push({
 					name: "kb",
 					mode: kb.mode,

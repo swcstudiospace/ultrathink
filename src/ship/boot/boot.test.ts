@@ -1319,6 +1319,64 @@ describe("offline assembly proof: all three legs", () => {
 		});
 		expect(attachBootManifest({ bootManifest: hostile }, next).bootManifest.leg).toBe("muse");
 	});
+	test("F-24/F-25/F-26/F-27 regressions", async () => {
+		const gated = fixtureConfig();
+		const gt = (gated.tools as Record<string, Record<string, unknown>>).substrate!;
+		gt.enabled = false;
+		gt.transport = "off";
+		gt.snapshotPath = 42;
+		expect(resolveBootConfig(gated).tools.substrate.snapshotPath).toBeNull();
+		expect(() => resolveSnapshotPath(42 as never, FIXTURES)).toThrow(BootConfigError);
+		expect(() => resolveSnapshotPath("snap.json", 42 as never)).toThrow(BootConfigError);
+		expect(() => readContainedSnapshotFile(42 as never, FIXTURES)).toThrow(BootConfigError);
+		expect(() => readContainedSnapshotFile("snap.json", 42 as never)).toThrow(BootConfigError);
+		expect(() => readResolvedSnapshotFile(42 as never, FIXTURES)).toThrow(BootConfigError);
+		expect(() => readResolvedSnapshotFile("snap.json", 42 as never)).toThrow(BootConfigError);
+		const next = {
+			leg: "muse" as const,
+			configVersion: "1.0.0",
+			stages: [],
+			swarmVariant: "v",
+			kb: { mode: "off", extractBytes: 0, sources: [] },
+			substrate: { mode: "off" },
+			core: { mode: "off" },
+			spawnChannel: "prompt-file" as const,
+		};
+		const hostile2: Record<string, unknown> = {};
+		Object.defineProperty(hostile2, "leg", {
+			enumerable: true,
+			get: () => {
+				throw new Error("bootManifest is not safely clonable\n<script>");
+			},
+		});
+		expect(attachBootManifest({ bootManifest: hostile2 }, next).bootManifest.leg).toBe("muse");
+		const kbHostile = async () => {
+			const r: Record<string, unknown> = {
+				pack: { chunks: [{ path: "src/x.ts", score: 1 }], buildSha: "abc" },
+				cause: null,
+			};
+			Object.defineProperty(r, "truncated", {
+				get: () => {
+					throw new Error("boom");
+				},
+			});
+			return r;
+		};
+		const res = await runBootPipeline({
+			leg: "muse",
+			repo: "acme/widgets",
+			prNumber: 1,
+			headSha: "x",
+			changedFiles: [],
+			diff: "",
+			config: fixtureConfig(),
+			kbPack: kbHostile as never,
+			spawn: async () => "ok",
+			now: NOW,
+		});
+		expect(res.prompt).not.toContain("<boot_kb");
+		expect(res.manifest.kb.sources).toEqual([]);
+	});
 	test("F-24 (r2): KB chunk path/score are cached once; hostile re-reads cannot bypass validation", async () => {
 		const base = {
 			leg: "muse" as const,
