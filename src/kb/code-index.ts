@@ -630,6 +630,7 @@ export function readContainedRepoFile(
 		// lacks O_NOFOLLOW) there is no fd-path binding to run; fall back to
 		// the dev/ino + containment revalidation above so allowNoFollowFallback
 		// builds can still read contained files there.
+		let fdCandidateRejected = false;
 		try {
 			const fdPath = readlinkSync(`/proc/self/fd/${fd}`);
 			const deletedSuffix = " (deleted)";
@@ -667,11 +668,17 @@ export function readContainedRepoFile(
 				// inode and is contained, even if its casing/alias spelling
 				// differs from both `again` (validated target) and
 				// `walkedReal` (walked path) - dev/ino + containment bind it.
-				if (cand === "" || !isContainedPath(rootReal, cand)) continue;
+				if (cand === "" || !isContainedPath(rootReal, cand)) {
+					if (cand !== "") fdCandidateRejected = true;
+					continue;
+				}
 				if (!acceptable.has(cand)) {
 					try {
 						const byInode = statSync(cand);
-						if (byInode.dev !== opened.dev || byInode.ino !== opened.ino) continue;
+						if (byInode.dev !== opened.dev || byInode.ino !== opened.ino) {
+							fdCandidateRejected = true;
+							continue;
+						}
 					} catch {
 						continue;
 					}
@@ -682,18 +689,28 @@ export function readContainedRepoFile(
 						bound = true;
 						break;
 					}
+					fdCandidateRejected = true;
 				} catch {
 					// Try the next spelling.
 				}
 			}
-			if (!bound) return null;
+			// Fallback mode (no O_NOFOLLOW): an unbindable fd spelling
+			// (e.g. a " (deleted)" marker on a non-final component, which
+			// the candidate set deliberately does not strip, or a readlink
+			// failure below) must not fail closed when the opened path was
+			// already containment+dev/ino validated above; fail closed
+			// only when a candidate was evaluated and rejected as
+			// out-of-tree/mismatched. Strict mode keeps failing closed.
+			if (!bound && (nofollow !== undefined || fdCandidateRejected)) return null;
 		} catch {
 			// F-17: /proc is present but the fd could not be bound to a
 			// contained path (readlink/stat failure): fail closed. The
 			// dev/ino checks above compare against the (possibly swapped)
 			// path, so swallowing this error would accept a read whose fd
-			// was never proven to belong to the contained tree.
-			if (procPresent) return null;
+			// was never proven to belong to the contained tree. In
+			// fallback mode, restrict this to a candidate already
+			// rejected as out-of-tree/mismatched (see above).
+			if (procPresent && (nofollow !== undefined || fdCandidateRejected)) return null;
 		}
 		// F-18: exclusions were re-rejected above (requested + canonical
 		// paths) before open, so no excluded/kb/lockfile/binary content

@@ -2036,6 +2036,11 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 		}
 	};
 	const tokenOf = (raw: string): string | undefined => /token=([0-9a-fA-F-]+)/.exec(raw)?.[1];
+	// Revalidate immediately before the wx pid write, not only after it:
+	// if our pid-less dir was reclaimed and lockPath recreated by a
+	// successor while we were suspended past the stale threshold, the wx
+	// write below would otherwise land in the successor's fresh lock dir.
+	if (!sameLockDir()) throw new GenerationLockError(lockPath, holderPidOf());
 	try {
 		writeFileSync(
 			join(lockPath, "pid"),
@@ -2205,13 +2210,57 @@ function recordGeneration(
 	bundlePath: string,
 	assertHeld?: () => void,
 ): GenerationPointer {
+	// Cleanup must never delete a bundle/manifest a successor that stole
+	// the lock has already committed under the same generation-N path:
+	// skip deletion when the on-disk pointer references the file, and
+	// otherwise delete only the inode this attempt held at entry.
+	const bundleIdentityAtEntry = ((): { dev: bigint; ino: bigint } | null => {
+		try {
+			const stats = statSync(bundlePath, { bigint: true });
+			return { dev: stats.dev, ino: stats.ino };
+		} catch {
+			return null;
+		}
+	})();
+	const pointerReferences = (absPath: string, kind: "bundle" | "manifest"): boolean => {
+		try {
+			const onDiskPointer = readGenerationPointer(dir);
+			if (onDiskPointer === null) return false;
+			return onDiskPointer.generations.some(
+				(e) =>
+					e.generation === manifest.generation &&
+					resolve(
+						join(
+							generationsDir(dir),
+							kind === "bundle" ? e.bundleFile : e.manifestFile,
+						),
+					) === resolve(absPath),
+			);
+		} catch {
+			// Corrupt/unreadable pointer: it may already reference this
+			// file, so fail closed and do not delete.
+			return true;
+		}
+	};
+	const removeOwnBundle = (): void => {
+		if (pointerReferences(bundlePath, "bundle")) return;
+		if (bundleIdentityAtEntry === null) return;
+		try {
+			const current = statSync(bundlePath, { bigint: true });
+			if (current.dev !== bundleIdentityAtEntry.dev || current.ino !== bundleIdentityAtEntry.ino)
+				return;
+		} catch {
+			return;
+		}
+		for (const suffix of ["", "-wal", "-shm", "-journal"])
+			rmSync(`${bundlePath}${suffix}`, { force: true });
+	};
 	// F-19: a stolen lock here must still remove the renamed bundle (+sidecars)
 	// so generation N stays retryable, exactly like failures inside the try below.
 	try {
 		assertHeld?.();
 	} catch (error) {
-		for (const suffix of ["", "-wal", "-shm", "-journal"])
-			rmSync(`${bundlePath}${suffix}`, { force: true });
+		removeOwnBundle();
 		throw error;
 	}
 	// Re-read the on-disk pointer: a contender that lost its lock dir
@@ -2278,9 +2327,9 @@ function recordGeneration(
 		// attempt's manifest/tmp files, so generation N is retryable. A
 		// pre-existing orphan manifest is preserved when this attempt
 		// never wrote one.
-		for (const suffix of ["", "-wal", "-shm", "-journal"])
-			rmSync(`${bundlePath}${suffix}`, { force: true });
-		if (manifestWritten) rmSync(manifestPath, { force: true });
+		removeOwnBundle();
+		if (manifestWritten && !pointerReferences(manifestPath, "manifest"))
+			rmSync(manifestPath, { force: true });
 		for (const [tmpDir, prefix] of [
 			[generationsDir(dir), `${entry.manifestFile}.tmp-`],
 			[resolve(dir), "generations.json.tmp-"],
