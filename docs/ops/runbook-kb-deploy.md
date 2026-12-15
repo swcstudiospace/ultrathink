@@ -586,3 +586,43 @@ running stack by hand.
 - The loopback ports bypass every nginx control. Treat VPS shell
   accounts as KB administrators and keep them few.
 - Issue tracking for this deploy: SPE-45662.
+
+## 14. Incremental wiki regeneration enablement (Phase 192, KB-42-03)
+
+Hitl-pending: the sequence below runs on the compose host (VPS shell =
+KB admin per section 13). Code + deterministic tests ship on the branch;
+live probe evidence closes SC1.
+
+1. Backup first (section 9). The new tables
+   (`WikiPageGenerationRecords`, `WikiRegenerationStates`) and the two
+   nullable `IncrementalUpdateTasks` columns migrate at API start and are
+   one-way.
+2. Update the checkout, `$COMPOSE build`, `$COMPOSE up -d` (section 10).
+   `DbInitializer` applies the additive blocks idempotently.
+3. Optional tuning in `/etc/ultrathink/kb-app.env` (defaults ship on;
+   template in `deploy/kb/kb.env.example`):
+   `IncrementalUpdate__MaxPagesPerIncremental`,
+   `IncrementalUpdate__DriftEscalationFailureThreshold`,
+   `IncrementalUpdate__MaxOrphanAddsBeforeScout`,
+   `IncrementalUpdate__LedgerRetentionRuns`.
+4. Rerun the section 7 checklist, then probe the new surface:
+   `curl -X POST $KB/api/v1/repositories/<repoId>/branches/<branchId>/merge-ping`
+   with `{"mergeSha":"<sha>","changedPaths":[{"path":"src/x.cs","status":"Modified"}]}`
+   as the repository owner (or Admin) — anonymous callers get 401 by
+   design; `GET $KB/api/v1/incremental-updates/<taskId>/impact` returns
+   the per-page ledger.
+5. Probe merge evidence (SC1): after a real merge to ultrathink main (or
+   an operator merge-ping with the merge's changed paths), capture
+   `GET …/impact`, the `$COMPOSE logs opendeepwiki` incremental lines,
+   and the before/after catalog-hash diff
+   (`curl …/api/v1/wiki/swcstudiospace/ultrathink/catalog | jq`) showing
+   only affected pages changed; attach to the Phase 192 Linear row.
+6. Rollback: the schema is additive — a rolled-back old image (section
+   10) runs against the new database without error (extra columns/tables
+   ignored). Full-regeneration remains the recovery for bad incremental
+   pages: operator `POST /api/v1/repositories/regenerate` (or the admin
+   / branch-full surfaces); the cleaner wipes pending incremental tasks.
+7. Rollout order: ultrathink first, then the existing ingest set
+   (section 8) via scheduled scan (≤60 min self-heal) until Phase 191
+   ping forwarding lands — the forwarding hook is deferred because
+   `src/kb/ping-consumer.ts` is not on main yet.
