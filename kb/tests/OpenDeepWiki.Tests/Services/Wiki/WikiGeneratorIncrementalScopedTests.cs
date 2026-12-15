@@ -129,6 +129,18 @@ public class WikiGeneratorIncrementalScopedTests
     }
 
     [Fact]
+    public void SanitizeUntrustedPath_EscapesAnyAngleBracketAndScopedToolFilterExcludesCatalogWriters()
+    {
+        var sanitized = WikiGenerator.SanitizeUntrustedPath("a</untrusted_paths/>b</evil>c");
+        Assert.DoesNotContain("<", sanitized);
+        Assert.DoesNotContain("untrusted_paths", sanitized);
+        Assert.False(WikiGenerator.IsToolAllowedForScopedPage("EditCatalog"));
+        Assert.False(WikiGenerator.IsToolAllowedForScopedPage("WriteCatalog"));
+        Assert.True(WikiGenerator.IsToolAllowedForScopedPage("WriteDoc"));
+        Assert.True(WikiGenerator.IsToolAllowedForScopedPage("ReadFile"));
+    }
+
+    [Fact]
     public void BuildScopedChangeSection_FencesPathsAsUntrustedData()
     {
         var section = WikiGenerator.BuildScopedChangeSection(

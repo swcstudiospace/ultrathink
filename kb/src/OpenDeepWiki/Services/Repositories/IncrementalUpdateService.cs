@@ -206,6 +206,14 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 && !string.IsNullOrEmpty(previousCommitId)
                 && string.Equals(previousCommitId, mergeSha, StringComparison.OrdinalIgnoreCase))
             {
+                // F-5: a successful replay is a successful run for streak
+                // purposes — otherwise two non-consecutive capped/failed
+                // runs could falsely cross the >=2 drift threshold.
+                foreach (var branchLanguage in branchLanguages)
+                {
+                    await ApplyRunOutcomeToStateAsync(branchLanguage.Id, task.Id, mergeSha, needsFollowUp: false, cancellationToken);
+                }
+
                 stopwatch.Stop();
                 _logger.LogInformation(
                     "Merge ping already applied; replay is a no-op. RepositoryId: {RepositoryId}, MergeSha: {MergeSha}, Duration: {Duration}ms",
@@ -235,6 +243,13 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                     || (task?.MergeCommitSha is { Length: > 0 } replaySha
                         && string.Equals(previousCommitId, replaySha, StringComparison.OrdinalIgnoreCase))))
             {
+                // F-5: successful no-change return also resets streaks.
+                var noChangeRunId = task?.Id ?? Guid.NewGuid().ToString();
+                foreach (var branchLanguage in branchLanguages)
+                {
+                    await ApplyRunOutcomeToStateAsync(branchLanguage.Id, noChangeRunId, currentCommitId, needsFollowUp: false, cancellationToken);
+                }
+
                 stopwatch.Stop();
                 _logger.LogInformation(
                     "No update needed. RepositoryId: {RepositoryId}, Duration: {Duration}ms",
@@ -781,6 +796,10 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 ErrorMessage = $"Drift escalation enqueue failed: {enqueueResult.ErrorCode ?? enqueueResult.ErrorMessage}"
             };
         }
+
+        // F-5: escalation is not a successful incremental run, so streaks are
+        // intentionally not reset here; the drift flag (and its gating) is
+        // retained until the enqueued full generation completes.
 
         // Drift flag is intentionally NOT cleared here: it clears only when the
         // enqueued full generation completes successfully (RepositoryBranchProcessor),

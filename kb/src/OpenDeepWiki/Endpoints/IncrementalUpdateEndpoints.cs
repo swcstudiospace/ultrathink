@@ -161,8 +161,7 @@ public static class IncrementalUpdateEndpoints
                 {
                     Success = false,
                     Error = "合并 ping 处理失败",
-                    ErrorCode = "MERGE_PING_FAILED",
-                    Details = ex.Message
+                    ErrorCode = "MERGE_PING_FAILED"
                 },
                 statusCode: StatusCodes.Status500InternalServerError);
         }
@@ -231,8 +230,7 @@ public static class IncrementalUpdateEndpoints
                 {
                     Success = false,
                     Error = "获取影响台账失败",
-                    ErrorCode = "IMPACT_FAILED",
-                    Details = ex.Message
+                    ErrorCode = "IMPACT_FAILED"
                 },
                 statusCode: StatusCodes.Status500InternalServerError);
         }
@@ -467,8 +465,7 @@ public static class IncrementalUpdateEndpoints
                 {
                     Success = false,
                     Error = "触发增量更新失败",
-                    ErrorCode = "TRIGGER_FAILED",
-                    Details = ex.Message
+                    ErrorCode = "TRIGGER_FAILED"
                 },
                 statusCode: StatusCodes.Status500InternalServerError);
         }
@@ -577,8 +574,7 @@ public static class IncrementalUpdateEndpoints
                 {
                     Success = false,
                     Error = "获取任务状态失败",
-                    ErrorCode = "GET_STATUS_FAILED",
-                    Details = ex.Message
+                    ErrorCode = "GET_STATUS_FAILED"
                 },
                 statusCode: StatusCodes.Status500InternalServerError);
         }
@@ -682,8 +678,7 @@ public static class IncrementalUpdateEndpoints
                 {
                     Success = false,
                     Error = "重试任务失败",
-                    ErrorCode = "RETRY_FAILED",
-                    Details = ex.Message
+                    ErrorCode = "RETRY_FAILED"
                 },
                 statusCode: StatusCodes.Status500InternalServerError);
         }

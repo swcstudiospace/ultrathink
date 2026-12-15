@@ -585,6 +585,13 @@ Execute the workflow now. The runtime context already contains the directory tre
         }
     }
 
+    /// <summary>F-2: in scoped runs only source-read and assigned-page Doc tools are allowed; catalog-wide writers are excluded.</summary>
+    internal static bool IsToolAllowedForScopedPage(string? toolName)
+    {
+        if (string.IsNullOrWhiteSpace(toolName)) return false;
+        return !toolName.Contains("Catalog", StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static bool ShouldFailDocumentGeneration(int successCount, int failCount)
     {
         return failCount > 0 && successCount == 0;
@@ -696,14 +703,22 @@ Execute the workflow now. The runtime context already contains the directory tre
                     ? new List<DocFile>()
                     : await _context.DocFiles
                         .AsNoTracking()
+                        .IgnoreQueryFilters()
                         .Where(d => preScoutDocFileIds.Contains(d.Id))
                         .ToListAsync(cancellationToken);
                 await RunStructuralScoutAsync(workspace, branchLanguage, changedPaths, orphanAdditions, cancellationToken);
                 scoutRan = true;
 
                 var preScoutById = preScoutCatalogs.ToDictionary(c => c.Id, StringComparer.OrdinalIgnoreCase);
+                // F-1/F-4: Dictionary.ContainsKey is untranslatable in relational
+                // queries; materialize ids for IN translation, and
+                // IgnoreQueryFilters so a scout-soft-deleted pre-existing row
+                // is still returned and can be resurrected before the
+                // colliding-insert removal below deletes its replacement.
+                var preScoutIds = preScoutCatalogs.Select(c => c.Id).ToList();
                 var currentPreScout = await _context.DocCatalogs
-                    .Where(c => preScoutById.ContainsKey(c.Id))
+                    .IgnoreQueryFilters()
+                    .Where(c => preScoutIds.Contains(c.Id))
                     .ToListAsync(cancellationToken);
                 var revertedCount = 0;
                 foreach (var catalog in currentPreScout)
@@ -735,8 +750,10 @@ Execute the workflow now. The runtime context already contains the directory tre
                 var preScoutDocById = preScoutDocFiles.ToDictionary(d => d.Id, StringComparer.OrdinalIgnoreCase);
                 if (preScoutDocById.Count > 0)
                 {
+                    var preScoutDocIds = preScoutDocFiles.Select(d => d.Id).ToList();
                     var currentDocFiles = await _context.DocFiles
-                        .Where(d => preScoutDocById.ContainsKey(d.Id))
+                        .IgnoreQueryFilters()
+                        .Where(d => preScoutDocIds.Contains(d.Id))
                         .ToListAsync(cancellationToken);
                     foreach (var docFile in currentDocFiles)
                     {
@@ -757,11 +774,16 @@ Execute the workflow now. The runtime context already contains the directory tre
 
                 var preScoutPaths = new HashSet<string>(
                     preScoutCatalogs.Select(c => WikiCatalogLeaf.NormalizePath(c.Path)), StringComparer.OrdinalIgnoreCase);
+                // F-1/F-4 (colliding inserts): exclude pre-existing ids in
+                // SQL via the materialized list (translatable Contains),
+                // not Dictionary.ContainsKey; IgnoreQueryFilters keeps the
+                // resurrect-before-delete order intact for soft-deleted rows.
                 var insertedColliding = (await _context.DocCatalogs
-                        .Where(c => c.BranchLanguageId == branchLanguage.Id && !c.IsDeleted)
+                        .IgnoreQueryFilters()
+                        .Where(c => c.BranchLanguageId == branchLanguage.Id && !c.IsDeleted
+                                    && !preScoutIds.Contains(c.Id))
                         .ToListAsync(cancellationToken))
-                    .Where(c => !preScoutById.ContainsKey(c.Id)
-                                && preScoutPaths.Contains(WikiCatalogLeaf.NormalizePath(c.Path)))
+                    .Where(c => preScoutPaths.Contains(WikiCatalogLeaf.NormalizePath(c.Path)))
                     .ToList();
                 foreach (var inserted in insertedColliding)
                 {
@@ -1201,6 +1223,10 @@ Execute the workflow now. The runtime context already contains the directory tre
         }
 
         cleaned = Regex.Replace(cleaned, "<\\s*/?\\s*untrusted_paths\\b[^>]*", string.Empty, RegexOptions.IgnoreCase);
+        // F-3: fail closed for every other tag-like sequence, not just the
+        // fence name — escape '<' so no crafted path can emit markup that
+        // closes the fence (e.g. </untrusted_paths/> variants).
+        cleaned = cleaned.Replace('<', '＜');
         cleaned = cleaned.Trim();
         return cleaned.Length > 200 ? cleaned[..200] : cleaned;
     }
@@ -1662,9 +1688,14 @@ Please start executing the task.";
                     catalogPath,
                     gitTool,
                     _options.MaxDocumentAppendOperations);
-                var tools = BuildTools(
-                    sourceTool.GetTools().Concat(docTool.GetTools()),
-                    toolSnapshot);
+                // F-2: scoped runs must not inherit catalog-wide/unscoped
+                // tools (skill snapshot may carry Catalog/Doc writers for
+                // the whole branch). Keep only read/source tools plus the
+                // DocTool scoped to this assigned catalogPath above.
+                var baseTools = sourceTool.GetTools().Concat(docTool.GetTools());
+                var tools = scopedChangedPaths is not null
+                    ? baseTools.Where(t => IsToolAllowedForScopedPage(t.Name)).ToArray()
+                    : BuildTools(baseTools, toolSnapshot);
 
                 _logger.LogInformation(
                     "Starting document persistence attempt {Attempt}/{MaxAttempts}. Path: {Path}, Title: {Title}, SourceToolBudget: {SourceToolBudget}, AppendBudget: {AppendBudget}, MaxToolCalls: {MaxToolCalls}",

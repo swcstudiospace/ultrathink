@@ -135,6 +135,25 @@ public class IncrementalUpdateServiceImpactTests
     }
 
     [Fact]
+    public async Task ReplayResetsStreaks()
+    {
+        using var context = CreateContext();
+        var repository = SeedRepository(context);
+        var branch = SeedBranch(context, repository.Id, "merged-sha");
+        var language = SeedBranchLanguage(context, branch.Id, "zh");
+        context.WikiRegenerationStates.Add(new WikiRegenerationState { Id = Guid.NewGuid().ToString(), BranchLanguageId = language.Id, ConsecutiveFailures = 1, NeedsFollowUpCount = 1 });
+        var taskId = Guid.NewGuid().ToString();
+        SeedMergePingTask(context, repository.Id, branch.Id, taskId, "merged-sha");
+        await context.SaveChangesAsync();
+        var service = CreateService(context, new Mock<IRepositoryAnalyzer>(MockBehavior.Strict), new Mock<IWikiGenerator>(MockBehavior.Strict));
+        var result = await service.ProcessIncrementalUpdateAsync(repository.Id, branch.Id, taskId);
+        Assert.True(result.Success);
+        var state = await context.WikiRegenerationStates.SingleAsync(s => s.BranchLanguageId == language.Id);
+        Assert.Equal(0, state.ConsecutiveFailures);
+        Assert.Equal(0, state.NeedsFollowUpCount);
+    }
+
+    [Fact]
     public async Task GeneratorFailure_LeavesBranchBaselineUnadvanced_AndRecordsFailureStreak()
     {
         using var context = CreateContext();
