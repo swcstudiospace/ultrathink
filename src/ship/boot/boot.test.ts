@@ -151,6 +151,45 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 		expect(err).toBeInstanceOf(BootConfigError);
 		expect((err as Error).message).toMatch(/tools\.uplift\.transport/);
 	});
+	test("F-25: throwing accessors on configVersion/legs/tools/entry fields fail as BootConfigError", () => {
+		const throwing = (obj: Record<string, unknown>, key: string) =>
+			Object.defineProperty(obj, key, {
+				enumerable: true,
+				get: () => {
+					throw new Error("boom");
+				},
+			});
+		const cases: [string, (cfg: Record<string, never>) => void][] = [
+			["configVersion", (c) => throwing(c, "configVersion")],
+			["legs", (c) => throwing(c, "legs")],
+			["tools", (c) => throwing(c, "tools")],
+			[/legs\.muse$/, (c) => throwing(c.legs as never, "muse")],
+			[
+				/legs\.muse\.transport/,
+				(c) => throwing((c.legs as Record<string, Record<string, unknown>>).muse!, "transport"),
+			],
+			[
+				/tools\.substrate\.snapshotPath/,
+				(c) =>
+					throwing(
+						(c.tools as Record<string, Record<string, unknown>>).substrate!,
+						"snapshotPath",
+					),
+			],
+		] as never[];
+		for (const [keyRe, spoil] of cases as [RegExp | string, (c: never) => void][]) {
+			const cfg = fixtureConfig() as never;
+			spoil(cfg);
+			let err: unknown;
+			try {
+				resolveBootConfig(cfg, { snapshotBaseDir: FIXTURES });
+			} catch (e) {
+				err = e;
+			}
+			expect(err).toBeInstanceOf(BootConfigError);
+			expect((err as Error).message).toMatch(keyRe as never);
+		}
+	});
 	test("F-27: empty/undefined spawn output aborts, never resolves ok", async () => {
 		for (const out of ["", "   ", undefined] as const) {
 			await expect(
@@ -1618,6 +1657,83 @@ describe("offline assembly proof: all three legs", () => {
 		const result = await runBootPipelineRaw(input as never);
 		expect(result.prompt).toContain("Goal: ship it");
 		expect(goalReads).toBe(1);
+	});
+	test("F-26: Stage-2 fields cached once; throwing/changed accessors fail or stay validated", async () => {
+		const baseInput = (): Record<string, unknown> => ({
+			config: fixtureConfig(),
+			leg: "muse",
+			repo: "acme/widgets",
+			prNumber: 1,
+			headSha: "x",
+			changedFiles: [],
+			diff: "",
+			now: NOW,
+			kbPack: kbPackOk,
+			spawn: async () => "ok",
+			snapshotBaseDir: FIXTURES,
+		});
+		for (const field of ["repo", "prNumber", "headSha", "changedFiles"] as const) {
+			const input = baseInput();
+			Object.defineProperty(input, field, {
+				enumerable: true,
+				get: () => {
+					throw new Error("boom");
+				},
+			});
+			let caught: unknown;
+			try {
+				await runBootPipelineRaw(input as never);
+			} catch (e) {
+				caught = e;
+			}
+			expect((caught as Error).name).toBe("BootStageError");
+			expect((caught as Error).message).toMatch(new RegExp(field));
+		}
+		let repoReads = 0;
+		let fileReads = 0;
+		const changed = baseInput();
+		Object.defineProperty(changed, "repo", {
+			enumerable: true,
+			get: () => (++repoReads === 1 ? "acme/widgets" : "evil/repo"),
+		});
+		Object.defineProperty(changed, "changedFiles", {
+			enumerable: true,
+			get: () => (++fileReads === 1 ? ["a.ts"] : ["evil.ts"]),
+		});
+		const result = await runBootPipelineRaw(changed as never);
+		expect(repoReads).toBe(1);
+		expect(fileReads).toBe(1);
+		expect(result.prompt).toContain("- a.ts");
+		expect(result.prompt).not.toContain("evil.ts");
+	});
+	test("F-26: throwing spawn accessor fails as BootStageError via the spawn abort path", async () => {
+		const input: Record<string, unknown> = {
+			config: fixtureConfig(),
+			leg: "muse",
+			repo: "acme/widgets",
+			prNumber: 1,
+			headSha: "x",
+			changedFiles: [],
+			diff: "",
+			now: NOW,
+			kbPack: kbPackOk,
+			snapshotBaseDir: FIXTURES,
+		};
+		Object.defineProperty(input, "spawn", {
+			enumerable: true,
+			get: () => {
+				throw new Error("boom");
+			},
+		});
+		let caught: unknown;
+		try {
+			await runBootPipelineRaw(input as never);
+		} catch (e) {
+			caught = e;
+		}
+		expect((caught as Error).name).toBe("BootStageError");
+		expect((caught as Error).message).toMatch(/boot stage spawn aborted: spawn failed via prompt-file/);
+		expect(Array.isArray((caught as { stages?: unknown }).stages)).toBe(true);
 	});
 	test("F-27: oversized KB pack (chunk count / extract bytes) degrades loud, never enters prompt", async () => {
 		const base = {

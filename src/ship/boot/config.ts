@@ -434,6 +434,14 @@ const FAILURES: BootFailure[] = ["abort", "degrade-loud"];
 function isRecord(v: unknown): v is Record<string, unknown> {
 	return typeof v === "object" && v !== null && !Array.isArray(v);
 }
+/** Reads one field exactly once; a throwing accessor fails as BootConfigError naming the key (F-25). */
+function readConfigField(obj: Record<string, unknown>, key: string, at: string): unknown {
+	try {
+		return obj[key];
+	} catch {
+		throw new BootConfigError(at, "is not readable (fail-closed)");
+	}
+}
 /** Single-lines an untrusted key for BootConfigError (F-23): controls collapse and markup is escaped, so a key cannot inject error/log lines. */
 function sanitizeErrorKey(k: string): string {
 	return k
@@ -485,13 +493,14 @@ function checkEntry(raw: unknown, at: string, extra: string[]): ValidatedEntry {
 	// F-24: read each attacker-controlled field exactly once into a local and
 	// validate/build only from those cached locals; a getter cannot return
 	// an allow-listed value during checks and a different value on re-read.
-	const enabled: unknown = raw.enabled;
-	const order: unknown = raw.order;
-	const transport: unknown = raw.transport;
-	const failure: unknown = raw.failure;
-	const promptVariant: unknown = raw.promptVariant;
+	// F-25: a throwing accessor on any entry field fails as BootConfigError, never raw.
+	const enabled: unknown = readConfigField(raw, "enabled", `${at}.enabled`);
+	const order: unknown = readConfigField(raw, "order", `${at}.order`);
+	const transport: unknown = readConfigField(raw, "transport", `${at}.transport`);
+	const failure: unknown = readConfigField(raw, "failure", `${at}.failure`);
+	const promptVariant: unknown = readConfigField(raw, "promptVariant", `${at}.promptVariant`);
 	const extras: Record<string, unknown> = {};
-	for (const k of extra) extras[k] = raw[k];
+	for (const k of extra) extras[k] = readConfigField(raw, k, `${at}.${k}`);
 	if (typeof enabled !== "boolean") throw new BootConfigError(`${at}.enabled`, "must be a boolean");
 	if (typeof order !== "number" || !Number.isInteger(order) || order < 1)
 		throw new BootConfigError(`${at}.order`, "must be a positive integer");
@@ -517,8 +526,19 @@ function checkEntry(raw: unknown, at: string, extra: string[]): ValidatedEntry {
 /** Validates unknown JSON into a BootConfig or throws BootConfigError naming the key. */
 export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptions): BootConfig {
 	if (!isRecord(raw)) throw new BootConfigError("(root)", "boot config must be a JSON object");
+	// F-25: cache the options base once; a throwing accessor fails as BootConfigError.
+	let snapshotBaseDir: string | undefined;
+	try {
+		snapshotBaseDir = options?.snapshotBaseDir;
+	} catch {
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"snapshotBaseDir is not readable (fail-closed)",
+		);
+	}
 	exactKeys(raw, ["configVersion", "legs", "tools"], "(root)");
-	const configVersion: unknown = raw.configVersion;
+	// F-25: a throwing accessor on configVersion/legs/tools fails as BootConfigError, never raw.
+	const configVersion: unknown = readConfigField(raw, "configVersion", "configVersion");
 	if (typeof configVersion !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(configVersion))
 		throw new BootConfigError(
 			"configVersion",
@@ -526,17 +546,19 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 		);
 	// F-24: cache the legs/tools containers once; checkEntry caches each
 	// entry field once, and only those cached locals are validated/built below.
-	const legsRaw: unknown = raw.legs;
+	const legsRaw: unknown = readConfigField(raw, "legs", "legs");
 	if (!isRecord(legsRaw)) throw new BootConfigError("legs", "must be an object");
 	exactKeys(legsRaw, LEGS, "legs");
-	const toolsRaw: unknown = raw.tools;
+	const toolsRaw: unknown = readConfigField(raw, "tools", "tools");
 	if (!isRecord(toolsRaw)) throw new BootConfigError("tools", "must be an object");
 	exactKeys(toolsRaw, TOOLS, "tools");
 
 	const legs = {} as Record<BootLeg, BootLegConfig>;
 	const legOrders = new Set<number>();
 	for (const leg of LEGS) {
-		const e = checkEntry(legsRaw[leg], `legs.${leg}`, ["spawnChannel"]);
+		const e = checkEntry(readConfigField(legsRaw, leg, `legs.${leg}`), `legs.${leg}`, [
+			"spawnChannel",
+		]);
 		const { enabled, order, transport, failure, promptVariant, spawnChannel } = e;
 		if (typeof spawnChannel !== "string" || spawnChannel.trim() === "")
 			throw new BootConfigError(`legs.${leg}.spawnChannel`, "must be a non-empty string");
@@ -563,7 +585,7 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 	const toolOrders = new Set<number>();
 	for (const tool of TOOLS) {
 		const extra = tool === "substrate" ? ["snapshotPath", "maxAgeSeconds"] : [];
-		const e = checkEntry(toolsRaw[tool], `tools.${tool}`, extra);
+		const e = checkEntry(readConfigField(toolsRaw, tool, `tools.${tool}`), `tools.${tool}`, extra);
 		const { enabled, order, transport, failure, promptVariant } = e;
 		const snapshotPath: unknown = e.snapshotPath;
 		const maxAgeSeconds: unknown = e.maxAgeSeconds;
@@ -651,7 +673,7 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 				typeof snapshotPath === "string" &&
 				snapshotPath.trim() !== ""
 			) {
-				resolvedSnapshotPath = resolveSnapshotPath(snapshotPath, options?.snapshotBaseDir);
+				resolvedSnapshotPath = resolveSnapshotPath(snapshotPath, snapshotBaseDir);
 			}
 			entry.snapshotPath = resolvedSnapshotPath;
 			entry.maxAgeSeconds =
@@ -682,10 +704,10 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 	// pipeline reads bind to the same containment root as resolve-time.
 	if (
 		typeof resolvedTools.substrate.snapshotPath === "string" &&
-		typeof options?.snapshotBaseDir === "string"
+		typeof snapshotBaseDir === "string"
 	)
 		Object.defineProperty(result, "snapshotBaseDir", {
-			value: realpathOrResolve(resolve(options.snapshotBaseDir)),
+			value: realpathOrResolve(resolve(snapshotBaseDir)),
 			enumerable: false,
 		});
 	return result;

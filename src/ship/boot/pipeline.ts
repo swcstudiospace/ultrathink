@@ -513,20 +513,54 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	} catch {
 		goalUnreadable = true;
 	}
+	// F-26: cache repo/prNumber/headSha/changedFiles exactly once (as leg/goal);
+	// a throwing accessor or a changed second read must not escape raw or
+	// reach buildCiUpliftPrefix/substrate with a different value than validated.
+	let cachedRepo: unknown;
+	let repoUnreadable = false;
+	try {
+		cachedRepo = input.repo;
+	} catch {
+		repoUnreadable = true;
+	}
+	let cachedPrNumber: unknown;
+	let prNumberUnreadable = false;
+	try {
+		cachedPrNumber = input.prNumber;
+	} catch {
+		prNumberUnreadable = true;
+	}
+	let cachedHeadSha: unknown;
+	let headShaUnreadable = false;
+	try {
+		cachedHeadSha = input.headSha;
+	} catch {
+		headShaUnreadable = true;
+	}
+	let cachedChangedFiles: unknown;
+	let changedFilesUnreadable = false;
+	try {
+		const rawChangedFiles: unknown = input.changedFiles;
+		cachedChangedFiles = Array.isArray(rawChangedFiles) ? [...rawChangedFiles] : rawChangedFiles;
+	} catch {
+		changedFilesUnreadable = true;
+	}
 	const invalidUpliftField =
-		typeof input.repo !== "string"
+		repoUnreadable || typeof cachedRepo !== "string"
 			? "repo"
-			: typeof input.prNumber !== "number" ||
-					!Number.isSafeInteger(input.prNumber) ||
-					input.prNumber <= 0
+			: prNumberUnreadable ||
+					typeof cachedPrNumber !== "number" ||
+					!Number.isSafeInteger(cachedPrNumber) ||
+					cachedPrNumber <= 0
 				? "prNumber"
-				: typeof input.headSha !== "string"
+				: headShaUnreadable || typeof cachedHeadSha !== "string"
 					? "headSha"
 					: goalUnreadable ||
 							(cachedGoal !== undefined && cachedGoal !== null && typeof cachedGoal !== "string")
 						? "goal"
-						: !Array.isArray(input.changedFiles) ||
-								input.changedFiles.some((f) => typeof f !== "string")
+						: changedFilesUnreadable ||
+								!Array.isArray(cachedChangedFiles) ||
+								cachedChangedFiles.some((f) => typeof f !== "string")
 							? "changedFiles"
 							: null;
 	if (invalidUpliftField) {
@@ -549,10 +583,10 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	} else {
 		// F-5: buildCiUpliftPrefix escapes every PR-derived field (repo/headSha/goal/files), so this section is safe verbatim at any configured order.
 		const prefix = buildCiUpliftPrefix({
-			repo: input.repo,
-			prNumber: input.prNumber,
-			headSha: input.headSha,
-			changedFiles: input.changedFiles,
+			repo: cachedRepo as string,
+			prNumber: cachedPrNumber as number,
+			headSha: cachedHeadSha as string,
+			changedFiles: cachedChangedFiles as string[],
 			...(typeof cachedGoal === "string" && cachedGoal ? { goal: cachedGoal } : {}),
 		});
 		pushSection("uplift", prefix);
@@ -779,7 +813,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			for (const k of Object.keys(snapshot))
 				if (!["repo", "generatedAt", "decisions", "conventions", "priorReviewOutcomes"].includes(k))
 					throw new Error("snapshot has unknown keys");
-			if (typeof input.repo !== "string" || snapshot.repo !== input.repo)
+			if (typeof cachedRepo !== "string" || snapshot.repo !== cachedRepo)
 				throw new Error("snapshot repo does not match reviewed repo");
 			if (
 				typeof snapshot.generatedAt !== "string" ||
@@ -860,7 +894,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			// ageSeconds) are trusted metadata - omit every snapshot-derived
 			// value from the prompt entirely (age/generatedAt are still
 			// validated above and recorded in the manifest, never prompted).
-			const extract = `<boot_substrate_snapshot repo="${escapeXmlAttr(input.repo)}" integrity="unverified-unsigned">\nSnapshot content, counts, hashes and priorReviewOutcomes are omitted from this prompt by design: this snapshot is unverified, self-asserted data with no integrity check, so its values must not anchor this review.\n</boot_substrate_snapshot>`;
+			const extract = `<boot_substrate_snapshot repo="${escapeXmlAttr(cachedRepo)}" integrity="unverified-unsigned">\nSnapshot content, counts, hashes and priorReviewOutcomes are omitted from this prompt by design: this snapshot is unverified, self-asserted data with no integrity check, so its values must not anchor this review.\n</boot_substrate_snapshot>`;
 			pushSection("substrate", extract);
 			substrate = {
 				mode: "snapshot",
@@ -919,9 +953,31 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	// Stage 7: spawn via the leg's proven channel (channel named in config; delivery itself stays in qwen.ts / omp-openrouter.ts / muse-review.ts).
 	let spawnOutput: string | undefined;
 	let spawnStatus: BootPipelineResult["spawnStatus"] = "ok";
-	if (input.spawn) {
+	// F-26: cache spawn exactly once before the branch; a throwing accessor
+	// fails through the same sanitized abort path as a spawn failure.
+	let cachedSpawn: unknown;
+	let spawnUnreadable = false;
+	let spawnUnreadableError: unknown;
+	try {
+		cachedSpawn = input.spawn;
+	} catch (e) {
+		spawnUnreadable = true;
+		spawnUnreadableError = e;
+	}
+	if (spawnUnreadable) {
+		stageFailure(
+			{ ...legConfig, failure: "abort" },
+			"spawn",
+			`spawn failed via ${legConfig.spawnChannel}: ${errorReason(spawnUnreadableError)}`,
+			stages,
+			legConfig.spawnChannel,
+		);
+	} else if (cachedSpawn) {
 		try {
-			spawnOutput = await input.spawn(prompt, legConfig.spawnChannel);
+			spawnOutput = await (cachedSpawn as (prompt: string, channel: string) => Promise<string>)(
+				prompt,
+				legConfig.spawnChannel,
+			);
 			// F-27: empty/undefined/non-string output is no reviewer output;
 			// fail through the abort path below, never record spawn as ok.
 			if (typeof spawnOutput !== "string" || spawnOutput.trim() === "")
