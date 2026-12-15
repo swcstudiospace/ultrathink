@@ -518,9 +518,7 @@ function localAttrValue(node: SpecNode, local: string): string | undefined {
 		: local in node.attrs &&
 			!Object.keys(node.attrs).some(
 				(k) =>
-					k.includes(":") &&
-					!k.startsWith("xmlns:") &&
-					k.slice(k.lastIndexOf(":") + 1) === local,
+					k.includes(":") && !k.startsWith("xmlns:") && k.slice(k.lastIndexOf(":") + 1) === local,
 			);
 	if (hasUnprefixed) return node.attrs[local];
 	if (local === "grammar" || local === "xmlns") return undefined;
