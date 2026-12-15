@@ -1079,7 +1079,8 @@ describe("verdict post resilience", () => {
 			...h,
 			bot: {
 				token: "still-valid",
-				expiresAt: fakeNow,
+				// Inside the 60s margin but not yet lapsed: best-effort.
+				expiresAt: fakeNow + 30_000,
 				author: museBotAuthor("6102545"),
 				remint: async () => {
 					remints++;
@@ -1091,6 +1092,28 @@ describe("verdict post resilience", () => {
 		expect(out.status).toBe("armed");
 		expect(remints).toBeGreaterThan(0);
 		expect(h.posted.length).toBeGreaterThan(0);
+	});
+
+	test("a known-lapsed credential whose refresh fails fails closed as verdict-post-auth-lost (F-9)", async () => {
+		const fakeNow = 1_000_000;
+		const h = harness({ reviews: [pass], nowFn: () => fakeNow });
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+			bot: {
+				token: "lapsed",
+				expiresAt: fakeNow - 1_000,
+				author: museBotAuthor("6102545"),
+				remint: async () => undefined,
+			},
+			postRetryDelaysMs: [0],
+		});
+		expect(out.status).toBe("failed");
+		if (out.status === "failed") expect(out.reason).toContain("verdict-post-auth-lost");
+		expect(h.posted).toEqual([]);
+		expect(h.armed).toEqual([]);
 	});
 });
 

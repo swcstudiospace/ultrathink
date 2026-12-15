@@ -321,8 +321,11 @@ export interface ReconcileResult {
  * additionally require a later round, so a same-round cross-run fold
  * never clears them on a cosmetic touch plus a reviewer miss; minor
  * and nit non-security findings keep the same-round cross-run clear
- * (the latch fix). Callers supplying no touched-path evidence fail
- * closed for located findings. Unlocated blocker/major/security
+ * (the latch fix). Callers supplying touched-path evidence fail
+ * closed for located findings when it does not show their file touched;
+ * callers supplying NO evidence (neither field) keep the legacy
+ * later-round rule (later round + moved head) for located findings.
+ * Unlocated blocker/major/security
  * findings never auto-address by disappearance; unlocated minor/nit
  * non-security findings require a later round on a moved head.
  * Disputed
@@ -438,7 +441,9 @@ export function reconcileRound(
 			finding.severity === "major" ||
 			finding.kind === "security";
 		const eligible = located
-			? headMoved && evidenceSupplied && touchedForFinding && (laterRound || !highStakes)
+			? evidenceSupplied
+				? headMoved && touchedForFinding && (laterRound || !highStakes)
+				: laterRound && headMoved
 			: !highStakes && laterRound && headMoved;
 		if (finding.disposition.status === "open" && eligible && !seen.has(finding.id)) {
 			finding.disposition = { status: "addressed", round: input.round };

@@ -267,6 +267,19 @@ describe("reconcileRound", () => {
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
 	});
 
+	test("a later-round fold with no touched-path evidence keeps the legacy rule for located findings (F-8)", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
+		// Same round, moved head, no evidence supplied: not addressed.
+		expect(reconcileRound(ledger, [], { round: 1, headSha: "b".repeat(40) }).addressed).toEqual(
+			[],
+		);
+		// Later round, moved head, neither evidence field supplied: the
+		// legacy rule addresses the located finding (non-driver callers).
+		const later = reconcileRound(ledger, [], { round: 2, headSha: "b".repeat(40) });
+		expect(later.addressed.map((f) => f.id)).toEqual(["F-1"]);
+	});
+
 	test("per-head touched evidence cannot clear a finding raised on another head (F-2)", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({ severity: "minor" })], {

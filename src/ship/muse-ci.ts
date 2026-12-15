@@ -399,15 +399,18 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			return true;
 		}
 		if (now() >= botExpiresAt - 60_000) {
-			// Best-effort refresh only: a failed remint (transient, or a
-			// synthetic expiry) must not abort publication - the current
-			// credential may still be valid inside the 60s margin, and
-			// the callers' auth-failure retry paths handle a genuine
-			// rejection by attempting the post and re-minting.
-			if (!(await refreshBotToken()))
+			if (!(await refreshBotToken())) {
+				// Known lapsed and could not be refreshed: fail closed so
+				// checkpoints surface verdict-post-auth-lost instead of
+				// publishing with a dead credential. Inside the 60s
+				// margin the credential is still valid, so a failed
+				// (transient) remint stays best-effort and the callers'
+				// auth-failure retry paths handle a genuine rejection.
+				if (now() >= botExpiresAt) return false;
 				console.error(
 					"muse-ci: credential refresh near expiry failed; attempting publication with the current credential",
 				);
+			}
 		}
 		return true;
 	};
