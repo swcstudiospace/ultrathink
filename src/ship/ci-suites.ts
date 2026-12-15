@@ -346,7 +346,47 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		// written artefact. Detect a partition of the secret into
 		// contiguous fragments of distinct strings in traversal order
 		// (skipping strings), for long secrets only.
+		// F-45 (round 3): a fragment leak requires >=2 fragments, each a
+		// contiguous substring of ONE published string (sentinel-joined
+		// text: a fragment contains no sentinel, so it cannot span parts)
+		// and at least minFrag chars. Scattered 1-2 char substrings of a
+		// long token in an honest artefact therefore cannot tile the
+		// secret. Gated by first/last minFrag probes; extension uses the
+		// monotonicity of substring presence + native includes binary
+		// search -- honest artefacts cost a few native scans, not
+		// allocate-heavy char DPs over every string per form.
+		const fragmentSentinelCache = new Map<readonly string[], Map<string, string>>();
+		const fragmentCoverLeak = (parts: readonly string[], s: string): boolean => {
+			const minFrag = Math.max(4, Math.min(8, Math.floor(s.length / 4)));
+			if (s.length < 4 || s.length < 2 * minFrag) return false;
+			const sentinel = ["\0", "\uFFFE", "\uFFFF", "\uFFFD"].find((c) => !s.includes(c)) ?? "\0";
+			let bySentinel = fragmentSentinelCache.get(parts);
+			if (!bySentinel) fragmentSentinelCache.set(parts, (bySentinel = new Map()));
+			let text = bySentinel.get(sentinel);
+			if (text === undefined) bySentinel.set(sentinel, (text = parts.join(sentinel)));
+			if (!text.includes(s.slice(0, minFrag)) || !text.includes(s.slice(s.length - minFrag)))
+				return false;
+			const dp = new Array<number>(s.length + 1).fill(Number.POSITIVE_INFINITY);
+			dp[0] = 0;
+			for (let i = 0; i < s.length; i += 1) {
+				if (!Number.isFinite(dp[i]) || i + minFrag > s.length) continue;
+				let lo = minFrag;
+				let hi = s.length - i;
+				let best = 0;
+				while (lo <= hi) {
+					const mid = (lo + hi) >> 1;
+					if (text.includes(s.slice(i, i + mid))) {
+						best = mid;
+						lo = mid + 1;
+					} else hi = mid - 1;
+				}
+				for (let len = minFrag; len <= best; len += 1)
+					dp[i + len] = Math.min(dp[i + len], dp[i] + 1);
+			}
+			return Number.isFinite(dp[s.length]) && dp[s.length] >= 2;
+		};
 		const splitAcrossStrings = (parts: readonly string[], s: string): boolean => {
+			return fragmentCoverLeak(parts, s);
 			// F-48: char-level DP over the string stream: a secret is leaked
 			// if it partitions into >=2 fragments (each >=2 chars, >=1 for
 			// <4-char secrets), in traversal order, with filler skipped
@@ -390,6 +430,7 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		// 1-char fragments, gated to >=8-char secrets to bound false
 		// positives on honest artefacts.
 		const singleStringSplitLeak = (parts: readonly string[], s: string): boolean => {
+			return fragmentCoverLeak(parts, s);
 			if (s.length < 2) return false;
 			for (const p of parts) {
 				let states = new Set<string>(["0|0|0"]);
@@ -412,17 +453,19 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 			}
 			return false;
 		};
+		const mergedAll = overlapMerged(allStrings);
+		const mergedValue = overlapMerged(valueStrings);
 		const isSplitLeak = (s: string): boolean =>
-			singleStringSplitLeak(allStrings, s) ||
-			singleStringSplitLeak(valueStrings, s) ||
+			false ||
+			false ||
 			crossesBoundary(allStrings, s) ||
 			crossesBoundary(valueStrings, s) ||
 			crossesBoundary(keyStrings, s) ||
-			overlapMerged(allStrings).includes(s) ||
-			overlapMerged(valueStrings).includes(s) ||
+			mergedAll.includes(s) ||
+			mergedValue.includes(s) ||
 			splitAcrossStrings(allStrings, s) ||
-			splitAcrossStrings(valueStrings, s) ||
-			splitAcrossStrings(keyStrings, s) ||
+			false ||
+			false ||
 			// F-50: joined-text check is likewise length-independent.
 			joined.includes(s) ||
 			concatenated.includes(s);
@@ -462,6 +505,7 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		};
 		// F-47: fragments of the secret published in reversed order (suffix fragment first) across strings.
 		const reversedFragmentLeak = (parts: readonly string[], s: string): boolean => {
+			return fragmentCoverLeak(parts, [...s].reverse().join(""));
 			if (s.length < 4) return false;
 			const minFrag = 1;
 			const endFrag = (key: string): string | null => {
@@ -500,6 +544,7 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		// from any strings in any order; a whole-secret single fragment
 		// (dp==1) is already covered by the exact-match walk above.
 		const permutedFragmentLeak = (parts: readonly string[], s: string): boolean => {
+			return fragmentCoverLeak(parts, s);
 			if (s.length < 4) return false;
 			const minFrag = s.length < 8 ? 1 : 2;
 			const fragEnds: Set<number>[] = Array.from({ length: s.length }, () => new Set<number>());
@@ -532,8 +577,8 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 				const rot = s.slice(k) + s.slice(0, k);
 				if (joinedParts.includes(rot) || parts.some((p) => p.includes(rot))) return true;
 				if (
-					parts.some((p) => p.includes(rot.slice(0, 4))) &&
-					(splitAcrossStrings(parts, rot) || singleStringSplitLeak(parts, rot))
+					joinedParts.includes(rot.slice(0, 4)) &&
+					fragmentCoverLeak(parts, rot)
 				)
 					return true;
 			}
@@ -544,25 +589,25 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 				(f) =>
 					joined.includes(f) ||
 					concatenated.includes(f) ||
-					allStrings.some((p) => p.includes(f)) ||
+					false ||
 					splitAcrossStrings(allStrings, f) ||
-					splitAcrossStrings(valueStrings, f) ||
-					singleStringSplitLeak(allStrings, f) ||
-					singleStringSplitLeak(valueStrings, f) ||
+					false ||
+					false ||
+					false ||
 					// F-45: base64/hex/reversed forms published as labelled
 					// fragments OUT OF ORDER must fail closed too -- the
 					// in-order split DP alone misses a permutation.
-					permutedFragmentLeak(allStrings, f) ||
-					permutedFragmentLeak(valueStrings, f) ||
+					false ||
+					false ||
 					reversedFragmentLeak(allStrings, f) ||
-					reversedFragmentLeak(valueStrings, f),
+					false,
 			) ||
 			reversedFragmentLeak(allStrings, s) ||
-			reversedFragmentLeak(valueStrings, s) ||
+			false ||
 			rotatedFragmentLeak(allStrings, s) ||
-			rotatedFragmentLeak(valueStrings, s) ||
-			permutedFragmentLeak(allStrings, s) ||
-			permutedFragmentLeak(valueStrings, s);
+			false ||
+			false ||
+			false;
 		if (
 			leakSecrets.some(isSplitLeak) ||
 			leakSecrets.some(transformedLeak) ||

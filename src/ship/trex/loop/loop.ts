@@ -2149,7 +2149,13 @@ function classify(
 			"results",
 			"bundle",
 		]);
-		const expectedDir = artifact.endsWith("/") || knownDir.has(base.toLowerCase());
+		// F-47: kind from the after-snapshot fingerprint when available
+		// (d: = directory, any other fingerprint = file), like
+		// writableSpecsFor; name/slash inference is only the fallback for
+		// fingerprint-less (injected-checker) runs.
+		const expectedDir = fp
+			? fp.startsWith("d:")
+			: artifact.endsWith("/") || knownDir.has(base.toLowerCase());
 		try {
 			const st = lstatSync(join(input.cwd, key));
 			if (st.isSymbolicLink()) return true;

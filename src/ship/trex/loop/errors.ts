@@ -73,13 +73,18 @@ const FILE_LINE =
  * summary never mints an error. A non-zero count (`1 fail`, `0 fail 1
  * error`) or a bare marker (`error: ...`) is not benign.
  */
+// F-46: *Error class names (TypeError, AssertionError, ...) carry the
+// marker mid-word, so a leading \b alone never matches them; allow the
+// word to END in "error", and assert-prefixed words (AssertionError).
+const ERROR_MARKER = /(?:\b(?:errors?|fail\w*|exception|panic|assert\w*)\b|\w+error\b)/i;
+
 function isZeroCountSummary(line: string): boolean {
 	if (/^not ok\b/i.test(line) || /[✗✕✘✖×]/.test(line)) return false;
 	const stripped = line
 		.replace(/\b0\s+(?:fail\w*|error\w*)\b/gi, " ")
 		.replace(/\b(?:fail\w*|error\w*)\s*[:=]?\s*0\b/gi, " ");
 	if (stripped === line) return false;
-	return !/\b(error|fail\w*|exception|panic|assert)\b/i.test(stripped);
+	return !ERROR_MARKER.test(stripped);
 }
 
 /** Lines that carry an error, in output order. Deliberately narrow: error/fail markers only. */
@@ -94,7 +99,7 @@ function errorLines(output: string): string[] {
 				// even on exit-0 runs; without them classify() mints a false
 				// NO_ERRORS clean (gate contribution 0) for glyph-only failures.
 				!isZeroCountSummary(line) &&
-				(/(^|\b)(error|fail(ed|ure)?|exception|panic|assert)\b/i.test(line) ||
+				(ERROR_MARKER.test(line) ||
 					/^not ok\b/i.test(line) ||
 					/[✗✕✘✖×]/.test(line)),
 		);

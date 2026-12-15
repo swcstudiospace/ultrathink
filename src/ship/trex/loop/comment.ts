@@ -131,7 +131,7 @@ function renderTrace(trace: TrexTrace): string {
 		`#### \`${escapeInlineCode(trace.errorId)}\` - \`${escapeInlineCode(trace.command)}\` (exit ${String(trace.exitCode)})`,
 		"",
 		...(trace.file ? [`File: \`${escapeInlineCode(trace.file)}\``] : []),
-		`Error: \`${escapeInlineCode(trace.line)}\``,
+		`Error: \`${escapeInlineCode(trace.line.slice(0, CODEBLOCK_MAX_CHARS))}\``,
 		"Sandbox output (literal):",
 		"```",
 		escapeFence(trace.stderrExcerpt) || "(empty)",

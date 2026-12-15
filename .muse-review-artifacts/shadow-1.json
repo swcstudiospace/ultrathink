@@ -1,0 +1,385 @@
+{
+  "briefHash": "b508f3334abb23027d1187dbef2b5e52e5140476ea38232e5f53fd8b52441c52",
+  "verdict": {
+    "briefHash": "b508f3334abb23027d1187dbef2b5e52e5140476ea38232e5f53fd8b52441c52",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 507,
+    "headSha": "0ec7a19b08af3c955b063d9597d0118d85807ba3",
+    "round": 1,
+    "score": {
+      "score": 0,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 4,
+      "openMinors": 2,
+      "openNits": 0,
+      "minorDeduction": 1,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "0ec7a19b08af3c955b063d9597d0118d85807ba3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "loop.ts snapshotTree/restorePaths: a newly created in-tree symlink (e.g. fixer or sandbox creates `loop -> .`) makes snapshotTree fingerprint alias paths such as `loop/x` that are absent from the base",
+        "body": "loop.ts snapshotTree/restorePaths: a newly created in-tree symlink (e.g. fixer or sandbox creates `loop -> .`) makes snapshotTree fingerprint alias paths such as `loop/x` that are absent from the baseline, so changedSince/restorePaths treats them as creations; resolveContained() approves deletion through the contained symlink, removePathNoFollow(join(root, 'loop/x')) unlinks the real baseline file root/x (and rmSync's real subdirectories via `loop/sub`), and the canonical paths are not in the restore set (unchanged under their real names) so they are never restored - the audit restore itself permanently deletes baseline/untracked files.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "0ec7a19b08af3c955b063d9597d0118d85807ba3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "ci-suites.ts redactArtefact: splitAcrossStrings sets minFrag=1 (and singleStringSplitLeak allows 1-char fragments), so a fragment boundary can fall between any two matched characters and both DPs redu",
+        "body": "ci-suites.ts redactArtefact: splitAcrossStrings sets minFrag=1 (and singleStringSplitLeak allows 1-char fragments), so a fragment boundary can fall between any two matched characters and both DPs reduce to subsequence matching over allStrings/valueStrings; a secret need only be a subsequence of the concatenated artefact strings (vacuity caveat, transitions, trex IDs, fixer prompt/summaries, excerpts) to withhold an honest artefact, and the unbounded synchronous DP/permuted/rotated scans (no size or deadline guard, per-char string-key parsing for every secret x form) can stall the CI round on large PR-influenced artefacts.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "0ec7a19b08af3c955b063d9597d0118d85807ba3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "config.ts dangerousInterpreterFlag (used by resolveTrexLoopConfig and sandbox.ts createSandboxRunner): the default flags list is empty for shells, so an allowlisted bash/sh/zsh/fish/dash runtime check",
+        "body": "config.ts dangerousInterpreterFlag (used by resolveTrexLoopConfig and sandbox.ts createSandboxRunner): the default flags list is empty for shells, so an allowlisted bash/sh/zsh/fish/dash runtime check with `-c <code>` (likewise pwsh/powershell `-Command`) passes both checks, bypassing the stated fail-closed refusal of inline-code interpreter flags for the most common interpreter form.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "0ec7a19b08af3c955b063d9597d0118d85807ba3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "ci-suites.ts redactArtefact transformedForms: only reversed/base64/hex/fullwidth forms are checked, all case-sensitively; a secret published as HTML entities (`&#97;...`, which markdown renders back t",
+        "body": "ci-suites.ts redactArtefact transformedForms: only reversed/base64/hex/fullwidth forms are checked, all case-sensitively; a secret published as HTML entities (`&#97;...`, which markdown renders back to the characters), percent-encoding (`%61...`), or upper-cased matches neither the raw-secret DPs nor any transformed form, evading the fail-closed encoded-publication check.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "0ec7a19b08af3c955b063d9597d0118d85807ba3",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/trex/loop/loop.ts"
+        },
+        "title": "The fixer diff-audit is a denylist (isForbiddenFixerFile / HARNESS_BASENAMES in loop.ts) that covers conftest.py, setup.py, pytest.ini and package.json but omits Python auto-import startup files such ",
+        "body": "The fixer diff-audit is a denylist (isForbiddenFixerFile / HARNESS_BASENAMES in loop.ts) that covers conftest.py, setup.py, pytest.ini and package.json but omits Python auto-import startup files such as sitecustomize.py/usercustomize.py (and other executable-on-merge configs such as lefthook.yml). A fixer-created sitecustomize.py at the repo root therefore passes the audit, does not disturb the bun-test recheck, and finishes RESOLVED; Python subsequently auto-imports it at interpreter startup for any tooling run from the checkout, executing fixer-planted code with that environment's credentials after merge.\n\nChain: 1. PR runtime-check output is reproduced by the fixer session (fixer.ts instructs it to run the command itself), so PR-controlled output reaches the patch-capable fixer context. 2. The fixer creates/edits sitecustomize.py at the checkout root. 3. loop.ts audits the diff with isForbiddenFixerFile/isTestHarnessFile; neither list matches sitecustomize.py, touchesSymlinkPath/truncation checks pass, so the edit is not restored. 4. Recheck (bun test) is unaffected and classifies clean, so the loop returns RESOLVED with the planted file in the shared cwd. 5. The driver's fix loop collects and pushes the fixer diff to the PR branch; on merge, any Python invocation with the repo root importable auto-loads sitecustomize.py and executes attacker code in CI/maintainer environments.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: loop.ts's own F-51 residual comment acknowledges the harness classification is a heuristic denylist, and HARNESS_BASENAMES covers conftest.py/setup.py while containing no sitecustomize/usercustomize/lefthook entry; the RESOLVED transition trusts the clean recheck once that audit passes.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 507,
+        "headSha": "0ec7a19b08af3c955b063d9597d0118d85807ba3",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/ci-suites.ts"
+        },
+        "title": "When a trexLoop seam ignores AbortSignal, ci-suites abandons it after the 30s grace and quarantines only TREX artefacts: the next runRound performs a bounded 30s entry wait and, on timeout, proceeds w",
+        "body": "When a trexLoop seam ignores AbortSignal, ci-suites abandons it after the 30s grace and quarantines only TREX artefacts: the next runRound performs a bounded 30s entry wait and, on timeout, proceeds with the rest of the round (panel/review stages) in the same shared cwd while the zombie loop/fixer is still live and mutating or restoring files. Review verdicts and any patch collected from that cwd can therefore be produced against a tree the abandoned loop concurrently changes, breaking the snapshot/restore baseline the loop itself refuses to trust.\n\nChain: 1. PR-controlled output induces the fixer session inside the trexLoop to ignore abort and keep running past options.timeoutMs plus the 30s grace. 2. ci-suites marks the cwd quarantined, retains the live promise in abandonedTrexLoopsByCwd, and publishes no trex-loop artefact for that round. 3. At the next runRound entry the bounded wait times out again and the code explicitly continues the round in the shared cwd (only shadow-TREX artefact writes and the shadow TREX block are skipped; the panel stage still runs). 4. The zombie loop continues snapshot/restore and fixer writes in that cwd, racing panel reads and outer fix-loop patch collection. 5. A backdoor planted or a legitimate edit reverted by the zombie during that window can be approved by the panel verdict for a different tree state and swept into the pushed fix commit.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-diff: the entry-wait code retains abandonedLoopPromise and sets trexLoopQuarantined=true yet falls through to tier/panel processing in the same runRound, and loop.ts restorePaths/snapshot machinery in the abandoned loop writes to the identical cwd.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "3 parts across 18 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 2 confidence 0.8"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "2 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "2 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797372324256,
+    "signature": "1bc476c4a8ef08cf88daa5c8a6670c171fd5219d3d197af09f76f499175e586d"
+  },
+  "panelScore": {
+    "score": 0,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 4,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 1,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 2,
+    "openMinors": 5,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (18 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "3 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/ship/ci-suites.ts|security|When a trexLoop seam ignores AbortSignal, ci-suites abandons it after the 30s grace and quarantines only TREX artefacts:",
+      "src/ship/trex/loop/loop.ts|security|The fixer diff-audit is a denylist (isForbiddenFixerFile / HARNESS_BASENAMES in loop.ts) that covers conftest.py, setup.",
+      "|correctness|ci-suites.ts redactArtefact transformedForms: only reversed/base64/hex/fullwidth forms are checked, all case-sensitively",
+      "|correctness|ci-suites.ts redactArtefact: splitAcrossStrings sets minFrag=1 (and singleStringSplitLeak allows 1-char fragments), so a",
+      "|correctness|config.ts dangerousInterpreterFlag (used by resolveTrexLoopConfig and sandbox.ts createSandboxRunner): the default flags",
+      "|correctness|loop.ts snapshotTree/restorePaths: a newly created in-tree symlink (e.g. fixer or sandbox creates `loop -> .`) makes sna"
+    ],
+    "incumbentOnly": [
+      "src/ship/ci-suites.ts|runtime|redactArtefact fail-closed leak checks do not require contiguous secret fragments inside one published string in the way",
+      "src/ship/ci-suites.ts|security|Abandoning a signal-ignoring trexLoop does not actually quarantine the shared cwd: the next round's entry wait times out",
+      "src/ship/ci-suites.ts|security|redactArtefact in ci-suites.ts misses out-of-order fragmented secrets: permutedFragmentLeak only tiles a secret from con",
+      "src/ship/trex/loop/comment.ts|correctness|renderTrace interpolates trace.line without any length bound, while codeblock is capped at 2000 chars and the stderr exc",
+      "src/ship/trex/loop/errors.ts|correctness|The error-line filter uses a word-boundary match for error/assert, so canonical lines such as TypeError, ReferenceError ",
+      "src/ship/trex/loop/loop.ts|correctness|Artifact kind is inferred from the artifact name (known-dir stems or trailing slash) instead of the snapshot fingerprint",
+      "src/ship/trex/loop/loop.ts|security|On a truncated snapshot, restorePaths' rescan silently deletes pre-existing files beyond the snapshot frontier instead o"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 4,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-507-0ec7a19b08af",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}
