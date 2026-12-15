@@ -911,12 +911,12 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		symlinkSync(join(root, "assets/pic.png"), join(root, "src/pic.ts"));
 		symlinkSync(join(root, "package-lock.json"), join(root, "src/lock.ts"));
 		symlinkSync(join(root, "kb/secret.ts"), join(root, "src/kb.ts"));
-		// F-17: reader is containment-only; walk applies exclusions.
-		expect(readContainedRepoFile(root, "src/nm.ts")).not.toBeNull();
-		expect(readContainedRepoFile(root, "src/pic.ts")).not.toBeNull();
-		expect(readContainedRepoFile(root, "src/lock.ts")).not.toBeNull();
-		expect(readContainedRepoFile(root, "src/kb.ts")).not.toBeNull();
-		expect(readContainedRepoFile(root, "node_modules/pkg/secret.ts")).not.toBeNull();
+		// F-18: reader re-rejects exclusions on the canonical target.
+		expect(readContainedRepoFile(root, "src/nm.ts")).toBeNull();
+		expect(readContainedRepoFile(root, "src/pic.ts")).toBeNull();
+		expect(readContainedRepoFile(root, "src/lock.ts")).toBeNull();
+		expect(readContainedRepoFile(root, "src/kb.ts")).toBeNull();
+		expect(readContainedRepoFile(root, "node_modules/pkg/secret.ts")).toBeNull();
 		expect(walkRepoSource(root).map((f) => f.path)).not.toContain("src/nm.ts");
 		expect(readContainedRepoFile(root, "src/app.ts")).toContain("alpha");
 	});
@@ -925,9 +925,9 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		const { root } = makeRepo({ "src/app.ts": APP_V1 });
 		symlinkSync(join(root, "src/app.ts"), join(root, "src/package-lock.json"));
 		symlinkSync(join(root, "src/app.ts"), join(root, "src/foo.png"));
-		// F-17: reader does not reject by link basename; walk excludes.
-		expect(readContainedRepoFile(root, "src/package-lock.json")).not.toBeNull();
-		expect(readContainedRepoFile(root, "src/foo.png")).not.toBeNull();
+		// F-18: reader rejects by link basename as well as canonical target.
+		expect(readContainedRepoFile(root, "src/package-lock.json")).toBeNull();
+		expect(readContainedRepoFile(root, "src/foo.png")).toBeNull();
 		const walked = walkRepoSource(root).map((f) => f.path);
 		expect(walked).not.toContain("src/package-lock.json");
 		expect(walked).not.toContain("src/foo.png");
@@ -1459,12 +1459,11 @@ INSERT INTO chunks VALUES ('src/b.ts#0', 'src/b.ts', '1-1', 'code', 'y', 1, NULL
 INSERT INTO kb_files VALUES ('src/a.ts', '', 1, '');
 PRAGMA user_version = 1;
 `);
-			// No scan on a normal open: partial kb_files stays partial.
+			// F-20: partial kb_files is repaired on a normal open too.
 			migrateIndexDb(db);
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
-			).toEqual([{ path: "src/a.ts" }]);
-			// Explicit repair runs the LIMIT 1 missing-paths probe.
+			).toEqual([{ path: "src/a.ts" }, { path: "src/b.ts" }]);
 			migrateIndexDb(db, { repair: true });
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
@@ -1633,6 +1632,12 @@ PRAGMA user_version = 1;
 		errOut = "";
 		expect(await runKbCli(["gen", "--=x", "bootstrap"], deps)).toBe(2);
 		expect(errOut).toContain("unknown argument --=x");
+		errOut = "";
+		expect(await runKbCli(["gen", "--repo-root", "/tmp", "status"], deps)).toBe(2);
+		expect(errOut).toContain("--repo-root only applies to `gen bootstrap` and `gen apply`");
+		errOut = "";
+		expect(await runKbCli(["gen", "--base", "abc1234", "bootstrap"], deps)).toBe(2);
+		expect(errOut).toContain("--base and --head only apply to `gen apply`");
 	});
 
 	test("F-17: dirty submodule at recorded HEAD refuses bootstrap", async () => {

@@ -161,6 +161,8 @@ function parseArgs(argv: string[]): ParseOutcome {
 		// instead of passing the scan and failing later inconsistently.
 		const genValueFlags = ["--dir", "--repo-root", "--base", "--head"];
 		let sawJsonBeforeAction = false;
+		let sawRepoRootBeforeAction = false;
+		let sawBaseHeadBeforeAction = false;
 		for (let i = 0; i < rest.length; i += 1) {
 			const token = rest[i] as string;
 			if (token.startsWith("--")) {
@@ -184,6 +186,8 @@ function parseArgs(argv: string[]): ParseOutcome {
 						return { ok: false, error: `${name} does not apply to \`gen\`` };
 					if (value === "" || value.startsWith("--"))
 						return { ok: false, error: `${name} needs a value` };
+					if (name === "--repo-root") sawRepoRootBeforeAction = true;
+					if (name === "--base" || name === "--head") sawBaseHeadBeforeAction = true;
 					continue;
 				}
 				if (token in VALUE_FLAGS) {
@@ -192,6 +196,8 @@ function parseArgs(argv: string[]): ParseOutcome {
 					const next = rest[i + 1];
 					if (next === undefined || next.startsWith("--"))
 						return { ok: false, error: `${token} needs a value` };
+					if (token === "--repo-root") sawRepoRootBeforeAction = true;
+					if (token === "--base" || token === "--head") sawBaseHeadBeforeAction = true;
 					i += 1;
 					continue;
 				}
@@ -221,6 +227,13 @@ function parseArgs(argv: string[]): ParseOutcome {
 		// message as the post-parse check) instead of only downstream.
 		if (sawJsonBeforeAction && action !== "status")
 			return { ok: false, error: "--json only applies to `gen status`" };
+		// F-22: validate pre-action --repo-root/--base/--head here with the
+		// same messages as the post-parse checks, instead of relying on
+		// downstream checks after the gen-specific block.
+		if (sawRepoRootBeforeAction && action === "status")
+			return { ok: false, error: "--repo-root only applies to `gen bootstrap` and `gen apply`" };
+		if (sawBaseHeadBeforeAction && action !== "apply")
+			return { ok: false, error: "--base and --head only apply to `gen apply`" };
 		flags = rest.filter((_, i) => i !== actionIndex);
 	}
 	for (let i = 0; i < flags.length; i++) {

@@ -488,6 +488,23 @@ export function readContainedRepoFile(
 		const rootReal = realpathSync(resolve(root));
 		const target = containedRepoPathFromReal(rootReal, relPath);
 		if (target === null) return null;
+		// F-18: re-reject walk exclusions on both the requested path and the
+		// canonical target, so direct/non-walked callers (e.g. generation
+		// apply via indexOneFile) cannot index excluded files. Mirrors
+		// walkRepoSource: excluded dir segments (all but the file name),
+		// root kb/ tree (len > 1 only), lockfiles, binary extensions.
+		const isExcludedPath = (segs: string[]): boolean => {
+			if (segs.length === 0) return true;
+			if (segs.slice(0, -1).some((s) => EXCLUDED_DIRS.has(s))) return true;
+			if (segs[0] === "kb" && segs.length > 1) return true;
+			const base = segs[segs.length - 1] as string;
+			if (LOCKFILES.has(base)) return true;
+			const dot = base.lastIndexOf(".");
+			return dot >= 0 && BINARY_EXTS.has(base.slice(dot).toLowerCase());
+		};
+		const canonicalSegs = relative(rootReal, target).split(sep).filter((s) => s !== "");
+		const requestedSegs = relPath.split(/[\\/]/).filter((s) => s !== "" && s !== ".");
+		if (isExcludedPath(canonicalSegs) || isExcludedPath(requestedSegs)) return null;
 		// Capture the validated target's identity before open: an intermediate
 		// component swapped between validation and open yields a different
 		// inode, which the fstat comparison below rejects (both post-open
@@ -561,19 +578,16 @@ export function readContainedRepoFile(
 				if (!stillLinked) return null;
 			}
 		} catch {
-			// /proc present but readlink failed (fd closed race / transient):
-			// the fd is already bound by validated dev/ino vs opened fstat
-			// and the post-open re-resolved containment checks above, so
-			// do not reject an otherwise-valid read for a /proc hiccup.
-			void procPresent;
+			// F-17: /proc is present but the fd could not be bound to a
+			// contained path (readlink/stat failure): fail closed. The
+			// dev/ino checks above compare against the (possibly swapped)
+			// path, so swallowing this error would accept a read whose fd
+			// was never proven to belong to the contained tree.
+			if (procPresent) return null;
 		}
-		// F-17: exclusions are the walk's decision, not the reader's.
-		// walkRepoSource already filters excluded/kb/lockfile/binary
-		// targets (and link names) at walk time; re-rejecting here by
-		// canonical target or link basename silently dropped walked
-		// symlink-to-excluded files (and any direct/remote-collision
-		// caller) as unreadable instead of indexing them under their
-		// walked path. Containment/dev/ino binding above remains.
+		// F-18: exclusions were re-rejected above (requested + canonical
+		// paths) before open, so no excluded/kb/lockfile/binary content
+		// reaches here for any caller, walked or direct.
 		const chunks: Buffer[] = [];
 		const buf = Buffer.alloc(64 * 1024);
 		let total = 0;
@@ -789,13 +803,13 @@ export function walkRepoSource(
 	for (const f of out) {
 		const prev = byPath.get(f.path);
 		if (prev !== undefined && prev.bytes !== f.bytes) {
-			const fresh = statContainedRepoFileSize(abs, f.path);
-			// Never keep stale alias bytes: an unprovable or oversize fresh
-			// size drops the path (under-counting beats a budget/code path
-			// divergence where the alias bytes exceed the cap).
+			const fresh = statContainedRepoFileSize(rootReal, f.path);
+			// Refresh from the canonical path when provable; on a transient
+			// stat failure (or an oversize fresh size) keep the canonical
+			// walk entry instead of dropping a legitimate file outright.
 			if (fresh !== null && fresh <= maxFileBytes)
 				byPath.set(f.path, { path: f.path, bytes: fresh });
-			else byPath.delete(f.path);
+			else byPath.set(f.path, f);
 		} else byPath.set(f.path, f);
 	}
 	const deduped = [...byPath.values()];
@@ -933,7 +947,10 @@ export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void 
 		// for explicit { repair: true } opens (generation apply on its
 		// scratch copy), so a normal open of a large corpus stays O(1).
 		let needsBackfill = kbFilesExisted === 0;
-		if (!needsBackfill && opts?.repair === true && chunksExisted > 0) {
+		// F-20: probe on every open, not only explicit repair opens - a
+		// partial kb_files would otherwise silently serve an inventory
+		// that diverges from chunks (and under-report doc/file counts).
+		if (!needsBackfill && chunksExisted > 0) {
 			needsBackfill =
 				db
 					.query<Record<string, never>, []>(
