@@ -190,12 +190,17 @@ public sealed class RepositoryBranchProcessor(
             // F-1: same stall semantics as IncrementalUpdateService — a capped
             // pass that wrote pages made progress and resets the counter; only
             // a capped pass with zero pages written counts toward drift.
+            // F-7: only incremental passes touch LastIncremental* state, and
+            // only on rows that already exist — full-generation passes must
+            // not create rows or pollute the incremental run pointer.
+            if (isIncremental)
             {
-                var stateService = new WikiPageGenerationRecordService(context);
                 foreach (var language in languages)
                 {
                     var (needsFollowUp, pagesWritten) = outcomeByLanguage.GetValueOrDefault(language.Id);
-                    var state = await stateService.GetOrCreateStateAsync(language.Id, cancellationToken);
+                    var state = await context.WikiRegenerationStates
+                        .FirstOrDefaultAsync(s => !s.IsDeleted && s.BranchLanguageId == language.Id, cancellationToken);
+                    if (state is null) continue;
                     state.LastIncrementalRunId = incrementalRunId;
                     state.LastIncrementalMergeSha = workspace.CommitId;
                     state.ConsecutiveFailures = 0;

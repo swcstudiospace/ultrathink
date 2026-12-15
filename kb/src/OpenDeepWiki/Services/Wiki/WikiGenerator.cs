@@ -711,7 +711,11 @@ Execute the workflow now. The runtime context already contains the directory tre
         {
             // DESIGN §1.4: bounded structural scout — the one escape hatch, catalog-scope only.
             var hasUnrepresentedOrphan = orphanAdditions.Any(o => !leavesBefore.Any(l => ScoutLeafCorresponds(l, [o], changedPaths)));
+            // F-2: never burn a branch-wide scout LLM on a run already at the
+            // page cap — SourceMatch pages drain first, then a later run with
+            // capacity runs the scout once instead of on every follow-up.
             if (ShouldRunStructuralScout(orphanAdditions.Count, HasTopLevelDirectoryRename(changedPaths), _incrementalUpdateOptions.MaxOrphanAddsBeforeScout)
+                && orderedImpacts.Count < Math.Max(1, _incrementalUpdateOptions.MaxPagesPerIncremental)
                 && (hasUnrepresentedOrphan || HasTopLevelDirectoryRename(changedPaths)))
             {
                 // Snapshot pre-existing catalog rows by Id: the scout may only
@@ -926,16 +930,14 @@ Execute the workflow now. The runtime context already contains the directory tre
             _logger.LogDebug("Deferred scout leaves pending human review: {Count}", deferredPages.Count);
         }
 
-        // F-2: exclude pages already Written for this withheld-baseline
-        // merge chain: exact tip OR rows whose PreviousCommitSha is the
-        // still-unadvanced baseline, so a newer tip does not discard the
-        // progress of a capped follow-up and re-run the first cap.
+        // F-3: exclude only pages Written for this exact tip. Matching on
+        // PreviousCommitSha would skip pages a newer merge (M2) changed again
+        // after a capped M1 run withheld the baseline, permanently losing M2.
         var writtenPaths = await _context.WikiPageGenerationRecords
             .AsNoTracking()
             .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
                 && r.Status == WikiPageGenerationRecordStatus.Written
-                && (r.MergeCommitSha == workspace.CommitId
-                    || (workspace.PreviousCommitId != null && r.PreviousCommitSha == workspace.PreviousCommitId)))
+                && r.MergeCommitSha == workspace.CommitId)
             .Select(r => r.CatalogPath)
             .ToListAsync(cancellationToken);
         pageImpacts = ExcludeAlreadyWritten(pageImpacts, writtenPaths);

@@ -25,6 +25,32 @@ public class GitTool
             _allowedReadFiles.Add(p.Replace('\\', '/').TrimStart('/'));
     }
 
+    /// <summary>
+    /// F-1: fences scoped source content as untrusted data. Control/format
+    /// chars are dropped and any fence-like markup is defused, so instructions
+    /// embedded in an attributed file cannot pose as trusted prompt text.
+    /// </summary>
+    public static string WrapUntrustedSourceContent(string path, string content)
+    {
+        var builder = new StringBuilder(content.Length);
+        foreach (var c in content)
+        {
+            if (c is '\n' or '\r' or '\t') { builder.Append(c); continue; }
+            if (char.IsControl(c)
+                || System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format)
+            {
+                continue;
+            }
+            builder.Append(c);
+        }
+        var cleaned = builder.ToString()
+            .Replace("</untrusted_source>", "< /untrusted_source>", StringComparison.OrdinalIgnoreCase)
+            .Replace("<untrusted_source", "< untrusted_source", StringComparison.OrdinalIgnoreCase)
+            .Replace("<", "＜");
+        var safePath = path.Replace('<', '＜').Replace('\n', ' ').Replace('\r', ' ');
+        return $"<untrusted_source path=\"{safePath}\">\n{cleaned}\n</untrusted_source>";
+    }
+
     public bool IsReadAllowed(string? relativePath)
     {
         if (_allowedReadFiles is null || string.IsNullOrWhiteSpace(relativePath)) return _allowedReadFiles is null;
@@ -261,7 +287,10 @@ Usage:
                 result.AppendLine($"[{lines.Length - endIndex} more lines not shown. Use offset/limit to read more.]");
             }
 
-            return result.ToString();
+            var text = result.ToString();
+            // Scoped runs: attributed files are attacker-controllable — fence
+            // their bodies as untrusted data, never as trusted prompt text.
+            return _allowedReadFiles is null ? text : WrapUntrustedSourceContent(normalizedPath, text);
         }
         catch (UnauthorizedAccessException)
         {
@@ -380,7 +409,17 @@ Pattern Examples:
             }
         }, cancellationToken);
 
-        return [.. results.Where(r => IsReadAllowed(r.FilePath)).OrderBy(r => r.FilePath).ThenBy(r => r.LineNumber).Take(maxResults)];
+        var filtered = results.Where(r => IsReadAllowed(r.FilePath)).OrderBy(r => r.FilePath).ThenBy(r => r.LineNumber).Take(maxResults).ToList();
+        // F-1: scoped Grep lines are attributed-file bodies too — fence/defuse
+        // them exactly like scoped ReadFile. Unrestricted generation unchanged.
+        if (_allowedReadFiles is null) return [.. filtered];
+        return filtered.Select(r => new GrepResult
+        {
+            FilePath = r.FilePath,
+            LineNumber = r.LineNumber,
+            LineContent = WrapUntrustedSourceContent(r.FilePath, r.LineContent),
+            Context = WrapUntrustedSourceContent(r.FilePath, r.Context)
+        }).ToArray();
         }
         catch (ArgumentException ex)
         {

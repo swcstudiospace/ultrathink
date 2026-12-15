@@ -762,6 +762,12 @@ public class IncrementalUpdateService : IIncrementalUpdateService
         string recordedBy,
         CancellationToken cancellationToken = default)
     {
+        // F-4: drift is per-branch; never fan out to every branch.
+        if (string.IsNullOrWhiteSpace(branchId))
+        {
+            return false;
+        }
+
         var branchLanguageIds = await _context.BranchLanguages
             .Where(bl => bl.RepositoryBranchId == branchId && !bl.IsDeleted)
             .Select(bl => bl.Id)
@@ -816,7 +822,9 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             repository.Id,
             branch.Id,
             requestedBy: "drift:" + driftReason,
-            priority: _options.ManualTriggerPriority,
+            // F-4: drift escalation is not a manual trigger — do not starve
+            // interactive work at ManualTriggerPriority.
+            priority: 0,
             cancellationToken: cancellationToken);
 
         if (!enqueueResult.Success && enqueueResult.ErrorCode is not "BRANCH_GENERATION_ACTIVE")
@@ -861,6 +869,10 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     internal static bool IsFollowUpStall(bool needsFollowUp, int pagesWritten) =>
         needsFollowUp && pagesWritten <= 0;
 
+    /// <summary>F-5: drift escalation once consecutive failures reach the configured threshold.</summary>
+    internal static bool IsDriftEscalationThresholdReached(int consecutiveFailures, int threshold) =>
+        threshold > 0 && consecutiveFailures >= threshold;
+
     private async Task ApplyRunOutcomeToStateAsync(
         string branchLanguageId,
         string runId,
@@ -871,7 +883,14 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     {
         try
         {
-            var state = await _recordService.GetOrCreateStateAsync(branchLanguageId, cancellationToken);
+            // F-7: only maintain an existing state row — never create/revive
+            // one mid-run on the shared context.
+            var state = await _context.WikiRegenerationStates
+                .FirstOrDefaultAsync(s => !s.IsDeleted && s.BranchLanguageId == branchLanguageId, cancellationToken);
+            if (state is null)
+            {
+                return;
+            }
             state.LastIncrementalRunId = runId;
             state.LastIncrementalMergeSha = currentCommitId;
             state.ConsecutiveFailures = 0;
@@ -941,11 +960,19 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             {
                 var state = await _recordService.GetOrCreateStateAsync(branchLanguageId, CancellationToken.None);
                 state.ConsecutiveFailures++;
-                // F-5: generation failures never set DriftFlag. Two failures
-                // against a withheld baseline must retry the scoped engine,
-                // not escalate to a branch-wide unscoped full regeneration
-                // at manual priority (which repeatable failing merges would
-                // retrigger indefinitely).
+                // F-5: honor DriftEscalationFailureThreshold as documented —
+                // reaching it records drift so the next run escalates.
+                if (IsDriftEscalationThresholdReached(state.ConsecutiveFailures, _options.DriftEscalationFailureThreshold)
+                    && !state.DriftFlag)
+                {
+                    state.DriftFlag = true;
+                    state.DriftReason = "failure-escalation";
+                    state.DriftRecordedAt = DateTime.UtcNow;
+                    state.DriftRecordedBy = "internal:detector";
+                    _logger.LogWarning(
+                        "Failure threshold reached; recorded drift for full-regen escalation. BranchLanguageId: {BranchLanguageId}, ConsecutiveFailures: {Count}",
+                        branchLanguageId, state.ConsecutiveFailures);
+                }
                 _logger.LogWarning(
                     "Incremental run failed. BranchLanguageId: {BranchLanguageId}, ConsecutiveFailures: {Count}, LastError: {Error}",
                     branchLanguageId, state.ConsecutiveFailures, error);

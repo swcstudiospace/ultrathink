@@ -99,12 +99,13 @@ public static class IncrementalUpdateEndpoints
             });
         }
 
-        if (request.MergeSha.Trim().Length > 40)
+        // F-4: a merge SHA is hex (7–40 chars); length alone is not validation.
+        if (!System.Text.RegularExpressions.Regex.IsMatch(request.MergeSha.Trim(), "^[0-9a-fA-F]{7,40}$"))
         {
             return Results.BadRequest(new IncrementalUpdateErrorResponse
             {
                 Success = false,
-                Error = "mergeSha 长度不能超过 40",
+                Error = "mergeSha 必须是 7–40 位十六进制字符",
                 ErrorCode = "INVALID_REQUEST"
             });
         }
@@ -307,7 +308,19 @@ public static class IncrementalUpdateEndpoints
             return denied;
         }
 
-        var branchFilter = string.IsNullOrWhiteSpace(request.Branch) ? null : request.Branch;
+        // F-4: branch is required — an omitted branch must not record drift
+        // on every branch of the repository.
+        if (string.IsNullOrWhiteSpace(request.Branch))
+        {
+            return Results.BadRequest(new IncrementalUpdateErrorResponse
+            {
+                Success = false,
+                Error = "branch 不能为空",
+                ErrorCode = "INVALID_REQUEST"
+            });
+        }
+
+        var branchFilter = request.Branch;
         var branchIds = await context.RepositoryBranches
             .Where(b => !b.IsDeleted
                         && b.RepositoryId == repository.Id
@@ -530,23 +543,20 @@ public static class IncrementalUpdateEndpoints
                                  && !string.IsNullOrWhiteSpace(userContext.UserId)
                                  && (repositoryAccess?.OwnerUserId == userContext.UserId
                                      || userContext.User?.IsInRole("Admin") == true);
+            // F-8: task status (incl. timestamps/retry/priority) is visible to
+            // owner/admin only. Everyone else — public-repo callers included —
+            // gets the same uniform 404 as a missing task, so a guessed GUID
+            // reveals neither existence nor activity, and not-found is never
+            // conflated with forbidden.
             var limitedToPublicStatus = false;
             if (!isOwnerOrAdmin)
             {
-                if (repositoryAccess?.IsPublic == true)
+                return Results.NotFound(new IncrementalUpdateErrorResponse
                 {
-                    // Public repos: status polling stays available, but per-page
-                    // evidence (hashes/errors) is withheld from non-owners.
-                    limitedToPublicStatus = true;
-                }
-                else
-                {
-                    var denied = await AuthorizeOwnerOrAdminAsync(context, userContext, task.RepositoryId, cancellationToken);
-                    if (denied is not null)
-                    {
-                        return denied;
-                    }
-                }
+                    Success = false,
+                    Error = "任务不存在",
+                    ErrorCode = "TASK_NOT_FOUND"
+                });
             }
 
             return Results.Ok(new IncrementalUpdateTaskResponse
