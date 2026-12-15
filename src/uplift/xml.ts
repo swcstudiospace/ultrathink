@@ -282,7 +282,7 @@ function hasRootSpawnChild(inner: string): boolean {
 			i++;
 			continue;
 		}
-		let e = tagEndAt(inner, i);
+		const e = tagEndAt(inner, i);
 		if (e === -1) {
 			const le = tagEndAtLenient(inner, i);
 			if (le === -1) return false;
@@ -875,8 +875,7 @@ export function checkUpliftXml(
 	if (missing.length > 0) return { ok: false, reason: "missing_child", missing };
 	// F-5: root-level MERGE_GATE/SECRETS/SECURITY_REVIEW reject at this seam too,
 	// not only in runUplift's grammar pass, so direct host-gate callers are covered.
-	if (!opts?.allowRootSpawn && hasRootSpawnChild(inner))
-		return { ok: false, reason: "root_spawn" };
+	if (!opts?.allowRootSpawn && hasRootSpawnChild(inner)) return { ok: false, reason: "root_spawn" };
 	const sanitized = ensureOriginal(stripped.slice(root.index, closeEnd), original, correlationId);
 	// F-9: re-check presence on the SANITISED document. removeOriginal's
 	// trailing pass extends an unclosed model ORIGINAL opener to the root
