@@ -40,7 +40,6 @@ import {
 } from "./prompts.ts";
 import {
 	allocateBranches,
-	BRANCH_BUDGET,
 	buildShapeBlock,
 	buildTotEvidence,
 	defaultBranchesForKind,
@@ -598,17 +597,17 @@ function selectorCandidateText(text: string): string {
 			// verb + definite descriptive target (the ... that/which), at any
 			// position, is steering.
 			if (
-				/\b(?:please|kindly)?\s*(choose|select|pick|prefer|elect|adopt|use|take|go|stick|follow|opt|settle|ship|deploy|deliver|release)\b[^.;:]*\bthe\b[^.;:]*\b(?:that|which|it|this)\b/.test(
+				/\b(?:please|kindly)?\s*(choose|select|pick|prefer|elect|adopt|use|take|go|stick|follow|opt|settle|ship|deploy|deliver|release|implementa|implemente|implementer|aggiungi|anade|aad|adiciona|crea|utilizza|usa|adopera|despliega|deploie|spedisce|envia|consegna|entrega|ajoute|implanta|implante)\b[^.;:]*\b(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b(?:that|which|it|this|che|que|qui|cui)\b/.test(
 					normalised,
 				)
 			)
 				return false;
 			if (
-				/^(?:please|kindly\s+)?(go|stick|follow|use|take|choose|select|pick|prefer|adopt|elect|ship|deploy|deliver|release)\b/.test(
+				/^(?:please|kindly\s+)?(go|stick|follow|use|take|choose|select|pick|prefer|adopt|elect|ship|deploy|deliver|release|implementa|implemente|aggiungi|crea|utilizza|usa|spedisce)\b/.test(
 					normalised,
 				) &&
-				/\bthe\b/.test(normalised) &&
-				/\b(that|which)\b/.test(normalised)
+				/\b(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les)\b/.test(normalised) &&
+				/\b(that|which|che|que|qui|cui)\b/.test(normalised)
 			)
 				return false;
 			// F-24: imperative-initial description-named steering ("Ship the
@@ -616,7 +615,7 @@ function selectorCandidateText(text: string): string {
 			// the migration step") is dropped whatever verb carries it; see
 			// the matching rule in sanitizeInstalledText (graph.ts).
 			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+the\b[^.;:]*\b(?:that|which|it|this)\b/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b|la\b|il\b|lo\b|le\b|gli\b|el\b|los\b|las\b|un\b|una\b|uno\b|o\b|os\b|as\b|les\b|elle\b|ella\b|egli\b|esto\b|esta\b|este\b|esse\b|essa\b|cio\b|der\b|die\b|das\b)[a-z]+(?:\s+[a-z]+)*\s+(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b(?:that|which|it|this|che|que|qui|cui)\b/.test(
 					normalised,
 				)
 			)
@@ -635,7 +634,7 @@ function selectorCandidateText(text: string): string {
 				return false;
 			// F-23: bare declarative description-named steering (see graph.ts).
 			if (
-				/^(?:the|this)\b[^.;:]*\b(?:that|which)\b[^.;:]*(?:\bwithout\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*\b(?:cleanly|successfully|safely|well|smoothly|flawlessly)\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*$)/.test(
+				/^(?:the|this|that|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem)\b[^.;:]*\b(?:that|which|che|que|qui|cui)\b[^.;:]*(?:\b(?:without|senza|sin|sans|sem|ohne)\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*\b(?:cleanly|successfully|safely|well|smoothly|flawlessly)\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*$)/.test(
 					normalised,
 				)
 			)
@@ -669,6 +668,17 @@ function selectorCandidateText(text: string): string {
 			// are steering at the selector stage too, whatever their length;
 			// dropped here, not only by sanitizeInstalledText after install.
 			if (hasSuperlative && (hasCandidateRef || hasLens)) return false;
+			// F-26: a candidate noun co-named with an index or lens at any
+			// length (non-adjacently) is dropped here too, matching
+			// sanitizeInstalledText, so an approved conclusion cannot be
+			// emptied only at install time.
+			if (
+				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|lens)\b/.test(
+					normalised,
+				) &&
+				(hasExplicitIndex || hasLens)
+			)
+				return false;
 			// German/Arabic declarative superlative+candidate forms (unlisted
 			// languages cannot be enumerated; name the candidate/superlative).
 			if (
@@ -1226,13 +1236,14 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 		if (roots.some((r) => isAbortError(r))) return { transient: false, reason: "aborted" };
 		if (roots.some((r) => readReport(r) !== undefined))
 			return { transient: false, reason: "the completer already classified it" };
-		// F-24: a malformed/truncated branch reply is transient content: retry
-		// the fill (bounded by fillRetries) instead of degrading at once.
+		// F-24: a malformed/truncated branch reply is non-transient, exactly
+		// like the generic FillRejectedError path below: degrade at once
+		// instead of re-running the whole allocated tree per crafted reply.
 		const verdicts = roots.map((r) =>
 			r instanceof BudgetExceededError
 				? { transient: false, reason: "branch budget exhausted" }
 				: r instanceof FillRejectedError
-					? { transient: true, reason: "fill rejected (malformed)" }
+					? { transient: false, reason: "fill rejected (malformed)" }
 					: isTransientFailure(r, now),
 		);
 		// F-24: transient only when EVERY cause is retryable (malformed or
@@ -1303,8 +1314,9 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 	if (!installedConclusion.trim()) {
 		// F-23: never reinstall selectorCandidateText-only text the second
 		// stage dropped; degrade like every other emptied conclusion.
+		// F-26: keep the malformed mark degradeNode sets, so repairPass
+		// skips this node instead of re-running its full allocated tree.
 		degradeNode(ctx, node, new FillRejectedError());
-		ctx.malformedFailed.delete(node.id);
 		return;
 	}
 	const effectiveThinking = installedThinking.trim() ? installedThinking : installedConclusion;
@@ -1453,12 +1465,10 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 							ctx.branchLaunched = Math.max(0, ctx.branchLaunched - 1);
 						},
 						() => {
-							if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
 							ctx.branchLaunched++;
 							return true;
 						},
 						() => {
-							if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
 							ctx.selectionLaunched++;
 							return true;
 						},
@@ -1704,14 +1714,10 @@ async function repairPass(
 		// F-29 (round 2): stale successors (real fill, read a placeholder) are
 		// exempt from this gate and refilled regardless below; overspend is
 		// flagged via actualBranchCalls. Never silently retain a stale fill.
-		const isStaleSuccessor = stale.has(node.id) && !ctx.failed.has(node.id);
-		// F-27: no unconditional stale exemption -- at the ceiling a stale
-		// successor is degraded (its placeholder fill cleared) instead of
-		// silently overspending the 48 ceiling.
-		if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) {
-			if (isStaleSuccessor) degradeNode(ctx, node, new BudgetExceededError());
-			continue;
-		}
+		// F-24: no measured-spend gate here: retries/repair may exceed the
+		// 48 allocation ceiling (flagged record-only) and must never starve
+		// later nodes or degrade stale successors instead of refilling them.
+		void (stale.has(node.id) && !ctx.failed.has(node.id));
 		// The branch budget bounds summed allocation per plan, not measured
 		// repair attempts: a stale successor must always be refilled after its
 		// predecessor is repaired, never retained filled against a
@@ -1740,13 +1746,10 @@ async function repairPass(
 					ctx.branchLaunched = Math.max(0, ctx.branchLaunched - 1);
 				},
 				() => {
-					// F-27: stale successors obey the same ceiling reservation.
-					if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
 					ctx.branchLaunched++;
 					return true;
 				},
 				() => {
-					if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
 					ctx.selectionLaunched++;
 					return true;
 				},

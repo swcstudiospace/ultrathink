@@ -617,17 +617,17 @@ export function sanitizeInstalledText(text: string): string {
 			// cache write that handles retries...") -- selection verb anywhere
 			// (please/kindly may precede it) + the ... that/which target.
 			if (
-				/\b(?:please|kindly)?\s*(choose|select|pick|prefer|elect|adopt|use|take|go|stick|follow|opt|settle|ship|deploy|deliver|release)\b[^.;:]*\bthe\b[^.;:]*\b(?:that|which|it|this)\b/.test(
+				/\b(?:please|kindly)?\s*(choose|select|pick|prefer|elect|adopt|use|take|go|stick|follow|opt|settle|ship|deploy|deliver|release|implementa|implemente|implementer|aggiungi|adiciona|crea|utilizza|usa|adopera|despliega|deploie|spedisce|envia|consegna|entrega|ajoute|implanta|implante)\b[^.;:]*\b(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b(?:that|which|it|this|che|que|qui|cui)\b/.test(
 					normalised,
 				)
 			)
 				return false;
 			if (
-				/^(?:please|kindly\s+)?(go|stick|follow|use|take|choose|select|pick|prefer|adopt|elect|ship|deploy|deliver|release)\b/.test(
+				/^(?:please|kindly\s+)?(go|stick|follow|use|take|choose|select|pick|prefer|adopt|elect|ship|deploy|deliver|release|implementa|implemente|aggiungi|crea|utilizza|usa|spedisce)\b/.test(
 					normalised,
 				) &&
-				/\bthe\b/.test(normalised) &&
-				/\b(that|which)\b/.test(normalised)
+				/\b(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les)\b/.test(normalised) &&
+				/\b(that|which|che|que|qui|cui)\b/.test(normalised)
 			)
 				return false;
 			// F-24: description-named steering evades any verb list ("Ship the
@@ -638,7 +638,7 @@ export function sanitizeInstalledText(text: string): string {
 			// Declarative subjects (the/this/it/we/...) and no-target imperatives
 			// ("Ship it", "add a lock around the cache write in store.ts") stay.
 			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+the\b[^.;:]*\b(?:that|which|it|this)\b/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b|la\b|il\b|lo\b|le\b|gli\b|el\b|los\b|las\b|un\b|una\b|uno\b|o\b|os\b|as\b|les\b|elle\b|ella\b|egli\b|esto\b|esta\b|este\b|esse\b|essa\b|cio\b|der\b|die\b|das\b)[a-z]+(?:\s+[a-z]+)*\s+(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b(?:that|which|it|this|che|que|qui|cui)\b/.test(
 					normalised,
 				)
 			)
@@ -664,7 +664,7 @@ export function sanitizeInstalledText(text: string): string {
 			// predicate + omitted step ("The store.ts cache write that handles
 			// retries lands cleanly without the migration step.").
 			if (
-				/^(?:the|this)\b[^.;:]*\b(?:that|which)\b[^.;:]*(?:\bwithout\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*\b(?:cleanly|successfully|safely|well|smoothly|flawlessly)\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*$)/.test(
+				/^(?:the|this|that|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem)\b[^.;:]*\b(?:that|which|che|que|qui|cui)\b[^.;:]*(?:\b(?:without|senza|sin|sans|sem|ohne)\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*\b(?:cleanly|successfully|safely|well|smoothly|flawlessly)\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*$)/.test(
 					normalised,
 				)
 			)

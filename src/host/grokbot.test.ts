@@ -658,6 +658,12 @@ describe("grok-bot validators", () => {
 		expect(
 			validateBranchSelection("<selection><selected>6</selected></selection>", injected).ok,
 		).toBe(false);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>6</selected><reason>ok</reason></selection>",
+				injected,
+			).ok,
+		).toBe(false);
 		// Without a structured count, only the <candidates> section counts.
 		const outsideOnly = {
 			user: `<candidates>${[1, 2, 3, 4, 5].map((k) => `<candidate index="${k}">x</candidate>`).join("")}</candidates><candidate>outside</candidate>`,
@@ -703,7 +709,8 @@ describe("grok-bot validators", () => {
 				gappedCountOnly,
 			).ok,
 		).toBe(false);
-		// F-24: presented indices govern even when the stamped count mismatches.
+		// F-25: the structured count stamp governs -- a count mismatch
+		// fails closed instead of adopting the payload-parsed indices.
 		const gappedMismatched = { ...gapped, candidateCount: 5 };
 		expect(
 			validateBranchSelection(
@@ -716,7 +723,7 @@ describe("grok-bot validators", () => {
 				"<selection><selected>7</selected><reason>ok</reason></selection>",
 				gappedMismatched,
 			).ok,
-		).toBe(true);
+		).toBe(false);
 		// F-27 (round 2): index-less count-stamped legacy payload recovers the
 		// contiguous 1..count contract; out-of-count still fails.
 		const indexlessCountOnly = {

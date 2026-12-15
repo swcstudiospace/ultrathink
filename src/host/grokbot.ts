@@ -571,10 +571,13 @@ export function validateBranchSelection(
 								// governs. Only a payload with no recoverable
 								// indices falls back to contiguous legacy bounds.
 								const parsed = presentedCandidateIndices(request.user ?? "");
-								// F-24: presented indices in the payload govern even when
-								// the stamped count mismatches (legacy/stale stamp must
-								// not degrade a previously valid selection).
-								if (parsed.length > 0) return parsed;
+								// F-25: the structured count stamp governs over the
+								// untrusted payload parse: indices recover only when
+								// their count matches the stamp. A mismatch (e.g.
+								// injected indices inflating/shrinking the set)
+								// fails closed instead of adopting the parsed set.
+								if (parsed.length > 0)
+									return parsed.length === request.candidateCount ? parsed : [];
 								// F-27 (round 2): legacy index-less payloads (no index
 								// attributes anywhere) presented candidates by count
 								// alone -- recover the contiguous 1..count contract
