@@ -444,6 +444,9 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			);
 			const attempts: string[] = [];
 			// 2_400ms of rival pressure while the owner is busy (>5x staleMs total hold).
+			// F-34: resolve the owner on any assertion throw below so `done`
+			// can never hang the test instead of failing fast.
+			try {
 			for (let elapsed = 0; elapsed < 2_400; elapsed += 100) {
 				// F-32: sync fake-clock advances to a real heartbeat landing
 				// instead of advancing blindly: wait (bounded) for lastBeat to
@@ -465,11 +468,17 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 				}
 				now += 100;
 				await sleep(100);
+				let beatLanded = false;
 				for (let waited = 0; waited < 30; waited += 1) {
 					const beatNow = tryReadBeat();
-					if (beatNow !== null && beatNow !== beatBefore) break;
+					if (beatNow !== null && beatNow !== beatBefore) {
+						beatLanded = true;
+						break;
+					}
 					await sleep(10);
 				}
+				// F-34: fail (not fall through) when the beat never landed.
+				expect(beatLanded).toBe(true);
 				attempts.push(
 					registerSession(
 						{
@@ -495,6 +504,11 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 						)
 					).status,
 				);
+			}
+			releaseOwner.resolve();
+			} catch (error) {
+				releaseOwner.resolve();
+				throw error;
 			}
 			expect(attempts.length).toBeGreaterThan(0);
 			expect(attempts.every((status) => status === "parked")).toBe(true);

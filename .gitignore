@@ -31,5 +31,8 @@ kb/**/TestResults/
 kb/**/.vs/
 .ultrathink/kb/
 
-# Reviewer shadow artifacts (bot-written, never committed)
-.muse-review-artifacts/
+# Reviewer shadow artifacts (bot-written). F-33: shadow-1.json stays
+# tracked as the panel-shadow baseline (incumbentScore/diff) its reader
+# diffs against; other artifacts under the dir remain ignored.
+.muse-review-artifacts/*
+!.muse-review-artifacts/shadow-1.json

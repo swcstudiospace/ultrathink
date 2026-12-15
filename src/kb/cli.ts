@@ -408,7 +408,9 @@ function resolveRepo(deps: KbCliDeps, repoFlag: string | undefined): string | nu
 function errorLine(deps: KbCliDeps, error: unknown): string {
 	let text = error instanceof Error ? error.message : String(error);
 	const token = (deps.env ?? process.env).ULTRATHINK_KB_TOKEN;
-	if (token && token.length >= 8) text = text.split(token).join("***");
+	// F-21: scrub the named KB token even when short (tests/dev use 4-char
+	// tokens); header regexes below catch shorter Bearer/API-key forms.
+	if (token && token.length >= 4) text = text.split(token).join("***");
 	// Scrub URL userinfo (embed-config URLs can carry credentials).
 	text = text.replace(/(\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/@\s]+@/g, "$1***@");
 	// F-18: scrub header-style secrets embed/network errors may echo
@@ -435,15 +437,18 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		"AUTH",
 		"AUTHORIZATION",
 		"BEARER",
-		"KEY",
+		// F-21: no bare "KEY" segment: MONKEY_*/TURKEY_*/KEY_LENGTH etc.
+		// would over-scrub innocuous long values. KEY-shaped names are
+		// caught by the endsWith/APIKEY checks below instead.
 	]);
 	for (const [k, v] of Object.entries(envAll)) {
-		if (!v || v.length < 8) continue;
+		if (!v || v.length < 4) continue;
 		const segments = k.toUpperCase().split(/[_-]/);
 		if (
 			segments.some((s) => CRED_SEGMENTS.has(s)) ||
-			/API[_-]?KEY$/i.test(k) ||
-			k.toUpperCase().endsWith("_KEY")
+			/(?:^|[_-])API[_-]?KEY$/i.test(k) ||
+			k.toUpperCase().endsWith("_KEY") ||
+			k.toUpperCase().endsWith("APIKEY")
 		)
 			secretValues.push(v);
 	}
@@ -876,11 +881,10 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		try {
 			pointer = readGenerationPointer(dir);
 		} catch (error) {
-			if (error instanceof GenerationError) {
-				(deps.stderr ?? deps.stdout)(`ultrathink-kb: gen status: ${errorLine(deps, error)}\n`);
-				return 1;
-			}
-			throw error;
+			// F-22: any pointer read failure (GenerationError or otherwise)
+			// returns 1 with a scrubbed line, consistent with bootstrap/apply.
+			(deps.stderr ?? deps.stdout)(`ultrathink-kb: gen status: ${errorLine(deps, error)}\n`);
+			return 1;
 		}
 		if (args.json) {
 			deps.stdout(`${JSON.stringify(pointer)}\n`);

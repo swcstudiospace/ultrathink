@@ -239,10 +239,64 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		for (const [p, entry] of tree) {
 			if (entry.mode !== "120000") continue;
 			const full = prefix === "" ? p : `${prefix}/${p}`;
-			const targetRel = symlinkTargetRel(repoRoot, p, blobText(repoRoot, entry.oid));
+			// F-24: follow symlink chains to the ultimate target, and expand
+			// submodule targets (bare gitlink or under a gitlink prefix) by
+			// recursing into the submodule tree under the alias prefix.
+			let targetRel = symlinkTargetRel(repoRoot, p, blobText(repoRoot, entry.oid));
+			const seenLinks = new Set<string>([p]);
+			while (targetRel !== null && tree.get(targetRel)?.mode === "120000" && !seenLinks.has(targetRel)) {
+				seenLinks.add(targetRel);
+				const nextEntry = tree.get(targetRel) as HeadTreeEntry;
+				// Chain links are same-tree paths; their own linkRel is targetRel.
+				targetRel = symlinkTargetRel(repoRoot, targetRel, blobText(repoRoot, nextEntry.oid));
+			}
 			if (targetRel === null) continue;
+			const targetEntry = tree.get(targetRel);
+			if (targetEntry?.mode === "160000") {
+				paths.add(full);
+				const subRoot = join(repoRoot, ...targetRel.split("/"));
+				if (existsSync(join(subRoot, ".git"))) collect(subRoot, targetEntry.oid, full);
+				continue;
+			}
+			// Target under a gitlink: map submodule tree keys under the suffix.
+			let bestGitlink = "";
+			let bestGitlinkEntry: HeadTreeEntry | undefined;
+			for (const [gp, ge] of tree) {
+				if (ge.mode === "160000" && targetRel.startsWith(`${gp}/`) && gp.length > bestGitlink.length) {
+					bestGitlink = gp;
+					bestGitlinkEntry = ge;
+				}
+			}
+			if (bestGitlinkEntry !== undefined) {
+				const subRoot = join(repoRoot, ...bestGitlink.split("/"));
+				if (existsSync(join(subRoot, ".git"))) {
+					const suffix = targetRel.slice(bestGitlink.length + 1);
+					for (const q of treeOf(subRoot, bestGitlinkEntry.oid).keys()) {
+						if (q === suffix) paths.add(full);
+						else if (q.startsWith(`${suffix}/`)) paths.add(`${full}/${q.slice(suffix.length + 1)}`);
+					}
+					// Nested gitlinks under the target also need expansion.
+					for (const [q, qe] of treeOf(subRoot, bestGitlinkEntry.oid)) {
+						if (qe.mode === "160000" && q.startsWith(`${suffix}/`)) {
+							const nestedFull = `${full}/${q.slice(suffix.length + 1)}`;
+							paths.add(nestedFull);
+							const nestedRoot = join(subRoot, ...q.split("/"));
+							if (existsSync(join(nestedRoot, ".git"))) collect(nestedRoot, qe.oid, nestedFull);
+						}
+					}
+				}
+				continue;
+			}
 			for (const q of tree.keys()) {
 				if (q.startsWith(`${targetRel}/`)) paths.add(`${full}/${q.slice(targetRel.length + 1)}`);
+			}
+			// Gitlinks under the same-tree target dir: recurse into submodules.
+			for (const [q, qe] of tree) {
+				if (qe.mode === "160000" && q.startsWith(`${targetRel}/`)) {
+					const nestedFull = `${full}/${q.slice(targetRel.length + 1)}`;
+					const subRoot = join(repoRoot, ...q.split("/"));
+					if (existsSync(join(subRoot, ".git"))) collect(subRoot, qe.oid, nestedFull);
+				}
 			}
 		}
 	};
@@ -666,10 +720,10 @@ function sanitizedGitConfig(commonDir: string): string {
 			// status; enum scalars cannot execute driver commands.
 			else if (
 				section === "core" &&
-				((key === "autocrlf" && /^(true|false|input)$/i.test(value)) ||
-					(key === "eol" && /^(lf|crlf|native)$/i.test(value)))
+				((key === "autocrlf" && /^(true|false|input)$/i.test(scalar)) ||
+					(key === "eol" && /^(lf|crlf|native)$/i.test(scalar)))
 			)
-				kept.core?.push(`\t${key} = ${value.toLowerCase()}`);
+				kept.core?.push(`\t${key} = ${scalar.toLowerCase()}`);
 			else if (
 				section === "extensions" &&
 				((key === "objectformat" && /^(sha1|sha256)$/i.test(scalar)) ||
@@ -842,8 +896,17 @@ function gitStatusPorcelain(repoRoot: string): string {
 			// index's stat cache to report a modified file clean.
 			try {
 				utimesSync(join(statusGitDir, "index"), 0, 0);
-			} catch {
-				// Ageing unsupported: status falls back to stat trust.
+				// F-27: verify ageing took effect; if clamped/no-op the
+				// crafted stat cache would still be trusted, so fail closed.
+				if (statSync(join(statusGitDir, "index")).mtimeMs > 1000)
+					throw new GenerationError(
+						"cannot age copied git index to epoch to force re-hash; refusing sanitized status that would trust its stat cache",
+					);
+			} catch (error) {
+				if (error instanceof GenerationError) throw error;
+				throw new GenerationError(
+					`cannot age copied git index to epoch to force re-hash (${error instanceof Error ? error.message : String(error)}); refusing sanitized status that would trust its stat cache`,
+				);
 			}
 		}
 		// Split-index: the copied index's link extension references
@@ -1260,7 +1323,12 @@ export function deriveChangedSet(
 			// malformed-stream throw on otherwise valid repos.
 			out.push({ path: paths[0] as string, status: "M" });
 		} else if (letter === "C") {
-			out.push({ path: paths[1] as string, status: "A" });
+			// F-23: -C is never requested (only -M); a C entry can only
+			// appear via repo config diff.renames=copies. Fail closed
+			// instead of silently indexing a copy dest as a plain add.
+			throw new GenerationError(
+				`unexpected copy (C) entry in git diff --name-status -z stream for ${paths[1] as string}; copies are not requested, refusing to treat it as an add`,
+			);
 		}
 	}
 	out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -1384,11 +1452,9 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 				seg !== "" &&
 				seg !== "." &&
 				seg !== ".." &&
-				// F-21: segment ending in '.'/' ' (incl. "..." / "dir ") is
-				// normalised away by Windows git/filesystems, so the same
-				// logical path could be recorded under two spellings.
-				!seg.endsWith(".") &&
-				!seg.endsWith(" ") &&
+				// F-26: trailing '.'/' ' segments ("file.", "dir /x", "...")
+				// are legitimate POSIX names the full builder indexes; do
+				// not reject them here or incremental/full builds diverge.
 				!/^[A-Za-z]:$/.test(seg),
 		);
 	const targets = new Set<string>();
@@ -1481,15 +1547,12 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 			// not accumulate forever, but a concurrent same-process call may
 			// own an in-flight claim (shared pid): sweep same-pid orphans
 			// only past the empty-lock stale age, never fresh ones.
-			if (owner === pid) {
-				let age = 0;
-				try {
-					age = Date.now() - statSync(join(resolve(dir), name)).mtimeMs;
-				} catch {
-					continue;
-				}
-				if (age <= EMPTY_LOCK_STALE_MS) continue;
-			}
+			// F-29: never sweep same-pid orphans: the owner is this live
+			// process and a concurrent same-process call may hold the
+			// claim across a long (minutes) embed; age-based expiry would
+			// delete its in-flight claim. A future process (dead pid)
+			// sweeps it via the isAlive check above.
+			if (owner === pid) continue;
 			rmSync(join(resolve(dir), name), { recursive: true, force: true });
 		}
 	} catch {
@@ -1725,8 +1788,14 @@ function markPruned(pointer: GenerationPointer): void {
 function pruneFiles(pointer: GenerationPointer, dir: string): void {
 	for (const entry of pointer.generations) {
 		if (entry.pruned === true) {
-			rmSync(join(generationsDir(dir), entry.bundleFile), { force: true });
-			rmSync(join(generationsDir(dir), entry.manifestFile), { force: true });
+			// F-30: per-entry best-effort so one undeletable bundle does
+			// not abort pruning of the remaining entries.
+			try {
+				rmSync(join(generationsDir(dir), entry.bundleFile), { force: true });
+			} catch { /* deferred to next record */ }
+			try {
+				rmSync(join(generationsDir(dir), entry.manifestFile), { force: true });
+			} catch { /* deferred to next record */ }
 		}
 	}
 }
@@ -1790,6 +1859,10 @@ function recordGeneration(
 		assertHeld?.();
 		writeJsonAtomic(manifestPath, manifest);
 		manifestWritten = true;
+		// F-30: the pointer write is the recording act; re-assert the
+		// lock immediately before it so a steal after the manifest
+		// write cannot commit a generation under a lost lock.
+		assertHeld?.();
 		writeJsonAtomic(pointerPath(dir), next);
 	} catch (error) {
 		// No pointer entry was committed: remove the renamed bundle WITH
@@ -2055,7 +2128,9 @@ export async function applyGeneration(
 		let chunksBefore = 0;
 		try {
 			db = openIndexDb(scratchPath);
-			migrateIndexDb(db);
+			// F-19: production repair caller: a truncated kb_files on the
+			// scratch copy is backfilled before counts/oversize gate use it.
+			migrateIndexDb(db, { repair: true });
 			filesBefore = countChunkFiles(db);
 			chunksBefore = countRows(db, "chunks");
 		} catch (error) {
@@ -2136,7 +2211,10 @@ export async function applyGeneration(
 				))
 					effectiveEarlyPaths.add(p);
 			}
-			const earlyTargets = new Set<string>(effectiveEarlyPaths);
+			// F-25: include bare changed gitlink paths in earlyTargets so a
+			// symlink resolving to the gitlink dir (filtered out of
+			// effectiveEarlyPaths as a non-file) still counts its dependents.
+			const earlyTargets = new Set<string>([...effectiveEarlyPaths, ...changedSet.map((e) => e.path)]);
 			for (const e of changedSet) if (e.oldPath !== undefined) earlyTargets.add(e.oldPath);
 			for (const [link, resolved] of symlinkTargetMap(root, opts.headSha))
 				if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
@@ -2486,14 +2564,9 @@ export async function applyGeneration(
 				setMeta(db, "buildSha", opts.headSha);
 				setMeta(db, "builtAt", now().toISOString());
 				setMeta(db, "chunkCount", String(countRows(db, "chunks")));
-				setMeta(
-					db,
-					"docCount",
-					String(
-						db.query<{ n: number }, []>("SELECT COUNT(DISTINCT path) AS n FROM chunks").get()?.n ??
-							0,
-					),
-				);
+				// F-31: docCount = kb_files inventory count (incl. zero-chunk
+				// files), matching the full builder and manifest filesAfter.
+				setMeta(db, "docCount", String(countChunkFiles(db)));
 				// Integrity, inside the transaction: totals must reconcile with the
 				// per-file inventory, and every changed file must be in its
 				// expected state. Any mismatch throws and rolls everything back.
@@ -2505,6 +2578,18 @@ export async function applyGeneration(
 				if ((sumRow?.total ?? -1) !== countRows(db, "chunks"))
 					throw new GenerationError(
 						"integrity check failed: chunk total does not equal sum of kb_files.chunk_count",
+					);
+				// F-20: unchanged backfilled rows carry content_hash="" and
+				// would masquerade as a valid inventory forever; refuse to
+				// chain a generation that would retain any empty hash.
+				const emptyHashRow = db
+					.query<{ path: string }, []>(
+						"SELECT path FROM kb_files WHERE content_hash = '' LIMIT 1",
+					)
+					.get();
+				if (emptyHashRow !== null && emptyHashRow !== undefined)
+					throw new GenerationError(
+						`integrity check failed: kb_files row ${emptyHashRow.path} has an empty content_hash (legacy backfill); re-bootstrap before chaining generations`,
 					);
 				const targetPaths = new Set(prepared.map((item) => item.entry.path));
 				for (const item of prepared) {

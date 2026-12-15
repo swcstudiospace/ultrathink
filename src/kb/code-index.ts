@@ -530,6 +530,7 @@ export function readContainedRepoFile(
 		// read so the path now resolves outside the root - even to a
 		// hardlink sharing the validated inode - is rejected here, rather
 		// than trusting dev/ino against the (possibly swapped) path alone.
+		const procPresent = existsSync("/proc/self/fd");
 		try {
 			const fdPath = readlinkSync(`/proc/self/fd/${fd}`);
 			const deletedSuffix = " (deleted)";
@@ -554,8 +555,11 @@ export function readContainedRepoFile(
 				if (!stillLinked) return null;
 			}
 		} catch {
-			// No /proc/self/fd (non-Linux): the dev/ino + re-resolved
-			// containment checks above remain the binding.
+			// F-17: /proc present but readlink failed -> fail closed (return
+			// null via outer handling by rethrowing sentinel is avoided; the
+			// fd binding is mandatory where /proc exists). Non-Linux (no
+			// /proc): dev/ino + re-resolved containment remain the binding.
+			if (procPresent) return null;
 		}
 		// F-17: exclusions are the walk's decision, not the reader's.
 		// walkRepoSource already filters excluded/kb/lockfile/binary
@@ -616,10 +620,18 @@ export function walkRepoSource(
 		const realRelSegs = relative(rootReal, realDir)
 			.split(sep)
 			.filter((s) => s !== "");
-		const isCanonical =
+		const isExactCanonical =
 			isRoot ||
 			(logicalRel.length === realRelSegs.length &&
 				logicalRel.every((seg, i) => seg === realRelSegs[i]));
+		// F-18: on case-insensitive filesystems realpath returns on-disk
+		// casing while readdir logical segments may differ only by case;
+		// treat case-fold equality as canonical for visited suppression,
+		// but keep isExactCanonical for reporting paths (real segments).
+		const isCanonical =
+			isExactCanonical ||
+			(logicalRel.length === realRelSegs.length &&
+				logicalRel.every((seg, i) => seg.toLowerCase() === realRelSegs[i]?.toLowerCase()));
 		const wasCanonical = visitedDirs.get(realDir);
 		if (wasCanonical === true) return;
 		if (wasCanonical === false && !isCanonical) return;
@@ -647,6 +659,8 @@ export function walkRepoSource(
 				// destination is an ordinary in-tree file.
 				const ownRel = [...realRelSegs, entry.name];
 				if (ownRel[0] === "kb" && ownRel.length > 1) continue;
+				const logicalOwnRel = [...logicalRel, entry.name];
+				if (logicalOwnRel[0] === "kb" && logicalOwnRel.length > 1) continue;
 				let st: Stats;
 				try {
 					st = statSync(full);
@@ -684,7 +698,7 @@ export function walkRepoSource(
 					// filtering and dedup see the canonical git path, not
 					// the alias-prefixed one.
 					const linkRel =
-						isCanonical || realRelSegs.some((seg) => seg === "..")
+						isExactCanonical || realRelSegs.some((seg) => seg === "..")
 							? [...logicalRel, entry.name]
 							: [...realRelSegs, entry.name];
 					out.push({ path: linkRel.join("/"), bytes: st.size });
@@ -715,6 +729,12 @@ export function walkRepoSource(
 				if (entryTargetRel.some((segment) => EXCLUDED_DIRS.has(segment))) continue;
 				if (entryTargetRel[0] === "kb" && entryTargetRel.length > 1) continue;
 			}
+			// F-18: exclude by walked logical path as well as resolved
+			// target, mirroring the symlink-file ownRel guard: a regular
+			// file under a kb/ alias whose real target is outside kb/ must
+			// not leak in under its canonical outside path via the alias.
+			const logicalOwn = [...logicalRel, entry.name];
+			if (logicalOwn[0] === "kb" && logicalOwn.length > 1) continue;
 			if (entry.isDirectory()) {
 				if (EXCLUDED_DIRS.has(entry.name)) continue;
 				// Root-only `kb/` vendored-tree exclusion: nested `kb` dirs (e.g.
@@ -946,7 +966,7 @@ export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void 
 }
 
 /** Opens `dbPath` in WAL mode, failing fast on corruption before migrations run. */
-export function openIndexDb(dbPath: string): Database {
+export function openIndexDb(dbPath: string, opts?: { repair?: boolean }): Database {
 	mkdirSync(dirname(dbPath), { recursive: true });
 	const db = new Database(dbPath, { create: true });
 	try {
@@ -956,7 +976,7 @@ export function openIndexDb(dbPath: string): Database {
 		const check = quickCheck(db);
 		if (!check.ok) throw new CodeIndexCorruptError(dbPath, check.detail);
 		db.exec(MIGRATIONS);
-		migrateIndexDb(db);
+		migrateIndexDb(db, opts);
 	} catch (error) {
 		db.close();
 		throw error;
@@ -1224,8 +1244,12 @@ function resolveBuildSha(repoRoot: string, override?: string): string {
 	// Legacy contract: a planted override is stamped verbatim (daemon/local
 	// callers and tests plant short SHAs like "abc123"); generation builds
 	// pass a normalised 40-hex head, which is lowercased as before.
-	if (override !== undefined)
+	// F-32: a planted override with control/space chars must never be
+	// stamped verbatim into meta/digests (log injection); refuse it as "".
+	if (override !== undefined) {
+		if (/[\0-\x20\x7f]/.test(override)) return "";
 		return /^[0-9a-fA-F]{40}$/.test(override) ? override.toLowerCase() : override;
+	}
 	try {
 		// Hardened like generations.ts gitOut: never honour config from an
 		// untrusted checkout (fsmonitor/pager/hooks/...) or ambient env config.
@@ -1669,10 +1693,11 @@ export async function buildUnifiedIndex(
 					builtAt: now().toISOString(),
 					model,
 					chunkCount: chunks.length,
-					// Legacy contract: docCount counts chunk-bearing docs only.
-					// Zero-chunk files still get kb_files rows below; they are
-					// counted by the generations manifest inventory, not here.
-					docCount: perFileChunks.size,
+					// F-31: docCount counts every indexed file with a
+					// kb_files inventory row (incl. zero-chunk files), so it
+					// reconciles with the generations manifest filesAfter
+					// instead of diverging on blank/empty files.
+					docCount: fileHashByPath.size,
 					source: repoRoot,
 					reusedChunks,
 					embeddedChunks,
@@ -1706,12 +1731,15 @@ export async function buildUnifiedIndex(
 					throw new Error(
 						`refusing to stamp kb_files/provenance for a HEAD-pinned build with empty/invalid buildSha ${JSON.stringify(state.buildSha)}; generation builds require a resolvable 40-hex HEAD`,
 					);
-				// F-19: only a 40-hex buildSha is chainable (generation pointers
-				// reject anything else); unpinned builds with an empty/planted
-				// non-40-hex SHA keep their legacy meta stamp but must not
-				// pollute kb_files/provenance with unchainable rows. Pinned
-				// builds already refused above.
-				if (/^[0-9a-fA-F]{40}$/.test(state.buildSha)) {
+				// F-16: only HEAD-pinned (generation) builds may stamp
+				// kb_files/provenance as a chain head. An unpinned daemon
+				// build with a normal 40-hex HEAD keeps its legacy meta
+				// stamp only: reused embeddings may come from a different
+				// builder/model and file hashes were never re-embedded, so
+				// chaining an incremental apply onto it would trust
+				// unvalidated hashes. Pinned builds already refused a
+				// non-40-hex buildSha above.
+				if (deps.pinnedHeadText !== undefined || deps.pinnedHeadPaths !== undefined) {
 					for (const [path, hashes] of fileHashByPath) {
 						upsertKbFile(db, {
 							path,

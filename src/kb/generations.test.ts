@@ -192,7 +192,7 @@ describe("bootstrapGenerations", () => {
 		expect(onDisk.dbSha256).toBe(manifest.dbSha256);
 	});
 
-	test("zero-chunk file: kb_files row and filesAfter count it; docCount counts chunk-bearing docs only", async () => {
+	test("zero-chunk file: kb_files row, filesAfter and docCount all count it (F-31)", async () => {
 		const { root } = makeRepo({ "src/app.ts": APP_V1, "src/empty.ts": "" });
 		const dir = kbDir();
 		const manifest = await bootstrapGenerations(dir, root, { embed: fakeEmbed(), now: () => NOW });
@@ -200,7 +200,7 @@ describe("bootstrapGenerations", () => {
 		const empty = fileRows(bundlePath(dir), "src/empty.ts");
 		expect(empty.chunks).toHaveLength(0);
 		expect(empty.kbFile?.chunk_count).toBe(0);
-		expect(metaValue(bundlePath(dir), "docCount")).toBe("1");
+		expect(metaValue(bundlePath(dir), "docCount")).toBe("2");
 	});
 
 	test("in-tree symlink is indexed under its link path; out-of-tree symlink is not indexed", async () => {
@@ -1530,7 +1530,12 @@ PRAGMA user_version = 1;
 		expect(walked).not.toContain("kb-alias/link.ts");
 	});
 
-	test("F-18r: still-linked file named 'notes (deleted)' is readable and walked", () => {
+	// F-35: still-linked branch only: a live file whose name ends in
+	// " (deleted)" must stay readable (fd suffix alone is not unlink
+	// proof). The truly-unlinked fd branch cannot be exercised without
+	// racing unlink against the reader's internal open, so it is not
+	// claimed covered here.
+	test("F-18r/F-35: still-linked file named 'notes (deleted)' is readable and walked", () => {
 		const { root } = makeRepo({ "src/notes (deleted)": APP_V1, "src/app.ts": APP_V1 });
 		expect(readContainedRepoFile(root, "src/notes (deleted)")).toBe(APP_V1);
 		expect(walkRepoSource(root).map((f) => f.path)).toContain("src/notes (deleted)");
