@@ -248,11 +248,19 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		}
 		return v;
 	};
+	// F-47: fail closed without changing the artefact's shape -- a bare
+	// string breaks consumers expecting the TrexLoopArtefact object.
+	const failClosed = (): unknown =>
+		Array.isArray(value)
+			? [REDACT_FAIL_CLOSED]
+			: typeof value === "object" && value !== null
+				? { redacted: true, detail: REDACT_FAIL_CLOSED }
+				: REDACT_FAIL_CLOSED;
 	let redacted: unknown;
 	try {
 		redacted = walk(value);
 	} catch {
-		return REDACT_FAIL_CLOSED;
+		return failClosed();
 	}
 	try {
 		// F-47: also match the JSON-escaped form of each secret (quotes,
@@ -274,11 +282,11 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 			secrets.some((s) => s.length > 0 && joined.includes(s)) ||
 			escapedSecrets.some((s) => s.length > 0 && joined.includes(s))
 		)
-			return REDACT_FAIL_CLOSED;
+			return failClosed();
 		return parsed;
 	} catch {
 		// F-51: never publish the first-pass value on parse failure.
-		return REDACT_FAIL_CLOSED;
+		return failClosed();
 	}
 }
 
@@ -823,7 +831,15 @@ export async function createCiSuitesSession(
 
 		// ---- TREX (shadow) ----
 		let trex: CiSuitesVerdictInfo["trex"] = { status: "skipped", detail: "no plan" };
-		try {
+		// F-57: a quarantined (abandoned-but-live) trexLoop may still race
+		// this shared cwd, so later rounds skip the shadow TREX block too.
+		if (trexLoopQuarantined && seams.trexLoop) {
+			trex = {
+				status: "skipped",
+				detail:
+					"quarantined: prior trexLoop abandoned while live in shared cwd; shadow TREX skipped for later rounds",
+			};
+		} else try {
 			const loadedPlan = loadRepoRunPlan(cwd);
 			if (!loadedPlan.plan) {
 				trex = { status: "skipped", detail: loadedPlan.reason };
@@ -990,8 +1006,21 @@ export async function createCiSuitesSession(
 					}
 				}
 				if (loopArtefact) {
-					writeArtifact(`trex-loop-${input.round}.json`, redactArtefact(loopArtefact, secrets));
-					trex = { ...trexBeforeLoop, loopOutcome: loopArtefact.outcome };
+					const redactedArtefact = redactArtefact(loopArtefact, secrets);
+					writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact);
+					// F-47/F-48: publish only the redacted artefact's outcome
+					// (host-supplied free-form outcome text is PR/host-controlled).
+					const redactedOutcome =
+						typeof redactedArtefact === "object" &&
+						redactedArtefact !== null &&
+						"outcome" in redactedArtefact &&
+						typeof (redactedArtefact as { outcome: unknown }).outcome === "string"
+							? (redactedArtefact as { outcome: string }).outcome
+							: undefined;
+					trex = {
+						...trexBeforeLoop,
+						loopOutcome: redactedOutcome ?? redactSecrets(loopArtefact.outcome, ...secrets),
+					};
 				} else if (timedOut) {
 					// F-28: never silently abandon -- record the timeout; the
 					// loop's signal checks stop its mutating phases promptly.

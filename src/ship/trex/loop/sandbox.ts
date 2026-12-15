@@ -476,9 +476,23 @@ export function buildTrexSandboxArgs(
 			// writable mount lets bubblewrap materialise the dest.
 			const underWritable = boundWritableRel.some((b) => rel === b || rel.startsWith(`${b}/`));
 			if (!underWritable) return;
-			isDir = [".git", ".ssh", ".aws", ".gnupg", ".kube", ".docker"].includes(
-				rel.split("/").pop() ?? "",
-			);
+			// F-54: guess the absent path's shape from the writable spec
+			// covering it when known (an exact file artifact shadows as a
+			// file bind), else known credential dirs vs everything else
+			// (env/credential files shadow as /dev/null file binds).
+			const base = rel.split("/").pop() ?? "";
+			const coveringSpec = (opts.writablePaths ?? [])
+				.map((s) => normalizeWritablePath(s))
+				.filter((s) => rel === s.path || rel.startsWith(`${s.path}/`))
+				.sort((a, b) => b.path.length - a.path.length)[0];
+			if (coveringSpec?.kind) isDir = coveringSpec.kind === "directory" && rel === coveringSpec.path;
+			else if (
+				[".git", ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config", ".azure"].includes(
+					base,
+				)
+			)
+				isDir = true;
+			else isDir = false;
 		}
 		if (isDir) args.push("--tmpfs", `/work/${rel}`);
 		else args.push("--ro-bind", "/dev/null", `/work/${rel}`);
@@ -624,16 +638,26 @@ const SHADOW_MAX_EMITTED = 512;
 function discoverShadowPaths(cwd: string): string[] {
 	const out: string[] = [];
 	let seen = 0;
+	// F-45: no arbitrary depth cap -- credentials nested beyond the old
+	// 32 levels were simply never discovered. The entry/emitted budgets
+	// (which throw) bound the walk instead; real directories cannot cycle.
+	void SHADOW_MAX_DEPTH;
 	const walk = (rel: string, depth = 0): void => {
 		// F-32: truncation is a refusal, never a partial shadow list -- a
 		// flooded walk must not leave a host secret readable at /work.
-		if (depth > SHADOW_MAX_DEPTH || seen > SHADOW_MAX_ENTRIES)
-			throw new SandboxRefusal("shadow discovery truncated (depth/entry budget); refusing run");
+		if (seen > SHADOW_MAX_ENTRIES)
+			throw new SandboxRefusal("shadow discovery truncated (entry budget); refusing run");
 		let entries: Dirent[];
 		try {
 			entries = readdirSync(rel ? join(cwd, rel) : cwd, { withFileTypes: true });
-		} catch {
-			return;
+		} catch (error) {
+			// F-45: an unreadable directory must refuse, never silently
+			// skip (its credential files would stay readable at /work).
+			// ENOENT (vanished mid-walk) is the only safe skip.
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+			throw new SandboxRefusal(
+				`shadow discovery unreadable directory "${rel || "."}"; refusing run`,
+			);
 		}
 		for (const entry of entries) {
 			seen += 1;
@@ -974,11 +998,31 @@ export function createSandboxRunner(
 				}
 				child.stdout?.destroy();
 				child.stderr?.destroy();
-				// Hard bound: settle even if a pipe-holding grandchild
-				// prevents the child `close` event from ever firing. F-56:
-				// inside the pid namespace such a grandchild dies with the
-				// namespace, so this grace settle is bounded, not a leak.
-				grace = setTimeout(() => finish(null), 250);
+				// F-53: do not settle on a fixed 250ms grace while a
+				// setsid/reparented grandchild may still be alive and
+				// writing to writable binds. Re-kill enumerated
+				// descendants until none remain (bounded at 2s); inside
+				// the pid namespace they also die with the namespace.
+				const graceDeadline = Date.now() + 2_000;
+				const graceTick = (): void => {
+					if (settled) return;
+					if (child.pid !== undefined) {
+						const { pids: remaining } = descendantPids(child.pid);
+						for (const pid of remaining.reverse()) {
+							try {
+								process.kill(pid, "SIGKILL");
+							} catch {
+								/* already exited */
+							}
+						}
+						if (remaining.length > 0 && Date.now() < graceDeadline) {
+							grace = setTimeout(graceTick, 50);
+							return;
+						}
+					}
+					finish(null);
+				};
+				grace = setTimeout(graceTick, 50);
 			};
 			const onAbort = (): void => {
 				if (settled) return;

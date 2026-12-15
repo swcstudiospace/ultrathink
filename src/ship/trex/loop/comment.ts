@@ -84,6 +84,11 @@ export function escapeInlineCode(value: string): string {
 		.replace(/&/g, "&amp;")
 		.replace(/</g, "&lt;")
 		.replace(/>/g, "&gt;")
+		// F-55: inline-code escaping alone does not stop @mentions or
+		// markdown links (header repo/outcome/labels use it), so apply
+		// the same link/@ neutralisation as fenced trace text.
+		.replace(/\[([^\]]*)\]\(([^)]*)\)/g, "$1 ($2)")
+		.replace(/@([A-Za-z][A-Za-z0-9_-]*)/g, "@\u200b$1")
 		.replace(/`/g, "'")
 		.replace(/[\r\n]+/g, " ");
 }

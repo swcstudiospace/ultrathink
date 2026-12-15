@@ -38,11 +38,9 @@ export function normaliseSignature(line: string): string {
 			.replace(/0x[0-9a-fA-F]+/g, "<hex>")
 			.replace(/\/(tmp|private\/tmp|var\/folders)\/[^\s:'"]+/g, "<tmp>")
 			.replace(/\b\d+(\.\d+)?\s?(ms|s|µs|ns)\b/g, "<dur>")
-			// F-55: volatile bare numbers (ports, counts, percentages) must
-			// not split or collide stable identities.
-			.replace(/:\d{2,5}\b/g, ":<port>")
-			.replace(/\b\d+(?:\.\d+)?%/g, "<pct>")
-			.replace(/\b\d{2,}\b/g, "<n>")
+			// F-56: bare numbers (ports, HTTP/error codes, counts) stay
+			// literal -- collapsing them to <port>/<n> merged distinct
+			// failures (host:443 vs host:80, HTTP 404 vs 500) into one ID.
 			.replace(/\s+/g, " ")
 			.trim()
 			.toLowerCase()

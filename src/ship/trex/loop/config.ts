@@ -126,7 +126,18 @@ export function dangerousInterpreterFlag(
 		// `deno run -e code` (before the script) is inline code. Known
 		// required-value flags consume their next token; unknown flags
 		// fail closed (an `eval` after them is still flagged).
+		// F-49: a short cluster is inline code only when `e` is the flag
+		// itself: exact `-e`, an attached `-e<code>`, or a cluster ending
+		// in `e` made only of known boolean shorts (h/V/A/q). Arbitrary
+		// clusters merely containing the letter e are not flagged, and
+		// `--eval=<code>` normalises to `--eval` (never echo the code).
+		const isEvalShort = (arg: string): boolean =>
+			arg === "-e" ||
+			(arg.startsWith("-e") && arg.length > 2) ||
+			/^-[hVAq]+e$/.test(arg) ||
+			/^-[A-Za-z]+e[^A-Za-z]/.test(arg);
 		let seenSubcommand = false;
+		let unknownFlagMayTakeValue = false;
 		for (let i = 0; i < args.length; i += 1) {
 			const arg = args[i] as string;
 			if (arg === "--") break;
@@ -136,30 +147,32 @@ export function dangerousInterpreterFlag(
 					continue;
 				}
 				if (arg.startsWith("-")) {
-					if (
-						arg === "-e" ||
-						arg === "--eval" ||
-						arg.startsWith("--eval=") ||
-						(/^-[A-Za-z]*e/.test(arg) && arg !== "-e" && !arg.startsWith("--"))
-					)
-						return arg.startsWith("-e") ? "-e" : arg;
+					if (arg === "--eval" || arg.startsWith("--eval=")) return "--eval";
+					if (!arg.startsWith("--") && isEvalShort(arg)) return "-e";
 					continue;
 				}
 				if (arg === "eval") return "eval";
 				seenSubcommand = true;
 				continue;
 			}
-			// Subcommand seen: scan flags only until the script operand.
+			// Subcommand seen: scan flags until the script operand. An
+			// unknown flag may take a separate-operand value (F-49), so
+			// the operand after it is skipped as its presumed value
+			// rather than taken as the script terminator -- otherwise
+			// `deno run --unknown script -e …` hid the inline flag.
 			if (arg.startsWith("-")) {
 				if (valueFlags.has(arg)) {
+					unknownFlagMayTakeValue = false;
 					i += 1;
 					continue;
 				}
-				if (arg === "-e" || arg === "--eval" || arg.startsWith("--eval="))
-					return arg === "-e" ? "-e" : "--eval";
-				// F-48: attached form `-e<code>` (e.g. `-e2+2`) and clusters
-				// with attached values (`-le<code>`) are still inline code.
-				if (!arg.startsWith("--") && /^-[A-Za-z]*e/.test(arg)) return "-e";
+				if (arg === "--eval" || arg.startsWith("--eval=")) return "--eval";
+				if (!arg.startsWith("--") && isEvalShort(arg)) return "-e";
+				unknownFlagMayTakeValue = !arg.includes("=");
+				continue;
+			}
+			if (unknownFlagMayTakeValue) {
+				unknownFlagMayTakeValue = false;
 				continue;
 			}
 			break;

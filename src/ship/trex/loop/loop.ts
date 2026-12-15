@@ -595,6 +595,19 @@ function fingerprintFile(
 			}
 			return { fp: `m:${stat.mode}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}` };
 		}
+		// F-46: on coarse-timestamp filesystems a rapid same-size rewrite
+		// can collide on size/mtime/ctime/ino; re-verify small files by
+		// hash instead of trusting the cached fingerprint blindly.
+		if (hit.fp.startsWith("h:") && stat.size <= 1_048_576) {
+			const bytes = readFileUpTo(abs, SNAPSHOT_MAX_FILE_BYTES, shouldAbort);
+			if (bytes !== null && bytes.byteLength === stat.size) {
+				const fp = `h:${stat.mode}:${stat.ctimeMs}:${createHash("sha256").update(bytes).digest("hex")}`;
+				if (fp !== hit.fp) {
+					fingerprintCache.set(abs, { ...hit, fp });
+					return captureContent ? { fp, content: bytes } : { fp };
+				}
+			}
+		}
 		return { fp: hit.fp };
 	}
 	const metaFp = `m:${stat.mode}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`;
@@ -890,6 +903,20 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 					fingerprintCache.delete(abs);
 					continue;
 				}
+				// F-52: re-validate containment immediately before the
+				// write (a concurrent writer may have swapped an ancestor
+				// symlink after the checks above); O_NOFOLLOW on the final
+				// component plus this re-check fail closed to unrestored.
+				if (!throughLink && hasSymlinkAncestor(abs)) {
+					unrestored.push(path);
+					fingerprintCache.delete(abs);
+					continue;
+				}
+				if (throughLink && !resolveContained(abs)) {
+					unrestored.push(path);
+					fingerprintCache.delete(abs);
+					continue;
+				}
 				removePathNoFollow(abs);
 				if (content !== undefined) writeFileNoFollow(abs, content);
 				else copyFileNoFollow(spill as string, abs);
@@ -920,7 +947,7 @@ function snapshotTree(
 	opts: { captureContents?: boolean; signal?: AbortSignal } = {},
 ): TreeSnapshot {
 	// F-47: evict oldest entries instead of clearing wholesale mid-run.
-	while (fingerprintCache.size > 100_000) {
+	while (fingerprintCache.size > 50_000) {
 		const oldest = fingerprintCache.keys().next().value;
 		if (oldest === undefined) break;
 		fingerprintCache.delete(oldest);
@@ -937,6 +964,8 @@ function snapshotTree(
 	let totalBytes = 0;
 	const deadline = Date.now() + SNAPSHOT_DEADLINE_MS;
 	const seenPaths = new Set<string>();
+	// F-51: real targets of symlinked dirs already walked this snapshot.
+	const visitedLinkReals = new Set<string>();
 	// F-50: abort/deadline inside synchronous reads/hashes/copies, not only per entry.
 	const shouldAbortCheck = (): void => {
 		if (opts.signal?.aborted || Date.now() > deadline) throw new SnapshotAborted();
@@ -1046,8 +1075,19 @@ function snapshotTree(
 						const tStat2 = statSync(abs);
 						if (tStat2.isDirectory()) {
 							const real = realpathSync(abs);
-							if (!symlinkAncestors.includes(real))
+							// F-51: walk each distinct real target once per
+							// snapshot, never a link resolving outside root.
+							let rootReal = root;
+							try {
+								rootReal = realpathSync(root);
+							} catch {
+								/* lexical root */
+							}
+							const insideRoot = real === rootReal || real.startsWith(`${rootReal}/`);
+							if (insideRoot && !symlinkAncestors.includes(real) && !visitedLinkReals.has(real)) {
+								visitedLinkReals.add(real);
 								walk(path, depth + 1, [...symlinkAncestors, real]);
+							}
 						}
 					} catch {
 						/* unreadable/broken link */
@@ -1085,6 +1125,13 @@ function snapshotTree(
 								copyFileNoFollow(abs, dest, stat, shouldAbortCheck);
 								spilled.set(path, dest);
 								spoolReuse.set(reuseKey, dest);
+								// F-46: bound the cross-run reuse map (oldest
+								// entries first; files stay until dir eviction).
+								while (spoolReuse.size > 5_000) {
+									const oldestKey = spoolReuse.keys().next().value;
+									if (oldestKey === undefined) break;
+									spoolReuse.delete(oldestKey);
+								}
 								spoolReuseDirs.add(spoolDir);
 								if (spoolReuseDirs.size > 8) {
 									// F-49: evict only an unpinned dir; pinned dirs another
@@ -1315,13 +1362,17 @@ function classify(
 	const EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 	const missing = check.requiredArtifacts.filter((artifact) => {
 		if (!found.has(artifact)) return true;
-		if (input.artifactChecker || !baseline || !after) return false;
 		const key = artifact.replace(/\/+$/, "");
 		// F-52: a truncated baseline may not have fingerprinted the artifact
 		// yet seen it during enumeration; seenPaths counts as pre-existing.
-		const existedBefore = baseline.fingerprints.has(key) || baseline.seenPaths?.has(key) === true;
+		// F-50: without a baseline (or with an injected checker) pre-existence
+		// is unverifiable, so the empty/link/kind checks below still run --
+		// a pre-existing empty stub must not mint a false clean.
+		const existedBefore =
+			baseline !== undefined &&
+			(baseline.fingerprints.has(key) || baseline.seenPaths?.has(key) === true);
 		if (existedBefore) return false;
-		const fp = after.fingerprints.get(key);
+		const fp = after?.fingerprints.get(key);
 		if (fp?.endsWith(`:${EMPTY_SHA}`)) return true;
 		// F-45: meta fingerprints (`m:...`, >16MiB or drift) carry size, not
 		// hash; an empty file is not produced regardless of fingerprint form,

@@ -288,7 +288,10 @@ export function startWorktreeHeartbeat(
 			return false;
 		}
 	};
-	beatOnce();
+	// F-58: the synchronous first beat counts toward refusals -- a lock
+	// already lost at start must stop after the same repeated refusals
+	// as an interval refusal, not get a free pass plus 3 intervals.
+	if (!beatOnce()) refusedBeats += 1;
 	const timer = setInterval(() => {
 		if (beatOnce()) {
 			refusedBeats = 0;
