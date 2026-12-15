@@ -317,13 +317,13 @@ export interface ReconcileResult {
  * must not clear it at any severity. When touched-path evidence is
  * supplied, a located finding clears only on a moved head whose
  * per-head diff touched its file plus non-reproduction, with a
- * severity/kind gate (F-8/F-9): blocker/major and security-kind
- * findings additionally require a later round, so a same-round
- * cross-run fold never clears them on a cosmetic touch plus a
- * reviewer miss; minor/nit non-security findings clear cross-run at
- * the same round. Unlocated blocker/major/security findings never
- * auto-address by disappearance; unlocated minor/nit findings require
- * a later round on a moved head. Callers supplying no touched-path evidence at all
+ * severity gate (F-8, blocker-only): blocker findings require a later
+ * round, so a same-round cross-run fold never clears a blocker on a
+ * cosmetic touch plus a reviewer miss; major and security-kind findings keep
+ * the same-round cross-run clear on moved-head plus touched-file evidence
+ * (the latch fix: seeded majors fixed between runs must reach 5/5 in round
+ * 1). Unlocated blockers never auto-address by disappearance; unlocated
+ * non-blockers require a later round on a moved head. Callers supplying no touched-path evidence at all
  * fail closed for located findings: a later-round fold on a moved head
  * alone clears nothing (no later-round exception). A fold over the same
  * head clears nothing. Disputed
@@ -428,8 +428,8 @@ export function reconcileRound(
 		const headMoved =
 			Boolean(finding.headSha) && Boolean(input.headSha) && finding.headSha !== input.headSha;
 		const located = finding.location?.path !== undefined;
-		// Severity/kind gate (F-8/F-9): blocker/major findings and
-		// security-kind findings never auto-address on a same-round
+		// Severity gate (F-8, blocker-only, per orchestrator decision): blocker
+		// findings never auto-address on a same-round
 		// (cross-run seeded) fold or, when unlocated, on disappearance
 		// alone - a cosmetic/comment-only touch to their file (or, when
 		// unlocated, a cosmetic commit elsewhere) plus one reviewer miss
@@ -440,8 +440,15 @@ export function reconcileRound(
 		// findings keep the same-round cross-run latch fix. Without any
 		// evidence channel (legacy callers), a located finding fails
 		// closed: later-round plus moved head alone never clears it.
-		const highStakes =
-			finding.severity === "blocker" || finding.severity === "major" || finding.kind === "security";
+		// Orchestrator decision (SPE-47514): the gate is BLOCKER-only. A
+		// same-round cross-run fold must still clear seeded majors and
+		// security findings on moved-head + touched-file evidence, or the
+		// driver score re-latches at 0/5 in round 1 for every in-flight PR
+		// (the exact defect this PR fixes: #506 seeded 4 majors/15 minors
+		// fixed between runs, unaddressable, gate red forever). Blockers keep
+		// the later-round requirement (F-8): one reviewer miss plus a cosmetic
+		// file touch must never launder a blocker to 5/5.
+		const highStakes = finding.severity === "blocker";
 		const eligible = located
 			? evidenceSupplied && headMoved && touchedForFinding && (!highStakes || laterRound)
 			: !highStakes && laterRound && headMoved;
