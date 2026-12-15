@@ -79,6 +79,8 @@ openrouter_allowed := {
 openrouter_provider_only := {
 	"src/ship/boot/config.ts",
 	"src/ship/boot/fixtures/boot-config.json",
+	"src/ship/boot/pipeline.ts",
+	"src/ship/boot/variants.ts",
 }
 
 violations contains {"rule": "O-R1", "file": source.file, "detail": sprintf("%s: boot files may reference OpenRouter only as the quoted provider id (provider), found (%s)", [source.file, concat(", ", source.refs)])} if {

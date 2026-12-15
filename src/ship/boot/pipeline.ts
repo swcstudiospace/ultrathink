@@ -548,7 +548,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				}
 				// F-22: storage is data - single-line only, no HTML-escaping (a&b.ts stays a&b.ts);
 				// escaping happens at render (prompt extract above, summary in renderBootSummary).
-				const sources = validated.map((c) => singleLine(c.path));
+				const sources = validated.map((c) => singleLine(c.path).slice(0, 300));
 				const extract = [
 					`<boot_kb buildSha="${escapeXmlAttr(buildSha)}">`,
 					// F-24(r2): chunk paths are PR-controlled data; base64-encoding
@@ -568,7 +568,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 					name: "kb",
 					mode: kb.mode,
 					status: "ok",
-					detail: `cited ${sources.length} source(s) from the unified index`,
+					detail: `cited ${sources.length} source(s) from the unified index${result.truncated > 0 ? `; ${result.truncated} chunk(s) truncated` : ""}`,
 				});
 			} else {
 				const reason = result.cause

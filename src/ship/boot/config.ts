@@ -157,6 +157,16 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
  * fd means a later swap cannot redirect the bytes actually read.
  */
 function readResolvedSnapshotFd(resolved: string, base: string): string {
+	// F-14: pre-open identity for the no-/proc fallback below: the final
+	// component must be a regular file (not a symlink) and is bound to the
+	// opened fd by dev+ino. Captured before open so a swapped-in different
+	// file is detected even where /proc/self/fd is unavailable.
+	let preStat: ReturnType<typeof lstatSync> | undefined;
+	try {
+		preStat = lstatSync(resolved);
+	} catch {
+		preStat = undefined;
+	}
 	let fd: number;
 	try {
 		fd = openSync(resolved, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -198,13 +208,22 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 			openedReal = null;
 		}
 		const rel = openedReal === null ? "" : relative(base, openedReal);
+		// F-14: without /proc (non-Linux), bind by dev+ino against the
+		// pre-open lstat instead of failing closed for every legitimate
+		// snapshot; containment of `resolved` itself was already enforced
+		// by the caller against the canonical base.
+		const fdIdentityOk =
+			openedReal !== null ||
+			(preStat !== undefined &&
+				!preStat.isSymbolicLink() &&
+				preStat.isFile() &&
+				preStat.dev === stat.dev &&
+				preStat.ino === stat.ino);
 		if (
-			openedReal === null ||
-			openedReal !== resolved ||
-			rel === "" ||
-			rel === ".." ||
-			rel.startsWith(`..${sep}`) ||
-			isAbsolute(rel)
+			!fdIdentityOk ||
+			(openedReal !== null && openedReal !== resolved) ||
+			(openedReal !== null &&
+				(rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)))
 		)
 			throw new BootConfigError(
 				"tools.substrate.snapshotPath",
