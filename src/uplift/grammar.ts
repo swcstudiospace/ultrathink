@@ -53,6 +53,32 @@ function nsOf(node: SpecNode): string {
 	return node.namespaceURI ?? "";
 }
 
+/** Required structural parent for FSM/data-flow leaves (F-4); "*_FLOW" for SOURCE/DESTINATION. */
+function structuralParentRequirement(node: SpecNode): string | null {
+	switch (node.name) {
+		case "GUARD":
+			return "TRANSITION";
+		case "STATE":
+			return "STATES";
+		case "ENTRY_ACTION":
+		case "EXIT_ACTION":
+			return "STATE";
+		case "SOURCE":
+		case "DESTINATION":
+			return "*_FLOW";
+		default:
+			return null;
+	}
+}
+
+function hasRequiredStructuralParent(node: SpecNode): boolean {
+	const required = structuralParentRequirement(node);
+	if (!required) return true;
+	const p = node.parent;
+	if (!p || nsOf(node) !== nsOf(p)) return false;
+	return required === "*_FLOW" ? p.name.endsWith("_FLOW") : p.name === required;
+}
+
 function isDepthExempt(node: SpecNode): boolean {
 	const p = node.parent;
 	if (!p) return false;
@@ -1528,6 +1554,20 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 					),
 				);
 		}
+		const requiredParent = structuralParentRequirement(node);
+		if (requiredParent && !hasRequiredStructuralParent(node) && failures.length < MAX_GRAMMAR_FAILURES) {
+			failures.push(
+				failure(
+					"nesting",
+					"structural_parent",
+					node.name,
+					pathOf(node),
+					requiredParent === "*_FLOW"
+						? `<${node.name}> must nest directly under a *_FLOW element, not <${node.parent?.name ?? "(none)"}>`
+						: `<${node.name}> must nest directly under <${requiredParent}>, not <${node.parent?.name ?? "(none)"}>`,
+				),
+			);
+		}
 		if (isOrphanAtRoot(node)) {
 			failures.push(
 				failure(
@@ -2005,7 +2045,8 @@ export function repairSpecOnce(input: string): RepairOutcome {
 			if (
 				!isOrphanAtRoot(candOrphan) ||
 				!subtreeWellFormed(candOrphan) ||
-				!RENESTABLE_TYPES.has(registryEntry(candOrphan.name)?.type ?? "")
+				!RENESTABLE_TYPES.has(registryEntry(candOrphan.name)?.type ?? "") ||
+				structuralParentRequirement(candOrphan) !== null
 			)
 				continue; // F-49/F-55/F-5
 			const candidates = new Map<string, SpecNode>();

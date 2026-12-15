@@ -356,6 +356,35 @@ describe("baseline regression: the 10 forensic specs parse standalone as canonic
 	});
 });
 
+describe("F-4/F-5 round-2: structural parents, quoted > in root attribute", () => {
+	test("misplaced FSM/data-flow leaves fail structural_parent; repair does not re-nest root leaves", () => {
+		for (const frag of [
+			"<SURF><GUARD>always</GUARD></SURF>",
+			'<SURF><STATE name="A" /></SURF>',
+			"<SURF><ENTRY_ACTION>go</ENTRY_ACTION></SURF>",
+			"<SURF><EXIT_ACTION>stop</EXIT_ACTION></SURF>",
+			"<SURF><SOURCE>s</SOURCE></SURF>",
+			"<SURF><DESTINATION>d</DESTINATION></SURF>",
+		]) {
+			const v = validateSpecGrammar(canonical("BUILD_PROMPT", CORE + frag));
+			expect(v.failures.map((f) => f.code)).toContain("structural_parent");
+		}
+		const orphan = canonical("BUILD_PROMPT", CORE + "<SURF>s</SURF><GUARD>always</GUARD>");
+		const r = repairSpecOnce(orphan);
+		expect(r.repairs.join(" ")).not.toContain("re-nested");
+		expect(r.result.ok).toBe(false);
+	});
+	test("quoted > in root attribute survives toCanonicalSpecRecord", () => {
+		const rec = toCanonicalSpecRecord(
+			`<BUILD_PROMPT data-x='a>b' data-y="c>d">${CORE}</BUILD_PROMPT>`,
+			"orig",
+			"s1",
+		);
+		expect(rec.xml).toContain(`data-x='a>b'`);
+		expect(validateSpecGrammar(rec.xml).ok).toBe(true);
+	});
+});
+
 describe("review findings F-1..F-14 (round-1 regressions)", () => {
 	test("F-1: FSM under a sub-surface passes (structural exemption); rogue deep GUARD fails", () => {
 		const nested = canonical(

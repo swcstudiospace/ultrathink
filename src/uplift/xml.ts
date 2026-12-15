@@ -4,7 +4,6 @@ import { stripXmlInvalid } from "../resilience/limits.ts";
 import { ROOT_TAGS } from "../types.ts";
 
 const NAME_CHAR_RE = /[\w.-]/;
-const ROOT_OPEN_RE = /^<([A-Za-z_][\w.-]*)\b([^>]*)>/;
 /**
  * Legacy five-child gate (F-4); `CONTEXT` is satisfied by `APP_CONTEXT`. Presence-only by
  * design: extra core sections (OUT_OF_SCOPE, ASSUMPTIONS, AMBIGUITIES) are ignored, so the
@@ -179,11 +178,16 @@ function removeOriginal(xml: string): string {
 export function ensureOriginal(xml: string, original: string, correlationId?: string): string {
 	const trimmed = removeOriginal(xml.trim());
 
-	const open = trimmed.match(ROOT_OPEN_RE);
-	if (!open) return trimmed;
+	// Quote-aware root open-tag scan (F-5): a `>` inside a quoted attribute
+	// value does not end the tag; tagEndAt skips it as a unit.
+	const openMatch = /^<([A-Za-z_][\w:.-]*)\b/.exec(trimmed);
+	if (!openMatch) return trimmed;
+	const openEnd = tagEndAt(trimmed, 0);
+	if (openEnd === -1) return trimmed;
 
-	const tag = open[1]!;
-	const inner = open[2] ?? "";
+	const tag = openMatch[1]!;
+	const openText = trimmed.slice(0, openEnd + 1);
+	const inner = trimmed.slice(1 + tag.length, openEnd);
 	const originalEl = `<ORIGINAL>${escapeXml(original)}</ORIGINAL>`;
 	// Mint-once: a root that already carries the stamp keeps it; an invalid id stamps nothing.
 	const corrAttr =
@@ -196,8 +200,8 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 		return `<${tag}${attrs}${corrAttr}>${originalEl}</${tag}>`;
 	}
 
-	const stamped = open[0].endsWith(">") ? `${open[0].slice(0, -1)}${corrAttr}>` : open[0];
-	return `${stamped}\n${originalEl}\n${trimmed.slice(open[0].length)}`;
+	const stamped = `${openText.slice(0, -1)}${corrAttr}>`;
+	return `${stamped}\n${originalEl}\n${trimmed.slice(openEnd + 1)}`;
 }
 
 /** Why a reply was refused: an unclosed known root (cut off), no usable known root, or a closed root short of children. */

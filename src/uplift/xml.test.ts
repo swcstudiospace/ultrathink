@@ -88,6 +88,14 @@ describe("ensureOriginal", () => {
 		}
 	});
 
+	test("F-5: quoted > in a root attribute does not truncate the open tag", () => {
+		for (const attr of [`data-x='a>b'`, `data-y="c>d"`]) {
+			const out = ensureOriginal(`<BUILD_PROMPT ${attr}><SCOPE>s</SCOPE></BUILD_PROMPT>`, "hello");
+			expect(out.startsWith(`<BUILD_PROMPT ${attr}>\n<ORIGINAL>hello</ORIGINAL>`)).toBe(true);
+			expect(out).toContain("<SCOPE>s</SCOPE>");
+		}
+	});
+
 	test("replaces an existing model-written ORIGINAL instead of keeping it", () => {
 		const xml = "<BUILD_PROMPT><ORIGINAL>keep</ORIGINAL><SCOPE>a</SCOPE></BUILD_PROMPT>";
 		const out = ensureOriginal(xml, "other");
