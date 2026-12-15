@@ -1738,6 +1738,69 @@ PRAGMA user_version = 1;
 		expect(out).not.toContain("tokval123");
 	});
 
+	test("F-16r: errorLine does not exact-scrub short BEARER/AUTHORIZATION env values but scrubs long ones", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (text: string) => {
+				out += text;
+			},
+			stderr: (text: string) => {
+				out += text;
+			},
+			cwd: root,
+			env: {
+				AUTHORIZATION: "x",
+				BEARER: "ab",
+				REFRESH_BEARER: "bearerlongsecret123",
+			},
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1" },
+				embedBatch: async () => {
+					throw new Error("example x covalent ab bearerlongsecret123 done");
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).toContain("example");
+		expect(out).toContain("covalent");
+		expect(out).toContain("ab");
+		expect(out).not.toContain("bearerlongsecret123");
+	});
+
+	test("F-17r2: errorLine keeps long author-keyed client values but scrubs credential-keyed ones", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (text: string) => {
+				out += text;
+			},
+			stderr: (text: string) => {
+				out += text;
+			},
+			cwd: root,
+			env: {},
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1", apiKey: "clientsecretvalue123" },
+				author: "authorlongvalue123",
+				authorName: "camelAuthorValue123",
+				embedBatch: async () => {
+					throw new Error("by authorlongvalue123 camelAuthorValue123 key clientsecretvalue123");
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).toContain("authorlongvalue123");
+		expect(out).toContain("camelAuthorValue123");
+		expect(out).not.toContain("clientsecretvalue123");
+	});
+
 	test("F-20: gen error line fully scrubs a Bearer token containing ':' and '$'", async () => {
 		const { root } = makeRepo({ "src/app.ts": APP_V1 });
 		const dir = kbDir();
