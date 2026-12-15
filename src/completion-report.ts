@@ -76,12 +76,6 @@ export function reportedAttemptsOf(promise: unknown): number | undefined {
 		? attempts
 		: undefined;
 }
-export function reportSuccessAttempts(attempts: number): void {
-	if (Number.isInteger(attempts) && attempts >= 1) {
-		const store = successAttemptsStore.getStore();
-		if (store) store.attempts = attempts;
-	}
-}
 export function reportedSuccessAttempts(): number | undefined {
 	return successAttemptsStore.getStore()?.attempts;
 }
