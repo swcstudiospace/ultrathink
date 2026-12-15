@@ -40,6 +40,17 @@ describe("trex stable error IDs", () => {
 		expect(a[0]!.signature).not.toContain(":12");
 	});
 
+	test("F-45: benign zero-count summaries are not errors, non-zero counts are", () => {
+		const command = ["bun", "test"] as const;
+		expect(extractErrors("3 pass\n 0 fail\n 0 error", command)).toHaveLength(0);
+		expect(extractErrors("# tests 13\n# pass 13\n# fail 0", command)).toHaveLength(0);
+		expect(extractErrors("fail: 0", command)).toHaveLength(0);
+		expect(extractErrors("1 fail", command)).toHaveLength(1);
+		expect(extractErrors("# fail 2", command)).toHaveLength(1);
+		expect(extractErrors("0 fail 1 error", command)).toHaveLength(1);
+		expect(extractErrors("error: expected 0 fail to be 1", command)).toHaveLength(1);
+	});
+
 	test("identical lines dedup into one grouped error with an occurrence count", () => {
 		const grouped = extractErrors(
 			"error: same failure (src/a.ts:1)\nerror: same failure (src/a.ts:1)\nnoise line\nerror: other failure (src/b.ts:2)",

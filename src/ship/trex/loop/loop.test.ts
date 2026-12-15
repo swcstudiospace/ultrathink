@@ -251,6 +251,51 @@ describe("trex full loop fixtures", () => {
 		}
 	});
 
+	test("F-45: passing bun summary (0 fail) classifies clean, F-46: empty dist artifact is missing", async () => {
+		const cleanSummary = scriptedRunner([
+			runResult({ exitCode: 0, stdout: "3 pass\n 0 fail\n# fail 0" }),
+		]);
+		const cleanArtefact = await runTrexLoop({
+			config,
+			repo: "acme/widgets",
+			cwd: process.cwd(),
+			runner: cleanSummary.runner,
+			now: clock(),
+		});
+		expect(cleanArtefact.outcome).toBe("NO_ERRORS");
+
+		const dir = mkdtempSync(join(tmpdir(), "trex-f46-"));
+		try {
+			const { mkdirSync } = await import("node:fs");
+			mkdirSync(join(dir, "dist"));
+			const cfgDist = resolveTrexLoopConfig({
+				configVersion: "trex-loop/test",
+				mode: "advisory",
+				maxFixerRounds: 2,
+				sandbox: {
+					timeoutMs: 5_000,
+					maxMemoryMb: 256,
+					maxOutputBytes: 65_536,
+					envAllowlist: ["PATH"],
+					commandAllowlist: ["bun"],
+				},
+				repos: { "acme/widgets": { command: ["bun", "test"], requiredArtifacts: ["dist"] } },
+			});
+			const { runner } = scriptedRunner([cleanRun()]);
+			const artefact = await runTrexLoop({
+				config: cfgDist,
+				repo: "acme/widgets",
+				cwd: dir,
+				runner,
+				now: clock(),
+			});
+			expect(artefact.outcome).not.toBe("NO_ERRORS");
+			expect(artefact.errors.some((e) => e.line.includes("dist"))).toBe(true);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	test("env-gap PR: ENV_GAP, labelled environment-gap, never scored", async () => {
 		const { runner } = scriptedRunner([
 			runResult({ exitCode: null, spawnFailed: true, stderr: "spawn bun ENOENT" }),

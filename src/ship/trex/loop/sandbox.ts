@@ -202,20 +202,25 @@ function descendantPids(rootPid: number): { pids: number[]; complete: boolean } 
 		let tids: string[] = [];
 		try {
 			tids = readdirSync(`/proc/${pid}/task`);
-		} catch {
-			// F-57: hidepid/restricted /proc -- enumeration is incomplete,
-			// never silently claim full coverage (memory budget evasion).
-			complete = false;
+		} catch (err) {
+			// F-57/F-47: hidepid/restricted /proc (EACCES/EPERM) --
+			// enumeration is incomplete, never silently claim full coverage
+			// (memory budget evasion). A pid exiting mid-scan
+			// (ENOENT/ESRCH) is a transient race, not restricted /proc.
+			const code = (err as NodeJS.ErrnoException | undefined)?.code;
+			if (code !== "ENOENT" && code !== "ESRCH") complete = false;
 			continue;
 		}
 		for (const tid of tids) {
 			let text = "";
 			try {
 				text = readFileSync(`/proc/${pid}/task/${tid}/children`, "utf8");
-			} catch {
-				// F-54: a failed children read means descendants may be
+			} catch (err) {
+				// F-54/F-47: a failed children read means descendants may be
 				// missed; enumeration is incomplete, never silently complete.
-				complete = false;
+				// A thread exiting mid-scan (ENOENT/ESRCH) is transient.
+				const code = (err as NodeJS.ErrnoException | undefined)?.code;
+				if (code !== "ENOENT" && code !== "ESRCH") complete = false;
 				continue;
 			}
 			for (const token of text.split(/\s+/)) {
@@ -1164,7 +1169,9 @@ export function createSandboxRunner(
 				let totalKb = 0;
 				let seen = false;
 				const { pids: descendants, complete } = descendantPids(child.pid);
-				if (!complete) memoryEnumerationFailed = true;
+				// F-47: reflect THIS poll only -- a transient incomplete poll
+				// must not latch unenforced across later complete polls.
+				memoryEnumerationFailed = !complete;
 				for (const pid of [child.pid, ...descendants]) {
 					const rssKb = readRssKb(pid);
 					if (rssKb !== undefined) {

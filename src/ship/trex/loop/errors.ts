@@ -66,6 +66,22 @@ export function trexErrorId(signature: string, file: string, command: string): s
 const FILE_LINE =
 	/((?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts|py|rb|go|rs|java|kt|kts|c|h|cpp|cc|php|swift|scala|sh|bash|zsh|json|md|mdx|txt|yml|yaml|toml))(?::(\d+))(?::(\d+))?/i;
 
+/**
+ * Benign zero-count summaries (`0 fail`, `# fail 0`): every fail/error
+ * mention on the line carries a 0 count and no other error marker
+ * remains once those tokens are stripped, so a passing bun/node test
+ * summary never mints an error. A non-zero count (`1 fail`, `0 fail 1
+ * error`) or a bare marker (`error: ...`) is not benign.
+ */
+function isZeroCountSummary(line: string): boolean {
+	if (/^not ok\b/i.test(line) || /[✗✕✘✖×]/.test(line)) return false;
+	const stripped = line
+		.replace(/\b0\s+(?:fail\w*|error\w*)\b/gi, " ")
+		.replace(/\b(?:fail\w*|error\w*)\s*[:=]?\s*0\b/gi, " ");
+	if (stripped === line) return false;
+	return !/\b(error|fail\w*|exception|panic|assert)\b/i.test(stripped);
+}
+
 /** Lines that carry an error, in output order. Deliberately narrow: error/fail markers only. */
 function errorLines(output: string): string[] {
 	return output
@@ -77,6 +93,7 @@ function errorLines(output: string): string[] {
 				// F-61: TAP `not ok` lines and ✗/✕/× harness glyphs are failures
 				// even on exit-0 runs; without them classify() mints a false
 				// NO_ERRORS clean (gate contribution 0) for glyph-only failures.
+				!isZeroCountSummary(line) &&
 				(/(^|\b)(error|fail(ed|ure)?|exception|panic|assert)\b/i.test(line) ||
 					/^not ok\b/i.test(line) ||
 					/[✗✕✘✖×]/.test(line)),

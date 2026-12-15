@@ -1546,7 +1546,16 @@ function classify(
 		try {
 			const st = lstatSync(join(input.cwd, key));
 			if (st.isSymbolicLink()) return true;
-			if (expectedDir ? !st.isDirectory() : !st.isFile() || st.size === 0) return true;
+			// F-46: an empty directory is not produced either -- the sandbox
+			// runner pre-creates the exact directory artifact to bind it
+			// writable, so an untouched placeholder must not pass as produced
+			// (mirrors the empty-file check for file artifacts).
+			if (
+				expectedDir
+					? !st.isDirectory() || readdirSync(join(input.cwd, key)).length === 0
+					: !st.isFile() || st.size === 0
+			)
+				return true;
 		} catch {
 			/* absent: found-set already handled existence */
 		}
