@@ -3064,8 +3064,7 @@ export async function applyGeneration(
 					)
 						.split(sep)
 						.join("/");
-					canonicalCovered =
-						walkedPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel);
+					canonicalCovered = walkedPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel);
 				} catch {
 					// Missing/dangling at coverage time: not covered.
 				}
