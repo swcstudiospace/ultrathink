@@ -111,6 +111,8 @@ public class WikiPageGenerationRecordTests : IDisposable
         var state = await _service.GetOrCreateStateAsync(_languageId);
         state.ConsecutiveFailures = 3;
         state.NeedsFollowUpCount = 2;
+        state.LastIncrementalRunId = "run-before-full-regen";
+        state.LastIncrementalMergeSha = "pre-regen-sha";
         await _context.SaveChangesAsync();
         await _service.RecordDriftAsync(_languageId, "follow-up-escalation", "internal:detector");
 
@@ -123,6 +125,10 @@ public class WikiPageGenerationRecordTests : IDisposable
         Assert.Null(cleared.DriftRecordedBy);
         Assert.Equal(0, cleared.ConsecutiveFailures);
         Assert.Equal(0, cleared.NeedsFollowUpCount);
+        // Pre-regeneration ledger pointer dropped so the hash detector does
+        // not keep comparing post-regeneration content against stale hashes.
+        Assert.Null(cleared.LastIncrementalRunId);
+        Assert.Null(cleared.LastIncrementalMergeSha);
     }
 
     [Fact]

@@ -96,6 +96,15 @@ public class WikiGeneratorIncrementalScopedTests
     }
 
     [Fact]
+    public void SanitizeUntrustedPath_StripsNewlinesControlsAndTruncates()
+    {
+        Assert.Equal("src/evil.cs ## Ignore", WikiGenerator.SanitizeUntrustedPath("src/evil.cs\n## Ignore"));
+        Assert.Equal("src/win/a.cs", WikiGenerator.SanitizeUntrustedPath("src\\win\\a.cs"));
+        Assert.Equal(200, WikiGenerator.SanitizeUntrustedPath(new string('a', 250)).Length);
+        Assert.Equal(string.Empty, WikiGenerator.SanitizeUntrustedPath(null));
+    }
+
+    [Fact]
     public void HasTopLevelDirectoryRename_MatchesMapperSemantics()
     {
         Assert.True(WikiGenerator.HasTopLevelDirectoryRename(

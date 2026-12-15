@@ -122,7 +122,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
 
             return new UpdateCheckResult
             {
-                NeedsUpdate = changedFiles.Length > 0 || string.IsNullOrEmpty(previousCommitId),
+                NeedsUpdate = changedPaths.Count > 0 || string.IsNullOrEmpty(previousCommitId),
                 PreviousCommitId = previousCommitId,
                 CurrentCommitId = currentCommitId,
                 ChangedFiles = changedFiles,
@@ -152,6 +152,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             "Processing incremental update. RepositoryId: {RepositoryId}, BranchId: {BranchId}, TaskId: {TaskId}",
             repositoryId, branchId, taskId ?? "none");
 
+        var attemptedLanguageIds = new List<string>();
         try
         {
             var repository = await _context.Repositories
@@ -202,7 +203,6 @@ public class IncrementalUpdateService : IIncrementalUpdateService
 
             // Replay short-circuit: this merge is already applied (DESIGN §5.1/AC-IDEM).
             if (task?.MergeCommitSha is { Length: > 0 } mergeSha
-                && string.IsNullOrWhiteSpace(task.ChangedPathsJson)
                 && !string.IsNullOrEmpty(previousCommitId)
                 && string.Equals(previousCommitId, mergeSha, StringComparison.OrdinalIgnoreCase))
             {
@@ -230,7 +230,10 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             var pingPathsEarly = WikiImpactMapper.DeserializeChangedPaths(task?.ChangedPathsJson);
             var pendingSkippedPaths = await LoadPendingSkippedChangedPathsAsync(branchLanguageIds, previousCommitId, cancellationToken);
 
-            if (previousCommitId == currentCommitId && pingPathsEarly.Count == 0 && pendingSkippedPaths.Count == 0)
+            if (previousCommitId == currentCommitId && pendingSkippedPaths.Count == 0
+                && (pingPathsEarly.Count == 0
+                    || (task?.MergeCommitSha is { Length: > 0 } replaySha
+                        && string.Equals(previousCommitId, replaySha, StringComparison.OrdinalIgnoreCase))))
             {
                 stopwatch.Stop();
                 _logger.LogInformation(
@@ -248,9 +251,22 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 };
             }
 
-            // Ping-carried change sets win over local diff derivation (DESIGN §5.3).
-            var changedPaths = pingPathsEarly;
-            if (changedPaths.Count > 0)
+            // Ping-carried change sets win over local diff derivation (DESIGN §5.3),
+            // but only when the ping's merge SHA is the workspace tip. A fat ping
+            // queued for an older SHA must not mask newer commits: advancing the
+            // baseline to the tip on the older path set would swallow them.
+            var pingVerified = pingPathsEarly.Count > 0
+                && !string.IsNullOrEmpty(task?.MergeCommitSha)
+                && string.Equals(task.MergeCommitSha, currentCommitId, StringComparison.OrdinalIgnoreCase);
+            if (pingPathsEarly.Count > 0 && !pingVerified)
+            {
+                _logger.LogWarning(
+                    "Ignoring ping-carried ChangedPathsJson: task MergeCommitSha {PingSha} does not match workspace tip {CurrentSha}; deriving changes from git diff.",
+                    task?.MergeCommitSha, currentCommitId);
+            }
+
+            var changedPaths = pingVerified ? pingPathsEarly : new List<ChangedPath>();
+            if (pingVerified)
             {
                 workspace.PingDriven = true;
             }
@@ -328,7 +344,6 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             }
 
             var runId = task?.Id ?? Guid.NewGuid().ToString();
-            var attemptedLanguageIds = new List<string>();
             var updatedLanguagesCount = 0;
             var affectedPagesCount = 0;
             var needsFollowUp = false;
@@ -343,6 +358,18 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 orphansByLanguage.TryGetValue(branchLanguage.Id, out var orphans);
                 var languageScoutMayRun = WikiImpactMapper.HasTopLevelDirectoryRename(changedPaths)
                     || (orphans?.Count ?? 0) > _options.MaxOrphanAddsBeforeScout;
+
+                // Re-check recorded drift per language before deciding to skip:
+                // a zero-impact language must still escalate rather than silently
+                // keep the catalog (and, when languageScoutMayRun, the generator
+                // below runs the structural scout even with zero mapped impacts).
+                var driftState = await _context.WikiRegenerationStates
+                    .FirstOrDefaultAsync(s => !s.IsDeleted && s.DriftFlag && s.BranchLanguageId == branchLanguage.Id, cancellationToken);
+                if (driftState is not null)
+                {
+                    return await EscalateDriftToFullRegenAsync(
+                        repository, branch, new List<WikiRegenerationState> { driftState }, stopwatch, cancellationToken);
+                }
 
                 if (impacts.Count == 0 && !languageScoutMayRun)
                 {
@@ -381,7 +408,20 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 updatedLanguagesCount++;
             }
 
-            await AdvanceBranchStateAsync(repository, branch, currentCommitId, cancellationToken);
+            if (needsFollowUp)
+            {
+                // Do not advance the baseline past capped (Skipped) pages and do
+                // not rely on a future unrelated commit to requeue them: enqueue
+                // a follow-up task now. At the un-advanced baseline the follow-up
+                // re-derives the full change set (or its verified ping set) and
+                // the pending-skipped load can still find the Skipped rows.
+                await EnqueueFollowUpTaskAsync(repository, branch, currentCommitId, changedPaths, cancellationToken);
+            }
+            else
+            {
+                await AdvanceBranchStateAsync(repository, branch, currentCommitId, cancellationToken);
+            }
+
             await RotatePublicReadCacheAsync(repository, cancellationToken);
 
             await NotifySubscribersSafelyAsync(
@@ -915,6 +955,47 @@ public class IncrementalUpdateService : IIncrementalUpdateService
         }
 
         return result;
+    }
+
+    private async Task EnqueueFollowUpTaskAsync(
+        Repository repository,
+        RepositoryBranch branch,
+        string currentCommitId,
+        IReadOnlyList<ChangedPath> changedPaths,
+        CancellationToken cancellationToken)
+    {
+        var alreadyPending = await _context.IncrementalUpdateTasks
+            .AnyAsync(t => !t.IsDeleted
+                           && t.RepositoryId == repository.Id
+                           && t.BranchId == branch.Id
+                           && t.MergeCommitSha == currentCommitId
+                           && (t.Status == IncrementalUpdateStatus.Pending
+                               || t.Status == IncrementalUpdateStatus.Processing),
+                cancellationToken);
+        if (alreadyPending)
+        {
+            return;
+        }
+
+        _context.IncrementalUpdateTasks.Add(new IncrementalUpdateTask
+        {
+            Id = Guid.NewGuid().ToString(),
+            RepositoryId = repository.Id,
+            BranchId = branch.Id,
+            PreviousCommitId = branch.LastCommitId,
+            MergeCommitSha = currentCommitId,
+            ChangedPathsJson = changedPaths.Count > 0
+                ? WikiImpactMapper.SerializeChangedPaths(changedPaths)
+                : null,
+            Status = IncrementalUpdateStatus.Pending,
+            Priority = _options.ManualTriggerPriority,
+            IsManualTrigger = false,
+            CreatedAt = DateTime.UtcNow
+        });
+        await _context.SaveChangesAsync(cancellationToken);
+        _logger.LogInformation(
+            "Enqueued follow-up incremental task for capped pages. RepositoryId: {RepositoryId}, BranchId: {BranchId}, MergeSha: {MergeSha}",
+            repository.Id, branch.Id, currentCommitId);
     }
 
     private async Task AdvanceBranchStateAsync(

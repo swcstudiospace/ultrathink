@@ -203,6 +203,12 @@ public sealed class WikiPageGenerationRecordService
         state.DriftRecordedBy = null;
         state.ConsecutiveFailures = 0;
         state.NeedsFollowUpCount = 0;
+        // Full regeneration rewrites content outside any incremental run: drop
+        // the pre-regeneration ledger pointer so the hash-ledger detector does
+        // not keep comparing stale AfterContentSha256 values (and re-logging
+        // mismatches) for languages the next incremental run does not attempt.
+        state.LastIncrementalRunId = null;
+        state.LastIncrementalMergeSha = null;
         state.UpdateTimestamp();
         await _context.SaveChangesAsync(cancellationToken);
     }

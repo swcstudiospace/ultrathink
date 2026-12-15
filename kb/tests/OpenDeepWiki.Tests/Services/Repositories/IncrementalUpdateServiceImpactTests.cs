@@ -296,14 +296,21 @@ public class IncrementalUpdateServiceImpactTests
         var state = await context.WikiRegenerationStates.SingleAsync(s => s.BranchLanguageId == language.Id);
         Assert.Equal(1, state.NeedsFollowUpCount);
         Assert.False(state.DriftFlag);
+        // Capped run must not advance past skipped pages; a follow-up task is
+        // enqueued so the skipped work is reprocessed without a new commit.
+        Assert.Equal("old-sha", (await context.RepositoryBranches.SingleAsync(b => b.Id == branch.Id)).LastCommitId);
+        Assert.True(await context.IncrementalUpdateTasks.AnyAsync(t => t.MergeCommitSha == "new-sha"
+            && t.Status == IncrementalUpdateStatus.Pending && t.Id != taskId1));
 
         // Second consecutive follow-up run escalates to recorded drift (§3.3).
         var taskId2 = Guid.NewGuid().ToString();
         SeedMergePingTask(context, repository.Id, branch.Id, taskId2, "newer-sha",
             new ChangedPath("src/auth/login.cs", ChangedPathStatus.Modified));
+        // Baseline was NOT advanced by the capped first run, so the second
+        // run still diffs from old-sha (now to newer-sha).
         analyzer
-            .Setup(x => x.PrepareWorkspaceAsync(repository, branch.BranchName, "new-sha", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Workspace(repository, branch, "new-sha", "newer-sha"));
+            .Setup(x => x.PrepareWorkspaceAsync(repository, branch.BranchName, "old-sha", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Workspace(repository, branch, "old-sha", "newer-sha"));
         await context.SaveChangesAsync();
 
         await service.ProcessIncrementalUpdateAsync(repository.Id, branch.Id, taskId2);
@@ -479,6 +486,99 @@ public class IncrementalUpdateServiceImpactTests
         Assert.Equal(0, result.AffectedPagesCount);
         analyzer.Verify(x => x.GetChangedPathsAsync(
             It.IsAny<RepositoryWorkspace>(), "old-sha", "new-sha", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReplayOfAppliedFatPing_IsNoOpWithoutWorkspacePreparation()
+    {
+        using var context = CreateContext();
+        var repository = SeedRepository(context);
+        var branch = SeedBranch(context, repository.Id, "merged-sha");
+        var language = SeedBranchLanguage(context, branch.Id, "zh");
+        SeedPage(context, language.Id, "1-auth", 1, "doc-auth", content: "auth doc", "src/auth/login.cs");
+        var taskId = Guid.NewGuid().ToString();
+        // Fat ping (carries ChangedPathsJson) whose merge is already the baseline:
+        // replay must be a no-op even though the path set is non-empty.
+        SeedMergePingTask(context, repository.Id, branch.Id, taskId, "merged-sha",
+            new ChangedPath("src/auth/login.cs", ChangedPathStatus.Modified));
+        await context.SaveChangesAsync();
+
+        var analyzer = new Mock<IRepositoryAnalyzer>(MockBehavior.Strict);
+        var wikiGenerator = new Mock<IWikiGenerator>(MockBehavior.Strict);
+
+        var service = CreateService(context, analyzer, wikiGenerator);
+        var result = await service.ProcessIncrementalUpdateAsync(repository.Id, branch.Id, taskId);
+
+        Assert.True(result.Success);
+        Assert.Equal(0, result.ChangedFilesCount);
+        Assert.Equal(taskId, result.RunId);
+    }
+
+    [Fact]
+    public async Task StalePingPaths_AreIgnored_ChangesDerivedFromGitDiffToTip()
+    {
+        using var context = CreateContext();
+        var repository = SeedRepository(context);
+        var branch = SeedBranch(context, repository.Id, "old-sha");
+        var language = SeedBranchLanguage(context, branch.Id, "zh");
+        SeedPage(context, language.Id, "1-stale", 1, "doc-stale", content: "stale doc", "src/stale.cs");
+        SeedPage(context, language.Id, "2-new", 2, "doc-new", content: "new doc", "src/new.cs");
+
+        var taskId = Guid.NewGuid().ToString();
+        // Ping queued for stale-sha (path src/stale.cs) but workspace tip is new-sha:
+        // the carried set must be ignored and the diff to the tip used instead.
+        SeedMergePingTask(context, repository.Id, branch.Id, taskId, "stale-sha",
+            new ChangedPath("src/stale.cs", ChangedPathStatus.Modified));
+        await context.SaveChangesAsync();
+
+        var analyzer = StrictAnalyzer(repository, branch, "old-sha", "new-sha");
+        analyzer
+            .Setup(x => x.GetChangedPathsAsync(
+                It.IsAny<RepositoryWorkspace>(), "old-sha", "new-sha", It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new ChangedPath("src/new.cs", ChangedPathStatus.Modified)]);
+
+        var wikiGenerator = new Mock<IWikiGenerator>(MockBehavior.Strict);
+        IReadOnlyList<PageImpact>? receivedImpacts = null;
+        wikiGenerator
+            .Setup(x => x.IncrementalUpdatePagesAsync(
+                It.IsAny<RepositoryWorkspace>(),
+                It.IsAny<BranchLanguage>(),
+                It.IsAny<IReadOnlyList<ChangedPath>>(),
+                It.IsAny<IReadOnlyList<PageImpact>>(),
+                It.IsAny<string>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<RepositoryWorkspace, BranchLanguage, IReadOnlyList<ChangedPath>, IReadOnlyList<PageImpact>, string, CancellationToken>(
+                (_, _, _, impacts, _, _) => receivedImpacts = impacts)
+            .ReturnsAsync(new IncrementalPageUpdateResult { PagesConsidered = 1, PagesWritten = 1 });
+
+        var service = CreateService(context, analyzer, wikiGenerator);
+        var result = await service.ProcessIncrementalUpdateAsync(repository.Id, branch.Id, taskId);
+
+        Assert.True(result.Success);
+        var impact = Assert.Single(receivedImpacts!);
+        Assert.Equal("2-new", impact.CatalogPath);
+        Assert.Equal("new-sha", (await context.RepositoryBranches.SingleAsync(b => b.Id == branch.Id)).LastCommitId);
+    }
+
+    [Fact]
+    public async Task CheckForUpdates_DeletionOnlyRange_NeedsUpdate()
+    {
+        using var context = CreateContext();
+        var repository = SeedRepository(context);
+        var branch = SeedBranch(context, repository.Id, "old-sha");
+        SeedBranchLanguage(context, branch.Id, "zh");
+        await context.SaveChangesAsync();
+
+        var analyzer = StrictAnalyzer(repository, branch, "old-sha", "new-sha");
+        analyzer
+            .Setup(x => x.GetChangedPathsAsync(
+                It.IsAny<RepositoryWorkspace>(), "old-sha", "new-sha", It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new ChangedPath("src/auth/login.cs", ChangedPathStatus.Deleted)]);
+
+        var service = CreateService(context, analyzer, new Mock<IWikiGenerator>(MockBehavior.Strict));
+        var result = await service.CheckForUpdatesAsync(repository.Id, branch.Id);
+
+        Assert.True(result.NeedsUpdate);
     }
 
     // ---- helpers ----------------------------------------------------------

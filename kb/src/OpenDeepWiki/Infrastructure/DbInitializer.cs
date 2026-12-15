@@ -542,9 +542,6 @@ public static class DbInitializer
             "DROP INDEX IF EXISTS IX_WikiRegenerationStates_BranchLanguageId");
         await ctx.Database.ExecuteSqlRawAsync(
             "CREATE UNIQUE INDEX IF NOT EXISTS IX_WikiRegenerationStates_BranchLanguageId ON WikiRegenerationStates (BranchLanguageId) WHERE IsDeleted = 0");
-        await ctx.Database.ExecuteSqlRawAsync(
-            "CREATE UNIQUE INDEX IF NOT EXISTS IX_IncrementalUpdateTasks_RepositoryId_BranchId_MergeCommitSha ON IncrementalUpdateTasks (RepositoryId, BranchId, MergeCommitSha) WHERE MergeCommitSha IS NOT NULL");
-
         // Add Description column if not exists
         var connection = ctx.Database.GetDbConnection();
         if (connection.State != System.Data.ConnectionState.Open)
@@ -593,6 +590,10 @@ public static class DbInitializer
         await AddSqliteColumnIfMissingAsync(connection, ctx, "RepositoryGenerationLocks", "HeartbeatAt", "TEXT");
         await AddSqliteColumnIfMissingAsync(connection, ctx, "IncrementalUpdateTasks", "MergeCommitSha", "TEXT");
         await AddSqliteColumnIfMissingAsync(connection, ctx, "IncrementalUpdateTasks", "ChangedPathsJson", "TEXT");
+        // Unique merge-ping index must be created only after MergeCommitSha exists
+        // on upgraded databases (mirrors the Postgres block ordering).
+        await ctx.Database.ExecuteSqlRawAsync(
+            "CREATE UNIQUE INDEX IF NOT EXISTS IX_IncrementalUpdateTasks_RepositoryId_BranchId_MergeCommitSha ON IncrementalUpdateTasks (RepositoryId, BranchId, MergeCommitSha) WHERE MergeCommitSha IS NOT NULL");
         await ctx.Database.ExecuteSqlRawAsync(
             "CREATE INDEX IF NOT EXISTS IX_RepositoryProcessingLogs_RepositoryId_BranchId_GenerationTaskId_CreatedAt ON RepositoryProcessingLogs (RepositoryId, BranchId, GenerationTaskId, CreatedAt)");
         await ctx.Database.ExecuteSqlRawAsync(
