@@ -167,7 +167,7 @@ function parseNamespaceBindings(inner: string): Map<string, string> {
  * substring search. Case-insensitive whole-name match; a non-self-closing
  * opener must be followed by its close tag, as before. A self-closing direct
  * child counts as present (F-4): grammar.ts's skeleton likewise counts
- * presence regardless of self-closing — its only empty-section exception
+ * presence regardless of self-closing: its only empty-section exception
  * (RESEARCH AMBIGUITIES, P-R1) is grammar-only and does not apply here. Only a DIRECT child
  * of the root counts (F-6): a required tag nested inside a wrapper element
  * does not satisfy the gate, matching downstream direct-child consumers.
