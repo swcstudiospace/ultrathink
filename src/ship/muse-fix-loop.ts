@@ -143,46 +143,89 @@ function unquotePathToken(text: string): { path: string; rest: string } | null {
  * legacy newline form (C-quoted paths unquoted quote-aware, so a quoted
  * ` -> ` inside a name is not mistaken for the rename separator).
  */
-export function changedPathsFromStatus(porcelain: string): string[] {
+interface StatusParse {
+	/** Live new-side paths (deletions excluded): the files Biome can lint. */
+	paths: string[];
+	/** Every path named by the status: live, deleted, and rename sources. */
+	allPaths: string[];
+	/** Deleted paths, so a config/anchor deletion is refused, not invisible. */
+	deleted: string[];
+	/** Rename/copy source paths (the old side, which may itself be a config). */
+	sources: string[];
+	/** A mis-shaped entry (incl. a rename with no/empty source field) was seen. */
+	malformed: boolean;
+}
+
+/**
+ * Parses porcelain status without silently losing entries: malformed entries
+ * and rename-source gaps that `changedPathsFromStatus` drops from its list
+ * are flagged here so the caller refuses the commit instead of `git add -A`
+ * committing a path nobody verified.
+ */
+function parseStatus(porcelain: string): StatusParse {
 	const paths = new Set<string>();
+	const allPaths: string[] = [];
+	const deleted: string[] = [];
+	const sources: string[] = [];
+	let malformed = false;
 	if (porcelain.includes("\0")) {
 		const entries = porcelain.split("\0");
 		for (let i = 0; i < entries.length; i++) {
 			const entry = entries[i] as string;
+			// The split of a trailing NUL yields one final empty sentinel.
+			if (entry === "" && i === entries.length - 1) continue;
 			// Porcelain v1 is XY + space + path (path at least one char). A
-			// shorter/mis-shaped entry is malformed: drop it without consuming
-			// the next field, which would misalign a following rename source.
-			if (entry.length < 4 || entry[2] !== " ") continue;
+			// shorter/mis-shaped entry is malformed: flag it (the caller
+			// refuses) without consuming the next field, which would
+			// misalign a following rename source.
+			if (entry.length < 4 || entry[2] !== " ") {
+				malformed = true;
+				continue;
+			}
 			const xy = entry.slice(0, 2);
+			const path = entry.slice(3);
 			// `-z` renames/copies carry their source as the next NUL field
-			// (no ` -> `); the path here is already the new side. Only consume
-			// that source when it exists; a rename at end-of-output (or with an
-			// empty source field) is malformed and its path is dropped. The
-			// source is consumed even for a rename whose new side was then
-			// deleted (D in either column), so the stream stays aligned.
+			// (no ` -> `); the path here is already the new side. A rename at
+			// end-of-output (or with an empty source field) is malformed:
+			// flag it rather than dropping the new side silently. The source
+			// is consumed even for a rename whose new side was then deleted
+			// (D in either column), so the stream stays aligned.
 			if (xy.includes("R") || xy.includes("C")) {
 				const source = entries[i + 1];
-				if (source === undefined || source === "") continue;
+				if (source === undefined || source === "") {
+					malformed = true;
+					continue;
+				}
 				i++;
+				sources.push(source);
+				allPaths.push(source);
 			}
-			if (xy.includes("D")) continue;
-			const path = entry.slice(3);
+			allPaths.push(path);
+			if (xy.includes("D")) {
+				deleted.push(path);
+				continue;
+			}
 			if (path) paths.add(path);
 		}
-		return [...paths];
+		return { paths: [...paths], allPaths, deleted, sources, malformed };
 	}
 	for (const line of porcelain.split("\n")) {
 		if (!line.trim()) continue;
+		if (line.length < 4 || line[2] !== " ") {
+			malformed = true;
+			continue;
+		}
 		const xy = line.slice(0, 2);
-		if (xy.includes("D")) continue;
 		const raw = line.slice(3);
 		const quoted = unquotePathToken(raw);
 		let path: string;
+		let source: string | null = null;
 		if (quoted) {
 			// `"old" -> "new"` (or a lone quoted path): the separator, if any,
 			// follows the closing quote, never inside the quoted name.
 			const rest = quoted.rest;
 			if (rest.startsWith(" -> ")) {
+				source = quoted.path;
 				const dest = unquotePathToken(rest.slice(4));
 				path = dest ? dest.path : rest.slice(4).trim();
 			} else {
@@ -190,11 +233,28 @@ export function changedPathsFromStatus(porcelain: string): string[] {
 			}
 		} else {
 			const arrow = raw.indexOf(" -> ");
-			path = (arrow === -1 ? raw : raw.slice(arrow + 4)).trim();
+			if (arrow === -1) {
+				path = raw.trim();
+			} else {
+				source = raw.slice(0, arrow).trim();
+				path = raw.slice(arrow + 4).trim();
+			}
+		}
+		if ((xy.includes("R") || xy.includes("C")) && !source) malformed = true;
+		if (source) sources.push(source);
+		if (path) allPaths.push(path);
+		if (source) allPaths.push(source);
+		if (xy.includes("D")) {
+			if (path) deleted.push(path);
+			continue;
 		}
 		if (path) paths.add(path);
 	}
-	return [...paths];
+	return { paths: [...paths], allPaths, deleted, sources, malformed };
+}
+
+export function changedPathsFromStatus(porcelain: string): string[] {
+	return parseStatus(porcelain).paths;
 }
 
 /**
@@ -228,15 +288,40 @@ function isBiomeConfigPath(path: string): boolean {
  */
 function biomeConfigSnapshot(cwd: string): Map<string, string> {
 	const snapshot = new Map<string, string>();
-	const add = (candidate: string): void => {
+	const root = resolve(cwd);
+	// `extends` targets steer Biome exactly like the config naming them, so
+	// they are snapshotted too (recursively, depth-capped): editing a base
+	// config is editing the effective configuration. A best-effort textual
+	// scan (JSONC comments included) over-approximates, which fails closed.
+	const add = (candidate: string, depth = 0): void => {
+		let text: string;
 		try {
-			snapshot.set(candidate, createHash("sha256").update(readFileSync(candidate)).digest("hex"));
+			text = readFileSync(candidate, "utf8");
 		} catch {
 			// Absent/unreadable here: not a discoverable config (or the
 			// mocked-cwd tests). A later appearance is caught by the diff.
+			return;
+		}
+		snapshot.set(candidate, createHash("sha256").update(text).digest("hex"));
+		if (depth >= 5) return;
+		const extendsRe = /"extends"\s*:\s*(\[[^\]]*\]|"[^"]*")/g;
+		let match: RegExpExecArray | null;
+		while ((match = extendsRe.exec(text)) !== null) {
+			for (const token of match[1]?.match(/"[^"]*"/g) ?? []) {
+				const target = token.slice(1, -1);
+				if (target.startsWith(".") || target.startsWith("/")) {
+					const base = resolve(dirname(candidate), target);
+					add(base, depth + 1);
+					add(`${base}.json`, depth + 1);
+					add(`${base}.jsonc`, depth + 1);
+				} else {
+					add(join(root, "node_modules", target, "biome.json"), depth + 1);
+					add(join(root, "node_modules", target, "biome.jsonc"), depth + 1);
+					add(join(root, "node_modules", target), depth + 1);
+				}
+			}
 		}
 	};
-	const root = resolve(cwd);
 	let dir = root;
 	for (;;) {
 		add(join(dir, "biome.json"));
@@ -245,7 +330,20 @@ function biomeConfigSnapshot(cwd: string): Map<string, string> {
 		if (parent === dir) break;
 		dir = parent;
 	}
+	// In-tree walk following symlinked directories (a config reachable only
+	// through a symlinked parent still steers per-file resolution), with a
+	// realpath visit guard so link cycles cannot loop forever. `Dirent`
+	// types lie for links, so directory-ness is re-checked with `statSync`.
+	const visitedDirs = new Set<string>();
 	const walk = (current: string): void => {
+		let real = current;
+		try {
+			real = realpathSync(current);
+		} catch {
+			// Unresolvable dir (mocked cwd): nothing readable below it either.
+		}
+		if (visitedDirs.has(real)) return;
+		visitedDirs.add(real);
 		let entries: Dirent[];
 		try {
 			entries = readdirSync(current, { withFileTypes: true });
@@ -255,18 +353,54 @@ function biomeConfigSnapshot(cwd: string): Map<string, string> {
 		for (const entry of entries) {
 			const child = join(current, entry.name);
 			if (entry.name === "biome.json" || entry.name === "biome.jsonc") {
-				if (!entry.isDirectory()) add(child);
+				let isDir = false;
+				try {
+					isDir = statSync(child).isDirectory();
+				} catch {
+					isDir = false;
+				}
+				if (!isDir) add(child);
 				continue;
 			}
-			if (entry.isSymbolicLink()) continue;
-			if (entry.isDirectory()) {
-				if (entry.name === "node_modules" || entry.name === ".git") continue;
-				walk(child);
+			if (entry.name === "node_modules" || entry.name === ".git") continue;
+			let isDir = false;
+			try {
+				isDir = statSync(child).isDirectory();
+			} catch {
+				continue;
 			}
+			if (isDir) walk(child);
 		}
 	};
 	walk(root);
 	return snapshot;
+}
+
+/** Root lockfiles + manifest: the version anchor must not move mid-round. */
+const BIOME_ANCHOR_FILES = [
+	"package.json",
+	"bun.lock",
+	"package-lock.json",
+	"yarn.lock",
+	"pnpm-lock.yaml",
+] as const;
+
+function biomeAnchorSnapshot(cwd: string): Map<string, string> {
+	const snapshot = new Map<string, string>();
+	for (const name of BIOME_ANCHOR_FILES) {
+		const path = join(cwd, name);
+		try {
+			snapshot.set(path, createHash("sha256").update(readFileSync(path)).digest("hex"));
+		} catch {
+			// Absent/unreadable (mocked cwd or a repo without that lockfile):
+			// a later appearance is caught by the diff.
+		}
+	}
+	return snapshot;
+}
+
+function isBiomeAnchorPath(path: string): boolean {
+	return (BIOME_ANCHOR_FILES as readonly string[]).includes(path);
 }
 
 function sameBiomeConfigSnapshot(a: Map<string, string>, b: Map<string, string>): boolean {
@@ -305,6 +439,16 @@ export function biomeSafePaths(cwd: string, changed: string[]): string[] {
 	} catch {
 		rootReal = null;
 	}
+	// A `cwd` that exists but cannot be realpathed (transient failure, raced
+	// symlink chain) must fail closed per-path below; the lenient lexical
+	// fallback is only for a `cwd` that does not exist at all (mocked tests).
+	let rootExists = false;
+	try {
+		lstatSync(root);
+		rootExists = true;
+	} catch {
+		rootExists = false;
+	}
 	const insideRoot = (real: string): boolean =>
 		rootReal !== null && (real === rootReal || real.startsWith(`${rootReal}${sep}`));
 	return changed.filter((path) => {
@@ -335,6 +479,10 @@ export function biomeSafePaths(cwd: string, changed: string[]): string[] {
 				} catch {
 					return false;
 				}
+			} else if (rootExists) {
+				// Real workspace whose root will not realpath: no intermediate
+				// symlink check is possible, so nothing is safe to hand over.
+				return false;
 			} else {
 				const stat = lstatSync(abs);
 				if (stat.isSymbolicLink() || !stat.isFile()) return false;
@@ -343,10 +491,10 @@ export function biomeSafePaths(cwd: string, changed: string[]): string[] {
 			// Fail closed: an unstatable path in a real workspace (missing,
 			// raced away, transient error) is dropped, never handed to Biome
 			// on the assumption it resolves safely later - the caller refuses
-			// the commit for any dropped path. Only when `cwd` itself cannot
-			// be realpathed (mocked cwd in unit tests, where the fake `run`
-			// stands in for Biome) is the lexical result kept.
-			if (rootReal !== null) return false;
+			// the commit for any dropped path. Only when `cwd` itself does not
+			// exist (mocked cwd in unit tests, where the fake `run` stands in
+			// for Biome) is the lexical result kept.
+			if (rootReal !== null || rootExists) return false;
 		}
 		return true;
 	});
@@ -394,7 +542,21 @@ interface BiomeFingerprint {
 function biomeTreeHash(root: string): string | null {
 	try {
 		const hash = createHash("sha256");
+		// Realpaths already hashed: a link (or a link cycle) must not walk the
+		// same target tree twice, and a second reach is recorded as a marker.
+		const visited = new Set<string>();
 		const walk = (dir: string, rel: string): void => {
+			let realDir = dir;
+			try {
+				realDir = realpathSync(dir);
+			} catch {
+				// Broken/unresolvable dir: readdir below fails closed (null).
+			}
+			if (visited.has(realDir)) {
+				hash.update(`V ${rel} -> ${realDir}\n`);
+				return;
+			}
+			visited.add(realDir);
 			const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
 				a.name.localeCompare(b.name),
 			);
@@ -402,7 +564,26 @@ function biomeTreeHash(root: string): string | null {
 				const childRel = rel ? `${rel}/${entry.name}` : entry.name;
 				const child = join(dir, entry.name);
 				if (entry.isSymbolicLink()) {
+					// Hash the link target string AND the resolved target's
+					// content: a payload swapped behind an unchanged link
+					// (target file/dir outside the tree) must move the hash.
 					hash.update(`L ${childRel} -> ${readlinkSync(child)}\n`);
+					try {
+						const real = realpathSync(child);
+						hash.update(`R ${childRel} = ${real}\n`);
+						const stat = statSync(child);
+						if (stat.isFile()) {
+							hash.update(`S ${childRel}\0`);
+							hash.update(readFileSync(child));
+							hash.update("\n");
+						} else if (stat.isDirectory()) {
+							walk(child, `${childRel}/~link~`);
+						} else {
+							hash.update(`O ${childRel}\n`);
+						}
+					} catch {
+						hash.update(`B ${childRel}\n`);
+					}
 				} else if (entry.isDirectory()) {
 					hash.update(`D ${childRel}\n`);
 					walk(child, childRel);
@@ -429,13 +610,27 @@ function biomeTreeHash(root: string): string | null {
  * and pnpm. Returns null only when no lockfile yields a version - the
  * caller treats that as "no anchor" and fails closed, never skips.
  */
+/** A full exact semver (no ranges, no trailing `|| ...` alternatives). */
+const EXACT_VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+function firstExactVersion(text: string, re: RegExp): string | null {
+	for (const match of text.matchAll(re)) {
+		const captured = match[1];
+		if (captured && EXACT_VERSION_RE.test(captured)) return captured;
+	}
+	return null;
+}
+
 function biomeLockfileVersion(cwd: string): string | null {
 	try {
 		const text = readFileSync(join(cwd, "bun.lock"), "utf8");
-		const match =
-			text.match(/"@biomejs\/biome":\s*\[\s*"@biomejs\/biome@([^"]+)"/) ??
-			text.match(/"@biomejs\/biome@([^"]+)"/);
-		if (match?.[1]) return match[1];
+		// Only an exact recorded `pkg@version` counts: a range/workspace
+		// capture is not an anchor and must fail closed upstream, not be
+		// compared loosely against the installed version.
+		const version =
+			firstExactVersion(text, /"@biomejs\/biome":\s*\[\s*"@biomejs\/biome@([^"]+)"/g) ??
+			firstExactVersion(text, /"@biomejs\/biome@([^"]+)"/g);
+		if (version) return version;
 	} catch {
 		// No bun.lock (npm/pnpm repo or mocked cwd): try the other lockfiles.
 	}
@@ -447,21 +642,24 @@ function biomeLockfileVersion(cwd: string): string | null {
 		const version =
 			lock.packages?.["node_modules/@biomejs/biome"]?.version ??
 			lock.dependencies?.["@biomejs/biome"]?.version;
-		if (typeof version === "string") return version;
+		if (typeof version === "string" && EXACT_VERSION_RE.test(version)) return version;
 	} catch {
 		// No package-lock.json: fall through to yarn/pnpm.
 	}
 	try {
 		const text = readFileSync(join(cwd, "yarn.lock"), "utf8");
-		const match = text.match(/@biomejs\/biome@[^:\n]*:\s*\n\s*version\s+"?([^"\s]+)"?/);
-		if (match?.[1]) return match[1];
+		const version = firstExactVersion(
+			text,
+			/@biomejs\/biome@[^:\n]*:\s*\n\s*version\s+"?([^"\s]+)"?/g,
+		);
+		if (version) return version;
 	} catch {
 		// No yarn.lock: fall through to pnpm.
 	}
 	try {
 		const text = readFileSync(join(cwd, "pnpm-lock.yaml"), "utf8");
-		const match = text.match(/^[ \t]*'?@biomejs\/biome@([^':\s]+)'?:/m);
-		if (match?.[1]) return match[1];
+		const version = firstExactVersion(text, /^[ \t]*'?@biomejs\/biome@([^':\s]+)'?:/gm);
+		if (version) return version;
 	} catch {
 		// No pnpm-lock.yaml (or mocked cwd).
 	}
@@ -505,8 +703,25 @@ function pinnedBiome(
 	try {
 		lstatSync(bin);
 	} catch {
-		return before
-			? { error: "pinned biome disappeared during the fix round; fix commit refused" }
+		if (before) {
+			return { error: "pinned biome disappeared during the fix round; fix commit refused" };
+		}
+		// Fail closed in a real workspace: no pre-round fingerprint and no
+		// binary means there is no lockfile-installed Biome to execute. The
+		// plain path is kept only for a nonexistent (mocked-test) cwd, where
+		// a fake `run` stands in for the spawn and no real code would run.
+		let realWorkspace = false;
+		try {
+			realpathSync(cwd);
+			realWorkspace = true;
+		} catch {
+			realWorkspace = false;
+		}
+		return realWorkspace
+			? {
+					error:
+						"pinned biome is not installed in this workspace (no pre-round fingerprint); fix commit refused",
+				}
 			: { path: bin };
 	}
 	if (!before) {
@@ -560,7 +775,9 @@ function pinnedBiome(
 			};
 			const pin =
 				rootPkg.devDependencies?.["@biomejs/biome"] ?? rootPkg.dependencies?.["@biomejs/biome"];
-			if (typeof pin === "string" && /^\d+\.\d+\.\d+/.test(pin)) exactPin = pin;
+			// Exact pins only: a range/prefix (`^2.6.10`, `2.6.10 || ...`) is
+			// not an anchor and must not fail a legitimate round spuriously.
+			if (typeof pin === "string" && EXACT_VERSION_RE.test(pin)) exactPin = pin;
 		} catch {
 			// No readable root manifest (mocked cwd): only a lockfile anchor counts.
 		}
@@ -592,7 +809,12 @@ function pinnedBiome(
 						typeof (pkg.bin as Record<string, unknown>).biome === "string"
 					? ((pkg.bin as Record<string, unknown>).biome as string)
 					: null;
-		if (declaredBin !== null && real !== realpathSync(join(pkgReal, declaredBin))) {
+		if (declaredBin === null) {
+			return {
+				error: "pinned biome package declares no bin entry; fix commit refused",
+			};
+		}
+		if (real !== realpathSync(join(pkgReal, declaredBin))) {
 			return {
 				error:
 					"pinned biome does not resolve to the package's declared bin entry; fix commit refused",
@@ -674,6 +896,7 @@ export async function fixMuseFindings(input: {
 	// a shim swapped in during the round is detected at the gate below.
 	const biomeBefore = biomeFingerprint(input.cwd);
 	const biomeConfigBefore = biomeConfigSnapshot(input.cwd);
+	const biomeAnchorBefore = biomeAnchorSnapshot(input.cwd);
 	const prompt = `${input.promptPrefix ? `${input.promptPrefix}\n\n` : ""}${museFixPrompt(input.findings, input.headSha, input.round)}`;
 	const dir = mkdtempSync(join(tmpdir(), "ultrathink-muse-fix-"));
 	const promptFile = join(dir, "prompt.txt");
@@ -763,21 +986,51 @@ export async function fixMuseFindings(input: {
 		timeoutMs,
 	});
 	if (status.exitCode !== 0) return failed(`git status failed: ${status.stderr}`);
-	if (!status.stdout.trim()) return { ok: true, headSha: input.headSha, committed: false, fixer };
 	const author: MuseFixAuthor = input.author ?? MUSE_FIX_BOT_AUTHOR;
-	// Fail closed before staging/committing: a Biome config that appeared,
-	// vanished, or changed (in-repo or an ancestor outside `git status`)
-	// refuses the round, as does any changed config path - committing a
-	// weakened config would persist the bypass into later rounds and CI.
+	// Parse losslessly first: malformed porcelain (incl. a rename with no
+	// source field) must refuse, never let `git add -A` commit the path the
+	// parser dropped.
+	const parsed = parseStatus(status.stdout);
+	if (parsed.malformed) {
+		return failed("malformed git status output during the fix round; fix commit refused");
+	}
+	// Fail closed before staging/committing - on EVERY round shape, including
+	// empty and deletion-only rounds: a Biome config (or its `extends`
+	// target, incl. via symlinked dirs) that appeared, vanished, or changed,
+	// and any lockfile/manifest anchoring the pinned version, refuses the
+	// round. Validating only when lintable paths remain would let a tamper
+	// round poison the next round's trusted baseline fingerprint.
 	if (!sameBiomeConfigSnapshot(biomeConfigBefore, biomeConfigSnapshot(input.cwd))) {
 		return failed("biome configuration changed during the fix round; fix commit refused");
 	}
-	const rawChanged = changedPathsFromStatus(status.stdout);
-	const configChanged = rawChanged.filter(isBiomeConfigPath);
+	if (!sameBiomeConfigSnapshot(biomeAnchorBefore, biomeAnchorSnapshot(input.cwd))) {
+		return failed(
+			"biome lockfile or package.json changed during the fix round; fix commit refused",
+		);
+	}
+	// Config/anchor checks cover deletions and rename sources too: deleting
+	// a stricter nested config, or renaming a config/anchor away to an
+	// ordinary name, is a changed config/anchor, not an invisible deletion.
+	const configChanged = parsed.allPaths.filter(isBiomeConfigPath);
 	if (configChanged.length > 0) {
 		return failed(
 			`biome configuration file(s) changed (${configChanged.join(", ")}); fix commit refused`,
 		);
+	}
+	const anchorChanged = parsed.allPaths.filter(isBiomeAnchorPath);
+	if (anchorChanged.length > 0) {
+		return failed(
+			`lockfile or package.json changed (${anchorChanged.join(", ")}); fix commit refused`,
+		);
+	}
+	const rawChanged = parsed.paths;
+	if (parsed.allPaths.length === 0) {
+		// No tracked change: still validate the pinned binary against the
+		// pre-round fingerprint before reporting a clean no-op, so tampering
+		// node_modules in an empty round is refused instead of baselined.
+		const pinnedEmpty = pinnedBiome(input.cwd, biomeBefore);
+		if ("error" in pinnedEmpty) return failed(pinnedEmpty.error);
+		return { ok: true, headSha: input.headSha, committed: false, fixer };
 	}
 	// Any path Biome cannot safely verify (unsafe, escaping, symlink,
 	// non-regular, unstatable, trailing-slash) refuses the commit instead of
@@ -789,6 +1042,10 @@ export async function fixMuseFindings(input: {
 			`unsafe or unverifiable changed path(s) dropped from biome verification (${dropped.join(", ")}); fix commit refused`,
 		);
 	}
+	// Validate the pinned binary unconditionally (deletion-only rounds have
+	// no lintable paths but still commit via `git add -A`), before staging.
+	const pinnedPre = pinnedBiome(input.cwd, biomeBefore);
+	if ("error" in pinnedPre) return failed(pinnedPre.error);
 	const add = run(["git", "add", "-A"], { cwd: input.cwd, timeoutMs });
 	if (add.exitCode !== 0) return failed(`git add failed: ${add.stderr}`);
 	// Gate parity (fix-loop churn): a fix commit that turns "Check and test (Bun
@@ -804,9 +1061,7 @@ export async function fixMuseFindings(input: {
 		// it still resolves, unchanged, into the installed @biomejs/biome package.
 		// No `--no-errors-on-unmatched`: deletions are already excluded above, so
 		// an unmatched path is a real error and must fail the gate, not skip it.
-		const pinned = pinnedBiome(input.cwd, biomeBefore);
-		if ("error" in pinned) return failed(pinned.error);
-		const biome = pinned.path;
+		const biome = pinnedPre.path;
 		const autofix = run([biome, "check", "--write", "--", ...changed], {
 			cwd: input.cwd,
 			timeoutMs,
@@ -828,6 +1083,11 @@ export async function fixMuseFindings(input: {
 		if ("error" in pinnedVerify) return failed(pinnedVerify.error);
 		if (!sameBiomeConfigSnapshot(biomeConfigBefore, biomeConfigSnapshot(input.cwd))) {
 			return failed("biome configuration changed during the fix round; fix commit refused");
+		}
+		if (!sameBiomeConfigSnapshot(biomeAnchorBefore, biomeAnchorSnapshot(input.cwd))) {
+			return failed(
+				"biome lockfile or package.json changed during the fix round; fix commit refused",
+			);
 		}
 		const restage = run(["git", "add", "-A"], { cwd: input.cwd, timeoutMs });
 		if (restage.exitCode !== 0) return failed(`git add after autofix failed: ${restage.stderr}`);

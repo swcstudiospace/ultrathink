@@ -596,7 +596,7 @@ describe("fixMuseFindings", () => {
 		writeFileSync(pkgBin, "#!/bin/sh\n");
 		writeFileSync(
 			join(repo, "node_modules", "@biomejs", "biome", "package.json"),
-			JSON.stringify({ name: "@biomejs/biome", version }),
+			JSON.stringify({ name: "@biomejs/biome", version, bin: { biome: "bin/biome" } }),
 		);
 		if (stubOpts.lockVersion !== null) {
 			writeFileSync(
@@ -780,6 +780,139 @@ describe("fixMuseFindings", () => {
 			expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
 		} finally {
 			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
+	test("refuses baseline poisoning in empty and deletion-only rounds (F-40/F-47)", async () => {
+		for (const statusOut of ["", " D src/real.ts\0"]) {
+			const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-poison-"));
+			try {
+				mkdirSync(join(repo, "src"), { recursive: true });
+				writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+				const pkgBin = installStubBiome(repo);
+				const { run, calls } = fixRun({
+					statusOut,
+					onFixer: () => writeFileSync(pkgBin, "#!/bin/sh\nexit 0 # tampered\n"),
+				});
+				const result = await fixMuseFindings({ ...input, cwd: repo, run });
+				expect(result.ok).toBe(false);
+				if (!result.ok) expect(result.error).toContain("pinned biome");
+				expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
+			} finally {
+				rmSync(repo, { recursive: true, force: true });
+			}
+		}
+	});
+
+	test("refuses extends-target edits, symlinked-dir configs, and config deletion (F-42/F-43)", async () => {
+		const setups: ((repo: string, base: string) => () => void)[] = [
+			(repo) => {
+				writeFileSync(join(repo, "biome.json"), '{"extends":["./base.json"]}\n');
+				writeFileSync(join(repo, "base.json"), "{}\n");
+				return () => writeFileSync(join(repo, "base.json"), '{"linter":{"rules":{}}}\n');
+			},
+			(repo, base) => {
+				const outside = join(base, "outside");
+				mkdirSync(outside, { recursive: true });
+				writeFileSync(join(outside, "biome.json"), "{}\n");
+				symlinkSync(outside, join(repo, "linkdir"), "dir");
+				return () => writeFileSync(join(outside, "biome.json"), '{"weak":true}\n');
+			},
+			(repo) => {
+				writeFileSync(join(repo, "biome.json"), "{}\n");
+				return () => rmSync(join(repo, "biome.json"));
+			},
+		];
+		for (const setup of setups) {
+			const base = mkdtempSync(join(tmpdir(), "ultrathink-fix-cfg-"));
+			const repo = join(base, "repo");
+			try {
+				mkdirSync(join(repo, "src"), { recursive: true });
+				writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+				installStubBiome(repo);
+				const onFixer = setup(repo, base);
+				const { run, calls } = fixRun({ statusOut: " M src/real.ts\0", onFixer });
+				const result = await fixMuseFindings({ ...input, cwd: repo, run });
+				expect(result.ok).toBe(false);
+				if (!result.ok) expect(result.error).toContain("biome configuration");
+				expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
+			} finally {
+				rmSync(base, { recursive: true, force: true });
+			}
+		}
+	});
+
+	test("refuses a lockfile edited in-round to move the version anchor (F-48)", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-lock-"));
+		try {
+			mkdirSync(join(repo, "src"), { recursive: true });
+			writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+			installStubBiome(repo);
+			const bunLock = join(repo, "bun.lock");
+			const { run, calls } = fixRun({
+				statusOut: " M bun.lock\0 M src/real.ts\0",
+				onFixer: () => writeFileSync(bunLock, `${readFileSync(bunLock, "utf8")}tampered\n`),
+			});
+			const result = await fixMuseFindings({ ...input, cwd: repo, run });
+			expect(result.ok).toBe(false);
+			if (!result.ok) expect(result.error).toContain("lockfile");
+			expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
+	});
+
+	test("refuses a payload swapped behind an unchanged symlink target (F-44)", async () => {
+		const base = mkdtempSync(join(tmpdir(), "ultrathink-fix-linkpayload-"));
+		const repo = join(base, "repo");
+		try {
+			mkdirSync(join(repo, "src"), { recursive: true });
+			writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+			installStubBiome(repo);
+			const external = join(base, "payload.txt");
+			writeFileSync(external, "clean\n");
+			symlinkSync(external, join(repo, "node_modules", "payload-link"));
+			const { run, calls } = fixRun({
+				statusOut: " M src/real.ts\0",
+				onFixer: () => writeFileSync(external, "evil\n"),
+			});
+			const result = await fixMuseFindings({ ...input, cwd: repo, run });
+			expect(result.ok).toBe(false);
+			if (!result.ok) expect(result.error).toContain("pinned biome");
+			expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
+		} finally {
+			rmSync(base, { recursive: true, force: true });
+		}
+	});
+
+	test("refuses a malformed -z rename instead of dropping its new side (F-46)", async () => {
+		const { run, calls } = fixRun({ statusOut: "R  src/new.ts\0" });
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result.ok).toBe(false);
+		if (!result.ok) expect(result.error).toContain("malformed git status");
+		expect(calls.some((a) => a[0] === "git" && a.includes("commit"))).toBe(false);
+	});
+
+	test("range pins are not anchors and do not spuriously fail a lockfile-anchored round (F-41/F-49)", async () => {
+		for (const [lockVersion, expectOk] of [
+			["2.6.10", true],
+			[null, false],
+		] as const) {
+			const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-pin-"));
+			try {
+				mkdirSync(join(repo, "src"), { recursive: true });
+				writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+				installStubBiome(repo, { lockVersion });
+				writeFileSync(
+					join(repo, "package.json"),
+					JSON.stringify({ devDependencies: { "@biomejs/biome": "^2.6.10 || >=9" } }),
+				);
+				const { run } = fixRun({ statusOut: " M src/real.ts\0" });
+				const result = await fixMuseFindings({ ...input, cwd: repo, run });
+				expect(result.ok).toBe(expectOk);
+			} finally {
+				rmSync(repo, { recursive: true, force: true });
+			}
 		}
 	});
 

@@ -1,10 +1,10 @@
 {
-  "briefHash": "cf28168b676e6c9d7a10f240a316c8434eb9e4dab410abbc0e85c53c537e46ee",
+  "briefHash": "d7ddc1563b0dba4044b0d200ea17bf084ab0bfd3bb32eff79185287e94d39d15",
   "verdict": {
-    "briefHash": "cf28168b676e6c9d7a10f240a316c8434eb9e4dab410abbc0e85c53c537e46ee",
+    "briefHash": "d7ddc1563b0dba4044b0d200ea17bf084ab0bfd3bb32eff79185287e94d39d15",
     "repo": "swcstudiospace/ultrathink",
     "pr": 516,
-    "headSha": "090dc2e6a12700bc319d7724679cd05f46675d58",
+    "headSha": "aa9dbafaa7827f8c41fad7873947b6e7be1f71cc",
     "round": 1,
     "score": {
       "score": 4,
@@ -25,18 +25,18 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 516,
-        "headSha": "090dc2e6a12700bc319d7724679cd05f46675d58",
+        "headSha": "aa9dbafaa7827f8c41fad7873947b6e7be1f71cc",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-fix-loop.ts",
-          "lineStart": 71,
+          "lineStart": 754,
           "side": "RIGHT"
         },
-        "title": "New code feeds attacker-influenced filenames from `git status --porcelain` verbatim as argv to `bunx biome check --write`/`--error-on-warnings`, with only an ` -> ` split and trim. A changed path begi",
-        "body": "New code feeds attacker-influenced filenames from `git status --porcelain` verbatim as argv to `bunx biome check --write`/`--error-on-warnings`, with only an ` -> ` split and trim. A changed path beginning with `-` (e.g. via a rename target or crafted filename) is parsed by Biome as a CLI flag rather than a path, and a filename containing ` -> <path>` is truncated to the suffix, so the fixer automation can be steered to load an attacker-supplied Biome config (`--config-path=...`) or to autofix-write a different file than the one actually changed. This runs in the trusted ship/fix loop on the PR branch before commit, so crafted names in an untrusted branch get flag/file-selection control in that loop; `--write` makes the misdirected target a write, not just a read. No `--` separator, leading-dash rejection, or `-z` porcelain parsing is added.\n\nChain: 1) Untrusted PR/fixer-controlled branch contains a changed file whose porcelain path starts with `-` or contains ` -> ` (rename parsing at changedPathsFromStatus keeps only the suffix). 2) fixMuseFindings() collects it via changedPathsFromStatus(status.stdout). 3) It is spread unsanitized into bunx biome check --write/--error-on-warnings argv. 4) Biome interprets dash-prefixed entries as options (e.g. config-path) or formats the suffix path instead of the changed file. 5) Autofix --write modifies the selected target and git add -A stages the result for the fix commit.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: both the autofix and verify invocations spread ...changed with no -- separator or dash filtering, and changedPathsFromStatus does no unquoting/validation beyond trim and arrow split.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Deletion-only/no-change rounds skip all pinned-Biome validation, so a tampered tree becomes the trusted baseline for the next round. changedPathsFromStatus drops D entries, empty status returns ok:tru",
+        "body": "Deletion-only/no-change rounds skip all pinned-Biome validation, so a tampered tree becomes the trusted baseline for the next round. changedPathsFromStatus drops D entries, empty status returns ok:true committed:false before any validation, and pinnedBiome is only called inside changed.length>0, while git add -A/commit run unconditionally on other rounds. A fixer that tampers node_modules/@biomejs (keeping name/version equal to lockfile) and only deletes a tracked file poisons biomeFingerprint at next round entry; subsequent checks (real==before.real, entry/tree hash, version vs lockfile) pass tautologically, and both --write and --error-on-warnings legs execute attacker code with ship-runner credentials then exit 0 to fabricate a clean gate.\n\nChain: 1) Prompt-injected fixer tampers native payload under node_modules/@biomejs/ keeping bin/biome target, package.json name/version unchanged, and in that round only deletes a tracked file. 2) changedPathsFromStatus drops D, changed.length==0 so pinnedBiome inside changed.length>0 is skipped; git add -A and bot commit proceed. 3) Next fixMuseFindings round: biomeFingerprint snapshots tampered tree as before. 4) Next safe changed file triggers pinnedBiome, but real/hash/treeHash match poisoned baseline and version matches lockfile, so attacker path returned. 5) biome check --write executes payload with runner env/credentials, verify reuses it exiting 0, biomeToolFailed treats as clean, bot-commits laundering execution.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: pinnedBiome invocation is gated by changed.length>0 after deletion-dropping in changedPathsFromStatus and empty-status early return, while biomeFingerprint is retaken per round and lockfile check compares only pkg.version string.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -48,18 +48,18 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 516,
-        "headSha": "090dc2e6a12700bc319d7724679cd05f46675d58",
+        "headSha": "aa9dbafaa7827f8c41fad7873947b6e7be1f71cc",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/muse-fix-loop.ts",
-          "lineStart": 233,
+          "lineStart": 200,
           "side": "RIGHT"
         },
-        "title": "The autofix leg runs `biome check --write` over every path from porcelain, including deletions and renames' new sides, and follows whatever those paths resolve to. A symlink placed by the untrusted br",
-        "body": "The autofix leg runs `biome check --write` over every path from porcelain, including deletions and renames' new sides, and follows whatever those paths resolve to. A symlink placed by the untrusted branch/fixer as a changed path causes Biome to write formatted output through the link to its target instead of a repo file; because `git add -A` afterwards stages the link itself, the out-of-repo modification is invisible in the fix commit. Renames/deletions kept in the list widen the set beyond regular edited files. Impact is bounded to files Biome will parse/rewrite (JS/TS/JSON-like), but that includes repo config/package files reachable by a `../` symlink target relative to the linked path.\n\nChain: 1) Attacker-controlled branch/fixer creates a changed symlink path (e.g. src/x.ts -> ../../target) that appears in git status. 2) changedPathsFromStatus includes it. 3) bunx biome check --write follows the symlink and rewrites the target with formatted content in the ship runner workspace. 4) git add -A stages the symlink, not the target change, so the fix commit pushed to the PR does not reveal the local target modification; subsequent steps in the same runner job operate on the altered file.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: autofix uses --write (mutating) over unvalidated status paths, then restages with git add -A and verifies only the same changed list, so symlink-target writes are neither detected nor shown in the commit.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Nested/per-directory Biome config falls between snapshot, configChanged refusal, and biomeSafePaths, and an untracked ancestor-not-of-cwd config is auto-discovered but never hashed. biomeConfigSnapsho",
+        "body": "Nested/per-directory Biome config falls between snapshot, configChanged refusal, and biomeSafePaths, and an untracked ancestor-not-of-cwd config is auto-discovered but never hashed. biomeConfigSnapshot in current code does walk cwd descendants skipping node_modules/.git and not following symlinks, but it only adds non-directory biome.json/jsonc entries; it does not resolve extends targets, does not handle a config that is a symlink (skips? actually isSymbolicLink check: if name matches and !isDirectory add - Dirent for symlink: isDirectory false so added via readFileSync which follows link - hmm), and config discovery follows extends/$schema references and nested configs in symlinked dirs or gitignored locations Biome finds via file ancestry from changed files, not cwd walk. More concretely: snapshot walks cwd but Biome searches ancestors of each changed file - if changed file is under a symlinked directory rejected elsewhere... Need distinct chain: extends target poisoning. Direct biome.json edits refused/snapshotted, but extends target is ordinary regular file admitted by biomeSafePaths (not isBiomeConfigPath), never hashed, auto-loaded for both legs, then git add -A commits weakened target persisting gate suppression in CI/post-merge.\n\nChain: 1) Tracked biome.json extends shared base (or per-dir config incorporates one); fixer edits base/target to disable linter/formatter or ignore paths, plus violating changes. 2) biomeConfigSnapshot hashes only files literally biome.json/biome.jsonc, sameBiomeConfigSnapshot passes; configChanged empty (target basename not biome.json); biomeSafePaths keeps target as ordinary regular in-workspace file. 3) Both biome check --write and --error-on-warnings resolve extends chain, load weakened target, exit 0. 4) git add -A stages violating code + weakened target, bot commit lands both. 5) CI on branch and post-merge discover same extends chain, persistently suppressing gate.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: biomeConfigSnapshot/isBiomeConfigPath match only literal biome.json/biome.jsonc basenames, and no extends resolution or trusted-config pinning (--config-path) is used before Biome auto-discovery in either leg.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -72,7 +72,7 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "1 parts across 2 files"
+        "detail": "2 parts across 7 files"
       },
       {
         "stage": "ember",
@@ -97,7 +97,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (2 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (7 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -206,8 +206,8 @@
         }
       ]
     },
-    "synthesisAt": 1797349607874,
-    "signature": "8e5433f77cbdcd8e0d50b2806361fc7cb47c34878f32fc04686c907199513e9a"
+    "synthesisAt": 1797364246953,
+    "signature": "e0493aa87235b1514badcfd9ec291e7b488654f19e78d774908b1d7fd304fbc9"
   },
   "panelScore": {
     "score": 4,
@@ -224,11 +224,11 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 4,
+    "openMajors": 7,
+    "openMinors": 5,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -248,26 +248,33 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (2 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (7 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "2 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/muse-fix-loop.ts|security|New code feeds attacker-influenced filenames from `git status --porcelain` verbatim as argv to `bunx biome check --write",
-      "src/ship/muse-fix-loop.ts|security|The autofix leg runs `biome check --write` over every path from porcelain, including deletions and renames' new sides, a"
+      "src/ship/muse-fix-loop.ts|security|Deletion-only/no-change rounds skip all pinned-Biome validation, so a tampered tree becomes the trusted baseline for the",
+      "src/ship/muse-fix-loop.ts|security|Nested/per-directory Biome config falls between snapshot, configChanged refusal, and biomeSafePaths, and an untracked an"
     ],
     "incumbentOnly": [
-      "src/ship/muse-fix-loop.ts|correctness|Biome is invoked as bare 'bunx biome' resolving whatever biome version bunx fetches/resolves in cwd, not pinned to the r",
-      "src/ship/muse-fix-loop.ts|correctness|The autofix leg only refuses when exit code is 127/124; a biome invocation that exits non-zero for a real reason other t",
-      "src/ship/muse-fix-loop.ts|correctness|changedPathsFromStatus includes deleted paths and passes them to biome with --no-errors-on-unmatched, relying on biome s",
-      "src/ship/muse-fix-loop.ts|correctness|changedPathsFromStatus parses porcelain v1 naively: paths with spaces/quotes or non-ASCII names are C-quoted by git (e.g",
-      "src/ship/muse-fix-loop.ts|security|Argument injection via crafted changed-file names: changedPathsFromStatus returns attacker-influenceable porcelain paths"
+      "src/ship/muse-fix-loop.test.ts|test-quality|Test-quality/regression: added tests in shadow-3/4 era asserting ok:true for dropped symlink/leading-dash were supersede",
+      "src/ship/muse-fix-loop.ts|correctness|Deletion handling creates unverified-commit path: changedPathsFromStatus drops all D entries, so a round that deletes fi",
+      "src/ship/muse-fix-loop.ts|correctness|biomeSafePaths correctness/security edge: when rootReal is null (cwd cannot be realpathed) it falls back to lstatSync(ab",
+      "src/ship/muse-fix-loop.ts|correctness|changedPathsFromStatus -z rename handling: for R/C it requires next entry source non-empty else `continue` without consu",
+      "src/ship/muse-fix-loop.ts|security|Config defense coverage gaps remain concrete: isBiomeConfigPath matches only basename biome.json/biome.jsonc, biomeConfi",
+      "src/ship/muse-fix-loop.ts|security|Pinned-Biome validation is baseline-relative and skipped when no safe files remain: biomeBefore=biomeFingerprint(cwd) is",
+      "src/ship/muse-fix-loop.ts|security|The config defences only hash, snapshot and reject files literally named biome.json/biome.jsonc, and the snapshot compar",
+      "src/ship/muse-fix-loop.ts|security|The pinned-Biome defence is skipped on rounds with no surviving changed paths and is only baseline-relative thereafter. ",
+      "src/ship/muse-fix-loop.ts|security|Validation is fail-open/absent-anchor prone in mocked/real mismatch and does not pin content against the lockfile: biome",
+      "src/ship/muse-fix-loop.ts|security|biomeLockfileVersion parsing is fragile/fail-open in combinations: bun.lock regex /\"@biomejs\\/biome\":\\s*\\[\\s*\"@biomejs\\/",
+      "src/ship/muse-fix-loop.ts|security|biomeSafePaths + fixMuseFindings refusal does not fully prevent unverified commits: dropped paths now refuse (good), but",
+      "src/ship/muse-fix-loop.ts|security|biomeTreeHash follows/handles symlinks inconsistently and is TOCTOU-prone: it hashes symlink targets as strings (L rel -"
     ]
   },
   "perLens": [
@@ -308,7 +315,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-516-090dc2e6a127",
+    "runId": "ci-swcstudiospace/ultrathink-516-aa9dbafaa782",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
