@@ -1256,9 +1256,9 @@ describe("offline assembly proof: all three legs", () => {
 		expect(Object.prototype.hasOwnProperty.call(bm, "__proto__")).toBe(true);
 		expect(bm["__proto__"]).toEqual({ polluted: 1 });
 		expect(Object.prototype.hasOwnProperty.call(bm, "toString")).toBe(true);
-		expect(bm.toString).toBe("own-toString");
+		expect(bm["toString"]).toBe("own-toString");
 		expect(Object.prototype.hasOwnProperty.call(bm, "constructor")).toBe(true);
-		expect(bm.constructor).toBe("own-ctor");
+		expect(bm["constructor"]).toBe("own-ctor");
 		expect(merged.bootManifest.leg).toBe("qwen");
 	});
 	test("F-24 (r2): KB chunk path/score are cached once; hostile re-reads cannot bypass validation", async () => {
