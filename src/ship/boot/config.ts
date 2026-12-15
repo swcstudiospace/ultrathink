@@ -497,11 +497,7 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 		if (tool === "substrate") {
 			if (snapshotPath !== null && typeof snapshotPath !== "string")
 				throw new BootConfigError("tools.substrate.snapshotPath", "must be a string path or null");
-			if (
-				substrateLive &&
-				typeof snapshotPath === "string" &&
-				snapshotPath.includes("\u0000")
-			)
+			if (substrateLive && typeof snapshotPath === "string" && snapshotPath.includes("\u0000"))
 				throw new BootConfigError(
 					"tools.substrate.snapshotPath",
 					"must not contain NUL bytes (fail-closed)",
@@ -531,11 +527,7 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 		};
 		if (tool === "substrate") {
 			let resolvedSnapshotPath = snapshotPath as string | null;
-			if (
-				substrateLive &&
-				typeof snapshotPath === "string" &&
-				snapshotPath.trim() !== ""
-			) {
+			if (substrateLive && typeof snapshotPath === "string" && snapshotPath.trim() !== "") {
 				resolvedSnapshotPath = resolveSnapshotPath(snapshotPath, options?.snapshotBaseDir);
 			}
 			entry.snapshotPath = resolvedSnapshotPath;

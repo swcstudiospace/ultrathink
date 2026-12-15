@@ -1420,9 +1420,9 @@ describe("offline assembly proof: all three legs", () => {
 				/snapshotPath/,
 			);
 			symlinkSync(outside, join(dir, "linkdir"));
-			expect(() =>
-				readResolvedSnapshotFile(join(dir, "linkdir", "missing.json"), dir),
-			).toThrow(/snapshotPath/);
+			expect(() => readResolvedSnapshotFile(join(dir, "linkdir", "missing.json"), dir)).toThrow(
+				/snapshotPath/,
+			);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			rmSync(outside, { recursive: true, force: true });
