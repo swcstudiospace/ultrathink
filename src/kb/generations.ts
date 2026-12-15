@@ -1243,6 +1243,29 @@ function gitStatusPorcelain(repoRoot: string): string {
 		writeFileSync(join(statusGitDir, "HEAD"), readFileSync(join(gitDir, "HEAD"), "utf8"));
 		if (existsSync(join(gitDir, "index")))
 			writeFileSync(join(statusGitDir, "index"), readFileSync(join(gitDir, "index")));
+		// Split-index: the copied index's link extension references
+		// sharedindex.* files; copy them (content-addressed names) into
+		// both fake dirs or sanitized status fails on a clean checkout.
+		for (const srcDir of [gitDir, commonDir]) {
+			let names: string[] = [];
+			try {
+				names = readdirSync(srcDir);
+			} catch {
+				continue;
+			}
+			for (const name of names) {
+				if (!name.startsWith("sharedindex.")) continue;
+				for (const destDir of [statusGitDir, fakeCommon]) {
+					const dest = join(destDir, name);
+					if (existsSync(dest)) continue;
+					try {
+						writeFileSync(dest, readFileSync(join(srcDir, name)));
+					} catch {
+						// Unreadable sharedindex: status fails closed below.
+					}
+				}
+			}
+		}
 		writeFileSync(join(fakeCommon, "config"), sanitizedGitConfig(commonDir));
 		// Honour .git/info/exclude: without it, files ignored only there look
 		// untracked/dirty against the sanitized config and falsely refuse.
@@ -1723,13 +1746,12 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 	for (const [p, entry] of tree) {
 		if (entry.mode !== "120000") continue;
 		const resolved = resolveCanonical(p, new Set());
-		// F-23: skip dangling resolutions (lexical target absent from the
-		// tree and not a prefix dir of any entry): walkRepoSource never
-		// produces them, so recording them only inflates effective sets
-		// with phantom D entries on every apply touching that name.
-		const targetPresent =
-			tree.has(resolved) || [...tree.keys()].some((k) => k.startsWith(`${resolved}/`));
-		if (resolved !== p && targetPresent) out.set(p, resolved);
+		// Keep dangling resolutions too: if the target was deleted/renamed
+		// away in this range, the link blob is unchanged (absent from the
+		// changed set) yet now dangling at HEAD. Callers expand a changed
+		// target to a D entry for the link, matching a full build (which
+		// never walks a dangling link), instead of carrying stale rows.
+		if (resolved !== p) out.set(p, resolved);
 	}
 	return out;
 }
@@ -2493,113 +2515,140 @@ export async function applyGeneration(
 
 		// Effective size expands gitlink entries to indexed files under
 		// their prefix, so a submodule bump cannot bypass the threshold.
-		const indexedEarly =
-			db === undefined
-				? []
-				: db
-						.query<{ path: string }, []>("SELECT path FROM kb_files")
-						.all()
-						.map((row) => row.path);
-		const gitlinkEarly = new Set<string>();
-		for (const sha of [opts.headSha, opts.baseSha]) {
-			try {
-				for (const record of gitOut(root, ["ls-tree", "-r", "-z", sha]).split("\0")) {
-					if (record === "") continue;
-					const tab = record.indexOf("\t");
-					if (tab >= 0 && record.slice(0, tab).split(" ")[0] === "160000")
-						gitlinkEarly.add(record.slice(tab + 1));
-				}
-			} catch {
-				// Incremental path re-derives gitlinks and fails closed there.
-			}
-		}
-		// Count the fully expanded set (mirroring the incremental expansion
-		// below): HEAD-walked files under a changed gitlink (new/bumped
-		// submodule) and every symlink resolving to a changed target count,
-		// not only previously-indexed paths under the prefix.
-		const effectiveEarlyPaths = new Set<string>(
-			changedSet.map((e) => e.path).filter((p) => !gitlinkEarly.has(p)),
-		);
-		// F-21/F-22: any failure expanding the early changed set (git
-		// GenerationError or transient fs error) propagates instead of
-		// degrading the oversize gate and undercounting symlink dependents.
-		const earlyPin = makeHeadPin(root, opts.headSha);
-		const earlyWalked = walkRepoSource(root, Number.POSITIVE_INFINITY)
-			.filter((f) => earlyPin.paths.has(f.path))
-			.map((f) => f.path);
-		for (const entry of changedSet) {
-			if (gitlinkEarly.has(entry.path)) {
-				if (entry.status !== "D")
-					for (const w of earlyWalked.filter((p) => p.startsWith(`${entry.path}/`)))
-						effectiveEarlyPaths.add(w);
-				for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.path}/`)))
-					effectiveEarlyPaths.add(p);
-			}
-			if (entry.status === "R" && entry.oldPath !== undefined && gitlinkEarly.has(entry.oldPath))
-				for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.oldPath as string}/`)))
-					effectiveEarlyPaths.add(p);
-		}
-		const earlyTargets = new Set<string>(effectiveEarlyPaths);
-		for (const e of changedSet) if (e.oldPath !== undefined) earlyTargets.add(e.oldPath);
-		for (const [link, resolved] of symlinkTargetMap(root, opts.headSha))
-			if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
-				effectiveEarlyPaths.add(link);
-		const effectiveChangedCount = effectiveEarlyPaths.size;
-		// Oversize is measured in touched *indexed* paths: binary/lockfile
-		// changes the walker excludes touch none, and a rename touches both
-		// its old and new indexed paths.
-		// F-118: a corrupt-but-openable scratch is unreadable, but automatic
-		// full-build recovery is gated on explicit forceFullBuild below.
-		let scratchUnreadable = scratchFailed;
-		const indexedPaths = new Set<string>();
-		if (db !== undefined && !scratchFailed) {
-			try {
-				for (const row of db.query<{ path: string }, []>("SELECT path FROM kb_files").all())
-					indexedPaths.add(row.path);
-			} catch {
-				scratchUnreadable = true;
-				indexedPaths.clear();
-			}
-		}
-		let walkedNow = new Set<string>();
+		// F-17: this expansion (and the escalated/incremental closes below)
+		// must clean up scratch on any throw, not only leak via outer finally.
+		let escalate: string | null = null;
 		try {
-			walkedNow = new Set(walkRepoSource(root).map((file) => file.path));
-		} catch {
-			// Fall back to the indexed set alone; the full build re-walks anyway.
-		}
-		const touchedIndexed = new Set<string>();
-		for (const entry of changedSet) {
-			for (const path of [entry.oldPath, entry.path]) {
-				if (path === undefined) continue;
-				if (indexedPaths.has(path) || (path === entry.path && walkedNow.has(path)))
-					touchedIndexed.add(path);
+			const indexedEarly =
+				db === undefined
+					? []
+					: db
+							.query<{ path: string }, []>("SELECT path FROM kb_files")
+							.all()
+							.map((row) => row.path);
+			const gitlinkEarly = new Set<string>();
+			for (const sha of [opts.headSha, opts.baseSha]) {
+				try {
+					for (const record of gitOut(root, ["ls-tree", "-r", "-z", sha]).split("\0")) {
+						if (record === "") continue;
+						const tab = record.indexOf("\t");
+						if (tab >= 0 && record.slice(0, tab).split(" ")[0] === "160000")
+							gitlinkEarly.add(record.slice(tab + 1));
+					}
+				} catch {
+					// Incremental path re-derives gitlinks and fails closed there.
+				}
 			}
-		}
-		// F-118: scratchUnreadable alone never launders a corrupt parent into
-		// a fresh generation; recovery requires explicit forceFullBuild.
-		if (scratchUnreadable && opts.forceFullBuild !== true) {
+			// Count the fully expanded set (mirroring the incremental expansion
+			// below): HEAD-walked files under a changed gitlink (new/bumped
+			// submodule) and every symlink resolving to a changed target count,
+			// not only previously-indexed paths under the prefix.
+			const effectiveEarlyPaths = new Set<string>(
+				changedSet.map((e) => e.path).filter((p) => !gitlinkEarly.has(p)),
+			);
+			// F-21/F-22: any failure expanding the early changed set (git
+			// GenerationError or transient fs error) propagates instead of
+			// degrading the oversize gate and undercounting symlink dependents.
+			const earlyPin = makeHeadPin(root, opts.headSha);
+			const earlyWalked = walkRepoSource(root, Number.POSITIVE_INFINITY)
+				.filter((f) => earlyPin.paths.has(f.path))
+				.map((f) => f.path);
+			for (const entry of changedSet) {
+				if (gitlinkEarly.has(entry.path)) {
+					if (entry.status !== "D")
+						for (const w of earlyWalked.filter((p) => p.startsWith(`${entry.path}/`)))
+							effectiveEarlyPaths.add(w);
+					for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.path}/`)))
+						effectiveEarlyPaths.add(p);
+				}
+				if (entry.status === "R" && entry.oldPath !== undefined && gitlinkEarly.has(entry.oldPath))
+					for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.oldPath as string}/`)))
+						effectiveEarlyPaths.add(p);
+			}
+			// F-19: reconcile gitlink population vs inventory/walk even when the
+			// gitlink itself is not in the changed set (init/deinit toggle at
+			// the same recorded commit), so the oversize count sees it too.
+			for (const gp of gitlinkEarly) {
+				for (const w of earlyWalked.filter(
+					(p) => p.startsWith(`${gp}/`) && !indexedEarly.includes(p),
+				))
+					effectiveEarlyPaths.add(w);
+				for (const p of indexedEarly.filter(
+					(x) => x.startsWith(`${gp}/`) && !earlyWalked.includes(x),
+				))
+					effectiveEarlyPaths.add(p);
+			}
+			const earlyTargets = new Set<string>(effectiveEarlyPaths);
+			for (const e of changedSet) if (e.oldPath !== undefined) earlyTargets.add(e.oldPath);
+			for (const [link, resolved] of symlinkTargetMap(root, opts.headSha))
+				if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
+					effectiveEarlyPaths.add(link);
+			const effectiveChangedCount = effectiveEarlyPaths.size;
+			// Oversize is measured in touched *indexed* paths: binary/lockfile
+			// changes the walker excludes touch none, and a rename touches both
+			// its old and new indexed paths.
+			// F-118: a corrupt-but-openable scratch is unreadable, but automatic
+			// full-build recovery is gated on explicit forceFullBuild below.
+			let scratchUnreadable = scratchFailed;
+			const indexedPaths = new Set<string>();
+			if (db !== undefined && !scratchFailed) {
+				try {
+					for (const row of db.query<{ path: string }, []>("SELECT path FROM kb_files").all())
+						indexedPaths.add(row.path);
+				} catch {
+					scratchUnreadable = true;
+					indexedPaths.clear();
+				}
+			}
+			let walkedNow = new Set<string>();
+			try {
+				walkedNow = new Set(walkRepoSource(root).map((file) => file.path));
+			} catch {
+				// Fall back to the indexed set alone; the full build re-walks anyway.
+			}
+			const touchedIndexed = new Set<string>();
+			for (const entry of changedSet) {
+				for (const path of [entry.oldPath, entry.path]) {
+					if (path === undefined) continue;
+					if (indexedPaths.has(path) || (path === entry.path && walkedNow.has(path)))
+						touchedIndexed.add(path);
+				}
+			}
+			// F-118: scratchUnreadable alone never launders a corrupt parent into
+			// a fresh generation; recovery requires explicit forceFullBuild.
+			if (scratchUnreadable && opts.forceFullBuild !== true) {
+				try {
+					db?.close();
+				} catch {
+					// Scratch discarded below.
+				}
+				for (const suffix of ["", "-wal", "-shm", "-journal"])
+					rmSync(`${scratchPath}${suffix}`, { force: true });
+				throw new GenerationError(
+					`kb generation apply refused (unreadable current bundle): ${currentIntegrityDetail}; re-bootstrap or reconcile with an explicit forced full build`,
+				);
+			}
+			escalate =
+				opts.forceFullBuild === true
+					? (opts.escalationReason ?? "forced full build")
+					: filesBefore === 0
+						? changedSet.length === 0
+							? null
+							: "current generation has no indexed files"
+						: effectiveChangedCount > oversizeFraction * filesBefore ||
+								touchedIndexed.size > oversizeFraction * filesBefore
+							? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
+							: null;
+		} catch (error) {
 			try {
 				db?.close();
 			} catch {
-				// Scratch discarded below.
+				// Discarded below either way.
 			}
 			for (const suffix of ["", "-wal", "-shm", "-journal"])
 				rmSync(`${scratchPath}${suffix}`, { force: true });
-			throw new GenerationError(
-				`kb generation apply refused (unreadable current bundle): ${currentIntegrityDetail}; re-bootstrap or reconcile with an explicit forced full build`,
-			);
+			throw error;
 		}
-		const escalate =
-			opts.forceFullBuild === true
-				? (opts.escalationReason ?? "forced full build")
-				: filesBefore === 0
-					? changedSet.length === 0
-						? null
-						: "current generation has no indexed files"
-					: effectiveChangedCount > oversizeFraction * filesBefore ||
-							touchedIndexed.size > oversizeFraction * filesBefore
-						? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
-						: null;
 		if (escalate !== null) {
 			// F-105: escalation must not silently chain a new generation from a
 			// tampered parent. Only a forced full build (reconciliation) or an
@@ -2825,6 +2874,21 @@ export async function applyGeneration(
 						(x) => x.startsWith(`${entry.oldPath as string}/`) && !walkedPaths.has(x),
 					))
 						addEffective({ path: p, status: "D" });
+			}
+			// F-19: reconcile every gitlink's population against the previous
+			// inventory and HEAD walk, not only gitlinks in the changed set.
+			// Toggling submodule init between generations at the same recorded
+			// commit otherwise diverges from a full build: newly initialized
+			// walked files stay unindexed, newly deinitialized indexed files
+			// keep stale rows. A reused regular-file path is safe: its path
+			// is walked, so it is never D-ed here.
+			for (const gp of gitlinkPaths) {
+				for (const w of walkedList.filter(
+					(x) => x.startsWith(`${gp}/`) && !indexedPaths.includes(x),
+				))
+					addEffective({ path: w, status: "M" });
+				for (const p of indexedPaths.filter((x) => x.startsWith(`${gp}/`) && !walkedPaths.has(x)))
+					addEffective({ path: p, status: "D" });
 			}
 			// Expand final-component symlinks: walkRepoSource indexes a link
 			// under its own path, so when only its target changed the link's

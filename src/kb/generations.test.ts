@@ -1280,6 +1280,47 @@ PRAGMA user_version = 1;
 		);
 	});
 
+	test("F-16: deleting a symlink target drops the link rows (dangling at HEAD)", async () => {
+		const { root } = makeRepo({ "src/real.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		symlinkSync(join(root, "src", "real.ts"), join(root, "src", "link.ts"));
+		const base = commitAll(root, "add link");
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		expect(fileRows(bundlePath(dir), "src/link.ts").kbFile).not.toBeNull();
+		writeFiles(root, { "src/real.ts": null });
+		const head = commitAll(root, "delete target only");
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(false);
+		const link = fileRows(bundlePath(dir), "src/link.ts");
+		expect(link.chunks).toHaveLength(0);
+		expect(link.kbFile).toBeNull();
+		expect(fileRows(bundlePath(dir), "src/util.ts").kbFile).not.toBeNull();
+	});
+
+	test("F-19: initializing a submodule between generations indexes it on unrelated apply", async () => {
+		const { root, head: base } = makeSubmoduleRepo();
+		git(root, "submodule", "deinit", "-f", "-q", "vendor/sub");
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		expect(fileRows(bundlePath(dir), "vendor/sub/src/sub.ts").kbFile).toBeNull();
+		git(root, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q", "vendor/sub");
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "unrelated app change");
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(false);
+		const sub = fileRows(bundlePath(dir), "vendor/sub/src/sub.ts");
+		expect(sub.kbFile).not.toBeNull();
+		expect(sub.kbFile?.head_sha).toBe(head);
+	});
+
 	test("F-16: many symlinks to one changed target count toward escalation", async () => {
 		const { root } = makeRepo({ "src/real.ts": APP_V1, "src/util.ts": UTIL_V1 });
 		symlinkSync(join(root, "src", "real.ts"), join(root, "src", "link1.ts"));
