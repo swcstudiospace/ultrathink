@@ -1627,6 +1627,42 @@ PRAGMA user_version = 1;
 		expect(out).toContain("1110123");
 	});
 
+	test("F-16: errorLine keeps AUTH_MODE/AUTH_METHOD words but scrubs AUTH-only and TOKEN secrets", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (text: string) => {
+				out += text;
+			},
+			stderr: (text: string) => {
+				out += text;
+			},
+			cwd: root,
+			env: {
+				AUTH_MODE: "required",
+				AUTH_METHOD: "basic",
+				OAUTH: "oauthsecretvalue123",
+				AUTH_TOKEN: "tokval123",
+			},
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1" },
+				embedBatch: async () => {
+					throw new Error(
+						"auth required via basic scheme; leaked oauthsecretvalue123 and tokval123; required basic",
+					);
+				},
+			} as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).toContain("required");
+		expect(out).toContain("basic");
+		expect(out).not.toContain("oauthsecretvalue123");
+		expect(out).not.toContain("tokval123");
+	});
+
 	test("F-20: gen error line fully scrubs a Bearer token containing ':' and '$'", async () => {
 		const { root } = makeRepo({ "src/app.ts": APP_V1 });
 		const dir = kbDir();

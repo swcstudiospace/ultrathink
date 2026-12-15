@@ -484,6 +484,64 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		"none",
 		"null",
 	]);
+	// F-16: mode-like values carried by AUTH-only vars (AUTH_MODE=required,
+	// AUTH_METHOD=basic) are diagnostic words, not secrets: exact-scrubbing
+	// them would replace every occurrence in the error line.
+	const AUTH_MODE_VALUES = new Set([
+		"required",
+		"optional",
+		"mandatory",
+		"basic",
+		"digest",
+		"bearer",
+		"ntlm",
+		"negotiate",
+		"anonymous",
+		"implicit",
+		"explicit",
+		"session",
+		"cookie",
+		"password",
+		"form",
+		"header",
+		"query",
+		"custom",
+		"default",
+		"auto",
+		"automatic",
+		"manual",
+		"oauth",
+		"oauth2",
+		"openid",
+		"saml",
+		"kerberos",
+		"jwt",
+		"api-key",
+		"api_key",
+		"apikey",
+		"token",
+		"login",
+		"prompt",
+		"strict",
+		"permissive",
+		"system",
+		"internal",
+		"external",
+		"public",
+		"private",
+		"local",
+		"remote",
+	]);
+	// AUTH-only names whose trailing segment announces a mode, not a value.
+	const AUTH_MODE_KEY_SEGMENTS = new Set([
+		"MODE",
+		"METHOD",
+		"TYPE",
+		"SCHEME",
+		"STRATEGY",
+		"PROVIDER",
+		"DRIVER",
+	]);
 	for (const [k, v] of Object.entries(envAll)) {
 		if (!v) continue;
 		const upperKey = k.toUpperCase();
@@ -501,6 +559,28 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			k.toUpperCase().endsWith("_KEY") ||
 			k.toUpperCase().endsWith("APIKEY");
 		if (INNOCUOUS_VALUES.has(v.trim().toLowerCase())) continue;
+		// F-16: AUTH-only matches (AUTH segment/substring, but no strong
+		// TOKEN/SECRET/PASSWORD/CREDENTIAL/KEY segment and no BEARER/
+		// AUTHORIZATION segment) carry modes as often as secrets, so only
+		// exact-scrub them when the value looks secret-shaped: at least 8
+		// chars, not a known mode word, not under a mode-named key, and
+		// not a URL/SHA (mirroring harvestable() below).
+		const authOnly =
+			!strong &&
+			!segments.includes("BEARER") &&
+			!segments.includes("AUTHORIZATION") &&
+			(segments.includes("AUTH") || hasAuthSubstring);
+		if (authOnly) {
+			const trimmed = v.trim();
+			if (
+				trimmed.length < 8 ||
+				AUTH_MODE_VALUES.has(trimmed.toLowerCase()) ||
+				segments.some((s) => AUTH_MODE_KEY_SEGMENTS.has(s)) ||
+				trimmed.includes("://") ||
+				/^[0-9a-f]{40}$/i.test(trimmed)
+			)
+				continue;
+		}
 		// Exact-scrub every non-innocuous credential value, however short
 		// (F-21): a 4-7 char embed/KB token echoed bare must not leak;
 		// innocuous flag values were filtered above so diagnostics stay intact.
@@ -516,6 +596,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	const harvestable = (v: string): boolean =>
 		v.length >= 8 &&
 		!INNOCUOUS_VALUES.has(v.trim().toLowerCase()) &&
+		!AUTH_MODE_VALUES.has(v.trim().toLowerCase()) &&
 		!v.includes("://") &&
 		!/^[0-9a-f]{40}$/i.test(v.trim());
 	// F-18: recurse propagating credential context. Descriptor values only:
