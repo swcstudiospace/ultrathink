@@ -448,6 +448,31 @@ describe("reconcileRound", () => {
 		}
 	});
 
+	test("empty-string touched evidence never auto-addresses an unlocated blocker (F-8)", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(ledger, [raw({ path: undefined, severity: "blocker" })], {
+			round: 1,
+			headSha: "a".repeat(40),
+		});
+		const f = ledger.findings[0] as Finding;
+		f.location = { path: "" }; // seeded ledger conflating unlocated with ""
+		expect(
+			reconcileRound(ledger, [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPaths: [""],
+			}).addressed,
+		).toEqual([]);
+		expect(
+			reconcileRound(ledger, [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: { ["a".repeat(40)]: [""] },
+			}).addressed,
+		).toEqual([]);
+		expect(f.disposition.status).toBe("open");
+	});
+
 	test("a finding re-raised at the moved head keeps its id and follows the head", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });

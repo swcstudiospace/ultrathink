@@ -72,11 +72,22 @@ function firstLine(text: string): string {
 
 /**
  * True when a failed `gh` reply reads as the posting credential being
- * rejected. F-11: first non-empty line only - anything later may echo
- * PR-controlled content and must not drive credential remint/retry.
+ * rejected. F-11/F-10: the first non-empty line counts in full (a long
+ * prefix before "Bad credentials" still counts). Later lines count only
+ * when they are gh's own structured error - a `gh:`/`GraphQL:` line or a
+ * JSON `"message": "Bad credentials"` body (pretty-printed JSON puts that
+ * on line 2+) - never bare echoed text, which may echo PR-controlled
+ * content and must not drive credential remint/retry.
  */
 export function isCheckAuthFailure(text: string): boolean {
-	return AUTH_FAILURE_PATTERN.test(firstLine(text));
+	if (AUTH_FAILURE_PATTERN.test(firstLine(text))) return true;
+	return text.split("\n").some((line) => {
+		const trimmed = line.trim();
+		if (/^(?:gh|GraphQL):/i.test(trimmed) && AUTH_FAILURE_PATTERN.test(trimmed)) return true;
+		if (/"message"\s*:\s*"[^"]*\bbad credentials\b/i.test(line)) return true;
+		if (trimmed.startsWith("{") && AUTH_FAILURE_PATTERN.test(trimmed)) return true;
+		return false;
+	});
 }
 
 /**
@@ -86,13 +97,24 @@ export function isCheckAuthFailure(text: string): boolean {
  */
 const GIT_AUTH_FAILURE_PATTERN = /(?:authentication failed|invalid username or password)/i;
 
-/** F-21: only git's own `fatal:`/`remote:` lines count, never echoed content. */
+/**
+ * F-21/F-11: git's own `fatal:`/`remote:` lines count (anywhere in the
+ * line, so a credential-helper prompt echo embedding the marker counts),
+ * as does a bare auth phrase or one right after a username/password
+ * prompt. Other echoed content never counts.
+ */
 export function isGitAuthFailure(text: string): boolean {
-	const gitLines = text
-		.split("\n")
-		.filter((l) => /^\s*(?:fatal|remote):/i.test(l))
-		.join("\n");
-	return GIT_AUTH_FAILURE_PATTERN.test(gitLines);
+	return text.split("\n").some((line) => {
+		if (!GIT_AUTH_FAILURE_PATTERN.test(line)) return false;
+		const trimmed = line.trim();
+		return (
+			/\b(?:fatal|remote):/i.test(line) ||
+			/^(?:authentication failed|invalid username or password)\b/i.test(trimmed) ||
+			/(?:username|password)[^:]*:\s*(?:authentication failed|invalid username or password)/i.test(
+				line,
+			)
+		);
+	});
 }
 
 const MUSE_SCORE_PATTERN = new RegExp(
@@ -186,7 +208,7 @@ export function postMuseCheck(input: MuseCheckPostInput & { run?: Run }): MuseCh
 		// Classify on the FULL first line (F-12): truncating to 200 chars
 		// first lost a "Bad credentials" after a long prefix. Only the
 		// displayed error is truncated.
-		const output = result.stderr || result.stdout;
+		const output = `${result.stderr}\n${result.stdout}`;
 		const rawLine = firstLine(output);
 		const line = rawLine.replace(/\s+/g, " ").trim();
 		const error = line.slice(0, 200) || "gh api check-runs failed";

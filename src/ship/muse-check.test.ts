@@ -229,9 +229,14 @@ describe("isCheckAuthFailure", () => {
 		["gh: token expired", false],
 		["unauthorized", false],
 		["status 401", false],
-		// F-11: first non-empty line only; later echoed lines never count.
+		// F-11/F-10: later BARE echoed lines never count, but gh's own
+		// structured lines do (gh: prefix, JSON message body on line 2+).
 		["gh: Validation Failed\nBad credentials (HTTP 401)", false],
 		["a\nb\nc\nd\ne\nBad credentials (HTTP 401)", false],
+		['gh: Validation Failed\n{"message":"Bad credentials","status":"401"}', true],
+		['{\n  "message": "Bad credentials",\n  "status": "401"\n}', true],
+		["generic prefix\ngh: Bad credentials (HTTP 401)", true],
+		[`${"x".repeat(250)} Bad credentials (HTTP 401)`, true],
 		["gh: Validation Failed", false],
 		["connect: network is unreachable", false],
 		["", false],
@@ -253,6 +258,10 @@ describe("isGitAuthFailure (F-5)", () => {
 			"error: failed to push some refs\nremote: Authentication failed for 'https://github.com/acme/app.git/'",
 			true,
 		],
+		["  remote: Invalid username or password", true],
+		["Invalid username or password", true],
+		["Password for 'https://github.com': Invalid username or password", true],
+		["some echoed Authentication failed text", false],
 	])("%s -> %p", (text, expected) => {
 		expect(isGitAuthFailure(text)).toBe(expected);
 	});

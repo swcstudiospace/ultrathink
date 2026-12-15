@@ -350,11 +350,15 @@ export function reconcileRound(
 		touchedPathsByHead?: Readonly<Record<string, readonly string[]>>;
 	},
 ): ReconcileResult {
-	const touchedPaths = new Set(input.touchedPaths ?? []);
+	// F-8: empty/blank entries are not evidence for any file; filtering
+	// them out stops an unlocated finding (no path) matching "".
+	const nonEmpty = (paths: readonly string[]): string[] =>
+		paths.filter((p) => typeof p === "string" && p.trim().length > 0);
+	const touchedPaths = new Set(nonEmpty(input.touchedPaths ?? []));
 	const touchedPathsByHead = new Map<string, Set<string>>();
 	if (input.touchedPathsByHead) {
 		for (const [h, paths] of Object.entries(input.touchedPathsByHead))
-			touchedPathsByHead.set(h, new Set(paths));
+			touchedPathsByHead.set(h, new Set(nonEmpty(paths)));
 	}
 	const openByKey = new Map<string, Finding>();
 	for (const finding of ledger.findings) {
@@ -423,13 +427,17 @@ export function reconcileRound(
 		input.touchedPaths !== undefined || input.touchedPathsByHead !== undefined;
 	for (const finding of ledger.findings) {
 		const laterRound = finding.roundRaised < input.round;
-		const touchedForFinding =
-			input.touchedPathsByHead !== undefined
-				? (touchedPathsByHead.get(finding.headSha)?.has(finding.location?.path ?? "") ?? false)
-				: touchedPaths.has(finding.location?.path ?? "");
+		// F-8: a missing/blank path is unlocated, never a path of "".
+		const locatedPath = finding.location?.path;
+		const located =
+			typeof locatedPath === "string" && locatedPath.trim().length > 0;
+		const touchedForFinding = located
+			? input.touchedPathsByHead !== undefined
+				? (touchedPathsByHead.get(finding.headSha)?.has(locatedPath) ?? false)
+				: touchedPaths.has(locatedPath)
+			: false;
 		const headMoved =
 			Boolean(finding.headSha) && Boolean(input.headSha) && finding.headSha !== input.headSha;
-		const located = finding.location?.path !== undefined;
 		// Severity gate: blocker/major/security findings are high-stakes
 		// and clear only in a later round (located: moved head + touched
 		// file; unlocated: never). Minor/nit non-security findings keep

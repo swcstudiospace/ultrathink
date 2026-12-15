@@ -664,16 +664,25 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// terminal publications use and retry the compare once, instead
 			// of silently contributing no evidence and latching the finding.
 			if ((!listing || listing.exitCode !== 0) && input.bot) {
+				// F-10: scan both streams (gh may put the JSON body on either).
 				const authFailure =
-					listing !== undefined && isCheckAuthFailure(listing.stderr || listing.stdout);
-				// F-13: refresh on auth failure, on known near-expiry, or
-				// when expiry is unknown (a possibly lapsed ~1h token must
-				// not retry unchanged). A known-fresh non-auth failure
-				// gets one plain retry for transient errors.
+					listing !== undefined &&
+					isCheckAuthFailure(`${listing.stderr}\n${listing.stdout}`);
+				// F-13/F-9: refresh only on auth failure, near-expiry, or
+				// unknown expiry; replay the compare ONLY when a refresh
+				// actually landed. A known-fresh non-auth failure is not
+				// retried unchanged (it would mask a persistent error);
+				// its original stderr classification above stands.
+				const nearExpiry =
+					botExpiresAt !== undefined && now() >= botExpiresAt - 60_000;
+				const shouldRefresh = authFailure || botExpiresAt === undefined || nearExpiry;
 				let refreshed = false;
-				if (authFailure || botExpiresAt === undefined) refreshed = await refreshBotToken();
-				else if (now() >= botExpiresAt - 60_000) refreshed = await refreshBotToken();
-				if (refreshed || !authFailure) {
+				if (shouldRefresh) refreshed = await refreshBotToken();
+				if (!refreshed && shouldRefresh)
+					console.error(
+						`muse-ci: touched-path compare ${oldHead}...${currentHead} not retried: credential refresh did not land (authFailure=${authFailure}); original failure stands: ${short(listing?.stderr || listing?.stdout || "compare run threw")}`,
+					);
+				if (refreshed) {
 					try {
 						const retry = run(compareArgs, { cwd: input.cwd, timeoutMs });
 						if (retry.exitCode === 0) listing = retry;
@@ -1243,7 +1252,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// The same hour-lapse that kills the verdict post would strand a
 			// fix commit whose push is rejected mid-loop: refresh once and
 			// retry before reporting the round as failed.
-			if (push.exitCode !== 0 && isGitAuthFailure(push.stderr || push.stdout)) {
+			if (push.exitCode !== 0 && isGitAuthFailure(`${push.stderr}\n${push.stdout}`)) {
 				console.error(
 					`muse-ci: credential rejected pushing fix round ${round}; re-minting and retrying`,
 				);
