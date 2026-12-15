@@ -1977,8 +1977,13 @@ interface HeldLock {
 	release: () => void;
 }
 
-/** Lock paths held by this process: a same-pid lock in this set is a live concurrent call, never stale-reclaimable (F-25). */
-const generationLocksHeldHere = new Set<string>();
+/**
+ * Lock paths held by this process, keyed by lockPath -> holder token: a
+ * same-pid lock in this map is a live concurrent call, never stale-reclaimable
+ * (F-25). Token-keyed (F-18) so a predecessor's release cannot delete a
+ * successor's marker after this holder's lock was stolen and re-acquired.
+ */
+const generationLocksHeldHere = new Map<string, string>();
 
 /**
  * Takes the generations lock beside the pointer. The lock is a directory
@@ -2226,7 +2231,7 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 		if (error instanceof GenerationLockError) throw error;
 		throw new GenerationLockError(lockPath, holderPidOf());
 	}
-	generationLocksHeldHere.add(lockPath);
+	generationLocksHeldHere.set(lockPath, token);
 	events.push({ type: "lock-acquired", pid, at: now().toISOString() });
 	return {
 		events,
@@ -2243,7 +2248,11 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 				throw new GenerationLockError(lockPath, holderPidOf());
 		},
 		release: () => {
-			generationLocksHeldHere.delete(lockPath);
+			// F-18: delete our marker only if it is still OURS (token match):
+			// if this lock was stolen and a successor in this process
+			// re-acquired lockPath, its marker must survive our release.
+			if (generationLocksHeldHere.get(lockPath) === token)
+				generationLocksHeldHere.delete(lockPath);
 			// Claim the dir by atomic rename first, so only a dir verified
 			// (inode + token) as ours is ever deleted, never a successor's.
 			// F-18: verify inode + token at lockPath BEFORE moving anything;
@@ -2541,18 +2550,48 @@ export async function bootstrapGenerations(
 		// (written before recordGeneration) so the retry builds fresh.
 		for (const suffix of ["", "-wal", "-shm", "-journal", ".state.json"])
 			rmSync(`${bundlePath}${suffix}`, { force: true });
+		// F-19: build into a scratch path and rename under assertHeld (as the
+		// apply/escalated paths do), never directly into bundlePath: if the
+		// lock is stolen mid-bootstrap a successor can commit gen-0, and a
+		// direct-overwrite by this builder would corrupt its committed bundle.
+		const scratchPath = join(
+			generationsDir(dir),
+			`gen-0.scratch-${pid}-${randomUUID()}.db`,
+		);
+		const cleanScratch = (): void => {
+			for (const suffix of [
+				"",
+				"-wal",
+				"-shm",
+				"-journal",
+				".old",
+				"-wal.old",
+				"-shm.old",
+				"-journal.old",
+			])
+				rmSync(`${scratchPath}${suffix}`, { force: true });
+			rmSync(`${scratchPath}.state.json`, { force: true });
+			rmSync(`${scratchPath}.lock`, { force: true });
+		};
+		cleanScratch();
 		const bootstrapPin = makeHeadPin(root, bootstrapHead);
-		const result = await buildUnifiedIndex({
-			repoRoot: root,
-			dbPath: bundlePath,
-			embed: deps.embed,
-			batchSize: deps.batchSize,
-			pinnedHeadPaths: bootstrapPin.paths,
-			pinnedHeadText: bootstrapPin.text,
-			now,
-			pid,
-		});
-		rmSync(`${bundlePath}.state.json`, { force: true });
+		let result: Awaited<ReturnType<typeof buildUnifiedIndex>>;
+		try {
+			result = await buildUnifiedIndex({
+				repoRoot: root,
+				dbPath: scratchPath,
+				embed: deps.embed,
+				batchSize: deps.batchSize,
+				pinnedHeadPaths: bootstrapPin.paths,
+				pinnedHeadText: bootstrapPin.text,
+				now,
+				pid,
+			});
+		} catch (error) {
+			cleanScratch();
+			throw error;
+		}
+		rmSync(`${scratchPath}.state.json`, { force: true });
 		const buildSha = result.state.buildSha.toLowerCase();
 		try {
 			assertCheckoutAtHead(root, bootstrapHead);
@@ -2561,8 +2600,7 @@ export async function bootstrapGenerations(
 					`checkout moved during bootstrap: expected head ${bootstrapHead}, bundle buildSha ${result.state.buildSha || "<none>"}; refusing to record it`,
 				);
 		} catch (error) {
-			for (const suffix of ["", "-wal", "-shm", "-journal"])
-				rmSync(`${bundlePath}${suffix}`, { force: true });
+			cleanScratch();
 			throw error;
 		}
 		// buildUnifiedIndex stamps kb.builder_version with KB_BUILDER_VERSION;
@@ -2570,7 +2608,7 @@ export async function bootstrapGenerations(
 		// escalated apply paths do) so bundle provenance matches the manifest.
 		let bootstrappedFiles = result.docCount;
 		try {
-			const stampDb = openIndexDb(bundlePath);
+			const stampDb = openIndexDb(scratchPath);
 			try {
 				bootstrappedFiles = countChunkFiles(stampDb);
 				stampKbProvenance(stampDb, {
@@ -2584,10 +2622,9 @@ export async function bootstrapGenerations(
 			} finally {
 				stampDb.close();
 			}
-			assertBundleFolded(bundlePath);
+			assertBundleFolded(scratchPath);
 		} catch (error) {
-			for (const suffix of ["", "-wal", "-shm", "-journal"])
-				rmSync(`${bundlePath}${suffix}`, { force: true });
+			cleanScratch();
 			throw error;
 		}
 		const manifest: GenerationManifest = {
@@ -2611,6 +2648,17 @@ export async function bootstrapGenerations(
 			escalationReason: null,
 			lockEvents: lock.events,
 		};
+		// F-19: rename the scratch bundle into place only under assertHeld,
+		// dropping stale target sidecars first (mirrors apply/escalated).
+		for (const suffix of ["-wal", "-shm", "-journal"])
+			rmSync(`${bundlePath}${suffix}`, { force: true });
+		try {
+			lock.assertHeld();
+			renameSync(scratchPath, bundlePath);
+		} catch (error) {
+			cleanScratch();
+			throw error;
+		}
 		recordGeneration(dir, null, manifest, bundlePath, () => lock.assertHeld());
 		return manifest;
 	} finally {

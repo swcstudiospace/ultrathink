@@ -734,16 +734,16 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		// at the open) still applies, so a FIFO/device fails fast.
 		if (tokenFile) {
 			// Bind the read to the opened fd (mirroring readContainedRepoFile):
-			// O_NOFOLLOW|O_NONBLOCK so a path swapped to a symlink/FIFO/device
-			// between any check and the read fails fast instead of blocking
-			// error formatting, then fstat the fd and bound the read from it
-			// (regular file, substrate reader's 4096 cap).
+			// O_NONBLOCK so a path that is (or swaps to) a FIFO/device fails
+			// fast instead of blocking error formatting, then fstat the fd
+			// and bound the read from it (regular file, substrate reader's
+			// 4096 cap). F-17: do NOT use O_NOFOLLOW: the common secrets-mount
+			// layout is a symlink, and ELOOP there harvested nothing, leaving
+			// a bare echoed token out of secretValues to leak. Following the
+			// link is safe here (env-configured path, fd-bound fstat + cap).
 			let fd: number | undefined;
 			try {
-				fd = openSync(
-					tokenFile,
-					constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
-				);
+				fd = openSync(tokenFile, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
 				const st = fstatSync(fd);
 				if (st.isFile() && st.size > 0 && st.size <= 4096) {
 					const buf = Buffer.alloc(st.size);
@@ -811,10 +811,20 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		// F-19: quoted spaced secrets in Bearer/Authorization forms scrub
 		// to the closing quote first, so no tail (e.g. `def` of
 		// `Bearer "abc def"`) survives.
-		.replace(/(\bAuthorization["']?\s*[:=]\s*(?:Bearer\s+)?)(["'])[^"']*?\2/gi, "$1***")
+		.replace(
+			/(\b(?:Proxy-)?Authorization["']?\s*[:=]\s*(?:[A-Za-z][A-Za-z0-9_-]*\s+)?)(["'])[^"']*?\2/gi,
+			"$1***",
+		)
 		.replace(/(\bBearer\s+)(["'])[^"']*?\2/gi, "$1***")
 		.replace(/(\bBearer\s+["']?)[^\s"']+/gi, "$1***")
-		.replace(/(\bAuthorization["']?\s*[:=]\s*["']?(?:Bearer\s+["']?)?)[^\s,;"']+/gi, "$1***")
+		// F-16: a non-Bearer scheme (Basic <base64>, Digest k=v params, ...)
+		// must not leave its credential payload behind: consume the scheme
+		// plus the ENTIRE remaining header value to end-of-line, not one
+		// whitespace-delimited token (which masked only the scheme word).
+		.replace(
+			/(\b(?:Proxy-)?Authorization["']?\s*[:=]\s*["']?(?:[A-Za-z][A-Za-z0-9_-]*\s+["']?)?)[^\r\n]+/gi,
+			"$1***",
+		)
 		.replace(/(\b(?:x-api-key|api-key|apikey|api_key)["']?\s*[:=]\s*["']?)[^\s,;"']+/gi, "$1***")
 		.replace(
 			/(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token)["']?\s*[:=]\s*["']?)[^\s,;"']+/gi,
