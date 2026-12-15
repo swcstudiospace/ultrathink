@@ -146,7 +146,12 @@ export function isFinished(ship: Partial<ShipState>): boolean {
  */
 export function sameHead(a: unknown, b: unknown): boolean {
 	if (typeof a !== "string" || typeof b !== "string" || a === "" || b === "") return false;
-	return a.toLowerCase() === b.toLowerCase();
+	const x = a.toLowerCase();
+	const y = b.toLowerCase();
+	if (x === y) return true;
+	const short = x.length <= y.length ? x : y;
+	const long = x.length <= y.length ? y : x;
+	return /^[0-9a-f]{7,64}$/.test(short) && long.startsWith(short);
 }
 
 /** owner/repo of a recorded PR: its own `repo`, else parsed from a `https://github.com/<owner>/<repo>/pull/<n>` url. */

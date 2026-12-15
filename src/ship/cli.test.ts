@@ -1357,7 +1357,7 @@ describe("runShip", () => {
 			expect(readShip(statePath)).toMatchObject({ phase: "blocked", blockedReason: reason });
 			expect(comments).toHaveLength(1);
 			expect(comments[0]).toContain("Attempts:");
-			expect(comments[0]).toContain("review abc failed — Greptile review FAILED");
+			expect(comments[0]).toContain("review abc failed - Greptile review FAILED");
 		});
 	});
 
@@ -1567,7 +1567,7 @@ describe("runShip", () => {
 			expect(comments).toHaveLength(1);
 			expect(comments[0]).toContain("merge still not possible");
 			expect(comments[0]).toContain("Attempts:");
-			expect(comments[0]).toContain("merge abc waiting — CI checks pending (6 poll(s))");
+			expect(comments[0]).toContain("merge abc waiting - CI checks pending (6 poll(s))");
 			await ship("merge", pending);
 			expect(comments).toHaveLength(1);
 			expect(calls.some((c) => c.startsWith("merge:"))).toBe(false);
@@ -3652,6 +3652,7 @@ describe("session↔PR binding commands", () => {
 
 	test("bound on a missing file and find on a missing directory are data errors at exit 0", async () => {
 		mkdirSync(sessionsDir(), { recursive: true });
+		rmSync(bindPath(), { force: true });
 		const out = await runShip(["bound", "--state", bindPath()], deps());
 		expect(out.code).toBe(0);
 		expect(out.output).toEqual({

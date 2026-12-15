@@ -6,8 +6,7 @@
  * `phase verify` is read-only: it checks the phase record and never writes.
  */
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import type { ClaudeCompleter } from "../claude/complete.ts";
 import type { SessionRecord } from "../claude/state.ts";
