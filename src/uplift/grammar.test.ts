@@ -369,7 +369,7 @@ describe("F-4/F-5 round-2: structural parents, quoted > in root attribute", () =
 			const v = validateSpecGrammar(canonical("BUILD_PROMPT", CORE + frag));
 			expect(v.failures.map((f) => f.code)).toContain("structural_parent");
 		}
-		const orphan = canonical("BUILD_PROMPT", CORE + "<SURF>s</SURF><GUARD>always</GUARD>");
+		const orphan = canonical("BUILD_PROMPT", `${CORE}<SURF>s</SURF><GUARD>always</GUARD>`);
 		const r = repairSpecOnce(orphan);
 		expect(r.repairs.join(" ")).not.toContain("re-nested");
 		expect(r.result.ok).toBe(false);
@@ -1022,7 +1022,7 @@ describe("review findings F-66..F-67 (round-6 regressions)", () => {
 	test("F-7 round-1: nested prefixed model ORIGINAL stripped; unparseable/oversize input fails closed", () => {
 		const nested = canonical(
 			"BUILD_PROMPT",
-			CORE + '<SURF xmlns:x="urn:x"><x:ORIGINAL>evil</x:ORIGINAL>text</SURF>',
+			`${CORE}<SURF xmlns:x="urn:x"><x:ORIGINAL>evil</x:ORIGINAL>text</SURF>`,
 		);
 		const rec = toCanonicalSpecRecord(nested, "orig text", "s1");
 		expect(rec.xml).not.toContain("evil");
@@ -1468,13 +1468,13 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 		).toThrow();
 		expect(() =>
 			toCanonicalSpecRecord(
-				'<?xml version="2.0"?>' + canonical("BUILD_PROMPT", CORE),
+				`<?xml version="2.0"?>${canonical("BUILD_PROMPT", CORE)}`,
 				"the brief",
 				"s1",
 			),
 		).toThrow();
 		const rec = toCanonicalSpecRecord(
-			'<?xml version="1.0"?>' + canonical("BUILD_PROMPT", CORE),
+			`<?xml version="1.0"?>${canonical("BUILD_PROMPT", CORE)}`,
 			"the brief",
 			"s1",
 		);
