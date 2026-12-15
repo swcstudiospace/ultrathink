@@ -135,10 +135,7 @@ export async function runUplift(input: {
 		// always falls back (the seam above already rejects it; this guards
 		// any spawn the seam's scan misses).
 		const advisoryBlocking = blocking.filter((f) => f.code === "root_spawn");
-		if (
-			blocking.length > 0 &&
-			(input.grammarGate !== "advisory" || advisoryBlocking.length > 0)
-		) {
+		if (blocking.length > 0 && (input.grammarGate !== "advisory" || advisoryBlocking.length > 0)) {
 			// Prefer a parse failure for the reason: the retained list is capped
 			// and critical entries replace later slots, so blocking[0] need not
 			// be the earliest failure in document order.

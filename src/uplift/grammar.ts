@@ -2285,10 +2285,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 			// refuse outright when the destination plural itself carries a
 			// namespace declaration, whose binding would silently rebind
 			// every unprefixed/prefixed use in the moved singular content.
-			if (
-				Object.keys(candP.attrs).some((k) => k === "xmlns" || k.startsWith("xmlns:"))
-			)
-				continue;
+			if (Object.keys(candP.attrs).some((k) => k === "xmlns" || k.startsWith("xmlns:"))) continue;
 			if (candP && !mergeNamespaceSafe(candP, c)) continue; // F-6: discarded open-tag bindings
 			// F-10: merging discards the singular's open tag; refuse when it
 			// carries non-xmlns attributes, which would be lost silently.
