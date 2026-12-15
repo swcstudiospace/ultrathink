@@ -758,11 +758,7 @@ describe("program correlation id stamp (Phase 4)", () => {
 		expect(ltMinted.match(/corr="/g)?.length).toBe(1);
 		expect(ltMinted).toContain(`data-x="<b>" corr="${CORR}"`);
 		// Self-closing legacy root: slash must be located in the stripped inner.
-		const selfClosed = ensureOriginal(
-			`<BUILD_PROMPT corr="forged" data-x="<b>"/>`,
-			"hello",
-			CORR,
-		);
+		const selfClosed = ensureOriginal(`<BUILD_PROMPT corr="forged" data-x="<b>"/>`, "hello", CORR);
 		expect(selfClosed).toBe(
 			`<BUILD_PROMPT data-x="<b>" corr="${CORR}"><ORIGINAL>hello</ORIGINAL></BUILD_PROMPT>`,
 		);

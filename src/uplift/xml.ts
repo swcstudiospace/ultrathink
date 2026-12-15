@@ -348,7 +348,7 @@ export interface CheckUpliftXmlOptions {
 	 * "strict" (default): direct root child only, root-namespace only,
 	 * case-sensitive, inert-region aware; a non-self-closing opener counts
 	 * only when its matching close arrives. "legacy": migration shim for
-	 * direct callers off the pre-tightening contract — case-insensitive
+	 * direct callers off the pre-tightening contract: case-insensitive
 	 * whole-qname local match at any depth/namespace, and an opener alone
 	 * (no following close required, unlike strict/pre-tightening hasElement)
 	 * credits; but it is tag-aware: inert regions (comments/CDATA/PIs/

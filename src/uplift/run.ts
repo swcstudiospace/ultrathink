@@ -104,7 +104,7 @@ export async function runUplift(input: {
 			// instead of collapsing into unparseable_reply; everything else is not an uplift.
 			// F-8 compat: missing_child (and no_root) keep the pre-existing
 			// unparseable_reply fallbackReason string; oversize maps to the
-			// distinct oversize_reply below (not unparseable_reply) — callers
+			// distinct oversize_reply below (not unparseable_reply): callers
 			// matching the old string will not see it for oversize. Detail
 			// stays on the typed UpliftCheck for in-repo callers.
 			const reason =
