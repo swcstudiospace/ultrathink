@@ -1458,6 +1458,18 @@ function isForbiddenFixerFile(path: string): boolean {
 	const segments = normalized.split("/").filter((segment) => segment.length > 0);
 	const base = segments[segments.length - 1] ?? normalized;
 	if (segments.includes("node_modules") || segments.includes(".git")) return true;
+	// Round-2 F-46: CI/deployment wiring a fixer must never rewrite -- a
+	// clean recheck must not finish RESOLVED with such an edit in place.
+	if (segments.includes(".github") && segments.includes("workflows")) return true;
+	if (
+		/^\.gitlab-ci\.ya?ml$/i.test(base) ||
+		/^dockerfile(?:\..*)?$/i.test(base) ||
+		/^(?:docker-compose|compose)(?:\..*)?\.ya?ml$/i.test(base) ||
+		segments.some((segment) => /^\.?deploy(?:ments?)?$/i.test(segment)) ||
+		/^deploy(?:[._-].*)?\.(?:sh|bash|zsh|py|ya?ml)$/i.test(base) ||
+		/^deployment(?:[._-].*)?\.(?:sh|bash|zsh|py|ya?ml)$/i.test(base)
+	)
+		return true;
 	if (FORBIDDEN_FIXER_BASENAMES.has(base)) return true;
 	// F-34: .env, .env.*, *.env (prod.env), .envrc and *.envrc (app.envrc).
 	if (
@@ -1517,11 +1529,13 @@ function classify(
 	const EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 	const missing = check.requiredArtifacts.filter((artifact) => {
 		if (!found.has(artifact)) return true;
-		// F-48: a caller-injected checker is authoritative -- a scripted/
-		// fake runner that never touches the real fs (or a legitimate
-		// symlink/empty artifact) must not be reclassified missing by
-		// lstat checks against a disk state the checker did not report.
-		if (input.artifactChecker) return false;
+		// Round-2 F-47: a caller-injected checker saying "exists" is NOT
+		// authoritative over the empty-file/symlink/kind checks below --
+		// an existence-only checker must not let a pre-existing empty
+		// stub or planted symlink satisfy requiredArtifacts. A scripted/
+		// fake runner that never touches the real fs still passes: its
+		// artifacts have no fingerprint and the lstat below misses
+		// (caught), so nothing is reclassified missing.
 		const key = artifact.replace(/\/+$/, "");
 		// F-52: a truncated baseline may not have fingerprinted the artifact
 		// yet seen it during enumeration; seenPaths counts as pre-existing.
@@ -1739,12 +1753,18 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		if (!truncated) return [...changed];
 		const restored = new Set(before.fingerprints.keys());
 		for (const path of changed) restored.add(path);
-		// F-52: beyond-frontier creations (never fingerprinted in either
-		// snapshot) are deleted too; pre-existing paths the baseline walk
-		// merely never reached (in before.seenPaths) are spared.
+		// Round-2 F-50: beyond-frontier paths have no fingerprint in
+		// either snapshot, so changedSince cannot see edits to them.
+		// Do not spare paths merely because the baseline walk enumerated
+		// them (before.seenPaths): an edit to a pre-existing
+		// beyond-frontier file would otherwise survive this restore and
+		// remain in the shared checkout. Restoring every enumerated
+		// unfingerprinted path (delete via restorePaths) removes both
+		// creations and such edits; with no captured bytes there is no
+		// byte-exact restore available for them.
 		try {
 			for (const p of enumeratePaths(input.cwd)) {
-				if (!before.fingerprints.has(p) && !before.seenPaths?.has(p)) restored.add(p);
+				if (!before.fingerprints.has(p)) restored.add(p);
 			}
 		} catch {
 			/* best-effort */

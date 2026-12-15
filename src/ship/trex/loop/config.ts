@@ -258,7 +258,11 @@ export function dangerousInterpreterFlag(
 					: name === "ruby"
 						? new Set("acdnpsuvwxyl".split(""))
 						: new Set<string>();
-		if (/^-[A-Za-z]{2,}$/.test(arg)) {
+		// Round-2 F-45: an attached payload after a boolean short makes the
+		// token non-letters-only (python `-icprint(1)`), so do not gate the
+		// scan on an all-letters regex: walk shorts until a dangerous one,
+		// a value-taking one, or an unknown one ends the cluster.
+		if (arg.startsWith("-") && !arg.startsWith("--") && arg.length > 2) {
 			const prev: string[] = [];
 			for (const ch of arg.slice(1)) {
 				if (flags.includes(`-${ch}`) && prev.every((p) => booleanShorts.has(p))) return `-${ch}`;

@@ -336,12 +336,44 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 			}
 			return acc;
 		};
+		// Round-2 F-49: a secret split across NON-adjacent strings (with
+		// intervening strings skipped) never appears contiguously in the
+		// concatenation, yet its fragments are reconstructable from the
+		// written artefact. Detect a partition of the secret into
+		// contiguous fragments of distinct strings in traversal order
+		// (skipping strings), for long secrets only.
+		const splitAcrossStrings = (parts: readonly string[], s: string): boolean => {
+			if (s.trim().length < 8) return false;
+			let single = new Set<number>([0]);
+			let multi = new Set<number>();
+			const advance = (from: ReadonlySet<number>, p: string, to: Set<number>): void => {
+				for (const pos of from) {
+					for (let k = 1; pos + k <= s.length; k += 1) {
+						if (p.includes(s.slice(pos, pos + k))) to.add(pos + k);
+					}
+				}
+			};
+			for (const p of parts) {
+				const nextSingle = new Set(single);
+				const nextMulti = new Set(multi);
+				advance(single, p, nextMulti);
+				advance(multi, p, nextMulti);
+				advance(new Set([0]), p, nextSingle);
+				single = nextSingle;
+				multi = nextMulti;
+				if (multi.has(s.length)) return true;
+			}
+			return multi.has(s.length);
+		};
 		const isSplitLeak = (s: string): boolean =>
 			crossesBoundary(allStrings, s) ||
 			crossesBoundary(valueStrings, s) ||
 			crossesBoundary(keyStrings, s) ||
 			overlapMerged(allStrings).includes(s) ||
 			overlapMerged(valueStrings).includes(s) ||
+			splitAcrossStrings(allStrings, s) ||
+			splitAcrossStrings(valueStrings, s) ||
+			splitAcrossStrings(keyStrings, s) ||
 			(s.trim().length >= 8 && (joined.includes(s) || concatenated.includes(s)));
 		const longSecrets = leakSecrets.filter((s) => s.trim().length >= 8);
 		const leakEscaped = longSecrets
@@ -1109,6 +1141,12 @@ export async function createCiSuitesSession(
 								abandonedTrexLoopsByCwd.delete(cwd);
 						};
 						loopPromise.then(forget, forget);
+						// Round-2 F-48: await the still-live loop in THIS
+						// round too -- the entry await only protects later
+						// rounds, and falling through to the verdict would
+						// let the abandoned loop keep mutating the shared
+						// cwd while this round finishes.
+						await loopPromise.catch(() => undefined);
 					}
 				}
 				if (loopArtefact) {
