@@ -3276,6 +3276,22 @@ describe("session↔PR binding commands", () => {
 			(await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r"], deps())).code,
 		).toBe(2);
 		expect((await runShip(["bound", "--state", bindPath(), "--repo", "o/r"], deps())).code).toBe(2);
+		expect(
+			(
+				await runShip(
+					["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7", "--head", "abc"],
+					deps(),
+				)
+			).code,
+		).toBe(2);
+		expect(
+			(
+				await runShip(
+					["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--head", "abc"],
+					deps(),
+				)
+			).code,
+		).toBe(2);
 		expect((await runShip(["assess", "--state", bindPath(), "--repo", "o/r"], deps())).code).toBe(
 			2,
 		);
@@ -3297,6 +3313,67 @@ describe("session↔PR binding commands", () => {
 			ok: false,
 			done: false,
 			reason: "state path is not in a sessions directory",
+		});
+	});
+
+	test("bind rejects non-decimal PR numbers and mismatched --url values; a correct --url is accepted", async () => {
+		seedSession();
+		for (const bad of ["07", "7.0", " 7 ", "7e0", "+7", "0x7", "9007199254740993"]) {
+			const out = await runShip(
+				["bind", "--state", bindPath(), "--repo", "o/r", "--pr", bad, "--head", "abc"],
+				deps(),
+			);
+			expect(out.code).toBe(2);
+		}
+		for (const badUrl of [
+			"javascript:alert(1)",
+			"https://github.com/other/r/pull/7",
+			"https://github.com/o/r/pull/8",
+			"https://user:pass@github.com/o/r/pull/7",
+			"http://github.com/o/r/pull/7",
+		]) {
+			expect((await runShip(bindArgv(["--url", badUrl]), deps())).code).toBe(2);
+		}
+		const ok = await runShip(bindArgv(["--url", "https://github.com/o/r/pull/7"]), deps());
+		expect(ok.output).toMatchObject({ ok: true, done: true, pr: { number: 7, repo: "o/r" } });
+	});
+
+	test("bind and mark-merged refuse traversal state paths escaping the sessions directory", async () => {
+		seedSession();
+		const victim = join(dir, "evil.json");
+		const victimText = JSON.stringify({ sessionId: "victim" });
+		writeFileSync(victim, victimText);
+		const traversal = join(sessionsDir(), "..", "evil.json");
+		const bound = await runShip(
+			["bind", "--state", traversal, "--repo", "o/r", "--pr", "7", "--head", "abc"],
+			deps(),
+		);
+		expect(bound.output).toEqual({
+			ok: false,
+			done: false,
+			reason: "state path is not in a sessions directory",
+		});
+		const merged = await runShip(["mark-merged", "--state", traversal], deps());
+		expect(merged.output).toEqual({
+			ok: false,
+			done: false,
+			reason: "state path is not in a sessions directory",
+		});
+		expect(readFileSync(victim, "utf8")).toBe(victimText);
+	});
+
+	test("find reports a merged live PR as history, not current", async () => {
+		seedSession();
+		await runShip(bindArgv(), deps());
+		await runShip(["mark-merged", "--state", bindPath()], deps());
+		const found = await runShip(
+			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+			deps(),
+		);
+		expect(found.output).toEqual({
+			ok: true,
+			done: true,
+			matches: [{ session: "s", where: "history" }],
 		});
 	});
 

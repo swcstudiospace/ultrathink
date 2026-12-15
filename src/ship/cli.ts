@@ -63,6 +63,7 @@ import {
 	appendAttempts,
 	archiveShip,
 	bindShip,
+	isFinished,
 	markShipMerged,
 	readShip,
 	writeShip,
@@ -1929,9 +1930,9 @@ async function stepRun(ctx: Ctx): Promise<Output> {
 	return { ok: merge.ok, assess, pr, review, merge, next };
 }
 
-/** Binding writes are confined to session state files: the state path must sit in a `sessions` directory. */
+/** Binding writes are confined to session state files: the resolved state path must sit in a `sessions` directory. */
 function inSessionsDir(statePath: string): boolean {
-	return basename(dirname(statePath)) === "sessions";
+	return basename(dirname(resolve(statePath))) === "sessions";
 }
 
 function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
@@ -1986,9 +1987,12 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
 		}
 		const ship = record.ship;
 		const session = name.slice(0, -".json".length);
-		if (ship?.pr && ship.pr.number === prNumber && ship.pr.repo === repo)
-			matches.push({ session, where: "current" });
+		const liveMatches =
+			ship?.pr !== undefined && ship.pr.number === prNumber && ship.pr.repo === repo;
+		// A finished live PR (merged/blocked, not yet archived by a rebind) is history, not the active binding.
+		if (liveMatches && !isFinished(ship)) matches.push({ session, where: "current" });
 		else if (
+			liveMatches ||
 			ship?.history?.some((entry) => entry.pr?.number === prNumber && entry.pr?.repo === repo)
 		)
 			matches.push({ session, where: "history" });
@@ -2104,16 +2108,12 @@ export async function runShip(
 		return { code: 0, output };
 	}
 	const parsePrNumber = (value: string | undefined): number | undefined => {
-		if (value === undefined) return undefined;
+		if (value === undefined || !/^[1-9]\d*$/.test(value)) return undefined;
 		const parsed = Number(value);
-		return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+		return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 	};
 	if (command === "find") {
 		if (state !== undefined) return usageError("find takes --sessions-dir, not --state");
-		if (!present(sessionsDir)) return usageError("find needs --sessions-dir <dir>");
-		if (!present(repo)) return usageError("find needs --repo <owner/repo>");
-		const wanted = parsePrNumber(prNumber);
-		if (wanted === undefined) return usageError("find needs --pr <number>");
 		if (
 			head !== undefined ||
 			base !== undefined ||
@@ -2123,6 +2123,10 @@ export async function runShip(
 			mergeSha !== undefined
 		)
 			return usageError("find takes --sessions-dir, --repo and --pr only");
+		if (!present(sessionsDir)) return usageError("find needs --sessions-dir <dir>");
+		if (!present(repo)) return usageError("find needs --repo <owner/repo>");
+		const wanted = parsePrNumber(prNumber);
+		if (wanted === undefined) return usageError("find needs --pr <number>");
 		return { code: 0, output: stepFind(resolve(sessionsDir), repo, wanted) };
 	}
 	if (!state) return { code: 2, output: { ok: false, error: "--state is required", usage: USAGE } };
@@ -2149,9 +2153,12 @@ export async function runShip(
 			return usageError(
 				"bind takes --state, --repo, --pr, --head, --base, --url and --replace only",
 			);
+		const defaultUrl = `https://github.com/${repo}/pull/${wanted}`;
+		if (present(url) && url !== defaultUrl && url !== `${defaultUrl}/`)
+			return usageError("bind --url must be the https GitHub pull URL for --repo and --pr");
 		bindPr = {
 			number: wanted,
-			url: present(url) ? url : `https://github.com/${repo}/pull/${wanted}`,
+			url: defaultUrl,
 			head,
 			base: present(base) ? base : "main",
 			repo,

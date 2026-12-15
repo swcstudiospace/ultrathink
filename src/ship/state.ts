@@ -130,9 +130,20 @@ export function appendAttempts(
 	);
 }
 
-/** A ship is finished when nothing more will happen to its PR: it merged (phase or stamp) or the ship blocked. */
-function isFinished(ship: Partial<ShipState>): boolean {
-	return ship.phase === "merged" || ship.phase === "blocked" || typeof ship.mergedAt === "number";
+/**
+ * A ship is finished when nothing more will happen to its PR: it merged or the ship blocked. The phase is
+ * authoritative: a stray `mergedAt` on an in-flight phase (a partial or inconsistent write) does not finish
+ * the ship, so a bind refuses it instead of silently archiving the in-flight state.
+ */
+export function isFinished(ship: Partial<ShipState>): boolean {
+	return ship.phase === "merged" || ship.phase === "blocked";
+}
+
+/** owner/repo of a recorded PR: its own `repo`, else parsed from a `https://github.com/<owner>/<repo>/pull/<n>` url. */
+function prRepo(pr: PrRef): string | undefined {
+	if (pr.repo) return pr.repo;
+	const match = pr.url?.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/\d+/);
+	return match ? `${match[1]}/${match[2]}` : undefined;
 }
 
 type BindShipOutcome = "bound" | "updated" | "refused" | "unavailable";
@@ -172,10 +183,16 @@ export function bindShip(
 			if (!record) return { outcome: "unavailable" };
 			const prior = priorShip(record);
 			const priorPr = prior.pr;
+			// Same PR means same number in the same repo. The repo is recovered from the recorded url for
+			// legacy records that omit it; when neither side establishes a repo the identity is unproven,
+			// so the bind falls through to the refusal/replace path instead of silently rebinding.
+			const priorRepo = priorPr ? prRepo(priorPr) : undefined;
 			const samePr =
 				priorPr !== undefined &&
 				priorPr.number === pr.number &&
-				(priorPr.repo === undefined || pr.repo === undefined || priorPr.repo === pr.repo);
+				priorRepo !== undefined &&
+				pr.repo !== undefined &&
+				priorRepo === pr.repo;
 			if (priorPr && samePr) {
 				const ship: ShipState = { phase: "not-done", rounds: [], ...prior, pr, updatedAt: now };
 				return writeRecord(statePath, { ...record, ship })

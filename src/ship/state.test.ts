@@ -322,6 +322,40 @@ describe("bindShip", () => {
 		expect(result.ship?.rounds).toEqual([round]);
 	});
 
+	test("a stray mergedAt on an in-flight phase is not finished: bind refuses, replace displaces it", () => {
+		seed({ ship: { phase: "needs-fixes", rounds: [], pr: PR7, mergedAt: 9, updatedAt: 5 } });
+		const before = readFileSync(statePath, "utf8");
+		const refused = bindShip(statePath, PR8, {}, 100);
+		expect(refused.outcome).toBe("refused");
+		expect(readFileSync(statePath, "utf8")).toBe(before);
+		const replaced = bindShip(statePath, PR8, { replace: true }, 100);
+		expect(replaced.outcome).toBe("bound");
+		expect(replaced.displaced).toEqual(PR7);
+	});
+
+	test("same number in another repo is not the same PR, even for a legacy record without repo", () => {
+		const legacy: PrRef = {
+			number: 7,
+			url: "https://github.com/acme/widgets/pull/7",
+			head: "sha7",
+			base: "main",
+		};
+		seed({ ship: { phase: "needs-fixes", rounds: [], pr: legacy, updatedAt: 5 } });
+		const before = readFileSync(statePath, "utf8");
+		const cross = bindShip(
+			statePath,
+			{ ...PR7, repo: "other/widgets", url: "https://github.com/other/widgets/pull/7" },
+			{},
+			100,
+		);
+		expect(cross.outcome).toBe("refused");
+		expect(readFileSync(statePath, "utf8")).toBe(before);
+		// The same repo, recovered from the legacy url, still re-binds in place.
+		const same = bindShip(statePath, { ...PR7, head: "sha7b" }, {}, 100);
+		expect(same.outcome).toBe("updated");
+		expect(same.ship?.pr?.head).toBe("sha7b");
+	});
+
 	test("a missing or garbage state file is unavailable and creates nothing", () => {
 		expect(bindShip(statePath, PR7).outcome).toBe("unavailable");
 		expect(readdirSync(dir)).toEqual([]);
