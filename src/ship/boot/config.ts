@@ -159,7 +159,12 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
 function readResolvedSnapshotFd(resolved: string, base: string): string {
 	let fd: number;
 	try {
-		fd = openSync(resolved, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+		// F-26: O_NONBLOCK so a FIFO/device at the path cannot block openSync
+		// indefinitely; the fstat below then rejects non-regular files.
+		fd = openSync(
+			resolved,
+			constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+		);
 	} catch {
 		// F-23: never embed the raw OS error - its message carries the
 		// (possibly attacker-controlled) path verbatim.
@@ -198,36 +203,18 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 			openedReal = null;
 		}
 		const rel = openedReal === null ? "" : relative(base, openedReal);
-		// F-25: when /proc/self/fd is unavailable (non-Linux, hidepid), fall
-		// back to an fd-identity check instead of failing every legitimate
-		// contained read: the opened fd's fstat dev+ino must match a fresh
-		// lstat of the resolved path, that lstat must be a non-symlink
-		// regular file, and its realpath must be exactly the resolved
-		// (already base-contained) path. A swap to a different file fails
-		// the dev+ino match; a swap target outside the base fails the
-		// realpath/container check or the match. Never a bare pathname
-		// re-check alone.
-		let identityOk: boolean;
-		if (openedReal !== null) {
-			identityOk =
-				openedReal === resolved &&
-				rel !== "" &&
-				rel !== ".." &&
-				!rel.startsWith(`..${sep}`) &&
-				!isAbsolute(rel);
-		} else {
-			try {
-				const ls = lstatSync(resolved);
-				identityOk =
-					ls.isFile() &&
-					!ls.isSymbolicLink() &&
-					ls.dev === stat.dev &&
-					ls.ino === stat.ino &&
-					realpathSync(resolved) === resolved;
-			} catch {
-				identityOk = false;
-			}
-		}
+		// F-25: when /proc/self/fd is unavailable (non-Linux, hidepid) fail
+		// closed. A separate lstat/realpath pathname fallback cannot bind
+		// the fd: an intermediate directory swapped outside the base before
+		// open and restored between those calls passes while the fd reads
+		// the outside file, contradicting the fail-closed binding above.
+		const identityOk =
+			openedReal !== null &&
+			openedReal === resolved &&
+			rel !== "" &&
+			rel !== ".." &&
+			!rel.startsWith(`..${sep}`) &&
+			!isAbsolute(rel);
 		if (!identityOk)
 			throw new BootConfigError(
 				"tools.substrate.snapshotPath",

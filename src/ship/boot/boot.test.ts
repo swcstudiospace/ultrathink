@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -177,6 +178,39 @@ describe("boot config resolver (fail-closed, zero defaults)", () => {
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+	test("F-26: FIFO named as snapshot fails closed instead of blocking on open", () => {
+		const dir = mkdtempSync(join(tmpdir(), "boot-fifo-"));
+		try {
+			execFileSync("mkfifo", [join(dir, "snap.json")]);
+			expect(() => readContainedSnapshotFile("snap.json", dir)).toThrow(BootConfigError);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+	test("F-24: KB source truncation never splits a surrogate pair at the 300 cut", async () => {
+		const path = `${"a".repeat(299)}\ud83d\ude00tail`;
+		const kbPack = async () => ({
+			pack: { chunks: [{ path, score: 1 }], buildSha: "abc" },
+			truncated: 0,
+			cause: null,
+		});
+		const result = await runBootPipeline({
+			config: fixtureConfig(),
+			leg: "muse",
+			repo: "acme/widgets",
+			prNumber: 1,
+			headSha: "x",
+			changedFiles: [],
+			diff: "",
+			now: NOW,
+			kbPack: kbPack as never,
+			spawn: async () => "ok",
+		});
+		expect(result.manifest.kb.sources).toEqual(["a".repeat(299)]);
+		expect(result.prompt).toContain(
+			`- base64:${Buffer.from("a".repeat(299), "utf8").toString("base64")}`,
+		);
 	});
 	test("placeholder snapshotPath aborts naming snapshotPath", () => {
 		// In-base .json path: passes containment/extension checks, so only

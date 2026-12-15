@@ -134,6 +134,23 @@ function escapeXmlText(v: string): string {
 function singleLine(v: string): string {
 	return v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ");
 }
+/** Surrogate-safe 300-unit truncation for stored KB sources (F-24): replace pre-existing lone surrogates, then drop a trailing lone surrogate left by the cut, so a split pair is never stored/base64-encoded as a replacement char. */
+function truncateSource(v: string): string {
+	const cleaned = v.replace(
+		/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g,
+		"\ufffd",
+	);
+	let cut = cleaned.slice(0, 300);
+	while (cut.length) {
+		const last = cut.charCodeAt(cut.length - 1);
+		const prev = cut.length > 1 ? cut.charCodeAt(cut.length - 2) : 0;
+		const loneLow = last >= 0xdc00 && last <= 0xdfff && !(prev >= 0xd800 && prev <= 0xdbff);
+		const high = last >= 0xd800 && last <= 0xdbff;
+		if (!loneLow && !high) break;
+		cut = cut.slice(0, -1);
+	}
+	return cut;
+}
 /** String() without throwing on null-prototype/throwing-toString hostile values (F-25). */
 function safeString(v: unknown): string {
 	if (typeof v === "string") return v;
@@ -611,7 +628,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				}
 				// F-22: storage is data - single-line only, no HTML-escaping (a&b.ts stays a&b.ts);
 				// escaping happens at render (prompt extract above, summary in renderBootSummary).
-				const sources = validated.map((c) => singleLine(c.path).slice(0, 300));
+				const sources = validated.map((c) => truncateSource(singleLine(c.path)));
 				const extract = [
 					`<boot_kb buildSha="${escapeXmlAttr(buildSha)}">`,
 					// F-24(r2): chunk paths are PR-controlled data; base64-encoding
@@ -621,7 +638,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 					// manifest.kb.sources, so prompt and manifest trace equally.
 					...validated.map(
 						(c, i) =>
-							`- base64:${Buffer.from(sources[i] ?? singleLine(c.path), "utf8").toString("base64")} (score ${c.score})`,
+							`- base64:${Buffer.from(sources[i] ?? truncateSource(singleLine(c.path)), "utf8").toString("base64")} (score ${c.score})`,
 					),
 					"</boot_kb>",
 				].join("\n");
