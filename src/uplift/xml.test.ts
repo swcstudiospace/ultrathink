@@ -896,8 +896,9 @@ describe("F-7: live-path size cap and linear malformed rescan", () => {
 		const oversize = "x".repeat(MAX_UPLIFT_INPUT_LENGTH + 1);
 		expect(checkUpliftXml(oversize, "o")).toEqual({ ok: false, reason: "oversize" });
 		expect(sanitizeUpliftXml(oversize, "o")).toBeNull();
-		// Direct ensureOriginal callers get a detectable refusal, not "".
-		expect(() => ensureOriginal(oversize, "o")).toThrow(RangeError);
+		// Direct ensureOriginal callers keep the non-throwing contract: "" refusal, no crash.
+		expect(() => ensureOriginal(oversize, "o")).not.toThrow();
+		expect(ensureOriginal(oversize, "o")).toBe("");
 	});
 
 	test("repeated '<A a=<' with no '>' stays linear and still strips a later ORIGINAL", () => {

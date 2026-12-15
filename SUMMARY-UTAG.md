@@ -67,7 +67,8 @@ orphan, structural and doublet failures fall back; explicit
 `grammarGate: "advisory"` is the only opt-out (seam `missing_child`/`root_spawn`
 checks still apply in both modes). Only the staged trio's `missing_child` is
 tolerated by enforce. Direct `ensureOriginal`
-callers get a `RangeError` on oversize input instead of a silent `""`. Model `corr` is
+callers get the `""` refusal value on oversize input (no throw — the pre-existing
+non-throwing contract is preserved; `checkUpliftXml` reports `oversize` instead). Model `corr` is
 always stripped quote-aware and only a valid caller id is minted (F-5).
 The live path is also size-capped (`MAX_UPLIFT_INPUT_LENGTH`, at parity with grammar.ts's
 `MAX_PARSE_INPUT_LENGTH`) before any scan/`removeOriginal` pass.

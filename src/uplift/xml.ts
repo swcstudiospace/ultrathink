@@ -1024,16 +1024,13 @@ function removeOriginal(xml: string): string {
 
 /**
  * Replaces any model-written ORIGINAL with the escaped verbatim user text, inserted as the first child of the root.
- * Oversize input (`xml.length > MAX_UPLIFT_INPUT_LENGTH`) throws a `RangeError` (detectable
- * refusal) before any scan: direct callers must not silently receive an empty document.
- * `checkUpliftXml` caps before calling this and reports its `oversize` reason instead, so
- * the live path never sees the throw.
+ * Oversize input (`xml.length > MAX_UPLIFT_INPUT_LENGTH`) returns `""` (the refusal
+ * value) before any scan, preserving the pre-existing non-throwing contract for direct
+ * callers: an empty string never parses as a usable document downstream.
+ * `checkUpliftXml` caps before calling this and reports its `oversize` reason instead.
  */
 export function ensureOriginal(xml: string, original: string, correlationId?: string): string {
-	if (xml.length > MAX_UPLIFT_INPUT_LENGTH)
-		throw new RangeError(
-			`ensureOriginal: input length ${xml.length} exceeds MAX_UPLIFT_INPUT_LENGTH (${MAX_UPLIFT_INPUT_LENGTH})`,
-		);
+	if (xml.length > MAX_UPLIFT_INPUT_LENGTH) return "";
 	// removeOriginal always runs first (F-4), so even a malformed root tag
 	// cannot bypass stripping of model-written ORIGINAL elements.
 	const trimmed = removeOriginal(xml.trim());
