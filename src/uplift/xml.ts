@@ -205,7 +205,10 @@ function parseNamespaceBindings(inner: string): Map<string, string> {
  * quote-aware via tagEndAt - so a required tag appearing only inside one of
  * those inert regions never satisfies the gate, matching a conforming XML
  * consumer (and the strict grammar parser) instead of the old lowercased
- * substring search. Case-insensitive whole-name match; a non-self-closing
+ * substring search. Case-sensitive whole-qname match (exact uppercase wanted
+ * name and exact close qname; a mixed-case close such as `<SCOPE>x</scope>`
+ * is not credited here - grammar parity; case-insensitive credit exists only
+ * via the separate legacyHasElement union in legacy presence mode); a non-self-closing
  * opener must be followed by its close tag, as before. A self-closing direct
  * child counts as present (F-4): grammar.ts's skeleton likewise counts
  * presence regardless of self-closing: its only empty-section exception
@@ -474,8 +477,8 @@ function hasElement(
 			const validQname = qparts.length <= 2 && qparts.every((p) => p.length > 0);
 			const localName = validQname ? qparts[qparts.length - 1]! : "";
 			const localUpper = localName;
-			// F-5: close matching is qname-exact (case-insensitive whole qname,
-			// as before), never local-only: a same-local close under a different
+			// F-5: close matching is qname-exact and case-sensitive (whole raw
+			// qname, as written), never local-only: a same-local close under a different
 			// prefix/namespace cannot pop or credit this frame, matching grammar.ts.
 			const qnameUpper = rawName;
 			if (isClose) {
@@ -947,7 +950,7 @@ export function checkUpliftXml(
 		sOpenEnd !== -1 &&
 		sClose !== -1 &&
 		new RegExp(`^<ORIGINAL>[\\s\\S]*?</ORIGINAL></${root.name}>`, "i").test(
-			sanitized.slice(sOpenEnd + 1, sClose),
+			sanitized.slice(sOpenEnd + 1, sanitized.indexOf(">", sClose) + 1),
 		)
 	)
 		return { ok: false, reason: "missing_child", missing: allMissing };

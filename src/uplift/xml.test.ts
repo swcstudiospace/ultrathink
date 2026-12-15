@@ -428,6 +428,15 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		});
 	});
 
+	test("F-6: mixed-case close does not credit an exact-case opener (strict, grammar parity)", () => {
+		const mixedClose = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE>s</scope>");
+		expect(checkUpliftXml(`<BUILD_PROMPT>${mixedClose}</BUILD_PROMPT>`, "o")).toEqual({
+			ok: false,
+			reason: "missing_child",
+			missing: ["SCOPE"],
+		});
+	});
+
 	test("required child nested inside a wrapper does not satisfy the gate", () => {
 		const wrapped = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<WRAP><SCOPE>s</SCOPE></WRAP>");
 		expect(checkUpliftXml(`<BUILD_PROMPT>${wrapped}</BUILD_PROMPT>`, "o")).toEqual({

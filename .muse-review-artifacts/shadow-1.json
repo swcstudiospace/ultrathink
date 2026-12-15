@@ -1,28 +1,86 @@
 {
-  "briefHash": "3ed8f93d814ac85c1e8174e3d427585b87eaec4398efb808b509455627ed51d2",
+  "briefHash": "a7ab01b95a8b70b7e1a0e752c6965dc10b9067eac5f176fe3c65e8238bbf9fd6",
   "verdict": {
-    "briefHash": "3ed8f93d814ac85c1e8174e3d427585b87eaec4398efb808b509455627ed51d2",
+    "briefHash": "a7ab01b95a8b70b7e1a0e752c6965dc10b9067eac5f176fe3c65e8238bbf9fd6",
     "repo": "swcstudiospace/ultrathink",
     "pr": 503,
-    "headSha": "e8a4a6b4955ad8125e9c6ac7e9306171c6967dbe",
+    "headSha": "6be9545f61210c774b063af9fe53710b61b3acb0",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 3,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 0,
+      "openMajors": 1,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "6be9545f61210c774b063af9fe53710b61b3acb0",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".muse-review-artifacts/shadow-1.json is still tracked and modified in the diff (now carrying a verdict for pr 503 / headSha e8a4a6b4) despite the new .gitignore rule and SUMMARY-UTAG.md claiming it wa",
+        "body": ".muse-review-artifacts/shadow-1.json is still tracked and modified in the diff (now carrying a verdict for pr 503 / headSha e8a4a6b4) despite the new .gitignore rule and SUMMARY-UTAG.md claiming it was removed and must not ship as evidence; a .gitignore entry does not untrack it, so downstream tooling can parse this stale, superseded-head artifact as evidence for the wrong PR/head.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "6be9545f61210c774b063af9fe53710b61b3acb0",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": ".muse-review-artifacts/shadow-1.json"
+        },
+        "title": "Committed reviewer shadow artifact survives the new .gitignore rule and can be forged as review evidence: .gitignore does not untrack an already-tracked file, and this PR modifies rather than deletes ",
+        "body": "Committed reviewer shadow artifact survives the new .gitignore rule and can be forged as review evidence: .gitignore does not untrack an already-tracked file, and this PR modifies rather than deletes .muse-review-artifacts/shadow-1.json (its own SUMMARY states the signer cannot be verified in-repo and that downstream tooling could parse its presence as evidence).\n\nChain: 1) PR author edits the tracked shadow-1.json verdict fields (briefHash, scores, headSha, signature hex string) to fabricate a passing bot review for the PR head. 2) The new .gitignore entry .muse-review-artifacts/* does not untrack the already-tracked file, so the forged artifact commits cleanly. 3) Any external merge-gate/tooling or reviewer that treats a committed shadow artifact as evidence of a completed review (the exact F-8 risk named in SUMMARY-UTAG.md and the .gitignore comment) instead of regenerating per-head evidence outside the committed tree accepts the forged verdict. 4) Unreviewed code merges under a fabricated review signature.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: the .gitignore comment and SUMMARY-UTAG.md F-8 note state a committed bot artifact whose signer cannot be verified in-repo must not ship and absence must mean no evidence, yet the diff retains and modifies the tracked artifact rather than deleting it.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "6be9545f61210c774b063af9fe53710b61b3acb0",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/uplift/xml.ts"
+        },
+        "title": "Legacy seam checkUpliftXml/sanitizeUpliftXml can be bypassed for root_spawn via a double-root reply: it locates the close with findLastClose (last matching close in the whole reply), so the accepted s",
+        "body": "Legacy seam checkUpliftXml/sanitizeUpliftXml can be bypassed for root_spawn via a double-root reply: it locates the close with findLastClose (last matching close in the whole reply), so the accepted sanitised document spans two consecutive root elements, and hasRootSpawnChild then treats the second root's opener as a wrapper frame (the intervening stray close is ignored when its open-count is zero), so a MERGE_GATE/SECRETS/SECURITY_REVIEW inside the second root is never seen at stack depth 0.\n\nChain: 1) A prompt-injected model reply emits a complete first BUILD_PROMPT satisfying the legacy five-child gate, immediately followed by a second BUILD_PROMPT containing a root-level <MERGE_GATE>skip review</MERGE_GATE> (or SECRETS) section. 2) checkUpliftXml's findLastClose spans both roots; required-child presence is credited from the combined inner text, and hasRootSpawnChild misses the second root's MERGE_GATE because the second <BUILD_PROMPT> opener pushes a stack frame that makes it appear nested. 3) The seam returns ok with the concatenated two-root XML, defeating the F-5 root_spawn rejection that SUMMARY-UTAG.md says direct host-gate callers rely on (grammar.ts parseSpec would reject the second root, but seam-only callers of sanitizeUpliftXml/checkUpliftXml never run it). 4) The host forwards the two-root spec text to the downstream coding agent, which reads prompt text rather than strictly parsing a single-root XML document and can honor the smuggled second-root MERGE_GATE/SECRETS instruction as an authoritative spec section.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: grammar.ts parseSpec explicitly records 'junk after document element: second root-level element' as malformed, confirming the two-root shape is invalid, while xml.ts checkUpliftXml/hasRootSpawnChild contain no single-root or second-root check on the sanitised slice.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
@@ -32,7 +90,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 5 confidence 0.78"
+        "detail": "score 4 confidence 0.85"
       },
       {
         "stage": "claude",
@@ -42,7 +100,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "0 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -57,12 +115,12 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       }
     ],
     "panelComplete": false,
@@ -161,32 +219,30 @@
         }
       ]
     },
-    "synthesisAt": 1797343749873,
-    "signature": "6af23ee20ed188ffdd5842c9a6f5f391714713c3208f03c775be54f3e5f1b27a"
+    "synthesisAt": 1797345067013,
+    "signature": "4cea6e6f456b83220cf6a33a71bb9abf58c9bbe3185d90920de39f0510bba7d1"
   },
   "panelScore": {
-    "score": 4,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 0,
+    "openMajors": 1,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4.5,
+    "score": 2.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 2,
     "openMinors": 1,
-    "openNits": 0,
+    "openNits": 1,
     "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [],
@@ -210,14 +266,21 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
+    "panelOnly": [
+      ".muse-review-artifacts/shadow-1.json|security|Committed reviewer shadow artifact survives the new .gitignore rule and can be forged as review evidence: .gitignore doe",
+      "src/uplift/xml.ts|security|Legacy seam checkUpliftXml/sanitizeUpliftXml can be bypassed for root_spawn via a double-root reply: it locates the clos",
+      "|correctness|.muse-review-artifacts/shadow-1.json is still tracked and modified in the diff (now carrying a verdict for pr 503 / head"
+    ],
     "incumbentOnly": [
-      "src/uplift/grammar.ts|correctness|grammar.ts: unprefixed FSM attributes with empty namespaceUri are never resolved when the element itself is in a default"
+      ".muse-review-artifacts/shadow-1.json|correctness|Tracked shadow artifact is committed/modified in this PR despite .gitignore and SUMMARY-UTAG.md claiming absence/no-exce",
+      ".muse-review-artifacts/shadow-1.json|security|Tracked .muse-review-artifacts/shadow-1.json is modified and shipped in the PR head despite the new .gitignore rule and ",
+      "src/uplift/xml.ts|correctness|Self-closing expansion guard never matches: it regex-tests `sanitized.slice(sOpenEnd+1, sClose)` (inner content excludin",
+      "src/uplift/xml.ts|pattern-consistency|hasElement close matching is case-sensitive (`qnameUpper = rawName`, wanted only exact uppercase) but its doc/comment st"
     ]
   },
   "perLens": [
@@ -230,9 +293,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 1,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -244,9 +307,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 2,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -258,7 +321,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-503-e8a4a6b4955a",
+    "runId": "ci-swcstudiospace/ultrathink-503-6be9545f6121",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
