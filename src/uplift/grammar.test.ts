@@ -361,10 +361,15 @@ describe("baseline regression: distinct-tag vocabulary oracle only (text-free fi
 	const baseline = JSON.parse(
 		readFileSync(`${import.meta.dir}/fixtures/baseline-specs.json`, "utf8"),
 	) as Baseline[];
+	// FORENSIC §2.5 measured distinct-tag counts, in fixture session order.
+	// Hardcoded here (independent of the fixture) so dropping, duplicating,
+	// or renaming-to-an-existing tag in baseline-specs.json fails below.
+	const FORENSIC_DISTINCT_TAG_COUNTS = [32, 18, 26, 39, 26, 52, 39, 22, 30, 30];
 
 	test("10/10 reconstructed placeholder records parse standalone; full grammar gate also exercised (F-11 parse-only)", () => {
 		expect(baseline.length).toBe(10);
-		for (const spec of baseline) {
+		expect(FORENSIC_DISTINCT_TAG_COUNTS.length).toBe(baseline.length);
+		for (const [index, spec] of baseline.entries()) {
 			const fragment = spec.tags.map((t) => `<${t}>x</${t}>`).join("");
 			const record = `<UPLIFTED_PROMPT corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>baseline</ORIGINAL>${fragment}</UPLIFTED_PROMPT>`;
 			const { failures } = parseSpec(record);
@@ -382,9 +387,10 @@ describe("baseline regression: distinct-tag vocabulary oracle only (text-free fi
 			for (const f of gated.failures) {
 				expect(f.line).toMatch(/^GRAMMAR\/(parse|skeleton|nesting|duplicate)\/[a-z_]+: </);
 			}
-			// Tag-set fidelity against FORENSIC §2.5's measured distinct-tag counts.
+			// Tag-set fidelity against the hardcoded FORENSIC §2.5 counts above
+			// (never derived from the fixture): + root + ORIGINAL from the re-wrap.
 			const distinct = new Set(specTags(record).filter((t) => /^[A-Z][A-Z0-9_]*$/.test(t)));
-			expect(distinct.size).toBe(spec.tags.length + 2); // + root + ORIGINAL
+			expect(distinct.size).toBe(FORENSIC_DISTINCT_TAG_COUNTS[index]! + 2);
 		}
 	});
 

@@ -1,0 +1,325 @@
+{
+  "briefHash": "b812ee8b7115b619551153ed2b83e629832042657815c44d1d95a1b77467ded0",
+  "verdict": {
+    "briefHash": "b812ee8b7115b619551153ed2b83e629832042657815c44d1d95a1b77467ded0",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 503,
+    "headSha": "0904078281c7ff6b8434e7fb9a5b1c6ffb9fa4bd",
+    "round": 1,
+    "score": {
+      "score": 2.5,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 2,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "0904078281c7ff6b8434e7fb9a5b1c6ffb9fa4bd",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".muse-review-artifacts/shadow-1.json remains a tracked (now empty) file in the diff: the new .gitignore rule does not untrack it, contradicting the F-8/SUMMARY requirement to git rm it so absence (not",
+        "body": ".muse-review-artifacts/shadow-1.json remains a tracked (now empty) file in the diff: the new .gitignore rule does not untrack it, contradicting the F-8/SUMMARY requirement to git rm it so absence (not an empty tombstone/invalid-JSON artifact) is the shipped state.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "0904078281c7ff6b8434e7fb9a5b1c6ffb9fa4bd",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "grammar.test.ts baseline regression derives the expected distinct-tag count from the fixture itself (spec.tags.length + 2) without encoding the FORENSIC 2.5 counts, so fixture tag drift would not be c",
+        "body": "grammar.test.ts baseline regression derives the expected distinct-tag count from the fixture itself (spec.tags.length + 2) without encoding the FORENSIC 2.5 counts, so fixture tag drift would not be caught despite the SUMMARY claim that counts reproduce exactly.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "0904078281c7ff6b8434e7fb9a5b1c6ffb9fa4bd",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/kb/lifecycle.ts",
+          "lineStart": 928,
+          "side": "RIGHT"
+        },
+        "title": "In syncAllKb, replacing `continue` in the kbRepoSubdir catch with a comment makes the catch fall through to the remainder of the loop body for repos that are not KB subdirs, instead of skipping that r",
+        "body": "In syncAllKb, replacing `continue` in the kbRepoSubdir catch with a comment makes the catch fall through to the remainder of the loop body for repos that are not KB subdirs, instead of skipping that repo. Verify the post-catch code cannot act on the invalid repo/subdir (e.g. deletion/pruning of orphan subdirs) before this scopes as exploitable; if it can, a non-KB repo entry chains into unintended orphan handling.\n\nChain: 1) An entry whose kbRepoSubdir(repo) throws (not a KB repo subdir) is caught. 2) Formerly `continue` skipped the rest of that loop iteration; now execution falls through to the code after the try/catch within the same iteration. 3) If that trailing code prunes/mutates state keyed by kbRepoSubdir(repo) or a derived subdir, the invalid entry reaches it with an undefined/bad key, potentially deleting or corrupting KB state for a legitimate repo.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"diff-only signal: catch-block control-flow change from `continue` to fall-through in src/kb/lifecycle.ts syncAllKb (no D-ref this round)\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "5 parts across 15 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 4 confidence 0.85"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797332839116,
+    "signature": "a3679cbc27513b587deb0e39d5a3af306508ab2f74e5e08160885a919700e7d1"
+  },
+  "panelScore": {
+    "score": 2.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 2,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 3.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "1 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/kb/lifecycle.ts|security|In syncAllKb, replacing `continue` in the kbRepoSubdir catch with a comment makes the catch fall through to the remainde",
+      "|correctness|.muse-review-artifacts/shadow-1.json remains a tracked (now empty) file in the diff: the new .gitignore rule does not un",
+      "|correctness|grammar.test.ts baseline regression derives the expected distinct-tag count from the fixture itself (spec.tags.length + "
+    ],
+    "incumbentOnly": [
+      ".muse-review-artifacts/shadow-1.json|correctness|File is emptied to a zero-byte tracked blob rather than removed: adding .muse-review-artifacts/* to .gitignore does not ",
+      ".muse-review-artifacts/shadow-1.json|security|The F-8 fix empties but does not untrack .muse-review-artifacts/shadow-1.json: the diff replaces its signed verdict (gat",
+      "src/uplift/grammar.test.ts|test-quality|Baseline fidelity assertion is self-referential: the distinct-tag count is compared to spec.tags.length+2 derived from t"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-503-0904078281c7",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}
