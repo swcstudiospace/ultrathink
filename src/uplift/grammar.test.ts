@@ -1471,6 +1471,17 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 			expect(() => canonicalSpecPath(bad), bad).toThrow();
 		expect(canonicalSpecPath("s1")).toBe("state/s1.spec.xml");
 	});
+	test("F-6/F-8: unbound prefixed from/to fail closed; reserved names decided on written filename", () => {
+		const xml = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF><STATES><STATE name="A" /></STATES><TRANSITION a:from="A" a:to="A"><GUARD>always</GUARD></TRANSITION></SURF>`,
+		);
+		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).toContain(
+			"fsm_dangling_transition",
+		);
+		for (const bad of ["CON.foo", "con.txt", "COM1.txt"]) expect(() => canonicalSpecPath(bad), bad).toThrow();
+		expect(canonicalSpecPath("COM1x")).toBe("state/COM1x.spec.xml");
+	});
 	test("F-5: foreign-namespace FSM leaf under same-local parent is not depth-exempt", () => {
 		const xml = canonical(
 			"BUILD_PROMPT",

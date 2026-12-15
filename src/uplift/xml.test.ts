@@ -312,6 +312,20 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		});
 	});
 
+	test("F-4/F-5: interleaved mismatched nesting counts a direct child; ORIGINAL-FOO is preserved", () => {
+		const interleaved = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE><B>s</SCOPE></B>");
+		expect(checkUpliftXml(`<BUILD_PROMPT>${interleaved}</BUILD_PROMPT>`, "o").ok).toBe(true);
+		const unbalancedInner = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE><B>s</SCOPE>");
+		expect(checkUpliftXml(`<BUILD_PROMPT>${unbalancedInner}</BUILD_PROMPT>`, "o").ok).toBe(true);
+		const out = ensureOriginal(
+			"<BUILD_PROMPT><ORIGINAL-FOO>keep</ORIGINAL-FOO><ORIGINAL:foo>keep2</ORIGINAL:foo></BUILD_PROMPT>",
+			"orig",
+		);
+		expect(out).toContain("<ORIGINAL-FOO>keep</ORIGINAL-FOO>");
+		expect(out).toContain("<ORIGINAL:foo>keep2</ORIGINAL:foo>");
+		expect(out.match(/<ORIGINAL>/g)?.length).toBe(1);
+	});
+
 	test("a complete reply is accepted with the code-owned ORIGINAL", () => {
 		const checked = checkUpliftXml(fullSpec(), "hello");
 		expect(checked.ok).toBe(true);

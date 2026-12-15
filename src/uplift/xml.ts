@@ -101,6 +101,11 @@ function findLastClose(text: string, name: string, min: number): number {
 function hasElement(inner: string, name: string): boolean {
 	const wanted = name.toUpperCase();
 	const openStack: string[] = [];
+	// F-4: a direct (stack-empty) non-self-closing opener counts once ANY later
+	// close tag with its name appears, even interleaved/mismatched
+	// (<SCOPE><B></SCOPE></B>); a mismatched close also recovers the stack by
+	// popping up to its match so following direct children are not suppressed.
+	let pendingDirectClose = false;
 	for (let i = 0; i < inner.length; ) {
 		if (inner[i] !== "<") {
 			const nextLt = inner.indexOf("<", i);
@@ -193,11 +198,11 @@ function hasElement(inner: string, name: string): boolean {
 				qparts.length <= 2 && qparts.every((p) => p.length > 0) ? qparts[qparts.length - 1]! : "";
 			const localUpper = localName.toUpperCase();
 			if (isClose) {
-				if (openStack[openStack.length - 1] === localUpper) {
-					openStack.pop();
-					if (openStack.length === 0 && localUpper === wanted) return true;
-				}
+				if (localUpper === wanted && pendingDirectClose) return true;
+				const at = openStack.lastIndexOf(localUpper);
+				if (at !== -1) openStack.length = at;
 			} else if (selfClosingSlashAt(inner, i, e) === -1) {
+				if (openStack.length === 0 && localUpper === wanted) pendingDirectClose = true;
 				openStack.push(localUpper);
 			}
 			i = e + 1;
@@ -293,13 +298,16 @@ function removeOriginal(xml: string): string {
 			let e = tagEndAt(xml, i);
 			// F-4: a model ORIGINAL whose attribute contains `<` (invalid XML)
 			// must still be stripped, not left beside the code-owned element.
-			if (e === -1 && /^<(\/?)(?:[A-Za-z_][\w.-]*:)?ORIGINAL\b/i.test(xml.slice(i, i + 32)))
+			if (
+				e === -1 &&
+				/^<(\/?)(?:[A-Za-z_][\w.-]*:)?ORIGINAL(?![\w:.-])/i.test(xml.slice(i, i + 40))
+			)
 				e = tagEndAtLenient(xml, i);
 			if (e === -1) {
 				i++;
 				continue;
 			}
-			const m = /^<(\/?)(?:[A-Za-z_][\w.-]*:)?ORIGINAL\b/i.exec(xml.slice(i, e + 1));
+			const m = /^<(\/?)(?:[A-Za-z_][\w.-]*:)?ORIGINAL(?![\w:.-])/i.exec(xml.slice(i, e + 1));
 			if (!m) {
 				i = e + 1;
 				continue;
