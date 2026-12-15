@@ -619,7 +619,9 @@ function sanitizedGitConfig(commonDir: string): string {
 			// verbatim from untrusted config; invalid values are dropped so
 			// the pinned defaults below apply.
 			const scalar = value.split(/[;#]/)[0]?.trim() ?? "";
-			const boolVal = /^(true|false|on|off|yes|no|1|0)$/i.test(scalar) ? scalar.toLowerCase() : null;
+			const boolVal = /^(true|false|on|off|yes|no|1|0)$/i.test(scalar)
+				? scalar.toLowerCase()
+				: null;
 			if (section === "core" && coreAllowed.has(key)) {
 				if (key === "repositoryformatversion") {
 					if (/^\d+$/.test(scalar)) kept.core?.push(`\t${key} = ${scalar}`);
