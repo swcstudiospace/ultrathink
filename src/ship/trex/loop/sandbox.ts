@@ -485,11 +485,10 @@ export function buildTrexSandboxArgs(
 				.map((s) => normalizeWritablePath(s))
 				.filter((s) => rel === s.path || rel.startsWith(`${s.path}/`))
 				.sort((a, b) => b.path.length - a.path.length)[0];
-			if (coveringSpec?.kind) isDir = coveringSpec.kind === "directory" && rel === coveringSpec.path;
+			if (coveringSpec?.kind)
+				isDir = coveringSpec.kind === "directory" && rel === coveringSpec.path;
 			else if (
-				[".git", ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config", ".azure"].includes(
-					base,
-				)
+				[".git", ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config", ".azure"].includes(base)
 			)
 				isDir = true;
 			else isDir = false;

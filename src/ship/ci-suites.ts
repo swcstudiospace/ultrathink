@@ -839,87 +839,88 @@ export async function createCiSuitesSession(
 				detail:
 					"quarantined: prior trexLoop abandoned while live in shared cwd; shadow TREX skipped for later rounds",
 			};
-		} else try {
-			const loadedPlan = loadRepoRunPlan(cwd);
-			if (!loadedPlan.plan) {
-				trex = { status: "skipped", detail: loadedPlan.reason };
-			} else {
-				const plan = loadedPlan.plan;
-				const cls = prClassForTier(tier);
-				const resolution = resolveStageToggle("trex", { stages: options.stages, env });
-				if (!resolution.enabled) {
-					const stageRun = stageRunForResolution(resolution);
-					trex = {
-						status: "skipped",
-						detail: stageRun?.detail ?? "trex toggle off",
-					};
-				} else if (plan.rehearsalRequired && dryRun(plan, cls).steps.length === 0) {
-					trex = { status: "skipped", detail: "rehearsal-failed: plan lists no steps" };
+		} else
+			try {
+				const loadedPlan = loadRepoRunPlan(cwd);
+				if (!loadedPlan.plan) {
+					trex = { status: "skipped", detail: loadedPlan.reason };
 				} else {
-					const hostResolution = await resolveTrexHost(env, {
-						...(seams.sandboxHost ? { sandboxHost: seams.sandboxHost } : {}),
-						...(seams.realmTransport ? { realmTransport: seams.realmTransport } : {}),
-						...(seams.realmClientForWorkdir
-							? { realmClientForWorkdir: seams.realmClientForWorkdir }
-							: {}),
-					});
-					if (!hostResolution.host) {
-						trex = { status: "skipped", detail: hostResolution.reason };
+					const plan = loadedPlan.plan;
+					const cls = prClassForTier(tier);
+					const resolution = resolveStageToggle("trex", { stages: options.stages, env });
+					if (!resolution.enabled) {
+						const stageRun = stageRunForResolution(resolution);
+						trex = {
+							status: "skipped",
+							detail: stageRun?.detail ?? "trex toggle off",
+						};
+					} else if (plan.rehearsalRequired && dryRun(plan, cls).steps.length === 0) {
+						trex = { status: "skipped", detail: "rehearsal-failed: plan lists no steps" };
 					} else {
-						let ladderLevel: string | undefined;
-						try {
-							const ladder = createLadder({
-								host: hostResolution.host,
-								runId: `ci-${options.repo}-${options.prNumber}-trex-r${input.round}`,
-							});
-							ladderLevel = ladder.level();
-						} catch (error) {
-							trex = {
-								status: "failed",
-								detail: `ladder-error: ${shortDetail(error, secrets)}`,
-							};
-						}
-						if (ladderLevel === undefined && trex.status === "failed") {
-							// Ladder refused the host shape; TREX stays skipped, never fatal.
-						} else if (ladderLevel === "static-only") {
-							trex = { status: "skipped", detail: "ladder-static-only" };
+						const hostResolution = await resolveTrexHost(env, {
+							...(seams.sandboxHost ? { sandboxHost: seams.sandboxHost } : {}),
+							...(seams.realmTransport ? { realmTransport: seams.realmTransport } : {}),
+							...(seams.realmClientForWorkdir
+								? { realmClientForWorkdir: seams.realmClientForWorkdir }
+								: {}),
+						});
+						if (!hostResolution.host) {
+							trex = { status: "skipped", detail: hostResolution.reason };
 						} else {
-							const report = await runRepro(plan, hostResolution.host, cwd, {
-								cls,
-								stages: options.stages,
-								env,
-								timeoutMs: options.timeoutMs,
-								artifactChecker: fsArtifactChecker,
-							});
-							const evidence = evidenceComments(report);
-							writeArtifact(`trex-${input.round}.json`, { report, evidence });
+							let ladderLevel: string | undefined;
 							try {
-								await hostResolution.drain?.();
-							} catch {
-								// Teardown drain is best-effort evidence hygiene.
+								const ladder = createLadder({
+									host: hostResolution.host,
+									runId: `ci-${options.repo}-${options.prNumber}-trex-r${input.round}`,
+								});
+								ladderLevel = ladder.level();
+							} catch (error) {
+								trex = {
+									status: "failed",
+									detail: `ladder-error: ${shortDetail(error, secrets)}`,
+								};
 							}
-							if (report.stageRun) {
-								trex = {
-									status: report.stageRun.status === "ran" ? "ran" : report.stageRun.status,
-									detail: report.stageRun.detail ?? "trex stage did not run",
-									reproduced: report.reproduced,
-									evidence: evidence.map((entry) => entry.body),
-								};
+							if (ladderLevel === undefined && trex.status === "failed") {
+								// Ladder refused the host shape; TREX stays skipped, never fatal.
+							} else if (ladderLevel === "static-only") {
+								trex = { status: "skipped", detail: "ladder-static-only" };
 							} else {
-								trex = {
-									status: "ran",
-									detail: `${report.steps.length} step(s) reproduced=${report.reproduced} ladder=${ladderLevel ?? "full"}`,
-									reproduced: report.reproduced,
-									evidence: evidence.map((entry) => entry.body),
-								};
+								const report = await runRepro(plan, hostResolution.host, cwd, {
+									cls,
+									stages: options.stages,
+									env,
+									timeoutMs: options.timeoutMs,
+									artifactChecker: fsArtifactChecker,
+								});
+								const evidence = evidenceComments(report);
+								writeArtifact(`trex-${input.round}.json`, { report, evidence });
+								try {
+									await hostResolution.drain?.();
+								} catch {
+									// Teardown drain is best-effort evidence hygiene.
+								}
+								if (report.stageRun) {
+									trex = {
+										status: report.stageRun.status === "ran" ? "ran" : report.stageRun.status,
+										detail: report.stageRun.detail ?? "trex stage did not run",
+										reproduced: report.reproduced,
+										evidence: evidence.map((entry) => entry.body),
+									};
+								} else {
+									trex = {
+										status: "ran",
+										detail: `${report.steps.length} step(s) reproduced=${report.reproduced} ladder=${ladderLevel ?? "full"}`,
+										reproduced: report.reproduced,
+										evidence: evidence.map((entry) => entry.body),
+									};
+								}
 							}
 						}
 					}
 				}
+			} catch (error) {
+				trex = { status: "failed", detail: shortDetail(error, secrets) };
 			}
-		} catch (error) {
-			trex = { status: "failed", detail: shortDetail(error, secrets) };
-		}
 
 		// ---- TREX full loop (Wave 3 W3a, additive + opt-in) ----
 		// Runs only when the host injects the seam; fail-open like every
