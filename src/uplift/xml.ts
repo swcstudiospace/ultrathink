@@ -278,11 +278,15 @@ function hasElement(
 			const validQname = qparts.length <= 2 && qparts.every((p) => p.length > 0);
 			const localName = validQname ? qparts[qparts.length - 1]! : "";
 			const localUpper = localName.toUpperCase();
+			// F-5: close matching is qname-exact (case-insensitive whole qname,
+			// as before), never local-only: a same-local close under a different
+			// prefix/namespace cannot pop or credit this frame, matching grammar.ts.
+			const qnameUpper = rawName.toUpperCase();
 			if (isClose) {
-				if (openCounts.has(localUpper)) {
+				if (openCounts.has(qnameUpper)) {
 					let at = -1;
 					for (let s = openStack.length - 1; s >= 0; s--)
-						if (openStack[s]!.name === localUpper) {
+						if (openStack[s]!.name === qnameUpper) {
 							at = s;
 							break;
 						}
@@ -301,7 +305,7 @@ function hasElement(
 						}
 					}
 				}
-			} else if (selfClosingSlashAt(inner, i, e) === -1) {
+			} else {
 				let wanted: string | null = null;
 				if (validQname && openStack.length === 0 && wantedNames.has(localUpper)) {
 					const own = parseNamespaceBindings(inner.slice(nameEnd, e));
@@ -320,8 +324,17 @@ function hasElement(
 					}
 					if (uri !== undefined && uri === rootNs.uri) wanted = localUpper;
 				}
-				openStack.push({ name: localUpper, wanted });
-				openCounts.set(localUpper, (openCounts.get(localUpper) ?? 0) + 1);
+				if (selfClosingSlashAt(inner, i, e) !== -1) {
+					// F-6: a self-closing direct child is present (grammar skeleton
+					// counts presence regardless of self-closing); credit it now.
+					if (wanted !== null) {
+						found.add(wanted);
+						if (found.size === wantedNames.size) return found;
+					}
+				} else {
+					openStack.push({ name: qnameUpper, wanted });
+					openCounts.set(qnameUpper, (openCounts.get(qnameUpper) ?? 0) + 1);
+				}
 			}
 			i = e + 1;
 		}
@@ -509,17 +522,20 @@ function removeOriginal(xml: string): string {
 			} else if (selfClosing) {
 				spans.push({ start: i, end: e + 1 });
 			} else {
-				// F-8 (round-1): a close pairs with the most recent opener, so an
-				// earlier unclosed opener drops only its tag (trailing pass below)
-				// and keeps intervening content instead of swallowing it here.
+				// A close pairs with the most recent opener; any earlier unclosed
+				// opener is stripped with its content by the trailing pass below.
 				const opener = unclosed.pop();
 				spans.push({ start: opener ? opener.start : i, end: e + 1 });
 			}
 			i = e + 1;
 		} else i++;
 	}
-	// Openers the model never closed: drop every such tag, keep what follows each.
-	for (const u of unclosed) spans.push(u);
+	// F-7: openers the model never closed strip their content up to the root
+	// close (a trailing `</root>` is preserved) or end of input, so unclosed
+	// model ORIGINAL text can never survive outside the code-owned element.
+	const tailClose = /<\/[A-Za-z_][\w:.-]*>\s*$/.exec(xml);
+	const bound = tailClose ? xml.length - tailClose[0].length : xml.length;
+	for (const u of unclosed) spans.push({ start: u.start, end: Math.max(u.end, bound) });
 	spans.sort((a, b) => a.start - b.start);
 	let out = "";
 	let copied = 0;

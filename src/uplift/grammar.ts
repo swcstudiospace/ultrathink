@@ -507,7 +507,21 @@ function localAttrValue(node: SpecNode, local: string): string | undefined {
 	// no unprefixed attribute exists. Hand-built nodes (no parseAttrs record)
 	// fall back to treating a present local key as the unprefixed attribute.
 	const genuine = genuineUnprefixedKeys.get(node.attrs);
-	const hasUnprefixed = genuine ? genuine.has(local) : local in node.attrs;
+	// F-8: hand-built nodes have no genuine record, so a bare local key may be
+	// a prefixed alias (parseAttrs-style) rather than a true unprefixed
+	// attribute. When a prefixed same-local key coexists, do not trust the
+	// local key as genuine; fall through to the namespace-aware scan below so
+	// exported attrs and validator resolution agree. With no prefixed sibling
+	// the local key can only be the unprefixed attribute.
+	const hasUnprefixed = genuine
+		? genuine.has(local)
+		: local in node.attrs &&
+			!Object.keys(node.attrs).some(
+				(k) =>
+					k.includes(":") &&
+					!k.startsWith("xmlns:") &&
+					k.slice(k.lastIndexOf(":") + 1) === local,
+			);
 	if (hasUnprefixed) return node.attrs[local];
 	if (local === "grammar" || local === "xmlns") return undefined;
 	// F-11: a prefixed candidate resolves by expanded name - prefer the first
@@ -2639,12 +2653,10 @@ export function specTags(xml: string): string[] {
 /** Maximum section nesting depth of a canonical record, root = 1 (§5 W3; FSM leaves exempt, as in the validator). */
 export function specMaxDepth(xml: string): number {
 	const { root, failures } = parseSpec(xml);
-	// F-4: oversize input parses to root=null; surface it above the cap so a
-	// caller gating on specMaxDepth(xml) <= MAX_DEPTH fails it, never accepts 0.
-	if (!root)
-		return failures.some((f) => f.check === "parse" && f.code === "size_exceeded")
-			? MAX_DEPTH + 1
-			: 0;
+	// F-9: any root=null parse failure (oversize, no_root, malformed) is
+	// fail-closed above the cap, so specMaxDepth(xml) <= MAX_DEPTH never
+	// accepts depthless garbage.
+	if (!root) return MAX_DEPTH + 1;
 	let max = 0;
 	walk(root, (n) => {
 		if (isDepthExempt(n)) return;

@@ -34,23 +34,30 @@ import { acquireWorktreeLock, releaseWorktreeLock, worktreeLockPath } from "./wo
  * `afterEach` sweep below cleans any allocation a failed attempt
  * allocated but never reached its `finally` for.
  */
-const liveScratchDirs = new Map<string, { cleaned: boolean }>();
+const liveScratchDirs = new Map<string, { cleaned: boolean; dir: string }>();
+// F-10: every record ever tracked, including superseded ones, so re-tracking
+// a path never orphans the superseded dir from the afterEach sweep. The
+// ownership map above still governs which closure may remove a live dir.
+const allScratchRecords = new Set<{ cleaned: boolean; dir: string }>();
 
 function trackScratch(dir: string): () => void {
-	const record = { cleaned: false };
+	const record = { cleaned: false, dir };
 	liveScratchDirs.set(dir, record);
+	allScratchRecords.add(record);
 	return () => {
 		if (record.cleaned || liveScratchDirs.get(dir) !== record) return;
 		rmSync(dir, { recursive: true, force: true });
 		record.cleaned = true;
+		allScratchRecords.delete(record);
 		if (liveScratchDirs.get(dir) === record) liveScratchDirs.delete(dir);
 	};
 }
 
 function cleanupScratch(): void {
 	let firstError: unknown;
-	for (const [dir, record] of [...liveScratchDirs]) {
-		if (record.cleaned || liveScratchDirs.get(dir) !== record) continue;
+	for (const record of [...allScratchRecords]) {
+		if (record.cleaned) continue;
+		const { dir } = record;
 		try {
 			rmSync(dir, { recursive: true, force: true });
 		} catch (e) {
@@ -58,6 +65,7 @@ function cleanupScratch(): void {
 			continue;
 		}
 		record.cleaned = true;
+		allScratchRecords.delete(record);
 		if (liveScratchDirs.get(dir) === record) liveScratchDirs.delete(dir);
 	}
 	if (firstError) throw firstError;

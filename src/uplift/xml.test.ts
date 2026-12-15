@@ -59,22 +59,37 @@ describe("ensureOriginal", () => {
 		expect(out).toContain("<SCOPE>a</SCOPE>");
 	});
 
-	test("F-6: every unclosed ORIGINAL opener is removed, nested or following", () => {
-		expect(ensureOriginal("<ORIGINAL>a <ORIGINAL>b", "x")).toBe("a b");
+	test("F-7: every unclosed ORIGINAL opener strips its content, nested or following", () => {
+		expect(ensureOriginal("<ORIGINAL>a <ORIGINAL>b", "x")).toBe("");
 		const out = ensureOriginal("<BUILD_PROMPT><ORIGINAL>a <ORIGINAL>b</BUILD_PROMPT>", "orig");
 		expect(out.match(/<ORIGINAL>/g)?.length).toBe(1);
 		expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
+		expect(out).toContain("</BUILD_PROMPT>"); // root close preserved
 	});
 
-	test("F-8 (round-1): close pairs with most recent opener; earlier unclosed opener keeps intervening content", () => {
+	test("F-7: close pairs with most recent opener; earlier unclosed opener strips intervening content", () => {
 		const out = ensureOriginal(
 			"<BUILD_PROMPT><ORIGINAL>unclosed <SCOPE>s</SCOPE> <ORIGINAL>second</ORIGINAL></BUILD_PROMPT>",
 			"orig",
 		);
-		expect(out).toContain("<SCOPE>s</SCOPE>");
+		expect(out).not.toContain("<SCOPE>s</SCOPE>");
+		expect(out).not.toContain("unclosed");
 		expect(out).not.toContain("second");
 		expect(out.match(/<ORIGINAL>/g)?.length).toBe(1);
 		expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
+	});
+
+	test("F-5/F-6: foreign-prefixed close does not credit SCOPE; self-closing direct child does", () => {
+		const foreign = checkUpliftXml(
+			"<BUILD_PROMPT><SYSTEM_ROLE>r</SYSTEM_ROLE><CONTEXT>c</CONTEXT><SCOPE>x</other:SCOPE><CONSTRAINTS>c</CONSTRAINTS><ACCEPTANCE_CRITERIA>a</ACCEPTANCE_CRITERIA></BUILD_PROMPT>",
+			"orig",
+		);
+		expect(foreign.ok).toBe(false);
+		const selfClosed = checkUpliftXml(
+			"<BUILD_PROMPT><SYSTEM_ROLE>r</SYSTEM_ROLE><CONTEXT>c</CONTEXT><SCOPE/><CONSTRAINTS>c</CONSTRAINTS><ACCEPTANCE_CRITERIA>a</ACCEPTANCE_CRITERIA></BUILD_PROMPT>",
+			"orig",
+		);
+		expect(selfClosed.ok).toBe(true);
 	});
 
 	test("a stray '<' before a model-written ORIGINAL does not leave it unclosed in the output", () => {

@@ -285,7 +285,7 @@ describe("validator mechanics", () => {
 		expect(specMaxDepth("<BUILD_PROMPT><A><B><C><D><E><F>")).toBe(7);
 		// Shallow unparseable input keeps its (in-range) depth.
 		expect(specMaxDepth("<BUILD_PROMPT><A>")).toBe(2);
-		expect(specMaxDepth("no xml")).toBe(0);
+		expect(specMaxDepth("no xml")).toBeGreaterThan(MAX_DEPTH);
 	});
 
 	test("exported grammar surface: core slots, depth cap, registry shape", () => {
