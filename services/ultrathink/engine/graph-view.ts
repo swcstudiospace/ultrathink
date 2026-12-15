@@ -403,17 +403,12 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		if (!isNodeKind(copy.kind)) copy.kind = "critique";
 		return copy;
 	}) as unknown as ThoughtNode[];
-	const derivedLine = promptAccounting(unstamped);
-	// F-27: present accounting only when stamps are recorded (per the field's
-	// own contract); absent stamps derive nothing here rather than displaying
-	// the nominal allocation as spend. Parse the derived line once (no regex
-	// re-parse for the >48 flag).
-	// F-27 (round 4): trim-aware floor for the flag (allocateBranches stamps
-	// the unstamped copies with kind defaults trimmed to the 48 ceiling), so a
-	// compliant 8-node graph is not falsely flagged. Computed after derivedLine.
+	// F-28: allocate (trimming kind defaults to the 48 ceiling) BEFORE deriving
+	// the displayed line, so the displayed (derived) accounting and the >48
+	// flag below read the same trim-aware total for a compliant 8-node graph.
 	allocateBranches(unstamped);
-	const floorLine = promptAccounting(unstamped);
-	const derivedMatch = /^\d+ graph \+ \d+ node trees \((\d+) branches/.exec(floorLine);
+	const derivedLine = promptAccounting(unstamped);
+	const derivedMatch = /^\d+ graph \+ \d+ node trees \((\d+) branches/.exec(derivedLine);
 	if (derivedMatch && Number(derivedMatch[1]) > 48) view.branchBudgetExceeded = true;
 	if (stampedLine !== undefined) view.promptAccounting = `${stampedLine} (derived)`;
 	else if (hasStamp) view.promptAccounting = `${derivedLine} (derived)`;

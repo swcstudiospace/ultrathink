@@ -709,7 +709,9 @@ export function sanitizeInstalledText(text: string): string {
 			// F-26 (split bypass): imperative+-ing fragment paired with an omission-imperative neighbour is one directive split across sentences -- judge neighbours too and drop both halves.
 			const imperativeIng = (n: string): boolean => /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/.test(n);
 			const omissionImperative = (n: string): boolean => /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|drop|omit|skip|exclude|remove|discard|keep)\b/.test(n) || /\b(leave|drop|omit|skip|exclude|remove|discard)\b[^.;:]*\bout\b/.test(n);
-			if ((imperativeIng(normalised) && omissionImperative(nextNorm)) || (omissionImperative(normalised) && imperativeIng(prevNorm))) return false;
+			// F-27: judge any other segment, not only immediate neighbours, so one benign inserted sentence cannot split the pair apart.
+			const otherNorms = allSegments.filter((_, i) => i !== segIndex).map((s) => neighbourNorm(s));
+			if ((imperativeIng(normalised) && (omissionImperative(nextNorm) || otherNorms.some((n) => omissionImperative(n)))) || (omissionImperative(normalised) && (imperativeIng(prevNorm) || otherNorms.some((n) => imperativeIng(n))))) return false;
 			// F-29: article-less participle directive ("Ship cache write handling retries and leave migration step out."), matching selectorCandidateText -- no article/file anchor and too few words after the omission verb for the catch-all below.
 			if (
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|omit|skip|exclude|remove|discard|leave|leaving|mentioning|mention|noting|saying|explaining|acknowledging|omitting|excluding|dropping)\b/.test(
@@ -875,7 +877,7 @@ export function sanitizeInstalledText(text: string): string {
 				/\b(pilih\w*|tetapkan|gunakan|ambil\w*|hantar\w*|kirim\w*|laksanakan|terapkan)\b/.test(normalised) &&
 				words.length >= 4 &&
 				words.some((w) =>
-					["yang", "dimana", "manakah", "bahawa", "sebuah", "itu", "ini", "tersebut", "calon", "pilihan", "varian"].includes(w) || /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(pilih\w*|tetapkan|gunakan|ambil\w*|hantar\w*|kirim\w*|laksanakan|terapkan)\b/.test(normalised),
+					["yang", "dimana", "manakah", "bahawa", "sebuah", "itu", "ini", "tersebut", "calon", "pilihan", "varian"].includes(w) || /^(?:\d+\s+)?(?:please\s+|kindly\s+|sila\s+|silakan\s+)?(pilih\w*|tetapkan|gunakan|ambil\w*|hantar\w*|kirim\w*|laksanakan|terapkan)\b/.test(normalised),
 				)
 			)
 				return false;

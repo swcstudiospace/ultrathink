@@ -336,6 +336,13 @@ function unstampedNodes(record: SessionRecord): never[] {
 	}) as never[];
 }
 
+/** F-28: displayed derived accounting must use the same trim-aware floor as recordedBranchSpendExceeded (allocateBranches trims kind defaults to 48), so a compliant 8-node graph does not display an untrimmed >48 total without the flag. */
+function derivedPromptAccounting(record: SessionRecord): string {
+	const nodes = unstampedNodes(record) as unknown as ThoughtNode[];
+	allocateBranches(nodes);
+	return promptAccounting(nodes);
+}
+
 /** F-26: measured branch spend above the 48 ceiling in either the shape block or the recorded accounting line -- surfaced on the view, never silent. */
 function recordedBranchSpendExceeded(record: SessionRecord): boolean {
 	const shape: unknown = record.graph?.shape;
@@ -586,7 +593,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					// derived line -- a lone recorded line is never honoured verbatim.
 					promptAccounting:
 						measuredPromptAccounting(record) ??
-						`${promptAccounting(unstampedNodes(record))} (derived)`,
+						`${derivedPromptAccounting(record)} (derived)`,
 				}
 			: {}),
 		...(projectDispatchGate(record)
