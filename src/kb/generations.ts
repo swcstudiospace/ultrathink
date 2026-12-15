@@ -244,7 +244,11 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 			// recursing into the submodule tree under the alias prefix.
 			let targetRel = symlinkTargetRel(repoRoot, p, blobText(repoRoot, entry.oid));
 			const seenLinks = new Set<string>([p]);
-			while (targetRel !== null && tree.get(targetRel)?.mode === "120000" && !seenLinks.has(targetRel)) {
+			while (
+				targetRel !== null &&
+				tree.get(targetRel)?.mode === "120000" &&
+				!seenLinks.has(targetRel)
+			) {
 				seenLinks.add(targetRel);
 				const nextEntry = tree.get(targetRel) as HeadTreeEntry;
 				// Chain links are same-tree paths; their own linkRel is targetRel.
@@ -262,7 +266,11 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 			let bestGitlink = "";
 			let bestGitlinkEntry: HeadTreeEntry | undefined;
 			for (const [gp, ge] of tree) {
-				if (ge.mode === "160000" && targetRel.startsWith(`${gp}/`) && gp.length > bestGitlink.length) {
+				if (
+					ge.mode === "160000" &&
+					targetRel.startsWith(`${gp}/`) &&
+					gp.length > bestGitlink.length
+				) {
 					bestGitlink = gp;
 					bestGitlinkEntry = ge;
 				}
@@ -1792,10 +1800,14 @@ function pruneFiles(pointer: GenerationPointer, dir: string): void {
 			// not abort pruning of the remaining entries.
 			try {
 				rmSync(join(generationsDir(dir), entry.bundleFile), { force: true });
-			} catch { /* deferred to next record */ }
+			} catch {
+				/* deferred to next record */
+			}
 			try {
 				rmSync(join(generationsDir(dir), entry.manifestFile), { force: true });
-			} catch { /* deferred to next record */ }
+			} catch {
+				/* deferred to next record */
+			}
 		}
 	}
 }
@@ -2214,7 +2226,10 @@ export async function applyGeneration(
 			// F-25: include bare changed gitlink paths in earlyTargets so a
 			// symlink resolving to the gitlink dir (filtered out of
 			// effectiveEarlyPaths as a non-file) still counts its dependents.
-			const earlyTargets = new Set<string>([...effectiveEarlyPaths, ...changedSet.map((e) => e.path)]);
+			const earlyTargets = new Set<string>([
+				...effectiveEarlyPaths,
+				...changedSet.map((e) => e.path),
+			]);
 			for (const e of changedSet) if (e.oldPath !== undefined) earlyTargets.add(e.oldPath);
 			for (const [link, resolved] of symlinkTargetMap(root, opts.headSha))
 				if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
@@ -2583,9 +2598,7 @@ export async function applyGeneration(
 				// would masquerade as a valid inventory forever; refuse to
 				// chain a generation that would retain any empty hash.
 				const emptyHashRow = db
-					.query<{ path: string }, []>(
-						"SELECT path FROM kb_files WHERE content_hash = '' LIMIT 1",
-					)
+					.query<{ path: string }, []>("SELECT path FROM kb_files WHERE content_hash = '' LIMIT 1")
 					.get();
 				if (emptyHashRow !== null && emptyHashRow !== undefined)
 					throw new GenerationError(

@@ -447,65 +447,65 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			// F-34: resolve the owner on any assertion throw below so `done`
 			// can never hang the test instead of failing fast.
 			try {
-			for (let elapsed = 0; elapsed < 2_400; elapsed += 100) {
-				// F-32: sync fake-clock advances to a real heartbeat landing
-				// instead of advancing blindly: wait (bounded) for lastBeat to
-				// change after each advance so a lagging real timer on a loaded
-				// runner cannot make fake time race ahead of the beat.
-				// F-22: lock file may be mid-rewrite/deleted transiently; retry
-				// reads instead of failing spuriously on readFileSync throw.
-				const tryReadBeat = (): number | null => {
-					try {
-						return JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat;
-					} catch {
-						return null;
+				for (let elapsed = 0; elapsed < 2_400; elapsed += 100) {
+					// F-32: sync fake-clock advances to a real heartbeat landing
+					// instead of advancing blindly: wait (bounded) for lastBeat to
+					// change after each advance so a lagging real timer on a loaded
+					// runner cannot make fake time race ahead of the beat.
+					// F-22: lock file may be mid-rewrite/deleted transiently; retry
+					// reads instead of failing spuriously on readFileSync throw.
+					const tryReadBeat = (): number | null => {
+						try {
+							return JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat;
+						} catch {
+							return null;
+						}
+					};
+					let beatBefore = tryReadBeat();
+					for (let waited = 0; waited < 30 && beatBefore === null; waited += 1) {
+						await sleep(10);
+						beatBefore = tryReadBeat();
 					}
-				};
-				let beatBefore = tryReadBeat();
-				for (let waited = 0; waited < 30 && beatBefore === null; waited += 1) {
-					await sleep(10);
-					beatBefore = tryReadBeat();
-				}
-				now += 100;
-				await sleep(100);
-				let beatLanded = false;
-				for (let waited = 0; waited < 30; waited += 1) {
-					const beatNow = tryReadBeat();
-					if (beatNow !== null && beatNow !== beatBefore) {
-						beatLanded = true;
-						break;
+					now += 100;
+					await sleep(100);
+					let beatLanded = false;
+					for (let waited = 0; waited < 30; waited += 1) {
+						const beatNow = tryReadBeat();
+						if (beatNow !== null && beatNow !== beatBefore) {
+							beatLanded = true;
+							break;
+						}
+						await sleep(10);
 					}
-					await sleep(10);
-				}
-				// F-34: fail (not fall through) when the beat never landed.
-				expect(beatLanded).toBe(true);
-				attempts.push(
-					registerSession(
-						{
-							worktreeDir: a.dir,
-							stateDir: join(a.dir, "s-a2"),
-							runtimeId: "run-1",
-							owner: "owner-b",
-						},
-						base,
-					).status,
-				);
-				attempts.push(
-					(
-						await withFsmOwnership(
+					// F-34: fail (not fall through) when the beat never landed.
+					expect(beatLanded).toBe(true);
+					attempts.push(
+						registerSession(
 							{
-								worktreeDir: b.dir,
-								stateDir: join(b.dir, "s-b"),
+								worktreeDir: a.dir,
+								stateDir: join(a.dir, "s-a2"),
 								runtimeId: "run-1",
 								owner: "owner-b",
 							},
-							() => "should-not-run",
 							base,
-						)
-					).status,
-				);
-			}
-			releaseOwner.resolve();
+						).status,
+					);
+					attempts.push(
+						(
+							await withFsmOwnership(
+								{
+									worktreeDir: b.dir,
+									stateDir: join(b.dir, "s-b"),
+									runtimeId: "run-1",
+									owner: "owner-b",
+								},
+								() => "should-not-run",
+								base,
+							)
+						).status,
+					);
+				}
+				releaseOwner.resolve();
 			} catch (error) {
 				releaseOwner.resolve();
 				throw error;
