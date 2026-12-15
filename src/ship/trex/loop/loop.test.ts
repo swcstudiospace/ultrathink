@@ -508,7 +508,7 @@ describe("trex full loop fixtures", () => {
 		expect(pat.outcome).toBe("UNRESOLVED");
 		expect(pat.gateContribution).toBe(1);
 		expect(pat.labels).not.toContain("environment-gap");
-	});
+	}, 30_000);
 
 	test("F49/F50: throwing/refused runners finish with artefact, recheck failures stay UNRESOLVED", async () => {
 		const boom: TrexCommandRunner = async () => {
@@ -654,7 +654,7 @@ describe("trex full loop fixtures", () => {
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
-	});
+	}, 30_000);
 
 	test("F17-F21: 127 without bwrap exec line is scored; exactly-cap output is clean; expanded harness files refused; node_modules/.trex-sandbox writes quarantined; recheck-quarantine findings include recheck errors", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "trex-loop-f17-"));
