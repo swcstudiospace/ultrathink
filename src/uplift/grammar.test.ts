@@ -1071,6 +1071,24 @@ describe("review findings F-54..F-59 (round-5 regressions)", () => {
 		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).not.toContain("orphan_spawn");
 		expect(repairSpecOnce(xml).repairs.join(" ")).not.toContain("re-nested");
 	});
+	test("F-4: root MERGE_GATE/SECRETS/SECURITY_REVIEW fail as root_spawn (any case/namespace) and are refused canonically", () => {
+		for (const variant of [
+			"<MERGE_GATE>g</MERGE_GATE>",
+			"<secrets>k</secrets>",
+			'<ns:SECURITY_REVIEW xmlns:ns="urn:other">r</ns:SECURITY_REVIEW>',
+		]) {
+			const xml = canonical("BUILD_PROMPT", `${CORE}<SURF>s</SURF>${variant}`);
+			const v = validateSpecGrammar(xml);
+			expect(v.ok).toBe(false);
+			expect(v.failures.map((f) => f.code)).toContain("root_spawn");
+			expect(() => toCanonicalSpecRecord(xml, "o", "s1")).toThrow();
+		}
+		const nested = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF><MERGE_GATE>g</MERGE_GATE><SECRETS>k</SECRETS></SURF>`,
+		);
+		expect(validateSpecGrammar(nested).failures.map((f) => f.code)).not.toContain("root_spawn");
+	});
 	test("F-59: wide duplicate set repairs (bounded reparses over a linear scan)", () => {
 		const wide = canonical("BUILD_PROMPT", CORE + "<SURF>x</SURF>".repeat(50));
 		const r = repairSpecOnce(wide);

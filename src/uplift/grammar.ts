@@ -1623,13 +1623,17 @@ function isSurfaceLikeTag(tag: string): boolean {
 	return !entry || entry.type === "surface";
 }
 
+/** Root-spawn tags (registry `root: false`): never direct children of the root, in any
+ * case or namespace - the same set the live gate in run.ts rejects as root_spawn. */
+const ROOT_SPAWN_TAGS: readonly string[] = ["MERGE_GATE", "SECRETS", "SECURITY_REVIEW"];
+
 /** Tags that are subsection vocabulary and therefore orphans when found at the root (§7.3). */
 function isOrphanAtRoot(node: SpecNode): boolean {
 	if (node.parent === null || node.parent.parent !== null) return false;
-	// F-58/F-8: MERGE_GATE/SECRETS/SECURITY_REVIEW at root are not grammar
-	// orphans (any case/namespace); the live gate in run.ts rejects them as
-	// root_spawn, which would be unreachable if this emitted orphan_spawn.
-	if (["MERGE_GATE", "SECRETS", "SECURITY_REVIEW"].includes(node.name.toUpperCase())) return false;
+	// F-58/F-8: MERGE_GATE/SECRETS/SECURITY_REVIEW at root are not orphan_spawn;
+	// validateSpecGrammar emits the dedicated root_spawn failure for them instead,
+	// so both the live gate and toCanonicalSpecRecord's full gate reject them.
+	if (ROOT_SPAWN_TAGS.includes(node.name.toUpperCase())) return false;
 	// F-7: orphan/core classification is by expanded name. A foreign-namespace
 	// element is not grammar vocabulary at root, and a foreign-namespace
 	// same-local core tag does not occupy the core slot (see skeleton check).
@@ -1710,6 +1714,24 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 				),
 			);
 		}
+	}
+
+	// F-4: root-level MERGE_GATE/SECRETS/SECURITY_REVIEW (any case/namespace, as in
+	// run.ts) are root spawns - registry root:false. Emitted here, not as
+	// orphan_spawn (isOrphanAtRoot exempts them), so validateSpecGrammar is never
+	// weaker than the live gate and toCanonicalSpecRecord rejects the same shape.
+	for (const child of root.children) {
+		if (!ROOT_SPAWN_TAGS.includes(child.name.toUpperCase())) continue;
+		if (failures.length >= MAX_GRAMMAR_FAILURES) break;
+		failures.push(
+			failure(
+				"nesting",
+				"root_spawn",
+				child.name,
+				pathOf(child),
+				"spawned tag at root; belongs under its surface, never at root (GRAMMAR §3)",
+			),
+		);
 	}
 
 	// Check 3 - nesting (§7.3) + Check 4 - duplicates (§7.4), one walk.
