@@ -302,9 +302,7 @@ function computeShapeFlags(
 		// buildShapeBlock's allocated total): a forged fractional allocation
 		// contributes its kind default there, so the flag must not claim the
 		// fractional value as `allocated`/`actual` while `used` counts the default.
-		const summed = Number.isInteger(allocated)
-			? allocated
-			: defaultBranchesForKind(node.kind);
+		const summed = Number.isInteger(allocated) ? allocated : defaultBranchesForKind(node.kind);
 		used += summed;
 		const delivered = Array.isArray(node.branches) ? node.branches.length : undefined;
 		if (
