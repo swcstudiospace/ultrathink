@@ -240,7 +240,8 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 			const out: Record<string, unknown> = {};
 			for (const [k, val] of Object.entries(v)) {
 				const rk = redactSecrets(k, ...secrets);
-				if (Object.prototype.hasOwnProperty.call(out, rk)) throw new Error("redacted key collision");
+				if (Object.prototype.hasOwnProperty.call(out, rk))
+					throw new Error("redacted key collision");
 				out[rk] = walk(val);
 			}
 			return out;

@@ -458,7 +458,15 @@ interface TreeSnapshot {
 /** Stat-keyed hash cache: repeated snapshots over an unchanged tree (the common case) cost lstats, not re-hashing every byte (F-35). Keyed on ctimeMs too, which utimes cannot restore, so a same-size rewrite with restored mtime still misses and is re-hashed. */
 const fingerprintCache = new Map<
 	string,
-	{ size: number; mtimeMs: number; ctimeMs: number; ino: number; mode: number; dev: number; fp: string }
+	{
+		size: number;
+		mtimeMs: number;
+		ctimeMs: number;
+		ino: number;
+		mode: number;
+		dev: number;
+		fp: string;
+	}
 >();
 
 function readFileUpTo(path: string, maxBytes: number, shouldAbort?: () => void): Buffer | null {
@@ -1153,7 +1161,9 @@ function isAllowedRunWrite(
 	});
 	if (artifactAllowed) {
 		// Under-artifact writes still require a dir/new baseline (below).
-		const underArtifact = requiredArtifacts.some((a) => path.startsWith(`${a.replace(/\/$/, "")}/`));
+		const underArtifact = requiredArtifacts.some((a) =>
+			path.startsWith(`${a.replace(/\/$/, "")}/`),
+		);
 		if (!underArtifact) return true;
 	}
 	if (isTestHarnessFile(path) && !artifactAllowed) return false;

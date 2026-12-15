@@ -31,20 +31,22 @@ export interface TrexError {
 
 /** Normalises one output line into a stable signature. */
 export function normaliseSignature(line: string): string {
-	return line
-		.replace(/([^\s:'"()]+\.[a-zA-Z]{1,5}):\d+(?::\d+)?/g, "$1")
-		.replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?/g, "<ts>")
-		.replace(/0x[0-9a-fA-F]+/g, "<hex>")
-		.replace(/\/(tmp|private\/tmp|var\/folders)\/[^\s:'"]+/g, "<tmp>")
-		.replace(/\b\d+(\.\d+)?\s?(ms|s|µs|ns)\b/g, "<dur>")
-		// F-55: volatile bare numbers (ports, counts, percentages) must
-		// not split or collide stable identities.
-		.replace(/:\d{2,5}\b/g, ":<port>")
-		.replace(/\b\d+(?:\.\d+)?%/g, "<pct>")
-		.replace(/\b\d{2,}\b/g, "<n>")
-		.replace(/\s+/g, " ")
-		.trim()
-		.toLowerCase();
+	return (
+		line
+			.replace(/([^\s:'"()]+\.[a-zA-Z]{1,5}):\d+(?::\d+)?/g, "$1")
+			.replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?/g, "<ts>")
+			.replace(/0x[0-9a-fA-F]+/g, "<hex>")
+			.replace(/\/(tmp|private\/tmp|var\/folders)\/[^\s:'"]+/g, "<tmp>")
+			.replace(/\b\d+(\.\d+)?\s?(ms|s|µs|ns)\b/g, "<dur>")
+			// F-55: volatile bare numbers (ports, counts, percentages) must
+			// not split or collide stable identities.
+			.replace(/:\d{2,5}\b/g, ":<port>")
+			.replace(/\b\d+(?:\.\d+)?%/g, "<pct>")
+			.replace(/\b\d{2,}\b/g, "<n>")
+			.replace(/\s+/g, " ")
+			.trim()
+			.toLowerCase()
+	);
 }
 
 /** The stable ID for one (signature, file, command) triple. Pure and deterministic. */
@@ -58,7 +60,7 @@ export function trexErrorId(signature: string, file: string, command: string): s
 // F-55: only plausible source paths (known source/data extensions) count
 // as files -- `api.example.com:443` / version strings must not become one.
 const FILE_LINE =
-	/((?:[A-Za-z0-9_.\-]+\/)*[A-Za-z0-9_.\-]+\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts|py|rb|go|rs|java|kt|kts|c|h|cpp|cc|php|swift|scala|sh|bash|zsh|json|md|mdx|txt|yml|yaml|toml))(?::(\d+))(?::(\d+))?/i;
+	/((?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts|py|rb|go|rs|java|kt|kts|c|h|cpp|cc|php|swift|scala|sh|bash|zsh|json|md|mdx|txt|yml|yaml|toml))(?::(\d+))(?::(\d+))?/i;
 
 /** Lines that carry an error, in output order. Deliberately narrow: error/fail markers only. */
 function errorLines(output: string): string[] {

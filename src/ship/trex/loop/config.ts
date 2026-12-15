@@ -127,7 +127,13 @@ export function dangerousInterpreterFlag(
 					continue;
 				}
 				if (arg.startsWith("-")) {
-					if (arg === "-e" || arg === "--eval" || arg.startsWith("--eval=") || /^-[A-Za-z]*e/.test(arg) && arg !== "-e" && !arg.startsWith("--")) return arg.startsWith("-e") ? "-e" : arg;
+					if (
+						arg === "-e" ||
+						arg === "--eval" ||
+						arg.startsWith("--eval=") ||
+						(/^-[A-Za-z]*e/.test(arg) && arg !== "-e" && !arg.startsWith("--"))
+					)
+						return arg.startsWith("-e") ? "-e" : arg;
 					continue;
 				}
 				if (arg === "eval") return "eval";
@@ -140,7 +146,8 @@ export function dangerousInterpreterFlag(
 					i += 1;
 					continue;
 				}
-				if (arg === "-e" || arg === "--eval" || arg.startsWith("--eval=")) return arg === "-e" ? "-e" : "--eval";
+				if (arg === "-e" || arg === "--eval" || arg.startsWith("--eval="))
+					return arg === "-e" ? "-e" : "--eval";
 				if (/^-[A-Za-z]{2,}$/.test(arg) && arg.includes("e") && !arg.startsWith("--")) return "-e";
 				continue;
 			}

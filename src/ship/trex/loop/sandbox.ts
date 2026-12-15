@@ -810,10 +810,17 @@ export function createSandboxRunner(
 			if (pre) {
 				try {
 					const st = lstatSync(pre.abs);
-					if (st.isSymbolicLink() || st.ino !== pre.ino) throw new SandboxRefusal(`writable artifact "${rel}" changed between pre-create and spawn; refusing run`);
+					if (st.isSymbolicLink() || st.ino !== pre.ino)
+						throw new SandboxRefusal(
+							`writable artifact "${rel}" changed between pre-create and spawn; refusing run`,
+						);
 				} catch (e) {
 					cleanupPrecreated();
-					throw e instanceof SandboxRefusal ? e : new SandboxRefusal(`writable artifact "${rel}" failed pre-spawn revalidation; refusing run`);
+					throw e instanceof SandboxRefusal
+						? e
+						: new SandboxRefusal(
+								`writable artifact "${rel}" failed pre-spawn revalidation; refusing run`,
+							);
 				}
 			}
 		}
@@ -847,11 +854,15 @@ export function createSandboxRunner(
 					shadowAfter.length !== shadowPaths.length ||
 					shadowAfter.some((p, i) => p !== shadowPaths[i])
 				)
-					throw new SandboxRefusal("shadow discovery changed between args build and spawn; refusing run");
+					throw new SandboxRefusal(
+						"shadow discovery changed between args build and spawn; refusing run",
+					);
 				for (const rawSpec of options.writablePaths ?? []) {
 					const rel = normalizeWritablePath(rawSpec).path;
 					if (rel && !containedWritableRealpath(options.cwd, rel))
-						throw new SandboxRefusal(`writable artifact "${rel}" failed spawn-time revalidation; refusing run`);
+						throw new SandboxRefusal(
+							`writable artifact "${rel}" failed spawn-time revalidation; refusing run`,
+						);
 				}
 				child = spawn("bwrap", bwrapArgs, {
 					cwd: options.cwd,
