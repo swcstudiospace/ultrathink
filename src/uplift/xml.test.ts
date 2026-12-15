@@ -290,9 +290,38 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
 	});
 
-	test("F-5: prefixed required child matches by local name; self-closing does not; malformed '<' attr fake is inert", () => {
-		const prefixed = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<ns:SCOPE>s</ns:SCOPE>");
-		expect(checkUpliftXml(`<BUILD_PROMPT>${prefixed}</BUILD_PROMPT>`, "o").ok).toBe(true);
+	test("F-5: prefixed required child needs a binding in the root namespace; self-closing does not; malformed '<' attr fake is inert", () => {
+		const missingScope = { ok: false, reason: "missing_child", missing: ["SCOPE"] } as const;
+		// Unbound prefix never satisfies (grammar.ts rejects it).
+		const unbound = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<ns:SCOPE>s</ns:SCOPE>");
+		expect(checkUpliftXml(`<BUILD_PROMPT>${unbound}</BUILD_PROMPT>`, "o")).toEqual(missingScope);
+		// Bound to the root's default namespace (root or self binding) satisfies.
+		const bound = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<ns:SCOPE>s</ns:SCOPE>");
+		expect(
+			checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x">${bound}</BUILD_PROMPT>`, "o").ok,
+		).toBe(true);
+		const selfBound = FULL_CHILDREN.replace(
+			"<SCOPE>s</SCOPE>",
+			'<ns:SCOPE xmlns:ns="urn:x">s</ns:SCOPE>',
+		);
+		expect(checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x">${selfBound}</BUILD_PROMPT>`, "o").ok).toBe(
+			true,
+		);
+		// Foreign URI, and a self-rebind to a foreign URI, never satisfy.
+		const foreign = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<bad:SCOPE>s</bad:SCOPE>");
+		expect(
+			checkUpliftXml(
+				`<BUILD_PROMPT xmlns="urn:x" xmlns:bad="urn:other">${foreign}</BUILD_PROMPT>`,
+				"o",
+			),
+		).toEqual(missingScope);
+		const rebound = FULL_CHILDREN.replace(
+			"<SCOPE>s</SCOPE>",
+			'<ns:SCOPE xmlns:ns="urn:other">s</ns:SCOPE>',
+		);
+		expect(
+			checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x">${rebound}</BUILD_PROMPT>`, "o"),
+		).toEqual(missingScope);
 		const selfClosed = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE/>");
 		expect(checkUpliftXml(`<BUILD_PROMPT>${selfClosed}</BUILD_PROMPT>`, "o")).toEqual({
 			ok: false,
@@ -317,6 +346,13 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 			reason: "missing_child",
 			missing: ["SCOPE"],
 		});
+	});
+
+	test("F-6: many openers with unmatched closers stay linear (no quadratic stack scan)", () => {
+		const junk = `${"<A>".repeat(20_000)}${"</B>".repeat(20_000)}${"</A>".repeat(20_000)}`;
+		const start = performance.now();
+		expect(checkUpliftXml(`<BUILD_PROMPT>${junk}${FULL_CHILDREN}</BUILD_PROMPT>`, "o").ok).toBe(true);
+		expect(performance.now() - start).toBeLessThan(1000);
 	});
 
 	test("F-4/F-5: interleaved mismatched nesting counts a direct child; ORIGINAL-FOO is preserved", () => {

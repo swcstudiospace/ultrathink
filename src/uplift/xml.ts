@@ -6,6 +6,8 @@ import { ROOT_TAGS } from "../types.ts";
 const NAME_CHAR_RE = /[\w.-]/;
 /** Qualified-name chars for hasElement (F-5): includes ':' so `ns:SCOPE` scans whole. */
 const QNAME_CHAR_RE = /[\w:.-]/;
+const XML_NS_URI = "http://www.w3.org/XML/1998/namespace";
+const XMLNS_NS_URI = "http://www.w3.org/2000/xmlns/";
 /**
  * Legacy five-child gate (F-4); `CONTEXT` is satisfied by `APP_CONTEXT`. Presence-only by
  * design: extra sections are ignored by THIS gate and never substitute for a missing
@@ -87,6 +89,69 @@ function findLastClose(text: string, name: string, min: number): number {
 	return -1;
 }
 
+/** Decode predefined/numeric character references in an attribute value, as grammar.ts does. */
+function decodeAttrValue(raw: string): string {
+	return raw.replace(/&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g, (entity, body: string) => {
+		if (body === "amp") return "&";
+		if (body === "lt") return "<";
+		if (body === "gt") return ">";
+		if (body === "quot") return '"';
+		if (body === "apos") return "'";
+		const code =
+			body[1] === "x" ? Number.parseInt(body.slice(2), 16) : Number.parseInt(body.slice(1), 10);
+		return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+			? String.fromCodePoint(code)
+			: entity;
+	});
+}
+
+const ATTR_NAME_AT_RE = /[A-Za-z_][\w:.-]*/y;
+/**
+ * Namespace bindings declared on one tag (`inner` = text between tag name and `>`, quote-aware):
+ * key "" for the default `xmlns`, the prefix for `xmlns:prefix`; last duplicate wins, as in grammar.ts.
+ */
+function parseNamespaceBindings(inner: string): Map<string, string> {
+	const bindings = new Map<string, string>();
+	const skipWs = (at: number): number => {
+		while (at < inner.length && /[ \t\r\n]/.test(inner[at]!)) at++;
+		return at;
+	};
+	let i = 0;
+	while (i < inner.length) {
+		i = skipWs(i);
+		if (i >= inner.length) break;
+		ATTR_NAME_AT_RE.lastIndex = i;
+		const m = ATTR_NAME_AT_RE.exec(inner);
+		if (!m) {
+			i++;
+			continue;
+		}
+		const name = m[0];
+		i = skipWs(i + name.length);
+		let value: string | undefined;
+		if (inner[i] === "=") {
+			i = skipWs(i + 1);
+			const q = inner[i];
+			if (q === '"' || q === "'") {
+				const e = inner.indexOf(q, i + 1);
+				value = decodeAttrValue(e === -1 ? inner.slice(i + 1) : inner.slice(i + 1, e));
+				i = e === -1 ? inner.length : e + 1;
+			} else {
+				const start = i;
+				while (i < inner.length && !/[ \t\r\n]/.test(inner[i]!)) i++;
+				value = decodeAttrValue(inner.slice(start, i));
+			}
+		}
+		if (value === undefined) continue;
+		if (name === "xmlns") bindings.set("", value);
+		else if (name.startsWith("xmlns:")) {
+			const prefix = name.slice("xmlns:".length);
+			if (prefix.length > 0 && !prefix.includes(":")) bindings.set(prefix, value);
+		}
+	}
+	return bindings;
+}
+
 /**
  * Context-aware element presence (F-7): scans tags as units - comments, CDATA,
  * PIs and declarations are skipped whole, and a quoted attribute value is jumped
@@ -97,10 +162,21 @@ function findLastClose(text: string, name: string, min: number): number {
  * opener must be followed by its close tag, as before. Only a DIRECT child
  * of the root counts (F-6): a required tag nested inside a wrapper element
  * does not satisfy the gate, matching downstream direct-child consumers.
+ * One pass collects every wanted name; a direct child counts only when its
+ * expanded namespace equals the root's (child's own binding wins, else the
+ * root's; unprefixed uses the default binding) - an unbound prefix, an empty
+ * prefix binding, or a foreign URI never counts, as in grammar.ts (F-5).
+ * openCounts makes unmatched closes O(1); matched-close scans pop what they
+ * scan, so the pass is linear (F-6), like grammar.ts parseSpec.
  */
-function hasElement(inner: string, name: string): boolean {
-	const wanted = name.toUpperCase();
-	const openStack: { name: string; directWanted: boolean }[] = [];
+function hasElement(
+	inner: string,
+	wantedNames: ReadonlySet<string>,
+	rootNs: { uri: string; prefixes: Map<string, string> },
+): Set<string> {
+	const found = new Set<string>();
+	const openStack: { name: string; wanted: string | null }[] = [];
+	const openCounts = new Map<string, number>();
 	// F-7: pending-direct state is per stack frame, cleared on pop: a direct
 	// frame counts only when ITS OWN close arrives (even interleaved,
 	// <SCOPE><B></SCOPE></B>); a stray/nested close with the same name, or a
@@ -190,33 +266,61 @@ function hasElement(inner: string, name: string): boolean {
 			let nameEnd = nameStart;
 			while (nameEnd < inner.length && QNAME_CHAR_RE.test(inner[nameEnd]!)) nameEnd++;
 			const rawName = inner.slice(nameStart, nameEnd);
-			// F-5: local-name match (ns:SCOPE satisfies SCOPE, as grammar does for a
-			// bound prefix); >1 colon or empty part is not a valid QName - no match.
+			// F-5: local-name match only with a valid QName (at most one colon,
+			// non-empty parts); the namespace check below decides eligibility.
 			const qparts = rawName.split(":");
-			const localName =
-				qparts.length <= 2 && qparts.every((p) => p.length > 0) ? qparts[qparts.length - 1]! : "";
+			const validQname = qparts.length <= 2 && qparts.every((p) => p.length > 0);
+			const localName = validQname ? qparts[qparts.length - 1]! : "";
 			const localUpper = localName.toUpperCase();
 			if (isClose) {
-				let at = -1;
-				for (let s = openStack.length - 1; s >= 0; s--)
-					if (openStack[s]!.name === localUpper) {
-						at = s;
-						break;
+				if (openCounts.has(localUpper)) {
+					let at = -1;
+					for (let s = openStack.length - 1; s >= 0; s--)
+						if (openStack[s]!.name === localUpper) {
+							at = s;
+							break;
+						}
+					if (at !== -1) {
+						const frame = openStack[at]!;
+						for (let s = at; s < openStack.length; s++) {
+							const n = openStack[s]!.name;
+							const c = (openCounts.get(n) ?? 1) - 1;
+							if (c <= 0) openCounts.delete(n);
+							else openCounts.set(n, c);
+						}
+						openStack.length = at;
+						if (frame.wanted !== null) {
+							found.add(frame.wanted);
+							if (found.size === wantedNames.size) return found;
+						}
 					}
-				if (at !== -1) {
-					if (openStack[at]!.directWanted) return true;
-					openStack.length = at;
 				}
 			} else if (selfClosingSlashAt(inner, i, e) === -1) {
-				openStack.push({
-					name: localUpper,
-					directWanted: openStack.length === 0 && localUpper === wanted,
-				});
+				let wanted: string | null = null;
+				if (validQname && openStack.length === 0 && wantedNames.has(localUpper)) {
+					const own = parseNamespaceBindings(inner.slice(nameEnd, e));
+					let uri: string | undefined;
+					if (qparts.length === 2) {
+						const prefix = qparts[0]!;
+						uri =
+							prefix === "xml"
+								? XML_NS_URI
+								: prefix === "xmlns"
+									? XMLNS_NS_URI
+									: (own.get(prefix) ?? rootNs.prefixes.get(prefix));
+						if (uri === "") uri = undefined;
+					} else {
+						uri = own.get("") ?? rootNs.uri;
+					}
+					if (uri !== undefined && uri === rootNs.uri) wanted = localUpper;
+				}
+				openStack.push({ name: localUpper, wanted });
+				openCounts.set(localUpper, (openCounts.get(localUpper) ?? 0) + 1);
 			}
 			i = e + 1;
 		}
 	}
-	return false;
+	return found;
 }
 
 /** Quote-aware end (`>` index) of the tag starting at `start`, or -1 (unclosed, or a nested `<` outside quotes). */
@@ -488,8 +592,15 @@ export function checkUpliftXml(raw: string, original: string, correlationId?: st
 	if (close === -1) return { ok: false, reason: "unclosed_root" };
 	const closeEnd = stripped.indexOf(">", close) + 1;
 	const inner = stripped.slice(openEnd + 1, close);
+	const rootBindings = parseNamespaceBindings(stripped.slice(root.index + 1 + root.name.length, openEnd));
+	const rootPrefixes = new Map<string, string>();
+	for (const [prefix, uri] of rootBindings) if (prefix !== "") rootPrefixes.set(prefix, uri);
+	const found = hasElement(inner, new Set(REQUIRED_CHILDREN.flat()), {
+		uri: rootBindings.get("") ?? "",
+		prefixes: rootPrefixes,
+	});
 	const missing = REQUIRED_CHILDREN.filter(
-		(alternatives) => !alternatives.some((name) => hasElement(inner, name)),
+		(alternatives) => !alternatives.some((name) => found.has(name)),
 	).map((alternatives) => alternatives[0]!);
 	if (missing.length > 0) return { ok: false, reason: "missing_child", missing };
 	return {
