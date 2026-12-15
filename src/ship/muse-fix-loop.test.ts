@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 SWC Studio
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
@@ -470,12 +470,12 @@ describe("fixMuseFindings", () => {
 		const autofix = calls.find(
 			(argv) => argv[0] === biome && argv.includes("--write") && argv.includes("commit") === false,
 		);
-		expect(autofix).toEqual([biome, "check", "--write", "src/x.ts", "src/y.ts"]);
+		expect(autofix).toEqual([biome, "check", "--write", "--", "src/x.ts", "src/y.ts"]);
 		const verify = calls.filter((argv) => argv[0] === biome).at(-1);
-		expect(verify).toEqual([biome, "check", "--error-on-warnings", "src/x.ts", "src/y.ts"]);
+		expect(verify).toEqual([biome, "check", "--error-on-warnings", "--", "src/x.ts", "src/y.ts"]);
 		expect(calls.some((argv) => argv.includes("--no-errors-on-unmatched"))).toBe(false);
 		const status = calls.find((argv) => argv[0] === "git" && argv[1] === "status");
-		expect(status).toEqual(["git", "status", "--porcelain", "-z"]);
+		expect(status).toEqual(["git", "status", "--porcelain", "-z", "--untracked-files=all"]);
 		// The verify leg runs after `git add -A` re-stages the autofixed files,
 		// and the commit leg runs after both.
 		const joined = calls.map((argv) => argv.join(" "));
@@ -487,6 +487,48 @@ describe("fixMuseFindings", () => {
 		expect(restageAt).toBeGreaterThan(autofixAt);
 		expect(verifyAt).toBeGreaterThan(restageAt);
 		expect(commitAt).toBeGreaterThan(verifyAt);
+	});
+
+	test("rejects leading-dash paths and collapsed untracked dirs before biome (F-6/F-8)", async () => {
+		const { run, calls } = fixRun({
+			statusOut: " M --config-path=evil.ts\0 M --write\0?? src/newdir/\0 M src/x.ts\0",
+		});
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result.ok).toBe(true);
+		const biome = join("/repo", "node_modules", ".bin", "biome");
+		const biomeCalls = calls.filter((argv) => argv[0] === biome);
+		expect(biomeCalls.length).toBeGreaterThan(0);
+		for (const argv of biomeCalls) {
+			const dashDash = argv.indexOf("--");
+			expect(dashDash).toBeGreaterThan(-1);
+			expect(argv.slice(dashDash + 1)).toEqual(["src/x.ts"]);
+			expect(argv).not.toContain("--config-path=evil.ts");
+			expect(argv).not.toContain("src/newdir/");
+		}
+		// the bare --write path must not appear as an extra flag after the first
+		expect(biomeCalls[0]?.filter((arg) => arg === "--write")).toHaveLength(1);
+	});
+
+	test("never passes a symlink to biome --write (F-7)", async () => {
+		const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-symlink-"));
+		try {
+			mkdirSync(join(repo, "src"));
+			writeFileSync(join(repo, "src/real.ts"), "export const x = 1;\n");
+			writeFileSync(join(repo, "outside.ts"), "export const y = 1;\n");
+			symlinkSync(join(repo, "outside.ts"), join(repo, "src/link.ts"));
+			const { run, calls } = fixRun({ statusOut: " M src/link.ts\0 M src/real.ts\0" });
+			const result = await fixMuseFindings({ ...input, cwd: repo, run });
+			expect(result.ok).toBe(true);
+			const biome = join(repo, "node_modules", ".bin", "biome");
+			const biomeCalls = calls.filter((argv) => argv[0] === biome);
+			expect(biomeCalls.length).toBe(2);
+			for (const argv of biomeCalls) {
+				expect(argv).not.toContain("src/link.ts");
+				expect(argv).toContain("src/real.ts");
+			}
+		} finally {
+			rmSync(repo, { recursive: true, force: true });
+		}
 	});
 
 	test("refuses as a tool failure when the autofix leg cannot run (exit 2)", async () => {

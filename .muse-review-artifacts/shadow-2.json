@@ -1,0 +1,315 @@
+{
+  "briefHash": "0ce0102cebfde16958abf5f2c952a6755651da9c7a86306fce97f6a9edd21689",
+  "verdict": {
+    "briefHash": "0ce0102cebfde16958abf5f2c952a6755651da9c7a86306fce97f6a9edd21689",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 516,
+    "headSha": "dca3bb63c2376111f8ede5b7c0dab893eaa50552",
+    "round": 2,
+    "score": {
+      "score": 4,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 2,
+      "openNits": 0,
+      "minorDeduction": 1,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 516,
+        "headSha": "dca3bb63c2376111f8ede5b7c0dab893eaa50552",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-fix-loop.ts",
+          "lineStart": 343,
+          "side": "RIGHT"
+        },
+        "title": "changedPathsFromStatus accepts verbatim -z paths and both Biome legs spread them with no `--` separator or leading-dash rejection. A root file named `--config-path=<dir>` (with a tracked attacker biom",
+        "body": "changedPathsFromStatus accepts verbatim -z paths and both Biome legs spread them with no `--` separator or leading-dash rejection. A root file named `--config-path=<dir>` (with a tracked attacker biome.json in that dir) is parsed by Biome as an option in both the --write autofix and the --error-on-warnings verify leg, so attacker config can disable the very lint rules the verify leg is meant to enforce. The commit decision depends solely on that poisoned verify exit code, turning argument injection into a trusted-bot commit-gate bypass.\n\nChain: 1) Untrusted PR branch or prompted fixer leaves a changed file named `--config-path=evilcfg` plus `evilcfg/biome.json` with linter/formatter rules disabled, alongside lint-violating fixer changes. 2) `git status --porcelain -z` returns the dash-prefixed path verbatim and changedPathsFromStatus only slices off the XY prefix, keeping it. 3) It is spread unsanitized into both `biome check --write ...changed` and `biome check --error-on-warnings ...changed`, so Biome loads the attacker config instead of treating it as a file. 4) The verify leg exits 0 under the disabled rules despite violations in the real changed files (the same poisoned argv governs both legs). 5) The loop restages with `git add -A` and commits under the trusted bot author, landing code the CI lint gate parity was added to reject.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: both Biome invocations spread the identical unsanitized changed list with no `--` separator, and the commit/refusal decision is gated only on the verify leg's exit code.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 516,
+        "headSha": "dca3bb63c2376111f8ede5b7c0dab893eaa50552",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-fix-loop.ts",
+          "lineStart": 342,
+          "side": "RIGHT"
+        },
+        "title": "The new leg executes join(cwd, \"node_modules/.bin/biome\") directly from the same workspace the untrusted fixer just edited, with no check that the path resolves to the lockfile-installed Biome package",
+        "body": "The new leg executes join(cwd, \"node_modules/.bin/biome\") directly from the same workspace the untrusted fixer just edited, with no check that the path resolves to the lockfile-installed Biome package rather than a replaced symlink/script. The comment claims pinned lockfile parity, but the code trusts on-disk state in an attacker-influenced, gitignored directory that never appears in porcelain output or the review diff. Replacing that shim gives arbitrary code execution in the ship runner, and because autofix, verify, and the commit gate all reuse the same binary, a shim that exits 0 fabricates a clean gate.\n\nChain: 1) Prompt-injected fixer (or untrusted branch content applied in the ship workspace before this leg) overwrites/symlinks node_modules/.bin/biome, a gitignored path invisible to git status and reviewers; writing over the existing executable shim preserves its mode. 2) Any changed file makes changed.length > 0, triggering the Biome leg automatically. 3) fixMuseFindings executes join(cwd, \"node_modules/.bin/biome\") with no resolved-target, file-type, or provenance validation against the lockfile package. 4) The attacker script runs with the ship runner's environment/credentials, can modify runner state or exfiltrate tokens, then exits 0 mimicking clean Biome output. 5) Verify invokes the same shadow binary and also exits 0, so restage and the bot-authored fix commit proceed, laundering the execution, and later ship steps operate on the compromised workspace.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: the pinned-Biome comment is enforced only by path construction, while both the mutating autofix and the gating verify leg execute that single unvalidated workspace path in the fixer-edited cwd.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 2
+        },
+        "roundRaised": 2,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "1 parts across 2 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "2 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (2 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "2 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797349918714,
+    "signature": "2515fd65c574067bff6541f7206bfb51375448edbc12e952e0691f5e4e19218d"
+  },
+  "panelScore": {
+    "score": 4,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 2,
+    "openNits": 0,
+    "minorDeduction": 1,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 2,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 1,
+    "openMinors": 4,
+    "openNits": 0,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (3 file(s) scanned, engine cache)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "2 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/ship/muse-fix-loop.ts|security|The new leg executes join(cwd, \"node_modules/.bin/biome\") directly from the same workspace the untrusted fixer just edit",
+      "src/ship/muse-fix-loop.ts|security|changedPathsFromStatus accepts verbatim -z paths and both Biome legs spread them with no `--` separator or leading-dash "
+    ],
+    "incumbentOnly": [
+      "src/ship/muse-fix-loop.ts|correctness|changedPathsFromStatus -z rename handling is correct for new-side paths, but deletions in the index/worktree combined co",
+      "src/ship/muse-fix-loop.ts|security|Argument injection and symlink write-through combine into a committed, gate-passing, off-tree write. The new -z parser c",
+      "src/ship/muse-fix-loop.ts|security|Argument injection remains: changed paths from git status --porcelain -z are spread verbatim into both biome invocations",
+      "src/ship/muse-fix-loop.ts|security|Symlink write-through remains: every porcelain path, including symlinks placed by the untrusted branch/fixer, is passed ",
+      "src/ship/muse-fix-loop.ts|security|The new legs execute a workspace-local Biome executable from the untrusted checkout without verifying that it is the loc"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-516-dca3bb63c237",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

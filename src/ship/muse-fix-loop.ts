@@ -17,9 +17,9 @@
  * Every round records one ShipAttempt for the audit trail. Commits are authored
  * as github-actions[bot] unless the caller passes another identity.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
 import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
@@ -185,6 +185,35 @@ function biomeToolFailed(exitCode: number): boolean {
 }
 
 /**
+ * Paths safe to hand to Biome from untrusted changed paths: leading-`-`
+ * names are rejected (they would parse as CLI options, e.g.
+ * `--config-path=...`, steering the trusted ship loop), collapsed untracked
+ * directories (trailing `/`) are dropped (passing one would expand `--write`
+ * far beyond the files actually changed), paths escaping `cwd` are dropped,
+ * and symlinks / non-regular files are dropped so `biome check --write`
+ * cannot write through a link to a target outside the repo (invisible to
+ * the later `git add -A`, which stages only the link). A path that cannot
+ * be `lstat`ed (e.g. under a mocked cwd in tests) is kept: Biome surfaces
+ * the unmatched-path error itself. Callers additionally pass `--` before
+ * the paths (defense in depth against option parsing).
+ */
+export function biomeSafePaths(cwd: string, changed: string[]): string[] {
+	const root = resolve(cwd);
+	return changed.filter((path) => {
+		if (!path || path.startsWith("-") || path.endsWith("/")) return false;
+		const abs = resolve(root, path);
+		if (abs !== root && !abs.startsWith(`${root}${sep}`)) return false;
+		try {
+			const stat = lstatSync(abs);
+			if (stat.isSymbolicLink() || !stat.isFile()) return false;
+		} catch {
+			// Not stat-able here; keep and let Biome judge the path.
+		}
+		return true;
+	});
+}
+
+/**
  * The fixer instruction for one round: the findings it must apply. The caller commits;
  * the child must not (no shell), must not push, and must keep the diff minimal.
  */
@@ -321,7 +350,12 @@ export async function fixMuseFindings(input: {
 	}
 	// `-z`: verbatim, NUL-terminated paths — no C-quoting of spaces/non-ASCII
 	// names and no ` -> ` separator to mis-split (see changedPathsFromStatus).
-	const status = run(["git", "status", "--porcelain", "-z"], { cwd: input.cwd, timeoutMs });
+	// `--untracked-files=all`: expand untracked directories to their files so a
+	// collapsed `?? dir/` never reaches Biome and expands `--write` unchecked.
+	const status = run(["git", "status", "--porcelain", "-z", "--untracked-files=all"], {
+		cwd: input.cwd,
+		timeoutMs,
+	});
 	if (status.exitCode !== 0) return failed(`git status failed: ${status.stderr}`);
 	if (!status.stdout.trim()) return { ok: true, headSha: input.headSha, committed: false, fixer };
 	const author: MuseFixAuthor = input.author ?? MUSE_FIX_BOT_AUTHOR;
@@ -333,14 +367,14 @@ export async function fixMuseFindings(input: {
 	// Violations that survive autofix abort the commit leg: the loop stops with
 	// the reason, which the verdict artefact records, and no red code is pushed.
 	// Scoring, the gate, and the merge decision are untouched.
-	const changed = changedPathsFromStatus(status.stdout);
+	const changed = biomeSafePaths(input.cwd, changedPathsFromStatus(status.stdout));
 	if (changed.length > 0) {
 		// The repo's own pinned Biome (package.json devDependency via the lockfile
 		// install), never a bare `bunx biome` fetch — parity with the CI gate.
 		// No `--no-errors-on-unmatched`: deletions are already excluded above, so
 		// an unmatched path is a real error and must fail the gate, not skip it.
 		const biome = join(input.cwd, "node_modules", ".bin", "biome");
-		const autofix = run([biome, "check", "--write", ...changed], {
+		const autofix = run([biome, "check", "--write", "--", ...changed], {
 			cwd: input.cwd,
 			timeoutMs,
 		});
@@ -356,7 +390,7 @@ export async function fixMuseFindings(input: {
 		const restage = run(["git", "add", "-A"], { cwd: input.cwd, timeoutMs });
 		if (restage.exitCode !== 0) return failed(`git add after autofix failed: ${restage.stderr}`);
 		// Matches the CI lint gate (`biome check --error-on-warnings`).
-		const verify = run([biome, "check", "--error-on-warnings", ...changed], {
+		const verify = run([biome, "check", "--error-on-warnings", "--", ...changed], {
 			cwd: input.cwd,
 			timeoutMs,
 		});
