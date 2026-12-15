@@ -228,7 +228,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             var currentCommitId = workspace.CommitId;
 
             var pingPathsEarly = WikiImpactMapper.DeserializeChangedPaths(task?.ChangedPathsJson);
-            var pendingSkippedPaths = await LoadPendingSkippedChangedPathsAsync(branchLanguageIds, previousCommitId, cancellationToken);
+            var pendingSkippedPaths = await LoadPendingSkippedChangedPathsAsync(branchLanguageIds, currentCommitId, cancellationToken);
 
             if (previousCommitId == currentCommitId && pendingSkippedPaths.Count == 0
                 && (pingPathsEarly.Count == 0
@@ -335,7 +335,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 // F-10: pages with null/unparseable SourceFiles are never mapped;
                 // track them so a zero-impact run cannot silently swallow them.
                 metadataLessByLanguage[branchLanguage.Id] =
-                    leaves.Any(l => l.ParseSourceFiles().Count == 0);
+                    WikiImpactMapper.HasMetadataLessDocPage(leaves);
             }
 
             var totalImpacts = impactsByLanguage.Values.Sum(list => list.Count);
@@ -624,9 +624,30 @@ public class IncrementalUpdateService : IIncrementalUpdateService
 
         if (existing != null)
         {
-            _logger.LogInformation(
-                "Duplicate merge ping; reusing task. TaskId: {TaskId}, Status: {Status}",
-                existing.Id, existing.Status);
+            // A duplicate ping for a capped merge whose task already finished
+            // must requeue it, or the Skipped pages are stranded (F-3).
+            if (existing.Status is IncrementalUpdateStatus.Completed or IncrementalUpdateStatus.Failed)
+            {
+                existing.Status = IncrementalUpdateStatus.Pending;
+                existing.CompletedAt = null;
+                existing.ErrorMessage = null;
+                existing.UpdatedAt = DateTime.UtcNow;
+                if (changedPaths is { Count: > 0 })
+                {
+                    existing.ChangedPathsJson = WikiImpactMapper.SerializeChangedPaths(changedPaths);
+                }
+
+                await _context.SaveChangesAsync(cancellationToken);
+                _logger.LogInformation(
+                    "Duplicate merge ping requeued finished task. TaskId: {TaskId}", existing.Id);
+            }
+            else
+            {
+                _logger.LogInformation(
+                    "Duplicate merge ping; reusing task. TaskId: {TaskId}, Status: {Status}",
+                    existing.Id, existing.Status);
+            }
+
             return existing.Id;
         }
 
@@ -980,25 +1001,50 @@ public class IncrementalUpdateService : IIncrementalUpdateService
 
     private async Task<List<ChangedPath>> LoadPendingSkippedChangedPathsAsync(
         IReadOnlyList<string> branchLanguageIds,
-        string? previousCommitId,
+        string? currentCommitId,
         CancellationToken cancellationToken)
     {
         var result = new List<ChangedPath>();
-        if (string.IsNullOrEmpty(previousCommitId) || branchLanguageIds.Count == 0)
+        if (string.IsNullOrEmpty(currentCommitId) || branchLanguageIds.Count == 0)
         {
             return result;
         }
 
-        var jsons = await _context.WikiPageGenerationRecords
+        // Skipped rows are written with MergeCommitSha = target commit (the
+        // baseline is deliberately not advanced on a capped run), so key on
+        // the current tip, never the previous baseline (F-4).
+        var skippedRows = await _context.WikiPageGenerationRecords
             .AsNoTracking()
             .Where(r => !r.IsDeleted
                         && r.Status == WikiPageGenerationRecordStatus.Skipped
-                        && r.MergeCommitSha == previousCommitId
+                        && r.MergeCommitSha == currentCommitId
                         && branchLanguageIds.Contains(r.BranchLanguageId)
                         && r.ChangedPathsJson != null)
-            .Select(r => r.ChangedPathsJson!)
-            .Distinct()
+            .Select(r => new { r.CatalogPath, r.ChangedPathsJson! })
             .ToListAsync(cancellationToken);
+
+        if (skippedRows.Count == 0)
+        {
+            return result;
+        }
+
+        // Exclude pages already Written for this merge in a follow-up run.
+        var writtenPaths = new HashSet<string>(
+            await _context.WikiPageGenerationRecords
+                .AsNoTracking()
+                .Where(r => !r.IsDeleted
+                            && r.Status == WikiPageGenerationRecordStatus.Written
+                            && r.MergeCommitSha == currentCommitId
+                            && branchLanguageIds.Contains(r.BranchLanguageId))
+                .Select(r => r.CatalogPath)
+                .ToListAsync(cancellationToken),
+            StringComparer.OrdinalIgnoreCase);
+
+        var jsons = skippedRows
+            .Where(r => !writtenPaths.Contains(r.CatalogPath))
+            .Select(r => r.ChangedPathsJson)
+            .Distinct()
+            .ToList();
 
         foreach (var json in jsons)
         {

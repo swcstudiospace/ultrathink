@@ -90,7 +90,22 @@ public sealed class RepositoryBranchProcessor(
                 return workspace.CommitId;
             }
 
-            var isIncremental = !forceFullGeneration &&
+            // Recorded drift escalates this pass to full generation (F-5):
+            // never run incremental work over a drifted language.
+            var driftRequiresFullGeneration = false;
+            if (!forceFullGeneration)
+            {
+                var languageIds = languages.Select(l => l.Id).ToList();
+                driftRequiresFullGeneration = await context.WikiRegenerationStates
+                    .AnyAsync(s => !s.IsDeleted && s.DriftFlag && languageIds.Contains(s.BranchLanguageId), cancellationToken);
+                if (driftRequiresFullGeneration)
+                {
+                    logger.LogWarning(
+                        "Recorded drift on branch; escalating branch pass to full generation. BranchId: {BranchId}", branch.Id);
+                }
+            }
+
+            var isIncremental = !forceFullGeneration && !driftRequiresFullGeneration &&
                                 workspace.IsIncremental &&
                                 workspace.PreviousCommitId != workspace.CommitId;
 
@@ -122,7 +137,7 @@ public sealed class RepositoryBranchProcessor(
                     // F-4: retain orphan information instead of discarding it.
                     impactsByLanguage[language.Id] = mapper.Compute(leaves, changedPaths, out var orphans);
                     scoutMayRunByLanguage[language.Id] = topLevelRename || orphans.Count > maxOrphans;
-                    metadataLessByLanguage[language.Id] = leaves.Any(l => l.ParseSourceFiles().Count == 0);
+                    metadataLessByLanguage[language.Id] = WikiImpactMapper.HasMetadataLessDocPage(leaves);
                 }
                 scoutMayRunAny = scoutMayRunByLanguage.Values.Any(v => v);
             }
@@ -216,12 +231,30 @@ public sealed class RepositoryBranchProcessor(
                     catch (DbUpdateException)
                     {
                         if (context is DbContext db) { db.ChangeTracker.Clear(); }
-                        logger.LogWarning("Follow-up enqueue hit unique MergeCommitSha index; existing task will be reprocessed. BranchId: {BranchId}", branch.Id);
+                        // A finished task holding this SHA must be requeued, not
+                        // merely logged: otherwise no pending follow-up remains
+                        // while the baseline is withheld (F-5).
+                        var existingTask = await context.IncrementalUpdateTasks
+                            .FirstOrDefaultAsync(t => !t.IsDeleted && t.RepositoryId == repository.Id && t.BranchId == branch.Id && t.MergeCommitSha == workspace.CommitId, CancellationToken.None);
+                        if (existingTask is not null
+                            && existingTask.Status is IncrementalUpdateStatus.Completed or IncrementalUpdateStatus.Failed)
+                        {
+                            existingTask.Status = IncrementalUpdateStatus.Pending;
+                            existingTask.CompletedAt = null;
+                            existingTask.ErrorMessage = null;
+                            existingTask.UpdatedAt = DateTime.UtcNow;
+                            await context.SaveChangesAsync(CancellationToken.None);
+                            logger.LogInformation("Requeued finished task as follow-up. BranchId: {BranchId}, TaskId: {TaskId}", branch.Id, existingTask.Id);
+                        }
+                        else
+                        {
+                            logger.LogWarning("Follow-up enqueue hit unique MergeCommitSha index; existing task will be reprocessed. BranchId: {BranchId}", branch.Id);
+                        }
                     }
                 }
             }
 
-            if (forceFullGeneration)
+            if (forceFullGeneration || driftRequiresFullGeneration)
             {
                 var recordService = new WikiPageGenerationRecordService(context);
                 foreach (var language in languages)

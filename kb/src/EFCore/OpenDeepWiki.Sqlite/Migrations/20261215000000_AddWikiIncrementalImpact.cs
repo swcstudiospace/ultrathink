@@ -100,7 +100,7 @@ namespace OpenDeepWiki.Sqlite.Migrations
                 table: "WikiRegenerationStates",
                 column: "BranchLanguageId",
                 unique: true,
-                filter: "\"IsDeleted\" = 0");
+                filter: "\"IsDeleted\" = false");
 
             migrationBuilder.CreateIndex(
                 name: "IX_IncrementalUpdateTasks_RepositoryId_BranchId_MergeCommitSha",

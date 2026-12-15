@@ -309,6 +309,29 @@ public class IncrementalUpdateWorker : BackgroundService
         string? errorMessage,
         CancellationToken stoppingToken)
     {
+        // A capped ping-origin run requeues its own row to Pending as the
+        // follow-up (unique MergeCommitSha); marking Completed would clobber
+        // it and strand the Skipped pages (F-3).
+        if (status == IncrementalUpdateStatus.Completed)
+        {
+            var persistedStatus = await context.IncrementalUpdateTasks
+                .AsNoTracking()
+                .Where(t => t.Id == task.Id)
+                .Select(t => (IncrementalUpdateStatus?)t.Status)
+                .FirstOrDefaultAsync(stoppingToken);
+            if (persistedStatus == IncrementalUpdateStatus.Pending)
+            {
+                _logger.LogInformation(
+                    "Task was requeued as follow-up during processing; preserving Pending instead of marking Completed. TaskId: {TaskId}", task.Id);
+                if (context is DbContext db)
+                {
+                    db.ChangeTracker.Detach(task);
+                }
+
+                return;
+            }
+        }
+
         task.Status = status;
         task.ErrorMessage = errorMessage;
         task.UpdatedAt = DateTime.UtcNow;

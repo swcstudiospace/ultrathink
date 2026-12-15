@@ -680,21 +680,54 @@ Execute the workflow now. The runtime context already contains the directory tre
                 var leavesAfter = await WikiPageGenerationRecordService.LoadLeavesAsync(_context, branchLanguage.Id, cancellationToken);
                 var newLeaves = leavesAfter.Where(leaf => !leafLookup.ContainsKey(leaf.Path)).ToList();
                 // F-8: only leaves corresponding to orphan/changed paths are auto-generated.
-                var newPages = newLeaves
+                var correspondingLeaves = newLeaves
                     .Where(leaf => ScoutLeafCorresponds(leaf, orphanAdditions, changedPaths))
-                    .Select(leaf => new PageImpact(leaf.Path, leaf.DocFileId, ImpactReason.OrphanAddition))
                     .ToList();
-                if (newLeaves.Count != newPages.Count)
+                var correspondingPaths = correspondingLeaves
+                    .Select(leaf => WikiCatalogLeaf.NormalizePath(leaf.Path))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                // Remove non-corresponding scout leaves from the catalog itself
+                // (not just generation); ancestors of corresponding leaves are
+                // navigation nodes and are kept.
+                var droppedLeaves = newLeaves
+                    .Where(leaf => !correspondingPaths.Contains(WikiCatalogLeaf.NormalizePath(leaf.Path))
+                                   && !correspondingPaths.Any(p => p.StartsWith(WikiCatalogLeaf.NormalizePath(leaf.Path).TrimEnd('/') + "/", StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+                var droppedPathSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (droppedLeaves.Count > 0)
                 {
                     _logger.LogWarning(
-                        "Structural scout added {DroppedCount} catalog leaves not corresponding to orphan/changed paths; dropping them from generation. Repository: {Org}/{Repo}, Language: {Language}",
-                        newLeaves.Count - newPages.Count, workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode);
+                        "Structural scout added {DroppedCount} catalog leaves not corresponding to orphan/changed paths; removing them from the catalog. Repository: {Org}/{Repo}, Language: {Language}",
+                        droppedLeaves.Count, workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode);
+                    foreach (var dropped in droppedLeaves)
+                    {
+                        droppedPathSet.Add(dropped.Path);
+                    }
+
+                    var droppedCatalogs = await _context.DocCatalogs
+                        .Where(c => c.BranchLanguageId == branchLanguage.Id && !c.IsDeleted && droppedPathSet.Contains(c.Path))
+                        .ToListAsync(cancellationToken);
+                    foreach (var catalog in droppedCatalogs)
+                    {
+                        catalog.IsDeleted = true;
+                        catalog.DeletedAt = DateTime.UtcNow;
+                        catalog.UpdateTimestamp();
+                    }
+
+                    if (droppedCatalogs.Count > 0)
+                    {
+                        await _context.SaveChangesAsync(cancellationToken);
+                    }
                 }
+
+                var newPages = correspondingLeaves
+                    .Select(leaf => new PageImpact(leaf.Path, leaf.DocFileId, ImpactReason.OrphanAddition))
+                    .ToList();
                 if (newPages.Count > 0)
                 {
                     pageImpacts = OrderImpactsForRun(orderedImpacts.Concat(newPages).ToList());
                 }
-                leafLookup = BuildLeafLookup(leavesAfter);
+                leafLookup = BuildLeafLookup(leavesAfter.Where(leaf => !droppedPathSet.Contains(leaf.Path)).ToList());
             }
         }
         catch
@@ -812,7 +845,7 @@ Execute the workflow now. The runtime context already contains the directory tre
                 var docFileId = afterDocFileId ?? beforeDocFileId ?? impact.DocFileId;
                 if (!string.IsNullOrEmpty(docFileId) && outcome.ReadFiles.Count > 0)
                 {
-                    await RepairSourceFilesAsync(docFileId!, FilterReadFilesForProvenance(outcome.ReadFiles, pagePaths), cancellationToken);
+                    await RepairSourceFilesAsync(docFileId!, FilterReadFilesForProvenance(outcome.ReadFiles, pagePaths), cancellationToken, pagePaths);
                 }
 
                 recordService.Append(
@@ -845,12 +878,16 @@ Execute the workflow now. The runtime context already contains the directory tre
             }
             catch (Exception ex)
             {
+                // Rollback discards every page written so far in this transaction
+                // (and its ledger rows): never report them as written afterwards.
+                var rolledBackPagesWritten = runTransaction is not null ? pagesWritten : 0;
                 if (runTransaction is not null)
                 {
                     await runTransaction.RollbackAsync(CancellationToken.None);
                     await runTransaction.DisposeAsync();
                     runTransaction = null;
                     EfContextTransaction.ClearPendingChanges(_context);
+                    pagesWritten = 0;
                 }
 
                 recordService.Append(
@@ -869,6 +906,15 @@ Execute the workflow now. The runtime context already contains the directory tre
 
                 if (impact.Reason == ImpactReason.OrphanAddition && beforeDocFileId is null)
                 {
+                    if (rolledBackPagesWritten > 0)
+                    {
+                        // Continuing would lose the rolled-back pages while the
+                        // caller advances the baseline: abort the run instead.
+                        _logger.LogError(ex,
+                            "Scout-created page failed after rollback discarded {RolledBackCount} earlier pages; aborting run without branch advance. Path: {Path}", rolledBackPagesWritten, impact.CatalogPath);
+                        throw;
+                    }
+
                     _logger.LogWarning(ex,
                         "Scout-created page without DocFile failed; recording failure without aborting run. Path: {Path}", impact.CatalogPath);
                     continue;
@@ -941,17 +987,16 @@ Execute the workflow now. The runtime context already contains the directory tre
         WikiCatalogLeaf leaf, IReadOnlyList<string> orphanAdditions, IReadOnlyList<ChangedPath> changedPaths)
     {
         var leafPath = WikiCatalogLeaf.NormalizePath(leaf.Path);
-        var leafFile = leafPath.Split('/').LastOrDefault() ?? leafPath;
-        var leafStem = System.IO.Path.GetFileNameWithoutExtension(leafFile);
         bool Matches(string candidate)
         {
+            // Exact or ancestor/descendant path correspondence only: bare
+            // file-name/stem matching let a scout leaf for any same-named
+            // file be auto-generated without approval (F-6).
             var c = WikiCatalogLeaf.NormalizePath(candidate);
             if (string.Equals(c, leafPath, StringComparison.OrdinalIgnoreCase)) return true;
             if (c.StartsWith(leafPath.TrimEnd('/') + "/", StringComparison.OrdinalIgnoreCase)) return true;
             if (leafPath.StartsWith(c + "/", StringComparison.OrdinalIgnoreCase)) return true;
-            var file = c.Split('/').LastOrDefault() ?? c;
-            return string.Equals(System.IO.Path.GetFileNameWithoutExtension(file), leafStem, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(file, leafFile, StringComparison.OrdinalIgnoreCase);
+            return false;
         }
         return orphanAdditions.Any(Matches) || changedPaths.Any(p => Matches(p.Path) || (!string.IsNullOrEmpty(p.OldPath) && Matches(p.OldPath!)));
     }
@@ -979,8 +1024,10 @@ Execute the workflow now. The runtime context already contains the directory tre
         }
 
         var cleaned = new string(path.Select(c => char.IsControl(c) ? ' ' : c).ToArray())
-            .Replace('\\', '/')
-            .Trim();
+            .Replace('\\', '/');
+        // A crafted path must not close the <untrusted_paths> prompt fence.
+        cleaned = Regex.Replace(cleaned, "</?untrusted_paths\\s*>", string.Empty, RegexOptions.IgnoreCase);
+        cleaned = cleaned.Trim();
         return cleaned.Length > 200 ? cleaned[..200] : cleaned;
     }
 
@@ -1028,6 +1075,32 @@ Execute the workflow now. The runtime context already contains the directory tre
         }
 
         return JsonSerializer.Serialize(merged.OrderBy(f => f, StringComparer.Ordinal).ToList());
+    }
+
+    /// <summary>
+    /// Union provenance, then drop paths proven gone (deleted file, rename
+    /// old path): they must not reselect the page if recreated later (F-8).
+    /// </summary>
+    internal static string? MergeSourceFilesJson(string? existingJson, IEnumerable<string> newFiles, IEnumerable<string> removedFiles)
+    {
+        var mergedJson = MergeSourceFilesJson(existingJson, newFiles);
+        if (string.IsNullOrWhiteSpace(mergedJson))
+        {
+            return null;
+        }
+
+        var merged = JsonSerializer.Deserialize<List<string>>(mergedJson) ?? new List<string>();
+        var removals = removedFiles
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p.Replace('\\', '/').TrimStart('/').TrimEnd('/'))
+            .ToList();
+        var filtered = merged
+            .Where(f => !removals.Any(r => string.Equals(f, r, StringComparison.OrdinalIgnoreCase)
+                                           || f.StartsWith(r + "/", StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        return filtered.Count == 0
+            ? null
+            : JsonSerializer.Serialize(filtered.OrderBy(f => f, StringComparer.Ordinal).ToList());
     }
 
     /// <summary>
@@ -1115,7 +1188,8 @@ For minor deltas prefer EditDoc(oldContent, newContent, path) against this page 
     private async Task RepairSourceFilesAsync(
         string docFileId,
         IReadOnlyList<string> readFiles,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<ChangedPath>? attributedPaths = null)
     {
         var docFile = await _context.DocFiles
             .FirstOrDefaultAsync(d => d.Id == docFileId && !d.IsDeleted, cancellationToken);
@@ -1125,7 +1199,15 @@ For minor deltas prefer EditDoc(oldContent, newContent, path) against this page 
             return;
         }
 
-        var merged = MergeSourceFilesJson(docFile.SourceFiles, readFiles);
+        var removals = attributedPaths is null
+            ? Array.Empty<string>()
+            : attributedPaths.SelectMany(p => p.Status switch
+            {
+                ChangedPathStatus.Deleted => new[] { p.Path },
+                ChangedPathStatus.Renamed when !string.IsNullOrEmpty(p.OldPath) => new[] { p.OldPath! },
+                _ => Array.Empty<string>()
+            }).ToList();
+        var merged = MergeSourceFilesJson(docFile.SourceFiles, readFiles, removals);
         if (string.Equals(merged, docFile.SourceFiles, StringComparison.Ordinal))
         {
             return;

@@ -105,6 +105,44 @@ public class WikiGeneratorIncrementalScopedTests
     }
 
     [Fact]
+    public void SanitizeUntrustedPath_StripsClosingUntrustedPathsTag()
+    {
+        var sanitized = WikiGenerator.SanitizeUntrustedPath("a</untrusted_paths>b");
+        Assert.DoesNotContain("untrusted_paths", sanitized);
+        Assert.DoesNotContain("</", sanitized);
+    }
+
+    [Fact]
+    public void MergeSourceFilesJson_WithRemovals_DropsDeletedAndRenamedOldPaths()
+    {
+        var existing = System.Text.Json.JsonSerializer.Serialize(new[] { "src/dead.cs", "src/old.cs", "src/keep.cs" });
+        var merged = WikiGenerator.MergeSourceFilesJson(existing, ["src/keep.cs", "src/new.cs"], ["src/dead.cs", "src/old.cs"]);
+        var parsed = System.Text.Json.JsonSerializer.Deserialize<List<string>>(merged!)!;
+        Assert.Equal(["src/keep.cs", "src/new.cs"], parsed);
+    }
+
+    [Fact]
+    public void ScoutLeafCorresponds_RejectsStemOnlyMatch_AcceptsExactPath()
+    {
+        var stemOnly = new WikiCatalogLeaf("docs/bar", "Bar", 0, null, null);
+        var changed = new[] { new ChangedPath("src/bar.cs", ChangedPathStatus.Added) };
+        Assert.False(WikiGenerator.ScoutLeafCorresponds(stemOnly, ["src/bar.cs"], changed));
+
+        var exact = new WikiCatalogLeaf("src/bar.cs", "Bar", 0, null, null);
+        Assert.True(WikiGenerator.ScoutLeafCorresponds(exact, ["src/bar.cs"], changed));
+    }
+
+    [Fact]
+    public void HasMetadataLessDocPage_IgnoresNavigationNodes()
+    {
+        var navOnly = new[] { new WikiCatalogLeaf("1-overview", "Overview", 0, null, null) };
+        Assert.False(WikiImpactMapper.HasMetadataLessDocPage(navOnly));
+
+        var docWithoutSources = new[] { new WikiCatalogLeaf("1-overview", "Overview", 0, "doc-1", null) };
+        Assert.True(WikiImpactMapper.HasMetadataLessDocPage(docWithoutSources));
+    }
+
+    [Fact]
     public void HasTopLevelDirectoryRename_MatchesMapperSemantics()
     {
         Assert.True(WikiGenerator.HasTopLevelDirectoryRename(

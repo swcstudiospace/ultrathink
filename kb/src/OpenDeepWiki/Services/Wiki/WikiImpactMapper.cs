@@ -223,6 +223,16 @@ public sealed class WikiImpactMapper
     }
 
     /// <summary>
+    /// True when a leaf is a document page (has a DocFile) but carries no
+    /// parseable SourceFiles provenance. DocFile-less navigation nodes are
+    /// excluded: they legitimately have no sources (F-2).
+    /// </summary>
+    public static bool HasMetadataLessDocPage(IReadOnlyList<WikiCatalogLeaf> leaves)
+    {
+        return leaves.Any(l => !string.IsNullOrEmpty(l.DocFileId) && l.ParseSourceFiles().Count == 0);
+    }
+
+    /// <summary>
     /// 序列化变更路径列表（台账 / 任务字段用）。
     /// </summary>
     public static string SerializeChangedPaths(IReadOnlyList<ChangedPath> changedPaths)
