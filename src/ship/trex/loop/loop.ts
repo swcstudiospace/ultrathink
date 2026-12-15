@@ -924,6 +924,9 @@ function snapshotTree(
 	const contents = new Map<string, Buffer>();
 	const spilled = new Map<string, string>();
 	let spoolDir: string | undefined;
+	// Dirs this capture already references (own + reused): eviction below
+	// must never delete material the in-flight snapshot is about to return.
+	const referencedSpoolDirs = new Set<string>();
 	let truncated = false;
 	let seen = 0;
 	let totalBytes = 0;
@@ -1067,10 +1070,12 @@ function snapshotTree(
 						const reuseKey = `${abs}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
 						const reused = spoolReuse.get(reuseKey);
 						if (reused !== undefined) {
+							referencedSpoolDirs.add(dirname(reused));
 							spilled.set(path, reused);
 						} else {
 							try {
 								spoolDir ??= mkdtempSync(join(tmpdir(), "trex-spool-"));
+								referencedSpoolDirs.add(spoolDir);
 								const dest = join(spoolDir, `${spilled.size}`);
 								copyFileNoFollow(abs, dest, stat, shouldAbortCheck);
 								spilled.set(path, dest);
@@ -1079,7 +1084,9 @@ function snapshotTree(
 								if (spoolReuseDirs.size > 8) {
 									// F-49: evict only an unpinned dir; pinned dirs another
 									// live loop references via spilled maps stay intact.
-									const oldest = [...spoolReuseDirs].find((d) => !spoolDirPins.has(d));
+									const oldest = [...spoolReuseDirs].find(
+										(d) => !spoolDirPins.has(d) && !referencedSpoolDirs.has(d),
+									);
 									if (oldest !== undefined) {
 										spoolReuseDirs.delete(oldest);
 										for (const [k, v] of spoolReuse) if (v.startsWith(oldest)) spoolReuse.delete(k);
