@@ -1,0 +1,106 @@
+using OpenDeepWiki.Entities;
+using OpenDeepWiki.Services.Wiki;
+using Xunit;
+
+namespace OpenDeepWiki.Tests.Services.Wiki;
+
+/// <summary>
+/// Phase 192 / KB-42-03: scoped generator decision functions (DESIGN §2 / §1.4 / §1.5).
+/// House precedent for agent-loop internals: pure decision functions tested directly
+/// (WikiGeneratorDocumentFailureTests.ShouldFailDocumentGeneration); the agent prompt
+/// contract is asserted through the message-section builder so no model seam is needed.
+/// </summary>
+public class WikiGeneratorIncrementalScopedTests
+{
+    [Fact]
+    public void OrderImpactsForRun_PutsSourceMatchFirst()
+    {
+        var impacts = new[]
+        {
+            new PageImpact("1-deleted", "d1", ImpactReason.DeletedSourceMatch),
+            new PageImpact("2-source", "d2", ImpactReason.SourceMatch),
+            new PageImpact("3-renamed", "d3", ImpactReason.RenamedSourceMatch),
+            new PageImpact("4-source", "d4", ImpactReason.SourceMatch)
+        };
+
+        var ordered = WikiGenerator.OrderImpactsForRun(impacts);
+
+        Assert.Equal(["2-source", "4-source", "1-deleted", "3-renamed"], ordered.Select(i => i.CatalogPath).ToArray());
+    }
+
+    [Fact]
+    public void ShouldRunStructuralScout_TriggersExactlyAboveThreshold()
+    {
+        Assert.False(WikiGenerator.ShouldRunStructuralScout(3, false, 3));
+        Assert.True(WikiGenerator.ShouldRunStructuralScout(4, false, 3));
+        Assert.True(WikiGenerator.ShouldRunStructuralScout(0, true, 3));
+    }
+
+    [Fact]
+    public void MergeSourceFilesJson_UnionsDedupesAndSorts()
+    {
+        var existing = System.Text.Json.JsonSerializer.Serialize(new[] { "src/b.cs", "src/a.cs" });
+
+        var merged = WikiGenerator.MergeSourceFilesJson(existing, ["src/c.cs", "src/A.cs", "src/b.cs"]);
+
+        var parsed = System.Text.Json.JsonSerializer.Deserialize<List<string>>(merged!)!;
+        // Case-insensitive dedupe keeps the first spelling; output sorted ordinal.
+        Assert.Equal(["src/a.cs", "src/b.cs", "src/c.cs"], parsed);
+    }
+
+    [Fact]
+    public void MergeSourceFilesJson_HandlesNullUnparseableAndEmptyInputs()
+    {
+        Assert.Equal(
+            System.Text.Json.JsonSerializer.Serialize(new[] { "src/a.cs" }),
+            WikiGenerator.MergeSourceFilesJson(null, ["src/a.cs"]));
+        // Unparseable legacy value is replaced, not merged into.
+        var replaced = WikiGenerator.MergeSourceFilesJson("not-json", ["src/b.cs"]);
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(new[] { "src/b.cs" }), replaced);
+        Assert.Null(WikiGenerator.MergeSourceFilesJson(null, Array.Empty<string>()));
+    }
+
+    [Fact]
+    public void MergeSourceFilesJson_NormalizesBackslashesAndLeadingSlashes()
+    {
+        var merged = WikiGenerator.MergeSourceFilesJson("[\"src\\\\win\\\\a.cs\"]", ["/leading/b.cs"]);
+
+        var parsed = System.Text.Json.JsonSerializer.Deserialize<List<string>>(merged!)!;
+        Assert.Contains("src/win/a.cs", parsed);
+        Assert.Contains("leading/b.cs", parsed);
+    }
+
+    [Fact]
+    public void BuildScopedChangeSection_EmbedsOnlyThatPagesPaths()
+    {
+        var pagePaths = new[]
+        {
+            new ChangedPath("src/auth/login.cs", ChangedPathStatus.Modified),
+            new ChangedPath("src/auth/old.cs", ChangedPathStatus.Renamed, "src/auth/legacy.cs"),
+            new ChangedPath("src/auth/dead.cs", ChangedPathStatus.Deleted)
+        };
+
+        var section = WikiGenerator.BuildScopedChangeSection(pagePaths);
+
+        Assert.Contains("- src/auth/login.cs (Modified)", section);
+        Assert.Contains("- src/auth/old.cs (Renamed from src/auth/legacy.cs)", section);
+        Assert.Contains("- src/auth/dead.cs (Deleted)", section);
+        // Guidance to prefer EditDoc for minor deltas (DESIGN §2 step 4).
+        Assert.Contains("EditDoc", section);
+    }
+
+    [Fact]
+    public void BuildScopedChangeSection_EmptyInput_YieldsNoSection()
+    {
+        Assert.Equal(string.Empty, WikiGenerator.BuildScopedChangeSection(Array.Empty<ChangedPath>()));
+    }
+
+    [Fact]
+    public void HasTopLevelDirectoryRename_MatchesMapperSemantics()
+    {
+        Assert.True(WikiGenerator.HasTopLevelDirectoryRename(
+            [new ChangedPath("newtop/file.cs", ChangedPathStatus.Renamed, "oldtop/file.cs")]));
+        Assert.False(WikiGenerator.HasTopLevelDirectoryRename(
+            [new ChangedPath("src/b/new.cs", ChangedPathStatus.Renamed, "src/a/old.cs")]));
+    }
+}

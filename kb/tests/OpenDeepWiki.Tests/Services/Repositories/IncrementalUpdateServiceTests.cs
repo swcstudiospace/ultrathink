@@ -63,7 +63,7 @@ public class IncrementalUpdateServiceTests
             x => x.PrepareWorkspaceAsync(repository, branch.BranchName, "same-sha", It.IsAny<CancellationToken>()),
             Times.Once);
         analyzer.Verify(
-            x => x.GetChangedFilesAsync(It.IsAny<RepositoryWorkspace>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            x => x.GetChangedPathsAsync(It.IsAny<RepositoryWorkspace>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
 
@@ -89,21 +89,23 @@ public class IncrementalUpdateServiceTests
                 PreviousCommitId = "old-sha"
             });
         analyzer
-            .Setup(x => x.GetChangedFilesAsync(
+            .Setup(x => x.GetChangedPathsAsync(
                 It.IsAny<RepositoryWorkspace>(),
                 "old-sha",
                 "new-sha",
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(["src/app.cs"]);
+            .ReturnsAsync([new ChangedPath("src/app.cs", ChangedPathStatus.Modified)]);
 
         var wikiGenerator = new Mock<IWikiGenerator>(MockBehavior.Strict);
         wikiGenerator
-            .Setup(x => x.IncrementalUpdateAsync(
+            .Setup(x => x.IncrementalUpdatePagesAsync(
                 It.IsAny<RepositoryWorkspace>(),
                 It.IsAny<BranchLanguage>(),
-                It.Is<string[]>(files => files.SequenceEqual(new[] { "src/app.cs" })),
+                It.Is<IReadOnlyList<ChangedPath>>(paths => paths.SequenceEqual(new[] { new ChangedPath("src/app.cs", ChangedPathStatus.Modified) })),
+                It.IsAny<IReadOnlyList<PageImpact>>(),
+                It.IsAny<string>(),
                 It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+            .ReturnsAsync(new IncrementalPageUpdateResult { PagesConsidered = 0, PagesWritten = 0 });
 
         var notificationService = new Mock<ISubscriberNotificationService>(MockBehavior.Strict);
         notificationService
@@ -122,7 +124,10 @@ public class IncrementalUpdateServiceTests
 
         Assert.True(result.Success);
         Assert.Equal(1, result.ChangedFilesCount);
-        Assert.Equal(1, result.UpdatedDocumentsCount);
+        // No catalog pages exist for this branch language, so the deterministic mapper
+        // selects nothing: zero model calls, but the commit still advances (DESIGN §2.1).
+        Assert.Equal(0, result.UpdatedDocumentsCount);
+        Assert.Equal(0, result.AffectedPagesCount);
 
         var updatedBranch = await context.RepositoryBranches.SingleAsync(b => b.Id == branch.Id);
         Assert.Equal("new-sha", updatedBranch.LastCommitId);
@@ -131,7 +136,15 @@ public class IncrementalUpdateServiceTests
         analyzer.Verify(
             x => x.PrepareWorkspaceAsync(repository, branch.BranchName, "old-sha", It.IsAny<CancellationToken>()),
             Times.Once);
-        wikiGenerator.VerifyAll();
+        wikiGenerator.Verify(
+            x => x.IncrementalUpdatePagesAsync(
+                It.IsAny<RepositoryWorkspace>(),
+                It.IsAny<BranchLanguage>(),
+                It.IsAny<IReadOnlyList<ChangedPath>>(),
+                It.IsAny<IReadOnlyList<PageImpact>>(),
+                It.IsAny<string>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
         notificationService.VerifyAll();
     }
 
@@ -156,12 +169,12 @@ public class IncrementalUpdateServiceTests
                 PreviousCommitId = "old-sha"
             });
         analyzer
-            .Setup(x => x.GetChangedFilesAsync(
+            .Setup(x => x.GetChangedPathsAsync(
                 It.IsAny<RepositoryWorkspace>(),
                 "old-sha",
                 "new-sha",
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Array.Empty<string>());
+            .ReturnsAsync(Array.Empty<ChangedPath>());
 
         var service = CreateService(context, analyzer: analyzer);
 
