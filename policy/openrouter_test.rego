@@ -53,6 +53,14 @@ test_o_r1_provider_only_stale_entry_fails if {
 	openrouter_summary(vs) == {["O-R1", "src/ship/boot/fixtures/boot-config.json"]}
 }
 
+# F-32: mixed refs on a provider-only file emit exactly one raw O-R1 violation.
+test_o_r1_provider_only_mixed_refs_single_violation if {
+	base := [source | some source in allowed_sources; source.file != "src/ship/boot/config.ts"]
+	vs := violations with input as sources_input(array.concat(base, [{"file": "src/ship/boot/config.ts", "refs": ["provider", "env"]}]))
+	raw := [v | some v in vs; v.rule == "O-R1"; v.file == "src/ship/boot/config.ts"]
+	count(raw) == 1
+}
+
 test_o_r1_new_host_reference_fails if {
 	extra := [{"file": "src/new.ts", "refs": ["host"]}]
 	vs := violations with input as sources_input(array.concat(allowed_sources, extra))

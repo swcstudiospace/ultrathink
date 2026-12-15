@@ -65,7 +65,7 @@ export interface BootPipelineInput {
 	 * a supplied reader must itself honour containment. Omit it in
 	 * production to get the contained fd read. Size/schema checks apply either way.
 	 */
-	readSnapshot?: (path: string) => string;
+	readSnapshot?: (path: string, maxBytes?: number) => string;
 	/** Allowed directory containing snapshotPath; REQUIRED (no default root, F-27) whenever a snapshot path is set. */
 	snapshotBaseDir?: string;
 	now?: () => number;
@@ -290,18 +290,19 @@ export function attachBootManifest<T extends Record<string, unknown>>(
 	// skipping a throwing getter, then define bootManifest the same way.
 	const withManifest = (bm: BootManifest): T & { bootManifest: BootManifest } => {
 		const out: Record<string, unknown> = {};
-		let keys: string[] = [];
+		let keys: (string | symbol)[] = [];
 		try {
-			keys = Object.keys(artefact);
+			keys = Reflect.ownKeys(artefact);
 		} catch {
 			keys = [];
 		}
 		for (const k of keys) {
 			if (k === "bootManifest") continue;
 			try {
+				const desc = Object.getOwnPropertyDescriptor(artefact, k);
 				Object.defineProperty(out, k, {
 					value: artefact[k],
-					enumerable: true,
+					enumerable: desc?.enumerable ?? true,
 					writable: true,
 					configurable: true,
 				});
@@ -683,6 +684,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				// F-27: bound chunk count (cf. ci-uplift 50-file cap) before any allocation from chunk paths.
 				if (
 					typeof buildSha !== "string" ||
+					buildSha.length > 128 ||
 					!Array.isArray(rawChunks) ||
 					rawChunks.length === 0 ||
 					rawChunks.length > 50
@@ -699,7 +701,12 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 					} catch {
 						throw malformed();
 					}
-					if (typeof path !== "string" || typeof score !== "number" || !Number.isFinite(score))
+					if (
+						typeof path !== "string" ||
+						path.length > 1024 ||
+						typeof score !== "number" ||
+						!Number.isFinite(score)
+					)
 						throw malformed();
 					validated.push({ path, score });
 				}
@@ -803,10 +810,14 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			// never re-resolve against a possibly different base. The read
 			// binds to effectiveSnapshotBaseDir (pinned at resolution).
 			const cachedReadSnapshot = input.readSnapshot;
-			const text = cachedReadSnapshot
-				? cachedReadSnapshot(snapPath)
+			// F-27: pass the cap into the seam read and reject non-string /
+			// over-length returns by O(1) length before any byteLength scan.
+			const text: unknown = cachedReadSnapshot
+				? cachedReadSnapshot(snapPath, MAX_SNAPSHOT_BYTES)
 				: readResolvedSnapshotFile(snapPath, effectiveSnapshotBaseDir);
-			if (Buffer.byteLength(text) > MAX_SNAPSHOT_BYTES)
+			if (typeof text !== "string")
+				throw new Error("snapshot seam must return a string (fail-closed)");
+			if (text.length > MAX_SNAPSHOT_BYTES || Buffer.byteLength(text, "utf8") > MAX_SNAPSHOT_BYTES)
 				throw new Error("snapshot exceeds size limit");
 			const snapshot = JSON.parse(text) as SnapshotShape;
 			if (typeof snapshot !== "object" || snapshot === null || Array.isArray(snapshot))

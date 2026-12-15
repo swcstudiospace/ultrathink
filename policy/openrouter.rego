@@ -118,6 +118,9 @@ provider_only_files := {source.file | some source in input.sources; provider_onl
 violations contains {"rule": "O-R1", "file": file, "detail": sprintf("%s is provider-only for OpenRouter but carries no sole provider reference: remove it from openrouter_provider_only or restore its provider ref", [file])} if {
 	some file in openrouter_provider_only
 	not file in provider_only_files
+	# F-32: suppress when present with any refs (mixed refs already flagged
+	# by the provider-only rule above); stale applies only absent/zero-ref.
+	not file in referencing_files
 }
 
 # O-R1, stale entry: an allow-listed file that no longer references OpenRouter (or is gone) must leave the list, so

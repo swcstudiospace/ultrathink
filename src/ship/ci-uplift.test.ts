@@ -90,7 +90,7 @@ describe("buildCiUpliftPrefix", () => {
 		).toBe(true);
 	});
 
-	test("F-24/F-28: non-string repo/headSha coerced; present non-string goal fails closed", () => {
+	test("F-24/F-28/F-29: non-string repo/headSha/goal coerced via toText, never throws", () => {
 		const prefix = buildCiUpliftPrefix({
 			repo: 42 as never,
 			prNumber: 42,
@@ -100,12 +100,12 @@ describe("buildCiUpliftPrefix", () => {
 		expect(prefix).toContain(`${b64("42")}#42`);
 		expect(prefix).toContain(`(head ${b64("99")})`);
 		expect(prefix).toContain(`- ${b64("123")}`);
-		for (const badGoal of [7, { toString: () => "x" }] as never[]) {
-			expect(() => buildCiUpliftPrefix({ ...INPUT, goal: badGoal })).toThrow(TypeError);
-			expect(() => buildCiUpliftPrefix({ ...INPUT, goal: badGoal })).toThrow(
-				/goal must be a string/,
-			);
-		}
+		expect(buildCiUpliftPrefix({ ...INPUT, goal: 7 as never })).toContain(
+			`Goal: ${b64("7")}`,
+		);
+		expect(
+			buildCiUpliftPrefix({ ...INPUT, goal: { toString: () => "x" } as never }),
+		).toContain(`Goal: ${b64("x")}`);
 		// F-24(r2): goal:null (runtime PR JSON) omits the line, never throws.
 		expect(buildCiUpliftPrefix({ ...INPUT, goal: null })).not.toContain("Goal:");
 		const nullish = buildCiUpliftPrefix({

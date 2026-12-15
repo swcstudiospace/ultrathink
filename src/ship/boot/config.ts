@@ -261,6 +261,27 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 					"must resolve inside the allowed snapshot directory",
 				);
 		}
+		// F-28: bind fd inode to the pathname inode at check time on every
+		// platform (not only the non-Linux fallback): a directory swapped
+		// to a different in-base file before open and back before the
+		// /proc check leaves pathname=A-ino vs fd=B-ino mismatched, while
+		// the swapped state itself fails the /proc identity above.
+		{
+			let bindingOk = false;
+			try {
+				const fdBig = fstatSync(fd, { bigint: true });
+				const pathBig = statSync(resolved, { bigint: true });
+				bindingOk =
+					pathBig.isFile() && fdBig.dev === pathBig.dev && fdBig.ino === pathBig.ino;
+			} catch {
+				bindingOk = false;
+			}
+			if (!bindingOk)
+				throw new BootConfigError(
+					"tools.substrate.snapshotPath",
+					"must resolve inside the allowed snapshot directory",
+				);
+		}
 		// F-22: bounded read - at most MAX+1 bytes, so growth after the
 		// fstat above cannot force an unbounded allocation before rejection.
 		const buf = Buffer.alloc(MAX_SNAPSHOT_BYTES + 1);
@@ -652,7 +673,7 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 				Number.isFinite(maxAgeSeconds) &&
 				Number.isInteger(maxAgeSeconds) &&
 				maxAgeSeconds > 0;
-			if (substrateLive && !maxAgeValid)
+			if (substrateLive && transport === "snapshot" && !maxAgeValid)
 				throw new BootConfigError(
 					"tools.substrate.maxAgeSeconds",
 					"must be a positive finite integer",
