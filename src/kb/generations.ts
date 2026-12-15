@@ -53,7 +53,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 /** One HEAD-tree entry from `git ls-tree -r`. */
 interface HeadTreeEntry {
@@ -118,7 +118,7 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 	// blob; genuinely smudge-filtered bytes fail closed as a mismatch
 	// (as sanitized status already refuses them) instead of running a
 	// checkout-supplied driver.
-	const symlinkTargetRel = (repoRoot: string, linkRel: string, target: string): string | null => {
+	const symlinkTargetRel = (_repoRoot: string, linkRel: string, target: string): string | null => {
 		if (target === "") return null;
 		// F-22: absolute targets are host paths, not repo-logical paths:
 		// resolving one against the builder's filesystem would classify the
