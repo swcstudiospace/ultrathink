@@ -1586,8 +1586,7 @@ export async function buildUnifiedIndex(
 						)
 							.split(sep)
 							.join("/");
-						canonicalCovered =
-							localPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel);
+						canonicalCovered = localPaths.has(canonicalRel) || !isWalkIndexablePath(canonicalRel);
 					} catch {
 						// Missing/dangling at coverage time: not covered.
 					}

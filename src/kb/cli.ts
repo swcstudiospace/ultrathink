@@ -27,7 +27,15 @@
  * onto the current generation (the repo root must be checked out at `--head`),
  * `status` prints the generations pointer.
  */
-import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import {
+	closeSync,
+	constants,
+	existsSync,
+	fstatSync,
+	openSync,
+	readFileSync,
+	readSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { redactSecretShapes } from "../redact.ts";
@@ -640,9 +648,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			try {
 				fd = openSync(
 					tokenFile,
-					constants.O_RDONLY |
-						(constants.O_NOFOLLOW ?? 0) |
-						(constants.O_NONBLOCK ?? 0),
+					constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
 				);
 				const st = fstatSync(fd);
 				if (st.isFile() && st.size > 0 && st.size <= 4096) {

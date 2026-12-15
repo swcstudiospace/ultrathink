@@ -1414,9 +1414,11 @@ PRAGMA user_version = 1;
 		const base = commitAll(root, "add chained links");
 		const dir = kbDir();
 		await bootstrap(root, dir);
-		expect(fileRows(bundlePath(dir), "src/link.ts").chunks.map((c) => c.text).join("\n")).toContain(
-			"return 1",
-		);
+		expect(
+			fileRows(bundlePath(dir), "src/link.ts")
+				.chunks.map((c) => c.text)
+				.join("\n"),
+		).toContain("return 1");
 		rmSync(join(root, "src", "mid.ts"));
 		symlinkSync(join(root, "src", "real2.ts"), join(root, "src", "mid.ts"));
 		const head = commitAll(root, "retarget intermediate link only");

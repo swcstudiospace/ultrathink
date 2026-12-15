@@ -269,10 +269,7 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		blobCache.delete(key);
 		blobCache.set(key, text);
 		if (text !== null) blobCacheChars += text.length;
-		while (
-			blobCache.size > BLOB_CACHE_MAX_ENTRIES ||
-			blobCacheChars > BLOB_CACHE_MAX_CHARS
-		) {
+		while (blobCache.size > BLOB_CACHE_MAX_ENTRIES || blobCacheChars > BLOB_CACHE_MAX_CHARS) {
 			if (blobCache.size === 0) break;
 			const oldest = blobCache.keys().next().value as string;
 			const evicted = blobCache.get(oldest);
@@ -1222,11 +1219,11 @@ function gitStatusPorcelain(repoRoot: string): string {
 		// The index lives in our private tmp dir, so the write is safe.
 		if (existsSync(join(statusGitDir, "index"))) {
 			try {
-				const flagsRaw = execFileSync(
-					"git",
-					["--git-dir", statusGitDir, "ls-files", "-v", "-z"],
-					{ encoding: "utf8", env: statusEnv, maxBuffer: GIT_MAX_BUFFER },
-				);
+				const flagsRaw = execFileSync("git", ["--git-dir", statusGitDir, "ls-files", "-v", "-z"], {
+					encoding: "utf8",
+					env: statusEnv,
+					maxBuffer: GIT_MAX_BUFFER,
+				});
 				const keep = new Set<string>();
 				for (const rec of flagsRaw.split("\0")) {
 					if (rec === "") continue;
@@ -1234,28 +1231,22 @@ function gitStatusPorcelain(repoRoot: string): string {
 					if (sp > 0 && rec.slice(0, sp) === "H") keep.add(rec.slice(sp + 1));
 				}
 				if (keep.size > 0) {
-					const staged = execFileSync(
-						"git",
-						["--git-dir", statusGitDir, "ls-files", "-s", "-z"],
-						{ encoding: "utf8", env: statusEnv, maxBuffer: GIT_MAX_BUFFER },
-					);
-					const records = staged
-						.split("\0")
-						.filter((l) => {
-							const t = l.indexOf("\t");
-							return t >= 0 && keep.has(l.slice(t + 1));
-						});
+					const staged = execFileSync("git", ["--git-dir", statusGitDir, "ls-files", "-s", "-z"], {
+						encoding: "utf8",
+						env: statusEnv,
+						maxBuffer: GIT_MAX_BUFFER,
+					});
+					const records = staged.split("\0").filter((l) => {
+						const t = l.indexOf("\t");
+						return t >= 0 && keep.has(l.slice(t + 1));
+					});
 					if (records.length > 0)
-						execFileSync(
-							"git",
-							["--git-dir", statusGitDir, "update-index", "-z", "--index-info"],
-							{
-								encoding: "utf8",
-								env: statusEnv,
-								input: `${records.join("\0")}\0`,
-								maxBuffer: GIT_MAX_BUFFER,
-							},
-						);
+						execFileSync("git", ["--git-dir", statusGitDir, "update-index", "-z", "--index-info"], {
+							encoding: "utf8",
+							env: statusEnv,
+							input: `${records.join("\0")}\0`,
+							maxBuffer: GIT_MAX_BUFFER,
+						});
 				}
 			} catch (error) {
 				throw new GenerationError(
@@ -1737,10 +1728,7 @@ function symlinkDependents(
 	while (progressed) {
 		progressed = false;
 		for (const [link, resolved] of symlinkMap) {
-			if (
-				![...expanded].some((t) => overlaps(link, t) || overlaps(resolved, t))
-			)
-				continue;
+			if (![...expanded].some((t) => overlaps(link, t) || overlaps(resolved, t))) continue;
 			if (!dependents.has(link)) {
 				dependents.add(link);
 				progressed = true;
