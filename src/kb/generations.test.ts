@@ -931,10 +931,24 @@ PRAGMA user_version = 1;
 		expect(readContainedRepoFile(root, "src/link.ts")).toContain("alpha");
 	});
 
-	test("F-16: contained reader fails closed when O_NOFOLLOW is unavailable", () => {
-		if (constants.O_NOFOLLOW !== undefined) return;
+	test("F-16/F-19: contained reader fails closed when O_NOFOLLOW is unavailable", () => {
 		const { root } = makeRepo({ "src/app.ts": APP_V1 });
-		expect(readContainedRepoFile(root, "src/app.ts")).toBeNull();
+		const original = constants.O_NOFOLLOW;
+		try {
+			// Simulate a platform without O_NOFOLLOW on any host (incl. Linux
+			// CI where the constant exists): strict callers must fail closed,
+			// while the explicit fallback still reads a contained file.
+			(constants as { O_NOFOLLOW?: number }).O_NOFOLLOW = undefined;
+			expect(constants.O_NOFOLLOW).toBeUndefined();
+			expect(readContainedRepoFile(root, "src/app.ts")).toBeNull();
+			expect(
+				readContainedRepoFile(root, "src/app.ts", 1_000_000, {
+					allowNoFollowFallback: true,
+				}),
+			).toBe(APP_V1);
+		} finally {
+			(constants as { O_NOFOLLOW?: number }).O_NOFOLLOW = original;
+		}
 	});
 
 	test("F-17: EOL normalization maps CRLF/CR worktree text to the LF blob form", () => {
@@ -1333,7 +1347,7 @@ PRAGMA user_version = 1;
 		}
 	});
 
-	test("F-18/F-19: version>=1 missing-paths probe repairs a partial kb_files on normal open", () => {
+	test("F-17: version>=1 missing-paths probe repairs a partial kb_files only with {repair:true}, not on normal open", () => {
 		const db = new Database(":memory:");
 		try {
 			db.exec(`
@@ -1347,10 +1361,12 @@ INSERT INTO kb_files VALUES ('src/a.ts', '', 1, '');
 PRAGMA user_version = 1;
 `);
 			migrateIndexDb(db);
-			// F-19: partial kb_files is repaired on normal open, no repair flag needed.
+			// F-17: normal open must not scan all chunks to detect a partial
+			// kb_files; repair runs only when explicitly requested, via a
+			// LIMIT 1 missing-paths probe.
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
-			).toEqual([{ path: "src/a.ts" }, { path: "src/b.ts" }]);
+			).toEqual([{ path: "src/a.ts" }]);
 			migrateIndexDb(db, { repair: true });
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),

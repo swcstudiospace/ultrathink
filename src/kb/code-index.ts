@@ -793,7 +793,7 @@ CREATE TABLE IF NOT EXISTS kb_files (
  * `KB_SCHEMA_VERSION`, adding the per-file `kb_files` table. Existing tables
  * and rows are never touched; safe to run on every open.
  */
-export function migrateIndexDb(db: Database, _opts?: { repair?: boolean }): void {
+export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void {
 	const row = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
 	const version = row?.user_version ?? 0;
 	const kbFilesExisted =
@@ -817,20 +817,19 @@ export function migrateIndexDb(db: Database, _opts?: { repair?: boolean }): void
 		// or empty while chunks remain: backfill inserts the missing paths.
 		// Never scan all chunks on every open (see legacy comment below):
 		// by default only a missing table or an empty kb_files with chunks
-		// present (O(1) EXISTS probes) triggers backfill. F-19: a partial
-		// (non-empty but truncated) kb_files also repairs on normal open:
-		// the LIMIT 1 missing-paths probe stops at the first missing path,
-		// so a healthy DB pays one scan while a partial one is healed
-		// instead of silently undercounting on every open.
+		// present (O(1) EXISTS probes) triggers backfill. A partial
+		// (non-empty but truncated) kb_files is repaired only on explicit
+		// { repair: true }: the LIMIT 1 missing-paths probe stops at the
+		// first missing path, but proving a healthy DB complete would
+		// scan every chunk on every open, so normal opens must not probe.
 		let needsBackfill = kbFilesExisted === 0;
-		if (!needsBackfill && chunksExisted > 0) {
-			const missing =
+		if (!needsBackfill && chunksExisted > 0 && opts?.repair === true) {
+			needsBackfill =
 				db
-					.query<{ n: number }, []>(
-						"SELECT COUNT(*) AS n FROM (SELECT DISTINCT path FROM chunks WHERE path NOT IN (SELECT path FROM kb_files))",
+					.query<Record<string, never>, []>(
+						"SELECT 1 FROM chunks WHERE path NOT IN (SELECT path FROM kb_files) LIMIT 1",
 					)
-					.get()?.n ?? 0;
-			needsBackfill = missing > 0;
+					.get() != null;
 		}
 		if (!needsBackfill) {
 			const kbFilesEmpty =
@@ -1359,15 +1358,22 @@ export async function buildUnifiedIndex(
 						// Contained stat only: an unchecked join would follow a
 						// swapped symlink out-of-tree and misclassify by its size.
 						const probeSize = statContainedRepoFileSize(repoRoot, file.path);
-						// F-16: no contained stat means the size cannot be proven
-						// (swapped symlink/race also makes the read null): refuse
-						// instead of falling back to stale walk bytes and silently
-						// skipping an unpinned build. A readable-but-oversize file
-						// still stats fine above; O_NOFOLLOW-less platforms stat ok too.
-						if (probeSize === null)
+						// F-16/F-18: no contained stat means the size cannot be proven
+						// (swapped symlink/race also makes the read null): refuse for
+						// HEAD-pinned builds instead of silently skipping under the
+						// build head. Unpinned daemon/local builds restore the
+						// pre-contained-reader skip-and-record behaviour for a file
+						// deleted/swapped between walk and read (transient race),
+						// instead of failing the whole build. A readable-but-oversize
+						// file still stats fine above; O_NOFOLLOW-less platforms stat ok too.
+						if (probeSize === null && deps.pinnedHeadText !== undefined)
 							throw new Error(
 								`file ${file.path} could not be read or sized for indexing; refusing to silently skip it (unprovable size vs maxFileBytes=${budgets.maxFileBytes})`,
 							);
+						if (probeSize === null) {
+							skipped.push(file.path);
+							continue;
+						}
 						const probeBytes = probeSize;
 						if (probeBytes > budgets.maxFileBytes)
 							throw new OverBudgetError(
@@ -1527,9 +1533,12 @@ export async function buildUnifiedIndex(
 							);
 						continue;
 					}
-					// F-17: this re-read gates stamping, so it must fail closed
-					// without O_NOFOLLOW rather than use the fallback.
-					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes);
+					// F-16: this re-read (unpinned builds only; pinned builds
+					// continue above) uses the same fallback policy as the
+					// first read, so O_NOFOLLOW-less platforms do not fail closed.
+					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
+						allowNoFollowFallback: true,
+					});
 					if (reread === null || contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash)
 						throw new Error(
 							`file ${path} changed during build (content read for indexing no longer matches the worktree); refusing to stamp it under the build head`,
