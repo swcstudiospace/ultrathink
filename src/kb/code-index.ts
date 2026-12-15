@@ -424,8 +424,9 @@ export interface WalkedFile {
 /**
  * Deterministically walks `root`, applying the exclusion set: `node_modules`,
  * `.git`, the root-level `kb/` vendored tree, lockfiles, binary extensions, and files
- * over `maxFileBytes`. Returns repo-relative posix paths in sorted order with
- * per-file byte sizes. Docs trees (including `.ultrathink/kb` markdown) are
+ * over `maxFileBytes`. Returns repo-relative posix paths in DFS order
+ * (segment-wise sorted per directory, as the sorted-entries walk emits them)
+ * with per-file byte sizes. Docs trees (including `.ultrathink/kb` markdown) are
  * descended into: they are chunk sources, not exclusions.
  */
 /**
@@ -702,24 +703,18 @@ export function readContainedRepoFile(
 			}
 			let bound = false;
 			for (const cand of candidates) {
-				// F-17: accept the fd path spelling when it stats to the opened
-				// inode and is contained, even if its casing/alias spelling
-				// differs from both `again` (validated target) and
-				// `walkedReal` (walked path) - dev/ino + containment bind it.
-				if (cand === "" || !isContainedPath(rootReal, cand)) {
+				// F-17: bind only to the validated target (`again`) or the
+				// walked path (`walkedReal`), or a stripped ' (deleted)'
+				// variant of the fd spelling that lands exactly on one of
+				// them (candidates above). Any other contained spelling
+				// statting to the same inode (case/alias variant, or a
+				// hard link under another name reached via a swapped
+				// intermediate component) does NOT bind the fd: the
+				// pre-open exclusion/canonical checks ran on the
+				// validated/walked spellings only.
+				if (cand === "" || !isContainedPath(rootReal, cand) || !acceptable.has(cand)) {
 					if (cand !== "") fdCandidateRejected = true;
 					continue;
-				}
-				if (!acceptable.has(cand)) {
-					try {
-						const byInode = statSync(cand);
-						if (byInode.dev !== opened.dev || byInode.ino !== opened.ino) {
-							fdCandidateRejected = true;
-							continue;
-						}
-					} catch {
-						continue;
-					}
 				}
 				try {
 					const linked = statSync(cand);
@@ -997,7 +992,22 @@ export function walkRepoSource(
 		} else byPath.set(f.path, f);
 	}
 	const deduped = [...byPath.values()];
-	deduped.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+	// F-16: preserve the walk's DFS order (sorted entries per directory),
+	// not a plain lexicographic sort of the full path: `a/b.ts` precedes
+	// `a.ts` in DFS (entry `a` sorts before `a.ts` and is descended into
+	// first), whereas lexicographic order puts `a.ts` first ('.' < '/').
+	// Segment-wise comparison reproduces DFS order for canonical paths
+	// regardless of alias-first visits.
+	deduped.sort((a, b) => {
+		const as = a.path.split("/");
+		const bs = b.path.split("/");
+		for (let i = 0; i < Math.min(as.length, bs.length); i += 1) {
+			const x = as[i] as string;
+			const y = bs[i] as string;
+			if (x !== y) return x < y ? -1 : 1;
+		}
+		return as.length - bs.length;
+	});
 	return deduped;
 }
 
@@ -1145,10 +1155,12 @@ export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void 
 			if (kbFilesEmpty)
 				needsBackfill =
 					db.query<Record<string, never>, []>("SELECT 1 FROM chunks LIMIT 1").get() != null;
-			// F-17: a partially truncated kb_files (non-empty but missing
-			// paths) is repaired only under explicit {repair:true}; a
-			// normal open must not run the O(chunks) anti-join.
-			else if (opts?.repair === true)
+			// F-20: a partially truncated kb_files (non-empty but missing
+			// paths) is repaired on normal opens too, not only under
+			// {repair:true}: daemon/local opens via openIndexDb must not
+			// run against a permanently truncated inventory. The probe
+			// is LIMIT 1 (short-circuits on the first missing path).
+			else
 				needsBackfill =
 					db
 						.query<Record<string, never>, []>(

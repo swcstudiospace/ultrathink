@@ -172,6 +172,12 @@ describe("walkRepoSource", () => {
 		expect(capped).toEqual([".ultrathink/kb/notes.md", "docs/adr/0001-record.md", "src/util.ts"]);
 	});
 
+	test("F-16: walk order is DFS (a/b.ts before a.ts), not lexicographic by full path", () => {
+		const root = mkdtempSync(join(tmpdir(), "code-index-walkorder-"));
+		writeTree(root, { "a.ts": "export const a = 1;\n", "a/b.ts": "export const b = 1;\n" });
+		expect(walkRepoSource(root).map((file) => file.path)).toEqual(["a/b.ts", "a.ts"]);
+	});
+
 	test("a regular file named kb is walked and large whitespace-only files yield zero chunks", () => {
 		const root = mkdtempSync(join(tmpdir(), "code-index-kbfile-"));
 		writeTree(root, { kb: "plain text\n", "src/app.ts": "export const x = 1;\n" });

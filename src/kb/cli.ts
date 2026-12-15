@@ -209,11 +209,10 @@ function parseArgs(argv: string[]): ParseOutcome {
 					const next = rest[i + 1];
 					if (next === undefined || next.startsWith("--"))
 						return { ok: false, error: `${token} needs a value` };
-					// F-19: a bare value equal to an action name in pre-action
-					// position is a missing value (`gen --dir bootstrap status`
-					// must not silently use `bootstrap` as the dir).
-					if (next === "bootstrap" || next === "apply" || next === "status")
-						return { ok: false, error: `${token} needs a value` };
+					// F-18: a bare value equal to an action name is a value in
+					// both passes (a dir literally named bootstrap/apply/status
+					// is usable pre-action exactly as post-action); the action
+					// is the first non-flag token after the consumed pair.
 					if (token === "--repo-root") sawRepoRootBeforeAction = true;
 					if (token === "--base" || token === "--head") sawBaseHeadBeforeAction = true;
 					i += 1;
@@ -468,7 +467,8 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// F-17: scrub the named KB token at >=4 chars like other strong env
 	// secrets (shorter values get the boundary-only scrub below via the
 	// strong-env path, never a substring split/join that corrupts words).
-	if (token && token.length >= 4) text = text.split(token).join("***");
+	if (token && token.length >= 4 && !/^-?\d+$/.test(token.trim()))
+		text = text.split(token).join("***");
 	// Scrub URL userinfo (embed-config URLs can carry credentials).
 	text = text.replace(/(\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/@\s]+@/g, "$1***@");
 	// F-18: scrub header-style secrets embed/network errors may echo
@@ -592,6 +592,21 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			k.toUpperCase().endsWith("_KEY") ||
 			k.toUpperCase().endsWith("APIKEY");
 		if (INNOCUOUS_VALUES.has(v.trim().toLowerCase())) continue;
+		// F-19: metadata-named vars (TOKEN_COUNT, SECRET_LENGTH, ...) carry
+		// counts/lengths, not the credential itself: never exact-scrub
+		// their values, or every occurrence of e.g. "12345" vanishes from
+		// diagnostics (SHAs, counts, sizes containing the substring).
+		const lastSeg = segments[segments.length - 1] as string;
+		if (["COUNT", "LENGTH", "SIZE", "BYTES", "VERSION"].includes(lastSeg)) continue;
+		// Purely numeric values are not exact-scrubbed either (the same
+		// corruption for any credential-named numeric config): they go
+		// to the boundary-only list below, so standalone echoes are
+		// scrubbed while SHAs/words containing the digits survive, and
+		// header-shape scrubs still catch Bearer/api-key forms.
+		if (/^-?\d+$/.test(v.trim())) {
+			shortSecretValues.push(v);
+			continue;
+		}
 		// F-16: strong credential values of 4+ chars are exact-scrubbed
 		// however short (a 4-7 char ULTRATHINK_EMBED_TOKEN echoed bare
 		// must not leak); only <4 char values are skipped, as they would

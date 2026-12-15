@@ -1649,7 +1649,7 @@ PRAGMA user_version = 1;
 		}
 	});
 
-	test("F-17r: version>=1 partial kb_files is left untouched until {repair:true}", () => {
+	test("F-20: version>=1 partial kb_files is repaired on a normal migrate", () => {
 		const db = new Database(":memory:");
 		try {
 			db.exec(`
@@ -1662,13 +1662,12 @@ INSERT INTO chunks VALUES ('src/b.ts#0', 'src/b.ts', '1-1', 'code', 'y', 1, NULL
 INSERT INTO kb_files VALUES ('src/a.ts', '', 1, '');
 PRAGMA user_version = 1;
 `);
-			// F-17: a normal open must not run the O(chunks) anti-join, so a
-			// partial (non-empty) kb_files is left untouched; only an
-			// explicit repair open backfills the missing path.
+			// F-20: a normal open repairs a non-empty-but-truncated
+			// kb_files (no {repair:true} needed); a second run is a no-op.
 			migrateIndexDb(db);
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
-			).toEqual([{ path: "src/a.ts" }]);
+			).toEqual([{ path: "src/a.ts" }, { path: "src/b.ts" }]);
 			migrateIndexDb(db, { repair: true });
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
@@ -2002,6 +2001,56 @@ PRAGMA user_version = 1;
 		errOut = "";
 		expect(await runKbCli(["gen", "--base", "abc1234", "bootstrap"], deps)).toBe(2);
 		expect(errOut).toContain("--base and --head only apply to `gen apply`");
+	});
+
+	test("F-18: gen pre-action --dir named like an action is a value, as post-action", async () => {
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				out += t;
+			},
+			stderr: (t: string) => {
+				out += t;
+			},
+			cwd: "/tmp",
+			env: {},
+			embedClient: fakeEmbed(),
+			now: () => NOW,
+		};
+		expect(await runKbCli(["gen", "--dir", "bootstrap", "status"], deps)).toBe(0);
+		expect(out).toContain("generations: none in");
+		expect(out).toContain("bootstrap");
+	});
+
+	test("F-19: errorLine keeps TOKEN_COUNT/SECRET_LENGTH numeric diagnostics intact", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				out += t;
+			},
+			stderr: (t: string) => {
+				out += t;
+			},
+			cwd: root,
+			env: { TOKEN_COUNT: "12345", SECRET_LENGTH: "12345", ULTRATHINK_EMBED_TOKEN: "embedsecretvalue1" },
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1" },
+				embedBatch: async () => {
+					throw new Error(
+						"failed sha abc12345def count 12345 size 99123450 leaked embedsecretvalue1",
+					);
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).toContain("abc12345def");
+		expect(out).toContain("12345");
+		expect(out).not.toContain("embedsecretvalue1");
 	});
 
 	test("F-17: dirty submodule at recorded HEAD refuses bootstrap", async () => {
