@@ -794,6 +794,29 @@ function gitStatusPorcelain(repoRoot: string): string {
 		writeFileSync(join(statusGitDir, "HEAD"), readFileSync(join(gitDir, "HEAD"), "utf8"));
 		if (existsSync(join(gitDir, "index")))
 			writeFileSync(join(statusGitDir, "index"), readFileSync(join(gitDir, "index")));
+		// Split-index: the copied index's link extension references
+		// sharedindex.* files; copy them (content-addressed names) into
+		// both fake dirs or sanitized status fails on a clean checkout.
+		for (const srcDir of [gitDir, commonDir]) {
+			let names: string[] = [];
+			try {
+				names = readdirSync(srcDir);
+			} catch {
+				continue;
+			}
+			for (const name of names) {
+				if (!name.startsWith("sharedindex.")) continue;
+				for (const destDir of [statusGitDir, fakeCommon]) {
+					const dest = join(destDir, name);
+					if (existsSync(dest)) continue;
+					try {
+						writeFileSync(dest, readFileSync(join(srcDir, name)));
+					} catch {
+						// Unreadable sharedindex: status fails closed below.
+					}
+				}
+			}
+		}
 		writeFileSync(join(fakeCommon, "config"), sanitizedGitConfig(commonDir));
 		// Honour .git/info/exclude: without it, files ignored only there look
 		// untracked/dirty against the sanitized config and falsely refuse.
@@ -1268,13 +1291,12 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 	for (const [p, entry] of tree) {
 		if (entry.mode !== "120000") continue;
 		const resolved = resolveCanonical(p, new Set());
-		// F-23: skip dangling resolutions (lexical target absent from the
-		// tree and not a prefix dir of any entry): walkRepoSource never
-		// produces them, so recording them only inflates effective sets
-		// with phantom D entries on every apply touching that name.
-		const targetPresent =
-			tree.has(resolved) || [...tree.keys()].some((k) => k.startsWith(`${resolved}/`));
-		if (resolved !== p && targetPresent) out.set(p, resolved);
+		// Keep dangling resolutions too: if the target was deleted/renamed
+		// away in this range, the link blob is unchanged (absent from the
+		// changed set) yet now dangling at HEAD. Callers expand a changed
+		// target to a D entry for the link, matching a full build (which
+		// never walks a dangling link), instead of carrying stale rows.
+		if (resolved !== p) out.set(p, resolved);
 	}
 	return out;
 }
@@ -1953,6 +1975,10 @@ export async function applyGeneration(
 
 		// Effective size expands gitlink entries to indexed files under
 		// their prefix, so a submodule bump cannot bypass the threshold.
+		// F-17: this expansion (and the escalated/incremental closes below)
+		// must clean up scratch on any throw, not only leak via outer finally.
+		let escalate: string | null = null;
+		try {
 		const indexedEarly = db
 			.query<{ path: string }, []>("SELECT path FROM kb_files")
 			.all()
@@ -1996,13 +2022,26 @@ export async function applyGeneration(
 				for (const p of indexedEarly.filter((x) => x.startsWith(`${entry.oldPath as string}/`)))
 					effectiveEarlyPaths.add(p);
 		}
+		// F-19: reconcile gitlink population vs inventory/walk even when the
+		// gitlink itself is not in the changed set (init/deinit toggle at
+		// the same recorded commit), so the oversize count sees it too.
+		for (const gp of gitlinkEarly) {
+			for (const w of earlyWalked.filter(
+				(p) => p.startsWith(`${gp}/`) && !indexedEarly.includes(p),
+			))
+				effectiveEarlyPaths.add(w);
+			for (const p of indexedEarly.filter(
+				(x) => x.startsWith(`${gp}/`) && !earlyWalked.includes(x),
+			))
+				effectiveEarlyPaths.add(p);
+		}
 		const earlyTargets = new Set<string>(effectiveEarlyPaths);
 		for (const e of changedSet) if (e.oldPath !== undefined) earlyTargets.add(e.oldPath);
 		for (const [link, resolved] of symlinkTargetMap(root, opts.headSha))
 			if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
 				effectiveEarlyPaths.add(link);
 		const effectiveChangedCount = effectiveEarlyPaths.size;
-		const escalate =
+		escalate =
 			filesBefore === 0
 				? changedSet.length === 0
 					? null
@@ -2010,6 +2049,16 @@ export async function applyGeneration(
 				: effectiveChangedCount > oversizeFraction * filesBefore
 					? `changed set of ${effectiveChangedCount} files exceeds ${oversizeFraction} of ${filesBefore} indexed files`
 					: null;
+		} catch (error) {
+			try {
+				db.close();
+			} catch {
+				// Discarded below either way.
+			}
+			for (const suffix of ["", "-wal", "-shm", "-journal"])
+				rmSync(`${scratchPath}${suffix}`, { force: true });
+			throw error;
+		}
 
 		if (escalate !== null) {
 			db.close();
@@ -2196,6 +2245,23 @@ export async function applyGeneration(
 						(x) => x.startsWith(`${entry.oldPath as string}/`) && !walkedPaths.has(x),
 					))
 						addEffective({ path: p, status: "D" });
+			}
+			// F-19: reconcile every gitlink's population against the previous
+			// inventory and HEAD walk, not only gitlinks in the changed set.
+			// Toggling submodule init between generations at the same recorded
+			// commit otherwise diverges from a full build: newly initialized
+			// walked files stay unindexed, newly deinitialized indexed files
+			// keep stale rows. A reused regular-file path is safe: its path
+			// is walked, so it is never D-ed here.
+			for (const gp of gitlinkPaths) {
+				for (const w of walkedList.filter(
+					(x) => x.startsWith(`${gp}/`) && !indexedPaths.includes(x),
+				))
+					addEffective({ path: w, status: "M" });
+				for (const p of indexedPaths.filter(
+					(x) => x.startsWith(`${gp}/`) && !walkedPaths.has(x),
+				))
+					addEffective({ path: p, status: "D" });
 			}
 			// Expand final-component symlinks: walkRepoSource indexes a link
 			// under its own path, so when only its target changed the link's
