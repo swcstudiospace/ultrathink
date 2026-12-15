@@ -255,7 +255,7 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 	// same blob repeatedly (symlink chains in collect, aliased paths in
 	// resolveInTree), so without a cache that is one git subprocess per
 	// resolution, not per distinct blob.
-	// F-18: bounded LRU — the pin is held across the whole apply (incl. the
+	// F-18: bounded LRU: the pin is held across the whole apply (incl. the
 	// escalated full build's embed phase), so retaining every prefetched
 	// blob would hold the entire HEAD tree in memory. Evict oldest entries
 	// past entry/char caps; evicted blobs are simply re-fetched on demand.
@@ -1190,6 +1190,79 @@ function gitStatusPorcelain(repoRoot: string): string {
 			// Unresolvable excludesFile: status proceeds without it.
 		}
 		if (linked) writeFileSync(join(statusGitDir, "commondir"), `${fakeCommon}\n`);
+		const statusEnv = hardenedGitEnv(
+			linked
+				? {
+						GIT_DIR: statusGitDir,
+						GIT_COMMON_DIR: fakeCommon,
+						GIT_WORK_TREE: root,
+						GIT_INDEX_FILE: join(statusGitDir, "index"),
+						// F-19: pin attributes to empty tree for status too.
+						GIT_ATTR_SOURCE: EMPTY_TREE_SHA,
+					}
+				: {
+						GIT_DIR: tmp,
+						GIT_WORK_TREE: root,
+						GIT_INDEX_FILE: join(tmp, "index"),
+						GIT_ATTR_SOURCE: EMPTY_TREE_SHA,
+					},
+		);
+		// F-25 follow-up (F-16 flake): ageing the copied index to the epoch
+		// does NOT force a re-hash. Git's racy-clean rule only re-verifies
+		// entries whose cached mtime equals the index timestamp; an entry
+		// whose cached stat still matches the file's current stat (same
+		// second rewrite of a path whose staged blob came from a different
+		// source than the worktree bytes, e.g. filter-cleaned) is trusted
+		// outright, so a crafted/identical-second worktree could read clean
+		// while its bytes differ from HEAD under sanitized attributes.
+		// Null the stat cache of every normal cached entry (flag H only:
+		// skip-worktree 'S' and assume-unchanged 'V' entries keep their
+		// flags, which the cacheinfo rewrite would otherwise drop) so git
+		// must hash every tracked worktree file against its index blob.
+		// The index lives in our private tmp dir, so the write is safe.
+		if (existsSync(join(statusGitDir, "index"))) {
+			try {
+				const flagsRaw = execFileSync(
+					"git",
+					["--git-dir", statusGitDir, "ls-files", "-v", "-z"],
+					{ encoding: "utf8", env: statusEnv, maxBuffer: GIT_MAX_BUFFER },
+				);
+				const keep = new Set<string>();
+				for (const rec of flagsRaw.split("\0")) {
+					if (rec === "") continue;
+					const sp = rec.indexOf(" ");
+					if (sp > 0 && rec.slice(0, sp) === "H") keep.add(rec.slice(sp + 1));
+				}
+				if (keep.size > 0) {
+					const staged = execFileSync(
+						"git",
+						["--git-dir", statusGitDir, "ls-files", "-s", "-z"],
+						{ encoding: "utf8", env: statusEnv, maxBuffer: GIT_MAX_BUFFER },
+					);
+					const records = staged
+						.split("\0")
+						.filter((l) => {
+							const t = l.indexOf("\t");
+							return t >= 0 && keep.has(l.slice(t + 1));
+						});
+					if (records.length > 0)
+						execFileSync(
+							"git",
+							["--git-dir", statusGitDir, "update-index", "-z", "--index-info"],
+							{
+								encoding: "utf8",
+								env: statusEnv,
+								input: `${records.join("\0")}\0`,
+								maxBuffer: GIT_MAX_BUFFER,
+							},
+						);
+				}
+			} catch (error) {
+				throw new GenerationError(
+					`cannot null the sanitized index stat cache to force re-hash (${error instanceof Error ? error.message : String(error)}); refusing sanitized status that would trust its stat cache`,
+				);
+			}
+		}
 		return execFileSync(
 			"git",
 			[
@@ -1213,23 +1286,7 @@ function gitStatusPorcelain(repoRoot: string): string {
 			{
 				encoding: "utf8",
 				maxBuffer: GIT_MAX_BUFFER,
-				env: hardenedGitEnv(
-					linked
-						? {
-								GIT_DIR: statusGitDir,
-								GIT_COMMON_DIR: fakeCommon,
-								GIT_WORK_TREE: root,
-								GIT_INDEX_FILE: join(statusGitDir, "index"),
-								// F-19: pin attributes to empty tree for status too.
-								GIT_ATTR_SOURCE: EMPTY_TREE_SHA,
-							}
-						: {
-								GIT_DIR: tmp,
-								GIT_WORK_TREE: root,
-								GIT_INDEX_FILE: join(tmp, "index"),
-								GIT_ATTR_SOURCE: EMPTY_TREE_SHA,
-							},
-				),
+				env: statusEnv,
 			},
 		);
 	} finally {

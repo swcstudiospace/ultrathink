@@ -27,10 +27,10 @@
  * onto the current generation (the repo root must be checked out at `--head`),
  * `status` prints the generations pointer.
  */
-import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
-import { redactSecrets } from "../redact.ts";
+import { redactSecretShapes } from "../redact.ts";
 import { defaultRun } from "../ship/run.ts";
 import type { Run } from "../ship/types.ts";
 import {
@@ -698,10 +698,14 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			/(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token)["']?\s*[:=]\s*["']?)[^\s,;"']+/gi,
 			"$1***",
 		);
-	// F-19: final shape scrub (key prefixes, JWTs, header forms) with the
-	// exact env secrets above, so bare echoed keys are masked even when no
-	// header-shaped pattern surrounds them.
-	text = redactSecrets(text, ...secretValues);
+	// F-19: final shape scrub (key prefixes, JWTs, header forms); the exact
+	// env/config secrets were split/joined to "***" above, so no extra
+	// exact-secret pass is needed here. Use redactSecretShapes, NOT
+	// redactSecrets: the latter's bare `Bearer <word>` sweep would re-mask
+	// the "Bearer ***" placeholder produced by the header regexes into
+	// "[redacted]", destroying the scrub marker (F-20). Shapes leave the
+	// placeholder alone (a masked value is not credential-shaped).
+	text = redactSecretShapes(text);
 	return text.replace(/\s+/g, " ").trim().slice(0, 500);
 }
 
