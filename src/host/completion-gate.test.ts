@@ -146,6 +146,33 @@ describe("validateArtifacts", () => {
 		}
 	});
 
+	test("malformed, unclosed or spawn-bearing tail content is fatal; unterminated inert tail drops (F-6/F-7/F-8)", () => {
+		// F-6: malformed open tag must not smuggle a MERGE_GATE sibling past classification.
+		const smuggled = validateArtifacts({
+			text: `${plan()}<GRAPH_OF_THOUGHT <MERGE_GATE>x</MERGE_GATE>`,
+		});
+		expect(smuggled.state).toBe("failed_or_cancelled");
+		expect(smuggled.problems).toContainEqual(
+			expect.objectContaining({ severity: "fatal", code: "root_spawn" }),
+		);
+		// F-6/F-7: unterminated and unclosed allowed siblings are not allowed siblings.
+		for (const tail of ["<GRAPH_OF_THOUGHT", "<GRAPH_OF_THOUGHT>", "<GRAPH_OF_THOUGHT><NODE></GRAPH_OF_THOUGHT>"]) {
+			const verdict = validateArtifacts({ text: `${plan()}${tail}` });
+			expect(verdict.state).toBe("failed_or_cancelled");
+			expect(verdict.problems.some((p) => p.severity === "fatal")).toBe(true);
+		}
+		// F-7: a spawn tag nested inside an allowed sibling is root_spawn.
+		const nested = validateArtifacts({
+			text: `${plan()}<GRAPH_OF_THOUGHT><MERGE_GATE>x</MERGE_GATE></GRAPH_OF_THOUGHT>`,
+		});
+		expect(nested.state).toBe("failed_or_cancelled");
+		expect(nested.problems).toContainEqual(
+			expect.objectContaining({ severity: "fatal", code: "root_spawn" }),
+		);
+		// F-8: a trailing unterminated inert region is prose, not a second root.
+		expect(validateArtifacts({ text: `${plan()}<!-- trailing` }).state).toBe("ready");
+	});
+
 	test("GRAPH_OF_THOUGHT/ISSUES siblings after the uplift root remain the staged contract (F-5)", () => {
 		const inner = plan();
 		const closeAt = inner.indexOf("</BUILD_PROMPT>");

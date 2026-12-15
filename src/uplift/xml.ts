@@ -183,7 +183,10 @@ function findMatchingClose(text: string, name: string, min: number): number {
  * True when `tail` (text after the matching root close) carries any element
  * (open, close or self-closing, any name) outside inert regions - i.e. a
  * second root/document element (F-5). Plain trailing prose is not an
- * element and stays droppable, preserving the pre-existing contract.
+ * element and stays droppable, preserving the pre-existing contract. An
+ * unterminated inert region swallows the rest of the tail as inert text,
+ * so it is likewise not an element (F-8): bare replies ending in one drop
+ * as trailing prose instead of rejecting as second_root.
  */
 function hasElementAfterClose(tail: string): boolean {
 	for (let i = 0; i < tail.length; ) {
@@ -192,25 +195,25 @@ function hasElementAfterClose(tail: string): boolean {
 		i = lt;
 		if (tail.startsWith("<!--", i)) {
 			const e = tail.indexOf("-->", i + 4);
-			if (e === -1) return true;
+			if (e === -1) return false;
 			i = e + 3;
 			continue;
 		}
 		if (tail.startsWith("<![CDATA[", i)) {
 			const e = tail.indexOf("]]>", i + 9);
-			if (e === -1) return true;
+			if (e === -1) return false;
 			i = e + 3;
 			continue;
 		}
 		if (tail.startsWith("<?", i)) {
 			const e = tail.indexOf("?>", i + 2);
-			if (e === -1) return true;
+			if (e === -1) return false;
 			i = e + 2;
 			continue;
 		}
 		if (tail.startsWith("<!", i)) {
 			const e = declarationEndAt(tail, i);
-			if (e === -1) return true;
+			if (e === -1) return false;
 			i = e + 1;
 			continue;
 		}
@@ -243,6 +246,7 @@ export function trailingStagedSiblingTags(raw: string): string[] | null {
 	const tail = stripped.slice(stripped.indexOf(">", close) + 1);
 	const tags: string[] = [];
 	const stack: string[] = [];
+	const TAIL_SPAWN = new Set(["MERGE_GATE", "SECRETS", "SECURITY_REVIEW"]);
 	for (let i = 0; i < tail.length; ) {
 		if (tail[i] !== "<") {
 			const nextLt = tail.indexOf("<", i);
@@ -283,30 +287,52 @@ export function trailingStagedSiblingTags(raw: string): string[] | null {
 			i++;
 			continue;
 		}
-		let e = tagEndAt(tail, i);
-		if (e === -1) e = tagEndAtLenient(tail, i);
+		const e = tagEndAt(tail, i);
 		const nameStart = i + 1 + (isClose ? 1 : 0);
 		let nameEnd = nameStart;
 		while (nameEnd < tail.length && QNAME_CHAR_RE.test(tail[nameEnd]!)) nameEnd++;
 		const qname = tail.slice(nameStart, nameEnd).toUpperCase();
+		const isSpawn = qname.split(":").some((part) => TAIL_SPAWN.has(part));
 		if (e === -1) {
-			if (stack.length === 0 && qname) tags.push(qname);
-			break;
+			// F-6: malformed/unterminated tag fails closed; never the lenient
+			// span, which swallows a nested '<' tag as attribute text (so a
+			// smuggled MERGE_GATE sibling was never classified). Rescan past
+			// this '<' so the nested tag is still classified.
+			tags.push("");
+			if (isSpawn && qname) tags.push(qname);
+			i++;
+			continue;
 		}
 		if (isClose) {
 			if (stack.length === 0) {
-				if (qname) tags.push(qname);
+				// F-7: a stray allowed-name close is malformed, not a sibling.
+				if (qname)
+					tags.push(
+						["GRAPH_OF_THOUGHT", "ISSUES"].includes(qname.split(":").pop() ?? "")
+							? ""
+							: qname,
+					);
 			} else {
+				const top = stack.length - 1;
+				let wellFormed = false;
 				for (let s = stack.length - 1; s >= 0; s--) {
-					if (stack.pop() === qname) break;
+					if (stack.pop() === qname) {
+						wellFormed = s === top;
+						break;
+					}
 				}
+				if (!wellFormed) tags.push("");
 			}
 		} else {
+			// F-7: spawn tags nested inside an allowed sibling still classify.
+			if (isSpawn && qname && stack.length > 0) tags.push(qname);
 			if (stack.length === 0 && qname) tags.push(qname);
 			if (selfClosingSlashAt(tail, i, e) === -1) stack.push(qname);
 		}
 		i = e + 1;
 	}
+	// F-7: an unclosed allowed sibling is malformed, never allowed.
+	if (stack.length > 0) tags.push("");
 	return tags;
 }
 
