@@ -601,6 +601,34 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 });
 
 describe("sanitizeUpliftXml strict gate (D-01)", () => {
+	test("F-6: loosening options passed to sanitizeUpliftXml never bypass root-spawn or strict presence", () => {
+		const spawn = `<BUILD_PROMPT>${FULL_CHILDREN}<MERGE_GATE>x</MERGE_GATE></BUILD_PROMPT>`;
+		expect(sanitizeUpliftXml(spawn, "o", undefined, { allowRootSpawn: true })).toBeNull();
+		expect(
+			sanitizeUpliftXml(spawn, "o", undefined, { allowRootSpawn: true, presence: "legacy" }),
+		).toBeNull();
+		const wrapped = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<WRAP><SCOPE>s</SCOPE></WRAP>");
+		expect(
+			sanitizeUpliftXml(`<BUILD_PROMPT>${wrapped}</BUILD_PROMPT>`, "o", undefined, {
+				presence: "legacy",
+			}),
+		).toBeNull();
+		const foreign = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<ns:SCOPE>s</ns:SCOPE>");
+		expect(
+			sanitizeUpliftXml(`<BUILD_PROMPT>${foreign}</BUILD_PROMPT>`, "o", undefined, {
+				presence: "legacy",
+				allowRootSpawn: true,
+			}),
+		).toBeNull();
+		// Valid XML still passes even when the caller supplies those options.
+		expect(
+			sanitizeUpliftXml(fullSpec(), "o", undefined, {
+				presence: "legacy",
+				allowRootSpawn: true,
+			}),
+		).not.toBeNull();
+	});
+
 	test("a truncated reply with an unclosed root is null", () => {
 		expect(
 			sanitizeUpliftXml("<BUILD_PROMPT><SYSTEM_ROLE>r</SYSTEM_ROLE><CONTEXT>c", "o"),

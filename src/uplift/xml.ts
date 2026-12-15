@@ -1200,13 +1200,24 @@ export function checkUpliftXml(
 	return { ok: true, xml: sanitized };
 }
 
-/** The accepted uplift XML, or null for any refusal (see `checkUpliftXml` for the reason). */
+/**
+ * The accepted uplift XML, or null for any refusal (see `checkUpliftXml` for the reason).
+ * F-6: caller-supplied loosening options are never forwarded - presence is
+ * forced strict and root spawns are never allowed, so a host gate using this
+ * sanitizer as its validator cannot accept XML `runUplift` would reject.
+ * The `presence:"legacy"` / `allowRootSpawn:true` opt-outs remain available
+ * only on direct `checkUpliftXml` callers.
+ */
 export function sanitizeUpliftXml(
 	raw: string,
 	original: string,
 	correlationId?: string,
 	opts?: CheckUpliftXmlOptions,
 ): string | null {
-	const checked = checkUpliftXml(raw, original, correlationId, opts);
+	const checked = checkUpliftXml(raw, original, correlationId, {
+		...opts,
+		presence: "strict",
+		allowRootSpawn: false,
+	});
 	return checked.ok ? checked.xml : null;
 }

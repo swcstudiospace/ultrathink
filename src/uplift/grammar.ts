@@ -2462,15 +2462,17 @@ export function canonicalSpecPath(sessionId: string): string {
 	// (Windows strips trailing dots/spaces from the final filename component,
 	// so `evil.` could collide; spaces are already excluded by the id regex).
 	// Hyphen/underscore are legitimate id characters anywhere, including at
-	// the end and immediately before a dot (`con-.txt`, `s1-`), and empty
+	// the end and immediately before a dot (`s1-`), and empty
 	// dot-separated segments (`a..b`) are rejected under the same rule.
 	// COM0/LPT0 and the CONSOLE alias are reserved too.
 	// F-4 (round-1): the COM/LPT alternative is single-digit on purpose -
 	// Windows reserves only COM1-COM9/LPT1-LPT9, so COM10/LPT10 ids are safe.
 	// F-4: dotted ids are allowed; Windows sees only the segment before the
 	// first dot of `state/<sessionId>.spec.xml` as the device-name stem, so
-	// reserved-name testing applies to that segment exactly (`CON.foo` /
-	// `CON.txt` are reserved, `con-.txt` / `con_.txt` / `COM1x.txt` are not).
+	// reserved-name testing applies to that segment (`CON.foo` /
+	// `CON.txt` are reserved, `COM1x.txt` is not). Trailing -/_ is stripped
+	// from the stem first (F-8 below), so `con-.txt` / `con_.txt` also
+	// reduce to CON and are reserved.
 	// The trailing-punctuation rule below still rejects `CON.` / `evil.`.
 	// F-8: strip trailing -/_ from the stem too: `CON-`/`CON_.txt` must not
 	// slip past the reserved-name check Raw charset still allows them for
