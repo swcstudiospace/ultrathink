@@ -518,6 +518,23 @@ function localAttrValue(node: SpecNode, local: string): string | undefined {
 			);
 	if (hasUnprefixed) return node.attrs[local];
 	if (local === "grammar" || local === "xmlns") return undefined;
+	// F-4: a no-record (hand-built) bare local key whose value differs from
+	// every prefixed same-local sibling cannot be a parseAttrs-style alias
+	// of one, so it is a genuine unprefixed attribute (empty namespaceUri).
+	// It must resolve - and win over a same-namespace prefixed candidate -
+	// even when the element itself is in a default namespace (uri "urn:x"),
+	// matching genuine-record resolution and the exported attrs alignment.
+	if (!genuine && local in node.attrs) {
+		const bare = node.attrs[local]!;
+		const aliasOfPrefixed = Object.keys(node.attrs).some(
+			(k) =>
+				k.includes(":") &&
+				!k.startsWith("xmlns:") &&
+				k.slice(k.lastIndexOf(":") + 1) === local &&
+				node.attrs[k] === bare,
+		);
+		if (!aliasOfPrefixed) return bare;
+	}
 	// F-11: a prefixed candidate resolves by expanded name - prefer the first
 	// whose namespace URI equals the element's own, so `b:from` on a
 	// `b:TRANSITION` wins over an earlier `a:from` in a foreign namespace.

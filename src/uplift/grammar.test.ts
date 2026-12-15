@@ -994,6 +994,37 @@ describe("review findings F-47..F-50 (round-4 regressions)", () => {
 			"STATES",
 		);
 	});
+	test("F-4: unprefixed FSM attributes resolve on default-namespace elements", () => {
+		const fsm = (stateAttrs: string, from: string) =>
+			canonical(
+				"BUILD_PROMPT",
+				CORE +
+					`<SURF xmlns="urn:x" xmlns:ns="urn:x"><STATES><STATE ${stateAttrs} /></STATES>` +
+					`<TRANSITIONS><TRANSITION from="${from}" to="A"><GUARD>always</GUARD></TRANSITION></TRANSITIONS></SURF>`,
+			);
+		// Genuine unprefixed name/from/to (empty attribute namespace) resolve
+		// even though the elements are in the urn:x default namespace, and
+		// the exported attrs alignment keeps the same values.
+		const plain = fsm('name="A"', "A");
+		expect(validateSpecGrammar(plain).failures.map((f) => f.code)).not.toContain(
+			"fsm_dangling_transition",
+		);
+		const walk = (n: import("./grammar.ts").SpecNode): import("./grammar.ts").SpecNode[] => [
+			n,
+			...n.children.flatMap(walk),
+		];
+		const transition = walk(parseSpec(plain).root!).find((n) => n.name === "TRANSITION");
+		expect(transition?.namespaceURI).toBe("urn:x");
+		expect(transition?.attrs.from).toBe("A");
+		expect(transition?.attrs.to).toBe("A");
+		// Genuine unprefixed wins over a same-namespace prefixed sibling.
+		expect(
+			validateSpecGrammar(fsm('name="A" ns:name="B"', "A")).failures.map((f) => f.code),
+		).not.toContain("fsm_dangling_transition");
+		expect(
+			validateSpecGrammar(fsm('name="A" ns:name="B"', "B")).failures.map((f) => f.code),
+		).toContain("fsm_dangling_transition");
+	});
 	test("F-48: STATES nested deeper under same surface satisfies its transition", () => {
 		const xml = canonical(
 			"BUILD_PROMPT",
