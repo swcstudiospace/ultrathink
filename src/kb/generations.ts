@@ -1950,6 +1950,22 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 			generationLocksHeldHere.delete(lockPath);
 			// Claim the dir by atomic rename first, so only a dir verified
 			// (inode + token) as ours is ever deleted, never a successor's.
+			// F-18: verify inode + token at lockPath BEFORE moving anything;
+			// a stolen/reclaimed lock (successor's dir) must never be renamed.
+			if (!sameLockDir()) return;
+			{
+				let verified = false;
+				try {
+					const raw = readFileSync(join(lockPath, "pid"), "utf8");
+					const heldPid = /pid=(\d+)/.exec(raw);
+					verified =
+						tokenOf(raw) === token ||
+						(tokenOf(raw) === undefined && heldPid !== null && Number(heldPid[1]) === pid);
+				} catch {
+					verified = sameLockDir() && holderPidOf() === null;
+				}
+				if (!verified) return;
+			}
 			const releasePath = `${lockPath}.release-${pid}-${randomUUID()}`;
 			try {
 				renameSync(lockPath, releasePath);
@@ -1982,10 +1998,15 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 				rmSync(releasePath, { recursive: true, force: true });
 				return;
 			}
+			// F-18: restore only into an absent lockPath; never delete the
+			// renamed dir when a successor's lock now occupies lockPath.
+			if (existsSync(lockPath)) return;
 			try {
 				renameSync(releasePath, lockPath);
 			} catch {
-				rmSync(releasePath, { recursive: true, force: true });
+				// Leave releasePath in place rather than deleting a dir that
+				// may be a successor's lock; age-based reclaim handles it.
+				return;
 			}
 		},
 	};

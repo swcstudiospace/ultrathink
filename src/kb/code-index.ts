@@ -601,7 +601,19 @@ export function readContainedRepoFile(
 			if (fdPath.endsWith(deletedSuffix)) candidates.add(fdPath.slice(0, -deletedSuffix.length));
 			let bound = false;
 			for (const cand of candidates) {
-				if (cand === "" || !acceptable.has(cand) || !isContainedPath(rootReal, cand)) continue;
+				// F-17: accept the fd path spelling when it stats to the opened
+				// inode and is contained, even if its casing/alias spelling
+				// differs from both `again` (validated target) and
+				// `walkedReal` (walked path) - dev/ino + containment bind it.
+				if (cand === "" || !isContainedPath(rootReal, cand)) continue;
+				if (!acceptable.has(cand)) {
+					try {
+						const byInode = statSync(cand);
+						if (byInode.dev !== opened.dev || byInode.ino !== opened.ino) continue;
+					} catch {
+						continue;
+					}
+				}
 				try {
 					const linked = statSync(cand);
 					if (linked.dev === opened.dev && linked.ino === opened.ino) {
