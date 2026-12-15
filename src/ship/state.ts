@@ -234,7 +234,8 @@ export function bindShip(
 				// A passed merge attempt for the old head must not launder onto the new head.
 				if (Array.isArray(prior.attempts))
 					ship.attempts = prior.attempts.filter(
-						(a) => !(a?.step === "merge" && a?.outcome === "passed" && !sameHead(a.headSha, pr.head)),
+						(a) =>
+							!(a?.step === "merge" && a?.outcome === "passed" && !sameHead(a.headSha, pr.head)),
 					);
 				return writeRecord(statePath, { ...record, ship })
 					? { outcome: "updated", ship }
