@@ -126,7 +126,12 @@ export interface HostedExperimentArtifact {
 	transitions: Transition[];
 	verdict: { findings: RawFinding[]; parseComplete: boolean; payloadBytes: number };
 	spend: { reserved: number; settled: number; metered: false; basis: "chars/4" };
-	caps: { maxSpend: number; maxWallMs: number; wallMs: number; exceeded: "none" | "tokens" | "wall" };
+	caps: {
+		maxSpend: number;
+		maxWallMs: number;
+		wallMs: number;
+		exceeded: "none" | "tokens" | "wall";
+	};
 	baseline: { path: string; headSha: string | null; sameHeadAsFixture: boolean };
 	score: { diff: FindingsDiff; perLens: LensPrecision[] };
 	redaction: { applied: true; leakFlagged: boolean };
@@ -331,7 +336,12 @@ export async function runExperiment(
 				metered: false,
 				basis: "chars/4",
 			},
-			caps: { maxSpend: tokenCap, maxWallMs: wallCapMs, wallMs, exceeded: extra?.exceeded ?? "none" },
+			caps: {
+				maxSpend: tokenCap,
+				maxWallMs: wallCapMs,
+				wallMs,
+				exceeded: extra?.exceeded ?? "none",
+			},
 			baseline: {
 				path: input.baselinePath,
 				headSha: input.baseline.headSha,
