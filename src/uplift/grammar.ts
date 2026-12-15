@@ -2174,8 +2174,7 @@ export function repairSpecOnce(input: string): RepairOutcome {
 		// F-8: merging discards later's open tag; fail closed when it carries
 		// any namespace declaration, rather than trusting prefix-use heuristics
 		// to prove no moved content relied on a discarded/rebound binding.
-		if (Object.keys(later.attrs).some((k) => k === "xmlns" || k.startsWith("xmlns:")))
-			return false;
+		if (Object.keys(later.attrs).some((k) => k === "xmlns" || k.startsWith("xmlns:"))) return false;
 		for (const use of collectNsUses(later.children)) {
 			let orig: string | undefined;
 			let dest: string | undefined;

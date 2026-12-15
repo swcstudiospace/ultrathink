@@ -123,19 +123,16 @@ export function isValidXmlCode(code: number): boolean {
  * Duplicated here because grammar.ts imports this module (no cycle).
  */
 export function decodeEntities(raw: string): string {
-	return raw.replace(
-		/&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g,
-		(entity, body: string) => {
-			if (body === "amp") return "&";
-			if (body === "lt") return "<";
-			if (body === "gt") return ">";
-			if (body === "quot") return '"';
-			if (body === "apos") return "'";
-			const code =
-				body[1] === "x" ? Number.parseInt(body.slice(2), 16) : Number.parseInt(body.slice(1), 10);
-			return Number.isFinite(code) && isValidXmlCode(code) ? String.fromCodePoint(code) : entity;
-		},
-	);
+	return raw.replace(/&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g, (entity, body: string) => {
+		if (body === "amp") return "&";
+		if (body === "lt") return "<";
+		if (body === "gt") return ">";
+		if (body === "quot") return '"';
+		if (body === "apos") return "'";
+		const code =
+			body[1] === "x" ? Number.parseInt(body.slice(2), 16) : Number.parseInt(body.slice(1), 10);
+		return Number.isFinite(code) && isValidXmlCode(code) ? String.fromCodePoint(code) : entity;
+	});
 }
 
 /** Shared with grammar.ts (F-5): attribute-value normalisation, then entity decode. */
