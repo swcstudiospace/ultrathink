@@ -181,6 +181,23 @@ describe("ensureOriginal", () => {
 			expect(pUnminted).toContain(preserved);
 			expect(pUnminted).not.toContain(` corr="`);
 		}
+		// F-5: legacy self-closing fallback preserves ns:corr verbatim (exact-qname
+		// strip: only unprefixed `corr` is removed) while minting genuine corr once.
+		const scOut = ensureOriginal(
+			`<BUILD_PROMPT xmlns:ns=urn:other ns:corr=othervocab/>`,
+			"orig",
+			minted,
+		);
+		expect(scOut).toContain(`ns:corr=othervocab`);
+		expect(scOut).not.toContain(`othervocab/`);
+		expect(scOut.match(/ corr="/g)?.length).toBe(1);
+		expect(scOut).toContain(`corr="${minted}"`);
+		const scUnminted = ensureOriginal(
+			`<BUILD_PROMPT xmlns:ns=urn:other ns:corr=othervocab/>`,
+			"orig",
+		);
+		expect(scUnminted).toContain(`ns:corr=othervocab`);
+		expect(scUnminted).not.toContain(` corr="`);
 	});
 
 	test("replaces an existing model-written ORIGINAL instead of keeping it", () => {
