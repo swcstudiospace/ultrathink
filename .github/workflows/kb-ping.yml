@@ -1,7 +1,7 @@
 name: KB merge ping
 
-# Phase 191 (KB-42-01): on a push to the default branch — a squash merge is one
-# push = one merge SHA = exactly one thin signed ping — notify the KB host so its
+# Phase 191 (KB-42-01): on a push to the default branch - a squash merge is one
+# push = one merge SHA = exactly one thin signed ping - notify the KB host so its
 # daemon publishes a changed-only generation. The caller holds ONLY the HMAC
 # secret: no KB-store token, no embed credential, no DB path. The ping is a
 # signed notification, never an ingestion command.
@@ -29,7 +29,7 @@ jobs:
   kb-ping:
     name: Signed thin ping to the KB host
     # The `push` trigger above already pins the branch to the default (`main`);
-    # a repo whose default branch differs must edit this trigger — intentional,
+    # a repo whose default branch differs must edit this trigger - intentional,
     # because the receiver dedupe key is repo+mergeSha, not ref.
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -42,7 +42,7 @@ jobs:
         with:
           bun-version: latest
 
-      # GITHUB_EVENT_PATH holds the raw push-event JSON — no re-encoding through
+      # GITHUB_EVENT_PATH holds the raw push-event JSON - no re-encoding through
       # env (size limits would truncate large merges).
       - name: Send the signed KB ping (fail-open)
         continue-on-error: true
