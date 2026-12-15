@@ -2187,7 +2187,7 @@ export async function applyGeneration(
 				// F-5: sqlite exec, not a shell; built by concatenation from
 				// the validated literal (no template interpolation), so the
 				// statement carries exactly the quote()-verified string.
-				srcDb.exec("VACUUM INTO " + literal);
+				srcDb.exec(`VACUUM INTO ${literal}`);
 			} finally {
 				srcDb.close();
 			}

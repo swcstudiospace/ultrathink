@@ -1734,8 +1734,7 @@ export async function buildUnifiedIndex(
 					// zero-chunk). Unpinned builds stamp no kb_files rows,
 					// so keep the legacy contract: distinct chunk-bearing
 					// paths only, with no inventory rows implied.
-					docCount:
-						deps.pinnedHeadText !== undefined ? fileHashByPath.size : perFileChunks.size,
+					docCount: deps.pinnedHeadText !== undefined ? fileHashByPath.size : perFileChunks.size,
 					source: repoRoot,
 					reusedChunks,
 					embeddedChunks,
