@@ -1427,7 +1427,7 @@ function resolveBuildSha(repoRoot: string, override?: string): string {
 	// stamped verbatim into meta/digests (log injection); refuse it as "".
 	if (override !== undefined) {
 		if (/[\0-\x20\x7f]/.test(override)) return "";
-		return /^[0-9a-fA-F]{40}$/.test(override) ? override.toLowerCase() : override;
+		return /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/.test(override) ? override.toLowerCase() : override;
 	}
 	try {
 		// Hardened like generations.ts gitOut: never honour config from an
@@ -1473,7 +1473,7 @@ function resolveBuildSha(repoRoot: string, override?: string): string {
 				})(),
 			},
 		).trim();
-		return /^[0-9a-fA-F]{40}$/.test(sha) ? sha.toLowerCase() : "";
+		return /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/.test(sha) ? sha.toLowerCase() : "";
 	} catch {
 		return "";
 	}
@@ -1710,16 +1710,12 @@ export async function buildUnifiedIndex(
 								`file ${file.path} could not be read or sized for indexing; refusing to silently skip it (unprovable size vs maxFileBytes=${budgets.maxFileBytes})`,
 							);
 						if (probeSize === null) {
-							// F-17: a file still present but unsizable (grew past
-							// maxFileBytes with a transient stat failure, or a
-							// FIFO/device swapped in after the walk) must refuse
-							// as oversize, not silently skip under buildSha.
-							// Only a genuinely missing/deleted file skips.
-							if (containedEntryState(repoRoot, file.path) === "present")
-								throw new OverBudgetError(
-									"file-too-large",
-									`${file.path} could not be sized but is still present (unprovable size vs maxFileBytes=${budgets.maxFileBytes})`,
-								);
+							// F-17: unpinned daemon/local builds degrade to a
+							// partial index recording the file as skipped: a
+							// present-but-unsizable entry (dangling symlink,
+							// FIFO/device swapped in after the walk) has no
+							// proven oversize, so it must not abort the build.
+							// Pinned builds already refused above.
 							skipped.push(file.path);
 							continue;
 						}
@@ -1736,16 +1732,17 @@ export async function buildUnifiedIndex(
 						// and transient ELOOP/race/permission errors must
 						// not turn a previously tolerated build into a hard
 						// failure for every such file.
-						// F-17: a readable-size null read is not a transient
-						// deletion (those probe null/missing above): the file
-						// is present and statable yet unreadable (e.g. the
-						// no-O_NOFOLLOW/no-/proc fallback returns null for
-						// every file). Skipping each such file would stamp a
-						// successful empty/partial index under buildSha, so
-						// refuse for unpinned builds exactly as pinned ones.
-						throw new Error(
-							`file ${file.path} was walked but could not be read; refusing to skip it under the build head`,
-						);
+						// F-17: unpinned builds restore skip-and-record for a
+						// statable-but-unreadable file (permission-denied, or
+						// swapped to a walk-excluded target after the walk):
+						// one such file degrades to a partial index instead of
+						// aborting every subsequent build. Pinned builds refuse.
+						if (deps.pinnedHeadText !== undefined)
+							throw new Error(
+								`file ${file.path} was walked but could not be read; refusing to skip it under the build head`,
+							);
+						skipped.push(file.path);
+						continue;
 					}
 					text = containedText;
 				}
@@ -1939,7 +1936,11 @@ export async function buildUnifiedIndex(
 					const probeSize = statContainedRepoFileSize(repoRoot, path);
 					// F-17: still-present-but-unsizable at re-probe (grown/FIFO
 					// swapped in) refuses as oversize instead of passing silently.
-					if (probeSize === null && containedEntryState(repoRoot, path) === "present")
+					if (
+						probeSize === null &&
+						deps.pinnedHeadText !== undefined &&
+						containedEntryState(repoRoot, path) === "present"
+					)
 						throw new OverBudgetError(
 							"file-too-large",
 							`${path} could not be sized but is still present (unprovable size vs maxFileBytes=${budgets.maxFileBytes})`,
@@ -1953,7 +1954,7 @@ export async function buildUnifiedIndex(
 					const nowReadable = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
 						allowNoFollowFallback: true,
 					});
-					if (nowReadable !== null)
+					if (nowReadable !== null && deps.pinnedHeadText !== undefined)
 						throw new Error(
 							`file ${path} changed during build (was unreadable at first read, readable after embeds); refusing to stamp it under the build head`,
 						);
@@ -2005,10 +2006,10 @@ export async function buildUnifiedIndex(
 				if (
 					deps.pinnedHeadText !== undefined &&
 					deps.pinnedHeadPaths !== undefined &&
-					!/^[0-9a-fA-F]{40}$/.test(state.buildSha)
+					!/^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/.test(state.buildSha)
 				)
 					throw new Error(
-						`refusing to stamp kb_files/provenance for a HEAD-pinned build with empty/invalid buildSha ${JSON.stringify(state.buildSha)}; generation builds require a resolvable 40-hex HEAD`,
+						`refusing to stamp kb_files/provenance for a HEAD-pinned build with empty/invalid buildSha ${JSON.stringify(state.buildSha)}; generation builds require a resolvable 40- or 64-hex HEAD`,
 					);
 				// F-16: only HEAD-pinned (generation) builds may stamp
 				// kb_files/provenance as a chain head. An unpinned daemon

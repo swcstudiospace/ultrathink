@@ -162,7 +162,7 @@ function gitCatFileBatch(repoRoot: string, oids: string[]): Map<string, string |
 					"cat-file",
 					"--batch",
 				],
-				{ input: `${chunk.join("\n")}\n`, env: hardenedGitEnv(), maxBuffer: GIT_MAX_BUFFER },
+				{ input: `${chunk.join("\n")}\n`, env: hardenedGitEnv({}, repoRoot), maxBuffer: GIT_MAX_BUFFER },
 			) as Buffer;
 		} catch {
 			return false;
@@ -830,7 +830,41 @@ const AMBIENT_GIT_ENV_KEYS = [
 	"GIT_DISCOVERY_ACROSS_FILESYSTEM",
 	"GIT_QUARANTINE_PATH",
 ] as const;
-function hardenedGitEnv(extra: Record<string, string | undefined> = {}): Record<string, string> {
+const EMPTY_TREE_SHA256 = "6ef19b41225c5369f1c104d45d8d85f3b93b5b303e1b817b6eae4b1aa35c1e5d3";
+const emptyTreeCache = new Map<string, string>();
+/** Empty-tree oid for `repoRoot`'s object format (the sha1 oid is not a valid tree in a sha256 repo). */
+function emptyTreeShaForRepo(repoRoot: string): string {
+	const key = resolve(repoRoot);
+	const hit = emptyTreeCache.get(key);
+	if (hit !== undefined) return hit;
+	let tree = EMPTY_TREE_SHA;
+	const env: Record<string, string | undefined> = { ...process.env };
+	for (const k of Object.keys(env)) {
+		if ((AMBIENT_GIT_ENV_KEYS as readonly string[]).includes(k) || /^GIT_CONFIG_(?:KEY|VALUE)_\d+$/.test(k))
+			delete env[k];
+	}
+	delete env.GIT_ATTR_SOURCE;
+	const run = (args: string[]): string =>
+		execFileSync("git", [...HARDENED_GIT_ARGS, "-c", `safe.directory=${key}`, "-C", key, ...args], {
+			encoding: "utf8",
+			env: { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_COUNT: "0", GIT_CONFIG_PARAMETERS: "", GIT_TERMINAL_PROMPT: "0" } as Record<string, string>,
+		}).trim();
+	try {
+		if (run(["rev-parse", "--show-object-format"]).toLowerCase() === "sha256") tree = EMPTY_TREE_SHA256;
+	} catch {
+		try {
+			if (run(["rev-parse", "HEAD"]).length === 64) tree = EMPTY_TREE_SHA256;
+		} catch {
+			// Unknown format: keep the sha1 default.
+		}
+	}
+	emptyTreeCache.set(key, tree);
+	return tree;
+}
+function hardenedGitEnv(
+	extra: Record<string, string | undefined> = {},
+	repoRoot?: string,
+): Record<string, string> {
 	const env: Record<string, string | undefined> = { ...process.env };
 	for (const key of Object.keys(env)) {
 		if (
@@ -847,7 +881,7 @@ function hardenedGitEnv(extra: Record<string, string | undefined> = {}): Record<
 		GIT_CONFIG_COUNT: "0",
 		GIT_CONFIG_PARAMETERS: "",
 		GIT_TERMINAL_PROMPT: "0",
-		GIT_ATTR_SOURCE: EMPTY_TREE_SHA,
+		GIT_ATTR_SOURCE: repoRoot !== undefined ? emptyTreeShaForRepo(repoRoot) : EMPTY_TREE_SHA,
 	};
 	// An explicit undefined extra removes a hardened default (status unsets
 	// GIT_ATTR_SOURCE so worktree .gitattributes eol/text apply).
@@ -878,7 +912,7 @@ function gitOut(repoRoot: string, args: string[]): string {
 			// No caller may re-enable real config/worktree attributes here:
 			// that would let repo-defined filter drivers run (see
 			// makeHeadPin). Env always stays hardened.
-			env: hardenedGitEnv(),
+			env: hardenedGitEnv({}, repoRoot),
 			maxBuffer: GIT_MAX_BUFFER,
 		},
 	);
@@ -1206,14 +1240,15 @@ function gitStatusPorcelain(repoRoot: string): string {
 						GIT_WORK_TREE: root,
 						GIT_INDEX_FILE: join(statusGitDir, "index"),
 						// F-19: pin attributes to empty tree for status too.
-						GIT_ATTR_SOURCE: EMPTY_TREE_SHA,
+						GIT_ATTR_SOURCE: emptyTreeShaForRepo(root),
 					}
 				: {
 						GIT_DIR: tmp,
 						GIT_WORK_TREE: root,
 						GIT_INDEX_FILE: join(tmp, "index"),
-						GIT_ATTR_SOURCE: EMPTY_TREE_SHA,
+						GIT_ATTR_SOURCE: emptyTreeShaForRepo(root),
 					},
+			root,
 		);
 		// F-25 follow-up (F-16 flake): ageing the copied index to the epoch
 		// does NOT force a re-hash. Git's racy-clean rule only re-verifies
@@ -2520,7 +2555,7 @@ export async function applyGeneration(
 		// rev-parse failed) is still a wrong-base refusal when it differs
 		// from the current generation head, not a generic resolution
 		// error. Read the pointer (read-only, no writes) to classify.
-		if (normalizedBase === "" && HEX40.test(opts.baseSha)) {
+		if (normalizedBase === "" && HEX_ANY.test(opts.baseSha)) {
 			const ptr = readGenerationPointer(dir);
 			const cur = ptr?.generations.find((e) => e.generation === ptr.currentGeneration);
 			if (cur !== undefined && cur.pruned !== true && cur.headSha !== opts.baseSha.toLowerCase())
