@@ -30,6 +30,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
+import { redactSecrets } from "../redact.ts";
 import { defaultRun } from "../ship/run.ts";
 import type { Run } from "../ship/types.ts";
 import {
@@ -121,6 +122,12 @@ const VALUE_FLAGS: Record<string, true> = {
 	"--head": true,
 };
 
+/** F-20: the one `--name=value` splitter shared by the gen pre-action scan and the main parse, so the two passes cannot diverge on `=`-forms (incl. values containing `=` or equalling an action name). */
+function splitEqFlag(arg: string): { name: string; value: string } | null {
+	const m = /^--([^=]+)=(.*)$/.exec(arg);
+	return m === null ? null : { name: `--${m[1] as string}`, value: m[2] as string };
+}
+
 function parseArgs(argv: string[]): ParseOutcome {
 	const [command, ...rest] = argv;
 	if (
@@ -153,12 +160,14 @@ function parseArgs(argv: string[]): ParseOutcome {
 		// flags are rejected here (same messages as the post-parse checks)
 		// instead of passing the scan and failing later inconsistently.
 		const genValueFlags = ["--dir", "--repo-root", "--base", "--head"];
+		let sawJsonBeforeAction = false;
 		for (let i = 0; i < rest.length; i += 1) {
 			const token = rest[i] as string;
 			if (token.startsWith("--")) {
 				if (token.includes("=")) {
-					const name = token.slice(0, token.indexOf("="));
-					const value = token.slice(token.indexOf("=") + 1);
+					const eq = splitEqFlag(token) as { name: string; value: string };
+					const name = eq.name;
+					const value = eq.value;
 					// F-29: `=value` form of a boolean gen-inapplicable flag gets
 					// the same message as the bare form, not "unknown argument".
 					if (name === "--daemon-notify")
@@ -179,7 +188,10 @@ function parseArgs(argv: string[]): ParseOutcome {
 					i += 1;
 					continue;
 				}
-				if (token === "--json") continue;
+				if (token === "--json") {
+					sawJsonBeforeAction = true;
+					continue;
+				}
 				if (token === "--all" || token === "--once")
 					return { ok: false, error: `${token} does not apply to \`gen\`` };
 				if (token === "--daemon-notify")
@@ -198,14 +210,18 @@ function parseArgs(argv: string[]): ParseOutcome {
 					: "gen needs an action: bootstrap|apply|status",
 			};
 		args.genAction = action;
+		// F-20: validate a pre-action --json against the action here (same
+		// message as the post-parse check) instead of only downstream.
+		if (sawJsonBeforeAction && action !== "status")
+			return { ok: false, error: "--json only applies to `gen status`" };
 		flags = rest.filter((_, i) => i !== actionIndex);
 	}
 	for (let i = 0; i < flags.length; i++) {
 		const arg = flags[i] as string;
-		const eqForm = /^--([^=]+)=(.*)$/.exec(arg);
+		const eqForm = splitEqFlag(arg);
 		if (eqForm !== null) {
-			const name = `--${eqForm[1] as string}`;
-			const value = eqForm[2] as string;
+			const name = eqForm.name;
+			const value = eqForm.value;
 			if (name === "--daemon-notify" && args.command === "gen")
 				return { ok: false, error: "--daemon-notify only applies to sync" };
 			if (!(name in VALUE_FLAGS)) return { ok: false, error: `unknown argument ${name}` };
@@ -397,12 +413,22 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// F-18: scrub header-style secrets embed/network errors may echo
 	// (not URL userinfo): Authorization/Bearer and api-key values, plus
 	// any env-configured embed token value.
-	for (const v of [
-		(deps.env ?? process.env).ULTRATHINK_EMBED_TOKEN,
-		(deps.env ?? process.env).HF_TOKEN,
-	]) {
-		if (v) text = text.split(v).join("***");
+	// F-19: scrub every credential-shaped env value (the full embed/KB
+	// config surface, not only the three historically named vars): any
+	// env var whose name carries a credential word contributes its exact
+	// value, so a bare echoed key in an embed/network error body is gone.
+	const envAll = deps.env ?? process.env;
+	const secretValues: string[] = [];
+	for (const [k, v] of Object.entries(envAll)) {
+		if (!v) continue;
+		if (
+			/TOKEN|API[_-]?KEY|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|_KEY$|HF_|EMBED.*(URL|TOKEN)/i.test(
+				k,
+			)
+		)
+			secretValues.push(v);
 	}
+	for (const v of secretValues) text = text.split(v).join("***");
 	text = text
 		// F-30: quoted values may contain spaces (JSON bodies echoing
 		// `"api_key": "secret with space"`): scrub to the closing quote
@@ -423,6 +449,10 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			/(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token)["']?\s*[:=]\s*["']?)[^\s,;"']+/gi,
 			"$1***",
 		);
+	// F-19: final shape scrub (key prefixes, JWTs, header forms) with the
+	// exact env secrets above, so bare echoed keys are masked even when no
+	// header-shaped pattern surrounds them.
+	text = redactSecrets(text, ...secretValues);
 	return text.replace(/\s+/g, " ").trim().slice(0, 500);
 }
 

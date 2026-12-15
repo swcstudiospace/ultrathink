@@ -49,6 +49,7 @@ import {
 	rmSync,
 	statSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -119,22 +120,11 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 	// checkout-supplied driver.
 	const symlinkTargetRel = (repoRoot: string, linkRel: string, target: string): string | null => {
 		if (target === "") return null;
-		if (isAbsolute(target)) {
-			const rel = relative(resolve(repoRoot), resolve(target)).split(sep).join("/");
-			if (rel !== "" && rel !== ".." && !rel.startsWith("../")) return rel;
-			try {
-				const realRel = relative(
-					realpathSync(resolve(repoRoot)),
-					realpathSync(resolve(repoRoot, target)),
-				)
-					.split(sep)
-					.join("/");
-				if (realRel !== "" && realRel !== ".." && !realRel.startsWith("../")) return realRel;
-			} catch {
-				// Fall through to null below.
-			}
-			return null;
-		}
+		// F-22: absolute targets are host paths, not repo-logical paths:
+		// resolving one against the builder's filesystem would classify the
+		// same committed blob differently per checkout path (and could pull
+		// host files in as "in-tree"). Treat them as out-of-tree/dangling.
+		if (isAbsolute(target)) return null;
 		const segs = linkRel.includes("/") ? linkRel.slice(0, linkRel.lastIndexOf("/")).split("/") : [];
 		for (const seg of target.split("/")) {
 			if (seg === "" || seg === ".") continue;
@@ -206,6 +196,9 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		for (const [p, entry] of tree) {
 			const full = prefix === "" ? p : `${prefix}/${p}`;
 			if (entry.mode === "160000") {
+				// Record the gitlink path itself (F-18): a remote doc colliding
+				// with it has no HEAD blob text and must fail closed at pin time.
+				paths.add(full);
 				const subRoot = join(repoRoot, ...p.split("/"));
 				if (existsSync(join(subRoot, ".git"))) collect(subRoot, entry.oid, full);
 			} else paths.add(full);
@@ -792,8 +785,18 @@ function gitStatusPorcelain(repoRoot: string): string {
 		if (existsSync(join(commonDir, "packed-refs")))
 			symlinkSync(join(commonDir, "packed-refs"), join(fakeCommon, "packed-refs"), "file");
 		writeFileSync(join(statusGitDir, "HEAD"), readFileSync(join(gitDir, "HEAD"), "utf8"));
-		if (existsSync(join(gitDir, "index")))
+		if (existsSync(join(gitDir, "index"))) {
 			writeFileSync(join(statusGitDir, "index"), readFileSync(join(gitDir, "index")));
+			// F-25: age the copied index to the epoch so every entry is
+			// racily clean (entry mtime >= index timestamp): git must
+			// re-hash worktree content instead of trusting a crafted
+			// index's stat cache to report a modified file clean.
+			try {
+				utimesSync(join(statusGitDir, "index"), 0, 0);
+			} catch {
+				// Ageing unsupported: status falls back to stat trust.
+			}
+		}
 		// Split-index: the copied index's link extension references
 		// sharedindex.* files; copy them (content-addressed names) into
 		// both fake dirs or sanitized status fails on a clean checkout.
@@ -1237,19 +1240,9 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 	};
 	const lexicalTarget = (linkRel: string, target: string): string | null => {
 		if (target === "") return null;
-		if (isAbsolute(target)) {
-			const rel = relative(resolve(root), resolve(target)).split(sep).join("/");
-			if (rel !== "" && rel !== ".." && !rel.startsWith("../")) return rel;
-			try {
-				const realRel = relative(realpathSync(resolve(root)), realpathSync(resolve(root, target)))
-					.split(sep)
-					.join("/");
-				if (realRel !== "" && realRel !== ".." && !realRel.startsWith("../")) return realRel;
-			} catch {
-				// Fall through to null below.
-			}
-			return null;
-		}
+		// F-22: absolute targets are host paths, not repo-logical paths;
+		// never resolve them against the builder's filesystem.
+		if (isAbsolute(target)) return null;
 		const segs = linkRel.includes("/") ? linkRel.slice(0, linkRel.lastIndexOf("/")).split("/") : [];
 		for (const seg of target.split("/")) {
 			if (seg === "" || seg === ".") continue;
@@ -1749,7 +1742,15 @@ function recordGeneration(
 		}
 		throw error;
 	}
-	pruneFiles(next, dir);
+	// F-24: the generation is already committed (manifest + pointer landed
+	// above); a prune failure (e.g. permission) must not surface as a failed
+	// apply for a recorded generation. Deferred: pruned entries stay marked
+	// in the committed pointer and pruneFiles retries on the next record.
+	try {
+		pruneFiles(next, dir);
+	} catch {
+		// Deferred prune; see above.
+	}
 	return next;
 }
 
@@ -2016,7 +2017,12 @@ export async function applyGeneration(
 							gitlinkEarly.add(record.slice(tab + 1));
 					}
 				} catch {
-					// Incremental path re-derives gitlinks and fails closed there.
+					// F-23: fail closed here exactly as makeHeadPin and the
+					// incremental derivation below do, instead of silently
+					// undercounting the oversize gate on a failed ls-tree.
+					throw new GenerationError(
+						`cannot list tree at ${sha} in ${root}; cannot identify submodule prefixes`,
+					);
 				}
 			}
 			// Count the fully expanded set (mirroring the incremental expansion

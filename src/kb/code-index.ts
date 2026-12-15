@@ -28,6 +28,7 @@ import {
 	readdirSync,
 	readFileSync,
 	readSync,
+	readlinkSync,
 	realpathSync,
 	renameSync,
 	rmSync,
@@ -505,6 +506,19 @@ export function readContainedRepoFile(
 		// same inode realpaths with different component casing.
 		const reopenedPath = statSync(again);
 		if (reopenedPath.dev !== opened.dev || reopenedPath.ino !== opened.ino) return null;
+		// F-16: bind the opened fd itself (not only the path string) to the
+		// contained tree where the platform exposes it (/proc/self/fd on
+		// Linux): an intermediate component swapped between validation and
+		// read so the path now resolves outside the root - even to a
+		// hardlink sharing the validated inode - is rejected here, rather
+		// than trusting dev/ino against the (possibly swapped) path alone.
+		try {
+			const fdPath = readlinkSync(`/proc/self/fd/${fd}`);
+			if (fdPath.endsWith(" (deleted)") || !isContainedPath(rootReal, fdPath)) return null;
+		} catch {
+			// No /proc/self/fd (non-Linux): the dev/ino + re-resolved
+			// containment checks above remain the binding.
+		}
 		// F-17: exclusions are the walk's decision, not the reader's.
 		// walkRepoSource already filters excluded/kb/lockfile/binary
 		// targets (and link names) at walk time; re-rejecting here by
@@ -601,11 +615,15 @@ export function walkRepoSource(
 				const targetExcluded = targetRel.some((segment) => EXCLUDED_DIRS.has(segment));
 				if (st.isDirectory()) {
 					if (targetExcluded) continue;
-					if (targetRel[0] === "kb") continue;
+					if (targetRel[0] === "kb" && targetRel.length > 1) continue;
 					visit(full, [...logicalRel, entry.name]);
 				} else if (st.isFile()) {
 					if (targetExcluded) continue;
-					if (targetRel[0] === "kb") continue;
+					// F-17: mirror the regular-file guard - a symlink to the
+					// regular file literally named `kb` is indexed exactly
+					// as the direct file is; only the root kb/ tree (len > 1)
+					// is excluded.
+					if (targetRel[0] === "kb" && targetRel.length > 1) continue;
 					const targetName = basename(targetReal);
 					if (LOCKFILES.has(targetName)) continue;
 					const dot = targetName.lastIndexOf(".");
@@ -830,7 +848,11 @@ export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void 
 		// first missing path, but proving a healthy DB complete would
 		// scan every chunk on every open, so normal opens must not probe.
 		let needsBackfill = kbFilesExisted === 0;
-		if (!needsBackfill && chunksExisted > 0 && opts?.repair === true) {
+		// F-21: probe on every open (LIMIT 1 stops at the first missing
+		// path), not only with {repair:true}: a partial (non-empty
+		// truncated) kb_files must be repaired here instead of silently
+		// serving a truncated inventory to openIndexDb callers.
+		if (!needsBackfill && chunksExisted > 0) {
 			needsBackfill =
 				db
 					.query<Record<string, never>, []>(
@@ -1523,9 +1545,23 @@ export async function buildUnifiedIndex(
 					if (remoteByPath.has(path)) {
 						if (deps.pinnedHeadText !== undefined) {
 							const expectedRemote = deps.pinnedHeadText(path);
+							// F-18: a remote doc colliding with a local HEAD path
+							// (incl. a submodule/gitlink path, which has no blob
+							// text) must fail closed on a null HEAD text exactly
+							// like the local branch, never pass unverified under
+							// the 40-hex buildSha. Remote-only paths (absent from
+							// the pinned HEAD path set) keep prior behaviour.
+							const collidesHeadPath =
+								deps.pinnedHeadPaths !== undefined
+									? [...deps.pinnedHeadPaths].some(
+											(p) => p === path || path.startsWith(`${p}/`),
+										)
+									: allLocalWalked.some((f) => f.path === path);
 							if (
-								expectedRemote !== null &&
-								contentHashOf(normalizeLineEndings(expectedRemote)) !== hashes.pinnedHash
+								expectedRemote === null
+									? collidesHeadPath
+									: contentHashOf(normalizeLineEndings(expectedRemote)) !==
+										hashes.pinnedHash
 							)
 								throw new Error(
 									`remote file ${path} content does not match its HEAD blob; refusing to stamp it under the build head`,

@@ -1411,12 +1411,11 @@ INSERT INTO kb_files VALUES ('src/a.ts', '', 1, '');
 PRAGMA user_version = 1;
 `);
 			migrateIndexDb(db);
-			// F-17: normal open must not scan all chunks to detect a partial
-			// kb_files; repair runs only when explicitly requested, via a
-			// LIMIT 1 missing-paths probe.
+			// F-21: normal open probes (LIMIT 1) and repairs a partial
+			// kb_files instead of silently serving a truncated inventory.
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
-			).toEqual([{ path: "src/a.ts" }]);
+			).toEqual([{ path: "src/a.ts" }, { path: "src/b.ts" }]);
 			migrateIndexDb(db, { repair: true });
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
