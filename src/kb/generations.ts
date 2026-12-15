@@ -1770,29 +1770,18 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 		typeof path === "string" &&
 		path !== "" &&
 		!isAbsolute(path) &&
-		// F-24: on POSIX a leading `C:` segment / backslash is a legitimate
-		// filename the full walker indexes; only reject on Windows (sep=\).
-		!(sep === "\\" && /^[A-Za-z]:/.test(path)) &&
-		// F-16/F-18: TAB/LF/CR are legitimate POSIX filename bytes:
-		// deriveChangedSet (-z), walkRepoSource, the HEAD pin, JSON
-		// manifests and SQLite all carry them intact, and a full bootstrap
-		// indexes them, so incremental apply must accept them too instead
-		// of diverging/failing closed. Backslash is rejected on every
-		// platform, including POSIX (sep === "/"): changed-set paths are
-		// portable repo-relative paths, and a Windows-separator traversal
-		// such as `src\evil.ts` must fail closed here rather than pass
-		// validation on Linux and be treated as a not-walked entry that
-		// still records a new generation. On non-POSIX separators (where
-		// LF/CR cannot occur in filenames) keep rejecting LF/CR too.
-		// F-23: LF/CR are likewise legitimate POSIX filename bytes carried
-		// intact by the -z diff stream, the walk, the HEAD pin, and JSON
-		// manifests (escaped). Rejecting them here made a repo with an
-		// LF-named file bootstrap fine but forever refuse incremental
-		// apply when that file changed, diverging full vs incremental.
-		!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(path) &&
-		// F-24: backslash is a legitimate POSIX filename char (full build
-		// indexes it); reject as separator traversal only on Windows.
-		!(sep === "\\" && path.includes("\\")) &&
+		// F-18/F-30r: reject drive-letter paths on every platform, not
+		// only when sep is "\\": on POSIX `C:/evil.ts`/`C:evil.ts` must
+		// fail closed instead of passing as relative entries.
+		!/^[A-Za-z]:/.test(path) &&
+		// F-18/F-19: backslash and LF/CR are rejected on every platform:
+		// changed-set paths are portable repo-relative paths, and a
+		// Windows-separator traversal (`src\evil.ts`) or an LF/CR-named
+		// file (F-20/F-19/F-22 contract) must fail closed here (TAB
+		// stays allowed, F-17) rather than be treated as not-walked
+		// while a generation is recorded.
+		!/[\x00-\x08\x0a-\x1f\x7f]/.test(path) &&
+		!path.includes("\\") &&
 		path.split("/").every(
 			(seg) =>
 				seg !== "" &&
@@ -1801,7 +1790,7 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 				// F-26: trailing '.'/' ' segments ("file.", "dir /x", "...")
 				// are legitimate POSIX names the full builder indexes; do
 				// not reject them here or incremental/full builds diverge.
-				!(sep === "\\" && /^[A-Za-z]:$/.test(seg)),
+				!/^[A-Za-z]:$/.test(seg),
 		);
 	const targets = new Set<string>();
 	const sources = new Set<string>();

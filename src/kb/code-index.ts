@@ -639,7 +639,7 @@ export function readContainedRepoFile(
 		// the dev/ino + containment revalidation above so allowNoFollowFallback
 		// builds can still read contained files there.
 		let fdCandidateRejected = false;
-		try {
+		if (procPresent) try {
 			const fdPath = readlinkSync(`/proc/self/fd/${fd}`);
 			const deletedSuffix = " (deleted)";
 			// F-18: " (deleted)" is also a legitimate name ending, in the
@@ -1108,10 +1108,10 @@ export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void 
 			if (kbFilesEmpty)
 				needsBackfill =
 					db.query<Record<string, never>, []>("SELECT 1 FROM chunks LIMIT 1").get() != null;
-			// F-21: also repair a partially truncated kb_files (non-empty but
-			// missing paths) on normal opens, not only under {repair:true}:
-			// the LIMIT 1 anti-join short-circuits on the first missing path.
-			else if (true)
+			// F-17: a partially truncated kb_files (non-empty but missing
+			// paths) is repaired only under explicit {repair:true}; a
+			// normal open must not run the O(chunks) anti-join.
+			else if (opts?.repair === true)
 				needsBackfill =
 					db
 						.query<Record<string, never>, []>(
