@@ -53,7 +53,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /** One HEAD-tree entry from `git ls-tree -r`. */
 interface HeadTreeEntry {
@@ -118,13 +118,43 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 	// blob; genuinely smudge-filtered bytes fail closed as a mismatch
 	// (as sanitized status already refuses them) instead of running a
 	// checkout-supplied driver.
-	const symlinkTargetRel = (_repoRoot: string, linkRel: string, target: string): string | null => {
+	const symlinkTargetRel = (repoRoot: string, linkRel: string, target: string): string | null => {
 		if (target === "") return null;
-		// F-22: absolute targets are host paths, not repo-logical paths:
-		// resolving one against the builder's filesystem would classify the
-		// same committed blob differently per checkout path (and could pull
-		// host files in as "in-tree"). Treat them as out-of-tree/dangling.
-		if (isAbsolute(target)) return null;
+		// F-16: an absolute target that host-resolves inside this checkout is
+		// in-tree, exactly as walkRepoSource classifies it by realpath
+		// containment; only absolute targets resolving outside (or dangling
+		// outside lexical containment) are out-of-tree. Prefer the realpath
+		// when it resolves so a lexically in-tree path escaping via a nested
+		// symlink stays out-of-tree, mirroring the walk.
+		if (isAbsolute(target)) {
+			const absTarget = resolve(target);
+			let candidate = absTarget;
+			try {
+				candidate = realpathSync(absTarget);
+			} catch {
+				// Dangling: fall back to the lexical path (walk skips dangling
+				// links, and HEAD-tree lookup below still fails closed).
+			}
+			const roots = [resolve(repoRoot)];
+			try {
+				const realRoot = realpathSync(repoRoot);
+				if (realRoot !== roots[0]) roots.push(realRoot);
+			} catch {
+				// Unreadable root: lexical root only.
+			}
+			const realCandidate = candidate === absTarget ? null : candidate;
+			for (const cand of realCandidate !== null ? [realCandidate] : [absTarget]) {
+				for (const r of roots) {
+					const rel = relative(r, cand);
+					if (rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) {
+						return rel.split(sep).join("/");
+					}
+				}
+				// Realpath resolved but outside every root spelling: out-of-tree.
+				if (realCandidate !== null) return null;
+			}
+			return null;
+		}
 		const segs = linkRel.includes("/") ? linkRel.slice(0, linkRel.lastIndexOf("/")).split("/") : [];
 		for (const seg of target.split("/")) {
 			if (seg === "" || seg === ".") continue;

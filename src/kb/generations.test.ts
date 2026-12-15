@@ -1520,6 +1520,22 @@ PRAGMA user_version = 1;
 		expect(walked).not.toContain("alias/a.ts");
 	});
 
+	test("F-17r: symlink file inside kb/ reached via an alias to kb/ is not walked", () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1, "kb/secret.ts": "export const k = 1;\n" });
+		symlinkSync(join(root, "src", "app.ts"), join(root, "kb", "link.ts"));
+		symlinkSync(join(root, "kb"), join(root, "kb-alias"), "dir");
+		const walked = walkRepoSource(root).map((f) => f.path);
+		expect(walked).toContain("src/app.ts");
+		expect(walked).not.toContain("kb/link.ts");
+		expect(walked).not.toContain("kb-alias/link.ts");
+	});
+
+	test("F-18r: still-linked file named 'notes (deleted)' is readable and walked", () => {
+		const { root } = makeRepo({ "src/notes (deleted)": APP_V1, "src/app.ts": APP_V1 });
+		expect(readContainedRepoFile(root, "src/notes (deleted)")).toBe(APP_V1);
+		expect(walkRepoSource(root).map((f) => f.path)).toContain("src/notes (deleted)");
+	});
+
 	test("F-18: gen pre-action gen-inapplicable and -- value flags are usage errors", async () => {
 		let errOut = "";
 		const deps = {

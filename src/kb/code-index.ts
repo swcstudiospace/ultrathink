@@ -532,7 +532,27 @@ export function readContainedRepoFile(
 		// than trusting dev/ino against the (possibly swapped) path alone.
 		try {
 			const fdPath = readlinkSync(`/proc/self/fd/${fd}`);
-			if (fdPath.endsWith(" (deleted)") || !isContainedPath(rootReal, fdPath)) return null;
+			const deletedSuffix = " (deleted)";
+			const fdBarePath = fdPath.endsWith(deletedSuffix)
+				? fdPath.slice(0, -deletedSuffix.length)
+				: fdPath;
+			if (!isContainedPath(rootReal, fdBarePath)) return null;
+			if (fdPath.endsWith(deletedSuffix)) {
+				// F-18: " (deleted)" is also a legitimate filename ending, so
+				// the suffix alone does not prove unlinking. Allow it only
+				// when the suffixed path itself is still linked to the opened
+				// inode (dev/ino, as revalidated above against the resolved
+				// path); a truly unlinked fd's suffixed path is absent or a
+				// different inode.
+				let stillLinked = false;
+				try {
+					const linked = statSync(fdPath);
+					stillLinked = linked.dev === opened.dev && linked.ino === opened.ino;
+				} catch {
+					stillLinked = false;
+				}
+				if (!stillLinked) return null;
+			}
 		} catch {
 			// No /proc/self/fd (non-Linux): the dev/ino + re-resolved
 			// containment checks above remain the binding.
@@ -620,6 +640,13 @@ export function walkRepoSource(
 					continue;
 				}
 				if (!isContainedPath(rootReal, targetReal)) continue;
+				// F-17: also check the link's own canonical path (real parent
+				// dir + link name), not only its destination: a symlink file
+				// inside kb/ reached via a symlink to kb/ itself must be
+				// excluded exactly as kb/ regular files are, even when its
+				// destination is an ordinary in-tree file.
+				const ownRel = [...realRelSegs, entry.name];
+				if (ownRel[0] === "kb" && ownRel.length > 1) continue;
 				let st: Stats;
 				try {
 					st = statSync(full);
