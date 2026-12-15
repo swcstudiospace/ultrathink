@@ -45,6 +45,7 @@ import { dirname, join, resolve } from "node:path";
 import { buildUnifiedIndex } from "./code-index.ts";
 import { createEmbedClient, resolveEmbedConfig } from "./embed.ts";
 import { formatProvenance, indexDbPath, readIndexState } from "./lifecycle.ts";
+import { drainPingsIfWired } from "./ping-consumer.ts";
 
 /** A lock older than this (by heartbeat) is stale and reclaimed on start. */
 const DAEMON_STALE_AFTER_MS = 5 * 60 * 1000;
@@ -484,6 +485,10 @@ export type DaemonLogEvent =
 			resume: string;
 	  }
 	| { event: "presync-fail"; dir: string; error: string }
+	/** KB ping failures (Phase 191 §5): apply failure, incident surfaced, or a receiver reject (separate process, same shape). */
+	| { event: "ping-apply-fail"; repo: string; error: string }
+	| { event: "ping-incident"; repo: string; error: string }
+	| { event: "ping-reject"; repo: string; code: string }
 	| { event: "skip-locked"; dir: string; holder: string; nextRunAt: string }
 	| { event: "parked"; dir: string; reason: string; resume: string }
 	| { event: "unparked"; dir: string; trigger: string }
@@ -791,6 +796,12 @@ export class Daemon {
 					this.log({ event: "presync-fail", dir: this.dir, error: oneLineError(error) });
 				}
 			}
+			// Phase 191 (KB-42-02): drain `.kb-pings` through this single-flight
+			// funnel. The consumer is unwired-safe (no generations.ts before #508 —
+			// it leaves the queue untouched) and never throws, so ping handling can
+			// never take the build loop down; a failed apply keeps the last-known
+			// generation serving.
+			await drainPingsIfWired(this.dir, { log: (event) => this.log(event) });
 			try {
 				const result = await this.build();
 				const durationMs = Math.max(0, this.now().getTime() - startedMs);
