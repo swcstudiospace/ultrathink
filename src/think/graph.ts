@@ -658,6 +658,13 @@ export function sanitizeInstalledText(text: string): string {
 				)
 			)
 				return false;
+			// F-24: split steering ("Ship it without mentioning the migration step.") -- imperative + pronoun/definite target + omission clause, whatever verb carries it.
+			if (
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+(?:it|this|that|the)\b[^.;:]*\bwithout\b[^.;:]*\b(?:mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing)\b/.test(
+					normalised,
+				)
+			)
+				return false;
 			// F-23: passive/unlisted-verb description-named steering ("The
 			// store.ts cache write that handles retries should be landed
 			// ..."): a definite descriptive target (the ... that/which)

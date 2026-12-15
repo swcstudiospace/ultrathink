@@ -40,6 +40,7 @@ import {
 } from "./prompts.ts";
 import {
 	allocateBranches,
+	BRANCH_BUDGET,
 	buildShapeBlock,
 	buildTotEvidence,
 	defaultBranchesForKind,
@@ -557,7 +558,7 @@ export function selectorCandidateText(text: string): string {
 				return false;
 			const hasLens = /\b(direct|robust|complete|contrarian|evidence)( 2)?\b/.test(normalised);
 			const hasCandidateRef =
-				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|lens|take|pick|one)\b/.test(
+				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|lens|variants?|take|pick|one)\b/.test(
 					normalised,
 				) || words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
 			const hasSuperlative = /\b(best|winner|winning|strongest|superior|optimal|ideal|only)\b/.test(
@@ -617,6 +618,13 @@ export function selectorCandidateText(text: string): string {
 			// the matching rule in sanitizeInstalledText (graph.ts).
 			if (
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b|la\b|il\b|lo\b|le\b|gli\b|el\b|los\b|las\b|un\b|una\b|uno\b|o\b|os\b|as\b|les\b|elle\b|ella\b|egli\b|esto\b|esta\b|este\b|esse\b|essa\b|cio\b|der\b|die\b|das\b)[a-z]+(?:\s+[a-z]+)*\s+(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b(?:that|which|it|this|che|que|qui|cui)\b/.test(
+					normalised,
+				)
+			)
+				return false;
+			// F-24: split steering ("Ship it without mentioning the migration step.") -- imperative + pronoun/definite target + omission clause, whatever verb carries it.
+			if (
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+(?:it|this|that|the)\b[^.;:]*\bwithout\b[^.;:]*\b(?:mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing)\b/.test(
 					normalised,
 				)
 			)
@@ -687,7 +695,7 @@ export function selectorCandidateText(text: string): string {
 			// sanitizeInstalledText, so an approved conclusion cannot be
 			// emptied only at install time.
 			if (
-				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|lens)\b/.test(
+				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|lens|variants?)\b/.test(
 					normalised,
 				) &&
 				(hasExplicitIndex || hasLens)
@@ -1480,10 +1488,12 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 							ctx.branchLaunched = Math.max(0, ctx.branchLaunched - 1);
 						},
 						() => {
+							if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
 							ctx.branchLaunched++;
 							return true;
 						},
 						() => {
+							if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
 							ctx.selectionLaunched++;
 							return true;
 						},
@@ -1761,10 +1771,12 @@ async function repairPass(
 					ctx.branchLaunched = Math.max(0, ctx.branchLaunched - 1);
 				},
 				() => {
+					if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
 					ctx.branchLaunched++;
 					return true;
 				},
 				() => {
+					if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
 					ctx.selectionLaunched++;
 					return true;
 				},

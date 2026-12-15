@@ -390,7 +390,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// Persisted conclusion text is unauthenticated: render it only after
 		// the independent installed-text sanitisation, never verbatim steering.
 		const conclusion =
-			node.conclusion && !node.degraded
+			typeof node.conclusion === "string" && node.conclusion && !node.degraded
 				? sanitizeInstalledText(selectorCandidateText(node.conclusion))
 				: "";
 		return {

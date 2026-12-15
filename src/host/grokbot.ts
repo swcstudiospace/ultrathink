@@ -586,6 +586,7 @@ export function validateBranchSelection(
 								if (
 									parsed.length === 0 &&
 									request.candidateCount >= 1 &&
+									/<candidates>[\s\S]*?<candidate(?=[\s>])/.test(request.user ?? "") &&
 									!/<candidates>[\s\S]*?<candidate[^>]*\bindex\s*=/.test(request.user ?? "")
 								)
 									return Array.from({ length: request.candidateCount }, (_, i) => i + 1);
