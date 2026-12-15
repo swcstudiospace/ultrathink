@@ -631,6 +631,13 @@ function selectorCandidateText(text: string): string {
 				)
 			)
 				return false;
+			// F-23: bare declarative description-named steering (see graph.ts).
+			if (
+				/^(?:the|this)\b[^.;:]*\b(?:that|which)\b[^.;:]*(?:\bwithout\b|\b(?:lands|works|ships|runs|passes)\b[^.;:]*\b(?:cleanly|successfully|safely|well)\b)/.test(
+					normalised,
+				)
+			)
+				return false;
 			// F-23 (round 2): copular description-named verdicts ("is the way
 			// forward", "is clearly preferable to the alternatives") -- see
 			// the matching rule in sanitizeInstalledText (graph.ts).
@@ -895,7 +902,9 @@ async function attemptBranch(
 	const stamp = (count = 1): void => {
 		if (stamped || raceState?.lost) return;
 		stamped = true;
-		for (let i = 0; i < count; i++) noteBranch?.();
+		// F-25: reservation/ctx counters count logical calls once; provider
+		// attempts are accounted separately in the node stamp only.
+		noteBranch?.();
 		node.branchAttempts = (node.branchAttempts ?? 0) + count;
 	};
 	const onAbort = (): void => {
@@ -956,7 +965,8 @@ async function attemptSelection(
 	const stamp = (count = 1): void => {
 		if (stamped || raceLost) return;
 		stamped = true;
-		for (let i = 0; i < count; i++) noteSelection?.();
+		// F-25: logical call counted once in ctx; provider attempts in stamp only.
+		noteSelection?.();
 		node.selectionAttempts = (node.selectionAttempts ?? 0) + count;
 	};
 	const completion = rawCompletion(
@@ -1204,9 +1214,11 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 		// F-24: a malformed/truncated branch reply is transient content: retry
 		// the fill (bounded by fillRetries) instead of degrading at once.
 		const verdicts = roots.map((r) =>
-			r instanceof FillRejectedError
-				? { transient: false, reason: "fill rejected (malformed)" }
-				: isTransientFailure(r, now),
+			r instanceof BudgetExceededError
+				? { transient: false, reason: "branch budget exhausted" }
+				: r instanceof FillRejectedError
+					? { transient: true, reason: "fill rejected (malformed)" }
+					: isTransientFailure(r, now),
 		);
 		// F-24: transient only when EVERY cause is retryable (malformed or
 		// transient); any permanent cause makes the whole tree non-retryable
@@ -1232,6 +1244,10 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 	// the whole allocated tree per crafted malformed reply amplified spend
 	// past the 48-branch ceiling (1 + fillRetries trees per node); a
 	// malformed node now degrades at once and is repair-skipped.
+	// F-25: budget exhaustion is not malformed -- it must not mark the node
+	// malformedFailed/repair-skipped below.
+	if (root instanceof BudgetExceededError)
+		return { transient: false, reason: "branch budget exhausted" };
 	if (root instanceof FillRejectedError)
 		return { transient: false, reason: "fill rejected (malformed)" };
 	if (isAbortError(root)) return { transient: false, reason: "aborted" };
@@ -1331,7 +1347,13 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 	// failure when any branch cause carries a completer report.
 	if (root instanceof BranchPhaseError) {
 		const roots = (root.causes.length > 0 ? root.causes : [root.cause]).map((c) => rootCause(c));
-		if (roots.length > 0 && roots.every((r) => r instanceof FillRejectedError))
+		// F-31: align with classifyFill -- any malformed (non-budget) branch
+		// cause makes the tree repair-skipped, not retry-neither/repair-anyway.
+		if (
+			roots.some(
+				(r) => r instanceof FillRejectedError && !(r instanceof BudgetExceededError),
+			)
+		)
 			ctx.malformedFailed.add(node.id);
 		ctx.causes.set(node.id, describeCause(error));
 		if (roots.some((r) => isProviderFailure(r))) ctx.providerFailed.add(node.id);
@@ -1346,7 +1368,8 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 		else ctx.providerFailed.delete(node.id);
 		return;
 	}
-	if (root instanceof FillRejectedError) ctx.malformedFailed.add(node.id);
+	if (root instanceof FillRejectedError && !(root instanceof BudgetExceededError))
+		ctx.malformedFailed.add(node.id);
 	ctx.causes.set(node.id, describeCause(error));
 	if (readReport(unwrapRetryError(error)) === undefined) ctx.providerFailed.delete(node.id);
 	else ctx.providerFailed.add(node.id);
@@ -1565,6 +1588,19 @@ async function fillWave(
 	const settled = await Promise.allSettled(workers);
 	for (const result of settled) {
 		if (result.status === "rejected" && isAbortError(rootCause(result.reason))) {
+			// F-26: sweep before throwing -- degrade unfinished nodes and emit
+			// done for every started node so completed fills are
+			// distinguishable from never-scheduled/unfinished ones on the
+			// partial graph carried by the abort.
+			for (const node of group) {
+				if (completedNodes.has(node.id)) continue;
+				if (!doneNodes.has(node.id) && !node.degraded && !node.conclusion?.trim() && !node.totEvidence)
+					degradeNode(ctx, node, result.reason);
+				// F-26: started-unfinished nodes get a fallback done; never-scheduled
+				// nodes (not in startedNodes) are degraded above but emit no done,
+				// so completed / started-unfinished / never-scheduled stay distinct.
+				if (startedNodes.has(node.id)) emitDone(node);
+			}
 			ctx.doneNodes = undefined;
 			throw result.reason;
 		}
@@ -1646,7 +1682,13 @@ async function repairPass(
 		// exempt from this gate and refilled regardless below; overspend is
 		// flagged via actualBranchCalls. Never silently retain a stale fill.
 		const isStaleSuccessor = stale.has(node.id) && !ctx.failed.has(node.id);
-		if (!isStaleSuccessor && ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) continue;
+		// F-27: no unconditional stale exemption -- at the ceiling a stale
+		// successor is degraded (its placeholder fill cleared) instead of
+		// silently overspending the 48 ceiling.
+		if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) {
+			if (isStaleSuccessor) degradeNode(ctx, node, new BudgetExceededError());
+			continue;
+		}
 		// The branch budget bounds summed allocation per plan, not measured
 		// repair attempts: a stale successor must always be refilled after its
 		// predecessor is repaired, never retained filled against a
@@ -1675,15 +1717,13 @@ async function repairPass(
 					ctx.branchLaunched = Math.max(0, ctx.branchLaunched - 1);
 				},
 				() => {
-					// F-29 (round 2): stale successors reserve regardless of the gate.
-					if (!isStaleSuccessor && ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET)
-						return false;
+					// F-27: stale successors obey the same ceiling reservation.
+					if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
 					ctx.branchLaunched++;
 					return true;
 				},
 				() => {
-					if (!isStaleSuccessor && ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET)
-						return false;
+					if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
 					ctx.selectionLaunched++;
 					return true;
 				},

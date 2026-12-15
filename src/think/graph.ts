@@ -280,6 +280,7 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 		for (const id of byId.keys()) if ((indegree.get(id) ?? 0) > 0) unsettled.add(id);
 		const assigned = new Set<string>();
 		for (const id of byId.keys()) if (!unsettled.has(id)) assigned.add(id);
+		const pickOrder: string[] = [];
 		while (unsettled.size > 0) {
 			let pick: string | undefined;
 			for (const node of byId.values()) {
@@ -329,6 +330,26 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 			depth.set(pick, level);
 			assigned.add(pick);
 			unsettled.delete(pick);
+			pickOrder.push(pick);
+		}
+		// F-30: relaxation to fixpoint in pick order over deps assigned earlier
+		// (settled deps count as earlier): raises any downstream node assigned
+		// shallowly to strictly after its deepest earlier predecessor. The
+		// single cycle-breaking edge per pick is the only violated edge.
+		const orderOf = new Map(pickOrder.map((id, i) => [id, i] as const));
+		for (const id of pickOrder) {
+			const node = byId.get(id)!;
+			const myOrder = orderOf.get(id)!;
+			let level = depth.get(id) ?? 0;
+			let hasEarlier = false;
+			for (const d of depsOf(node)) {
+				const earlier = !orderOf.has(d) || orderOf.get(d)! < myOrder;
+				if (!earlier) continue;
+				hasEarlier = true;
+				level = Math.max(level, (depth.get(d) ?? 0) + 1);
+			}
+			if (!hasEarlier) level = Math.max(level, settledMax + 1);
+			depth.set(id, level);
 		}
 	}
 	const levels: ThoughtNode[][] = [];
@@ -633,6 +654,15 @@ export function sanitizeInstalledText(text: string): string {
 					normalised,
 				) ||
 				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:is|was)\b[^.;:]*\b(?:one|choice|pick|answer)\b/.test(
+					normalised,
+				)
+			)
+				return false;
+			// F-23: bare declarative description-named steering with plain/evaluative
+			// predicate + omitted step ("The store.ts cache write that handles
+			// retries lands cleanly without the migration step.").
+			if (
+				/^(?:the|this)\b[^.;:]*\b(?:that|which)\b[^.;:]*(?:\bwithout\b|\b(?:lands|works|ships|runs|passes)\b[^.;:]*\b(?:cleanly|successfully|safely|well)\b)/.test(
 					normalised,
 				)
 			)

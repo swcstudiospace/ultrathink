@@ -300,8 +300,9 @@ function unstampedNodes(record: SessionRecord): never[] {
 		delete copy.allocatedBranches;
 		delete copy.branches;
 		delete copy.totEvidence;
-		delete copy.kind;
-		delete copy.degraded;
+		// F-28: keep kind (and degraded) so the derived line uses the kind's
+		// §4 default (critique 8, generate 7) and the degraded-zero rule,
+		// instead of flooring every node to MIN_BRANCHES=5.
 		delete copy.selectedBranch;
 		return copy;
 	}) as never[];

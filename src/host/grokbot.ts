@@ -571,7 +571,10 @@ export function validateBranchSelection(
 								// governs. Only a payload with no recoverable
 								// indices falls back to contiguous legacy bounds.
 								const parsed = presentedCandidateIndices(request.user ?? "");
-								if (parsed.length === request.candidateCount) return parsed;
+								// F-24: presented indices in the payload govern even when
+								// the stamped count mismatches (legacy/stale stamp must
+								// not degrade a previously valid selection).
+								if (parsed.length > 0) return parsed;
 								// F-27 (round 2): legacy index-less payloads (no index
 								// attributes anywhere) presented candidates by count
 								// alone -- recover the contiguous 1..count contract
@@ -588,7 +591,24 @@ export function validateBranchSelection(
 								return [];
 							})()
 						: []
-					: presentedCandidateIndices(request.user ?? "");
+					: (() => {
+							// F-24: legacy unstamped index-less payloads (no stamps, no
+							// index= anywhere in <candidates>) recover contiguous 1..count
+							// from the raw candidate count; indexed payloads use parsed set.
+							const parsed = presentedCandidateIndices(request.user ?? "");
+							if (parsed.length > 0) return parsed;
+							const user = request.user ?? "";
+							const section = user.slice(
+								user.indexOf("<candidates>") + "<candidates>".length,
+								user.lastIndexOf("</candidates>"),
+							);
+							if (!/<candidates>/.test(user) || /<candidate[^>]*\bindex\s*=/.test(section))
+								return parsed;
+							const rawCount = section.match(/<candidate(?=[\s>])/g)?.length ?? 0;
+							return rawCount >= 1 && rawCount <= MAX_BRANCHES
+								? Array.from({ length: rawCount }, (_, i) => i + 1)
+								: parsed;
+						})();
 	const presented = presentedIndices.length;
 	// F-28: a payload spanning several nodes (wave-style) cannot bound a
 	// per-node selection -- the presented count would be the sum across nodes.

@@ -916,9 +916,17 @@ describe("runThink resilience", () => {
 	test("abort between fills stops scheduling and rethrows the AbortError (GOT-07)", async () => {
 		const controller = new AbortController();
 		let fills = 0;
+		const events: string[] = [];
 		const run = runThink({
 			uplift,
 			...seams,
+			onEvent: (event) => {
+				events.push(
+					event.type === "graph"
+						? "graph"
+						: `node:${event.phase}:${event.id}${event.fallback ? ":fallback" : ""}`,
+				);
+			},
 			signal: controller.signal,
 			complete: async (system, user) => {
 				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;

@@ -117,6 +117,17 @@ export function promptAccounting(
 				// branches carries a branchAttempts stamp, which governs above.
 				(safeNum(n.branchAttempts) ??
 					(n.degraded && !hasPresentFill(n) ? 0 : undefined) ??
+					// F-32: a degraded node with a present fill but no measured
+					// branchAttempts attempted only its actual branches, not its
+					// clamped allocation.
+					(n.degraded
+						? ((Array.isArray(n.branches) && n.branches.length > 0
+								? n.branches.length
+								: undefined) ??
+							(Array.isArray(n.totEvidence?.branches) && n.totEvidence.branches.length > 0
+								? n.totEvidence.branches.length
+								: undefined))
+						: undefined) ??
 					clampedAllocated(n.allocatedBranches) ??
 					clampedAllocated(n.totEvidence?.allocatedBranches) ??
 					// F-29: an empty branches array (legacy pre-shape init []) is absent, not a measured 0 -- fall through to the kind default as the selections derivation does.
@@ -145,13 +156,21 @@ export function promptAccounting(
 			// counts either the measured sum or one bundled call, never both
 			// (which would double-count), and never neither.
 			// F-30: match derivedTopLevelCalls: a mixed level counts measured attempts AND the one bundled call.
+			// F-29: a level with any measured selectionAttempts counts only the
+			// measured sum (per-node loop below) -- never measured + bundled.
+			const levelsWithMeasured = new Set<number>();
+			for (const n of safeNodes) {
+				if (safeNum(n.selectionAttempts) === undefined) continue;
+				const level = levelById.get(n.id);
+				if (level !== undefined) levelsWithMeasured.add(level);
+			}
 			const levelsWithBundled = new Set<number>();
 			for (const n of safeNodes) {
 				if (safeNum(n.selectionAttempts) !== undefined || (n.degraded && !hasPresentFill(n)))
 					continue;
 				if (n.totEvidence?.selectedBranch?.selectorMode === "wave-bundled") {
 					const level = levelById.get(n.id);
-					if (level !== undefined) levelsWithBundled.add(level);
+					if (level !== undefined && !levelsWithMeasured.has(level)) levelsWithBundled.add(level);
 				}
 			}
 			selections += levelsWithBundled.size;
