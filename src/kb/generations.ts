@@ -143,38 +143,53 @@ function gitCatFileBatch(repoRoot: string, oids: string[]): Map<string, string |
 	const out = new Map<string, string | null>();
 	const distinct = [...new Set(oids)];
 	if (distinct.length === 0) return out;
-	let buf: Buffer;
-	try {
-		buf = execFileSync(
-			"git",
-			[
-				...HARDENED_GIT_ARGS,
-				"-c",
-				`safe.directory=${resolve(repoRoot)}`,
-				"-C",
-				repoRoot,
-				"cat-file",
-				"--batch",
-			],
-			{ input: `${distinct.join("\n")}\n`, env: hardenedGitEnv(), maxBuffer: GIT_MAX_BUFFER },
-		) as Buffer;
-	} catch {
-		for (const oid of distinct) out.set(oid, null);
-		return out;
-	}
-	let off = 0;
-	for (const oid of distinct) {
-		const nl = buf.indexOf(0x0a, off);
-		if (nl < 0) break;
-		const header = buf.subarray(off, nl).toString("utf8").split(" ");
-		off = nl + 1;
-		const size = header[1] === "missing" ? NaN : Number.parseInt(header[2] ?? "", 10);
-		if (!Number.isFinite(size) || size < 0) {
-			out.set(oid, null);
+	// F-17: fetch in small chunks, and isolate a failed chunk per-oid. One
+	// oversize/unreadable blob (or a chunk aggregate over GIT_MAX_BUFFER)
+	// must null only its own oid, never every oid in the batch.
+	const CHUNK = 32;
+	const fetchChunk = (chunk: string[]): boolean => {
+		let buf: Buffer;
+		try {
+			buf = execFileSync(
+				"git",
+				[
+					...HARDENED_GIT_ARGS,
+					"-c",
+					`safe.directory=${resolve(repoRoot)}`,
+					"-C",
+					repoRoot,
+					"cat-file",
+					"--batch",
+				],
+				{ input: `${chunk.join("\n")}\n`, env: hardenedGitEnv(), maxBuffer: GIT_MAX_BUFFER },
+			) as Buffer;
+		} catch {
+			return false;
+		}
+		let off = 0;
+		for (const oid of chunk) {
+			const nl = buf.indexOf(0x0a, off);
+			if (nl < 0) break;
+			const header = buf.subarray(off, nl).toString("utf8").split(" ");
+			off = nl + 1;
+			const size = header[1] === "missing" ? NaN : Number.parseInt(header[2] ?? "", 10);
+			if (!Number.isFinite(size) || size < 0) {
+				out.set(oid, null);
+				continue;
+			}
+			out.set(oid, buf.subarray(off, off + size).toString("utf8"));
+			off += size + 1; // content plus its trailing newline
+		}
+		return true;
+	};
+	for (let i = 0; i < distinct.length; i += CHUNK) {
+		const chunk = distinct.slice(i, i + CHUNK);
+		if (fetchChunk(chunk)) continue;
+		if (chunk.length === 1) {
+			out.set(chunk[0] as string, null);
 			continue;
 		}
-		out.set(oid, buf.subarray(off, off + size).toString("utf8"));
-		off += size + 1; // content plus its trailing newline
+		for (const oid of chunk) if (!fetchChunk([oid])) out.set(oid, null);
 	}
 	for (const oid of distinct) if (!out.has(oid)) out.set(oid, null);
 	return out;
@@ -222,17 +237,11 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 	const blobText = (repoRoot: string, oid: string): string | null => {
 		const key = `${repoRoot}\0${oid}`;
 		if (blobCache.has(key)) return blobCache.get(key) ?? null;
-		// F-16: batch-fetch every oid already known for this repo (from the
-		// cached ls-tree maps) plus the requested one in a single
-		// `cat-file --batch` subprocess, instead of one git process per oid.
-		// One unreadable blob must not fail the whole pin: null is unpinned
-		// for that path only.
-		const wanted = new Set<string>([oid]);
-		for (const [cacheKey, tree] of cache) {
-			if (cacheKey.slice(0, cacheKey.indexOf("\0")) !== repoRoot) continue;
-			for (const entry of tree.values()) wanted.add(entry.oid);
-		}
-		for (const [wantOid, text] of gitCatFileBatch(repoRoot, [...wanted]))
+		// F-17: fetch ONLY the requested oid. Callers demand blob text only
+		// for walked/pinned paths (and HEAD symlink blobs), so excluded
+		// blobs (binary/lockfile/oversize/vendor) are never fetched or
+		// cached, and one unreadable blob nulls only its own path.
+		for (const [wantOid, text] of gitCatFileBatch(repoRoot, [oid]))
 			blobCache.set(`${repoRoot}\0${wantOid}`, text);
 		return blobCache.get(key) ?? null;
 	};
@@ -1543,14 +1552,15 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 		path !== "" &&
 		!isAbsolute(path) &&
 		!/^[A-Za-z]:/.test(path) &&
-		// Allow tab: deriveChangedSet's -z parsing preserves it inside
-		// filenames and SQLite/manifests/git -z all carry it intact. LF/CR
-		// are rejected instead: several git/filesystem paths trim or
-		// normalise them, so accepting them would mis-record the path
-		// downstream rather than fail closed here.
-		!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\\]/.test(path) &&
-		!path.includes("\n") &&
-		!path.includes("\r") &&
+		// F-18: TAB/LF/CR/backslash are legitimate POSIX filename bytes:
+		// deriveChangedSet (-z), walkRepoSource, the HEAD pin, JSON
+		// manifests and SQLite all carry them intact, and a full bootstrap
+		// indexes them, so incremental apply must accept them too instead
+		// of diverging/failing closed. On non-POSIX separators (Windows,
+		// where `\` is a separator and LF/CR cannot occur in filenames)
+		// keep rejecting them fail-closed.
+		!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(path) &&
+		(sep === "/" || !/[\\\n\r]/.test(path)) &&
 		path.split("/").every(
 			(seg) =>
 				seg !== "" &&
@@ -2232,10 +2242,14 @@ export async function applyGeneration(
 				const literal = `'${scratchPath.replaceAll("'", "''")}'`;
 				if (quoted === undefined || quoted !== literal || /[\0-\x1f\x7f]/.test(literal))
 					throw new GenerationError("cannot quote scratch bundle path for VACUUM INTO");
-				// F-5: sqlite exec, not a shell; built by concatenation from
-				// the validated literal (no template interpolation), so the
-				// statement carries exactly the quote()-verified string.
-				srcDb.exec(`VACUUM INTO ${literal}`);
+				// F-20: VACUUM INTO accepts no bound parameter in bun:sqlite,
+				// so the statement is built by concatenation (never template
+				// interpolation) from the literal validated immediately
+				// above: control chars rejected, and quote() output must
+				// exactly equal this single-quote-doubled literal. Dropping
+				// that `quoted !== literal` check would reopen injection
+				// via a crafted --dir path, so it must stay adjacent.
+				srcDb.exec("VACUUM INTO " + literal);
 			} finally {
 				srcDb.close();
 			}
@@ -2274,7 +2288,20 @@ export async function applyGeneration(
 		// F-17: this expansion (and the escalated/incremental closes below)
 		// must clean up scratch on any throw, not only leak via outer finally.
 		let escalate: string | null = null;
+		// F-19: build the HEAD pin, walk and symlink map ONCE here and reuse
+		// them in the oversize gate, the escalated branch and the
+		// incremental branch below (previously each re-ran ls-tree +
+		// cat-file --batch + a filesystem walk, doubling/tripling work).
+		let sharedHeadPin: HeadPin | null = null;
+		let sharedWalkedFiles: ReturnType<typeof walkRepoSource> | null = null;
+		let sharedSymlinkMap: Map<string, string> | null = null;
 		try {
+			const pinOnce = makeHeadPin(root, opts.headSha);
+			sharedHeadPin = pinOnce;
+			sharedWalkedFiles = walkRepoSource(root, Number.POSITIVE_INFINITY).filter((f) =>
+				pinOnce.paths.has(f.path),
+			);
+			sharedSymlinkMap = symlinkTargetMap(root, opts.headSha);
 			const indexedEarly = db
 				.query<{ path: string }, []>("SELECT path FROM kb_files")
 				.all()
@@ -2307,10 +2334,9 @@ export async function applyGeneration(
 			// F-21/F-22: any failure expanding the early changed set (git
 			// GenerationError or transient fs error) propagates instead of
 			// degrading the oversize gate and undercounting symlink dependents.
-			const earlyPin = makeHeadPin(root, opts.headSha);
-			const earlyWalked = walkRepoSource(root, Number.POSITIVE_INFINITY)
-				.filter((f) => earlyPin.paths.has(f.path))
-				.map((f) => f.path);
+			const earlyWalked = (sharedWalkedFiles as NonNullable<typeof sharedWalkedFiles>).map(
+				(f) => f.path,
+			);
 			for (const entry of changedSet) {
 				if (gitlinkEarly.has(entry.path)) {
 					if (entry.status !== "D")
@@ -2344,7 +2370,7 @@ export async function applyGeneration(
 				...changedSet.map((e) => e.path),
 			]);
 			for (const e of changedSet) if (e.oldPath !== undefined) earlyTargets.add(e.oldPath);
-			for (const [link, resolved] of symlinkTargetMap(root, opts.headSha))
+			for (const [link, resolved] of sharedSymlinkMap as NonNullable<typeof sharedSymlinkMap>)
 				if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
 					effectiveEarlyPaths.add(link);
 			const effectiveChangedCount = effectiveEarlyPaths.size;
@@ -2393,7 +2419,7 @@ export async function applyGeneration(
 			cleanEscalated();
 			let fullResult: Awaited<ReturnType<typeof buildUnifiedIndex>>;
 			try {
-				const escalatedPin = makeHeadPin(root, opts.headSha);
+				const escalatedPin = sharedHeadPin as NonNullable<typeof sharedHeadPin>;
 				fullResult = await buildUnifiedIndex({
 					repoRoot: root,
 					dbPath: escalatedScratchPath,
@@ -2493,10 +2519,8 @@ export async function applyGeneration(
 			// Indexability at head is whatever the full builder's walk accepts -
 			// the same exclusion set decides, so a changed binary/lockfile/oversize
 			// file is treated exactly as a full build treats it (not indexed).
-			const headPin = makeHeadPin(root, opts.headSha);
-			const walkedFiles = walkRepoSource(root, Number.POSITIVE_INFINITY).filter((file) =>
-				headPin.paths.has(file.path),
-			);
+			const headPin = sharedHeadPin as NonNullable<typeof sharedHeadPin>;
+			const walkedFiles = sharedWalkedFiles as NonNullable<typeof sharedWalkedFiles>;
 			const walkedBytes = new Map(walkedFiles.map((f) => [f.path, f.bytes] as const));
 			const walkedList = walkedFiles.map((file) => file.path);
 			const walkedPaths = new Set(walkedList);
@@ -2579,7 +2603,7 @@ export async function applyGeneration(
 				changedTargets.add(e.path);
 				if (e.oldPath !== undefined) changedTargets.add(e.oldPath);
 			}
-			for (const [link, resolved] of symlinkTargetMap(root, opts.headSha)) {
+			for (const [link, resolved] of sharedSymlinkMap as NonNullable<typeof sharedSymlinkMap>) {
 				// F-20: directory symlink alias->realdir: a change under
 				// realdir (realdir/file) is not bare `realdir`, so also
 				// match when resolved is a prefix of a changed target.

@@ -1452,6 +1452,21 @@ export async function buildUnifiedIndex(
 					`${oversized.path} is ${oversized.bytes} bytes (maxFileBytes=${budgets.maxFileBytes})`,
 				);
 			}
+			// F-16 (round-5): on an O_NOFOLLOW-less platform the strict reader
+			// returns null for every file, so an unpinned build would skip
+			// the whole corpus and silently stamp an empty index under the
+			// build sha (the strict-only post-embed re-read/skipped reprobe
+			// below would also pass vacuously). Pinned builds may use the
+			// fallback under their HEAD-blob check; unpinned builds have no
+			// such check, so refuse visibly instead of stamping nothing.
+			if (
+				deps.pinnedHeadText === undefined &&
+				constants.O_NOFOLLOW === undefined &&
+				localWalked.length > 0
+			)
+				throw new Error(
+					"refusing unpinned code index build on a platform without O_NOFOLLOW: contained reads would all fail closed and stamp an empty index; use a HEAD-pinned (generation) build, which may use the nofollow fallback under its HEAD-blob pin",
+				);
 
 			const chunks: CodeChunk[] = [];
 			const skipped: string[] = [];

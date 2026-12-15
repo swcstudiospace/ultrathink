@@ -1,16 +1,16 @@
 {
-  "briefHash": "0332ff01e1b8449522f3d19d1312e47f44eb1818dd6eca8d894c92962659920e",
+  "briefHash": "ca4d0fac4c031e9dcb2bd4b685f5507774e6664bcf38f0c09b7d6757b85ef83c",
   "verdict": {
-    "briefHash": "0332ff01e1b8449522f3d19d1312e47f44eb1818dd6eca8d894c92962659920e",
+    "briefHash": "ca4d0fac4c031e9dcb2bd4b685f5507774e6664bcf38f0c09b7d6757b85ef83c",
     "repo": "swcstudiospace/ultrathink",
     "pr": 508,
-    "headSha": "9a668b8452aa90b8d9fbf42221f709204e69ae2f",
+    "headSha": "1714dea4e8061d0301fbcece930e8a052276dc52",
     "round": 1,
     "score": {
-      "score": 2,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
+      "openMajors": 5,
       "openMinors": 0,
       "openNits": 0,
       "minorDeduction": 0,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "9a668b8452aa90b8d9fbf42221f709204e69ae2f",
+        "headSha": "1714dea4e8061d0301fbcece930e8a052276dc52",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/kb/generations.ts makeHeadPin blobText still executes git cat-file blob once per distinct blob, and buildUnifiedIndex pin verification calls pinnedHeadText for every file, so bootstrap/escalated b",
-        "body": "src/kb/generations.ts makeHeadPin blobText still executes git cat-file blob once per distinct blob, and buildUnifiedIndex pin verification calls pinnedHeadText for every file, so bootstrap/escalated builds spawn O(files) git subprocesses (the cache only deduplicates repeated same-oid resolutions); applyGeneration also builds the head pin, walk, and symlink map twice (early oversize gate and incremental path), doubling that work.",
+        "title": "src/kb/generations.ts makeHeadPin blobText/gitCatFileBatch: the first blob resolution batch-fetches every oid in the cached ls-tree maps for that repo (including binary, oversize and gitlink-commit oi",
+        "body": "src/kb/generations.ts makeHeadPin blobText/gitCatFileBatch: the first blob resolution batch-fetches every oid in the cached ls-tree maps for that repo (including binary, oversize and gitlink-commit oids) and retains all texts in blobCache for the pin lifetime. Batch output is capped by GIT_MAX_BUFFER (256MiB); a repo whose aggregate tracked blobs exceed that (or with one huge binary blob excluded from indexing) makes execFileSync fail, maps every oid to null, and pinned builds then fail with a HEAD-mismatch instead of indexing the small text corpus or raising OverBudget for the large file.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "9a668b8452aa90b8d9fbf42221f709204e69ae2f",
+        "headSha": "1714dea4e8061d0301fbcece930e8a052276dc52",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/kb/generations.ts validateChangedSet rejects newline, carriage-return, and backslash paths that deriveChangedSet (-z parsing), walkRepoSource, and the HEAD pin handle and that a full bootstrap ind",
-        "body": "src/kb/generations.ts validateChangedSet rejects newline, carriage-return, and backslash paths that deriveChangedSet (-z parsing), walkRepoSource, and the HEAD pin handle and that a full bootstrap indexes, so incremental apply fails closed on such tracked filenames instead of treating changed files exactly as the full builder does.",
+        "title": "src/kb/generations.ts applyGeneration builds makeHeadPin, walkRepoSource and symlinkTargetMap for the early oversize gate, then rebuilds the head pin and walk (and symlink map on the incremental path)",
+        "body": "src/kb/generations.ts applyGeneration builds makeHeadPin, walkRepoSource and symlinkTargetMap for the early oversize gate, then rebuilds the head pin and walk (and symlink map on the incremental path) again, each with a fresh blobCache triggering the batch fetch above. The early results are discarded except for the count, so every apply pays the pin/walk cost twice (and escalated applies rebuild the pin instead of reusing the early one).",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,13 +59,47 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "9a668b8452aa90b8d9fbf42221f709204e69ae2f",
+        "headSha": "1714dea4e8061d0301fbcece930e8a052276dc52",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/kb/generations.ts validateChangedSet rejects newline, carriage-return, backslash and drive-letter paths that deriveChangedSet (-z parsing), walkRepoSource, the contained reader and a full bootstra",
+        "body": "src/kb/generations.ts validateChangedSet rejects newline, carriage-return, backslash and drive-letter paths that deriveChangedSet (-z parsing), walkRepoSource, the contained reader and a full bootstrap all handle as valid POSIX filenames, so incremental apply fails closed and diverges from the full builder (and from the module contract to treat changed files exactly as the full builder does) on such repos.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "1714dea4e8061d0301fbcece930e8a052276dc52",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/kb/generations.ts applyGeneration gitlink reconciliation uses Array.includes on indexedEarly/indexedPaths/earlyWalked inside filter loops over the walked and indexed lists, making submodule reconc",
+        "body": "src/kb/generations.ts applyGeneration gitlink reconciliation uses Array.includes on indexedEarly/indexedPaths/earlyWalked inside filter loops over the walked and indexed lists, making submodule reconciliation quadratic on large or submodule-heavy repos where a Set (as already used for walkedPaths) would be linear.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "1714dea4e8061d0301fbcece930e8a052276dc52",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "src/kb/generations.ts",
-          "lineStart": 2190,
+          "lineStart": 2238,
           "side": "RIGHT"
         },
         "title": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an ar",
@@ -88,7 +122,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 4 confidence 0.8"
+        "detail": "score 3 confidence 0.75"
       },
       {
         "stage": "claude",
@@ -217,14 +251,14 @@
         }
       ]
     },
-    "synthesisAt": 1797323448086,
-    "signature": "84247d8d9aa6a7e052f9212d65862e463bd36939a928fe8cb83a67fbdb4bf108"
+    "synthesisAt": 1797324417306,
+    "signature": "7d61ffd50d73388cb5752321caa815147c0ec63687a6315a083b38d4b805d10e"
   },
   "panelScore": {
-    "score": 2,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
+    "openMajors": 5,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
@@ -235,13 +269,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 4,
+    "openMajors": 4,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -272,14 +306,17 @@
       "src/kb/generations.ts|security|child_process exec/execSync called with a template literal that interpolates values into a shell command string: any int"
     ],
     "panelOnly": [
-      "|correctness|src/kb/generations.ts makeHeadPin blobText still executes git cat-file blob once per distinct blob, and buildUnifiedInde",
-      "|correctness|src/kb/generations.ts validateChangedSet rejects newline, carriage-return, and backslash paths that deriveChangedSet (-z"
+      "|correctness|src/kb/generations.ts applyGeneration builds makeHeadPin, walkRepoSource and symlinkTargetMap for the early oversize gat",
+      "|correctness|src/kb/generations.ts applyGeneration gitlink reconciliation uses Array.includes on indexedEarly/indexedPaths/earlyWalke",
+      "|correctness|src/kb/generations.ts makeHeadPin blobText/gitCatFileBatch: the first blob resolution batch-fetches every oid in the cac",
+      "|correctness|src/kb/generations.ts validateChangedSet rejects newline, carriage-return, backslash and drive-letter paths that deriveC"
     ],
     "incumbentOnly": [
-      "src/kb/code-index.ts|correctness|`walkRepoSource` canonical-path reporting uses `relative(rootReal, realDir)` segments without verifying containment for ",
-      "src/kb/code-index.ts|security|In `buildUnifiedIndex`'s post-embed pin loop, unpinned builds re-read with `allowNoFollowFallback:true` despite the adja",
-      "src/kb/generations.ts|correctness|`readGenerationPointer` lowercases `parsed.headSha` before comparing it to `current.headSha` (entries also lowercased in",
-      "src/kb/generations.ts|optimisation|HEAD-pin verification runs one `git cat-file blob` subprocess per distinct blob oid with no `--batch` use (blobCache onl"
+      "src/kb/code-index.ts|correctness|In `buildUnifiedIndex`, the post-embed pin loop for unpinned builds re-reads with `readContainedRepoFile(repoRoot, path,",
+      "src/kb/generations.ts|correctness|`validateChangedSet.validPath` rejects `\\n`, `\\r` and `\\\\` in paths, but `deriveChangedSet` (-z parsing preserves tabs/n",
+      "src/kb/generations.ts|optimisation|`applyGeneration` builds the HEAD pin, walks the repo, and builds the symlink map twice: once for the early oversize gat",
+      "src/kb/generations.ts|runtime|`gitCatFileBatch` (via `blobText` in `makeHeadPin`) eagerly fetches every oid in every cached ls-tree for the repo — inc",
+      "src/kb/generations.ts|security|`srcDb.exec(`VACUUM INTO ${literal}`)` interpolates a string into SQL. The literal is `quote()`-verified and single-quot"
     ]
   },
   "perLens": [
@@ -292,7 +329,7 @@
     },
     {
       "lens": "ember",
-      "raised": 2,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -309,7 +346,7 @@
       "raised": 1,
       "matched": 1,
       "precision": 1,
-      "recall": 0.2
+      "recall": 0.16666666666666666
     },
     {
       "lens": "adversary",
@@ -320,7 +357,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-508-9a668b8452aa",
+    "runId": "ci-swcstudiospace/ultrathink-508-1714dea4e806",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
