@@ -680,7 +680,10 @@ export function walkRepoSource(
 		const prev = byPath.get(f.path);
 		if (prev !== undefined && prev.bytes !== f.bytes) {
 			const fresh = statContainedRepoFileSize(abs, f.path);
-			byPath.set(f.path, fresh !== null && fresh <= maxFileBytes ? { path: f.path, bytes: fresh } : f);
+			byPath.set(
+				f.path,
+				fresh !== null && fresh <= maxFileBytes ? { path: f.path, bytes: fresh } : f,
+			);
 		} else byPath.set(f.path, f);
 	}
 	const deduped = [...byPath.values()];
@@ -790,7 +793,7 @@ CREATE TABLE IF NOT EXISTS kb_files (
  * `KB_SCHEMA_VERSION`, adding the per-file `kb_files` table. Existing tables
  * and rows are never touched; safe to run on every open.
  */
-export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void {
+export function migrateIndexDb(db: Database, _opts?: { repair?: boolean }): void {
 	const row = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
 	const version = row?.user_version ?? 0;
 	const kbFilesExisted =
