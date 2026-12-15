@@ -1765,6 +1765,36 @@ describe("review findings F-4/F-5/F-6 (current-head regressions)", () => {
 	});
 });
 
+describe("review findings F-4..F-9 (CI round regressions)", () => {
+	test("F-6: truncated deep input keeps true depth; F-5: self-closing root fails grammar verification cleanly", () => {
+		const truncated = `<BUILD_PROMPT>${"<A>".repeat(1005)}`;
+		expect(specMaxDepth(truncated)).toBeGreaterThan(MAX_DEPTH);
+		expect(() => toCanonicalSpecRecord("<BUILD_PROMPT/>", "o", "s1")).toThrow(
+			/grammar verification/,
+		);
+	});
+	test("F-7: self-closing plural absorbs a singular doublet; F-9: &#X41; flagged yet decoded in tolerant tree", () => {
+		const body = CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "") +
+			"<AMBIGUITIES/><AMBIGUITY>q?</AMBIGUITY>";
+		const repaired = repairSpecOnce(canonical("BUILD_PROMPT", body));
+		expect(repaired.repairs.join(" ")).toContain("normalised doublet");
+		expect(repaired.result.ok).toBe(true);
+		const ent = parseSpec(canonical("BUILD_PROMPT", `${CORE}<SURF data-x="&#X41;">x</SURF>`));
+		expect(ent.failures.map((f) => f.code)).toContain("malformed");
+		expect(findAll(ent.root!, "SURF")[0]!.attrs["data-x"]).toBe("A");
+	});
+	test("F-8: deep chain with comment/CDATA/PI gaps validates (depth_exceeded) with text intact", () => {
+		const deep = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF>${"<A><!-- c --><![CDATA[t]]><?pi p?>".repeat(60)}leaf${"</A>".repeat(60)}</SURF>`,
+		);
+		const v = validateSpecGrammar(deep);
+		expect(v.failures.map((f) => f.code)).toContain("depth_exceeded");
+		const allA = findAll(v.root!, "A");
+		expect(allA[allA.length - 1]!.text).toContain("leaf");
+	});
+});
+
 describe("review findings F-4..F-11 (round-12 regressions)", () => {
 	test("F-5: no_root stays failures[0] past the failure cap; F-6: critical truncation failures survive noisy input", () => {
 		const noRoot = parseSpec(`${"\u0001".repeat(150)}<SCOPE>s</SCOPE>`);

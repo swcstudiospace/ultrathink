@@ -106,6 +106,24 @@ function tagEndAt(xml: string, start: number): number {
 }
 
 /**
+ * Lenient quote-aware tag end ignoring a nested `<` (F-4): only used to strip a
+ * model-written ORIGINAL whose (invalid-XML) attribute contains `<`, so it is
+ * removed instead of surviving beside the code-owned ORIGINAL, and as a legacy
+ * root-open fallback. Never used to certify strict validity.
+ */
+function tagEndAtLenient(xml: string, start: number): number {
+	let quote = "";
+	for (let i = start + 1; i < xml.length; i++) {
+		const ch = xml[i]!;
+		if (quote) {
+			if (ch === quote) quote = "";
+		} else if (ch === '"' || ch === "'") quote = ch;
+		else if (ch === ">") return i;
+	}
+	return -1;
+}
+
+/**
  * Every model-written ORIGINAL block (or lone tag) is removed; the code, not the model, owns that text.
  * Context-aware (F-5): comments, CDATA, PIs and declarations are skipped as units and other
  * tags are jumped quote-aware, so an ORIGINAL-like string inside an attribute value,
@@ -137,7 +155,11 @@ function removeOriginal(xml: string): string {
 				i++;
 				continue;
 			}
-			const e = tagEndAt(xml, i);
+			let e = tagEndAt(xml, i);
+			// F-4: a model ORIGINAL whose attribute contains `<` (invalid XML)
+			// must still be stripped, not left beside the code-owned element.
+			if (e === -1 && /^<(\/?)ORIGINAL\b/i.test(xml.slice(i, i + 12)))
+				e = tagEndAtLenient(xml, i);
 			if (e === -1) {
 				i++;
 				continue;
@@ -176,32 +198,46 @@ function removeOriginal(xml: string): string {
 
 /** Replaces any model-written ORIGINAL with the escaped verbatim user text, inserted as the first child of the root. */
 export function ensureOriginal(xml: string, original: string, correlationId?: string): string {
+	// removeOriginal always runs first (F-4), so even a malformed root tag
+	// cannot bypass stripping of model-written ORIGINAL elements.
 	const trimmed = removeOriginal(xml.trim());
-
-	// Quote-aware root open-tag scan (F-5): a `>` inside a quoted attribute
-	// value does not end the tag; tagEndAt skips it as a unit.
-	const openMatch = /^<([A-Za-z_][\w:.-]*)\b/.exec(trimmed);
-	if (!openMatch) return trimmed;
-	const openEnd = tagEndAt(trimmed, 0);
-	if (openEnd === -1) return trimmed;
-
-	const tag = openMatch[1]!;
-	const openText = trimmed.slice(0, openEnd + 1);
-	const inner = trimmed.slice(1 + tag.length, openEnd);
 	const originalEl = `<ORIGINAL>${escapeXml(original)}</ORIGINAL>`;
-	// Mint-once: a root that already carries the stamp keeps it; an invalid id stamps nothing.
-	const corrAttr =
-		isCorrelationId(correlationId) && !/\scorr="[^"]*"/.test(inner)
+	const mintCorr = (inner: string): string =>
+		// Mint-once: a root that already carries the stamp keeps it; an invalid id stamps nothing.
+		isCorrelationId(correlationId) && !/\scorr=(?:"[^"]*"|'[^']*')/.test(inner)
 			? ` corr="${correlationId}"`
 			: "";
-
+	// Strict root open tag (F-4/F-5): quoted attribute values (no `<` inside)
+	// and a separately captured self-closing slash, so a self-closing root or
+	// an attribute value ending in `/` can never be minted into `<TAG/ corr=..>`.
+	// A `>` inside a quoted value is part of the value, not the tag end.
+	const strictOpen =
+		/^<([A-Za-z_][\w:.-]*)((?:[ \t\r\n]+[A-Za-z_][\w:.-]*[ \t\r\n]*=[ \t\r\n]*(?:"[^"<]*"|'[^'<]*'))*)[ \t\r\n]*(\/?)>/.exec(
+			trimmed,
+		);
+	if (strictOpen) {
+		const [, tag, inner = "", selfClose = ""] = strictOpen;
+		const rest = trimmed.slice(strictOpen[0].length);
+		if (selfClose === "/")
+			return `<${tag}${inner}${mintCorr(inner)}>${originalEl}</${tag}>${rest}`;
+		return `${strictOpen[0].slice(0, -1)}${mintCorr(inner)}>\n${originalEl}\n${rest}`;
+	}
+	// Legacy fallback for a non-strict (bare/unquoted-attribute or `<`-bearing)
+	// root open tag: quote-aware (lenient only on a nested `<`) placement.
+	const openMatch = /^<([A-Za-z_][\w:.-]*)\b/.exec(trimmed);
+	if (!openMatch) return trimmed;
+	let openEnd = tagEndAt(trimmed, 0);
+	if (openEnd === -1) openEnd = tagEndAtLenient(trimmed, 0);
+	if (openEnd === -1) return trimmed;
+	const tag = openMatch[1]!;
+	const inner = trimmed.slice(1 + tag.length, openEnd);
+	const corrAttr = mintCorr(inner);
+	const rest = trimmed.slice(openEnd + 1);
 	if (inner.trimEnd().endsWith("/")) {
 		const attrs = inner.replace(/\/\s*$/, "");
-		return `<${tag}${attrs}${corrAttr}>${originalEl}</${tag}>`;
+		return `<${tag}${attrs}${corrAttr}>${originalEl}</${tag}>${rest}`;
 	}
-
-	const stamped = `${openText.slice(0, -1)}${corrAttr}>`;
-	return `${stamped}\n${originalEl}\n${trimmed.slice(openEnd + 1)}`;
+	return `${trimmed.slice(0, openEnd)}${corrAttr}>\n${originalEl}\n${rest}`;
 }
 
 /** Why a reply was refused: an unclosed known root (cut off), no usable known root, or a closed root short of children. */
@@ -218,7 +254,10 @@ export function checkUpliftXml(raw: string, original: string, correlationId?: st
 	const stripped = stripFences(stripInvalid(raw));
 	const root = findRootOpen(stripped);
 	if (!root) return { ok: false, reason: "no_root" };
-	const openEnd = stripped.indexOf(">", root.index);
+	// F-4: quote-aware root open end - a `>` (or trailing `/`) inside a quoted
+	// root attribute value must not truncate the tag or fake a self-close.
+	let openEnd = tagEndAt(stripped, root.index);
+	if (openEnd === -1) openEnd = tagEndAtLenient(stripped, root.index);
 	if (openEnd === -1) return { ok: false, reason: "unclosed_root" };
 	if (stripped.charAt(openEnd - 1) === "/") return { ok: false, reason: "no_root" };
 	const close = findLastClose(stripped, root.name, openEnd + 1);

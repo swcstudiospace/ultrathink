@@ -96,6 +96,28 @@ describe("ensureOriginal", () => {
 		}
 	});
 
+	test("F-4/F-5: model ORIGINAL with `<` in its attribute is stripped; self-closing root with slash-ending attr value mints cleanly", () => {
+		for (const attr of [`data-x="<b>"`, `data-x=<b>`]) {
+			const out = ensureOriginal(
+				`<BUILD_PROMPT><ORIGINAL ${attr}>evil</ORIGINAL><SCOPE>s</SCOPE></BUILD_PROMPT>`,
+				"orig",
+			);
+			expect(out.match(/<ORIGINAL>/g)?.length).toBe(1);
+			expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
+			expect(out).not.toContain("evil");
+		}
+		const selfClosed = ensureOriginal(`<BUILD_PROMPT data-x="a/"/>`, "hello");
+		expect(selfClosed).toBe(
+			`<BUILD_PROMPT data-x="a/"><ORIGINAL>hello</ORIGINAL></BUILD_PROMPT>`,
+		);
+		// Quoted `>`/`/` in the root attribute does not fake a self-close in the gate.
+		const checked = checkUpliftXml(
+			`<BUILD_PROMPT data-x="a/" data-y="c>d">${FULL_CHILDREN}</BUILD_PROMPT>`,
+			"orig",
+		);
+		expect(checked.ok).toBe(true);
+	});
+
 	test("replaces an existing model-written ORIGINAL instead of keeping it", () => {
 		const xml = "<BUILD_PROMPT><ORIGINAL>keep</ORIGINAL><SCOPE>a</SCOPE></BUILD_PROMPT>";
 		const out = ensureOriginal(xml, "other");

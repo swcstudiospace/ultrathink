@@ -420,7 +420,7 @@ function isValidXmlCode(code: number): boolean {
  * Custom DOCTYPE entities (&x;) are left unexpanded here and flagged as parse failures
  * in parseSpec, failing closed rather than diverging from a downstream XML consumer. */
 function decodeEntities(value: string): string {
-	return value.replace(/&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g, (entity, body: string) => {
+	return value.replace(/&(#x[0-9A-Fa-f]+|#[xX][0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g, (entity, body: string) => {
 		if (body === "amp") return "&";
 		if (body === "lt") return "<";
 		if (body === "gt") return ">";
@@ -631,6 +631,12 @@ function cleanTextSlice(slice: string): string {
 	};
 	let i = 0;
 	while (i < slice.length) {
+		// F-8: jump to the next markup opener instead of per-char startsWith checks.
+		if (slice[i] !== "<") {
+			const lt = slice.indexOf("<", i);
+			i = lt === -1 ? slice.length : lt;
+			continue;
+		}
 		if (slice.startsWith("<!--", i)) {
 			flush(i);
 			const endComments = slice.indexOf("-->", i + 4);
@@ -723,6 +729,14 @@ export function parseSpec(xml: string): ParseOutcome {
 	// terminator (comment --> / CDATA ]]> / PI ?> / declaration end), so a "&"
 	// immediately following the terminator is always entity-scanned next.
 	for (let i = 0; i < xml.length; ) {
+		// F-8: jump to the next `<`/`&` instead of per-char startsWith checks.
+		if (xml[i] !== "<" && xml[i] !== "&") {
+			const lt = xml.indexOf("<", i);
+			const amp = xml.indexOf("&", i);
+			const next = lt === -1 ? amp : amp === -1 ? lt : Math.min(lt, amp);
+			i = next === -1 ? xml.length : next;
+			continue;
+		}
 		if (xml.startsWith("<!--", i)) {
 			const e = xml.indexOf("-->", i + 4);
 			i = e === -1 ? xml.length : e + 3;
@@ -742,10 +756,15 @@ export function parseSpec(xml: string): ParseOutcome {
 				const body = m[1]!;
 				const isPredefined = ["amp", "lt", "gt", "quot", "apos"].includes(body);
 				const isNumeric = body.startsWith("#");
+				// F-9: uppercase `&#X..;` is not a valid XML CharRef - flag it
+				// explicitly (not via NaN fallthrough); decodeEntities still
+				// expands it in the tolerant tree, and validation fails closed.
 				const code = isNumeric
 					? body[1] === "x"
 						? Number.parseInt(body.slice(2), 16)
-						: Number.parseInt(body.slice(1), 10)
+						: body[1] === "X"
+							? Number.NaN
+							: Number.parseInt(body.slice(1), 10)
 					: 0;
 				if (
 					!isPredefined &&
@@ -1528,22 +1547,21 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 
 	// Check 3 - nesting (§7.3) + Check 4 - duplicates (§7.4), one walk.
 	const allTags = new Set<string>();
+	const depthSuppressed = new Set<SpecNode>();
 	walk(root, (node) => {
 		allTags.add(node.name);
 		// The depth cap governs section nesting (§5 W3). FSM elements in structural
 		// position (STATE under STATES, TRANSITION under TRANSITIONS, GUARD/ENTRY/EXIT
 		// leaves) are exempt by position, not by name anywhere (F-1) - so an FSM under a
 		// sub-surface (STATES at depth 4, leaves at depth 6) counts its containers only.
-		if (node.depth > MAX_DEPTH && !isDepthExempt(node)) {
-			// F-50: report only the first exceeding node on each root-to-leaf path.
-			let alreadyReported = false;
-			for (let anc = node.parent; anc; anc = anc.parent) {
-				if (anc.depth > MAX_DEPTH && !isDepthExempt(anc)) {
-					alreadyReported = true;
-					break;
-				}
-			}
-			if (!alreadyReported)
+		// F-8: O(1) ancestor check - walk visits parents before children, so a
+		// node has an exceeding ancestor iff its parent is in depthSuppressed
+		// (itself exceeding, or suppressed for the same reason; F-50/F-6).
+		const exceedsDepth = node.depth > MAX_DEPTH && !isDepthExempt(node);
+		const ancestorExceeds = node.parent !== null && depthSuppressed.has(node.parent);
+		if (exceedsDepth || ancestorExceeds) depthSuppressed.add(node);
+		if (exceedsDepth) {
+			if (!ancestorExceeds)
 				failures.push(
 					failure(
 						"nesting",
@@ -1583,24 +1601,27 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 				),
 			);
 		}
-		if (GENERIC_CONTAINER_TAGS.has(node.name) && !isCore(node.name)) {
-			warnings.push(
-				warning(
-					"generic_container",
-					node.name,
-					pathOf(node),
-					"generic container tag (W2); name the instance, not the category",
-				),
-			);
-		} else if (!isCore(node.name) && !isRegisteredTag(node.name) && node !== root) {
-			warnings.push(
-				warning(
-					"grammar_extension_proposed",
-					node.name,
-					pathOf(node),
-					"provisional coinage not in the tag registry (V6); register it by PR or reuse an existing tag",
-				),
-			);
+		// F-8: capped warnings must not pay pathOf formatting past the cap.
+		if (warnings.length < MAX_GRAMMAR_WARNINGS) {
+			if (GENERIC_CONTAINER_TAGS.has(node.name) && !isCore(node.name)) {
+				warnings.push(
+					warning(
+						"generic_container",
+						node.name,
+						pathOf(node),
+						"generic container tag (W2); name the instance, not the category",
+					),
+				);
+			} else if (!isCore(node.name) && !isRegisteredTag(node.name) && node !== root) {
+				warnings.push(
+					warning(
+						"grammar_extension_proposed",
+						node.name,
+						pathOf(node),
+						"provisional coinage not in the tag registry (V6); register it by PR or reuse an existing tag",
+					),
+				);
+			}
 		}
 		// Duplicate siblings under this parent (§7.4).
 		const seen = new Map<string, SpecNode>();
@@ -1863,11 +1884,15 @@ export function repairSpecOnce(input: string): RepairOutcome {
 		}
 		return wfMemo.get(node) === true;
 	};
-	const openAttrs = (node: SpecNode): string =>
-		xml
+	// F-7: strip exactly the parser-confirmed self-closing slash (the char
+	// before `>` on a selfClosing node); never strip a `/` from a quoted
+	// attribute value on a non-self-closing tag.
+	const openAttrs = (node: SpecNode): string => {
+		const raw = xml
 			.slice(node.start + 1 + (node.qname ?? node.name).length, node.openEnd)
-			.replace(/>$/, "")
-			.replace(/\s*\/\s*$/, "");
+			.replace(/>$/, "");
+		return node.selfClosing ? raw.replace(/\/$/, "") : raw;
+	};
 	// F-6: a splice is namespace-safe only if every prefix (or the default
 	// namespace) relied on by the moved content resolves to the SAME URI at
 	// its destination as at its origin. Declarations inside the moved slice
@@ -2428,5 +2453,9 @@ export function specMaxDepth(xml: string): number {
 	// F-4: unparseable input has no valid depth; clamp the tolerant tree's
 	// depth to the 0..MAX_DEPTH range. Well-formed deep records keep their
 	// true depth (> MAX_DEPTH) for the validator's depth_exceeded diagnostic.
-	return failures.length > 0 ? Math.min(max, MAX_DEPTH) : max;
+	// F-6: a parser-truncated record (depth_exceeded at MAX_PARSE_DEPTH) keeps
+	// its true lower-bound depth, so callers gating on specMaxDepth still fail
+	// it instead of seeing the clamped cap.
+	const truncated = failures.some((f) => f.check === "parse" && f.code === "depth_exceeded");
+	return failures.length > 0 && !truncated ? Math.min(max, MAX_DEPTH) : max;
 }
