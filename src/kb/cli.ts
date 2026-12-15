@@ -517,8 +517,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
 					const isCred = cred || /token|secret|pass|credential|auth|api[_-]?key|_key$/i.test(k);
 					if (typeof v === "string") {
-						if (v && isCred && !INNOCUOUS_VALUES.has(v.trim().toLowerCase()))
-							secretValues.push(v);
+						if (v && isCred && !INNOCUOUS_VALUES.has(v.trim().toLowerCase())) secretValues.push(v);
 					} else if (typeof v === "object" && v !== null) walk(v, depth + 1, isCred);
 				}
 			};
@@ -548,8 +547,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
 				const isCred = cred || /token|secret|pass|credential|auth|api[_-]?key|_key$/i.test(k);
 				if (typeof v === "string") {
-					if (v && isCred && !INNOCUOUS_VALUES.has(v.trim().toLowerCase()))
-						secretValues.push(v);
+					if (v && isCred && !INNOCUOUS_VALUES.has(v.trim().toLowerCase())) secretValues.push(v);
 				} else if (typeof v === "object" && v !== null) walk(v, depth + 1, isCred);
 			}
 		};
