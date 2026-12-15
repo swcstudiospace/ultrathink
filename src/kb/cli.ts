@@ -596,6 +596,18 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			)
 				continue;
 		}
+		// BEARER/AUTHORIZATION-only names bypass both guards above (not
+		// strong, and excluded from authOnly), so a 1-3 char value would
+		// split/join-replace every occurrence and corrupt diagnostics
+		// (AUTHORIZATION="x" replaces every "x"). Only exact-scrub long
+		// (>=8) values here; header-shape scrubs below still catch short
+		// secrets in Bearer/Authorization form.
+		if (
+			!strong &&
+			(segments.includes("BEARER") || segments.includes("AUTHORIZATION")) &&
+			v.length < 8
+		)
+			continue;
 		// Exact-scrub every non-innocuous credential value, however short
 		// (F-21): a 4-7 char embed/KB token echoed bare must not leak;
 		// innocuous flag values were filtered above so diagnostics stay intact.
@@ -623,7 +635,28 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 				const desc = Object.getOwnPropertyDescriptor(o, k);
 				if (desc === undefined || !("value" in desc)) continue;
 				const v: unknown = desc.value;
-				const isCred = cred || /token|secret|pass|credential|auth|api[_-]?key|_key$/i.test(k);
+				// F-17: an AUTHOR segment (author/authorName/AUTHOR_NAME, as
+				// in the env path above) is not AUTH credential context, so
+				// the bare `auth` alternative must not fire on it; other
+				// credential words (token/secret/pass/...) still count.
+				const keyParts = k
+					.replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+					.replace(/([A-Z])([A-Z][a-z])/g, "$1_$2")
+					.split(/[_-]+/)
+					.filter(Boolean)
+					.map((s) => s.toUpperCase());
+				const hasAuthorPart = keyParts.some(
+					(s) =>
+						s === "AUTHOR" ||
+						s === "AUTHORS" ||
+						(s.startsWith("AUTHOR") &&
+							!s.startsWith("AUTHORIZATION") &&
+							!s.startsWith("AUTHORISATION")),
+				);
+				const isCred =
+					cred ||
+					/token|secret|pass|credential|api[_-]?key|_key$/i.test(k) ||
+					(/auth/i.test(k) && !hasAuthorPart);
 				if (typeof v === "string") {
 					if (isCred && harvestable(v)) secretValues.push(v);
 				} else if (typeof v === "object" && v !== null) walk(v, depth + 1, isCred);
