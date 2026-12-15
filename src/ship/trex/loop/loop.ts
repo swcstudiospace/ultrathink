@@ -821,7 +821,9 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 				const rest = fp.slice(5);
 				// F-49: the `:t:` suffix is appended last; parse it anchored
 				// at the end so a target containing `:t:` is not truncated.
-				const suffixMatch = /:t:(?:\d+:[\d.eE+-]+:[\d.eE+-]+:[\d.eE+-]+:\d+|unreadable)$/.exec(rest);
+				const suffixMatch = /:t:(?:\d+:[\d.eE+-]+:[\d.eE+-]+:[\d.eE+-]+:\d+|unreadable)$/.exec(
+					rest,
+				);
 				const sepAt = suffixMatch ? suffixMatch.index : -1;
 				symlinkSync(sepAt >= 0 ? rest.slice(0, sepAt) : rest, abs);
 				// F-30: restore captured through-link target bytes (only
