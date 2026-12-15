@@ -38,7 +38,7 @@ export interface IncidentInput {
 	mirrorRoot?: string | null;
 }
 
-export interface IncidentRecord {
+interface IncidentRecord {
 	failedAt: string;
 	repo: string;
 	stage: string;
@@ -67,7 +67,7 @@ function linearEnv(env: NodeJS.ProcessEnv): {
 }
 
 /** The reconcile diff for an incident: git range on success, envelope-only on failure. */
-export function incidentChangedFiles(
+function incidentChangedFiles(
 	git: PingGitRunner | undefined,
 	baseSha: string,
 	headSha: string,
@@ -132,7 +132,7 @@ export function writeIncident(dir: string, input: IncidentInput): string {
 }
 
 /** Consecutive-failure counter as the consumer persists it (`failures.json`). */
-export function countConsecutiveFailures(dir: string, repo: string): number {
+function countConsecutiveFailures(dir: string, repo: string): number {
 	try {
 		const raw = JSON.parse(
 			readFileSync(join(pingQueuePaths(dir).pingDir, "failures.json"), "utf8"),

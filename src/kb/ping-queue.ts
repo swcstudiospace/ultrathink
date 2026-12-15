@@ -87,7 +87,7 @@ export interface PingDrainPlan {
 }
 
 /** Cap on the rolling nonce ledger (§2: last 4096 repo|nonce pairs). */
-export const KB_PING_NONCE_LEDGER_LIMIT = 4096;
+const KB_PING_NONCE_LEDGER_LIMIT = 4096;
 
 /** Paths for one queue directory; exported so tests and the receiver share them. */
 export function pingQueuePaths(dir: string): {

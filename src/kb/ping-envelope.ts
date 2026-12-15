@@ -51,7 +51,7 @@ export const KB_PING_MAX_CHANGED_PATHS = 500;
 /** Receiver-side freshness window on `ts` (408 beyond). */
 export const KB_PING_MAX_SKEW_SECONDS = 300;
 /** Signing-scheme version prefix; bump on any envelope layout change. */
-export const KB_PING_SCHEME = "v1";
+const KB_PING_SCHEME = "v1";
 /** Signature header names (sender emits, receiver reads). */
 export const KB_PING_SIGNATURE_HEADER = "X-KB-Ping-Signature";
 export const KB_PING_TIMESTAMP_HEADER = "X-KB-Ping-Timestamp";
@@ -79,7 +79,7 @@ export function kbPingSigningString(
 }
 
 /** HMAC-SHA256 hex of the signing string under `secret`. */
-export function kbPingHmacHex(secret: string, signingString: string): string {
+function kbPingHmacHex(secret: string, signingString: string): string {
 	return createHmac("sha256", secret).update(signingString, "utf8").digest("hex");
 }
 

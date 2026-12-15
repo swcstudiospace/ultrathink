@@ -63,7 +63,7 @@ export interface PingApplyResult {
 }
 
 /** #508's typed "chain diverged" error, mirrored for the seam. */
-export class PingWrongBaseError extends Error {
+class PingWrongBaseError extends Error {
 	constructor(
 		readonly expectedBaseSha: string,
 		readonly actualHeadSha: string,
@@ -106,7 +106,7 @@ export interface DrainDeps {
 }
 
 /** Clone source lookup: the `kb/repos.json` manifest shape already on main (§3.1). */
-export function repoUrlFromManifest(dir: string, repo: string): string | null {
+function repoUrlFromManifest(dir: string, repo: string): string | null {
 	try {
 		const raw = JSON.parse(readFileSync(join(dir, "kb", "repos.json"), "utf8")) as {
 			repos?: unknown;
@@ -154,7 +154,7 @@ export const defaultGitRunner: PingGitRunner = {
  * (§3.1): clone-on-first-use, fetch, checkout at `mergeSha` so the generation
  * stack's `assertCheckoutAtHead` holds. Returns the worktree root.
  */
-export function ensureRepoMirror(
+function ensureRepoMirror(
 	dir: string,
 	repo: string,
 	repoUrl: string,
@@ -179,7 +179,7 @@ export function ensureRepoMirror(
 }
 
 /** `git merge-base --is-ancestor` probe (cheap; used for stale detection). */
-export function isAncestor(
+function isAncestor(
 	git: PingGitRunner,
 	repoRoot: string,
 	maybeAncestor: string,
@@ -199,7 +199,7 @@ export function isAncestor(
  * from the git range inside `applyGeneration`) otherwise - a null/truncated or
  * mismatching list is never trusted for correctness, only for thinness.
  */
-export function resolveChangedSet(
+function resolveChangedSet(
 	git: PingGitRunner,
 	repoRoot: string,
 	baseSha: string,

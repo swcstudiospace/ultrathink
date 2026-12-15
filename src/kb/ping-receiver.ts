@@ -35,7 +35,7 @@ import {
 import { enqueuePing, NonceLedger, pingHealth, pingQueuePaths } from "./ping-queue.ts";
 
 /** Receiver rejection codes; each maps to exactly one HTTP status. */
-export type PingRejectCode =
+type PingRejectCode =
 	| "body-too-large"
 	| "malformed"
 	| "bad-signature"
@@ -43,7 +43,7 @@ export type PingRejectCode =
 	| "nonce-replay";
 
 /** Log sink matching the daemon's event contract (§5 `ping-reject`). */
-export type PingReceiverLog = (event: {
+type PingReceiverLog = (event: {
 	event: "ping-reject";
 	repo: string;
 	code: PingRejectCode;
@@ -72,7 +72,7 @@ export interface PingReceiverHandle {
 }
 
 /** The default host port from §2; env override wins. */
-export const KB_PING_DEFAULT_PORT = 5266;
+const KB_PING_DEFAULT_PORT = 5266;
 
 function json(status: number, body: unknown): Response {
 	return new Response(JSON.stringify(body), {
@@ -85,7 +85,7 @@ function json(status: number, body: unknown): Response {
  * One request's auth pipeline, factored out of `Bun.serve` so tests can drive
  * it without a socket. `rawBody` is the exact bytes received.
  */
-export function handlePingBody(
+function handlePingBody(
 	opts: Pick<PingReceiverOptions, "dir" | "secret" | "previousSecret"> & {
 		nonceLedger?: NonceLedger;
 		now?: () => Date;
@@ -178,7 +178,7 @@ function defaultKick(dir: string): void {
 }
 
 /** The single request router for the receiver server (§2). */
-export function createPingFetchHandler(
+function createPingFetchHandler(
 	opts: PingReceiverOptions,
 ): (request: Request) => Promise<Response> {
 	const now = opts.now ?? (() => new Date());
