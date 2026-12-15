@@ -100,7 +100,12 @@ export function escapeInlineCode(value: string): string {
 			// labels). Backslash-escape markdown structure chars so no
 			// link/image/emphasis can form from PR-controlled text.
 			.replace(/\\/g, "\\\\")
-			.replace(/([*[\]()])/g, "\\$1")
+			// F-48: encode every `*` (like backticks) rather than
+			// backslash-escaping it: this helper also renders into the
+			// bold Outcome span, where a surviving first `*` of a `**`
+			// pair can pair with the closing delimiter and break out.
+			.replace(/\*/g, "'")
+			.replace(/([[\]()])/g, "\\$1")
 			.replace(/`/g, "'")
 			.replace(/[\r\n]+/g, " ")
 	);

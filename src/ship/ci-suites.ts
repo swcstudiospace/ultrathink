@@ -281,36 +281,74 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		// contiguously in the JSON text, so also fail closed when it
 		// appears in the concatenation of all string keys/values.
 		const allStrings: string[] = [];
+		const valueStrings: string[] = [];
+		const keyStrings: string[] = [];
 		const collectStrings = (v: unknown): void => {
-			if (typeof v === "string") allStrings.push(v);
-			else if (Array.isArray(v)) for (const item of v) collectStrings(item);
+			if (typeof v === "string") {
+				allStrings.push(v);
+				valueStrings.push(v);
+			} else if (Array.isArray(v)) for (const item of v) collectStrings(item);
 			else if (typeof v === "object" && v !== null)
 				for (const [k, val] of Object.entries(v)) {
 					allStrings.push(k);
+					keyStrings.push(k);
 					collectStrings(val);
 				}
 		};
 		collectStrings(parsed);
 		const concatenated = allStrings.join("");
-		// F-56: only secrets long enough to be unambiguous (>= 8 chars, the
-		// credential-shape length redact.ts masks by shape) participate in
-		// the joined/concatenated check. The per-string walk above already
-		// masks exact matches of ANY length; re-checking 1-4 char values
-		// (a PIN, LANG=C) against the concatenation withheld essentially
-		// every artefact. Short secrets remain masked per-string by walk.
-		// Only a secret that is a substring of a redaction marker itself is
-		// exempt (it can only have come from redaction).
+		// F-45: length-independent split check. The per-string walk masks
+		// exact matches of ANY length inside one string, so a surviving
+		// occurrence must cross a string boundary (adjacent fields/keys)
+		// or form via overlap-merged neighbours -- check exactly those,
+		// for every secret length, instead of exempting <8-char secrets.
+		// Boundary-only matching avoids the F-56 false positives (short
+		// secrets matching structural JSON / single strings). Only a
+		// secret that is a substring of a redaction marker is exempt.
 		const leakSecrets = secrets.filter(
 			(s) =>
-				s.trim().length >= 8 &&
+				s.trim().length > 0 &&
 				!"[redacted]".includes(s.trim()) &&
 				!REDACT_FAIL_CLOSED.includes(s.trim()),
 		);
-		const leakEscaped = leakSecrets
+		const crossesBoundary = (parts: readonly string[], s: string): boolean => {
+			const bounds = new Set<number>();
+			let acc = 0;
+			for (const p of parts) {
+				acc += p.length;
+				bounds.add(acc);
+			}
+			const text = parts.join("");
+			let i = text.indexOf(s);
+			while (i !== -1) {
+				const end = i + s.length;
+				for (const b of bounds) if (i < b && end > b) return true;
+				i = text.indexOf(s, i + 1);
+			}
+			return false;
+		};
+		const overlapMerged = (parts: readonly string[]): string => {
+			let acc = "";
+			for (const p of parts) {
+				let k = Math.min(acc.length, p.length);
+				while (k > 0 && !acc.endsWith(p.slice(0, k))) k -= 1;
+				acc += p.slice(k);
+			}
+			return acc;
+		};
+		const isSplitLeak = (s: string): boolean =>
+			crossesBoundary(allStrings, s) ||
+			crossesBoundary(valueStrings, s) ||
+			crossesBoundary(keyStrings, s) ||
+			overlapMerged(allStrings).includes(s) ||
+			overlapMerged(valueStrings).includes(s) ||
+			(s.trim().length >= 8 && (joined.includes(s) || concatenated.includes(s)));
+		const longSecrets = leakSecrets.filter((s) => s.trim().length >= 8);
+		const leakEscaped = longSecrets
 			.map((s) => JSON.stringify(s).slice(1, -1))
 			.filter((s) => s.length > 0);
 		if (
-			leakSecrets.some((s) => joined.includes(s) || concatenated.includes(s)) ||
+			leakSecrets.some(isSplitLeak) ||
 			leakEscaped.some((s) => joined.includes(s) || concatenated.includes(s))
 		)
 			return failClosed();
@@ -705,8 +743,18 @@ export async function createCiSuitesSession(
 	// F-46: once a trexLoop is abandoned while still live in the shared
 	// cwd, every later round in this session is quarantined from it.
 	let trexLoopQuarantined = false;
+	// F-46: an abandoned (signal-ignoring) loop promise, awaited at the
+	// entry of every later round before any stage touches the shared cwd.
+	let abandonedLoopPromise: Promise<unknown> | undefined;
 
 	const runRound = async (input: CiSuitesRoundInput): Promise<CiSuitesRoundOutcome> => {
+		// F-46: never let a later round proceed while an abandoned loop
+		// may still mutate the shared cwd -- await its full settlement.
+		if (abandonedLoopPromise) {
+			const pending = abandonedLoopPromise;
+			abandonedLoopPromise = undefined;
+			await pending.catch(() => undefined);
+		}
 		const tier = tierForPaths([...input.changedFiles]);
 		const calibration = calibrationFor(input.confidence);
 
@@ -1042,6 +1090,9 @@ export async function createCiSuitesSession(
 					if (graceOutcome !== "settled") {
 						abandoned = true;
 						trexLoopQuarantined = true;
+						// F-46: retain the live promise; the next runRound
+						// entry awaits it before any stage runs in this cwd.
+						abandonedLoopPromise = loopPromise;
 					}
 				}
 				if (loopArtefact) {
@@ -1068,7 +1119,7 @@ export async function createCiSuitesSession(
 					trex = {
 						...trexBeforeLoop,
 						loopOutcome: abandoned
-							? "timeout: aborted, late loop result discarded; seam abandoned after grace and may still mutate shared cwd"
+							? "timeout: aborted, late loop result discarded; seam abandoned after grace, later rounds await its settlement before touching shared cwd"
 							: "timeout: aborted, late loop result discarded",
 					};
 				}

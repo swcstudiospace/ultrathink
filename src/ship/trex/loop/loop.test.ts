@@ -298,7 +298,7 @@ describe("trex full loop fixtures", () => {
 
 	test("env-gap PR: ENV_GAP, labelled environment-gap, never scored", async () => {
 		const { runner } = scriptedRunner([
-			runResult({ exitCode: null, spawnFailed: true, stderr: "spawn bun ENOENT" }),
+			runResult({ exitCode: 127, spawnFailed: true, execFailed: true, stderr: "spawn bun ENOENT" }),
 		]);
 		const artefact = await runTrexLoop({
 			config,
@@ -513,7 +513,7 @@ describe("trex full loop fixtures", () => {
 	test("F34: recheck ENV_GAP rebuilds comment and retains prior errors", async () => {
 		const { runner } = scriptedRunner([
 			errorRun(),
-			runResult({ exitCode: null, spawnFailed: true, stderr: "spawn bun ENOENT" }),
+			runResult({ exitCode: 127, spawnFailed: true, execFailed: true, stderr: "spawn bun ENOENT" }),
 		]);
 		const artefact = await runTrexLoop({
 			config,

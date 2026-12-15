@@ -1489,7 +1489,7 @@ function classify(
 	// no output-text check here can mint an unscored ENV_GAP. F-54: a
 	// self-SIGKILL arrives via signalNameFromExitCode (exit 137 -> signal),
 	// so it is scored as a signal termination, never an env gap.
-	if ((result.spawnFailed || result.execFailed) && !budgetKilled && !result.signal) {
+	if (result.execFailed && result.exitCode === 127 && !budgetKilled && !result.signal) {
 		return { kind: "env-gap", result, excerpt };
 	}
 	const checker =

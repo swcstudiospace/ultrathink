@@ -30,6 +30,3 @@ kb/**/node_modules/
 kb/**/TestResults/
 kb/**/.vs/
 .ultrathink/kb/
-
-# Reviewer shadow artifacts (bot-written, never committed)
-.muse-review-artifacts/

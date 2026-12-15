@@ -88,4 +88,14 @@ describe("trex comment fence sanitization", () => {
 		expect(literal).not.toContain(">");
 		expect(literal).toContain("&gt;");
 	});
+
+	test("F-48: asterisks are encoded, never surviving into the bold Outcome span", () => {
+		const body = buildTrexCommentBody({
+			repo: "acme/widgets",
+			outcome: "x** y *z*",
+			traces: [],
+		});
+		expect(body).toContain("Outcome: **x'' y 'z'**");
+		expect(body).not.toContain("\\*");
+	});
 });
