@@ -1053,6 +1053,41 @@ function pinnedBiome(
 					"pinned biome does not resolve to the package's declared bin entry; fix commit refused",
 			};
 		}
+		// `package.json` is attacker-writable, so its declared bin must also
+		// be the published launcher layout, not merely self-consistent: a
+		// pre-round tamper could otherwise repoint `bin` at a payload inside
+		// the package (with `.bin/biome` following) and pass the check above.
+		if (declaredBin !== "bin/biome") {
+			return {
+				error: "pinned biome package declares an unexpected bin entry; fix commit refused",
+			};
+		}
+		// The launcher execs a platform binary from a sibling `@biomejs/cli-*`
+		// package: every such package present must identify as its own
+		// `@biomejs/cli-*` name at the same anchored version and resolve
+		// inside `node_modules`, or the pinned check refuses before either
+		// leg executes it (the tree hash still catches in-round swaps).
+		const modulesReal = realpathSync(join(cwd, "node_modules"));
+		for (const entry of readdirSync(join(cwd, "node_modules", "@biomejs"))) {
+			if (!entry.startsWith("cli-")) continue;
+			const cliDir = join(cwd, "node_modules", "@biomejs", entry);
+			if (!statSync(cliDir).isDirectory()) continue;
+			const cliReal = realpathSync(cliDir);
+			if (cliReal !== modulesReal && !cliReal.startsWith(`${modulesReal}${sep}`)) {
+				return {
+					error: `pinned biome cli package resolves outside node_modules (${entry}); fix commit refused`,
+				};
+			}
+			const cliPkg = JSON.parse(readFileSync(join(cliReal, "package.json"), "utf8")) as {
+				name?: unknown;
+				version?: unknown;
+			};
+			if (cliPkg.name !== `@biomejs/${entry}` || cliPkg.version !== pkg.version) {
+				return {
+					error: `pinned biome cli package ${entry} does not match the anchored biome version; fix commit refused`,
+				};
+			}
+		}
 		const hash = createHash("sha256").update(readFileSync(real)).digest("hex");
 		if (real !== before.real || hash !== before.hash) {
 			return { error: "pinned biome changed during the fix round; fix commit refused" };
@@ -1312,7 +1347,12 @@ export async function fixMuseFindings(input: {
 	// no lintable paths but still commit via `git add -A`), before staging.
 	const pinnedPre = pinnedBiome(input.cwd, biomeBefore);
 	if ("error" in pinnedPre) return failed(pinnedPre.error);
-	const add = run(["git", "add", "-A"], { cwd: input.cwd, timeoutMs });
+	// Stage exactly the parsed status paths (live, deleted and rename
+	// sources), never a bare `git add -A`: a path that appeared after the
+	// status snapshot (raced in, or created by the autofix leg) must not
+	// enter the index unverified while dropped paths stay refused above.
+	const stagePaths = [...new Set(parsed.allPaths)];
+	const add = run(["git", "add", "-A", "--", ...stagePaths], { cwd: input.cwd, timeoutMs });
 	if (add.exitCode !== 0) return failed(`git add failed: ${add.stderr}`);
 	// Gate parity (fix-loop churn): a fix commit that turns "Check and test (Bun
 	// latest)" red costs another full review round. Run the repo's own Biome
@@ -1355,7 +1395,7 @@ export async function fixMuseFindings(input: {
 				"biome lockfile or package.json changed during the fix round; fix commit refused",
 			);
 		}
-		const restage = run(["git", "add", "-A"], { cwd: input.cwd, timeoutMs });
+		const restage = run(["git", "add", "-A", "--", ...stagePaths], { cwd: input.cwd, timeoutMs });
 		if (restage.exitCode !== 0) return failed(`git add after autofix failed: ${restage.stderr}`);
 		// Matches the CI lint gate (`biome check --error-on-warnings`).
 		const verify = run([pinnedVerify.path, "check", "--error-on-warnings", "--", ...changed], {
