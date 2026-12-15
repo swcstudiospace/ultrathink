@@ -636,8 +636,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// of silently contributing no evidence and latching the finding.
 			if ((!listing || listing.exitCode !== 0) && input.bot) {
 				const authFailure =
-					listing !== undefined &&
-					isCheckAuthFailure(listing.stderr || listing.stdout);
+					listing !== undefined && isCheckAuthFailure(listing.stderr || listing.stdout);
 				const expiryBefore = botExpiresAt;
 				let refreshed = false;
 				if (authFailure) refreshed = await refreshBotToken();

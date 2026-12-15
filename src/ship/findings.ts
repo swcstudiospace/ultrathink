@@ -441,9 +441,7 @@ export function reconcileRound(
 		// evidence channel (legacy callers), a located finding fails
 		// closed: later-round plus moved head alone never clears it.
 		const highStakes =
-			finding.severity === "blocker" ||
-			finding.severity === "major" ||
-			finding.kind === "security";
+			finding.severity === "blocker" || finding.severity === "major" || finding.kind === "security";
 		const eligible = located
 			? evidenceSupplied && headMoved && touchedForFinding && (!highStakes || laterRound)
 			: !highStakes && laterRound && headMoved;
