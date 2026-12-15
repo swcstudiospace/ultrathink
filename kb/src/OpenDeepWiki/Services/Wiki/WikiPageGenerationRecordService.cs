@@ -136,6 +136,17 @@ public sealed class WikiPageGenerationRecordService
             return state;
         }
 
+        // Revive a soft-deleted row instead of inserting a duplicate that the
+        // unique index on BranchLanguageId would reject.
+        var deleted = await _context.WikiRegenerationStates
+            .FirstOrDefaultAsync(s => s.IsDeleted && s.BranchLanguageId == branchLanguageId, cancellationToken);
+        if (deleted is not null)
+        {
+            deleted.IsDeleted = false;
+            deleted.DeletedAt = null;
+            return deleted;
+        }
+
         state = new WikiRegenerationState
         {
             Id = Guid.NewGuid().ToString(),

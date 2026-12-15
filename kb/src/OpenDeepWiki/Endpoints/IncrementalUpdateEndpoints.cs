@@ -462,6 +462,7 @@ public static class IncrementalUpdateEndpoints
     private static async Task<IResult> GetTaskStatusAsync(
         string taskId,
         [FromServices] IContext context,
+        [FromServices] IUserContext userContext,
         [FromServices] ILogger<IncrementalUpdateEndpointsLogger> logger,
         CancellationToken cancellationToken)
     {
@@ -485,6 +486,29 @@ public static class IncrementalUpdateEndpoints
                 });
             }
 
+            var isOwnerOrAdmin = userContext.IsAuthenticated
+                                 && !string.IsNullOrWhiteSpace(userContext.UserId)
+                                 && (task.Repository?.OwnerUserId == userContext.UserId
+                                     || userContext.User?.IsInRole("Admin") == true);
+            var limitedToPublicStatus = false;
+            if (!isOwnerOrAdmin)
+            {
+                if (task.Repository?.IsPublic == true)
+                {
+                    // Public repos: status polling stays available, but per-page
+                    // evidence (hashes/errors) is withheld from non-owners.
+                    limitedToPublicStatus = true;
+                }
+                else
+                {
+                    var denied = await AuthorizeOwnerOrAdminAsync(context, userContext, task.RepositoryId, cancellationToken);
+                    if (denied is not null)
+                    {
+                        return denied;
+                    }
+                }
+            }
+
             return Results.Ok(new IncrementalUpdateTaskResponse
             {
                 Success = true,
@@ -500,9 +524,9 @@ public static class IncrementalUpdateEndpoints
                 IsManualTrigger = task.IsManualTrigger,
                 PreviousCommitId = task.PreviousCommitId,
                 TargetCommitId = task.TargetCommitId,
-                MergeCommitSha = task.MergeCommitSha,
-                ChangedPathsCount = WikiImpactMapper.DeserializeChangedPaths(task.ChangedPathsJson).Count,
-                AffectedPages = (await context.WikiPageGenerationRecords
+                MergeCommitSha = limitedToPublicStatus ? null : task.MergeCommitSha,
+                ChangedPathsCount = limitedToPublicStatus ? 0 : WikiImpactMapper.DeserializeChangedPaths(task.ChangedPathsJson).Count,
+                AffectedPages = limitedToPublicStatus ? [] : (await context.WikiPageGenerationRecords
                         .AsNoTracking()
                         .Where(r => !r.IsDeleted && r.RunId == task.Id)
                         .OrderBy(r => r.CreatedAt)
@@ -559,13 +583,20 @@ public static class IncrementalUpdateEndpoints
             .Select(t => t.RepositoryId)
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (taskRepositoryId is not null)
+        if (taskRepositoryId is null)
         {
-            var denied = await AuthorizeOwnerOrAdminAsync(context, userContext, taskRepositoryId, cancellationToken);
-            if (denied is not null)
+            return Results.NotFound(new IncrementalUpdateErrorResponse
             {
-                return denied;
-            }
+                Success = false,
+                Error = "任务不存在",
+                ErrorCode = "TASK_NOT_FOUND"
+            });
+        }
+
+        var denied = await AuthorizeOwnerOrAdminAsync(context, userContext, taskRepositoryId, cancellationToken);
+        if (denied is not null)
+        {
+            return denied;
         }
 
         try

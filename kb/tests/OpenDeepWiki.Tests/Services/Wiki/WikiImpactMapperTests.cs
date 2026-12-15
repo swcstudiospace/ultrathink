@@ -115,6 +115,17 @@ public class WikiImpactMapperTests
     }
 
     [Fact]
+    public void Compute_RenameBackslashNewPath_SelectsViaNormalizedSourceMatch()
+    {
+        var leaves = new[] { Leaf("1-auth", 1, "doc-1", "src/auth/new.cs") };
+        var changes = new[] { new ChangedPath("src\\auth\\new.cs", ChangedPathStatus.Renamed, "src/auth/old.cs") };
+
+        var impacts = Mapper.Compute(leaves, changes, out _);
+
+        Assert.Equal(ImpactReason.SourceMatch, Assert.Single(impacts).Reason);
+    }
+
+    [Fact]
     public void Compute_UnreferencedAddition_CollectedAsOrphanNotSelected()
     {
         var leaves = new[] { Leaf("1-home", 1, "doc-1", "src/home.cs") };

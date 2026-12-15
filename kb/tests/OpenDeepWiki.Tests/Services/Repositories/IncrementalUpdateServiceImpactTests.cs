@@ -117,8 +117,7 @@ public class IncrementalUpdateServiceImpactTests
         var branch = SeedBranch(context, repository.Id, "merged-sha");
         SeedBranchLanguage(context, branch.Id, "zh");
         var taskId = Guid.NewGuid().ToString();
-        SeedMergePingTask(context, repository.Id, branch.Id, taskId, "merged-sha",
-            new ChangedPath("src/auth/login.cs", ChangedPathStatus.Modified));
+        SeedMergePingTask(context, repository.Id, branch.Id, taskId, "merged-sha");
         await context.SaveChangesAsync();
 
         // AC-IDEM: the replay short-circuit runs before any workspace preparation —
@@ -222,9 +221,9 @@ public class IncrementalUpdateServiceImpactTests
         Assert.True(result.Success);
         Assert.True(result.EscalatedToFullRegen);
         Assert.Equal(0, result.ChangedFilesCount);
-        // Drift flag cleared at enqueue time (DESIGN §3.2).
+        // Drift flag retained until full generation completes successfully.
         var state = await context.WikiRegenerationStates.SingleAsync(s => s.BranchLanguageId == language.Id);
-        Assert.False(state.DriftFlag);
+        Assert.True(state.DriftFlag);
         branchTasks.VerifyAll();
     }
 

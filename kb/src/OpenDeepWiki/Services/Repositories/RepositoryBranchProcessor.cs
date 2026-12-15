@@ -117,11 +117,12 @@ public sealed class RepositoryBranchProcessor(
 
             var incrementalRunId = Guid.NewGuid().ToString();
 
+            var anyNeedsFollowUp = false;
             foreach (var language in languages)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                await ProcessLanguageAsync(
+                anyNeedsFollowUp |= await ProcessLanguageAsync(
                     context,
                     repository,
                     branch,
@@ -134,7 +135,19 @@ public sealed class RepositoryBranchProcessor(
                     cancellationToken);
             }
 
-            branch.LastCommitId = workspace.CommitId;
+            if (forceFullGeneration)
+            {
+                var recordService = new WikiPageGenerationRecordService(context);
+                foreach (var language in languages)
+                {
+                    await recordService.ClearDriftAsync(language.Id, cancellationToken);
+                }
+            }
+
+            if (!anyNeedsFollowUp)
+            {
+                branch.LastCommitId = workspace.CommitId;
+            }
             branch.LastProcessedAt = DateTime.UtcNow;
             context.RepositoryBranches.Update(branch);
             await context.SaveChangesAsync(cancellationToken);
@@ -185,7 +198,7 @@ public sealed class RepositoryBranchProcessor(
             cancellationToken);
     }
 
-    private async Task ProcessLanguageAsync(
+    private async Task<bool> ProcessLanguageAsync(
         IContext context,
         Repository repository,
         RepositoryBranch branch,
@@ -197,10 +210,12 @@ public sealed class RepositoryBranchProcessor(
         string incrementalRunId,
         CancellationToken cancellationToken)
     {
+        var needsFollowUp = false;
         if (isIncremental && changedPaths is { Count: > 0 } && impacts is { Count: > 0 })
         {
-            await wikiGenerator.IncrementalUpdatePagesAsync(
+            var pageResult = await wikiGenerator.IncrementalUpdatePagesAsync(
                 workspace, language, changedPaths, impacts, incrementalRunId, cancellationToken);
+            needsFollowUp = pageResult.NeedsFollowUp;
         }
         else if (isIncremental && changedPaths is { Count: > 0 })
         {
@@ -223,6 +238,8 @@ public sealed class RepositoryBranchProcessor(
                 language,
                 cancellationToken);
         }
+
+        return needsFollowUp;
     }
 
     private Task LogAsync(

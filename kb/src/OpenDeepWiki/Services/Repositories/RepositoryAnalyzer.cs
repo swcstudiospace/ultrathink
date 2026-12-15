@@ -1798,11 +1798,10 @@ public class RepositoryAnalyzer : IRepositoryAnalyzer
                     var oldPath = change.OldPath;
                     if (string.IsNullOrEmpty(oldPath))
                     {
-                        // LibGit2Sharp similarity detection lost the old side: synthesize
-                        // the paired Deleted + Added so both sides still select pages
-                        // (DESIGN §1.2).
-                        changedPaths.Add(new ChangedPath(change.Path, ChangedPathStatus.Added));
-                        changedPaths.Add(new ChangedPath(change.Path, ChangedPathStatus.Deleted));
+                        // Old side unknown: report only the new path (Added). Never
+                        // synthesize Deleted(newPath) — that would flag the new file
+                        // itself as deleted and double-select pages.
+                        changedPaths.Add(new ChangedPath(change.Path, ChangedPathStatus.Renamed, null));
                     }
                     else
                     {

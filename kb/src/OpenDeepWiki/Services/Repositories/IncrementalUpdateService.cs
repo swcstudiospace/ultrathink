@@ -202,6 +202,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
 
             // Replay short-circuit: this merge is already applied (DESIGN §5.1/AC-IDEM).
             if (task?.MergeCommitSha is { Length: > 0 } mergeSha
+                && string.IsNullOrWhiteSpace(task.ChangedPathsJson)
                 && !string.IsNullOrEmpty(previousCommitId)
                 && string.Equals(previousCommitId, mergeSha, StringComparison.OrdinalIgnoreCase))
             {
@@ -226,7 +227,10 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 repository, branch.BranchName, previousCommitId, cancellationToken);
             var currentCommitId = workspace.CommitId;
 
-            if (previousCommitId == currentCommitId)
+            var pingPathsEarly = WikiImpactMapper.DeserializeChangedPaths(task?.ChangedPathsJson);
+            var pendingSkippedPaths = await LoadPendingSkippedChangedPathsAsync(branchLanguageIds, previousCommitId, cancellationToken);
+
+            if (previousCommitId == currentCommitId && pingPathsEarly.Count == 0 && pendingSkippedPaths.Count == 0)
             {
                 stopwatch.Stop();
                 _logger.LogInformation(
@@ -245,18 +249,35 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             }
 
             // Ping-carried change sets win over local diff derivation (DESIGN §5.3).
-            var changedPaths = WikiImpactMapper.DeserializeChangedPaths(task?.ChangedPathsJson);
+            var changedPaths = pingPathsEarly;
             if (changedPaths.Count > 0)
             {
                 workspace.PingDriven = true;
             }
-            else
+            else if (previousCommitId != currentCommitId)
             {
                 changedPaths = await _repositoryAnalyzer.GetChangedPathsAsync(
                     workspace,
                     previousCommitId,
                     currentCommitId,
                     cancellationToken);
+            }
+
+            // Re-queue beyond-cap pages skipped by the run that set this baseline:
+            // their changed paths would never be diffed again after advancement.
+            if (pendingSkippedPaths.Count > 0)
+            {
+                var union = changedPaths.ToList();
+                var keys = new HashSet<string>(union.Select(p => $"{p.Path}|{p.Status}|{p.OldPath}"), StringComparer.OrdinalIgnoreCase);
+                foreach (var pending in pendingSkippedPaths)
+                {
+                    if (keys.Add($"{pending.Path}|{pending.Status}|{pending.OldPath}"))
+                    {
+                        union.Add(pending);
+                    }
+                }
+
+                changedPaths = union;
             }
 
             var changedFiles = changedPaths
@@ -307,6 +328,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             }
 
             var runId = task?.Id ?? Guid.NewGuid().ToString();
+            var attemptedLanguageIds = new List<string>();
             var updatedLanguagesCount = 0;
             var affectedPagesCount = 0;
             var needsFollowUp = false;
@@ -328,6 +350,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                     continue;
                 }
 
+                attemptedLanguageIds.Add(branchLanguage.Id);
                 _logger.LogInformation(
                     "Updating wiki for language {LanguageCode}. RepositoryId: {RepositoryId}, AffectedPages: {AffectedPagesCount}",
                     branchLanguage.LanguageCode, repositoryId, impacts.Count);
@@ -402,7 +425,10 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             // AC-ATOMIC: the branch baseline never advances on failure; the ledger and
             // state rows record the failure so retries converge and the escalation
             // threshold counts consecutive misses (DESIGN §3.1.1 / §4.1).
-            await RecordRunFailureSafelyAsync(branchId, ex.Message, cancellationToken);
+            if (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                await RecordRunFailureSafelyAsync(branchId, ex.Message, cancellationToken, attemptedLanguageIds);
+            }
 
             return new IncrementalUpdateResult
             {
@@ -534,7 +560,24 @@ public class IncrementalUpdateService : IIncrementalUpdateService
         };
 
         _context.IncrementalUpdateTasks.Add(task);
-        await _context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            // Concurrent duplicate ping won the unique (RepositoryId,BranchId,MergeCommitSha) index.
+            if (_context is DbContext db) { db.ChangeTracker.Clear(); }
+            var winner = await _context.IncrementalUpdateTasks
+                .AsNoTracking()
+                .FirstOrDefaultAsync(t => !t.IsDeleted && t.RepositoryId == repositoryId && t.BranchId == branchId && t.MergeCommitSha == normalizedSha, cancellationToken);
+            if (winner is not null)
+            {
+                return winner.Id;
+            }
+
+            throw;
+        }
 
         _logger.LogInformation(
             "Merge-ping task created. TaskId: {TaskId}, ThinPing: {IsThin}",
@@ -620,13 +663,9 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             };
         }
 
-        // Flag clear happens at enqueue time — the cleaner wipes catalogs + doc files,
-        // so a surviving flag would only suppress future incrementals on rows that
-        // no longer exist (DESIGN §3.2).
-        foreach (var state in driftedStates)
-        {
-            await _recordService.ClearDriftAsync(state.BranchLanguageId, cancellationToken);
-        }
+        // Drift flag is intentionally NOT cleared here: it clears only when the
+        // enqueued full generation completes successfully (RepositoryBranchProcessor),
+        // so a failed/cancelled full task retains the drift signal.
 
         stopwatch.Stop();
         return new IncrementalUpdateResult
@@ -695,14 +734,28 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     private async Task RecordRunFailureSafelyAsync(
         string branchId,
         string error,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<string>? onlyLanguageIds = null)
     {
         try
         {
-            var branchLanguageIds = await _context.BranchLanguages
-                .Where(bl => bl.RepositoryBranchId == branchId && !bl.IsDeleted)
-                .Select(bl => bl.Id)
-                .ToListAsync(CancellationToken.None);
+            if (onlyLanguageIds is { Count: 0 })
+            {
+                return;
+            }
+
+            // Drop possibly-failed tracked entities from the original exception.
+            if (_context is DbContext dbContext)
+            {
+                dbContext.ChangeTracker.Clear();
+            }
+
+            var branchLanguageIds = onlyLanguageIds is { Count: > 0 }
+                ? onlyLanguageIds.ToList()
+                : await _context.BranchLanguages
+                    .Where(bl => bl.RepositoryBranchId == branchId && !bl.IsDeleted)
+                    .Select(bl => bl.Id)
+                    .ToListAsync(CancellationToken.None);
 
             foreach (var branchLanguageId in branchLanguageIds)
             {
@@ -720,9 +773,16 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 }
 
                 state.UpdateTimestamp();
+                try
+                {
+                    await _context.SaveChangesAsync(CancellationToken.None);
+                }
+                catch (Exception saveEx)
+                {
+                    _logger.LogWarning(saveEx, "Failed to persist failure streak for BranchLanguageId: {BranchLanguageId}", branchLanguageId);
+                    if (_context is DbContext db) { db.ChangeTracker.Clear(); }
+                }
             }
-
-            await _context.SaveChangesAsync(CancellationToken.None);
         }
         catch (Exception bookkeepingEx)
         {
@@ -787,12 +847,12 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                     _logger.LogWarning(
                         "Hash-ledger mismatch: page content moved outside any recorded run. BranchLanguageId: {BranchLanguageId}, Path: {Path}",
                         branchLanguage.Id, row.CatalogPath);
-                    await _recordService.RecordDriftAsync(
-                        branchLanguage.Id,
-                        "hash-mismatch",
-                        "internal:detector",
-                        cancellationToken);
-                    break;
+                    // Log only: manual wiki edits (EditDoc/WriteDoc outside incremental
+                    // runs) legitimately move content, so a hash mismatch alone must
+                    // not record drift or force a full regeneration.
+                    _logger.LogWarning(
+                        "Out-of-band content change observed (not recorded as drift). BranchLanguageId: {BranchLanguageId}, Path: {Path}",
+                        branchLanguage.Id, row.CatalogPath);
                 }
             }
         }
@@ -825,6 +885,36 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             _logger.LogWarning(ex,
                 "Failed to rotate repository cache version. RepositoryId: {RepositoryId}", repository.Id);
         }
+    }
+
+    private async Task<List<ChangedPath>> LoadPendingSkippedChangedPathsAsync(
+        IReadOnlyList<string> branchLanguageIds,
+        string? previousCommitId,
+        CancellationToken cancellationToken)
+    {
+        var result = new List<ChangedPath>();
+        if (string.IsNullOrEmpty(previousCommitId) || branchLanguageIds.Count == 0)
+        {
+            return result;
+        }
+
+        var jsons = await _context.WikiPageGenerationRecords
+            .AsNoTracking()
+            .Where(r => !r.IsDeleted
+                        && r.Status == WikiPageGenerationRecordStatus.Skipped
+                        && r.MergeCommitSha == previousCommitId
+                        && branchLanguageIds.Contains(r.BranchLanguageId)
+                        && r.ChangedPathsJson != null)
+            .Select(r => r.ChangedPathsJson!)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        foreach (var json in jsons)
+        {
+            result.AddRange(WikiImpactMapper.DeserializeChangedPaths(json));
+        }
+
+        return result;
     }
 
     private async Task AdvanceBranchStateAsync(

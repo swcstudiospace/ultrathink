@@ -198,7 +198,7 @@ public class IncrementalUpdateWorker : BackgroundService
                 {
                     var recordService = new WikiPageGenerationRecordService(context);
                     var pruned = await recordService.PruneLedgerAsync(
-                        task.BranchId, _options.LedgerRetentionRuns, CancellationToken.None);
+                        task.BranchId, Math.Max(1, _options.LedgerRetentionRuns), CancellationToken.None);
                     if (pruned > 0)
                     {
                         _logger.LogDebug(

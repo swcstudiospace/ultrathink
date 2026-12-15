@@ -99,7 +99,15 @@ namespace OpenDeepWiki.Postgresql.Migrations
                 name: "IX_WikiRegenerationStates_BranchLanguageId",
                 table: "WikiRegenerationStates",
                 column: "BranchLanguageId",
-                unique: true);
+                unique: true,
+                filter: "\"IsDeleted\" = false");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_IncrementalUpdateTasks_RepositoryId_BranchId_MergeCommitSha",
+                table: "IncrementalUpdateTasks",
+                columns: new[] { "RepositoryId", "BranchId", "MergeCommitSha" },
+                unique: true,
+                filter: "\"MergeCommitSha\" IS NOT NULL");
         }
 
         protected override void Down(MigrationBuilder migrationBuilder)

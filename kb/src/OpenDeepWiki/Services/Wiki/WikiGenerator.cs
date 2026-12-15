@@ -679,7 +679,7 @@ Execute the workflow now. The runtime context already contains the directory tre
                 .ToList();
             if (newPages.Count > 0)
             {
-                pageImpacts = orderedImpacts.Concat(newPages).ToList();
+                pageImpacts = OrderImpactsForRun(orderedImpacts.Concat(newPages).ToList());
             }
 
             leafLookup = BuildLeafLookup(leavesAfter);
@@ -725,6 +725,7 @@ Execute the workflow now. The runtime context already contains the directory tre
 
         var toolSnapshot = await CreateToolSnapshotAsync(cancellationToken);
         var pagesWritten = 0;
+        var runTransaction = await EfContextTransaction.BeginIfSupportedAsync(_context, cancellationToken);
 
         foreach (var impact in toProcess)
         {
@@ -788,6 +789,14 @@ Execute the workflow now. The runtime context already contains the directory tre
             }
             catch (Exception ex)
             {
+                if (runTransaction is not null)
+                {
+                    await runTransaction.RollbackAsync(CancellationToken.None);
+                    await runTransaction.DisposeAsync();
+                    runTransaction = null;
+                    EfContextTransaction.ClearPendingChanges(_context);
+                }
+
                 recordService.Append(
                     runId,
                     branchLanguage.RepositoryBranchId,
@@ -802,12 +811,25 @@ Execute the workflow now. The runtime context already contains the directory tre
                     error: ex.Message);
                 await _context.SaveChangesAsync(CancellationToken.None);
 
+                if (impact.Reason == ImpactReason.OrphanAddition && beforeDocFileId is null)
+                {
+                    _logger.LogWarning(ex,
+                        "Scout-created page without DocFile failed; recording failure without aborting run. Path: {Path}", impact.CatalogPath);
+                    continue;
+                }
+
                 stopwatch.Stop();
                 _logger.LogError(ex,
                     "Scoped incremental page update failed; run aborts without branch advance (retry converges). Repository: {Org}/{Repo}, Language: {Language}, Path: {Path}, Duration: {Duration}ms",
                     workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode, impact.CatalogPath, stopwatch.ElapsedMilliseconds);
                 throw;
             }
+        }
+
+        if (runTransaction is not null)
+        {
+            await runTransaction.CommitAsync(cancellationToken);
+            await runTransaction.DisposeAsync();
         }
 
         stopwatch.Stop();

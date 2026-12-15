@@ -1,38 +1,219 @@
 {
-  "briefHash": "6cc03a9154cf88e91b806a162bb128c8d1806035a3c52f103e8a9f9280079bdc",
+  "briefHash": "8968690ec06ff3d9b30ef8fab4a25536487edd319a15fb0e9c248377966e4522",
   "verdict": {
-    "briefHash": "6cc03a9154cf88e91b806a162bb128c8d1806035a3c52f103e8a9f9280079bdc",
+    "briefHash": "8968690ec06ff3d9b30ef8fab4a25536487edd319a15fb0e9c248377966e4522",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 514,
-    "headSha": "fcb20ef955affc4136acb93ef224e3304c59ee5c",
+    "pr": 523,
+    "headSha": "73e2fa8ad554bced7b8c16e49ae3aca1f3c46cd3",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 0,
+      "openMajors": 7,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 0,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1.5,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "73e2fa8ad554bced7b8c16e49ae3aca1f3c46cd3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "IncrementalUpdateService.cs: pages beyond MaxPagesPerIncremental are recorded Skipped/NeedsFollowUp, but the run still calls AdvanceBranchStateAsync to the new commit, marks the task complete, and enq",
+        "body": "IncrementalUpdateService.cs: pages beyond MaxPagesPerIncremental are recorded Skipped/NeedsFollowUp, but the run still calls AdvanceBranchStateAsync to the new commit, marks the task complete, and enqueues no follow-up; the next run maps only its own changed paths and ApplyRunOutcomeToStateAsync resets NeedsFollowUpCount on a non-capped run, so capped-out pages are never regenerated instead of being processed by a later run.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "73e2fa8ad554bced7b8c16e49ae3aca1f3c46cd3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "WikiPageGenerationRecordService.cs ClearDriftAsync clears DriftFlag/counters but not LastIncrementalRunId, and no full-regeneration path in the diff updates WikiRegenerationState; after drift escalati",
+        "body": "WikiPageGenerationRecordService.cs ClearDriftAsync clears DriftFlag/counters but not LastIncrementalRunId, and no full-regeneration path in the diff updates WikiRegenerationState; after drift escalation clears the flag at enqueue time, DetectOutOfBandMutationAsync compares the old run's AfterContentSha256 values against post-full-regen content and re-records hash-mismatch drift, causing repeated full-regen escalation.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "73e2fa8ad554bced7b8c16e49ae3aca1f3c46cd3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "IncrementalUpdateEndpoints.cs: the task-status handler now populates MergeCommitSha, ChangedPathsCount and AffectedPages (the same ledger exposed by GET /{taskId}/impact) with no AuthorizeOwnerOrAdmin",
+        "body": "IncrementalUpdateEndpoints.cs: the task-status handler now populates MergeCommitSha, ChangedPathsCount and AffectedPages (the same ledger exposed by GET /{taskId}/impact) with no AuthorizeOwnerOrAdminAsync call, unlike the manual-trigger, retry, merge-ping and impact handlers in the same diff, allowing unauthenticated disclosure of the page-level impact ledger.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "73e2fa8ad554bced7b8c16e49ae3aca1f3c46cd3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "RepositoryBranchProcessor.cs: the incremental branch pass calls IncrementalUpdatePagesAsync only when impacts.Count > 0 and otherwise just logs 'keeping catalog intact', so the structural scout (which",
+        "body": "RepositoryBranchProcessor.cs: the incremental branch pass calls IncrementalUpdatePagesAsync only when impacts.Count > 0 and otherwise just logs 'keeping catalog intact', so the structural scout (which lives inside the generator) never runs on this path when impacts are empty but orphan additions exceed the threshold; this path also never checks WikiRegenerationStates.DriftFlag, bypassing the drift-to-full-regen escalation implemented in IncrementalUpdateService.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "73e2fa8ad554bced7b8c16e49ae3aca1f3c46cd3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "IncrementalUpdateService.cs ProcessIncrementalUpdateAsync: ping-carried ChangedPathsJson is trusted without verifying task.MergeCommitSha equals workspace.CommitId, then AdvanceBranchStateAsync advanc",
+        "body": "IncrementalUpdateService.cs ProcessIncrementalUpdateAsync: ping-carried ChangedPathsJson is trusted without verifying task.MergeCommitSha equals workspace.CommitId, then AdvanceBranchStateAsync advances to the workspace tip; a queued ping for an older SHA processed after newer commits land therefore applies the older path set and permanently swallows intervening merges' changes.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "73e2fa8ad554bced7b8c16e49ae3aca1f3c46cd3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "IncrementalUpdateService.cs TriggerMergePingAsync idempotence is check-then-insert with no unique index on (RepositoryId, BranchId, MergeCommitSha) in the new migrations/DbInitializer, so concurrent d",
+        "body": "IncrementalUpdateService.cs TriggerMergePingAsync idempotence is check-then-insert with no unique index on (RepositoryId, BranchId, MergeCommitSha) in the new migrations/DbInitializer, so concurrent duplicate pings race and create duplicate tasks for the same merge SHA despite the documented AC-IDEM guarantee.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "73e2fa8ad554bced7b8c16e49ae3aca1f3c46cd3",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "WikiImpactMapper.cs Compute: the Renamed new-side check uses referencedPaths.Contains(p.Path) on the unnormalized path while referencedPaths contains NormalizePath-ed sources, so backslash/leading-sla",
+        "body": "WikiImpactMapper.cs Compute: the Renamed new-side check uses referencedPaths.Contains(p.Path) on the unnormalized path while referencedPaths contains NormalizePath-ed sources, so backslash/leading-slash renamed paths from pings miss SourceMatch; additionally both new EF migrations are added without updating either provider's model snapshot, so the next scaffolded migration will re-add these tables/columns.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "73e2fa8ad554bced7b8c16e49ae3aca1f3c46cd3",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs"
+        },
+        "title": "Fat merge-ping suppression poisons the idempotence/baseline state: ping-supplied changed paths replace the git-range diff and a zero-impact run still advances the branch baseline, so a later correct p",
+        "body": "Fat merge-ping suppression poisons the idempotence/baseline state: ping-supplied changed paths replace the git-range diff and a zero-impact run still advances the branch baseline, so a later correct ping for the same merge is a no-op.\n\nChain: 1) Caller with the owner/Admin credential intended for CI forwarding posts merge-ping with the real public mergeSha but changedPaths naming only an unrelated file (no endpoint/service validation that the sha exists in the repo or that paths match the actual diff). 2) TriggerMergePingAsync stores the paths and is idempotent per (branch, mergeSha). 3) Worker sees ChangedPathsJson.Count>0, sets PingDriven and skips GetChangedPathsAsync; WikiImpactMapper selects zero pages. 4) The per-language loop skips generation but AdvanceBranchStateAsync still sets LastCommitId to the workspace head and the task completes successfully with 0 affected pages. 5) A subsequent legitimate ping for the same mergeSha returns the existing task and the replay check (previousCommitId == mergeSha) makes it a no-op, permanently missing that merge's wiki updates while the ledger reports success.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in-process: ProcessIncrementalUpdateAsync prefers task.ChangedPathsJson over the git diff and calls AdvanceBranchStateAsync after the zero-impact loop, while TriggerMergePingAsync keys idempotence solely on the caller-supplied MergeCommitSha.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-9",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "73e2fa8ad554bced7b8c16e49ae3aca1f3c46cd3",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs"
+        },
+        "title": "Unprivileged repo contributor can reach LLM-driven catalog mutation: >MaxOrphanAddsBeforeScout unreferenced additions (or a top-level directory rename) deterministically triggers the structural scout,",
+        "body": "Unprivileged repo contributor can reach LLM-driven catalog mutation: >MaxOrphanAddsBeforeScout unreferenced additions (or a top-level directory rename) deterministically triggers the structural scout, whose new catalog nodes are auto-generated in the same run.\n\nChain: 1) Attacker with only merge rights to the mirrored GitHub repo (no KB account) merges >3 new unreferenced files, or renames across top-level directories, with crafted filenames/file contents. 2) Scheduled scan/git-diff path computes orphan additions via WikiImpactMapper and the service invokes the generator even with zero mapped impacts when scoutMayRun is true. 3) RunStructuralScoutAsync prompts the model with the attacker-controlled orphan/changed paths and grants GitTool (to read attacker files) plus CatalogTool EditCatalog. 4) Prompt injection from filename or file content instructs the scout to add/retarget/remove catalog nodes. 5) IncrementalUpdatePagesAsync diffs leaves before/after the scout, converts every new node into an OrphanAddition PageImpact, and generates its content in the same run (up to the page cap), publishing attacker-directed structure/content to the public wiki without human review.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: ShouldRunStructuralScout/HasTopLevelDirectoryRename in WikiImpactMapper.cs plus the service-side scoutMayRun gate in IncrementalUpdateService.cs both feed the same scout, and leavesAfter-derived new pages are auto-appended to pageImpacts in WikiGenerator.cs.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-10",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "73e2fa8ad554bced7b8c16e49ae3aca1f3c46cd3",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "kb/src/OpenDeepWiki/Endpoints/IncrementalUpdateEndpoints.cs"
+        },
+        "title": "Drift-record plus merge-ping forms a repeatable full-regeneration cost loop for a single ping credential, with no rate limit or cooldown in the diff.",
+        "body": "Drift-record plus merge-ping forms a repeatable full-regeneration cost loop for a single ping credential, with no rate limit or cooldown in the diff.\n\nChain: 1) Holder of the owner/Admin ping credential calls POST /api/v1/incremental-updates/drift (optionally omitting Branch to flag every branch language). 2) Any later incremental task, e.g. a thin merge-ping, hits the drift check at the top of ProcessIncrementalUpdateAsync before workspace preparation. 3) EscalateDriftToFullRegenAsync enqueues a full generation at manual-trigger priority and clears the flag at enqueue time. 4) Repeating drift+ping re-triggers another full regeneration indefinitely, amplifying one notification credential into unbounded LLM/full-rebuild cost; each step alone looks like a legitimate admin notification.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: EscalateDriftToFullRegenAsync in IncrementalUpdateService.cs clears DriftFlag via ClearDriftAsync at enqueue time (so the loop is not self-limiting) and RecordDriftAsync in the endpoint applies to all branches when Branch is omitted.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "3 parts across 6 files"
+        "detail": "6 parts across 36 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 5 confidence 0.9"
+        "detail": "score 2 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -42,7 +223,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "0 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -52,17 +233,17 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (36 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       }
     ],
     "panelComplete": false,
@@ -161,33 +342,31 @@
         }
       ]
     },
-    "synthesisAt": 1797348056929,
-    "signature": "84506c15fc1bf64cc977dee7eeb485915068707141cfc7b995a4b82236eedb1c"
+    "synthesisAt": 1797369938707,
+    "signature": "ccbc950523e6c4ac80126896dcc9e470f152c413c4adac22683abaf004d8ae02"
   },
   "panelScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 0,
+    "openMajors": 7,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1.5,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 0,
+    "openMajors": 11,
+    "openMinors": 7,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -205,18 +384,48 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (36 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "3 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
-    "incumbentOnly": []
+    "panelOnly": [
+      "kb/src/OpenDeepWiki/Endpoints/IncrementalUpdateEndpoints.cs|security|Drift-record plus merge-ping forms a repeatable full-regeneration cost loop for a single ping credential, with no rate l",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|Fat merge-ping suppression poisons the idempotence/baseline state: ping-supplied changed paths replace the git-range dif",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Unprivileged repo contributor can reach LLM-driven catalog mutation: >MaxOrphanAddsBeforeScout unreferenced additions (o",
+      "|correctness|IncrementalUpdateEndpoints.cs: the task-status handler now populates MergeCommitSha, ChangedPathsCount and AffectedPages",
+      "|correctness|IncrementalUpdateService.cs ProcessIncrementalUpdateAsync: ping-carried ChangedPathsJson is trusted without verifying ta",
+      "|correctness|IncrementalUpdateService.cs TriggerMergePingAsync idempotence is check-then-insert with no unique index on (RepositoryId",
+      "|correctness|IncrementalUpdateService.cs: pages beyond MaxPagesPerIncremental are recorded Skipped/NeedsFollowUp, but the run still c",
+      "|correctness|RepositoryBranchProcessor.cs: the incremental branch pass calls IncrementalUpdatePagesAsync only when impacts.Count > 0 ",
+      "|correctness|WikiImpactMapper.cs Compute: the Renamed new-side check uses referencedPaths.Contains(p.Path) on the unnormalized path w",
+      "|correctness|WikiPageGenerationRecordService.cs ClearDriftAsync clears DriftFlag/counters but not LastIncrementalRunId, and no full-r"
+    ],
+    "incumbentOnly": [
+      "kb/src/OpenDeepWiki/Endpoints/IncrementalUpdateEndpoints.cs|runtime|ManualTrigger endpoint and Retry endpoint now return 401/403 for anonymous/non-owner callers, but the existing scheduled",
+      "kb/src/OpenDeepWiki/Endpoints/IncrementalUpdateEndpoints.cs|security|GET /api/v1/incremental-updates/{taskId} (the existing single-task endpoint, now enlarged in this diff to embed Affected",
+      "kb/src/OpenDeepWiki/Endpoints/IncrementalUpdateEndpoints.cs|security|GetTaskDetailsAsync (existing task-status endpoint) now populates AffectedPages/MergeCommitSha without any owner-or-admi",
+      "kb/src/OpenDeepWiki/Endpoints/IncrementalUpdateEndpoints.cs|security|RetryFailedTaskAsync performs the authorization check only when taskRepositoryId is not null (task exists). For a non-ex",
+      "kb/src/OpenDeepWiki/Infrastructure/DbInitializer.cs|correctness|DbInitializer SQLite/Postgres blocks create WikiRegenerationStates with a unique index on BranchLanguageId but no filter",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|DetectOutOfBandMutationAsync runs on every run and records drift when a page written by the last run no longer matches i",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|EscalateDriftToFullRegenAsync clears DriftFlag at enqueue time, but EnqueueFullGenerationAsync success does not mean ful",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|RecordRunFailureSafelyAsync increments ConsecutiveFailures for every branch language even when the failure was in a sing",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|Replay short-circuit compares branch.LastCommitId to mergeSha before workspace preparation, but LastCommitId is only adv",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|TriggerMergePingAsync idempotence check is a read-then-insert with no unique index on (RepositoryId,BranchId,MergeCommit",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|When a language has zero impacts and no scout, ApplyRunOutcomeToStateAsync is still... actually skipped pages are never ",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|Merge-ping changedPaths and mergeSha are trusted verbatim for an owner/Admin caller: ProcessIncrementalUpdateAsync prefe",
+      "kb/src/OpenDeepWiki/Services/Repositories/RepositoryAnalyzer.cs|correctness|RepositoryAnalyzer.GetChangedPathsBetweenCommits synthesizes Deleted for a rename with empty OldPath using the new path ",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|IncrementalUpdatePagesAsync saves the Skipped ledger rows with SaveChangesAsync before processing pages, but each Writte",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|WikiGenerator.IncrementalUpdatePagesAsync re-runs mapper.Compute on leavesBefore to get orphanAdditions instead of trust",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Authoritative mapping is driven by attacker-influenceable SourceFiles provenance, which the new code both trusts for sel",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiImpactMapper.cs|correctness|WikiImpactMapper.Compute treats Renamed new-path as SourceMatch only when referencedPaths.Contains(p.Path), but referenc",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiPageGenerationRecordService.cs|correctness|PruneLedgerAsync groups by RunId across the whole branch but GetRunRecordsAsync for impact is queried by RunId=taskId; R"
+    ]
   },
   "perLens": [
     {
@@ -228,9 +437,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 7,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -242,9 +451,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 3,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -256,7 +465,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-514-fcb20ef955af",
+    "runId": "ci-swcstudiospace/ultrathink-523-73e2fa8ad554",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

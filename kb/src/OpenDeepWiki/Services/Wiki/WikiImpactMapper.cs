@@ -159,7 +159,7 @@ public sealed class WikiImpactMapper
         var modifiedOrAdded = new HashSet<string>(
             changedPaths
                 .Where(p => p.Status is ChangedPathStatus.Added or ChangedPathStatus.Modified
-                            || (p.Status == ChangedPathStatus.Renamed && referencedPaths.Contains(p.Path)))
+                            || (p.Status == ChangedPathStatus.Renamed && referencedPaths.Contains(WikiCatalogLeaf.NormalizePath(p.Path))))
                 .Select(p => WikiCatalogLeaf.NormalizePath(p.Path)),
             StringComparer.OrdinalIgnoreCase);
 
