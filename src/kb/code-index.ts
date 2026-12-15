@@ -701,7 +701,7 @@ export function readContainedRepoFile(
 			// already containment+dev/ino validated above; fail closed
 			// only when a candidate was evaluated and rejected as
 			// out-of-tree/mismatched. Strict mode keeps failing closed.
-			if (!bound && (nofollow !== undefined || fdCandidateRejected)) return null;
+			if (!bound && (nofollow !== undefined || procPresent || fdCandidateRejected)) return null;
 		} catch {
 			// F-17: /proc is present but the fd could not be bound to a
 			// contained path (readlink/stat failure): fail closed. The
@@ -710,7 +710,7 @@ export function readContainedRepoFile(
 			// was never proven to belong to the contained tree. In
 			// fallback mode, restrict this to a candidate already
 			// rejected as out-of-tree/mismatched (see above).
-			if (procPresent && (nofollow !== undefined || fdCandidateRejected)) return null;
+			if (procPresent) return null;
 		}
 		// F-18: exclusions were re-rejected above (requested + canonical
 		// paths) before open, so no excluded/kb/lockfile/binary content

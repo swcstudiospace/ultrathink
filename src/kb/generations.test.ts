@@ -1381,6 +1381,21 @@ PRAGMA user_version = 1;
 		expect(fileRows(bundlePath(dir), "src/with\ttab.ts").chunks[0]?.text).toContain("return 2");
 	});
 
+	test("F-23: LF-containing filename applies incrementally like a full build", async () => {
+		const { root, head: base } = makeRepo({ "src/with\nlf.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/with\nlf.ts": APP_V2 });
+		const head = commitAll(root, "change lf file");
+		await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(1);
+		expect(fileRows(bundlePath(dir), "src/with\nlf.ts").chunks[0]?.text).toContain("return 2");
+	});
+
 	test("F-16: changing only a symlink target re-indexes the link path", async () => {
 		const { root } = makeRepo({ "src/real.ts": APP_V1, "src/util.ts": UTIL_V1 });
 		symlinkSync(join(root, "src", "real.ts"), join(root, "src", "link.ts"));

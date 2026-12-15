@@ -182,8 +182,11 @@ function gitCatFileBatch(repoRoot: string, oids: string[]): Map<string, string |
 			}
 			const size = Number.parseInt(header[2] ?? "", 10);
 			if (!Number.isFinite(size) || size < 0 || off + size > buf.length) {
-				out.set(oid, null);
-				continue;
+				// F-22: an unparsable/overrunning size cannot be consumed
+				// reliably, so continuing would desync the batch stream for
+				// every remaining oid. Fail the chunk instead; callers
+				// retry per-oid (single-oid failure then nulls only itself).
+				return false;
 			}
 			if (header[1] !== "blob") {
 				// Consume the non-blob payload to stay aligned, never decode it as text.
@@ -1770,10 +1773,12 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 		// validation on Linux and be treated as a not-walked entry that
 		// still records a new generation. On non-POSIX separators (where
 		// LF/CR cannot occur in filenames) keep rejecting LF/CR too.
-		// F-22: LF/CR rejected on every platform (line-oriented legacy
-		// consumers and the sorted JSON manifest stay unambiguous); TAB
-		// stays legal POSIX and is carried intact by the -z stream.
-		!/[\x00-\x08\x0a\x0b\x0c\x0d\x0e-\x1f\x7f]/.test(path) &&
+		// F-23: LF/CR are likewise legitimate POSIX filename bytes carried
+		// intact by the -z diff stream, the walk, the HEAD pin, and JSON
+		// manifests (escaped). Rejecting them here made a repo with an
+		// LF-named file bootstrap fine but forever refuse incremental
+		// apply when that file changed, diverging full vs incremental.
+		!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(path) &&
 		!path.includes("\\") &&
 		path.split("/").every(
 			(seg) =>

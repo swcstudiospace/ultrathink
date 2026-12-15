@@ -369,6 +369,17 @@ describe("buildDigest", () => {
 		expect(digest.startsWith("Local knowledge base for acme/widgets (version v1).")).toBe(true);
 	});
 
+	test("F-16: explicit NaN clamps to empty, Infinity is unbounded, omitted uses the default", () => {
+		const docs = [{ path: "docs/a.md", content: "hello evidence" }];
+		expect(buildDigest({ repoName: "acme/widgets", docs, maxChars: Number.NaN })).toBe("");
+		expect(
+			buildDigest({ repoName: "acme/widgets", docs, maxChars: Infinity }),
+		).toContain("hello evidence");
+		const defaulted = buildDigest({ repoName: "acme/widgets", docs });
+		expect(defaulted.length).toBeLessThanOrEqual(24_000);
+		expect(defaulted).toContain("hello evidence");
+	});
+
 	test("a long note cannot push all docs out of a small digest", () => {
 		const digest = buildDigest({
 			repoName: "acme/widgets",

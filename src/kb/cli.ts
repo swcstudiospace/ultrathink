@@ -671,7 +671,9 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	}
 	try {
 		const tokenFile = envAll.SUBSTRATE_TOKEN_FILE?.trim();
-		if (tokenFile) {
+		// F-18: fail closed when O_NOFOLLOW is unavailable rather than
+		// opening an env-named path that may have been swapped to a symlink.
+		if (tokenFile && constants.O_NOFOLLOW !== undefined) {
 			// Bind the read to the opened fd (mirroring readContainedRepoFile):
 			// O_NOFOLLOW|O_NONBLOCK so a path swapped to a symlink/FIFO/device
 			// between any check and the read fails fast instead of blocking
@@ -693,7 +695,9 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 						total += n;
 					}
 					const v = buf.subarray(0, total).toString("utf8").split(/\r?\n/)[0]?.trim();
-					if (v && v.length >= 8) secretValues.push(v);
+					// F-18: only harvest secret-shaped values: a common-word
+					// first line (hostname etc.) must not enter the scrub list.
+					if (v && harvestable(v)) secretValues.push(v);
 				}
 			} finally {
 				if (fd !== undefined) {
@@ -708,10 +712,30 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	} catch {
 		// Unreadable/invalid token file: nothing to harvest.
 	}
-	try {
-		walkCred(loadConfig(claudeConfigPaths(deps.cwd ?? process.cwd())));
-	} catch {
-		// Unreadable config: nothing to harvest.
+	// F-18: loadConfig on every errorLine call re-reads/merges config (and
+	// may throw/side-effect) even for unrelated errors. Harvest once per
+	// env object + cwd and reuse; env/config changes get a fresh env object
+	// or cwd from callers (tests inject fresh deps per case).
+	{
+		const self = errorLine as unknown as {
+			_cfgCache?: WeakMap<object, Map<string, string[]>>;
+		};
+		self._cfgCache ??= new WeakMap();
+		const cwdKey = deps.cwd ?? process.cwd();
+		const hit = self._cfgCache.get(envAll)?.get(cwdKey);
+		const start = secretValues.length;
+		if (hit) {
+			secretValues.push(...hit);
+		} else {
+			try {
+				walkCred(loadConfig(claudeConfigPaths(cwdKey)));
+			} catch {
+				// Unreadable config: nothing to harvest.
+			}
+			const byCwd = self._cfgCache.get(envAll) ?? new Map<string, string[]>();
+			byCwd.set(cwdKey, secretValues.slice(start));
+			self._cfgCache.set(envAll, byCwd);
+		}
 	}
 	// Longest-first: a shorter secret prefixing a longer one must not
 	// destroy the longer exact match and leave its tail in the error line.
