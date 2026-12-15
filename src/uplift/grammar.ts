@@ -961,7 +961,7 @@ export function parseSpec(xml: string): ParseOutcome {
 						`processing instruction target ${escapeFailureValue(piTarget)} is reserved for the XML declaration at the very start of the document`,
 					),
 				);
-			} else if (stack.length === 0) {
+			} else if (stack.length === 0 && !(cursor === 0 && piTarget === "xml")) {
 				failures.push(
 					failure(
 						"parse",
