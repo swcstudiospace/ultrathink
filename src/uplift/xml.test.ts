@@ -152,19 +152,34 @@ describe("ensureOriginal", () => {
 		expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
 	});
 
-	test("F-7/F-8: legacy-fallback root mints over bare and prefixed model corr, never duplicating", () => {
+	test("F-7/F-8/F-5: root mints over bare model corr, never duplicating; prefixed ns:corr preserved", () => {
 		const minted = "corr_0abcdef12_3x7q";
-		for (const root of [
-			`<BUILD_PROMPT corr=evilforged><SCOPE>s</SCOPE></BUILD_PROMPT>`,
-			`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x" ns:corr="evilforged"><SCOPE>s</SCOPE></BUILD_PROMPT>`,
-		]) {
-			const out = ensureOriginal(root, "orig", minted);
-			expect(out).not.toContain("evilforged");
-			expect(out.match(/corr=/g)?.length).toBe(1);
-			expect(out).toContain(`corr="${minted}"`);
-			const unminted = ensureOriginal(root, "orig");
-			expect(unminted).not.toContain("evilforged");
-			expect(unminted).not.toContain("corr=");
+		const bare = `<BUILD_PROMPT corr=evilforged><SCOPE>s</SCOPE></BUILD_PROMPT>`;
+		const out = ensureOriginal(bare, "orig", minted);
+		expect(out).not.toContain("evilforged");
+		expect(out.match(/corr=/g)?.length).toBe(1);
+		expect(out).toContain(`corr="${minted}"`);
+		const unminted = ensureOriginal(bare, "orig");
+		expect(unminted).not.toContain("evilforged");
+		expect(unminted).not.toContain("corr=");
+		// F-5: a prefixed ns:corr belongs to another vocabulary and is preserved
+		// verbatim on both the strict (quoted) and legacy-fallback (unquoted) paths.
+		for (const [prefixed, preserved] of [
+			[
+				`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:other" ns:corr="othervocab"><SCOPE>s</SCOPE></BUILD_PROMPT>`,
+				`ns:corr="othervocab"`,
+			],
+			[
+				`<BUILD_PROMPT xmlns:ns=urn:other ns:corr=othervocab><SCOPE>s</SCOPE></BUILD_PROMPT>`,
+				`ns:corr=othervocab`,
+			],
+		] as const) {
+			const pOut = ensureOriginal(prefixed, "orig", minted);
+			expect(pOut).toContain(preserved);
+			expect(pOut).toContain(`corr="${minted}"`);
+			const pUnminted = ensureOriginal(prefixed, "orig");
+			expect(pUnminted).toContain(preserved);
+			expect(pUnminted).not.toContain(` corr="`);
 		}
 	});
 

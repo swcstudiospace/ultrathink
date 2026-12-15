@@ -837,7 +837,8 @@ function declarationEndAt(xml: string, start: number): number {
 /**
  * Remove every genuine unprefixed `corr` attribute from a root open tag's
  * attribute text, quote-aware: `corr=` inside a quoted value is text and is
- * preserved verbatim. Code-owned stamp: model `corr` is never adopted, with
+ * preserved verbatim, as is a prefixed `ns:corr` from another vocabulary
+ * (exact-name match only, F-5). Code-owned stamp: model `corr` is never adopted, with
  * or without a caller id (F-5); minting, when valid, happens separately.
  */
 function stripCorrAttributes(inner: string): string {
@@ -875,7 +876,7 @@ function stripCorrAttributes(inner: string): string {
 				end = j;
 			}
 		}
-		if (name.slice(name.lastIndexOf(":") + 1) !== "corr") out += ws + inner.slice(i, end);
+		if (name !== "corr") out += ws + inner.slice(i, end);
 		i = end;
 	}
 	return out;
