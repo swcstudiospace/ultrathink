@@ -35,12 +35,7 @@ import {
 import { enqueuePing, NonceLedger, pingHealth, pingQueuePaths } from "./ping-queue.ts";
 
 /** Receiver rejection codes; each maps to exactly one HTTP status. */
-type PingRejectCode =
-	| "body-too-large"
-	| "malformed"
-	| "bad-signature"
-	| "ts-skew"
-	| "nonce-replay";
+type PingRejectCode = "body-too-large" | "malformed" | "bad-signature" | "ts-skew" | "nonce-replay";
 
 /** Log sink matching the daemon's event contract (§5 `ping-reject`). */
 type PingReceiverLog = (event: {
