@@ -691,14 +691,35 @@ describe("program correlation id stamp (Phase 4)", () => {
 		expect(ensureOriginal(out, "hello", CORR).match(/corr="/g)?.length).toBe(1);
 	});
 
-	test("F-6: spaced corr attribute is respected (no duplicate mint)", () => {
+	test("F-6: spaced model corr is stripped and reminted once from caller id", () => {
 		const out = ensureOriginal(
 			`<BUILD_PROMPT corr = "${CORR}"><SCOPE>a</SCOPE></BUILD_PROMPT>`,
 			"hello",
 			CORR,
 		);
 		expect(out.match(/corr/g)?.length).toBe(1);
-		expect(out).toContain(`corr = "${CORR}"`);
+		expect(out).toContain(`corr="${CORR}"`);
+	});
+
+	test("F-5: forged model corr stripped with no/invalid caller id; quoted corr= preserved", () => {
+		for (const id of [undefined, "nope"] as const) {
+			const out = ensureOriginal(
+				`<BUILD_PROMPT corr="forged" data-x=' corr="spoof"'><SCOPE>a</SCOPE></BUILD_PROMPT>`,
+				"hello",
+				id,
+			);
+			expect(out).not.toContain(`corr="forged"`);
+			expect(out).not.toContain("corr=forged");
+			expect(out).toContain(`data-x=' corr="spoof"'`);
+		}
+		const minted = ensureOriginal(
+			`<BUILD_PROMPT corr="forged"><SCOPE>a</SCOPE></BUILD_PROMPT>`,
+			"hello",
+			CORR,
+		);
+		expect(minted.match(/corr="/g)?.length).toBe(1);
+		expect(minted).toContain(`corr="${CORR}"`);
+		expect(minted).not.toContain("forged");
 	});
 
 	test("F-8: corr= inside a quoted attribute value does not suppress minting", () => {

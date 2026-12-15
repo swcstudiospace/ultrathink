@@ -953,6 +953,12 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		// F-4: hyphen/underscore are legitimate trailing chars; empty dot segments reject.
 		expect(canonicalSpecPath("s1-")).toBe("state/s1-.spec.xml");
 		expect(canonicalSpecPath("s1_")).toBe("state/s1_.spec.xml");
+		// F-8: trailing -/_ is legitimate for every stem (only trailing dot
+		// and exact reserved stems reject); pins the non-contradictory rule.
+		expect(canonicalSpecPath("a-")).toBe("state/a-.spec.xml");
+		expect(canonicalSpecPath("a_")).toBe("state/a_.spec.xml");
+		expect(canonicalSpecPath("con-")).toBe("state/con-.spec.xml");
+		expect(canonicalSpecPath("con_")).toBe("state/con_.spec.xml");
 		expect(() => canonicalSpecPath("a..b")).toThrow();
 		expect(() => canonicalSpecPath("CON..txt")).toThrow();
 		// F-9: every malformed position-0 declaration takes the same invalid-declaration path.

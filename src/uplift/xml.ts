@@ -380,27 +380,29 @@ function hasRootSpawnChild(inner: string): boolean {
 			i = nextLt === -1 ? inner.length : nextLt;
 			continue;
 		}
+		// F-10: unterminated inert region proves no spawn; stop scanning
+		// (grammar parse will report malformed) instead of misclassifying.
 		if (inner.startsWith("<!--", i)) {
 			const e = inner.indexOf("-->", i + 4);
-			if (e === -1) return true;
+			if (e === -1) break;
 			i = e + 3;
 			continue;
 		}
 		if (inner.startsWith("<![CDATA[", i)) {
 			const e = inner.indexOf("]]>", i + 9);
-			if (e === -1) return true;
+			if (e === -1) break;
 			i = e + 3;
 			continue;
 		}
 		if (inner.startsWith("<?", i)) {
 			const e = inner.indexOf("?>", i + 2);
-			if (e === -1) return true;
+			if (e === -1) break;
 			i = e + 2;
 			continue;
 		}
 		if (inner.startsWith("<!", i)) {
 			const e = declarationEndAt(inner, i);
-			if (e === -1) return true;
+			if (e === -1) break;
 			i = e + 1;
 			continue;
 		}
@@ -441,7 +443,7 @@ function hasRootSpawnChild(inner: string): boolean {
 					break;
 				} else if (ch === ">") break;
 			}
-			if (nested === -1) return true;
+			if (nested === -1) break;
 			i = nested;
 			continue;
 		}
@@ -477,13 +479,61 @@ function hasRootSpawnChild(inner: string): boolean {
 	return false;
 }
 
-/** Legacy presence scan (F-7 compat): lowercased whole-tag search, any depth/namespace. */
+/**
+ * Legacy presence (F-7/F-9 migration shim for direct checkUpliftXml callers
+ * only; runUplift never uses it): case-insensitive whole-qname local match,
+ * any depth/namespace, but tag-aware — inert regions and quoted attribute
+ * values are skipped whole, so comment/PI/CDATA/attribute text never credits.
+ */
 function legacyHasElement(inner: string, wantedNames: ReadonlySet<string>): Set<string> {
 	const found = new Set<string>();
-	const lower = inner.toLowerCase();
-	for (const name of wantedNames) {
-		const re = new RegExp(`<(?:[a-z_][\\w.-]*:)?${name.toLowerCase()}(?=[\\s>/])`);
-		if (re.test(lower)) found.add(name);
+	const wantedLower = new Set([...wantedNames].map((n) => n.toLowerCase()));
+	for (let i = 0; i < inner.length; ) {
+		if (inner[i] !== "<") {
+			const n = inner.indexOf("<", i);
+			i = n === -1 ? inner.length : n;
+			continue;
+		}
+		if (inner.startsWith("<!--", i)) {
+			const e = inner.indexOf("-->", i + 4);
+			i = e === -1 ? inner.length : e + 3;
+			continue;
+		}
+		if (inner.startsWith("<![CDATA[", i)) {
+			const e = inner.indexOf("]]>", i + 9);
+			i = e === -1 ? inner.length : e + 3;
+			continue;
+		}
+		if (inner.startsWith("<?", i)) {
+			const e = inner.indexOf("?>", i + 2);
+			i = e === -1 ? inner.length : e + 2;
+			continue;
+		}
+		if (inner.startsWith("<!", i)) {
+			const e = declarationEndAt(inner, i);
+			i = e === -1 ? inner.length : e + 1;
+			continue;
+		}
+		const isClose = inner[i + 1] === "/" && /[A-Za-z_]/.test(inner[i + 2] ?? "");
+		const isOpen = !isClose && /[A-Za-z_]/.test(inner[i + 1] ?? "");
+		if (!isClose && !isOpen) {
+			i++;
+			continue;
+		}
+		const e = tagEndAt(inner, i);
+		if (e === -1) {
+			const le = tagEndAtLenient(inner, i);
+			i = le === -1 ? inner.length : le + 1;
+			continue;
+		}
+		const ns = i + 1 + (isClose ? 1 : 0);
+		let ne = ns;
+		while (ne < inner.length && QNAME_CHAR_RE.test(inner[ne]!)) ne++;
+		const local = inner.slice(ns, ne).split(":").pop()!.toLowerCase();
+		if (!isClose && wantedLower.has(local)) {
+			for (const w of wantedNames) if (w.toLowerCase() === local) found.add(w);
+		}
+		i = e + 1;
 	}
 	return found;
 }
@@ -771,37 +821,51 @@ function declarationEndAt(xml: string, start: number): number {
 	return -1;
 }
 
-/** Whether `inner` (a root open tag's attribute text) carries a genuine unprefixed
- * `corr` attribute; `corr=` inside a quoted value is text, not an attribute. */
-function hasCorrAttribute(inner: string): boolean {
+/**
+ * Remove every genuine unprefixed `corr` attribute from a root open tag's
+ * attribute text, quote-aware: `corr=` inside a quoted value is text and is
+ * preserved verbatim. Code-owned stamp: model `corr` is never adopted, with
+ * or without a caller id (F-5); minting, when valid, happens separately.
+ */
+function stripCorrAttributes(inner: string): string {
 	const skipWs = (at: number): number => {
 		while (at < inner.length && /[ \t\r\n]/.test(inner[at]!)) at++;
 		return at;
 	};
+	let out = "";
 	let i = 0;
 	while (i < inner.length) {
+		const wsStart = i;
 		i = skipWs(i);
-		if (i >= inner.length) break;
+		const ws = inner.slice(wsStart, i);
+		if (i >= inner.length) {
+			out += ws;
+			break;
+		}
 		const m = /^[A-Za-z_][\w:.-]*/.exec(inner.slice(i));
 		if (!m) {
+			out += ws + inner[i];
 			i++;
 			continue;
 		}
 		const name = m[0];
-		i = skipWs(i + name.length);
-		if (inner[i] === "=") {
-			i = skipWs(i + 1);
-			const q = inner[i];
+		let end = i + name.length;
+		const afterName = skipWs(end);
+		if (inner[afterName] === "=") {
+			let j = skipWs(afterName + 1);
+			const q = inner[j];
 			if (q === '"' || q === "'") {
-				const e = inner.indexOf(q, i + 1);
-				i = e === -1 ? inner.length : e + 1;
+				const e = inner.indexOf(q, j + 1);
+				end = e === -1 ? inner.length : e + 1;
 			} else {
-				while (i < inner.length && !/[ \t\r\n]/.test(inner[i]!)) i++;
+				while (j < inner.length && !/[ \t\r\n]/.test(inner[j]!)) j++;
+				end = j;
 			}
 		}
-		if (name === "corr") return true;
+		if (name !== "corr") out += ws + inner.slice(i, end);
+		i = end;
 	}
-	return false;
+	return out;
 }
 
 /**
@@ -963,12 +1027,11 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 	// wins over any model-supplied root `corr` (mint-once must not adopt an
 	// unvalidated model value verbatim). Strip existing corr attributes from
 	// the root open tag before minting; with no valid caller id, stamp nothing.
-	const strippedInner = (inner: string): string =>
-		isCorrelationId(correlationId)
-			? inner.replace(/[ \t\r\n]+corr[ \t\r\n]*=[ \t\r\n]*("[^"<]*"|'[^'<]*')/g, "")
-			: inner;
-	const mintCorr = (inner: string): string =>
-		isCorrelationId(correlationId) && !hasCorrAttribute(inner) ? ` corr="${correlationId}"` : "";
+	// F-5: model corr is always stripped (quote-aware); only a valid caller
+	// id is minted. With no/invalid caller id nothing is stamped.
+	const strippedInner = (inner: string): string => stripCorrAttributes(inner);
+	const mintCorr = (): string =>
+		isCorrelationId(correlationId) ? ` corr="${correlationId}"` : "";
 	// Strict root open tag (F-4/F-5): quoted attribute values (no `<` inside)
 	// and a separately captured self-closing slash, so a self-closing root or
 	// an attribute value ending in `/` can never be minted into `<TAG/ corr=..>`.
@@ -981,8 +1044,8 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 		const [, tag, rawInner = "", selfClose = ""] = strictOpen;
 		const inner = strippedInner(rawInner);
 		const rest = trimmed.slice(strictOpen[0].length);
-		if (selfClose === "/") return `<${tag}${inner}${mintCorr(inner)}>${originalEl}</${tag}>${rest}`;
-		return `<${tag}${inner}${mintCorr(inner)}>\n${originalEl}\n${rest}`;
+		if (selfClose === "/") return `<${tag}${inner}${mintCorr()}>${originalEl}</${tag}>${rest}`;
+		return `<${tag}${inner}${mintCorr()}>\n${originalEl}\n${rest}`;
 	}
 	// Legacy fallback for a non-strict (bare/unquoted-attribute or `<`-bearing)
 	// root open tag: quote-aware (lenient only on a nested `<`) placement.
@@ -992,8 +1055,8 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 	if (openEnd === -1) openEnd = tagEndAtLenient(trimmed, 0);
 	if (openEnd === -1) return trimmed;
 	const tag = openMatch[1]!;
-	const inner = trimmed.slice(1 + tag.length, openEnd);
-	const corrAttr = mintCorr(inner);
+	const inner = stripCorrAttributes(trimmed.slice(1 + tag.length, openEnd));
+	const corrAttr = mintCorr();
 	const rest = trimmed.slice(openEnd + 1);
 	const slashAt = selfClosingSlashAt(trimmed, 0, openEnd);
 	if (slashAt !== -1) {

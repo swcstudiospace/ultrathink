@@ -61,13 +61,22 @@ describe("runUplift", () => {
 		});
 		expect(byDefault.source).toBe("fallback");
 		expect(byDefault.fallbackReason).toBe("grammar_invalid:fsm_dangling_transition");
-		// Explicit advisory opt-in only: the same reply stays llm.
+		// F-6: advisory narrowed to enforce — dangling FSM falls back too.
 		const advisory = await runUplift({
 			original,
 			grammarGate: "advisory",
 			complete: async () => `<BUILD_PROMPT>${legacyOnly}</BUILD_PROMPT>`,
 		});
-		expect(advisory.source).toBe("llm");
+		expect(advisory.source).toBe("fallback");
+		expect(advisory.fallbackReason).toBe("grammar_invalid:fsm_dangling_transition");
+		// F-7: foreign-namespace SCOPE must not satisfy advisory either.
+		const foreign = await runUplift({
+			original,
+			grammarGate: "advisory",
+			complete: async () =>
+				`<BUILD_PROMPT>${children.replace("<SCOPE>list</SCOPE>", '<ns:SCOPE xmlns:ns="urn:other">list</ns:SCOPE>')}</BUILD_PROMPT>`,
+		});
+		expect(foreign.source).toBe("fallback");
 		expect(UPLIFT_SYSTEM_PROMPT).not.toContain("Root-level only for spec-wide decisions");
 		expect(UPLIFT_SYSTEM_PROMPT).toContain("NOT live-required");
 	});

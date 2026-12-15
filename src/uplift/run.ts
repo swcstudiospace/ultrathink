@@ -45,10 +45,11 @@ export async function runUplift(input: {
 	/** The completer's report for its most recent call; absent when the route reports nothing. */
 	report?: () => CompletionReport | undefined;
 	/**
-	 * Grammar gate (F-6): "enforce" (default) is live: any non-staged grammar
-	 * failure falls back and a strict missing_child does not retry legacy
-	 * presence. "advisory" is an explicit opt-in only: grammar findings do
-	 * not fall back, and a strict missing_child retries under legacy presence.
+	 * Grammar gate (F-6/F-7, narrowed): accepted for call-site compat.
+	 * "enforce" (default) and "advisory" both block on every grammar failure
+	 * except the staged trio's missing_child — advisory no longer tolerates
+	 * parse/dangling-FSM/depth/duplicate/orphan/structural/root_spawn
+	 * findings, and never retries strict missing_child under legacy presence.
 	 */
 	grammarGate?: "advisory" | "enforce";
 }): Promise<UpliftResult> {
@@ -92,14 +93,11 @@ export async function runUplift(input: {
 		// seam rejects them in every mode; advisory tolerates only grammar
 		// findings below, never a root MERGE_GATE/SECRETS/SECURITY_REVIEW.
 		const seamOpts = { allowRootSpawn: false };
-		let checked = checkUpliftXml(reply, original, undefined, seamOpts);
-		// F-7/F-10: only the explicit advisory opt-in retries a strict
-		// missing_child under the legacy presence contract.
-		if (!checked.ok && checked.reason === "missing_child" && input.grammarGate === "advisory")
-			checked = checkUpliftXml(reply, original, undefined, {
-				presence: "legacy",
-				...seamOpts,
-			});
+		// F-7: no legacy-presence retry in any mode — wrapper/inert/foreign-
+		// namespace children must not satisfy the live gate. Direct callers
+		// migrating off the old contract may pass presence:"legacy" to
+		// checkUpliftXml themselves (F-9 shim).
+		const checked = checkUpliftXml(reply, original, undefined, seamOpts);
 		if (!checked.ok) {
 			// A root opened and never closed is a cut-off reply; a closed root short of
 			// direct children (tightened gate, F-7/F-8) surfaces its missing names
@@ -112,7 +110,11 @@ export async function runUplift(input: {
 					? "truncated_reply"
 					: checked.reason === "root_spawn"
 						? "grammar_invalid:root_spawn"
-						: "unparseable_reply";
+						: checked.reason === "second_root"
+							? "grammar_invalid:second_root"
+							: checked.reason === "oversize"
+								? "oversize_reply"
+								: "unparseable_reply";
 			return fallbackWith(original, reason, reply.length, attempts);
 		}
 		const xml = checked.xml;
@@ -131,11 +133,11 @@ export async function runUplift(input: {
 		const blocking = grammar.failures.filter(
 			(f) => !(f.check === "skeleton" && f.code === "missing_child" && staged.has(f.tag)),
 		);
-		// F-10: advisory tolerates grammar findings except root_spawn, which
-		// always falls back (the seam above already rejects it; this guards
-		// any spawn the seam's scan misses).
-		const advisoryBlocking = blocking.filter((f) => f.code === "root_spawn");
-		if (blocking.length > 0 && (input.grammarGate !== "advisory" || advisoryBlocking.length > 0)) {
+		// F-6: advisory is narrowed to enforce — every blocking failure
+		// (parse, skeleton non-staged, nesting, duplicate, root_spawn)
+		// falls back in both modes; only staged-trio missing_child above
+		// is tolerated.
+		if (blocking.length > 0) {
 			// Prefer a parse failure for the reason: the retained list is capped
 			// and critical entries replace later slots, so blocking[0] need not
 			// be the earliest failure in document order.

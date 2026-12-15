@@ -55,6 +55,13 @@ comment/CDATA/PI/quoted-attribute occurrence no longer satisfies the gate), and 
 self-closing direct child now counts as present. Callers relying on the old lowercased
 substring presence contract (e.g. wrapper-nested required children) will now receive
 `missing_child`; the grammar validator remains the stricter gate for canonical records.
+Migration (F-9): direct `checkUpliftXml`/`sanitizeUpliftXml` callers relying on the old
+contract may pass `presence: "legacy"` explicitly (now inert-aware: comments/CDATA/PIs/
+quoted attributes never credit, but any depth/namespace/case still does); `runUplift`
+never uses legacy. Advisory grammar gate is narrowed to enforce (F-6/F-7): parse,
+dangling-FSM, depth, duplicate, orphan, structural and root_spawn failures fall back
+in both modes; only the staged trio's `missing_child` is tolerated. Model `corr` is
+always stripped quote-aware and only a valid caller id is minted (F-5).
 The live path is also size-capped (`MAX_UPLIFT_INPUT_LENGTH`, at parity with grammar.ts's
 `MAX_PARSE_INPUT_LENGTH`) before any scan/`removeOriginal` pass.
 
