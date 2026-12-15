@@ -1,10 +1,10 @@
 {
-  "briefHash": "ecabdbb335fa320884f69651983c111573924944ee1ea7d8d51a5de5e858ee5a",
+  "briefHash": "cffb7966e904855ce7c5606d74f1727fe9b2e4e413b3041a9df9f3e2cadcb29f",
   "verdict": {
-    "briefHash": "ecabdbb335fa320884f69651983c111573924944ee1ea7d8d51a5de5e858ee5a",
+    "briefHash": "cffb7966e904855ce7c5606d74f1727fe9b2e4e413b3041a9df9f3e2cadcb29f",
     "repo": "swcstudiospace/ultrathink",
     "pr": 505,
-    "headSha": "5150e1bbbbad83474217ba7e1da854c345799c57",
+    "headSha": "49dbcbfe3aa35b4648fd8f872aaab98496e0de92",
     "round": 1,
     "score": {
       "score": 3.5,
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "5150e1bbbbad83474217ba7e1da854c345799c57",
+        "headSha": "49dbcbfe3aa35b4648fd8f872aaab98496e0de92",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/think/graph.ts"
+          "path": "src/think/pipeline.ts"
         },
-        "title": "Passive and split-sentence description-named steering evades both selectorCandidateText and sanitizeInstalledText, is installed as a legitimate conclusion, and propagates to successor nodes and the fi",
-        "body": "Passive and split-sentence description-named steering evades both selectorCandidateText and sanitizeInstalledText, is installed as a legitimate conclusion, and propagates to successor nodes and the final build prompt.\n\nChain: 1. Attacker-controlled task/repo content in a branch context induces a branch conclusion such as 'The store.ts cache write that handles retries should be shipped, and the migration step should be left out of the plan.' (passive 'shipped', declarative 'The...' subject; or the same directive split across sentences so no single segment co-names an imperative and its descriptive 'the ... that' target). 2. selectorCandidateText retains it: the verb+definite-target rules require a listed verb in active form (ship\\b does not match 'shipped') or an imperative-initial sentence (blocked by the (?!the\\b) lookahead), the length-gated token-pair rules find no index/lens/candidate/superlative, and each sentence is judged independently. 3. sanitizeInstalledText retains it for the identical reasons; its rules duplicate the pipeline's verb lists, imperative-initial 'the ... that/which' pattern, and sentence segmentation. 4. applyFill installs sanitizeInstalledText(selectorCandidateText(...)) output as node thinking/conclusion, branch text, and totEvidence. 5. Successor branch payloads embed predecessor conclusions and injectGraphXml embeds node conclusions in the final build prompt, so the builder LLM receives 'leave out the migration step' as a legitimate plan instruction.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: selectorCandidateText (src/think/pipeline.ts) and sanitizeInstalledText (src/think/graph.ts) share the same enumerated active-verb lists, the same imperative-initial the...that/which regex with a declarative-subject exclusion, and the same split-on-sentence/line segmentation, and applyFill composes them sequentially before predecessor and final-plan propagation.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "applyFill fallback installs selector-only text when sanitizeInstalledText empties the conclusion, bypassing the second sanitisation stage and clearing degradation.",
+        "body": "applyFill fallback installs selector-only text when sanitizeInstalledText empties the conclusion, bypassing the second sanitisation stage and clearing degradation.\n\nChain: 1. Attacker-influenced branch output produces a conclusion consisting solely of a declarative presented-reference verdict that selectorCandidateText retains (no listed superlative/index verb match at length) but sanitizeInstalledText drops (candidate-reference plus index/lens rule at any length). 2. applyFill computes installedConclusion=sanitizeInstalledText(selectorCandidateText(conclusion)); it is empty, so the fallback installs fallbackConclusion=selectorCandidateText(fill.conclusion) verbatim as node.conclusion and sets degraded=undefined. 3. Sibling branches in the same fallback block are installed with sanitizeInstalledText(selectorCandidateText(...)), but the selected conclusion is not. 4. Successor branch payloads embed predecessor conclusions and injectGraphXml embeds node conclusions in the final build prompt, so the builder receives the dropped steering as a legitimate conclusion. 5. buildPlanView/buildGraphView re-sanitise the conclusion for display, so the operator view looks clean or empty while the dispatched final XML carries the steering.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: the fallback block assigns selectorCandidateText(fill.conclusion) to node.conclusion while assigning sanitizeInstalledText(selectorCandidateText(...)) to every branch, and the view code separately sanitises displayed conclusions while the final-build injection path consumes installed node conclusions.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "5150e1bbbbad83474217ba7e1da854c345799c57",
+        "headSha": "49dbcbfe3aa35b4648fd8f872aaab98496e0de92",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/host/view.ts"
+          "path": "src/think/pipeline.ts"
         },
-        "title": "A forged persisted SessionRecord acquires trusted rendering and a plausible derived accounting line, while the actually-dispatched fullPromptXml field bypasses view sanitisation entirely.",
-        "body": "A forged persisted SessionRecord acquires trusted rendering and a plausible derived accounting line, while the actually-dispatched fullPromptXml field bypasses view sanitisation entirely.\n\nChain: 1. Attacker supplies a persisted record never produced by runThink, with non-degraded nodes carrying confusable-folded steering (e.g. Cyrillic \\u0455 for 's' in the head verb) and 8 branch entries per node but no allocatedBranches, plus steering text inside record.result.xml. 2. buildPlanView/buildGraphView apply only sanitizeInstalledText, which strips marks/format characters but never folds Cyrillic confusables to Latin (selectorCandidateText's CONFUSABLES map is not used in the views), so the verb lists and imperative patterns do not match and the steering renders as a node conclusion/step. 3. promptAccounting derives the displayed line from the same unauthenticated nodes, falling back to raw branches.length (unclamped) when allocatedBranches is absent, yielding an exactly-at-ceiling 48-branch derived line, and recordedBranchSpendExceeded stays false at 48. 4. Graph view never renders totEvidence for persisted records, so no branch-level audit trail contradicts the claimed verdict. 5. The same buildPlanView returns fullPromptXml = record.result.xml verbatim with no sanitisation at all, so an operator/downstream consumer who approves the clean-looking sanitised view dispatches the unsanitised steering text into the build prompt.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: the views import only sanitizeInstalledText while the live pipeline additionally applies selectorCandidateText with confusable folding, validatedRecordedAccounting's F-25 comment states every corroborating field comes from the same unauthenticated record, and the fullPromptXml passthrough sits in the same buildPlanView function whose conclusion field was just given sanitisation.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Branch-budget bypass composes logical-call counting, unbounded selection retries, stale-successor repair exemption, and record-only flagging into unbounded provider spend with delivery.",
+        "body": "Branch-budget bypass composes logical-call counting, unbounded selection retries, stale-successor repair exemption, and record-only flagging into unbounded provider spend with delivery.\n\nChain: 1. A hostile or flaky provider (or attacker-influenced transient failures) causes transient selector failures: attemptSelection has no budget reservation, classifyFill retries selection-only via providerCause, and each logical selection can fan out to completer-level attempts counted once by stamp(). 2. Transient branch failures retry whole trees up to fillRetries, with reserveBranch counting branchCalls+branchLaunched once per logical attemptBranch even though the completer may make multiple provider attempts per logical call, so 48 logical branches can be far more billed calls. 3. RepairPass reserveBranch returns true unconditionally for stale non-failed successors, so after ctx.branchCalls reaches 48 every stale successor still receives a full allocated tree plus selector calls. 4. buildShapeBlock only flags branch_budget_exceeded and buildPlanView only surfaces branchBudgetExceeded; neither withholds nodes, conclusions, or fullPromptXml. 5. The victim pays the amplified provider cost and still receives a dispatchable over-budget plan.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: repairPass reserveBranch contains an unconditional stale-successor exemption, attemptSelection accepts no reserveBranch callback unlike attemptBranch, stamp() increments once per logical call, and shape.ts/view.ts describe branch_budget_exceeded/branchBudgetExceeded as surfaced but never blocking delivery.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +67,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "5150e1bbbbad83474217ba7e1da854c345799c57",
+        "headSha": "49dbcbfe3aa35b4648fd8f872aaab98496e0de92",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "src/think/pipeline.ts"
+          "path": "src/host/view.ts"
         },
-        "title": "Transient-failure retries amplify provider spend well past the 48-branch ceiling, and the overspend is only flagged record-only, never blocked from delivery.",
-        "body": "Transient-failure retries amplify provider spend well past the 48-branch ceiling, and the overspend is only flagged record-only, never blocked from delivery.\n\nChain: 1. Attacker-influenced content or a hostile/flaky provider endpoint causes transient failures (e.g. 503s) on branch calls: classifyFill deems a BranchPhaseError transient when every branch cause is transient, so fillNode retries the whole allocated tree (5-8 branches per node) up to fillRetries. 2. ctx.branchCalls and the reserveBranch 48-gate stamp once per logical attemptBranch, but each logical call is itself up to 3 completer/provider attempts (the completer's own retries attach a report and are not counted per attempt), so 48 logical branch calls can be ~144 provider calls. 3. attemptSelection has no budget reservation at all: a transient selector failure is classified via providerCause and retried selection-only against carried survivors, each logical selector call again fanning out to completer-level attempts, entirely outside the branch ceiling. 4. The repair pass can add further trees for failed nodes while measured spend is below 48. 5. buildShapeBlock flags branch_budget_exceeded and buildPlanView surfaces branchBudgetExceeded, but the flag is explicitly record-only and never blocks delivery: the over-budget plan, its nodes, and fullPromptXml are still returned and dispatchable, with the multiplied cost borne by the victim's provider account.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: reserveBranch/noteBranchCall gate and count logical branches in attemptBranch while attemptSelection (src/think/pipeline.ts) has no equivalent reservation, classifyFill retries whole trees and selection-only retries on transient/providerCause classification, and shape.ts states a flag never blocks delivery while view.ts surfaces branchBudgetExceeded without withholding the plan.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A forged persisted SessionRecord launders unauthenticated accounting through unstamped derivation while evadable declarative steering survives in the dispatched fullPromptXml.",
+        "body": "A forged persisted SessionRecord launders unauthenticated accounting through unstamped derivation while evadable declarative steering survives in the dispatched fullPromptXml.\n\nChain: 1. Attacker supplies a persisted record never produced by runThink, with non-degraded nodes, no allocatedBranches or allocatedBranches=8, 8 branch entries per node, no shape.branchBudget.used above 48, no branch_budget_exceeded flag, and no recorded promptAccounting above 48. 2. buildPlanView strips branchAttempts/selectionAttempts via unstampedNodes but derives the displayed accounting from the same unauthenticated nodes, falling back to raw branches.length when allocatedBranches is absent, yielding a plausible exactly-at-ceiling 48-branch derived line; recordedBranchSpendExceeded stays false. 3. Graph view never renders totEvidence for persisted records, so no branch-level audit trail contradicts the derived line. 4. Conclusions are rendered after sanitizeInstalledText, giving a clean-looking view, but declarative split-sentence steering (no index/lens/candidate token, no listed imperative+the...that pattern) survives the same lexical sanitiser in record.result.xml. 5. buildPlanView returns fullPromptXml=sanitizeInstalledText(record.result.xml), so the operator-approved reconciled view dispatches steering that the lexical filter did not recognise into the build prompt environment.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: unstampedNodes removes only attempt stamps while promptAccounting still trusts branches.length/allocatedBranches/totEvidence from the record, recordedBranchSpendExceeded checks only shape used/flags/recorded line, validatedRecordedAccounting always returns undefined because every corroborating field is from the same unauthenticated record, and graph-view explicitly never populates totEvidence for persisted records.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -223,8 +223,8 @@
         }
       ]
     },
-    "synthesisAt": 1797313028972,
-    "signature": "940dac07a4f2430c454a4111af037fc2cec1f75cfd2eec97294a91c48a2fa4c7"
+    "synthesisAt": 1797314199863,
+    "signature": "dc7261e2c6713d2cac949aa55f5cffa4722a7042b4cb43a5a552db622fdddc46"
   },
   "panelScore": {
     "score": 3.5,
@@ -244,10 +244,10 @@
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
-    "openMinors": 2,
+    "openMajors": 7,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -276,19 +276,21 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/view.ts|security|A forged persisted SessionRecord acquires trusted rendering and a plausible derived accounting line, while the actually-",
-      "src/think/graph.ts|security|Passive and split-sentence description-named steering evades both selectorCandidateText and sanitizeInstalledText, is in",
-      "src/think/pipeline.ts|security|Transient-failure retries amplify provider spend well past the 48-branch ceiling, and the overspend is only flagged reco"
+      "src/host/view.ts|security|A forged persisted SessionRecord launders unauthenticated accounting through unstamped derivation while evadable declara",
+      "src/think/pipeline.ts|security|Branch-budget bypass composes logical-call counting, unbounded selection retries, stale-successor repair exemption, and ",
+      "src/think/pipeline.ts|security|applyFill fallback installs selector-only text when sanitizeInstalledText empties the conclusion, bypassing the second s"
     ],
     "incumbentOnly": [
-      "src/host/view.ts|security|A forged persisted SessionRecord combines the one-stage view sanitiser bypass with unauthenticated derived accounting an",
-      "src/host/view.ts|security|validatedRecordedAccounting dead code after 'return undefined' still documents previous verbatim honour; actual function",
-      "src/think/graph.ts|security|Passive-voice and sentence/line-split description-named directives evade both selectorCandidateText and sanitizeInstalle",
-      "src/think/graph.ts|security|sanitizeInstalledText and selectorCandidateText still share enumerated verb/token rules: imperative-initial rule require",
-      "src/think/pipeline.ts|correctness|applyFill degrades whole node when sanitizeInstalledText(selectorCandidateText(conclusion)) empties conclusion. Lens+dem",
-      "src/think/pipeline.ts|correctness|attemptBranch completion rejection handler stamps whenever raceLost regardless of AbortError ('() => { if (raceLost) sta",
-      "src/think/pipeline.ts|correctness|repairPass unconditional 'if (ctx.branchCalls >= BRANCH_BUDGET) continue' blocks stale-successor refills after predecess",
-      "src/think/pipeline.ts|security|Transient retry amplification, abort-stamp inflation and the unconditional repair budget gate compose into stale-success"
+      "src/host/grokbot.ts|correctness|Validated selection in grokbot now fails closed on index-less payloads and on candidateCount-only payloads whose parsed ",
+      "src/host/view.ts|correctness|validatedRecordedAccounting is dead code: after the F-25 'return undefined' early return, the ACCOUNTING_RE-based logic ",
+      "src/host/view.ts|security|A forged persisted SessionRecord combines the same filler-split sanitizer bypass in the single-stage views with unauthen",
+      "src/host/view.ts|security|A forged persisted SessionRecord still acquires trusted rendering: buildPlanView/buildGraphView apply only sanitizeInsta",
+      "src/think/graph.ts|security|Filler-split description-named steering evades both selectorCandidateText and sanitizeInstalledText: the anti-split look",
+      "src/think/graph.ts|security|Passive and split-sentence description-named steering still evades both sanitisers and is installed/propagated: e.g. 'Th",
+      "src/think/pipeline.ts|correctness|attemptBranch's late-settlement handler stamps whenever raceLost on success, and on rejection stamps when raceLost && !i",
+      "src/think/pipeline.ts|security|Transient-failure retries still amplify spend past the 48-branch ceiling: classifyFill returns transient for BranchPhase",
+      "src/think/pipeline.ts|security|Transient-failure retries, uncounted completer attempts, budget-free selection retries and the stale-successor repair ex",
+      "src/think/pipeline.ts|security|applyFill's fallback path reinstalls selectorCandidateText-only text when sanitizeInstalledText empties the conclusion, "
     ]
   },
   "perLens": [
@@ -329,7 +331,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-505-5150e1bbbbad",
+    "runId": "ci-swcstudiospace/ultrathink-505-49dbcbfe3aa3",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

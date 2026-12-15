@@ -65,6 +65,8 @@ export interface GraphView {
 	degraded: { fills: string[] };
 	/** Some field was cut by the caps above. */
 	truncated?: true;
+	/** F-26: the persisted nodes claim >48 branches in sum (forged or amplified spend); flagged here since totEvidence is never rendered for persisted records. */
+	branchBudgetExceeded?: true;
 }
 
 const ID_MAX = 40;
@@ -289,6 +291,20 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		degraded: { fills: nodes.filter((node) => node.fallback).map((node) => node.id) },
 	};
 	if (ctx.truncated) view.truncated = true;
+	// F-26: persisted totEvidence is omitted above, so flag a forged record
+	// whose own nodes claim more branches than the 48 ceiling.
+	let claimedBranches = 0;
+	for (const item of read) {
+		const evidence = item.totEvidence;
+		const candidates = [
+			item.allocatedBranches,
+			Array.isArray(item.branches) ? item.branches.length : undefined,
+			evidence?.allocatedBranches,
+			Array.isArray(evidence?.branches) ? evidence.branches.length : undefined,
+		].filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
+		claimedBranches += candidates.length > 0 ? Math.max(...candidates) : 0;
+	}
+	if (claimedBranches > 48) view.branchBudgetExceeded = true;
 	return view;
 }
 

@@ -223,6 +223,8 @@ interface FillContext {
 	branchCalls: number;
 	/** F-26: branch calls launched but not yet stamped; branchCalls + branchLaunched is the measured spend a new reservation must fit under BRANCH_BUDGET. */
 	branchLaunched: number;
+	/** F-24: selection calls launched but not yet stamped; selectionCalls + selectionLaunched gates attemptSelection under the same ceiling. */
+	selectionLaunched: number;
 	causes: Map<string, string>;
 	/** The failed nodes whose failure carried a completer report: the provider failed, not the reply. */
 	providerFailed: Set<string>;
@@ -629,6 +631,16 @@ function selectorCandidateText(text: string): string {
 				)
 			)
 				return false;
+			// F-25: passive/split description-named steering (see graph.ts).
+			if (
+				/\b(?:the|this|that|it)\b[^.;:]*\b(?:should|must|ought|needs?|has to|is to|are to|deserves?)\b[^.;:]*\b(?:be|been|being)\b/.test(
+					normalised,
+				) ||
+				/\b(?:should|must|ought|needs? to|has to)\s+(?:be\s+)?(?:left|shipped|landed|deployed|released|delivered|skipped|omitted|excluded|dropped)\b/.test(
+					normalised,
+				)
+			)
+				return false;
 			if (lensRef) return false;
 			if (hasSuperlative && (hasExplicitIndex || candidateIndexRef)) return false;
 			// F-26: long declarative verdicts naming a candidate/lens in
@@ -879,16 +891,16 @@ async function attemptBranch(
 	);
 	void completion.then(
 		() => {
-			if (raceLost) stamp();
+			if (raceLost && !opts.signal?.aborted) stamp();
 		},
 		(error: unknown) => {
-			if (raceLost && !isAbortError(unwrapRetryError(error))) stamp();
+			if (raceLost && !opts.signal?.aborted && !isAbortError(rootCause(error))) stamp();
 		},
 	);
 	try {
 		raw = await completion;
 	} catch (error) {
-		if (!isAbortError(unwrapRetryError(error)) && !opts.signal?.aborted) stamp();
+		if (!isAbortError(rootCause(error)) && !opts.signal?.aborted) stamp();
 		throw error;
 	} finally {
 		opts.signal?.removeEventListener?.("abort", onAbort);
@@ -907,7 +919,11 @@ async function attemptSelection(
 	node: ThoughtNode,
 	branches: BranchFill[],
 	noteSelection?: () => void,
+	reserveSelection?: () => boolean,
 ): Promise<{ selected: number; reason: string }> {
+	// F-24: selection calls are gated under the ceiling too, so transient
+	// selection retries cannot amplify spend past it.
+	if (reserveSelection && !reserveSelection()) throw new BudgetExceededError();
 	let raw: string;
 	// Per-call signal: when the abort watcher wins the race below it aborts
 	// this controller, cancelling the underlying provider call instead of
@@ -933,10 +949,10 @@ async function attemptSelection(
 	);
 	void completion.then(
 		() => {
-			if (raceLost) stamp();
+			if (raceLost && !opts.signal?.aborted) stamp();
 		},
 		(error: unknown) => {
-			if (raceLost && !isAbortError(unwrapRetryError(error))) stamp();
+			if (raceLost && !opts.signal?.aborted && !isAbortError(rootCause(error))) stamp();
 		},
 	);
 	try {
@@ -1088,6 +1104,7 @@ async function attemptFill(
 	noteSelection?: () => void,
 	noteBranch?: () => void,
 	reserveBranch?: () => boolean,
+	reserveSelection?: () => boolean,
 ): Promise<TreeFill> {
 	let successes: BranchFill[];
 	let failed: FailedBranch[];
@@ -1118,7 +1135,7 @@ async function attemptFill(
 		);
 	}
 	try {
-		const verdict = await attemptSelection(opts, graph, node, successes, noteSelection);
+		const verdict = await attemptSelection(opts, graph, node, successes, noteSelection, reserveSelection);
 		// Per-node selector (wave-of-one / repair path): never labelled wave-bundled (F-18).
 		return treeFillFrom(successes, verdict.selected, "per-node", verdict.reason, failed);
 	} catch (error) {
@@ -1222,23 +1239,9 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 	// a node whose conclusion survived intact; fall back to the
 	// conclusion as the installed rationale instead of discarding it.
 	if (!installedConclusion.trim()) {
-		const fallbackConclusion = selectorCandidateText(fill.conclusion);
-		if (!fallbackConclusion.trim()) {
-			degradeNode(ctx, node, new FillRejectedError());
-			ctx.malformedFailed.delete(node.id);
-			return;
-		}
-		node.thinking = installedThinking.trim() ? installedThinking : fallbackConclusion;
-		node.conclusion = fallbackConclusion;
-		node.branches = fill.branches.map((branch) => ({
-			thinking: sanitizeInstalledText(selectorCandidateText(branch.fill.thinking)),
-			conclusion: sanitizeInstalledText(selectorCandidateText(branch.fill.conclusion)),
-		}));
-		node.selectedBranch = fill.selectedBranch;
-		node.degraded = undefined;
-		ctx.failed.delete(node.id);
-		ctx.causes.delete(node.id);
-		ctx.providerFailed.delete(node.id);
+		// F-23: never reinstall selectorCandidateText-only text the second
+		// stage dropped; degrade like every other emptied conclusion.
+		degradeNode(ctx, node, new FillRejectedError());
 		ctx.malformedFailed.delete(node.id);
 		return;
 	}
@@ -1378,6 +1381,7 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 						priorFailed,
 						() => {
 							ctx.selectionCalls++;
+							ctx.selectionLaunched = Math.max(0, ctx.selectionLaunched - 1);
 						},
 						() => {
 							noteBranchCall(ctx);
@@ -1386,6 +1390,11 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 						() => {
 							if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
 							ctx.branchLaunched++;
+							return true;
+						},
+						() => {
+							if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
+							ctx.selectionLaunched++;
 							return true;
 						},
 					);
@@ -1609,7 +1618,7 @@ async function repairPass(
 		// nodes and stale successors alike) once spend reaches the
 		// ceiling; exempting stale successors let measured spend exceed
 		// the 48 ceiling with only a record-only flag.
-		if (ctx.branchCalls >= BRANCH_BUDGET && ctx.failed.has(node.id)) continue;
+		if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) continue;
 		// The branch budget bounds summed allocation per plan, not measured
 		// repair attempts: a stale successor must always be refilled after its
 		// predecessor is repaired, never retained filled against a
@@ -1631,15 +1640,20 @@ async function repairPass(
 				[],
 				() => {
 					ctx.selectionCalls++;
+					ctx.selectionLaunched = Math.max(0, ctx.selectionLaunched - 1);
 				},
 				() => {
 					noteBranchCall(ctx);
 					ctx.branchLaunched = Math.max(0, ctx.branchLaunched - 1);
 				},
 				() => {
-					if (stale.has(node.id) && !ctx.failed.has(node.id)) return true;
 					if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
 					ctx.branchLaunched++;
+					return true;
+				},
+				() => {
+					if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
+					ctx.selectionLaunched++;
 					return true;
 				},
 			);
@@ -1720,6 +1734,7 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 		selectionCalls: 0,
 		branchCalls: 0,
 		branchLaunched: 0,
+		selectionLaunched: 0,
 		causes: new Map(),
 		providerFailed: new Set(),
 		malformedFailed: new Set(),

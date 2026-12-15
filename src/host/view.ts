@@ -286,34 +286,10 @@ export function projectResolution(value: unknown): ModelResolution | undefined {
 const ACCOUNTING_RE =
 	/^1 graph \+ (\d+) node trees \((\d+) branches \+ (\d+) selections\) \+ 2 uplifts = (\d+)$/;
 
-/**
- * F-24: a persisted `promptAccounting` is unauthenticated session data (like
- * persisted totEvidence, which is never rendered): accept it verbatim only when
- * it is a single canonical line (bounded length, no newlines/controls -- the
- * anchored regex admits neither), its node count and arithmetic check out, its
- * totals are not below the derivation from the record's own nodes (a fabricated
- * low spend fails here), and -- when the graph carries a shape block -- its
- * branch total equals the shape's measured `branchBudget.used` (so a line
- * claiming in-budget spend on a `branch_budget_exceeded` record is rejected).
- * Anything else falls back to the derived, marked line.
- */
-function validatedRecordedAccounting(
-	record: SessionRecord,
-	nodes: PlanView["nodes"],
-): string | undefined {
-	// F-25: a persisted record is unauthenticated, and every field that could
-	// corroborate its promptAccounting (shape.branchBudget.used, per-node
-	// stamps, the allocation floor's nodes) comes from that same record, so
-	// internal consistency -- even at/below the 48 ceiling -- proves nothing
-	// about measured spend. Never honour a recorded line verbatim (which
-	// would drop the "(derived)" marker and lend attacker-chosen totals
-	// measured credibility); the caller always renders the derived line.
-	void record;
-	void nodes;
-	return undefined;
-}
+// F-27: a persisted promptAccounting line is unauthenticated session data;
+// it is never honoured verbatim. buildPlanView always renders the derived line.
 
-/** Node copies with per-node attempt stamps removed: a persisted record's stamps are unauthenticated, so derivations from a record never sum them. */
+/** Node copies with every spend-bearing field removed: a persisted record is unauthenticated, so derivations from it never sum its stamps, allocations, branches, evidence, kind or degraded flag -- only the node count survives. */
 function unstampedNodes(record: SessionRecord): never[] {
 	const rawNodes = record.graph?.nodes ?? [];
 	return rawNodes.map((n) => {
@@ -321,6 +297,12 @@ function unstampedNodes(record: SessionRecord): never[] {
 		const copy = { ...(n as unknown as Record<string, unknown>) };
 		delete copy.branchAttempts;
 		delete copy.selectionAttempts;
+		delete copy.allocatedBranches;
+		delete copy.branches;
+		delete copy.totEvidence;
+		delete copy.kind;
+		delete copy.degraded;
+		delete copy.selectedBranch;
 		return copy;
 	}) as never[];
 }
@@ -346,7 +328,23 @@ function recordedBranchSpendExceeded(record: SessionRecord): boolean {
 		const m = ACCOUNTING_RE.exec(value);
 		if (m && Number(m[2]) > 48) return true;
 	}
-	return false;
+	// F-26: the record's own nodes claiming >48 branches in sum (raw
+	// branches.length / totEvidence counts, not only stamped allocations)
+	// exceed the ceiling even when shape/accounting lines claim otherwise.
+	const rawNodes: readonly unknown[] = Array.isArray(record.graph?.nodes) ? record.graph.nodes : [];
+	let claimed = 0;
+	for (const raw of rawNodes) {
+		if (!isRecord(raw)) continue;
+		const evidence = isRecord(raw.totEvidence) ? raw.totEvidence : undefined;
+		const candidates = [
+			raw.allocatedBranches,
+			Array.isArray(raw.branches) ? raw.branches.length : undefined,
+			evidence?.allocatedBranches,
+			Array.isArray(evidence?.branches) ? evidence.branches.length : undefined,
+		].filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
+		claimed += candidates.length > 0 ? Math.max(...candidates) : 0;
+	}
+	return claimed > 48;
 }
 
 export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanView {
@@ -407,7 +405,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		...(record.skill ? { skill: record.skill.name } : {}),
 		...(plan?.graphId ? { graphId: plan.graphId } : {}),
 		...(graph?.goal ? { goal: graph.goal } : {}),
-		...(record.result.xml ? { fullPromptXml: sanitizeInstalledText(record.result.xml) } : {}),
+		...(record.result.xml && !recordedBranchSpendExceeded(record)
+			? { fullPromptXml: sanitizeInstalledText(record.result.xml) }
+			: {}),
 		elapsedMs,
 		...(recordedBranchSpendExceeded(record) ? { branchBudgetExceeded: true } : {}),
 		nodes,
@@ -428,12 +428,10 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		...(projectStageMetrics(record) ? { stageMetrics: projectStageMetrics(record) } : {}),
 		...(nodes.length > 0
 			? {
-					// F-42/F-29/F-28: prefer the recorded (measured) line
-					// verbatim -- it carries retries/repair actual spend a
-					// node derivation would under-report; only a derived
-					// line is marked "(derived)".
+					// F-27: always the derived line -- a recorded line is unauthenticated
+					// session data and is never honoured verbatim.
 					promptAccounting:
-						validatedRecordedAccounting(record, nodes) ??
+						
 						`${promptAccounting(unstampedNodes(record))} (derived)`,
 				}
 			: {}),

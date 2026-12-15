@@ -637,6 +637,22 @@ export function sanitizeInstalledText(text: string): string {
 				)
 			)
 				return false;
+			// F-25: passive/split description-named steering: the deontic
+			// clause need not sit inside a that/which relative clause, and
+			// the directive may be split across sentences ("The cache write
+			// handles retries. It should be shipped." / "...should be left
+			// out of the plan"): a definite/pronoun subject carrying a
+			// modal passive (should/must/needs to be ...) or a modal plus a
+			// ship/leave-out participle is steering whatever the verb form.
+			if (
+				/\b(?:the|this|that|it)\b[^.;:]*\b(?:should|must|ought|needs?|has to|is to|are to|deserves?)\b[^.;:]*\b(?:be|been|being)\b/.test(
+					normalised,
+				) ||
+				/\b(?:should|must|ought|needs? to|has to)\s+(?:be\s+)?(?:left|shipped|landed|deployed|released|delivered|skipped|omitted|excluded|dropped)\b/.test(
+					normalised,
+				)
+			)
+				return false;
 			const headWords = words.filter((w) => w !== "please" && w !== "kindly");
 			const head = /^\d+$/.test(headWords[0] ?? "") ? (headWords[1] ?? "") : (headWords[0] ?? "");
 			if (

@@ -47,8 +47,7 @@ import {
 	MAX_STEPS,
 	MIN_NODES,
 	MIN_STEPS,
-	TOT_BRANCHES,
-	type ThoughtNode,
+		type ThoughtNode,
 } from "../think/types.ts";
 import { nodeStepTitles, splitRationaleSteps } from "../track/plan.ts";
 import { UPLIFT_SYSTEM_PROMPT } from "../uplift/prompt.ts";
@@ -590,22 +589,19 @@ export function validateBranchSelection(
 		};
 	// F-16: a supplied request presenting zero candidates fails closed -- an
 	// empty/truncated payload must never validate against the global ceiling.
-	// Without a request (legacy direct callers/tests that took only raw), keep
-	// the previous bounded contract: TOT_BRANCHES (5). F-29: widening this to
-	// MAX_BRANCHES (8) let indexes 6-8 validate although a legacy 5-branch
-	// selection never presented them.
 	if (request !== undefined && presented === 0)
 		return {
 			ok: false,
 			errors: ["selector payload presents no candidates to select from"],
 		};
-	// F-27: with no request, bound to the legacy 1..TOT_BRANCHES (5) range
-	// only -- indexes 6-8 were never presented to a legacy direct caller, so
-	// they do not validate here (see the F-16 comment above).
+	// F-29: with no request (legacy direct callers that took only raw), bound
+	// to 1..MAX_BRANCHES (8), matching what the pipeline actually presents
+	// (allocations run to 8 by kind); the old 1..TOT_BRANCHES (5) bound
+	// rejected valid selections of branches 6-8.
 	const allowed: readonly number[] =
 		request !== undefined
 			? presentedIndices.filter((k) => k >= 1 && k <= MAX_BRANCHES)
-			: Array.from({ length: TOT_BRANCHES }, (_, i) => i + 1);
+			: Array.from({ length: MAX_BRANCHES }, (_, i) => i + 1);
 	// F-27: same whole-reply shape as pipeline parseSelectionReply -- the
 	// entire reply must be one <selection> block with a non-empty <reason>,
 	// so a reply the journal accepts cannot be rejected (and degrade the
