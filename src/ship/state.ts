@@ -151,6 +151,58 @@ export function sameHead(a: unknown, b: unknown): boolean {
 	return a.toLowerCase() === b.toLowerCase();
 }
 
+/** A head is 7-64 hex (an abbreviated legacy head is at least 7, never a branch name or free text). */
+export function isValidHead(value: unknown): boolean {
+	return typeof value === "string" && /^[0-9a-f]{7,64}$/i.test(value);
+}
+
+/**
+ * Legacy-migration compatibility, used only where GitHub re-verifies the head afterwards
+ * (mark-merged idempotence, CLI `headVerified`): exact equality, or the shorter head is an
+ * exact prefix of the longer. Review-state laundering paths keep using exact `sameHead`.
+ */
+export function headsCompatible(a: unknown, b: unknown): boolean {
+	if (!isValidHead(a) || !isValidHead(b)) return false;
+	const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+	return long.toLowerCase().startsWith(short.toLowerCase());
+}
+
+/** Strict `owner/repo`: the same segments the CLI accepts for `--repo` (no traversal, no credentials). */
+export function isValidRepo(value: unknown): boolean {
+	if (typeof value !== "string") return false;
+	const parts = value.split("/");
+	if (parts.length !== 2) return false;
+	const [owner, name] = parts;
+	if (owner === undefined || name === undefined) return false;
+	if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(owner) || owner.length > 39) return false;
+	if (!/^[A-Za-z0-9._-]+$/.test(name) || name === "." || name === ".." || name.includes(".."))
+		return false;
+	return true;
+}
+
+/**
+ * The one PrRef invariant set, enforced at the state layer exactly as the CLI enforces it for
+ * live calls: integer number > 0, hex head, non-empty base, and a canonical
+ * `https://github.com/<owner>/<repo>/pull/<number>` url naming that number (and the recorded
+ * repo, when present). Legacy branch-name heads and non-SHA test heads are not bindable.
+ */
+export function isValidPrRef(value: unknown): value is PrRef {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const pr = value as Record<string, unknown>;
+	if (typeof pr.number !== "number" || !Number.isInteger(pr.number) || pr.number <= 0) return false;
+	if (!isValidHead(pr.head)) return false;
+	if (typeof pr.base !== "string" || !pr.base) return false;
+	if (pr.author !== undefined && (typeof pr.author !== "string" || !pr.author)) return false;
+	if (typeof pr.url !== "string") return false;
+	const match = pr.url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)\/?$/);
+	if (!match) return false;
+	const [, owner, name, digits] = match;
+	if (Number(digits) !== pr.number || !isValidRepo(`${owner}/${name}`)) return false;
+	if (pr.repo !== undefined && (!isValidRepo(pr.repo) || pr.repo.toLowerCase() !== `${owner}/${name}`.toLowerCase()))
+		return false;
+	return true;
+}
+
 /**
  * owner/repo of a recorded PR (lowercased: GitHub names are case-insensitive), else parsed from its url.
  * Never throws on a type-corrupt stored/entry PR: a present-but-non-string `repo` yields undefined
@@ -210,8 +262,7 @@ export function bindShip(
 			// Same PR means same number in the same repo. The repo is recovered from the recorded url for
 			// legacy records that omit it; when neither side establishes a repo the identity is unproven,
 			// so the bind falls through to the refusal/replace path instead of silently rebinding.
-			if (!pr || typeof pr !== "object" || typeof pr.number !== "number" || typeof pr.head !== "string")
-				return { outcome: "unavailable" };
+			if (!isValidPrRef(pr)) return { outcome: "unavailable" };
 			const incomingRepo = prRepo(pr);
 			const priorRepo = priorPr ? prRepo(priorPr) : undefined;
 			// Locked re-verification of the caller's prior-PR snapshot on every path (same-PR,
@@ -261,13 +312,10 @@ export function bindShip(
 					pr,
 					...(Array.isArray(prior.attempts)
 						? {
-								attempts: prior.attempts.filter(
-									(a) =>
-										!(
-											(a?.outcome === "passed" || a?.outcome === "waived") &&
-											!sameHead(a?.headSha, pr.head)
-										),
-								),
+								// Only attempts for the new head survive a head change, whatever their
+								// outcome: a waiting/failed attempt for the old head must not read as
+								// an attempt for the unreviewed new one.
+								attempts: prior.attempts.filter((a) => sameHead(a?.headSha, pr.head)),
 							}
 						: {}),
 					...(Array.isArray(prior.history)
@@ -376,12 +424,7 @@ export function markShipMerged(
 			const prior = priorShip(record);
 			const pr = prior.pr;
 			if (!pr) return { outcome: "unbound" };
-			if (
-				typeof pr !== "object" ||
-				Array.isArray(pr) ||
-				typeof pr.number !== "number" ||
-				typeof pr.head !== "string"
-			)
+			if (!isValidPrRef(pr) || (opts.expectedPr !== undefined && !isValidPrRef(opts.expectedPr)))
 				return { outcome: opts.expectedPr ? "mismatch" : "unbound" };
 			// The caller verified a snapshot on GitHub before this locked write; only stamp the
 			// merge when the bound PR is still that verified one (same number/repo, same head).
@@ -402,7 +445,12 @@ export function markShipMerged(
 							typeof a.headSha === "string" &&
 							a.headSha !== "",
 					);
-				if (!recorded || sameHead(recorded.headSha, pr.head)) {
+				// Phase alone is never authoritative: a merged phase with no recorded passed
+				// merge (a partial/corrupt write) falls through and stamps a fresh passed
+				// attempt for the bound head, so recovery re-derives the evidence instead of
+				// trusting the phase. A recorded merge matches on exact equality or the
+				// legacy short/full prefix form (GitHub re-verifies in the CLI path).
+				if (recorded && headsCompatible(recorded.headSha, pr.head)) {
 					return {
 						outcome: "already-merged",
 						...(typeof prior.mergedAt === "number" && Number.isFinite(prior.mergedAt)

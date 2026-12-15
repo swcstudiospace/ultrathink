@@ -439,7 +439,7 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 				String(number),
 				...(repo ? ["--repo", repo] : []),
 				"--json",
-				"state,headRefOid,mergeable,statusCheckRollup,url",
+				"state,headRefOid,mergeable,statusCheckRollup,url,author,isCrossRepository,headRepository,mergedAt",
 			]);
 			if (r.exitCode !== 0) return undefined;
 			const o = asObj(parseJson(r.stdout));
@@ -450,7 +450,19 @@ export function createGithub(input: { cwd: string; run?: Run }): Github {
 				return undefined;
 			const m = str(o.mergeable);
 			const mergeable = m === "MERGEABLE" || m === "CONFLICTING" ? m : "UNKNOWN";
-			return { state, headSha, mergeable, checks: classifyChecks(o.statusCheckRollup), url };
+			const author = str(asObj(o.author)?.login);
+			const headRepo = str(asObj(o.headRepository)?.nameWithOwner);
+			return {
+				state,
+				headSha,
+				mergeable,
+				checks: classifyChecks(o.statusCheckRollup),
+				url,
+				...(author ? { author } : {}),
+				...(headRepo ? { headRepo } : {}),
+				...(typeof o.isCrossRepository === "boolean" ? { isCrossRepository: o.isCrossRepository } : {}),
+				...(str(o.mergedAt) ? { mergedAt: str(o.mergedAt) } : {}),
+			};
 		},
 		merge({ number, method, headSha }) {
 			const r = exec(

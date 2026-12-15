@@ -69,13 +69,13 @@ describe("writeShip", () => {
 		seed();
 		const ship = writeShip(
 			statePath,
-			{ pr: { number: 7, url: "https://example.test/pr/7", head: "feat/x", base: "main" } },
+			{ pr: { number: 7, url: "https://github.com/acme/widgets/pull/7", head: "abc1234" + "0".repeat(33), base: "main" } },
 			1234,
 		);
 		expect(ship).toEqual({
 			phase: "not-done",
 			rounds: [],
-			pr: { number: 7, url: "https://example.test/pr/7", head: "feat/x", base: "main" },
+			pr: { number: 7, url: "https://github.com/acme/widgets/pull/7", head: "abc1234" + "0".repeat(33), base: "main" },
 			updatedAt: 1234,
 		});
 		expect(readShip(statePath)).toEqual(ship);
@@ -227,15 +227,15 @@ describe("appendAttempts", () => {
 
 const PR7: PrRef = {
 	number: 7,
-	url: "https://example.test/pr/7",
-	head: "sha7",
+	url: "https://github.com/acme/widgets/pull/7",
+	head: "abc1234" + "0".repeat(33),
 	base: "main",
 	repo: "acme/widgets",
 };
 const PR8: PrRef = {
 	number: 8,
-	url: "https://example.test/pr/8",
-	head: "sha8",
+	url: "https://github.com/acme/widgets/pull/8",
+	head: "def5678" + "0".repeat(33),
 	base: "main",
 	repo: "acme/widgets",
 };
@@ -429,7 +429,7 @@ describe("bindShip", () => {
 				updatedAt: 5,
 			},
 		});
-		const moved = { ...PR7, head: "sha7b" };
+		const moved = { ...PR7, head: "c".repeat(40) };
 		const result = bindShip(statePath, moved, {}, 100);
 		expect(result.outcome).toBe("updated");
 		expect(result.ship?.pr).toEqual(moved);
@@ -439,7 +439,8 @@ describe("bindShip", () => {
 		expect(result.ship?.reviewWaiver).toBeUndefined();
 		expect(result.ship?.waiting).toBeUndefined();
 		expect(result.ship?.pending).toBeUndefined();
-		expect(result.ship?.attempts).toEqual([attempt(1)]);
+		// Attempts for the old head (any outcome) do not survive a head change.
+		expect(result.ship?.attempts).toEqual([]);
 	});
 
 	test("re-binding the same PR after merged/blocked archives it and starts clean in pr-open", () => {
@@ -455,7 +456,7 @@ describe("bindShip", () => {
 					updatedAt: 5,
 				},
 			});
-			const result = bindShip(statePath, { ...PR7, head: "sha7b" }, {}, 100);
+			const result = bindShip(statePath, { ...PR7, head: "c".repeat(40) }, {}, 100);
 			expect(result.outcome).toBe("bound");
 			expect(result.archivedPr).toEqual(PR7);
 			expect(result.ship?.phase).toBe("pr-open");
@@ -494,9 +495,9 @@ describe("bindShip", () => {
 		expect(cross.outcome).toBe("refused");
 		expect(readFileSync(statePath, "utf8")).toBe(before);
 		// The same repo, recovered from the legacy url, still re-binds in place.
-		const same = bindShip(statePath, { ...PR7, head: "sha7b" }, {}, 100);
+		const same = bindShip(statePath, { ...PR7, head: "c".repeat(40) }, {}, 100);
 		expect(same.outcome).toBe("updated");
-		expect(same.ship?.pr?.head).toBe("sha7b");
+		expect(same.ship?.pr?.head).toBe("c".repeat(40));
 	});
 
 	test("a missing or garbage state file is unavailable and creates nothing", () => {
@@ -536,7 +537,7 @@ describe("markShipMerged", () => {
 		expect(ship).not.toHaveProperty("blockedReason");
 		expect(ship).not.toHaveProperty("waiting");
 		expect(ship?.attempts).toEqual([
-			{ at: 200, step: "merge", headSha: "sha7", outcome: "passed", detail: "merge m123" },
+			{ at: 200, step: "merge", headSha: PR7.head, outcome: "passed", detail: "merge m123" },
 		]);
 	});
 
@@ -568,7 +569,7 @@ describe("markShipMerged", () => {
 					rounds: [],
 					pr: PR7,
 					...(bad === undefined ? {} : { mergedAt: bad }),
-					attempts: [{ at: 9, step: "merge", headSha: "sha7", outcome: "passed" }],
+					attempts: [{ at: 9, step: "merge", headSha: PR7.head, outcome: "passed" }],
 					updatedAt: 5,
 				},
 			});
@@ -578,10 +579,11 @@ describe("markShipMerged", () => {
 			expect(again.mergedAt).toBeUndefined();
 			expect(readFileSync(statePath, "utf8")).toBe(before);
 		}
-		// No recorded attempt at all (partial write): phase alone is authoritative.
+		// No recorded attempt at all (partial write): phase alone is not authoritative;
+		// the call stamps a fresh passed merge attempt instead of trusting the phase.
 		seed({ ship: { phase: "merged", rounds: [], pr: PR7, updatedAt: 5 } });
-		expect(markShipMerged(statePath, {}, 300).outcome).toBe("already-merged");
-		expect(readShip(statePath)?.attempts).toBeUndefined();
+		expect(markShipMerged(statePath, {}, 300).outcome).toBe("merged");
+		expect(readShip(statePath)?.attempts).toHaveLength(1);
 	});
 
 	test("already-merged does not short-circuit when the recorded merge was for a different head", () => {
@@ -589,9 +591,9 @@ describe("markShipMerged", () => {
 			ship: {
 				phase: "merged",
 				rounds: [],
-				pr: { ...PR7, head: "sha7b" },
+				pr: { ...PR7, head: "c".repeat(40) },
 				mergedAt: 9,
-				attempts: [{ at: 9, step: "merge", headSha: "sha7", outcome: "passed" }],
+				attempts: [{ at: 9, step: "merge", headSha: PR7.head, outcome: "passed" }],
 				updatedAt: 5,
 			},
 		});
@@ -599,7 +601,7 @@ describe("markShipMerged", () => {
 		expect(result.outcome).toBe("merged");
 		expect(result.mergedAt).toBe(300);
 		expect(readShip(statePath)?.attempts).toHaveLength(2);
-		expect(readShip(statePath)?.attempts?.at(-1)?.headSha).toBe("sha7b");
+		expect(readShip(statePath)?.attempts?.at(-1)?.headSha).toBe("c".repeat(40));
 	});
 
 	test("expectedPr mismatch under lock stamps nothing; a matching expectedPr merges", () => {

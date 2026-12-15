@@ -310,6 +310,8 @@ export interface PrRef {
 	base: string;
 	/** owner/repo, recorded by `pr`. */
 	repo?: string;
+	/** GitHub author login recorded at bind time, when verified; mark-merged requires it still match. */
+	author?: string;
 }
 
 export interface PrStatus {
@@ -318,6 +320,14 @@ export interface PrStatus {
 	mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
 	checks: "passing" | "pending" | "failing" | "none";
 	url: string;
+	/** PR author login, when GitHub reported one. */
+	author?: string;
+	/** Head repository `owner/repo` when known; a fork PR names a repo other than the base repo. */
+	headRepo?: string;
+	/** True for a cross-repository (fork) PR, when GitHub reported it. */
+	isCrossRepository?: boolean;
+	/** ISO merge timestamp, when merged and GitHub reported one. */
+	mergedAt?: string;
 }
 
 type ShipPhase = "not-done" | "pr-open" | "needs-fixes" | "ready" | "merged" | "blocked";

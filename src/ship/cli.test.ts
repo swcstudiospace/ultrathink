@@ -137,6 +137,9 @@ function deps(o: FakeOpts = {}): ShipDeps {
 		mergeable: "MERGEABLE",
 		checks: "passing",
 		url: PR.url,
+		author: "dev",
+		headRepo: "o/r",
+		isCrossRepository: false,
 		...o.status,
 	};
 	const statuses = [...(o.statuses ?? [])];
@@ -3316,7 +3319,10 @@ describe("session↔PR binding commands", () => {
 			deps({ status: { state: "MERGED", headSha: "abc1234" } }),
 		);
 		expect(merged.output).toMatchObject({ ok: true, done: true });
-		const again = await runShip(["mark-merged", "--state", bindPath()], deps());
+		const again = await runShip(
+			["mark-merged", "--state", bindPath()],
+			deps({ status: { state: "MERGED", headSha: "abc1234" } }),
+		);
 		expect(again.output).toMatchObject({ ok: true, done: true, already: true });
 		const rebind = await runShip(
 			["bind", "--state", bindPath(), "--repo", "o/r", "--pr", "8", "--head", "def5678"],
@@ -3654,10 +3660,11 @@ describe("session↔PR binding commands", () => {
 	test("bind refuses an abbreviated head by prefix and refuses a repo outside the session origin", async () => {
 		seedSession();
 		const full = "abc1234" + "0".repeat(33);
-		// An abbreviated head sharing a 7-hex prefix with the GitHub head must fail closed.
+		// Legacy migration: a correct abbreviated head verifies by exact prefix and
+		// is stored expanded to GitHub's full head, never as the short form.
 		const abbreviated = await runShip(bindArgv(), deps({ status: { headSha: full } }));
-		expect(abbreviated.output).toMatchObject({ ok: false, done: false });
-		expect(readShip(bindPath())?.pr).toBeUndefined();
+		expect(abbreviated.output).toMatchObject({ ok: true, done: true, pr: { head: full } });
+		expect(readShip(bindPath())?.pr?.head).toBe(full);
 		const bind = await runShip(
 			["bind", "--state", bindPath(), "--repo", "o/r", "--pr", "7", "--head", full],
 			deps({ status: { headSha: full } }),
