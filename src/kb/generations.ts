@@ -797,6 +797,7 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 		typeof parsed !== "object" ||
 		parsed === null ||
 		typeof parsed.repo !== "string" ||
+		typeof parsed.updatedAt !== "string" ||
 		typeof parsed.currentGeneration !== "number" ||
 		!Number.isInteger(parsed.currentGeneration) ||
 		parsed.currentGeneration < 0 ||

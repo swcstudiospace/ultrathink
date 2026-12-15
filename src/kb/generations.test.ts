@@ -741,6 +741,40 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		expect(errOut).toContain("corrupt");
 	});
 
+	test("gen status collapses newline/control injection in pointer repo/updatedAt; non-string updatedAt is corrupt", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		const pointerFile = join(dir, "generations.json");
+		const crafted = JSON.parse(readFileSync(pointerFile, "utf8"));
+		crafted.repo = "org/evil\ninjected: pwned\r\nsecond\u0007line";
+		crafted.updatedAt = "2026-01-01T00:00:00Z\ninjected: pwned\u0000x";
+		writeFileSync(pointerFile, JSON.stringify(crafted));
+		let out = "";
+		const code = await runKbCli(["gen", "status", "--dir", dir], {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (t: string) => {
+				out += t;
+			},
+			stderr: (t: string) => {
+				out += t;
+			},
+			cwd: root,
+			env: {},
+			embedClient: fakeEmbed(),
+			now: () => NOW,
+		});
+		expect(code).toBe(0);
+		expect(out).not.toContain("\ninjected");
+		expect(out).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f]/);
+		expect(out).toContain("repo: org/evil injected: pwned second line");
+		expect(out).toContain("updatedAt: 2026-01-01T00:00:00Z injected: pwned x");
+		expect(out.trim().split("\n")).toHaveLength(5);
+		crafted.updatedAt = 123;
+		writeFileSync(pointerFile, JSON.stringify(crafted));
+		expect(() => readGenerationPointer(dir)).toThrow(GenerationError);
+	});
+
 	test("symlink out of tree is not indexed; zero-chunk file keeps its kb_files row through apply; uppercase/short SHAs resolve", async () => {
 		const outside = mkdtempSync(join(tmpdir(), "kb-gen-outside-"));
 		writeFileSync(join(outside, "secret.ts"), "export const secret = 1;\n");

@@ -1215,11 +1215,14 @@ async function runDaemon(deps: KbCliDeps, args: ParsedArgs, dir: string): Promis
 	daemon.stop();
 	return 0;
 }
+// F-18/F-16: collapse whitespace/control characters in interpolated fields
+// (repo from a crafted remote/dirname, escalationReason from stored meta,
+// pointer repo/updatedAt in `gen status`) so they cannot inject extra
+// lines into CLI output.
+function oneLine(s: string): string {
+	return s.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim();
+}
 function formatManifestLine(manifest: GenerationManifest): string {
-	// F-18: collapse whitespace/control characters in interpolated fields
-	// (repo from a crafted remote/dirname, escalationReason from stored
-	// meta) so they cannot inject extra lines into CLI output.
-	const oneLine = (s: string): string => s.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim();
 	const escalation = manifest.escalatedToFullBuild
 		? ` (escalated to full build: ${oneLine(manifest.escalationReason ?? "oversize")})`
 		: "";
@@ -1250,10 +1253,10 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			return 0;
 		}
 		const lines = [
-			`repo: ${pointer.repo}`,
+			`repo: ${oneLine(pointer.repo)}`,
 			`currentGeneration: ${pointer.currentGeneration}`,
 			`headSha: ${pointer.headSha}`,
-			`updatedAt: ${pointer.updatedAt}`,
+			`updatedAt: ${oneLine(String(pointer.updatedAt ?? ""))}`,
 			...pointer.generations.map(
 				(entry) =>
 					`gen ${entry.generation}: ${entry.headSha} ${entry.bundleFile}${entry.pruned === true ? " (pruned)" : ""}`,
