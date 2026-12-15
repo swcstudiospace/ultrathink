@@ -1127,9 +1127,13 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		return usageError(deps, "gen apply needs --base and --head commit shas");
 	// F-123: validate cheap verify inputs before resolving embed config so
 	// a missing --against DB reports exit 1, not an embed-config exit.
-	if (action === "verify" && !existsSync(args.against as string)) {
-		stderr(`ultrathink-kb: gen verify failed: --against ${oneLine(args.against)} does not exist\n`);
-		return 1;
+	if (action === "verify") {
+		const against = args.against;
+		if (against === undefined) return usageError(deps, "gen verify needs --against <db path>");
+		if (!existsSync(against)) {
+			stderr(`ultrathink-kb: gen verify failed: --against ${oneLine(against)} does not exist\n`);
+			return 1;
+		}
 	}
 	let embed: EmbedClient;
 	try {
@@ -1148,8 +1152,10 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			return 0;
 		}
 		if (action === "verify") {
-			if (!existsSync(args.against as string)) {
-				stderr(`ultrathink-kb: gen verify failed: --against ${oneLine(args.against)} does not exist\n`);
+			const against = args.against;
+			if (against === undefined) return usageError(deps, "gen verify needs --against <db path>");
+			if (!existsSync(against)) {
+				stderr(`ultrathink-kb: gen verify failed: --against ${oneLine(against)} does not exist\n`);
 				return 1;
 			}
 			let bundle: string | null;
@@ -1176,7 +1182,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 				return 1;
 			}
 			// F-69: gate both DBs on safe-regular-file before any SQLite open.
-			if (!isSafeSqliteDbFile(bundle) || !isSafeSqliteDbFile(args.against as string)) {
+			if (!isSafeSqliteDbFile(bundle) || !isSafeSqliteDbFile(against)) {
 				stderr(
 					`ultrathink-kb: gen verify failed: --against and the current bundle must be regular files (not symlinks/FIFOs/devices) within the size limit\n`,
 				);
@@ -1184,15 +1190,15 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 			}
 			{
 				const bundleStat = lstatSync(bundle);
-				const againstStat = lstatSync(args.against as string);
+				const againstStat = lstatSync(against);
 				let sameRealPath = false;
 				try {
-					sameRealPath = realpathSync(bundle) === realpathSync(args.against as string);
+					sameRealPath = realpathSync(bundle) === realpathSync(against);
 				} catch {
 					// Lexical/dev-ino checks above still apply.
 				}
 				if (
-					resolvePath(bundle) === resolvePath(args.against as string) ||
+					resolvePath(bundle) === resolvePath(against) ||
 					sameRealPath ||
 					(bundleStat.dev === againstStat.dev && bundleStat.ino === againstStat.ino)
 				) {
@@ -1203,13 +1209,13 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 				}
 			}
 			stderr(
-				`ultrathink-kb: warning: --against ${oneLine(args.against)} will be parsed in-process by SQLite; only verify databases from a trusted source\n`,
+				`ultrathink-kb: warning: --against ${oneLine(against)} will be parsed in-process by SQLite; only verify databases from a trusted source\n`,
 			);
 			let report: Awaited<ReturnType<typeof verifyEquivalence>>;
 			try {
 				report = await verifyEquivalence({
 					dbA: bundle,
-					dbB: args.against as string,
+					dbB: against,
 					embed,
 					chainDir: dir,
 				});
