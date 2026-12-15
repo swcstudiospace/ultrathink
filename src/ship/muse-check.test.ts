@@ -224,12 +224,13 @@ describe("isCheckAuthFailure", () => {
 	test.each([
 		['{"message":"Bad credentials","documentation_url":"https://docs.github.com/rest"}', true],
 		["gh: Bad credentials (HTTP 401)", true],
-		["HTTP 401: Unauthorized", true],
+		["HTTP 401: Unauthorized", false],
 		["gh: This installation has been revoked", false],
 		["gh: token expired", false],
 		["unauthorized", false],
 		["status 401", false],
-		["gh: Validation Failed\nBad credentials (HTTP 401)", true],
+		// F-11: first non-empty line only; later echoed lines never count.
+		["gh: Validation Failed\nBad credentials (HTTP 401)", false],
 		["a\nb\nc\nd\ne\nBad credentials (HTTP 401)", false],
 		["gh: Validation Failed", false],
 		["connect: network is unreachable", false],

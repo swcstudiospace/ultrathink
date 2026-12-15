@@ -322,11 +322,15 @@ export interface ReconcileResult {
  * cosmetic touch plus a reviewer miss; major and security-kind findings keep
  * the same-round cross-run clear on moved-head plus touched-file evidence
  * (the latch fix: seeded majors fixed between runs must reach 5/5 in round
- * 1). Unlocated blockers never auto-address by disappearance; unlocated
- * non-blockers require a later round on a moved head. Callers supplying no touched-path evidence at all
- * fail closed for located findings: a later-round fold on a moved head
- * alone clears nothing (no later-round exception). A fold over the same
- * head clears nothing. Disputed
+ * 1). Unlocated blocker/major/security findings never auto-address by
+ * disappearance; unlocated minor/nit non-security findings require a later
+ * round on a moved head. Callers supplying NO touched-path evidence channel
+ * at all (legacy non-driver callers) keep the legacy later-round rule for
+ * located findings: later round plus moved head clears. Callers supplying
+ * an evidence channel (the driver always does, possibly empty on compare
+ * failure) fail closed for located findings: a later-round fold on a moved
+ * head alone clears nothing. When both channels are supplied their
+ * evidence unions. A fold over the same head clears nothing. Disputed
  * findings are exempt from the auto-transition either way: a dispute is a
  * human stance, and disappearance alone does not settle it.
  */
@@ -421,10 +425,11 @@ export function reconcileRound(
 		input.touchedPaths !== undefined || input.touchedPathsByHead !== undefined;
 	for (const finding of ledger.findings) {
 		const laterRound = finding.roundRaised < input.round;
+		// F-10: union both channels when both are supplied; per-head alone
+		// must not discard a caller's union evidence.
 		const touchedForFinding =
-			input.touchedPathsByHead !== undefined
-				? (touchedPathsByHead.get(finding.headSha)?.has(finding.location?.path ?? "") ?? false)
-				: touchedPaths.has(finding.location?.path ?? "");
+			(touchedPathsByHead.get(finding.headSha)?.has(finding.location?.path ?? "") ?? false) ||
+			touchedPaths.has(finding.location?.path ?? "");
 		const headMoved =
 			Boolean(finding.headSha) && Boolean(input.headSha) && finding.headSha !== input.headSha;
 		const located = finding.location?.path !== undefined;
@@ -438,8 +443,9 @@ export function reconcileRound(
 		// file plus non-reproduction (or via an explicit human
 		// waived/false-positive disposition). Minor/nit non-security
 		// findings keep the same-round cross-run latch fix. Without any
-		// evidence channel (legacy callers), a located finding fails
-		// closed: later-round plus moved head alone never clears it.
+		// evidence channel (legacy non-driver callers), a located finding
+		// keeps the legacy rule: later round plus moved head clears (F-8).
+		// With an evidence channel it fails closed without a touch.
 		// Orchestrator decision (SPE-47514): the gate is BLOCKER-only. A
 		// same-round cross-run fold must still clear seeded majors and
 		// security findings on moved-head + touched-file evidence, or the
@@ -449,9 +455,16 @@ export function reconcileRound(
 		// the later-round requirement (F-8): one reviewer miss plus a cosmetic
 		// file touch must never launder a blocker to 5/5.
 		const highStakes = finding.severity === "blocker";
+		// F-9: unlocated blocker/major/security never auto-address.
+		const unlocatedNever =
+			finding.severity === "blocker" ||
+			finding.severity === "major" ||
+			finding.kind === "security";
 		const eligible = located
-			? evidenceSupplied && headMoved && touchedForFinding && (!highStakes || laterRound)
-			: !highStakes && laterRound && headMoved;
+			? evidenceSupplied
+				? headMoved && touchedForFinding && (!highStakes || laterRound)
+				: laterRound && headMoved
+			: !unlocatedNever && laterRound && headMoved;
 		if (finding.disposition.status === "open" && eligible && !seen.has(finding.id)) {
 			finding.disposition = { status: "addressed", round: input.round };
 			finding.roundResolved = input.round;

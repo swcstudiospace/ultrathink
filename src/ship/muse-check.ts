@@ -61,33 +61,22 @@ export type MuseCheckResult = { ok: true } | { ok: false; error: string; authFai
  * can mint a fresh token and retry, and so the orchestrator can tell a
  * re-runnable posting loss from a genuine review failure.
  */
-const AUTH_FAILURE_PATTERN =
-	/(?:\bbad credentials\b|\b401\s*:\s*unauthorized\b|\brequires authentication\b|\bcredentials were rejected\b|\bhttp\s*401\b[^\n]{0,60}\bunauthorized\b)/i;
+// F-12: narrowed to gh's exact credential-rejection shape. Broad
+// "401 … unauthorized" shapes matched echoed/PR-controlled bodies.
+const AUTH_FAILURE_PATTERN = /\bbad credentials\b(?:\s*\(http\s*401\))?/i;
 
-/** First non-empty line, for display. */
+/** First non-empty line, for display and for auth classification. */
 function firstLine(text: string): string {
 	return text.split("\n").find((l) => l.trim().length > 0) ?? "";
 }
 
 /**
- * gh/git error head (F-12): the first five non-empty lines. A wrapper
- * first line ("gh: Validation Failed", "error: failed to push") often
- * carries the credential rejection on the following line; scanning only
- * line one missed it. Bounding to five lines keeps far-down PR-echoed
- * bodies from labelling an auth loss.
+ * True when a failed `gh` reply reads as the posting credential being
+ * rejected. F-11: first non-empty line only — anything later may echo
+ * PR-controlled content and must not drive credential remint/retry.
  */
-function errorHead(text: string): string {
-	return text
-		.split("\n")
-		.filter((l) => l.trim().length > 0)
-		.slice(0, 5)
-		.join("\n");
-}
-
-/** True when a failed `gh` reply reads as the posting credential being rejected.
- * Only compound credential phrases count, only in the error head. */
 export function isCheckAuthFailure(text: string): boolean {
-	return AUTH_FAILURE_PATTERN.test(errorHead(text));
+	return AUTH_FAILURE_PATTERN.test(firstLine(text));
 }
 
 /**
@@ -97,9 +86,13 @@ export function isCheckAuthFailure(text: string): boolean {
  */
 const GIT_AUTH_FAILURE_PATTERN = /(?:authentication failed|invalid username or password)/i;
 
-/** True when a failed `git` reply reads as the push credential being rejected. */
+/** F-21: only git's own `fatal:`/`remote:` lines count, never echoed content. */
 export function isGitAuthFailure(text: string): boolean {
-	return GIT_AUTH_FAILURE_PATTERN.test(errorHead(text));
+	const gitLines = text
+		.split("\n")
+		.filter((l) => /^\s*(?:fatal|remote):/i.test(l))
+		.join("\n");
+	return GIT_AUTH_FAILURE_PATTERN.test(gitLines);
 }
 
 const MUSE_SCORE_PATTERN = new RegExp(

@@ -373,7 +373,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					typeof fresh === "string" || fresh.expiresAt === undefined
 						? now() + 3_600_000
 						: fresh.expiresAt;
-				if (input.bot) input.bot.expiresAt = botExpiresAt;
+				// F-13: never mutate caller's bot object (shared/reused/concurrent).
 				return true;
 			}
 			console.error("muse-ci: credential refresh returned no token; keeping the current one");
@@ -618,6 +618,12 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				.map((f) => f.headSha),
 		);
 		for (const oldHead of staleHeads) {
+			// F-17: heads come from a PR-comment ledger (attacker-influencable);
+			// only interpolate hex SHAs into the API path, else fail closed.
+			if (!/^[0-9a-f]{40,64}$/i.test(oldHead) || !/^[0-9a-f]{40,64}$/i.test(currentHead)) {
+				console.error(`muse-ci: touched-path compare skipped for non-hex head(s) ${oldHead}...${currentHead}`);
+				continue;
+			}
 			const compareArgs = [
 				"gh",
 				"api",
@@ -797,7 +803,16 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			...(workOrder ? { workOrderText: buildWorkOrderCheckText(workOrder) } : {}),
 			...(kbRequest ? { kbRequestText: buildKbRequestMarker(kbRequest) } : {}),
 		};
-		let posted: MuseCheckResult = await postCheck({ run, ...postArgs });
+		// F-16: a throwing/rejecting custom postCheck fails closed, never throws.
+		const tryPost = async (): Promise<MuseCheckResult> => {
+			try {
+				return await postCheck({ run, ...postArgs });
+			} catch (error) {
+				const msg = short(error instanceof Error ? error.message : String(error));
+				return { ok: false, error: msg, ...(isCheckAuthFailure(msg) ? { authFailure: true as const } : {}) };
+			}
+		};
+		let posted: MuseCheckResult = await tryPost();
 		// Verdict-post resilience (gate fix): a failed POST is retried on a
 		// short backoff, refreshing the posting credential first whenever the
 		// App identity is configured. GitHub installation tokens expire one
@@ -836,7 +851,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					`muse-ci: verdict check run post failed (${short(posted.error)}); re-posting after ${delayMs ?? 0}ms`,
 				);
 				await sleepMs(delayMs ?? 0);
-				posted = await postCheck({ run, ...postArgs });
+				posted = await tryPost();
 				retries++;
 			}
 		}

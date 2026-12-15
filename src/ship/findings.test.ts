@@ -348,7 +348,7 @@ describe("reconcileRound", () => {
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
 	});
 
-	test("legacy later-round fold with no touched evidence never clears a located finding (F-1)", () => {
+	test("legacy later-round fold with no touched evidence keeps legacy rule for located, never clears unlocated blocker/major/security (F-8/F-9)", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(
 			ledger,
@@ -356,12 +356,29 @@ describe("reconcileRound", () => {
 				raw({ severity: "blocker", kind: "security" }),
 				raw({ body: "unlocated issue", path: undefined, severity: "minor" }),
 				raw({ body: "unlocated blocker", path: undefined, severity: "blocker" }),
+				raw({ body: "unlocated major sec", path: undefined, severity: "major", kind: "security" }),
 			],
 			{ round: 1, headSha: "a".repeat(40) },
 		);
 		const fold = reconcileRound(ledger, [], { round: 2, headSha: "b".repeat(40) });
-		expect(fold.addressed.map((f) => f.id)).toEqual(["F-2"]);
-		expect(ledger.findings[0]?.disposition.status).toBe("open");
+		// F-8: no evidence channel => located clears on later round+moved head.
+		// F-9: unlocated minor clears; unlocated blocker/major/security never.
+		expect(fold.addressed.map((f) => f.id)).toEqual(["F-1", "F-2"]);
+		expect(ledger.findings[2]?.disposition.status).toBe("open");
+		expect(ledger.findings[3]?.disposition.status).toBe("open");
+		// With an evidence channel supplied, located fails closed without touch.
+		const ledger2 = createLedger("acme/app", 7);
+		reconcileRound(ledger2, [raw({})], { round: 1, headSha: "a".repeat(40) });
+		const closed = reconcileRound(ledger2, [], {
+			round: 2, headSha: "b".repeat(40), touchedPathsByHead: { ["a".repeat(40)]: ["README.md"] },
+		});
+		expect(closed.addressed).toEqual([]);
+		// Mixed channels union (F-10): per-head miss + union hit clears.
+		const mixed = reconcileRound(ledger2, [], {
+			round: 2, headSha: "b".repeat(40),
+			touchedPathsByHead: { ["a".repeat(40)]: ["README.md"] }, touchedPaths: ["src/a.ts"],
+		});
+		expect(mixed.addressed.map((f) => f.id)).toEqual(["F-1"]);
 	});
 
 	test("a seeded finding with no recorded headSha is not auto-addressed at the same round (F-1)", () => {
