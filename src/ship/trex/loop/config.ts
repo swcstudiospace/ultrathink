@@ -90,7 +90,16 @@ export function dangerousInterpreterFlag(
 	args: readonly string[],
 ): string | undefined {
 	const rawName = (binary.split("/").pop() ?? binary).replace(/\.exe$/i, "").toLowerCase();
-	const name = rawName.startsWith("python") ? "python" : rawName;
+	// F-48: versioned/alternate interpreter names (pypy3, ruby3.3, perl5,
+	// php8, lua5.4, ...) normalize to their base interpreter.
+	const strippedName = rawName.replace(/[-_]?[0-9]+(\.[0-9]+)*$/, "");
+	const name =
+		/^(pypy|python|micropython|cpython|ipython)/.test(rawName) ||
+		/^(pypy|python|micropython|cpython|ipython)/.test(strippedName)
+			? "python"
+			: /^jruby/.test(strippedName)
+				? "ruby"
+				: strippedName;
 	// F-48/F-46: deno global flags may precede the subcommand. A valueless
 	// boolean flag (`--allow-read`) must not swallow `eval` as its "value":
 	// scan every operand before `--`, skipping only an `eval` that is the

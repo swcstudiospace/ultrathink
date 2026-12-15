@@ -819,7 +819,10 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 				ensureRealParents(abs);
 				removePathNoFollow(abs);
 				const rest = fp.slice(5);
-				const sepAt = rest.indexOf(":t:");
+				// F-49: the `:t:` suffix is appended last; parse it anchored
+				// at the end so a target containing `:t:` is not truncated.
+				const suffixMatch = /:t:(?:\d+:[\d.eE+-]+:[\d.eE+-]+:[\d.eE+-]+:\d+|unreadable)$/.exec(rest);
+				const sepAt = suffixMatch ? suffixMatch.index : -1;
 				symlinkSync(sepAt >= 0 ? rest.slice(0, sepAt) : rest, abs);
 				// F-30: restore captured through-link target bytes (only
 				// through the recreated link, whose text matches baseline).
@@ -827,7 +830,7 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 				// F-47: dir-link targets have no single-file bytes; report
 				// unrestored unless child paths (restored through link) handle it.
 				if (targetBytes === undefined) {
-					const mm = /:t:(\d+):/.exec(fp);
+					const mm = suffixMatch ? /:t:(\d+):/.exec(suffixMatch[0]) : null;
 					const tmode = mm ? Number(mm[1]) : 0;
 					const isDirTarget = (tmode & 61440) === 16384;
 					const hasChild = [...before.fingerprints.keys()].some((k) => k.startsWith(`${path}/`));
@@ -1064,7 +1067,7 @@ function snapshotTree(
 					fingerprints.set(path, fp);
 					if (content !== undefined) {
 						contents.set(path, content);
-					} else if (capture) {
+					} else if (capture && stat.size <= SNAPSHOT_MAX_CAPTURE_FILE_BYTES) {
 						// F-33: reuse a spool copy for an unchanged stat key
 						// instead of re-copying every capture snapshot.
 						const reuseKey = `${abs}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
@@ -1189,6 +1192,15 @@ function isAllowedRunWrite(
 			return fp === undefined || fp.startsWith("d:");
 		}
 		return false;
+	});
+}
+
+/** F-45/F-46: an exact required artifact, or an ancestor directory that
+ * must survive so restoring it cannot recursively delete the artifact. */
+function isKeptArtifactPath(path: string, requiredArtifacts: readonly string[]): boolean {
+	return requiredArtifacts.some((artifact) => {
+		const base = artifact.replace(/\/+$/, "");
+		return path === base || base.startsWith(`${path}/`);
 	});
 }
 
@@ -1761,8 +1773,15 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		return finish("UNRESOLVED", classified.kind === "errors" ? classified.errors : []);
 	}
 	// F-30: restore allowed writes on clean/env-gap paths too, so a sandbox-planted stub under a writable ancestor never persists or becomes the next baseline.
-	const allowedInitialWritesNow = initialChanged.filter((p) =>
-		isAllowedRunWrite(p, check.requiredArtifacts, beforeInitial),
+	const allowedInitialWritesNow = initialChanged.filter(
+		(p) =>
+			isAllowedRunWrite(p, check.requiredArtifacts, beforeInitial) &&
+			// F-46: terminal clean/env-gap keeps exact artifacts (and their
+			// ancestor dirs) the run produced, like the recheck-clean path.
+			!(
+				(classified.kind === "clean" || classified.kind === "env-gap") &&
+				isKeptArtifactPath(p, check.requiredArtifacts)
+			),
 	);
 	if (allowedInitialWritesNow.length > 0)
 		restorePaths(input.cwd, beforeInitial, allowedInitialWritesNow);
@@ -2121,11 +2140,12 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// F-52: on a clean recheck, exact required artifacts the run
 		// produced are kept -- RESOLVED must not claim an artifact the
 		// loop itself then restores away.
-		const exactArtifacts = new Set(check.requiredArtifacts.map((a) => a.replace(/\/+$/, "")));
 		const allowedRecheckWrites = recheckChanged.filter(
 			(p) =>
 				isAllowedRunWrite(p, check.requiredArtifacts, afterFixerSnapshot) &&
-				!(recheck.kind === "clean" && exactArtifacts.has(p)),
+				// F-45: keep ancestor dirs of a nested exact artifact too --
+				// restoring `dist` would recursively delete `dist/out.txt`.
+				!(recheck.kind === "clean" && isKeptArtifactPath(p, check.requiredArtifacts)),
 		);
 		if (allowedRecheckWrites.length > 0)
 			restorePaths(input.cwd, afterFixerSnapshot, allowedRecheckWrites);
