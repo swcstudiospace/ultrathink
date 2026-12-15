@@ -592,7 +592,9 @@ export function checkUpliftXml(raw: string, original: string, correlationId?: st
 	if (close === -1) return { ok: false, reason: "unclosed_root" };
 	const closeEnd = stripped.indexOf(">", close) + 1;
 	const inner = stripped.slice(openEnd + 1, close);
-	const rootBindings = parseNamespaceBindings(stripped.slice(root.index + 1 + root.name.length, openEnd));
+	const rootBindings = parseNamespaceBindings(
+		stripped.slice(root.index + 1 + root.name.length, openEnd),
+	);
 	const rootPrefixes = new Map<string, string>();
 	for (const [prefix, uri] of rootBindings) if (prefix !== "") rootPrefixes.set(prefix, uri);
 	const found = hasElement(inner, new Set(REQUIRED_CHILDREN.flat()), {
