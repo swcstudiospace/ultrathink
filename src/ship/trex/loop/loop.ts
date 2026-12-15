@@ -377,6 +377,9 @@ const spoolReuseDirs = new Set<string>();
 // F-49: pin counts per spool dir -- eviction must never delete a dir a live
 // loop's snapshots still reference via their spilled maps.
 const spoolDirPins = new Map<string, number>();
+// F-46: cwds where a run left unrestored (e.g. truncated beyond-frontier)
+// paths in place; later runs in the same cwd must never re-baseline them.
+const unrestoredTrexCwds = new Set<string>();
 function pinSpoolDir(dir: string): void {
 	spoolDirPins.set(dir, (spoolDirPins.get(dir) ?? 0) + 1);
 }
@@ -1213,7 +1216,14 @@ function snapshotTree(
 							tStat.isFile() &&
 							tStat.size <= SNAPSHOT_MAX_CAPTURE_FILE_BYTES
 						) {
-							const fd = openSync(abs, fsConstants.O_RDONLY);
+							// F-48: O_NOATIME like fingerprintFile, so the capture
+							// read itself does not bump target atime/ctime.
+							let fd: number;
+							try {
+								fd = openSync(abs, fsConstants.O_RDONLY | (fsConstants.O_NOATIME ?? 0));
+							} catch {
+								fd = openSync(abs, fsConstants.O_RDONLY);
+							}
 							try {
 								const fst = fstatSync(fd);
 								if (fst.isFile() && fst.ino === tStat.ino && fst.size === tStat.size) {
@@ -1244,6 +1254,15 @@ function snapshotTree(
 											pinned = false;
 										}
 										if (pinned) {
+											// F-48: recompute suffix from post-read stat so a
+											// relatime ctime bump from any read matches later audits.
+											try {
+												const post = statSync(abs);
+												if (post.ino === fst.ino && post.dev === fst.dev)
+													suffix = `:t:${post.mode}:${post.size}:${post.mtimeMs}:${post.ctimeMs}:${post.ino}`;
+											} catch {
+												/* keep pre-read suffix */
+											}
 											// Captured for restore only: the fingerprint
 											// suffix must not include the hash, or a
 											// capture-on/capture-off snapshot pair for
@@ -1490,6 +1509,7 @@ const FORBIDDEN_FIXER_BASENAMES = new Set([
 	"settings.gradle",
 	"settings.gradle.kts",
 	"gradle.properties",
+	"gradle-wrapper.properties",
 	"gradlew",
 	"gradlew.bat",
 	"mvnw",
@@ -1561,6 +1581,11 @@ function isForbiddenFixerFile(path: string): boolean {
 		/^(?:install|release|publish|upload)\.(?:sh|bash|zsh|py|pl|rb|ps1|mjs|cjs|js|ts)$/i.test(base) ||
 		// F-48: executable scripts under tooling dirs execute in CI on merge.
 		(segments.some((s) => /^(?:tools?|bin)$/i.test(s)) &&
+			/\.(?:sh|bash|zsh|py|pl|rb|ps1|mjs|cjs|js|ts)$/i.test(base)) ||
+		// F-45: workflow-invoked build/entrypoint scripts at any depth
+		// (root build.sh, docker/entrypoint.sh, ops/build.sh) execute in CI.
+		/^(?:build|entrypoint)(?:[._-].*)?\.(?:sh|bash|zsh|py|pl|rb|ps1|mjs|cjs|js|ts)$/i.test(base) ||
+		(segments.some((s) => /^(?:docker|ops)$/i.test(s)) &&
 			/\.(?:sh|bash|zsh|py|pl|rb|ps1|mjs|cjs|js|ts)$/i.test(base))
 	)
 		return true;
@@ -1883,6 +1908,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	};
 
 	const finish = (outcome: TrexLoopOutcome, unresolved: readonly TrexError[]): TrexLoopArtefact => {
+		if (transitions.some((t) => t.detail?.includes("UNRESTORED"))) unrestoredTrexCwds.add(input.cwd);
 		for (const s of runSnapshots) releaseSnapshot(s);
 		runSnapshots.length = 0;
 		// F-49: ENV_GAP is never scored -- on every path (initial or recheck),
@@ -1937,6 +1963,17 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		return finish("NOT_RUNNABLE", []);
 	}
 	const check = resolution.check;
+	// F-46: a prior run left unrestored paths in this cwd; snapshotting now
+	// would fingerprint those edits as pristine baseline.
+	if (unrestoredTrexCwds.has(input.cwd)) {
+		const tamper = syntheticError(
+			"error: prior trex loop left unrestored paths in this checkout; refusing to re-baseline a polluted tree",
+			check.command,
+		);
+		errorsById.set(tamper.id, tamper);
+		transition("UNRESOLVED", "quarantined: prior run left UNRESTORED paths in shared cwd; refusing to re-baseline");
+		return finish("UNRESOLVED", [tamper]);
+	}
 	// F-46/F-48: typed writable specs -- kind from the baseline snapshot when
 	// the artifact existed there, else undefined (runner fallback/slash rule).
 	const writableSpecsFor = (baseline?: TreeSnapshot) =>
@@ -2149,8 +2186,20 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				isKeptArtifactPath(p, check.requiredArtifacts)
 			),
 	);
-	if (allowedInitialWritesNow.length > 0)
-		restorePaths(input.cwd, beforeInitial, allowedInitialWritesNow);
+	if (allowedInitialWritesNow.length > 0) {
+		// F-47: a failed restore must quarantine, never re-baseline as pristine.
+		const unrestoredAllowed = restorePaths(input.cwd, beforeInitial, allowedInitialWritesNow);
+		if (unrestoredAllowed.length > 0) {
+			const tamper = syntheticError(
+				`error: allowed initial writes could not be restored (${unrestoredAllowed.join(", ")}); refusing to re-baseline`,
+				check.command,
+			);
+			errorsById.set(tamper.id, tamper);
+			if (classified.kind === "errors") for (const e of classified.errors) errorsById.set(e.id, e);
+			transition("UNRESOLVED", `UNRESTORED allowed initial writes left in place: ${unrestoredAllowed.join(", ")}`);
+			return finish("UNRESOLVED", classified.kind === "errors" ? [...classified.errors, tamper] : [tamper]);
+		}
+	}
 	if (classified.kind === "clean") {
 		transition("NO_ERRORS");
 		return finish("NO_ERRORS", []);
@@ -2179,8 +2228,18 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		const allowedInitialWrites = initialChanged.filter((p) =>
 			isAllowedRunWrite(p, check.requiredArtifacts, beforeInitial),
 		);
-		if (allowedInitialWrites.length > 0)
-			restorePaths(input.cwd, beforeInitial, allowedInitialWrites);
+		if (allowedInitialWrites.length > 0) {
+			const unrestoredAllowed = restorePaths(input.cwd, beforeInitial, allowedInitialWrites);
+			if (unrestoredAllowed.length > 0) {
+				const tamper = syntheticError(
+					`error: allowed initial writes could not be restored (${unrestoredAllowed.join(", ")}); refusing to re-baseline before fixer`,
+					check.command,
+				);
+				errorsById.set(tamper.id, tamper);
+				transition("UNRESOLVED", `UNRESTORED allowed initial writes left in place: ${unrestoredAllowed.join(", ")}`);
+				return finish("UNRESOLVED", [...classified.errors, tamper]);
+			}
+		}
 	}
 	transition("ERRORS_FOUND", `${classified.errors.length} distinct error(s)`);
 	let current: Extract<CheckClassification, { kind: "errors" }> = classified;
@@ -2370,8 +2429,18 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		const fixerArtifactWrites = actualChangedFiles.filter((p) =>
 			isAllowedRunWrite(p, check.requiredArtifacts, preFixerSnapshot),
 		);
-		if (fixerArtifactWrites.length > 0)
-			restorePaths(input.cwd, preFixerSnapshot, fixerArtifactWrites);
+		if (fixerArtifactWrites.length > 0) {
+			const unrestoredFixerArtifacts = restorePaths(input.cwd, preFixerSnapshot, fixerArtifactWrites);
+			if (unrestoredFixerArtifacts.length > 0) {
+				const tamper = syntheticError(
+					`error: fixer artifact writes could not be restored (${unrestoredFixerArtifacts.join(", ")}); refusing to re-baseline before recheck`,
+					check.command,
+				);
+				errorsById.set(tamper.id, tamper);
+				transition("UNRESOLVED", `UNRESTORED fixer artifact writes left in place: ${unrestoredFixerArtifacts.join(", ")}`);
+				return finish("UNRESOLVED", [...current.errors, tamper]);
+			}
+		}
 		// F-48: re-baseline after restoring fixer artifact writes, so the
 		// recheck audit/restore baseline never contains fixer-written
 		// artifacts a non-recreating recheck would then "restore" into place.
@@ -2524,8 +2593,19 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				// restoring `dist` would recursively delete `dist/out.txt`.
 				!(recheck.kind === "clean" && isKeptArtifactPath(p, check.requiredArtifacts)),
 		);
-		if (allowedRecheckWrites.length > 0)
-			restorePaths(input.cwd, afterFixerSnapshot, allowedRecheckWrites);
+		if (allowedRecheckWrites.length > 0) {
+			const unrestoredRecheckWrites = restorePaths(input.cwd, afterFixerSnapshot, allowedRecheckWrites);
+			if (unrestoredRecheckWrites.length > 0) {
+				const tamper = syntheticError(
+					`error: allowed recheck writes could not be restored (${unrestoredRecheckWrites.join(", ")}); refusing to finish RESOLVED on a polluted tree`,
+					check.command,
+				);
+				errorsById.set(tamper.id, tamper);
+				if (recheck.kind === "errors") for (const e of recheck.errors) errorsById.set(e.id, e);
+				transition("UNRESOLVED", `UNRESTORED allowed recheck writes left in place: ${unrestoredRecheckWrites.join(", ")}`);
+				return finish("UNRESOLVED", recheck.kind === "errors" ? [...current.errors, ...recheck.errors, tamper] : [...current.errors, tamper]);
+			}
+		}
 		if (recheck.kind === "clean") {
 			transition("RESOLVED", "recheck clean after the fixer patch");
 			return finish("RESOLVED", []);

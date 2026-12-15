@@ -641,6 +641,9 @@ function fetchPrDiff(input: {
  * quarantine (a session-local flag reset with the session); entries are
  * removed only when the abandoned promise actually settles. */
 const abandonedTrexLoopsByCwd = new Map<string, Promise<unknown>>();
+/** F-46: cwds where a trexLoop left UNRESTORED paths in the shared tree;
+ * later rounds must not re-invoke the loop (it would re-baseline pollution). */
+const unrestoredTrexCwds = new Set<string>();
 
 export async function createCiSuitesSession(
 	options: CiSuitesSessionOptions,
@@ -830,7 +833,7 @@ export async function createCiSuitesSession(
 	// F-46/F-49: once a trexLoop is abandoned while still live in the shared
 	// cwd, every later round is quarantined from it -- including rounds of a
 	// fresh session for the same cwd (seeded from the module-level registry).
-	let trexLoopQuarantined = abandonedTrexLoopsByCwd.has(cwd);
+	let trexLoopQuarantined = abandonedTrexLoopsByCwd.has(cwd) || unrestoredTrexCwds.has(cwd);
 	// F-46: an abandoned (signal-ignoring) loop promise, awaited at the
 	// entry of every later round before any stage touches the shared cwd.
 	let abandonedLoopPromise: Promise<unknown> | undefined = abandonedTrexLoopsByCwd.get(cwd);
@@ -1221,6 +1224,12 @@ export async function createCiSuitesSession(
 				}
 				if (loopArtefact) {
 					const redactedArtefact = redactArtefact(loopArtefact, secrets);
+				// F-46: an artefact reporting UNRESTORED paths left in the
+				// shared cwd quarantines later rounds from re-invoking the loop.
+				if (loopArtefact.transitions?.some((t) => t.detail?.includes("UNRESTORED"))) {
+					unrestoredTrexCwds.add(cwd);
+					trexLoopQuarantined = true;
+				}
 					writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact);
 					// F-47/F-48: publish only the redacted artefact's outcome
 					// (host-supplied free-form outcome text is PR/host-controlled).
