@@ -660,7 +660,34 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 		});
 	} else {
 		try {
-			const result = await (input.kbPack ?? buildKbPack)(input.diff, input.kbDeps ?? {});
+			// F-29: cache kbPack/diff/kbDeps exactly once (like leg/goal/repo)
+			// and validate before invocation, so a hostile/swapping accessor
+			// cannot supply a different or non-string diff to buildKbPack.
+			let cachedKbPack: unknown;
+			let cachedDiff: unknown;
+			let cachedKbDeps: unknown;
+			try {
+				cachedKbPack = input.kbPack;
+				cachedDiff = input.diff;
+				cachedKbDeps = input.kbDeps;
+			} catch {
+				throw new Error("kb input is not readable (fail-closed)");
+			}
+			if (typeof cachedDiff !== "string")
+				throw new Error("kb diff must be a string (fail-closed)");
+			if (cachedKbPack != null && typeof cachedKbPack !== "function")
+				throw new Error("kbPack must be a function (fail-closed)");
+			if (
+				cachedKbDeps != null &&
+				(typeof cachedKbDeps !== "object" || Array.isArray(cachedKbDeps))
+			)
+				throw new Error("kbDeps must be an object (fail-closed)");
+			const result = await (
+				(cachedKbPack ?? buildKbPack) as (
+					diff: string,
+					deps?: KbPackDeps,
+				) => Promise<KbPackResult>
+			)(cachedDiff, (cachedKbDeps ?? {}) as KbPackDeps);
 			// F-26: cache pack/cause/truncated (and below cause.code/detail)
 			// exactly once, before building or pushing any section, so a
 			// hostile getter cannot swap values between check and use.
@@ -822,10 +849,21 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			const snapshot = JSON.parse(text) as SnapshotShape;
 			if (typeof snapshot !== "object" || snapshot === null || Array.isArray(snapshot))
 				throw new Error("snapshot must be a JSON object");
-			for (const k of Object.keys(snapshot))
+			// F-30: own-property names (not only enumerable Object.keys) so a
+			// __proto__/non-enumerable unknown key is rejected, matching config.
+			for (const k of Object.getOwnPropertyNames(snapshot))
 				if (!["repo", "generatedAt", "decisions", "conventions", "priorReviewOutcomes"].includes(k))
 					throw new Error("snapshot has unknown keys");
-			if (typeof cachedRepo !== "string" || snapshot.repo !== cachedRepo)
+			// F-30: substrate validates its own repo param here, decoupled from
+			// the uplift stage outcome: a non-string/unreadable reviewed repo
+			// is named as such instead of a misleading mismatch (and a repo
+			// that IS a valid string proceeds even if uplift degraded for
+			// another field such as prNumber).
+			if (repoUnreadable || typeof cachedRepo !== "string")
+				throw new Error(
+					"snapshot repo cannot be verified: reviewed repo is not a readable string (substrate fail-closed)",
+				);
+			if (typeof snapshot.repo !== "string" || snapshot.repo !== cachedRepo)
 				throw new Error("snapshot repo does not match reviewed repo");
 			if (
 				typeof snapshot.generatedAt !== "string" ||
@@ -886,7 +924,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 					throw new Error(
 						"snapshot priorReviewOutcomes entries must carry at least one of pr/score/note",
 					);
-				for (const k of Object.keys(o))
+				for (const k of Object.getOwnPropertyNames(o))
 					if (!["pr", "score", "note"].includes(k))
 						throw new Error("snapshot priorReviewOutcomes has unknown keys");
 				if (o.pr !== undefined && (typeof o.pr !== "number" || !Number.isInteger(o.pr) || o.pr < 1))

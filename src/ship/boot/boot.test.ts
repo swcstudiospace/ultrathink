@@ -775,6 +775,89 @@ describe("offline assembly proof: all three legs", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
+	test("F-27/F-28: final-component symlink rejected by both snapshot readers; regular file still reads", () => {
+		const dir = mkdtempSync(join(tmpdir(), "boot-f27-"));
+		try {
+			writeFileSync(join(dir, "snap.json"), '{"ok":true}');
+			symlinkSync(join(dir, "snap.json"), join(dir, "link.json"));
+			expect(() => readResolvedSnapshotFile(join(dir, "link.json"), dir)).toThrow(/snapshotPath/);
+			expect(() => readContainedSnapshotFile("link.json", dir)).toThrow(/snapshotPath/);
+			expect(readResolvedSnapshotFile(join(dir, "snap.json"), dir)).toContain('"ok"');
+			expect(readContainedSnapshotFile("snap.json", dir)).toContain('"ok"');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+	test("F-29: kb diff/kbPack/kbDeps cached exactly once and diff type validated before invocation", async () => {
+		const seen: unknown[] = [];
+		let diffReads = 0;
+		const input: Record<string, unknown> = {
+			config: fixtureConfig(),
+			leg: "muse",
+			repo: "acme/widgets",
+			prNumber: 1,
+			headSha: "x",
+			changedFiles: [],
+			kbPack: async (diff: string) => {
+				seen.push(diff);
+				return kbPackOk();
+			},
+			spawn: async () => "ok",
+			now: NOW,
+			snapshotBaseDir: FIXTURES,
+		};
+		Object.defineProperty(input, "diff", {
+			enumerable: true,
+			get() {
+				diffReads++;
+				return diffReads === 1 ? "first-diff" : "swapped-diff";
+			},
+		});
+		const r = await runBootPipelineRaw(input as never);
+		expect(diffReads).toBe(1);
+		expect(seen).toEqual(["first-diff"]);
+		expect(r.manifest.kb.mode).toBe("index-loaded");
+		// Non-string diff must degrade via kb policy, never reach kbPack.
+		let called = false;
+		const bad = await runBootPipelineRaw({
+			...input,
+			diff: 42 as never,
+			kbPack: async () => {
+				called = true;
+				return kbPackOk();
+			},
+		} as never);
+		expect(called).toBe(false);
+		expect(bad.manifest.kb.mode).toBe("index-unavailable");
+		expect(bad.manifest.stages.find((s) => s.name === "kb")!.detail).toContain(
+			"kb diff must be a string",
+		);
+	});
+	test("F-30: substrate repo validation decoupled from uplift outcome", async () => {
+		const base = {
+			leg: "muse" as const,
+			repo: "acme/widgets",
+			prNumber: 1,
+			headSha: "x",
+			changedFiles: [] as string[],
+			diff: "",
+			now: NOW,
+			kbPack: kbPackOk as never,
+			spawn: async () => "ok",
+			snapshotBaseDir: FIXTURES,
+		};
+		// Valid repo string + uplift degraded for prNumber: substrate still proceeds.
+		const degUplift = fixtureConfig();
+		(degUplift.tools as Record<string, Record<string, unknown>>).uplift!.failure = "degrade-loud";
+		const proceeded = await runBootPipelineRaw({ ...base, config: degUplift, prNumber: 0 } as never);
+		expect(proceeded.manifest.substrate.mode).toBe("snapshot");
+		// Non-string repo: substrate names its own cause, not a bare mismatch.
+		const invalidRepo = await runBootPipelineRaw({ ...base, config: degUplift, repo: 42 as never } as never);
+		expect(invalidRepo.manifest.substrate.mode).toBe("snapshot-unavailable");
+		expect(invalidRepo.manifest.stages.find((s) => s.name === "substrate")!.detail).toContain(
+			"reviewed repo is not a readable string",
+		);
+	});
 	test("F-23/F-24/F-26/F-28: symlink containment, resolve purity, configVersion, order+variant honoured", async () => {
 		const base = {
 			leg: "muse" as const,

@@ -165,13 +165,43 @@ export function resolveSnapshotPath(snapshotPath: string, baseDir?: string): str
  * and the read is rejected without unbounded allocation. Reading via the
  * fd means a later swap cannot redirect the bytes actually read.
  */
-function readResolvedSnapshotFd(resolved: string, base: string): string {
+function readResolvedSnapshotFd(resolved: string, base: string, openPath: string = resolved): string {
+	// F-28: capture the intended inode BEFORE open. Post-open pathname
+	// re-stats (statSync(resolved)) only prove the pathname at check time,
+	// not at open time: an intermediate swapped out before open and restored
+	// before the re-stat would pass while fd bytes came from the swapped
+	// location. Binding the fd to this pre-open dev/ino closes that
+	// swap-and-restore gap (a swap between this stat and open changes the
+	// inode and is rejected; on Linux the /proc fd identity below covers
+	// the same window by fd-bound path).
+	let preOpenDev: bigint;
+	let preOpenIno: bigint;
+	try {
+		const pre = statSync(resolved, { bigint: true });
+		if (!pre.isFile())
+			throw new BootConfigError(
+				"tools.substrate.snapshotPath",
+				"must be a readable regular file inside the allowed snapshot directory",
+			);
+		preOpenDev = pre.dev;
+		preOpenIno = pre.ino;
+	} catch (e) {
+		if (e instanceof BootConfigError) throw e;
+		throw new BootConfigError(
+			"tools.substrate.snapshotPath",
+			"must be a readable regular file inside the allowed snapshot directory",
+		);
+	}
 	let fd: number;
 	try {
+		// F-27: open the caller/lexical path (openPath), NOT the already
+		// realpath-resolved canonical target, so O_NOFOLLOW applies to the
+		// final component the caller named: a symlinked final component
+		// fails ELOOP here instead of being silently resolved away first.
 		// F-26: O_NONBLOCK so a FIFO/device at the path cannot block openSync
 		// indefinitely; the fstat below then rejects non-regular files.
 		fd = openSync(
-			resolved,
+			openPath,
 			constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
 		);
 	} catch {
@@ -243,13 +273,11 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 						!relNow.startsWith(`..${sep}`) &&
 						!isAbsolute(relNow);
 					if (contained) {
+						// F-28: bind to the PRE-open inode captured above, not a
+						// post-open pathname stat (which a swap-and-restore defeats).
 						const fdStat = fstatSync(fd, { bigint: true });
-						const pathStat = statSync(currentReal, { bigint: true });
 						fallbackOk =
-							fdStat.isFile() &&
-							pathStat.isFile() &&
-							fdStat.dev === pathStat.dev &&
-							fdStat.ino === pathStat.ino;
+							fdStat.isFile() && fdStat.dev === preOpenDev && fdStat.ino === preOpenIno;
 					}
 				} catch {
 					fallbackOk = false;
@@ -267,12 +295,14 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 		// /proc check leaves pathname=A-ino vs fd=B-ino mismatched, while
 		// the swapped state itself fails the /proc identity above.
 		{
+			// F-28: bind fd to the inode captured BEFORE open (not a post-open
+			// statSync(resolved), which follows symlinks and only proves the
+			// pathname at check time - a swap-and-restore before it would pass
+			// while fd bytes came from the swapped location).
 			let bindingOk = false;
 			try {
 				const fdBig = fstatSync(fd, { bigint: true });
-				const pathBig = statSync(resolved, { bigint: true });
-				bindingOk =
-					pathBig.isFile() && fdBig.dev === pathBig.dev && fdBig.ino === pathBig.ino;
+				bindingOk = fdBig.isFile() && fdBig.dev === preOpenDev && fdBig.ino === preOpenIno;
 			} catch {
 				bindingOk = false;
 			}
@@ -331,7 +361,12 @@ export function readContainedSnapshotFile(snapshotPath: string, baseDir?: string
 			"must not contain NUL bytes (fail-closed)",
 		);
 	const base = realpathOrResolve(resolve(baseDir));
-	return readResolvedSnapshotFd(resolveSnapshotPathFromBase(snapshotPath, base), base);
+	// F-27: open the lexical contained path so O_NOFOLLOW guards its final component.
+	return readResolvedSnapshotFd(
+		resolveSnapshotPathFromBase(snapshotPath, base),
+		base,
+		resolve(base, snapshotPath),
+	);
 }
 /** Reads an already-resolved snapshot path (F-24): containment is checked against the one base computed here and the fd is verified against resolvedPath without re-deriving it from a raw path again. */
 export function readResolvedSnapshotFile(resolvedPath: string, baseDir?: string): string {
@@ -361,6 +396,25 @@ export function readResolvedSnapshotFile(resolvedPath: string, baseDir?: string)
 	// Symlink escapes still fail: canonical form is the real target, so a
 	// link redirecting outside fails containment (dangling links fail
 	// closed inside realpathOrResolve).
+	// F-27: reject a symlinked FINAL component of the caller path up front.
+	// canonicalising first would resolve the link away (existingReal ===
+	// canonical then holds for its target) and opening canonical would
+	// bypass O_NOFOLLOW entirely. The fd read below also opens this lexical
+	// path, so a final symlink swapped in after this check still fails ELOOP.
+	const lexicalPath = resolve(resolvedPath);
+	{
+		let isFinalLink = false;
+		try {
+			isFinalLink = lstatSync(lexicalPath).isSymbolicLink();
+		} catch {
+			isFinalLink = false;
+		}
+		if (isFinalLink)
+			throw new BootConfigError(
+				"tools.substrate.snapshotPath",
+				"must resolve inside the allowed snapshot directory",
+			);
+	}
 	const canonical = realpathOrResolve(resolvedPath);
 	const rel = relative(base, canonical);
 	if (
@@ -396,7 +450,7 @@ export function readResolvedSnapshotFile(resolvedPath: string, baseDir?: string)
 			"tools.substrate.snapshotPath",
 			"must resolve inside the allowed snapshot directory",
 		);
-	return readResolvedSnapshotFd(canonical, base);
+	return readResolvedSnapshotFd(canonical, base, lexicalPath);
 }
 type BootTransport = "live" | "snapshot" | "off";
 type BootFailure = "abort" | "degrade-loud";
