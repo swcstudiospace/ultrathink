@@ -229,6 +229,13 @@ describe("SHAPE §7 shape block and flags", () => {
 		n.branches = [];
 		expect(derivedTopLevelCalls(graphOf([n]))).toBe(4 + 1 + 1);
 	});
+	test("F-25: verdict-less node with no allocation counts via the kind default, forged string included", () => {
+		const bare = node("n1", "generate");
+		expect(derivedTopLevelCalls(graphOf([bare]))).toBe(4 + 1 + 1);
+		const forged = node("n2", "generate");
+		(forged as unknown as Record<string, unknown>).allocatedBranches = "1";
+		expect(derivedTopLevelCalls(graphOf([forged]))).toBe(4 + 1 + 1);
+	});
 	test("F-24: legacy wave-bundled records derive one selection call per level, not per node", () => {
 		const nodes = [node("n1", "generate"), node("n2", "generate"), node("n3", "generate")];
 		for (const n of nodes) {

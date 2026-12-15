@@ -264,19 +264,38 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 			if (next === 0) queue.push(child);
 		}
 	}
-	// Cycle remnants (F-27): nodes Kahn could not settle (in or downstream of
-	// a cycle) all take a single level past the deepest settled node instead
-	// of relaxing until a pass cap -- relaxation on a cycle never converges
-	// and made this O(N(N+E)) with cap-dependent depths.
-	let remnantDepth: number | undefined;
-	for (const node of byId.values()) {
-		if (indegree.get(node.id) === 0)
-			remnantDepth = Math.max(remnantDepth ?? 0, depth.get(node.id) ?? 0);
-	}
-	if (remnantDepth !== undefined || byId.size > 0) {
-		const level = (remnantDepth ?? 0) + 1;
-		for (const node of byId.values()) {
-			if ((indegree.get(node.id) ?? 0) > 0) depth.set(node.id, level);
+	// Cycle remnants (F-23/F-27): Kahn could not settle nodes in or downstream
+	// of a cycle. Assign them one at a time (input order) at one past their
+	// deepest assigned dependency, preferring a node whose dependencies are
+	// all assigned and only breaking a cycle edge when none qualifies. A
+	// downstream node therefore lands strictly after the unsettled predecessor
+	// it depends on instead of sharing that predecessor's level, while only
+	// the cycle-closing edge itself is violated.
+	{
+		let settledMax = -1;
+		for (const id of byId.keys())
+			if ((indegree.get(id) ?? 0) === 0) settledMax = Math.max(settledMax, depth.get(id) ?? 0);
+		const unsettled = new Set<string>();
+		for (const id of byId.keys()) if ((indegree.get(id) ?? 0) > 0) unsettled.add(id);
+		const assigned = new Set<string>();
+		for (const id of byId.keys()) if (!unsettled.has(id)) assigned.add(id);
+		while (unsettled.size > 0) {
+			let pick: string | undefined;
+			for (const node of byId.values()) {
+				if (!unsettled.has(node.id)) continue;
+				if (depsOf(node).every((d) => assigned.has(d))) {
+					pick = node.id;
+					break;
+				}
+			}
+			pick ??= unsettled.values().next().value as string;
+			const node = byId.get(pick)!;
+			let level = settledMax + 1;
+			for (const d of depsOf(node))
+				if (assigned.has(d)) level = Math.max(level, (depth.get(d) ?? 0) + 1);
+			depth.set(pick, level);
+			assigned.add(pick);
+			unsettled.delete(pick);
 		}
 	}
 	const levels: ThoughtNode[][] = [];

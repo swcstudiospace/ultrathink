@@ -596,9 +596,9 @@ export function validateBranchSelection(
 			ok: false,
 			errors: ["selector payload presents no candidates to select from"],
 		};
-	// F-27: with no request, bound to the full presented range a shaped node
-	// can present (1..MAX_BRANCHES, indexes 6-8 included) -- the same range
-	// the strict whole-reply parse below accepts with a request.
+	// F-27: with no request, bound to the legacy 1..TOT_BRANCHES (5) range
+	// only -- indexes 6-8 were never presented to a legacy direct caller, so
+	// they do not validate here (see the F-16 comment above).
 	const allowed: readonly number[] =
 		request !== undefined
 			? presentedIndices.filter((k) => k >= 1 && k <= MAX_BRANCHES)

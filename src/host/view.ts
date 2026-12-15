@@ -355,11 +355,14 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		...(projectStageMetrics(record) ? { stageMetrics: projectStageMetrics(record) } : {}),
 		...(nodes.length > 0
 			? {
-					// F-42/F-29: prefer the recorded (measured) line; a derived
-					// line is marked "(derived)" so it is never presented as
-					// measured fact.
-					// F-28: never trust a persisted promptAccounting verbatim; derive from nodes.
-					promptAccounting: `${promptAccounting(graph?.nodes ?? [])} (derived)`,
+					// F-42/F-29/F-28: prefer the recorded (measured) line
+					// verbatim -- it carries retries/repair actual spend a
+					// node derivation would under-report; only a derived
+					// line is marked "(derived)".
+					promptAccounting:
+						typeof record.promptAccounting === "string" && record.promptAccounting.trim() !== ""
+							? record.promptAccounting
+							: `${promptAccounting(graph?.nodes ?? [])} (derived)`,
 				}
 			: {}),
 		...(projectDispatchGate(record)

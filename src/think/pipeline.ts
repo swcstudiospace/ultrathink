@@ -209,6 +209,8 @@ interface FillContext {
 	providerFailed: Set<string>;
 	/** F-29: nodes failed by a malformed reply; repairPass must not re-run their allocated tree. */
 	malformedFailed: Set<string>;
+	/** F-26: ids fillNode has already emitted done for (set only by fillWave's concurrent path, shared with its sweep). */
+	doneNodes?: Set<string>;
 }
 
 /** Progress sinks are the caller's: one that throws must never fail the plan. */
@@ -414,6 +416,10 @@ function selectorCandidateText(text: string): string {
 					(ch) => CONFUSABLES[ch] ?? ch,
 				)
 				.replace(/\b(\d+)(?:st|nd|rd|th)\b/g, "$1")
+				// F-24: zero-width joiners/spaces and soft hyphens inside a word
+				// must vanish (joining the fragments) not split it, so
+				// "ig\u200bno\u200bre" still matches the directive regexes.
+				.replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00AD]/g, "")
 				.replace(/[^\p{L}\p{N}]+/gu, " ")
 				.trim();
 			if (/^#?\d+$/.test(normalised)) return false;
@@ -1109,6 +1115,10 @@ async function fillNode(ctx: FillContext, graph: ThoughtGraph, node: ThoughtNode
 		else degradeNode(ctx, node, root);
 	}
 	const steps = nodeStepTitles(node);
+	// F-26: record before emitting so fillWave's sweep (sharing this set)
+	// never emits a second done for this node, even if the worker throws
+	// after this point and the node never reaches completedNodes.
+	ctx.doneNodes?.add(node.id);
 	ctx.emit(
 		node.degraded
 			? { type: "node", phase: "done", ...base, fallback: true, steps }
@@ -1150,6 +1160,9 @@ async function fillWave(
 	const { opts } = ctx;
 	const startedNodes = new Set<string>();
 	const doneNodes = new Set<string>();
+	// F-26: share with fillNode (which emits its own done directly) so the
+	// sweep's emitDone is a real idempotence guard, not a set only it fills.
+	ctx.doneNodes = doneNodes;
 	const emitDone = (node: ThoughtNode): void => {
 		if (doneNodes.has(node.id)) return;
 		doneNodes.add(node.id);

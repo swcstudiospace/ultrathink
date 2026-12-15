@@ -68,6 +68,11 @@ describe("buildPlanView double uplift projection", () => {
 			"1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59 (derived)",
 		);
 	});
+	test("F-28: a recorded measured promptAccounting is preferred verbatim", () => {
+		const measured = "1 graph + 7 node trees (80 branches + 9 selections) + 2 uplifts = 92";
+		const view = buildPlanView({ ...record7(), promptAccounting: measured }, 0);
+		expect(view.promptAccounting).toBe(measured);
+	});
 
 	test("projects recorded stageMetrics verbatim and drops malformed rows (AC-53)", () => {
 		const withMetrics = {

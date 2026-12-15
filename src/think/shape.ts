@@ -467,8 +467,15 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 					(Array.isArray(node.branches) && node.branches.length > 0
 						? node.branches.length
 						: undefined) ??
-					node.allocatedBranches ??
-					0;
+					// F-25: mirror promptAccounting exactly -- a forged
+					// non-integer/non-numeric allocatedBranches falls through
+					// to the kind default (>=5) instead of counting none.
+					(typeof node.allocatedBranches === "number" &&
+					Number.isInteger(node.allocatedBranches) &&
+					node.allocatedBranches >= 0
+						? node.allocatedBranches
+						: undefined) ??
+					defaultBranchesForKind(node.kind);
 				if (count >= 2) selectCalls += 1;
 			}
 		}
