@@ -38,13 +38,12 @@ Dense default bound to component budget think-pipeline.dense_plan_render_ms; exp
 
 ## Amendment (2026-12-11, P-SPE-23 Wave 2 U-SHAPE, SPE-47652)
 
-MIN_NODES was amended from 6 to 5 (MAX_NODES stays 8), per SHAPE.md S2.1 of the
-Ultrathink GoT×ToT + XML tagging upgrade programme. Rationale: the measured
-distribution under 6-8 was {7: 7, 8: 3} (mean 7.3, zero plans at the 6 floor) -
-small, single-surface requests were forced to pad to 6 nodes, and padding nodes
-add ToT abandonment surface without adding conclusions. A 5-node floor lets a
-genuinely small request run understand, decompose, generate, critique,
-synthesize with no filler node. Node count guidance comes from the request
+MIN_NODES remains 6 (MAX_NODES stays 8): a 5-node floor was proposed per
+SHAPE.md S2.1 of the Ultrathink GoT×ToT + XML tagging upgrade programme, but
+it was not adopted in code -- `src/think/types.ts` keeps `MIN_NODES=6`,
+`src/think/prompts.ts` requires 6-8 nodes, `prescribedNodeCount` returns 6
+for the single-surface/single-deliverable case, and tests assert
+`MIN_NODES=6`. The 6-8 window above is the implemented contract. Node count guidance comes from the request
 signals in the SHAPE S2.2 sizing table, carried as normative prompt text in
 the graph prompt only: `runThink` does not derive sizing signals or a
 prescribed count in production, so the `node_count_below_sizing_table` flag
@@ -52,5 +51,5 @@ in `computeShapeFlags` fires only when a caller supplies `prescribed`
 (tests/analysis), not as a record-level production check. Likewise
 `derivedTopLevelCalls` is an analysis/test helper; production
 `ShapeBlock.topLevelCalls` stays null. FALLBACK_GRAPH
-is unchanged at 6 nodes (an emergency shape, inside the new 5-8 window).
+is unchanged at 6 nodes (an emergency shape, inside the 6-8 window).
 MIN_STEPS 5 / MAX_STEPS 8 and the no-truncation decision are unchanged.

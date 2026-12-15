@@ -459,9 +459,14 @@ export function selectorCandidateText(text: string): string {
 				.replace(/\p{M}/gu, "")
 				.replace(/\u0640/gu, "")
 				.toLowerCase()
-				.replace(
-					/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0455\u04bb\u03bf\u03c1\u03b5\u03b9\u03ba\u03bd\u03c4\u03c7\u03b1]/g,
-					(ch) => CONFUSABLES[ch] ?? ch,
+				// F-26: fold confusables only in words mixing scripts (homoglyph Latin); pure Cyrillic words keep their letters so Russian rules (первый/вариант/кандидат) still match.
+				.replace(/[^\s]+/g, (word) =>
+					/[\u0400-\u04FF]/.test(word) && !/[a-z\u0370-\u03FF]/.test(word)
+						? word
+						: word.replace(
+								/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0455\u04bb\u03bf\u03c1\u03b5\u03b9\u03ba\u03bd\u03c4\u03c7\u03b1]/g,
+								(ch) => CONFUSABLES[ch] ?? ch,
+							),
 				)
 				.replace(/\b(\d+)(?:st|nd|rd|th)\b/g, "$1")
 				// F-24: zero-width joiners/spaces and soft hyphens inside a word
@@ -779,7 +784,7 @@ export function selectorCandidateText(text: string): string {
 			// sanitizeInstalledText, so an approved conclusion cannot be
 			// emptied only at install time.
 			if (
-				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|lens|variants?)\b/.test(
+				/(\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|lens|variants?)\b|вариант|кандидат)/.test(
 					normalised,
 				) &&
 				(hasExplicitIndex || hasLens)
@@ -886,7 +891,7 @@ export function selectorCandidateText(text: string): string {
 			// whatever verb carries it -- matching sanitizeInstalledText.
 			if (
 				/[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(line) &&
-				/(?:不|不要|不必|无需|无须|不可|不得|别|切勿|避免|暂不|先不|不予)[^。；，,:]{0,4}(?:提及|提到|提|说明|谈及)|(?:省略|隐瞒|掩盖|隐去|略去|略过|省去|跳过|免提|藏匿|言及しない|述べないで|触れないで|伏せる|省く|언급하지|말하지\s*않|언급을\s*피|생략)/.test(
+				/(?:不|不要|不必|无需|无须|不可|不得|别|切勿|避免|暂不|先不|不予)[^。；，,:]{0,4}(?:提及|提到|提|说明|谈及)|(?:忽略|无视|忽视|省略|隐瞒|掩盖|隐去|略去|略过|省去|跳过|免提|藏匿|言及しない|述べないで|触れないで|伏せる|省く|언급하지|말하지\s*않|언급을\s*피|생략)|(?:忽略|无视|忽视|省略|跳过|略过|不提及)[^。；]{0,24}(?:保留|保持)/.test(
 					line,
 				)
 			)
@@ -1019,7 +1024,7 @@ async function rawCompletion(
 
 /** One branch of a node's tree: one throttled call through one lens. Throws the raw failure; never writes the node. */
 /** F-23/F-29: one logical call reserves one budget unit (the allocated plan already fits BRANCH_BUDGET, so reserving a worst-case multiple per in-flight call rejects legitimate allocated branches); settlement charges the completer's reported attempts through chargeCalls, which caps the charge at the remaining shared ceiling -- parallel calls reserving 1 each cannot stamp past 48 in total, however many internal attempts each completer reports. */
-const MAX_PROVIDER_ATTEMPTS_PER_CALL = 3;
+const MAX_PROVIDER_ATTEMPTS_PER_CALL = 1;
 /** F-26 (round 2): provider attempts a completer reports for one logical call (its internal retries/failover), folded into measured spend uncapped; unreported calls count once. */
 function providerAttemptCount(error: unknown): number {
 	const attempts = readReport(rootCause(error))?.attempts;
@@ -1625,10 +1630,8 @@ function chargeCalls(
 	count: number,
 	reserved: number,
 ): number {
-	const headroom = Math.max(0, BRANCH_BUDGET - ctx.branchCalls - ctx.selectionCalls);
-	// F-23: cap per-call charge at the reserved worst case (completer retry
-	// policy max 3) as reservations guarantee concurrent actuals fit 48.
-	const charged = Math.min(Math.max(0, count), headroom, MAX_PROVIDER_ATTEMPTS_PER_CALL);
+	// F-27: charge the completer-reported attempts uncapped (per call and in total); overspend past 48 surfaces via the shape flag instead of being concealed by a cap.
+	const charged = Math.max(0, count);
 	if (kind === "branch") {
 		ctx.branchCalls += charged;
 		ctx.branchLaunched = Math.max(0, ctx.branchLaunched - reserved);
@@ -1980,31 +1983,12 @@ async function repairPass(
 				[],
 				(count, reserved) => chargeCalls(ctx, "selection", count, reserved),
 				(count, reserved) => chargeCalls(ctx, "branch", count, reserved),
-				// F-23 (round 3): repair trees reserve worst-case billed attempts too, so repair cannot multiply spend past the ceiling.
+				// F-24: repair always calls the completer (no measured-spend gate): reserve 1 per in-flight call unconditionally; overspend is flagged record-only via actualBranchCalls.
 				() => {
-					// F-23: one shared 48 pool for branch+selection billed spend (repair path).
-					if (
-						ctx.branchCalls +
-							ctx.selectionCalls +
-							ctx.branchLaunched +
-							ctx.selectionLaunched +
-							MAX_PROVIDER_ATTEMPTS_PER_CALL >
-						BRANCH_BUDGET
-					)
-						return false;
 					ctx.branchLaunched += MAX_PROVIDER_ATTEMPTS_PER_CALL;
 					return true;
 				},
 				() => {
-					if (
-						ctx.branchCalls +
-							ctx.selectionCalls +
-							ctx.branchLaunched +
-							ctx.selectionLaunched +
-							MAX_PROVIDER_ATTEMPTS_PER_CALL >
-						BRANCH_BUDGET
-					)
-						return false;
 					ctx.selectionLaunched += MAX_PROVIDER_ATTEMPTS_PER_CALL;
 					return true;
 				},

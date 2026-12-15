@@ -377,10 +377,35 @@ function recordedBranchSpendExceeded(record: SessionRecord): boolean {
 /**
  * F-27 (round 3): measured spend is operator-facing accounting, not discarded for the nominal allocation. When per-node attempt stamps are recorded, the stamp-derived line governs -- verbatim when a recorded line corroborates the stamp sums exactly, marked `(measured)` when no line was recorded. A recorded line matching neither stamps nor derivation is unauthenticated and falls back to the derived line (undefined here).
  */
-function measuredPromptAccounting(_record: SessionRecord): string | undefined {
-	// F-27: persisted stamps are unauthenticated; never sum/present them.
-	// Caller falls back to the derived line from unstamped nodes only.
-	return undefined;
+function measuredPromptAccounting(record: SessionRecord): string | undefined {
+	const nodes = record.graph?.nodes ?? [];
+	if (nodes.length === 0) return undefined;
+	const safe = (v: unknown): number | undefined =>
+		typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : undefined;
+	let branches = 0;
+	let selections = 0;
+	for (const n of nodes) {
+		const b = safe((n as { branchAttempts?: unknown }).branchAttempts);
+		const s = safe((n as { selectionAttempts?: unknown }).selectionAttempts);
+		if (b === undefined || s === undefined) return undefined;
+		branches += b;
+		selections += s;
+	}
+	const recorded = record.promptAccounting;
+	// F-25: honour the recorded line verbatim only when every node's stamps sum exactly to it (node count, branches, selections and total all corroborated).
+	if (typeof recorded === "string") {
+		const m = ACCOUNTING_RE.exec(recorded);
+		if (
+			m &&
+			Number(m[1]) === nodes.length &&
+			Number(m[2]) === branches &&
+			Number(m[3]) === selections &&
+			Number(m[4]) === branches + selections + 3
+		)
+			return recorded;
+		return undefined;
+	}
+	return `${promptAccounting(nodes.length, { branches, selections })} (measured)`;
 }
 
 export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanView {
@@ -427,7 +452,10 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				: "";
 		return {
 			id: node.id,
-			title: node.title,
+			// F-29: persisted titles carry the same steering risk as conclusions: sanitise through the selector+installed pair, never verbatim.
+			title: sanitizeInstalledText(
+				selectorCandidateText(typeof node.title === "string" ? node.title : ""),
+			),
 			kind: node.kind,
 			wave: waveOf.get(node.id) ?? 0,
 			dependsOn: Array.isArray(node.dependsOn) ? [...node.dependsOn] : [],
