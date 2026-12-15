@@ -309,11 +309,44 @@ function validatedRecordedAccounting(
 		const used = shape.branchBudget.used;
 		return isNonNegativeInt(used) ? used : undefined;
 	})();
+	// F-25 provenance: a persisted line is unauthenticated like persisted
+	// totEvidence (never rendered verbatim). ShapeUsed matching proves nothing
+	// -- a forged record carries its own shape block. Verbatim acceptance
+	// requires per-node measured stamps on the record's own nodes summing
+	// exactly to the claimed totals, or a claim that exactly equals the
+	// derivation from those nodes; a merely plausible inflated line (even a
+	// shape-used-matching or legacy one) falls back to the marked derivation.
+	const rawNodes: readonly unknown[] = Array.isArray(record.graph?.nodes)
+		? record.graph.nodes
+		: [];
+	const stampSum = (key: "branchAttempts" | "selectionAttempts"): number | undefined => {
+		if (rawNodes.length === 0) return undefined;
+		let sum = 0;
+		for (const node of rawNodes) {
+			if (!isRecord(node) || !isNonNegativeInt(node[key])) return undefined;
+			sum += node[key] as number;
+		}
+		return sum;
+	};
+	const stampedBranches = stampSum("branchAttempts");
+	const stampedSelections = stampSum("selectionAttempts");
+	const hasProvenance = (branches: number, selections: number): boolean =>
+		stampedBranches !== undefined &&
+		stampedSelections !== undefined &&
+		stampedBranches === branches &&
+		stampedSelections === selections;
+	const derived = ACCOUNTING_RE.exec(promptAccounting(record.graph?.nodes ?? []));
+	const derivedBranches = derived ? Number(derived[2]) : undefined;
+	const derivedSelections = derived ? Number(derived[3]) : undefined;
 	const legacy = ACCOUNTING_LEGACY_RE.exec(value);
 	if (legacy) {
 		const nodeCount = Number(legacy[1]);
 		if (nodeCount !== nodes.length || Number(legacy[2]) !== nodeCount * 6 + 3) return undefined;
-		return shapeUsed === undefined || shapeUsed === nodeCount * 5 ? value : undefined;
+		if (shapeUsed !== undefined && shapeUsed !== nodeCount * 5) return undefined;
+		// Legacy lines carried no measured stamps: only provenance or an exact
+		// match to the current derivation earns verbatim (unmarked) display.
+		if (hasProvenance(nodeCount * 5, nodeCount)) return value;
+		return undefined;
 	}
 	const match = ACCOUNTING_RE.exec(value);
 	if (!match) return undefined;
@@ -323,11 +356,11 @@ function validatedRecordedAccounting(
 	if (nodeCount !== nodes.length || Number(match[4]) !== branches + selections + 3)
 		return undefined;
 	if (shapeUsed !== undefined && branches !== shapeUsed) return undefined;
-	const derived = ACCOUNTING_RE.exec(promptAccounting(record.graph?.nodes ?? []));
 	if (derived) {
 		if (branches < Number(derived[2]) || selections < Number(derived[3])) return undefined;
+		if (branches === derivedBranches && selections === derivedSelections) return value;
 	}
-	return value;
+	return hasProvenance(branches, selections) ? value : undefined;
 }
 
 export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanView {

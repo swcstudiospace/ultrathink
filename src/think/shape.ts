@@ -294,15 +294,23 @@ function computeShapeFlags(
 	}
 	let used = 0;
 	for (const node of nodes) {
+		// F-23: a negative integer allocation is as forged as a fractional one:
+		// normalize it to the kind default instead of summing it as-is (which
+		// understated `used` and could mask branch_budget_exceeded).
 		const allocated =
-			typeof node.allocatedBranches === "number" && Number.isFinite(node.allocatedBranches)
+			typeof node.allocatedBranches === "number" &&
+			Number.isFinite(node.allocatedBranches) &&
+			node.allocatedBranches >= 0
 				? node.allocatedBranches
 				: defaultBranchesForKind(node.kind);
 		// F-26: report the value actually summed into `used` (and into
 		// buildShapeBlock's allocated total): a forged fractional allocation
 		// contributes its kind default there, so the flag must not claim the
 		// fractional value as `allocated`/`actual` while `used` counts the default.
-		const summed = Number.isInteger(allocated) ? allocated : defaultBranchesForKind(node.kind);
+		const summed =
+			Number.isInteger(allocated) && allocated >= 0
+				? allocated
+				: defaultBranchesForKind(node.kind);
 		used += summed;
 		const delivered = Array.isArray(node.branches) ? node.branches.length : undefined;
 		if (
@@ -400,9 +408,11 @@ export function buildShapeBlock(
 	const allocated = safeNodes.reduce(
 		(sum, node) =>
 			sum +
+			// F-23: negative integers normalize to the kind default, never summed as-is.
 			(typeof node.allocatedBranches === "number" &&
 			Number.isFinite(node.allocatedBranches) &&
-			Number.isInteger(node.allocatedBranches)
+			Number.isInteger(node.allocatedBranches) &&
+			node.allocatedBranches >= 0
 				? node.allocatedBranches
 				: defaultBranchesForKind(node.kind)),
 		0,

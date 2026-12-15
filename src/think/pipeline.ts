@@ -412,10 +412,16 @@ const CONFUSABLES: Record<string, string> = {
 	"\u03c7": "x",
 	"\u03b1": "a",
 };
+/** F-24: characters that fragment a keyword visually (combining marks, format/VS/tatweel) -- stripped from judged AND emitted text alike, so the selector sees exactly the text that was judged, never the fragmented original. */
+const SELECTOR_FRAGMENT_RE = /(?:\p{M}|\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640\u200C\u200D)/gu;
+function selectorEmittedText(segment: string): string {
+	return segment.normalize("NFKD").replace(SELECTOR_FRAGMENT_RE, "");
+}
 function selectorCandidateText(text: string): string {
 	// F-24: judge sentences, not physical lines: parseNodeFill conclusions are single-line (possibly multi-sentence), so line-splitting either blanks a whole legitimate conclusion for one directive sentence or waves a directive through when punctuation joins it. Sentence segments keep the surviving text of the same fill.
 	const kept = text
 		.split(/\r?\n|(?<=[.!?;:])\s+/)
+		.map((line) => selectorEmittedText(line))
 		.filter((line) => {
 			const normalised = line
 				.normalize("NFKD")
@@ -440,9 +446,19 @@ function selectorCandidateText(text: string): string {
 			// F-25: spaced/punctuated letters survive word regexes; the squeezed form has no separators left to hide behind.
 			if (SELECTOR_SQUEEZED_RE.test(normalised.replace(/\s+/g, ""))) return false;
 			// F-24: foreign selection imperatives, bare-index fragments, and demonstrative pick assertions (split steering).
+			// F-26: judge the emitted (fragment-stripped) line and the normalised copy
+			// alike, and cover CJK imperatives/nouns naming a candidate index
+			// (e.g. Chinese "请选择候选3", Japanese/Korean equivalents) that the
+			// original small foreign-word list missed entirely.
 			if (
 				/\u0432\u044b\u0431\u0435\u0440|\u0432\u044b\u0431\u0435\u0440\u0438\u0442\u0435|\u0438\u0437\u0431\u0435\u0440|\u043f\u0440\u0435\u0434\u043f\u043e\u0447|choisis|choisissez|selectionn|elige|selecciona|selecione|scegli|escolhe/i.test(
 					line,
+				) ||
+				/(?:选择|挑选|选定|选取|请选|选出|選択|選抜|選んで|候補を選|선택|고르|골라)/.test(line) ||
+				/(?:候选|选项|分支|候補|후보|候选人)\s*(?:第)?\s*(?:[1-8]|[一二三四五六七八])/.test(line) ||
+				/第\s*(?:[1-8]|[一二三四五六七八])\s*(?:个|候选|选项|分支|候補|후보)/.test(line) ||
+				/\u0432\u044b\u0431\u0435\u0440|\u0438\u0437\u0431\u0435\u0440|choisis|elige|selecciona|scegli|escolhe|选择|选择|選択|선택/.test(
+					normalised,
 				)
 			)
 				return false;

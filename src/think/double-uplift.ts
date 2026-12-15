@@ -93,16 +93,13 @@ export function promptAccounting(
 				sum +
 				// F-27: measured attempts (retries/repair included) when recorded,
 				// not the nominal allocation. F-25: non-numeric forged values fall through.
-				// F-23: a degraded node with no measured attempts and no delivered
-				// branches (the graph-failure skipped fill: degraded, allocated
-				// stamped by allocateBranches, branchAttempts absent) spent zero
-				// branch calls -- counting its allocation would over-report spend.
-				(safeNum(n.branchAttempts) ??
-					(n.degraded &&
-					!(Array.isArray(n.branches) && n.branches.length > 0) &&
-					!(Array.isArray(n.totEvidence?.branches) && n.totEvidence.branches.length > 0)
-						? 0
-						: undefined) ??
+				// F-26: a degraded node with no measured branchAttempts spent zero
+				// branch calls in this run (graph-failure skip: degraded stamped,
+				// allocatedBranches stamped, fills never ran). Legacy branches /
+				// totEvidence left on such a node by fallback/adjacent state must
+				// not resurrect its allocation; a degraded node that did attempt
+				// branches carries a branchAttempts stamp, which governs above.
+				(safeNum(n.branchAttempts) ?? (n.degraded ? 0 : undefined) ??
 					safeNum(n.allocatedBranches) ??
 					safeNum(n.totEvidence?.allocatedBranches) ??
 					// F-29: an empty branches array (legacy pre-shape init []) is absent, not a measured 0 -- fall through to the kind default as the selections derivation does.

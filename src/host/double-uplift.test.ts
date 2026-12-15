@@ -68,10 +68,36 @@ describe("buildPlanView double uplift projection", () => {
 			"1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59 (derived)",
 		);
 	});
-	test("F-28: a recorded measured promptAccounting is preferred verbatim", () => {
+	test("F-28: a recorded measured promptAccounting is preferred verbatim only with per-node stamp provenance", () => {
 		const measured = "1 graph + 7 node trees (80 branches + 9 selections) + 2 uplifts = 92";
-		const view = buildPlanView({ ...record7(), promptAccounting: measured }, 0);
-		expect(view.promptAccounting).toBe(measured);
+		const base = record7();
+		const stamped = {
+			...base,
+			graph: {
+				...base.graph,
+				nodes: base.graph.nodes.map((n, i) => ({
+					...n,
+					branchAttempts: i === 0 ? 14 : 11,
+					selectionAttempts: i === 0 ? 3 : 1,
+				})),
+			},
+		} as unknown as SessionRecord;
+		expect(buildPlanView({ ...stamped, promptAccounting: measured }, 0).promptAccounting).toBe(
+			measured,
+		);
+	});
+
+	test("F-25: a shape-used-matching inflated recorded line with no stamp provenance falls back to the marked derivation", () => {
+		const measured = "1 graph + 7 node trees (80 branches + 9 selections) + 2 uplifts = 92";
+		const base = record7();
+		const forged = {
+			...base,
+			promptAccounting: measured,
+			graph: { ...base.graph, shape: { branchBudget: { ceiling: 48, used: 80 } } },
+		} as unknown as SessionRecord;
+		const view = buildPlanView(forged, 0);
+		expect(view.promptAccounting).not.toBe(measured);
+		expect(view.promptAccounting).toContain("(derived)");
 	});
 
 	test("projects recorded stageMetrics verbatim and drops malformed rows (AC-53)", () => {

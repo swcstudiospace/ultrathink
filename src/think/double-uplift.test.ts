@@ -100,6 +100,23 @@ describe("promptAccounting", (): void => {
 		);
 	});
 
+	test("F-26: degraded node with no branchAttempts counts zero branches even with legacy branches/totEvidence present", (): void => {
+		const nodes = graph(2).nodes;
+		nodes[0]!.degraded = true;
+		nodes[0]!.allocatedBranches = 6;
+		nodes[0]!.branches = [{ thinking: "t", conclusion: "c" }];
+		nodes[0]!.totEvidence = {
+			allocatedBranches: 6,
+			branches: [{ index: 1, lens: "direct", steps: 5, conclusion: "c", survived: true }],
+			selectedBranch: null,
+		};
+		nodes[1]!.allocatedBranches = 5;
+		// node1 only: 5 branches + 1 selection; degraded node contributes 0.
+		expect(promptAccounting(nodes)).toBe(
+			"1 graph + 2 node trees (5 branches + 1 selections) + 2 uplifts = 9",
+		);
+	});
+
 	test("derived: per-node selections count once each, zero-selection modes count zero (F-23)", (): void => {
 		const evidence = (
 			allocatedBranches: number,
