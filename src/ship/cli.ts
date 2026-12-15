@@ -184,11 +184,11 @@ function countFailedRounds(config: ShipConfig, rounds: ReviewResult[]): number {
 /** Minutes with one decimal, for messages. */
 const minutes = (ms: number) => String(Math.round(ms / 6000) / 10);
 
-/** One attempt as a PR-comment list line: `- <ISO time> <step> <sha7> <outcome>[ <score>/5][ — <detail>]`. */
+/** One attempt as a PR-comment list line: `- <ISO time> <step> <sha7> <outcome>[ <score>/5][ - <detail>]`. */
 function formatAttempt(attempt: ShipAttempt): string {
 	const at = Number.isFinite(attempt.at) ? new Date(attempt.at).toISOString() : String(attempt.at);
 	const score = typeof attempt.score === "number" ? ` ${attempt.score}/${GREPTILE_MAX_SCORE}` : "";
-	const detail = attempt.detail ? ` — ${attempt.detail}` : "";
+	const detail = attempt.detail ? ` - ${attempt.detail}` : "";
 	return `- ${at} ${attempt.step} ${attempt.headSha.slice(0, 7)} ${attempt.outcome}${score}${detail}`;
 }
 
@@ -1950,7 +1950,7 @@ function trustedSessionsReal(): string | undefined {
 
 /**
  * True when any component of `resolved` is a symlink, walking every component from the
- * filesystem root (sep-joined) — never stopping at the first matching root. The only
+ * filesystem root (sep-joined) - never stopping at the first matching root. The only
  * exempt symlinks are ancestors of (or equal to) the trusted state dir in lexical or
  * real form (OS-level links such as macOS `/var` -> `/private/var`); a symlinked
  * ancestor at/above cwd/HOME/tmpdir therefore cannot launder a path into the trusted
@@ -1976,7 +1976,7 @@ function hasSymlinkComponent(resolved: string): boolean {
 	return false;
 }
 
-/** Exact GitHub head verification: status present, headSha a string, and exact case-insensitive equality — a short prefix of the real SHA never verifies. */
+/** Exact GitHub head verification: status present, headSha a string, and exact case-insensitive equality - a short prefix of the real SHA never verifies. */
 function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean {
 	if (!status || typeof status.headSha !== "string" || typeof boundHead !== "string") return false;
 	if (!/^[0-9a-f]+$/i.test(boundHead) || !/^[0-9a-f]+$/i.test(status.headSha)) return false;

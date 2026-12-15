@@ -215,7 +215,7 @@ export function bindShip(
 				// only history and audit attempts: no assessment (it has no reliable head
 				// key), waiver, pending/waiting, merge/block stamps or any unenumerated
 				// prior field carries over. A passing attempt (review or merge) without an
-				// exact head match — including a missing/non-string headSha — is dropped;
+				// exact head match - including a missing/non-string headSha - is dropped;
 				// non-passing attempts stay as audit log.
 				const ship: ShipState = {
 					phase: "pr-open",
