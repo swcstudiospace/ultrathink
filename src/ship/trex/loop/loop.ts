@@ -452,6 +452,14 @@ function trexQuarantineBaseDir(): string {
 export function trexQuarantineMarkerPath(cwd: string): string {
 	return join(trexQuarantineBaseDir(), `${trexQuarantineCwdHash(cwd)}.json`);
 }
+/** F-50: mirror marker in tmpdir, written together with the primary on
+ * every real quarantine. Deleting/tampering with only one location no
+ * longer clears quarantine; a present-but-invalid mirror fails closed
+ * in trexQuarantineMarkerExists (a mirror is never planted by PR code,
+ * which cannot reach either location from the sandbox). */
+function trexQuarantineMirrorPath(cwd: string): string {
+	return join(tmpdir(), "ultrathink-trextend-quarantine", `${trexQuarantineCwdHash(cwd)}.json`);
+}
 /** F-46/F-47: quarantine dir must be a real dir, never a planted symlink. */
 function trexQuarantineDirSafe(create: boolean): string | null {
 	const dir = trexQuarantineBaseDir();
@@ -527,12 +535,17 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 		}
 		const at = new Date().toISOString();
 		const cwdHash = trexQuarantineCwdHash(cwd);
-		writeFileNoFollow(
-			abs,
-			Buffer.from(
-				`${JSON.stringify({ v: 1, cwdHash, reason: TREX_QUARANTINE_REASON, at, mac: trexQuarantineMac(secret, cwdHash, at) })}\n`,
-			),
+		const content = Buffer.from(
+			`${JSON.stringify({ v: 1, cwdHash, reason: TREX_QUARANTINE_REASON, at, mac: trexQuarantineMac(secret, cwdHash, at) })}\n`,
 		);
+		writeFileNoFollow(abs, content);
+		try {
+			const mirrorDir = dirname(trexQuarantineMirrorPath(cwd));
+			mkdirSync(mirrorDir, { mode: 0o700 });
+			writeFileNoFollow(trexQuarantineMirrorPath(cwd), content);
+		} catch {
+			/* best-effort mirror; primary marker above still quarantines */
+		}
 	} catch {
 		/* best-effort; in-memory set still quarantines this process */
 	}
@@ -541,22 +554,30 @@ export function writeTrexQuarantineMarker(cwd: string): void {
 export function trexQuarantineMarkerIsValid(cwd: string): boolean {
 	try {
 		if (!trexQuarantineDirSafe(false)) return false;
-		const abs = trexQuarantineMarkerPath(cwd);
-		const st = lstatSync(abs);
-		if (!st.isFile() || st.size > 4096) return false;
-		const parsed = JSON.parse(readFileSync(abs, "utf8")) as Record<string, unknown>;
-		if (parsed.v !== 1 || parsed.reason !== TREX_QUARANTINE_REASON) return false;
-		const cwdHash = trexQuarantineCwdHash(cwd);
-		if (parsed.cwdHash !== cwdHash || typeof parsed.at !== "string" || typeof parsed.mac !== "string")
-			return false;
-		const age = Date.now() - Date.parse(parsed.at);
-		if (!Number.isFinite(age) || age < -300_000 || age > TREX_QUARANTINE_TTL_MS) return false;
 		const secret = trexQuarantineSecret(false);
 		if (!secret) return false;
-		const expected = trexQuarantineMac(secret, cwdHash, parsed.at);
-		const got = Buffer.from(parsed.mac, "utf8");
-		const want = Buffer.from(expected, "utf8");
-		return got.length === want.length && timingSafeEqual(got, want);
+		const cwdHash = trexQuarantineCwdHash(cwd);
+		const validAt = (abs: string): boolean => {
+			try {
+				const st = lstatSync(abs);
+				if (!st.isFile() || st.size > 4096) return false;
+				const parsed = JSON.parse(readFileSync(abs, "utf8")) as Record<string, unknown>;
+				if (parsed.v !== 1 || parsed.reason !== TREX_QUARANTINE_REASON) return false;
+				if (parsed.cwdHash !== cwdHash || typeof parsed.at !== "string" || typeof parsed.mac !== "string")
+					return false;
+				const age = Date.now() - Date.parse(parsed.at);
+				if (!Number.isFinite(age) || age < -300_000 || age > TREX_QUARANTINE_TTL_MS) return false;
+				const expected = trexQuarantineMac(secret, cwdHash, parsed.at);
+				const got = Buffer.from(parsed.mac, "utf8");
+				const want = Buffer.from(expected, "utf8");
+				return got.length === want.length && timingSafeEqual(got, want);
+			} catch {
+				return false;
+			}
+		};
+		// F-50: either location authenticates -- deleting one copy of a
+		// real quarantine marker no longer clears it.
+		return validAt(trexQuarantineMarkerPath(cwd)) || validAt(trexQuarantineMirrorPath(cwd));
 	} catch {
 		return false;
 	}
@@ -568,7 +589,16 @@ function trexQuarantineMarkerExists(cwd: string): boolean {
 	} catch {
 		/* best-effort */
 	}
-	return trexQuarantineMarkerIsValid(cwd);
+	if (trexQuarantineMarkerIsValid(cwd)) return true;
+	// F-50: fail closed on a present-but-invalid MIRROR (only ever written
+	// on a real quarantine; tampering/deleting its secret or bytes must
+	// not silently clear cross-process quarantine). A lone invalid
+	// primary is still ignored (PR-plantable shape, never honoured).
+	try {
+		return lstatSync(trexQuarantineMirrorPath(cwd)).isFile();
+	} catch {
+		return false;
+	}
 }
 function pinSpoolDir(dir: string): void {
 	spoolDirPins.set(dir, (spoolDirPins.get(dir) ?? 0) + 1);
@@ -594,11 +624,20 @@ function enumeratePaths(
 	maxDepth = SNAPSHOT_MAX_DEPTH,
 	signal?: AbortSignal,
 	deadlineMs?: number,
-): { paths: string[]; unreadableDirs: string[] } {
+): Promise<{ paths: string[]; unreadableDirs: string[] }> {
 	const out: string[] = [];
 	const unreadableDirs: string[] = [];
 	const deadline = deadlineMs ?? Date.now() + SNAPSHOT_DEADLINE_MS;
-	const walkRel = (rel: string, depth = 0, ancestors: readonly string[] = []): void => {
+	// F-51: each real directory is descended at most once across all
+	// alias siblings (per-ancestor guard alone re-walks a large tree
+	// once per in-root dir symlink).
+	const seenRealDirs = new Set<string>();
+	try {
+		seenRealDirs.add(realpathSync(root));
+	} catch {
+		/* lexical root */
+	}
+	const walkRel = async (rel: string, depth = 0, ancestors: readonly string[] = []): Promise<void> => {
 		if (depth > maxDepth || out.length > maxEntries) return;
 		if (signal?.aborted || Date.now() > deadline) return;
 		let entries: Dirent[];
@@ -614,6 +653,8 @@ function enumeratePaths(
 			if (out.length > maxEntries || signal?.aborted || Date.now() > deadline) return;
 			const p = rel ? `${rel}/${e.name}` : e.name;
 			out.push(p);
+			// F-51: yield periodically so the walk cannot starve timers.
+			if (out.length % 1024 === 0) await new Promise<void>((r) => setImmediate(r));
 			const abs = join(root, p);
 			if (e.isDirectory()) {
 				let real = p;
@@ -622,7 +663,10 @@ function enumeratePaths(
 				} catch {
 					/* lexical */
 				}
-				if (!ancestors.includes(real)) walkRel(p, depth + 1, [...ancestors, real]);
+				if (!ancestors.includes(real) && !seenRealDirs.has(real)) {
+					seenRealDirs.add(real);
+					await walkRel(p, depth + 1, [...ancestors, real]);
+				}
 			} else if (e.isSymbolicLink()) {
 				try {
 					if (statSync(abs).isDirectory()) {
@@ -630,7 +674,10 @@ function enumeratePaths(
 						let rootRealEnum = root;
 						try { rootRealEnum = realpathSync(root); } catch { /* lexical */ }
 						const insideEnum = real === rootRealEnum || real.startsWith(`${rootRealEnum}/`);
-						if (insideEnum && !ancestors.includes(real)) walkRel(p, depth + 1, [...ancestors, real]);
+						if (insideEnum && !ancestors.includes(real) && !seenRealDirs.has(real)) {
+							seenRealDirs.add(real);
+							await walkRel(p, depth + 1, [...ancestors, real]);
+						}
 					}
 				} catch {
 					/* broken link */
@@ -638,7 +685,7 @@ function enumeratePaths(
 			}
 		}
 	};
-	walkRel("");
+	await walkRel("");
 	return { paths: out, unreadableDirs };
 }
 function fpHashPart(fp: string | undefined): string | undefined {
@@ -1004,7 +1051,8 @@ async function copyFileNoFollowYielding(
 	dest: string,
 	expected?: Stats,
 	shouldAbort?: () => void,
-): Promise<void> {
+	expectedHash?: string,
+): Promise<string> {
 	let sfd: number;
 	try {
 		sfd = openSync(
@@ -1027,11 +1075,16 @@ async function copyFileNoFollowYielding(
 			const buf = Buffer.alloc(65_536);
 			let total = 0;
 			let chunks = 0;
+			// F-48: hash the very bytes streamed from this fd, so the
+			// returned digest (and any expected-hash check) is bound to
+			// the copied bytes -- no separate hash-then-copy window.
+			const hash = createHash("sha256");
 			let read = readSync(sfd, buf, 0, buf.length, null);
 			while (read > 0) {
 				shouldAbort?.();
 				let off = 0;
 				while (off < read) off += writeSync(dfd, buf, off, read - off, total + off);
+				hash.update(buf.subarray(0, read));
 				total += read;
 				chunks += 1;
 				if (chunks % 64 === 0) await new Promise<void>((r) => setImmediate(r));
@@ -1039,6 +1092,16 @@ async function copyFileNoFollowYielding(
 			}
 			if (expected !== undefined && total !== expected.size)
 				throw new Error("file changed during spool copy");
+			const digest = hash.digest("hex");
+			if (expectedHash !== undefined && digest !== expectedHash) {
+				try {
+					unlinkSync(dest);
+				} catch {
+					/* already gone */
+				}
+				throw new Error("spilled snapshot copy hash mismatch");
+			}
+			return digest;
 		} finally {
 			closeSync(dfd);
 		}
@@ -1229,9 +1292,23 @@ async function restorePaths(
 	for (const path of [...paths].sort((a, b) => depth(b) - depth(a))) {
 		await maybeYieldRestore();
 		if (before.fingerprints.has(path)) continue;
-		// F-46: never delete a baseline-seen path we hold no contents for.
+		// F-49: no captured bytes exist, so byte-restore is impossible --
+		// but sparing the path leaves a fixer edit in place verbatim.
+		// Delete it (subject to the same symlink guards as creations) so
+		// the edit cannot survive, and still report it unrestored.
 		if (before.seenPaths?.has(path)) {
+			const seenAbs = join(root, path);
+			try {
+				if (
+					!aliasOfBaseline(seenAbs) &&
+					(!hasSymlinkAncestor(seenAbs) || resolveContained(seenAbs) || baselineLinksUnchanged(seenAbs))
+				)
+					removePathNoFollow(seenAbs);
+			} catch {
+				/* reported unrestored below */
+			}
 			unrestored.push(path);
+			fingerprintCache.delete(seenAbs);
 			continue;
 		}
 		// F-45: a path NOT seen in the baseline enumeration is a proven
@@ -1444,21 +1521,22 @@ async function restorePaths(
 				// trex-spool-* dirs in the shared tmpdir, so a same-uid helper
 				// could overwrite one between capture and restore. A mismatch
 				// throws into the unrestored path and writes nothing.
+				// F-48: one fd streams hash+copy and verifies expectedHash
+				// against the bytes actually copied (no hash-then-copy
+				// window for a same-uid swap of the spool file).
+				let expectedHash: string | undefined;
 				if (content === undefined) {
-					const expectedHash =
+					expectedHash =
 						before.spilledHashes?.get(path) ??
 						(fp.startsWith("h:") ? fp.split(":").at(-1) : undefined);
-					if (
-						expectedHash !== undefined &&
-						(await hashFileNoFollowYielding(spill as string)) !== expectedHash
-					)
-						throw new Error("spilled snapshot copy hash mismatch");
+					if (expectedHash === undefined)
+						throw new Error("spilled snapshot copy has no expected hash");
 				}
 				removePathNoFollow(abs);
 				// F-51: spilled restores use the yielding copy; in-memory
 				// content is already bounded per file and yields per path.
 				if (content !== undefined) writeFileNoFollow(abs, content);
-				else await copyFileNoFollowYielding(spill as string, abs);
+				else await copyFileNoFollowYielding(spill as string, abs, undefined, undefined, expectedHash);
 				try {
 					chmodSync(abs, snapshotMode(fp));
 				} catch {
@@ -1488,6 +1566,9 @@ async function restorePaths(
 		const parts = p.split("/");
 		for (let i = 1; i < parts.length; i += 1) rescanDirs.add(parts.slice(0, i).join("/"));
 	}
+	// F-51: enumerate the root ONCE (async, yielding, real-dir deduped)
+	// instead of a fresh synchronous walk per rescan dir.
+	const rootEnumerated = await enumeratePaths(root);
 	for (const dirPath of [...rescanDirs].sort((a, b) => depth(b) - depth(a))) {
 		await maybeYieldRestore();
 		// Only dirs can hide creations; files/other kinds are not rescanned.
@@ -1497,7 +1578,14 @@ async function restorePaths(
 			// "." (root alias in unreadableDirs) and vanished dirs: probe root only for "".
 			if (dirPath !== "") continue;
 		}
-		const enumerated = enumeratePaths(dirPath ? join(root, dirPath) : root);
+		const enumerated = {
+			paths: rootEnumerated.paths
+				.filter((n) => dirPath === "" || n.startsWith(`${dirPath}/`))
+				.map((n) => (dirPath ? n.slice(dirPath.length + 1) : n)),
+			unreadableDirs: rootEnumerated.unreadableDirs
+				.filter((d) => (dirPath === "" ? d === "." : d === dirPath || d.startsWith(`${dirPath}/`)))
+				.map((d) => (dirPath ? d.slice(dirPath.length + 1) : d)),
+		};
 		if (enumerated.unreadableDirs.length > 0 && dirPath !== "" && !unrestored.includes(dirPath))
 			unrestored.push(dirPath);
 		const baselineUnreadable = (before.unreadableDirs ?? []).some(
@@ -1512,8 +1600,16 @@ async function restorePaths(
 				continue;
 			}
 			const abs = join(root, p);
+			// F-46: a child of an in-root dir symlink resolves to its
+			// canonical baseline path -- it is that baseline file reached
+			// via an alias, not a creation. Skip it entirely instead of
+			// reporting it unrestored (which flipped clean restores).
+			if (aliasOfBaseline(abs)) {
+				fingerprintCache.delete(abs);
+				continue;
+			}
 			try {
-				if (!aliasOfBaseline(abs) && (!hasSymlinkAncestor(abs) || resolveContained(abs) || baselineLinksUnchanged(abs))) removePathNoFollow(abs);
+				if (!hasSymlinkAncestor(abs) || resolveContained(abs) || baselineLinksUnchanged(abs)) removePathNoFollow(abs);
 				else if (!unrestored.includes(p)) unrestored.push(p);
 			} catch {
 				/* verified below */
@@ -1772,7 +1868,27 @@ async function snapshotTree(
 						// differently. Gating reuse to h: recopied GiB files
 						// into a fresh spool dir on every capture snapshot.
 						const reuseKey = `${abs}:${stat.dev}:${stat.ino}:${fp}`;
-						const reused = spoolReuse.get(reuseKey);
+						let reused = spoolReuse.get(reuseKey);
+						// F-48: for m: files there is no fingerprint hash, so
+						// verify the reused spool against the original file
+						// (whose stat is pinned by reuseKey) before trusting
+						// it -- never record hash(reused) unchecked.
+						let reusedHash: string | undefined;
+						if (reused !== undefined && !fp.startsWith("h:")) {
+							try {
+								const origHash = await hashFileNoFollowYielding(abs);
+								reusedHash = await hashFileNoFollowYielding(reused);
+								if (origHash !== reusedHash) {
+									spoolReuse.delete(reuseKey);
+									reused = undefined;
+									reusedHash = undefined;
+								} else reusedHash = origHash;
+							} catch {
+								spoolReuse.delete(reuseKey);
+								reused = undefined;
+								reusedHash = undefined;
+							}
+						}
 						if (reused !== undefined) {
 							// F-54: pin a reused dir the moment this walk
 							// references it (once per dir per walk), so a later
@@ -1786,7 +1902,7 @@ async function snapshotTree(
 								path,
 								fp.startsWith("h:")
 									? (fp.split(":").at(-1) as string)
-									: await hashFileNoFollowYielding(reused),
+									: (reusedHash as string),
 							);
 						} else if (
 							[...spoolDirBytes.values()].reduce((a, b) => a + b, 0) + stat.size >
@@ -1800,7 +1916,7 @@ async function snapshotTree(
 								spoolDir ??= mkdtempSync(join(tmpdir(), "trex-spool-"));
 								referencedSpoolDirs.add(spoolDir);
 								const dest = join(spoolDir, `${spilled.size}`);
-								await copyFileNoFollowYielding(abs, dest, stat, shouldAbortCheck);
+								const copiedHash = await copyFileNoFollowYielding(abs, dest, stat, shouldAbortCheck);
 								spoolDirBytes.set(
 									spoolDir as string,
 									(spoolDirBytes.get(spoolDir as string) ?? 0) + stat.size,
@@ -1810,7 +1926,7 @@ async function snapshotTree(
 									path,
 									fp.startsWith("h:")
 										? (fp.split(":").at(-1) as string)
-										: await hashFileNoFollowYielding(dest),
+										: copiedHash,
 								);
 								spoolReuse.set(reuseKey, dest);
 								// F-46: bound the cross-run reuse map (oldest
@@ -1867,8 +1983,11 @@ async function snapshotTree(
 	// sparing pre-existing paths it merely never fingerprinted.
 	if (truncated && !opts.signal?.aborted) {
 		try {
-			// F-51: honour caller abort and the original snapshot deadline (no fresh 30s enumeration after abort).
-			const enumerated = enumeratePaths(root, 1_000_000, 256, opts.signal, deadline);
+			// F-47: the fill-in gets a FRESH deadline (caller abort still
+			// honoured above): reusing the snapshot's already-expired
+			// deadline returned immediately, leaving seenPaths
+			// frontier-only so restore deleted pre-existing files.
+			const enumerated = await enumeratePaths(root, 1_000_000, 256, opts.signal, Date.now() + SNAPSHOT_DEADLINE_MS);
 			for (const p of enumerated.paths) seenPaths.add(p);
 			for (const d of enumerated.unreadableDirs) {
 				if (!unreadableDirs.includes(d)) unreadableDirs.push(d);
@@ -2446,11 +2565,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		if (!truncated) return [...changed];
 		const restored = new Set(before.fingerprints.keys());
 		for (const path of changed) restored.add(path);
-		// F-47 (round 3): also restore every baseline-enumerated path.
-		// Unfingerprinted seen paths have no captured bytes, so
-		// restorePaths reports them unrestored (never deletes them,
-		// F-50) instead of sparing them silently as "restored".
-		if (before.seenPaths) for (const path of before.seenPaths) restored.add(path);
+		// F-49: do NOT add every baseline-enumerated path here -- changedSince
+		// already includes seen-but-unfingerprinted paths under truncation,
+		// and restorePaths deletes/reports those it is actually given.
+		// Adding all of seenPaths would delete unchanged pre-existing
+		// beyond-frontier files on every truncated run.
 		// Round-2 F-50: beyond-frontier paths have no fingerprint in
 		// either snapshot, so changedSince cannot see edits to them.
 		// Do not spare paths merely because the baseline walk enumerated

@@ -514,6 +514,17 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 			const htmlHex = [...s]
 				.map((ch) => `&#x${(ch.codePointAt(0) as number).toString(16)};`)
 				.join("");
+			// F-45: &#X..; (uppercase X) is valid HTML5 and hex digits may be
+			// upper-case; generate those forms too, not only lowercase &#x..;.
+			const htmlHexUpperX = [...s]
+				.map((ch) => `&#X${(ch.codePointAt(0) as number).toString(16)};`)
+				.join("");
+			const htmlHexUpperDigits = [...s]
+				.map((ch) => `&#x${(ch.codePointAt(0) as number).toString(16).toUpperCase()};`)
+				.join("");
+			const htmlHexUpperBoth = [...s]
+				.map((ch) => `&#X${(ch.codePointAt(0) as number).toString(16).toUpperCase()};`)
+				.join("");
 			const pctOf = (upper: boolean): string =>
 				[...Buffer.from(s, "utf8")]
 					.map((b) => `%${b.toString(16).padStart(2, "0")[upper ? "toUpperCase" : "toLowerCase"]()}`)
@@ -532,6 +543,9 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 					s.toLowerCase(),
 					htmlDec,
 					htmlHex,
+					htmlHexUpperX,
+					htmlHexUpperDigits,
+					htmlHexUpperBoth,
 					pctOf(true),
 					pctOf(false),
 				]),
@@ -649,15 +663,16 @@ async function redactArtefact(value: unknown, secrets: readonly string[]): Promi
 		// encodings and fragments across adjacent strings), then match
 		// case-insensitively so upper-cased publications also fail closed.
 		const decodeHtml = (t: string): string => {
-			try {
-				return t
-					.replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
-					.replace(/&#x([0-9a-fA-F]+);/g, (_, n) =>
-						String.fromCodePoint(Number.parseInt(n, 16)),
-					);
-			} catch {
-				return t;
-			}
+			// F-45: &#X..; is valid HTML5 -- match x/X in any case. Decode
+			// per entity: one out-of-range entity is left as-is instead of
+			// poisoning decoding of the whole string via a thrown error.
+			const fromCp = (match: string, cp: number): string =>
+				Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+			return t
+				.replace(/&#(\d+);/g, (m, n) => fromCp(m, Number(n)))
+				.replace(/&#x([0-9a-fA-F]+);/gi, (m, n) =>
+					fromCp(m, Number.parseInt(n, 16)),
+				);
 		};
 		const decodePct = (t: string): string => {
 			if (!t.includes("%")) return t;
