@@ -385,15 +385,10 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	try {
 		inputSnapshotBaseDir = input.snapshotBaseDir;
 	} catch {
-		throw new BootStageError(
-			"resolve-config",
-			"snapshotBaseDir is not readable (fail-closed)",
-			[],
-		);
+		throw new BootStageError("resolve-config", "snapshotBaseDir is not readable (fail-closed)", []);
 	}
 	const cachedSnapshotBaseDir: string | undefined =
-		pinnedBase ??
-		(typeof inputSnapshotBaseDir === "string" ? inputSnapshotBaseDir : undefined);
+		pinnedBase ?? (typeof inputSnapshotBaseDir === "string" ? inputSnapshotBaseDir : undefined);
 
 	// Stage 1: resolve config (fail-closed; resolveBootConfig throws naming the key).
 	const config: BootConfig = resolveBootConfig(cachedConfig, {
