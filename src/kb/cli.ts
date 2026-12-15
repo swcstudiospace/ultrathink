@@ -703,8 +703,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 					/token|secret|pass|credential|api[_-]?key|_key$/i.test(k) ||
 					(/auth/i.test(k) && !hasAuthorPart);
 				if (typeof v === "string") {
-					if (isCred && harvestable(v))
-					(v.length >= 4 ? secretValues : shortSecretValues).push(v);
+					if (isCred && harvestable(v)) (v.length >= 4 ? secretValues : shortSecretValues).push(v);
 				} else if (typeof v === "object" && v !== null) walk(v, depth + 1, isCred);
 			}
 		};
@@ -755,8 +754,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 					const v = buf.subarray(0, total).toString("utf8").split(/\r?\n/)[0]?.trim();
 					// F-18: only harvest secret-shaped values: a common-word
 					// first line (hostname etc.) must not enter the scrub list.
-					if (v && harvestable(v))
-						(v.length >= 4 ? secretValues : shortSecretValues).push(v);
+					if (v && harvestable(v)) (v.length >= 4 ? secretValues : shortSecretValues).push(v);
 				}
 			} finally {
 				if (fd !== undefined) {

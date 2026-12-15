@@ -44,7 +44,6 @@ import {
 	readFileSync,
 	readdirSync,
 	readSync,
-	realpathSync,
 	renameSync,
 	rmSync,
 	statSync,
@@ -63,11 +62,11 @@ import {
 	insertIndexedFile,
 	isWalkIndexablePath,
 	KB_BUILDER_VERSION,
-	migrateIndexDb,
 	normalizeLineEndings,
 	openIndexDb,
 	OverBudgetError,
 	readContainedRepoFile,
+	repoRealpathSync,
 	stampKbProvenance,
 	statContainedRepoFileSize,
 	upsertKbFile,
@@ -100,7 +99,7 @@ interface HeadPin {
 function osResolvedSymlinkTarget(root: string, rawAbsPath: string): string | null | undefined {
 	let rootReal: string;
 	try {
-		rootReal = realpathSync(resolve(root));
+		rootReal = repoRealpathSync(resolve(root));
 	} catch {
 		return undefined;
 	}
@@ -109,7 +108,7 @@ function osResolvedSymlinkTarget(root: string, rawAbsPath: string): string | nul
 	let remainder: string[] = [];
 	for (let n = segs.length; n >= 0; n -= 1) {
 		try {
-			canonical = realpathSync(segs.slice(0, n).join(sep) || sep);
+			canonical = repoRealpathSync(segs.slice(0, n).join(sep) || sep);
 			remainder = segs.slice(n);
 			break;
 		} catch {
@@ -162,7 +161,11 @@ function gitCatFileBatch(repoRoot: string, oids: string[]): Map<string, string |
 					"cat-file",
 					"--batch",
 				],
-				{ input: `${chunk.join("\n")}\n`, env: hardenedGitEnv({}, repoRoot), maxBuffer: GIT_MAX_BUFFER },
+				{
+					input: `${chunk.join("\n")}\n`,
+					env: hardenedGitEnv({}, repoRoot),
+					maxBuffer: GIT_MAX_BUFFER,
+				},
 			) as Buffer;
 		} catch {
 			return false;
@@ -750,9 +753,6 @@ function writeJsonAtomic(path: string, value: unknown): void {
 	}
 }
 
-const HEX40 = /^[0-9a-fA-F]{40}$/;
-/** Pointer-file SHAs must already be lowercase (F-17): mixed-case is malformed, never normalised. */
-const HEX40_LOWER = /^[0-9a-f]{40}$/;
 /** F-23: sha256-object-format repos carry 64-hex SHAs; pointer/head validation must accept both lengths. */
 const HEX_LOWER = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const HEX_ANY = /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/;
@@ -893,17 +893,29 @@ function emptyTreeShaForRepo(repoRoot: string): string {
 	let tree = EMPTY_TREE_SHA;
 	const env: Record<string, string | undefined> = { ...process.env };
 	for (const k of Object.keys(env)) {
-		if ((AMBIENT_GIT_ENV_KEYS as readonly string[]).includes(k) || /^GIT_CONFIG_(?:KEY|VALUE)_\d+$/.test(k))
+		if (
+			(AMBIENT_GIT_ENV_KEYS as readonly string[]).includes(k) ||
+			/^GIT_CONFIG_(?:KEY|VALUE)_\d+$/.test(k)
+		)
 			delete env[k];
 	}
 	delete env.GIT_ATTR_SOURCE;
 	const run = (args: string[]): string =>
 		execFileSync("git", [...HARDENED_GIT_ARGS, "-c", `safe.directory=${key}`, "-C", key, ...args], {
 			encoding: "utf8",
-			env: { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_COUNT: "0", GIT_CONFIG_PARAMETERS: "", GIT_TERMINAL_PROMPT: "0" } as Record<string, string>,
+			env: {
+				...env,
+				GIT_CONFIG_NOSYSTEM: "1",
+				GIT_CONFIG_GLOBAL: "/dev/null",
+				GIT_CONFIG_SYSTEM: "/dev/null",
+				GIT_CONFIG_COUNT: "0",
+				GIT_CONFIG_PARAMETERS: "",
+				GIT_TERMINAL_PROMPT: "0",
+			} as Record<string, string>,
 		}).trim();
 	try {
-		if (run(["rev-parse", "--show-object-format"]).toLowerCase() === "sha256") tree = EMPTY_TREE_SHA256;
+		if (run(["rev-parse", "--show-object-format"]).toLowerCase() === "sha256")
+			tree = EMPTY_TREE_SHA256;
 	} catch {
 		try {
 			if (run(["rev-parse", "HEAD"]).length === 64) tree = EMPTY_TREE_SHA256;
@@ -1533,8 +1545,8 @@ function assertSubmodulesAtHead(repoRoot: string, headSha: string): void {
 				],
 				{ encoding: "utf8", env: hardenedGitEnv(), maxBuffer: GIT_MAX_BUFFER },
 			).trim();
-			const topReal = realpathSync(top);
-			const subReal = realpathSync(subAbs);
+			const topReal = repoRealpathSync(top);
+			const subReal = repoRealpathSync(subAbs);
 			if (topReal !== subReal)
 				throw new GenerationError(
 					`submodule ${subPath} in ${repoRoot} resolves to ${topReal}, not its own worktree ${subReal}, so it cannot be verified at ${expected} recorded at headSha ${headSha}; initialise/update the submodule before applying`,
@@ -1589,8 +1601,8 @@ function assertRepoRootIsTopLevel(repoRoot: string): void {
 	let topReal: string;
 	let rootReal: string;
 	try {
-		topReal = realpathSync(top);
-		rootReal = realpathSync(resolve(repoRoot));
+		topReal = repoRealpathSync(top);
+		rootReal = repoRealpathSync(resolve(repoRoot));
 	} catch {
 		throw new GenerationError(
 			`repoRoot ${repoRoot} cannot be resolved to verify it is the worktree toplevel ${top || "<unknown>"}`,
@@ -1984,7 +1996,7 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 	// resolve() alone lets same-process re-entry slip the held-set check.
 	let dirCanon = resolve(dir);
 	try {
-		dirCanon = realpathSync(dirCanon);
+		dirCanon = repoRealpathSync(dirCanon);
 	} catch {
 		// Fall back to the resolved path: mkdir above already succeeded.
 	}
@@ -2367,12 +2379,8 @@ function recordGeneration(
 			return onDiskPointer.generations.some(
 				(e) =>
 					e.generation === manifest.generation &&
-					resolve(
-						join(
-							generationsDir(dir),
-							kind === "bundle" ? e.bundleFile : e.manifestFile,
-						),
-					) === resolve(absPath),
+					resolve(join(generationsDir(dir), kind === "bundle" ? e.bundleFile : e.manifestFile)) ===
+						resolve(absPath),
 			);
 		} catch {
 			// Corrupt/unreadable pointer: it may already reference this
@@ -2775,10 +2783,9 @@ export async function applyGeneration(
 		let storedBuilder = "";
 		let legacyEmptyHash = false;
 		try {
+			// openIndexDb migrates; a truncated kb_files on the scratch copy
+			// is backfilled before counts/oversize gate use it.
 			db = openIndexDb(scratchPath);
-			// F-19: production repair caller: a truncated kb_files on the
-			// scratch copy is backfilled before counts/oversize gate use it.
-			migrateIndexDb(db, { repair: true });
 			// F-28: legacy backfilled rows (content_hash='') dead-ended apply
 			// ("re-bootstrap") while bootstrap refused over an existing
 			// pointer. Detect them here and escalate to a full rebuild below,
@@ -3262,10 +3269,10 @@ export async function applyGeneration(
 				// than refused.
 				let canonicalCovered = false;
 				try {
-					const rootReal = realpathSync(resolve(root));
+					const rootReal = repoRealpathSync(resolve(root));
 					const canonicalRel = relative(
 						rootReal,
-						realpathSync(join(rootReal, ...item.entry.path.split("/"))),
+						repoRealpathSync(join(rootReal, ...item.entry.path.split("/"))),
 					)
 						.split(sep)
 						.join("/");

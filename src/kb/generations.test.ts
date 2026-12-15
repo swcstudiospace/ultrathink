@@ -987,7 +987,11 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		expect(readContainedRepoFile(root, "kb/link.ts")).toBeNull();
 		expect(readContainedRepoFile(root, "node_modules/pkg/link.ts")).toBeNull();
 		expect(readContainedRepoFile(root, ".git/link.ts")).toBeNull();
-		expect(readContainedRepoFile(root, "src/package-lock.json", 1_000_000, { allowNoFollowFallback: true })).toBeNull();
+		expect(
+			readContainedRepoFile(root, "src/package-lock.json", 1_000_000, {
+				allowNoFollowFallback: true,
+			}),
+		).toBeNull();
 		const walked = walkRepoSource(root).map((f) => f.path);
 		expect(walked).not.toContain("src/package-lock.json");
 		expect(walked).not.toContain("src/foo.png");
@@ -1697,12 +1701,12 @@ INSERT INTO kb_files VALUES ('src/a.ts', '', 1, '');
 PRAGMA user_version = 1;
 `);
 			// F-20: a normal open repairs a non-empty-but-truncated
-			// kb_files (no {repair:true} needed); a second run is a no-op.
+			// kb_files; a second run is a no-op.
 			migrateIndexDb(db);
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
 			).toEqual([{ path: "src/a.ts" }, { path: "src/b.ts" }]);
-			migrateIndexDb(db, { repair: true });
+			migrateIndexDb(db);
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
 			).toEqual([{ path: "src/a.ts" }, { path: "src/b.ts" }]);
@@ -2070,7 +2074,11 @@ PRAGMA user_version = 1;
 				out += t;
 			},
 			cwd: root,
-			env: { TOKEN_COUNT: "12345", SECRET_LENGTH: "12345", ULTRATHINK_EMBED_TOKEN: "embedsecretvalue1" },
+			env: {
+				TOKEN_COUNT: "12345",
+				SECRET_LENGTH: "12345",
+				ULTRATHINK_EMBED_TOKEN: "embedsecretvalue1",
+			},
 			embedClient: {
 				config: { url: "http://mini:8080/embed", model: "mini-1" },
 				embedBatch: async () => {

@@ -451,6 +451,53 @@ function rawRepoJoin(rootReal: string, segs: string[]): string {
 	return segs.length > 0 ? `${rootReal}${sep}${segs.join(sep)}` : rootReal;
 }
 
+/**
+ * realpathSync that tolerates POSIX filenames containing backslashes.
+ * Bun's realpathSync misparses `\x`-style escape sequences inside path
+ * components and spuriously throws ENOENT for files that exist (node's
+ * does not), which would wedge containment resolution for legitimately
+ * named repo files (F-19: a tracked `src/with\back.ts` must stay
+ * walkable/readable by the full builder). On Windows (backslash is the
+ * separator) and for backslash-free POSIX paths this is exactly
+ * realpathSync; otherwise it resolves component-by-component with
+ * lstat/readlink under POSIX realpath semantics: symlinks expand in
+ * place, `..` applies to the resolved physical prefix, and a cycle
+ * fails closed with ELOOP after 40 expansions, like the kernel.
+ */
+export function repoRealpathSync(path: string): string {
+	if (sep !== "/" || !path.includes("\\")) return realpathSync(path);
+	const abs = path.startsWith("/") ? path : resolve(path);
+	const stack = abs.split("/");
+	const resolved: string[] = [];
+	let expansions = 0;
+	while (stack.length > 0) {
+		const seg = stack.shift() as string;
+		if (seg === "" || seg === ".") continue;
+		if (seg === "..") {
+			if (resolved.length > 0) resolved.pop();
+			continue;
+		}
+		const cand = `/${[...resolved, seg].join("/")}`;
+		if (!lstatSync(cand).isSymbolicLink()) {
+			resolved.push(seg);
+			continue;
+		}
+		expansions += 1;
+		if (expansions > 40) {
+			const err = new Error(`ELOOP: too many symbolic links encountered, realpath '${path}'`);
+			(err as Error & { code?: string }).code = "ELOOP";
+			throw err;
+		}
+		const link = readlinkSync(cand);
+		if (link.startsWith("/")) stack.unshift(...link.split("/"));
+		else stack.unshift(...resolved, ...link.split("/"));
+		// The re-pushed components are re-resolved from scratch, so the
+		// consumed prefix must be dropped: keeping it duplicates it.
+		resolved.length = 0;
+	}
+	return resolved.length > 0 ? `/${resolved.join("/")}` : "/";
+}
+
 function containedRepoPathFromReal(rootReal: string, relPath: string): string | null {
 	// Lexical escape check first: a `..` segment that climbs above the root
 	// is rejected even when the root is `/` (where POSIX join would clamp
@@ -464,7 +511,7 @@ function containedRepoPathFromReal(rootReal: string, relPath: string): string | 
 		} else depth += 1;
 	}
 	try {
-		const target = realpathSync(rawRepoJoin(rootReal, repoRelSegs(relPath)));
+		const target = repoRealpathSync(rawRepoJoin(rootReal, repoRelSegs(relPath)));
 		return isContainedPath(rootReal, target) ? target : null;
 	} catch {
 		return null;
@@ -475,7 +522,7 @@ function containedRepoPathFromReal(rootReal: string, relPath: string): string | 
 function containedEntryState(root: string, relPath: string): "missing" | "present" {
 	let rootReal: string;
 	try {
-		rootReal = realpathSync(resolve(root));
+		rootReal = repoRealpathSync(resolve(root));
 	} catch {
 		return "missing";
 	}
@@ -502,7 +549,7 @@ function containedEntryState(root: string, relPath: string): "missing" | "presen
 		}
 		if (st.isSymbolicLink()) {
 			try {
-				if (!isContainedPath(rootReal, realpathSync(cur))) return "present";
+				if (!isContainedPath(rootReal, repoRealpathSync(cur))) return "present";
 			} catch {
 				return "present";
 			}
@@ -514,7 +561,7 @@ function containedEntryState(root: string, relPath: string): "missing" | "presen
 /** Size of a contained regular file, or null when out-of-tree/unreadable/not a file. Never stats through an unchecked join. */
 export function statContainedRepoFileSize(root: string, relPath: string): number | null {
 	try {
-		const rootReal = realpathSync(resolve(root));
+		const rootReal = repoRealpathSync(resolve(root));
 		const target = containedRepoPathFromReal(rootReal, relPath);
 		if (target === null) return null;
 		const st = statSync(target);
@@ -554,7 +601,7 @@ export function readContainedRepoFile(
 		// uses (nofollow ?? 0) on the validated real target, and the
 		// pre-open/post-open dev/ino + containment checks still bind the fd.
 		if (nofollow === undefined && opts?.allowNoFollowFallback !== true) return null;
-		const rootReal = realpathSync(resolve(root));
+		const rootReal = repoRealpathSync(resolve(root));
 		const target = containedRepoPathFromReal(rootReal, relPath);
 		if (target === null) return null;
 		// F-18: re-reject walk exclusions on both the requested path and the
@@ -606,11 +653,11 @@ export function readContainedRepoFile(
 		if (!opened.isFile()) return null;
 		if (opened.size > maxBytes) return null;
 		if (validated.dev !== opened.dev || validated.ino !== opened.ino) return null;
-		const again = realpathSync(target);
+		const again = repoRealpathSync(target);
 		if (!isContainedPath(rootReal, again)) return null;
 		let walkedReal: string | undefined;
 		if (nofollow === undefined) {
-			walkedReal = realpathSync(walkedPath);
+			walkedReal = repoRealpathSync(walkedPath);
 			if (!isContainedPath(rootReal, walkedReal)) return null;
 			const walkedStat = statSync(walkedReal);
 			if (walkedStat.dev !== opened.dev || walkedStat.ino !== opened.ino) return null;
@@ -627,7 +674,9 @@ export function readContainedRepoFile(
 		// alias into one must fail closed even when the inode matches.
 		if (isExcludedPath(requestedSegs)) return null;
 		for (const p of [again, ...(walkedReal !== undefined ? [walkedReal] : [])]) {
-			const segs = relative(rootReal, p).split(sep).filter((s) => s !== "");
+			const segs = relative(rootReal, p)
+				.split(sep)
+				.filter((s) => s !== "");
 			if (isExcludedPath(segs)) return null;
 		}
 		// F-16: bind the opened fd itself (not only the path string) to the
@@ -642,118 +691,119 @@ export function readContainedRepoFile(
 		// the dev/ino + containment revalidation above so allowNoFollowFallback
 		// builds can still read contained files there.
 		let fdCandidateRejected = false;
-		if (procPresent) try {
-			const fdPath = readlinkSync(`/proc/self/fd/${fd}`);
-			const deletedSuffix = " (deleted)";
-			// F-18: " (deleted)" is also a legitimate name ending, in the
-			// basename or in any subdirectory component, so the suffix
-			// alone proves neither unlinking nor the on-disk spelling.
-			// Try every plausible spelling - the exact fd path, the path
-			// with one trailing marker stripped (kernel deleted-file
-			// marker), each single component stripped of a trailing
-			// marker (kernel may mark a deleted component mid-path), and
-			// all components stripped - and accept only a spelling that
-			// is contained AND stats to the opened inode. Checking the
-			// literal path as a candidate (instead of requiring the
-			// stripped path to be contained first) keeps valid files
-			// under/ending in a legitimate " (deleted)" component
-			// readable, while a truly unlinked fd matches no spelling
-			// and fails closed. Strip only one marker per component so
-			// legitimate suffixes in other components are preserved.
-			// F-16: the kernel may mark a deleted component mid-path
-			// (e.g. `<root>/dir (deleted)/file`) as well as trailing the
-			// whole path, so candidates include stripping the marker from
-			// any subset of components (one marker per component), not
-			// only the trailing-marker spelling. Every candidate below
-			// must still stat to the opened inode, realpath-contained
-			// and non-excluded, so a stripped spelling through a symlink
-			// to the same inode outside the root cannot bind the fd.
-			const acceptable = new Set<string>([
-				again,
-				...(walkedReal !== undefined ? [walkedReal] : []),
-			]);
-			const candidates = new Set<string>([fdPath]);
-			{
-				const fdSegs = fdPath.split(sep);
-				const markedIdx: number[] = [];
-				fdSegs.forEach((seg, i) => {
-					if (seg.endsWith(deletedSuffix)) markedIdx.push(i);
-				});
-				const addStripped = (strip: ReadonlySet<number>): void => {
-					candidates.add(
-						fdSegs
-							.map((seg, i) =>
-								strip.has(i) ? seg.slice(0, -deletedSuffix.length) : seg,
-							)
-							.join(sep),
-					);
-				};
-				if (markedIdx.length > 0 && markedIdx.length <= 8) {
-					for (let mask = 1; mask < (1 << markedIdx.length); mask += 1) {
-						const strip = new Set<number>();
-						markedIdx.forEach((idx, bit) => {
-							if ((mask & (1 << bit)) !== 0) strip.add(idx);
-						});
-						addStripped(strip);
-					}
-				} else if (markedIdx.length > 8) {
-					for (const idx of markedIdx) addStripped(new Set([idx]));
-					addStripped(new Set(markedIdx));
-				}
-			}
-			let bound = false;
-			for (const cand of candidates) {
-				// F-17: bind only to the validated target (`again`) or the
-				// walked path (`walkedReal`), or a stripped ' (deleted)'
-				// variant of the fd spelling that lands exactly on one of
-				// them (candidates above). Any other contained spelling
-				// statting to the same inode (case/alias variant, or a
-				// hard link under another name reached via a swapped
-				// intermediate component) does NOT bind the fd: the
-				// pre-open exclusion/canonical checks ran on the
-				// validated/walked spellings only.
-				if (cand === "" || !isContainedPath(rootReal, cand) || !acceptable.has(cand)) {
-					if (cand !== "") fdCandidateRejected = true;
-					continue;
-				}
-				try {
-					const linked = statSync(cand);
-					if (linked.dev === opened.dev && linked.ino === opened.ino) {
-						const candReal = realpathSync(cand);
-						if (!isContainedPath(rootReal, candReal)) {
-							fdCandidateRejected = true;
-							continue;
+		if (procPresent)
+			try {
+				const fdPath = readlinkSync(`/proc/self/fd/${fd}`);
+				const deletedSuffix = " (deleted)";
+				// F-18: " (deleted)" is also a legitimate name ending, in the
+				// basename or in any subdirectory component, so the suffix
+				// alone proves neither unlinking nor the on-disk spelling.
+				// Try every plausible spelling - the exact fd path, the path
+				// with one trailing marker stripped (kernel deleted-file
+				// marker), each single component stripped of a trailing
+				// marker (kernel may mark a deleted component mid-path), and
+				// all components stripped - and accept only a spelling that
+				// is contained AND stats to the opened inode. Checking the
+				// literal path as a candidate (instead of requiring the
+				// stripped path to be contained first) keeps valid files
+				// under/ending in a legitimate " (deleted)" component
+				// readable, while a truly unlinked fd matches no spelling
+				// and fails closed. Strip only one marker per component so
+				// legitimate suffixes in other components are preserved.
+				// F-16: the kernel may mark a deleted component mid-path
+				// (e.g. `<root>/dir (deleted)/file`) as well as trailing the
+				// whole path, so candidates include stripping the marker from
+				// any subset of components (one marker per component), not
+				// only the trailing-marker spelling. Every candidate below
+				// must still stat to the opened inode, realpath-contained
+				// and non-excluded, so a stripped spelling through a symlink
+				// to the same inode outside the root cannot bind the fd.
+				const acceptable = new Set<string>([
+					again,
+					...(walkedReal !== undefined ? [walkedReal] : []),
+				]);
+				const candidates = new Set<string>([fdPath]);
+				{
+					const fdSegs = fdPath.split(sep);
+					const markedIdx: number[] = [];
+					fdSegs.forEach((seg, i) => {
+						if (seg.endsWith(deletedSuffix)) markedIdx.push(i);
+					});
+					const addStripped = (strip: ReadonlySet<number>): void => {
+						candidates.add(
+							fdSegs
+								.map((seg, i) => (strip.has(i) ? seg.slice(0, -deletedSuffix.length) : seg))
+								.join(sep),
+						);
+					};
+					if (markedIdx.length > 0 && markedIdx.length <= 8) {
+						for (let mask = 1; mask < 1 << markedIdx.length; mask += 1) {
+							const strip = new Set<number>();
+							markedIdx.forEach((idx, bit) => {
+								if ((mask & (1 << bit)) !== 0) strip.add(idx);
+							});
+							addStripped(strip);
 						}
-						const candSegs = relative(rootReal, candReal).split(sep).filter((s) => s !== "");
-						if (isExcludedPath(candSegs)) {
-							fdCandidateRejected = true;
-							continue;
-						}
-						bound = true;
-						break;
+					} else if (markedIdx.length > 8) {
+						for (const idx of markedIdx) addStripped(new Set([idx]));
+						addStripped(new Set(markedIdx));
 					}
-					fdCandidateRejected = true;
-				} catch {
-					// Try the next spelling.
 				}
+				let bound = false;
+				for (const cand of candidates) {
+					// F-17: bind only to the validated target (`again`) or the
+					// walked path (`walkedReal`), or a stripped ' (deleted)'
+					// variant of the fd spelling that lands exactly on one of
+					// them (candidates above). Any other contained spelling
+					// statting to the same inode (case/alias variant, or a
+					// hard link under another name reached via a swapped
+					// intermediate component) does NOT bind the fd: the
+					// pre-open exclusion/canonical checks ran on the
+					// validated/walked spellings only.
+					if (cand === "" || !isContainedPath(rootReal, cand) || !acceptable.has(cand)) {
+						if (cand !== "") fdCandidateRejected = true;
+						continue;
+					}
+					try {
+						const linked = statSync(cand);
+						if (linked.dev === opened.dev && linked.ino === opened.ino) {
+							const candReal = repoRealpathSync(cand);
+							if (!isContainedPath(rootReal, candReal)) {
+								fdCandidateRejected = true;
+								continue;
+							}
+							const candSegs = relative(rootReal, candReal)
+								.split(sep)
+								.filter((s) => s !== "");
+							if (isExcludedPath(candSegs)) {
+								fdCandidateRejected = true;
+								continue;
+							}
+							bound = true;
+							break;
+						}
+						fdCandidateRejected = true;
+					} catch {
+						// Try the next spelling.
+					}
+				}
+				// Where /proc/self/fd is present the fd MUST bind to a candidate
+				// spelling: in fallback mode too, proceeding unbound would trust
+				// dev/ino against the (possibly swapped) path alone, weakening
+				// the fd-binding guarantee exactly for allowNoFollowFallback
+				// callers. An unbindable spelling (readlink failure, a
+				// " (deleted)" marker on a non-final component the candidate set
+				// deliberately does not strip, ...) therefore fails closed.
+				void fdCandidateRejected;
+				if (!bound) return null;
+			} catch {
+				// /proc is present but the fd could not be bound to a contained
+				// path (readlink/stat failure): fail closed in every mode. The
+				// dev/ino checks above compare against the (possibly swapped)
+				// path, so swallowing this error would accept a read whose fd
+				// was never proven to belong to the contained tree.
+				return null;
 			}
-			// Where /proc/self/fd is present the fd MUST bind to a candidate
-			// spelling: in fallback mode too, proceeding unbound would trust
-			// dev/ino against the (possibly swapped) path alone, weakening
-			// the fd-binding guarantee exactly for allowNoFollowFallback
-			// callers. An unbindable spelling (readlink failure, a
-			// " (deleted)" marker on a non-final component the candidate set
-			// deliberately does not strip, ...) therefore fails closed.
-			void fdCandidateRejected;
-			if (!bound) return null;
-		} catch {
-			// /proc is present but the fd could not be bound to a contained
-			// path (readlink/stat failure): fail closed in every mode. The
-			// dev/ino checks above compare against the (possibly swapped)
-			// path, so swallowing this error would accept a read whose fd
-			// was never proven to belong to the contained tree.
-			return null;
-		}
 		// F-18: exclusions were re-rejected above (requested + canonical
 		// paths) before open, so no excluded/kb/lockfile/binary content
 		// reaches here for any caller, walked or direct.
@@ -788,7 +838,7 @@ export function walkRepoSource(
 	const abs = resolve(root);
 	let rootReal = abs;
 	try {
-		rootReal = realpathSync(abs);
+		rootReal = repoRealpathSync(abs);
 	} catch {
 		// Unreadable root: visit() below fails on readdir as before.
 	}
@@ -801,7 +851,7 @@ export function walkRepoSource(
 	const visit = (dir: string, logicalRel: string[] = [], isRoot = false): void => {
 		let realDir = dir;
 		try {
-			realDir = realpathSync(dir);
+			realDir = repoRealpathSync(dir);
 		} catch (error) {
 			if (isRoot) throw error;
 			return;
@@ -847,7 +897,7 @@ export function walkRepoSource(
 				// out-of-tree targets are skipped so no host content leaks.
 				let targetReal: string;
 				try {
-					targetReal = realpathSync(full);
+					targetReal = repoRealpathSync(full);
 				} catch {
 					continue;
 				}
@@ -917,7 +967,7 @@ export function walkRepoSource(
 			// reveal an excluded segment in the resolved target path.
 			let entryTargetRel: string[];
 			try {
-				const entryReal = realpathSync(full);
+				const entryReal = repoRealpathSync(full);
 				if (!isContainedPath(rootReal, entryReal)) continue;
 				entryTargetRel = relative(rootReal, entryReal).split(sep);
 				// F-3: only directory segments exclude; a regular file
@@ -1113,7 +1163,7 @@ CREATE TABLE IF NOT EXISTS kb_files (
  * `KB_SCHEMA_VERSION`, adding the per-file `kb_files` table. Existing tables
  * and rows are never touched; safe to run on every open.
  */
-export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void {
+export function migrateIndexDb(db: Database): void {
 	const row = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
 	const version = row?.user_version ?? 0;
 	const kbFilesExisted =
@@ -1135,18 +1185,10 @@ export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void 
 		// migration below, or the inventory stays empty while chunks exist.
 		// Also repair a stamped DB whose kb_files exists but is truncated
 		// or empty while chunks remain: backfill inserts the missing paths.
-		// Never scan chunks on every open: by default only O(1) EXISTS
-		// probes (missing table / empty kb_files with chunks present)
-		// trigger backfill. The anti-join missing-paths probe is reserved
-		// for explicit { repair: true } opens (generation apply on its
-		// scratch copy), so a normal open of a large corpus stays O(1).
+		// The probes run on every version>=1 open so a truncated inventory
+		// never survives (F-20); the LIMIT 1 short-circuits keep the common
+		// healthy case O(1).
 		let needsBackfill = kbFilesExisted === 0;
-		// F-17: the NOT EXISTS anti-join is O(chunks) when no missing row
-		// exists (LIMIT 1 only short-circuits once a missing row is found),
-		// so it must not run on every open. Normal opens keep only the O(1)
-		// probes below (missing table handled above; empty kb_files with
-		// chunks present). The anti-join is reserved for explicit
-		// { repair: true } opens (generation apply on its scratch copy).
 		// NOT EXISTS (not NOT IN) is NULL-safe: a chunks.path NULL row
 		// makes NOT IN evaluate to NULL for all rows and skips backfill.
 		if (!needsBackfill && chunksExisted > 0) {
@@ -1156,10 +1198,10 @@ export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void 
 				needsBackfill =
 					db.query<Record<string, never>, []>("SELECT 1 FROM chunks LIMIT 1").get() != null;
 			// F-20: a partially truncated kb_files (non-empty but missing
-			// paths) is repaired on normal opens too, not only under
-			// {repair:true}: daemon/local opens via openIndexDb must not
-			// run against a permanently truncated inventory. The probe
-			// is LIMIT 1 (short-circuits on the first missing path).
+			// paths) is repaired on every open: daemon/local opens via
+			// openIndexDb must not run against a permanently truncated
+			// inventory. The probe is LIMIT 1 (short-circuits on the first
+			// missing path).
 			else
 				needsBackfill =
 					db
@@ -1194,7 +1236,7 @@ export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void 
 }
 
 /** Opens `dbPath` in WAL mode, failing fast on corruption before migrations run. */
-export function openIndexDb(dbPath: string, opts?: { repair?: boolean }): Database {
+export function openIndexDb(dbPath: string): Database {
 	mkdirSync(dirname(dbPath), { recursive: true });
 	const db = new Database(dbPath, { create: true });
 	try {
@@ -1204,7 +1246,7 @@ export function openIndexDb(dbPath: string, opts?: { repair?: boolean }): Databa
 		const check = quickCheck(db);
 		if (!check.ok) throw new CodeIndexCorruptError(dbPath, check.detail);
 		db.exec(MIGRATIONS);
-		migrateIndexDb(db, opts);
+		migrateIndexDb(db);
 	} catch (error) {
 		db.close();
 		throw error;
@@ -1476,7 +1518,9 @@ function resolveBuildSha(repoRoot: string, override?: string): string {
 	// stamped verbatim into meta/digests (log injection); refuse it as "".
 	if (override !== undefined) {
 		if (/[\0-\x20\x7f]/.test(override)) return "";
-		return /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/.test(override) ? override.toLowerCase() : override;
+		return /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/.test(override)
+			? override.toLowerCase()
+			: override;
 	}
 	try {
 		// Hardened like generations.ts gitOut: never honour config from an
@@ -1651,7 +1695,7 @@ export async function buildUnifiedIndex(
 			if (pinnedHeadPaths !== undefined && deps.pinnedHeadText !== undefined) {
 				let rootReal = repoRoot;
 				try {
-					rootReal = realpathSync(repoRoot);
+					rootReal = repoRealpathSync(repoRoot);
 				} catch {
 					// Unresolvable root: the canonical excuse below just misses.
 				}
@@ -1661,7 +1705,7 @@ export async function buildUnifiedIndex(
 					try {
 						const canonicalRel = relative(
 							rootReal,
-							realpathSync(join(rootReal, ...path.split("/"))),
+							repoRealpathSync(join(rootReal, ...path.split("/"))),
 						)
 							.split(sep)
 							.join("/");
@@ -1978,7 +2022,9 @@ export async function buildUnifiedIndex(
 					// readable-but-different re-read is a genuine change
 					// during the build and still refuses.
 					if (reread === null) {
-						db.query(`DELETE FROM lexical WHERE chunk_id IN (SELECT chunk_id FROM chunks WHERE path = ?)`).run(path);
+						db.query(
+							`DELETE FROM lexical WHERE chunk_id IN (SELECT chunk_id FROM chunks WHERE path = ?)`,
+						).run(path);
 						db.query(`DELETE FROM chunks WHERE path = ?`).run(path);
 						fileHashByPath.delete(path);
 						perFileChunks.delete(path);
@@ -2028,7 +2074,8 @@ export async function buildUnifiedIndex(
 					builtAt: now().toISOString(),
 					model,
 					chunkCount:
-						db.query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM chunks`).get()?.n ?? chunks.length,
+						db.query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM chunks`).get()?.n ??
+						chunks.length,
 					// F-31/F-4: pinned builds stamp kb_files rows, so
 					// docCount counts every inventoried file (incl.
 					// zero-chunk). Unpinned builds stamp no kb_files rows,

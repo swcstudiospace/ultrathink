@@ -2,10 +2,18 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdtempSync,
+	mkdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { EmbedNetworkError } from "./embed.ts";
 import type { EmbedClient } from "./embed.ts";
 import {
@@ -14,6 +22,8 @@ import {
 	chunkCodeFile,
 	chunkDocsFile,
 	readBuildState,
+	repoRealpathSync,
+	readContainedRepoFile,
 	walkRepoSource,
 } from "./code-index.ts";
 
@@ -152,6 +162,45 @@ describe("chunkDocsFile", () => {
 		expect(chunks[1]?.text).toContain("## Install");
 		const adr = chunkDocsFile("docs/adr/0001-record.md", `# ADR\n\nText.\n`);
 		expect(adr.map((chunk) => chunk.kind)).toEqual(["adr"]);
+	});
+});
+
+describe("repoRealpathSync (F-19: backslash filenames)", () => {
+	test("resolves files, dirs, and symlinks whose names contain backslashes", () => {
+		if (sep !== "/") return;
+		const root = mkdtempSync(join(tmpdir(), "code-index-"));
+		// tmpdir prefixes can themselves contain symlink components (macOS
+		// /var -> /private/var); compare against the canonical root.
+		const base = realpathSync(root);
+		try {
+			mkdirSync(join(base, "src", "d\\ir"), { recursive: true });
+			writeFileSync(join(base, "src", "with\\back.ts"), "x");
+			writeFileSync(join(base, "src", "d\\ir", "plain.ts"), "y");
+			symlinkSync(join(base, "src", "with\\back.ts"), join(base, "src", "lnk\\link.ts"));
+			writeFileSync(join(base, "src", "plain.ts"), "z");
+			expect(repoRealpathSync(join(base, "src", "with\\back.ts"))).toBe(
+				join(base, "src", "with\\back.ts"),
+			);
+			expect(repoRealpathSync(join(base, "src", "d\\ir", "plain.ts"))).toBe(
+				join(base, "src", "d\\ir", "plain.ts"),
+			);
+			expect(repoRealpathSync(join(base, "src", "lnk\\link.ts"))).toBe(
+				join(base, "src", "with\\back.ts"),
+			);
+			// `..` applies to the resolved physical prefix, like POSIX realpath.
+			expect(repoRealpathSync(join(base, "src", "d\\ir", "..", "plain.ts"))).toBe(
+				join(base, "src", "plain.ts"),
+			);
+			// Backslash-free paths keep native realpath behaviour exactly.
+			expect(repoRealpathSync(join(base, "src", "plain.ts"))).toBe(
+				realpathSync(join(base, "src", "plain.ts")),
+			);
+			// The contained reader reads a backslash-named file (walk finds it).
+			expect(readContainedRepoFile(base, "src/with\\back.ts")).toBe("x");
+			expect(walkRepoSource(base).map((f) => f.path)).toContain("src/with\\back.ts");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
 

@@ -926,7 +926,6 @@ export async function syncAllKb(deps: SyncAllKbDeps) {
 			orphanSubdirs.add(kbRepoSubdir(repo));
 		} catch {
 			// Unparseable repo slug: not a kb repo subdir; skip it.
-			continue;
 		}
 	}
 	try {
