@@ -66,20 +66,122 @@ function shortError(text: string): string {
 }
 
 /**
- * Workspace paths from `git status --porcelain` output: one per line, status
- * columns stripped, renames reduced to their new side. Deletions are kept —
- * Biome skips missing files under `--no-errors-on-unmatched`.
+ * Decodes one C-style quoted path token at the start of `text` (the quoting
+ * git applies outside `-z` mode to paths with control/non-ASCII characters:
+ * octal escapes are raw bytes, so decode byte-wise as UTF-8). Returns the
+ * decoded path and the unconsumed remainder, or null when `text` is not quoted.
+ */
+function unquotePathToken(text: string): { path: string; rest: string } | null {
+	if (!text.startsWith('"')) return null;
+	const bytes: number[] = [];
+	const encoder = new TextEncoder();
+	let i = 1;
+	while (i < text.length) {
+		const ch = text[i] as string;
+		if (ch === '"') {
+			return {
+				path: new TextDecoder("utf-8").decode(Uint8Array.from(bytes)),
+				rest: text.slice(i + 1),
+			};
+		}
+		if (ch === "\\" && i + 1 < text.length) {
+			const next = text[i + 1] as string;
+			if (next >= "0" && next <= "7") {
+				let value = 0;
+				let digits = 0;
+				while (digits < 3 && i + 1 + digits < text.length) {
+					const d = text[i + 1 + digits] as string;
+					if (d < "0" || d > "7") break;
+					value = value * 8 + (d.charCodeAt(0) - 48);
+					digits++;
+				}
+				bytes.push(value);
+				i += 1 + digits;
+				continue;
+			}
+			const escapes: Record<string, number> = {
+				a: 7,
+				b: 8,
+				f: 12,
+				n: 10,
+				r: 13,
+				t: 9,
+				v: 11,
+				"\\": 92,
+				'"': 34,
+			};
+			const escaped = escapes[next];
+			if (escaped !== undefined) bytes.push(escaped);
+			else bytes.push(...encoder.encode(next));
+			i += 2;
+			continue;
+		}
+		bytes.push(...encoder.encode(ch));
+		i++;
+	}
+	return null;
+}
+
+/**
+ * Workspace paths from `git status --porcelain` output, renames reduced to
+ * their new side and deletions dropped (a deleted file cannot be linted, and
+ * excluding it means the Biome legs never rely on unmatched-path skipping).
+ * Handles `-z` output (NUL-terminated, verbatim paths — spaces, ` -> ` and
+ * non-ASCII names survive) since that is what the fix leg requests, and the
+ * legacy newline form (C-quoted paths unquoted quote-aware, so a quoted
+ * ` -> ` inside a name is not mistaken for the rename separator).
  */
 export function changedPathsFromStatus(porcelain: string): string[] {
 	const paths = new Set<string>();
+	if (porcelain.includes("\0")) {
+		const entries = porcelain.split("\0");
+		for (let i = 0; i < entries.length; i++) {
+			const entry = entries[i] as string;
+			if (entry.length < 3) continue;
+			const xy = entry.slice(0, 2);
+			// `-z` renames/copies carry their source as the next NUL field
+			// (no ` -> `); the path here is already the new side.
+			if (xy.includes("R") || xy.includes("C")) i++;
+			if (xy.includes("D")) continue;
+			const path = entry.slice(3);
+			if (path) paths.add(path);
+		}
+		return [...paths];
+	}
 	for (const line of porcelain.split("\n")) {
 		if (!line.trim()) continue;
+		const xy = line.slice(0, 2);
+		if (xy.includes("D")) continue;
 		const raw = line.slice(3);
-		const arrow = raw.indexOf(" -> ");
-		const path = (arrow === -1 ? raw : raw.slice(arrow + 4)).trim();
+		const quoted = unquotePathToken(raw);
+		let path: string;
+		if (quoted) {
+			// `"old" -> "new"` (or a lone quoted path): the separator, if any,
+			// follows the closing quote, never inside the quoted name.
+			const rest = quoted.rest;
+			if (rest.startsWith(" -> ")) {
+				const dest = unquotePathToken(rest.slice(4));
+				path = dest ? dest.path : rest.slice(4).trim();
+			} else {
+				path = quoted.path;
+			}
+		} else {
+			const arrow = raw.indexOf(" -> ");
+			path = (arrow === -1 ? raw : raw.slice(arrow + 4)).trim();
+		}
 		if (path) paths.add(path);
 	}
 	return [...paths];
+}
+
+/**
+ * Biome exit classification: 0 ran clean, 1 ran and reported diagnostics
+ * (lint findings — possibly violations safe fixes cannot remove). Anything
+ * else (2 config/CLI errors, 124 deadline, 127 spawn failure, 128 killed) is
+ * a tool failure, never a lint finding, and must be reported as such.
+ */
+function biomeToolFailed(exitCode: number): boolean {
+	return exitCode !== 0 && exitCode !== 1;
 }
 
 /**
@@ -217,7 +319,9 @@ export async function fixMuseFindings(input: {
 	if (!fixer) {
 		return failed(`fixer failed on all transports: ${failures.join("; ")}`);
 	}
-	const status = run(["git", "status", "--porcelain"], { cwd: input.cwd, timeoutMs });
+	// `-z`: verbatim, NUL-terminated paths — no C-quoting of spaces/non-ASCII
+	// names and no ` -> ` separator to mis-split (see changedPathsFromStatus).
+	const status = run(["git", "status", "--porcelain", "-z"], { cwd: input.cwd, timeoutMs });
 	if (status.exitCode !== 0) return failed(`git status failed: ${status.stderr}`);
 	if (!status.stdout.trim()) return { ok: true, headSha: input.headSha, committed: false, fixer };
 	const author: MuseFixAuthor = input.author ?? MUSE_FIX_BOT_AUTHOR;
@@ -231,29 +335,36 @@ export async function fixMuseFindings(input: {
 	// Scoring, the gate, and the merge decision are untouched.
 	const changed = changedPathsFromStatus(status.stdout);
 	if (changed.length > 0) {
-		const autofix = run(
-			["bunx", "biome", "check", "--write", "--no-errors-on-unmatched", ...changed],
-			{ cwd: input.cwd, timeoutMs },
-		);
-		// Exit 127 (spawn failure, e.g. bunx missing) or 124 (deadline): the tool
-		// could not run at all; still refuse to commit rather than push unchecked.
-		if (autofix.exitCode === 127 || autofix.exitCode === 124) {
-			return failed(`biome autofix could not run (exit ${autofix.exitCode}): ${autofix.stderr}`);
+		// The repo's own pinned Biome (package.json devDependency via the lockfile
+		// install), never a bare `bunx biome` fetch — parity with the CI gate.
+		// No `--no-errors-on-unmatched`: deletions are already excluded above, so
+		// an unmatched path is a real error and must fail the gate, not skip it.
+		const biome = join(input.cwd, "node_modules", ".bin", "biome");
+		const autofix = run([biome, "check", "--write", ...changed], {
+			cwd: input.cwd,
+			timeoutMs,
+		});
+		// Exit 1 means Biome ran and diagnostics remain (unsafe fixes it cannot
+		// apply) — the verify leg below judges those. Any other non-zero exit
+		// (2 config/CLI error, 124 deadline, 127 spawn failure) means Biome did
+		// not run at all: refuse as a tool failure, do not mislabel it lint.
+		if (biomeToolFailed(autofix.exitCode)) {
+			return failed(
+				`biome autofix could not run (exit ${autofix.exitCode}): ${autofix.stdout || autofix.stderr}`,
+			);
 		}
 		const restage = run(["git", "add", "-A"], { cwd: input.cwd, timeoutMs });
 		if (restage.exitCode !== 0) return failed(`git add after autofix failed: ${restage.stderr}`);
 		// Matches the CI lint gate (`biome check --error-on-warnings`).
-		const verify = run(
-			[
-				"bunx",
-				"biome",
-				"check",
-				"--error-on-warnings",
-				"--no-errors-on-unmatched",
-				...changed,
-			],
-			{ cwd: input.cwd, timeoutMs },
-		);
+		const verify = run([biome, "check", "--error-on-warnings", ...changed], {
+			cwd: input.cwd,
+			timeoutMs,
+		});
+		if (biomeToolFailed(verify.exitCode)) {
+			return failed(
+				`biome check could not run (exit ${verify.exitCode}): ${verify.stdout || verify.stderr}; fix commit refused`,
+			);
+		}
 		if (verify.exitCode !== 0) {
 			return failed(
 				`biome check still failing after autofix on ${changed.join(", ")}; fix commit refused: ${verify.stdout || verify.stderr}`,

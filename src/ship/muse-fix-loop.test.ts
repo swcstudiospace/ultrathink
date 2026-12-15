@@ -308,8 +308,11 @@ describe("fixMuseFindings", () => {
 		ompExit?: number;
 		qwenExit?: number;
 		commitExit?: number;
-		/** Exit code for `bunx biome check ...`; only the verify leg can refuse a commit. */
+		/** Exit code for both pinned-biome legs; only the verify leg can refuse a commit. */
 		biomeExit?: number;
+		/** Per-leg overrides: a non-0/1 exit is a tool failure, not a lint finding. */
+		biomeAutofixExit?: number;
+		biomeVerifyExit?: number;
 	}) {
 		const calls: string[][] = [];
 		let prompt = "";
@@ -334,9 +337,15 @@ describe("fixMuseFindings", () => {
 				return { exitCode: 0, stdout: opts.statusOut, stderr: "" };
 			}
 			if (argv[0] === "git" && argv[1] === "add") return { exitCode: 0, stdout: "", stderr: "" };
-			if (argv[0] === "bunx") {
-				if (opts.biomeExit !== undefined && opts.biomeExit !== 0) {
-					return { exitCode: opts.biomeExit, stdout: "lint problems", stderr: "" };
+			if ((argv[0] ?? "").endsWith("node_modules/.bin/biome")) {
+				const leg =
+					opts.biomeAutofixExit !== undefined && argv.includes("--write")
+						? opts.biomeAutofixExit
+						: opts.biomeVerifyExit !== undefined && argv.includes("--error-on-warnings")
+							? opts.biomeVerifyExit
+							: opts.biomeExit;
+				if (leg !== undefined && leg !== 0) {
+					return { exitCode: leg, stdout: "lint problems", stderr: "" };
 				}
 				return { exitCode: 0, stdout: "", stderr: "" };
 			}
@@ -454,31 +463,19 @@ describe("fixMuseFindings", () => {
 	});
 
 	test("formats the changed files before committing the fix", async () => {
-		const { run, calls } = fixRun({ statusOut: " M src/x.ts\n?? src/y.ts\n" });
+		const { run, calls } = fixRun({ statusOut: " M src/x.ts\0?? src/y.ts\0 D old.ts\0" });
 		const result = await fixMuseFindings({ ...input, run });
 		expect(result).toEqual({ ok: true, headSha: "def456", committed: true, fixer: "muse" });
+		const biome = join("/repo", "node_modules", ".bin", "biome");
 		const autofix = calls.find(
-			(argv) => argv[0] === "bunx" && argv.includes("--write") && argv.includes("commit") === false,
+			(argv) => argv[0] === biome && argv.includes("--write") && argv.includes("commit") === false,
 		);
-		expect(autofix).toEqual([
-			"bunx",
-			"biome",
-			"check",
-			"--write",
-			"--no-errors-on-unmatched",
-			"src/x.ts",
-			"src/y.ts",
-		]);
-		const verify = calls.filter((argv) => argv[0] === "bunx").at(-1);
-		expect(verify).toEqual([
-			"bunx",
-			"biome",
-			"check",
-			"--error-on-warnings",
-			"--no-errors-on-unmatched",
-			"src/x.ts",
-			"src/y.ts",
-		]);
+		expect(autofix).toEqual([biome, "check", "--write", "src/x.ts", "src/y.ts"]);
+		const verify = calls.filter((argv) => argv[0] === biome).at(-1);
+		expect(verify).toEqual([biome, "check", "--error-on-warnings", "src/x.ts", "src/y.ts"]);
+		expect(calls.some((argv) => argv.includes("--no-errors-on-unmatched"))).toBe(false);
+		const status = calls.find((argv) => argv[0] === "git" && argv[1] === "status");
+		expect(status).toEqual(["git", "status", "--porcelain", "-z"]);
 		// The verify leg runs after `git add -A` re-stages the autofixed files,
 		// and the commit leg runs after both.
 		const joined = calls.map((argv) => argv.join(" "));
@@ -490,6 +487,29 @@ describe("fixMuseFindings", () => {
 		expect(restageAt).toBeGreaterThan(autofixAt);
 		expect(verifyAt).toBeGreaterThan(restageAt);
 		expect(commitAt).toBeGreaterThan(verifyAt);
+	});
+
+	test("refuses as a tool failure when the autofix leg cannot run (exit 2)", async () => {
+		const { run, calls } = fixRun({ statusOut: " M src/x.ts\0", biomeAutofixExit: 2 });
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.error).toContain("biome autofix could not run (exit 2)");
+			expect(result.error).not.toContain("still failing after autofix");
+		}
+		expect(calls.some((argv) => argv.includes("--error-on-warnings"))).toBe(false);
+		expect(calls.some((argv) => argv[0] === "git" && argv.includes("commit"))).toBe(false);
+	});
+
+	test("refuses as a tool failure when the verify leg cannot run (exit 127)", async () => {
+		const { run, calls } = fixRun({ statusOut: " M src/x.ts\0", biomeVerifyExit: 127 });
+		const result = await fixMuseFindings({ ...input, run });
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.error).toContain("biome check could not run (exit 127)");
+			expect(result.error).not.toContain("still failing after autofix");
+		}
+		expect(calls.some((argv) => argv[0] === "git" && argv.includes("commit"))).toBe(false);
 	});
 
 	test("refuses the commit when biome violations survive autofix", async () => {
@@ -505,10 +525,24 @@ describe("fixMuseFindings", () => {
 });
 
 describe("changedPathsFromStatus", () => {
-	test("maps porcelain lines to workspace paths", () => {
+	test("maps porcelain lines to workspace paths and drops deletions", () => {
 		expect(
 			changedPathsFromStatus(" M src/x.ts\n?? src/y.ts\n D old.ts\nR  a.ts -> b.ts\n"),
-		).toEqual(["src/x.ts", "src/y.ts", "old.ts", "b.ts"]);
+		).toEqual(["src/x.ts", "src/y.ts", "b.ts"]);
+	});
+	test("parses -z output verbatim: spaces, ' -> ' names, renames, deletions", () => {
+		expect(
+			changedPathsFromStatus(
+				" M src/a b.ts\0?? src/x -> y.ts\0R  src/new -> name.ts\0src/old -> name.ts\0 D gone.ts\0",
+			),
+		).toEqual(["src/a b.ts", "src/x -> y.ts", "src/new -> name.ts"]);
+	});
+	test("unquotes C-quoted legacy paths (octal UTF-8, spaces, quoted renames)", () => {
+		expect(changedPathsFromStatus(' M "src/\\303\\251.ts"\n')).toEqual(["src/é.ts"]);
+		expect(changedPathsFromStatus(' M "src/a b.ts"\n')).toEqual(["src/a b.ts"]);
+		expect(changedPathsFromStatus('R  "old -> name.ts" -> "new -> name.ts"\n')).toEqual([
+			"new -> name.ts",
+		]);
 	});
 	test("drops blank output", () => {
 		expect(changedPathsFromStatus("  \n\n")).toEqual([]);
@@ -597,7 +631,9 @@ describe("ship review with reviewer muse", () => {
 			if (argv[0] === "git" && (argv[1] === "fetch" || argv[1] === "add")) {
 				return { exitCode: 0, stdout: "", stderr: "" };
 			}
-			if (argv[0] === "bunx") return { exitCode: 0, stdout: "", stderr: "" };
+			if ((argv[0] ?? "").endsWith("node_modules/.bin/biome")) {
+				return { exitCode: 0, stdout: "", stderr: "" };
+			}
 			if (argv[0] === "git" && argv[1] === "diff") {
 				return { exitCode: 0, stdout: DIFF, stderr: "" };
 			}

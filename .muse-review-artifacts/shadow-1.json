@@ -1,38 +1,83 @@
 {
-  "briefHash": "0c1b24f340e29a6b524428e75ba215fc4c938919f8dfb8c97699afd573d7ec90",
+  "briefHash": "cf28168b676e6c9d7a10f240a316c8434eb9e4dab410abbc0e85c53c537e46ee",
   "verdict": {
-    "briefHash": "0c1b24f340e29a6b524428e75ba215fc4c938919f8dfb8c97699afd573d7ec90",
+    "briefHash": "cf28168b676e6c9d7a10f240a316c8434eb9e4dab410abbc0e85c53c537e46ee",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 510,
-    "headSha": "aa9a2b21e05a74766a102f42ff9e7a2f9e4be476",
+    "pr": 516,
+    "headSha": "090dc2e6a12700bc319d7724679cd05f46675d58",
     "round": 1,
     "score": {
       "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 0,
-      "openMinors": 0,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 0,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "minorDeduction": 1,
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 516,
+        "headSha": "090dc2e6a12700bc319d7724679cd05f46675d58",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-fix-loop.ts",
+          "lineStart": 71,
+          "side": "RIGHT"
+        },
+        "title": "New code feeds attacker-influenced filenames from `git status --porcelain` verbatim as argv to `bunx biome check --write`/`--error-on-warnings`, with only an ` -> ` split and trim. A changed path begi",
+        "body": "New code feeds attacker-influenced filenames from `git status --porcelain` verbatim as argv to `bunx biome check --write`/`--error-on-warnings`, with only an ` -> ` split and trim. A changed path beginning with `-` (e.g. via a rename target or crafted filename) is parsed by Biome as a CLI flag rather than a path, and a filename containing ` -> <path>` is truncated to the suffix, so the fixer automation can be steered to load an attacker-supplied Biome config (`--config-path=...`) or to autofix-write a different file than the one actually changed. This runs in the trusted ship/fix loop on the PR branch before commit, so crafted names in an untrusted branch get flag/file-selection control in that loop; `--write` makes the misdirected target a write, not just a read. No `--` separator, leading-dash rejection, or `-z` porcelain parsing is added.\n\nChain: 1) Untrusted PR/fixer-controlled branch contains a changed file whose porcelain path starts with `-` or contains ` -> ` (rename parsing at changedPathsFromStatus keeps only the suffix). 2) fixMuseFindings() collects it via changedPathsFromStatus(status.stdout). 3) It is spread unsanitized into bunx biome check --write/--error-on-warnings argv. 4) Biome interprets dash-prefixed entries as options (e.g. config-path) or formats the suffix path instead of the changed file. 5) Autofix --write modifies the selected target and git add -A stages the result for the fix commit.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: both the autofix and verify invocations spread ...changed with no -- separator or dash filtering, and changedPathsFromStatus does no unquoting/validation beyond trim and arrow split.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 516,
+        "headSha": "090dc2e6a12700bc319d7724679cd05f46675d58",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/muse-fix-loop.ts",
+          "lineStart": 233,
+          "side": "RIGHT"
+        },
+        "title": "The autofix leg runs `biome check --write` over every path from porcelain, including deletions and renames' new sides, and follows whatever those paths resolve to. A symlink placed by the untrusted br",
+        "body": "The autofix leg runs `biome check --write` over every path from porcelain, including deletions and renames' new sides, and follows whatever those paths resolve to. A symlink placed by the untrusted branch/fixer as a changed path causes Biome to write formatted output through the link to its target instead of a repo file; because `git add -A` afterwards stages the link itself, the out-of-repo modification is invisible in the fix commit. Renames/deletions kept in the list widen the set beyond regular edited files. Impact is bounded to files Biome will parse/rewrite (JS/TS/JSON-like), but that includes repo config/package files reachable by a `../` symlink target relative to the linked path.\n\nChain: 1) Attacker-controlled branch/fixer creates a changed symlink path (e.g. src/x.ts -> ../../target) that appears in git status. 2) changedPathsFromStatus includes it. 3) bunx biome check --write follows the symlink and rewrites the target with formatted content in the ship runner workspace. 4) git add -A stages the symlink, not the target change, so the fix commit pushed to the PR does not reveal the local target modification; subsequent steps in the same runner job operate on the altered file.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in same diff: autofix uses --write (mutating) over unvalidated status paths, then restages with git add -A and verifies only the same changed list, so symlink-target writes are neither detected nor shown in the commit.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "4 parts across 14 files"
+        "detail": "1 parts across 2 files"
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 5 confidence 0.9"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -42,7 +87,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "0 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -52,17 +97,17 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (2 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       }
     ],
     "panelComplete": false,
@@ -161,33 +206,31 @@
         }
       ]
     },
-    "synthesisAt": 1797220397873,
-    "signature": "964b5ddfabac1eaf920b3e44e64553cf1863b40a148a085c5ef93063da8677a3"
+    "synthesisAt": 1797349607874,
+    "signature": "8e5433f77cbdcd8e0d50b2806361fc7cb47c34878f32fc04686c907199513e9a"
   },
   "panelScore": {
     "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 0,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "minorDeduction": 1,
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4.5,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 1,
+    "openMajors": 1,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -205,19 +248,26 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (2 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
+    "panelOnly": [
+      "src/ship/muse-fix-loop.ts|security|New code feeds attacker-influenced filenames from `git status --porcelain` verbatim as argv to `bunx biome check --write",
+      "src/ship/muse-fix-loop.ts|security|The autofix leg runs `biome check --write` over every path from porcelain, including deletions and renames' new sides, a"
+    ],
     "incumbentOnly": [
-      "src/kb/cli.ts|correctness|When the manifest contains only null-branch (skipped) repos, runSyncAll takes the repos.length===0 shortcut and reports "
+      "src/ship/muse-fix-loop.ts|correctness|Biome is invoked as bare 'bunx biome' resolving whatever biome version bunx fetches/resolves in cwd, not pinned to the r",
+      "src/ship/muse-fix-loop.ts|correctness|The autofix leg only refuses when exit code is 127/124; a biome invocation that exits non-zero for a real reason other t",
+      "src/ship/muse-fix-loop.ts|correctness|changedPathsFromStatus includes deleted paths and passes them to biome with --no-errors-on-unmatched, relying on biome s",
+      "src/ship/muse-fix-loop.ts|correctness|changedPathsFromStatus parses porcelain v1 naively: paths with spaces/quotes or non-ASCII names are C-quoted by git (e.g",
+      "src/ship/muse-fix-loop.ts|security|Argument injection via crafted changed-file names: changedPathsFromStatus returns attacker-influenceable porcelain paths"
     ]
   },
   "perLens": [
@@ -244,9 +294,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 2,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -258,7 +308,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-510-aa9a2b21e05a",
+    "runId": "ci-swcstudiospace/ultrathink-516-090dc2e6a127",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
