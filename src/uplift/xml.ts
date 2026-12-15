@@ -100,12 +100,11 @@ function findLastClose(text: string, name: string, min: number): number {
  */
 function hasElement(inner: string, name: string): boolean {
 	const wanted = name.toUpperCase();
-	const openStack: string[] = [];
-	// F-4: a direct (stack-empty) non-self-closing opener counts once ANY later
-	// close tag with its name appears, even interleaved/mismatched
-	// (<SCOPE><B></SCOPE></B>); a mismatched close also recovers the stack by
-	// popping up to its match so following direct children are not suppressed.
-	let pendingDirectClose = false;
+	const openStack: { name: string; directWanted: boolean }[] = [];
+	// F-7: pending-direct state is per stack frame, cleared on pop: a direct
+	// frame counts only when ITS OWN close arrives (even interleaved,
+	// <SCOPE><B></SCOPE></B>); a stray/nested close with the same name, or a
+	// close after the frame was popped by a mismatched ancestor, never does.
 	for (let i = 0; i < inner.length; ) {
 		if (inner[i] !== "<") {
 			const nextLt = inner.indexOf("<", i);
@@ -198,12 +197,21 @@ function hasElement(inner: string, name: string): boolean {
 				qparts.length <= 2 && qparts.every((p) => p.length > 0) ? qparts[qparts.length - 1]! : "";
 			const localUpper = localName.toUpperCase();
 			if (isClose) {
-				if (localUpper === wanted && pendingDirectClose) return true;
-				const at = openStack.lastIndexOf(localUpper);
-				if (at !== -1) openStack.length = at;
+				let at = -1;
+				for (let s = openStack.length - 1; s >= 0; s--)
+					if (openStack[s]!.name === localUpper) {
+						at = s;
+						break;
+					}
+				if (at !== -1) {
+					if (openStack[at]!.directWanted) return true;
+					openStack.length = at;
+				}
 			} else if (selfClosingSlashAt(inner, i, e) === -1) {
-				if (openStack.length === 0 && localUpper === wanted) pendingDirectClose = true;
-				openStack.push(localUpper);
+				openStack.push({
+					name: localUpper,
+					directWanted: openStack.length === 0 && localUpper === wanted,
+				});
 			}
 			i = e + 1;
 		}
@@ -295,25 +303,28 @@ function removeOriginal(xml: string): string {
 				i++;
 				continue;
 			}
+			// F-8: one quote-aware whole-qname tokenisation for every tag -
+			// strict end, else the lenient end jumped as ONE unit - so a
+			// distinct tag (<ORIGINAL-FOO>) or an ORIGINAL-like opener inside
+			// a malformed attribute is never tokenised as an element.
 			let e = tagEndAt(xml, i);
-			// F-4: a model ORIGINAL whose attribute contains `<` (invalid XML)
-			// must still be stripped, not left beside the code-owned element.
-			if (
-				e === -1 &&
-				/^<(\/?)(?:[A-Za-z_][\w.-]*:)?ORIGINAL(?![\w:.-])/i.test(xml.slice(i, i + 40))
-			)
-				e = tagEndAtLenient(xml, i);
-			if (e === -1) {
-				i++;
-				continue;
-			}
-			const m = /^<(\/?)(?:[A-Za-z_][\w.-]*:)?ORIGINAL(?![\w:.-])/i.exec(xml.slice(i, e + 1));
-			if (!m) {
+			if (e === -1) e = tagEndAtLenient(xml, i);
+			if (e === -1) break;
+			const isCloseTag = xml[i + 1] === "/";
+			const nameStart = i + 1 + (isCloseTag ? 1 : 0);
+			let nameEnd = nameStart;
+			while (nameEnd <= e && QNAME_CHAR_RE.test(xml[nameEnd]!)) nameEnd++;
+			const qparts = xml.slice(nameStart, nameEnd).split(":");
+			const isOriginal =
+				qparts.length <= 2 &&
+				qparts.every((p) => /^[A-Za-z_][\w.-]*$/.test(p)) &&
+				qparts[qparts.length - 1]!.toUpperCase() === "ORIGINAL";
+			if (!isOriginal) {
 				i = e + 1;
 				continue;
 			}
-			const selfClosing = m[1] !== "/" && xml[e - 1] === "/";
-			if (m[1] !== "/" && !selfClosing) {
+			const selfClosing = !isCloseTag && selfClosingSlashAt(xml, i, e) !== -1;
+			if (!isCloseTag && !selfClosing) {
 				unclosed.push({ start: i, end: e + 1 });
 			} else if (selfClosing) {
 				spans.push({ start: i, end: e + 1 });

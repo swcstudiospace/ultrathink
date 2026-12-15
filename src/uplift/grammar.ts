@@ -513,27 +513,26 @@ function localAttrValue(node: SpecNode, local: string): string | undefined {
 	// F-11: a prefixed candidate resolves by expanded name - prefer the first
 	// whose namespace URI equals the element's own, so `b:from` on a
 	// `b:TRANSITION` wins over an earlier `a:from` in a foreign namespace.
-	// Legacy fallback (F-21): when no candidate shares the element URI, the
-	// first prefixed candidate still resolves, as parseAttrs aliased it.
+	// F-6: no foreign-URI fallback - a bound prefixed attribute in a different
+	// namespace is a different expanded name and must never resolve as the
+	// plain from/to/name an expanded-name consumer would not see.
 	// F-6: an unbound prefix has NO namespace URI (undefined), never "" - ""
 	// is the no-namespace URI and must not equal an unprefixed element's.
-	// Unbound candidates never resolve (neither by URI match nor fallback).
+	// Unbound candidates never resolve.
 	const attrUriOf = (prefix: string): string | undefined => {
 		const key = `xmlns:${prefix}`;
 		for (let n: SpecNode | null = node; n; n = n.parent) if (key in n.attrs) return n.attrs[key]!;
 		return prefix === "xml" ? XML_NS_URI : undefined;
 	};
-	let firstBoundPrefixed: string | undefined;
 	for (const k of Object.keys(node.attrs)) {
 		if (!k.includes(":") || k.startsWith("xmlns:")) continue;
 		const kLocal = k.slice(k.lastIndexOf(":") + 1);
 		if (kLocal === "xmlns" || kLocal === "grammar" || kLocal !== local) continue;
 		const uri = attrUriOf(k.slice(0, k.indexOf(":")));
 		if (uri === undefined) continue;
-		if (firstBoundPrefixed === undefined) firstBoundPrefixed = node.attrs[k];
 		if (uri === (node.namespaceURI ?? "")) return node.attrs[k];
 	}
-	return firstBoundPrefixed;
+	return undefined;
 }
 
 /**
@@ -2288,15 +2287,14 @@ export function canonicalSpecPath(sessionId: string): string {
 	// punctuation outright. COM0/LPT0 and the CONSOLE alias are reserved too.
 	// F-4 (round-1): the COM/LPT alternative is single-digit on purpose -
 	// Windows reserves only COM1-COM9/LPT1-LPT9, so COM10/LPT10 ids are safe.
-	// F-8: decide reserved names on the exact filename written
-	// (`<sessionId>.spec.xml`): Windows sees the segment before its first
-	// dot, after stripping trailing dot/space/hyphen/underscore that some
-	// layers strip - so `CON.foo`, `CON .txt` and `con-.txt` collide.
+	// F-5: decide reserved names on the exact filename segment Windows will
+	// see for the returned path (`state/<sessionId>.spec.xml`): the segment
+	// before the filename's first dot, with only the trailing dot/space
+	// stripping Windows itself performs - no JS trim or hyphen/underscore
+	// stripping, so `con-.txt` is not CON but `CON.foo`/`CON .txt` are.
 	const stem = `${sessionId}.spec.xml`
 		.split(".")[0]!
-		.trim()
-		.replace(/^[.\-_ ]+/u, "")
-		.replace(/[.\-_ ]+$/u, "")
+		.replace(/[ .]+$/u, "")
 		.toUpperCase();
 	const reserved = /^(CON|CONSOLE|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/.test(stem);
 	if (

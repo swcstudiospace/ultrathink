@@ -1483,6 +1483,17 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 			expect(() => canonicalSpecPath(bad), bad).toThrow();
 		expect(canonicalSpecPath("COM1x")).toBe("state/COM1x.spec.xml");
 	});
+	test("F-5/F-6 round-2: exact-segment reserved names; foreign-only FSM attrs do not resolve", () => {
+		expect(canonicalSpecPath("con-.txt")).toBe("state/con-.txt.spec.xml");
+		expect(canonicalSpecPath("con_.txt")).toBe("state/con_.txt.spec.xml");
+		const xml = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF xmlns:a="urn:a"><STATES><STATE a:name="A" /></STATES><TRANSITION a:from="A" a:to="A"><GUARD>always</GUARD></TRANSITION></SURF>`,
+		);
+		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).toContain(
+			"fsm_dangling_transition",
+		);
+	});
 	test("F-5: foreign-namespace FSM leaf under same-local parent is not depth-exempt", () => {
 		const xml = canonical(
 			"BUILD_PROMPT",
@@ -1507,8 +1518,12 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 		expect(canonicalSpecPath("COM10")).toBe("state/COM10.spec.xml");
 		expect(canonicalSpecPath("LPT10")).toBe("state/LPT10.spec.xml");
 		// F-8 round-1: space/punct-before-dot reserved forms rejected; lookalikes pass.
-		for (const bad of ["CON .txt", "aux .txt", "con-.txt", "con_.txt", "COM1 .x"])
+		for (const bad of ["CON .txt", "aux .txt", "COM1 .x"])
 			expect(() => canonicalSpecPath(bad), bad).toThrow();
+		// F-5: hyphen/underscore before a dot are not stripped by Windows, so
+		// the exact segment (con-/con_) is not a reserved device name.
+		expect(canonicalSpecPath("con-.txt")).toBe("state/con-.txt.spec.xml");
+		expect(canonicalSpecPath("con_.txt")).toBe("state/con_.txt.spec.xml");
 		expect(canonicalSpecPath("COM1x")).toBe("state/COM1x.spec.xml");
 		expect(canonicalSpecPath("CONSOLE1")).toBe("state/CONSOLE1.spec.xml");
 		// F-5 round-1: a version-less/malformed declaration fails closed in the

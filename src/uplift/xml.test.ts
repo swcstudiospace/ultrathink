@@ -326,6 +326,37 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(out.match(/<ORIGINAL>/g)?.length).toBe(1);
 	});
 
+	test("F-7 round-2: per-frame pending - nested/stray closes never satisfy a direct child", () => {
+		const nested = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE><SCOPE>s</SCOPE>");
+		expect(checkUpliftXml(`<BUILD_PROMPT>${nested}</BUILD_PROMPT>`, "o")).toEqual({
+			ok: false,
+			reason: "missing_child",
+			missing: ["SCOPE"],
+		});
+		const popped = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<WRAP><SCOPE>s</WRAP></SCOPE>");
+		expect(checkUpliftXml(`<BUILD_PROMPT>${popped}</BUILD_PROMPT>`, "o")).toEqual({
+			ok: false,
+			reason: "missing_child",
+			missing: ["SCOPE"],
+		});
+		const interleavedDeep = FULL_CHILDREN.replace(
+			"<SCOPE>s</SCOPE>",
+			"<SCOPE><B><C>s</SCOPE></C></B>",
+		);
+		expect(checkUpliftXml(`<BUILD_PROMPT>${interleavedDeep}</BUILD_PROMPT>`, "o").ok).toBe(true);
+	});
+
+	test("F-8 round-2: ORIGINAL-like opener inside a malformed attribute is inert, ORIGINAL-FOO kept", () => {
+		const out = ensureOriginal(
+			"<BUILD_PROMPT><WRAP data-x=<ORIGINAL>evil</ORIGINAL>><ORIGINAL-FOO>keep</ORIGINAL-FOO></WRAP></BUILD_PROMPT>",
+			"orig",
+		);
+		expect(out).toContain("<ORIGINAL-FOO>keep</ORIGINAL-FOO>");
+		expect(out).toContain("evil");
+		expect(out.match(/<ORIGINAL>/g)?.length).toBe(1);
+		expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
+	});
+
 	test("a complete reply is accepted with the code-owned ORIGINAL", () => {
 		const checked = checkUpliftXml(fullSpec(), "hello");
 		expect(checked.ok).toBe(true);
