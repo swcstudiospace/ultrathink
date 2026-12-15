@@ -322,11 +322,11 @@ function sessionOriginRepos(record: ShipRecord | undefined): string[] {
 	return repos;
 }
 
-/** True when the session proves an origin and `repo` is not one of them (case-insensitive). */
+/** True when `repo` is not a session-proven origin (case-insensitive); fails closed when the session proves none. */
 function originMismatch(record: ShipRecord | undefined, repo: string | undefined): boolean {
 	if (!repo) return false;
 	const origins = sessionOriginRepos(record);
-	return origins.length > 0 && !origins.some((o) => o.toLowerCase() === repo.toLowerCase());
+	return origins.length === 0 || !origins.some((o) => o.toLowerCase() === repo.toLowerCase());
 }
 
 /** owner/repo parsed from a GitHub PR status url, when it carries one. */
@@ -2119,6 +2119,31 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	}
 }
 
+/** A stored PR validated as a PrRef (all fields correctly typed), or null for any type-corrupt value. */
+function validatedPrRef(value: unknown): PrRef | null {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+	const pr = value as Record<string, unknown>;
+	if (
+		typeof pr.number !== "number" ||
+		!Number.isFinite(pr.number) ||
+		typeof pr.url !== "string" ||
+		!pr.url ||
+		typeof pr.head !== "string" ||
+		!pr.head ||
+		typeof pr.base !== "string" ||
+		!pr.base ||
+		(pr.repo !== undefined && (typeof pr.repo !== "string" || !pr.repo))
+	)
+		return null;
+	return {
+		number: pr.number,
+		url: pr.url,
+		head: pr.head,
+		base: pr.base,
+		...(typeof pr.repo === "string" ? { repo: pr.repo } : {}),
+	};
+}
+
 /** The session → PR direction of the binding: the PR recorded in the session's ship section, or null. */
 function stepBound(ctx: Ctx): Output {
 	try {
@@ -2130,7 +2155,7 @@ function stepBound(ctx: Ctx): Output {
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
 	const record = readRecord(ctx.statePath);
 	if (!record) return { ok: false, done: false, reason: "state file missing or unreadable" };
-	return { ok: true, done: true, pr: record.ship?.pr ?? null };
+	return { ok: true, done: true, pr: validatedPrRef(record.ship?.pr) };
 }
 
 /**
@@ -2179,7 +2204,9 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
 		const livePr =
 			ship?.pr && typeof ship.pr === "object" ? ship.pr : undefined;
 		const liveMatches =
-			livePr !== undefined && livePr.number === prNumber && prRepo(livePr) === repo;
+			livePr !== undefined &&
+			livePr.number === prNumber &&
+			prRepo(livePr)?.toLowerCase() === repo.toLowerCase();
 		const historyMatches =
 			Array.isArray(ship?.history) &&
 			ship.history.some((entry) => {
@@ -2187,7 +2214,11 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
 					entry && typeof entry === "object" && entry.pr && typeof entry.pr === "object"
 						? entry.pr
 						: undefined;
-				return entryPr !== undefined && entryPr.number === prNumber && prRepo(entryPr) === repo;
+				return (
+					entryPr !== undefined &&
+					entryPr.number === prNumber &&
+					prRepo(entryPr)?.toLowerCase() === repo.toLowerCase()
+				);
 			});
 		// A finished live PR (merged/blocked, not yet archived by a rebind) is history, not the active binding.
 		if (liveMatches && !isFinished(ship)) matches.push({ session, where: "current" });

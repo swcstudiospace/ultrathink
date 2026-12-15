@@ -140,20 +140,29 @@ export function isFinished(ship: Partial<ShipState>): boolean {
 }
 
 /**
- * Head equality for recorded SHAs: exact, case-insensitive equality only. A short hex prefix
- * (7 chars is 28 bits) must never match a longer SHA it prefixes: prefix matching would let a
- * different commit sharing the prefix pass review/merge checks for the recorded head.
+ * Head equality for recorded SHAs: case-insensitive equality, or an abbreviated hex form
+ * (at least 7 chars) that is a prefix of the full SHA — the same commit recorded short vs
+ * full (legacy short-headed records). Two full SHAs that merely share a prefix never match.
  */
 export function sameHead(a: unknown, b: unknown): boolean {
 	if (typeof a !== "string" || typeof b !== "string" || a === "" || b === "") return false;
-	return a.toLowerCase() === b.toLowerCase();
+	const la = a.toLowerCase();
+	const lb = b.toLowerCase();
+	if (la === lb) return true;
+	const [short, long] = la.length < lb.length ? [la, lb] : [lb, la];
+	return (
+		short.length >= 7 &&
+		/^[0-9a-f]+$/.test(short) &&
+		/^[0-9a-f]+$/.test(long) &&
+		long.startsWith(short)
+	);
 }
 
-/** owner/repo of a recorded PR: its own `repo`, else parsed from a `https://github.com/<owner>/<repo>/pull/<n>` url. */
+/** owner/repo of a recorded PR (lowercased: GitHub names are case-insensitive), else parsed from its url. */
 function prRepo(pr: PrRef): string | undefined {
-	if (pr.repo) return pr.repo;
+	if (pr.repo) return pr.repo.toLowerCase();
 	const match = pr.url?.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/\d+/);
-	return match ? `${match[1]}/${match[2]}` : undefined;
+	return match ? `${match[1]}/${match[2]}`.toLowerCase() : undefined;
 }
 
 type BindShipOutcome = "bound" | "updated" | "refused" | "mismatch" | "unavailable";
@@ -221,7 +230,7 @@ export function bindShip(
 				priorPr.number === pr.number &&
 				priorRepo !== undefined &&
 				pr.repo !== undefined &&
-				priorRepo === pr.repo;
+				priorRepo === pr.repo.toLowerCase();
 			if (priorPr && samePr && !isFinished(prior)) {
 				if (sameHead(priorPr.head, pr.head)) {
 					const ship: ShipState = { phase: "not-done", rounds: [], ...prior, pr, updatedAt: now };
@@ -264,7 +273,7 @@ export function bindShip(
 											entry?.pr &&
 											entry.pr.number === pr.number &&
 											pr.repo !== undefined &&
-											prRepo(entry.pr) === pr.repo
+											prRepo(entry.pr) === pr.repo.toLowerCase()
 										),
 								),
 							}

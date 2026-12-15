@@ -3189,6 +3189,7 @@ describe("session↔PR binding commands", () => {
 				sessionId: "s",
 				at: 1,
 				result: { original: "ship it", uplifted: "ship it" },
+				workRepos: ["o/r"],
 				...(shipSection ? { ship: shipSection } : {}),
 			}),
 		);

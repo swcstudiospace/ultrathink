@@ -1,22 +1,20 @@
 {
-  "briefHash": "b7e41434fb0464a693fac3e5619e81b47bc1bfde9b364479f8d1047291c4b9fc",
+  "briefHash": "37117816edd322675c664a2996ecfb1bfed2650fa5b1236b521a116b8450d80f",
   "verdict": {
-    "briefHash": "b7e41434fb0464a693fac3e5619e81b47bc1bfde9b364479f8d1047291c4b9fc",
+    "briefHash": "37117816edd322675c664a2996ecfb1bfed2650fa5b1236b521a116b8450d80f",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "05dd45bdf4dba92a507155d368725a9a0d02336a",
+    "headSha": "92b0af79d9c806bc602e06ce509bd804c1796a37",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 0.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
+      "openMajors": 4,
       "openMinors": 1,
       "openNits": 0,
       "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
@@ -27,16 +25,84 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "05dd45bdf4dba92a507155d368725a9a0d02336a",
+        "headSha": "92b0af79d9c806bc602e06ce509bd804c1796a37",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/state.ts sameHead is exact-only, but src/ship/state.test.ts 'recorded merge for the same commit in a short/uppercase form is idempotent' seeds pr.head='abcdef1' with a passed merge attempt at",
+        "body": "src/ship/state.ts sameHead is exact-only, but src/ship/state.test.ts 'recorded merge for the same commit in a short/uppercase form is idempotent' seeds pr.head='abcdef1' with a passed merge attempt at the full uppercase SHA and expects already-merged; sameHead(full, short) is false, so markShipMerged falls through and stamps a duplicate merge attempt (and the test fails). The same exact check in cli.ts stepMarkMerged means short-form legacy heads are never recognized idempotent there either.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "92b0af79d9c806bc602e06ce509bd804c1796a37",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/cli.ts stepBind/stepMarkMerged only reject a caller-named repo when sessionOriginRepos(record) is non-empty (originMismatch); for sessions with no workRepos/plan.task.repo, github.prStatus(nu",
+        "body": "src/ship/cli.ts stepBind/stepMarkMerged only reject a caller-named repo when sessionOriginRepos(record) is non-empty (originMismatch); for sessions with no workRepos/plan.task.repo, github.prStatus(number, callerRepo) verifies any existing PR in any caller-chosen repo, so an injected caller can still bind and mark-merged an unrelated attacker PR on a victim session in the trusted sessions dir.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "92b0af79d9c806bc602e06ce509bd804c1796a37",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/ship/state.ts prRepo calls pr.url?.match without a typeof guard (unlike cli.ts prRepo); a corrupt stored PR/history entry/expected PR with a non-string url makes bindShip/markShipMerged throw Type",
+        "body": "src/ship/state.ts prRepo calls pr.url?.match without a typeof guard (unlike cli.ts prRepo); a corrupt stored PR/history entry/expected PR with a non-string url makes bindShip/markShipMerged throw TypeError instead of returning unavailable/mismatch, contrary to their never-throws contract.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "92b0af79d9c806bc602e06ce509bd804c1796a37",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "Repo identity comparisons in src/ship/state.ts bindShip/markShipMerged (priorRepo===pr.repo, prRepo equality) and src/ship/cli.ts stepFind (prRepo(livePr)===repo) are case-sensitive while originMismat",
+        "body": "Repo identity comparisons in src/ship/state.ts bindShip/markShipMerged (priorRepo===pr.repo, prRepo equality) and src/ship/cli.ts stepFind (prRepo(livePr)===repo) are case-sensitive while originMismatch/statusUrlRepo and GitHub repo names are case-insensitive; binding Acme/Widgets then finding/rebinding acme/widgets misses or is refused/displaced and loses review state.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 515,
+        "headSha": "92b0af79d9c806bc602e06ce509bd804c1796a37",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/cli.ts"
         },
-        "title": "stepBind and stepMarkMerged both anchor GitHub verification to the caller-supplied ctx.cwd: github(ctx.cwd).repo() and prStatus() are resolved in whatever checkout --cwd points at, and the only identi",
-        "body": "stepBind and stepMarkMerged both anchor GitHub verification to the caller-supplied ctx.cwd: github(ctx.cwd).repo() and prStatus() are resolved in whatever checkout --cwd points at, and the only identity check is pr.repo === cwdRepo. An attacker who can invoke the ship CLI (injected ship agent) with --cwd set to a checkout of an attacker-owned repo therefore passes verification tautologically for an attacker PR, and mark-merged stamps phase=merged plus a passed merge attempt boundHead on the victim session for a PR unrelated to the victim's work. Repeated bind/mark-merged cycles then archive each forged ship into bounded history (slice(-MAX_SHIP_HISTORY)), evicting the legitimate entry so stepFind resolves only attacker PRs for the session. No deterministic finding corroborates this (none this round), so severity is capped at minor.\n\nChain: 1) Injected agent runs bind --state <victim sessions/s.json> --cwd <attacker checkout> --repo attacker/repo --pr M --head <full SHA of attacker's PR M>: stepBind inSessionsDir passes (victim file is in trusted sessions dir), github(cwd).repo()==attacker/repo==pr.repo and prStatus(M).headSha matches --head, so bindShip binds victim session to attacker PR with expectedPriorPr satisfied. 2) Attacker merges PR M in attacker repo. 3) mark-merged --cwd <attacker checkout>: stepMarkMerged re-derives repo from the same attacker cwd, prStatus(M)==MERGED, headVerified exact-matches the bound SHA; markShipMerged stamps victim session phase=merged with a passed merge attempt for the attacker's head. 4) Bind attacker PR M+1 (bind after finished archives the forged ship via bindShip history slice(-MAX_SHIP_HISTORY)); repeat M+2... to evict the legitimate history entry. 5) stepFind for the legitimate PR finds nothing while attacker PRs resolve to the victim session as current/history, and downstream consumers trusting phase/attempts/history treat forged merges as the victim session's real ships.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: stepBind trusts ctx.cwd-derived repo for the bind gate while stepMarkMerged independently trusts ctx.cwd-derived repo/status for the merge stamp - two separate caller-controlled-cwd verification sites compose into a full forged bind-to-merged lifecycle; no D-ref or kb-pack on record, honestly capped at minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Foreign-PR bind/mark-merged forgery against a session with no proven origin, composed with bounded-history eviction: sessionOriginRepos yields [] when the record has neither workRepos nor plan.task.re",
+        "body": "Foreign-PR bind/mark-merged forgery against a session with no proven origin, composed with bounded-history eviction: sessionOriginRepos yields [] when the record has neither workRepos nor plan.task.repo, so originMismatch returns false in both stepBind and stepMarkMerged. GitHub verification in the new code is against the caller-named --repo explicitly (not cwd), so an attacker-owned, GitHub-verified PR satisfies it tautologically, and each bind/mark-merged cycle archives into history truncated by slice(-MAX_SHIP_HISTORY), eventually evicting the legitimate ship entry.\n\nChain: 1) Attacker who can invoke the ship CLI (injected ship agent) targets a victim session file in the trusted sessions dir whose record proves no origin (no workRepos, no plan.task.repo): originMismatch is false. 2) Attacker opens and merges-proof PRs in attacker/repo, then runs bind --state <victim session> --repo attacker/repo --pr M --head <attacker PR head> --replace: inSessionsDir passes, prStatus(M, attacker/repo) explicitly queries the attacker repo, headVerified passes against the attacker PR's real head, statusUrlRepo matches attacker/repo, originMismatch false (unproven), so bindShip binds the victim session to the attacker PR and archives/displaces any legitimate in-flight PR into history. 3) Attacker merges PR M in attacker/repo and runs mark-merged --state <victim session>: stepMarkMerged re-derives boundRepo=attacker/repo from the bound PR, originMismatch again false, GitHub reports MERGED at the bound head, so markShipMerged stamps phase=merged plus a passed merge attempt for the attacker's head on the victim session. 4) Repeat bind (--replace or bind-after-finished) + mark-merged for attacker PRs M+1, M+2, ...; each cycle archives the prior forged ship via bindShip's history slice(-MAX_SHIP_HISTORY), evicting the legitimate entry after enough cycles. 5) stepFind for the legitimate PR finds nothing while attacker PRs resolve to the victim session as current/history, and downstream consumers trusting phase/attempts/history treat forged foreign merges as the victim session's real ships.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: stepBind and stepMarkMerged independently treat empty sessionOriginRepos as unproven (originMismatch=false), and bindShip independently archives with slice(-MAX_SHIP_HISTORY); explicit---repo GitHub verification satisfies both gates for a foreign PR and the bounded archive completes the eviction. No D-ref or kb-pack on record, honestly capped at minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -49,12 +115,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 5 files"
+        "detail": "2 parts across 6 files"
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 3 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -74,7 +140,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -183,30 +249,28 @@
         }
       ]
     },
-    "synthesisAt": 1797355553763,
-    "signature": "ad4728d7e67ee788522e9754c4023966cd0ba84b8a158444b98cd3567b95f2fd"
+    "synthesisAt": 1797356228831,
+    "signature": "b7e5f247319872feffd312d0d7f0d77ae309801b32d41fd3ba9f9062ccca0840"
   },
   "panelScore": {
-    "score": 4,
+    "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 4,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
+    "openMajors": 1,
     "openMinors": 4,
     "openNits": 0,
     "minorDeduction": 2,
@@ -227,26 +291,29 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (5 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (6 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/cli.ts|security|stepBind and stepMarkMerged both anchor GitHub verification to the caller-supplied ctx.cwd: github(ctx.cwd).repo() and p"
+      "src/ship/cli.ts|security|Foreign-PR bind/mark-merged forgery against a session with no proven origin, composed with bounded-history eviction: ses",
+      "|correctness|Repo identity comparisons in src/ship/state.ts bindShip/markShipMerged (priorRepo===pr.repo, prRepo equality) and src/sh",
+      "|correctness|src/ship/cli.ts stepBind/stepMarkMerged only reject a caller-named repo when sessionOriginRepos(record) is non-empty (or",
+      "|correctness|src/ship/state.ts prRepo calls pr.url?.match without a typeof guard (unlike cli.ts prRepo); a corrupt stored PR/history ",
+      "|correctness|src/ship/state.ts sameHead is exact-only, but src/ship/state.test.ts 'recorded merge for the same commit in a short/uppe"
     ],
     "incumbentOnly": [
-      "src/ship/cli.ts|correctness|stepBind reports bindShip's 'mismatch' outcome (the bound PR changed between the snapshot and the locked write, after Gi",
-      "src/ship/cli.ts|runtime|stepFind and stepMarkMerged assume stored types that the state layer itself defensively guards against: stepFind calls s",
-      "src/ship/cli.ts|security|stepBind and stepMarkMerged derive the trusted repo solely from caller-controlled ctx.cwd via github(ctx.cwd).repo() and",
-      "src/ship/cli.ts|security|stepBind/stepMarkMerged verify only against the caller-chosen --cwd repo (github(cwd).repo() === --repo / boundRepo), ne",
-      "src/ship/state.ts|security|Prefix head matching composes across the GitHub gate and the state layer: headVerified accepts a 7-char bound head that ",
-      "src/ship/state.ts|security|sameHead contradicts its own exact-only contract (and cli.ts headVerified's claim that internal bound-vs-bound compariso"
+      "src/ship/cli.ts|correctness|stepBound returns record.ship?.pr verbatim (?? null) without the type guards stepFind and stepMarkMerged apply to stored",
+      "src/ship/cli.ts|security|originMismatch() returns false when sessionOriginRepos(record) is empty (no workRepos and no plan.task.repo), so for suc",
+      "src/ship/cli.ts|security|stepBind and stepMarkMerged verify only that the caller-named repo/PR/head exists and matches on GitHub (explicit --repo",
+      "src/ship/state.ts|correctness|Repo identity is compared case-sensitively in bindShip's samePr/expectedPrior checks (priorRepo === pr.repo) and in step",
+      "src/ship/state.ts|correctness|sameHead() is exact-only, so the added short-head case with pr.head 'abcdef1' and a recorded passed merge attempt for th"
     ]
   },
   "perLens": [
@@ -259,9 +326,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 4,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -287,7 +354,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-05dd45bdf4db",
+    "runId": "ci-swcstudiospace/ultrathink-515-92b0af79d9c8",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
