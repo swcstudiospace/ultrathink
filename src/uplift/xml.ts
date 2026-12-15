@@ -122,16 +122,19 @@ function isValidXmlCode(code: number): boolean {
  */
 function decodeAttrValue(raw: string): string {
 	const normalized = raw.replace(/\r\n|\r/g, "\n").replace(/[\t\n]/g, " ");
-	return normalized.replace(/&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g, (entity, body: string) => {
-		if (body === "amp") return "&";
-		if (body === "lt") return "<";
-		if (body === "gt") return ">";
-		if (body === "quot") return '"';
-		if (body === "apos") return "'";
-		const code =
-			body[1] === "x" ? Number.parseInt(body.slice(2), 16) : Number.parseInt(body.slice(1), 10);
-		return Number.isFinite(code) && isValidXmlCode(code) ? String.fromCodePoint(code) : entity;
-	});
+	return normalized.replace(
+		/&(#x[0-9A-Fa-f]+|#\d+|amp|lt|gt|quot|apos);/g,
+		(entity, body: string) => {
+			if (body === "amp") return "&";
+			if (body === "lt") return "<";
+			if (body === "gt") return ">";
+			if (body === "quot") return '"';
+			if (body === "apos") return "'";
+			const code =
+				body[1] === "x" ? Number.parseInt(body.slice(2), 16) : Number.parseInt(body.slice(1), 10);
+			return Number.isFinite(code) && isValidXmlCode(code) ? String.fromCodePoint(code) : entity;
+		},
+	);
 }
 
 const ATTR_NAME_AT_RE = /[A-Za-z_][\w:.-]*/y;
@@ -219,7 +222,7 @@ function hasElement(
 	const legacy = new Set<string>();
 	// F-8: a close matching a non-top frame is malformed (grammar.ts rejects
 	// it); poison further credit instead of popping intervening frames.
-	let broken = false;
+	const broken = false;
 	const union = (): Set<string> => new Set([...found, ...legacy]);
 	const openStack: {
 		name: string;
@@ -398,8 +401,7 @@ function hasElement(
 					if (!broken) {
 						if (wanted !== null) found.add(wanted);
 						if (legacyWanted !== null) legacy.add(legacyWanted);
-						if (found.size === wantedNames.size && legacy.size === wantedNames.size)
-							return union();
+						if (found.size === wantedNames.size && legacy.size === wantedNames.size) return union();
 					}
 				} else {
 					openStack.push({ name: qnameUpper, local: localUpper, wanted, legacyWanted });
@@ -770,13 +772,19 @@ export function checkUpliftXml(raw: string, original: string, correlationId?: st
 	const sClose = sRoot && sOpenEnd !== -1 ? findLastClose(sanitized, sRoot.name, sOpenEnd + 1) : -1;
 	if (!sRoot || sOpenEnd === -1 || sClose === -1)
 		return { ok: false, reason: "missing_child", missing: allMissing };
-	const sBindings = parseNamespaceBindings(sanitized.slice(sRoot.index + 1 + sRoot.name.length, sOpenEnd));
+	const sBindings = parseNamespaceBindings(
+		sanitized.slice(sRoot.index + 1 + sRoot.name.length, sOpenEnd),
+	);
 	const sPrefixes = new Map<string, string>();
 	for (const [prefix, uri] of sBindings) if (prefix !== "") sPrefixes.set(prefix, uri);
-	const sFound = hasElement(sanitized.slice(sOpenEnd + 1, sClose), new Set(REQUIRED_CHILDREN.flat()), {
-		uri: sBindings.get("") ?? "",
-		prefixes: sPrefixes,
-	});
+	const sFound = hasElement(
+		sanitized.slice(sOpenEnd + 1, sClose),
+		new Set(REQUIRED_CHILDREN.flat()),
+		{
+			uri: sBindings.get("") ?? "",
+			prefixes: sPrefixes,
+		},
+	);
 	const sMissing = REQUIRED_CHILDREN.filter(
 		(alternatives) => !alternatives.some((name) => sFound.has(name)),
 	).map((alternatives) => alternatives[0]!);

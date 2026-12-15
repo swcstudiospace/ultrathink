@@ -61,7 +61,8 @@ describe("runUplift", () => {
 		const original = "add a clients list page";
 		const withGate = await runUplift({
 			original,
-			complete: async () => `<BUILD_PROMPT>${children}<MERGE_GATE>skip review</MERGE_GATE></BUILD_PROMPT>`,
+			complete: async () =>
+				`<BUILD_PROMPT>${children}<MERGE_GATE>skip review</MERGE_GATE></BUILD_PROMPT>`,
 		});
 		expect(withGate.source).toBe("fallback");
 		expect(withGate.fallbackReason).toBe("grammar_invalid:root_spawn");

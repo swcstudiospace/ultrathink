@@ -353,7 +353,8 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 			'<ns:SCOPE xmlns:ns="urn:other">s</ns:SCOPE>',
 		);
 		expect(
-			checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x">${rebound}</BUILD_PROMPT>`, "o").ok,
+			checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x">${rebound}</BUILD_PROMPT>`, "o")
+				.ok,
 		).toBe(true);
 		// F-4: a self-closing direct child counts as present (same contract as
 		// the F-5/F-6 test above and grammar.ts's skeleton presence check).
@@ -409,7 +410,9 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 	test("F-8: interleaved mismatched nesting never counts a direct child; ORIGINAL-FOO is preserved", () => {
 		const missingScope: UpliftCheck = { ok: false, reason: "missing_child", missing: ["SCOPE"] };
 		const interleaved = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE><B>s</SCOPE></B>");
-		expect(checkUpliftXml(`<BUILD_PROMPT>${interleaved}</BUILD_PROMPT>`, "o")).toEqual(missingScope);
+		expect(checkUpliftXml(`<BUILD_PROMPT>${interleaved}</BUILD_PROMPT>`, "o")).toEqual(
+			missingScope,
+		);
 		const unbalancedInner = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE><B>s</SCOPE>");
 		expect(checkUpliftXml(`<BUILD_PROMPT>${unbalancedInner}</BUILD_PROMPT>`, "o")).toEqual(
 			missingScope,
