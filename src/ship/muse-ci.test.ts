@@ -7,7 +7,7 @@ import type { Github } from "./github.ts";
 import { parseKbRequestMarker, type KbPackHeader } from "./kb-context.ts";
 import { main, runMuseCiReview } from "./muse-ci.ts";
 import { museBotAuthor } from "./muse-bot.ts";
-import type { postMuseCheck } from "./muse-check.ts";
+import type { MuseCheckPostInput, postMuseCheck } from "./muse-check.ts";
 import {
 	buildVerdictComment,
 	MUSE_VERDICT_MARKER,
@@ -724,9 +724,16 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 			reviews: [() => result({ score: 5, comments: [], headSha: fixedSha })],
 			statuses: [status({ headSha: fixedSha })],
 		});
+		// The compare API listing is the same-round evidence: the moved head
+		// touched the finding's file, so the fold addresses it.
+		const fr = fixRun();
+		const compareRun: Run = (argv) =>
+			argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")
+				? { exitCode: 0, stdout: "src/c.ts\n", stderr: "" }
+				: fr.run(argv);
 		const out = await runMuseCiReview({
 			...base,
-			run: fixRun().run,
+			run: compareRun,
 			securityStages: ALL_SECURITY_RAN,
 			...h,
 		});
@@ -987,7 +994,7 @@ describe("verdict post resilience", () => {
 		let fakeNow = 1_000_000;
 		const h = harness({ reviews: [pass], nowFn: () => fakeNow });
 		const origPost = h.postCheck;
-		h.postCheck = ((input: { headSha: string; review: ReviewResult }) => {
+		h.postCheck = ((input: MuseCheckPostInput) => {
 			fakeNow = 4_600_000;
 			return origPost(input);
 		}) as unknown as typeof postMuseCheck;
