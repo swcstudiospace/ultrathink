@@ -97,6 +97,15 @@ describe("buildPlanView", () => {
 		// 4 bogus-kind nodes derive at critique default (8 each), not MIN_BRANCHES.
 		expect(view.promptAccounting).toContain("32 branches");
 	});
+	test("F-27: forged null node/clarification entries fail closed instead of throwing", () => {
+		const forged = record();
+		(forged.graph!.nodes as unknown[]).push(null, undefined);
+		(forged.clarifications as unknown[]).push(null);
+		const view = buildPlanView(forged, 0);
+		expect(view.nodes.map((n) => n.id)).toEqual(["n1", "n2", "n3", "n4"]);
+		expect(view.clarifications.map((c) => c.id)).toEqual(["q1"]);
+	});
+
 	test("groups waves and attaches issue, notion and step refs per node", () => {
 		const view = buildPlanView(record(), 4200);
 		expect(view.waves).toEqual([["n1"], ["n2", "n3"], ["n4"]]);

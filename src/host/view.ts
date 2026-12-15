@@ -442,17 +442,22 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 
 export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanView {
 	const { graph, plan, tracking } = record;
-	const levels = graph ? dependencyLevels(graph.nodes) : [];
+	// F-27: a forged persisted record may carry null/non-object node entries;
+	// fail closed by dropping them instead of crashing on node.id below.
+	const graphNodes = (Array.isArray(graph?.nodes) ? graph.nodes : []).filter(
+		(n): n is ThoughtNode => typeof n === "object" && n !== null,
+	);
+	const levels = graph ? dependencyLevels(graphNodes) : [];
 	const waveOf = new Map<string, number>();
 	levels.forEach((level, index) => {
 		for (const node of level) waveOf.set(node.id, index);
 	});
-	const nodes: PlanView["nodes"] = (graph?.nodes ?? []).map((node) => {
-		const issue = tracking?.linear.nodes[node.id];
+	const nodes: PlanView["nodes"] = graphNodes.map((node) => {
+		const issue = tracking?.linear?.nodes?.[node.id];
 		const planSteps = (plan?.subIssues ?? [])
 			.filter((row) => row.nodeId === node.id)
 			.map((row) => {
-				const ref = tracking?.linear.steps[`${node.id}.${row.step}`];
+				const ref = tracking?.linear?.steps?.[`${node.id}.${row.step}`];
 				return {
 					step: row.step,
 					// F-25/F-33: step titles are persisted-record text too: sanitise
@@ -480,7 +485,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					title,
 				}));
 		const steps = derivedSteps;
-		const notionUrl = tracking?.notion.nodes[node.id];
+		const notionUrl = tracking?.notion?.nodes?.[node.id];
 		// Persisted conclusion text is unauthenticated: render it only after
 		// the independent installed-text sanitisation, never verbatim steering.
 		const conclusion =
@@ -502,7 +507,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 			steps,
 		};
 	});
-	const clarifications = (record.clarifications ?? []).map((c) => {
+	// F-27: a forged persisted record may carry null/non-object clarification
+	// entries; fail closed by dropping them instead of crashing on c.options.
+	const clarifications = (Array.isArray(record.clarifications) ? record.clarifications : [])
+		.filter((c) => typeof c === "object" && c !== null)
+		.map((c) => {
 		const options = Array.isArray(c.options) ? c.options : [];
 		// F-33: guard untrusted option labels/default before use in the view.
 		const defaultLabel = typeof c.default === "string" ? c.default : undefined;

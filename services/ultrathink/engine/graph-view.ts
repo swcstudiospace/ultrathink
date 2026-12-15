@@ -365,6 +365,24 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			branches += item.branchAttempts!;
 			selections += item.selectionAttempts!;
 		}
+		// F-28: a recorded line mismatching the stamp sums is unauthenticated,
+		// exactly as host/view measuredPromptAccounting treats it: fall back
+		// to the unstamped derivation below instead of showing stamp sums.
+		const recorded = record.promptAccounting;
+		if (typeof recorded === "string") {
+			const m =
+				/^1 graph \+ (\d+) node trees \((\d+) branches \+ (\d+) selections\) \+ 2 uplifts = (\d+)$/.exec(
+					recorded,
+				);
+			if (
+				!m ||
+				Number(m[1]) !== read.length ||
+				Number(m[2]) !== branches ||
+				Number(m[3]) !== selections ||
+				Number(m[4]) !== branches + selections + 3
+			)
+				return undefined;
+		}
 		return `1 graph + ${read.length} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
 	})();
 	const unstamped = read.map((item) => {
@@ -375,10 +393,11 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		delete copy.branches;
 		delete copy.totEvidence;
 		delete copy.selectedBranch;
-		// F-27: degraded must not leak into the derivation either; a forged
-		// degraded stamp on a filled node (or zero-exemption on empty) would
-		// shift the derived line away from the kind-default floor.
-		delete copy.degraded;
+		// F-28: keep copy.degraded, matching src/host/view.ts unstampedNodes:
+		// promptAccounting counts a genuinely empty degraded node as zero
+		// (branches/evidence stripped above, so no fill resurrects it), while
+		// a forged degraded stamp on a filled node still counts its kind
+		// default. Deleting it here made the partial-stamp fallback diverge.
 		// F-28: a bogus/missing kind floors to critique (max default), matching
 		// src/host/view.ts unstampedNodes, never MIN_BRANCHES via deletion.
 		if (!isNodeKind(copy.kind)) copy.kind = "critique";

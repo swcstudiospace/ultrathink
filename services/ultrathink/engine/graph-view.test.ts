@@ -101,6 +101,20 @@ describe("buildGraphView", () => {
 		expect(built.nodes[0]?.steps.join("\n")).not.toContain("third candidate");
 	});
 
+	test("F-28: stamp sums under a mismatching recorded line fall back to the derived line, matching buildPlanView", () => {
+		const g: ThoughtGraph = {
+			...SMALL,
+			nodes: SMALL.nodes.map((n) => ({ ...n, branchAttempts: 99, selectionAttempts: 9 })),
+		};
+		const built = buildGraphView({
+			...record(g),
+			promptAccounting: "1 graph + 4 node trees (999 branches + 7 selections) + 2 uplifts = 1009",
+		});
+		expect(built?.promptAccounting).toContain("(derived)");
+		expect(built?.promptAccounting).not.toContain("396 branches");
+		expect(built?.promptAccounting).not.toContain("999 branches");
+	});
+
 	test("is null without a graph, without nodes, for the boilerplate fallback and for malformed graphs", () => {
 		const fallback: ThoughtGraph = {
 			goal: FALLBACK_GRAPH.goal,

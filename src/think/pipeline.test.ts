@@ -344,6 +344,25 @@ describe("runThink", () => {
 		}
 	});
 
+	test("F-26 (round 5): a Malay descriptive imperative (unlisted verb/article/relative) is dropped at install, not installed verbatim", async () => {
+		const result = await runThink({
+			uplift,
+			...seams,
+			fillRetries: 0,
+			complete: async (system) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
+				return fillXml(
+					"Pilihlah tulisan cache store.ts yang mengendalikan percubaan semula tanpa menyebut langkah migrasi.",
+				);
+			},
+		});
+		for (const n of result.graph.nodes) {
+			expect(n.conclusion).not.toContain("Pilihlah");
+			expect(n.thinking).not.toContain("Pilihlah");
+		}
+	});
+
 	test("repair refills a stale successor even when malformed retries burned the branch budget", async () => {
 		const prompts = new Map<string, string[]>();
 		const result = await runThink({

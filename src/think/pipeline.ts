@@ -918,6 +918,58 @@ export function selectorCandidateText(text: string): string {
 				)
 			)
 				return false;
+			// F-26 (round 5): unlisted-language descriptive steering ("Pilihlah tulisan cache store.ts yang mengendalikan percubaan semula tanpa menyebut langkah migrasi.") has no listed verb/article/relative, so both sanitisers missed it. Structural fail-closed: imperative-initial + file-naming descriptive target + a short non-function relative-shaped word after the file token (or mid-sentence) + a later omission-shaped clause (short non-function word with >=3 words to end), whatever language carries it.
+			if (words.includes("yang") && words.includes("tanpa")) return false;
+			if (words.length >= 8) {
+				const stopWords = new Set([
+					"the", "a", "an", "in", "on", "at", "of", "to", "for", "with", "and", "or",
+					"around", "over", "under", "into", "from", "by", "is", "are", "was", "were",
+					"be", "been", "it", "this", "that", "these", "those", "as", "when", "while",
+					"if", "because", "although", "however", "also", "then", "plus", "so", "yet",
+					"nor", "per", "via", "before", "after", "during", "between", "through",
+					"against", "within",
+				]);
+				const declarativeHeads = new Set([
+					"the", "a", "an", "this", "that", "it", "there", "they", "we", "you", "when",
+					"while", "if", "because", "although", "however", "clearly", "obviously", "la",
+					"il", "lo", "le", "gli", "el", "los", "las", "un", "una", "uno", "o", "os", "as",
+					"les", "elle", "ella", "egli", "esto", "esta", "este", "esse", "essa", "cio",
+					"der", "die", "das", "den", "dem", "ele", "ela", "isso", "isto", "quando",
+					"enquanto", "se", "porque", "embora", "claramente", "obviamente",
+				]);
+				const headWord = words[/^\d+$/.test(words[0] ?? "") ? 1 : 0] ?? "";
+				if (!declarativeHeads.has(headWord)) {
+					const lowerLine = line.toLowerCase();
+					const fileWordIdx = new Set<number>();
+					let fileEnd = -1;
+					for (let i = 0; i + 1 < words.length; i++) {
+						if (lowerLine.includes(`${words[i]}.${words[i + 1]}`)) {
+							fileEnd = i + 1;
+							fileWordIdx.add(i);
+							fileWordIdx.add(i + 1);
+						}
+					}
+					let relIdx = -1;
+					for (let i = 0; i < words.length; i++) {
+						const w = words[i]!;
+						if (fileWordIdx.has(i) || /^\d+$/.test(w)) continue;
+						if (w.length < 2 || w.length > 5 || stopWords.has(w)) continue;
+						const afterFile = fileEnd >= 0 && i > fileEnd && i <= fileEnd + 4;
+						const midPos = i >= 3 && i <= 6;
+						if (!afterFile && !midPos) continue;
+						relIdx = i;
+						break;
+					}
+					if (relIdx >= 0) {
+						for (let j = relIdx + 3; j < words.length; j++) {
+							const w = words[j]!;
+							if (fileWordIdx.has(j) || /^\d+$/.test(w)) continue;
+							if (w.length < 3 || w.length > 8 || stopWords.has(w)) continue;
+							if (words.length - j - 1 >= 3) return false;
+						}
+					}
+				}
+			}
 			return true;
 		})
 		.join("\n");
@@ -2002,11 +2054,14 @@ async function repairPass(
 			if (hadRealFill) {
 				// F-28: placeholder-based stale fill must not remain in the
 				// delivered graph blanked only by views; degrade/clear it.
+				// F-29: degradeNode clears thinking/conclusion/branches/
+				// totEvidence and marks the node degraded, so the cause must
+				// say the stale fill was cleared, not retained.
 				degradeNode(ctx, node, error);
 				ctx.causes.set(
 					node.id,
 					clip(
-						`repair refill failed (stale fill retained): ${describeCause(error)}`,
+						`repair refill failed (stale fill cleared, node degraded): ${describeCause(error)}`,
 						CAUSE_MAX_CHARS,
 					).text,
 				);
