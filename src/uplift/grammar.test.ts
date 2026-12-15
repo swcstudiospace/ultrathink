@@ -947,7 +947,14 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		expect(() => canonicalSpecPath("CON")).toThrow();
 		expect(() => canonicalSpecPath("CON.")).toThrow();
 		expect(() => canonicalSpecPath("CON.foo")).toThrow();
-		expect(() => canonicalSpecPath("s1.spec")).toThrow();
+		expect(() => canonicalSpecPath("CON.txt")).toThrow();
+		expect(() => canonicalSpecPath("COM1.txt")).toThrow();
+		// F-4: dotted non-reserved ids succeed; only the stem before the first
+		// dot is tested against Windows reserved device names.
+		expect(canonicalSpecPath("con-.txt")).toBe("state/con-.txt.spec.xml");
+		expect(canonicalSpecPath("con_.txt")).toBe("state/con_.txt.spec.xml");
+		expect(canonicalSpecPath("COM1x.txt")).toBe("state/COM1x.txt.spec.xml");
+		expect(canonicalSpecPath("s1.spec")).toBe("state/s1.spec.spec.xml");
 		expect(() => canonicalSpecPath("a".repeat(129))).toThrow();
 		expect(canonicalSpecPath("a".repeat(128))).toBe(`state/${"a".repeat(128)}.spec.xml`);
 		expect(canonicalSpecPath("s1")).toBe("state/s1.spec.xml");

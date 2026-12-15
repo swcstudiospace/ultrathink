@@ -2399,16 +2399,15 @@ export function canonicalSpecPath(sessionId: string): string {
 	// punctuation outright. COM0/LPT0 and the CONSOLE alias are reserved too.
 	// F-4 (round-1): the COM/LPT alternative is single-digit on purpose -
 	// Windows reserves only COM1-COM9/LPT1-LPT9, so COM10/LPT10 ids are safe.
-	// F-8: dots are rejected outright below, so the whole id is the stem
-	// Windows sees before the returned filename's first dot:
-	// `state/<sessionId>.spec.xml` has segment-before-first-dot exactly
-	// `sessionId` (no `s1.spec` -> `s1.spec.spec.xml` divergence, and no
-	// reliance on the trailing-punctuation rule to reject `CON.`/`CON.foo`).
-	const stem = sessionId.toUpperCase();
+	// F-4: dotted ids are allowed; Windows sees only the segment before the
+	// first dot of `state/<sessionId>.spec.xml` as the device-name stem, so
+	// reserved-name testing applies to that segment exactly (`CON.foo` /
+	// `CON.txt` are reserved, `con-.txt` / `con_.txt` / `COM1x.txt` are not).
+	// The trailing-punctuation rule below still rejects `CON.` / `evil.`.
+	const stem = sessionId.split(".")[0]!.toUpperCase();
 	const reserved = /^(CON|CONSOLE|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/.test(stem);
 	if (
 		!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(sessionId) ||
-		sessionId.includes(".") ||
 		/[.\-_ ]$/u.test(sessionId) ||
 		sessionId.length > 128 ||
 		// Returned filename component must fit filesystem limits (255 bytes,
