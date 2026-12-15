@@ -1303,20 +1303,18 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 		!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\\]/.test(path) &&
 		!path.includes("\n") &&
 		!path.includes("\r") &&
-		path
-			.split("/")
-			.every(
-				(seg) =>
-					seg !== "" &&
-					seg !== "." &&
-					seg !== ".." &&
-					// F-21: segment ending in '.'/' ' (incl. "..." / "dir ") is
-					// normalised away by Windows git/filesystems, so the same
-					// logical path could be recorded under two spellings.
-					!seg.endsWith(".") &&
-					!seg.endsWith(" ") &&
-					!/^[A-Za-z]:$/.test(seg),
-			);
+		path.split("/").every(
+			(seg) =>
+				seg !== "" &&
+				seg !== "." &&
+				seg !== ".." &&
+				// F-21: segment ending in '.'/' ' (incl. "..." / "dir ") is
+				// normalised away by Windows git/filesystems, so the same
+				// logical path could be recorded under two spellings.
+				!seg.endsWith(".") &&
+				!seg.endsWith(" ") &&
+				!/^[A-Za-z]:$/.test(seg),
+		);
 	const targets = new Set<string>();
 	const sources = new Set<string>();
 	for (const entry of changedSet) {
@@ -2003,8 +2001,6 @@ export async function applyGeneration(
 		for (const [link, resolved] of symlinkTargetMap(root, opts.headSha))
 			if ([...earlyTargets].some((t) => t === resolved || t.startsWith(`${resolved}/`)))
 				effectiveEarlyPaths.add(link);
-			throw error;
-		}
 		const effectiveChangedCount = effectiveEarlyPaths.size;
 		const escalate =
 			filesBefore === 0
