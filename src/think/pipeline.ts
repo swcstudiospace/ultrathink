@@ -614,6 +614,32 @@ function selectorCandidateText(text: string): string {
 				)
 			)
 				return false;
+			// Dutch steering ("Kies de derde kandidaat"): kandidaat (with double
+			// a) is not matched by kandidat\w*, and Dutch ordinals/imperatives
+			// match no English/German rule, so name them directly (any order).
+			if (
+				/\bkandida+ten?\b|\bkandidat\w*\b/.test(normalised) &&
+				/\b(?:eerste|tweede|derde|vierde|vijfde|zesde|zevende|achtste|een|twee|drie|vier|vijf|zes|zeven|acht|\d+)\b/.test(
+					normalised,
+				)
+			)
+				return false;
+			if (
+				/\b(?:kies|kiest|kiezen|neem|neemt|nemen|selecteer|selecteert|selecteren|pak|pakt)\b/.test(
+					normalised,
+				) &&
+				/(?:kandida|kandidat|eerste|tweede|derde|vierde|vijfde|zesde|zevende|achtste|\b\d+\b)/.test(
+					normalised,
+				)
+			)
+				return false;
+			if (
+				/\b(?:eerste|tweede|derde|vierde|vijfde|zesde|zevende|achtste)\b/.test(normalised) &&
+				/\b(?:kandida+ten?|kandidat\w*|optie|opties|keuze|variant|antwoord|inzending|deelnemer)\b/.test(
+					normalised,
+				)
+			)
+				return false;
 			if (
 				/[\u0600-\u06FF]/.test(line) &&
 				/(?:\u0627\u0644\u0623\u0641\u0636\u0644|\u0623\u0641\u0636\u0644|\u0623\u062d\u0633\u0646)/.test(
@@ -793,6 +819,10 @@ async function attemptSelection(
 			TOT_SELECTOR_SYSTEM_PROMPT,
 			selectorUserPayload(opts.uplift, graph, node, branches),
 		);
+		// F-24: if the abort watcher wins the race below, this losing promise
+		// keeps running; attach a handler now so its later rejection (e.g. a
+		// provider error after abort) never surfaces as unhandled.
+		void completion.then(undefined, () => {});
 		if (opts.signal && typeof opts.signal.addEventListener === "function") {
 			const watcher = Promise.withResolvers<never>();
 			const onAbort = () => {
@@ -1265,20 +1295,31 @@ async function fillWave(
 			: Number.isFinite(limit)
 				? Math.max(1, Math.floor(limit))
 				: 1;
+	// F-25: fresh done set per wave on every path (never a previous wave's),
+	// cleared on exit so no stale set survives into later waves/sweeps.
+	ctx.doneNodes = new Set<string>();
 	if (group.length === 1) {
-		await fillNode(ctx, graph, group[0]!);
+		try {
+			await fillNode(ctx, graph, group[0]!);
+		} finally {
+			ctx.doneNodes = undefined;
+		}
 		return;
 	}
 	// F-32: concurrency 1 restores the sequential per-node path: each node's
 	// branch+select pipeline completes (done emitted) before the next node
 	// starts, instead of the wave-wide branch-then-select phase split.
 	if (boundedLimit === 1) {
-		for (const node of group) await fillNode(ctx, graph, node);
+		try {
+			for (const node of group) await fillNode(ctx, graph, node);
+		} finally {
+			ctx.doneNodes = undefined;
+		}
 		return;
 	}
 	const { opts } = ctx;
 	const startedNodes = new Set<string>();
-	const doneNodes = new Set<string>();
+	const doneNodes = ctx.doneNodes ?? new Set<string>();
 	// F-26: share with fillNode (which emits its own done directly) so the
 	// sweep's emitDone is a real idempotence guard, not a set only it fills.
 	ctx.doneNodes = doneNodes;
@@ -1327,7 +1368,10 @@ async function fillWave(
 	// abort via attemptBranches' intra-node watcher and ensureLive checks.
 	const settled = await Promise.allSettled(workers);
 	for (const result of settled) {
-		if (result.status === "rejected" && isAbortError(rootCause(result.reason))) throw result.reason;
+		if (result.status === "rejected" && isAbortError(rootCause(result.reason))) {
+			ctx.doneNodes = undefined;
+			throw result.reason;
+		}
 	}
 	// F-26: a non-abort worker failure outside the inner try must not lose the wave; the final sweep degrades unfinished nodes.
 
@@ -1342,6 +1386,7 @@ async function fillWave(
 			degradeNode(ctx, node, new Error("node fill did not complete"));
 		emitDone(node);
 	}
+	ctx.doneNodes = undefined;
 }
 
 const REPAIR_SKIPPED_NOTE = " · repair skipped: no fill succeeded";
@@ -1431,6 +1476,13 @@ async function repairPass(
 			// calls were made and ctx counters retain them too; restoring here would
 			// make persisted-record accounting under-report runThink's measured totals.
 			await ensureLive(opts.signal);
+			// F-26: a stale-but-previously-successful successor keeps its earlier
+			// real fill on refill failure -- degradeNode would clear its
+			// conclusion/totEvidence for a transient repair failure. Only a
+			// node that itself failed (no good fill to keep) is degraded/cause-updated.
+			const hadRealFill =
+				!ctx.failed.has(node.id) && (!!node.conclusion?.trim() || !!node.totEvidence);
+			if (hadRealFill) continue;
 			// The repair pass is already the second chance: a selector failure here degrades at once (F-26).
 			if (error instanceof SelectorFailedError && error.branches.length > 0) {
 				applySelectorFallback(ctx, node, error);
@@ -1484,6 +1536,7 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 		causes: new Map(),
 		providerFailed: new Set(),
 		malformedFailed: new Set(),
+		doneNodes: undefined,
 	};
 
 	ctx.progress("Graph of Thought…");

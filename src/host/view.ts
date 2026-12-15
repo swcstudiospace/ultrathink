@@ -313,29 +313,39 @@ function validatedRecordedAccounting(
 	// fractional, or non-number) must fail closed, not skip the equality
 	// check as a missing shape block legitimately does.
 	if (record.graph?.shape !== undefined && shapeUsed === undefined) return undefined;
-	// F-25 provenance: a persisted line is unauthenticated like persisted
-	// totEvidence (never rendered verbatim). ShapeUsed matching proves nothing
-	// -- a forged record carries its own shape block. Verbatim acceptance
-	// requires per-node measured stamps on the record's own nodes summing
-	// exactly to the claimed totals, or a claim that exactly equals the
-	// derivation from those nodes; a merely plausible inflated line (even a
-	// shape-used-matching or legacy one) falls back to the marked derivation.
-	// F-26: per-node stamps and shapeUsed are fields of the same
-	// unauthenticated record, so they can never prove a persisted line: a
-	// forged record stamps its nodes to sum to a fabricated total. No
-	// persisted line is ever accepted verbatim; the caller falls back to
-	// the derived, marked line below.
+	// F-27: honour a recorded measured line verbatim (buildPlanView prefers
+	// it: it carries retries/repair actual spend a derivation under-reports)
+	// only when it is exactly consistent with the record's own nodes: either
+	// every node carries measured stamps summing exactly to the claim, or
+	// the claim exactly equals the derivation from those nodes (which sums
+	// those same stamps when present). A merely plausible inflated line
+	// (even shape-used-matching) without that exact consistency falls back
+	// to the caller-marked derivation.
 	const derived = ACCOUNTING_RE.exec(promptAccounting(record.graph?.nodes ?? []));
 	const derivedBranches = derived ? Number(derived[2]) : undefined;
 	const derivedSelections = derived ? Number(derived[3]) : undefined;
+	const stampSums = ((): { branches: number; selections: number } | undefined => {
+		const rawNodes = record.graph?.nodes ?? [];
+		if (rawNodes.length === 0 || rawNodes.length !== nodes.length) return undefined;
+		let branches = 0;
+		let selections = 0;
+		for (const n of rawNodes) {
+			if (!isRecord(n) || !isNonNegativeInt(n.branchAttempts) || !isNonNegativeInt(n.selectionAttempts))
+				return undefined;
+			branches += n.branchAttempts;
+			selections += n.selectionAttempts;
+		}
+		return { branches, selections };
+	})();
+	const stampExact = (branches: number, selections: number): boolean =>
+		stampSums !== undefined && stampSums.branches === branches && stampSums.selections === selections;
 	const legacy = ACCOUNTING_LEGACY_RE.exec(value);
 	if (legacy) {
 		const nodeCount = Number(legacy[1]);
 		if (nodeCount !== nodes.length || Number(legacy[2]) !== nodeCount * 6 + 3) return undefined;
 		if (shapeUsed !== undefined && shapeUsed !== nodeCount * 5) return undefined;
-		// F-23/F-29: show verbatim only with stamp provenance summing exactly
-		// to the claim, or when the claim exactly equals the derivation from
-		// the record's own nodes; otherwise the caller marks it derived.
+		if (stampExact(nodeCount * 5, nodeCount)) return value;
+		if (derivedBranches === nodeCount * 5 && derivedSelections === nodeCount) return value;
 		return undefined;
 	}
 	const match = ACCOUNTING_RE.exec(value);
@@ -348,11 +358,11 @@ function validatedRecordedAccounting(
 	if (shapeUsed !== undefined && branches !== shapeUsed) return undefined;
 	if (!derived) return undefined;
 	if (branches < Number(derived[2]) || selections < Number(derived[3])) return undefined;
-	// F-23/F-29: a recorded measured line (retries/repair included) is shown
-	// verbatim when per-node stamps sum exactly to its totals, and an exact
-	// derivation match is shown verbatim too (it is the derivation); a merely
-	// plausible inflated line without stamp provenance falls back to the
-	// caller-marked derivation.
+	// F-27: shown verbatim when per-node stamps sum exactly to its totals, or
+	// the claim exactly equals the derivation; otherwise undefined (caller
+	// falls back to the marked derivation).
+	if (stampExact(branches, selections)) return value;
+	if (branches === derivedBranches && selections === derivedSelections) return value;
 	return undefined;
 }
 
