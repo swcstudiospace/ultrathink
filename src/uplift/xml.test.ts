@@ -347,11 +347,16 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 			'<ns:SCOPE xmlns:ns=urn:x/ data-x="1">s</ns:SCOPE>',
 		);
 		expect(
-			checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x/" xmlns:ns="urn:x/">${slashValued}</BUILD_PROMPT>`, "o")
-				.ok,
+			checkUpliftXml(
+				`<BUILD_PROMPT xmlns="urn:x/" xmlns:ns="urn:x/">${slashValued}</BUILD_PROMPT>`,
+				"o",
+			).ok,
 		).toBe(true);
 		expect(
-			checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x">${slashValued}</BUILD_PROMPT>`, "o"),
+			checkUpliftXml(
+				`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x">${slashValued}</BUILD_PROMPT>`,
+				"o",
+			),
 		).toEqual(missingScope);
 	});
 
