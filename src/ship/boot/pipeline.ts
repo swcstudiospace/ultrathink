@@ -209,7 +209,7 @@ function stageFailureOrdered(
 	detail: string,
 	stages: BootStageRecord[],
 	mode: string,
-	orderOf?: (name: string) => number,
+	orderOf: (name: string) => number,
 ): void {
 	const safe = sanitizeDetail(detail);
 	if (tool.failure === "abort") {
@@ -222,7 +222,9 @@ function stageFailureOrdered(
 		let ordered = stages.map((s) => ({ ...s }));
 		if (!ordered.some((s) => s.name === stage))
 			ordered.push({ name: stage, mode, status: "degraded", detail: safe });
-		if (orderOf && ordered.length) {
+		// F-27: orderOf is required (all callers pass toolOrderOf); always
+		// sort so a direct caller cannot get insertion-order stages.
+		if (ordered.length) {
 			const rank = (name: string): number =>
 				name === "spawn" ? Number.MAX_SAFE_INTEGER : orderOf(name);
 			// F-27: pin resolve-config explicitly by name, never by position.
@@ -328,11 +330,17 @@ export function attachBootManifest<T extends Record<string, unknown>>(
 		}
 		if (Array.isArray(p.stages) && p.stages.length > 0) merged.stages = clone(p.stages) as never;
 		for (const k of ["kb", "substrate", "core"] as const) {
-			if (isRecord(p[k])) {
-				const priorNested = Object.fromEntries(
-					Object.entries(p[k] as Record<string, unknown>).filter(([, v]) => v !== undefined),
-				);
-				merged[k] = clone({ ...manifest[k], ...priorNested }) as never;
+			// F-28: guard per nested key so one hostile proxy/getter discards
+			// only that key's prior values, not every legitimate prior leg.
+			try {
+				if (isRecord(p[k])) {
+					const priorNested = Object.fromEntries(
+						Object.entries(p[k] as Record<string, unknown>).filter(([, v]) => v !== undefined),
+					);
+					merged[k] = clone({ ...manifest[k], ...priorNested }) as never;
+				}
+			} catch {
+				// Keep the fresh manifest value for this key only.
 			}
 		}
 		// F-25 (r2): own-property check + defineProperty, so '__proto__'/'toString'
@@ -593,7 +601,12 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 	} else {
 		try {
 			const result = await (input.kbPack ?? buildKbPack)(input.diff, input.kbDeps ?? {});
-			if (result.pack) {
+			// F-26: cache pack/cause/truncated (and below cause.code/detail)
+			// exactly once, before building or pushing any section, so a
+			// hostile getter cannot swap values between check and use.
+			const packRaw: unknown = result.pack;
+			const truncatedEarly: unknown = result.truncated;
+			if (packRaw) {
 				// F-24: a present-but-empty/malformed pack must not be reported
 				// as index-loaded. Validate chunk shape/types before any
 				// String() coercion of a (possibly hostile) path/score.
@@ -601,7 +614,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				// path/score exactly once into locals; build only from
 				// those cached values so a hostile getter cannot swap in
 				// an unvalidated (non-string/throwing) value on re-read.
-				const pack = result.pack;
+				const pack = packRaw as { buildSha?: unknown; chunks?: unknown };
 				const buildSha: unknown = pack.buildSha;
 				const rawChunks: unknown = (pack as { chunks?: unknown }).chunks;
 				const malformed = () =>
@@ -643,7 +656,7 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 				].join("\n");
 				// F-29: read truncated exactly once before pushing any section,
 				// so a throwing getter degrades with no KB extract in the prompt.
-				const truncatedRaw: unknown = result.truncated;
+				const truncatedRaw: unknown = truncatedEarly;
 				const truncatedCount =
 					typeof truncatedRaw === "number" && Number.isFinite(truncatedRaw) && truncatedRaw > 0
 						? Math.floor(truncatedRaw)
@@ -657,9 +670,14 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 					detail: `cited ${sources.length} source(s) from the unified index${truncatedCount > 0 ? `; ${truncatedCount} chunk(s) truncated` : ""}`,
 				});
 			} else {
-				const reason = result.cause
-					? `${result.cause.code}: ${result.cause.detail}`
-					: "no pack returned";
+				const causeRaw: unknown = result.cause;
+				let reason = "no pack returned";
+				if (causeRaw) {
+					// F-26: read code/detail exactly once into locals.
+					const code: unknown = (causeRaw as { code?: unknown }).code;
+					const detail: unknown = (causeRaw as { detail?: unknown }).detail;
+					reason = `${safeString(code)}: ${safeString(detail)}`;
+				}
 				kb = { mode: "index-unavailable", extractBytes: 0, sources: [] };
 				stageFailure(kbTool, "kb", `kb.mode=index-unavailable: ${reason}`, stages, kb.mode);
 			}

@@ -202,24 +202,41 @@ function readResolvedSnapshotFd(resolved: string, base: string): string {
 		// the re-check would pass while the fd bytes came from outside -
 		// so it is never used as a fallback claiming containment.
 		let openedReal: string | null = null;
-		try {
-			openedReal = realpathSync(`/proc/self/fd/${fd}`);
-		} catch {
-			openedReal = null;
+		for (const fdPath of [`/proc/self/fd/${fd}`, `/dev/fd/${fd}`]) {
+			try {
+				openedReal = realpathSync(fdPath);
+				break;
+			} catch {
+				openedReal = null;
+			}
 		}
 		const rel = openedReal === null ? "" : relative(base, openedReal);
-		// F-25: when /proc/self/fd is unavailable (non-Linux, hidepid) fail
-		// closed. A separate lstat/realpath pathname fallback cannot bind
-		// the fd: an intermediate directory swapped outside the base before
-		// open and restored between those calls passes while the fd reads
-		// the outside file, contradicting the fail-closed binding above.
-		const identityOk =
+		// F-24: on Linux/hidepid hosts without fd identity, fail closed. On
+		// non-Linux hosts (no /proc), bind the fd by device+inode instead:
+		// fstat(fd) must match lstat(resolved) and resolved's realpath must
+		// be the contained canonical path. A pathname swapped outside the
+		// base before open mismatches the inode after swap-back, and a
+		// pathname currently outside fails the realpath containment check.
+		let identityOk =
 			openedReal !== null &&
 			openedReal === resolved &&
 			rel !== "" &&
 			rel !== ".." &&
 			!rel.startsWith(`..${sep}`) &&
 			!isAbsolute(rel);
+		if (!identityOk && process.platform !== "linux") {
+			try {
+				const pathStat = lstatSync(resolved);
+				identityOk =
+					pathStat.isFile() &&
+					pathStat.dev === stat.dev &&
+					pathStat.ino !== 0 &&
+					pathStat.ino === stat.ino &&
+					realpathSync(resolved) === resolved;
+			} catch {
+				identityOk = false;
+			}
+		}
 		if (!identityOk)
 			throw new BootConfigError(
 				"tools.substrate.snapshotPath",
@@ -521,6 +538,18 @@ export function resolveBootConfig(raw: unknown, options?: ResolveBootConfigOptio
 		// already-contained. Live-but-empty/null also resolves to null.
 		const substrateLive = enabled && transport !== "off";
 		if (tool === "substrate") {
+			// F-25: validate before any coercion/resolution below: every live
+			// substrate (live or snapshot transport) requires a non-empty
+			// string path, as BootConfigError - never a silently coerced
+			// null/"" that only fails later as a generic pipeline error.
+			if (
+				substrateLive &&
+				(typeof snapshotPath !== "string" || snapshotPath.trim() === "")
+			)
+				throw new BootConfigError(
+					"tools.substrate.snapshotPath",
+					"live substrate requires a non-empty snapshot path (fail-closed)",
+				);
 			if (substrateLive && snapshotPath !== null && typeof snapshotPath !== "string")
 				throw new BootConfigError("tools.substrate.snapshotPath", "must be a string path or null");
 			if (substrateLive && typeof snapshotPath === "string" && snapshotPath.includes("\u0000"))

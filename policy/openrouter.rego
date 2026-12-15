@@ -105,7 +105,9 @@ violations contains {"rule": "O-R1", "file": source.file, "detail": sprintf("%s:
 	some source in input.sources
 	count(source.refs) > 0
 	not openrouter_allowed[source.file]
-	not provider_only_ok(source)
+	# F-29: provider-only files are handled solely by the provider-only rule
+	# above, so a mixed ref set yields exactly one violation, not two.
+	not source.file in openrouter_provider_only
 }
 
 # O-R1, stale entry: an allow-listed file that no longer references OpenRouter (or is gone) must leave the list, so

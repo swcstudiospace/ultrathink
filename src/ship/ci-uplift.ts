@@ -43,7 +43,8 @@ function readableLabel(v: unknown): string {
 		.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
 		.replace(/&/g, "&amp;")
 		.replace(/</g, "&lt;")
-		.replace(/>/g, "&gt;");
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;");
 }
 
 /** PR number is rendered readable only as a positive safe integer given as a number or a canonical decimal string; objects/hostile values are never coerced or echoed, and 0 is not a PR number (F-25). */
