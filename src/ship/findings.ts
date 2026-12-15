@@ -421,17 +421,14 @@ export function reconcileRound(
 		const laterRound = finding.roundRaised < input.round;
 		const touchedForFinding =
 			input.touchedPathsByHead !== undefined
-				? (touchedPathsByHead.get(finding.headSha)?.has(finding.location?.path ?? "") ??
-					false)
+				? (touchedPathsByHead.get(finding.headSha)?.has(finding.location?.path ?? "") ?? false)
 				: touchedPaths.has(finding.location?.path ?? "");
 		const headMoved =
-			Boolean(finding.headSha) &&
-			Boolean(input.headSha) &&
-			finding.headSha !== input.headSha;
+			Boolean(finding.headSha) && Boolean(input.headSha) && finding.headSha !== input.headSha;
 		const located = finding.location?.path !== undefined;
 		// Uniform gate (F-1/F-2): when touched-path evidence is supplied, a
-		// located finding clears at ANY severity/kind — same-round cross-run
-		// or later round — only on a moved head whose per-head diff touched
+		// located finding clears at ANY severity/kind - same-round cross-run
+		// or later round - only on a moved head whose per-head diff touched
 		// its file plus non-reproduction. No severity gate: a seeded major
 		// fixed between runs clears in round 1 (no human disposition and no
 		// fixer commit needed), and a cosmetic later-round commit that did

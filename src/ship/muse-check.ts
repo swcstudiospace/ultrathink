@@ -176,7 +176,10 @@ export function postMuseCheck(input: MuseCheckPostInput & { run?: Run }): MuseCh
 	if (result.exitCode !== 0) {
 		// Classify on gh's own first error line only (stderr, else stdout):
 		// anything later may echo PR-controlled content in an error body.
-		const line = firstLine(result.stderr || result.stdout).replace(/\s+/g, " ").trim().slice(0, 200);
+		const line = firstLine(result.stderr || result.stdout)
+			.replace(/\s+/g, " ")
+			.trim()
+			.slice(0, 200);
 		const error = line || "gh api check-runs failed";
 		return {
 			ok: false,

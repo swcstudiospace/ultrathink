@@ -247,9 +247,10 @@ describe("reconcileRound", () => {
 				raw({ body: "second issue", path: "src/b.ts", severity: "minor" }),
 			],
 			{
-			round: 1,
-			headSha: "a".repeat(40),
-		});
+				round: 1,
+				headSha: "a".repeat(40),
+			},
+		);
 		// Head moved but no evidence the diff touched the findings' files
 		// (e.g. a trivial commit): nothing auto-addresses.
 		const noEvidence = reconcileRound(ledger, [], { round: 1, headSha: "b".repeat(40) });
