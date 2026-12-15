@@ -6,7 +6,8 @@ import { UPLIFT_SYSTEM_PROMPT } from "./prompt.ts";
 import { runUplift } from "./run.ts";
 
 const children =
-	"<SYSTEM_ROLE>r</SYSTEM_ROLE><CONTEXT>c</CONTEXT><SCOPE>list</SCOPE><CONSTRAINTS>k</CONSTRAINTS><ACCEPTANCE_CRITERIA>a</ACCEPTANCE_CRITERIA>";
+	"<SYSTEM_ROLE>r</SYSTEM_ROLE><CONTEXT>c</CONTEXT><SCOPE>list</SCOPE><CONSTRAINTS>k</CONSTRAINTS><ACCEPTANCE_CRITERIA>a</ACCEPTANCE_CRITERIA>" +
+	"<OUT_OF_SCOPE>o</OUT_OF_SCOPE><ASSUMPTIONS>a</ASSUMPTIONS><AMBIGUITIES>none</AMBIGUITIES>";
 
 describe("runUplift", () => {
 	test("llm success uses sanitized model xml", async () => {

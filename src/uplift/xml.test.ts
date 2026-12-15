@@ -104,6 +104,18 @@ describe("ensureOriginal", () => {
 		}
 	});
 
+	test("F-5/F-6: nested '<' opener and unterminated-quote tail never leak a model ORIGINAL", () => {
+		for (const bad of [
+			"<BUILD_PROMPT><FOO <ORIGINAL>evil</ORIGINAL><SCOPE>s</SCOPE></BUILD_PROMPT>",
+			'<BUILD_PROMPT><WRAP data-x="unterminated><ORIGINAL>evil</ORIGINAL><SCOPE>s</SCOPE></BUILD_PROMPT>',
+		]) {
+			const out = ensureOriginal(bad, "orig");
+			expect(out).not.toContain("evil");
+			expect(out.match(/<ORIGINAL>/g)?.length).toBe(1);
+			expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
+		}
+	});
+
 	test("F-5: quoted > in a root attribute does not truncate the open tag", () => {
 		for (const attr of [`data-x='a>b'`, `data-y="c>d"`]) {
 			const out = ensureOriginal(`<BUILD_PROMPT ${attr}><SCOPE>s</SCOPE></BUILD_PROMPT>`, "hello");

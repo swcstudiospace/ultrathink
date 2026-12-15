@@ -318,7 +318,7 @@ describe("validator mechanics", () => {
 	});
 });
 
-describe("baseline regression: distinct-tag vocabulary of the 10 forensic specs (text-free fixture)", () => {
+describe("baseline regression: distinct-tag vocabulary oracle only (text-free fixture, F-7: no real-fragment parse claim)", () => {
 	interface Baseline {
 		session: string;
 		tags: string[];

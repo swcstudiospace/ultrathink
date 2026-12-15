@@ -504,8 +504,42 @@ function removeOriginal(xml: string): string {
 			// distinct tag (<ORIGINAL-FOO>) or an ORIGINAL-like opener inside
 			// a malformed attribute is never tokenised as an element.
 			let e = tagEndAt(xml, i);
-			if (e === -1) e = tagEndAtLenient(xml, i);
-			if (e === -1) break;
+			if (e === -1) {
+				// F-5: a nested '<' outside quotes is not always inert attribute
+				// content. When it does not start an attribute value (prev
+				// non-ws char is not '='), rescan from the nested '<' so a real
+				// <ORIGINAL> opener there is tokenised and stripped; jumping
+				// the whole lenient span would skip the opener and leak its
+				// text (e.g. '<FOO <ORIGINAL>evil</ORIGINAL>').
+				let quote = "";
+				let nested = -1;
+				for (let j = i + 1; j < xml.length; j++) {
+					const ch = xml[j]!;
+					if (quote) {
+						if (ch === quote) quote = "";
+					} else if (ch === '"' || ch === "'") quote = ch;
+					else if (ch === "<") {
+						nested = j;
+						break;
+					} else if (ch === ">") break;
+				}
+				if (nested !== -1) {
+					let p = nested - 1;
+					while (p > i && /[ \t\r\n]/.test(xml[p]!)) p--;
+					if (xml[p] !== "=") {
+						i = nested;
+						continue;
+					}
+				}
+				e = tagEndAtLenient(xml, i);
+				// F-6: unterminated quote/malformed tag must not abandon the
+				// tail: advance one char and keep scanning so a later model
+				// <ORIGINAL> is still stripped (fail closed, never verbatim).
+				if (e === -1) {
+					i++;
+					continue;
+				}
+			}
 			const isCloseTag = xml[i + 1] === "/";
 			const nameStart = i + 1 + (isCloseTag ? 1 : 0);
 			let nameEnd = nameStart;
