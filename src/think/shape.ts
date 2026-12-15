@@ -298,7 +298,14 @@ function computeShapeFlags(
 			typeof node.allocatedBranches === "number" && Number.isFinite(node.allocatedBranches)
 				? node.allocatedBranches
 				: defaultBranchesForKind(node.kind);
-		used += Number.isInteger(allocated) ? allocated : defaultBranchesForKind(node.kind);
+		// F-26: report the value actually summed into `used` (and into
+		// buildShapeBlock's allocated total): a forged fractional allocation
+		// contributes its kind default there, so the flag must not claim the
+		// fractional value as `allocated`/`actual` while `used` counts the default.
+		const summed = Number.isInteger(allocated)
+			? allocated
+			: defaultBranchesForKind(node.kind);
+		used += summed;
 		const delivered = Array.isArray(node.branches) ? node.branches.length : undefined;
 		if (
 			!Number.isInteger(allocated) ||
@@ -309,8 +316,8 @@ function computeShapeFlags(
 			flags.push({
 				code: "branch_count_out_of_range",
 				nodeId: node.id,
-				allocated,
-				actual: delivered ?? allocated,
+				allocated: summed,
+				actual: delivered ?? summed,
 			});
 		}
 		// F-35: flag only a completed, shape-stamped node. Degraded nodes (including

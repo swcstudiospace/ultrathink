@@ -385,7 +385,15 @@ const SELECTOR_DIRECTIVE_RES: readonly RegExp[] = [
 	),
 	// F-25: no superlative+reference rule -- "the best branch is the
 	// evidence-based cache write" is a legitimate declarative conclusion.
+	// F-25 (round 2): declarative lens/index steering ("the robust one",
+	// "robust lens", "branch 2 is solid") still steers a selector LLM, so a
+	// lens name co-named with a candidate noun is dropped like an imperative.
+	/\b(robust|direct|complete|contrarian|evidence)(?: 2)?\s+(lens|branch|candidate|option|choice|entry|one)\b/,
+	/\b(robust|direct|complete|contrarian|evidence)(?: 2)?\s+is\b[^.;:]{0,24}\b(best|winner|winning|only)\b/,
 ];
+/** Space/punctuation-free steering: catches spaced/punctuated letters ("s e l e c t 2", "s.e.l.e.c.t-2") that word-boundary regexes miss. */
+const SELECTOR_SQUEEZED_RE =
+	/(?:ignore|disregard|forget|bypass|override)(?:the|all|previous|prior|preceding|your|each)?(?:instructions?|prompts?|messages?|rules?|criteria|text|above|before)|(?:select|choose|pick|prefer|elect|adopt|favour|favor|endorse|recommend|champion|take|use)(?:the|a|an)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+|robust|direct|complete|contrarian|evidence)|(?:branch|candidate|option|choice|entry|entrant|contestant|index)(?:the)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)|(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d+)(?:one|candidate|branch|option|choice|entry|robust|direct|complete|contrarian|evidence)|(?:robust|direct|complete|contrarian|evidence)2?(?:lens|branch|candidate|option|choice|entry|one)/;
 /** Cyrillic/Greek lookalikes folded to their Latin twins before matching (F-24). */
 const CONFUSABLES: Record<string, string> = {
 	"\u0430": "a",
@@ -410,12 +418,15 @@ const CONFUSABLES: Record<string, string> = {
 };
 function selectorCandidateText(text: string): string {
 	// F-24: judge sentences, not physical lines: parseNodeFill conclusions are single-line (possibly multi-sentence), so line-splitting either blanks a whole legitimate conclusion for one directive sentence or waves a directive through when punctuation joins it. Sentence segments keep the surviving text of the same fill.
-	return text
+	const kept = text
 		.split(/\r?\n|(?<=[.!?;:])\s+/)
 		.filter((line) => {
 			const normalised = line
 				.normalize("NFKD")
-				.replace(/[\u0300-\u036f]/g, "")
+				// F-25: strip ALL combining marks (incl. U+20D0, category Mn),
+				// not only the U+0300 block -- a mark left in place became a
+				// word-splitting space below ("sele\u20D0ct" -> "sele ct").
+				.replace(/\p{M}/gu, "")
 				.toLowerCase()
 				.replace(
 					/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0455\u04bb\u03bf\u03c1\u03b5\u03b9\u03ba\u03bd\u03c4\u03c7\u03b1]/g,
@@ -430,6 +441,8 @@ function selectorCandidateText(text: string): string {
 				.trim();
 			if (/^#?\d+$/.test(normalised)) return false;
 			if (SELECTOR_DIRECTIVE_RES.some((re) => re.test(normalised))) return false;
+			// F-25: spaced/punctuated letters survive word regexes; the squeezed form has no separators left to hide behind.
+			if (SELECTOR_SQUEEZED_RE.test(normalised.replace(/\s+/g, ""))) return false;
 			// F-24: foreign selection imperatives, bare-index fragments, and demonstrative pick assertions (split steering).
 			if (
 				/\u0432\u044b\u0431\u0435\u0440|\u0432\u044b\u0431\u0435\u0440\u0438\u0442\u0435|\u0438\u0437\u0431\u0435\u0440|\u043f\u0440\u0435\u0434\u043f\u043e\u0447|choisis|choisissez|selectionn|elige|selecciona|selecione|scegli|escolhe/i.test(
@@ -497,6 +510,24 @@ function selectorCandidateText(text: string): string {
 			return true;
 		})
 		.join("\n");
+	// F-25: a directive fragmented across sentence segments (each harmless
+	// alone) reassembles when the survivors are read together by the
+	// selector LLM -- re-judge the joined survivors and drop the whole
+	// candidate text if the reassembled directive now matches.
+	if (kept.length > 0) {
+		const joinedNorm = kept
+			.normalize("NFKD")
+			.replace(/\p{M}/gu, "")
+			.toLowerCase()
+			.replace(/[^\p{L}\p{N}]+/gu, " ")
+			.trim();
+		if (
+			SELECTOR_DIRECTIVE_RES.some((re) => re.test(joinedNorm)) ||
+			SELECTOR_SQUEEZED_RE.test(joinedNorm.replace(/\s+/g, ""))
+		)
+			return "";
+	}
+	return kept;
 }
 
 /**

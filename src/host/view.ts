@@ -281,6 +281,55 @@ export function projectResolution(value: unknown): ModelResolution | undefined {
 	} as ModelResolution;
 }
 
+const ACCOUNTING_RE =
+	/^1 graph \+ (\d+) node trees \((\d+) branches \+ (\d+) selections\) \+ 2 uplifts = (\d+)$/;
+const ACCOUNTING_LEGACY_RE =
+	/^1 graph \+ (\d+) node trees \(5 branches \+ 1 selection each\) \+ 2 uplifts = (\d+)$/;
+
+/**
+ * F-24: a persisted `promptAccounting` is unauthenticated session data (like
+ * persisted totEvidence, which is never rendered): accept it verbatim only when
+ * it is a single canonical line (bounded length, no newlines/controls -- the
+ * anchored regex admits neither), its node count and arithmetic check out, its
+ * totals are not below the derivation from the record's own nodes (a fabricated
+ * low spend fails here), and -- when the graph carries a shape block -- its
+ * branch total equals the shape's measured `branchBudget.used` (so a line
+ * claiming in-budget spend on a `branch_budget_exceeded` record is rejected).
+ * Anything else falls back to the derived, marked line.
+ */
+function validatedRecordedAccounting(
+	record: SessionRecord,
+	nodes: PlanView["nodes"],
+): string | undefined {
+	const value = record.promptAccounting;
+	if (typeof value !== "string" || value === "" || value.length > 200) return undefined;
+	const shapeUsed = ((): number | undefined => {
+		const shape: unknown = record.graph?.shape;
+		if (!isRecord(shape) || !isRecord(shape.branchBudget)) return undefined;
+		const used = shape.branchBudget.used;
+		return isNonNegativeInt(used) ? used : undefined;
+	})();
+	const legacy = ACCOUNTING_LEGACY_RE.exec(value);
+	if (legacy) {
+		const nodeCount = Number(legacy[1]);
+		if (nodeCount !== nodes.length || Number(legacy[2]) !== nodeCount * 6 + 3) return undefined;
+		return shapeUsed === undefined || shapeUsed === nodeCount * 5 ? value : undefined;
+	}
+	const match = ACCOUNTING_RE.exec(value);
+	if (!match) return undefined;
+	const nodeCount = Number(match[1]);
+	const branches = Number(match[2]);
+	const selections = Number(match[3]);
+	if (nodeCount !== nodes.length || Number(match[4]) !== branches + selections + 3)
+		return undefined;
+	if (shapeUsed !== undefined && branches !== shapeUsed) return undefined;
+	const derived = ACCOUNTING_RE.exec(promptAccounting(record.graph?.nodes ?? []));
+	if (derived) {
+		if (branches < Number(derived[2]) || selections < Number(derived[3])) return undefined;
+	}
+	return value;
+}
+
 export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanView {
 	const { graph, plan, tracking } = record;
 	const levels = graph ? dependencyLevels(graph.nodes) : [];
@@ -360,9 +409,8 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					// node derivation would under-report; only a derived
 					// line is marked "(derived)".
 					promptAccounting:
-						typeof record.promptAccounting === "string" && record.promptAccounting.trim() !== ""
-							? record.promptAccounting
-							: `${promptAccounting(graph?.nodes ?? [])} (derived)`,
+						validatedRecordedAccounting(record, nodes) ??
+						`${promptAccounting(graph?.nodes ?? [])} (derived)`,
 				}
 			: {}),
 		...(projectDispatchGate(record)
