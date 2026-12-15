@@ -1870,7 +1870,7 @@ describe("review findings F-4..F-9 (CI round regressions)", () => {
 			/grammar verification/,
 		);
 	});
-	test("F-7: self-closing plural absorbs a singular doublet; F-9: &#X41; flagged yet decoded in tolerant tree", () => {
+	test("F-7: self-closing plural absorbs a singular doublet; F-9/F-2: &#X41; flagged and unexpanded in tolerant tree", () => {
 		const body =
 			CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "") +
 			"<AMBIGUITIES/><AMBIGUITY>q?</AMBIGUITY>";
@@ -1879,12 +1879,16 @@ describe("review findings F-4..F-9 (CI round regressions)", () => {
 		expect(repaired.result.ok).toBe(true);
 		const ent = parseSpec(canonical("BUILD_PROMPT", `${CORE}<SURF data-x="&#X41;">x</SURF>`));
 		expect(ent.failures.map((f) => f.code)).toContain("malformed");
-		expect(findAll(ent.root!, "SURF")[0]!.attrs["data-x"]).toBe("A");
+		// Uppercase &#X is not XML (only lowercase &#x), so decodeEntities
+		// leaves it unexpanded - consistent with the F-2 text expectation.
+		expect(findAll(ent.root!, "SURF")[0]!.attrs["data-x"]).toBe("&#X41;");
 	});
 	test("F-8: deep chain with comment/CDATA/PI gaps validates (depth_exceeded) with text intact", () => {
+		// 20 nested A stays under MAX_PARSE_DEPTH=32 (parser truncates at 32
+		// and never assigns text beyond it) while exceeding the grammar cap 4.
 		const deep = canonical(
 			"BUILD_PROMPT",
-			`${CORE}<SURF>${"<A><!-- c --><![CDATA[t]]><?pi p?>".repeat(60)}leaf${"</A>".repeat(60)}</SURF>`,
+			`${CORE}<SURF>${"<A><!-- c --><![CDATA[t]]><?pi p?>".repeat(20)}leaf${"</A>".repeat(20)}</SURF>`,
 		);
 		const v = validateSpecGrammar(deep);
 		expect(v.failures.map((f) => f.code)).toContain("depth_exceeded");

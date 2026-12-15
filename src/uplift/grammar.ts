@@ -2233,6 +2233,29 @@ export function repairSpecOnce(input: string): RepairOutcome {
 		if (!parsed.root) break;
 		let orphan: SpecNode | null = null;
 		let surface: SpecNode | null = null;
+		// F-4/F-6: build the surface-candidate map ONCE per parse (not per
+		// orphan), stopping after a third distinct candidate: with >2 distinct
+		// candidates no single orphan exclusion can leave exactly one, and
+		// with 2 only an orphan that is itself one candidate can qualify.
+		// This bounds phase 3 to O(root-children) instead of O(n^2).
+		const candidates = new Map<string, SpecNode>();
+		for (const child of parsed.root.children) {
+			if (nsOf(child) !== nsOf(parsed.root)) continue; // F-7: candidates are root-namespace surfaces only
+			if (CORE_TAGS.has(child.name)) continue;
+			if (GENERIC_CONTAINER_TAGS.has(child.name)) continue; // F-8: never launder an orphan under a generic container
+			if (!isSurfaceLikeTag(child.name)) continue;
+			if (registryEntry(child.name)?.root === false) continue;
+			if (child.selfClosing) continue;
+			// F-56: empty non-self-closing <SURF></SURF> (closeStart===openEnd, end>openEnd) IS a candidate; only unclosed spans are excluded (F-55).
+			if (!(child.end > child.openEnd && child.closeStart >= child.openEnd)) continue;
+			if (!subtreeWellFormed(child)) continue;
+			const candKey = `${nsOf(child)}\u0000${child.name}`;
+			if (!candidates.has(candKey)) {
+				candidates.set(candKey, child);
+				if (candidates.size > 2) break;
+			}
+		}
+		const candidateValues = [...candidates.values()];
 		for (const candOrphan of parsed.root.children) {
 			if (
 				!isOrphanAtRoot(candOrphan) ||
@@ -2241,22 +2264,17 @@ export function repairSpecOnce(input: string): RepairOutcome {
 				structuralParentRequirement(candOrphan) !== null
 			)
 				continue; // F-49/F-55/F-5
-			const candidates = new Map<string, SpecNode>();
-			for (const child of parsed.root.children) {
-				if (child === candOrphan || nsOf(child) !== nsOf(parsed.root)) continue; // F-7: candidates are root-namespace surfaces only
-				if (CORE_TAGS.has(child.name)) continue;
-				if (GENERIC_CONTAINER_TAGS.has(child.name)) continue; // F-8: never launder an orphan under a generic container
-				if (!isSurfaceLikeTag(child.name)) continue;
-				if (registryEntry(child.name)?.root === false) continue;
-				if (child.selfClosing) continue;
-				// F-56: empty non-self-closing <SURF></SURF> (closeStart===openEnd, end>openEnd) IS a candidate; only unclosed spans are excluded (F-55).
-				if (!(child.end > child.openEnd && child.closeStart >= child.openEnd)) continue;
-				if (!subtreeWellFormed(child)) continue;
-				const candKey = `${nsOf(child)}\u0000${child.name}`;
-				if (!candidates.has(candKey)) candidates.set(candKey, child);
-			}
-			if (candidates.size !== 1) continue;
-			const candSurface = [...candidates.values()][0]!;
+			// Effective candidates exclude the orphan itself (as before).
+			const effective =
+				candidateValues.length === 1
+					? candidateValues[0] === candOrphan
+						? null
+						: candidateValues[0]!
+					: candidateValues.length === 2 && candidateValues.includes(candOrphan)
+						? candidateValues.find((c) => c !== candOrphan)!
+						: null;
+			if (!effective) continue;
+			const candSurface = effective;
 			// F-6: never re-nest when the surface's bindings would rebind the orphan.
 			if (!renestNamespaceSafe(candOrphan, candSurface)) continue;
 			orphan = candOrphan;
