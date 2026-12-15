@@ -1909,7 +1909,9 @@ export async function applyGeneration(
 		// below): HEAD-walked files under a changed gitlink (new/bumped
 		// submodule) and every symlink resolving to a changed target count,
 		// not only previously-indexed paths under the prefix.
-		const effectiveEarlyPaths = new Set<string>(changedSet.map((e) => e.path));
+		const effectiveEarlyPaths = new Set<string>(
+			changedSet.map((e) => e.path).filter((p) => !gitlinkEarly.has(p)),
+		);
 		try {
 			const earlyPin = makeHeadPin(root, opts.headSha);
 			const earlyWalked = walkRepoSource(root, Number.POSITIVE_INFINITY)
