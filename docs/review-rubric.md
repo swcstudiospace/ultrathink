@@ -39,7 +39,7 @@ evidence it no longer reproduces: a later round of the same run, or any
 round of a fresh run whose ledger was seeded from the prior verdict
 comment, reviewing a head that has moved since the finding was last
 raised, no longer raises it. A fold over the same head at the same round
-clears nothing — the reviewer saw that head and the finding stands.
+clears nothing - the reviewer saw that head and the finding stands.
 Identity across rounds is path + kind + the finding's opening text (the
 line number is not part of identity; fixes move lines). A disputed
 finding is not auto-addressed by disappearing on any head; a dispute is
