@@ -2036,7 +2036,13 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 				/^[0-9a-f]{7,64}$/.test(boundHead) &&
 				status !== undefined &&
 				status.headSha.toLowerCase().startsWith(boundHead);
-			if (pr.repo === undefined || cwdRepo === undefined || pr.repo !== cwdRepo || !status || !headMatches)
+			if (
+				pr.repo === undefined ||
+				cwdRepo === undefined ||
+				pr.repo !== cwdRepo ||
+				!status ||
+				!headMatches
+			)
 				return { ok: false, done: false, reason: "replacement PR not verified on GitHub" };
 		}
 	}

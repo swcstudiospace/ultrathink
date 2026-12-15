@@ -3527,7 +3527,10 @@ describe("session↔PR binding commands", () => {
 				],
 				deps(),
 			);
-			expect(fake.output).toMatchObject({ ok: false, reason: "replacement PR not verified on GitHub" });
+			expect(fake.output).toMatchObject({
+				ok: false,
+				reason: "replacement PR not verified on GitHub",
+			});
 		}
 		expect(readShip(bindPath())?.pr?.number).toBe(7);
 		expect(readShip(bindPath())?.history).toBeUndefined();
@@ -3588,7 +3591,7 @@ describe("session↔PR binding commands", () => {
 		expect(out.output).toMatchObject({ ok: false });
 		expect(readShip(bindPath())?.pr?.number).toBe(8);
 		expect(readShip(bindPath())?.phase).toBe("pr-open");
-		expect(readShip(bindPath())?.attempts?.some((a) => a.step === "merge")).toBe(false);
+		expect(readShip(bindPath())?.attempts?.some((a) => a.step === "merge") ?? false).toBe(false);
 	});
 
 	test("F-2: mark-merged refuses unverified OPEN and head-mismatched MERGED, accepts verified MERGED", async () => {
