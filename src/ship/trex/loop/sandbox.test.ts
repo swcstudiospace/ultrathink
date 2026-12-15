@@ -18,6 +18,7 @@ import {
 	buildSandboxEnv,
 	buildTrexSandboxArgs,
 	createSandboxRunner,
+	discoverShadowPaths,
 	isSensitiveName,
 	normalizeWritablePath,
 	SandboxRefusal,
@@ -76,6 +77,21 @@ describe("trex sandbox bubblewrap containment", () => {
 		expect(dedicated[tmpfsAt - 1]).toBe("--tmpfs");
 		expect(dedicated).not.toContain("/host/scratch-1");
 		expect(dedicated).not.toContain("/host-tmp");
+	});
+
+	test("F-51: data files inside bare secrets/credentials dirs are shadowed whole", () => {
+		const cwd = mkdtempSync(join(tmpdir(), "trex-shadow-"));
+		try {
+			mkdirSync(join(cwd, "secrets"), { recursive: true });
+			writeFileSync(join(cwd, "secrets", "prod.json"), "{}");
+			mkdirSync(join(cwd, "credentials"), { recursive: true });
+			writeFileSync(join(cwd, "credentials", "config"), "x");
+			const found = discoverShadowPaths(cwd);
+			expect(found).toContain("secrets/prod.json");
+			expect(found).toContain("credentials/config");
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
 	});
 
 	test("F-45/F-46: secret-named source dirs are not sensitive; explicit artifact kinds/slash normalize", () => {

@@ -678,14 +678,19 @@ const SHADOW_MAX_ENTRIES = 50_000;
 const SHADOW_MAX_EMITTED = 512;
 
 /** Bounded discovery (F-32) of sensitive paths under cwd to shadow inside /work. Descends everywhere except node_modules/.git (shadowed/huge); symlinks with a sensitive name or sensitive target basename are shadowed too. */
-function discoverShadowPaths(cwd: string): string[] {
+export function discoverShadowPaths(cwd: string): string[] {
 	const out: string[] = [];
 	let seen = 0;
 	// F-45: no arbitrary depth cap -- credentials nested beyond the old
 	// 32 levels were simply never discovered. The entry/emitted budgets
 	// (which throw) bound the walk instead; real directories cannot cycle.
 	void SHADOW_MAX_DEPTH;
-	const walk = (rel: string, depth = 0): void => {
+	// F-51: inheritedSensitive propagates through bare secrets/credentials
+	// dirs (not sensitive by name alone) so innocuous-named data files
+	// inside them (secrets/prod.json) are shadowed whole.
+	const bareSensitiveDir = (name: string): boolean =>
+		["secrets", "secret", "credentials", "credential"].includes(name.toLowerCase());
+	const walk = (rel: string, depth = 0, inheritedSensitive = false): void => {
 		// F-32: truncation is a refusal, never a partial shadow list -- a
 		// flooded walk must not leave a host secret readable at /work.
 		if (seen > SHADOW_MAX_ENTRIES)
@@ -714,21 +719,25 @@ function discoverShadowPaths(cwd: string): string[] {
 				} catch {
 					/* unreadable link */
 				}
-				if (isSensitiveName(entry.name) || isSensitiveName(targetBase)) {
+				if (
+					inheritedSensitive ||
+					isSensitiveName(entry.name) ||
+					isSensitiveName(targetBase)
+				) {
 					if (out.length >= SHADOW_MAX_EMITTED)
 						throw new SandboxRefusal("shadow discovery truncated (emitted budget); refusing run");
 					out.push(path);
 				}
 				continue;
 			}
-			if (isSensitiveName(entry.name, entry.isDirectory())) {
+			if (inheritedSensitive || isSensitiveName(entry.name, entry.isDirectory())) {
 				if (out.length >= SHADOW_MAX_EMITTED)
 					throw new SandboxRefusal("shadow discovery truncated (emitted budget); refusing run");
 				out.push(path);
 				continue;
 			}
 			if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git")
-				walk(path, depth + 1);
+				walk(path, depth + 1, inheritedSensitive || bareSensitiveDir(entry.name));
 		}
 	};
 	walk("");
@@ -1119,13 +1128,10 @@ export function createSandboxRunner(
 				// F-45: never leak the abort listener -- a later abort on a
 				// reused signal must not re-enter killGroup() for a settled run.
 				options.signal?.removeEventListener("abort", onAbort);
-				if (signal === null && termSignal === null && exitCode !== null && exitCode > 128) {
-					const name = signalNameFromExitCode(exitCode);
-					if (name !== null) {
-						signal = name;
-						exitCode = null;
-					}
-				}
+				// F-52: never rewrite 128+signo exit codes to signals -- a plain
+				// exit(143)/exit(130) is indistinguishable from bwrap forwarding
+				// a signal death, so record the ordinary non-zero exit as-is.
+				void signalNameFromExitCode;
 				// F-45: no cleanupPrecreated() here -- untouched placeholders
 				// are removed by the loop's restore handling AFTER
 				// classify(), so a legitimately produced empty artifact

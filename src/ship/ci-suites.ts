@@ -343,7 +343,8 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		// contiguous fragments of distinct strings in traversal order
 		// (skipping strings), for long secrets only.
 		const splitAcrossStrings = (parts: readonly string[], s: string): boolean => {
-			if (s.trim().length < 8) return false;
+			// F-50: no length gate -- a short credential split across
+			// non-adjacent strings is still reconstructable from the artefact.
 			let single = new Set<number>([0]);
 			let multi = new Set<number>();
 			const advance = (from: ReadonlySet<number>, p: string, to: Set<number>): void => {
@@ -374,7 +375,9 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 			splitAcrossStrings(allStrings, s) ||
 			splitAcrossStrings(valueStrings, s) ||
 			splitAcrossStrings(keyStrings, s) ||
-			(s.trim().length >= 8 && (joined.includes(s) || concatenated.includes(s)));
+			// F-50: joined-text check is likewise length-independent.
+			joined.includes(s) ||
+			concatenated.includes(s);
 		const longSecrets = leakSecrets.filter((s) => s.trim().length >= 8);
 		const leakEscaped = longSecrets
 			.map((s) => JSON.stringify(s).slice(1, -1))
@@ -793,6 +796,11 @@ export async function createCiSuitesSession(
 			const pending = abandonedLoopPromise;
 			abandonedLoopPromise = undefined;
 			await pending.catch(() => undefined);
+			// F-46: the abandoned loop has settled -- no live loop remains in
+			// this cwd, so later rounds must not stay quarantined forever.
+			trexLoopQuarantined = false;
+			if (abandonedTrexLoopsByCwd.get(cwd) === pending)
+				abandonedTrexLoopsByCwd.delete(cwd);
 		}
 		const tier = tierForPaths([...input.changedFiles]);
 		const calibration = calibrationFor(input.confidence);
@@ -1141,12 +1149,10 @@ export async function createCiSuitesSession(
 								abandonedTrexLoopsByCwd.delete(cwd);
 						};
 						loopPromise.then(forget, forget);
-						// Round-2 F-48: await the still-live loop in THIS
-						// round too -- the entry await only protects later
-						// rounds, and falling through to the verdict would
-						// let the abandoned loop keep mutating the shared
-						// cwd while this round finishes.
-						await loopPromise.catch(() => undefined);
+						// F-45: do NOT await loopPromise here -- the grace race
+						// already timed out and a signal-ignoring seam would
+						// hang this round forever. Quarantine protects later
+						// rounds, whose entry await bounds them on settlement.
 					}
 				}
 				if (loopArtefact) {

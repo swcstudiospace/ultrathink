@@ -1467,7 +1467,19 @@ function isForbiddenFixerFile(path: string): boolean {
 		/^(?:docker-compose|compose)(?:\..*)?\.ya?ml$/i.test(base) ||
 		segments.some((segment) => /^\.?deploy(?:ments?)?$/i.test(segment)) ||
 		/^deploy(?:[._-].*)?\.(?:sh|bash|zsh|py|ya?ml)$/i.test(base) ||
-		/^deployment(?:[._-].*)?\.(?:sh|bash|zsh|py|ya?ml)$/i.test(base)
+		/^deployment(?:[._-].*)?\.(?:sh|bash|zsh|py|ya?ml)$/i.test(base) ||
+		// F-47: remaining CI/deployment wiring classes.
+		/^jenkinsfile(?:\..*)?$/i.test(base) ||
+		/^azure-pipelines(?:\..*)?\.ya?ml$/i.test(base) ||
+		/^bitbucket-pipelines\.ya?ml$/i.test(base) ||
+		segments.some((segment) => /^\.circleci$/i.test(segment)) ||
+		segments.some((segment) => /^\.terraform$/i.test(segment)) ||
+		/\.(?:tf|tfvars|tftest\.hcl)$/i.test(base) ||
+		/\.tf\.json$/i.test(base) ||
+		segments.some((segment) => /^(?:k8s|kubernetes)$/i.test(segment)) ||
+		/(^|[-_.])(k8s|kubernetes)([-_.]|$)/i.test(base) ||
+		/^(?:install|release)(?:[._-].*)?\.(?:sh|bash|zsh|py|pl|rb)$/i.test(base) ||
+		/^(?:install|release)\.(?:sh|bash|zsh|py|pl|rb)$/i.test(base)
 	)
 		return true;
 	if (FORBIDDEN_FIXER_BASENAMES.has(base)) return true;
@@ -1764,6 +1776,12 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// byte-exact restore available for them.
 		try {
 			for (const p of enumeratePaths(input.cwd)) {
+				// F-48: spare pre-existing beyond-frontier paths the baseline
+				// walk enumerated (seenPaths) -- they were never fingerprinted
+				// or captured, so restorePaths would DELETE them instead of
+				// restoring bytes. Only paths absent at baseline (creations)
+				// are added for deletion.
+				if (before.seenPaths?.has(p)) continue;
 				if (!before.fingerprints.has(p)) restored.add(p);
 			}
 		} catch {
@@ -1785,7 +1803,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	const finish = (outcome: TrexLoopOutcome, unresolved: readonly TrexError[]): TrexLoopArtefact => {
 		for (const s of runSnapshots) releaseSnapshot(s);
 		runSnapshots.length = 0;
-		const findings = toScoredFindings(unresolved, config.mode);
+		// F-49: ENV_GAP is never scored -- on every path (initial or recheck),
+		// even in gate mode, it contributes no findings and no gate points.
+		// Prior errors stay recorded in `errors` below, unscored.
+		const findings =
+			outcome === "ENV_GAP" ? [] : toScoredFindings(unresolved, config.mode);
 		// The COMMENT-stage body is built with outcome ERRORS_FOUND;
 		// every terminal path must report the artefact's actual outcome.
 		const finalComment =

@@ -510,13 +510,13 @@ describe("trex full loop fixtures", () => {
 		expect(throwing.errors.length).toBeGreaterThan(0);
 	}, 30_000);
 
-	test("F34: recheck ENV_GAP rebuilds comment and retains prior errors", async () => {
+	test("F34/F-49: recheck ENV_GAP rebuilds comment, retains prior errors, never scored (even gate)", async () => {
 		const { runner } = scriptedRunner([
 			errorRun(),
 			runResult({ exitCode: 127, spawnFailed: true, execFailed: true, stderr: "spawn bun ENOENT" }),
 		]);
 		const artefact = await runTrexLoop({
-			config,
+			config: { ...config, mode: "gate" },
 			repo: "acme/widgets",
 			cwd: process.cwd(),
 			runner,
@@ -526,9 +526,24 @@ describe("trex full loop fixtures", () => {
 		expect(artefact.outcome).toBe("ENV_GAP");
 		expect(artefact.comment?.body).toContain("environment-gap");
 		expect(artefact.comment?.body).toContain("ENV_GAP");
-		expect(artefact.findings.length).toBe(1);
+		expect(artefact.findings.length).toBe(0);
+		expect(artefact.gateContribution).toBe(0);
 		expect(artefact.errors.length).toBe(1);
 	}, 30_000);
+
+	test("F-47: fixer edits to CI/deployment paths are refused, never RESOLVED", async () => {
+		for (const file of ["Jenkinsfile", "infra/main.tf", "k8s/app.yaml", ".circleci/config.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml", "scripts/release.sh"]) {
+			const artefact = await runTrexLoop({
+				config,
+				repo: "acme/widgets",
+				cwd: process.cwd(),
+				runner: scriptedRunner([errorRun(), cleanRun()]).runner,
+				fixer: async () => ({ patched: true, summary: "p", changedFiles: [file] }),
+				now: clock(),
+			});
+			expect(artefact.outcome).not.toBe("RESOLVED");
+		}
+	}, 60_000);
 
 	test("F44/F45: self-kill signal and env-pattern-printing runs are scored, never ENV_GAP", async () => {
 		const sig = await runTrexLoop({
