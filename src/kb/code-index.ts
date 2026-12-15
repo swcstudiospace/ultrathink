@@ -816,13 +816,13 @@ export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void 
 		}
 		if (!needsBackfill) {
 			const kbFilesEmpty =
-				db.query<Record<string, never>, []>("SELECT 1 FROM kb_files LIMIT 1").get() === undefined;
+				db.query<Record<string, never>, []>("SELECT 1 FROM kb_files LIMIT 1").get() == null;
 			if (kbFilesEmpty) {
 				// F-20: a kb_files-only DB stamped 1 has no chunks table; probing
 				// it would throw instead of stamping/backfilling.
 				const chunksExist =
 					chunksExisted > 0 &&
-					db.query<Record<string, never>, []>("SELECT 1 FROM chunks LIMIT 1").get() !== undefined;
+					db.query<Record<string, never>, []>("SELECT 1 FROM chunks LIMIT 1").get() != null;
 				needsBackfill = chunksExist;
 			}
 		}
