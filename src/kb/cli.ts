@@ -27,7 +27,7 @@
  * onto the current generation (the repo root must be checked out at `--head`),
  * `status` prints the generations pointer.
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { claudeConfigPaths, loadConfig } from "../config.ts";
 import { redactSecrets } from "../redact.ts";
@@ -631,13 +631,39 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	try {
 		const tokenFile = envAll.SUBSTRATE_TOKEN_FILE?.trim();
 		if (tokenFile) {
-			// Validate before reading: regular file, bounded size (mirrors
-			// the substrate reader's 4096 cap). A FIFO/device or oversize
-			// path from a crafted env must not block or be read unbounded.
-			const st = statSync(tokenFile);
-			if (st.isFile() && st.size > 0 && st.size <= 4096) {
-				const v = readFileSync(tokenFile, "utf8").split(/\r?\n/)[0]?.trim();
-				if (v && v.length >= 8) secretValues.push(v);
+			// Bind the read to the opened fd (mirroring readContainedRepoFile):
+			// O_NOFOLLOW|O_NONBLOCK so a path swapped to a symlink/FIFO/device
+			// between any check and the read fails fast instead of blocking
+			// error formatting, then fstat the fd and bound the read from it
+			// (regular file, substrate reader's 4096 cap).
+			let fd: number | undefined;
+			try {
+				fd = openSync(
+					tokenFile,
+					constants.O_RDONLY |
+						(constants.O_NOFOLLOW ?? 0) |
+						(constants.O_NONBLOCK ?? 0),
+				);
+				const st = fstatSync(fd);
+				if (st.isFile() && st.size > 0 && st.size <= 4096) {
+					const buf = Buffer.alloc(st.size);
+					let total = 0;
+					while (total < st.size) {
+						const n = readSync(fd, buf, total, st.size - total, null);
+						if (n <= 0) break;
+						total += n;
+					}
+					const v = buf.subarray(0, total).toString("utf8").split(/\r?\n/)[0]?.trim();
+					if (v && v.length >= 8) secretValues.push(v);
+				}
+			} finally {
+				if (fd !== undefined) {
+					try {
+						closeSync(fd);
+					} catch {
+						// Already closed.
+					}
+				}
 			}
 		}
 	} catch {

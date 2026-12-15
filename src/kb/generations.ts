@@ -190,6 +190,14 @@ function gitCatFileBatch(repoRoot: string, oids: string[]): Map<string, string |
 				off += size + 1;
 				continue;
 			}
+			if (size > DEFAULT_MAX_FILE_BYTES) {
+				// Only <=maxFileBytes text is ever indexed: never decode or
+				// retain an oversize/binary payload (prefetch batches include
+				// such blobs); consume it to stay aligned and null only itself.
+				out.set(oid, null);
+				off += size + 1;
+				continue;
+			}
 			out.set(oid, buf.subarray(off, off + size).toString("utf8"));
 			off += size + 1; // content plus its trailing newline
 		}
@@ -262,8 +270,9 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		if (text !== null) blobCacheChars += text.length;
 		while (
 			blobCache.size > BLOB_CACHE_MAX_ENTRIES ||
-			(blobCacheChars > BLOB_CACHE_MAX_CHARS && blobCache.size > 1)
+			blobCacheChars > BLOB_CACHE_MAX_CHARS
 		) {
+			if (blobCache.size === 0) break;
 			const oldest = blobCache.keys().next().value as string;
 			const evicted = blobCache.get(oldest);
 			blobCache.delete(oldest);
