@@ -348,8 +348,8 @@ export interface CheckUpliftXmlOptions {
 	 * "strict" (default): direct root child only, root-namespace only,
 	 * case-sensitive, inert-region aware; a non-self-closing opener counts
 	 * only when its matching close arrives. "legacy": a migration shim for
-	 * direct callers only (runUplift never passes it; its gate is narrowed
-	 * to strict, see run.ts) - NOT a reproduction of the pre-tightening
+	 * direct callers (also forwarded by sanitizeUpliftXml; runUplift never
+	 * passes it - its seam stays strict, see run.ts) - NOT a reproduction of the pre-tightening
 	 * contract, whose hasElement likewise required a following close: it
 	 * unions strict credit with case-insensitive whole-qname local match at
 	 * any depth/namespace, where an opener alone credits, but it is
@@ -360,9 +360,10 @@ export interface CheckUpliftXmlOptions {
 	presence?: "strict" | "legacy";
 	/**
 	 * Root-spawn rejection (F-5) is on by default in both presence modes.
-	 * `allowRootSpawn: true` opts out at this seam for direct checkUpliftXml
-	 * callers only; runUplift always passes `allowRootSpawn: false` (also
-	 * under its advisory grammar gate), so live replies never opt out here.
+	 * `allowRootSpawn: true` opts out at this seam for direct callers (also
+	 * forwarded by sanitizeUpliftXml); runUplift always passes
+	 * `allowRootSpawn: false` (also under its advisory grammar gate), so live
+	 * replies never opt out here.
 	 */
 	allowRootSpawn?: boolean;
 }
@@ -1023,16 +1024,16 @@ function removeOriginal(xml: string): string {
 
 /**
  * Replaces any model-written ORIGINAL with the escaped verbatim user text, inserted as the first child of the root.
- * Oversize input (`xml.length > MAX_UPLIFT_INPUT_LENGTH`) returns `""` (fail-closed refusal,
- * never throws): callers needing to detect refusal must check length or use `checkUpliftXml`'s
- * `oversize` reason. `checkUpliftXml` caps before calling this, so the live path is unaffected.
+ * Oversize input (`xml.length > MAX_UPLIFT_INPUT_LENGTH`) throws a `RangeError` (detectable
+ * refusal) before any scan: direct callers must not silently receive an empty document.
+ * `checkUpliftXml` caps before calling this and reports its `oversize` reason instead, so
+ * the live path never sees the throw.
  */
 export function ensureOriginal(xml: string, original: string, correlationId?: string): string {
-	// F-7/F-4/F-10: oversize input is refused before removeOriginal can scan
-	// it, returning "" (the pre-cap graceful result) instead of throwing, so
-	// direct callers without a size guard fail closed rather than crash.
-	// checkUpliftXml caps before calling this, so the live path is unaffected.
-	if (xml.length > MAX_UPLIFT_INPUT_LENGTH) return "";
+	if (xml.length > MAX_UPLIFT_INPUT_LENGTH)
+		throw new RangeError(
+			`ensureOriginal: input length ${xml.length} exceeds MAX_UPLIFT_INPUT_LENGTH (${MAX_UPLIFT_INPUT_LENGTH})`,
+		);
 	// removeOriginal always runs first (F-4), so even a malformed root tag
 	// cannot bypass stripping of model-written ORIGINAL elements.
 	const trimmed = removeOriginal(xml.trim());
@@ -1120,7 +1121,10 @@ export function checkUpliftXml(
 	// F-5: single-root seam - slice to the FIRST matching close (above), never
 	// the last, and reject any element after it instead of absorbing a second
 	// root (whose spawn tags would otherwise nest and evade hasRootSpawnChild).
-	if (hasElementAfterClose(stripped.slice(closeEnd))) return { ok: false, reason: "second_root" };
+	// Legacy presence (migration shim) tolerates a trailing element: it is
+	// dropped here because the sanitised slice ends at the first close.
+	if (opts?.presence !== "legacy" && hasElementAfterClose(stripped.slice(closeEnd)))
+		return { ok: false, reason: "second_root" };
 	const inner = stripped.slice(openEnd + 1, close);
 	const rootBindings = parseNamespaceBindings(
 		stripped.slice(root.index + 1 + root.name.length, openEnd),
@@ -1203,11 +1207,10 @@ export function checkUpliftXml(
 
 /**
  * The accepted uplift XML, or null for any refusal (see `checkUpliftXml` for the reason).
- * F-6: caller-supplied loosening options are never forwarded - presence is
- * forced strict and root spawns are never allowed, so a host gate using this
- * sanitizer as its validator cannot accept XML `runUplift` would reject.
- * The `presence:"legacy"` / `allowRootSpawn:true` opt-outs remain available
- * only on direct `checkUpliftXml` callers.
+ * Defaults stay strict (strict presence, root spawns rejected), but caller-supplied
+ * migration-shim options are forwarded: a caller relying on the pre-tightening contract
+ * may pass `presence:"legacy"` (and `allowRootSpawn:true`) through this sanitizer instead
+ * of being silently overridden to strict. `runUplift` never passes those options.
  */
 export function sanitizeUpliftXml(
 	raw: string,
@@ -1216,9 +1219,8 @@ export function sanitizeUpliftXml(
 	opts?: CheckUpliftXmlOptions,
 ): string | null {
 	const checked = checkUpliftXml(raw, original, correlationId, {
-		...opts,
-		presence: "strict",
-		allowRootSpawn: false,
+		presence: opts?.presence ?? "strict",
+		allowRootSpawn: opts?.allowRootSpawn ?? false,
 	});
 	return checked.ok ? checked.xml : null;
 }

@@ -55,17 +55,19 @@ comment/CDATA/PI/quoted-attribute occurrence no longer satisfies the gate), and 
 self-closing direct child now counts as present. Callers relying on the old lowercased
 substring presence contract (e.g. wrapper-nested required children) will now receive
 `missing_child`; the grammar validator remains the stricter gate for canonical records.
-Migration (F-9): direct `checkUpliftXml` callers relying on the old
-contract may pass `presence: "legacy"` explicitly (that opt-out is available only on
-direct `checkUpliftXml` callers: `sanitizeUpliftXml` overrides caller opts with
-`presence: "strict"` and `allowRootSpawn: false`; now inert-aware: comments/CDATA/PIs/
-quoted attributes never credit, but any depth/namespace/case still does); `runUplift`
-never uses legacy. Grammar gate (F-5 round-2): the default `enforce` is a BREAKING
-narrowing vs the legacy five-child gate - parse, dangling-FSM, depth, duplicate,
-orphan, structural and doublet failures that the legacy gate accepted now fall back;
-`grammarGate: "advisory"` is the explicit opt-out restoring legacy acceptance (seam
-`missing_child`/`root_spawn` checks still apply). Only the staged trio's
-`missing_child` is tolerated by enforce. Model `corr` is
+Migration (F-9): direct callers relying on the old contract may pass
+`presence: "legacy"` explicitly to `checkUpliftXml` or `sanitizeUpliftXml`
+(sanitize defaults to strict/`allowRootSpawn:false` but forwards caller-supplied
+legacy/allowRootSpawn opts instead of overriding them; legacy is inert-aware:
+comments/CDATA/PIs/quoted attributes never credit, but any depth/namespace/case
+does, and a trailing element after the first close is dropped rather than rejected
+as `second_root`); `runUplift` never uses legacy. Grammar gate: the default
+(omitted `grammarGate`) is `advisory`, preserving legacy five-child acceptance;
+explicit `grammarGate: "enforce"` opts into the narrower gate - parse,
+dangling-FSM, depth, duplicate, orphan, structural and doublet failures fall back
+(seam `missing_child`/`root_spawn` checks still apply in both modes). Only the
+staged trio's `missing_child` is tolerated by enforce. Direct `ensureOriginal`
+callers get a `RangeError` on oversize input instead of a silent `""`. Model `corr` is
 always stripped quote-aware and only a valid caller id is minted (F-5).
 The live path is also size-capped (`MAX_UPLIFT_INPUT_LENGTH`, at parity with grammar.ts's
 `MAX_PARSE_INPUT_LENGTH`) before any scan/`removeOriginal` pass.

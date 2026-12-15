@@ -54,13 +54,12 @@ describe("runUplift", () => {
 				`<BUILD_PROMPT><SYSTEM_ROLE>r</SYSTEM_ROLE><CONTEXT>c</CONTEXT><SCOPE>list</SCOPE><CONSTRAINTS>k</CONSTRAINTS><ACCEPTANCE_CRITERIA>a</ACCEPTANCE_CRITERIA></BUILD_PROMPT>`,
 		});
 		expect(staged.source).toBe("llm");
-		// F-6: default (no grammarGate) now enforces live, like "enforce".
+		// Default (no grammarGate) is advisory: legacy acceptance preserved.
 		const byDefault = await runUplift({
 			original,
 			complete: async () => `<BUILD_PROMPT>${legacyOnly}</BUILD_PROMPT>`,
 		});
-		expect(byDefault.source).toBe("fallback");
-		expect(byDefault.fallbackReason).toBe("grammar_invalid:fsm_dangling_transition");
+		expect(byDefault.source).toBe("llm");
 		// F-5 round-2: advisory is the opt-out - dangling FSM tolerated (legacy acceptance).
 		const advisory = await runUplift({
 			original,
@@ -80,11 +79,11 @@ describe("runUplift", () => {
 		expect(UPLIFT_SYSTEM_PROMPT).toContain("NOT live-required");
 	});
 
-	test("F-5/F-9: default gate enforces parse failures like enforce (only staged trio tolerated)", async () => {
+	test("default gate is advisory for parse failures; explicit enforce falls back (only staged trio tolerated)", async () => {
 		const original = "add a clients list page";
 		const stray = `<BUILD_PROMPT>${children.replace("<SCOPE>list</SCOPE>", "<SCOPE>a < b</SCOPE>")}</BUILD_PROMPT>`;
 		const byDefault = await runUplift({ original, complete: async () => stray });
-		expect(byDefault.source).toBe("fallback");
+		expect(byDefault.source).toBe("llm");
 		const enforced = await runUplift({
 			original,
 			grammarGate: "enforce",

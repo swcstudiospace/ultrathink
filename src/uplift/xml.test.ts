@@ -633,25 +633,33 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 });
 
 describe("sanitizeUpliftXml strict gate (D-01)", () => {
-	test("F-6: loosening options passed to sanitizeUpliftXml never bypass root-spawn or strict presence", () => {
+	test("defaults stay strict, but caller-supplied legacy/allowRootSpawn opts are forwarded through sanitizeUpliftXml", () => {
 		const spawn = `<BUILD_PROMPT>${FULL_CHILDREN}<MERGE_GATE>x</MERGE_GATE></BUILD_PROMPT>`;
-		expect(sanitizeUpliftXml(spawn, "o", undefined, { allowRootSpawn: true })).toBeNull();
+		expect(sanitizeUpliftXml(spawn, "o")).toBeNull();
+		expect(sanitizeUpliftXml(spawn, "o", undefined, { allowRootSpawn: true })).not.toBeNull();
 		expect(
 			sanitizeUpliftXml(spawn, "o", undefined, { allowRootSpawn: true, presence: "legacy" }),
-		).toBeNull();
+		).not.toBeNull();
 		const wrapped = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<WRAP><SCOPE>s</SCOPE></WRAP>");
+		expect(sanitizeUpliftXml(`<BUILD_PROMPT>${wrapped}</BUILD_PROMPT>`, "o")).toBeNull();
 		expect(
 			sanitizeUpliftXml(`<BUILD_PROMPT>${wrapped}</BUILD_PROMPT>`, "o", undefined, {
 				presence: "legacy",
 			}),
-		).toBeNull();
+		).not.toBeNull();
 		const foreign = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<ns:SCOPE>s</ns:SCOPE>");
+		expect(sanitizeUpliftXml(`<BUILD_PROMPT>${foreign}</BUILD_PROMPT>`, "o")).toBeNull();
 		expect(
 			sanitizeUpliftXml(`<BUILD_PROMPT>${foreign}</BUILD_PROMPT>`, "o", undefined, {
 				presence: "legacy",
 				allowRootSpawn: true,
 			}),
-		).toBeNull();
+		).not.toBeNull();
+		// Legacy also tolerates (and drops) a trailing element after the first close.
+		expect(sanitizeUpliftXml(`${fullSpec()}<EXTRA>x</EXTRA>`, "o")).toBeNull();
+		expect(
+			sanitizeUpliftXml(`${fullSpec()}<EXTRA>x</EXTRA>`, "o", undefined, { presence: "legacy" }),
+		).not.toBeNull();
 		// Valid XML still passes even when the caller supplies those options.
 		expect(
 			sanitizeUpliftXml(fullSpec(), "o", undefined, {
@@ -888,8 +896,8 @@ describe("F-7: live-path size cap and linear malformed rescan", () => {
 		const oversize = "x".repeat(MAX_UPLIFT_INPUT_LENGTH + 1);
 		expect(checkUpliftXml(oversize, "o")).toEqual({ ok: false, reason: "oversize" });
 		expect(sanitizeUpliftXml(oversize, "o")).toBeNull();
-		// F-10: oversize returns "" gracefully instead of throwing RangeError.
-		expect(ensureOriginal(oversize, "o")).toBe("");
+		// Direct ensureOriginal callers get a detectable refusal, not "".
+		expect(() => ensureOriginal(oversize, "o")).toThrow(RangeError);
 	});
 
 	test("repeated '<A a=<' with no '>' stays linear and still strips a later ORIGINAL", () => {
