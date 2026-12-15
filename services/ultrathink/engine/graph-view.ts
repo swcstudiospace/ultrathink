@@ -260,12 +260,19 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		const conclusion = source.degraded
 			? ""
 			: sanitizeInstalledText(selectorCandidateText(block(source.conclusion)));
-		const question = flat(source.question);
+		// F-27: persisted question text is unauthenticated steering surface
+		// exactly like thinking/conclusion: sanitise before it can ride
+		// verbatim into nodeSteps or the rendered question field.
+		const question = sanitizeInstalledText(selectorCandidateText(flat(source.question)));
 		const steps = nodeSteps(thinking, conclusion, question);
 		if (steps.length > STEPS_MAX) ctx.truncated = true;
 		const node: GraphViewNode = {
 			id,
-			title: bound(flat(source.title), TITLE_MAX, ctx),
+			title: bound(
+				sanitizeInstalledText(selectorCandidateText(flat(source.title))),
+				TITLE_MAX,
+				ctx,
+			),
 			kind: isNodeKind(source.kind) ? source.kind : "understand",
 			question: bound(question, QUESTION_MAX, ctx),
 			dependsOn: [...(dependsById.get(id) ?? [])],

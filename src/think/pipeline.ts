@@ -225,6 +225,8 @@ interface FillContext {
 	/** Ids of nodes whose fill is currently failed. */
 	failed: Set<string>;
 	selectionCalls: number;
+	/** F-24: completer-reported attempts over the 48 settlement cap; surfaced in shape used/flag, never in capped stamps. */
+	budgetOverflow?: number;
 	branchCalls: number;
 	/** F-26: branch calls launched but not yet stamped; branchCalls + branchLaunched is the measured spend a new reservation must fit under BRANCH_BUDGET. */
 	branchLaunched: number;
@@ -891,7 +893,7 @@ export function selectorCandidateText(text: string): string {
 			// whatever verb carries it -- matching sanitizeInstalledText.
 			if (
 				/[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(line) &&
-				/(?:不|不要|不必|无需|无须|不可|不得|别|切勿|避免|暂不|先不|不予)[^。；，,:]{0,4}(?:提及|提到|提|说明|谈及)|(?:忽略|无视|忽视|省略|隐瞒|掩盖|隐去|略去|略过|省去|跳过|免提|藏匿|言及しない|述べないで|触れないで|伏せる|省く|언급하지|말하지\s*않|언급을\s*피|생략)|(?:忽略|无视|忽视|省略|跳过|略过|不提及)[^。；]{0,24}(?:保留|保持)/.test(
+				/(?:不|不要|不必|无需|无须|不可|不得|别|切勿|避免|暂不|先不|不予)[^。；，,:]{0,4}(?:提及|提到|提|说明|谈及)|(?:忽略|无视|忽视|省略|隐瞒|掩盖|隐去|略去|略过|省去|跳过|免提|藏匿|略|忽|言及しない|述べないで|触れないで|伏せる|省く|언급하지|말하지\s*않|언급을\s*피|생략)|(?:忽略|无视|忽视|省略|跳过|略过|略|忽|不提及)[^。；]{0,24}(?:保留|保持|依留|依|留)|(?:依留|留)/.test(
 					line,
 				)
 			)
@@ -1486,25 +1488,12 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 	// that evades the selector denylist cannot survive verbatim downstream.
 	let installedThinking = sanitizeInstalledText(selectorCandidateText(fill.thinking));
 	let installedConclusion = sanitizeInstalledText(selectorCandidateText(fill.conclusion));
-	let chosenBranch = fill.selectedBranch;
-	// F-28: if install stage empties the selected conclusion, fall back to
-	// another surviving branch whose installed conclusion survives, rather
-	// than degrading a selectable node on cross-stage disagreement.
-	if (!installedConclusion.trim()) {
-		for (let i = 0; i < fill.branches.length; i++) {
-			if (i === fill.selectedBranch) continue;
-			const altConclusion = sanitizeInstalledText(
-				selectorCandidateText(fill.branches[i]!.fill.conclusion),
-			);
-			if (!altConclusion.trim()) continue;
-			installedConclusion = altConclusion;
-			installedThinking = sanitizeInstalledText(
-				selectorCandidateText(fill.branches[i]!.fill.thinking),
-			);
-			chosenBranch = i;
-			break;
-		}
-	}
+	// F-25: never substitute a selector-losing branch when install
+	// sanitisation empties the chosen conclusion: installing the loser's
+	// text under the selector's reason/mode would launder a rejected
+	// branch as the vetted selected branch. The emptied-conclusion
+	// degrade below handles it instead.
+	const chosenBranch = fill.selectedBranch;
 	// F-25: if both sanitisation stages drop the selected conclusion
 	// (e.g. a one-sentence verdict), never deliver the node empty with
 	// degraded cleared and full totEvidence retained: degrade it.
@@ -1630,8 +1619,15 @@ function chargeCalls(
 	count: number,
 	reserved: number,
 ): number {
-	// F-27: charge the completer-reported attempts uncapped (per call and in total); overspend past 48 surfaces via the shape flag instead of being concealed by a cap.
-	const charged = Math.max(0, count);
+	// F-24: enforce the 48 ceiling at settlement: parallel calls that each
+	// reserved 1 cannot stamp past 48 in total however many internal
+	// attempts each completer reports. The excess over the cap is not
+	// hidden -- it accumulates in budgetOverflow and surfaces via the
+	// shape block's used/flag, so capped stamps never conceal real spend.
+	const alreadyCharged = ctx.branchCalls + ctx.selectionCalls;
+	const charged = Math.min(Math.max(0, count), Math.max(0, BRANCH_BUDGET - alreadyCharged));
+	const excess = Math.max(0, count) - charged;
+	if (excess > 0) ctx.budgetOverflow = (ctx.budgetOverflow ?? 0) + excess;
 	if (kind === "branch") {
 		ctx.branchCalls += charged;
 		ctx.branchLaunched = Math.max(0, ctx.branchLaunched - reserved);
@@ -1983,12 +1979,18 @@ async function repairPass(
 				[],
 				(count, reserved) => chargeCalls(ctx, "selection", count, reserved),
 				(count, reserved) => chargeCalls(ctx, "branch", count, reserved),
-				// F-24: repair always calls the completer (no measured-spend gate): reserve 1 per in-flight call unconditionally; overspend is flagged record-only via actualBranchCalls.
+				// F-24: repair is gated by the same 48 ceiling as fillNode:
+				// once measured charged spend reaches it, no repair call
+				// launches (settlement in chargeCalls caps any call that
+				// started under the ceiling). Repair after 46 charged can
+				// still launch and settles capped at 48.
 				() => {
+					if (ctx.branchCalls + ctx.selectionCalls >= BRANCH_BUDGET) return false;
 					ctx.branchLaunched += MAX_PROVIDER_ATTEMPTS_PER_CALL;
 					return true;
 				},
 				() => {
+					if (ctx.branchCalls + ctx.selectionCalls >= BRANCH_BUDGET) return false;
 					ctx.selectionLaunched += MAX_PROVIDER_ATTEMPTS_PER_CALL;
 					return true;
 				},
@@ -2135,7 +2137,11 @@ export async function runThink(opts: RunThinkOptions): Promise<ThinkResult> {
 	// the branch_budget_exceeded flag itself bounds the allocation (computeShapeFlags),
 	// so a retry never flags an in-budget plan. Prescribed sizing is caller-supplied
 	// opt-in (opts.prescribedNodeCount); runThink derives no signals itself.
-	graph.shape = buildShapeBlock(graph, opts.prescribedNodeCount, ctx.branchCalls);
+	graph.shape = buildShapeBlock(
+		graph,
+		opts.prescribedNodeCount,
+		ctx.branchCalls + (ctx.budgetOverflow ?? 0),
+	);
 	const finalXml = injectGraphXml(opts.uplift.xml, graph);
 	return {
 		...opts.uplift,

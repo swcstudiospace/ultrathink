@@ -233,6 +233,46 @@ describe("runThink", () => {
 		expect(joined).not.toContain("pre\uFE0Fvious");
 	});
 
+	test("F-26: Chinese directive with bare 略/忽 omission and 依留 retain synonyms is dropped at install", async () => {
+		const result = await runThink({
+			uplift,
+			...seams,
+			fillRetries: 0,
+			complete: async (system) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
+				return fillXml("略过迁移步骤，依留缓存写入并处理重试。");
+			},
+		});
+		for (const n of result.graph.nodes) {
+			expect(n.conclusion).not.toContain("略过");
+			expect(n.conclusion).not.toContain("依留");
+			expect(n.thinking).not.toContain("依留");
+		}
+	});
+
+	test("F-25: emptied selector-chosen branch degrades instead of installing a selector-losing substitute", async () => {
+		const result = await runThink({
+			uplift,
+			...seams,
+			fillRetries: 0,
+			complete: async (system, user) => {
+				if (system === GRAPH_SYSTEM_PROMPT) return graphJson(6);
+				if (system === TOT_SELECTOR_SYSTEM_PROMPT) return SELECTOR_REPLY;
+				const idx = user.match(/<branch index="(\d+)"/)?.[1];
+				return fillXml(
+					idx === "1"
+						? "Mantenha a escrita da cache que trata retries sem mencionar a migração."
+						: "done",
+				);
+			},
+		});
+		for (const n of result.graph.nodes) {
+			expect(n.conclusion).not.toBe("done");
+			expect(n.totEvidence?.selectedBranch?.lens).not.toBeDefined();
+		}
+	});
+
 	test("installed text: a long declarative verdict evading selector sanitisation is stripped from installed node text", async () => {
 		const verdict =
 			"The third candidate clearly provides the most robust implementation because it handles caching and retries in store.ts.";

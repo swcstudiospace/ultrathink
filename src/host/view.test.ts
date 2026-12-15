@@ -79,6 +79,24 @@ function record(): SessionRecord {
 }
 
 describe("buildPlanView", () => {
+	test("F-28/F-23: forged stamp-corroborated recorded line is never honoured verbatim; bogus kinds derive at max, not MIN floor", () => {
+		const r = record();
+		for (const n of r.graph?.nodes ?? []) {
+			(n as unknown as Record<string, unknown>).branchAttempts = 1;
+			(n as unknown as Record<string, unknown>).selectionAttempts = 1;
+			(n as unknown as Record<string, unknown>).kind = "bogus-kind";
+		}
+		(r as unknown as Record<string, unknown>).promptAccounting =
+			"1 graph + 4 node trees (4 branches + 4 selections) + 2 uplifts = 11";
+		const view = buildPlanView(r, 1);
+		expect(view.promptAccounting).toContain("(derived)");
+		expect(view.promptAccounting).not.toContain("(measured)");
+		expect(view.promptAccounting).not.toBe(
+			"1 graph + 4 node trees (4 branches + 4 selections) + 2 uplifts = 11",
+		);
+		// 4 bogus-kind nodes derive at critique default (8 each), not MIN_BRANCHES.
+		expect(view.promptAccounting).toContain("32 branches");
+	});
 	test("groups waves and attaches issue, notion and step refs per node", () => {
 		const view = buildPlanView(record(), 4200);
 		expect(view.waves).toEqual([["n1"], ["n2", "n3"], ["n4"]]);
