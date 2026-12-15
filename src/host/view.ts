@@ -14,7 +14,7 @@ import {
 	OPAQUE_PROVIDER,
 } from "../claude/output.ts";
 import { dependencyLevels, sanitizeInstalledText } from "../think/graph.ts";
-import { selectorCandidateText } from "../think/pipeline.ts";
+import { sanitizeNodePair, selectorCandidateText } from "../think/pipeline.ts";
 import { promptAccounting } from "../think/double-uplift.ts";
 import { allocateBranches } from "../think/shape.ts";
 import type { ThoughtNode } from "../think/types.ts";
@@ -297,20 +297,17 @@ const ACCOUNTING_RE =
 /** Node copies with every spend-bearing field removed: a persisted record is unauthenticated, so derivations from it never sum its stamps, allocations, branches, evidence, kind or degraded flag -- only the node count survives. */
 function unstampedNodes(record: SessionRecord): never[] {
 	const rawNodes = Array.isArray(record.graph?.nodes) ? record.graph.nodes : [];
-	return rawNodes.map((n) => {
-		// F-26: never preserve a null/non-object entry verbatim -- recordedBranchSpendExceeded feeds these copies to allocateBranches, which would dereference null. A critique placeholder fails closed at the maximum kind default.
-		if (typeof n !== "object" || n === null || Array.isArray(n))
-			return { kind: "critique", dependsOn: [] };
-		const copy = { ...(n as unknown as Record<string, unknown>) };
+	return rawNodes.filter((n): n is Record<string, unknown> => typeof n === "object" && n !== null && !Array.isArray(n)).map((n) => {
+		// F-28: drop null/non-object entries entirely (matching view.nodes filtering); a placeholder inflated derived accounting vs shown nodes.
+		const copy = { ...(n as Record<string, unknown>) };
 		delete copy.branchAttempts;
 		delete copy.selectionAttempts;
 		delete copy.allocatedBranches;
 		delete copy.branches;
 		delete copy.totEvidence;
-		// F-28: keep copy.degraded: promptAccounting counts a genuinely empty
-		// degraded node (zero-spend graph-failure record) as zero, while a
-		// forged degraded stamp on a filled node still counts its kind default
-		// (branches/evidence are stripped above), so deleting it invented spend.
+		// F-29: strip degraded too: unstamping strips branches/evidence, so
+		// keeping degraded made promptAccounting count forged degraded nodes
+		// as zero despite present fills/kind defaults. Derived line uses kind defaults.
 		// F-23: only a valid kind survives unstamping (its §4 default derives branches); a bogus/missing kind is floored to critique below.
 		if (
 			typeof copy.kind !== "string" ||
@@ -332,6 +329,7 @@ function unstampedNodes(record: SessionRecord): never[] {
 			// at the maximum kind default instead.
 			copy.kind = "critique";
 		delete copy.selectedBranch;
+		delete copy.degraded;
 		return copy;
 	}) as never[];
 }
@@ -423,6 +421,9 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 		if (typeof raw.kind !== "string" || !VALID_KINDS.includes(raw.kind)) return undefined;
 		if (!isNonNegativeInt(raw.branchAttempts) || !isNonNegativeInt(raw.selectionAttempts))
 			return undefined;
+		// F-29: zero branch stamps on a node carrying a present fill are forged laundering, not measured spend.
+		const hasFill = (typeof raw.conclusion === "string" && raw.conclusion.trim() !== "") || (typeof raw.thinking === "string" && raw.thinking.trim() !== "") || (Array.isArray(raw.branches) && raw.branches.length > 0) || (typeof raw.totEvidence === "object" && raw.totEvidence !== null);
+		if (raw.branchAttempts === 0 && hasFill) return undefined;
 		stamped = true;
 		branches += raw.branchAttempts;
 		selections += raw.selectionAttempts;
@@ -484,9 +485,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// never raw node.thinking via nodeStepTitles/splitRationaleSteps.
 		const sanitizedThinking = node.degraded
 			? ""
-			: sanitizeInstalledText(
-					selectorCandidateText(typeof node.thinking === "string" ? node.thinking : ""),
-				);
+			: sanitizeNodePair(typeof node.thinking === "string" ? node.thinking : "", typeof node.conclusion === "string" ? node.conclusion : "")[0];
 		const derivedSteps = planSteps.length
 			? planSteps
 			: nodeStepTitles({ ...node, thinking: sanitizedThinking }).map((title, i) => ({
@@ -499,7 +498,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// the independent installed-text sanitisation, never verbatim steering.
 		const conclusion =
 			typeof node.conclusion === "string" && node.conclusion && !node.degraded
-				? sanitizeInstalledText(selectorCandidateText(node.conclusion))
+				? sanitizeNodePair(typeof node.thinking === "string" ? node.thinking : "", node.conclusion)[1]
 				: "";
 		return {
 			id: node.id,

@@ -13,7 +13,7 @@ import {
 	topoSort,
 	workflowWaves,
 } from "../../../src/think/graph.ts";
-import { selectorCandidateText } from "../../../src/think/pipeline.ts";
+import { sanitizeNodePair, selectorCandidateText } from "../../../src/think/pipeline.ts";
 import {
 	NODE_KINDS,
 	type NodeKind,
@@ -257,10 +257,9 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		}
 		// Persisted thinking/conclusion are unauthenticated record text:
 		// render only after the independent installed-text sanitisation.
-		thinking = sanitizeInstalledText(selectorCandidateText(thinking));
-		const conclusion = source.degraded
-			? ""
-			: sanitizeInstalledText(selectorCandidateText(block(source.conclusion)));
+		const [sanThinking, sanConclusion] = sanitizeNodePair(thinking, block(source.conclusion));
+		thinking = sanThinking;
+		const conclusion = source.degraded ? "" : sanConclusion;
 		// F-27: persisted question text is unauthenticated steering surface
 		// exactly like thinking/conclusion: sanitise before it can ride
 		// verbatim into nodeSteps or the rendered question field.
@@ -362,6 +361,8 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 				return undefined;
 			if (!Number.isInteger(item.selectionAttempts) || (item.selectionAttempts ?? -1) < 0)
 				return undefined;
+			const hasFill = (typeof item.conclusion === "string" && item.conclusion.trim() !== "") || (typeof item.thinking === "string" && item.thinking.trim() !== "") || (Array.isArray(item.branches) && item.branches.length > 0) || (typeof item.totEvidence === "object" && item.totEvidence !== null);
+			if (item.branchAttempts === 0 && hasFill) return undefined;
 			branches += item.branchAttempts!;
 			selections += item.selectionAttempts!;
 		}
@@ -393,7 +394,8 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		delete copy.branches;
 		delete copy.totEvidence;
 		delete copy.selectedBranch;
-		// F-28: keep copy.degraded, matching src/host/view.ts unstampedNodes:
+		delete copy.degraded;
+		// F-29: strip degraded (see src/host/view.ts unstampedNodes):
 		// promptAccounting counts a genuinely empty degraded node as zero
 		// (branches/evidence stripped above, so no fill resurrects it), while
 		// a forged degraded stamp on a filled node still counts its kind

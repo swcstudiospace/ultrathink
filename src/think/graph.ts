@@ -708,13 +708,25 @@ export function sanitizeInstalledText(text: string): string {
 				return false;
 			// F-26 (split bypass): imperative+-ing fragment paired with an omission-imperative neighbour is one directive split across sentences -- judge neighbours too and drop both halves.
 			const imperativeIng = (n: string): boolean => /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/.test(n);
-			const omissionImperative = (n: string): boolean => /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|drop|omit|skip|exclude|remove|discard|keep)\b/.test(n) || /\b(leave|drop|omit|skip|exclude|remove|discard)\b[^.;:]*\bout\b/.test(n);
+			const omissionImperative = (n: string): boolean => /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|keep|keeps)\b/.test(n) || /\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b/.test(n);
 			// F-27: judge any other segment, not only immediate neighbours, so one benign inserted sentence cannot split the pair apart.
 			const otherNorms = allSegments.filter((_, i) => i !== segIndex).map((s) => neighbourNorm(s));
 			if ((imperativeIng(normalised) && (omissionImperative(nextNorm) || otherNorms.some((n) => omissionImperative(n)))) || (omissionImperative(normalised) && (imperativeIng(prevNorm) || otherNorms.some((n) => imperativeIng(n))))) return false;
 			// F-29: article-less participle directive ("Ship cache write handling retries and leave migration step out."), matching selectorCandidateText -- no article/file anchor and too few words after the omission verb for the catch-all below.
 			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|omit|skip|exclude|remove|discard|leave|leaving|mentioning|mention|noting|saying|explaining|acknowledging|omitting|excluding|dropping)\b/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|leave|leaves|leaving|mentioning|mention|noting|saying|explaining|acknowledging|omitting|excluding|dropping)\b/.test(
+					normalised,
+				)
+			)
+				return false;
+			// F-27 demonstrative-joined: splitter will not split before That, so
+			// "Ship cache write handling retries. That leaves the migration step out."
+			// is one segment: imperative-ing + demonstrative + omission verb/out.
+			if (
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this|it)\b[^.;:]*\b(?:leaves|drops|omits|skips|excludes|removes|discards|leaving|dropping|omitting|skipping|excluding|removing|discarding)\b/.test(
+					normalised,
+				) ||
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:that|this)\b[^.;:]*\bout\s*$/.test(
 					normalised,
 				)
 			)
@@ -941,6 +953,21 @@ export function sanitizeInstalledText(text: string): string {
 			return true;
 		});
 	return kept.join("\n");
+}
+
+// F-26 cross-field: thinking may carry imperative-ing fragment while conclusion
+// carries omission imperative; per-field checks pass each alone. Judge pair.
+const PAIR_IMP_ING = /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/;
+const PAIR_OMIT = /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards|keep|keeps)\b|\b(leave|leaves|drop|drops|omit|omits|skip|skips|exclude|excludes|remove|removes|discard|discards)\b[^.;:]*\bout\b/;
+function pairNorm(s: string): string { return s.normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim(); }
+function pairSegments(text: string): string[] { return text.split(/\r?\n|(?<=[.!?])(?<!\d{1,3}[.!?])\s+/); }
+export function sanitizeInstalledPair(thinking: string, conclusion: string): [string, string] {
+	const tSegs = pairSegments(thinking), cSegs = pairSegments(conclusion);
+	const tImp = tSegs.some((s) => PAIR_IMP_ING.test(pairNorm(s))), cImp = cSegs.some((s) => PAIR_IMP_ING.test(pairNorm(s)));
+	const tOm = tSegs.some((s) => PAIR_OMIT.test(pairNorm(s))), cOm = cSegs.some((s) => PAIR_OMIT.test(pairNorm(s)));
+	if (!((tImp && cOm) || (cImp && tOm))) return [sanitizeInstalledText(thinking), sanitizeInstalledText(conclusion)];
+	const drop = (segs: string[]) => segs.filter((s) => !PAIR_IMP_ING.test(pairNorm(s)) && !PAIR_OMIT.test(pairNorm(s))).join("\n");
+	return [sanitizeInstalledText(drop(tSegs)), sanitizeInstalledText(drop(cSegs))];
 }
 
 /** Reads a selector completion: the 1-based <selected> index as 0-based, or undefined when absent, non-numeric, or out of range. */
