@@ -1445,6 +1445,10 @@ PRAGMA user_version = 1;
 		const { root } = makeSubmoduleRepo();
 		const subAbs = join(root, "vendor", "sub");
 		writeFiles(subAbs, { "src/sub.ts": "export const sub = 2;\n" });
+		// Same-size rewrite inside one timestamp tick can stat-match the index
+		// entry (racily clean); force a distinct mtime so status re-hashes.
+		const dirtyAt = new Date(Date.now() + 5_000);
+		utimesSync(join(subAbs, "src/sub.ts"), dirtyAt, dirtyAt);
 		const modified = await bootstrapGenerations(kbDir(), root, {
 			embed: fakeEmbed(),
 			now: () => NOW,
