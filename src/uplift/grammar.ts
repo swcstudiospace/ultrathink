@@ -2185,10 +2185,8 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	// the whole tree, so 100 reparses of a ~500KB wide duplicate set is ~50MB of
 	// re-scanning; a still-failing result is reported honestly instead.
 	const repairBudget = input.length > 100_000 ? 10 : 100;
-	let repairParses = 0;
 	// F-11: per-phase budgets - a shared counter let phase 1 starve phases 2-3.
 	for (let iter = 0; iter < repairBudget; iter++) {
-		repairParses++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
 		let s: SpecNode | null = null;
@@ -2237,7 +2235,6 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	// Both spans come from ONE parse and splice in descending-offset order - no re-parse
 	// first/second-match hunting by parent.start, which could hit the wrong element.
 	for (let iter = 0; iter < repairBudget; iter++) {
-		repairParses++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
 		let dup: { first: SpecNode; later: SpecNode } | null = null;
@@ -2290,7 +2287,6 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	// surface by repair; they stay orphan failures for a human/model to place.
 	const RENESTABLE_TYPES = new Set(["surface", "fsm", "workflow", "constraint", "data-flow"]);
 	for (let iter = 0; iter < repairBudget; iter++) {
-		repairParses++;
 		const parsed = parseSpec(xml);
 		if (!parsed.root) break;
 		let orphan: SpecNode | null = null;
