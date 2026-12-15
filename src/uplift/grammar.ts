@@ -1644,6 +1644,17 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 		truncateFailures(failures);
 		return { ok: false, failures, warnings, root: null };
 	}
+	// F-6: a parse failure short-circuits every later check. The tolerant tree
+	// is partial after a malformed element (siblings may be nested inside the
+	// unclosed element, stages may be dropped), so skeleton/nesting/duplicate
+	// verdicts computed from it are unreliable and their failure lists
+	// incomplete (and a malformed record must never be reported ok on the
+	// strength of the checks that happen to survive). Parse failures alone
+	// are the complete, honest verdict for a malformed record.
+	if (failures.length > 0) {
+		truncateFailures(failures);
+		return { ok: false, failures, warnings, root };
+	}
 
 	// §7.5 warning: edition stamp (V7) - surfaced, not a hard failure (D-G6: session record only).
 	if (root.attrs.grammar !== GRAMMAR_EDITION) {

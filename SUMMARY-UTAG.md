@@ -90,16 +90,17 @@ Validator output on the fixture (unclosed surface, missing AMBIGUITIES, root-spa
 CURRENT_STATE, duplicate MARKETING_WEBSITE, TRANSITION to undeclared ARCHIVED):
 ```
 GRAMMAR/parse/malformed: <KATALYST_ENGINE_3D> at /BUILD_PROMPT/KATALYST_ENGINE_3D &mdash; element not closed before </BUILD_PROMPT>
-GRAMMAR/skeleton/missing_child: <AMBIGUITIES> at /BUILD_PROMPT &mdash; grammar-required core child absent
-GRAMMAR/duplicate/duplicate_surface: <MARKETING_WEBSITE> at /BUILD_PROMPT &mdash; second sibling section with this tag; merge into the first
-GRAMMAR/nesting/orphan_spawn: <CURRENT_STATE> at /BUILD_PROMPT/CURRENT_STATE &mdash; spawned tag at root; belongs under its surface (GRAMMAR §3)
-GRAMMAR/nesting/fsm_dangling_transition: <TRANSITION> at /BUILD_PROMPT/MARKETING_WEBSITE/TRANSITIONS/TRANSITION &mdash; to="ARCHIVED" names no declared STATE
 ```
+F-6: a parse failure short-circuits the skeleton/nesting/duplicate checks - the tolerant
+tree is partial after an unclosed element, so verdicts computed from it (b)-(e) would be
+unreliable/incomplete and are not reported as checked; parse failures alone are the
+complete verdict for a malformed record, and it is never reported ok.
 `repairSpecOnce` repairs exactly (c) and (d)
 (`merged duplicate sibling <MARKETING_WEBSITE>…`, `re-nested orphan <CURRENT_STATE> under <MARKETING_WEBSITE>`);
-the re-run still fails on (a) parse/malformed, (b) skeleton/missing_child, (e)
-nesting/fsm_dangling_transition, no `<AMBIGUITIES>` is invented, and the spec is rejected with
-that list.
+the re-run still fails on (a) parse/malformed (short-circuiting the rest), no `<AMBIGUITIES>` is invented, and the spec is rejected with
+that list. The legacy seam `checkUpliftXml`/`sanitizeUpliftXml` likewise rejects root-level
+MERGE_GATE/SECRETS/SECURITY_REVIEW itself (`root_spawn`, any case/namespace) in this round
+(F-5), so direct host-gate callers no longer bypass the ban that only `runUplift` enforced.
 
 ## Baseline vs new numbers
 - Parse: forensic baseline raw plan-text parse 0/10 (root stripped by render.ts). The committed

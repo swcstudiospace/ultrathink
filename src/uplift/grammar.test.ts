@@ -203,26 +203,17 @@ describe("the deliberately malformed fixture (GRAMMAR §8.2)", () => {
 		"<KATALYST_ENGINE_3D>this surface is never closed" +
 		"</BUILD_PROMPT>";
 
-	test("validator reports all five failures in the §7.5 format", () => {
+	test("F-6: a parse failure short-circuits skeleton/nesting/duplicate on the partial tree", () => {
 		const v = validateSpecGrammar(MALFORMED);
 		expect(v.ok).toBe(false);
-		const codes = v.failures.map((f) => `${f.check}/${f.code}`).sort();
-		expect(codes).toEqual(
-			[
-				"duplicate/duplicate_surface",
-				"nesting/fsm_dangling_transition",
-				"nesting/orphan_spawn",
-				"parse/malformed",
-				"skeleton/missing_child",
-			].sort(),
-		);
+		// The tolerant tree is partial after the unclosed surface, so the other
+		// defects in this fixture (missing AMBIGUITIES, orphan, duplicate,
+		// dangling FSM) are NOT reliably verifiable from it and must not be
+		// reported as checked: parse failures alone are the verdict.
+		expect(v.failures.map((f) => `${f.check}/${f.code}`)).toEqual(["parse/malformed"]);
 		for (const f of v.failures) {
-			expect(f.line).toMatch(/^GRAMMAR\/(parse|skeleton|nesting|duplicate)\/[a-z_]+: </);
+			expect(f.line).toMatch(/^GRAMMAR\/parse\/[a-z_]+: </);
 		}
-		expect(v.failures.find((f) => f.code === "missing_child")?.tag).toBe("AMBIGUITIES");
-		expect(v.failures.find((f) => f.code === "fsm_dangling_transition")?.line).toContain(
-			"ARCHIVED",
-		);
 	});
 
 	test("repairSpecOnce fixes exactly (c) and (d); re-run still fails on (a), (b), (e) and rejects", () => {
@@ -233,10 +224,10 @@ describe("the deliberately malformed fixture (GRAMMAR §8.2)", () => {
 		// (b) is never repaired by invention.
 		expect(outcome.xml).not.toContain("<AMBIGUITIES>");
 		expect(outcome.result.ok).toBe(false);
+		// F-6: re-validation short-circuits on the surviving parse failure;
+		// skeleton/FSM verdicts are not computed from the partial tree.
 		const codes = outcome.result.failures.map((f) => `${f.check}/${f.code}`).sort();
-		expect(codes).toEqual(
-			["nesting/fsm_dangling_transition", "parse/malformed", "skeleton/missing_child"].sort(),
-		);
+		expect(codes).toEqual(["parse/malformed"]);
 	});
 });
 
@@ -1036,9 +1027,13 @@ describe("review findings F-47..F-50 (round-4 regressions)", () => {
 		expect(p.failures.map((f) => f.code)).toContain("unclosed_root");
 		expect(p.failures.map((f) => f.code)).toContain("malformed");
 		const v = validateSpecGrammar(deep);
+		// F-6: parse depth_exceeded short-circuits nesting checks on the
+		// truncated tree; the parse failure is the verdict (never ok).
+		expect(v.ok).toBe(false);
 		expect(
-			v.failures.filter((f) => f.check === "nesting" && f.code === "depth_exceeded").length,
-		).toBe(1);
+			v.failures.filter((f) => f.check === "parse" && f.code === "depth_exceeded").length,
+		).toBeGreaterThanOrEqual(1);
+		expect(v.failures.filter((f) => f.check === "nesting")).toEqual([]);
 	});
 });
 

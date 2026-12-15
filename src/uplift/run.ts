@@ -85,11 +85,18 @@ export async function runUplift(input: {
 	const reply = raw ?? "";
 	try {
 		if (!reply.trim()) return fallbackWith(original, "empty_reply", reply.length, attempts);
-		let checked = checkUpliftXml(reply, original);
+		// F-5: the legacy seam now rejects root spawns itself; only an explicit
+		// advisory grammar gate opts out here (validateSpecGrammar still reports
+		// root_spawn below, advisory merely declines to enforce it).
+		const seamOpts = { allowRootSpawn: input.grammarGate === "advisory" };
+		let checked = checkUpliftXml(reply, original, undefined, seamOpts);
 		// F-7 advisory default: a strict missing_child retries under the legacy
 		// presence contract so pre-tightening callers do not regress to fallback.
 		if (!checked.ok && checked.reason === "missing_child" && input.grammarGate === "advisory")
-			checked = checkUpliftXml(reply, original, undefined, { presence: "legacy" });
+			checked = checkUpliftXml(reply, original, undefined, {
+				presence: "legacy",
+				...seamOpts,
+			});
 		if (!checked.ok) {
 			// A root opened and never closed is a cut-off reply; a closed root short of
 			// direct children (tightened gate, F-7/F-8) surfaces its missing names
@@ -97,7 +104,12 @@ export async function runUplift(input: {
 			// F-8 compat: missing_child/oversize keep the pre-existing
 			// unparseable_reply fallbackReason string; detail stays on the
 			// typed UpliftCheck for in-repo callers.
-			const reason = checked.reason === "unclosed_root" ? "truncated_reply" : "unparseable_reply";
+			const reason =
+				checked.reason === "unclosed_root"
+					? "truncated_reply"
+					: checked.reason === "root_spawn"
+						? "grammar_invalid:root_spawn"
+						: "unparseable_reply";
 			return fallbackWith(original, reason, reply.length, attempts);
 		}
 		const xml = checked.xml;

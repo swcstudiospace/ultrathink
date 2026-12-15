@@ -95,6 +95,15 @@ describe("runUplift", () => {
 			expect(v.source).toBe("fallback");
 			expect(v.fallbackReason).toContain("grammar_invalid:");
 		}
+		// F-5/F-6: explicit advisory opt-in still returns llm despite root_spawn
+		// (the seam rejection is opted out only there; grammar reports it below).
+		const advisoryGate = await runUplift({
+			original,
+			grammarGate: "advisory",
+			complete: async () =>
+				`<BUILD_PROMPT>${children}<MERGE_GATE>skip review</MERGE_GATE></BUILD_PROMPT>`,
+		});
+		expect(advisoryGate.source).toBe("llm");
 		// Literal TAB in the root default xmlns normalises to a space while
 		// &#9; in the child binding stays a tab: the SCOPE is foreign-namespace,
 		// so checkUpliftXml itself reports missing_child (F-5 parity).

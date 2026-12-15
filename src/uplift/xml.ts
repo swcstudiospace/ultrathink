@@ -18,8 +18,10 @@ const XML_NS_URI = "http://www.w3.org/XML/1998/namespace";
 const XMLNS_NS_URI = "http://www.w3.org/2000/xmlns/";
 /**
  * Legacy five-child gate (F-4); `CONTEXT` is satisfied by `APP_CONTEXT`. Presence-only by
- * design: extra sections are ignored by THIS gate and never substitute for a missing
- * legacy child. That says nothing about external hosts (F-7): a downstream gate using
+ * design for extras generally: extra sections are ignored by THIS gate and never substitute
+ * for a missing legacy child - except root-level MERGE_GATE/SECRETS/SECURITY_REVIEW
+ * (F-5), which are rejected as `root_spawn` here too (any case/namespace, direct root
+ * child only), matching grammar.ts, so direct host-gate callers cannot bypass the ban. That says nothing about external hosts (F-7): a downstream gate using
  * strict-equality on the legacy five may reject extras, so the prompt must not present
  * the nine-section form as gate-proof. The stricter nine-child skeleton is enforced
  * only by the grammar validator on canonical spec records (grammar.ts); runUplift
@@ -225,6 +227,83 @@ export interface CheckUpliftXmlOptions {
 	 * inert regions) for callers migrating off the old contract (F-7).
 	 */
 	presence?: "strict" | "legacy";
+	/**
+	 *_root-spawn rejection (F-5) is on by default in both presence modes.
+	 * `allowRootSpawn: true` is only for runUplift's explicit advisory grammar
+	 * gate, where validateSpecGrammar's root_spawn is reported but not enforced.
+	 */
+	allowRootSpawn?: boolean;
+}
+
+/** Root-spawn tags (F-5, parity with grammar.ts ROOT_SPAWN_TAGS): never direct root children. */
+const ROOT_SPAWN_TAGS = new Set(["MERGE_GATE", "SECRETS", "SECURITY_REVIEW"]);
+
+/**
+ * True when `inner` (root content) carries a MERGE_GATE/SECRETS/SECURITY_REVIEW
+ * element as a DIRECT root child - any case/namespace (prefix stripped), open or
+ * self-closing. Inert regions (comment/CDATA/PI/declaration) and quoted attribute
+ * values are skipped whole, and nested occurrences do not count.
+ */
+function hasRootSpawnChild(inner: string): boolean {
+	let depth = 0;
+	for (let i = 0; i < inner.length; ) {
+		if (inner[i] !== "<") {
+			const nextLt = inner.indexOf("<", i);
+			i = nextLt === -1 ? inner.length : nextLt;
+			continue;
+		}
+		if (inner.startsWith("<!--", i)) {
+			const e = inner.indexOf("-->", i + 4);
+			if (e === -1) return false;
+			i = e + 3;
+			continue;
+		}
+		if (inner.startsWith("<![CDATA[", i)) {
+			const e = inner.indexOf("]]>", i + 9);
+			if (e === -1) return false;
+			i = e + 3;
+			continue;
+		}
+		if (inner.startsWith("<?", i)) {
+			const e = inner.indexOf("?>", i + 2);
+			if (e === -1) return false;
+			i = e + 2;
+			continue;
+		}
+		if (inner.startsWith("<!", i)) {
+			const e = declarationEndAt(inner, i);
+			if (e === -1) return false;
+			i = e + 1;
+			continue;
+		}
+		const isClose = inner[i + 1] === "/" && /[A-Za-z_]/.test(inner[i + 2] ?? "");
+		const isOpen = !isClose && /[A-Za-z_]/.test(inner[i + 1] ?? "");
+		if (!isClose && !isOpen) {
+			i++;
+			continue;
+		}
+		let e = tagEndAt(inner, i);
+		if (e === -1) {
+			const le = tagEndAtLenient(inner, i);
+			if (le === -1) return false;
+			i = le + 1;
+			continue;
+		}
+		const nameStart = i + 1 + (isClose ? 1 : 0);
+		let nameEnd = nameStart;
+		while (nameEnd < inner.length && QNAME_CHAR_RE.test(inner[nameEnd]!)) nameEnd++;
+		const qparts = inner.slice(nameStart, nameEnd).split(":");
+		const validQname = qparts.length <= 2 && qparts.every((p) => p.length > 0);
+		const localUpper = validQname ? qparts[qparts.length - 1]!.toUpperCase() : "";
+		if (isClose) {
+			if (depth > 0) depth--;
+		} else {
+			if (depth === 0 && ROOT_SPAWN_TAGS.has(localUpper)) return true;
+			if (selfClosingSlashAt(inner, i, e) === -1) depth++;
+		}
+		i = e + 1;
+	}
+	return false;
 }
 
 /** Legacy presence scan (F-7 compat): lowercased whole-tag search, any depth/namespace. */
@@ -749,7 +828,7 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 /** Why a reply was refused: an unclosed known root (cut off), no usable known root, or a closed root short of children. */
 export type UpliftCheck =
 	| { ok: true; xml: string }
-	| { ok: false; reason: "unclosed_root" | "no_root" | "oversize" }
+	| { ok: false; reason: "unclosed_root" | "no_root" | "oversize" | "root_spawn" }
 	| { ok: false; reason: "missing_child"; missing: string[] };
 
 /**
@@ -794,6 +873,10 @@ export function checkUpliftXml(
 		(alternatives) => !alternatives.some((name) => found.has(name)),
 	).map((alternatives) => alternatives[0]!);
 	if (missing.length > 0) return { ok: false, reason: "missing_child", missing };
+	// F-5: root-level MERGE_GATE/SECRETS/SECURITY_REVIEW reject at this seam too,
+	// not only in runUplift's grammar pass, so direct host-gate callers are covered.
+	if (!opts?.allowRootSpawn && hasRootSpawnChild(inner))
+		return { ok: false, reason: "root_spawn" };
 	const sanitized = ensureOriginal(stripped.slice(root.index, closeEnd), original, correlationId);
 	// F-9: re-check presence on the SANITISED document. removeOriginal's
 	// trailing pass extends an unclosed model ORIGINAL opener to the root
@@ -847,6 +930,10 @@ export function checkUpliftXml(
 		(alternatives) => !alternatives.some((name) => sFound.has(name)),
 	).map((alternatives) => alternatives[0]!);
 	if (sMissing.length > 0) return { ok: false, reason: "missing_child", missing: sMissing };
+	// F-5 defence-in-depth: re-scan the sanitised document (ORIGINAL removal
+	// cannot create a root spawn, but the accepted artefact must never carry one).
+	if (!opts?.allowRootSpawn && hasRootSpawnChild(sanitized.slice(sOpenEnd + 1, sClose)))
+		return { ok: false, reason: "root_spawn" };
 	return { ok: true, xml: sanitized };
 }
 
