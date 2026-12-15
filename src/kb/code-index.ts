@@ -558,32 +558,52 @@ export function readContainedRepoFile(
 		try {
 			const fdPath = readlinkSync(`/proc/self/fd/${fd}`);
 			const deletedSuffix = " (deleted)";
-			const fdBarePath = fdPath.endsWith(deletedSuffix)
-				? fdPath.slice(0, -deletedSuffix.length)
-				: fdPath;
-			if (!isContainedPath(rootReal, fdBarePath)) return null;
-			if (fdPath.endsWith(deletedSuffix)) {
-				// " (deleted)" is also a legitimate filename ending, so the
-				// suffix alone does not prove unlinking. Allow only when a
-				// still-linked path (the bare path, or the exact suffixed
-				// name for a live file literally ending in the suffix)
-				// stats to the opened inode; a truly unlinked fd matches
-				// neither. Stat the bare path first - never assume the
-				// suffixed string is the on-disk name.
-				let stillLinked = false;
-				for (const cand of [fdBarePath, fdPath]) {
-					try {
-						const linked = statSync(cand);
-						if (linked.dev === opened.dev && linked.ino === opened.ino) {
-							stillLinked = true;
-							break;
-						}
-					} catch {
-						// Try the other spelling.
+			// F-18: " (deleted)" is also a legitimate name ending, in the
+			// basename or in any subdirectory component, so the suffix
+			// alone proves neither unlinking nor the on-disk spelling.
+			// Try every plausible spelling - the exact fd path, the path
+			// with one trailing marker stripped (kernel deleted-file
+			// marker), each single component stripped of a trailing
+			// marker (kernel may mark a deleted component mid-path), and
+			// all components stripped - and accept only a spelling that
+			// is contained AND stats to the opened inode. Checking the
+			// literal path as a candidate (instead of requiring the
+			// stripped path to be contained first) keeps valid files
+			// under/ending in a legitimate " (deleted)" component
+			// readable, while a truly unlinked fd matches no spelling
+			// and fails closed. Strip only one marker per component so
+			// legitimate suffixes in other components are preserved.
+			const candidates = new Set<string>([fdPath]);
+			if (fdPath.endsWith(deletedSuffix))
+				candidates.add(fdPath.slice(0, -deletedSuffix.length));
+			const parts = fdPath.split(sep);
+			parts.forEach((part, i) => {
+				if (!part.endsWith(deletedSuffix)) return;
+				const copy = [...parts];
+				copy[i] = part.slice(0, -deletedSuffix.length);
+				candidates.add(copy.join(sep));
+			});
+			candidates.add(
+				parts
+					.map((part) =>
+						part.endsWith(deletedSuffix) ? part.slice(0, -deletedSuffix.length) : part,
+					)
+					.join(sep),
+			);
+			let bound = false;
+			for (const cand of candidates) {
+				if (cand === "" || !isContainedPath(rootReal, cand)) continue;
+				try {
+					const linked = statSync(cand);
+					if (linked.dev === opened.dev && linked.ino === opened.ino) {
+						bound = true;
+						break;
 					}
+				} catch {
+					// Try the next spelling.
 				}
-				if (!stillLinked) return null;
 			}
+			if (!bound) return null;
 		} catch {
 			// F-17: /proc is present but the fd could not be bound to a
 			// contained path (readlink/stat failure): fail closed. The
@@ -936,7 +956,7 @@ CREATE TABLE IF NOT EXISTS kb_files (
  * `KB_SCHEMA_VERSION`, adding the per-file `kb_files` table. Existing tables
  * and rows are never touched; safe to run on every open.
  */
-export function migrateIndexDb(db: Database, _opts?: { repair?: boolean }): void {
+export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void {
 	const row = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
 	const version = row?.user_version ?? 0;
 	const kbFilesExisted =
@@ -964,23 +984,27 @@ export function migrateIndexDb(db: Database, _opts?: { repair?: boolean }): void
 		// for explicit { repair: true } opens (generation apply on its
 		// scratch copy), so a normal open of a large corpus stays O(1).
 		let needsBackfill = kbFilesExisted === 0;
-		// F-20/F-18: probe on every open, not only explicit repair opens.
+		// F-17: the NOT EXISTS anti-join is O(chunks) when no missing row
+		// exists (LIMIT 1 only short-circuits once a missing row is found),
+		// so it must not run on every open. Normal opens keep only the O(1)
+		// probes below (missing table handled above; empty kb_files with
+		// chunks present). The anti-join is reserved for explicit
+		// { repair: true } opens (generation apply on its scratch copy).
 		// NOT EXISTS (not NOT IN) is NULL-safe: a chunks.path NULL row
 		// makes NOT IN evaluate to NULL for all rows and skips backfill.
-		// The empty-inventory probe runs regardless of the first result.
 		if (!needsBackfill && chunksExisted > 0) {
-			needsBackfill =
-				db
-					.query<Record<string, never>, []>(
-						"SELECT 1 FROM chunks WHERE NOT EXISTS (SELECT 1 FROM kb_files WHERE kb_files.path = chunks.path) LIMIT 1",
-					)
-					.get() != null;
 			const kbFilesEmpty =
 				db.query<Record<string, never>, []>("SELECT 1 FROM kb_files LIMIT 1").get() == null;
 			if (kbFilesEmpty)
 				needsBackfill =
-					needsBackfill ||
 					db.query<Record<string, never>, []>("SELECT 1 FROM chunks LIMIT 1").get() != null;
+			else if (opts?.repair === true)
+				needsBackfill =
+					db
+						.query<Record<string, never>, []>(
+							"SELECT 1 FROM chunks WHERE NOT EXISTS (SELECT 1 FROM kb_files WHERE kb_files.path = chunks.path) LIMIT 1",
+						)
+						.get() != null;
 		}
 		if (needsBackfill)
 			db.transaction(() => {

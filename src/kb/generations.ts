@@ -1572,15 +1572,20 @@ function validateChangedSet(changedSet: ChangedFile[]): void {
 		path !== "" &&
 		!isAbsolute(path) &&
 		!/^[A-Za-z]:/.test(path) &&
-		// F-18: TAB/LF/CR/backslash are legitimate POSIX filename bytes:
+		// F-16/F-18: TAB/LF/CR are legitimate POSIX filename bytes:
 		// deriveChangedSet (-z), walkRepoSource, the HEAD pin, JSON
 		// manifests and SQLite all carry them intact, and a full bootstrap
 		// indexes them, so incremental apply must accept them too instead
-		// of diverging/failing closed. On non-POSIX separators (Windows,
-		// where `\` is a separator and LF/CR cannot occur in filenames)
-		// keep rejecting them fail-closed.
+		// of diverging/failing closed. Backslash is rejected on every
+		// platform, including POSIX (sep === "/"): changed-set paths are
+		// portable repo-relative paths, and a Windows-separator traversal
+		// such as `src\evil.ts` must fail closed here rather than pass
+		// validation on Linux and be treated as a not-walked entry that
+		// still records a new generation. On non-POSIX separators (where
+		// LF/CR cannot occur in filenames) keep rejecting LF/CR too.
 		!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(path) &&
-		(sep === "/" || !/[\\\n\r]/.test(path)) &&
+		!path.includes("\\") &&
+		(sep === "/" || !/[\n\r]/.test(path)) &&
 		path.split("/").every(
 			(seg) =>
 				seg !== "" &&

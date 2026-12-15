@@ -1459,11 +1459,13 @@ INSERT INTO chunks VALUES ('src/b.ts#0', 'src/b.ts', '1-1', 'code', 'y', 1, NULL
 INSERT INTO kb_files VALUES ('src/a.ts', '', 1, '');
 PRAGMA user_version = 1;
 `);
-			// F-20: partial kb_files is repaired on a normal open too.
+			// F-17: a normal open must not run the O(chunks) anti-join, so a
+			// partial (non-empty) kb_files is left untouched; only an
+			// explicit repair open backfills the missing path.
 			migrateIndexDb(db);
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
-			).toEqual([{ path: "src/a.ts" }, { path: "src/b.ts" }]);
+			).toEqual([{ path: "src/a.ts" }]);
 			migrateIndexDb(db, { repair: true });
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
@@ -1598,6 +1600,21 @@ PRAGMA user_version = 1;
 		const { root } = makeRepo({ "src/notes (deleted)": APP_V1, "src/app.ts": APP_V1 });
 		expect(readContainedRepoFile(root, "src/notes (deleted)")).toBe(APP_V1);
 		expect(walkRepoSource(root).map((f) => f.path)).toContain("src/notes (deleted)");
+	});
+
+	test("F-18: still-linked files under a ' (deleted)' directory component are readable", () => {
+		const { root } = makeRepo({
+			"src/dir (deleted)/app.ts": APP_V1,
+			"src/dir (deleted)/notes (deleted)": APP_V2,
+			"src/notes (deleted)/app.ts": APP_V1,
+		});
+		expect(readContainedRepoFile(root, "src/dir (deleted)/app.ts")).toBe(APP_V1);
+		expect(readContainedRepoFile(root, "src/dir (deleted)/notes (deleted)")).toBe(APP_V2);
+		expect(readContainedRepoFile(root, "src/notes (deleted)/app.ts")).toBe(APP_V1);
+		const walked = walkRepoSource(root).map((f) => f.path);
+		expect(walked).toContain("src/dir (deleted)/app.ts");
+		expect(walked).toContain("src/dir (deleted)/notes (deleted)");
+		expect(walked).toContain("src/notes (deleted)/app.ts");
 	});
 
 	test("F-18: gen pre-action gen-inapplicable and -- value flags are usage errors", async () => {
