@@ -19,6 +19,7 @@
  */
 import { createHash } from "node:crypto";
 import {
+	type Dirent,
 	lstatSync,
 	mkdtempSync,
 	readdirSync,
@@ -30,7 +31,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { DEFAULT_MUSE_CONFIG } from "../muse/types.ts";
 import { redactSecrets } from "../redact.ts";
 import { QWEN_REVIEW_MODEL } from "../review/qwen.ts";
@@ -213,30 +214,58 @@ function isBiomeConfigPath(path: string): boolean {
 }
 
 /**
- * Content hashes of every Biome config discoverable from `cwd` (walking to
- * the filesystem root, as Biome's upward search does), taken before the
- * fixer runs. Compared after the round: a config that appeared, vanished,
- * or changed content (including an ancestor config outside the repo, which
- * `git status` cannot see) refuses the commit. Changed config paths inside
- * the repo are rejected outright by the caller, never committed weakened.
+ * Content hashes of every Biome config that could steer a Biome leg: the
+ * ancestors of `cwd` (walking to the filesystem root, as Biome's upward
+ * search does) AND every `biome.json`/`biome.jsonc` under `cwd` (skipping
+ * `node_modules`/`.git`, never following symlinked directories). The
+ * in-tree walk is what catches a config created in a subdirectory that is
+ * an ancestor of a changed file but not of `cwd` — including a gitignored
+ * one `git status` never lists. Taken before the fixer runs and compared
+ * after the round: a config that appeared, vanished, or changed content
+ * (including an ancestor config outside the repo) refuses the commit.
+ * Changed config paths inside the repo are rejected outright by the
+ * caller, never committed weakened.
  */
 function biomeConfigSnapshot(cwd: string): Map<string, string> {
 	const snapshot = new Map<string, string>();
-	let dir = resolve(cwd);
-	for (;;) {
-		for (const name of ["biome.json", "biome.jsonc"]) {
-			const candidate = join(dir, name);
-			try {
-				snapshot.set(candidate, createHash("sha256").update(readFileSync(candidate)).digest("hex"));
-			} catch {
-				// Absent/unreadable here: not a discoverable config (or the
-				// mocked-cwd tests). A later appearance is caught by the diff.
-			}
+	const add = (candidate: string): void => {
+		try {
+			snapshot.set(candidate, createHash("sha256").update(readFileSync(candidate)).digest("hex"));
+		} catch {
+			// Absent/unreadable here: not a discoverable config (or the
+			// mocked-cwd tests). A later appearance is caught by the diff.
 		}
+	};
+	const root = resolve(cwd);
+	let dir = root;
+	for (;;) {
+		add(join(dir, "biome.json"));
+		add(join(dir, "biome.jsonc"));
 		const parent = dirname(dir);
 		if (parent === dir) break;
 		dir = parent;
 	}
+	const walk = (current: string): void => {
+		let entries: Dirent[];
+		try {
+			entries = readdirSync(current, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		for (const entry of entries) {
+			const child = join(current, entry.name);
+			if (entry.name === "biome.json" || entry.name === "biome.jsonc") {
+				if (!entry.isDirectory()) add(child);
+				continue;
+			}
+			if (entry.isSymbolicLink()) continue;
+			if (entry.isDirectory()) {
+				if (entry.name === "node_modules" || entry.name === ".git") continue;
+				walk(child);
+			}
+		}
+	};
+	walk(root);
 	return snapshot;
 }
 
@@ -260,8 +289,13 @@ function sameBiomeConfigSnapshot(a: Map<string, string>, b: Map<string, string>)
  * path (or its nearest existing ancestor) can be `realpath`ed, the real
  * path must stay inside the real `cwd`. A path that cannot be `lstat`ed
  * (e.g. under a mocked cwd in tests, where `cwd` itself does not exist) is
- * kept: Biome surfaces the unmatched-path error itself. Callers additionally
- * pass `--` before the paths (defense in depth against option parsing).
+ * kept: Biome surfaces the unmatched-path error itself. Any symlink
+ * component (leaf or intermediate directory) is rejected per se, not only
+ * when it resolves outside `cwd`: an intermediate link to a gitignored
+ * in-repo target (e.g. under `node_modules`) would let `--write` modify a
+ * file `git add -A` never stages. Paths with a `node_modules`/`.git`
+ * segment are rejected outright. Callers additionally pass `--` before
+ * the paths (defense in depth against option parsing).
  */
 export function biomeSafePaths(cwd: string, changed: string[]): string[] {
 	const root = resolve(cwd);
@@ -278,15 +312,32 @@ export function biomeSafePaths(cwd: string, changed: string[]): string[] {
 		if (isBiomeConfigPath(path)) return false;
 		const abs = resolve(root, path);
 		if (abs !== root && !abs.startsWith(`${root}${sep}`)) return false;
+		if (path.split("/").some((segment) => segment === "node_modules" || segment === ".git"))
+			return false;
 		try {
-			const stat = lstatSync(abs);
-			if (stat.isSymbolicLink() || !stat.isFile()) return false;
 			if (rootReal !== null) {
+				// Every component must be a non-symlink (directories, then a
+				// regular leaf file): a symlinked intermediate directory is
+				// rejected even when its target stays inside `cwd`.
+				const segments = relative(root, abs)
+					.split(sep)
+					.filter((s) => s.length > 0);
+				if (segments.length === 0) return false;
+				let current = root;
+				for (let i = 0; i < segments.length; i++) {
+					current = join(current, segments[i] as string);
+					const stat = lstatSync(current);
+					if (stat.isSymbolicLink()) return false;
+					if (i === segments.length - 1 ? !stat.isFile() : !stat.isDirectory()) return false;
+				}
 				try {
 					if (!insideRoot(realpathSync(abs))) return false;
 				} catch {
 					return false;
 				}
+			} else {
+				const stat = lstatSync(abs);
+				if (stat.isSymbolicLink() || !stat.isFile()) return false;
 			}
 		} catch {
 			// Fail closed: an unstatable path in a real workspace (missing,
@@ -301,11 +352,34 @@ export function biomeSafePaths(cwd: string, changed: string[]): string[] {
 	});
 }
 
+/**
+ * Env overrides for both Biome legs: the JS launcher honours `BIOME_BINARY`
+ * over its platform package, and Node honours `NODE_PATH`/`NODE_OPTIONS`
+ * for module resolution, so an inherited value could redirect execution
+ * outside the fingerprinted `node_modules` tree. Empty values neutralise
+ * each redirect (`BIOME_BINARY=""` is falsy in the launcher); native
+ * loader variables are cleared the same way.
+ */
+const BIOME_SAFE_ENV: Record<string, string> = {
+	BIOME_BINARY: "",
+	NODE_PATH: "",
+	NODE_OPTIONS: "",
+	LD_PRELOAD: "",
+	LD_LIBRARY_PATH: "",
+	DYLD_INSERT_LIBRARIES: "",
+	DYLD_LIBRARY_PATH: "",
+};
+
 /** Fingerprint of the pinned Biome entry point before the fixer runs. */
 interface BiomeFingerprint {
 	real: string;
 	hash: string;
-	/** Hash of the whole `@biomejs` scope tree (package + platform CLI pkgs). */
+	/**
+	 * Hash of the whole `node_modules` tree: the `@biomejs` scope, `.bin`,
+	 * and every sibling/nested package the launcher could load or resolve
+	 * (require.resolve candidates shadow packages nested under the biome
+	 * package, and `.bin` itself) — not only the `@biomejs` scope.
+	 */
 	treeHash: string;
 }
 
@@ -313,7 +387,9 @@ interface BiomeFingerprint {
  * Recursive content hash of a directory tree: sorted relative paths, file
  * contents, symlink targets, and non-regular markers. Hashing only the bin
  * entry would miss a shim imported by it from elsewhere in the package (or
- * the native CLI package it spawns), so the gate fingerprints the tree.
+ * the native CLI package it spawns), so the gate fingerprints the tree —
+ * the whole `node_modules`, covering sibling loader packages and nested
+ * `node_modules` shadowing outside the `@biomejs` scope as well.
  */
 function biomeTreeHash(root: string): string | null {
 	try {
@@ -346,37 +422,63 @@ function biomeTreeHash(root: string): string | null {
 	}
 }
 
-/** `@biomejs/biome` version recorded in the lockfile at `cwd`, if any. */
+/**
+ * `@biomejs/biome` version recorded in any lockfile at `cwd`, if parseable:
+ * bun.lock (the recorded `pkg@version` entry, in either shape), npm
+ * package-lock.json (modern `packages` and legacy `dependencies`), yarn,
+ * and pnpm. Returns null only when no lockfile yields a version — the
+ * caller treats that as "no anchor" and fails closed, never skips.
+ */
 function biomeLockfileVersion(cwd: string): string | null {
 	try {
 		const text = readFileSync(join(cwd, "bun.lock"), "utf8");
-		const match = text.match(/"@biomejs\/biome":\s*\[\s*"@biomejs\/biome@([^"]+)"/);
+		const match =
+			text.match(/"@biomejs\/biome":\s*\[\s*"@biomejs\/biome@([^"]+)"/) ??
+			text.match(/"@biomejs\/biome@([^"]+)"/);
 		if (match?.[1]) return match[1];
 	} catch {
-		// No bun.lock (npm repo or mocked cwd): try package-lock.json below.
+		// No bun.lock (npm/pnpm repo or mocked cwd): try the other lockfiles.
 	}
 	try {
 		const lock = JSON.parse(readFileSync(join(cwd, "package-lock.json"), "utf8")) as {
 			packages?: Record<string, { version?: unknown }>;
+			dependencies?: Record<string, { version?: unknown }>;
 		};
-		const version = lock.packages?.["node_modules/@biomejs/biome"]?.version;
-		return typeof version === "string" ? version : null;
+		const version =
+			lock.packages?.["node_modules/@biomejs/biome"]?.version ??
+			lock.dependencies?.["@biomejs/biome"]?.version;
+		if (typeof version === "string") return version;
 	} catch {
-		return null;
+		// No package-lock.json: fall through to yarn/pnpm.
 	}
+	try {
+		const text = readFileSync(join(cwd, "yarn.lock"), "utf8");
+		const match = text.match(/@biomejs\/biome@[^:\n]*:\s*\n\s*version\s+"?([^"\s]+)"?/);
+		if (match?.[1]) return match[1];
+	} catch {
+		// No yarn.lock: fall through to pnpm.
+	}
+	try {
+		const text = readFileSync(join(cwd, "pnpm-lock.yaml"), "utf8");
+		const match = text.match(/^[ \t]*'?@biomejs\/biome@([^':\s]+)'?:/m);
+		if (match?.[1]) return match[1];
+	} catch {
+		// No pnpm-lock.yaml (or mocked cwd).
+	}
+	return null;
 }
 
 /**
  * Fingerprints `node_modules/.bin/biome` (realpath + content hash + the
- * `@biomejs` scope tree it loads from), or null when it cannot be read here
- * (absent, e.g. a mocked cwd in tests).
+ * whole `node_modules` tree the launcher loads/resolves from), or null
+ * when it cannot be read here (absent, e.g. a mocked cwd in tests).
  */
 function biomeFingerprint(cwd: string): BiomeFingerprint | null {
 	try {
 		const real = realpathSync(join(cwd, "node_modules", ".bin", "biome"));
 		const hash = createHash("sha256").update(readFileSync(real)).digest("hex");
-		const pkgReal = realpathSync(join(cwd, "node_modules", "@biomejs", "biome"));
-		const treeHash = biomeTreeHash(dirname(pkgReal));
+		realpathSync(join(cwd, "node_modules", "@biomejs", "biome"));
+		const treeHash = biomeTreeHash(join(cwd, "node_modules"));
 		if (treeHash === null) return null;
 		return { real, hash, treeHash };
 	} catch {
@@ -442,17 +544,15 @@ function pinnedBiome(
 				error: "pinned biome package does not identify as @biomejs/biome; fix commit refused",
 			};
 		}
-		// Lockfile anchor: `package.json` inside the (fixer-writable) installed
-		// package is attacker-controlled, so cross-check its version against
-		// the lockfile (and an exact rootManifest pin when present). A package
-		// tampered before the fingerprint was taken, with a bumped/downgraded
-		// or unrecorded version, is refused here instead of passing before==now.
+		// Independent version anchor, fail closed: `package.json` inside the
+		// (fixer-writable) installed package is attacker-controlled, so its
+		// version must match the lockfile — or, absent a parseable lockfile
+		// entry, an exact rootManifest pin. With neither anchor the round is
+		// refused rather than the check skipped: a package tampered before
+		// the fingerprint was taken (this or an earlier round, any version)
+		// would otherwise pass name/tree checks against its poisoned baseline.
 		const lockVersion = biomeLockfileVersion(cwd);
-		if (lockVersion !== null && pkg.version !== lockVersion) {
-			return {
-				error: `pinned biome version ${String(pkg.version)} does not match lockfile ${lockVersion}; fix commit refused`,
-			};
-		}
+		let exactPin: string | null = null;
 		try {
 			const rootPkg = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as {
 				devDependencies?: Record<string, unknown>;
@@ -460,14 +560,28 @@ function pinnedBiome(
 			};
 			const pin =
 				rootPkg.devDependencies?.["@biomejs/biome"] ?? rootPkg.dependencies?.["@biomejs/biome"];
-			if (typeof pin === "string" && /^\d+\.\d+\.\d+/.test(pin) && pin !== pkg.version) {
-				return {
-					error: `pinned biome version ${String(pkg.version)} does not match package.json pin ${pin}; fix commit refused`,
-				};
-			}
+			if (typeof pin === "string" && /^\d+\.\d+\.\d+/.test(pin)) exactPin = pin;
 		} catch {
-			// No readable root manifest (mocked cwd): the lockfile check above
-			// and the tree fingerprint below still apply when present.
+			// No readable root manifest (mocked cwd): only a lockfile anchor counts.
+		}
+		if (typeof pkg.version !== "string") {
+			return { error: "pinned biome package reports no version; fix commit refused" };
+		}
+		if (lockVersion !== null && pkg.version !== lockVersion) {
+			return {
+				error: `pinned biome version ${pkg.version} does not match lockfile ${lockVersion}; fix commit refused`,
+			};
+		}
+		if (exactPin !== null && pkg.version !== exactPin) {
+			return {
+				error: `pinned biome version ${pkg.version} does not match package.json pin ${exactPin}; fix commit refused`,
+			};
+		}
+		if (lockVersion === null && exactPin === null) {
+			return {
+				error:
+					"pinned biome has no lockfile or exact package.json version anchor; fix commit refused",
+			};
 		}
 		// The resolved bin must be the package's declared `bin` entry.
 		const declaredBin =
@@ -488,9 +602,9 @@ function pinnedBiome(
 		if (real !== before.real || hash !== before.hash) {
 			return { error: "pinned biome changed during the fix round; fix commit refused" };
 		}
-		if (biomeTreeHash(dirname(pkgReal)) !== before.treeHash) {
+		if (biomeTreeHash(join(cwd, "node_modules")) !== before.treeHash) {
 			return {
-				error: "pinned biome package tree changed during the fix round; fix commit refused",
+				error: "pinned biome node_modules tree changed during the fix round; fix commit refused",
 			};
 		}
 	} catch (error) {
@@ -696,6 +810,7 @@ export async function fixMuseFindings(input: {
 		const autofix = run([biome, "check", "--write", "--", ...changed], {
 			cwd: input.cwd,
 			timeoutMs,
+			env: BIOME_SAFE_ENV,
 		});
 		// Exit 1 means Biome ran and diagnostics remain (unsafe fixes it cannot
 		// apply) — the verify leg below judges those. Any other non-zero exit
@@ -706,12 +821,21 @@ export async function fixMuseFindings(input: {
 				`biome autofix could not run (exit ${autofix.exitCode}): ${autofix.stdout || autofix.stderr}`,
 			);
 		}
+		// Re-validate between the legs: code the autofix leg executed (or a
+		// tamper racing it) must not swap the binary — or plant a Biome
+		// config — unchecked before the gating verify leg executes it.
+		const pinnedVerify = pinnedBiome(input.cwd, biomeBefore);
+		if ("error" in pinnedVerify) return failed(pinnedVerify.error);
+		if (!sameBiomeConfigSnapshot(biomeConfigBefore, biomeConfigSnapshot(input.cwd))) {
+			return failed("biome configuration changed during the fix round; fix commit refused");
+		}
 		const restage = run(["git", "add", "-A"], { cwd: input.cwd, timeoutMs });
 		if (restage.exitCode !== 0) return failed(`git add after autofix failed: ${restage.stderr}`);
 		// Matches the CI lint gate (`biome check --error-on-warnings`).
-		const verify = run([biome, "check", "--error-on-warnings", "--", ...changed], {
+		const verify = run([pinnedVerify.path, "check", "--error-on-warnings", "--", ...changed], {
 			cwd: input.cwd,
 			timeoutMs,
+			env: BIOME_SAFE_ENV,
 		});
 		if (biomeToolFailed(verify.exitCode)) {
 			return failed(
