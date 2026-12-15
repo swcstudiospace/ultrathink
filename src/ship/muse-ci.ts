@@ -621,7 +621,9 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// F-17: heads come from a PR-comment ledger (attacker-influencable);
 			// only interpolate hex SHAs into the API path, else fail closed.
 			if (!/^[0-9a-f]{40,64}$/i.test(oldHead) || !/^[0-9a-f]{40,64}$/i.test(currentHead)) {
-				console.error(`muse-ci: touched-path compare skipped for non-hex head(s) ${oldHead}...${currentHead}`);
+				console.error(
+					`muse-ci: touched-path compare skipped for non-hex head(s) ${oldHead}...${currentHead}`,
+				);
 				continue;
 			}
 			const compareArgs = [
@@ -809,7 +811,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				return await postCheck({ run, ...postArgs });
 			} catch (error) {
 				const msg = short(error instanceof Error ? error.message : String(error));
-				return { ok: false, error: msg, ...(isCheckAuthFailure(msg) ? { authFailure: true as const } : {}) };
+				return {
+					ok: false,
+					error: msg,
+					...(isCheckAuthFailure(msg) ? { authFailure: true as const } : {}),
+				};
 			}
 		};
 		let posted: MuseCheckResult = await tryPost();

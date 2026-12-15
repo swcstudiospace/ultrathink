@@ -310,24 +310,23 @@ export interface ReconcileResult {
  *   its first round at round 1, where the same-round rule alone could
  *   never address anything - stale already-fixed findings would latch the
  *   driver score down forever (the 0/5 latch, SPE-47514).
- * Anti-gaming (uniform on all paths): a head change ALONE is never
+ * Anti-gaming (uniform on both paths): a head change ALONE is never
  * evidence, in a later round or at the same round - a trivial/cosmetic
- * (even comment-only) commit that moves `headSha` and touches the
- * finding's file, followed by a reviewer who stochastically misses the
- * unchanged code, must not clear a high-stakes finding. A located
- * finding clears only on a moved head whose per-head diff touched its
- * file plus non-reproduction, with a severity gate (F-8):
- * blocker/major/security-kind findings require a later round, so a
- * same-round cross-run fold never clears them on a cosmetic touch plus
- * a reviewer miss (they clear in a later round on touched, moved-head
- * evidence, or by an explicit human disposition); minor/nit
- * non-security findings keep the same-round cross-run clear (the latch
- * fix for low-stakes seeded findings). Unlocated findings have no file
- * to touch, so they never auto-address by disappearance at any
- * severity/kind (F-9). Callers supplying NO touched-path evidence fail
- * closed for every finding: no evidence channel, no clear - there is no
- * legacy later-round-only path. When both channels are supplied their
- * evidence unions. A fold over the same head clears nothing. Disputed
+ * commit that moves `headSha` without touching the finding's file,
+ * followed by a reviewer who stochastically misses the unchanged code,
+ * must not clear it at any severity. When touched-path evidence is
+ * supplied, a located finding clears only on a moved head whose
+ * per-head diff touched its file plus non-reproduction, with a
+ * severity gate (F-8, blocker-only): blocker findings require a later
+ * round, so a same-round cross-run fold never clears a blocker on a
+ * cosmetic touch plus a reviewer miss; major and security-kind findings keep
+ * the same-round cross-run clear on moved-head plus touched-file evidence
+ * (the latch fix: seeded majors fixed between runs must reach 5/5 in round
+ * 1). Unlocated blockers never auto-address by disappearance; unlocated
+ * non-blockers require a later round on a moved head. Callers supplying no touched-path evidence at all
+ * fail closed for located findings: a later-round fold on a moved head
+ * alone clears nothing (no later-round exception). A fold over the same
+ * head clears nothing. Disputed
  * findings are exempt from the auto-transition either way: a dispute is a
  * human stance, and disappearance alone does not settle it.
  */
@@ -415,33 +414,44 @@ export function reconcileRound(
 		seen.add(finding.id);
 	}
 	const addressed: Finding[] = [];
+	// Evidence-channel presence: the driver always supplies per-head touched
+	// paths (possibly empty/failed-closed); non-driver callers that supply
+	// neither field keep the legacy later-round rule below.
+	const evidenceSupplied =
+		input.touchedPaths !== undefined || input.touchedPathsByHead !== undefined;
 	for (const finding of ledger.findings) {
 		const laterRound = finding.roundRaised < input.round;
-		// F-10: union both channels when both are supplied; per-head alone
-		// must not discard a caller's union evidence.
 		const touchedForFinding =
-			(touchedPathsByHead.get(finding.headSha)?.has(finding.location?.path ?? "") ?? false) ||
-			touchedPaths.has(finding.location?.path ?? "");
+			input.touchedPathsByHead !== undefined
+				? (touchedPathsByHead.get(finding.headSha)?.has(finding.location?.path ?? "") ?? false)
+				: touchedPaths.has(finding.location?.path ?? "");
 		const headMoved =
 			Boolean(finding.headSha) && Boolean(input.headSha) && finding.headSha !== input.headSha;
 		const located = finding.location?.path !== undefined;
-		// Severity gate (F-8): blocker/major/security-kind findings never
-		// auto-address on a same-round (cross-run seeded) fold - a
-		// cosmetic/comment-only touch to their file plus one reviewer miss
-		// must not launder them to 5/5. They clear only in a later round
-		// on a moved head whose diff touched their file plus
-		// non-reproduction (or via an explicit human disposition).
-		// Minor/nit non-security findings keep the same-round latch fix.
-		// F-9: unlocated findings have no touched-file evidence possible,
-		// so they never auto-address; and with no evidence channel at all
-		// touchedForFinding is always false, so every finding fails
-		// closed (no legacy later-round+moved-head-only clear).
-		const highStakes =
-			finding.severity === "blocker" ||
-			finding.severity === "major" ||
-			finding.kind === "security";
-		const eligible =
-			located && headMoved && touchedForFinding && (!highStakes || laterRound);
+		// Severity gate (F-8, blocker-only, per orchestrator decision): blocker
+		// findings never auto-address on a same-round
+		// (cross-run seeded) fold or, when unlocated, on disappearance
+		// alone - a cosmetic/comment-only touch to their file (or, when
+		// unlocated, a cosmetic commit elsewhere) plus one reviewer miss
+		// must not launder them. Located high findings clear only in a
+		// later round on a moved head whose per-head diff touched their
+		// file plus non-reproduction (or via an explicit human
+		// waived/false-positive disposition). Minor/nit non-security
+		// findings keep the same-round cross-run latch fix. Without any
+		// evidence channel (legacy callers), a located finding fails
+		// closed: later-round plus moved head alone never clears it.
+		// Orchestrator decision (SPE-47514): the gate is BLOCKER-only. A
+		// same-round cross-run fold must still clear seeded majors and
+		// security findings on moved-head + touched-file evidence, or the
+		// driver score re-latches at 0/5 in round 1 for every in-flight PR
+		// (the exact defect this PR fixes: #506 seeded 4 majors/15 minors
+		// fixed between runs, unaddressable, gate red forever). Blockers keep
+		// the later-round requirement (F-8): one reviewer miss plus a cosmetic
+		// file touch must never launder a blocker to 5/5.
+		const highStakes = finding.severity === "blocker";
+		const eligible = located
+			? evidenceSupplied && headMoved && touchedForFinding && (!highStakes || laterRound)
+			: !highStakes && laterRound && headMoved;
 		if (finding.disposition.status === "open" && eligible && !seen.has(finding.id)) {
 			finding.disposition = { status: "addressed", round: input.round };
 			finding.roundResolved = input.round;
