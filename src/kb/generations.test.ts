@@ -1180,6 +1180,34 @@ PRAGMA user_version = 1;
 		expect(manifest.generation).toBe(0);
 	});
 
+	test("F-16: gitlink rename does not delete a regular file reusing the old path", async () => {
+		const sub = makeRepo({ "src/sub.ts": "export const sub = 1;\n" });
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		git(root, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.root, "vendor/sub");
+		const base = commitAll(root, "add submodule");
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		expect(fileRows(bundlePath(dir), "vendor/sub/src/sub.ts").kbFile).not.toBeNull();
+		git(root, "rm", "-q", "-f", "vendor/sub");
+		rmSync(join(root, "vendor", "sub"), { recursive: true, force: true });
+		git(root, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.root, "vendor/sub2");
+		writeFiles(root, { "vendor/sub/src/sub.ts": "export const reused = 2;\n" });
+		const head = commitAll(root, "move submodule and reuse old path");
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(false);
+		const reused = fileRows(bundlePath(dir), "vendor/sub/src/sub.ts");
+		expect(reused.kbFile).not.toBeNull();
+		expect(reused.chunks.map((c) => c.text).join("\n")).toContain("reused = 2");
+		expect(reused.kbFile?.head_sha).toBe(head);
+		const moved = fileRows(bundlePath(dir), "vendor/sub2/src/sub.ts");
+		expect(moved.kbFile).not.toBeNull();
+		expect(moved.chunks.map((c) => c.text).join("\n")).toContain("sub = 1");
+	});
+
 	test("F-17: tab-containing filename applies through validateChangedSet", async () => {
 		const { root, head: base } = makeRepo({ "src/with\ttab.ts": APP_V1, "src/util.ts": UTIL_V1 });
 		const dir = kbDir();

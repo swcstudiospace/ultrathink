@@ -2129,7 +2129,9 @@ export async function applyGeneration(
 				))
 					addEffective({ path: p, status: "D" });
 				if (entry.status === "R" && entry.oldPath !== undefined)
-					for (const p of indexedPaths.filter((x) => x.startsWith(`${entry.oldPath as string}/`)))
+					for (const p of indexedPaths.filter(
+						(x) => x.startsWith(`${entry.oldPath as string}/`) && !walkedPaths.has(x),
+					))
 						addEffective({ path: p, status: "D" });
 			}
 			// Expand final-component symlinks: walkRepoSource indexes a link
