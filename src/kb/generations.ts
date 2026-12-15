@@ -2830,6 +2830,7 @@ export async function applyGeneration(
 		let storedModel = "";
 		let storedBuilder = "";
 		let legacyEmptyHash = false;
+		let inventoryMismatch = false;
 		try {
 			// openIndexDb migrates; a truncated kb_files on the scratch copy
 			// is backfilled before counts/oversize gate use it.
@@ -2847,6 +2848,21 @@ export async function applyGeneration(
 						.get() != null;
 			} catch {
 				legacyEmptyHash = false;
+			}
+			// F-17: a bundle whose kb_files totals do not reconcile with
+			// chunks (e.g. pinned build with remote-only chunks) would fail
+			// every incremental in-transaction integrity check; escalate to
+			// a full rebuild instead of wedging chaining.
+			try {
+				const kbSum =
+					db
+						.query<{ total: number }, []>(
+							"SELECT COALESCE(SUM(chunk_count), 0) AS total FROM kb_files",
+						)
+						.get()?.total ?? -1;
+				inventoryMismatch = kbSum !== countRows(db, "chunks");
+			} catch {
+				inventoryMismatch = false;
 			}
 			filesBefore = countChunkFiles(db);
 			chunksBefore = countRows(db, "chunks");
@@ -2987,6 +3003,9 @@ export async function applyGeneration(
 				const cfgModel = deps.embed.config?.model?.trim();
 				if (legacyEmptyHash)
 					escalate = "current generation has legacy empty content_hash rows; full rebuild";
+				else if (inventoryMismatch)
+					escalate =
+						"current generation kb_files chunk total does not equal chunks count; full rebuild";
 				else if (storedBuilder !== "" && storedBuilder !== builderVersion)
 					escalate = `builder version changed (${storedBuilder} -> ${builderVersion}); re-embedding all chunks`;
 				else if (cfgModel && storedModel !== "" && cfgModel !== storedModel)

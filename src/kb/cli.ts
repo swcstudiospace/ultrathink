@@ -590,7 +590,10 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			) ||
 			/(?:^|[_-])API[_-]?KEY$/i.test(k) ||
 			k.toUpperCase().endsWith("_KEY") ||
-			k.toUpperCase().endsWith("APIKEY");
+			k.toUpperCase().endsWith("APIKEY") ||
+			// F-19: a bare KEY env var is a credential name too (exact name
+			// only, so MONKEY_*/TURKEY_* stay out via the segment checks).
+			k.toUpperCase() === "KEY";
 		if (INNOCUOUS_VALUES.has(v.trim().toLowerCase())) continue;
 		// F-19: metadata-named vars (TOKEN_COUNT, SECRET_LENGTH, ...) carry
 		// counts/lengths, not the credential itself: never exact-scrub
@@ -674,6 +677,12 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		!AUTH_MODE_VALUES.has(v.trim().toLowerCase()) &&
 		!v.includes("://") &&
 		!/^[0-9a-f]{40}$/i.test(v.trim());
+	// F-20: harvested (non-env) values get the same numeric guard as env
+	// secrets: a purely numeric value goes to the boundary-only list, never
+	// exact split/join, so its digits inside SHAs/counts survive.
+	const pushHarvested = (v: string): void => {
+		(v.length >= 4 && !/^-?\d+$/.test(v.trim()) ? secretValues : shortSecretValues).push(v);
+	};
 	// F-18/F-17: recurse propagating credential context. Descriptor data
 	// values only: never invoke getters on the injected client / loaded
 	// config objects - error formatting must not execute arbitrary
@@ -709,7 +718,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 					/token|secret|pass|credential|api[_-]?key|_key$/i.test(k) ||
 					(/auth/i.test(k) && !hasAuthorPart);
 				if (typeof v === "string") {
-					if (isCred && harvestable(v)) (v.length >= 4 ? secretValues : shortSecretValues).push(v);
+					if (isCred && harvestable(v)) pushHarvested(v);
 				} else if (typeof v === "object" && v !== null) walk(v, depth + 1, isCred);
 			}
 		};
@@ -760,7 +769,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 					const v = buf.subarray(0, total).toString("utf8").split(/\r?\n/)[0]?.trim();
 					// F-18: only harvest secret-shaped values: a common-word
 					// first line (hostname etc.) must not enter the scrub list.
-					if (v && harvestable(v)) (v.length >= 4 ? secretValues : shortSecretValues).push(v);
+					if (v && harvestable(v)) pushHarvested(v);
 				}
 			} finally {
 				if (fd !== undefined) {

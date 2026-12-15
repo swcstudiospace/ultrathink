@@ -499,16 +499,25 @@ export function repoRealpathSync(path: string): string {
 }
 
 function containedRepoPathFromReal(rootReal: string, relPath: string): string | null {
-	// Lexical escape check first: a `..` segment that climbs above the root
-	// is rejected even when the root is `/` (where POSIX join would clamp
-	// `../etc/hosts` back inside the root and containment would pass).
-	let depth = 0;
+	// F-16: judge each `..` against the PHYSICAL prefix, not the lexical
+	// depth: an in-tree symlink to a deep directory makes
+	// `aliasdir/../../file` stay inside the root even though the lexical
+	// depth underflows, and repoRealpathSync applies `..` to the physical
+	// prefix. A `..` whose physical prefix is the root itself escapes
+	// (or, at root `/`, would clamp back inside), so reject exactly then.
+	const prefixSegs: string[] = [];
 	for (const seg of repoRelSegs(relPath)) {
 		if (seg === "" || seg === ".") continue;
 		if (seg === "..") {
-			depth -= 1;
-			if (depth < 0) return null;
-		} else depth += 1;
+			let prefixReal: string;
+			try {
+				prefixReal = repoRealpathSync(rawRepoJoin(rootReal, prefixSegs));
+			} catch {
+				return null;
+			}
+			if (prefixReal === rootReal || !isContainedPath(rootReal, prefixReal)) return null;
+		}
+		prefixSegs.push(seg);
 	}
 	try {
 		const target = repoRealpathSync(rawRepoJoin(rootReal, repoRelSegs(relPath)));
@@ -1105,7 +1114,7 @@ function backfillKbFiles(db: Database): void {
 	if (chunksExisted === 0) return;
 	const insert = db.query(
 		`INSERT INTO kb_files (path, content_hash, chunk_count, head_sha) VALUES (?, ?, ?, ?)
-		 ON CONFLICT(path) DO NOTHING`,
+		 ON CONFLICT(path) DO UPDATE SET chunk_count = excluded.chunk_count`,
 	);
 	for (const chunkRow of db
 		.query<{ path: string; n: number }, []>("SELECT path, COUNT(*) AS n FROM chunks GROUP BY path")
@@ -1197,18 +1206,32 @@ export function migrateIndexDb(db: Database): void {
 			if (kbFilesEmpty)
 				needsBackfill =
 					db.query<Record<string, never>, []>("SELECT 1 FROM chunks LIMIT 1").get() != null;
-			// F-20: a partially truncated kb_files (non-empty but missing
-			// paths) is repaired on every open: daemon/local opens via
-			// openIndexDb must not run against a permanently truncated
-			// inventory. The probe is LIMIT 1 (short-circuits on the first
-			// missing path).
-			else
-				needsBackfill =
+			// F-20/F-18: a partially truncated kb_files (non-empty but missing
+			// paths) is repaired on every open, but the healthy case must not
+			// scan chunks: compare SUM(kb_files.chunk_count) (one row per
+			// file) against the builder-stamped meta chunkCount, falling
+			// back to COUNT(chunks) only when no stamp exists.
+			else {
+				const kbSum =
 					db
-						.query<Record<string, never>, []>(
-							"SELECT 1 FROM chunks WHERE NOT EXISTS (SELECT 1 FROM kb_files WHERE kb_files.path = chunks.path) LIMIT 1",
+						.query<{ total: number }, []>(
+							"SELECT COALESCE(SUM(chunk_count), 0) AS total FROM kb_files",
 						)
-						.get() != null;
+						.get()?.total ?? 0;
+				let expectedChunks: number | null = null;
+				try {
+					const stamp = db
+						.query<{ value: string }, []>("SELECT value FROM meta WHERE key = 'chunkCount'")
+						.get()?.value;
+					const parsed = stamp !== undefined ? Number(stamp) : Number.NaN;
+					if (Number.isSafeInteger(parsed) && parsed >= 0) expectedChunks = parsed;
+				} catch {
+					expectedChunks = null;
+				}
+				expectedChunks ??=
+					db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM chunks").get()?.n ?? 0;
+				needsBackfill = kbSum !== expectedChunks;
+			}
 		}
 		if (needsBackfill)
 			db.transaction(() => {
@@ -2083,9 +2106,7 @@ export async function buildUnifiedIndex(
 					// paths only, with no inventory rows implied.
 					docCount:
 						deps.pinnedHeadText !== undefined
-							? [...fileHashByPath.keys()].filter(
-									(p) => !remoteByPath.has(p) || deps.pinnedHeadPaths?.has(p),
-								).length
+							? fileHashByPath.size
 							: perFileChunks.size,
 					source: repoRoot,
 					reusedChunks,
@@ -2132,10 +2153,11 @@ export async function buildUnifiedIndex(
 				// non-40-hex buildSha above.
 				if (deps.pinnedHeadText !== undefined && deps.pinnedHeadPaths !== undefined) {
 					for (const [path, hashes] of fileHashByPath) {
-						// Remote-only paths have no HEAD blob: their chunks are
-						// indexed, but never stamped in the generation-0
-						// kb_files inventory under buildSha as if HEAD-verified.
-						if (remoteByPath.has(path) && !deps.pinnedHeadPaths.has(path)) continue;
+						// F-17: remote-only paths are stamped too (hash of the
+						// indexed remote text): excluding them while indexing
+						// their chunks wedges SUM(chunk_count) != COUNT(chunks)
+						// and every later incremental apply. Colliding remote
+						// paths were already HEAD-verified above.
 						upsertKbFile(db, {
 							path,
 							contentHash: hashes.contentHash,
