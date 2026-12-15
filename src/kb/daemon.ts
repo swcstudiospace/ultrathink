@@ -797,7 +797,7 @@ export class Daemon {
 				}
 			}
 			// Phase 191 (KB-42-02): drain `.kb-pings` through this single-flight
-			// funnel. The consumer is unwired-safe (no generations.ts before #508 —
+			// funnel. The consumer is unwired-safe (no generations.ts before #508 -
 			// it leaves the queue untouched) and never throws, so ping handling can
 			// never take the build loop down; a failed apply keeps the last-known
 			// generation serving.
