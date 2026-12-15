@@ -16,6 +16,8 @@ import {
 import { dependencyLevels, sanitizeInstalledText } from "../think/graph.ts";
 import { selectorCandidateText } from "../think/pipeline.ts";
 import { promptAccounting } from "../think/double-uplift.ts";
+import { allocateBranches } from "../think/shape.ts";
+import type { ThoughtNode } from "../think/types.ts";
 import { nodeStepTitles } from "../track/plan.ts";
 import type { ModelResolution } from "./engine.ts";
 import { isRecord } from "../shared.ts";
@@ -372,8 +374,13 @@ function recordedBranchSpendExceeded(record: SessionRecord): boolean {
 		claimed += candidates.length > 0 ? Math.max(...candidates) : 0;
 	}
 	// F-27: low forged stamps must not suppress the flag -- the derived
-	// floor from unstamped nodes independently governs.
-	const derived = ACCOUNTING_RE.exec(promptAccounting(unstampedNodes(record)));
+	// floor from unstamped nodes independently governs. F-27 (round 4): the
+	// floor must be trim-aware: allocateBranches on the unstamped copies
+	// stamps the kind defaults and trims them to the 48 ceiling, so a
+	// compliant 8-node graph (untrimmed defaults 53-56) is not falsely flagged.
+	const floorNodes = unstampedNodes(record) as unknown as ThoughtNode[];
+	allocateBranches(floorNodes);
+	const derived = ACCOUNTING_RE.exec(promptAccounting(floorNodes));
 	if (derived && Number(derived[2]) > 48) return true;
 	return claimed > 48;
 }

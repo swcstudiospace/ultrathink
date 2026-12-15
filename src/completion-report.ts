@@ -79,6 +79,11 @@ export function reportedAttemptsOf(promise: unknown): number | undefined {
 export function reportedSuccessAttempts(): number | undefined {
 	return successAttemptsStore.getStore()?.attempts;
 }
+/** F-28: report billed attempted calls for a success-path completer that retried internally; inside `runWithAttemptReporting` this is what the settlement snapshot (`reportedAttemptsOf`) and the rejection-handler attach copy. Outside that ALS context (or for a non-positive/non-integer count) it is a no-op. */
+export function reportSuccessAttempts(attempts: number): void {
+	const store = successAttemptsStore.getStore();
+	if (store !== undefined && Number.isInteger(attempts) && attempts >= 1) store.attempts = attempts;
+}
 
 /**
  * Attaches a completion report to the error a completer throws, so the stage that catches it can say why the call failed.

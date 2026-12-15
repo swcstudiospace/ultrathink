@@ -22,6 +22,7 @@ import {
 } from "../../../src/think/types.ts";
 import { splitRationaleSteps } from "../../../src/track/plan.ts";
 import { promptAccounting } from "../../../src/think/double-uplift.ts";
+import { allocateBranches } from "../../../src/think/shape.ts";
 
 export interface GraphViewNode {
 	/** Model-supplied id, one line, at most 40 chars. */
@@ -347,9 +348,25 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	// must not be presented as measured spend. Never honour the recorded
 	// line verbatim and never label it "(measured)": stamp-derived spend
 	// from a persisted record is labelled (derived), matching host/view.ts.
-	// F-27: never present persisted stamp sums as accounting; derive from
-	// unstamped nodes only (stamps/allocation/branches/evidence stripped).
-	void hasStamp;
+	// F-26 (round 4): a fully stamped record displays its stamp sums, exactly
+	// as src/host/view.ts measuredPromptAccounting does for the same record
+	// (labelled (derived): stamps+line from one persisted record are not
+	// authentication). Partial/invalid stamps fall back to the unstamped
+	// derivation below, so the two views never disagree on a stamped record.
+	const stampedLine = ((): string | undefined => {
+		let branches = 0;
+		let selections = 0;
+		for (const item of read) {
+			if (!isNodeKind(item.kind)) return undefined;
+			if (!Number.isInteger(item.branchAttempts) || (item.branchAttempts ?? -1) < 0)
+				return undefined;
+			if (!Number.isInteger(item.selectionAttempts) || (item.selectionAttempts ?? -1) < 0)
+				return undefined;
+			branches += item.branchAttempts!;
+			selections += item.selectionAttempts!;
+		}
+		return `1 graph + ${read.length} node trees (${branches} branches + ${selections} selections) + 2 uplifts = ${branches + selections + 3}`;
+	})();
 	const unstamped = read.map((item) => {
 		const copy = { ...(item as unknown as Record<string, unknown>) };
 		delete copy.branchAttempts;
@@ -372,9 +389,15 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	// own contract); absent stamps derive nothing here rather than displaying
 	// the nominal allocation as spend. Parse the derived line once (no regex
 	// re-parse for the >48 flag).
-	const derivedMatch = /^\d+ graph \+ \d+ node trees \((\d+) branches/.exec(derivedLine);
+	// F-27 (round 4): trim-aware floor for the flag (allocateBranches stamps
+	// the unstamped copies with kind defaults trimmed to the 48 ceiling), so a
+	// compliant 8-node graph is not falsely flagged. Computed after derivedLine.
+	allocateBranches(unstamped);
+	const floorLine = promptAccounting(unstamped);
+	const derivedMatch = /^\d+ graph \+ \d+ node trees \((\d+) branches/.exec(floorLine);
 	if (derivedMatch && Number(derivedMatch[1]) > 48) view.branchBudgetExceeded = true;
-	if (hasStamp) view.promptAccounting = `${derivedLine} (derived)`;
+	if (stampedLine !== undefined) view.promptAccounting = `${stampedLine} (derived)`;
+	else if (hasStamp) view.promptAccounting = `${derivedLine} (derived)`;
 	return view;
 }
 
