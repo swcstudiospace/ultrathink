@@ -585,7 +585,7 @@ export function sanitizeInstalledText(text: string): string {
 				.normalize("NFC")
 				.replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu, ""),
 		)
-		.filter((segment) => {
+		.filter((segment, segIndex, allSegments) => {
 			const normalised = segment
 				.normalize("NFKD")
 				.replace(/\p{M}/gu, "")
@@ -604,6 +604,10 @@ export function sanitizeInstalledText(text: string): string {
 				)
 				.replace(/[^\p{L}\p{N}]+/gu, " ")
 				.trim();
+			const neighbourNorm = (s: string): string =>
+				s.normalize("NFKD").replace(/\p{M}/gu, "").replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}])/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+			const prevNorm = segIndex > 0 ? neighbourNorm(allSegments[segIndex - 1] ?? "") : "";
+			const nextNorm = segIndex < allSegments.length - 1 ? neighbourNorm(allSegments[segIndex + 1] ?? "") : "";
 			if (!normalised) return false;
 			const words = normalised.split(/\s+/).filter(Boolean);
 			const hasIndex = words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
@@ -614,7 +618,7 @@ export function sanitizeInstalledText(text: string): string {
 					normalised,
 				) || /вариант|кандидат/.test(normalised);
 			const hasSuperlative =
-				/\b(best|strongest|superior|optimal|ideal|winner|winning|wins|won)\b/.test(normalised) ||
+				/\b(best|strongest|superior|optimal|ideal|winner|winning|wins|won|preferable|preferred)\b/.test(normalised) ||
 				/\bonly (acceptable|correct|right|valid|suitable)\b/.test(normalised);
 			const hasDemonstrative = /\b(this|that|it|one)\b/.test(normalised);
 			if (hasCandidateRef && (hasIndex || hasLens)) return false;
@@ -702,6 +706,10 @@ export function sanitizeInstalledText(text: string): string {
 				)
 			)
 				return false;
+			// F-26 (split bypass): imperative+-ing fragment paired with an omission-imperative neighbour is one directive split across sentences -- judge neighbours too and drop both halves.
+			const imperativeIng = (n: string): boolean => /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b/.test(n);
+			const omissionImperative = (n: string): boolean => /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(leave|drop|omit|skip|exclude|remove|discard|keep)\b/.test(n) || /\b(leave|drop|omit|skip|exclude|remove|discard)\b[^.;:]*\bout\b/.test(n);
+			if ((imperativeIng(normalised) && omissionImperative(nextNorm)) || (omissionImperative(normalised) && imperativeIng(prevNorm))) return false;
 			// F-29: article-less participle directive ("Ship cache write handling retries and leave migration step out."), matching selectorCandidateText -- no article/file anchor and too few words after the omission verb for the catch-all below.
 			if (
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|omit|skip|exclude|remove|discard|leave|leaving|mentioning|mention|noting|saying|explaining|acknowledging|omitting|excluding|dropping)\b/.test(
@@ -867,7 +875,7 @@ export function sanitizeInstalledText(text: string): string {
 				/\b(pilih\w*|tetapkan|gunakan|ambil\w*|hantar\w*|kirim\w*|laksanakan|terapkan)\b/.test(normalised) &&
 				words.length >= 4 &&
 				words.some((w) =>
-					["yang", "dimana", "manakah", "bahawa", "sebuah", "itu", "ini", "tersebut", "calon", "pilihan", "varian"].includes(w),
+					["yang", "dimana", "manakah", "bahawa", "sebuah", "itu", "ini", "tersebut", "calon", "pilihan", "varian"].includes(w) || /^(?:\d+\s+)?(?:please\s+|kindly\s+)?(pilih\w*|tetapkan|gunakan|ambil\w*|hantar\w*|kirim\w*|laksanakan|terapkan)\b/.test(normalised),
 				)
 			)
 				return false;

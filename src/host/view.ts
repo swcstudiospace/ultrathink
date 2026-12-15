@@ -296,7 +296,7 @@ const ACCOUNTING_RE =
 
 /** Node copies with every spend-bearing field removed: a persisted record is unauthenticated, so derivations from it never sum its stamps, allocations, branches, evidence, kind or degraded flag -- only the node count survives. */
 function unstampedNodes(record: SessionRecord): never[] {
-	const rawNodes = record.graph?.nodes ?? [];
+	const rawNodes = Array.isArray(record.graph?.nodes) ? record.graph.nodes : [];
 	return rawNodes.map((n) => {
 		// F-26: never preserve a null/non-object entry verbatim -- recordedBranchSpendExceeded feeds these copies to allocateBranches, which would dereference null. A critique placeholder fails closed at the maximum kind default.
 		if (typeof n !== "object" || n === null || Array.isArray(n))
@@ -456,8 +456,8 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	});
 	const nodes: PlanView["nodes"] = graphNodes.map((node) => {
 		const issue = tracking?.linear?.nodes?.[node.id];
-		const planSteps = (plan?.subIssues ?? [])
-			.filter((row) => row.nodeId === node.id)
+		const planSteps = (Array.isArray(plan?.subIssues) ? plan.subIssues : [])
+			.filter((row) => typeof row === "object" && row !== null && row.nodeId === node.id)
 			.map((row) => {
 				const ref = tracking?.linear?.steps?.[`${node.id}.${row.step}`];
 				return {
@@ -551,7 +551,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		// PlanViews, instead of returning no rows until an artificial landed
 		// view is constructed in tests.
 		...(typeof record.result?.xml === "string" && record.result.xml !== ""
-			? { fullPromptXml: record.result.xml }
+			? { fullPromptXml: sanitizeInstalledText(selectorCandidateText(record.result.xml)) }
 			: {}),
 		elapsedMs,
 		...(recordedBranchSpendExceeded(record) ? { branchBudgetExceeded: true } : {}),
