@@ -623,24 +623,24 @@ export async function checkGenerationDrift(
 						"bundle changed during drift check (accounting snapshot sha256 mismatch)",
 					);
 				const accounting = inspectAccounting(accountingSnap, true);
-			if (!accounting.ok)
-				signals.push({
-					kind: "counts-mismatch",
-					generation,
-					detail: `bundle accounting incoherent: ${accounting.problems.join("; ")}`,
-				});
-			if (
-				manifest !== null &&
-				(accounting.files !== manifest.counts.filesAfter ||
-					accounting.chunks !== manifest.counts.chunksAfter)
-			)
-				signals.push({
-					kind: "counts-mismatch",
-					generation,
-					detail:
-						`manifest counts ${manifest.counts.filesAfter} files / ${manifest.counts.chunksAfter} chunks ` +
-						`!= bundle accounting ${accounting.files} files / ${accounting.chunks} chunks`,
-				});
+				if (!accounting.ok)
+					signals.push({
+						kind: "counts-mismatch",
+						generation,
+						detail: `bundle accounting incoherent: ${accounting.problems.join("; ")}`,
+					});
+				if (
+					manifest !== null &&
+					(accounting.files !== manifest.counts.filesAfter ||
+						accounting.chunks !== manifest.counts.chunksAfter)
+				)
+					signals.push({
+						kind: "counts-mismatch",
+						generation,
+						detail:
+							`manifest counts ${manifest.counts.filesAfter} files / ${manifest.counts.chunksAfter} chunks ` +
+							`!= bundle accounting ${accounting.files} files / ${accounting.chunks} chunks`,
+					});
 			} finally {
 				removeSafeSnapshot(accountingSnap);
 			}

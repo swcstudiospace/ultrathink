@@ -449,7 +449,6 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 				// instead of advancing blindly: wait (bounded) for lastBeat to
 				// change after each advance so a lagging real timer on a loaded
 				// runner cannot make fake time race ahead of the beat.
-				const beatBefore = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat;
 				now += 100;
 				await sleep(100);
 				// F-128: drive deterministically - wait until a heartbeat has
