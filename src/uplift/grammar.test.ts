@@ -1479,7 +1479,8 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 		expect(validateSpecGrammar(xml).failures.map((f) => f.code)).toContain(
 			"fsm_dangling_transition",
 		);
-		for (const bad of ["CON.foo", "con.txt", "COM1.txt"]) expect(() => canonicalSpecPath(bad), bad).toThrow();
+		for (const bad of ["CON.foo", "con.txt", "COM1.txt"])
+			expect(() => canonicalSpecPath(bad), bad).toThrow();
 		expect(canonicalSpecPath("COM1x")).toBe("state/COM1x.spec.xml");
 	});
 	test("F-5: foreign-namespace FSM leaf under same-local parent is not depth-exempt", () => {
