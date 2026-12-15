@@ -471,7 +471,7 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 		// F-6: same for a lone root CONSTRAINT with no CONSTRAINTS sibling.
 		const loneConstraint = canonical(
 			"BUILD_PROMPT",
-			CORE.replace("<CONSTRAINTS>k</CONSTRAINTS>", "") + "<CONSTRAINT>onlyc</CONSTRAINT>",
+			`${CORE.replace("<CONSTRAINTS>k</CONSTRAINTS>", "")}<CONSTRAINT>onlyc</CONSTRAINT>`,
 		);
 		const lcRepair = repairSpecOnce(loneConstraint);
 		expect(lcRepair.xml).toContain("<CONSTRAINT>onlyc</CONSTRAINT>");
@@ -766,7 +766,7 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		expect(v.ok).toBe(false);
 		expect(v.failures.map((f) => f.code)).toContain("depth_exceeded");
 		// F-4: parser depth cap is small (32) and failure paths stay bounded.
-		const bounded = parseSpec("<BUILD_PROMPT>" + "<A>".repeat(500) + "x");
+		const bounded = parseSpec(`<BUILD_PROMPT>${"<A>".repeat(500)}x`);
 		expect(bounded.failures.map((f) => f.code)).toContain("depth_exceeded");
 		for (const f of bounded.failures) expect(f.path.length).toBeLessThan(200);
 	});
