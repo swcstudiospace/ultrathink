@@ -325,11 +325,25 @@ function sessionOriginRepos(record: ShipRecord | undefined): string[] {
 	return repos;
 }
 
-/** True when `repo` is not a session-proven origin (case-insensitive); fails closed when the session proves none. */
+/**
+ * True when `repo` is proven not a session origin (case-insensitive). A session that proves no
+ * origins (no `workRepos`, no labelled plan repo — e.g. recorded before `workRepos` existed) is
+ * unproven, not mismatched: GitHub verification (URL repo, fork, author, head) still gates
+ * bind/mark-merged, so such sessions are not permanently unbindable.
+ */
 function originMismatch(record: ShipRecord | undefined, repo: string | undefined): boolean {
 	if (!repo) return false;
 	const origins = sessionOriginRepos(record);
-	return origins.length === 0 || !origins.some((o) => o.toLowerCase() === repo.toLowerCase());
+	return origins.length > 0 && !origins.some((o) => o.toLowerCase() === repo.toLowerCase());
+}
+
+/** Login of the authenticated `gh` user, or undefined on any doubt. */
+function authenticatedGhUser(github: Github): string | undefined {
+	return (
+		github.authenticatedUser?.() ??
+		github.currentUser?.() ??
+		(github as { viewerLogin?: () => string | undefined }).viewerLogin?.()
+	);
 }
 
 /** owner/repo parsed from a GitHub PR status url, when it carries one. */
@@ -2091,10 +2105,7 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	// --cwd must work outside that repo's checkout. When the session record proves the repos it
 	// worked in, the named repo must be one of them.
 	const github = ctx.deps.github(ctx.cwd);
-	const authUser =
-		github.authenticatedUser?.() ??
-		github.currentUser?.() ??
-		(github as { viewerLogin?: () => string | undefined }).viewerLogin?.();
+	const authUser = authenticatedGhUser(github);
 	const status = github.prStatus(pr.number, pr.repo);
 	const urlRepo = statusUrlRepo(status?.url);
 	if (
@@ -2314,17 +2325,25 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 		// (full SHA or an explicit sha-like prefix of it). A session-proven origin repo must also
 		// name the bound repo.
 		const github = ctx.deps.github(ctx.cwd);
+		const authUser = authenticatedGhUser(github);
 		const boundRepo = prRepo(pr);
 		const status = github.prStatus(pr.number, boundRepo);
 		const headMatches = headVerified(status, pr.head);
 		const urlRepo = statusUrlRepo(status?.url);
+		// Authorship continuity, as at bind: the status author must be the authenticated user and,
+		// when recorded, the author bound. A legacy author-less bound PR therefore still requires
+		// status author == authenticated user (never any author), so a (possibly short-prefix)
+		// head match alone cannot stamp a third party's merged PR.
 		if (
 			!status ||
 			status.state !== "MERGED" ||
 			boundRepo === undefined ||
 			originMismatch(readRecord(ctx.statePath), boundRepo) ||
 			forkUnproven(status, boundRepo) ||
-			(pr.author !== undefined && status.author?.toLowerCase() !== pr.author.toLowerCase()) ||
+			!status.author ||
+			!authUser ||
+			status.author.toLowerCase() !== authUser.toLowerCase() ||
+			(pr.author !== undefined && status.author.toLowerCase() !== pr.author.toLowerCase()) ||
 			urlRepo === undefined ||
 			urlRepo.toLowerCase() !== boundRepo.toLowerCase() ||
 			!headMatches

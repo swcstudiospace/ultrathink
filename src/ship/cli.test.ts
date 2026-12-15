@@ -3646,6 +3646,59 @@ describe("session↔PR binding commands", () => {
 		expect(ok.output).toMatchObject({ ok: true, done: true });
 	});
 
+	test("F-1/F-2: mark-merged requires the status author to be the authenticated user, recorded or legacy", async () => {
+		seedSession();
+		await runShip(bindArgv(), deps());
+		const otherSession = await runShip(
+			["mark-merged", "--state", bindPath()],
+			deps({ status: { state: "MERGED", headSha: "abc1234" }, authUser: "mallory" }),
+		);
+		expect(otherSession.output).toMatchObject({ ok: false, reason: "PR merge not verified on GitHub" });
+		const transferred = await runShip(
+			["mark-merged", "--state", bindPath()],
+			deps({ status: { state: "MERGED", headSha: "abc1234", author: "mallory" }, authUser: "mallory" }),
+		);
+		expect(transferred.output).toMatchObject({ ok: false });
+		const noAuth = await runShip(
+			["mark-merged", "--state", bindPath()],
+			deps({ status: { state: "MERGED", headSha: "abc1234" }, authUser: null }),
+		);
+		expect(noAuth.output).toMatchObject({ ok: false });
+		expect(readShip(bindPath())?.phase).not.toBe("merged");
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc1234", base: "main", repo: "o/r" },
+			updatedAt: 1,
+		});
+		const legacyOther = await runShip(
+			["mark-merged", "--state", bindPath()],
+			deps({ status: { state: "MERGED", headSha: "abc1234" + "0".repeat(33), author: "mallory" } }),
+		);
+		expect(legacyOther.output).toMatchObject({ ok: false });
+		const legacyOk = await runShip(
+			["mark-merged", "--state", bindPath()],
+			deps({ status: { state: "MERGED", headSha: "abc1234" } }),
+		);
+		expect(legacyOk.output).toMatchObject({ ok: true, done: true });
+	});
+
+	test("F-3: bind and mark-merged allow a session with no proven origin repos when GitHub verifies", async () => {
+		rmSync(sessionsDir(), { recursive: true, force: true });
+		mkdirSync(sessionsDir(), { recursive: true });
+		writeFileSync(
+			bindPath(),
+			JSON.stringify({ sessionId: "s", at: 1, result: { original: "ship it" } }),
+		);
+		const bind = await runShip(bindArgv(), deps());
+		expect(bind.output).toMatchObject({ ok: true, done: true, pr: { number: 7, repo: "o/r" } });
+		const merged = await runShip(
+			["mark-merged", "--state", bindPath()],
+			deps({ status: { state: "MERGED", headSha: "abc1234" } }),
+		);
+		expect(merged.output).toMatchObject({ ok: true, done: true });
+	});
+
 	test("bind/find reject malformed --repo, mark-merged rejects non-decimal --merged-at, find recovers legacy repo from url", async () => {
 		seedSession();
 		for (const badRepo of ["noslash", "a/b/c", "o/r/../../x/y"]) {
