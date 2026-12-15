@@ -348,6 +348,12 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 		return copy;
 	}) as unknown as ThoughtNode[];
 	view.promptAccounting = `${promptAccounting(unstamped)} (derived)`;
+	// F-25/F-28: bogus kinds derive at critique (max) above, so flag derived
+	// spend over the ceiling too, matching host/view.ts (7 bogus = 56 flagged).
+	if (/^\d+ graph \+ \d+ node trees \((\d+) branches/.exec(view.promptAccounting)?.[1]) {
+		const derivedBranches = Number(/^\d+ graph \+ \d+ node trees \((\d+) branches/.exec(view.promptAccounting)![1]);
+		if (derivedBranches > 48) view.branchBudgetExceeded = true;
+	}
 	return view;
 }
 

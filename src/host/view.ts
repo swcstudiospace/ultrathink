@@ -288,8 +288,9 @@ export function projectResolution(value: unknown): ModelResolution | undefined {
 const ACCOUNTING_RE =
 	/^1 graph \+ (\d+) node trees \((\d+) branches \+ (\d+) selections\) \+ 2 uplifts = (\d+)$/;
 
-// F-27: a persisted promptAccounting line is unauthenticated session data;
-// it is never honoured verbatim. buildPlanView always renders the derived line.
+// F-23/F-27: a lone persisted promptAccounting line is never honoured
+// verbatim; measuredPromptAccounting below honours it only when every
+// node's valid-kind integer stamps sum exactly to it, else derived.
 
 /** Node copies with every spend-bearing field removed: a persisted record is unauthenticated, so derivations from it never sum its stamps, allocations, branches, evidence, kind or degraded flag -- only the node count survives. */
 function unstampedNodes(record: SessionRecord): never[] {
@@ -306,7 +307,7 @@ function unstampedNodes(record: SessionRecord): never[] {
 		// degraded node (zero-spend graph-failure record) as zero, while a
 		// forged degraded stamp on a filled node still counts its kind default
 		// (branches/evidence are stripped above), so deleting it invented spend.
-		// F-23: only a valid kind survives unstamping (its §4 default derives branches); a bogus/missing kind floors to MIN_BRANCHES in promptAccounting instead of trusting forged data.
+		// F-23: only a valid kind survives unstamping (its §4 default derives branches); a bogus/missing kind is floored to critique below.
 		if (
 			typeof copy.kind !== "string" ||
 			!(
@@ -486,10 +487,14 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		};
 	});
 	const clarifications = (record.clarifications ?? []).map((c) => {
-		const recommended = c.options.find((o) => o.label === c.default)?.label ?? c.default;
+		const options = Array.isArray(c.options) ? c.options : [];
+		const recommended = options.find((o) => o?.label === c.default)?.label ?? c.default;
 		return {
 			id: c.id,
-			question: sanitizeInstalledText(selectorCandidateText(c.question)),
+			// F-26: forged non-string question must fail closed like title/thinking/conclusion, never reach text.split.
+			question: sanitizeInstalledText(
+				selectorCandidateText(typeof c.question === "string" ? c.question : ""),
+			),
 			blocking: c.blocking,
 			...(c.answer ? { answer: c.answer } : {}),
 			...(recommended ? { recommended } : {}),

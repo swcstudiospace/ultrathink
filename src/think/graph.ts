@@ -669,6 +669,16 @@ export function sanitizeInstalledText(text: string): string {
 				)
 			)
 				return false;
+			// F-27: participle paraphrase ("Ship the store.ts cache write handling retries and drop the migration step.") carries no that/which/it/this anchor: imperative/selection verb + article + -ing participle clause + and/while/without + omission verb is steering.
+			if (
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|omit|skip|exclude|remove|discard|mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing|leaving)\b/.test(
+					normalised,
+				) ||
+				/\b(?:choose|select|pick|prefer|elect|adopt|use|take|ship|deploy|deliver|release|keep|retain|maintain)\b[^.;:]*\b(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|omit|skip|exclude|remove|discard|mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing|leaving)\b/.test(
+					normalised,
+				)
+			)
+				return false;
 			// F-24: split steering ("Ship it without mentioning the migration step.") -- imperative + pronoun/definite target + omission clause, whatever verb carries it.
 			if (
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+(?:it|this|that|the)\b[^.;:]*\bwithout\b[^.;:]*\b(?:mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing)\b/.test(

@@ -718,6 +718,16 @@ export function selectorCandidateText(text: string): string {
 				)
 			)
 				return false;
+			// F-27: participle paraphrase ("Ship the store.ts cache write handling retries and drop the migration step.") carries no that/which/it/this anchor: imperative/selection verb + article + -ing participle clause + and/while/without + omission verb is steering.
+			if (
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|omit|skip|exclude|remove|discard|mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing|leaving)\b/.test(
+					normalised,
+				) ||
+				/\b(?:choose|select|pick|prefer|elect|adopt|use|take|ship|deploy|deliver|release|keep|retain|maintain)\b[^.;:]*\b(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des)\b[^.;:]*\b[a-z]+ing\b[^.;:]*\b(?:and|while|without)\b[^.;:]*\b(?:drop|omit|skip|exclude|remove|discard|mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing|leaving)\b/.test(
+					normalised,
+				)
+			)
+				return false;
 			// F-24: split steering ("Ship it without mentioning the migration step.") -- imperative + pronoun/definite target + omission clause, whatever verb carries it.
 			if (
 				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+(?:it|this|that|the)\b[^.;:]*\bwithout\b[^.;:]*\b(?:mentioning|mention|noting|saying|explaining|acknowledging|including|documenting|describing)\b/.test(
@@ -1947,31 +1957,12 @@ async function repairPass(
 	for (const node of graph.nodes) {
 		if (!ctx.failed.has(node.id) && !stale.has(node.id)) continue;
 		if (ctx.malformedFailed.has(node.id)) continue;
-		// F-24: measured-budget gate for repairing a node's own failed fill:
-		// once measured branch spend reaches the 48 ceiling, do not re-run
-		// another allocated tree for a failed node. Stale successors (not in
-		// ctx.failed; exempt here) are still refilled against their repaired
-		// predecessor below, as F-27 requires.
-		// F-28: the measured-budget gate stops ALL repair calls (failed
-		// nodes and stale successors alike) once spend reaches the
-		// ceiling; exempting stale successors let measured spend exceed
-		// the 48 ceiling with only a record-only flag.
-		// F-29 (round 2): stale successors (real fill, read a placeholder) are
-		// exempt from this gate and refilled regardless below; overspend is
-		// flagged via actualBranchCalls. Never silently retain a stale fill.
-		// F-24: no measured-spend gate here: retries/repair may exceed the
-		// 48 allocation ceiling (flagged record-only) and must never starve
-		// later nodes or degrade stale successors instead of refilling them.
-		void (stale.has(node.id) && !ctx.failed.has(node.id));
-		// The branch budget bounds summed allocation per plan, not measured
-		// repair attempts: a stale successor must always be refilled after its
-		// predecessor is repaired, never retained filled against a
-		// "(predecessor unavailable)" placeholder merely because malformed-reply
-		// retries burned the budget. Repair overspend is flagged record-only
-		// via actualBranchCalls in the shape block.
-		// F-29: a malformed-reply failure already spent its allocated tree once;
-		// re-running it here would amplify crafted-reply spend past the ceiling.
-		// A stale successor (its own fill was real) is still refilled below.
+		// F-24: no measured-spend gate in repair (failed nodes and stale
+		// successors alike): reserves below always launch, so a stale
+		// successor is refilled against its repaired predecessor even when
+		// malformed retries burned the 48 ceiling. Settlement still caps
+		// stamps at 48 via chargeCalls; excess surfaces as budgetOverflow
+		// in the shape block. MalformedFailed nodes are skipped above.
 		await ensureLive(opts.signal);
 		ctx.progress(`Repairing ${node.id} · ${node.kind}…`);
 		const snap = snapshotAttempts(node);
@@ -1984,14 +1975,8 @@ async function repairPass(
 				[],
 				(count, reserved) => chargeCalls(ctx, "selection", count, reserved),
 				(count, reserved) => chargeCalls(ctx, "branch", count, reserved),
-				// F-24: repair is gated by the same 48 ceiling as fillNode:
-				// once measured charged spend reaches it, no repair call
-				// launches (settlement in chargeCalls caps any call that
-				// started under the ceiling). Repair after 46 charged can
-				// still launch and settles capped at 48.
-				// F-27: repair always refills (stale successors and failed nodes
-				// alike); overspend settles capped and flags record-only via
-				// actualBranchCalls/budgetOverflow, never a refusal here.
+				// F-24: repair reserves always launch (no 48 gate, see above);
+				// overspend settles capped in chargeCalls and flags via budgetOverflow.
 				() => {
 					ctx.branchLaunched += MAX_PROVIDER_ATTEMPTS_PER_CALL;
 					return true;
