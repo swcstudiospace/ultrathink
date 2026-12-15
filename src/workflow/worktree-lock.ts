@@ -281,11 +281,11 @@ export function startWorktreeHeartbeat(
 	// refused beats -- stop only after repeated refusals, which mean
 	// ownership was genuinely lost, not one raced guard read.
 	let refusedBeats = 0;
-	let errorBeats = 0;
 	// F-46: a thrown transient IO error is not a refused beat -- retry
 	// indefinitely on the next ticks; only genuine refusals (ownership
 	// lost) count toward stopping, or a brief IO fault would go stale
-	// and let a rival reclaim from a still-live owner.
+	// and let a rival reclaim from a still-live owner. Error beats
+	// never stop the timer (review F-45).
 	const beatOnce = (): "ok" | "refused" | "error" => {
 		try {
 			return beatWorktreeLock(worktreeDir, holder, opts) ? "ok" : "refused";
@@ -293,25 +293,22 @@ export function startWorktreeHeartbeat(
 			return "error";
 		}
 	};
-	// F-62: the synchronous first beat does NOT count toward refusals or
-	// errors -- it can race the acquirer's own first flush, and counting
-	// it meant a first-beat race plus two transient raced refusals under
-	// load stopped heartbeating a live owner (double-ownership). Only
-	// interval beats count; 3 consecutive interval failures still stop
-	// the timer so a permanently broken beat cannot leak for the session.
+	// F-62: the synchronous first beat does NOT count toward refusals --
+	// it can race the acquirer's own first flush, and counting it meant
+	// a first-beat race plus two transient raced refusals under load
+	// stopped heartbeating a live owner (double-ownership). Only
+	// interval beats count; 3 consecutive interval refusals still stop
+	// the timer. Thrown IO errors never stop it (F-45): the owner may
+	// still hold the lock in a long critical section, and stopping
+	// would let the guard go stale and a rival reclaim it.
 	beatOnce();
 	const timer = setInterval(() => {
 		const beat = beatOnce();
 		if (beat === "ok") {
 			refusedBeats = 0;
-			errorBeats = 0;
 			return;
 		}
-		if (beat === "error") {
-			errorBeats += 1;
-			if (errorBeats >= 3) clearInterval(timer);
-			return;
-		}
+		if (beat === "error") return;
 		refusedBeats += 1;
 		if (refusedBeats >= 3) clearInterval(timer);
 	}, interval);

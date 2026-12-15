@@ -923,9 +923,29 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 				} catch {
 					/* lexical root */
 				}
-				const resolvedTarget = linkTarget.startsWith("/")
-					? linkTarget
+				// Review F-47: resolve the target with realpath semantics
+				// (nearest existing ancestor, remainder appended and
+				// lexically normalized by join) -- a lexical prefix test
+				// passes "<root>/../outside" and targets traversing an
+				// intermediate symlink to outside.
+				const rawTargetPath = linkTarget.startsWith("/")
+					? join(linkTarget)
 					: join(dirname(abs), linkTarget);
+				const resolvedTarget = ((): string => {
+					let cur = rawTargetPath;
+					const rest: string[] = [];
+					for (;;) {
+						try {
+							const real = realpathSync(cur);
+							return rest.length > 0 ? join(real, ...rest.reverse()) : real;
+						} catch {
+							const parent = dirname(cur);
+							if (parent === cur) return rawTargetPath;
+							rest.push(cur.slice(parent.length + 1));
+							cur = parent;
+						}
+					}
+				})();
 				const insideRoot = (r: string): boolean =>
 					resolvedTarget === r || resolvedTarget.startsWith(`${r}/`);
 				if (!insideRoot(rootRealForLink) && !insideRoot(rootTrim)) {
@@ -1074,7 +1094,6 @@ function snapshotTree(
 			opts.signal?.aborted
 		) {
 			truncated = true;
-			fingerprints.set("<truncated>", "truncated");
 			return;
 		}
 		let entries: Dirent[];
@@ -1087,14 +1106,12 @@ function snapshotTree(
 			seen += 1;
 			if (seen > SNAPSHOT_MAX_ENTRIES) {
 				truncated = true;
-				fingerprints.set("<truncated>", "truncated");
 				return;
 			}
 			// F-33/F-28: deadline/abort checked PER ENTRY (reads, hashes and
 			// spool copies below are synchronous and cannot be interrupted).
 			if (opts.signal?.aborted || Date.now() > deadline) {
 				truncated = true;
-				fingerprints.set("<truncated>", "truncated");
 				return;
 			}
 			const path = rel ? `${rel}/${entry.name}` : entry.name;
@@ -1203,7 +1220,6 @@ function snapshotTree(
 					totalBytes += stat.size;
 					if (totalBytes > SNAPSHOT_MAX_TOTAL_BYTES) {
 						truncated = true;
-						fingerprints.set("<truncated>", "truncated");
 						return;
 					}
 					const capture = opts.captureContents === true;
@@ -1287,7 +1303,6 @@ function snapshotTree(
 			} catch (error) {
 				if (error instanceof SnapshotAborted) {
 					truncated = true;
-					fingerprints.set("<truncated>", "truncated");
 					return;
 				}
 				fingerprints.set(path, "unreadable");
@@ -1318,9 +1333,10 @@ function snapshotTree(
 /** Added/modified/deleted paths between two snapshots, sorted. */
 function changedSince(before: TreeSnapshot, after: TreeSnapshot): string[] {
 	const changed: string[] = [];
+	// Review F-46: truncation is tracked only by snapshot.truncated --
+	// no sentinel fingerprint key, which would collide with a real
+	// root-level path literally named "<truncated>".
 	for (const path of new Set([...before.fingerprints.keys(), ...after.fingerprints.keys()])) {
-		// F-31: the truncation sentinel is audit metadata, never a path.
-		if (path === "<truncated>") continue;
 		if (before.fingerprints.get(path) !== after.fingerprints.get(path)) changed.push(path);
 	}
 	return changed.sort();
@@ -1671,6 +1687,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		for (const d of dirs) unpinSpoolDir(d);
 		s.contents.clear();
 		s.spilled.clear();
+		s.fingerprints.clear();
 		if (s.spoolDir !== undefined && !spoolReuseDirs.has(s.spoolDir)) {
 			try {
 				rmSync(s.spoolDir, { recursive: true, force: true });
@@ -1678,6 +1695,15 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				/* best-effort */
 			}
 		}
+	};
+	// Review F-48: release a superseded snapshot once its audit/restore
+	// window has passed (and forget it, so finish() cannot unpin twice)
+	// instead of retaining every capture until finish().
+	const releaseAndForget = (s: TreeSnapshot): void => {
+		const at = runSnapshots.indexOf(s);
+		if (at < 0) return;
+		runSnapshots.splice(at, 1);
+		releaseSnapshot(s);
 	};
 	// F-31: when truncated, restore every baseline-known path (unseen
 	// beyond-frontier edits to known files are undone), not just visible diffs.
@@ -1688,7 +1714,6 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	): string[] => {
 		if (!truncated) return [...changed];
 		const restored = new Set(before.fingerprints.keys());
-		restored.delete("<truncated>");
 		for (const path of changed) restored.add(path);
 		// F-52: beyond-frontier creations (never fingerprinted in either
 		// snapshot) are deleted too; pre-existing paths the baseline walk
@@ -1867,6 +1892,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	}
 	const afterInitialEarly = snap();
 	const classified = classify(result, check, input, beforeInitial, afterInitialEarly);
+	releaseAndForget(afterInitialEarly);
 	rounds.push({
 		round: 0,
 		phase: "initial",
@@ -2049,7 +2075,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// measured from a fresh snapshot taken here, after the prior
 		// run's allowed (non-harness) writes were audited - never
 		// silently from a sandbox-written afterRecheck snapshot.
-		preFixerSnapshot = snap({ captureContents: true });
+		{
+			const supersededPreFixer = preFixerSnapshot;
+			preFixerSnapshot = snap({ captureContents: true });
+			releaseAndForget(supersededPreFixer);
+		}
 		let fixerResult: FixerResult;
 		// F-28/F-29/F-31: every fixer exit audits the on-disk diff. Symlink
 		// changes (or writes through a symlinked component) are forbidden,
@@ -2080,9 +2110,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 					isAllowedRunWrite(p, check.requiredArtifacts, beforeInitial),
 				);
 				if (allowedInit.length > 0) extra = restorePaths(input.cwd, beforeInitial, allowedInit);
+				releaseAndForget(nowSnap);
 			} catch {
 				/* best-effort */
 			}
+			releaseAndForget(after);
 			return { actual, unrestored: [...unrestored, ...extra], truncated };
 		};
 		if (input.signal?.aborted) {
@@ -2192,7 +2224,11 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// F-48: re-baseline after restoring fixer artifact writes, so the
 		// recheck audit/restore baseline never contains fixer-written
 		// artifacts a non-recreating recheck would then "restore" into place.
-		afterFixerSnapshot = snap({ captureContents: true });
+		{
+			const supersededAfterFixer = afterFixerSnapshot;
+			afterFixerSnapshot = snap({ captureContents: true });
+			releaseAndForget(supersededAfterFixer);
+		}
 
 		if (input.signal?.aborted) {
 			transition("UNRESOLVED", "aborted via AbortSignal before the recheck; refusing to continue");
@@ -2236,6 +2272,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		}
 		const afterRecheckEarly = snap();
 		const recheck = classify(recheckResult, check, input, afterFixerSnapshot, afterRecheckEarly);
+		releaseAndForget(afterRecheckEarly);
 		rounds.push({
 			round: roundsConsumed,
 			phase: "recheck",
@@ -2390,6 +2427,8 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			return finish("UNRESOLVED", recheck.errors);
 		}
 		current = recheck;
+		releaseAndForget(afterRecheckSnapshot);
+		releaseAndForget(afterFixerSnapshot);
 		// F-23: no silent re-baseline here; next round re-baselines
 		// explicitly immediately before the fixer runs (above).
 	}
