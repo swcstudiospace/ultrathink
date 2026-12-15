@@ -613,7 +613,8 @@ export function sanitizeInstalledText(text: string): string {
 			if (words.length <= 8 && hasLens && hasSuperlative) return false;
 			if (words.length <= 8 && hasLens && hasDemonstrative) return false;
 			if (hasSuperlative && hasIndex) return false;
-			if (words.length <= 8 && hasSuperlative && (hasCandidateRef || hasDemonstrative)) return false;
+			if (words.length <= 8 && hasSuperlative && (hasCandidateRef || hasDemonstrative))
+				return false;
 			if (
 				hasIndex &&
 				/\b(wins|won|winner|best|chosen|selected|acceptable)\b/.test(normalised) &&
