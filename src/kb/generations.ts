@@ -507,11 +507,13 @@ export function assertSafeSqliteDbFile(dbPath: string): void {
 }
 
 /**
- * Parent-dir gate for atomic JSON writes (F-106): the destination's parent
- * and grandparent components (the generations dir and the KB dir itself)
- * must be real directories, never symlinks swapped in to redirect the
- * rename. Returns the parent identity so callers can re-check it after the
- * temp write, immediately before renaming.
+ * Parent-dir gate for atomic JSON writes (F-106): the destination's immediate
+ * parent must be a real directory, never a symlink swapped in to redirect the
+ * rename. Ancestors above the parent may be symlinks (e.g. /tmp -> private/tmp,
+ * a symlinked ~/.ultrathink): the anchored walk and the parent dev/ino
+ * re-check in the writers protect the rename target from there. Returns the
+ * parent identity so callers can re-check it after the temp write,
+ * immediately before renaming.
  */
 export function assertSafeWriteParentDir(path: string): { dev: number; ino: number } {
 	const checkDir = (dirPath: string): Exclude<ReturnType<typeof lstatSync>, undefined> => {
@@ -535,8 +537,6 @@ export function assertSafeWriteParentDir(path: string): { dev: number; ino: numb
 	};
 	const parent = dirname(path);
 	const st = checkDir(parent);
-	const grand = dirname(parent);
-	if (grand !== parent) checkDir(grand);
 	return { dev: Number(st.dev), ino: Number(st.ino) };
 }
 

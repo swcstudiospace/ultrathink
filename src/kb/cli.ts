@@ -921,7 +921,17 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		return 0;
 	}
 	if (action === "status-view") {
-		let built = buildStatusView(dir, { repoRoot: args.repoRoot, repoHead: args.repoHead });
+		let built: ReturnType<typeof buildStatusView>;
+		try {
+			built = buildStatusView(dir, { repoRoot: args.repoRoot, repoHead: args.repoHead });
+		} catch (error) {
+			// Corrupt generations pointer is a failure, never the synthetic
+			// empty view: no --json/--out output, exit 1.
+			(deps.stderr ?? deps.stdout)(
+				`ultrathink-kb: gen status-view: ${errorLine(deps, error)}\n`,
+			);
+			return 1;
+		}
 		if (built === null) {
 			// F-122: honour --out/--json on the no-generations path by falling
 			// through with a synthetic empty view (same anchored --out write

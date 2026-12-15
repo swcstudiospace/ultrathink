@@ -263,6 +263,33 @@ describe("kb harness", () => {
 		expect(report.verdict).toBe("MISMATCH");
 	});
 
+	test("non-empty -wal beside an original is refused; garbage DB yields a MISMATCH report", async () => {
+		const { root, dir, head } = await fixtureChain();
+		const full = await fullBuild(root, head);
+		writeFileSync(`${full}-wal`, "wal-carried rows");
+		await expect(
+			verifyEquivalence({
+				dbA: currentBundle(dir),
+				dbB: full,
+				embed: fakeEmbed(),
+				probes: PROBES,
+			}),
+		).rejects.toThrow(/sidecar/);
+		rmSync(`${full}-wal`);
+		const garbage = join(mkdtempSync(join(tmpdir(), "kb-harness-garbage-")), "garbage.db");
+		writeFileSync(garbage, "not a sqlite database at all\n".repeat(64));
+		const report = await verifyEquivalence({
+			dbA: currentBundle(dir),
+			dbB: garbage,
+			embed: fakeEmbed(),
+			probes: PROBES,
+		});
+		expect(report.verdict).toBe("MISMATCH");
+		expect(report.structural.ok).toBe(false);
+		expect(report.structural.b.ok).toBe(false);
+		expect(report.structural.b.problems.length).toBeGreaterThan(0);
+	});
+
 	test("canonical dumps are stable for identical DBs and differ after a text change", async () => {
 		const { dir } = await fixtureChain();
 		const bundle = currentBundle(dir);

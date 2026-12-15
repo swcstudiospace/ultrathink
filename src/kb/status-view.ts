@@ -86,18 +86,16 @@ function countLag(repoRoot: string, fromSha: string, toSha: string): number | nu
 	}
 }
 
-/** Builds the status view (JSON shape + rendered Markdown) for one generations dir. */
+/**
+ * Builds the status view (JSON shape + rendered Markdown) for one generations dir.
+ * Null only when no pointer exists; a corrupt/unreadable pointer throws
+ * `GenerationError` (via `readGenerationPointer`) instead of masquerading as empty.
+ */
 export function buildStatusView(
 	dir: string,
 	opts: StatusViewOptions = {},
 ): { view: StatusView; markdown: string } | null {
-	let pointer: ReturnType<typeof readGenerationPointer>;
-	try {
-		pointer = readGenerationPointer(dir);
-	} catch {
-		// F-113/F-125: corrupt pointer degrades to null; CLI synthetic path handles it.
-		return null;
-	}
+	const pointer = readGenerationPointer(dir);
 	if (pointer === null) return null;
 	const manifests: GenerationManifest[] = [];
 	const summaries: GenerationSummary[] = [];

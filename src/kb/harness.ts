@@ -743,6 +743,11 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 		throw new Error(
 			"dbA and dbB are byte-identical (independent full-build DB required; a copy of the bundle is not a full build)",
 		);
+	// Refuse unsafe/non-empty SQLite sidecars on the originals before
+	// snapshotting only the main DB files: opening the original path would
+	// see WAL-carried rows a main-file snapshot silently ignores.
+	assertSafeSqliteDbFile(opts.dbA);
+	assertSafeSqliteDbFile(opts.dbB);
 	// F-130: snapshot each DB once for the whole verify run and reuse it
 	// across structural/accounting/exact/probe layers.
 	const snapA = snapshotSafeRegularFile(opts.dbA);
@@ -754,13 +759,37 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 		throw error;
 	}
 	try {
-		const structuralA = inspectStructure(snapA, true);
-		const structuralB = inspectStructure(snapB, true);
+		// F-119: unsafe-file refusals still throw.
+		const isUnsafeOpenError = (error: unknown): boolean =>
+			error instanceof Error && /refusing to open|sidecar|non-regular/i.test(error.message);
+		// A regular file that is not a SQLite database (or a malformed/
+		// truncated DB) must yield a MISMATCH structural report, not throw
+		// from the sqlite_master query past the --json report.
+		const safeStructural = (path: string): StructuralReport => {
+			try {
+				return inspectStructure(path, true);
+			} catch (error) {
+				if (isUnsafeOpenError(error)) throw error;
+				return {
+					ok: false,
+					tables: [],
+					userVersion: -1,
+					builderVersion: null,
+					model: null,
+					headSha: null,
+					generation: null,
+					baseSha: null,
+					problems: [
+						`unreadable database: ${error instanceof Error ? error.message : String(error)}`,
+					],
+				};
+			}
+		};
+		const structuralA = safeStructural(snapA);
+		const structuralB = safeStructural(snapB);
 		// F-119: a regular SQLite DB missing chunks/kb_files/lexical/meta tables
 		// must yield a MISMATCH report, not an escaped exception from the
 		// accounting/exact/probe layers. Unsafe-file refusals still throw.
-		const isUnsafeOpenError = (error: unknown): boolean =>
-			error instanceof Error && /refusing to open|sidecar|non-regular/i.test(error.message);
 		const failedAccounting = (structural: StructuralReport, error?: unknown): AccountingReport => ({
 			ok: false,
 			files: 0,

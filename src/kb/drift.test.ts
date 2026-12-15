@@ -19,6 +19,7 @@ import { runKbCli } from "./cli.ts";
 import type { EmbedClient } from "./embed.ts";
 import {
 	applyGeneration,
+	assertSafeWriteParentDir,
 	bootstrapGenerations,
 	type GenerationManifest,
 	readGenerationManifest,
@@ -367,7 +368,8 @@ describe("kb drift", () => {
 		expect(corruptDrift.ok).toBe(false);
 		expect(corruptDrift.signals.length).toBeGreaterThan(0);
 		expect(currentBundlePath(dir)).toBeNull();
-		expect(buildStatusView(dir, {})).toBeNull();
+		// Corrupt pointer throws (never null-as-empty); CLI reports exit 1 below.
+		expect(() => buildStatusView(dir, {})).toThrow(/corrupt generations pointer/);
 		expect(() => readGenerationManifest(dir, 1)).toThrow();
 		tamper((pointer) => {
 			const gens = pointer.generations as Record<string, unknown>[];
@@ -541,5 +543,30 @@ describe("kb drift", () => {
 		expect(
 			await runKbCli(["gen", "verify", "--dir", dir, "--against", bundlePath(dir, 0)], deps),
 		).toBe(1);
+		// Corrupt pointer: status-view exits 1 and honours neither --json nor --out.
+		const outPath = join(dir, "status-out.md");
+		expect(
+			await runKbCli(
+				["gen", "status-view", "--dir", dir, "--json", "--out", outPath],
+				deps,
+			),
+		).toBe(1);
+		expect(existsSync(outPath)).toBe(false);
+	});
+
+	test("symlinked grandparent does not refuse writes; symlinked parent still does", async () => {
+		const base = mkdtempSync(join(tmpdir(), "kb-symlink-grandparent-"));
+		const realParent = join(base, "kb", "generations");
+		mkdirSync(realParent, { recursive: true });
+		const linkBase = join(base, "link");
+		symlinkSync(base, linkBase, "dir");
+		expect(() =>
+			assertSafeWriteParentDir(join(linkBase, "kb", "generations", "generations.json")),
+		).not.toThrow();
+		const linkParent = join(base, "link-parent");
+		symlinkSync(realParent, linkParent, "dir");
+		expect(() => assertSafeWriteParentDir(join(linkParent, "generations.json"))).toThrow(
+			/symlink/,
+		);
 	});
 });
