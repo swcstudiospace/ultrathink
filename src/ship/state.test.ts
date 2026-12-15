@@ -320,6 +320,37 @@ describe("bindShip", () => {
 		expect(result.ship?.rounds).toEqual([round]);
 	});
 
+	test("re-binding the same commit as an uppercase/short head keeps rounds, waiver and phase", () => {
+		const full = "ABCDEF1234567890abcdef1234567890abcdef12";
+		const round = {
+			source: "cli" as const,
+			status: "completed" as const,
+			score: 5,
+			comments: [],
+			headSha: full,
+			at: 1,
+		};
+		seed({
+			ship: {
+				phase: "needs-fixes",
+				rounds: [round],
+				attempts: [attempt(1)],
+				reviewWaiver: { reviewer: "none" as const, headSha: full, at: 1, reason: "x" },
+				waiting: { headSha: full, since: 1 },
+				pending: { headSha: full, source: "cli" as const, since: 1 },
+				pr: { ...PR7, head: full.toLowerCase() },
+				updatedAt: 5,
+			},
+		});
+		const result = bindShip(statePath, { ...PR7, head: "abcdef1" }, {}, 100);
+		expect(result.outcome).toBe("updated");
+		expect(result.ship?.phase).toBe("needs-fixes");
+		expect(result.ship?.rounds).toEqual([round]);
+		expect(result.ship?.reviewWaiver?.headSha).toBe(full);
+		expect(result.ship?.waiting?.headSha).toBe(full);
+		expect(result.ship?.pending?.headSha).toBe(full);
+	});
+
 	test("re-binding the same PR with a new head resets review/merge state (attempts log kept)", () => {
 		const round = {
 			source: "cli" as const,
@@ -513,6 +544,36 @@ describe("markShipMerged", () => {
 		expect(result.mergedAt).toBe(300);
 		expect(readShip(statePath)?.attempts).toHaveLength(2);
 		expect(readShip(statePath)?.attempts?.at(-1)?.headSha).toBe("sha7b");
+	});
+
+	test("expectedPr mismatch under lock stamps nothing; a matching expectedPr merges", () => {
+		seed({ ship: { phase: "pr-open", rounds: [], pr: PR8, updatedAt: 5 } });
+		const before = readFileSync(statePath, "utf8");
+		expect(markShipMerged(statePath, { expectedPr: PR7 }, 200).outcome).toBe("mismatch");
+		expect(readFileSync(statePath, "utf8")).toBe(before);
+		expect(markShipMerged(statePath, { expectedPr: PR8 }, 200).outcome).toBe("merged");
+	});
+
+	test("recorded merge for the same commit in a short/uppercase form is idempotent", () => {
+		seed({
+			ship: {
+				phase: "merged",
+				rounds: [],
+				pr: { ...PR7, head: "abcdef1" },
+				mergedAt: 9,
+				attempts: [
+					{
+						at: 9,
+						step: "merge",
+						headSha: "ABCDEF1234567890abcdef1234567890abcdef12",
+						outcome: "passed",
+					},
+				],
+				updatedAt: 5,
+			},
+		});
+		expect(markShipMerged(statePath, {}, 300).outcome).toBe("already-merged");
+		expect(readShip(statePath)?.attempts).toHaveLength(1);
 	});
 
 	test("an explicit mergedAt wins over now, and a repeat call is idempotent", () => {

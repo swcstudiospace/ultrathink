@@ -139,6 +139,21 @@ export function isFinished(ship: Partial<ShipState>): boolean {
 	return ship.phase === "merged" || ship.phase === "blocked";
 }
 
+/**
+ * Head equality for recorded SHAs: case-insensitive, and a 7-64 hex form matches any longer hex
+ * SHA it prefixes (the short/uppercase spellings `bind` accepts name the same commit as the full
+ * GitHub SHA). Non-hex heads (legacy records) only match case-insensitively, never by prefix.
+ */
+export function sameHead(a: unknown, b: unknown): boolean {
+	if (typeof a !== "string" || typeof b !== "string" || a === "" || b === "") return false;
+	const x = a.toLowerCase();
+	const y = b.toLowerCase();
+	if (x === y) return true;
+	const short = x.length <= y.length ? x : y;
+	const long = x.length <= y.length ? y : x;
+	return /^[0-9a-f]{7,64}$/.test(short) && long.startsWith(short);
+}
+
 /** owner/repo of a recorded PR: its own `repo`, else parsed from a `https://github.com/<owner>/<repo>/pull/<n>` url. */
 function prRepo(pr: PrRef): string | undefined {
 	if (pr.repo) return pr.repo;
@@ -194,7 +209,7 @@ export function bindShip(
 				pr.repo !== undefined &&
 				priorRepo === pr.repo;
 			if (priorPr && samePr && !isFinished(prior)) {
-				if (priorPr.head === pr.head) {
+				if (sameHead(priorPr.head, pr.head)) {
 					const ship: ShipState = { phase: "not-done", rounds: [], ...prior, pr, updatedAt: now };
 					return writeRecord(statePath, { ...record, ship })
 						? { outcome: "updated", ship }
@@ -204,22 +219,22 @@ export function bindShip(
 				// launder onto the new, unreviewed one. Attempts stay as an audit log.
 				const ship: ShipState = { phase: "not-done", rounds: [], ...prior, pr, updatedAt: now };
 				ship.phase = "pr-open";
-				ship.rounds = (Array.isArray(prior.rounds) ? prior.rounds : []).filter(
-					(round) => round?.headSha === pr.head,
+				ship.rounds = (Array.isArray(prior.rounds) ? prior.rounds : []).filter((round) =>
+					sameHead(round?.headSha, pr.head),
 				);
 				delete ship.mergedAt;
 				delete ship.blockedReason;
-				if (ship.reviewWaiver?.headSha !== pr.head) delete ship.reviewWaiver;
-				if (ship.pending?.headSha !== pr.head) delete ship.pending;
-				if (ship.waiting?.headSha !== pr.head) delete ship.waiting;
+				if (!sameHead(ship.reviewWaiver?.headSha, pr.head)) delete ship.reviewWaiver;
+				if (!sameHead(ship.pending?.headSha, pr.head)) delete ship.pending;
+				if (!sameHead(ship.waiting?.headSha, pr.head)) delete ship.waiting;
 				// Assessment was computed for the old head's diff; it carries no head key in the
 				// type, so unless a recorded assessment is keyed to the new head it must not carry over.
-				if ((ship.assessment as { headSha?: unknown } | undefined)?.headSha !== pr.head)
+				if (!sameHead((ship.assessment as { headSha?: unknown } | undefined)?.headSha, pr.head))
 					delete ship.assessment;
 				// A passed merge attempt for the old head must not launder onto the new head.
 				if (Array.isArray(prior.attempts))
 					ship.attempts = prior.attempts.filter(
-						(a) => !(a?.step === "merge" && a?.outcome === "passed" && a.headSha !== pr.head),
+						(a) => !(a?.step === "merge" && a?.outcome === "passed" && !sameHead(a.headSha, pr.head)),
 					);
 				return writeRecord(statePath, { ...record, ship })
 					? { outcome: "updated", ship }
@@ -261,7 +276,7 @@ export function bindShip(
 	return result ?? { outcome: "unavailable" };
 }
 
-type MarkShipMergedOutcome = "merged" | "already-merged" | "unbound" | "unavailable";
+type MarkShipMergedOutcome = "merged" | "already-merged" | "unbound" | "mismatch" | "unavailable";
 
 export interface MarkShipMergedResult {
 	outcome: MarkShipMergedOutcome;
@@ -281,7 +296,7 @@ export interface MarkShipMergedResult {
  */
 export function markShipMerged(
 	statePath: string,
-	opts: { mergedAt?: number; mergeSha?: string } = {},
+	opts: { mergedAt?: number; mergeSha?: string; expectedPr?: PrRef } = {},
 	now: number = Date.now(),
 	lock: LockOptions = HOOK_LOCK,
 ): MarkShipMergedResult {
@@ -293,6 +308,17 @@ export function markShipMerged(
 			const prior = priorShip(record);
 			const pr = prior.pr;
 			if (!pr) return { outcome: "unbound" };
+			// The caller verified a snapshot on GitHub before this locked write; only stamp the
+			// merge when the bound PR is still that verified one (same number/repo, same head).
+			if (opts.expectedPr) {
+				const expected = opts.expectedPr;
+				const repoMatches =
+					prRepo(pr) === undefined && prRepo(expected) === undefined
+						? true
+						: prRepo(pr) !== undefined && prRepo(pr) === prRepo(expected);
+				if (pr.number !== expected.number || !repoMatches || !sameHead(pr.head, expected.head))
+					return { outcome: "mismatch" };
+			}
 			if (prior.phase === "merged") {
 				const recorded = [...(Array.isArray(prior.attempts) ? prior.attempts : [])]
 					.reverse()
@@ -303,7 +329,7 @@ export function markShipMerged(
 							typeof a.headSha === "string" &&
 							a.headSha !== "",
 					);
-				if (!recorded || recorded.headSha === pr.head) {
+				if (!recorded || sameHead(recorded.headSha, pr.head)) {
 					return {
 						outcome: "already-merged",
 						...(typeof prior.mergedAt === "number" && Number.isFinite(prior.mergedAt)

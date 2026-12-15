@@ -67,6 +67,7 @@ import {
 	isFinished,
 	markShipMerged,
 	readShip,
+	sameHead,
 	writeShip,
 } from "./state.ts";
 import { GREPTILE_MAX_SCORE } from "./types.ts";
@@ -2015,6 +2016,30 @@ function isValidRepo(value: string): boolean {
 function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
+	if (replace) {
+		const prior = readShip(ctx.statePath);
+		const priorPr = prior?.pr;
+		const samePr =
+			priorPr !== undefined &&
+			priorPr.number === pr.number &&
+			pr.repo !== undefined &&
+			prRepo(priorPr) === pr.repo;
+		// `--replace` archives the in-flight PR into the bounded history: only a GitHub-verified
+		// replacement (this cwd's repo, existing PR, head matching as in stepMarkMerged) may
+		// displace it, so format-valid fake binds cannot evict the legitimate entry.
+		if (priorPr && prior && !isFinished(prior) && !samePr) {
+			const github = ctx.deps.github(ctx.cwd);
+			const cwdRepo = github.repo()?.name;
+			const status = github.prStatus(pr.number);
+			const boundHead = typeof pr.head === "string" ? pr.head.toLowerCase() : "";
+			const headMatches =
+				/^[0-9a-f]{7,64}$/.test(boundHead) &&
+				status !== undefined &&
+				status.headSha.toLowerCase().startsWith(boundHead);
+			if (pr.repo === undefined || cwdRepo === undefined || pr.repo !== cwdRepo || !status || !headMatches)
+				return { ok: false, done: false, reason: "replacement PR not verified on GitHub" };
+		}
+	}
 	const result = bindShip(ctx.statePath, pr, { replace });
 	switch (result.outcome) {
 		case "bound":
@@ -2124,7 +2149,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 	const idempotent =
 		boundShip?.phase === "merged" &&
 		pr !== undefined &&
-		(recordedMerge === undefined || recordedMerge.headSha === pr.head);
+		(recordedMerge === undefined || sameHead(recordedMerge.headSha, pr.head));
 	if (pr && !idempotent) {
 		// Gate on externally verified evidence: GitHub must report this PR MERGED, in a known
 		// repo equal to the cwd repo, at this head (full SHA or an explicit sha-like prefix of it).
@@ -2147,12 +2172,18 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 		)
 			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };
 	}
-	const result = markShipMerged(ctx.statePath, opts);
+	const result = markShipMerged(ctx.statePath, { ...opts, ...(pr ? { expectedPr: pr } : {}) });
 	switch (result.outcome) {
 		case "merged":
 			return { ok: true, done: true, mergedAt: result.mergedAt };
 		case "already-merged":
 			return { ok: true, done: true, mergedAt: result.mergedAt, already: true };
+		case "mismatch":
+			return {
+				ok: false,
+				done: false,
+				reason: "bound PR changed before the merge was recorded; run mark-merged again",
+			};
 		case "unbound":
 			return { ok: false, done: false, reason: "no PR is bound to this session" };
 		default:

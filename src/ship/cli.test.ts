@@ -3508,6 +3508,89 @@ describe("session↔PR binding commands", () => {
 		});
 	});
 
+	test("bind --replace refuses an unverified replacement, accepts a GitHub-verified one", async () => {
+		seedSession();
+		await runShip(bindArgv(), deps());
+		for (let n = 100; n < 100 + MAX_SHIP_HISTORY + 2; n++) {
+			const fake = await runShip(
+				[
+					"bind",
+					"--state",
+					bindPath(),
+					"--repo",
+					"o/r",
+					"--pr",
+					String(n),
+					"--head",
+					"def5678",
+					"--replace",
+				],
+				deps(),
+			);
+			expect(fake.output).toMatchObject({ ok: false, reason: "replacement PR not verified on GitHub" });
+		}
+		expect(readShip(bindPath())?.pr?.number).toBe(7);
+		expect(readShip(bindPath())?.history).toBeUndefined();
+		const found = await runShip(
+			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+			deps(),
+		);
+		expect(found.output).toMatchObject({ matches: [{ session: "s", where: "current" }] });
+		const ok = await runShip(
+			[
+				"bind",
+				"--state",
+				bindPath(),
+				"--repo",
+				"o/r",
+				"--pr",
+				"8",
+				"--head",
+				"def5678",
+				"--replace",
+			],
+			deps({ status: { state: "OPEN", headSha: "def5678abc1234" } }),
+		);
+		expect(ok.output).toMatchObject({ ok: true, done: true, displaced: { number: 7 } });
+	});
+
+	test("mark-merged does not stamp a PR swapped in between verification and the locked write", async () => {
+		seedSession();
+		await runShip(bindArgv(), deps());
+		const base = deps({ status: { state: "MERGED", headSha: "abc1234" } });
+		const racing: ShipDeps = {
+			...base,
+			github: (cwd) => {
+				const inner = base.github(cwd);
+				return {
+					...inner,
+					prStatus: (n) => {
+						writeShip(
+							bindPath(),
+							{
+								pr: {
+									number: 8,
+									url: "https://github.com/o/r/pull/8",
+									head: "def5678",
+									base: "main",
+									repo: "o/r",
+								},
+								phase: "pr-open",
+							},
+							5,
+						);
+						return inner.prStatus(n);
+					},
+				};
+			},
+		};
+		const out = await runShip(["mark-merged", "--state", bindPath()], racing);
+		expect(out.output).toMatchObject({ ok: false });
+		expect(readShip(bindPath())?.pr?.number).toBe(8);
+		expect(readShip(bindPath())?.phase).toBe("pr-open");
+		expect(readShip(bindPath())?.attempts?.some((a) => a.step === "merge")).toBe(false);
+	});
+
 	test("F-2: mark-merged refuses unverified OPEN and head-mismatched MERGED, accepts verified MERGED", async () => {
 		seedSession();
 		await runShip(bindArgv(), deps());
