@@ -212,6 +212,11 @@ export function bindShip(
 				if (ship.reviewWaiver?.headSha !== pr.head) delete ship.reviewWaiver;
 				if (ship.pending?.headSha !== pr.head) delete ship.pending;
 				if (ship.waiting?.headSha !== pr.head) delete ship.waiting;
+				// A passed merge attempt for the old head must not launder onto the new head.
+				if (Array.isArray(prior.attempts))
+					ship.attempts = prior.attempts.filter(
+						(a) => !(a?.step === "merge" && a?.outcome === "passed" && a.headSha !== pr.head),
+					);
 				return writeRecord(statePath, { ...record, ship })
 					? { outcome: "updated", ship }
 					: { outcome: "unavailable" };

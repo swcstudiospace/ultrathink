@@ -1937,14 +1937,38 @@ async function stepRun(ctx: Ctx): Promise<Output> {
  * never passed through. The realpath containment check catches a symlinked file or parent component
  * that resolves outside the canonical sessions directory.
  */
+/** True when any existing component of `resolved` (root to leaf) is a symlink: an intermediate linkancestor must not launder the path. */
+function hasSymlinkComponent(resolved: string): boolean {
+	const parts = resolved.split("/").filter((part) => part !== "");
+	let current = resolved.startsWith("/") ? "/" : "";
+	for (const part of parts) {
+		current = current.endsWith("/") || current === "" ? `${current}${part}` : `${current}/${part}`;
+		if (lstatSync(current).isSymbolicLink()) return true;
+	}
+	return false;
+}
+
+/** A real (no symlinked component, leaf included) `sessions` directory, or undefined on any doubt. */
+function realSessionsDir(sessionsDir: string): string | undefined {
+	const resolved = resolve(sessionsDir);
+	try {
+		if (!lstatSync(resolved).isDirectory()) return undefined;
+		if (hasSymlinkComponent(resolved)) return undefined;
+		if (basename(resolved) !== "sessions") return undefined;
+		const real = realpathSync(resolved);
+		return basename(real) === "sessions" ? real : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 function inSessionsDir(statePath: string): boolean {
 	const resolved = resolve(statePath);
 	const dir = dirname(resolved);
 	try {
-		if (lstatSync(dir).isSymbolicLink()) return false;
+		if (hasSymlinkComponent(resolved)) return false;
 		const realDir = realpathSync(dir);
 		if (basename(realDir) !== "sessions") return false;
-		if (lstatSync(resolved).isSymbolicLink()) return false;
 		return dirname(realpathSync(resolved)) === realDir;
 	} catch {
 		return false;
@@ -1986,6 +2010,13 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 
 /** The session → PR direction of the binding: the PR recorded in the session's ship section, or null. */
 function stepBound(ctx: Ctx): Output {
+	try {
+		lstatSync(resolve(ctx.statePath));
+	} catch {
+		return { ok: false, done: false, reason: "state file missing or unreadable" };
+	}
+	if (!inSessionsDir(ctx.statePath))
+		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
 	const record = readRecord(ctx.statePath);
 	if (!record) return { ok: false, done: false, reason: "state file missing or unreadable" };
 	return { ok: true, done: true, pr: record.ship?.pr ?? null };
@@ -1997,6 +2028,13 @@ function stepBound(ctx: Ctx): Output {
  * not parse are skipped and counted, never fatal.
  */
 function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
+	try {
+		lstatSync(resolve(sessionsDir));
+	} catch {
+		return { ok: false, done: false, reason: "sessions directory missing or unreadable" };
+	}
+	if (!realSessionsDir(sessionsDir))
+		return { ok: false, done: false, reason: "sessions path is not a sessions directory" };
 	let names: string[];
 	try {
 		names = readdirSync(sessionsDir);
@@ -2007,6 +2045,10 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
 	let skipped = 0;
 	for (const name of names) {
 		if (!name.endsWith(".json")) continue;
+		try {
+			const st = lstatSync(join(sessionsDir, name));
+			if (st.isSymbolicLink() || !st.isFile()) { skipped++; continue; }
+		} catch { skipped++; continue; }
 		const record = readRecord(join(sessionsDir, name));
 		if (!record) {
 			skipped++;
@@ -2032,6 +2074,18 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
 function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }): Output {
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
+	const boundShip = readShip(ctx.statePath);
+	const pr = boundShip?.pr;
+	if (pr && boundShip?.phase !== "merged") {
+		// Gate on externally verified evidence: GitHub must report this PR MERGED (for this repo/head).
+		const github = ctx.deps.github(ctx.cwd);
+		const boundRepo = prRepo(pr);
+		const cwdRepo = github.repo()?.name;
+		const status = github.prStatus(pr.number);
+		const shaLike = /^[0-9a-f]{7,64}$/i.test(pr.head);
+		if (!status || status.state !== "MERGED" || (boundRepo && cwdRepo && boundRepo !== cwdRepo) || (boundRepo && !cwdRepo) || (shaLike && status.headSha !== pr.head))
+			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };
+	}
 	const result = markShipMerged(ctx.statePath, opts);
 	switch (result.outcome) {
 		case "merged":

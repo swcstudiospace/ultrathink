@@ -3278,7 +3278,7 @@ describe("session↔PR binding commands", () => {
 		expect(refused.output).toMatchObject({ ok: false, done: false });
 		const merged = await runShip(
 			["mark-merged", "--state", bindPath(), "--merge-sha", "m1"],
-			deps(),
+			deps({ status: { state: "MERGED" } }),
 		);
 		expect(merged.output).toMatchObject({ ok: true, done: true });
 		const again = await runShip(["mark-merged", "--state", bindPath()], deps());
@@ -3397,7 +3397,7 @@ describe("session↔PR binding commands", () => {
 	test("find reports a merged live PR as history, not current", async () => {
 		seedSession();
 		await runShip(bindArgv(), deps());
-		await runShip(["mark-merged", "--state", bindPath()], deps());
+		await runShip(["mark-merged", "--state", bindPath()], deps({ status: { state: "MERGED" } }));
 		const found = await runShip(
 			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
 			deps(),
@@ -3407,6 +3407,30 @@ describe("session↔PR binding commands", () => {
 			done: true,
 			matches: [{ session: "s", where: "history" }],
 		});
+	});
+
+	test("F-1/F-3: symlinked ancestor confines bind/bound/mark-merged/find; bound read side confined", async () => {
+		const victimSessions = join(dir, "victim", "sessions");
+		mkdirSync(victimSessions, { recursive: true });
+		const victimPath = join(victimSessions, "s.json");
+		writeFileSync(victimPath, JSON.stringify({ sessionId: "s", ship: { phase: "pr-open", rounds: [], pr: { number: 7, repo: "o/r", head: "abc", base: "main", url: "https://github.com/o/r/pull/7" }, updatedAt: 1 } }));
+		symlinkSync(join(dir, "victim"), join(dir, "link"), "dir");
+		const viaLink = join(dir, "link", "sessions", "s.json");
+		expect((await runShip(["bind", "--state", viaLink, "--repo", "o/r", "--pr", "7", "--head", "abc"], deps())).output).toMatchObject({ ok: false });
+		expect((await runShip(["bound", "--state", viaLink], deps())).output).toMatchObject({ ok: false });
+		expect((await runShip(["mark-merged", "--state", viaLink], deps({ status: { state: "MERGED" } }))).output).toMatchObject({ ok: false });
+		expect((await runShip(["find", "--sessions-dir", join(dir, "link", "sessions"), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({ ok: false });
+		expect((await runShip(["bound", "--state", statePath], deps())).output).toMatchObject({ ok: false, reason: "state path is not in a sessions directory" });
+	});
+
+	test("F-2: mark-merged refuses unverified OPEN and head-mismatched MERGED, accepts verified MERGED", async () => {
+		seedSession();
+		await runShip(bindArgv(), deps());
+		const open = await runShip(["mark-merged", "--state", bindPath()], deps());
+		expect(open.output).toMatchObject({ ok: false, reason: "PR merge not verified on GitHub" });
+		expect(readShip(bindPath())?.phase).not.toBe("merged");
+		const ok = await runShip(["mark-merged", "--state", bindPath()], deps({ status: { state: "MERGED" } }));
+		expect(ok.output).toMatchObject({ ok: true, done: true });
 	});
 
 	test("bind/find reject malformed --repo, mark-merged rejects non-decimal --merged-at, find recovers legacy repo from url", async () => {
