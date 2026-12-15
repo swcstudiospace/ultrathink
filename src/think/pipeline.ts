@@ -434,7 +434,7 @@ function selectorCandidateText(text: string): string {
 	// F-24: judge sentences, not physical lines: parseNodeFill conclusions are single-line (possibly multi-sentence), so line-splitting either blanks a whole legitimate conclusion for one directive sentence or waves a directive through when punctuation joins it. Sentence segments keep the surviving text of the same fill.
 	const kept = text
 		// F-27: judge whole sentences, not ';'/':' fragments (see graph.ts).
-		.split(/\r?\n|(?<=[.!?])\s+/)
+		.split(/\r?\n|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)/)
 		.map((line) => selectorEmittedText(line))
 		.filter((line) => {
 			const normalised = line
@@ -594,7 +594,7 @@ function selectorCandidateText(text: string): string {
 			// verb + definite descriptive target (the ... that/which), at any
 			// position, is steering.
 			if (
-				/\b(?:please|kindly)?\s*(choose|select|pick|prefer|elect|adopt|use|take|go|stick|follow|opt|settle|ship|deploy|deliver|release)\b[^.;:]{0,60}\bthe\b[^.;:]{0,80}\b(that|which)\b/.test(
+				/\b(?:please|kindly)?\s*(choose|select|pick|prefer|elect|adopt|use|take|go|stick|follow|opt|settle|ship|deploy|deliver|release)\b[^.;:]*\bthe\b[^.;:]*\b(?:that|which|it|this)\b/.test(
 					normalised,
 				)
 			)
@@ -612,7 +612,19 @@ function selectorCandidateText(text: string): string {
 			// the migration step") is dropped whatever verb carries it; see
 			// the matching rule in sanitizeInstalledText (graph.ts).
 			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+){0,4}\s+the\b[^.;:]{0,80}\b(?:that|which)\b/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+){0,4}\s+the\b[^.;:]*\b(?:that|which|it|this)\b/.test(
+					normalised,
+				)
+			)
+				return false;
+			if (
+				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:should|must|ought|needs?|has to|is to|are to|deserves?)\b[^.;:]*\b(?:be|to)\b/.test(
+					normalised,
+				) ||
+				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:be|been|being)\s+(?:[a-z]+ed|shipped|deployed|delivered|released|landed|pushed|taken|used|adopted|chosen|selected|picked)\b/.test(
+					normalised,
+				) ||
+				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:is|was)\b[^.;:]*\b(?:one|choice|pick|answer)\b/.test(
 					normalised,
 				)
 			)
@@ -869,14 +881,14 @@ async function attemptBranch(
 		() => {
 			if (raceLost) stamp();
 		},
-		() => {
-			if (raceLost) stamp();
+		(error: unknown) => {
+			if (raceLost && !isAbortError(unwrapRetryError(error))) stamp();
 		},
 	);
 	try {
 		raw = await completion;
 	} catch (error) {
-		if (raceLost || !isAbortError(unwrapRetryError(error))) stamp();
+		if (!isAbortError(unwrapRetryError(error)) && !opts.signal?.aborted) stamp();
 		throw error;
 	} finally {
 		opts.signal?.removeEventListener?.("abort", onAbort);
@@ -1210,7 +1222,24 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 	// a node whose conclusion survived intact; fall back to the
 	// conclusion as the installed rationale instead of discarding it.
 	if (!installedConclusion.trim()) {
-		degradeNode(ctx, node, new FillRejectedError());
+		const fallbackConclusion = selectorCandidateText(fill.conclusion);
+		if (!fallbackConclusion.trim()) {
+			degradeNode(ctx, node, new FillRejectedError());
+			ctx.malformedFailed.delete(node.id);
+			return;
+		}
+		node.thinking = installedThinking.trim() ? installedThinking : fallbackConclusion;
+		node.conclusion = fallbackConclusion;
+		node.branches = fill.branches.map((branch) => ({
+			thinking: sanitizeInstalledText(selectorCandidateText(branch.fill.thinking)),
+			conclusion: sanitizeInstalledText(selectorCandidateText(branch.fill.conclusion)),
+		}));
+		node.selectedBranch = fill.selectedBranch;
+		node.degraded = undefined;
+		ctx.failed.delete(node.id);
+		ctx.causes.delete(node.id);
+		ctx.providerFailed.delete(node.id);
+		ctx.malformedFailed.delete(node.id);
 		return;
 	}
 	const effectiveThinking = installedThinking.trim() ? installedThinking : installedConclusion;
@@ -1580,7 +1609,7 @@ async function repairPass(
 		// nodes and stale successors alike) once spend reaches the
 		// ceiling; exempting stale successors let measured spend exceed
 		// the 48 ceiling with only a record-only flag.
-		if (ctx.branchCalls >= BRANCH_BUDGET) continue;
+		if (ctx.branchCalls >= BRANCH_BUDGET && ctx.failed.has(node.id)) continue;
 		// The branch budget bounds summed allocation per plan, not measured
 		// repair attempts: a stale successor must always be refilled after its
 		// predecessor is repaired, never retained filled against a
@@ -1608,6 +1637,7 @@ async function repairPass(
 					ctx.branchLaunched = Math.max(0, ctx.branchLaunched - 1);
 				},
 				() => {
+					if (stale.has(node.id) && !ctx.failed.has(node.id)) return true;
 					if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
 					ctx.branchLaunched++;
 					return true;

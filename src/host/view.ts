@@ -310,59 +310,9 @@ function validatedRecordedAccounting(
 	// about measured spend. Never honour a recorded line verbatim (which
 	// would drop the "(derived)" marker and lend attacker-chosen totals
 	// measured credibility); the caller always renders the derived line.
+	void record;
+	void nodes;
 	return undefined;
-	// biome-ignore lint/correctness/noUnreachable: retained validation below is superseded by the F-25 rule above
-	const value = record.promptAccounting;
-	if (typeof value !== "string" || value === "" || value.length > 200) return undefined;
-	const shapeUsed = ((): number | undefined => {
-		const shape: unknown = record.graph?.shape;
-		if (!isRecord(shape) || !isRecord(shape.branchBudget)) return undefined;
-		const used = shape.branchBudget.used;
-		return isNonNegativeInt(used) ? used : undefined;
-	})();
-	// F-24: a present-but-corrupt shape block (branchBudget.used negative,
-	// fractional, or non-number) must fail closed, not skip the equality
-	// check as a missing shape block legitimately does.
-	if (record.graph?.shape !== undefined && shapeUsed === undefined) return undefined;
-	// A recorded measured line (retries/repair spend above any per-node stamp
-	// sums, stamps absent or partial included) is honoured verbatim once it
-	// passes the checks above plus: totals at or above the allocation floor
-	// derived from the record's nodes with attempt stamps stripped (stamps in
-	// a persisted record are unauthenticated, so they can neither prove nor
-	// inflate a claim), and equality with the shape block's measured
-	// branchBudget.used whenever a shape block is present.
-	const floor = ACCOUNTING_RE.exec(promptAccounting(unstampedNodes(record)));
-	const floorBranches = floor ? Number(floor[2]) : undefined;
-	const floorSelections = floor ? Number(floor[3]) : undefined;
-	const legacy = ACCOUNTING_LEGACY_RE.exec(value);
-	if (legacy) {
-		const nodeCount = Number(legacy[1]);
-		if (nodeCount !== nodes.length || Number(legacy[2]) !== nodeCount * 6 + 3) return undefined;
-		if (shapeUsed !== undefined && shapeUsed !== nodeCount * 5) return undefined;
-		// F-24: an understated legacy line (nodes allocating 6-8 branches)
-		// must not pass verbatim; it must still meet the allocation floor.
-		if (floorBranches === undefined || floorSelections === undefined) return undefined;
-		if (nodeCount * 5 < floorBranches || nodeCount < floorSelections) return undefined;
-		return value;
-	}
-	const match = ACCOUNTING_RE.exec(value);
-	if (!match) return undefined;
-	const nodeCount = Number(match[1]);
-	const branches = Number(match[2]);
-	const selections = Number(match[3]);
-	if (nodeCount !== nodes.length || Number(match[4]) !== branches + selections + 3)
-		return undefined;
-	if (shapeUsed !== undefined && branches !== shapeUsed) return undefined;
-	if (floorBranches === undefined || floorSelections === undefined) return undefined;
-	if (branches < floorBranches || selections < floorSelections) return undefined;
-	// F-24: shape.branchBudget.used and promptAccounting come from the same
-	// unauthenticated persisted record, so their equality proves nothing.
-	// Bound every recorded claim -- shape-corroborated or not -- by what the
-	// record's own allocation floor (stamps stripped) or the 48 ceiling can
-	// justify; anything above falls back to the derived, marked line.
-	if (branches > Math.max(floorBranches, 48) || selections > nodeCount * 6)
-		return undefined;
-	return value;
 }
 
 /** Node copies with per-node attempt stamps removed: a persisted record's stamps are unauthenticated, so derivations from a record never sum them. */
@@ -459,7 +409,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		...(record.skill ? { skill: record.skill.name } : {}),
 		...(plan?.graphId ? { graphId: plan.graphId } : {}),
 		...(graph?.goal ? { goal: graph.goal } : {}),
-		...(record.result.xml ? { fullPromptXml: record.result.xml } : {}),
+		...(record.result.xml
+			? { fullPromptXml: sanitizeInstalledText(record.result.xml) }
+			: {}),
 		elapsedMs,
 		...(recordedBranchSpendExceeded(record) ? { branchBudgetExceeded: true } : {}),
 		nodes,

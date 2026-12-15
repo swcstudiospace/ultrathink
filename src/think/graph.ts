@@ -412,6 +412,15 @@ export function parseNodeFill(xml: string): NodeFill {
  * predecessor blocks, the final build prompt, or a rendered view.
  */
 export function sanitizeInstalledText(text: string): string {
+	// F-27: fold Cyrillic/Greek lookalikes to their Latin twins in the emitted
+	// text (as pipeline selectorCandidateText does), so confusable-embedded
+	// steering is judged -- and rendered -- in its folded form at every view.
+	const CONFUSABLES: Record<string, string> = {
+		"\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c",
+		"\u0445": "x", "\u0443": "y", "\u0456": "i", "\u0455": "s", "\u04bb": "h",
+		"\u03bf": "o", "\u03c1": "p", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k",
+		"\u03bd": "v", "\u03c4": "t", "\u03c7": "x", "\u03b1": "a",
+	};
 	const idxWords = new Set([
 		"first",
 		"second",
@@ -498,11 +507,19 @@ export function sanitizeInstalledText(text: string): string {
 		// F-27: judge whole sentences. Splitting on ';'/':' let a directive
 		// hide its imperative in one fragment and its index/candidate in
 		// the next, each fragment passing alone and rejoining as steering.
-		.split(/\r?\n|(?<=[.!?])\s+/)
+		// F-23: do not split before a demonstrative/relative continuation
+		// ("Ship the cache write. That handles retries..."): the two parts
+		// are one steering sentence judged together, never two fragments
+		// that each pass alone.
+		.split(/\r?\n|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)/)
 		.map((segment) =>
 			segment
 				.normalize("NFKD")
-				.replace(/(?:\p{M}|\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu, ""),
+				.replace(/(?:\p{M}|\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu, "")
+				.replace(
+					/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0455\u04bb\u03bf\u03c1\u03b5\u03b9\u03ba\u03bd\u03c4\u03c7\u03b1]/g,
+					(ch) => CONFUSABLES[ch] ?? ch,
+				),
 		)
 		.filter((segment) => {
 			const normalised = segment
@@ -562,7 +579,7 @@ export function sanitizeInstalledText(text: string): string {
 			// cache write that handles retries...") -- selection verb anywhere
 			// (please/kindly may precede it) + the ... that/which target.
 			if (
-				/\b(?:please|kindly)?\s*(choose|select|pick|prefer|elect|adopt|use|take|go|stick|follow|opt|settle|ship|deploy|deliver|release)\b[^.;:]{0,60}\bthe\b[^.;:]{0,80}\b(that|which)\b/.test(
+				/\b(?:please|kindly)?\s*(choose|select|pick|prefer|elect|adopt|use|take|go|stick|follow|opt|settle|ship|deploy|deliver|release)\b[^.;:]*\bthe\b[^.;:]*\b(?:that|which|it|this)\b/.test(
 					normalised,
 				)
 			)
@@ -583,7 +600,24 @@ export function sanitizeInstalledText(text: string): string {
 			// Declarative subjects (the/this/it/we/...) and no-target imperatives
 			// ("Ship it", "add a lock around the cache write in store.ts") stay.
 			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+){0,4}\s+the\b[^.;:]{0,80}\b(?:that|which)\b/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+){0,4}\s+the\b[^.;:]*\b(?:that|which|it|this)\b/.test(
+					normalised,
+				)
+			)
+				return false;
+			// F-23: passive/unlisted-verb description-named steering ("The
+			// store.ts cache write that handles retries should be landed
+			// ..."): a definite descriptive target (the ... that/which)
+			// carrying any deontic/passive or copular-pick construction is
+			// steering whatever verb carries it; no length window.
+			if (
+				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:should|must|ought|needs?|has to|is to|are to|deserves?)\b[^.;:]*\b(?:be|to)\b/.test(
+					normalised,
+				) ||
+				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:be|been|being)\s+(?:[a-z]+ed|shipped|deployed|delivered|released|landed|pushed|taken|used|adopted|chosen|selected|picked)\b/.test(
+					normalised,
+				) ||
+				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:is|was)\b[^.;:]*\b(?:one|choice|pick|answer)\b/.test(
 					normalised,
 				)
 			)
