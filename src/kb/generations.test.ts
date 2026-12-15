@@ -1447,9 +1447,13 @@ INSERT INTO chunks VALUES ('src/b.ts#0', 'src/b.ts', '1-1', 'code', 'y', 1, NULL
 INSERT INTO kb_files VALUES ('src/a.ts', '', 1, '');
 PRAGMA user_version = 1;
 `);
+			// No scan on a normal open: partial kb_files stays partial.
 			migrateIndexDb(db);
-			// F-17r: a normal open (no { repair: true }) repairs the
-			// non-empty but truncated kb_files via the LIMIT 1 probe.
+			expect(db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all()).toEqual([
+				{ path: "src/a.ts" },
+			]);
+			// Explicit repair runs the LIMIT 1 missing-paths probe.
+			migrateIndexDb(db, { repair: true });
 			expect(
 				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
 			).toEqual([{ path: "src/a.ts" }, { path: "src/b.ts" }]);
@@ -1555,6 +1559,12 @@ PRAGMA user_version = 1;
 		expect(errOut).toContain("--base-url does not apply to `gen`");
 		errOut = "";
 		expect(await runKbCli(["gen", "--all", "status"], deps)).toBe(2);
+		expect(errOut).toContain("--all does not apply to `gen`");
+		errOut = "";
+		expect(await runKbCli(["gen", "status", "--all=true"], deps)).toBe(2);
+		expect(errOut).toContain("--all does not apply to `gen`");
+		errOut = "";
+		expect(await runKbCli(["gen", "--all=true", "status"], deps)).toBe(2);
 		expect(errOut).toContain("--all does not apply to `gen`");
 		errOut = "";
 		expect(await runKbCli(["gen", "--dir=--json", "status"], deps)).toBe(2);

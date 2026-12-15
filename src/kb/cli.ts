@@ -173,6 +173,12 @@ function parseArgs(argv: string[]): ParseOutcome {
 					// the same message as the bare form, not "unknown argument".
 					if (name === "--daemon-notify")
 						return { ok: false, error: "--daemon-notify only applies to sync" };
+					if (name === "--all" || name === "--once")
+						return { ok: false, error: `${name} does not apply to \`gen\`` };
+					if (name === "--json") {
+						sawJsonBeforeAction = true;
+						continue;
+					}
 					if (!(name in VALUE_FLAGS)) return { ok: false, error: `unknown argument ${name}` };
 					if (!genValueFlags.includes(name))
 						return { ok: false, error: `${name} does not apply to \`gen\`` };
@@ -225,6 +231,10 @@ function parseArgs(argv: string[]): ParseOutcome {
 			const value = eqForm.value;
 			if (name === "--daemon-notify" && args.command === "gen")
 				return { ok: false, error: "--daemon-notify only applies to sync" };
+			if ((name === "--all" || name === "--once") && args.command === "gen")
+				return { ok: false, error: `${name} does not apply to \`gen\`` };
+			if (name === "--all" || name === "--once" || name === "--json")
+				return { ok: false, error: `${name} does not take a value` };
 			if (!(name in VALUE_FLAGS)) return { ok: false, error: `unknown argument ${name}` };
 			if (value === "" || value.startsWith("--"))
 				return { ok: false, error: `${name} needs a value` };
@@ -410,7 +420,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	const token = (deps.env ?? process.env).ULTRATHINK_KB_TOKEN;
 	// F-21: scrub the named KB token even when short (tests/dev use 4-char
 	// tokens); header regexes below catch shorter Bearer/API-key forms.
-	if (token && token.length >= 4) text = text.split(token).join("***");
+	if (token) text = text.split(token).join("***");
 	// Scrub URL userinfo (embed-config URLs can carry credentials).
 	text = text.replace(/(\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/@\s]+@/g, "$1***@");
 	// F-18: scrub header-style secrets embed/network errors may echo
@@ -442,15 +452,21 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		// caught by the endsWith/APIKEY checks below instead.
 	]);
 	for (const [k, v] of Object.entries(envAll)) {
-		if (!v || v.length < 4) continue;
+		if (!v) continue;
+		// Never scrub innocuous boolean/literal values (AUTH_ENABLED=true).
+		if (/^(true|false|yes|no|on|off)$/i.test(v)) continue;
 		const segments = k.toUpperCase().split(/[_-]/);
-		if (
-			segments.some((s) => CRED_SEGMENTS.has(s)) ||
+		const strong =
+			segments.some((s) =>
+				["TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS"].includes(s),
+			) ||
 			/(?:^|[_-])API[_-]?KEY$/i.test(k) ||
 			k.toUpperCase().endsWith("_KEY") ||
-			k.toUpperCase().endsWith("APIKEY")
-		)
-			secretValues.push(v);
+			k.toUpperCase().endsWith("APIKEY");
+		// Short values scrub only for strong credential names (exact
+		// split is safe there); weaker names (bare AUTH) need length >= 4.
+		if (v.length < 4 && !strong) continue;
+		if (segments.some((s) => CRED_SEGMENTS.has(s)) || strong) secretValues.push(v);
 	}
 	for (const v of secretValues) text = text.split(v).join("***");
 	text = text

@@ -462,14 +462,14 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 						}
 					};
 					let beatBefore = tryReadBeat();
-					for (let waited = 0; waited < 30 && beatBefore === null; waited += 1) {
+					for (let waited = 0; waited < 8 && beatBefore === null; waited += 1) {
 						await sleep(10);
 						beatBefore = tryReadBeat();
 					}
 					now += 100;
 					await sleep(100);
 					let beatLanded = false;
-					for (let waited = 0; waited < 30; waited += 1) {
+					for (let waited = 0; waited < 8; waited += 1) {
 						const beatNow = tryReadBeat();
 						if (beatNow !== null && beatNow !== beatBefore) {
 							beatLanded = true;
@@ -508,6 +508,9 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 				releaseOwner.resolve();
 			} catch (error) {
 				releaseOwner.resolve();
+				// Never leave `done` hanging the runner if the owner never
+				// started its callback; the original error is the failure.
+				void done.catch(() => {});
 				throw error;
 			}
 			expect(attempts.length).toBeGreaterThan(0);

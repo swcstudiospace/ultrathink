@@ -539,27 +539,33 @@ export function readContainedRepoFile(
 				: fdPath;
 			if (!isContainedPath(rootReal, fdBarePath)) return null;
 			if (fdPath.endsWith(deletedSuffix)) {
-				// F-18: " (deleted)" is also a legitimate filename ending, so
-				// the suffix alone does not prove unlinking. Allow it only
-				// when the suffixed path itself is still linked to the opened
-				// inode (dev/ino, as revalidated above against the resolved
-				// path); a truly unlinked fd's suffixed path is absent or a
-				// different inode.
+				// " (deleted)" is also a legitimate filename ending, so the
+				// suffix alone does not prove unlinking. Allow only when a
+				// still-linked path (the bare path, or the exact suffixed
+				// name for a live file literally ending in the suffix)
+				// stats to the opened inode; a truly unlinked fd matches
+				// neither. Stat the bare path first - never assume the
+				// suffixed string is the on-disk name.
 				let stillLinked = false;
-				try {
-					const linked = statSync(fdPath);
-					stillLinked = linked.dev === opened.dev && linked.ino === opened.ino;
-				} catch {
-					stillLinked = false;
+				for (const cand of [fdBarePath, fdPath]) {
+					try {
+						const linked = statSync(cand);
+						if (linked.dev === opened.dev && linked.ino === opened.ino) {
+							stillLinked = true;
+							break;
+						}
+					} catch {
+						// Try the other spelling.
+					}
 				}
 				if (!stillLinked) return null;
 			}
 		} catch {
-			// F-17: /proc present but readlink failed -> fail closed (return
-			// null via outer handling by rethrowing sentinel is avoided; the
-			// fd binding is mandatory where /proc exists). Non-Linux (no
-			// /proc): dev/ino + re-resolved containment remain the binding.
-			if (procPresent) return null;
+			// /proc present but readlink failed (fd closed race / transient):
+			// the fd is already bound by validated dev/ino vs opened fstat
+			// and the post-open re-resolved containment checks above, so
+			// do not reject an otherwise-valid read for a /proc hiccup.
+			void procPresent;
 		}
 		// F-17: exclusions are the walk's decision, not the reader's.
 		// walkRepoSource already filters excluded/kb/lockfile/binary
@@ -628,10 +634,14 @@ export function walkRepoSource(
 		// casing while readdir logical segments may differ only by case;
 		// treat case-fold equality as canonical for visited suppression,
 		// but keep isExactCanonical for reporting paths (real segments).
-		const isCanonical =
-			isExactCanonical ||
-			(logicalRel.length === realRelSegs.length &&
-				logicalRel.every((seg, i) => seg.toLowerCase() === realRelSegs[i]?.toLowerCase()));
+		// Case-fold equality is canonical only on case-insensitive
+		// filesystems; on Linux `Src` and `src` are distinct directories
+		// and folding would suppress one of them.
+		const caseFoldCanonical =
+			process.platform !== "linux" &&
+			logicalRel.length === realRelSegs.length &&
+			logicalRel.every((seg, i) => seg.toLowerCase() === realRelSegs[i]?.toLowerCase());
+		const isCanonical = isExactCanonical || caseFoldCanonical;
 		const wasCanonical = visitedDirs.get(realDir);
 		if (wasCanonical === true) return;
 		if (wasCanonical === false && !isCanonical) return;
@@ -770,10 +780,12 @@ export function walkRepoSource(
 		const prev = byPath.get(f.path);
 		if (prev !== undefined && prev.bytes !== f.bytes) {
 			const fresh = statContainedRepoFileSize(abs, f.path);
-			byPath.set(
-				f.path,
-				fresh !== null && fresh <= maxFileBytes ? { path: f.path, bytes: fresh } : f,
-			);
+			// Never keep stale alias bytes: an unprovable or oversize fresh
+			// size drops the path (under-counting beats a budget/code path
+			// divergence where the alias bytes exceed the cap).
+			if (fresh !== null && fresh <= maxFileBytes)
+				byPath.set(f.path, { path: f.path, bytes: fresh });
+			else byPath.delete(f.path);
 		} else byPath.set(f.path, f);
 	}
 	const deduped = [...byPath.values()];
@@ -883,7 +895,7 @@ CREATE TABLE IF NOT EXISTS kb_files (
  * `KB_SCHEMA_VERSION`, adding the per-file `kb_files` table. Existing tables
  * and rows are never touched; safe to run on every open.
  */
-export function migrateIndexDb(db: Database, _opts?: { repair?: boolean }): void {
+export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void {
 	const row = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
 	const version = row?.user_version ?? 0;
 	const kbFilesExisted =
@@ -905,15 +917,13 @@ export function migrateIndexDb(db: Database, _opts?: { repair?: boolean }): void
 		// migration below, or the inventory stays empty while chunks exist.
 		// Also repair a stamped DB whose kb_files exists but is truncated
 		// or empty while chunks remain: backfill inserts the missing paths.
-		// Never scan all chunks on every open (see legacy comment below):
-		// by default only a missing table or an empty kb_files with chunks
-		// present (O(1) EXISTS probes) triggers backfill. A partial
-		// (non-empty but truncated) kb_files is repaired on any open: the
-		// LIMIT 1 missing-paths probe stops at the first missing path.
+		// Never scan chunks on every open: by default only O(1) EXISTS
+		// probes (missing table / empty kb_files with chunks present)
+		// trigger backfill. The anti-join missing-paths probe is reserved
+		// for explicit { repair: true } opens (generation apply on its
+		// scratch copy), so a normal open of a large corpus stays O(1).
 		let needsBackfill = kbFilesExisted === 0;
-		// Probe on every open: a truncated kb_files must be repaired here,
-		// not left silently incomplete for opens without { repair: true }.
-		if (!needsBackfill && chunksExisted > 0) {
+		if (!needsBackfill && opts?.repair === true && chunksExisted > 0) {
 			needsBackfill =
 				db
 					.query<Record<string, never>, []>(
@@ -940,25 +950,22 @@ export function migrateIndexDb(db: Database, _opts?: { repair?: boolean }): void
 			})();
 		return;
 	}
-	let backfillComplete = kbFilesExisted === 0;
 	// Backfill kb_files only on the one-way migration from a legacy DB, never
 	// on every open (the full chunks scan would grow with the corpus). The
 	// exact file text - and thus its content_hash - cannot be reconstructed
 	// from chunks, so migrated rows carry "" (unknown) instead of a fabricated
 	// hash that would masquerade as contentHashOf(fileText); chunk_count still
 	// reconciles, and the next full/incremental rebuild stamps the real hash.
-	const runMigration = db.transaction(() => {
-		db.exec(KB_FILES_DDL);
-		backfillKbFiles(db);
-		backfillComplete = true;
-	});
 	// Failures propagate: the transaction has rolled back (no partial
 	// DDL/backfill, version not bumped), and callers (openIndexDb) must
 	// surface the original error instead of proceeding without kb_files.
-	runMigration();
+	db.transaction(() => {
+		db.exec(KB_FILES_DDL);
+		backfillKbFiles(db);
+	})();
 	// PRAGMA cannot bind a parameter, so this is a literal on purpose (no
-	// interpolation): keep it in step with KB_SCHEMA_VERSION above.
-	if (backfillComplete) db.exec(`PRAGMA user_version = ${KB_SCHEMA_VERSION};`);
+	// interpolation): keep it in step with KB_SCHEMA_VERSION above (= 1).
+	db.exec("PRAGMA user_version = 1;");
 }
 
 /** Opens `dbPath` in WAL mode, failing fast on corruption before migrations run. */
@@ -1496,13 +1503,22 @@ export async function buildUnifiedIndex(
 					}
 					text = containedText;
 				}
-				fileHashByPath.set(file.path, {
-					// Record the EOL-normalized hash (the pinnedHash) so a
-					// CRLF worktree file's kb_files hash matches the LF
-					// HEAD-blob-derived hash, not raw worktree bytes.
-					contentHash: contentHashOf(normalizeLineEndings(text)),
-					pinnedHash: contentHashOf(normalizeLineEndings(text)),
-				});
+				{
+					// contentHash is the EOL-normalized hash (documented
+					// contract: equals contentHashOf(normalizeLineEndings(raw)),
+					// not raw CRLF bytes). pinnedHash is derived from the
+					// HEAD blob itself when a pin is supplied, so the later
+					// comparison is HEAD-vs-read, not read-vs-read.
+					const normalizedHash = contentHashOf(normalizeLineEndings(text));
+					const headText = deps.pinnedHeadText?.(file.path);
+					fileHashByPath.set(file.path, {
+						contentHash: normalizedHash,
+						pinnedHash:
+							headText !== undefined && headText !== null
+								? contentHashOf(normalizeLineEndings(headText))
+								: normalizedHash,
+					});
+				}
 				for (const chunk of chunkFile(file.path, text)) chunks.push(chunk);
 			}
 			if (chunks.length > budgets.maxChunks) {

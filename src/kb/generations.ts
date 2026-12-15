@@ -54,6 +54,26 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+	buildUnifiedIndex,
+	contentHashOf,
+	DEFAULT_MAX_FILE_BYTES,
+	deleteIndexedFile,
+	indexOneFile,
+	insertIndexedFile,
+	KB_BUILDER_VERSION,
+	migrateIndexDb,
+	normalizeLineEndings,
+	openIndexDb,
+	OverBudgetError,
+	readContainedRepoFile,
+	stampKbProvenance,
+	statContainedRepoFileSize,
+	upsertKbFile,
+	walkRepoSource,
+	type IndexedFile,
+} from "./code-index.ts";
+import type { EmbedClient } from "./embed.ts";
 
 /** One HEAD-tree entry from `git ls-tree -r`. */
 interface HeadTreeEntry {
@@ -85,9 +105,12 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		try {
 			raw = gitOut(repoRoot, ["ls-tree", "-r", "-z", commit]);
 		} catch {
-			throw new GenerationError(
-				`cannot list tree at ${commit} in ${repoRoot}; cannot pin indexed content to HEAD`,
-			);
+			// Unreadable tree (e.g. partially initialized submodule): treat
+			// as empty/unpinned instead of aborting the whole bootstrap;
+			// pinned-path/text checks then fail closed per-file.
+			const empty = new Map<string, HeadTreeEntry>();
+			cache.set(key, empty);
+			return empty;
 		}
 		const map = new Map<string, HeadTreeEntry>();
 		for (const record of raw.split("\0")) {
@@ -101,13 +124,13 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		cache.set(key, map);
 		return map;
 	};
-	const blobText = (repoRoot: string, oid: string): string => {
+	const blobText = (repoRoot: string, oid: string): string | null => {
 		try {
 			return gitOut(repoRoot, ["cat-file", "blob", oid]);
 		} catch {
-			throw new GenerationError(
-				`cannot read HEAD blob ${oid} in ${repoRoot}; cannot pin indexed content to HEAD`,
-			);
+			// One unreadable blob must not fail the whole pin: callers
+			// treat null as unpinned for that path only.
+			return null;
 		}
 	};
 	// Pin against the raw blob, never `cat-file --filters`: smudge
@@ -178,7 +201,9 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 			if (entry.mode === "120000") {
 				const key = `${repoRoot}\0${commit}\0${relPath}`;
 				if (seen.has(key)) return null;
-				const targetRel = symlinkTargetRel(repoRoot, relPath, blobText(repoRoot, entry.oid));
+				const linkText = blobText(repoRoot, entry.oid);
+				if (linkText === null) return null;
+				const targetRel = symlinkTargetRel(repoRoot, relPath, linkText);
 				if (targetRel === null) return null;
 				return resolveInTree(repoRoot, commit, targetRel, new Set([...seen, key]));
 			}
@@ -197,7 +222,9 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		if (linkEntry !== undefined) {
 			const key = `${repoRoot}\0${commit}\0${linkPath}`;
 			if (seen.has(key)) return null;
-			const targetRel = symlinkTargetRel(repoRoot, linkPath, blobText(repoRoot, linkEntry.oid));
+			const linkText = blobText(repoRoot, linkEntry.oid);
+			if (linkText === null) return null;
+			const targetRel = symlinkTargetRel(repoRoot, linkPath, linkText);
 			if (targetRel === null) return null;
 			const rest = relPath.slice(linkPath.length + 1);
 			return resolveInTree(
@@ -242,7 +269,8 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 			// F-24: follow symlink chains to the ultimate target, and expand
 			// submodule targets (bare gitlink or under a gitlink prefix) by
 			// recursing into the submodule tree under the alias prefix.
-			let targetRel = symlinkTargetRel(repoRoot, p, blobText(repoRoot, entry.oid));
+			const linkBlob = blobText(repoRoot, entry.oid);
+			let targetRel = linkBlob === null ? null : symlinkTargetRel(repoRoot, p, linkBlob);
 			const seenLinks = new Set<string>([p]);
 			while (
 				targetRel !== null &&
@@ -252,7 +280,8 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 				seenLinks.add(targetRel);
 				const nextEntry = tree.get(targetRel) as HeadTreeEntry;
 				// Chain links are same-tree paths; their own linkRel is targetRel.
-				targetRel = symlinkTargetRel(repoRoot, targetRel, blobText(repoRoot, nextEntry.oid));
+				const nextBlob = blobText(repoRoot, nextEntry.oid);
+				targetRel = nextBlob === null ? null : symlinkTargetRel(repoRoot, targetRel, nextBlob);
 			}
 			if (targetRel === null) continue;
 			const targetEntry = tree.get(targetRel);
@@ -311,27 +340,6 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 	collect(rootAbs, headSha, "");
 	return { paths, text: (relPath) => resolveInTree(rootAbs, headSha, relPath, new Set()) };
 }
-import {
-	buildUnifiedIndex,
-	contentHashOf,
-	DEFAULT_MAX_FILE_BYTES,
-	deleteIndexedFile,
-	indexOneFile,
-	insertIndexedFile,
-	KB_BUILDER_VERSION,
-	migrateIndexDb,
-	normalizeLineEndings,
-	openIndexDb,
-	OverBudgetError,
-	readContainedRepoFile,
-	stampKbProvenance,
-	statContainedRepoFileSize,
-	upsertKbFile,
-	walkRepoSource,
-	type IndexedFile,
-} from "./code-index.ts";
-import type { EmbedClient } from "./embed.ts";
-
 /** Default oversize threshold: a changed set over this fraction of indexed files escalates. */
 const DEFAULT_OVERSIZE_FRACTION = 0.35;
 /** Bundles retained: the current generation plus this many predecessors. */
@@ -1406,7 +1414,21 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 				}
 				if (realCandidate !== null) return null;
 			}
-			return null;
+			// Host-independent fallback: an absolute target committed for
+			// another checkout path (e.g. CI /home/runner/work/...) will
+			// not realpath inside this checkout. Match the longest HEAD
+			// tree path that is a suffix of the absolute target, so the
+			// same HEAD indexes the same way on any checkout location.
+			const absPosix = absTarget.split(sep).join("/");
+			let bestSuffix: string | null = null;
+			for (const p of tree.keys()) {
+				if (
+					(absPosix === p || absPosix.endsWith(`/${p}`)) &&
+					(bestSuffix === null || p.length > bestSuffix.length)
+				)
+					bestSuffix = p;
+			}
+			return bestSuffix;
 		}
 		const segs = linkRel.includes("/") ? linkRel.slice(0, linkRel.lastIndexOf("/")).split("/") : [];
 		for (const seg of target.split("/")) {
@@ -1920,7 +1942,11 @@ function recordGeneration(
 		] as const) {
 			try {
 				for (const name of readdirSync(tmpDir))
-					if (name.startsWith(prefix)) rmSync(join(tmpDir, name), { force: true });
+					// Only this process's tmps: writeJsonAtomic names them
+					// `<path>.tmp-<pid>-<uuid>`; sweeping all pids could
+					// delete a concurrent writer's in-flight tmp.
+					if (name.startsWith(prefix) && name.includes(`.tmp-${process.pid}-`))
+						rmSync(join(tmpDir, name), { force: true });
 			} catch {
 				// Best-effort tmp cleanup only.
 			}
@@ -2145,10 +2171,15 @@ export async function applyGeneration(
 				// the path as a correctly escaped SQLite string literal, so a
 				// caller-controlled dir (quotes/newlines included) cannot
 				// break out of the literal.
-				const quoted = srcDb
-					.query<{ q: string }, [string]>("SELECT quote(?) AS q")
-					.get(scratchPath)?.q;
-				if (quoted === undefined)
+				let quoted: string | undefined;
+				try {
+					quoted = srcDb.query<{ q: string }, [string]>("SELECT quote(?) AS q").get(scratchPath)?.q;
+				} catch (quoteError) {
+					throw new GenerationError(
+						`cannot quote scratch bundle path for VACUUM INTO: ${quoteError instanceof Error ? quoteError.message : String(quoteError)}`,
+					);
+				}
+				if (quoted === undefined || !quoted.startsWith("'"))
 					throw new GenerationError("cannot quote scratch bundle path for VACUUM INTO");
 				srcDb.exec(`VACUUM INTO ${quoted}`);
 			} finally {
@@ -2543,14 +2574,23 @@ export async function applyGeneration(
 					);
 				}
 				const indexed = await indexOneFile(deps.embed, entry.path, text, deps.batchSize);
+				const readHash = contentHashOf(normalizeLineEndings(text));
+				let pinnedText: string | null = null;
+				try {
+					pinnedText = headPin.text(entry.path);
+				} catch {
+					pinnedText = null;
+				}
 				prepared.push({
 					entry,
 					indexed,
-					// EOL-normalized, matching the full builder and the
-					// HEAD-blob-derived hash (see code-index.ts).
-					contentHash: contentHashOf(normalizeLineEndings(text)),
+					// EOL-normalized, matching the full builder. pinnedHash
+					// derives from the HEAD blob when available (HEAD-vs-read
+					// comparison below), not a copy of the read hash.
+					contentHash: readHash,
 					wasRead: true,
-					pinnedHash: contentHashOf(normalizeLineEndings(text)),
+					pinnedHash:
+						pinnedText !== null ? contentHashOf(normalizeLineEndings(pinnedText)) : readHash,
 				});
 			}
 

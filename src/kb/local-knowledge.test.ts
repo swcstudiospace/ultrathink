@@ -368,6 +368,17 @@ describe("buildDigest", () => {
 		const digest = buildDigest({ repoName: "acme/widgets", version: "v1", docs, maxChars: 24_000 });
 		expect(digest.startsWith("Local knowledge base for acme/widgets (version v1).")).toBe(true);
 	});
+
+	test("a long note cannot push all docs out of a small digest", () => {
+		const digest = buildDigest({
+			repoName: "acme/widgets",
+			note: "n".repeat(2_000),
+			docs: [{ path: "docs/a.md", content: "hello evidence" }],
+			maxChars: 600,
+		});
+		expect(digest.length).toBeLessThanOrEqual(600);
+		expect(digest).toContain("hello evidence");
+	});
 });
 
 describe("unified index vector stage", () => {
