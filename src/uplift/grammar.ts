@@ -754,16 +754,20 @@ export function parseSpec(xml: string): ParseOutcome {
 	// (character REFERENCES to such code points are rejected by the entity scan).
 	for (let i = 0; i < xml.length; ) {
 		const cp = xml.codePointAt(i)!;
-		if (!isValidXmlCode(cp) && failures.length < MAX_GRAMMAR_FAILURES) {
-			failures.push(
-				failure(
-					"parse",
-					"malformed",
-					"",
-					"/",
-					`invalid XML 1.0 character U+${cp.toString(16).toUpperCase().padStart(4, "0")} at offset ${i}`,
-				),
-			);
+		if (!isValidXmlCode(cp)) {
+			if (failures.length < MAX_GRAMMAR_FAILURES) {
+				failures.push(
+					failure(
+						"parse",
+						"malformed",
+						"",
+						"/",
+						`invalid XML 1.0 character U+${cp.toString(16).toUpperCase().padStart(4, "0")} at offset ${i}`,
+					),
+				);
+			}
+			// F-7: stop scanning once the cap is reached; the cap bounds work, not just retained objects.
+			if (failures.length >= MAX_GRAMMAR_FAILURES) break;
 		}
 		i += cp > 0xffff ? 2 : 1;
 	}
@@ -830,6 +834,7 @@ export function parseSpec(xml: string): ParseOutcome {
 						),
 					);
 				}
+				if (failures.length >= MAX_GRAMMAR_FAILURES) break;
 				i += m[0].length;
 			} else {
 				if (failures.length < MAX_GRAMMAR_FAILURES)
@@ -844,6 +849,7 @@ export function parseSpec(xml: string): ParseOutcome {
 							'bare "&" is not a valid entity reference; escape it as &amp;',
 						),
 					);
+				if (failures.length >= MAX_GRAMMAR_FAILURES) break;
 				i++;
 			}
 		} else i++;
@@ -2275,6 +2281,9 @@ export function repairSpecOnce(input: string): RepairOutcome {
 			if (!candP) continue; // F-6: no plural present - report only, never rename lone singular
 			if (!subtreeWellFormed(candP)) continue; // F-49/F-55: never splice an unclosed plural
 			if (candP && !mergeNamespaceSafe(candP, c)) continue; // F-6: discarded open-tag bindings
+			// F-10: merging discards the singular's open tag; refuse when it
+			// carries non-xmlns attributes, which would be lost silently.
+			if (Object.keys(c.attrs).some((k) => k !== "xmlns" && !k.startsWith("xmlns:"))) continue;
 			s = c;
 			p = candP;
 			break;
@@ -2435,9 +2444,13 @@ export function specDigest(xml: string): string {
 export function canonicalSpecPath(sessionId: string): string {
 	// F-9/F-30: refuse traversal/absolute forms, trailing dots (stripped on some
 	// filesystems, colliding ids), over-long ids, and Windows reserved device names.
-	// F-4: normalize trailing dot/space/hyphen/underscore forms other OS layers
-	// strip before testing reserved device names, and reject such trailing
-	// punctuation outright. COM0/LPT0 and the CONSOLE alias are reserved too.
+	// F-4: single trailing-punctuation rule - only a trailing dot is rejected
+	// (Windows strips trailing dots/spaces from the final filename component,
+	// so `evil.` could collide; spaces are already excluded by the id regex).
+	// Hyphen/underscore are legitimate id characters anywhere, including at
+	// the end and immediately before a dot (`con-.txt`, `s1-`), and empty
+	// dot-separated segments (`a..b`) are rejected under the same rule.
+	// COM0/LPT0 and the CONSOLE alias are reserved too.
 	// F-4 (round-1): the COM/LPT alternative is single-digit on purpose -
 	// Windows reserves only COM1-COM9/LPT1-LPT9, so COM10/LPT10 ids are safe.
 	// F-4: dotted ids are allowed; Windows sees only the segment before the
@@ -2448,13 +2461,12 @@ export function canonicalSpecPath(sessionId: string): string {
 	const stem = sessionId.split(".")[0]!.toUpperCase();
 	const reserved = /^(CON|CONSOLE|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/.test(stem);
 	if (
-		!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(sessionId) ||
-		/[.\-_ ]$/u.test(sessionId) ||
 		sessionId.length > 128 ||
 		// Returned filename component must fit filesystem limits (255 bytes,
-		// counting the `state/` prefix; the id regex admits ASCII only, so
-		// chars == bytes here).
-		`state/${sessionId}.spec.xml`.length > 255 ||
+		// counting the `state/` prefix; checked before the charset regex).
+		new TextEncoder().encode(`state/${sessionId}.spec.xml`).length > 255 ||
+		!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(sessionId) ||
+		/\.$|\.\./.test(sessionId) ||
 		reserved
 	) {
 		// F-8: escapeFailureValue, not JSON.stringify - the latter leaves
@@ -2542,7 +2554,7 @@ export function toCanonicalSpecRecord(
 	// parseSpec then rejects it as a misplaced xml PI and verification fails
 	// closed instead of the producer masking a malformed prolog.
 	let withoutDecl = xml;
-	if (xml.startsWith("<?xml") && (xml.length === 5 || /[ \t\r\n?]/.test(xml[5]!))) {
+	if (xml.startsWith("<?xml")) {
 		let quote = "";
 		let declEnd = -1;
 		for (let i = 5; i < xml.length - 1; i++) {
@@ -2757,9 +2769,9 @@ export function specMaxDepth(xml: string): number {
 		if (isDepthExempt(n)) return;
 		if (n.depth > max) max = n.depth;
 	});
-	// Fail closed on any parse failure: a malformed shallow tree (unclosed or
-	// mismatched-close) must not return <= MAX_DEPTH and pass a depth gate.
-	// A genuinely deep malformed tree keeps its true depth above the cap.
-	if (failures.length > 0) return Math.max(max, MAX_DEPTH + 1);
+	// F-8: pure depth measurement of the tolerant tree; validity is
+	// validateSpecGrammar's job, not silently encoded here. Only a
+	// root-less parse (no tree to measure) fails closed above the cap.
+	void failures;
 	return max;
 }

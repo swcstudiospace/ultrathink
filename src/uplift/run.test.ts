@@ -72,6 +72,20 @@ describe("runUplift", () => {
 		expect(UPLIFT_SYSTEM_PROMPT).toContain("NOT live-required");
 	});
 
+	test("F-5: default gate tolerates legacy-tolerated parse defects; enforce does not", async () => {
+		const original = "add a clients list page";
+		const stray = `<BUILD_PROMPT>${children.replace("<SCOPE>list</SCOPE>", "<SCOPE>a < b</SCOPE>")}</BUILD_PROMPT>`;
+		const byDefault = await runUplift({ original, complete: async () => stray });
+		expect(byDefault.source).toBe("llm");
+		const enforced = await runUplift({
+			original,
+			grammarGate: "enforce",
+			complete: async () => stray,
+		});
+		expect(enforced.source).toBe("fallback");
+		expect(enforced.fallbackReason).toContain("grammar_invalid:");
+	});
+
 	test("F-6/F-5: root MERGE_GATE and tab-vs-&#9; xmlns divergence fall back live", async () => {
 		const original = "add a clients list page";
 		const withGate = await runUplift({

@@ -1076,8 +1076,8 @@ export function checkUpliftXml(
 		sRoot &&
 		sOpenEnd !== -1 &&
 		sClose !== -1 &&
-		new RegExp(`^<ORIGINAL>[\\s\\S]*?</ORIGINAL></${root.name}>`, "i").test(
-			sanitized.slice(sOpenEnd + 1, sanitized.indexOf(">", sClose) + 1),
+		/^\s*<ORIGINAL(?:[ \t\r\n][^>]*)?>[\s\S]*?<\/ORIGINAL>\s*$/i.test(
+			sanitized.slice(sOpenEnd + 1, sClose),
 		)
 	)
 		return { ok: false, reason: "missing_child", missing: allMissing };

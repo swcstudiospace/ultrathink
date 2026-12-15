@@ -273,9 +273,9 @@ describe("validator mechanics", () => {
 	test("F-5: specMaxDepth for unparseable input returns its true tolerant depth", () => {
 		// Unclosed deep nesting: tolerant tree is depth 7, so a <=4 gate fails it.
 		expect(specMaxDepth("<BUILD_PROMPT><A><B><C><D><E><F>")).toBe(7);
-		// Shallow unparseable input fails closed above the cap (F-6), not at 2.
-		expect(specMaxDepth("<BUILD_PROMPT><A>")).toBeGreaterThan(MAX_DEPTH);
-		expect(specMaxDepth("<BUILD_PROMPT><A><B></A></B></BUILD_PROMPT>")).toBeGreaterThan(MAX_DEPTH);
+		// F-8: pure depth - shallow malformed trees report their true depth.
+		expect(specMaxDepth("<BUILD_PROMPT><A>")).toBe(2);
+		expect(specMaxDepth("<BUILD_PROMPT><A><B></A></B></BUILD_PROMPT>")).toBe(3);
 		expect(specMaxDepth("no xml")).toBeGreaterThan(MAX_DEPTH);
 	});
 
@@ -949,6 +949,24 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		expect(() => canonicalSpecPath("a".repeat(129))).toThrow();
 		expect(canonicalSpecPath("a".repeat(128))).toBe(`state/${"a".repeat(128)}.spec.xml`);
 		expect(canonicalSpecPath("s1")).toBe("state/s1.spec.xml");
+		// F-4: hyphen/underscore are legitimate trailing chars; empty dot segments reject.
+		expect(canonicalSpecPath("s1-")).toBe("state/s1-.spec.xml");
+		expect(canonicalSpecPath("s1_")).toBe("state/s1_.spec.xml");
+		expect(() => canonicalSpecPath("a..b")).toThrow();
+		expect(() => canonicalSpecPath("CON..txt")).toThrow();
+		// F-9: every malformed position-0 declaration takes the same invalid-declaration path.
+		expect(() => toCanonicalSpecRecord(`<?xml?><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "o", "s1")).toThrow(
+			/invalid XML declaration/,
+		);
+		expect(() =>
+			toCanonicalSpecRecord(`<?xmlfoo?><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "o", "s1"),
+		).toThrow(/invalid XML declaration/);
+		// F-10: attribute-bearing singular is not merged (attributes would be lost).
+		const attrRepair = repairSpecOnce(
+			canonical("BUILD_PROMPT", CORE + '<AMBIGUITY id="x">only</AMBIGUITY>'),
+		);
+		expect(attrRepair.xml).toContain('<AMBIGUITY id="x">only</AMBIGUITY>');
+		expect(attrRepair.repairs.join(" ")).not.toContain("normalised doublet");
 	});
 
 	test("F-31/F-8: empty surface is an orphan-repair candidate; direct TRANSITION beyond cap is NOT depth-exempt", () => {

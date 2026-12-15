@@ -92,7 +92,7 @@ export async function runUplift(input: {
 		let checked = checkUpliftXml(reply, original, undefined, seamOpts);
 		// F-7 advisory default: a strict missing_child retries under the legacy
 		// presence contract so pre-tightening callers do not regress to fallback.
-		if (!checked.ok && checked.reason === "missing_child" && input.grammarGate === "advisory")
+		if (!checked.ok && checked.reason === "missing_child" && input.grammarGate !== "enforce")
 			checked = checkUpliftXml(reply, original, undefined, {
 				presence: "legacy",
 				...seamOpts,
@@ -121,9 +121,19 @@ export async function runUplift(input: {
 		// section falls back instead of returning source=llm unexamined.
 		const grammar = validateSpecGrammar(xml);
 		const staged = new Set(["OUT_OF_SCOPE", "ASSUMPTIONS", "AMBIGUITIES"]);
-		const blocking = grammar.failures.filter(
-			(f) => !(f.check === "skeleton" && f.code === "missing_child" && staged.has(f.tag)),
-		);
+		const blocking = grammar.failures.filter((f) => {
+			if (f.check === "skeleton" && f.code === "missing_child" && staged.has(f.tag)) return false;
+			// F-5: the default (non-"enforce") gate preserves the legacy tolerant
+			// seam: parse-only failures the legacy scanner accepted (stray "<",
+			// bare "&", custom entities, DOCTYPE) and legacy-retry skeleton gaps
+			// do not fall back; explicit "enforce" opts into fail-closed parsing.
+			if (
+				input.grammarGate !== "enforce" &&
+				(f.check === "parse" || (f.check === "skeleton" && f.code === "missing_child"))
+			)
+				return false;
+			return true;
+		});
 		// F-6: default enforces live (falls back); only explicit "advisory"
 		// opt-in returns the llm result despite blocking findings.
 		if (blocking.length > 0 && input.grammarGate !== "advisory") {
