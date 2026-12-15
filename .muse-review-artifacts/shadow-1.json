@@ -1,38 +1,71 @@
 {
-  "briefHash": "0c1b24f340e29a6b524428e75ba215fc4c938919f8dfb8c97699afd573d7ec90",
+  "briefHash": "7c3a1327cef49ce700516eaa018a968aa66b74166ebcac1ef6dcfac9680fc294",
   "verdict": {
-    "briefHash": "0c1b24f340e29a6b524428e75ba215fc4c938919f8dfb8c97699afd573d7ec90",
+    "briefHash": "7c3a1327cef49ce700516eaa018a968aa66b74166ebcac1ef6dcfac9680fc294",
     "repo": "swcstudiospace/ultrathink",
-    "pr": 510,
-    "headSha": "aa9a2b21e05a74766a102f42ff9e7a2f9e4be476",
+    "pr": 514,
+    "headSha": "d7af2305eebaab88a3ff9e48455ee948acc291fe",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 3,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
+      "openMajors": 2,
       "openMinors": 0,
       "openNits": 0,
       "minorDeduction": 0,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 514,
+        "headSha": "d7af2305eebaab88a3ff9e48455ee948acc291fe",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".planning/STATE.md: progress.completed_phases remains 0 and completed_plans remains 0, while the same diff marks Phase 187 complete in ROADMAP.md, adds the completed 187-01-SUMMARY.md, and states in S",
+        "body": ".planning/STATE.md: progress.completed_phases remains 0 and completed_plans remains 0, while the same diff marks Phase 187 complete in ROADMAP.md, adds the completed 187-01-SUMMARY.md, and states in STATE.md body that Phase 187 is complete; the frontmatter progress therefore misreports completion.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 514,
+        "headSha": "d7af2305eebaab88a3ff9e48455ee948acc291fe",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".planning/STATE.md: stopped_at still reads 'Completed 113-decomposition-task-matrix verification refresh at c216dc3', which contradicts last_activity_desc and Current Position in the same diff (Phase ",
+        "body": ".planning/STATE.md: stopped_at still reads 'Completed 113-decomposition-task-matrix verification refresh at c216dc3', which contradicts last_activity_desc and Current Position in the same diff (Phase 187 complete, Phase 188 executing) and references an unrelated phase/commit not introduced or explained in the diff.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "4 parts across 14 files"
+        "detail": "2 parts across 4 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 5 confidence 0.9"
+        "detail": "score 4 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -52,7 +85,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (4 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -61,8 +94,8 @@
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       }
     ],
     "panelComplete": false,
@@ -161,33 +194,31 @@
         }
       ]
     },
-    "synthesisAt": 1797220397873,
-    "signature": "964b5ddfabac1eaf920b3e44e64553cf1863b40a148a085c5ef93063da8677a3"
+    "synthesisAt": 1797346409622,
+    "signature": "6ce7db02cd6d832b9d6f422ef0f0ad6732f1e6921156660a7e7f578e4edd39b8"
   },
   "panelScore": {
-    "score": 4,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 2,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4.5,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 1,
+    "openMajors": 2,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -205,7 +236,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (4 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -215,9 +246,13 @@
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
+    "panelOnly": [
+      "|correctness|.planning/STATE.md: progress.completed_phases remains 0 and completed_plans remains 0, while the same diff marks Phase 1",
+      "|correctness|.planning/STATE.md: stopped_at still reads 'Completed 113-decomposition-task-matrix verification refresh at c216dc3', wh"
+    ],
     "incumbentOnly": [
-      "src/kb/cli.ts|correctness|When the manifest contains only null-branch (skipped) repos, runSyncAll takes the repos.length===0 shortcut and reports "
+      ".planning/STATE.md|correctness|STATE progress counters contradict the phase completion recorded in this diff: completed_phases remains 0 and total_plan",
+      ".planning/STATE.md|correctness|stopped_at records 'Completed 113-decomposition-task-matrix verification refresh at c216dc3', which matches neither the "
     ]
   },
   "perLens": [
@@ -230,9 +265,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 2,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -258,7 +293,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-510-aa9a2b21e05a",
+    "runId": "ci-swcstudiospace/ultrathink-514-d7af2305eeba",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
