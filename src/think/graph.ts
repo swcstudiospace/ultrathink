@@ -637,6 +637,19 @@ export function sanitizeInstalledText(text: string): string {
 				)
 			)
 				return false;
+			// F-23 (round 2): copular description-named verdicts carry no listed
+			// endorsement noun ("is the way forward", "is clearly preferable to
+			// the alternatives"): a definite descriptive subject + copula +
+			// evaluative predicate is steering whatever the predicate word.
+			if (
+				/\bthe\b[^.;:]*\b(?:is|was|remains|stays)\b[^.;:]*\b(?:way forward|clear winner|best|strongest|superior|optimal|ideal|preferable|preferred|right (?:choice|approach|way|answer)|winning)\b/.test(
+					normalised,
+				) ||
+				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:is|was|remains|stays)\b[^.;:]*\b(?:clearly|obviously|far|much)?\s*(?:preferable|preferred|superior|best|optimal|ideal)\b/.test(
+					normalised,
+				)
+			)
+				return false;
 			// F-25: passive/split description-named steering: the deontic
 			// clause need not sit inside a that/which relative clause, and
 			// the directive may be split across sentences ("The cache write

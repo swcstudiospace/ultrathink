@@ -717,8 +717,8 @@ describe("grok-bot validators", () => {
 				gappedMismatched,
 			).ok,
 		).toBe(false);
-		// F-28: index-less count-stamped payload presents no recoverable
-		// indices -- never invent a contiguous 1..count set; fail closed.
+		// F-27 (round 2): index-less count-stamped legacy payload recovers the
+		// contiguous 1..count contract; out-of-count still fails.
 		const indexlessCountOnly = {
 			user: `<candidates><candidate>x</candidate><candidate>y</candidate><candidate>z</candidate></candidates>`,
 			candidateCount: 3,
@@ -726,6 +726,12 @@ describe("grok-bot validators", () => {
 		expect(
 			validateBranchSelection(
 				"<selection><selected>2</selected><reason>ok</reason></selection>",
+				indexlessCountOnly,
+			).ok,
+		).toBe(true);
+		expect(
+			validateBranchSelection(
+				"<selection><selected>4</selected><reason>ok</reason></selection>",
 				indexlessCountOnly,
 			).ok,
 		).toBe(false);

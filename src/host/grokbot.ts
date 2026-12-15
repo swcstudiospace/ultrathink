@@ -572,8 +572,19 @@ export function validateBranchSelection(
 								// indices falls back to contiguous legacy bounds.
 								const parsed = presentedCandidateIndices(request.user ?? "");
 								if (parsed.length === request.candidateCount) return parsed;
-								// F-28: index-less payloads present no recoverable
-								// indices -- never invent a contiguous 1..count set.
+								// F-27 (round 2): legacy index-less payloads (no index
+								// attributes anywhere) presented candidates by count
+								// alone -- recover the contiguous 1..count contract
+								// direct callers relied on. Payloads carrying index
+								// attributes that mismatch the stamp stay fail-closed.
+								if (
+									parsed.length === 0 &&
+									request.candidateCount >= 1 &&
+									!/<candidates>[\s\S]*?<candidate[^>]*\bindex\s*=/.test(request.user ?? "") &&
+									((request.user ?? "").match(/<candidate(?=[\s>])/g)?.length ?? 0) ===
+										request.candidateCount
+								)
+									return Array.from({ length: request.candidateCount }, (_, i) => i + 1);
 								return [];
 							})()
 						: []

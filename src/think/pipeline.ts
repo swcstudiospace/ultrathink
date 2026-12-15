@@ -631,6 +631,18 @@ function selectorCandidateText(text: string): string {
 				)
 			)
 				return false;
+			// F-23 (round 2): copular description-named verdicts ("is the way
+			// forward", "is clearly preferable to the alternatives") -- see
+			// the matching rule in sanitizeInstalledText (graph.ts).
+			if (
+				/\bthe\b[^.;:]*\b(?:is|was|remains|stays)\b[^.;:]*\b(?:way forward|clear winner|best|strongest|superior|optimal|ideal|preferable|preferred|right (?:choice|approach|way|answer)|winning)\b/.test(
+					normalised,
+				) ||
+				/\bthe\b[^.;:]*\b(?:that|which)\b[^.;:]*\b(?:is|was|remains|stays)\b[^.;:]*\b(?:clearly|obviously|far|much)?\s*(?:preferable|preferred|superior|best|optimal|ideal)\b/.test(
+					normalised,
+				)
+			)
+				return false;
 			// F-25: passive/split description-named steering (see graph.ts).
 			if (
 				/\b(?:the|this|that|it)\b[^.;:]*\b(?:should|must|ought|needs?|has to|is to|are to|deserves?)\b[^.;:]*\b(?:be|been|being)\b/.test(
@@ -848,6 +860,12 @@ async function rawCompletion(
 }
 
 /** One branch of a node's tree: one throttled call through one lens. Throws the raw failure; never writes the node. */
+/** F-26 (round 2): provider attempts a completer reports for one logical call (its internal retries/failover), folded into measured spend; unreported calls count once. */
+function providerAttemptCount(error: unknown): number {
+	const attempts = readReport(rootCause(error))?.attempts;
+	return typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1 ? attempts : 1;
+}
+
 async function attemptBranch(
 	opts: RunThinkOptions,
 	graph: ThoughtGraph,
@@ -855,6 +873,7 @@ async function attemptBranch(
 	branchIndex: number,
 	noteBranch?: () => void,
 	reserveBranch?: () => boolean,
+	raceState?: { lost: boolean },
 ): Promise<BranchFill> {
 	// F-26: hard 48 ceiling at launch (reservation counted synchronously, so
 	// parallel siblings cannot all pass the gate together); stamps release it.
@@ -867,16 +886,19 @@ async function attemptBranch(
 	// completer that ignored the signal), so measured accounting never
 	// understates billed branch calls abandoned by the race.
 	const callAbort = new AbortController();
-	let raceLost = false;
 	let stamped = false;
-	const stamp = (): void => {
-		if (stamped) return;
+	// F-25 (round 2): stamp(count) counts only a call settled before the
+	// tree race outcome was decided (raceState.lost, set when a sibling
+	// abort wins). A branch abandoned by that race that later settles is
+	// NOT counted as a completed measured attempt, even when opts.signal
+	// itself is still live; no late-settlement handler stamps it.
+	const stamp = (count = 1): void => {
+		if (stamped || raceState?.lost) return;
 		stamped = true;
-		noteBranch?.();
-		node.branchAttempts = (node.branchAttempts ?? 0) + 1;
+		for (let i = 0; i < count; i++) noteBranch?.();
+		node.branchAttempts = (node.branchAttempts ?? 0) + count;
 	};
 	const onAbort = (): void => {
-		raceLost = true;
 		callAbort.abort(opts.signal?.reason);
 	};
 	if (opts.signal && typeof opts.signal.addEventListener === "function") {
@@ -889,18 +911,11 @@ async function attemptBranch(
 		totBranchUserPayload(opts.uplift, graph, node, branchIndex),
 		callAbort.signal,
 	);
-	void completion.then(
-		() => {
-			if (raceLost && !opts.signal?.aborted) stamp();
-		},
-		(error: unknown) => {
-			if (raceLost && !opts.signal?.aborted && !isAbortError(rootCause(error))) stamp();
-		},
-	);
 	try {
 		raw = await completion;
 	} catch (error) {
-		if (!isAbortError(rootCause(error)) && !opts.signal?.aborted) stamp();
+		if (!isAbortError(rootCause(error)) && !opts.signal?.aborted)
+			stamp(providerAttemptCount(error));
 		throw error;
 	} finally {
 		opts.signal?.removeEventListener?.("abort", onAbort);
@@ -935,25 +950,20 @@ async function attemptSelection(
 	const callAbort = new AbortController();
 	let raceLost = false;
 	let stamped = false;
-	const stamp = (): void => {
-		if (stamped) return;
+	// F-25 (round 2): as attemptBranch -- only a call settled before the
+	// race outcome counts; a late settlement after the watcher won is
+	// never stamped (no late-settlement handler).
+	const stamp = (count = 1): void => {
+		if (stamped || raceLost) return;
 		stamped = true;
-		noteSelection?.();
-		node.selectionAttempts = (node.selectionAttempts ?? 0) + 1;
+		for (let i = 0; i < count; i++) noteSelection?.();
+		node.selectionAttempts = (node.selectionAttempts ?? 0) + count;
 	};
 	const completion = rawCompletion(
 		opts,
 		TOT_SELECTOR_SYSTEM_PROMPT,
 		selectorUserPayload(opts.uplift, graph, node, branches),
 		callAbort.signal,
-	);
-	void completion.then(
-		() => {
-			if (raceLost && !opts.signal?.aborted) stamp();
-		},
-		(error: unknown) => {
-			if (raceLost && !opts.signal?.aborted && !isAbortError(rootCause(error))) stamp();
-		},
 	);
 	try {
 		if (opts.signal && typeof opts.signal.addEventListener === "function") {
@@ -980,7 +990,8 @@ async function attemptSelection(
 			raw = await completion;
 		}
 	} catch (error) {
-		if (!isAbortError(unwrapRetryError(error)) && !opts.signal?.aborted) stamp();
+		if (!isAbortError(unwrapRetryError(error)) && !opts.signal?.aborted)
+			stamp(providerAttemptCount(error));
 		throw error;
 	}
 	if (!opts.signal?.aborted) stamp();
@@ -1013,8 +1024,11 @@ async function attemptBranches(
 	// branchAttempts stamps at tree start also raced concurrent workers,
 	// which all observed the same remaining budget and overshot together.
 	const count = branchCountFor(node);
+	// F-25 (round 2): shared race outcome -- set when a sibling abort wins,
+	// so abandoned branches settling later are not stamped (attemptBranch).
+	const raceState = { lost: false };
 	const branches = Array.from({ length: count }, (_, branchIndex) =>
-		attemptBranch(opts, graph, node, branchIndex, noteBranch, reserveBranch),
+		attemptBranch(opts, graph, node, branchIndex, noteBranch, reserveBranch, raceState),
 	);
 	// The first abort rejection settles the race at once: a hanging sibling may only settle on a signal that fires
 	// after this attempt returns, so waiting for allSettled could wait forever. Non-abort rejections never settle
@@ -1024,7 +1038,10 @@ async function attemptBranches(
 	for (const branch of branches) {
 		void branch.then(undefined, (reason: unknown) => {
 			const root = unwrapRetryError(reason);
-			if (isAbortError(root)) rejectOnAbort(root);
+			if (isAbortError(root)) {
+				raceState.lost = true;
+				rejectOnAbort(root);
+			}
 		});
 	}
 	const settled = await Promise.race([Promise.allSettled(branches), abortWatcher]);
@@ -1625,7 +1642,11 @@ async function repairPass(
 		// nodes and stale successors alike) once spend reaches the
 		// ceiling; exempting stale successors let measured spend exceed
 		// the 48 ceiling with only a record-only flag.
-		if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) continue;
+		// F-29 (round 2): stale successors (real fill, read a placeholder) are
+		// exempt from this gate and refilled regardless below; overspend is
+		// flagged via actualBranchCalls. Never silently retain a stale fill.
+		const isStaleSuccessor = stale.has(node.id) && !ctx.failed.has(node.id);
+		if (!isStaleSuccessor && ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) continue;
 		// The branch budget bounds summed allocation per plan, not measured
 		// repair attempts: a stale successor must always be refilled after its
 		// predecessor is repaired, never retained filled against a
@@ -1654,12 +1675,21 @@ async function repairPass(
 					ctx.branchLaunched = Math.max(0, ctx.branchLaunched - 1);
 				},
 				() => {
-					if (ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET) return false;
+					// F-29 (round 2): stale successors reserve regardless of the gate.
+					if (
+						!isStaleSuccessor &&
+						ctx.branchCalls + ctx.branchLaunched >= BRANCH_BUDGET
+					)
+						return false;
 					ctx.branchLaunched++;
 					return true;
 				},
 				() => {
-					if (ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET) return false;
+					if (
+						!isStaleSuccessor &&
+						ctx.selectionCalls + ctx.selectionLaunched >= BRANCH_BUDGET
+					)
+						return false;
 					ctx.selectionLaunched++;
 					return true;
 				},

@@ -405,9 +405,11 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		...(record.skill ? { skill: record.skill.name } : {}),
 		...(plan?.graphId ? { graphId: plan.graphId } : {}),
 		...(graph?.goal ? { goal: graph.goal } : {}),
-		...(record.result.xml && !recordedBranchSpendExceeded(record)
-			? { fullPromptXml: sanitizeInstalledText(record.result.xml) }
-			: {}),
+		// F-24/F-28 (round 2): a persisted record is unauthenticated session
+		// data, so its result.xml is never dispatched as fullPromptXml and
+		// no recorded field (shape, accounting line, node stamps) decides
+		// withholding -- fail closed by construction. branchBudgetExceeded
+		// below stays advisory surfacing of any recorded claim over 48.
 		elapsedMs,
 		...(recordedBranchSpendExceeded(record) ? { branchBudgetExceeded: true } : {}),
 		nodes,
