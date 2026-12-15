@@ -105,7 +105,8 @@ export function buildPingPayload(input: BuildPayloadInput): PingEnvelope | null 
 	const net = new Map<string, "A" | "M" | "D">();
 	for (const commit of Array.isArray(event.commits) ? event.commits : []) {
 		for (const path of readStrings(commit.added)) net.set(path, "A");
-		for (const path of readStrings(commit.modified)) net.set(path, net.get(path) === "A" ? "A" : "M");
+		for (const path of readStrings(commit.modified))
+			net.set(path, net.get(path) === "A" ? "A" : "M");
 		for (const path of readStrings(commit.removed)) net.set(path, "D");
 	}
 	const paths: PingChangedPath[] = [...net.entries()].map(([path, status]) => ({ path, status }));
@@ -136,7 +137,9 @@ export function buildPingPayload(input: BuildPayloadInput): PingEnvelope | null 
 }
 
 function readStrings(value: unknown): string[] {
-	return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+	return Array.isArray(value)
+		? value.filter((item): item is string => typeof item === "string")
+		: [];
 }
 
 /** The exact POST body bytes for an envelope (stable key order via literals). */
@@ -159,7 +162,11 @@ export function serializePingBody(envelope: PingEnvelope): string {
 export function signPingPayload(
 	envelope: PingEnvelope,
 	secret: string,
-): { [KB_PING_SIGNATURE_HEADER]: string; [KB_PING_TIMESTAMP_HEADER]: string; [KB_PING_NONCE_HEADER]: string } {
+): {
+	[KB_PING_SIGNATURE_HEADER]: string;
+	[KB_PING_TIMESTAMP_HEADER]: string;
+	[KB_PING_NONCE_HEADER]: string;
+} {
 	return {
 		[KB_PING_SIGNATURE_HEADER]: kbPingSignatureHeader(secret, envelope),
 		[KB_PING_TIMESTAMP_HEADER]: String(envelope.ts),
@@ -173,7 +180,12 @@ export interface PostResult {
 }
 
 /** POST the signed ping; network errors reject so the CLI maps them to exit 1. */
-export async function postPing(url: string, envelope: PingEnvelope, secret: string, fetchImpl: typeof fetch = fetch): Promise<PostResult> {
+export async function postPing(
+	url: string,
+	envelope: PingEnvelope,
+	secret: string,
+	fetchImpl: typeof fetch = fetch,
+): Promise<PostResult> {
 	const body = serializePingBody(envelope);
 	const response = await fetchImpl(url, {
 		method: "POST",
@@ -203,7 +215,8 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<numb
 	let envelope: PingEnvelope | null = null;
 	const eventFile = flag("--from-event");
 	if (eventFile !== null) {
-		const event = JSON.parse(await Bun.file(eventFile).text()) as PushEventLike & Record<string, unknown>;
+		const event = JSON.parse(await Bun.file(eventFile).text()) as PushEventLike &
+			Record<string, unknown>;
 		envelope = buildPingPayload({ event, runId: flag("--run-id") ?? env.GITHUB_RUN_ID ?? "local" });
 	} else {
 		const repo = flag("--repo");
@@ -239,7 +252,9 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<numb
 		process.stdout.write(`kb-ping: ${result.status} ${result.body.slice(0, 512)}\n`);
 		return result.status >= 200 && result.status < 300 ? 0 : 1;
 	} catch (error) {
-		process.stderr.write(`kb-ping: post failed: ${error instanceof Error ? error.message : String(error)}\n`);
+		process.stderr.write(
+			`kb-ping: post failed: ${error instanceof Error ? error.message : String(error)}\n`,
+		);
 		return 1;
 	}
 }

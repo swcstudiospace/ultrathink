@@ -14,7 +14,7 @@ export function runPingMain(env: NodeJS.ProcessEnv = process.env): { stop(): voi
 	if (config.secret === null) {
 		process.stderr.write("ultrathink-kb-ping: ULTRATHINK_KB_PING_SECRET is required\n");
 		process.exitCode = 1;
-		return { stop: () => {}, port: 0 };
+		return { stop: () => undefined, port: 0 };
 	}
 	const handle = startPingReceiver({
 		dir: config.dir,

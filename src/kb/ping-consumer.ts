@@ -68,7 +68,9 @@ export class PingWrongBaseError extends Error {
 		readonly expectedBaseSha: string,
 		readonly actualHeadSha: string,
 	) {
-		super(`generation base ${expectedBaseSha.slice(0, 7)} diverged (pointer at ${actualHeadSha.slice(0, 7)})`);
+		super(
+			`generation base ${expectedBaseSha.slice(0, 7)} diverged (pointer at ${actualHeadSha.slice(0, 7)})`,
+		);
 		this.name = "WrongBaseError";
 	}
 }
@@ -106,7 +108,9 @@ export interface DrainDeps {
 /** Clone source lookup: the `kb/repos.json` manifest shape already on main (§3.1). */
 export function repoUrlFromManifest(dir: string, repo: string): string | null {
 	try {
-		const raw = JSON.parse(readFileSync(join(dir, "kb", "repos.json"), "utf8")) as { repos?: unknown };
+		const raw = JSON.parse(readFileSync(join(dir, "kb", "repos.json"), "utf8")) as {
+			repos?: unknown;
+		};
 		const entries = Array.isArray(raw?.repos) ? raw.repos : Array.isArray(raw) ? raw : [];
 		for (const entry of entries) {
 			if (entry === null || typeof entry !== "object") continue;
@@ -124,12 +128,20 @@ export function repoUrlFromManifest(dir: string, repo: string): string | null {
 export type DrainOutcome =
 	| { status: "empty" }
 	| { status: "unwired"; reposWithQueue: string[] }
-	| { status: "drained"; applied: { repo: string; mergeSha: string; generation: number }[]; skipped: string[] };
+	| {
+			status: "drained";
+			applied: { repo: string; mergeSha: string; generation: number }[];
+			skipped: string[];
+	  };
 
 /** Default git runner: real `git` via Bun.spawnSync (never a shell). */
 export const defaultGitRunner: PingGitRunner = {
 	run(cwd, args) {
-		const proc = Bun.spawnSync({ cmd: ["git", "-C", cwd, ...args], stdout: "pipe", stderr: "pipe" });
+		const proc = Bun.spawnSync({
+			cmd: ["git", "-C", cwd, ...args],
+			stdout: "pipe",
+			stderr: "pipe",
+		});
 		if (proc.exitCode !== 0) {
 			throw new Error(`git ${args.join(" ")} failed: ${proc.stderr.toString().trim()}`);
 		}
@@ -167,7 +179,12 @@ export function ensureRepoMirror(
 }
 
 /** `git merge-base --is-ancestor` probe (cheap; used for stale detection). */
-export function isAncestor(git: PingGitRunner, repoRoot: string, maybeAncestor: string, head: string): boolean {
+export function isAncestor(
+	git: PingGitRunner,
+	repoRoot: string,
+	maybeAncestor: string,
+	head: string,
+): boolean {
 	try {
 		git.run(repoRoot, ["merge-base", "--is-ancestor", maybeAncestor, head]);
 		return true;
@@ -233,7 +250,9 @@ interface FailureCounters {
 
 function readCounters(dir: string): FailureCounters {
 	try {
-		const raw = JSON.parse(readFileSync(join(pingQueuePaths(dir).pingDir, "failures.json"), "utf8"));
+		const raw = JSON.parse(
+			readFileSync(join(pingQueuePaths(dir).pingDir, "failures.json"), "utf8"),
+		);
 		return raw !== null && typeof raw === "object" ? (raw as FailureCounters) : {};
 	} catch {
 		return {};
@@ -254,10 +273,17 @@ function writeCounters(dir: string, counters: FailureCounters): void {
 export async function drainPings(
 	dir: string,
 	stack: PingGenerationStack | null,
-	deps: DrainDeps = { log: () => {} },
+	deps: DrainDeps = { log: () => undefined },
 ): Promise<DrainOutcome> {
 	const queue = loadQueue(dir);
-	const repos = [...new Set(queue.all().filter((record) => record.status === "queued").map((record) => record.repo))];
+	const repos = [
+		...new Set(
+			queue
+				.all()
+				.filter((record) => record.status === "queued")
+				.map((record) => record.repo),
+		),
+	];
 	if (repos.length === 0) return { status: "empty" };
 	if (stack === null) return { status: "unwired", reposWithQueue: repos };
 	const now = deps.now ?? (() => new Date());
@@ -287,7 +313,7 @@ export async function drainPings(
 		}
 		const pointer = stack.readGenerationPointer(dir);
 		const lastApplied = queue.lastApplied(repo);
-		let base = pointer?.headSha ?? lastApplied?.lastAppliedSha ?? null;
+		const base = pointer?.headSha ?? lastApplied?.lastAppliedSha ?? null;
 		if (base === null) {
 			// No generation exists to chain onto. Bootstrapping is out of scope
 			// here (SC3 — pings never trigger a first full build); leave queued.
@@ -297,8 +323,17 @@ export async function drainPings(
 		if (base === plan.target.mergeSha) {
 			// Pointer already at target (manual apply / earlier success): terminal no-op.
 			markRecords(dir, [
-				{ repo, mergeSha: plan.target.mergeSha, status: "applied", acceptedGeneration: pointer?.generation ?? lastApplied?.generation ?? 0 },
-				...plan.coalesce.map((record) => ({ repo, mergeSha: record.mergeSha, status: "coalesced" as const })),
+				{
+					repo,
+					mergeSha: plan.target.mergeSha,
+					status: "applied",
+					acceptedGeneration: pointer?.generation ?? lastApplied?.generation ?? 0,
+				},
+				...plan.coalesce.map((record) => ({
+					repo,
+					mergeSha: record.mergeSha,
+					status: "coalesced" as const,
+				})),
 			]);
 			applied.push({ repo, mergeSha: plan.target.mergeSha, generation: pointer?.generation ?? 0 });
 			continue;
@@ -307,7 +342,11 @@ export async function drainPings(
 			// Ping is BEHIND the live pointer: stale, no-op (§3.5).
 			markRecords(dir, [
 				{ repo, mergeSha: plan.target.mergeSha, status: "stale" },
-				...plan.coalesce.map((record) => ({ repo, mergeSha: record.mergeSha, status: "stale" as const })),
+				...plan.coalesce.map((record) => ({
+					repo,
+					mergeSha: record.mergeSha,
+					status: "stale" as const,
+				})),
 			]);
 			continue;
 		}
@@ -335,7 +374,11 @@ export async function drainPings(
 					acceptedGeneration: result.generation,
 					manifest: { dbSha256: result.dbSha256, counts: result.counts },
 				},
-				...plan.coalesce.map((record) => ({ repo, mergeSha: record.mergeSha, status: "coalesced" as const })),
+				...plan.coalesce.map((record) => ({
+					repo,
+					mergeSha: record.mergeSha,
+					status: "coalesced" as const,
+				})),
 			]);
 			recordLastApplied(dir, {
 				repo,
@@ -351,7 +394,8 @@ export async function drainPings(
 					mergeSha: plan.target.mergeSha,
 					baseSha: base,
 					stage: "escalated-to-full-build",
-					error: "applyGeneration recorded an oversize escalation — surfaced as an exception, not routine",
+					error:
+						"applyGeneration recorded an oversize escalation — surfaced as an exception, not routine",
 					git,
 					failedAt: now().toISOString(),
 					mirrorRoot: repoRoot,
@@ -361,7 +405,10 @@ export async function drainPings(
 			}
 			applied.push({ repo, mergeSha: plan.target.mergeSha, generation: result.generation });
 		} catch (error) {
-			if (error instanceof PingWrongBaseError || (error instanceof Error && error.name === "WrongBaseError")) {
+			if (
+				error instanceof PingWrongBaseError ||
+				(error instanceof Error && error.name === "WrongBaseError")
+			) {
 				// Chain diverged: re-drain next tick against the live pointer — the
 				// newest-queued target still ahead covers the missed commits (§3.5).
 				skipped.push(repo);
@@ -382,7 +429,12 @@ export async function drainPings(
 			deps.log({ event: "ping-apply-fail", repo, error: message });
 			const previous = counters[repo];
 			const count = (previous?.count ?? 0) + 1;
-			counters[repo] = { count, lastSha: plan.target.mergeSha, lastError: message, lastAt: now().toISOString() };
+			counters[repo] = {
+				count,
+				lastSha: plan.target.mergeSha,
+				lastError: message,
+				lastAt: now().toISOString(),
+			};
 			writeCounters(dir, counters);
 			if (count >= 2) {
 				// Second consecutive failure: env-gated Linear sub-issue (§5).
@@ -406,7 +458,7 @@ export async function drainPings(
  */
 export async function drainPingsIfWired(
 	dir: string,
-	deps: DrainDeps = { log: () => {} },
+	deps: DrainDeps = { log: () => undefined },
 ): Promise<DrainOutcome> {
 	try {
 		// Dynamic import is load-bearing: `./generations.ts` exists only after PR
@@ -415,8 +467,17 @@ export async function drainPingsIfWired(
 		const generationsFile = join(import.meta.dirname, "generations.ts");
 		if (!existsSync(generationsFile)) {
 			const queue = loadQueue(dir);
-			const repos = [...new Set(queue.all().filter((record) => record.status === "queued").map((record) => record.repo))];
-			return repos.length === 0 ? { status: "empty" } : { status: "unwired", reposWithQueue: repos };
+			const repos = [
+				...new Set(
+					queue
+						.all()
+						.filter((record) => record.status === "queued")
+						.map((record) => record.repo),
+				),
+			];
+			return repos.length === 0
+				? { status: "empty" }
+				: { status: "unwired", reposWithQueue: repos };
 		}
 		const specifier: string = new URL(generationsFile).href;
 		const gen = (await import(specifier)) as unknown as PingGenerationStack;

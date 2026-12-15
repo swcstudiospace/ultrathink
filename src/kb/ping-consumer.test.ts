@@ -21,7 +21,15 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { PingEnvelope } from "./ping-envelope.ts";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -227,11 +235,11 @@ describe("tracer end-to-end (§10 T1)", () => {
 				body: JSON.stringify(env),
 			});
 			expect(response.status).toBe(200);
-			expect((await response.json() as { status: unknown }).status).toBe("queued");
+			expect(((await response.json()) as { status: unknown }).status).toBe("queued");
 			// Kick file written by the production notifyDaemon path:
 			expect(existsSync(join(dir, ".daemon.notify"))).toBe(true);
 			const outcome = await drainPings(dir, stack, {
-				log: () => {},
+				log: () => undefined,
 				repoRootFor: () => join(dir, ".kb-pings", "mirrors", "acme--widget"),
 				repoUrlFor: () => fixture.root,
 			});
@@ -247,12 +255,16 @@ describe("tracer end-to-end (§10 T1)", () => {
 		const stack = makeStubStack(dir);
 		// Gen 0 at the seed commit.
 		stack.setPointer({ generation: 0, headSha: fixture.shas.seed as string });
-		const queued = enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "2026-12-08T00:00:00.000Z");
+		const queued = enqueuePing(
+			dir,
+			mergeEnvelope(fixture.shas.merge as string),
+			"2026-12-08T00:00:00.000Z",
+		);
 		expect(queued.status).toBe("accepted");
 
 		const mirror = join(dir, ".kb-pings", "mirrors", "acme--widget");
 		const outcome = await drainPings(dir, stack, {
-			log: () => {},
+			log: () => undefined,
 			repoRootFor: () => mirror,
 			repoUrlFor: () => fixture.root,
 		});
@@ -288,7 +300,11 @@ describe("tracer end-to-end (§10 T1)", () => {
 		stack.setPointer({ generation: 0, headSha: fixture.shas.seed as string });
 		enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "t0");
 		const mirror = join(dir, ".kb-pings", "mirrors", "acme--widget");
-		const deps = { log: () => {}, repoRootFor: () => mirror, repoUrlFor: () => fixture.root };
+		const deps = {
+			log: () => undefined,
+			repoRootFor: () => mirror,
+			repoUrlFor: () => fixture.root,
+		};
 		await drainPings(dir, stack, deps);
 		const pointerBefore = readFileSync(join(dir, "generations", "pointer.json"));
 		const ledgerBefore = readFileSync(pingQueuePaths(dir).queueFile);
@@ -312,7 +328,7 @@ describe("tracer end-to-end (§10 T1)", () => {
 		enqueuePing(dir, mergeEnvelope(fixture.shas.later as string), "t2");
 		const mirror = join(dir, ".kb-pings", "mirrors", "acme--widget");
 		const outcome = await drainPings(dir, stack, {
-			log: () => {},
+			log: () => undefined,
 			repoRootFor: () => mirror,
 			repoUrlFor: () => fixture.root,
 		});
@@ -342,7 +358,7 @@ describe("tracer end-to-end (§10 T1)", () => {
 			"t0",
 		);
 		await drainPings(dir, stack, {
-			log: () => {},
+			log: () => undefined,
 			repoRootFor: () => join(dir, ".kb-pings", "mirrors", "acme--widget"),
 			repoUrlFor: () => fixture.root,
 		});
@@ -366,7 +382,8 @@ describe("failure semantics (§5, offline equivalents)", () => {
 		const pointerBefore = readFileSync(join(dir, "generations", "pointer.json"));
 		const logs: { event: string; repo: string; error: string }[] = [];
 		const deps = {
-			log: (event: { event: "ping-apply-fail" | "ping-incident"; repo: string; error: string }) => logs.push(event),
+			log: (event: { event: "ping-apply-fail" | "ping-incident"; repo: string; error: string }) =>
+				logs.push(event),
 			env: {},
 			repoRootFor: () => join(dir, ".kb-pings", "mirrors", "acme--widget"),
 			repoUrlFor: () => fixture.root,
@@ -380,7 +397,10 @@ describe("failure semantics (§5, offline equivalents)", () => {
 		expect(loadQueue(dir).find("acme/widget", fixture.shas.merge as string)?.status).toBe("queued");
 		expect(logs.some((event) => event.event === "ping-apply-fail")).toBe(true);
 		// Incident JSON with the reconcile diff (last-good vs pinged HEAD).
-		const incidentFile = join(pingQueuePaths(dir).incidentsDir, `acme__widget-${(fixture.shas.merge as string).slice(0, 7)}.json`);
+		const incidentFile = join(
+			pingQueuePaths(dir).incidentsDir,
+			`acme__widget-${(fixture.shas.merge as string).slice(0, 7)}.json`,
+		);
 		expect(existsSync(incidentFile)).toBe(true);
 		const incident = JSON.parse(readFileSync(incidentFile, "utf8")) as {
 			stage: string;
@@ -406,7 +426,9 @@ describe("failure semantics (§5, offline equivalents)", () => {
 		// tested separately; here we pin the counter file the alert reads).
 		const outcome2 = await drainPings(dir, stack, deps);
 		expect(outcome2.status).toBe("drained");
-		const counters = JSON.parse(readFileSync(join(pingQueuePaths(dir).pingDir, "failures.json"), "utf8")) as {
+		const counters = JSON.parse(
+			readFileSync(join(pingQueuePaths(dir).pingDir, "failures.json"), "utf8"),
+		) as {
 			"acme/widget": { count: number };
 		};
 		expect(counters["acme/widget"].count).toBe(2);
@@ -420,7 +442,7 @@ describe("failure semantics (§5, offline equivalents)", () => {
 		enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "t0");
 		const mirror = join(dir, ".kb-pings", "mirrors", "acme--widget");
 		const outcome = await drainPings(dir, stack, {
-			log: () => {},
+			log: () => undefined,
 			repoRootFor: () => mirror,
 			repoUrlFor: () => fixture.root,
 		});
@@ -436,7 +458,7 @@ describe("failure semantics (§5, offline equivalents)", () => {
 		stack.setPointer(null);
 		enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "t0");
 		const outcome = await drainPings(dir, stack, {
-			log: () => {},
+			log: () => undefined,
 			repoRootFor: () => join(dir, ".kb-pings", "mirrors", "acme--widget"),
 			repoUrlFor: () => fixture.root,
 		});
@@ -469,7 +491,7 @@ describe("failure semantics (§5, offline equivalents)", () => {
 			},
 		};
 		const deps = {
-			log: () => {},
+			log: () => undefined,
 			repoRootFor: () => join(dir, ".kb-pings", "mirrors", "acme--widget"),
 			repoUrlFor: () => fixture.root,
 		};
@@ -485,14 +507,16 @@ describe("failure semantics (§5, offline equivalents)", () => {
 		expect(baseStack.applies[0]?.baseSha).toBe(fixture.shas.merge);
 		expect(baseStack.applies[0]?.headSha).toBe(fixture.shas.later);
 		expect(baseStack.readGenerationPointer(dir)?.headSha).toBe(fixture.shas.later);
-		expect(loadQueue(dir).find("acme/widget", fixture.shas.later as string)?.status).toBe("applied");
+		expect(loadQueue(dir).find("acme/widget", fixture.shas.later as string)?.status).toBe(
+			"applied",
+		);
 	});
 
 	test("drainPings with no stack wired leaves the queue untouched (T4 gate)", async () => {
 		const dir = freshKbDir();
 		enqueuePing(dir, mergeEnvelope(fixture.shas.merge as string), "t0");
 		const ledgerBefore = readFileSync(pingQueuePaths(dir).queueFile);
-		const outcome = await drainPings(dir, null, { log: () => {} });
+		const outcome = await drainPings(dir, null, { log: () => undefined });
 		expect(outcome.status).toBe("unwired");
 		expect(outcome.status === "unwired" && outcome.reposWithQueue).toEqual(["acme/widget"]);
 		expect(readFileSync(pingQueuePaths(dir).queueFile).equals(ledgerBefore)).toBe(true);

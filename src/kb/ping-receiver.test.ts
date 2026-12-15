@@ -46,7 +46,21 @@ function envelope(overrides: Partial<PingEnvelope> = {}): PingEnvelope {
 
 async function withReceiver(
 	options: Partial<Parameters<typeof startPingReceiver>[0]> = {},
-): Promise<{ base: string; dir: string; kicks: string[]; stop: () => void; post: (env: PingEnvelope, overrides?: { signature?: string | null; ts?: number | null; nonce?: string | null; rawBody?: string }) => Promise<Response> }> {
+): Promise<{
+	base: string;
+	dir: string;
+	kicks: string[];
+	stop: () => void;
+	post: (
+		env: PingEnvelope,
+		overrides?: {
+			signature?: string | null;
+			ts?: number | null;
+			nonce?: string | null;
+			rawBody?: string;
+		},
+	) => Promise<Response>;
+}> {
 	const dir = freshDir();
 	const kicks: string[] = [];
 	const handle: PingReceiverHandle = startPingReceiver({
@@ -59,7 +73,12 @@ async function withReceiver(
 	const base = `http://127.0.0.1:${handle.port}`;
 	const post = async (
 		env: PingEnvelope,
-		overrides: { signature?: string | null; ts?: number | null; nonce?: string | null; rawBody?: string } = {},
+		overrides: {
+			signature?: string | null;
+			ts?: number | null;
+			nonce?: string | null;
+			rawBody?: string;
+		} = {},
 	): Promise<Response> => {
 		const body = overrides.rawBody ?? JSON.stringify(env);
 		const signature =
@@ -123,7 +142,7 @@ describe("ping receiver on 127.0.0.1 (port 0)", () => {
 			const forged = kbPingSignatureHeader("attacker-secret", envelope());
 			const tampered = await post(envelope(), { signature: forged });
 			expect(tampered.status).toBe(401);
-			expect((await tampered.json() as { error: unknown }).error).toBe("bad-signature");
+			expect(((await tampered.json()) as { error: unknown }).error).toBe("bad-signature");
 			const missing = await post(envelope(), { signature: null });
 			expect(missing.status).toBe(401);
 			expect(kicks).toEqual([]);
@@ -140,7 +159,7 @@ describe("ping receiver on 127.0.0.1 (port 0)", () => {
 			secret: "brand-new-secret",
 			previousSecret: SECRET,
 			port: 0,
-			kick: () => {},
+			kick: () => undefined,
 		});
 		try {
 			const env = envelope();
@@ -166,7 +185,7 @@ describe("ping receiver on 127.0.0.1 (port 0)", () => {
 			const skewed = envelope({ ts: NOW_SEC - 301 });
 			const response = await post(skewed);
 			expect(response.status).toBe(408);
-			expect((await response.json() as { error: unknown }).error).toBe("ts-skew");
+			expect(((await response.json()) as { error: unknown }).error).toBe("ts-skew");
 		} finally {
 			stop();
 		}
@@ -182,11 +201,11 @@ describe("ping receiver on 127.0.0.1 (port 0)", () => {
 			// named reject; the `duplicate` no-op path covers fresh-nonce re-runs.
 			const replay = await post(env);
 			expect(replay.status).toBe(409);
-			expect((await replay.json() as { error: unknown }).error).toBe("nonce-replay");
+			expect(((await replay.json()) as { error: unknown }).error).toBe("nonce-replay");
 			const reused = envelope({ mergeSha: "c".repeat(40), nonce: "replay-nonce" });
 			const conflict = await post(reused);
 			expect(conflict.status).toBe(409);
-			expect((await conflict.json() as { error: unknown }).error).toBe("nonce-replay");
+			expect(((await conflict.json()) as { error: unknown }).error).toBe("nonce-replay");
 			expect(loadQueue(dir).find("acme/widget", "c".repeat(40))).toBeUndefined();
 		} finally {
 			stop();
@@ -219,9 +238,11 @@ describe("ping receiver on 127.0.0.1 (port 0)", () => {
 		const { stop, post } = await withReceiver();
 		try {
 			const fat = "y".repeat(KB_PING_MAX_BODY_BYTES + 1024);
-			const response = await post(envelope(), { rawBody: `{"repo":"acme/widget","filler":"${fat}"}` });
+			const response = await post(envelope(), {
+				rawBody: `{"repo":"acme/widget","filler":"${fat}"}`,
+			});
 			expect(response.status).toBe(413);
-			expect((await response.json() as { error: unknown }).error).toBe("body-too-large");
+			expect(((await response.json()) as { error: unknown }).error).toBe("body-too-large");
 		} finally {
 			stop();
 		}
@@ -232,7 +253,7 @@ describe("ping receiver on 127.0.0.1 (port 0)", () => {
 		try {
 			const broken = await post(envelope(), { rawBody: "not json{" });
 			expect(broken.status).toBe(400);
-			expect((await broken.json() as { error: unknown }).error).toBe("malformed");
+			expect(((await broken.json()) as { error: unknown }).error).toBe("malformed");
 			const badShape = await fetch(`${base}/kb/ping`, {
 				method: "POST",
 				headers: {
@@ -246,7 +267,7 @@ describe("ping receiver on 127.0.0.1 (port 0)", () => {
 			expect(offRoute.status).toBe(404);
 			const getHealth = await fetch(`${base}/kb/ping/health`);
 			expect(getHealth.status).toBe(200);
-			expect((await getHealth.json() as { ok: unknown }).ok).toBe(true);
+			expect(((await getHealth.json()) as { ok: unknown }).ok).toBe(true);
 		} finally {
 			stop();
 		}

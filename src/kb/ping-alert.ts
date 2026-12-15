@@ -54,7 +54,11 @@ const LINEAR_GRAPHQL_URL = "https://api.linear.app/graphql";
 const INCIDENT_ERROR_CAP = 2000;
 const INCIDENT_CHANGED_FILES_CAP = 500;
 
-function linearEnv(env: NodeJS.ProcessEnv): { apiKey: string | null; parentId: string | null; url: string } {
+function linearEnv(env: NodeJS.ProcessEnv): {
+	apiKey: string | null;
+	parentId: string | null;
+	url: string;
+} {
 	return {
 		apiKey: env.ULTRATHINK_LINEAR_API_KEY?.trim() || null,
 		parentId: env.ULTRATHINK_LINEAR_KB_PARENT_ID?.trim() || null,
@@ -78,8 +82,10 @@ export function incidentChangedFiles(
 			if (trimmed === "") continue;
 			const parts = trimmed.split("\t");
 			const status = parts[0] ?? "";
-			if (status.startsWith("R")) files.push({ path: parts[2] as string, status: "R", oldPath: parts[1] });
-			else if (status === "A" || status === "M" || status === "D") files.push({ path: parts[1] as string, status });
+			if (status.startsWith("R"))
+				files.push({ path: parts[2] as string, status: "R", oldPath: parts[1] });
+			else if (status === "A" || status === "M" || status === "D")
+				files.push({ path: parts[1] as string, status });
 			if (files.length >= INCIDENT_CHANGED_FILES_CAP) break;
 		}
 		return files;
@@ -107,7 +113,12 @@ export function writeIncident(dir: string, input: IncidentInput): string {
 		error: input.error.slice(0, INCIDENT_ERROR_CAP),
 		baseSha: input.baseSha,
 		headSha: input.mergeSha,
-		changedFiles: incidentChangedFiles(input.git, input.baseSha, input.mergeSha, input.mirrorRoot ?? null),
+		changedFiles: incidentChangedFiles(
+			input.git,
+			input.baseSha,
+			input.mergeSha,
+			input.mirrorRoot ?? null,
+		),
 		lastGoodGeneration:
 			input.lastGoodGeneration ?? lastApplied?.generation ?? existing?.acceptedGeneration ?? null,
 		consecutiveFailures: failures,
@@ -151,7 +162,13 @@ export interface LinearTransport {
  * which IS the dedupe identity (§5).
  */
 export async function raiseLinearApplyFailure(
-	input: { repo: string; mergeSha: string; incidentFile: string; error?: string; failedAt?: string },
+	input: {
+		repo: string;
+		mergeSha: string;
+		incidentFile: string;
+		error?: string;
+		failedAt?: string;
+	},
 	env: NodeJS.ProcessEnv = process.env,
 	transport: LinearTransport = { fetch },
 ): Promise<LinearAlertResult> {
@@ -161,7 +178,10 @@ export async function raiseLinearApplyFailure(
 	}
 	const sha7 = input.mergeSha.slice(0, 7);
 	const title = `KB generation apply failed: ${input.repo} @ ${sha7}`;
-	const call = async (query: string, variables: Record<string, unknown>): Promise<Record<string, unknown>> => {
+	const call = async (
+		query: string,
+		variables: Record<string, unknown>,
+	): Promise<Record<string, unknown>> => {
 		const response = await transport.fetch(url, {
 			method: "POST",
 			headers: {
@@ -171,7 +191,10 @@ export async function raiseLinearApplyFailure(
 			body: JSON.stringify({ query, variables }),
 		});
 		if (!response.ok) throw new Error(`linear http ${response.status}`);
-		const payload = (await response.json()) as { data?: Record<string, unknown>; errors?: unknown[] };
+		const payload = (await response.json()) as {
+			data?: Record<string, unknown>;
+			errors?: unknown[];
+		};
 		if (payload.errors && payload.errors.length > 0) throw new Error("linear graphql errors");
 		return payload.data ?? {};
 	};
@@ -188,7 +211,9 @@ export async function raiseLinearApplyFailure(
 		);
 		const issueSearch = search.issues as { nodes?: { id: string; title: string }[] } | undefined;
 		const nodes = issueSearch?.nodes ?? [];
-		const openMatch = nodes.find((node) => node.title.includes(input.repo) && node.title.includes(sha7));
+		const openMatch = nodes.find(
+			(node) => node.title.includes(input.repo) && node.title.includes(sha7),
+		);
 		if (openMatch !== undefined) {
 			return { raised: false, degraded: null, issueId: openMatch.id, deduped: true };
 		}
@@ -202,7 +227,9 @@ export async function raiseLinearApplyFailure(
 				},
 			},
 		);
-		const issueCreate = created.issueCreate as { success?: boolean; issue?: { id: string } } | undefined;
+		const issueCreate = created.issueCreate as
+			| { success?: boolean; issue?: { id: string } }
+			| undefined;
 		if (issueCreate?.success !== true || !issueCreate.issue) {
 			return { raised: false, degraded: "linear-create-failed", issueId: null, deduped: false };
 		}
@@ -222,7 +249,10 @@ export async function recordApplyFailure(
 	let error: string | undefined;
 	let failedAt: string | undefined;
 	try {
-		const record = JSON.parse(readFileSync(input.incidentFile, "utf8")) as { error?: string; failedAt?: string };
+		const record = JSON.parse(readFileSync(input.incidentFile, "utf8")) as {
+			error?: string;
+			failedAt?: string;
+		};
 		error = record.error;
 		failedAt = record.failedAt;
 	} catch {

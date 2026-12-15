@@ -63,7 +63,13 @@ describe("queue.jsonl ledger", () => {
 		const dir = freshDir();
 		enqueuePing(dir, envelope(), "2026-12-08T00:00:00.000Z");
 		markRecords(dir, [
-			{ repo: "acme/widget", mergeSha: SHA("a"), status: "applied", acceptedGeneration: 3, manifest: { dbSha256: "d" } },
+			{
+				repo: "acme/widget",
+				mergeSha: SHA("a"),
+				status: "applied",
+				acceptedGeneration: 3,
+				manifest: { dbSha256: "d" },
+			},
 		]);
 		const view = loadQueue(dir);
 		expect(view.find("acme/widget", SHA("a"))?.status).toBe("applied");
@@ -79,7 +85,9 @@ describe("queue.jsonl ledger", () => {
 	test("a failed key re-enqueues; queued/applied/coalesced do not", () => {
 		const dir = freshDir();
 		enqueuePing(dir, envelope(), "t0");
-		markRecords(dir, [{ repo: "acme/widget", mergeSha: SHA("a"), status: "failed", error: "boom" }]);
+		markRecords(dir, [
+			{ repo: "acme/widget", mergeSha: SHA("a"), status: "failed", error: "boom" },
+		]);
 		expect(loadQueue(dir).find("acme/widget", SHA("a"))?.status).toBe("failed");
 		expect(enqueuePing(dir, envelope(), "t1").status).toBe("accepted");
 		expect(loadQueue(dir).find("acme/widget", SHA("a"))?.status).toBe("queued");
@@ -123,9 +131,27 @@ describe("coalescing drain plan", () => {
 describe("last-applied.json atomic discipline", () => {
 	test("writes are per-repo upserts and reload byte-exact", () => {
 		const dir = freshDir();
-		recordLastApplied(dir, { repo: "acme/widget", lastAppliedSha: SHA("a"), generation: 1, appliedAt: "t", result: "applied" });
-		recordLastApplied(dir, { repo: "other/repo", lastAppliedSha: SHA("c"), generation: 4, appliedAt: "t2", result: "applied" });
-		recordLastApplied(dir, { repo: "acme/widget", lastAppliedSha: SHA("b"), generation: 2, appliedAt: "t3", result: "applied" });
+		recordLastApplied(dir, {
+			repo: "acme/widget",
+			lastAppliedSha: SHA("a"),
+			generation: 1,
+			appliedAt: "t",
+			result: "applied",
+		});
+		recordLastApplied(dir, {
+			repo: "other/repo",
+			lastAppliedSha: SHA("c"),
+			generation: 4,
+			appliedAt: "t2",
+			result: "applied",
+		});
+		recordLastApplied(dir, {
+			repo: "acme/widget",
+			lastAppliedSha: SHA("b"),
+			generation: 2,
+			appliedAt: "t3",
+			result: "applied",
+		});
 		const view = loadQueue(dir);
 		expect(view.lastApplied("acme/widget")?.lastAppliedSha).toBe(SHA("b"));
 		expect(view.lastApplied("acme/widget")?.generation).toBe(2);
@@ -134,7 +160,13 @@ describe("last-applied.json atomic discipline", () => {
 
 	test("crash mock (tmp file left behind, rename never ran) leaves the prior file byte-identical", () => {
 		const dir = freshDir();
-		recordLastApplied(dir, { repo: "acme/widget", lastAppliedSha: SHA("a"), generation: 1, appliedAt: "t", result: "applied" });
+		recordLastApplied(dir, {
+			repo: "acme/widget",
+			lastAppliedSha: SHA("a"),
+			generation: 1,
+			appliedAt: "t",
+			result: "applied",
+		});
 		const file = pingQueuePaths(dir).lastAppliedFile;
 		const before = readFileSync(file);
 		// Simulate a crash mid-write: the tmp sibling exists with garbage, the
@@ -180,7 +212,9 @@ describe("nonce ledger", () => {
 		const file = pingQueuePaths(dir).noncesFile;
 		// No .tmp- siblings left behind by the atomic writer:
 		const strays = readFileSync(file, "utf8");
-		expect(strays.split("\n").filter((line) => line.trim() !== "").length).toBeLessThanOrEqual(4096);
+		expect(strays.split("\n").filter((line) => line.trim() !== "").length).toBeLessThanOrEqual(
+			4096,
+		);
 		renameSync(file, `${file}.keep`);
 		rmSync(`${file}.keep`);
 	});

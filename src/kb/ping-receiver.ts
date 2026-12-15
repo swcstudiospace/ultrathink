@@ -32,12 +32,7 @@ import {
 	kbPingSignatureMatches,
 	type PingEnvelope,
 } from "./ping-envelope.ts";
-import {
-	enqueuePing,
-	NonceLedger,
-	pingHealth,
-	pingQueuePaths,
-} from "./ping-queue.ts";
+import { enqueuePing, NonceLedger, pingHealth, pingQueuePaths } from "./ping-queue.ts";
 
 /** Receiver rejection codes; each maps to exactly one HTTP status. */
 export type PingRejectCode =
@@ -48,7 +43,11 @@ export type PingRejectCode =
 	| "nonce-replay";
 
 /** Log sink matching the daemon's event contract (§5 `ping-reject`). */
-export type PingReceiverLog = (event: { event: "ping-reject"; repo: string; code: PingRejectCode }) => void;
+export type PingReceiverLog = (event: {
+	event: "ping-reject";
+	repo: string;
+	code: PingRejectCode;
+}) => void;
 
 export interface PingReceiverOptions {
 	/** KB dir (`ULTRATHINK_KB_DIR`): queue files live under `.kb-pings/`. */
@@ -93,12 +92,16 @@ export function handlePingBody(
 		log?: PingReceiverLog;
 		kick?: (dir: string) => void;
 	},
-	headers: { signature: string | null | undefined; timestamp: string | null | undefined; nonce: string | null | undefined },
+	headers: {
+		signature: string | null | undefined;
+		timestamp: string | null | undefined;
+		nonce: string | null | undefined;
+	},
 	rawBody: string,
 ): Response {
 	const dir = opts.dir;
 	const now = opts.now ?? (() => new Date());
-	const log = opts.log ?? (() => {});
+	const log = opts.log ?? (() => undefined);
 	const nonceLedger = opts.nonceLedger ?? new NonceLedger(dir);
 	const repoFor = (fallback: string): string => {
 		try {
@@ -130,17 +133,26 @@ export function handlePingBody(
 	const signatureOk =
 		kbPingSignatureMatches({ envelope, signature: headers.signature, secret: opts.secret }) ||
 		(opts.previousSecret
-			? kbPingSignatureMatches({ envelope, signature: headers.signature, secret: opts.previousSecret })
+			? kbPingSignatureMatches({
+					envelope,
+					signature: headers.signature,
+					secret: opts.previousSecret,
+				})
 			: false);
 	if (!signatureOk) return reject("bad-signature", 401, envelope.repo);
 
 	// Check 2 — freshness on the body ts, cross-checked against the timestamp
 	// header so a replay cannot move the window by re-stamping headers.
 	const skewSeconds = Math.abs(Math.floor(now().getTime() / 1000) - envelope.ts);
-	const headerSkew = headers.timestamp === undefined || headers.timestamp === null
-		? Number.POSITIVE_INFINITY
-		: Math.abs(Math.floor(now().getTime() / 1000) - Number(headers.timestamp));
-	if (!Number.isFinite(headerSkew) || headerSkew > KB_PING_MAX_SKEW_SECONDS || skewSeconds > KB_PING_MAX_SKEW_SECONDS) {
+	const headerSkew =
+		headers.timestamp === undefined || headers.timestamp === null
+			? Number.POSITIVE_INFINITY
+			: Math.abs(Math.floor(now().getTime() / 1000) - Number(headers.timestamp));
+	if (
+		!Number.isFinite(headerSkew) ||
+		headerSkew > KB_PING_MAX_SKEW_SECONDS ||
+		skewSeconds > KB_PING_MAX_SKEW_SECONDS
+	) {
 		return reject("ts-skew", 408, envelope.repo);
 	}
 
@@ -171,7 +183,7 @@ export function createPingFetchHandler(
 ): (request: Request) => Promise<Response> {
 	const now = opts.now ?? (() => new Date());
 	const nonceLedger = new NonceLedger(opts.dir);
-	const log = opts.log ?? (() => {});
+	const log = opts.log ?? (() => undefined);
 	const kick = opts.kick ?? defaultKick;
 	return async (request: Request): Promise<Response> => {
 		const path = new URL(request.url).pathname;
@@ -214,9 +226,12 @@ export function startPingReceiver(opts: PingReceiverOptions): PingReceiverHandle
 }
 
 /** Env-driven config for the process entry (`ping-main.ts`). */
-export function pingReceiverConfigFromEnv(
-	env: NodeJS.ProcessEnv = process.env,
-): { dir: string; secret: string | null; previousSecret: string | null; port: number } {
+export function pingReceiverConfigFromEnv(env: NodeJS.ProcessEnv = process.env): {
+	dir: string;
+	secret: string | null;
+	previousSecret: string | null;
+	port: number;
+} {
 	const dir = env.ULTRATHINK_KB_DIR?.trim() || join(process.cwd(), ".ultrathink", "kb");
 	return {
 		dir,

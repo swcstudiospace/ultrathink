@@ -252,7 +252,8 @@ export function markRecords(
 		const base = view.find(update.repo, update.mergeSha);
 		if (!base || base.status === update.status) continue;
 		const next: QueueRecord = { ...base, status: update.status };
-		if (update.acceptedGeneration !== undefined) next.acceptedGeneration = update.acceptedGeneration;
+		if (update.acceptedGeneration !== undefined)
+			next.acceptedGeneration = update.acceptedGeneration;
 		if (update.manifest !== undefined) next.manifest = update.manifest;
 		if (update.error !== undefined) next.error = update.error;
 		lines.push(JSON.stringify(next));

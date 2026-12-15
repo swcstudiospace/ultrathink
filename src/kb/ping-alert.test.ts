@@ -49,7 +49,10 @@ interface StubCall {
 	variables: Record<string, unknown>;
 }
 
-function linearStub(responses: Record<string, unknown>[]): { fetch: typeof fetch; calls: StubCall[] } {
+function linearStub(responses: Record<string, unknown>[]): {
+	fetch: typeof fetch;
+	calls: StubCall[];
+} {
 	const calls: StubCall[] = [];
 	let next = 0;
 	const stubFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
@@ -101,7 +104,9 @@ describe("incident file (§5)", () => {
 			mirrorRoot: mirror.root,
 		});
 		expect(existsSync(file)).toBe(true);
-		expect(file).toBe(join(pingQueuePaths(dir).incidentsDir, `acme__widget-${mirror.head.slice(0, 7)}.json`));
+		expect(file).toBe(
+			join(pingQueuePaths(dir).incidentsDir, `acme__widget-${mirror.head.slice(0, 7)}.json`),
+		);
 		const record = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
 		expect(record.failedAt).toBe("2026-12-08T00:05:00.000Z");
 		expect(record.repo).toBe("acme/widget");
@@ -128,7 +133,10 @@ describe("incident file (§5)", () => {
 			error: "git clone failed",
 			failedAt: "t",
 		});
-		const record = JSON.parse(readFileSync(file, "utf8")) as { changedFiles: unknown[]; stage: string };
+		const record = JSON.parse(readFileSync(file, "utf8")) as {
+			changedFiles: unknown[];
+			stage: string;
+		};
 		expect(record.stage).toBe("mirror-clone");
 		expect(record.changedFiles).toEqual([]);
 	});
@@ -153,7 +161,12 @@ describe("Linear sub-issue (env-gated, second consecutive failure)", () => {
 			{},
 			transport,
 		);
-		expect(result).toEqual({ raised: false, degraded: "linear-env-unset", issueId: null, deduped: false });
+		expect(result).toEqual({
+			raised: false,
+			degraded: "linear-env-unset",
+			issueId: null,
+			deduped: false,
+		});
 		expect(calls.length).toBe(0);
 	});
 
@@ -197,7 +210,11 @@ describe("Linear sub-issue (env-gated, second consecutive failure)", () => {
 		expect(stub.calls.length).toBe(2);
 		const create = stub.calls[1];
 		expect(create?.query).toContain("issueCreate");
-		const input = create?.variables.input as { parentId: string; title: string; description: string };
+		const input = create?.variables.input as {
+			parentId: string;
+			title: string;
+			description: string;
+		};
 		expect(input.parentId).toBe("parent-1");
 		expect(input.title).toBe(`KB generation apply failed: acme/widget @ ${MERGE_SHA.slice(0, 7)}`);
 		expect(input.description).toContain(MERGE_SHA);

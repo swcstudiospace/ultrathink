@@ -128,10 +128,17 @@ export function kbPingEnvelopeError(envelope: unknown): string | null {
 	if (value.changedPaths !== null && value.changedPaths !== undefined) {
 		if (!Array.isArray(value.changedPaths)) return "changedPaths must be null or an array";
 		for (const entry of value.changedPaths) {
-			if (entry === null || typeof entry !== "object") return "changedPaths entry must be an object";
+			if (entry === null || typeof entry !== "object")
+				return "changedPaths entry must be an object";
 			const item = entry as Record<string, unknown>;
-			if (typeof item.path !== "string" || item.path.length === 0) return "changedPaths entry needs a path";
-			if (item.status !== "A" && item.status !== "M" && item.status !== "D" && item.status !== "R") {
+			if (typeof item.path !== "string" || item.path.length === 0)
+				return "changedPaths entry needs a path";
+			if (
+				item.status !== "A" &&
+				item.status !== "M" &&
+				item.status !== "D" &&
+				item.status !== "R"
+			) {
 				return "changedPaths entry status must be A|M|D|R";
 			}
 		}
@@ -145,7 +152,8 @@ export function kbPingEnvelopeError(envelope: unknown): string | null {
 		if (typeof pr.url !== "string") return "pr.url must be a string";
 	}
 	if (typeof value.runId !== "string") return "runId must be a string";
-	if (typeof value.ts !== "number" || !Number.isFinite(value.ts)) return "ts must be a unix-seconds number";
+	if (typeof value.ts !== "number" || !Number.isFinite(value.ts))
+		return "ts must be a unix-seconds number";
 	if (typeof value.nonce !== "string" || value.nonce.length === 0 || value.nonce.length > 128) {
 		return "nonce must be a short non-empty string";
 	}

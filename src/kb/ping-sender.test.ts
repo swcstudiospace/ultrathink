@@ -106,7 +106,11 @@ describe("signature verification (receiver side of the same core)", () => {
 		const signature = kbPingSignatureHeader(SECRET, signed);
 		expect(kbPingSignatureMatches({ envelope: signed, signature, secret: SECRET })).toBe(true);
 		expect(
-			kbPingSignatureMatches({ envelope: { ...signed, mergeSha: SHA_B }, signature, secret: SECRET }),
+			kbPingSignatureMatches({
+				envelope: { ...signed, mergeSha: SHA_B },
+				signature,
+				secret: SECRET,
+			}),
 		).toBe(false);
 		expect(
 			kbPingSignatureMatches({
@@ -115,17 +119,29 @@ describe("signature verification (receiver side of the same core)", () => {
 				secret: SECRET,
 			}),
 		).toBe(false);
-		expect(kbPingSignatureMatches({ envelope: signed, signature, secret: "wrong-secret" })).toBe(false);
+		expect(kbPingSignatureMatches({ envelope: signed, signature, secret: "wrong-secret" })).toBe(
+			false,
+		);
 	});
 
 	test("fail closed on malformed signature or missing secret, never throws", () => {
 		const signed = envelope();
 		const signature = kbPingSignatureHeader(SECRET, signed);
-		for (const bad of ["", "sha256=", "sha1=abc", `sha256=${"z".repeat(64)}`, `sha256=${"a".repeat(63)}`]) {
-			expect(kbPingSignatureMatches({ envelope: signed, signature: bad, secret: SECRET })).toBe(false);
+		for (const bad of [
+			"",
+			"sha256=",
+			"sha1=abc",
+			`sha256=${"z".repeat(64)}`,
+			`sha256=${"a".repeat(63)}`,
+		]) {
+			expect(kbPingSignatureMatches({ envelope: signed, signature: bad, secret: SECRET })).toBe(
+				false,
+			);
 		}
 		expect(kbPingSignatureMatches({ envelope: signed, signature, secret: null })).toBe(false);
-		expect(kbPingSignatureMatches({ envelope: signed, signature: null, secret: SECRET })).toBe(false);
+		expect(kbPingSignatureMatches({ envelope: signed, signature: null, secret: SECRET })).toBe(
+			false,
+		);
 	});
 });
 
@@ -187,11 +203,22 @@ describe("buildPingPayload — push event extraction", () => {
 	});
 
 	test("branch create/delete/force pushes are not merge pings (null)", () => {
-		expect(buildPingPayload({ event: pushEvent({ created: true }), runId: "9", ts: TS, nonce: NONCE })).toBeNull();
-		expect(buildPingPayload({ event: pushEvent({ deleted: true }), runId: "9", ts: TS, nonce: NONCE })).toBeNull();
-		expect(buildPingPayload({ event: pushEvent({ forced: true }), runId: "9", ts: TS, nonce: NONCE })).toBeNull();
 		expect(
-			buildPingPayload({ event: pushEvent({ after: "0".repeat(40) }), runId: "9", ts: TS, nonce: NONCE }),
+			buildPingPayload({ event: pushEvent({ created: true }), runId: "9", ts: TS, nonce: NONCE }),
+		).toBeNull();
+		expect(
+			buildPingPayload({ event: pushEvent({ deleted: true }), runId: "9", ts: TS, nonce: NONCE }),
+		).toBeNull();
+		expect(
+			buildPingPayload({ event: pushEvent({ forced: true }), runId: "9", ts: TS, nonce: NONCE }),
+		).toBeNull();
+		expect(
+			buildPingPayload({
+				event: pushEvent({ after: "0".repeat(40) }),
+				runId: "9",
+				ts: TS,
+				nonce: NONCE,
+			}),
 		).toBeNull();
 	});
 
@@ -239,8 +266,12 @@ describe("serializePingBody + signPingPayload wire contract", () => {
 		);
 		expect(headers[KB_PING_TIMESTAMP_HEADER]).toBe(String(TS));
 		expect(headers[KB_PING_NONCE_HEADER]).toBe(NONCE);
-		expect(kbPingSignatureMatches({ envelope: parsed, signature: headers[KB_PING_SIGNATURE_HEADER], secret: SECRET })).toBe(
-			true,
-		);
+		expect(
+			kbPingSignatureMatches({
+				envelope: parsed,
+				signature: headers[KB_PING_SIGNATURE_HEADER],
+				secret: SECRET,
+			}),
+		).toBe(true);
 	});
 });
