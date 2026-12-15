@@ -38,7 +38,7 @@
  * and in advisory mode TREX findings contribute 0 to the gate
  * (scoring.ts). Findings inform; they do not block merges.
  */
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { redactSecrets } from "../../../redact.ts";
 import {
 	closeSync,
@@ -47,6 +47,7 @@ import {
 	fstatSync,
 	lstatSync,
 	openSync,
+	readFileSync,
 	readSync,
 	readlinkSync,
 	readdirSync,
@@ -348,11 +349,12 @@ function isTestHarnessFile(path: string): boolean {
 	if (/^tsconfig\..+\.json$/.test(base)) return true;
 	// F-47: executable CI/environment wiring by name (Procfile/Earthfile/
 	// Travis/cloudbuild/justfile/Makefile.am/Rakefile.rb execute on merge).
-	if (/^(?:procfile|earthfile)(?:\..*)?$/.test(base)) return true;
+	// F-48: hyphen/underscore variants (Jenkinsfile-x, Procfile-dev) too.
+	if (/^(?:procfile|earthfile|jenkinsfile)(?:[._-].*)?$/.test(base)) return true;
 	if (/^\.travis\.ya?ml$/.test(base) || /^cloudbuild\.ya?ml$/.test(base)) return true;
-	if (/^\.?justfile(?:\..*)?$/.test(base)) return true;
-	if (/^makefile\.(?:am|in)$/.test(base) || /^rakefile(?:\..*)?$/.test(base)) return true;
-	if (/^(?:gnumakefile|makefile)(?:\..*)?$/.test(base)) return true;
+	if (/^\.?justfile(?:[._-].*)?$/.test(base)) return true;
+	if (/^makefile\.(?:am|in)$/.test(base) || /^rakefile(?:[._-].*)?$/.test(base)) return true;
+	if (/^(?:gnumakefile|makefile)(?:[._-].*)?$/.test(base)) return true;
 	if (/^(babel|webpack|vite|rollup)(\.config)?\./.test(base)) return true;
 	if (/\.(test|spec)\.[^/]+$/.test(base) || base.endsWith(".snap")) return true;
 	const words = normalized.split(/[^a-z0-9]+/).filter((word) => word.length > 0);
@@ -402,36 +404,122 @@ const unrestoredTrexCwds = new Set<string>();
  * the merged patch, and a legacy in-tree marker is never honoured (a
  * PR-planted marker must not suppress TREX) and is removed on sight. */
 const TREX_QUARANTINE_MARKER = ".trex-loop-quarantine.json";
-export function trexQuarantineMarkerPath(cwd: string): string {
+const TREX_QUARANTINE_REASON = "UNRESTORED paths left in shared cwd; refusing to re-baseline";
+const TREX_QUARANTINE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+function trexQuarantineCwdHash(cwd: string): string {
 	let key = cwd;
 	try {
 		key = realpathSync(cwd);
 	} catch {
 		/* lexical cwd */
 	}
-	return join(
-		tmpdir(),
-		"trex-loop-quarantine",
-		`${createHash("sha256").update(key).digest("hex")}.json`,
-	);
+	return createHash("sha256").update(key).digest("hex");
 }
-function writeTrexQuarantineMarker(cwd: string): void {
+export function trexQuarantineMarkerPath(cwd: string): string {
+	return join(tmpdir(), "trex-loop-quarantine", `${trexQuarantineCwdHash(cwd)}.json`);
+}
+/** F-46/F-47: quarantine dir must be a real dir, never a planted symlink. */
+function trexQuarantineDirSafe(create: boolean): string | null {
+	const dir = join(tmpdir(), "trex-loop-quarantine");
 	try {
+		const st = lstatSync(dir);
+		if (st.isSymbolicLink() || !st.isDirectory()) {
+			if (!create) return null;
+			rmSync(dir, { force: true });
+			mkdirSync(dir, { mode: 0o700 });
+		}
+		return dir;
+	} catch {
+		if (!create) return null;
+		try {
+			mkdirSync(dir, { recursive: true, mode: 0o700 });
+			return dir;
+		} catch {
+			return null;
+		}
+	}
+}
+/** F-46: host secret authenticating markers; created O_EXCL 0600 on write, only read (never created) on validation. */
+function trexQuarantineSecret(create: boolean): Buffer | null {
+	const dir = trexQuarantineDirSafe(create);
+	if (!dir) return null;
+	const path = join(dir, ".host-secret");
+	const readExisting = (): Buffer | null => {
+		try {
+			if (!lstatSync(path).isFile()) return null;
+			const buf = Buffer.from(readFileSync(path, "utf8").trim(), "hex");
+			return buf.length >= 32 ? buf : null;
+		} catch {
+			return null;
+		}
+	};
+	const existing = readExisting();
+	if (existing) return existing;
+	if (!create) return null;
+	try {
+		const buf = randomBytes(32);
+		const fd = openSync(
+			path,
+			fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW ?? 0),
+			0o600,
+		);
+		try {
+			writeSync(fd, buf.toString("hex"));
+		} finally {
+			closeSync(fd);
+		}
+		return buf;
+	} catch {
+		return readExisting();
+	}
+}
+function trexQuarantineMac(secret: Buffer, cwdHash: string, at: string): string {
+	return createHmac("sha256", secret).update(`${cwdHash}\n${at}\n${TREX_QUARANTINE_REASON}`).digest("hex");
+}
+export function writeTrexQuarantineMarker(cwd: string): void {
+	try {
+		const secret = trexQuarantineSecret(true);
+		if (!secret) return;
 		const abs = trexQuarantineMarkerPath(cwd);
-		mkdirSync(dirname(abs), { recursive: true });
 		try {
 			if (!lstatSync(abs).isFile()) rmSync(abs, { force: true });
 		} catch {
 			/* absent */
 		}
+		const at = new Date().toISOString();
+		const cwdHash = trexQuarantineCwdHash(cwd);
 		writeFileNoFollow(
 			abs,
 			Buffer.from(
-				`${JSON.stringify({ reason: "UNRESTORED paths left in shared cwd; refusing to re-baseline", paths: [], at: new Date().toISOString() })}\n`,
+				`${JSON.stringify({ v: 1, cwdHash, reason: TREX_QUARANTINE_REASON, at, mac: trexQuarantineMac(secret, cwdHash, at) })}\n`,
 			),
 		);
 	} catch {
 		/* best-effort; in-memory set still quarantines this process */
+	}
+}
+/** F-46: only an authenticated, cwd-bound, unexpired marker quarantines -- a planted file at the predictable path (empty, forged, stale, or for another cwd) is ignored. */
+export function trexQuarantineMarkerIsValid(cwd: string): boolean {
+	try {
+		if (!trexQuarantineDirSafe(false)) return false;
+		const abs = trexQuarantineMarkerPath(cwd);
+		const st = lstatSync(abs);
+		if (!st.isFile() || st.size > 4096) return false;
+		const parsed = JSON.parse(readFileSync(abs, "utf8")) as Record<string, unknown>;
+		if (parsed.v !== 1 || parsed.reason !== TREX_QUARANTINE_REASON) return false;
+		const cwdHash = trexQuarantineCwdHash(cwd);
+		if (parsed.cwdHash !== cwdHash || typeof parsed.at !== "string" || typeof parsed.mac !== "string")
+			return false;
+		const age = Date.now() - Date.parse(parsed.at);
+		if (!Number.isFinite(age) || age < -300_000 || age > TREX_QUARANTINE_TTL_MS) return false;
+		const secret = trexQuarantineSecret(false);
+		if (!secret) return false;
+		const expected = trexQuarantineMac(secret, cwdHash, parsed.at);
+		const got = Buffer.from(parsed.mac, "utf8");
+		const want = Buffer.from(expected, "utf8");
+		return got.length === want.length && timingSafeEqual(got, want);
+	} catch {
+		return false;
 	}
 }
 function trexQuarantineMarkerExists(cwd: string): boolean {
@@ -441,11 +529,7 @@ function trexQuarantineMarkerExists(cwd: string): boolean {
 	} catch {
 		/* best-effort */
 	}
-	try {
-		return lstatSync(trexQuarantineMarkerPath(cwd)).isFile();
-	} catch {
-		return false;
-	}
+	return trexQuarantineMarkerIsValid(cwd);
 }
 function pinSpoolDir(dir: string): void {
 	spoolDirPins.set(dir, (spoolDirPins.get(dir) ?? 0) + 1);
@@ -936,15 +1020,37 @@ function writeFileNoFollow(dest: string, content: Buffer): void {
 }
 
 /** Restore tampered paths to the `before` snapshot (F-29): created paths are deleted, modified/deleted files, dirs, and symlinks are recreated from captured contents/targets. Paths whose contents were not captured (oversized/beyond capture budget) are left in place - the run is already quarantined UNRESOLVED. */
-function restorePaths(root: string, before: TreeSnapshot, paths: readonly string[]): string[] {
+async function restorePaths(
+	root: string,
+	before: TreeSnapshot,
+	paths: readonly string[],
+): Promise<string[]> {
 	const unrestored: string[] = [];
+	// F-51: yield periodically so a large restore cannot starve the
+	// worktree heartbeat past staleMs (rival reclaim/double-ownership).
+	let lastRestoreYield = Date.now();
+	const maybeYieldRestore = async (): Promise<void> => {
+		const now = Date.now();
+		if (now - lastRestoreYield >= 2) {
+			lastRestoreYield = now;
+			await new Promise<void>((resolve) => setImmediate(resolve));
+		}
+	};
 	const depth = (p: string): number => p.split("/").length;
 	// F-29: never write/delete through a symlink planted at or above the
 	// destination -- host restore must not overwrite outside targets.
 	const removePathNoFollow = (abs: string): void => {
 		try {
-			if (lstatSync(abs).isDirectory()) rmSync(abs, { recursive: true, force: true });
-			else unlinkSync(abs);
+			if (lstatSync(abs).isDirectory()) {
+				// F-50: an execute-only created dir cannot be listed/emptied
+				// by rm until made readable+writable.
+				try {
+					chmodSync(abs, 0o700);
+				} catch {
+					/* best-effort */
+				}
+				rmSync(abs, { recursive: true, force: true });
+			} else unlinkSync(abs);
 		} catch {
 			/* absent */
 		}
@@ -1035,6 +1141,7 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 		}
 	};
 	for (const path of [...paths].sort((a, b) => depth(b) - depth(a))) {
+		await maybeYieldRestore();
 		if (before.fingerprints.has(path)) continue;
 		// F-46: never delete a baseline-seen path we hold no contents for.
 		if (before.seenPaths?.has(path)) {
@@ -1076,6 +1183,7 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 		fingerprintCache.delete(abs);
 	}
 	for (const path of [...paths].sort((a, b) => depth(a) - depth(b))) {
+		await maybeYieldRestore();
 		const fp = before.fingerprints.get(path);
 		if (fp === undefined) continue;
 		const abs = join(root, path);
@@ -1083,7 +1191,9 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 			if (fp.startsWith("d:")) {
 				const throughLink = throughBaselineLink(abs);
 				if (!throughLink) ensureRealParents(abs);
-				if (throughLink && !resolveContained(abs)) {
+				// F-49: through an unchanged baseline link, recreate even
+				// outside root (undoes the edit instead of leaving it).
+				if (throughLink && !resolveContained(abs) && !baselineLinksUnchanged(abs)) {
 					unrestored.push(path);
 					fingerprintCache.delete(abs);
 					continue;
@@ -1102,7 +1212,7 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 			} else if (fp.startsWith("link:")) {
 				const throughLink = throughBaselineLink(abs);
 				if (!throughLink) ensureRealParents(abs);
-				if (throughLink && !resolveContained(abs)) {
+				if (throughLink && !resolveContained(abs) && !baselineLinksUnchanged(abs)) {
 					unrestored.push(path);
 					fingerprintCache.delete(abs);
 					continue;
@@ -1151,6 +1261,45 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 				const insideRoot = (r: string): boolean =>
 					resolvedTarget === r || resolvedTarget.startsWith(`${r}/`);
 				if (!insideRoot(rootRealForLink) && !insideRoot(rootTrim)) {
+					// F-49: never leave the outside target tampered -- restore
+					// captured bytes to the resolved real target (e.g.
+					// ~/.gitconfig) even though the outside link itself is
+					// not replanted (F-50), so host tools never load the
+					// attacker-modified config. Reported unrestored for the
+					// missing link recreation only.
+					const capturedOutside = before.contents.get(path);
+					if (capturedOutside !== undefined) {
+						try {
+							let writeTarget = resolvedTarget;
+							try {
+								writeTarget = realpathSync(resolvedTarget);
+							} catch {
+								/* nearest-existing-ancestor resolution above */
+							}
+							const wfd = openSync(
+								writeTarget,
+								fsConstants.O_WRONLY |
+									fsConstants.O_CREAT |
+									fsConstants.O_TRUNC |
+									(fsConstants.O_NOFOLLOW ?? 0),
+							);
+							try {
+								let off = 0;
+								while (off < capturedOutside.byteLength)
+									off += writeSync(
+										wfd,
+										capturedOutside,
+										off,
+										capturedOutside.byteLength - off,
+										off,
+									);
+							} finally {
+								closeSync(wfd);
+							}
+						} catch {
+							/* reported unrestored below */
+						}
+					}
 					unrestored.push(path);
 					fingerprintCache.delete(abs);
 					continue;
@@ -1235,8 +1384,10 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 					continue;
 				}
 				removePathNoFollow(abs);
+				// F-51: spilled restores use the yielding copy; in-memory
+				// content is already bounded per file and yields per path.
 				if (content !== undefined) writeFileNoFollow(abs, content);
-				else copyFileNoFollow(spill as string, abs);
+				else await copyFileNoFollowYielding(spill as string, abs);
 				try {
 					chmodSync(abs, snapshotMode(fp));
 				} catch {
@@ -1255,17 +1406,34 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 	// unreported. Unknown descendants are deleted; under a
 	// baseline-unreadable dir they cannot be proven creations, so
 	// they are reported UNRESTORED instead of deleted.
-	for (const dirPath of [
-		...new Set(paths.filter((p) => before.fingerprints.get(p)?.startsWith("d:"))),
-	].sort((a, b) => depth(b) - depth(a))) {
-		const enumerated = enumeratePaths(join(root, dirPath));
-		if (enumerated.unreadableDirs.length > 0 && !unrestored.includes(dirPath))
+	// F-50: probe root, every path itself (new dir chains included), and
+	// every ancestor of every path -- not only before-fingerprinted dirs
+	// in the restore set -- so creations under a newly-created
+	// execute-only dir (in neither snapshot nor seenPaths) are found
+	// once parents are chmod-restored, instead of surviving unreported.
+	const rescanDirs = new Set<string>([""]);
+	for (const p of paths) {
+		rescanDirs.add(p);
+		const parts = p.split("/");
+		for (let i = 1; i < parts.length; i += 1) rescanDirs.add(parts.slice(0, i).join("/"));
+	}
+	for (const dirPath of [...rescanDirs].sort((a, b) => depth(b) - depth(a))) {
+		await maybeYieldRestore();
+		// Only dirs can hide creations; files/other kinds are not rescanned.
+		try {
+			if (dirPath !== "" && !statSync(join(root, dirPath)).isDirectory()) continue;
+		} catch {
+			// "." (root alias in unreadableDirs) and vanished dirs: probe root only for "".
+			if (dirPath !== "") continue;
+		}
+		const enumerated = enumeratePaths(dirPath ? join(root, dirPath) : root);
+		if (enumerated.unreadableDirs.length > 0 && dirPath !== "" && !unrestored.includes(dirPath))
 			unrestored.push(dirPath);
 		const baselineUnreadable = (before.unreadableDirs ?? []).some(
-			(d) => dirPath === d || dirPath.startsWith(`${d}/`),
+			(d) => d === "." || dirPath === d || dirPath.startsWith(`${d}/`),
 		);
 		const extras = enumerated.paths
-			.map((n) => `${dirPath}/${n}`)
+			.map((n) => (dirPath ? `${dirPath}/${n}` : n))
 			.filter((p) => !before.fingerprints.has(p) && !before.seenPaths?.has(p));
 		for (const p of [...extras].sort((a, b) => depth(b) - depth(a))) {
 			if (baselineUnreadable) {
@@ -1789,11 +1957,12 @@ function isForbiddenFixerFile(path: string): boolean {
 	const base = segments[segments.length - 1] ?? normalized;
 	if (segments.includes("node_modules") || segments.includes(".git")) return true;
 	// F-46: Taskfile/Rakefile/GNUmakefile execute as build/CI tasks.
-	if (/^(?:taskfile|rakefile|gnumakefile|makefile)(?:\..*)?$/i.test(base)) return true;
-	// F-47: named CI/environment entrypoints execute as CI-token code.
-	if (/^(?:procfile|earthfile)(?:\..*)?$/i.test(base)) return true;
+	if (/^(?:taskfile|rakefile|gnumakefile|makefile)(?:[._-].*)?$/i.test(base)) return true;
+	// F-47/F-48: named CI/environment entrypoints execute as CI-token
+	// code, incl. hyphenated variants (Jenkinsfile-*, Procfile-dev).
+	if (/^(?:procfile|earthfile|jenkinsfile)(?:[._-].*)?$/i.test(base)) return true;
 	if (/^\.travis\.ya?ml$/i.test(base) || /^cloudbuild\.ya?ml$/i.test(base)) return true;
-	if (/^\.?justfile(?:\..*)?$/i.test(base)) return true;
+	if (/^\.?justfile(?:[._-].*)?$/i.test(base)) return true;
 	// F-47: extensionless root entrypoints and root/start/run shell
 	// scripts are workflow entrypoints even outside tooling dirs.
 	if (
@@ -1803,6 +1972,15 @@ function isForbiddenFixerFile(path: string): boolean {
 	)
 		return true;
 	if (segments.length === 1 && /\.(?:sh|bash|zsh)$/i.test(base)) return true;
+	// F-48: shell scripts at ANY depth (foo/bootstrap.sh) and
+	// extensionless entrypoints under non-tooling dirs (app/release,
+	// app/entrypoint, foo/bootstrap) are executable CI wiring by name.
+	if (/\.(?:sh|bash|zsh|ps1)$/i.test(base)) return true;
+	if (
+		!/\.[^/]+$/.test(base) &&
+		/^(?:release|entrypoint|bootstrap|install|start|run|deploy|launch|setup)(?:[._-].*)?$/i.test(base)
+	)
+		return true;
 	if (/^(?:start|run)(?:[._-].*)?\.(?:sh|bash|zsh)$/i.test(base)) return true;
 	// F-46: extensionless executables under tooling dirs (tools/run, bin/deploy-worker, scripts/ci-run) are CI wiring too.
 	if (
@@ -1815,7 +1993,7 @@ function isForbiddenFixerFile(path: string): boolean {
 	if (segments.includes(".github") && segments.includes("workflows")) return true;
 	// F-47: local GitHub actions, Containerfiles, Helm charts, CI dirs/scripts.
 	if (segments.includes(".github") && segments.includes("actions")) return true;
-	if (/^containerfile(?:\..*)?$/i.test(base)) return true;
+	if (/^containerfile(?:[._-].*)?$/i.test(base)) return true;
 	if (/^chart(?:\.lock)?\.ya?ml$/i.test(base)) return true;
 	if (segments.some((s) => /^(?:helm|charts?|terraform)$/i.test(s))) return true;
 	if (
@@ -1849,7 +2027,7 @@ function isForbiddenFixerFile(path: string): boolean {
 		/^deploy(?:[._-].*)?\.(?:sh|bash|zsh|py|ya?ml)$/i.test(base) ||
 		/^deployment(?:[._-].*)?\.(?:sh|bash|zsh|py|ya?ml)$/i.test(base) ||
 		// F-47: remaining CI/deployment wiring classes.
-		/^jenkinsfile(?:\..*)?$/i.test(base) ||
+		/^jenkinsfile(?:[._-].*)?$/i.test(base) ||
 		/^azure-pipelines(?:\..*)?\.ya?ml$/i.test(base) ||
 		/^bitbucket-pipelines\.ya?ml$/i.test(base) ||
 		segments.some((segment) => /^\.circleci$/i.test(segment)) ||
@@ -1877,7 +2055,7 @@ function isForbiddenFixerFile(path: string): boolean {
 	// F-47: canonical executable config-as-code files are code execution
 	// in CI/lint/install (pnpmfile.cjs runs on pnpm install, eslint.config.js
 	// on lint) -- a fixer edit to either must never pass the audit.
-	if (/^pnpmfile(?:\..*)?$/i.test(base)) return true;
+	if (/^pnpmfile(?:[._-].*)?$/i.test(base)) return true;
 	if (
 		/^(?:eslint\.config(?:\..*)?|\.eslintrc(?:\..*)?|commitlint\.config(?:\..*)?|\.commitlintrc(?:\..*)?|lint-staged\.config(?:\..*)?|\.lintstagedrc(?:\..*)?|prettier\.config(?:\..*)?|\.prettierrc(?:\..*)?|release\.config(?:\..*)?|\.releaserc(?:\..*)?|semantic-release(?:\..*)?)$/i.test(
 			base,
@@ -2367,7 +2545,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		let unrestoredCatch: string[] = [];
 		try {
 			const afterCatch = await snap();
-			unrestoredCatch = restorePaths(
+			unrestoredCatch = await restorePaths(
 				input.cwd,
 				beforeInitial,
 				restoreSet(
@@ -2448,7 +2626,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// F-29/F-28: restore the tree to its pre-run state and rebuild the
 		// comment from the full unresolved set (initial errors + tamper),
 		// instead of leaving writes in the host checkout / no comment.
-		const unrestoredInitial = restorePaths(
+		const unrestoredInitial = await restorePaths(
 			input.cwd,
 			beforeInitial,
 			restoreSet(beforeInitial, initialChanged, initialTruncated),
@@ -2482,7 +2660,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		input.signal?.aborted ||
 		(classified.kind === "errors" && classified.result.aborted === true)
 	) {
-		const unrestoredAbort = restorePaths(
+		const unrestoredAbort = await restorePaths(
 			input.cwd,
 			beforeInitial,
 			restoreSet(beforeInitial, initialChanged, initialTruncated),
@@ -2509,7 +2687,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 	);
 	if (allowedInitialWritesNow.length > 0) {
 		// F-47: a failed restore must quarantine, never re-baseline as pristine.
-		const unrestoredAllowed = restorePaths(input.cwd, beforeInitial, allowedInitialWritesNow);
+		const unrestoredAllowed = await restorePaths(input.cwd, beforeInitial, allowedInitialWritesNow);
 		if (unrestoredAllowed.length > 0) {
 			const tamper = syntheticError(
 				`error: allowed initial writes could not be restored (${unrestoredAllowed.join(", ")}); refusing to re-baseline`,
@@ -2556,7 +2734,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			isAllowedRunWrite(p, check.requiredArtifacts, beforeInitial),
 		);
 		if (allowedInitialWrites.length > 0) {
-			const unrestoredAllowed = restorePaths(input.cwd, beforeInitial, allowedInitialWrites);
+			const unrestoredAllowed = await restorePaths(input.cwd, beforeInitial, allowedInitialWrites);
 			if (unrestoredAllowed.length > 0) {
 				const tamper = syntheticError(
 					`error: allowed initial writes could not be restored (${unrestoredAllowed.join(", ")}); refusing to re-baseline before fixer`,
@@ -2635,7 +2813,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			const after = await snap();
 			const actual = changedSince(preFixerSnapshot, after);
 			const truncated = preFixerSnapshot.truncated || after.truncated;
-			const unrestored = restorePaths(
+			const unrestored = await restorePaths(
 				input.cwd,
 				preFixerSnapshot,
 				restoreSet(preFixerSnapshot, actual, truncated),
@@ -2649,7 +2827,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				const allowedInit = changedSince(beforeInitial, nowSnap).filter((p) =>
 					isAllowedRunWrite(p, check.requiredArtifacts, beforeInitial),
 				);
-				if (allowedInit.length > 0) extra = restorePaths(input.cwd, beforeInitial, allowedInit);
+				if (allowedInit.length > 0) extra = await restorePaths(input.cwd, beforeInitial, allowedInit);
 				releaseAndForget(nowSnap);
 			} catch {
 				/* best-effort */
@@ -2735,7 +2913,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			actualForbidden ?? reportedSymlink ?? reportedForbidden ?? [...transientFixer][0];
 		const fixerTruncated = preFixerSnapshot.truncated || afterFixerSnapshot.truncated;
 		if (forbiddenEdit !== undefined || fixerTruncated) {
-			const unrestoredFixer = restorePaths(
+			const unrestoredFixer = await restorePaths(
 				input.cwd,
 				preFixerSnapshot,
 				restoreSet(preFixerSnapshot, actualChangedFiles, fixerTruncated),
@@ -2760,7 +2938,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			isAllowedRunWrite(p, check.requiredArtifacts, preFixerSnapshot),
 		);
 		if (fixerArtifactWrites.length > 0) {
-			const unrestoredFixerArtifacts = restorePaths(
+			const unrestoredFixerArtifacts = await restorePaths(
 				input.cwd,
 				preFixerSnapshot,
 				fixerArtifactWrites,
@@ -2808,7 +2986,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			let unrestoredRecheckCatch: string[] = [];
 			try {
 				const afterCatch = await snap();
-				unrestoredRecheckCatch = restorePaths(
+				unrestoredRecheckCatch = await restorePaths(
 					input.cwd,
 					afterFixerSnapshot,
 					restoreSet(
@@ -2886,7 +3064,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			// F-29/F-28: restore the tree to its post-fixer state and
 			// rebuild the comment from the full unresolved set (current
 			// + recheck + tamper), like the RECURRED/budget paths.
-			const unrestoredRecheck = restorePaths(
+			const unrestoredRecheck = await restorePaths(
 				input.cwd,
 				afterFixerSnapshot,
 				restoreSet(afterFixerSnapshot, recheckChanged, recheckTruncated),
@@ -2912,7 +3090,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		}
 		// F-28: abort during recheck must not be trusted.
 		if (input.signal?.aborted || (recheck.kind === "errors" && recheck.result.aborted === true)) {
-			const unrestoredRecheckAbort = restorePaths(
+			const unrestoredRecheckAbort = await restorePaths(
 				input.cwd,
 				afterFixerSnapshot,
 				restoreSet(afterFixerSnapshot, recheckChanged, recheckTruncated),
@@ -2935,7 +3113,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 				!(recheck.kind === "clean" && isKeptArtifactPath(p, check.requiredArtifacts)),
 		);
 		if (allowedRecheckWrites.length > 0) {
-			const unrestoredRecheckWrites = restorePaths(
+			const unrestoredRecheckWrites = await restorePaths(
 				input.cwd,
 				afterFixerSnapshot,
 				allowedRecheckWrites,

@@ -38,7 +38,7 @@
  * Artifacts (best-effort writes under `.muse-review-artifacts/`):
  * `shadow-<round>.json`, `trex-<round>.json`, `certificate.json`.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createMuseCompleter, type MuseCompleter } from "../muse/complete.ts";
 import { redactSecrets } from "../redact.ts";
@@ -92,7 +92,11 @@ import {
 	type TrexHostSeams,
 } from "./trex/repo-plans.ts";
 import { evidenceComments, runRepro } from "./trex/reproduce.ts";
-import { trexQuarantineMarkerPath, type TrexLoopArtefact } from "./trex/loop/loop.ts";
+import {
+	trexQuarantineMarkerIsValid,
+	writeTrexQuarantineMarker,
+	type TrexLoopArtefact,
+} from "./trex/loop/loop.ts";
 import type { SandboxHost } from "./trex/host.ts";
 import type { Run, ShipStageToggles } from "./types.ts";
 
@@ -497,7 +501,9 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		// (dp==1) is already covered by the exact-match walk above.
 		const permutedFragmentLeak = (parts: readonly string[], s: string): boolean => {
 			if (s.length < 8) return false;
-			const minFrag = 2;
+			// F-45: stated threshold is >=3 chars per fragment (scaled comment
+			// above); 2-char fragments over-match honest artefacts.
+			const minFrag = 3;
 			const fragEnds: Set<number>[] = Array.from({ length: s.length }, () => new Set<number>());
 			for (const p of parts) {
 				for (let a = 0; a < p.length; a++) {
@@ -542,7 +548,14 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 					concatenated.includes(f) ||
 					allStrings.some((p) => p.includes(f)) ||
 					splitAcrossStrings(allStrings, f) ||
-					splitAcrossStrings(valueStrings, f),
+					splitAcrossStrings(valueStrings, f) ||
+					// F-45: base64/hex/reversed forms published as labelled
+					// fragments OUT OF ORDER must fail closed too -- the
+					// in-order split DP alone misses a permutation.
+					permutedFragmentLeak(allStrings, f) ||
+					permutedFragmentLeak(valueStrings, f) ||
+					reversedFragmentLeak(allStrings, f) ||
+					reversedFragmentLeak(valueStrings, f),
 			) ||
 			reversedFragmentLeak(allStrings, s) ||
 			reversedFragmentLeak(valueStrings, s) ||
@@ -785,17 +798,10 @@ function artefactHasUnrestored(value: unknown): boolean {
 /** F-45: quarantine a cwd (in-memory + persistent marker) for UNRESTORED paths. */
 function quarantineCwdForUnrestored(cwd: string): void {
 	unrestoredTrexCwds.add(cwd);
-	try {
-		// F-49: marker lives in tmpdir, never in the shared checkout.
-		const markerPath = trexQuarantineMarkerPath(cwd);
-		mkdirSync(dirname(markerPath), { recursive: true });
-		writeFileSync(
-			markerPath,
-			`${JSON.stringify({ reason: "UNRESTORED paths left in shared cwd; refusing to re-baseline" })}\n`,
-		);
-	} catch {
-		/* in-memory quarantine still applies this process */
-	}
+	// F-46/F-47: authenticated, expiring marker via loop.ts's O_NOFOLLOW
+	// writer -- never a plain writeFileSync through a planted symlink at
+	// the predictable tmpdir path, and never existence-only trust.
+	writeTrexQuarantineMarker(cwd);
 }
 
 export async function createCiSuitesSession(
@@ -991,7 +997,9 @@ export async function createCiSuitesSession(
 		unrestoredTrexCwds.has(cwd) ||
 		// F-50/F-49: persistent tmpdir marker from an earlier process also
 		// quarantines; an in-tree marker is never honoured.
-		existsSync(trexQuarantineMarkerPath(cwd));
+		// F-46: only an authenticated, unexpired marker counts -- mere
+		// existence at the predictable path is plantable by any fixer.
+		trexQuarantineMarkerIsValid(cwd);
 	// F-46: an abandoned (signal-ignoring) loop promise, awaited at the
 	// entry of every later round before any stage touches the shared cwd.
 	let abandonedLoopPromise: Promise<unknown> | undefined = abandonedTrexLoopsByCwd.get(cwd);
@@ -1036,7 +1044,7 @@ export async function createCiSuitesSession(
 				// keeps later rounds out of the shared cwd.
 				if (artefactHasUnrestored(settledArtefact)) quarantineCwdForUnrestored(cwd);
 				trexLoopQuarantined =
-					unrestoredTrexCwds.has(cwd) || existsSync(trexQuarantineMarkerPath(cwd));
+					unrestoredTrexCwds.has(cwd) || trexQuarantineMarkerIsValid(cwd);
 				if (abandonedTrexLoopsByCwd.get(cwd) === pending) abandonedTrexLoopsByCwd.delete(cwd);
 			}
 		}
@@ -1418,17 +1426,10 @@ export async function createCiSuitesSession(
 					if (loopArtefact.transitions?.some((t) => t.detail?.includes("UNRESTORED"))) {
 						unrestoredTrexCwds.add(cwd);
 						trexLoopQuarantined = true;
-						// F-50: persist quarantine for later processes.
-						try {
-							const markerPath = trexQuarantineMarkerPath(cwd);
-							mkdirSync(dirname(markerPath), { recursive: true });
-							writeFileSync(
-								markerPath,
-								`${JSON.stringify({ reason: "UNRESTORED paths left in shared cwd; refusing to re-baseline" })}\n`,
-							);
-						} catch {
-							/* in-memory quarantine still applies this process */
-						}
+						// F-50/F-47: persist quarantine for later processes via
+						// the authenticated O_NOFOLLOW writer (never plain
+						// writeFileSync through a planted symlink).
+						writeTrexQuarantineMarker(cwd);
 					}
 					writeArtifact(`trex-loop-${input.round}.json`, redactedArtefact);
 					// F-47/F-48: publish only the redacted artefact's outcome
