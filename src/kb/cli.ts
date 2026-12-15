@@ -251,7 +251,9 @@ function parseArgs(argv: string[]): ParseOutcome {
 			return { ok: false, error: "--repo-root only applies to `gen bootstrap` and `gen apply`" };
 		if (sawBaseHeadBeforeAction && action !== "apply")
 			return { ok: false, error: "--base and --head only apply to `gen apply`" };
-		flags = rest.filter((_, i) => i !== actionIndex);
+		flags = rest.filter(
+			(_, i) => i !== actionIndex && !(rest[actionIndex - 1] === "--" && i === actionIndex - 1),
+		);
 	}
 	for (let i = 0; i < flags.length; i++) {
 		const arg = flags[i] as string;
@@ -274,7 +276,7 @@ function parseArgs(argv: string[]): ParseOutcome {
 				return { ok: false, error: "--daemon-notify only applies to sync" };
 			if ((name === "--all" || name === "--once") && args.command === "gen")
 				return { ok: false, error: `${name} does not apply to \`gen\`` };
-			if (name === "--all" || name === "--once" || name === "--json")
+			if (name === "--all" || name === "--once" || name === "--json" || name === "--daemon-notify")
 				return { ok: false, error: `${name} does not take a value` };
 			if (!(name in VALUE_FLAGS)) return { ok: false, error: `unknown argument ${name}` };
 			if (value === "" || value.startsWith("--"))
