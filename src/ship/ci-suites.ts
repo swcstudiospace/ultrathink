@@ -343,28 +343,41 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		// contiguous fragments of distinct strings in traversal order
 		// (skipping strings), for long secrets only.
 		const splitAcrossStrings = (parts: readonly string[], s: string): boolean => {
-			// F-50: no length gate -- a short credential split across
-			// non-adjacent strings is still reconstructable from the artefact.
-			let single = new Set<number>([0]);
-			let multi = new Set<number>();
-			const advance = (from: ReadonlySet<number>, p: string, to: Set<number>): void => {
-				for (const pos of from) {
-					for (let k = 1; pos + k <= s.length; k += 1) {
-						if (p.includes(s.slice(pos, pos + k))) to.add(pos + k);
-					}
-				}
+			// F-48: char-level DP over the string stream: a secret is leaked
+			// if it partitions into >=2 fragments (each >=2 chars, >=1 for
+			// <4-char secrets), in traversal order, with filler skipped
+			// between fragments -- incl. multiple fragments from one string
+			// and non-adjacent strings. State: matched|run(0..2 capped)|doneFrag(<=2).
+			const minFrag = s.length < 4 ? 1 : 2;
+			const endFrag = (key: string): string | null => {
+				const [m, r, f] = key.split("|").map(Number);
+				if (r === 0) return key;
+				if ((r as number) < minFrag) return null;
+				return `${m}|0|${Math.min(2, (f as number) + 1)}`;
 			};
+			let states = new Set<string>(["0|0|0"]);
 			for (const p of parts) {
-				const nextSingle = new Set(single);
-				const nextMulti = new Set(multi);
-				advance(single, p, nextMulti);
-				advance(multi, p, nextMulti);
-				advance(new Set([0]), p, nextSingle);
-				single = nextSingle;
-				multi = nextMulti;
-				if (multi.has(s.length)) return true;
+				states = new Set([...states].map(endFrag).filter((x): x is string => x !== null));
+				for (const ch of p) {
+					const next = new Set<string>();
+					for (const key of states) {
+						const skipped = endFrag(key);
+						if (skipped) next.add(skipped);
+						const [m, r, f] = key.split("|").map(Number);
+						if ((m as number) < s.length && ch === s[(m as number)])
+							next.add(`${(m as number) + 1}|${Math.min(2, (r as number) + 1)}|${f}`);
+					}
+					states = next;
+					if (states.size === 0) return false;
+				}
 			}
-			return multi.has(s.length);
+			for (const key of states) {
+				const [m, r, f] = key.split("|").map(Number);
+				if ((m as number) !== s.length) continue;
+				const total = (f as number) + ((r as number) >= minFrag ? 1 : 0);
+				if (total >= 2) return true;
+			}
+			return false;
 		};
 		const isSplitLeak = (s: string): boolean =>
 			crossesBoundary(allStrings, s) ||
@@ -378,10 +391,12 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 			// F-50: joined-text check is likewise length-independent.
 			joined.includes(s) ||
 			concatenated.includes(s);
-		const longSecrets = leakSecrets.filter((s) => s.trim().length >= 8);
-		const leakEscaped = longSecrets
+		// F-48: escaped-form check is no longer gated to >=8 chars when the
+		// secret actually needs JSON escaping; plain short forms stay gated
+		// (structural JSON would always match), split DP above covers them.
+		const leakEscaped = leakSecrets
 			.map((s) => JSON.stringify(s).slice(1, -1))
-			.filter((s) => s.length > 0);
+			.filter((e, i) => e.length > 0 && (e !== leakSecrets[i] || (leakSecrets[i]?.trim().length ?? 0) >= 8));
 		if (
 			leakSecrets.some(isSplitLeak) ||
 			leakEscaped.some((s) => joined.includes(s) || concatenated.includes(s))
@@ -795,12 +810,26 @@ export async function createCiSuitesSession(
 		if (abandonedLoopPromise) {
 			const pending = abandonedLoopPromise;
 			abandonedLoopPromise = undefined;
-			await pending.catch(() => undefined);
-			// F-46: the abandoned loop has settled -- no live loop remains in
-			// this cwd, so later rounds must not stay quarantined forever.
-			trexLoopQuarantined = false;
-			if (abandonedTrexLoopsByCwd.get(cwd) === pending)
-				abandonedTrexLoopsByCwd.delete(cwd);
+			// F-49: bound this entry wait (same 30s grace as abandonment) --
+			// a signal-ignoring loop must not deadlock every later round.
+			// On timeout stay quarantined and retain the pending promise
+			// for the next round's bounded retry.
+			let waitTimer: ReturnType<typeof setTimeout> | undefined;
+			const settled = await Promise.race([
+				pending.then(() => true, () => true),
+				new Promise<boolean>((resolve) => {
+					waitTimer = setTimeout(() => resolve(false), 30_000);
+				}),
+			]);
+			if (waitTimer !== undefined) clearTimeout(waitTimer);
+			if (!settled) {
+				abandonedLoopPromise = pending;
+				trexLoopQuarantined = true;
+			} else {
+				trexLoopQuarantined = false;
+				if (abandonedTrexLoopsByCwd.get(cwd) === pending)
+					abandonedTrexLoopsByCwd.delete(cwd);
+			}
 		}
 		const tier = tierForPaths([...input.changedFiles]);
 		const calibration = calibrationFor(input.confidence);

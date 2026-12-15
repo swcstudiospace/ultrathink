@@ -690,7 +690,7 @@ export function discoverShadowPaths(cwd: string): string[] {
 	// inside them (secrets/prod.json) are shadowed whole.
 	const bareSensitiveDir = (name: string): boolean =>
 		["secrets", "secret", "credentials", "credential"].includes(name.toLowerCase());
-	const walk = (rel: string, depth = 0, inheritedSensitive = false): void => {
+	const walk = (rel: string, depth = 0, inheritedSensitive = false, ancestorReals: readonly string[] = []): void => {
 		// F-32: truncation is a refusal, never a partial shadow list -- a
 		// flooded walk must not leave a host secret readable at /work.
 		if (seen > SHADOW_MAX_ENTRIES)
@@ -714,20 +714,40 @@ export function discoverShadowPaths(cwd: string): string[] {
 			const path = rel ? `${rel}/${entry.name}` : entry.name;
 			if (entry.isSymbolicLink()) {
 				let targetBase = "";
+				let targetText = "";
 				try {
-					targetBase = readlinkSync(join(cwd, path)).split(/[\\/]/).pop() ?? "";
+					targetText = readlinkSync(join(cwd, path));
+					targetBase = targetText.split(/[\\/]/).pop() ?? "";
 				} catch {
 					/* unreadable link */
 				}
+				// F-51: sensitivity must propagate through the link target's
+				// whole path (any component), not only its basename, and
+				// through innocuous-named symlinked dirs into their children.
+				let targetReal = "";
+				let targetIsDir = false;
+				try {
+					targetReal = realpathSync(join(cwd, path));
+					targetIsDir = statSync(join(cwd, path)).isDirectory();
+				} catch { /* broken link */ }
+				const targetSegs = [...targetText.split(/[\\/]/), ...targetReal.split(/[\\/]/)].filter(Boolean);
+				const targetSensitive =
+					isSensitiveName(targetBase) ||
+					targetSegs.some((s) => bareSensitiveDir(s)) ||
+					targetSegs.some((s) => isSensitiveName(s, true));
 				if (
 					inheritedSensitive ||
+					isSensitiveName(entry.name, targetIsDir) ||
 					isSensitiveName(entry.name) ||
-					isSensitiveName(targetBase)
+					targetSensitive
 				) {
 					if (out.length >= SHADOW_MAX_EMITTED)
 						throw new SandboxRefusal("shadow discovery truncated (emitted budget); refusing run");
 					out.push(path);
+					continue;
 				}
+				if (targetIsDir && !ancestorReals.includes(targetReal))
+					walk(path, depth + 1, inheritedSensitive || bareSensitiveDir(entry.name) || targetSegs.some((s) => bareSensitiveDir(s)), [...ancestorReals, targetReal]);
 				continue;
 			}
 			if (inheritedSensitive || isSensitiveName(entry.name, entry.isDirectory())) {
@@ -736,8 +756,12 @@ export function discoverShadowPaths(cwd: string): string[] {
 				out.push(path);
 				continue;
 			}
-			if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git")
-				walk(path, depth + 1, inheritedSensitive || bareSensitiveDir(entry.name));
+			if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git") {
+				let dirReal = path;
+				try { dirReal = realpathSync(join(cwd, path)); } catch { /* lexical */ }
+				if (!ancestorReals.includes(dirReal))
+					walk(path, depth + 1, inheritedSensitive || bareSensitiveDir(entry.name), [...ancestorReals, dirReal]);
+			}
 		}
 	};
 	walk("");
@@ -1128,10 +1152,14 @@ export function createSandboxRunner(
 				// F-45: never leak the abort listener -- a later abort on a
 				// reused signal must not re-enter killGroup() for a settled run.
 				options.signal?.removeEventListener("abort", onAbort);
-				// F-52: never rewrite 128+signo exit codes to signals -- a plain
-				// exit(143)/exit(130) is indistinguishable from bwrap forwarding
-				// a signal death, so record the ordinary non-zero exit as-is.
-				void signalNameFromExitCode;
+				// F-50: bwrap forwards a signal-killed child as exit 128+signo
+				// (e.g. self-SIGTERM -> 143). Map it back to the signal (137
+				// stays ambiguous/unmapped) so classify takes the signal path
+				// instead of the generic no-error-lines path.
+				const mappedSignal =
+					signal ?? termSignal ?? (exitCode !== null ? signalNameFromExitCode(exitCode) : null);
+				const effectiveExitCode =
+					mappedSignal !== null && signal === null && termSignal === null ? null : exitCode;
 				// F-45: no cleanupPrecreated() here -- untouched placeholders
 				// are removed by the loop's restore handling AFTER
 				// classify(), so a legitimately produced empty artifact
@@ -1149,8 +1177,8 @@ export function createSandboxRunner(
 					return cut > 0 ? s.slice(0, cut) : "";
 				};
 				resolve({
-					exitCode,
-					signal: signal ?? termSignal,
+					exitCode: effectiveExitCode,
+					signal: mappedSignal,
 					stdout: redactSecrets(dropCapFragment(stdout)),
 					stderr: redactSecrets(dropCapFragment(stderr)),
 					timedOut,

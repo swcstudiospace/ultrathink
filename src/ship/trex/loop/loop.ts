@@ -392,13 +392,13 @@ class SnapshotAborted extends Error {
 		this.name = "SnapshotAborted";
 	}
 }
-/** F-52: name-only enumeration (no symlink following) for truncated audits. */
+/** F-52/F-45: name-only enumeration for truncated audits; symlinked dirs
+ * (incl. outside-root) are descended with an ancestor-real cycle guard,
+ * since Dirent.isDirectory() is false for links and would miss them. */
 function enumeratePaths(root: string): string[] {
 	const out: string[] = [];
-	// F-55: same depth/entry/deadline guards as snapshotTree, so the
-	// fail-closed audit on a PR-controlled tree cannot stack-overflow.
 	const deadline = Date.now() + SNAPSHOT_DEADLINE_MS;
-	const walkRel = (rel: string, depth = 0): void => {
+	const walkRel = (rel: string, depth = 0, ancestors: readonly string[] = []): void => {
 		if (depth > SNAPSHOT_MAX_DEPTH || out.length > SNAPSHOT_MAX_ENTRIES) return;
 		if (Date.now() > deadline) return;
 		let entries: Dirent[];
@@ -411,7 +411,19 @@ function enumeratePaths(root: string): string[] {
 			if (out.length > SNAPSHOT_MAX_ENTRIES || Date.now() > deadline) return;
 			const p = rel ? `${rel}/${e.name}` : e.name;
 			out.push(p);
-			if (e.isDirectory()) walkRel(p, depth + 1);
+			const abs = join(root, p);
+			if (e.isDirectory()) {
+				let real = p;
+				try { real = realpathSync(abs); } catch { /* lexical */ }
+				if (!ancestors.includes(real)) walkRel(p, depth + 1, [...ancestors, real]);
+			} else if (e.isSymbolicLink()) {
+				try {
+					if (statSync(abs).isDirectory()) {
+						const real = realpathSync(abs);
+						if (!ancestors.includes(real)) walkRel(p, depth + 1, [...ancestors, real]);
+					}
+				} catch { /* broken link */ }
+			}
 		}
 	};
 	walkRel("");
@@ -858,6 +870,8 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 	};
 	for (const path of [...paths].sort((a, b) => depth(b) - depth(a))) {
 		if (before.fingerprints.has(path)) continue;
+		// F-46: never delete a baseline-seen path we hold no contents for.
+		if (before.seenPaths?.has(path)) { unrestored.push(path); continue; }
 		const abs = join(root, path);
 		try {
 			if (!hasSymlinkAncestor(abs)) removePathNoFollow(abs);
@@ -1214,16 +1228,10 @@ function snapshotTree(
 						const tStat2 = statSync(abs);
 						if (tStat2.isDirectory()) {
 							const real = realpathSync(abs);
-							// F-51: walk each distinct real target once per
-							// snapshot, never a link resolving outside root.
-							let rootReal = root;
-							try {
-								rootReal = realpathSync(root);
-							} catch {
-								/* lexical root */
-							}
-							const insideRoot = real === rootReal || real.startsWith(`${rootReal}/`);
-							if (insideRoot && !symlinkAncestors.includes(real) && !visitedLinkReals.has(real)) {
+							// F-45: walk outside-root targets too (budget/cycle
+							// bounded): in-place edits there change neither link
+							// text nor target-dir stat, so link-only fp misses them.
+							if (!symlinkAncestors.includes(real) && !visitedLinkReals.has(real)) {
 								visitedLinkReals.add(real);
 								walk(path, depth + 1, [...symlinkAncestors, real]);
 							}
@@ -1461,6 +1469,14 @@ function isForbiddenFixerFile(path: string): boolean {
 	// Round-2 F-46: CI/deployment wiring a fixer must never rewrite -- a
 	// clean recheck must not finish RESOLVED with such an edit in place.
 	if (segments.includes(".github") && segments.includes("workflows")) return true;
+	// F-47: local GitHub actions, Containerfiles, Helm charts, CI dirs/scripts.
+	if (segments.includes(".github") && segments.includes("actions")) return true;
+	if (/^containerfile(?:\..*)?$/i.test(base)) return true;
+	if (/^chart(?:\.lock)?\.ya?ml$/i.test(base)) return true;
+	if (segments.some((s) => /^(?:helm|charts?|terraform)$/i.test(s))) return true;
+	if ((segments.includes("ci") || segments.includes(".ci") || segments.some((s, i) => s === "scripts" && segments[i + 1]?.toLowerCase() === "ci")) && /\.(?:sh|bash|zsh|py|ya?ml|mjs|cjs|js|ts)$/i.test(base)) return true;
+	if (segments.includes("scripts") && /\.(?:sh|bash|zsh)$/i.test(base)) return true;
+	if (segments.includes(".github") || segments.includes(".gitlab")) return true;
 	if (
 		/^\.gitlab-ci\.ya?ml$/i.test(base) ||
 		/^dockerfile(?:\..*)?$/i.test(base) ||
@@ -1774,19 +1790,14 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		// unfingerprinted path (delete via restorePaths) removes both
 		// creations and such edits; with no captured bytes there is no
 		// byte-exact restore available for them.
-		try {
-			for (const p of enumeratePaths(input.cwd)) {
-				// F-48: spare pre-existing beyond-frontier paths the baseline
-				// walk enumerated (seenPaths) -- they were never fingerprinted
-				// or captured, so restorePaths would DELETE them instead of
-				// restoring bytes. Only paths absent at baseline (creations)
-				// are added for deletion.
-				if (before.seenPaths?.has(p)) continue;
-				if (!before.fingerprints.has(p)) restored.add(p);
-			}
-		} catch {
-			/* best-effort */
-		}
+		// F-46: do NOT add merely-enumerated unfingerprinted paths for
+		// deletion -- beyond the walk frontier they may be pre-existing
+		// tracked files with no captured contents (baseline seenPaths is
+		// itself frontier-truncated), and restorePaths would delete them
+		// instead of restoring. Only baseline-fingerprinted paths (above,
+		// restorable) and visible diffs (changed, incl. creations the
+		// after-snapshot fingerprinted) are restored; the truncated run
+		// is already quarantined UNRESOLVED by callers.
 		return [...restored];
 	};
 
@@ -1827,7 +1838,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 			outcome,
 			transitions,
 			rounds,
-			errors: [...errorsById.values()],
+			// F-52: ENV_GAP errors contract is empty on every path (initial
+			// and recheck) so errors.length never mis-scores an env gap;
+			// prior errors survive only in transitions/rounds/comment.
+			errors: outcome === "ENV_GAP" ? [] : [...errorsById.values()],
 			findings,
 			gateContribution: trexGateContribution(findings, config.mode),
 			labels,

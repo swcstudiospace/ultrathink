@@ -8,6 +8,7 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -89,6 +90,14 @@ describe("trex sandbox bubblewrap containment", () => {
 			const found = discoverShadowPaths(cwd);
 			expect(found).toContain("secrets/prod.json");
 			expect(found).toContain("credentials/config");
+			// F-51: innocuous symlink names must not hide sensitive targets/children.
+			symlinkSync(join(cwd, "secrets"), join(cwd, "data"));
+			mkdirSync(join(cwd, "holder", "secrets"), { recursive: true });
+			writeFileSync(join(cwd, "holder", "secrets", "prod2.json"), "{}");
+			symlinkSync(join(cwd, "holder"), join(cwd, "alias"));
+			const found2 = discoverShadowPaths(cwd);
+			expect(found2).toContain("data");
+			expect(found2).toContain("alias/secrets/prod2.json");
 		} finally {
 			rmSync(cwd, { recursive: true, force: true });
 		}
@@ -360,6 +369,12 @@ describe("trex sandbox runner (real child processes)", () => {
 		});
 		expect(result.exitCode).toBe(137);
 		expect(result.signal).toBeFalsy();
+		// F-50: a bwrap-forwarded self-SIGTERM (exit 143) records the signal.
+		const forwarded = await runner(["bun", scriptFile("process.exit(143)")], {
+			cwd: sandboxWorkDir,
+		});
+		expect(forwarded.exitCode).toBeNull();
+		expect(forwarded.signal).toBe("SIGTERM");
 	});
 
 	test("F58: host /tmp files are invisible inside and sandbox /tmp writes do not persist on the host", async () => {
