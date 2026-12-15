@@ -433,10 +433,11 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			let now = 1_000_000;
 			const clock = () => now;
 			const base = { registryPath: reg.path, staleMs: 960, heartbeatMs: 50, now: clock };
+			const releaseOwner = Promise.withResolvers<void>();
 			const done = withFsmOwnership(
 				{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
 				async () => {
-					await sleep(2_600);
+					await releaseOwner.promise;
 					return "done";
 				},
 				base,
@@ -497,6 +498,7 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			expect(probe.status).toBe("parked");
 			if (probe.status !== "parked") throw new Error("unreachable");
 			expect(probe.holder.owner).toBe("owner-a");
+			releaseOwner.resolve();
 			const finished = await done;
 			expect(finished.status).toBe("completed");
 			// After release the slot is free for the next owner.
