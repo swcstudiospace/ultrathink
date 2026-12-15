@@ -659,19 +659,47 @@ export function readContainedRepoFile(
 			// readable, while a truly unlinked fd matches no spelling
 			// and fails closed. Strip only one marker per component so
 			// legitimate suffixes in other components are preserved.
-			// F-17: only the literal fd path and the whole-path trailing
-			// kernel "(deleted)" marker stripped are candidates, and only
-			// when they exactly equal the post-open validated real target
-			// (or walked real target in fallback mode). Single-component
-			// stripped spellings are rejected: a component literally named
-			// " (deleted)" that is a symlink could otherwise stat to the
-			// opened inode under a spelling that is not the validated path.
+			// F-16: the kernel may mark a deleted component mid-path
+			// (e.g. `<root>/dir (deleted)/file`) as well as trailing the
+			// whole path, so candidates include stripping the marker from
+			// any subset of components (one marker per component), not
+			// only the trailing-marker spelling. Every candidate below
+			// must still stat to the opened inode, realpath-contained
+			// and non-excluded, so a stripped spelling through a symlink
+			// to the same inode outside the root cannot bind the fd.
 			const acceptable = new Set<string>([
 				again,
 				...(walkedReal !== undefined ? [walkedReal] : []),
 			]);
 			const candidates = new Set<string>([fdPath]);
-			if (fdPath.endsWith(deletedSuffix)) candidates.add(fdPath.slice(0, -deletedSuffix.length));
+			{
+				const fdSegs = fdPath.split(sep);
+				const markedIdx: number[] = [];
+				fdSegs.forEach((seg, i) => {
+					if (seg.endsWith(deletedSuffix)) markedIdx.push(i);
+				});
+				const addStripped = (strip: ReadonlySet<number>): void => {
+					candidates.add(
+						fdSegs
+							.map((seg, i) =>
+								strip.has(i) ? seg.slice(0, -deletedSuffix.length) : seg,
+							)
+							.join(sep),
+					);
+				};
+				if (markedIdx.length > 0 && markedIdx.length <= 8) {
+					for (let mask = 1; mask < (1 << markedIdx.length); mask += 1) {
+						const strip = new Set<number>();
+						markedIdx.forEach((idx, bit) => {
+							if ((mask & (1 << bit)) !== 0) strip.add(idx);
+						});
+						addStripped(strip);
+					}
+				} else if (markedIdx.length > 8) {
+					for (const idx of markedIdx) addStripped(new Set([idx]));
+					addStripped(new Set(markedIdx));
+				}
+			}
 			let bound = false;
 			for (const cand of candidates) {
 				// F-17: accept the fd path spelling when it stats to the opened
@@ -696,6 +724,16 @@ export function readContainedRepoFile(
 				try {
 					const linked = statSync(cand);
 					if (linked.dev === opened.dev && linked.ino === opened.ino) {
+						const candReal = realpathSync(cand);
+						if (!isContainedPath(rootReal, candReal)) {
+							fdCandidateRejected = true;
+							continue;
+						}
+						const candSegs = relative(rootReal, candReal).split(sep).filter((s) => s !== "");
+						if (isExcludedPath(candSegs)) {
+							fdCandidateRejected = true;
+							continue;
+						}
 						bound = true;
 						break;
 					}

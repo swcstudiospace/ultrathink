@@ -1936,6 +1936,34 @@ PRAGMA user_version = 1;
 		expect(walked).toContain("src/notes (deleted)/app.ts");
 	});
 
+	test("F-17: errorLine scrubs short config/client and KB-token secrets echoed bare", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (text: string) => {
+				out += text;
+			},
+			stderr: (text: string) => {
+				out += text;
+			},
+			cwd: root,
+			env: { ULTRATHINK_KB_TOKEN: "k7q" },
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1", apiKey: "z9x" },
+				embedBatch: async () => {
+					throw new Error("failed k7q and z9x bare end");
+				},
+			} as unknown as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).not.toContain("k7q");
+		expect(out).not.toContain("z9x");
+		expect(out).toContain("bare end");
+	});
+
 	test("F-18: gen pre-action gen-inapplicable and -- value flags are usage errors", async () => {
 		let errOut = "";
 		const deps = {

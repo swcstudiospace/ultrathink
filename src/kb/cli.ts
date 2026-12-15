@@ -465,10 +465,10 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// whitespace collapse). Scrubbing runs on the full text; the final
 	// slice(0, 500) at the end is the only truncation.
 	const token = (deps.env ?? process.env).ULTRATHINK_KB_TOKEN;
-	// F-21: only scrub the named KB token at >=8 chars: a 2-char value
-	// would split/join-replace every occurrence and corrupt SHAs/words;
-	// header regexes below still catch short Bearer/API-key forms.
-	if (token && token.length >= 8) text = text.split(token).join("***");
+	// F-17: scrub the named KB token at >=4 chars like other strong env
+	// secrets (shorter values get the boundary-only scrub below via the
+	// strong-env path, never a substring split/join that corrupts words).
+	if (token && token.length >= 4) text = text.split(token).join("***");
 	// Scrub URL userinfo (embed-config URLs can carry credentials).
 	text = text.replace(/(\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/@\s]+@/g, "$1***@");
 	// F-18: scrub header-style secrets embed/network errors may echo
@@ -480,6 +480,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// value, so a bare echoed key in an embed/network error body is gone.
 	const envAll = deps.env ?? process.env;
 	const secretValues: string[] = [];
+	const shortSecretValues: string[] = [];
 	// F-19: match credential words as whole `_`/`-` segments (AUTHOR must not
 	// match AUTH) and only scrub values long enough to not corrupt diagnostics
 	// (a 1-char value would replace every occurrence); header-shape scrubs
@@ -596,7 +597,10 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		// must not leak); only <4 char values are skipped, as they would
 		// replace every occurrence and corrupt diagnostics. Innocuous
 		// flag values were already filtered above.
-		if (strong && v.length < 4) continue;
+		if (strong && v.length < 4) {
+			shortSecretValues.push(v);
+			continue;
+		}
 		// F-16: AUTH-only matches (AUTH segment/substring, but no strong
 		// TOKEN/SECRET/PASSWORD/CREDENTIAL/KEY segment and no BEARER/
 		// AUTHORIZATION segment) carry modes as often as secrets, so only
@@ -644,7 +648,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// a short innocuous value (model name, endpoint, hex SHA) nested under
 	// a credential-named key must not be exact-scrubbed out of diagnostics.
 	const harvestable = (v: string): boolean =>
-		v.length >= 8 &&
+		v.length >= 1 &&
 		!INNOCUOUS_VALUES.has(v.trim().toLowerCase()) &&
 		!AUTH_MODE_VALUES.has(v.trim().toLowerCase()) &&
 		!v.includes("://") &&
@@ -684,7 +688,8 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 					/token|secret|pass|credential|api[_-]?key|_key$/i.test(k) ||
 					(/auth/i.test(k) && !hasAuthorPart);
 				if (typeof v === "string") {
-					if (isCred && harvestable(v)) secretValues.push(v);
+					if (isCred && harvestable(v))
+					(v.length >= 4 ? secretValues : shortSecretValues).push(v);
 				} else if (typeof v === "object" && v !== null) walk(v, depth + 1, isCred);
 			}
 		};
@@ -735,7 +740,8 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 					const v = buf.subarray(0, total).toString("utf8").split(/\r?\n/)[0]?.trim();
 					// F-18: only harvest secret-shaped values: a common-word
 					// first line (hostname etc.) must not enter the scrub list.
-					if (v && harvestable(v)) secretValues.push(v);
+					if (v && harvestable(v))
+						(v.length >= 4 ? secretValues : shortSecretValues).push(v);
 				}
 			} finally {
 				if (fd !== undefined) {
@@ -770,6 +776,15 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// destroy the longer exact match and leave its tail in the error line.
 	secretValues.sort((a, b) => b.length - a.length);
 	for (const v of secretValues) text = text.split(v).join("***");
+	// F-17: <4-char secrets (strong env, KB token, harvested config/client/
+	// token-file values) scrub only standalone occurrences, so a bare echo
+	// is gone without corrupting words/SHAs containing the same substring.
+	shortSecretValues.sort((a, b) => b.length - a.length);
+	for (const v of shortSecretValues) {
+		if (!v) continue;
+		const esc = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+		text = text.replace(new RegExp(`(?<![A-Za-z0-9_])${esc}(?![A-Za-z0-9_])`, "g"), "***");
+	}
 	text = text
 		// F-30: quoted values may contain spaces (JSON bodies echoing
 		// `"api_key": "secret with space"`): scrub to the closing quote
@@ -1186,11 +1201,15 @@ async function runDaemon(deps: KbCliDeps, args: ParsedArgs, dir: string): Promis
 	return 0;
 }
 function formatManifestLine(manifest: GenerationManifest): string {
+	// F-18: collapse whitespace/control characters in interpolated fields
+	// (repo from a crafted remote/dirname, escalationReason from stored
+	// meta) so they cannot inject extra lines into CLI output.
+	const oneLine = (s: string): string => s.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim();
 	const escalation = manifest.escalatedToFullBuild
-		? ` (escalated to full build: ${manifest.escalationReason ?? "oversize"})`
+		? ` (escalated to full build: ${oneLine(manifest.escalationReason ?? "oversize")})`
 		: "";
 	return (
-		`generation ${manifest.generation} for ${manifest.repo}: ${manifest.baseSha || "none"}..${manifest.headSha} ` +
+		`generation ${manifest.generation} for ${oneLine(manifest.repo)}: ${manifest.baseSha || "none"}..${manifest.headSha} ` +
 		`(${manifest.counts.filesAfter} files, ${manifest.counts.chunksAfter} chunks, ${manifest.changedSet.length} changed)${escalation}\n`
 	);
 }
