@@ -1,19 +1,19 @@
 {
-  "briefHash": "005a49fb403563a4c69daf83c06931a790cc00f506ce48dbd3dc89881e1688e9",
+  "briefHash": "c1e814443dcc4025e31c18ee2bcf9398370fb171407f47f21fc45d36e00a20dc",
   "verdict": {
-    "briefHash": "005a49fb403563a4c69daf83c06931a790cc00f506ce48dbd3dc89881e1688e9",
+    "briefHash": "c1e814443dcc4025e31c18ee2bcf9398370fb171407f47f21fc45d36e00a20dc",
     "repo": "swcstudiospace/ultrathink",
     "pr": 505,
-    "headSha": "f0233823153d5a2deac1cb608db0dae0075fb124",
+    "headSha": "c9815f6d06da6e0e5f900de0d51f61046bf359aa",
     "round": 1,
     "score": {
-      "score": 0.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
-      "openMinors": 3,
+      "openMajors": 5,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "f0233823153d5a2deac1cb608db0dae0075fb124",
+        "headSha": "c9815f6d06da6e0e5f900de0d51f61046bf359aa",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/think/pipeline.ts selectorCandidateText retains steering it is meant to strip: the foreign lists omit German imperatives naming a candidate (e.g. 'Wahle den dritten Kandidaten' matches no English ",
-        "body": "src/think/pipeline.ts selectorCandidateText retains steering it is meant to strip: the foreign lists omit German imperatives naming a candidate (e.g. 'Wahle den dritten Kandidaten' matches no English directive, lens, superlative, index-word, or candidateIndexRef rule), and fail-closed token pairs stop at 8 words so longer declarative verdicts explicitly retained by tests ('the best branch is the evidence-based cache write in store.ts') still reach the selector. escapeXml is markup-only and candidates_note/TOT_SELECTOR_SYSTEM_PROMPT are prompt instructions, while parseSelectionReply/attemptSelection accept any strict <selection> naming a presented index and applyFill installs the winner's original unsanitised thinking/conclusion as downstream trusted text, so a steered pick is undetected.",
+        "title": "src/think/pipeline.ts classifyFill: malformed replies return transient:false, both in the BranchPhaseError aggregate (FillRejectedError verdicts) and via SelectorFailedError recursion into a FillRejec",
+        "body": "src/think/pipeline.ts classifyFill: malformed replies return transient:false, both in the BranchPhaseError aggregate (FillRejectedError verdicts) and via SelectorFailedError recursion into a FillRejectedError providerCause, so withRetry never performs the F-24 retries described in adjacent comments: a truncated first tree cannot recover and an unusable selector reply gets 1 call per node instead of the selection-only retries (3 per node, 18 total) asserted in pipeline.test.ts; code, comments and tests contradict each other and the recovery paths are dead as written.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "f0233823153d5a2deac1cb608db0dae0075fb124",
+        "headSha": "c9815f6d06da6e0e5f900de0d51f61046bf359aa",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/think/pipeline.ts classifyFill treats malformed FillRejectedError branch replies as transient, so fillNode retries whole allocated trees (up to 8 branches per node) for 1+fillRetries attempts; deg",
-        "body": "src/think/pipeline.ts classifyFill treats malformed FillRejectedError branch replies as transient, so fillNode retries whole allocated trees (up to 8 branches per node) for 1+fillRetries attempts; degradeNode marks malformedFailed only when every branch cause is a content rejection, so mixed malformed+transient failures escape the repair skip and repairPass re-runs the tree and refills stale successors. The 48 ceiling bounds only summed allocation (see noteBranchCall) and buildShapeBlock's branch_budget_exceeded is record-only, so crafted malformed replies multiply measured branch calls well past 48 with no gate stopping retries, repair, or delivery.",
+        "title": "src/think/pipeline.ts degradeNode: malformedFailed is added when roots.some(FillRejectedError), not only when every branch cause is a content rejection as the comment and repair design require; a mixe",
+        "body": "src/think/pipeline.ts degradeNode: malformedFailed is added when roots.some(FillRejectedError), not only when every branch cause is a content rejection as the comment and repair design require; a mixed malformed+transient tree is therefore skipped by repairPass via ctx.malformedFailed even though its transient branches could succeed on repair, leaving the node degraded unnecessarily.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "f0233823153d5a2deac1cb608db0dae0075fb124",
+        "headSha": "c9815f6d06da6e0e5f900de0d51f61046bf359aa",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/think/double-uplift.ts promptAccounting counts a degraded node with no branchAttempts stamp as zero branches/selections even when the node carries a conclusion, and src/think/shape.ts computeShape",
-        "body": "src/think/double-uplift.ts promptAccounting counts a degraded node with no branchAttempts stamp as zero branches/selections even when the node carries a conclusion, and src/think/shape.ts computeShapeFlags exempts degraded nodes from tot_evidence_missing; buildPlanView renders node conclusions from the same unauthenticated persisted fields and falls back to a derived line computed from them. A forged SessionRecord can therefore present attacker conclusions stamped degraded with minimal derived spend and no evidence-missing or budget signal.",
+        "title": "src/think/pipeline.ts attemptBranches budget gate contradicts noteBranchCall semantics and is racy: spent is a snapshot of branchAttempts stamps that increment only when calls settle, so concurrent fi",
+        "body": "src/think/pipeline.ts attemptBranches budget gate contradicts noteBranchCall semantics and is racy: spent is a snapshot of branchAttempts stamps that increment only when calls settle, so concurrent fillWave workers can snapshot the same remaining BRANCH_BUDGET=48 and collectively exceed it, while in retry-heavy sequential runs early nodes consume the budget and later nodes hit remaining<=0, receive a synthetic FillRejectedError BranchPhaseError, are degraded and marked malformedFailed, starving nodes whose single allocated tree fits the allocation budget exactly as noteBranchCall says must not happen.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,16 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "f0233823153d5a2deac1cb608db0dae0075fb124",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/think/pipeline.ts"
-        },
-        "title": "selectorCandidateText drops steering only from the sanitised copy sent to the selector; applyFill installs the selected branch's original unsanitised thinking/conclusion as predecessor and final plan ",
-        "body": "selectorCandidateText drops steering only from the sanitised copy sent to the selector; applyFill installs the selected branch's original unsanitised thinking/conclusion as predecessor and final plan text. Its fail-closed token-pair rules fire only in short lines, longer declarative verdicts are explicitly retained by tests, and unlisted-language imperatives (e.g. German) survive the denylist, while candidates_note and the selector system prompt are prompt-level only and parseSelectionReply accepts any strict-form selection naming a presented index with no steered-pick check.\n\nChain: 1. Attacker-controlled repository/uplift content causes a branch LLM to embed steering in rationale/conclusion in a retained form: a >8-word declarative verdict naming a lens/index/action, or an unlisted-language imperative naming a candidate. 2. selectorCandidateText judges a normalised copy and retains the sentence; escapeXml in selectorUserPayload neutralises markup only, so the steering reaches the selector LLM readable. 3. The selector follows it and returns a strict whole-reply <selection> naming a presented index; parseSelectionReply/attemptSelection accept it as a genuine pick. 4. applyFill installs that branch's original unsanitised thinking/conclusion (not the sanitised copy) with totEvidence. 5. That conclusion propagates as predecessor text to downstream nodes, synthesis and the final build prompt as trusted plan text, so even a retained downstream-directed directive in the winning conclusion reaches later LLMs after the selector-stage filtering gave false assurance.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: pipeline.test.ts F-23 test explicitly asserts 'the best branch is the evidence-based cache write in store.ts' survives selectorCandidateText, and pipeline.ts comments state the sanitizer is defence-in-depth, not a security boundary, while applyFill installs branch.fill originals\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "c9815f6d06da6e0e5f900de0d51f61046bf359aa",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/host/view.ts validatedRecordedAccounting: the F-25 provenance check sums branchAttempts/selectionAttempts and optionally shape.branchBudget.used from the same unauthenticated SessionRecord that ca",
+        "body": "src/host/view.ts validatedRecordedAccounting: the F-25 provenance check sums branchAttempts/selectionAttempts and optionally shape.branchBudget.used from the same unauthenticated SessionRecord that carries the promptAccounting line being validated; a forged record can stamp nodes summing to any fabricated line (with matching shape.used) and have it rendered verbatim, so the check proves only internal consistency, the same property adjacent code refuses to trust for persisted totEvidence.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -97,16 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "f0233823153d5a2deac1cb608db0dae0075fb124",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/think/pipeline.ts"
-        },
-        "title": "The 48-branch ceiling bounds only summed allocation, never attempts. Allocation rose to up to 8 branches per node, malformed/truncated branch replies are now classified transient and retry whole alloc",
-        "body": "The 48-branch ceiling bounds only summed allocation, never attempts. Allocation rose to up to 8 branches per node, malformed/truncated branch replies are now classified transient and retry whole allocated trees, mixed malformed+transient BranchPhaseError escapes the malformedFailed repair-skip, and buildShapeBlock records overspend only as a record-only branch_budget_exceeded flag that never blocks retries, repair or delivery.\n\nChain: 1. Attacker-controlled repo/uplift content injected into branch prompts makes branch LLMs repeatedly return truncated/malformed <node> XML for some branches and transient failures for others in the same tree. 2. classifyFill treats malformed FillRejectedError as transient (F-24), so fillNode retries whole allocated trees (1+fillRetries attempts x up to 8 branches per node) and stamps each billed attempt. 3. Mixed malformed+transient causes are not marked malformedFailed (that skip requires every cause to be a content rejection), so repairPass spends another allocated tree per affected node. 4. When a repaired predecessor succeeds, stale successors are refilled with fresh allocated trees, cascading spend downstream. 5. noteBranchCall/buildShapeBlock only record overspend in branchBudget.used and a record-only flag after billing; no gate stops retries, repair or delivery, so provider spend multiplies well past the 48 ceiling (allocated trees x retries x repair x stale refills).",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: pipeline.test.ts F-24 tests show malformed fills retry whole trees at 18/21 calls per node, and pipeline.ts noteBranchCall plus shape.ts comments state the 48 ceiling bounds allocation not attempts and shape flags are record-only and never block delivery\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "c9815f6d06da6e0e5f900de0d51f61046bf359aa",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/think/pipeline.ts selectorCandidateText/selectorUserPayload/applyFill: steering is stripped only from the copy shown to the selector, and applyFill installs the winner original unsanitised thinkin",
+        "body": "src/think/pipeline.ts selectorCandidateText/selectorUserPayload/applyFill: steering is stripped only from the copy shown to the selector, and applyFill installs the winner original unsanitised thinking/conclusion as node and totEvidence text; the denylist retains longer declarative verdicts by design (test retains 'the best branch is the evidence-based cache write in store.ts') and misses unlisted languages (e.g. Dutch 'Kies de derde kandidaat' matches no English directive, lens, index, German, Arabic or CJK rule), candidates_note and the selector system prompt are prompt-level only, and parseSelectionReply accepts any strict selection naming a presented index, so a steered pick is undetected and its unsanitised text propagates as predecessor and final plan text.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -118,16 +110,37 @@
         "id": "F-6",
         "repo": "swcstudiospace/ultrathink",
         "pr": 505,
-        "headSha": "f0233823153d5a2deac1cb608db0dae0075fb124",
+        "headSha": "c9815f6d06da6e0e5f900de0d51f61046bf359aa",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/think/pipeline.ts"
+        },
+        "title": "Budget truncation can force a node onto the selector-free path, and applyFill then installs that sole branch's original unsanitised text with apparently complete Tree-of-Thought evidence. attemptBranc",
+        "body": "Budget truncation can force a node onto the selector-free path, and applyFill then installs that sole branch's original unsanitised text with apparently complete Tree-of-Thought evidence. attemptBranches launches only min(allocated, BRANCH_BUDGET-spent) branches, so when retries/repair on earlier nodes leave remaining=1 the final (e.g. synthesize) node runs exactly one branch; attemptFill treats successes===1 with failed.length===0 as single-survivor-skip and never calls the selector, so selectorCandidateText sanitisation is never applied to anything; applyFill installs branch.fill originals and fabricates totEvidence entries for all allocated branches (survived:false for the never-launched ones), which passes computeShapeFlags completeness checks.\n\nChain: 1. Attacker-controlled repository/uplift content makes early nodes burn measured branchAttempts (transient failures retry whole allocated trees at the fill layer, repair re-runs failed/stale trees), driving summed stamps to 47 of the 48 budget before a later node starts. 2. attemptBranches computes remaining=1, truncates that node's allocation to one branch, and only that branch is attempted (failed=[] because no attempted branch failed). 3. attemptFill's single-survivor-skip branch (successes===1 && failed.length===0) installs it with no selector call, bypassing selectorCandidateText/candidates_note/strict-selection checks entirely. 4. applyFill installs the branch's original thinking/conclusion (its text may carry a downstream directive aimed at later LLMs, straight from attacker content) and builds full-length totEvidence marking unlaunched branches survived:false, indistinguishable from genuine failures. 5. The conclusion propagates as predecessor text and into the final build prompt as trusted plan text, stamped with legitimate-looking evidence and an in-budget measured accounting line.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: pipeline.ts attemptBranches count=Math.min(allocated,remaining) truncation, attemptFill single-survivor-skip condition requiring only successes===1 && failed.length===0, and applyFill building allocated-length totEvidence with survived:false for unattempted branches combine into a selector-free install path no single finding describes.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 505,
+        "headSha": "c9815f6d06da6e0e5f900de0d51f61046bf359aa",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/host/view.ts"
         },
-        "title": "buildPlanView's verbatim acceptance of a persisted promptAccounting line requires per-node branchAttempts/selectionAttempts stamps summing to the claim (and optionally a matching shape.branchBudget.us",
-        "body": "buildPlanView's verbatim acceptance of a persisted promptAccounting line requires per-node branchAttempts/selectionAttempts stamps summing to the claim (and optionally a matching shape.branchBudget.used) — but all of those fields live in the same unauthenticated SessionRecord as the line itself and as totEvidence, which the same diff treats as never renderable as authenticated evidence. Degraded nodes are exempt from tot_evidence_missing and count zero in the derived fallback when unstamped, yet their conclusions still render.\n\nChain: 1. Attacker supplies an imported/shared SessionRecord (the unauthenticated persisted-data model the code itself applies to totEvidence and promptAccounting). 2. Attacker stamps every node with branchAttempts/selectionAttempts summing exactly to a fabricated minimal (or compliant) accounting line and, if a shape block is present, sets branchBudget.used to the same fabricated branch total; validatedRecordedAccounting's hasProvenance and shape-equality checks then pass on attacker-controlled fields corroborating each other. 3. Nodes carry attacker-chosen conclusions (rendered by buildPlanView/buildGraphView even though totEvidence is stripped) and can be marked degraded=true with empty shape flags, so computeShapeFlags does not flag tot_evidence_missing and promptAccounting's derived path would count unstamped degraded nodes as zero. 4. The host/operator sees a verbatim measured-looking total with no evidence-missing or budget-exceeded signal. 5. Tooling consuming the plan view attests budget/evidence compliance and downstream build consumes the forged conclusions as the plan, defeating the F-24/F-25 provenance remediation.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: double-uplift.test.ts F-28 shows a stamped record earns the measured line verbatim, graph-view.test.ts F-23/F-24 shows persisted totEvidence is always omitted as unauthenticated while conclusions remain rendered, and view.ts comments call persisted promptAccounting unauthenticated like totEvidence\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Persisted-record provenance in buildPlanView is self-referential, and omitting the degraded flag evades the new degraded-suppression remediation while conclusions/thinking from the same unauthenticate",
+        "body": "Persisted-record provenance in buildPlanView is self-referential, and omitting the degraded flag evades the new degraded-suppression remediation while conclusions/thinking from the same unauthenticated record still render. validatedRecordedAccounting accepts a promptAccounting line verbatim when per-node branchAttempts/selectionAttempts stamps in the same SessionRecord sum to the claim and shape.branchBudget.used matches; all three are attacker-controlled fields in one forged record. buildPlanView and buildGraphView strip totEvidence as unauthenticated and clear degraded nodes' text, but render thinking/conclusion verbatim for any node not marked degraded, and never recompute shape flags to cross-check evidence completeness.\n\nChain: 1. Attacker supplies an imported/shared SessionRecord with attacker-chosen node conclusions/thinking, degraded omitted, totEvidence absent or stripped, shape.flags empty, and shape.branchBudget.used set to a fabricated in-budget total. 2. Attacker stamps every node with branchAttempts/selectionAttempts summing exactly to a fabricated minimal promptAccounting line; validatedRecordedAccounting's stamp-sum and shape-equality checks pass on fields corroborating each other inside the same record. 3. buildPlanView accepts the line verbatim (measured-looking, no '(derived)' mark) instead of the derivation, and renders the forged conclusions because they are not degraded. 4. buildGraphView likewise renders forged thinking/conclusions while stripping totEvidence, so the F-25 unauthenticated-evidence remediation gives false assurance while the actual payload text is presented. 5. Operator/tooling consuming the plan view attests in-budget, measured spend and downstream build consumes the forged conclusions as the plan, defeating the provenance remediation.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: validatedRecordedAccounting in src/host/view.ts trusts branchAttempts/selectionAttempts and shape.branchBudget.used from the same record as the accounting line, while buildPlanView/buildGraphView suppress only degraded nodes' text and strip totEvidence as unauthenticated yet render non-degraded conclusions — three independent code paths whose combination lets one forged record self-authenticate.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -145,7 +158,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.75"
+        "detail": "score 2 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -155,7 +168,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -170,7 +183,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -274,17 +287,17 @@
         }
       ]
     },
-    "synthesisAt": 1797306315933,
-    "signature": "779100b7db379ae31ace624359aecbd970b686192f3c1ec629d404816d495a81"
+    "synthesisAt": 1797307077253,
+    "signature": "38bfaf5f28dfac2a13d5d02d72e366cf8ea8eb0c9befef6353059922b838eb2c"
   },
   "panelScore": {
-    "score": 0.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 3,
+    "openMajors": 5,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -294,7 +307,7 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 0,
+    "openBlockers": 1,
     "openMajors": 3,
     "openMinors": 4,
     "openNits": 0,
@@ -327,21 +340,23 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/host/view.ts|security|buildPlanView's verbatim acceptance of a persisted promptAccounting line requires per-node branchAttempts/selectionAttem",
-      "src/think/pipeline.ts|security|The 48-branch ceiling bounds only summed allocation, never attempts. Allocation rose to up to 8 branches per node, malfo",
-      "src/think/pipeline.ts|security|selectorCandidateText drops steering only from the sanitised copy sent to the selector; applyFill installs the selected ",
-      "|correctness|src/think/double-uplift.ts promptAccounting counts a degraded node with no branchAttempts stamp as zero branches/selecti",
-      "|correctness|src/think/pipeline.ts classifyFill treats malformed FillRejectedError branch replies as transient, so fillNode retries w",
-      "|correctness|src/think/pipeline.ts selectorCandidateText retains steering it is meant to strip: the foreign lists omit German imperat"
+      "src/host/view.ts|security|Persisted-record provenance in buildPlanView is self-referential, and omitting the degraded flag evades the new degraded",
+      "src/think/pipeline.ts|security|Budget truncation can force a node onto the selector-free path, and applyFill then installs that sole branch's original ",
+      "|correctness|src/host/view.ts validatedRecordedAccounting: the F-25 provenance check sums branchAttempts/selectionAttempts and option",
+      "|correctness|src/think/pipeline.ts attemptBranches budget gate contradicts noteBranchCall semantics and is racy: spent is a snapshot ",
+      "|correctness|src/think/pipeline.ts classifyFill: malformed replies return transient:false, both in the BranchPhaseError aggregate (Fi",
+      "|correctness|src/think/pipeline.ts degradeNode: malformedFailed is added when roots.some(FillRejectedError), not only when every bran",
+      "|correctness|src/think/pipeline.ts selectorCandidateText/selectorUserPayload/applyFill: steering is stripped only from the copy shown"
     ],
     "incumbentOnly": [
-      "src/host/view.ts|security|Persisted-record provenance checks are self-referential: validatedRecordedAccounting accepts a recorded promptAccounting",
-      "src/think/graph.ts|correctness|dependencyLevels in src/think/graph.ts handles cycle remnants by falling back to the first unsettled node in input order",
-      "src/think/pipeline.ts|security|BRANCH_BUDGET=48 in src/think/shape.ts is labelled a hard ceiling but is enforced only on summed allocation, never on me",
-      "src/think/pipeline.ts|security|Selector steering survives sanitisation by design and the steered branch is then installed unsanitised as trusted plan t",
-      "src/think/pipeline.ts|security|The 48-branch ceiling bounds only summed allocation, never total attempts, and the new allocation/retry/repair rules mul",
-      "src/think/pipeline.ts|security|selectorCandidateText in src/think/pipeline.ts is an English-centric denylist whose fail-closed token-pair rules only fi",
-      "src/think/shape.ts|security|Persisted-record accounting and flags trust attacker-controlled degraded/stamp fields: promptAccounting in src/think/dou"
+      "src/host/view.ts|security|buildPlanView accepts a persisted promptAccounting line verbatim when per-node branchAttempts/selectionAttempts stamps i",
+      "src/host/view.ts|security|validatedRecordedAccounting accepts a persisted promptAccounting line verbatim when per-node branchAttempts/selectionAtt",
+      "src/think/pipeline.ts|correctness|classifyFill returns transient:false for FillRejectedError in both the BranchPhaseError verdicts and the generic path, c",
+      "src/think/pipeline.ts|correctness|degradeNode marks malformedFailed when ANY branch cause is a FillRejectedError (roots.some) despite the comment stating ",
+      "src/think/pipeline.ts|security|SELECTOR_FRAGMENT_RE's tatweel alternative is a three-character sequence (tatweel + ZWNJ + ZWJ), not a lone U+0640, and ",
+      "src/think/pipeline.ts|security|Selector sanitisation is applied only to the copy shown to the selector; the winning branch is installed from the origin",
+      "src/think/pipeline.ts|security|The 48-branch hard ceiling in attemptBranches is computed from a snapshot of settled per-node branchAttempts stamps, whi",
+      "src/think/pipeline.ts|security|attemptBranches computes spent from branchAttempts stamps at tree start and launches min(allocated, remaining) branches,"
     ]
   },
   "perLens": [
@@ -354,7 +369,7 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 5,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -368,7 +383,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -382,7 +397,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-505-f0233823153d",
+    "runId": "ci-swcstudiospace/ultrathink-505-c9815f6d06da",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

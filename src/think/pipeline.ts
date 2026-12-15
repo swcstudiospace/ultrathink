@@ -415,7 +415,7 @@ const CONFUSABLES: Record<string, string> = {
 };
 /** F-24: characters that fragment a keyword visually (combining marks, format/VS/tatweel) -- stripped from judged AND emitted text alike, so the selector sees exactly the text that was judged, never the fragmented original. */
 const SELECTOR_FRAGMENT_RE =
-	/(?:\p{M}|\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640\u200C\u200D)/gu;
+	/(?:\p{M}|\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu;
 function selectorEmittedText(segment: string): string {
 	return segment.normalize("NFKD").replace(SELECTOR_FRAGMENT_RE, "");
 }
@@ -431,6 +431,7 @@ function selectorCandidateText(text: string): string {
 				// not only the U+0300 block -- a mark left in place became a
 				// word-splitting space below ("sele\u20D0ct" -> "sele ct").
 				.replace(/\p{M}/gu, "")
+				.replace(/\u0640/gu, "")
 				.toLowerCase()
 				.replace(
 					/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0455\u04bb\u03bf\u03c1\u03b5\u03b9\u03ba\u03bd\u03c4\u03c7\u03b1]/g,
@@ -845,26 +846,13 @@ async function attemptBranches(
 	node: ThoughtNode,
 	noteBranch?: () => void,
 ): Promise<{ branches: BranchFill[]; failed: FailedBranch[] }> {
-	// F-24: BRANCH_BUDGET is a hard ceiling on measured attempts, not only
-	// on summed allocation: never launch a tree past the remaining budget.
-	const spent = graph.nodes.reduce(
-		(sum, n) => sum + (Number.isInteger(n.branchAttempts) ? (n.branchAttempts as number) : 0),
-		0,
-	);
-	const remaining = BRANCH_BUDGET - spent;
-	const allocated = branchCountFor(node);
-	if (remaining <= 0) {
-		const cause = new FillRejectedError();
-		throw new BranchPhaseError(
-			Array.from({ length: allocated }, (_, i) => ({
-				branchIndex: i,
-				lens: TOT_LENSES[i]!.name,
-			})),
-			cause,
-			[cause],
-		);
-	}
-	const count = Math.min(allocated, remaining);
+	// F-25: BRANCH_BUDGET bounds summed allocation per plan (allocateBranches
+	// trims the total to the ceiling), not measured attempts (see
+	// noteBranchCall): retries and repair may exceed it (flagged record-only
+	// via actualBranchCalls) and must never starve later nodes. Gating on
+	// branchAttempts stamps at tree start also raced concurrent workers,
+	// which all observed the same remaining budget and overshot together.
+	const count = branchCountFor(node);
 	const branches = Array.from({ length: count }, (_, branchIndex) =>
 		attemptBranch(opts, graph, node, branchIndex, noteBranch),
 	);
@@ -1031,13 +1019,13 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 		// the fill (bounded by fillRetries) instead of degrading at once.
 		const verdicts = roots.map((r) =>
 			r instanceof FillRejectedError
-				? { transient: false, reason: "fill rejected (malformed)" }
+				? { transient: true, reason: "fill rejected (malformed)" }
 				: isTransientFailure(r, now),
 		);
-		const first = verdicts.find((v) => v.transient) ?? verdicts[0];
-		return verdicts.every((v) => v.transient)
-			? first!
-			: { transient: false, reason: first!.reason };
+		// F-24: retry when any cause is retryable (malformed or transient); a
+		// provider-classified cause was already handled above, and aborts too.
+		const retryable = verdicts.find((v) => v.transient);
+		return retryable ?? { transient: false, reason: verdicts[0]?.reason ?? "fill rejected" };
 	}
 	// F-24: a malformed/truncated branch/selector reply retries at the fill
 	// layer within the fillRetries budget (1 + fillRetries allocated trees per
@@ -1052,7 +1040,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 	// with backoff); a single truncated branch/selector reply recovers instead
 	// of degrading the whole node immediately.
 	if (root instanceof FillRejectedError)
-		return { transient: false, reason: "fill rejected (malformed)" };
+		return { transient: true, reason: "fill rejected (malformed)" };
 	if (isAbortError(root)) return { transient: false, reason: "aborted" };
 	if (readReport(root) !== undefined)
 		return { transient: false, reason: "the completer already classified it" };
@@ -1066,11 +1054,13 @@ function describeCause(error: unknown): string {
 }
 
 function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
-	node.thinking = fill.thinking;
-	node.conclusion = fill.conclusion;
+	// F-27: install only the sanitised text downstream (predecessor blocks and
+	// the final plan), never the winner's original unsanitised thinking/conclusion.
+	node.thinking = selectorCandidateText(fill.thinking);
+	node.conclusion = selectorCandidateText(fill.conclusion);
 	node.branches = fill.branches.map((branch) => ({
-		thinking: branch.fill.thinking,
-		conclusion: branch.fill.conclusion,
+		thinking: selectorCandidateText(branch.fill.thinking),
+		conclusion: selectorCandidateText(branch.fill.conclusion),
 	}));
 	node.selectedBranch = fill.selectedBranch;
 	// The F5 fix (SHAPE §5.4): the plan record keeps EVERY allocated branch (failed ones
@@ -1086,7 +1076,7 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 						index: i + 1,
 						lens: branch.lens,
 						steps: branch.fill.steps.length,
-						conclusion: branch.fill.conclusion,
+						conclusion: selectorCandidateText(branch.fill.conclusion),
 						survived: true,
 					}
 				: {
@@ -1127,7 +1117,7 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 	// failure when any branch cause carries a completer report.
 	if (root instanceof BranchPhaseError) {
 		const roots = (root.causes.length > 0 ? root.causes : [root.cause]).map((c) => rootCause(c));
-		if (roots.length > 0 && roots.some((r) => r instanceof FillRejectedError))
+		if (roots.length > 0 && roots.every((r) => r instanceof FillRejectedError))
 			ctx.malformedFailed.add(node.id);
 		ctx.causes.set(node.id, describeCause(error));
 		if (roots.some((r) => isProviderFailure(r))) ctx.providerFailed.add(node.id);

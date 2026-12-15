@@ -733,7 +733,7 @@ describe("runThink resilience", () => {
 		}
 	});
 
-	test("F-24: a malformed fill is not retried at the fill layer (one allocated tree per node)", async () => {
+	test("F-23: a persistent malformed fill retries at the fill layer (1 + fillRetries allocated trees per node)", async () => {
 		const calls = new Map<string, number>();
 		const complete = async (_system: string, user: string): Promise<string> => {
 			if (!user.includes("current_node")) return graphJson(6);
@@ -741,10 +741,10 @@ describe("runThink resilience", () => {
 			return "<node><rationale>1. a\n2. b";
 		};
 		await runThink({ uplift, ...seams, complete, fillRetries: 2, repair: false });
-		expect([...calls.values()]).toEqual([6, 7, 7, 7, 7, 6]);
+		expect([...calls.values()]).toEqual([18, 21, 21, 21, 21, 18]);
 		calls.clear();
 		await runThink({ uplift, ...seams, complete, fillRetries: 1, repair: false });
-		expect([...calls.values()]).toEqual([6, 7, 7, 7, 7, 6]);
+		expect([...calls.values()]).toEqual([12, 14, 14, 14, 14, 12]);
 	});
 
 	test("F-24: one truncated branch reply recovers on the fill retry instead of degrading the node", async () => {

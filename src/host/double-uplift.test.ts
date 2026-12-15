@@ -68,7 +68,7 @@ describe("buildPlanView double uplift projection", () => {
 			"1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59 (derived)",
 		);
 	});
-	test("F-28: a recorded measured promptAccounting is preferred verbatim only with per-node stamp provenance", () => {
+	test("F-26: a recorded measured promptAccounting is never accepted verbatim, even with matching per-node stamps", () => {
 		const measured = "1 graph + 7 node trees (80 branches + 9 selections) + 2 uplifts = 92";
 		const base = record7();
 		const stamped = {
@@ -82,10 +82,12 @@ describe("buildPlanView double uplift projection", () => {
 				})),
 			},
 		} as unknown as SessionRecord;
-		// F-23/F-29: stamps summing exactly to the claim (and no corrupt shape)
-		// earn the measured line verbatim -- it carries retries/repair spend.
-		expect(buildPlanView({ ...stamped, promptAccounting: measured }, 0).promptAccounting).toBe(
-			measured,
+		// F-26: stamps are fields of the same unauthenticated record, so even
+		// stamps summing exactly to the claim cannot prove it verbatim.
+		const view = buildPlanView({ ...stamped, promptAccounting: measured }, 0);
+		expect(view.promptAccounting).not.toBe(measured);
+		expect(view.promptAccounting).toBe(
+			"1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59 (derived)",
 		);
 	});
 

@@ -320,23 +320,11 @@ function validatedRecordedAccounting(
 	// exactly to the claimed totals, or a claim that exactly equals the
 	// derivation from those nodes; a merely plausible inflated line (even a
 	// shape-used-matching or legacy one) falls back to the marked derivation.
-	const rawNodes: readonly unknown[] = Array.isArray(record.graph?.nodes) ? record.graph.nodes : [];
-	const stampSum = (key: "branchAttempts" | "selectionAttempts"): number | undefined => {
-		if (rawNodes.length === 0) return undefined;
-		let sum = 0;
-		for (const node of rawNodes) {
-			if (!isRecord(node) || !isNonNegativeInt(node[key])) return undefined;
-			sum += node[key] as number;
-		}
-		return sum;
-	};
-	const stampedBranches = stampSum("branchAttempts");
-	const stampedSelections = stampSum("selectionAttempts");
-	const hasProvenance = (branches: number, selections: number): boolean =>
-		stampedBranches !== undefined &&
-		stampedSelections !== undefined &&
-		stampedBranches === branches &&
-		stampedSelections === selections;
+	// F-26: per-node stamps and shapeUsed are fields of the same
+	// unauthenticated record, so they can never prove a persisted line: a
+	// forged record stamps its nodes to sum to a fabricated total. No
+	// persisted line is ever accepted verbatim; the caller falls back to
+	// the derived, marked line below.
 	const derived = ACCOUNTING_RE.exec(promptAccounting(record.graph?.nodes ?? []));
 	const derivedBranches = derived ? Number(derived[2]) : undefined;
 	const derivedSelections = derived ? Number(derived[3]) : undefined;
@@ -348,10 +336,7 @@ function validatedRecordedAccounting(
 		// F-23/F-29: show verbatim only with stamp provenance summing exactly
 		// to the claim, or when the claim exactly equals the derivation from
 		// the record's own nodes; otherwise the caller marks it derived.
-		return hasProvenance(nodeCount * 5, nodeCount) ||
-			value === promptAccounting(record.graph?.nodes ?? [])
-			? value
-			: undefined;
+		return undefined;
 	}
 	const match = ACCOUNTING_RE.exec(value);
 	if (!match) return undefined;
@@ -361,17 +346,14 @@ function validatedRecordedAccounting(
 	if (nodeCount !== nodes.length || Number(match[4]) !== branches + selections + 3)
 		return undefined;
 	if (shapeUsed !== undefined && branches !== shapeUsed) return undefined;
-	if (!derived) return hasProvenance(branches, selections) ? value : undefined;
+	if (!derived) return undefined;
 	if (branches < Number(derived[2]) || selections < Number(derived[3])) return undefined;
 	// F-23/F-29: a recorded measured line (retries/repair included) is shown
 	// verbatim when per-node stamps sum exactly to its totals, and an exact
 	// derivation match is shown verbatim too (it is the derivation); a merely
 	// plausible inflated line without stamp provenance falls back to the
 	// caller-marked derivation.
-	return hasProvenance(branches, selections) ||
-		(branches === derivedBranches && selections === derivedSelections)
-		? value
-		: undefined;
+	return undefined;
 }
 
 export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanView {
