@@ -1270,7 +1270,12 @@ describe("review findings F-1..F-7 (round-9 regressions)", () => {
 			`<!DOCTYPE BUILD_PROMPT><!--c-->`,
 		]) {
 			expect(() =>
-				toCanonicalSpecRecord(`${prolog}<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "orig text", "s1", CORR),
+				toCanonicalSpecRecord(
+					`${prolog}<BUILD_PROMPT>${CORE}</BUILD_PROMPT>`,
+					"orig text",
+					"s1",
+					CORR,
+				),
 			).toThrow();
 		}
 		expect(() =>
