@@ -4,12 +4,15 @@ import { stripXmlInvalid } from "../resilience/limits.ts";
 import { ROOT_TAGS } from "../types.ts";
 
 const NAME_CHAR_RE = /[\w.-]/;
+/** Qualified-name chars for hasElement (F-5): includes ':' so `ns:SCOPE` scans whole. */
+const QNAME_CHAR_RE = /[\w:.-]/;
 /**
  * Legacy five-child gate (F-4); `CONTEXT` is satisfied by `APP_CONTEXT`. Presence-only by
- * design: extra core sections (OUT_OF_SCOPE, ASSUMPTIONS, AMBIGUITIES) are ignored, so the
- * nine-child prompt cannot trip host gates expecting five, and extras never substitute for
- * a missing legacy child. The stricter nine-child skeleton is enforced only by the grammar
- * validator on canonical spec records (grammar.ts), not by this gate.
+ * design: extra sections are ignored by THIS gate and never substitute for a missing
+ * legacy child. That says nothing about external hosts (F-7): a downstream gate using
+ * strict-equality on the legacy five may reject extras, so the prompt must not present
+ * the nine-section form as gate-proof. The stricter nine-child skeleton is enforced
+ * only by the grammar validator on canonical spec records (grammar.ts), not wired live.
  */
 const REQUIRED_CHILDREN: readonly (readonly string[])[] = [
 	["SYSTEM_ROLE"],
@@ -166,15 +169,28 @@ function hasElement(inner: string, name: string): boolean {
 				i++;
 				continue;
 			}
-			const e = tagEndAt(inner, i);
-			if (e === -1) {
-				i++;
+			const e0 = tagEndAt(inner, i);
+			if (e0 === -1) {
+				// F-5: malformed tag (nested '<' outside quotes / unterminated quote).
+				// Jump it as ONE unit leniently, never rescan its interior char-by-char:
+				// inert quoted/attribute '<' content must not tokenise as elements.
+				// Unterminated quote => fail closed (break), counting nothing further.
+				const le = tagEndAtLenient(inner, i);
+				if (le === -1) break;
+				i = le + 1;
 				continue;
 			}
+			const e = e0;
 			const nameStart = i + 1 + (isClose ? 1 : 0);
 			let nameEnd = nameStart;
-			while (nameEnd < inner.length && NAME_CHAR_RE.test(inner[nameEnd]!)) nameEnd++;
-			if (inner.slice(nameStart, nameEnd).toUpperCase() === wanted) {
+			while (nameEnd < inner.length && QNAME_CHAR_RE.test(inner[nameEnd]!)) nameEnd++;
+			const rawName = inner.slice(nameStart, nameEnd);
+			// F-5: local-name match (ns:SCOPE satisfies SCOPE, as grammar does for a
+			// bound prefix); >1 colon or empty part is not a valid QName - no match.
+			const qparts = rawName.split(":");
+			const localName =
+				qparts.length <= 2 && qparts.every((p) => p.length > 0) ? qparts[qparts.length - 1]! : "";
+			if (localName.toUpperCase() === wanted) {
 				if (isClose) {
 					if (sawOpen) sawCloseAfterOpen = true;
 				} else if (selfClosingSlashAt(inner, i, e) === -1) sawOpen = true;

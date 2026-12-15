@@ -463,7 +463,19 @@ describe("review findings F-1..F-14 (round-1 regressions)", () => {
 			CORE.replace("<AMBIGUITIES>an open question (default: proceed)</AMBIGUITIES>", "") +
 				"<AMBIGUITY>onlyone</AMBIGUITY>",
 		);
-		expect(repairSpecOnce(noPlural).xml).toContain("<AMBIGUITIES>onlyone</AMBIGUITIES>");
+		// F-6: lone singular is reported, never renamed into an invented plural.
+		const loneRepair = repairSpecOnce(noPlural);
+		expect(loneRepair.xml).toContain("<AMBIGUITY>onlyone</AMBIGUITY>");
+		expect(loneRepair.xml).not.toContain("<AMBIGUITIES>onlyone</AMBIGUITIES>");
+		expect(loneRepair.result.failures.map((f) => f.code)).toContain("vocabulary_doublet");
+		// F-6: same for a lone root CONSTRAINT with no CONSTRAINTS sibling.
+		const loneConstraint = canonical(
+			"BUILD_PROMPT",
+			CORE.replace("<CONSTRAINTS>k</CONSTRAINTS>", "") + "<CONSTRAINT>onlyc</CONSTRAINT>",
+		);
+		const lcRepair = repairSpecOnce(loneConstraint);
+		expect(lcRepair.xml).toContain("<CONSTRAINT>onlyc</CONSTRAINT>");
+		expect(lcRepair.result.failures.map((f) => f.code)).toContain("vocabulary_doublet");
 	});
 
 	test("F-5/F-6: duplicate merge keeps nested same-tag content; self-closing surface never an orphan target", () => {
@@ -753,6 +765,10 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		const v = validateSpecGrammar(deep);
 		expect(v.ok).toBe(false);
 		expect(v.failures.map((f) => f.code)).toContain("depth_exceeded");
+		// F-4: parser depth cap is small (32) and failure paths stay bounded.
+		const bounded = parseSpec("<BUILD_PROMPT>" + "<A>".repeat(500) + "x");
+		expect(bounded.failures.map((f) => f.code)).toContain("depth_exceeded");
+		for (const f of bounded.failures) expect(f.path.length).toBeLessThan(200);
 	});
 
 	test("F-21: DOCTYPE internal subset, entities and namespaced attrs agree with XML", () => {

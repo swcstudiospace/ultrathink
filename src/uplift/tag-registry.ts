@@ -183,7 +183,10 @@ export function isRegisteredTag(tag: string): boolean {
 	return BY_TAG.has(tag);
 }
 
-/** Singular forms whose plural collection form is canonical (GRAMMAR §6.2 V4). */
+/** Singular forms whose plural collection form is canonical (GRAMMAR §6.2 V4).
+ * Detection map only (F-6): repair merges a root singular into the plural only
+ * when the plural already exists; a lone singular (e.g. a root CONSTRAINT with
+ * no CONSTRAINTS) is reported as a doublet, never renamed/merged by repair. */
 export const SINGULAR_DOUBLET_OF: ReadonlyMap<string, string> = new Map([
 	["AMBIGUITY", "AMBIGUITIES"],
 	["ASSUMPTION", "ASSUMPTIONS"],

@@ -384,6 +384,9 @@ function pathOf(node: SpecNode | null): string {
 	if (!node) return "/";
 	const parts: string[] = [];
 	for (let n: SpecNode | null = node; n; n = n.parent) parts.unshift(n.name);
+	// Bounded-work (F-4): never format an unbounded path. Parser depth is capped
+	// well below this, so truncation only fires for hand-built deep trees.
+	if (parts.length > 40) return `/${parts.slice(0, 40).join("/")}/…`;
 	return `/${parts.join("/")}`;
 }
 
@@ -692,7 +695,11 @@ export interface ParseOutcome {
  * before pathological nesting can overflow anything downstream. The truncation is
  * reported as a `depth_exceeded` failure, never a crash.
  */
-const MAX_PARSE_DEPTH = 1000;
+// F-4: 32 is far above the deepest legitimate record (depth cap 4 plus FSM
+// structural leaves) yet bounds pathOf() formatting and every walker's work
+// per node, so a ~1MB deeply-nested input cannot force quadratic
+// depth×nodes path strings (× up to 100 repair reparses).
+const MAX_PARSE_DEPTH = 32;
 
 /** Input-size safety cap (F-67): legitimate canonical records are far below this; beyond it
  * parseSpec rejects in O(1) instead of scanning/reparsing an attacker-sized string. */
@@ -1683,7 +1690,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 				),
 			);
 		}
-		if (isOrphanAtRoot(node)) {
+		if (isOrphanAtRoot(node) && failures.length < MAX_GRAMMAR_FAILURES) {
 			failures.push(
 				failure(
 					"nesting",
@@ -1725,6 +1732,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 			const key = `${nsOf(child)}\u0000${child.name}`;
 			const prior = seen.get(key);
 			if (prior) {
+				if (failures.length >= MAX_GRAMMAR_FAILURES) continue;
 				failures.push(
 					failure(
 						"duplicate",
@@ -1999,11 +2007,12 @@ export function repairSpecOnce(input: string): RepairOutcome {
 	let xml = input;
 	const repairs: string[] = [];
 
-	// 1. Normalise ROOT singular doublets into the plural core section (F-4/F-14). Each
-	// iteration splices spans from ONE parse in descending-offset order, so a singular
-	// before the plural cannot shift the removal target (order-independent). All root
-	// singulars are handled (loop, not first-only); with no plural present the first
-	// singular is renamed to the plural (content-preserving) and the rest merge into it.
+	// 1. Merge ROOT singular doublets into an ALREADY-PRESENT plural core section
+	// (F-6): a lone singular with no plural sibling is reported
+	// (vocabulary_doublet), never renamed in place - renaming would invent the
+	// plural section and silently change semantics (§7.6: never invents/merges
+	// distinct concepts). Each iteration splices spans from ONE parse in
+	// descending-offset order, so a singular before the plural cannot shift it.
 	const spliceDesc = (ops: { start: number; end: number; text: string }[]): void => {
 		for (const op of [...ops].sort((a, b) => b.start - a.start)) {
 			xml = xml.slice(0, op.start) + op.text + xml.slice(op.end);
@@ -2124,7 +2133,8 @@ export function repairSpecOnce(input: string): RepairOutcome {
 			const candPlural = SINGULAR_DOUBLET_OF.get(c.name)!;
 			const candP =
 				parsed.root.children.find((x) => x.name === candPlural && nsOf(x) === nsOf(c)) ?? null;
-			if (candP && !subtreeWellFormed(candP)) continue; // F-49/F-55: never splice an unclosed plural
+			if (!candP) continue; // F-6: no plural present - report only, never rename lone singular
+			if (!subtreeWellFormed(candP)) continue; // F-49/F-55: never splice an unclosed plural
 			if (candP && !mergeNamespaceSafe(candP, c)) continue; // F-6: discarded open-tag bindings
 			s = c;
 			p = candP;
@@ -2147,15 +2157,9 @@ export function repairSpecOnce(input: string): RepairOutcome {
 				},
 				{ start: s.start, end: s.end, text: "" },
 			]);
-		} else {
-			spliceDesc([
-				{
-					start: s.start,
-					end: s.end,
-					text: `<${s.qname?.includes(":") ? s.qname.slice(0, s.qname.indexOf(":") + 1) + plural : plural}${openAttrs(s)}>${inner}</${s.qname?.includes(":") ? s.qname.slice(0, s.qname.indexOf(":") + 1) + plural : plural}>`,
-				},
-			]);
 		}
+		// No else branch (F-6): p is always the pre-existing plural (checked above);
+		// a lone singular is left untouched so re-validation still reports it.
 		repairs.push(`normalised doublet <${s.qname ?? s.name}> into <${plural}>`);
 	}
 

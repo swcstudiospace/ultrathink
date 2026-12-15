@@ -283,6 +283,26 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
 	});
 
+	test("F-5: prefixed required child matches by local name; self-closing does not; malformed '<' attr fake is inert", () => {
+		const prefixed = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<ns:SCOPE>s</ns:SCOPE>");
+		expect(checkUpliftXml(`<BUILD_PROMPT>${prefixed}</BUILD_PROMPT>`, "o").ok).toBe(true);
+		const selfClosed = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE/>");
+		expect(checkUpliftXml(`<BUILD_PROMPT>${selfClosed}</BUILD_PROMPT>`, "o")).toEqual({
+			ok: false,
+			reason: "missing_child",
+			missing: ["SCOPE"],
+		});
+		const noScope = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "");
+		const fakeAttr = `<BUILD_PROMPT><WRAP data-x=<SCOPE>s</SCOPE>>${noScope}</WRAP></BUILD_PROMPT>`;
+		expect(checkUpliftXml(fakeAttr, "o")).toEqual({
+			ok: false,
+			reason: "missing_child",
+			missing: ["SCOPE"],
+		});
+		const unterminated = `<BUILD_PROMPT><WRAP data-x="<SCOPE>s</SCOPE>${FULL_CHILDREN}</BUILD_PROMPT>`;
+		expect(checkUpliftXml(unterminated, "o").ok).toBe(false);
+	});
+
 	test("a complete reply is accepted with the code-owned ORIGINAL", () => {
 		const checked = checkUpliftXml(fullSpec(), "hello");
 		expect(checked.ok).toBe(true);

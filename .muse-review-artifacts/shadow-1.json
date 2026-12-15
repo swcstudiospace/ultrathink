@@ -1,8 +1,8 @@
 {
+  "tombstone": true,
   "briefHash": null,
   "verdict": null,
   "incumbentScore": null,
   "panelScore": null,
-  "reason": "superseded-head: stale signed shadow review for a superseded PR #503 head; bot-written artifacts are never committed as current-head evidence - current-head evidence is regenerated per head outside the committed tree",
-  "supersededHeadSha": "0090e9b86b7044b52a150af57eea318ba945f059"
+  "reason": "Superseded-head bot artifact removed; .muse-review-artifacts/ is gitignored with no exception. Absence of a shadow artifact means no evidence - presence of this file must never be parsed as evidence (no signer can be verified in-repo). Delete this file from the committed tree (git rm --cached .muse-review-artifacts/shadow-1.json)."
 }

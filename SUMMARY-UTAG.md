@@ -66,7 +66,7 @@ evidence: the only writer of `state/<id>.*` session files is `bin/ultrathink-loo
 - `src/uplift/grammar.test.ts` - NEW: property acceptance (§8.1), malformed fixture (§8.2), baseline regression
 - `src/uplift/fixtures/baseline-specs.json` - NEW: the 10 forensic sessions (FORENSIC §2.5) reduced to session id + distinct-tag list only. The full fragment text is deliberately NOT committed: it exposed extensive internal programme architecture and operational detail far beyond what the distinct-tag-count regression test needs, so text is omitted entirely (not merely artefact-redacted) and the test synthesises a placeholder element per tag; distinct-tag counts unchanged
 - `SUMMARY-UTAG.md` - this file
-- `.muse-review-artifacts/shadow-1.json` through `.muse-review-artifacts/shadow-6.json` - STALE shadow-review artifacts for superseded heads (F-11 round-1 correction): an explicit tombstone for shadow-1 IS committed - `.muse-review-artifacts/` is otherwise gitignored (`*` with a `!shadow-1.json` exception; bot-written artifacts are never committed) and this PR replaces the stale signed shadow-1 (for superseded PR #510 head aa9a2b2, containing signature/spend/stage runs) with that tombstone (explicit null `briefHash`/`verdict`/`incumbentScore`/`panelScore` plus the superseded-head reason), so the deletion stays auditable in-repo rather than silent; shadow-2..6 simply have no committed files. None is evidence for the current head and none must be cited for score/signature/spend. Consumer contract (F-9, F-13 round-1, corrected F-11 round-1): a missing artifact file means no evidence - external tooling must treat absence (or the committed shadow-1 tombstone) as an error, never as `{}` empty/zero evidence; no in-repo code parses these artifacts as evidence (`src/ship/ci-suites.ts` regenerates `shadow-<round>.json` per run outside the committed tree, and tests assert only the artifact filename); current-head evidence is regenerated per head by the shadow-review tooling outside the committed tree, never committed as a stale artifact
+- `.muse-review-artifacts/shadow-1.json` through `shadow-6.json` - STALE shadow artifacts for superseded heads are NOT committed (F-8): `.muse-review-artifacts/*` is gitignored with NO exception; the former `!shadow-1.json` exception/tombstone is removed - a committed bot artifact (even nulled) whose signer cannot be verified in-repo, and whose presence downstream tooling could parse as evidence, must not ship. Absence means no evidence: external tooling must treat a missing artifact as an error, never as `{}` empty/zero evidence; no in-repo code parses these as evidence (`src/ship/ci-suites.ts` regenerates `shadow-<round>.json` per run outside the committed tree); current-head evidence is regenerated per head outside the committed tree. (The on-disk shadow-1.json is overwritten with a null tombstone pending `git rm --cached` by the committer, since this session has no delete tool.)
 
 ## Property results per request type (§8.1)
 All asserted in `grammar.test.ts` over benchmark specs per type (13 tests, all pass):
@@ -105,11 +105,12 @@ that list.
   asserts only zero *parse* failures plus well-formed failure lines - the baselines predate the
   grammar, so several legitimately fail full-gate checks (root-level generic/orphan sections,
   depth, skeleton). No claim is made that baseline-shaped records pass the new gate as-is.
-- Contract compatibility (F-12): ASSUMPTIONS/AMBIGUITIES/OUT_OF_SCOPE are additive over the legacy
-  five-child skeleton. `checkUpliftXml()` is presence-only (checks required children exist,
-  ignores extra core sections), so models emitting the additional sections - empty if genuinely
-  nothing to record - cannot be refused by existing host gates; the stricter grammar gate stays
-  unwired from the live path until the joint P-SPE-22 change (Deferred item 3).
+- Contract compatibility (F-7/F-12): the live `checkUpliftXml()` gate is the legacy five-child
+  skeleton and is presence-only (ignores extras) - but that does NOT guarantee downstream
+  strict-equality host gates accept extras. Staged contract: the prompt hard-requires only the
+  legacy five (+ORIGINAL) live, instructs including OUT_OF_SCOPE/ASSUMPTIONS/AMBIGUITIES when
+  genuinely relevant (no empty stubs), and the stricter nine-child grammar gate stays unwired
+  until the joint P-SPE-22 change (Deferred item 3) updates external gates first.
 - Nesting: forensic measured fragment depth 2-3 (counted under a synthetic wrapper), i.e. 3-4
   counted on the canonical artefact (root = depth 1). That figure is retained as the historical
   forensic measurement only - the committed fixture is now text-free (tags only, no nesting), so
