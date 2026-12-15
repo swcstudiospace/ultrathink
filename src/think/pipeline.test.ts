@@ -1451,7 +1451,7 @@ describe("runThink per-node ToT", () => {
 						n1SelectorCalls++;
 						// Candidates carry allocated index attributes (robust=2 failed);
 						// reply 3 names the complete branch (position 2 presented).
-						return "<selection><selected>1</selected><reason>only survivor</reason></selection>";
+						return "<selection><selected>3</selected><reason>only survivor</reason></selection>";
 					}
 					return SELECTOR_REPLY;
 				}
