@@ -124,8 +124,13 @@ describe("runPipeline", () => {
 
 	test("a leaking provider scores below 100 and the failing hypothesis names the leak", async () => {
 		const { historyPath, stateRoot } = paths();
+		// F-26 (round 5): the step lines are full sentences (the sanitizer drops
+		// bare filler+index fragments like "1. a"), so the leaked reply stays a
+		// valid 5-step fill by shape and the oracle fails it only for what the
+		// test is about: it is not from an ok call (degraded) and carries a
+		// foreign nonce (isolation).
 		const leak =
-			"<node><rationale>\n1. a\n2. b\n3. c\n4. d\n5. e\n</rationale><conclusion>leak pl-9-000009 here</conclusion></node>";
+			"<node><rationale>\n1. Step 1 of n1: a discrete, self-contained action.\n2. Step 2 of n1: a discrete, self-contained action.\n3. Step 3 of n1: a discrete, self-contained action.\n4. Step 4 of n1: a discrete, self-contained action.\n5. Step 5 of n1: a discrete, self-contained action.\n</rationale><conclusion>leak pl-9-000009 here</conclusion></node>";
 
 		const result = await runPipeline(tiny(), {
 			historyPath,
