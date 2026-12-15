@@ -961,7 +961,11 @@ export function parseSpec(xml: string): ParseOutcome {
 						`processing instruction target ${escapeFailureValue(piTarget)} is reserved for the XML declaration at the very start of the document`,
 					),
 				);
-			} else if (stack.length === 0 && !(cursor === 0 && piTarget === "xml")) {
+			} else if (
+				stack.length === 0 &&
+				!(cursor === 0 && piTarget === "xml") &&
+				isValidQName(piTarget)
+			) {
 				failures.push(
 					failure(
 						"parse",
@@ -1007,17 +1011,6 @@ export function parseSpec(xml: string): ParseOutcome {
 			// consumer and must not be silently skipped.
 			const isDoctype = xml.startsWith("<!DOCTYPE", cursor);
 			const inProlog = stack.length === 0 && root === null;
-			if (isDoctype && inProlog && !seenDoctype) {
-				failures.push(
-					failure(
-						"parse",
-						"malformed",
-						root?.name ?? "",
-						"/",
-						"DOCTYPE declaration is not allowed in a canonical spec record (single-root contract; prolog content is not preserved)",
-					),
-				);
-			}
 			if (!inProlog || !isDoctype || seenDoctype) {
 				failures.push(
 					failure(
