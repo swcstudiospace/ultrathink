@@ -357,7 +357,17 @@ describe("bindShip", () => {
 
 	test("re-binding the same PR after merged/blocked archives it and starts clean in pr-open", () => {
 		for (const phase of ["merged", "blocked"] as const) {
-			seed({ ship: { phase, rounds: [], pr: PR7, mergedAt: 9, blockedReason: "x", attempts: [attempt(1)], updatedAt: 5 } });
+			seed({
+				ship: {
+					phase,
+					rounds: [],
+					pr: PR7,
+					mergedAt: 9,
+					blockedReason: "x",
+					attempts: [attempt(1)],
+					updatedAt: 5,
+				},
+			});
 			const result = bindShip(statePath, { ...PR7, head: "sha7b" }, {}, 100);
 			expect(result.outcome).toBe("bound");
 			expect(result.archivedPr).toEqual(PR7);
@@ -444,7 +454,18 @@ describe("markShipMerged", () => {
 	});
 
 	test("a stray mergedAt on a non-merged phase does not short-circuit markShipMerged", () => {
-		seed({ ship: { phase: "blocked", rounds: [], pr: PR7, mergedAt: 9, blockedReason: "ci", waiting: { headSha: "sha7", since: 3 }, pending: { headSha: "sha7", since: 3 }, updatedAt: 5 } });
+		seed({
+			ship: {
+				phase: "blocked",
+				rounds: [],
+				pr: PR7,
+				mergedAt: 9,
+				blockedReason: "ci",
+				waiting: { headSha: "sha7", since: 3 },
+				pending: { headSha: "sha7", since: 3 },
+				updatedAt: 5,
+			},
+		});
 		const result = markShipMerged(statePath, {}, 200);
 		expect(result.outcome).toBe("merged");
 		expect(readShip(statePath)?.phase).toBe("merged");

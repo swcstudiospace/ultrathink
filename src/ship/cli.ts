@@ -1982,7 +1982,8 @@ function isValidRepo(value: string): boolean {
 	const [owner, name] = parts;
 	if (owner === undefined || name === undefined) return false;
 	if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(owner) || owner.length > 39) return false;
-	if (!/^[A-Za-z0-9._-]+$/.test(name) || name === "." || name === ".." || name.includes("..")) return false;
+	if (!/^[A-Za-z0-9._-]+$/.test(name) || name === "." || name === ".." || name.includes(".."))
+		return false;
 	return true;
 }
 
@@ -2047,8 +2048,14 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
 		if (!name.endsWith(".json")) continue;
 		try {
 			const st = lstatSync(join(sessionsDir, name));
-			if (st.isSymbolicLink() || !st.isFile()) { skipped++; continue; }
-		} catch { skipped++; continue; }
+			if (st.isSymbolicLink() || !st.isFile()) {
+				skipped++;
+				continue;
+			}
+		} catch {
+			skipped++;
+			continue;
+		}
 		const record = readRecord(join(sessionsDir, name));
 		if (!record) {
 			skipped++;
@@ -2063,7 +2070,8 @@ function stepFind(sessionsDir: string, repo: string, prNumber: number): Output {
 		else if (
 			liveMatches ||
 			ship?.history?.some(
-				(entry) => entry.pr?.number === prNumber && entry.pr !== undefined && prRepo(entry.pr) === repo,
+				(entry) =>
+					entry.pr?.number === prNumber && entry.pr !== undefined && prRepo(entry.pr) === repo,
 			)
 		)
 			matches.push({ session, where: "history" });
@@ -2083,7 +2091,13 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 		const cwdRepo = github.repo()?.name;
 		const status = github.prStatus(pr.number);
 		const shaLike = /^[0-9a-f]{7,64}$/i.test(pr.head);
-		if (!status || status.state !== "MERGED" || (boundRepo && cwdRepo && boundRepo !== cwdRepo) || (boundRepo && !cwdRepo) || (shaLike && status.headSha !== pr.head))
+		if (
+			!status ||
+			status.state !== "MERGED" ||
+			(boundRepo && cwdRepo && boundRepo !== cwdRepo) ||
+			(boundRepo && !cwdRepo) ||
+			(shaLike && status.headSha !== pr.head)
+		)
 			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };
 	}
 	const result = markShipMerged(ctx.statePath, opts);

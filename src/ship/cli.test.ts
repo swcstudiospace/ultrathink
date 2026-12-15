@@ -3210,23 +3210,56 @@ describe("session↔PR binding commands", () => {
 		// Symlinked state file inside a real sessions dir.
 		symlinkSync(bindPath(), join(sessionsDir(), "link.json"));
 		const viaLink = await runShip(
-			["bind", "--state", join(sessionsDir(), "link.json"), "--repo", "o/r", "--pr", "7", "--head", "abc"],
+			[
+				"bind",
+				"--state",
+				join(sessionsDir(), "link.json"),
+				"--repo",
+				"o/r",
+				"--pr",
+				"7",
+				"--head",
+				"abc",
+			],
 			deps(),
 		);
-		expect(viaLink.output).toMatchObject({ ok: false, reason: "state path is not in a sessions directory" });
+		expect(viaLink.output).toMatchObject({
+			ok: false,
+			reason: "state path is not in a sessions directory",
+		});
 		// Symlinked sessions dir (target also named sessions).
 		const realSessions = join(dir, "real", "sessions");
 		mkdirSync(realSessions, { recursive: true });
 		writeFileSync(join(realSessions, "s.json"), readFileSync(bindPath()));
 		symlinkSync(realSessions, join(dir, "sessions-link"), "dir");
 		const viaDirLink = await runShip(
-			["bind", "--state", join(dir, "sessions-link", "s.json"), "--repo", "o/r", "--pr", "7", "--head", "abc"],
+			[
+				"bind",
+				"--state",
+				join(dir, "sessions-link", "s.json"),
+				"--repo",
+				"o/r",
+				"--pr",
+				"7",
+				"--head",
+				"abc",
+			],
 			deps(),
 		);
 		expect(viaDirLink.output).toMatchObject({ ok: false });
 		// Missing file/dir fail closed (lstat error is not swallowed into a pass).
 		const missing = await runShip(
-			["bind", "--state", join(sessionsDir(), "nope.json"), "--repo", "o/r", "--pr", "7", "--head", "abc"],
+			[
+				"bind",
+				"--state",
+				join(sessionsDir(), "nope.json"),
+				"--repo",
+				"o/r",
+				"--pr",
+				"7",
+				"--head",
+				"abc",
+			],
 			deps(),
 		);
 		expect(missing.output).toMatchObject({ ok: false });
@@ -3413,14 +3446,53 @@ describe("session↔PR binding commands", () => {
 		const victimSessions = join(dir, "victim", "sessions");
 		mkdirSync(victimSessions, { recursive: true });
 		const victimPath = join(victimSessions, "s.json");
-		writeFileSync(victimPath, JSON.stringify({ sessionId: "s", ship: { phase: "pr-open", rounds: [], pr: { number: 7, repo: "o/r", head: "abc", base: "main", url: "https://github.com/o/r/pull/7" }, updatedAt: 1 } }));
+		writeFileSync(
+			victimPath,
+			JSON.stringify({
+				sessionId: "s",
+				ship: {
+					phase: "pr-open",
+					rounds: [],
+					pr: {
+						number: 7,
+						repo: "o/r",
+						head: "abc",
+						base: "main",
+						url: "https://github.com/o/r/pull/7",
+					},
+					updatedAt: 1,
+				},
+			}),
+		);
 		symlinkSync(join(dir, "victim"), join(dir, "link"), "dir");
 		const viaLink = join(dir, "link", "sessions", "s.json");
-		expect((await runShip(["bind", "--state", viaLink, "--repo", "o/r", "--pr", "7", "--head", "abc"], deps())).output).toMatchObject({ ok: false });
-		expect((await runShip(["bound", "--state", viaLink], deps())).output).toMatchObject({ ok: false });
-		expect((await runShip(["mark-merged", "--state", viaLink], deps({ status: { state: "MERGED" } }))).output).toMatchObject({ ok: false });
-		expect((await runShip(["find", "--sessions-dir", join(dir, "link", "sessions"), "--repo", "o/r", "--pr", "7"], deps())).output).toMatchObject({ ok: false });
-		expect((await runShip(["bound", "--state", statePath], deps())).output).toMatchObject({ ok: false, reason: "state path is not in a sessions directory" });
+		expect(
+			(
+				await runShip(
+					["bind", "--state", viaLink, "--repo", "o/r", "--pr", "7", "--head", "abc"],
+					deps(),
+				)
+			).output,
+		).toMatchObject({ ok: false });
+		expect((await runShip(["bound", "--state", viaLink], deps())).output).toMatchObject({
+			ok: false,
+		});
+		expect(
+			(await runShip(["mark-merged", "--state", viaLink], deps({ status: { state: "MERGED" } })))
+				.output,
+		).toMatchObject({ ok: false });
+		expect(
+			(
+				await runShip(
+					["find", "--sessions-dir", join(dir, "link", "sessions"), "--repo", "o/r", "--pr", "7"],
+					deps(),
+				)
+			).output,
+		).toMatchObject({ ok: false });
+		expect((await runShip(["bound", "--state", statePath], deps())).output).toMatchObject({
+			ok: false,
+			reason: "state path is not in a sessions directory",
+		});
 	});
 
 	test("F-2: mark-merged refuses unverified OPEN and head-mismatched MERGED, accepts verified MERGED", async () => {
@@ -3429,22 +3501,53 @@ describe("session↔PR binding commands", () => {
 		const open = await runShip(["mark-merged", "--state", bindPath()], deps());
 		expect(open.output).toMatchObject({ ok: false, reason: "PR merge not verified on GitHub" });
 		expect(readShip(bindPath())?.phase).not.toBe("merged");
-		const ok = await runShip(["mark-merged", "--state", bindPath()], deps({ status: { state: "MERGED" } }));
+		const ok = await runShip(
+			["mark-merged", "--state", bindPath()],
+			deps({ status: { state: "MERGED" } }),
+		);
 		expect(ok.output).toMatchObject({ ok: true, done: true });
 	});
 
 	test("bind/find reject malformed --repo, mark-merged rejects non-decimal --merged-at, find recovers legacy repo from url", async () => {
 		seedSession();
 		for (const badRepo of ["noslash", "a/b/c", "o/r/../../x/y"]) {
-			expect((await runShip(["bind", "--state", bindPath(), "--repo", badRepo, "--pr", "7", "--head", "abc"], deps())).code).toBe(2);
-			expect((await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", badRepo, "--pr", "7"], deps())).code).toBe(2);
+			expect(
+				(
+					await runShip(
+						["bind", "--state", bindPath(), "--repo", badRepo, "--pr", "7", "--head", "abc"],
+						deps(),
+					)
+				).code,
+			).toBe(2);
+			expect(
+				(
+					await runShip(
+						["find", "--sessions-dir", sessionsDir(), "--repo", badRepo, "--pr", "7"],
+						deps(),
+					)
+				).code,
+			).toBe(2);
 		}
 		for (const badAt of ["42.5", "4.2e1", "+42", " 42 ", "0x2a"]) {
-			expect((await runShip(["mark-merged", "--state", bindPath(), "--merged-at", badAt], deps())).code).toBe(2);
+			expect(
+				(await runShip(["mark-merged", "--state", bindPath(), "--merged-at", badAt], deps())).code,
+			).toBe(2);
 		}
-		seedSession({ phase: "pr-open", rounds: [], pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc", base: "main" }, updatedAt: 1 });
-		const found = await runShip(["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"], deps());
-		expect(found.output).toEqual({ ok: true, done: true, matches: [{ session: "s", where: "current" }] });
+		seedSession({
+			phase: "pr-open",
+			rounds: [],
+			pr: { number: 7, url: "https://github.com/o/r/pull/7", head: "abc", base: "main" },
+			updatedAt: 1,
+		});
+		const found = await runShip(
+			["find", "--sessions-dir", sessionsDir(), "--repo", "o/r", "--pr", "7"],
+			deps(),
+		);
+		expect(found.output).toEqual({
+			ok: true,
+			done: true,
+			matches: [{ session: "s", where: "current" }],
+		});
 	});
 
 	test("bound on a missing file and find on a missing directory are data errors at exit 0", async () => {
