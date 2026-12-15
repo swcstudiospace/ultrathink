@@ -434,9 +434,10 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// a multi-MB embed error body must not make error formatting itself DoS-prone.
 	text = text.slice(0, 20_000);
 	const token = (deps.env ?? process.env).ULTRATHINK_KB_TOKEN;
-	// F-21: scrub the named KB token even when short (tests/dev use 4-char
-	// tokens); header regexes below catch shorter Bearer/API-key forms.
-	if (token) text = text.split(token).join("***");
+	// F-21: only scrub the named KB token at >=8 chars: a 2-char value
+	// would split/join-replace every occurrence and corrupt SHAs/words;
+	// header regexes below still catch short Bearer/API-key forms.
+	if (token && token.length >= 8) text = text.split(token).join("***");
 	// Scrub URL userinfo (embed-config URLs can carry credentials).
 	text = text.replace(/(\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/@\s]+@/g, "$1***@");
 	// F-18: scrub header-style secrets embed/network errors may echo
@@ -559,6 +560,10 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			k.toUpperCase().endsWith("_KEY") ||
 			k.toUpperCase().endsWith("APIKEY");
 		if (INNOCUOUS_VALUES.has(v.trim().toLowerCase())) continue;
+		// F-21: apply the >=8 discipline to strong env credentials too
+		// (mirroring harvestable() for config values): a short value such
+		// as TOKEN=ab would replace every occurrence in the diagnostic.
+		if (strong && v.length < 8) continue;
 		// F-16: AUTH-only matches (AUTH segment/substring, but no strong
 		// TOKEN/SECRET/PASSWORD/CREDENTIAL/KEY segment and no BEARER/
 		// AUTHORIZATION segment) carry modes as often as secrets, so only
@@ -630,7 +635,7 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			const st = statSync(tokenFile);
 			if (st.isFile() && st.size > 0 && st.size <= 4096) {
 				const v = readFileSync(tokenFile, "utf8").split(/\r?\n/)[0]?.trim();
-				if (v) secretValues.push(v);
+				if (v && v.length >= 8) secretValues.push(v);
 			}
 		}
 	} catch {

@@ -246,10 +246,38 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 	// same blob repeatedly (symlink chains in collect, aliased paths in
 	// resolveInTree), so without a cache that is one git subprocess per
 	// resolution, not per distinct blob.
+	// F-18: bounded LRU — the pin is held across the whole apply (incl. the
+	// escalated full build's embed phase), so retaining every prefetched
+	// blob would hold the entire HEAD tree in memory. Evict oldest entries
+	// past entry/char caps; evicted blobs are simply re-fetched on demand.
+	const BLOB_CACHE_MAX_ENTRIES = 64;
+	const BLOB_CACHE_MAX_CHARS = 16_000_000;
 	const blobCache = new Map<string, string | null>();
+	let blobCacheChars = 0;
+	const blobCacheSet = (key: string, text: string | null): void => {
+		const prev = blobCache.get(key);
+		if (prev !== undefined && prev !== null) blobCacheChars -= prev.length;
+		blobCache.delete(key);
+		blobCache.set(key, text);
+		if (text !== null) blobCacheChars += text.length;
+		while (
+			blobCache.size > BLOB_CACHE_MAX_ENTRIES ||
+			(blobCacheChars > BLOB_CACHE_MAX_CHARS && blobCache.size > 1)
+		) {
+			const oldest = blobCache.keys().next().value as string;
+			const evicted = blobCache.get(oldest);
+			blobCache.delete(oldest);
+			if (evicted !== null && evicted !== undefined) blobCacheChars -= evicted.length;
+		}
+	};
 	const blobText = (repoRoot: string, oid: string): string | null => {
 		const key = `${repoRoot}\0${oid}`;
-		if (blobCache.has(key)) return blobCache.get(key) ?? null;
+		if (blobCache.has(key)) {
+			const hit = blobCache.get(key) ?? null;
+			blobCache.delete(key);
+			blobCache.set(key, hit);
+			return hit;
+		}
 		// F-18: batch-prefetch up to 31 following uncached blob oids from
 		// the already-listed trees in the same cat-file invocation, so the
 		// pin loop costs ~O(files/32) subprocesses, not one per blob. The
@@ -267,7 +295,7 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 			}
 		}
 		for (const [wantOid, text] of gitCatFileBatch(repoRoot, batch))
-			blobCache.set(`${repoRoot}\0${wantOid}`, text);
+			blobCacheSet(`${repoRoot}\0${wantOid}`, text);
 		return blobCache.get(key) ?? null;
 	};
 	// Pin against the raw blob, never `cat-file --filters`: smudge
@@ -1450,6 +1478,17 @@ export function deriveChangedSet(
 	headSha: string,
 ): ChangedFile[] {
 	assertRepoRootIsTopLevel(repoRoot);
+	// F-20: validate SHAs before interpolating the range: a value starting
+	// with `-` (e.g. --output=<path>) would be parsed by git as an option.
+	for (const [label, sha] of [
+		["baseSha", baseSha],
+		["headSha", headSha],
+	] as const) {
+		if (!/^(?:[0-9a-fA-F]{4,40}|[0-9a-fA-F]{64})$/.test(sha))
+			throw new GenerationError(
+				`deriveChangedSet requires a hex commit sha for ${label}, got ${JSON.stringify(sha)}`,
+			);
+	}
 	// Pin rename detection: repo config (diff.renames) must not change the
 	// derived changed set between invocations for the same range.
 	const raw = gitOut(repoRoot, [
@@ -1460,6 +1499,7 @@ export function deriveChangedSet(
 		"-z",
 		"-M",
 		`${baseSha}..${headSha}`,
+		"--",
 	]);
 	const out: ChangedFile[] = [];
 	// With -z the stream is NUL-separated fields: STATUS, PATH[, PATH] per
@@ -2064,7 +2104,15 @@ function recordGeneration(
 	bundlePath: string,
 	assertHeld?: () => void,
 ): GenerationPointer {
-	assertHeld?.();
+	// F-19: a stolen lock here must still remove the renamed bundle (+sidecars)
+	// so generation N stays retryable, exactly like failures inside the try below.
+	try {
+		assertHeld?.();
+	} catch (error) {
+		for (const suffix of ["", "-wal", "-shm", "-journal"])
+			rmSync(`${bundlePath}${suffix}`, { force: true });
+		throw error;
+	}
 	// Re-read the on-disk pointer: a contender that lost its lock dir
 	// mid-update must not record over a generation recorded meanwhile
 	// (last-writer-wins), even from a stale in-memory pointer snapshot.

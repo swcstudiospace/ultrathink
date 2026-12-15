@@ -26,6 +26,7 @@ import {
 	mkdirSync,
 	openSync,
 	readdirSync,
+	lstatSync,
 	readFileSync,
 	readSync,
 	readlinkSync,
@@ -447,6 +448,25 @@ function containedRepoPathFromReal(rootReal: string, relPath: string): string | 
 	}
 }
 
+/** Whether a contained path still resolves to an existing entry (regular or not); "missing" when deleted/out-of-tree/unresolvable. F-17: distinguishes a deleted file (skip) from a FIFO/device/unstatable file swapped in after the walk (refuse). */
+function containedEntryState(root: string, relPath: string): "missing" | "present" {
+	try {
+		const rootReal = realpathSync(resolve(root));
+		const target = containedRepoPathFromReal(rootReal, relPath);
+		if (target === null) return "missing";
+		try {
+			lstatSync(target);
+		} catch {
+			// Resolved contained target exists in principle but cannot be
+			// lstated: unprovable, not missing.
+			return "present";
+		}
+		return "present";
+	} catch {
+		return "missing";
+	}
+}
+
 /** Size of a contained regular file, or null when out-of-tree/unreadable/not a file. Never stats through an unchecked join. */
 export function statContainedRepoFileSize(root: string, relPath: string): number | null {
 	try {
@@ -568,6 +588,11 @@ export function readContainedRepoFile(
 		// hardlink sharing the validated inode - is rejected here, rather
 		// than trusting dev/ino against the (possibly swapped) path alone.
 		const procPresent = existsSync("/proc/self/fd");
+		// F-16: fallback mode (no O_NOFOLLOW) without the /proc fd binding
+		// cannot bind the opened fd to the contained tree itself: dev/ino
+		// against the re-resolved walked path passes for a parent swapped
+		// to a hardlink of the validated inode outside the root. Fail closed.
+		if (nofollow === undefined && !procPresent) return null;
 		try {
 			const fdPath = readlinkSync(`/proc/self/fd/${fd}`);
 			const deletedSuffix = " (deleted)";
@@ -631,7 +656,7 @@ export function readContainedRepoFile(
 			// dev/ino checks above compare against the (possibly swapped)
 			// path, so swallowing this error would accept a read whose fd
 			// was never proven to belong to the contained tree.
-			if (procPresent) return null;
+			if (procPresent || nofollow === undefined) return null;
 		}
 		// F-18: exclusions were re-rejected above (requested + canonical
 		// paths) before open, so no excluded/kb/lockfile/binary content
@@ -1580,6 +1605,16 @@ export async function buildUnifiedIndex(
 								`file ${file.path} could not be read or sized for indexing; refusing to silently skip it (unprovable size vs maxFileBytes=${budgets.maxFileBytes})`,
 							);
 						if (probeSize === null) {
+							// F-17: a file still present but unsizable (grew past
+							// maxFileBytes with a transient stat failure, or a
+							// FIFO/device swapped in after the walk) must refuse
+							// as oversize, not silently skip under buildSha.
+							// Only a genuinely missing/deleted file skips.
+							if (containedEntryState(repoRoot, file.path) === "present")
+								throw new OverBudgetError(
+									"file-too-large",
+									`${file.path} could not be sized but is still present (unprovable size vs maxFileBytes=${budgets.maxFileBytes})`,
+								);
 							skipped.push(file.path);
 							continue;
 						}
@@ -1790,6 +1825,13 @@ export async function buildUnifiedIndex(
 				// instead of silently dropping it under the stamped buildSha.
 				for (const path of skipped) {
 					const probeSize = statContainedRepoFileSize(repoRoot, path);
+					// F-17: still-present-but-unsizable at re-probe (grown/FIFO
+					// swapped in) refuses as oversize instead of passing silently.
+					if (probeSize === null && containedEntryState(repoRoot, path) === "present")
+						throw new OverBudgetError(
+							"file-too-large",
+							`${path} could not be sized but is still present (unprovable size vs maxFileBytes=${budgets.maxFileBytes})`,
+						);
 					if (probeSize !== null && probeSize > budgets.maxFileBytes)
 						throw new OverBudgetError(
 							"file-too-large",
