@@ -852,7 +852,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 		// the fill (bounded by fillRetries) instead of degrading at once.
 		const verdicts = roots.map((r) =>
 			r instanceof FillRejectedError
-				? { transient: false, reason: "fill rejected (malformed)" }
+				? { transient: true, reason: "fill rejected (malformed)" }
 				: isTransientFailure(r, now),
 		);
 		const first = verdicts.find((v) => v.transient) ?? verdicts[0];
@@ -860,13 +860,10 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 			? first!
 			: { transient: false, reason: first!.reason };
 	}
-	// F-29: a malformed branch/selector reply is a content failure, not a
-	// transient provider failure. Retrying it re-ran the whole allocated
-	// tree per attempt (attacker-influenceable via parroted untrusted text),
-	// multiplying billed calls past the 48 ceiling. No fill-level retry:
-	// an unusable selector degrades its node at once, an all-
-	// malformed branch phase degrades the node, and repairPass skips
-	// malformed-caused failures (see ctx.malformedFailed).
+	// F-24: a malformed/truncated branch/selector reply retries at the fill
+	// layer within the fillRetries budget (1 + fillRetries allocated trees per
+	// node); measured attempts keep the spend accounted, and repairPass still
+	// skips malformedFailed nodes so repair cannot amplify past that budget.
 	// F-27: a selection failure classified by its underlying cause, so a
 	// transient provider failure retries (only the selection, per attemptFill's
 	// carried-survivor path) while a malformed reply does not retry at all.
@@ -876,7 +873,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 	// with backoff); a single truncated branch/selector reply recovers instead
 	// of degrading the whole node immediately.
 	if (root instanceof FillRejectedError)
-		return { transient: false, reason: "fill rejected (malformed)" };
+		return { transient: true, reason: "fill rejected (malformed)" };
 	if (isAbortError(root)) return { transient: false, reason: "aborted" };
 	if (readReport(root) !== undefined)
 		return { transient: false, reason: "the completer already classified it" };
