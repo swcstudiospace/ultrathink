@@ -769,6 +769,26 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		expect(fileRows(bundlePath(dir), "src/app.ts").chunks[0]?.text).toContain("return 2");
 	});
 
+	test("F-17: pid-less lock with a fresh pid file is not stale by dir mtime alone", async () => {
+		const { root, head: base } = makeRepo({ "src/app.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		const lockPath = join(dir, "generations.lock");
+		mkdirSync(lockPath, { recursive: true });
+		writeFileSync(join(lockPath, "pid"), "");
+		const old = new Date(Date.now() - 60_000);
+		utimesSync(lockPath, old, old);
+		writeFiles(root, { "src/app.ts": APP_V2 });
+		const head = commitAll(root, "change app");
+		await expect(
+			applyGeneration(
+				dir,
+				{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+				{ embed: fakeEmbed(), now: () => NOW },
+			),
+		).rejects.toThrow(GenerationLockError);
+	});
+
 	test("F-17: chained rename A->B plus B->C applies without rollback", async () => {
 		const { root, head: base } = makeRepo({
 			"src/a.ts": APP_V1,
@@ -946,6 +966,24 @@ PRAGMA user_version = 1;
 					allowNoFollowFallback: true,
 				}),
 			).toBe(APP_V1);
+			// F-16: fallback opens the walked path, so an in-tree final
+			// symlink still reads its target while an out-of-tree final
+			// symlink is rejected by the walked-path containment re-check.
+			symlinkSync(join(root, "src", "app.ts"), join(root, "src", "link.ts"));
+			const outside = join(dirname(root), "kb-f16-outside.ts");
+			writeFileSync(outside, "outside-secret\n");
+			symlinkSync(outside, join(root, "src", "escape.ts"));
+			expect(
+				readContainedRepoFile(root, "src/link.ts", 1_000_000, {
+					allowNoFollowFallback: true,
+				}),
+			).toBe(APP_V1);
+			expect(
+				readContainedRepoFile(root, "src/escape.ts", 1_000_000, {
+					allowNoFollowFallback: true,
+				}),
+			).toBeNull();
+			rmSync(outside, { force: true });
 		} finally {
 			(constants as { O_NOFOLLOW?: number }).O_NOFOLLOW = original;
 		}

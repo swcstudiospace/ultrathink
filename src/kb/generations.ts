@@ -614,7 +614,20 @@ function sanitizedGitConfig(commonDir: string): string {
 			if (!kv) continue;
 			const key = (kv[1] as string).toLowerCase();
 			const value = kv[2] ?? "true";
-			if (section === "core" && coreAllowed.has(key)) kept.core?.push(`\t${key} = ${value}`);
+			// F-18: allowlisted scalars are copied only as validated enums /
+			// booleans / numbers (a trailing comment is stripped first), never
+			// verbatim from untrusted config; invalid values are dropped so
+			// the pinned defaults below apply.
+			const scalar = value.split(/[;#]/)[0]?.trim() ?? "";
+			const boolVal = /^(true|false|on|off|yes|no|1|0)$/i.test(scalar) ? scalar.toLowerCase() : null;
+			if (section === "core" && coreAllowed.has(key)) {
+				if (key === "repositoryformatversion") {
+					if (/^\d+$/.test(scalar)) kept.core?.push(`\t${key} = ${scalar}`);
+				} else if (key === "checkstat") {
+					if (/^(minimal|default)$/i.test(scalar))
+						kept.core?.push(`\t${key} = ${scalar.toLowerCase()}`);
+				} else if (boolVal !== null) kept.core?.push(`\t${key} = ${boolVal}`);
+			}
 			// F-26: copy repo core.autocrlf/core.eol only as validated enums
 			// so a CRLF worktree clean under the repo's own EOL settings is
 			// not falsely reported modified by the LF-pinned sanitized
@@ -625,8 +638,12 @@ function sanitizedGitConfig(commonDir: string): string {
 					(key === "eol" && /^(lf|crlf|native)$/i.test(value)))
 			)
 				kept.core?.push(`\t${key} = ${value.toLowerCase()}`);
-			else if (section === "extensions" && (key === "objectformat" || key === "refstorage"))
-				kept.extensions?.push(`\t${key} = ${value}`);
+			else if (
+				section === "extensions" &&
+				((key === "objectformat" && /^(sha1|sha256)$/i.test(scalar)) ||
+					(key === "refstorage" && /^(files|reftable)$/i.test(scalar)))
+			)
+				kept.extensions?.push(`\t${key} = ${scalar.toLowerCase()}`);
 		}
 	} catch {
 		/* no readable config: defaults below */
@@ -1462,7 +1479,18 @@ function acquireLock(dir: string, pid: number, now: () => Date): HeldLock {
 				// after the rename, so a late pid write restores it).
 				let stale = false;
 				try {
-					stale = Date.now() - statSync(lockPath).mtimeMs > EMPTY_LOCK_STALE_MS;
+					// F-17: staleness is the newest of the dir mtime and the
+					// pid file's mtime when present (empty/unreadable pid):
+					// filesystems that do not refresh a directory's mtime on
+					// entry creation must not make a just-written pid file
+					// look older than EMPTY_LOCK_STALE_MS.
+					let latest = statSync(lockPath).mtimeMs;
+					try {
+						latest = Math.max(latest, statSync(join(lockPath, "pid")).mtimeMs);
+					} catch {
+						// No pid file: dir mtime alone decides.
+					}
+					stale = Date.now() - latest > EMPTY_LOCK_STALE_MS;
 				} catch {
 					stale = false;
 				}

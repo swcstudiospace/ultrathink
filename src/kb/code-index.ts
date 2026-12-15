@@ -495,15 +495,29 @@ export function readContainedRepoFile(
 		const validated = statSync(target);
 		if (!validated.isFile()) return null;
 		if (validated.size > maxBytes) return null;
+		// F-16: in nofollow-fallback mode open the walked path, not the
+		// validated real target, so the fd is bound to the walked path the
+		// caller asked for; post-open dev/ino + containment re-checks below
+		// (on both the target and the walked path) reject a component swapped
+		// between validation and open. O_NOFOLLOW mode keeps opening the
+		// resolved target, whose final component cannot be a symlink.
+		const walkedPath = join(rootReal, ...relPath.split("/"));
+		const openPath = nofollow === undefined ? walkedPath : target;
 		// O_NONBLOCK: a FIFO/device swapped in after validation must fail the
 		// fstat isFile check below instead of blocking the open indefinitely.
-		fd = openSync(target, constants.O_RDONLY | (nofollow ?? 0) | (constants.O_NONBLOCK ?? 0));
+		fd = openSync(openPath, constants.O_RDONLY | (nofollow ?? 0) | (constants.O_NONBLOCK ?? 0));
 		const opened = fstatSync(fd);
 		if (!opened.isFile()) return null;
 		if (opened.size > maxBytes) return null;
 		if (validated.dev !== opened.dev || validated.ino !== opened.ino) return null;
 		const again = realpathSync(target);
 		if (!isContainedPath(rootReal, again)) return null;
+		if (nofollow === undefined) {
+			const walkedReal = realpathSync(walkedPath);
+			if (!isContainedPath(rootReal, walkedReal)) return null;
+			const walkedStat = statSync(walkedReal);
+			if (walkedStat.dev !== opened.dev || walkedStat.ino !== opened.ino) return null;
+		}
 		// Re-bind the opened fd to the path resolved after open by dev/ino
 		// alone: a strict string compare spuriously rejects case variants
 		// on case-insensitive filesystems (macOS APFS, Windows) where the
@@ -1380,12 +1394,14 @@ export async function buildUnifiedIndex(
 				if (remote !== undefined) {
 					text = remote.text;
 				} else {
-					// F-16: pinned builds also use the contained-realpath
+					// F-16: only HEAD-pinned builds use the contained-realpath
 					// fallback when O_NOFOLLOW is unavailable (e.g. Windows);
 					// the HEAD-blob pin check below fails closed on any
-					// swapped content, so the fallback cannot stamp wrong bytes.
+					// swapped content. Unpinned builds stay strict (reader
+					// null -> skip-and-record below), so no fallback-read
+					// bytes are ever indexed without a pin.
 					const containedText = readContainedRepoFile(repoRoot, file.path, budgets.maxFileBytes, {
-						allowNoFollowFallback: true,
+						allowNoFollowFallback: deps.pinnedHeadText !== undefined,
 					});
 					if (containedText === null) {
 						// Oversize at read time (grew since the walk) refuses like
@@ -1586,11 +1602,12 @@ export async function buildUnifiedIndex(
 							);
 						continue;
 					}
-					// F-16: this re-read (unpinned builds only; pinned builds
-					// continue above) uses the same fallback policy as the
-					// first read, so O_NOFOLLOW-less platforms do not fail closed.
+					// F-16: this re-read is reached only by unpinned builds
+					// (pinned builds continue above), so it must not use the
+					// nofollow fallback: no fallback-read bytes are indexed
+					// without a HEAD pin, beyond this same-bytes re-check.
 					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
-						allowNoFollowFallback: true,
+						allowNoFollowFallback: deps.pinnedHeadText !== undefined,
 					});
 					if (reread === null || contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash)
 						throw new Error(
@@ -1609,8 +1626,10 @@ export async function buildUnifiedIndex(
 							"file-too-large",
 							`${path} is ${probeSize} bytes (maxFileBytes=${budgets.maxFileBytes})`,
 						);
+					// F-16: strict probe (no fallback): a fallback-only read on
+					// O_NOFOLLOW-less platforms must not read as "changed".
 					const nowReadable = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
-						allowNoFollowFallback: deps.pinnedHeadText === undefined,
+						allowNoFollowFallback: false,
 					});
 					if (nowReadable !== null)
 						throw new Error(
