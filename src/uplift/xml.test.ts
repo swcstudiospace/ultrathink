@@ -548,10 +548,26 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 				"o",
 			),
 		).toEqual({ ok: false, reason: "root_spawn" });
-		// Non-emptying mismatch: spawn stays nested under A, seam accepts.
+		// Non-emptying mismatch: </B> pops through unclosed C (grammar.ts
+		// reports C not closed before </B>), so the nested spawn is
+		// fail-closed at the strict seam instead of accepted as nested.
 		expect(
 			checkUpliftXml(
 				`<BUILD_PROMPT>${FULL_CHILDREN}<A><B><C></B><MERGE_GATE>g</MERGE_GATE></C></A></BUILD_PROMPT>`,
+				"o",
+			),
+		).toEqual({ ok: false, reason: "root_spawn" });
+		// Stray unmatched close (grammar.ts: no open element) plus a nested
+		// spawn is likewise fail-closed; malformed without a spawn is not.
+		expect(
+			checkUpliftXml(
+				`<BUILD_PROMPT>${FULL_CHILDREN}<A></B><MERGE_GATE>g</MERGE_GATE></A></BUILD_PROMPT>`,
+				"o",
+			),
+		).toEqual({ ok: false, reason: "root_spawn" });
+		expect(
+			checkUpliftXml(
+				`<BUILD_PROMPT>${FULL_CHILDREN}<A></B></A></BUILD_PROMPT>`,
 				"o",
 			).ok,
 		).toBe(true);

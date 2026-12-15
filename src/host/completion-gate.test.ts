@@ -161,6 +161,14 @@ describe("validateArtifacts", () => {
 		}
 	});
 
+	test("a malformed trailing tag after an allowed sibling is a fatal second_root, never dropped (F-6)", () => {
+		const verdict = validateArtifacts({ text: `${plan()}<GRAPH_OF_THOUGHT/><X` });
+		expect(verdict.state).toBe("failed_or_cancelled");
+		expect(verdict.problems).toContainEqual(
+			expect.objectContaining({ severity: "fatal", code: "second_root" }),
+		);
+	});
+
 	test("malformed, unclosed or spawn-bearing tail content is fatal; unterminated inert tail drops (F-6/F-7/F-8)", () => {
 		// F-6: malformed open tag must not smuggle a MERGE_GATE sibling past classification.
 		const smuggled = validateArtifacts({

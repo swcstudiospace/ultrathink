@@ -174,7 +174,7 @@ export function validateArtifacts(
 			// nested under it); a spawn is root_spawn only when every
 			// preceding tail element was an allowed staged sibling.
 			let tailCode: "root_spawn" | "second_root" | null = null;
-			if (!tailTags) tailCode = "second_root";
+			if (!tailTags || tailTags.length === 0) tailCode = "second_root";
 			else {
 				for (const tag of tailTags) {
 					if (tag.split(":").some((part) => TAIL_ROOT_SPAWN_TAGS.has(part))) {

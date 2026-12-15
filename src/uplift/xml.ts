@@ -514,9 +514,18 @@ function hasRootSpawnChild(inner: string): boolean {
 	// following MERGE_GATE is a root child (a counter would leave depth 1).
 	const openStack: string[] = [];
 	const openCounts = new Map<string, number>();
-	// F-7: mirror hasElement's poisoning - a non-top (mismatched) close poisons
-	// spawn credit until the stack empties, so both scanners agree on root level.
-	let broken = false;
+	// F-7/F-5: a mismatched (non-top) or unmatched close is malformed in
+	// grammar.ts (which pops through a matched close and reports the
+	// intervening unclosed frames, and reports unmatched closes outright).
+	// Mirror that here: once malformed is set, any spawn is fail-closed
+	// (returned as a spawn) and an earlier nested spawn seals the verdict,
+	// so a malformed document grammar.ts would reject in enforce mode is
+	// not accepted by direct strict seam callers merely because the spawn
+	// stayed nested under a wrapper the mismatched close popped through.
+	// A malformed subtree carrying no spawn stays tolerated (see the
+	// linear junk-subtree test), matching the documented seam tolerance.
+	let malformed = false;
+	let seenSpawn = false;
 	for (let i = 0; i < inner.length; ) {
 		if (inner[i] !== "<") {
 			const nextLt = inner.indexOf("<", i);
@@ -601,7 +610,10 @@ function hasRootSpawnChild(inner: string): boolean {
 		const qnameUpper = rawName.toUpperCase();
 		if (isClose) {
 			if ((openCounts.get(qnameUpper) ?? 0) > 0) {
-				if (openStack[openStack.length - 1] !== qnameUpper) broken = true;
+				if (openStack[openStack.length - 1] !== qnameUpper) {
+					malformed = true;
+					if (seenSpawn) return true;
+				}
 				for (let s = openStack.length - 1; s >= 0; s--) {
 					const frame = openStack[s]!;
 					const c = (openCounts.get(frame) ?? 1) - 1;
@@ -610,10 +622,15 @@ function hasRootSpawnChild(inner: string): boolean {
 					openStack.pop();
 					if (frame === qnameUpper) break;
 				}
-				if (openStack.length === 0) broken = false;
+			} else {
+				malformed = true;
+				if (seenSpawn) return true;
 			}
 		} else {
-			if (!broken && openStack.length === 0 && spawnName) return true;
+			if (spawnName) {
+				if (malformed || openStack.length === 0) return true;
+				seenSpawn = true;
+			}
 			if (selfClosingSlashAt(inner, i, e) === -1) {
 				openStack.push(qnameUpper);
 				openCounts.set(qnameUpper, (openCounts.get(qnameUpper) ?? 0) + 1);
