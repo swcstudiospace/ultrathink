@@ -1616,6 +1616,7 @@ describe("offline assembly proof: all three legs", () => {
 			now: NOW,
 			kbPack: kbPackOk,
 			spawn: async () => "ok",
+			snapshotBaseDir: FIXTURES,
 		};
 		Object.defineProperty(input, "leg", {
 			enumerable: true,
@@ -1623,15 +1624,50 @@ describe("offline assembly proof: all three legs", () => {
 		});
 		let caught: unknown;
 		try {
-			await runBootPipeline(input as never);
+			await runBootPipelineRaw(input as never);
 		} catch (e) {
 			caught = e;
 		}
+		expect(legReads).toBe(1);
 		expect((caught as Error).name).toBe("BootStageError");
 		expect((caught as Error).message).toMatch(/legs\.muse\.promptVariant bogus-variant/);
 		expect((caught as Error).message).not.toContain("inject");
 		expect((caught as Error).message).not.toContain("\n");
 		expect(Array.isArray((caught as { stages?: unknown }).stages)).toBe(true);
+	});
+	test("F-27: readSnapshot cached once; hostile re-read never replaces the seam", async () => {
+		let readReads = 0;
+		const input: Record<string, unknown> = {
+			config: fixtureConfig(),
+			leg: "muse",
+			repo: "acme/widgets",
+			prNumber: 1,
+			headSha: "x",
+			changedFiles: [],
+			diff: "",
+			now: NOW,
+			kbPack: kbPackOk,
+			spawn: async () => "ok",
+			snapshotBaseDir: FIXTURES,
+		};
+		Object.defineProperty(input, "readSnapshot", {
+			enumerable: true,
+			get: () => {
+				if (++readReads === 1)
+					return () =>
+						JSON.stringify({
+							repo: "acme/widgets",
+							generatedAt: "2026-12-11T00:00:00.000Z",
+							decisions: [],
+							conventions: [],
+							priorReviewOutcomes: [],
+						});
+				throw new Error("boom");
+			},
+		});
+		const result = await runBootPipelineRaw(input as never);
+		expect(readReads).toBe(1);
+		expect(result.manifest.substrate.mode).toBe("snapshot");
 	});
 	test("F-26: goal cached once; non-string re-read never reaches buildCiUpliftPrefix raw", async () => {
 		let goalReads = 0;

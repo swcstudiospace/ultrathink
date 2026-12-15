@@ -802,8 +802,9 @@ export async function runBootPipeline(input: BootPipelineInput): Promise<BootPip
 			// F-26-r4: snapPath is already the resolve-time contained path;
 			// never re-resolve against a possibly different base. The read
 			// binds to effectiveSnapshotBaseDir (pinned at resolution).
-			const text = input.readSnapshot
-				? input.readSnapshot(snapPath)
+			const cachedReadSnapshot = input.readSnapshot;
+			const text = cachedReadSnapshot
+				? cachedReadSnapshot(snapPath)
 				: readResolvedSnapshotFile(snapPath, effectiveSnapshotBaseDir);
 			if (Buffer.byteLength(text) > MAX_SNAPSHOT_BYTES)
 				throw new Error("snapshot exceeds size limit");
