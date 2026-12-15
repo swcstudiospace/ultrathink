@@ -459,9 +459,11 @@ function resolveRepo(deps: KbCliDeps, repoFlag: string | undefined): string | nu
 /** One error line: whitespace collapsed, bearer token (if configured) scrubbed. */
 function errorLine(deps: KbCliDeps, error: unknown): string {
 	let text = error instanceof Error ? error.message : String(error);
-	// Bound the scrub input before the O(secrets × text) split/join loops:
-	// a multi-MB embed error body must not make error formatting itself DoS-prone.
-	text = text.slice(0, 20_000);
+	// F-18: never truncate before scrubbing: slicing first can cut a
+	// secret in half so shape/header regexes miss the remainder, and a
+	// partial tail then survives into the final 500-char slice (after
+	// whitespace collapse). Scrubbing runs on the full text; the final
+	// slice(0, 500) at the end is the only truncation.
 	const token = (deps.env ?? process.env).ULTRATHINK_KB_TOKEN;
 	// F-21: only scrub the named KB token at >=8 chars: a 2-char value
 	// would split/join-replace every occurrence and corrupt SHAs/words;
@@ -647,27 +649,18 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		!AUTH_MODE_VALUES.has(v.trim().toLowerCase()) &&
 		!v.includes("://") &&
 		!/^[0-9a-f]{40}$/i.test(v.trim());
-	// F-18: recurse propagating credential context. Descriptor values only:
-	// never invoke getters on the injected client / loaded config objects.
+	// F-18/F-17: recurse propagating credential context. Descriptor data
+	// values only: never invoke getters on the injected client / loaded
+	// config objects - error formatting must not execute arbitrary
+	// getter side-effects (or hang/throw paths) from those objects.
+	// Getter-backed fields are simply not harvested.
 	const walkCred = (root: unknown): void => {
-		const walk = (o: unknown, depth: number, cred: boolean, receiver?: unknown): void => {
-			const recv = receiver ?? o;
+		const walk = (o: unknown, depth: number, cred: boolean): void => {
 			if (depth > 4 || typeof o !== "object" || o === null) return;
 			for (const k of Object.getOwnPropertyNames(o as Record<string, unknown>)) {
 				const desc = Object.getOwnPropertyDescriptor(o, k);
-				if (desc === undefined) continue;
-				// F-18: harvest getter-backed credential fields too (factory
-				// clients may expose token via a getter/private accessor),
-				// invoking the getter only here under try/catch.
-				let v: unknown;
-				if ("value" in desc) v = desc.value;
-				else if (desc.get !== undefined) {
-					try {
-						v = desc.get.call(recv);
-					} catch {
-						continue;
-					}
-				} else continue;
+				if (desc === undefined || !("value" in desc)) continue;
+				const v: unknown = desc.value;
 				// F-17: an AUTHOR segment (author/authorName/AUTHOR_NAME, as
 				// in the env path above) is not AUTH credential context, so
 				// the bare `auth` alternative must not fire on it; other
@@ -696,11 +689,11 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			}
 		};
 		walk(root, 0, false);
-		// F-18: also walk the prototype chain (class clients carry fields /
-		// getters there, invisible to own-property scan of the instance).
+		// F-18: also walk the prototype chain (class clients carry data
+		// fields there, invisible to own-property scan of the instance).
 		try {
 			const proto = typeof root === "object" && root !== null ? Object.getPrototypeOf(root) : null;
-			if (proto !== null && proto !== Object.prototype) walk(proto, 0, false, root);
+			if (proto !== null && proto !== Object.prototype) walk(proto, 0, false);
 		} catch {
 			// Best-effort harvest.
 		}

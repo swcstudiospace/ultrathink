@@ -425,6 +425,46 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		if (!existsSync(join(subRoot, ".git"))) return null;
 		return resolveInTree(subRoot, best.oid, relPath.slice(bestPath.length + 1), seen);
 	};
+	// F-19: sorted-key prefix index per tree, built once (WeakMap keyed by
+	// the cached tree map): keys under a prefix are a binary-search range,
+	// so per-symlink expansion is O(log n + emitted keys), not O(tree).
+	const sortedKeysCache = new WeakMap<Map<string, HeadTreeEntry>, string[]>();
+	const keysUnder = (tree: Map<string, HeadTreeEntry>, prefix: string): string[] => {
+		let keys = sortedKeysCache.get(tree);
+		if (keys === undefined) {
+			keys = [...tree.keys()].sort();
+			sortedKeysCache.set(tree, keys);
+		}
+		let lo = 0;
+		let hi = keys.length;
+		while (lo < hi) {
+			const mid = (lo + hi) >> 1;
+			if ((keys[mid] as string) < prefix) lo = mid + 1;
+			else hi = mid;
+		}
+		const out: string[] = [];
+		for (let i = lo; i < keys.length; i += 1) {
+			const k = keys[i] as string;
+			if (!k.startsWith(prefix)) break;
+			out.push(k);
+		}
+		return out;
+	};
+	// Longest proper-ancestor entry of `relPath` (segment map lookups).
+	const longestAncestor = (
+		tree: Map<string, HeadTreeEntry>,
+		relPath: string,
+		mode: string,
+	): { path: string; entry: HeadTreeEntry } | null => {
+		const segs = relPath.split("/");
+		let best: { path: string; entry: HeadTreeEntry } | null = null;
+		for (let i = 1; i < segs.length; i += 1) {
+			const p = segs.slice(0, i).join("/");
+			const e = tree.get(p);
+			if (e?.mode === mode) best = { path: p, entry: e };
+		}
+		return best;
+	};
 	const paths = new Set<string>();
 	const collect = (repoRoot: string, commit: string, prefix: string): void => {
 		const tree = treeOf(repoRoot, commit);
@@ -470,18 +510,10 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 				continue;
 			}
 			// Target under a gitlink: map submodule tree keys under the suffix.
-			let bestGitlink = "";
-			let bestGitlinkEntry: HeadTreeEntry | undefined;
-			for (const [gp, ge] of tree) {
-				if (
-					ge.mode === "160000" &&
-					targetRel.startsWith(`${gp}/`) &&
-					gp.length > bestGitlink.length
-				) {
-					bestGitlink = gp;
-					bestGitlinkEntry = ge;
-				}
-			}
+			// F-19: longest gitlink ancestor via segment lookups, not a tree scan.
+			const bestGitlinkHit = longestAncestor(tree, targetRel, "160000");
+			const bestGitlink = bestGitlinkHit?.path ?? "";
+			const bestGitlinkEntry = bestGitlinkHit?.entry;
 			if (bestGitlinkEntry !== undefined) {
 				const subRoot = join(repoRoot, ...bestGitlink.split("/"));
 				if (existsSync(join(subRoot, ".git"))) {
@@ -492,21 +524,21 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 						paths.add(full);
 						collect(subRoot, bestGitlinkEntry.oid, full);
 					}
-					for (const [q, qe] of treeOf(subRoot, bestGitlinkEntry.oid)) {
-						if (q === suffix) {
-							paths.add(full);
-							if (qe.mode === "160000") {
-								const nestedRoot = join(subRoot, ...q.split("/"));
-								if (existsSync(join(nestedRoot, ".git"))) collect(nestedRoot, qe.oid, full);
-							}
-						} else if (q.startsWith(`${suffix}/`))
-							paths.add(`${full}/${q.slice(suffix.length + 1)}`);
+					// F-19: prefix-range keys only (exact suffix + keys under it).
+					const subTree = treeOf(subRoot, bestGitlinkEntry.oid);
+					const suffixEntry = subTree.get(suffix);
+					if (suffixEntry !== undefined) {
+						paths.add(full);
+						if (suffixEntry.mode === "160000") {
+							const nestedRoot = join(subRoot, ...suffix.split("/"));
+							if (existsSync(join(nestedRoot, ".git"))) collect(nestedRoot, suffixEntry.oid, full);
+						}
 					}
-					// Nested gitlinks under the target also need expansion.
-					for (const [q, qe] of treeOf(subRoot, bestGitlinkEntry.oid)) {
-						if (qe.mode === "160000" && q.startsWith(`${suffix}/`)) {
+					for (const q of keysUnder(subTree, `${suffix}/`)) {
+						paths.add(`${full}/${q.slice(suffix.length + 1)}`);
+						const qe = subTree.get(q) as HeadTreeEntry;
+						if (qe.mode === "160000") {
 							const nestedFull = `${full}/${q.slice(suffix.length + 1)}`;
-							paths.add(nestedFull);
 							const nestedRoot = join(subRoot, ...q.split("/"));
 							if (existsSync(join(nestedRoot, ".git"))) collect(nestedRoot, qe.oid, nestedFull);
 						}
@@ -514,24 +546,34 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 				}
 				continue;
 			}
-			// Skip keys under an uninitialized gitlink (mirroring resolveInTree);
-			// initialized gitlinks are expanded by the loop below.
-			const uninitGitlinks: string[] = [];
-			for (const [gp, ge] of tree) {
-				if (ge.mode !== "160000") continue;
-				if (!existsSync(join(join(repoRoot, ...gp.split("/")), ".git"))) uninitGitlinks.push(gp);
-			}
-			for (const q of tree.keys()) {
-				if (!q.startsWith(`${targetRel}/`)) continue;
-				if (uninitGitlinks.some((gp) => q === gp || q.startsWith(`${gp}/`))) continue;
+			// F-19: prefix-range keys only; skip keys under an uninitialized
+			// gitlink via ancestor lookups (init status memoised), and
+			// recurse into initialized gitlinks under the target.
+			const gitlinkInit = new Map<string, boolean>();
+			const isInit = (gp: string): boolean => {
+				let hit = gitlinkInit.get(gp);
+				if (hit === undefined) {
+					hit = existsSync(join(join(repoRoot, ...gp.split("/")), ".git"));
+					gitlinkInit.set(gp, hit);
+				}
+				return hit;
+			};
+			for (const q of keysUnder(tree, `${targetRel}/`)) {
+				const segs = q.split("/");
+				let skip = false;
+				for (let i = 1; i <= segs.length; i += 1) {
+					const p = segs.slice(0, i).join("/");
+					if (tree.get(p)?.mode === "160000" && !isInit(p)) {
+						skip = true;
+						break;
+					}
+				}
+				if (skip) continue;
 				paths.add(`${full}/${q.slice(targetRel.length + 1)}`);
-			}
-			// Gitlinks under the same-tree target dir: recurse into submodules.
-			for (const [q, qe] of tree) {
-				if (qe.mode === "160000" && q.startsWith(`${targetRel}/`)) {
+				const qe = tree.get(q) as HeadTreeEntry;
+				if (qe.mode === "160000" && isInit(q)) {
 					const nestedFull = `${full}/${q.slice(targetRel.length + 1)}`;
-					const subRoot = join(repoRoot, ...q.split("/"));
-					if (existsSync(join(subRoot, ".git"))) collect(subRoot, qe.oid, nestedFull);
+					collect(join(repoRoot, ...q.split("/")), qe.oid, nestedFull);
 				}
 			}
 		}
@@ -1764,15 +1806,15 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 			if (targetRel === null) return rel;
 			return resolveCanonical(targetRel, new Set([...seen, rel]));
 		}
+		// F-19: longest symlink ancestor via segment lookups against the
+		// tree map (the precomputed index), not a whole-tree scan.
 		let bestPath = "";
-		for (const [p, e] of tree) {
-			if (
-				e.mode === "120000" &&
-				rel.startsWith(`${p}/`) &&
-				p.length > bestPath.length &&
-				!seen.has(p)
-			)
-				bestPath = p;
+		{
+			const segs = rel.split("/");
+			for (let i = 1; i < segs.length; i += 1) {
+				const p = segs.slice(0, i).join("/");
+				if (tree.get(p)?.mode === "120000" && !seen.has(p)) bestPath = p;
+			}
 		}
 		if (bestPath === "") return rel;
 		const bestEntry = tree.get(bestPath) as HeadTreeEntry;
