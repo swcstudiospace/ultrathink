@@ -299,6 +299,31 @@ describe("museFixPrompt", () => {
 	});
 });
 
+/** Creates a lockfile-anchored stub Biome install (bin symlink + package + bun.lock) in `repo`. */
+
+const installStubBiome = (
+	repo: string,
+	stubOpts: { version?: string; lockVersion?: string | null } = {},
+): string => {
+	const version = stubOpts.version ?? "2.6.10";
+	const pkgBin = join(repo, "node_modules", "@biomejs", "biome", "bin", "biome");
+	mkdirSync(join(repo, "node_modules", ".bin"), { recursive: true });
+	mkdirSync(join(repo, "node_modules", "@biomejs", "biome", "bin"), { recursive: true });
+	writeFileSync(pkgBin, "#!/bin/sh\n");
+	writeFileSync(
+		join(repo, "node_modules", "@biomejs", "biome", "package.json"),
+		JSON.stringify({ name: "@biomejs/biome", version, bin: { biome: "bin/biome" } }),
+	);
+	if (stubOpts.lockVersion !== null) {
+		writeFileSync(
+			join(repo, "bun.lock"),
+			`"@biomejs/biome": ["@biomejs/biome@${stubOpts.lockVersion ?? version}", "", {}],\n`,
+		);
+	}
+	symlinkSync(pkgBin, join(repo, "node_modules", ".bin", "biome"));
+	return pkgBin;
+};
+
 describe("fixMuseFindings", () => {
 	const authorOf = (argv: string[], key: string): string | undefined =>
 		argv.find((arg) => arg.startsWith(`${key}=`))?.slice(key.length + 1);
@@ -594,28 +619,6 @@ describe("fixMuseFindings", () => {
 
 	// Installs a stub lockfile Biome: node_modules/@biomejs/biome/bin/biome + .bin symlink,
 	// plus a bun.lock anchor (lockVersion: null omits it - the fail-closed cases).
-	const installStubBiome = (
-		repo: string,
-		stubOpts: { version?: string; lockVersion?: string | null } = {},
-	): string => {
-		const version = stubOpts.version ?? "2.6.10";
-		const pkgBin = join(repo, "node_modules", "@biomejs", "biome", "bin", "biome");
-		mkdirSync(join(repo, "node_modules", ".bin"), { recursive: true });
-		mkdirSync(join(repo, "node_modules", "@biomejs", "biome", "bin"), { recursive: true });
-		writeFileSync(pkgBin, "#!/bin/sh\n");
-		writeFileSync(
-			join(repo, "node_modules", "@biomejs", "biome", "package.json"),
-			JSON.stringify({ name: "@biomejs/biome", version, bin: { biome: "bin/biome" } }),
-		);
-		if (stubOpts.lockVersion !== null) {
-			writeFileSync(
-				join(repo, "bun.lock"),
-				`"@biomejs/biome": ["@biomejs/biome@${stubOpts.lockVersion ?? version}", "", {}],\n`,
-			);
-		}
-		symlinkSync(pkgBin, join(repo, "node_modules", ".bin", "biome"));
-		return pkgBin;
-	};
 
 	test("executes biome only when .bin/biome resolves into the installed @biomejs/biome package (F-12)", async () => {
 		const repo = mkdtempSync(join(tmpdir(), "ultrathink-fix-biome-"));
@@ -1139,6 +1142,12 @@ describe("ship review with reviewer muse", () => {
 
 	beforeEach(() => {
 		dir = mkdtempSync(join(tmpdir(), "ship-muse-fix-"));
+		// The fix leg's biome gate is fail-closed: the reported path must exist
+		// on disk, and the pinned Biome must be a real lockfile-anchored
+		// install. Materialize both in the fixture workspace.
+		mkdirSync(join(dir, "src"), { recursive: true });
+		writeFileSync(join(dir, "src/x.ts"), "const x = 1;\n");
+		installStubBiome(dir);
 		statePath = join(dir, "s.json");
 		phaseLoopDir = join(dir, "phase-loop");
 		clock = 1000;
