@@ -198,9 +198,7 @@ public sealed class RepositoryBranchProcessor(
                 foreach (var language in languages)
                 {
                     var (needsFollowUp, pagesWritten) = outcomeByLanguage.GetValueOrDefault(language.Id);
-                    var state = await context.WikiRegenerationStates
-                        .FirstOrDefaultAsync(s => !s.IsDeleted && s.BranchLanguageId == language.Id, cancellationToken);
-                    if (state is null) continue;
+                    var state = await new WikiPageGenerationRecordService(context).GetOrCreateStateAsync(language.Id, cancellationToken);
                     state.LastIncrementalRunId = incrementalRunId;
                     state.LastIncrementalMergeSha = workspace.CommitId;
                     state.ConsecutiveFailures = 0;
@@ -243,7 +241,7 @@ public sealed class RepositoryBranchProcessor(
                         ChangedPathsJson = changedPaths is { Count: > 0 }
                             ? WikiImpactMapper.SerializeChangedPaths(changedPaths) : null,
                         Status = IncrementalUpdateStatus.Pending,
-                        Priority = incrementalOptions?.Value.ManualTriggerPriority ?? 100,
+                        Priority = 0,
                         IsManualTrigger = false,
                         CreatedAt = DateTime.UtcNow
                     });
@@ -260,6 +258,7 @@ public sealed class RepositoryBranchProcessor(
                             && existingTask.Status is IncrementalUpdateStatus.Completed or IncrementalUpdateStatus.Failed)
                         {
                             existingTask.Status = IncrementalUpdateStatus.Pending;
+                            existingTask.Priority = 0;
                             existingTask.CompletedAt = null;
                             existingTask.ErrorMessage = null;
                             existingTask.UpdatedAt = DateTime.UtcNow;
@@ -349,7 +348,7 @@ public sealed class RepositoryBranchProcessor(
         foreach (var language in languages)
         {
             var state = await context.WikiRegenerationStates.FirstOrDefaultAsync(s => !s.IsDeleted && s.BranchLanguageId == language.Id, cancellationToken);
-            if (state is null || state.DriftFlag) continue;
+            if (state?.DriftFlag == true) continue;
             var impacted = impactsByLanguage.TryGetValue(language.Id, out var impacts) ? impacts.Select(i => i.CatalogPath).ToHashSet(StringComparer.OrdinalIgnoreCase) : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var latest = await context.WikiPageGenerationRecords.AsNoTracking().Where(r => !r.IsDeleted && r.BranchLanguageId == language.Id && r.Status == WikiPageGenerationRecordStatus.Written && r.AfterContentSha256 != null).GroupBy(r => r.CatalogPath).Select(g => new { CatalogPath = g.Key, Latest = g.Max(r => r.CreatedAt) }).ToListAsync(cancellationToken);
             var candidates = latest.Where(l => !impacted.Contains(l.CatalogPath)).ToList();
@@ -396,8 +395,9 @@ public sealed class RepositoryBranchProcessor(
             needsFollowUp = pageResult.NeedsFollowUp;
             pagesWritten = pageResult.PagesWritten;
         }
-        else if (isIncremental && changedPaths is { Count: > 0 })
+        else if (isIncremental)
         {
+            // Zero-impact or empty (tree-identical) diff: zero-model-call advance, never full regen.
             logger.LogInformation(
                 "Incremental branch pass found no mapped page impacts; keeping catalog/documents intact. BranchId: {BranchId}, Language: {Language}",
                 branch.Id, language.LanguageCode);

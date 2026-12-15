@@ -209,10 +209,9 @@ public static class IncrementalUpdateEndpoints
             });
         }
 
-        var denied = await AuthorizeOwnerOrAdminAsync(context, userContext, task.RepositoryId, cancellationToken);
-        if (denied is not null)
+        if (!await IsOwnerOrAdminAsync(context, userContext, task.RepositoryId, cancellationToken))
         {
-            return denied;
+            return TaskNotFound();
         }
 
         try
@@ -357,6 +356,15 @@ public static class IncrementalUpdateEndpoints
     /// Owner-or-Admin authorization predicate shared by the Phase 192 endpoints
     /// (replicates BranchGenerationEndpoints.AuthorizeRepositoryMutationAsync).
     /// </summary>
+    private static async Task<bool> IsOwnerOrAdminAsync(IContext context, IUserContext userContext, string repositoryId, CancellationToken cancellationToken)
+    {
+        if (!userContext.IsAuthenticated || string.IsNullOrWhiteSpace(userContext.UserId)) return false;
+        var access = await context.Repositories.AsNoTracking().Where(r => r.Id == repositoryId && !r.IsDeleted).Select(r => r.OwnerUserId).FirstOrDefaultAsync(cancellationToken);
+        return access is not null && (access == userContext.UserId || userContext.User?.IsInRole("Admin") == true);
+    }
+
+    private static IResult TaskNotFound() => Results.NotFound(new IncrementalUpdateErrorResponse { Success = false, Error = "任务不存在", ErrorCode = "TASK_NOT_FOUND" });
+
     internal static async Task<IResult?> AuthorizeOwnerOrAdminAsync(
         IContext context,
         IUserContext userContext,
@@ -548,15 +556,10 @@ public static class IncrementalUpdateEndpoints
             // gets the same uniform 404 as a missing task, so a guessed GUID
             // reveals neither existence nor activity, and not-found is never
             // conflated with forbidden.
-            var limitedToPublicStatus = false;
-            if (!isOwnerOrAdmin)
+            var limitedToPublicStatus = !isOwnerOrAdmin && repositoryAccess?.IsPublic == true;
+            if (!isOwnerOrAdmin && !limitedToPublicStatus)
             {
-                return Results.NotFound(new IncrementalUpdateErrorResponse
-                {
-                    Success = false,
-                    Error = "任务不存在",
-                    ErrorCode = "TASK_NOT_FOUND"
-                });
+                return TaskNotFound();
             }
 
             return Results.Ok(new IncrementalUpdateTaskResponse
@@ -642,10 +645,9 @@ public static class IncrementalUpdateEndpoints
             });
         }
 
-        var denied = await AuthorizeOwnerOrAdminAsync(context, userContext, taskRepositoryId, cancellationToken);
-        if (denied is not null)
+        if (!await IsOwnerOrAdminAsync(context, userContext, taskRepositoryId, cancellationToken))
         {
-            return denied;
+            return TaskNotFound();
         }
 
         try

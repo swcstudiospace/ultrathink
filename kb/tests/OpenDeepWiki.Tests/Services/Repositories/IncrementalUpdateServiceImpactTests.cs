@@ -44,6 +44,9 @@ public class IncrementalUpdateServiceImpactTests
         analyzer
             .Setup(x => x.PrepareWorkspaceAsync(repository, branch.BranchName, "old-sha", It.IsAny<CancellationToken>()))
             .ReturnsAsync(Workspace(repository, branch, "old-sha", "new-sha"));
+        analyzer
+            .Setup(x => x.GetChangedPathsAsync(It.IsAny<RepositoryWorkspace>(), "old-sha", "new-sha", It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new ChangedPath("src/auth/login.cs", ChangedPathStatus.Modified)]);
 
         var wikiGenerator = new Mock<IWikiGenerator>(MockBehavior.Strict);
         IReadOnlyList<PageImpact>? receivedImpacts = null;
@@ -91,6 +94,9 @@ public class IncrementalUpdateServiceImpactTests
         await context.SaveChangesAsync();
 
         var analyzer = StrictAnalyzer(repository, branch, "old-sha", "new-sha");
+        analyzer
+            .Setup(x => x.GetChangedPathsAsync(It.IsAny<RepositoryWorkspace>(), "old-sha", "new-sha", It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new ChangedPath("docs/unrelated.md", ChangedPathStatus.Modified)]);
         var wikiGenerator = new Mock<IWikiGenerator>(MockBehavior.Strict);
 
         var service = CreateService(context, analyzer, wikiGenerator);
@@ -224,7 +230,7 @@ public class IncrementalUpdateServiceImpactTests
                 repository.Id,
                 branch.Id,
                 "drift:hash-mismatch",
-                100,
+                0,
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new BranchGenerationTaskResult(true, new BranchGenerationTask
             {
@@ -247,7 +253,7 @@ public class IncrementalUpdateServiceImpactTests
     }
 
     [Fact]
-    public async Task TwoConsecutiveFailures_DoNotRecordDriftOnState()
+    public async Task TwoConsecutiveFailures_DoNotRecordDriftOnState_RecordsDriftAtThreshold()
     {
         using var context = CreateContext();
         var repository = SeedRepository(context);
@@ -278,9 +284,9 @@ public class IncrementalUpdateServiceImpactTests
 
         var state = await context.WikiRegenerationStates.SingleAsync(s => s.BranchLanguageId == language.Id);
         Assert.Equal(2, state.ConsecutiveFailures);
-        // F-5: generation failures never escalate to drift/full regeneration.
-        Assert.False(state.DriftFlag);
-        Assert.Null(state.DriftReason);
+        // DriftEscalationFailureThreshold (default 2) records drift at threshold.
+        Assert.True(state.DriftFlag);
+        Assert.Equal("failure-escalation", state.DriftReason);
     }
 
     [Fact]
@@ -331,6 +337,9 @@ public class IncrementalUpdateServiceImpactTests
         analyzer
             .Setup(x => x.PrepareWorkspaceAsync(repository, branch.BranchName, "old-sha", It.IsAny<CancellationToken>()))
             .ReturnsAsync(Workspace(repository, branch, "old-sha", "newer-sha"));
+        analyzer
+            .Setup(x => x.GetChangedPathsAsync(It.IsAny<RepositoryWorkspace>(), "old-sha", "newer-sha", It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new ChangedPath("src/auth/login.cs", ChangedPathStatus.Modified)]);
         await context.SaveChangesAsync();
 
         await service.ProcessIncrementalUpdateAsync(repository.Id, branch.Id, taskId2);
@@ -610,6 +619,10 @@ public class IncrementalUpdateServiceImpactTests
         analyzer
             .Setup(x => x.PrepareWorkspaceAsync(repository, branch.BranchName, fromSha, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Workspace(repository, branch, fromSha, toSha));
+        // Fat-ping verification diff (default login path; later setups override).
+        analyzer
+            .Setup(x => x.GetChangedPathsAsync(It.IsAny<RepositoryWorkspace>(), fromSha, toSha, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new ChangedPath("src/auth/login.cs", ChangedPathStatus.Modified)]);
         return analyzer;
     }
 

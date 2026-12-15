@@ -883,14 +883,9 @@ public class IncrementalUpdateService : IIncrementalUpdateService
     {
         try
         {
-            // F-7: only maintain an existing state row — never create/revive
-            // one mid-run on the shared context.
-            var state = await _context.WikiRegenerationStates
-                .FirstOrDefaultAsync(s => !s.IsDeleted && s.BranchLanguageId == branchLanguageId, cancellationToken);
-            if (state is null)
-            {
-                return;
-            }
+            // Create the state row on a fresh branch-language so streaks,
+            // LastIncremental* and drift escalation are recorded from run 1.
+            var state = await _recordService.GetOrCreateStateAsync(branchLanguageId, cancellationToken);
             state.LastIncrementalRunId = runId;
             state.LastIncrementalMergeSha = currentCommitId;
             state.ConsecutiveFailures = 0;
@@ -1010,7 +1005,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             var state = await _context.WikiRegenerationStates
                 .FirstOrDefaultAsync(s => !s.IsDeleted && s.BranchLanguageId == branchLanguage.Id, cancellationToken);
 
-            if (state is null || state.DriftFlag)
+            if (state?.DriftFlag == true)
             {
                 continue;
             }
@@ -1167,9 +1162,18 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 .ToListAsync(cancellationToken),
             StringComparer.OrdinalIgnoreCase);
 
+        // Capped run withheld the baseline: also re-drive Written pages' paths,
+        // so a later merge (e.g. deleting a just-added source) reselects a page
+        // written at M1 whose net diff no longer contains the path.
+        var writtenJsons = skippedRows.Count == 0 ? new List<string>() : await _context.WikiPageGenerationRecords
+            .AsNoTracking()
+            .Where(r => !r.IsDeleted && r.Status == WikiPageGenerationRecordStatus.Written
+                        && (r.MergeCommitSha == currentCommitId || (previousCommitId != null && r.PreviousCommitSha == previousCommitId))
+                        && branchLanguageIds.Contains(r.BranchLanguageId) && r.ChangedPathsJson != null)
+            .Select(r => r.ChangedPathsJson!).Distinct().ToListAsync(cancellationToken);
         var jsons = skippedRows
             .Where(r => !writtenPaths.Contains(r.CatalogPath))
-            .Select(r => r.ChangedPathsJson)
+            .Select(r => r.ChangedPathsJson).Concat(writtenJsons)
             .Distinct()
             .ToList();
 
@@ -1224,7 +1228,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                 ? WikiImpactMapper.SerializeChangedPaths(changedPaths)
                 : null,
             Status = IncrementalUpdateStatus.Pending,
-            Priority = _options.ManualTriggerPriority,
+            Priority = 0,
             IsManualTrigger = false,
             CreatedAt = DateTime.UtcNow
         });
@@ -1242,6 +1246,7 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                     && t.BranchId == branch.Id && t.MergeCommitSha == currentCommitId, CancellationToken.None);
             if (existing is null) throw;
             existing.Status = IncrementalUpdateStatus.Pending;
+            existing.Priority = 0;
             existing.CompletedAt = null;
             existing.ErrorMessage = null;
             existing.UpdatedAt = DateTime.UtcNow;

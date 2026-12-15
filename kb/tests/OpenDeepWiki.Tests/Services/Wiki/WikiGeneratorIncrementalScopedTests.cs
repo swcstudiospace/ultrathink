@@ -32,9 +32,9 @@ public class WikiGeneratorIncrementalScopedTests
     [Fact]
     public void ShouldRunStructuralScout_TriggersAboveConfiguredThreshold()
     {
-        // F-2: MaxOrphanAddsBeforeScout is honored, not ignored.
-        Assert.False(WikiGenerator.ShouldRunStructuralScout(1, false, 3));
-        Assert.False(WikiGenerator.ShouldRunStructuralScout(3, false, 3));
+        // Any orphan triggers the scout so sub-threshold orphans are not lost.
+        Assert.True(WikiGenerator.ShouldRunStructuralScout(1, false, 3));
+        Assert.True(WikiGenerator.ShouldRunStructuralScout(3, false, 3));
         Assert.True(WikiGenerator.ShouldRunStructuralScout(4, false, 3));
         Assert.False(WikiGenerator.ShouldRunStructuralScout(0, false, 3));
         Assert.True(WikiGenerator.ShouldRunStructuralScout(0, true, 3));
@@ -312,7 +312,8 @@ public class WikiGeneratorIncrementalScopedTests
             new PageImpact("1-orphan", "d1", ImpactReason.OrphanAddition),
             new PageImpact("3-source", "d3", ImpactReason.SourceMatch)
         };
-        Assert.Equal(["1-orphan", "2-source", "3-source"], WikiGenerator.OrderImpactsForRun(impacts).Select(i => i.CatalogPath).ToArray());
+        // SourceMatch first, orphan (scout) pages last.
+        Assert.Equal(["2-source", "3-source", "1-orphan"], WikiGenerator.OrderImpactsForRun(impacts).Select(i => i.CatalogPath).ToArray());
     }
 
     [Fact]
