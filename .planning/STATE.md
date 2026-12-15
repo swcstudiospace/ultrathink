@@ -655,3 +655,21 @@ Supersedes the 2026-11-21/25 notes above: ToT/Codeblocked PRD stages removed (a2
 
 §4 pstack gate 2026-11-30 (GSD 127 run, run v1.26::autonomous-2026-11-30): validate ok (doctor exit 0); start returned running, then liveness predicate settled degraded (stale output - zero units dispatched, no fleet in this runtime) to degraded; exact legacy vanilla loop followed. Host process stopped after recording; reconcile on resume honors recorded degraded.
 - §4 pstack gate 2026-12-05 (gsd-autonomous, after discover_phases before first discuss; graph ut-6141c0afaa-60e64e44): [pstack] degraded: doctor validate exit 0 but no live background-host session in this agent runtime (advisory phase, 0 fleet-dispatched units) → continue exact legacy loop
+
+## HITL round 2 (2026-12-15)
+
+Owner ratifications recorded in `.planning/research/hitl-ratifications-2026-12-15.md`:
+
+- **H1 — Integration tools CONFIRMED (five):** Greptile MCP, Agent Substrate, Linear, Notion, GitHub/gh. Per-tool contract table is the next deliverable.
+- **H2 — Greptile parity matrix RATIFIED WITH GAPS:** three gap rows added to v1.42-REQUIREMENTS.md under Review parity — TREX-42-01 (Phase 193), IMPACT-42-01 (Phase 193 backlog), LEARN-42-01 (Phase 193 backlog); one-phase-per-req mapping kept consistent, gaps marked backlog.
+- **H3 — Mac Mini deploy DEFERRED** to owner runbook execution; code + tests ship first.
+- **H4 — Branch protection on main AUTHORIZED** to enable AFTER Wave 1 lands: require PRs + green checks, admin override off.
+- **H5 — Phase 195 hosted Swarm/Core: owner OVERRULED proposed NO-GO → GO.** Integration work in scope this milestone; §4 flip criteria become entry conditions, not blockers. SPK-42-02 (Phase 195) added, gated on the SPK-42-01 experiment criteria; recorded in `.planning/phases/195-hosted-swarm-spike/EVALUATION.md` §5.
+- **H6 — promptfoo LOCAL PoC approved:** self-hosted model, telemetry off, SHA-pinned, no PR-write grants; no hosted vendor receives code.
+
+Reviewer-gate defects found this round (two):
+
+1. **#506 latch** — the review gate latches on PR #506 (wave3/boot-pipeline): a verdict computed for a pre-update head is not invalidated when the branch advances, so a stale non-5/5 result keeps blocking merge readiness regardless of the current head.
+2. **#507/#508 verdict 401** — verdict retrieval for PR #507 (wave3/trex-loop) and PR #508 (kb/incremental-updater) fails with HTTP 401: the gate calls the verdict endpoint without the credential/scopes its own trust path now requires, so both PRs show an unverifiable verdict rather than a computed one.
+
+In-flight fix PRs at record time: **#516** (fix(ship): format bot fix-loop commits before push — gate churn), **#517** (docs(planning): n6 unified contracts + n7 wave plan), **#518** (fix(ci): honest degraded Muse Review when QWEN credential is absent), **#519** (feat(kb): merge-trigger signed ping + host queue, Phase 191 KB-42-01/02).
