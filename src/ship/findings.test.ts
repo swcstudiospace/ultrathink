@@ -377,22 +377,62 @@ describe("reconcileRound", () => {
 	// head folds round 2 at the SAME headSha; the legacy later-round rule
 	// must address on non-reproduction there (moved-head folds above still
 	// require touched evidence).
-	test("a later round at the same head addresses a finding (F-8)", () => {
+	test("a later round at the same head clears nothing (F-8/F-15)", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
 		const fold = reconcileRound(ledger, [], { round: 2, headSha: "a".repeat(40) });
-		expect(fold.addressed.map((f) => f.id)).toEqual(["F-1"]);
-		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
+		expect(fold.addressed).toEqual([]);
+		const moved = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: "b".repeat(40),
+			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+		});
+		expect(moved.addressed.map((f) => f.id)).toEqual(["F-1"]);
 		const unlocated = createLedger("acme/app", 7);
 		reconcileRound(unlocated, [raw({ path: undefined, severity: "minor" })], {
 			round: 1,
 			headSha: "a".repeat(40),
 		});
-		const unlocatedFold = reconcileRound(unlocated, [], {
-			round: 2,
-			headSha: "a".repeat(40),
-		});
-		expect(unlocatedFold.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		expect(
+			reconcileRound(unlocated, [], { round: 2, headSha: "a".repeat(40) }).addressed,
+		).toEqual([]);
+		expect(
+			reconcileRound(unlocated, [], { round: 2, headSha: "b".repeat(40) }).addressed.map(
+				(f) => f.id,
+			),
+		).toEqual(["F-1"]);
+	});
+
+	test("same-round located major/security findings do not clear on touch alone (F-9)", () => {
+		for (const over of [{ severity: "major" as const }, { severity: "minor" as const, kind: "security" as const }]) {
+			const ledger = createLedger("acme/app", 7);
+			reconcileRound(ledger, [raw(over)], { round: 1, headSha: "a".repeat(40) });
+			const sameRound = reconcileRound(ledger, [], {
+				round: 1,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+			});
+			expect(sameRound.addressed).toEqual([]);
+			const later = reconcileRound(ledger, [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+			});
+			expect(later.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		}
+	});
+
+	test("unlocated major/security findings never auto-address (F-8)", () => {
+		for (const over of [
+			{ severity: "major" as const, path: undefined },
+			{ severity: "minor" as const, kind: "security" as const, path: undefined },
+		]) {
+			const ledger = createLedger("acme/app", 7);
+			reconcileRound(ledger, [raw(over)], { round: 1, headSha: "a".repeat(40) });
+			expect(
+				reconcileRound(ledger, [], { round: 2, headSha: "b".repeat(40) }).addressed,
+			).toEqual([]);
+		}
 	});
 
 	test("a finding re-raised at the moved head keeps its id and follows the head", () => {

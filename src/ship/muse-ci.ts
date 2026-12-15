@@ -398,7 +398,17 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// retry paths surface a genuine rejection.
 			return true;
 		}
-		if (now() >= botExpiresAt - 60_000) return refreshBotToken();
+		if (now() >= botExpiresAt - 60_000) {
+			// Best-effort refresh only: a failed remint (transient, or a
+			// synthetic expiry) must not abort publication - the current
+			// credential may still be valid inside the 60s margin, and
+			// the callers' auth-failure retry paths handle a genuine
+			// rejection by attempting the post and re-minting.
+			if (!(await refreshBotToken()))
+				console.error(
+					"muse-ci: credential refresh near expiry failed; attempting publication with the current credential",
+				);
+		}
 		return true;
 	};
 	const github = input.github ?? createGithub({ cwd: input.cwd, run });
@@ -622,7 +632,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// only interpolate hex SHAs into the API path, else fail closed.
 			if (!/^[0-9a-f]{40,64}$/i.test(oldHead) || !/^[0-9a-f]{40,64}$/i.test(currentHead)) {
 				console.error(
-					`muse-ci: touched-path compare skipped for non-hex head(s) ${oldHead}...${currentHead}`,
+					`muse-ci: touched-path compare skipped for non-hex head(s) ${short(oldHead)}...${short(currentHead)}`,
 				);
 				continue;
 			}
@@ -938,6 +948,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				armed = arm({ prNumber: input.prNumber, method: config.mergeMethod, headSha: finalHead });
 			}
 			if (!armed.ok) return { status: "failed", headSha: finalHead, rounds, reason: armed.error };
+			if (armed.merged) return { status: "merged", headSha: finalHead, rounds };
 			// F-10: the pre-arm check above and the arm call are not atomic -
 			// a push between them is pinned server-side only when the arm
 			// impl honors headSha (--match-head-commit in the default gh
@@ -963,7 +974,6 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						"review passed; merge held: PR head moved after auto-merge arm; auto-merge disable attempted, not armed on the unreviewed head",
 				};
 			}
-			if (armed.merged) return { status: "merged", headSha: finalHead, rounds };
 			return { status: "armed", headSha: finalHead, rounds, reason };
 		};
 		if (gate.ok && fresh.checks === "passing" && !pushedThisRun)
@@ -1240,7 +1250,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				if (refreshed) {
 					const headNow = run(["git", "rev-parse", "HEAD"], { cwd: input.cwd, timeoutMs });
 					const headShaNow = headNow.exitCode === 0 ? headNow.stdout.trim() : "";
-					if (!/^[0-9a-f]{40}$/i.test(headShaNow)) {
+					if (!/^[0-9a-f]{40,64}$/i.test(headShaNow)) {
 						console.error(
 							`muse-ci: could not verify HEAD (rev-parse returned "${headShaNow}") since fix round ${round} (${fixed.headSha}); not re-pushing`,
 						);

@@ -787,6 +787,16 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 		expect(calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
 	});
 
+	test("an arm that already merged reports merged even when the head re-read differs (F-10)", async () => {
+		const h = harness({
+			reviews: [pass],
+			armResult: { ok: true, merged: true },
+			statuses: [status(), status(), status(), status({ headSha: SHA_B })],
+		});
+		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });
+		expect(out.status).toBe("merged");
+	});
+
 	test("a seeded finding reproduced on the same head stays open: the score does not clear without evidence", async () => {
 		const priorLedger = createLedger("acme/app", 7);
 		reconcileRound(
@@ -1056,6 +1066,31 @@ describe("verdict post resilience", () => {
 		});
 		expect(out.status).toBe("armed");
 		expect(remints).toBe(2);
+	});
+
+	test("a failed near-expiry remint still attempts publication with the current credential (F-13)", async () => {
+		const fakeNow = 1_000_000;
+		const h = harness({ reviews: [pass], nowFn: () => fakeNow });
+		let remints = 0;
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+			bot: {
+				token: "still-valid",
+				expiresAt: fakeNow,
+				author: museBotAuthor("6102545"),
+				remint: async () => {
+					remints++;
+					return undefined;
+				},
+			},
+			postRetryDelaysMs: [0],
+		});
+		expect(out.status).toBe("armed");
+		expect(remints).toBeGreaterThan(0);
+		expect(h.posted.length).toBeGreaterThan(0);
 	});
 });
 
