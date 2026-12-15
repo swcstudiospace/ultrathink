@@ -9,7 +9,7 @@ Make GSD tooling see the v1.42 milestone again: STATE switched to v1.42 via the 
 ## Owner decisions (HITL answers of 2026-12-15)
 
 - **Q1 (Greptile parity baseline):** build a provisional Greptile parity matrix from vendor docs, labeled unverified, until live measurement exists. The matrix is not a source of truth for scoring or merge decisions while unverified.
-- **Q2 (5 Tools scope):** discover-then-confirm. Inventory what exists in-repo first (panel, TREX, enforcement, calibration, KB feed), confirm each tool's real state against code, and only then plan promotion work. No assumed parity.
+- **Q2 (5 Tools scope):** discover-then-confirm. The "5 Tools" set is NOT FOUND as a defined set in-repo (no registry names five tools; candidates from configs: greptile MCP, substrate, Linear, Notion, GitHub/gh — see `../n1-baseline-evidence-matrix.md`). Inventory what exists first, ratify the set via HITL, confirm each tool's real state against code, and only then plan promotion work. No assumed parity. (The five CI suites — panel/TREX/enforcement/calibration/KB feed in `src/ship/ci-suites.ts` — are a distinct, already-wired set, not the Q2 "5 Tools".)
 - **Q3 (gap handling):** build-all-missing-pieces after discovery verdicts. Phases 191-195 stay sequenced behind the confirmed verdicts from Q2, not behind the pre-discovery assumptions.
 - **Q4 (security):** hybrid, PoC first. The internal security stage (ai-security, adversary/prover, review-redteam fixtures) ships now as a named CI stage; external hosted red-team tooling is research-and-score only and returns to HITL before any integration or data egress.
 
@@ -23,7 +23,7 @@ Earlier kickoff HITL (persisted in the session spec XML, carried forward): land 
 | Tracked .planning surface | 11 files | ROADMAP, STATE, PHASES-INVENTORY, milestones/* (incl. v1.42-REQUIREMENTS.md force-added by #511); phase dirs are workspace state unless force-added |
 | KB incremental refresh | PARTIAL | #510 (`a87fcee2`) merged syncKb/embedding reuse/daemon presync; merge-trigger ping MISSING (Phase 191); `reconcile-schedule.yml` is a nightly drift report, not a KB merge trigger |
 | OpenWiki incremental wiki | MISSING | full generation only; Phase 192 |
-| Five tools | CONFIRMED as panel/TREX/enforcement/calibration/KB-feed | `src/ship/ci-suites.ts` wired into `src/ship/muse-ci.ts` (shadow, advisory); Phase 193 promotes behind certificates |
+| Five CI suites (distinct from Q2 "5 Tools") | EXISTS, all advisory | panel/TREX/enforcement/calibration/KB-feed in `src/ship/ci-suites.ts` wired into `src/ship/muse-ci.ts` (shadow, advisory); Phase 193 promotes behind certificates. Q2 "5 Tools" itself: NOT FOUND as a defined set (see Q2 above and the baseline matrix) |
 | TREX loop | PARTIAL | `src/ship/trex/` at HEAD without `loop.ts`; the loop lives on open PR #507 |
 | Confidence score merge gate | CONFIRMED | `src/review/confidence-score.ts`; PR #511 itself merged at driver 5/5, 0 findings, all green |
 | Omp fix-loop primacy | PARTIAL | three-bot hierarchy merged (#499); Omp currently the OpenRouter fallback leg (`src/review/omp-openrouter.ts`); `/gsd-poteto` prefix emitted by `src/ship/ci-uplift.ts` |
