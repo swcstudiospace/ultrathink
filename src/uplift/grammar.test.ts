@@ -1667,8 +1667,9 @@ describe("review findings F-4..F-8 (round-10 regressions)", () => {
 			),
 		).toThrow();
 		expect(
-			parseSpec(`<?xml version="1.0" encoding="a>b"?>${canonical("BUILD_PROMPT", CORE)}`)
-				.failures.map((f) => f.code),
+			parseSpec(
+				`<?xml version="1.0" encoding="a>b"?>${canonical("BUILD_PROMPT", CORE)}`,
+			).failures.map((f) => f.code),
 		).toContain("malformed");
 		const rec = toCanonicalSpecRecord(
 			`<?xml version="1.0" encoding="UTF-8"?><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`,
@@ -1960,9 +1961,8 @@ describe("review findings F-4/F-5 (encoding EncName, entity-scan linearity)", ()
 		}
 		for (const enc of ["UTF-8", "ISO-8859-1", "utf_8.x"]) {
 			expect(
-				parseSpec(
-					`<?xml version="1.0" encoding="${enc}"?>${canonical("BUILD_PROMPT", CORE)}`,
-				).failures,
+				parseSpec(`<?xml version="1.0" encoding="${enc}"?>${canonical("BUILD_PROMPT", CORE)}`)
+					.failures,
 				enc,
 			).toEqual([]);
 		}
