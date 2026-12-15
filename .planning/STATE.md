@@ -2,15 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v1.42
 milestone_name: KB incremental upgrade and Greptile-parity review
-status: planning
-last_updated: "2026-12-14T11:07:03.667Z"
-last_activity: 2026-12-14
+current_phase: 188
+current_phase_name: Stack landing A (uplift PRs)
+status: executing
+stopped_at: Completed Phase 187 GSD drift repair (PR #511 at 3b74d3b2); Phase 188 execution started
+last_updated: "2026-12-15T14:50:25.867Z"
+last_activity: 2026-12-15
+last_activity_desc: Phase 187 complete (PR #511); Phase 188 execution started
+state_head: 3b74d3b2bae2d86fcd918c09886edc998c2d3504
 progress:
-  total_phases: 0
-  completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
-  percent: 0
+  total_phases: 9
+  completed_phases: 1
+  total_plans: 2
+  completed_plans: 1
+  percent: 11
 ---
 
 # Project State
@@ -20,14 +25,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-27)
 
 **Core value:** Every non-trivial prompt is planned by the TypeScript ultrathink engine — on the model the session actually uses — then tracked in Notion and Linear before the agent does the work.
-**Current focus:** v1.25 active (Phases 115–118, DRIFT-01..DRIFT-05). P0 first: ADR-0006 applied (`MIN_NODES=6`), plan-check bloat `290→420`. v1.24 archived 2026-11-22.
+**Current focus:** Phase 188 - Stack landing A (uplift PRs)
 
 ## Current Position
 
-Phase: Not started (defining requirements)
-Plan: -
-Status: Defining requirements
-Last activity: 2026-12-14 - Milestone v1.42 started
+Phase: 188 (Stack landing A (uplift PRs)) - EXECUTING
+Plan: 1 of 1 in Phase 188 (milestone progress above counts planned phases so far: 1 of 2 plans complete - Phase 187 done, Phase 188 in progress; Phases 189-195 not yet planned)
+Status: Executing Phase 188 (previous: Phase 187 GSD drift repair complete, merged PR #511 at 3b74d3b2, 2026-12-14)
+Last activity: 2026-12-15 - Phase 188 execution started
 
 ## Graph Association (GSD phases to Ultrathink graphId) - Tab6a complete for v1.23
 
@@ -110,8 +115,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 **v1.23 Tab6a reconciliation (2026-11-17):** Tab6a (graphId association, Omp gate, GSD 18 adapters) marked complete. No new deferred items; prior plugin gaps now covered by Tab6a GoT + v1.23 milestone doc updates. See updated Graph Association and .planning/milestones/v1.23-plugin-portability.md. gsd-n6-18-plugin-connection referenced.
 
-Last session: 2026-11-17T00:16:29.779Z
-Stopped at: Completed 113-decomposition-task-matrix verification refresh at 03ec003
+Last session: 2026-12-15T14:50:25.867Z
+Stopped at: Completed Phase 187 GSD drift repair (PR #511 at 3b74d3b2); Phase 188 execution started
 Resume file: None
 
 ## Run record 2026-10-28 (v1.20 close, override_closeout)
