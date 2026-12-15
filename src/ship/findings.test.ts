@@ -210,6 +210,7 @@ describe("reconcileRound", () => {
 		const second = reconcileRound(ledger, [raw({ line: 30 })], {
 			round: 2,
 			headSha: "b".repeat(40),
+			touchedPathsByHead: { ["a".repeat(40)]: ["src/b.ts"] },
 		});
 		expect(second.raised.map((f) => f.id)).toEqual(["F-1"]);
 		expect(second.raised[0]?.location?.lineStart).toBe(30);
@@ -334,6 +335,18 @@ describe("reconcileRound", () => {
 		});
 		expect(fixed.addressed.map((f) => f.id)).toEqual(["F-1"]);
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
+	});
+
+	test("legacy later-round fold with no touched evidence never clears a located finding (F-1)", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(
+			ledger,
+			[raw({ severity: "blocker", kind: "security" }), raw({ body: "unlocated issue", path: undefined })],
+			{ round: 1, headSha: "a".repeat(40) },
+		);
+		const fold = reconcileRound(ledger, [], { round: 2, headSha: "b".repeat(40) });
+		expect(fold.addressed.map((f) => f.id)).toEqual(["F-2"]);
+		expect(ledger.findings[0]?.disposition.status).toBe("open");
 	});
 
 	test("a seeded finding with no recorded headSha is not auto-addressed at the same round (F-1)", () => {

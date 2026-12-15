@@ -323,7 +323,8 @@ export interface ReconcileResult {
  * nothing, while a cosmetic later-round commit elsewhere clears
  * nothing. Unlocated findings (no file to touch) require a later round
  * on a moved head. Callers supplying no touched-path evidence at all
- * keep the legacy later-round-on-moved-head rule. A fold over the same
+ * fail closed for located findings: a later-round fold on a moved head
+ * alone clears nothing (no later-round exception). A fold over the same
  * head clears nothing. Disputed
  * findings are exempt from the auto-transition either way: a dispute is a
  * human stance, and disappearance alone does not settle it.
@@ -434,12 +435,10 @@ export function reconcileRound(
 		// fixer commit needed), and a cosmetic later-round commit that did
 		// not touch the file cannot launder it. Unlocated findings have no
 		// file to touch, so they require a later round on a moved head.
-		// Without any evidence channel (legacy callers), later-round fold on
-		// a moved head is the rule, as before.
-		const eligible = evidenceSupplied
-			? located
-				? headMoved && touchedForFinding
-				: laterRound && headMoved
+		// Without any evidence channel (legacy callers), a located finding
+		// fails closed: later-round plus moved head alone never clears it.
+		const eligible = located
+			? evidenceSupplied && headMoved && touchedForFinding
 			: laterRound && headMoved;
 		if (finding.disposition.status === "open" && eligible && !seen.has(finding.id)) {
 			finding.disposition = { status: "addressed", round: input.round };

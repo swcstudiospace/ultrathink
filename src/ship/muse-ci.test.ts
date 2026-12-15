@@ -163,6 +163,26 @@ describe("runMuseCiReview", () => {
 		expect(h.armed).toEqual([7]);
 	});
 
+	test("a head moved before the arm (after the gate) is held, never armed on the unreviewed head (F-2)", async () => {
+		const h = harness({
+			reviews: [pass],
+			statuses: [status(), status(), status({ headSha: SHA_B })],
+		});
+		const armHeads: string[] = [];
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			...h,
+			armAutoMerge: (input: { prNumber: number; headSha: string }) => {
+				armHeads.push(input.headSha);
+				return { ok: true as const, merged: false };
+			},
+		});
+		expect(out.status).toBe("blocked");
+		expect(armHeads).toEqual([]);
+		expect(h.armed).toEqual([]);
+	});
+
 	test("an already-merged arm reports merged", async () => {
 		const h = harness({ reviews: [pass], armResult: { ok: true, merged: true } });
 		const out = await runMuseCiReview({ ...base, run: fixRun().run, ...h });

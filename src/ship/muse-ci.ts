@@ -172,6 +172,8 @@ export interface MuseCiInput {
 	armAutoMerge?: (input: {
 		prNumber: number;
 		method: ShipConfig["mergeMethod"];
+		/** Head the gate/verdict evaluated; arming must pin to it and refuse a moved head. */
+		headSha: string;
 	}) => { ok: true; merged: boolean } | { ok: false; error: string };
 	/** Test seams for the CI wait; the defaults are a real timer and a `gh pr checks` query. */
 	sleepMs?: (ms: number) => Promise<void>;
@@ -202,9 +204,18 @@ function armAutoMergeWithGh(input: {
 	timeoutMs?: number;
 	prNumber: number;
 	method: ShipConfig["mergeMethod"];
+	headSha?: string;
 }): { ok: true; merged: boolean } | { ok: false; error: string } {
 	const arm = input.run(
-		["gh", "pr", "merge", String(input.prNumber), "--auto", `--${input.method}`],
+		[
+			"gh",
+			"pr",
+			"merge",
+			String(input.prNumber),
+			"--auto",
+			`--${input.method}`,
+			...(input.headSha ? ["--match-head-commit", input.headSha] : []),
+		],
 		{ cwd: input.cwd, timeoutMs: input.timeoutMs },
 	);
 	if (arm.exitCode !== 0) {
@@ -387,8 +398,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const postVerdict = input.postVerdict ?? upsertVerdictComment;
 	const arm =
 		input.armAutoMerge ??
-		(({ prNumber, method }: { prNumber: number; method: ShipConfig["mergeMethod"] }) =>
-			armAutoMergeWithGh({ run, cwd: input.cwd, timeoutMs, prNumber, method }));
+		(({ prNumber, method, headSha }) =>
+			armAutoMergeWithGh({ run, cwd: input.cwd, timeoutMs, prNumber, method, headSha }));
 	const sleepMs =
 		input.sleepMs ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 	const failedChecks =
@@ -834,9 +845,32 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					reason:
 						"auto-merge arm failed: posting credential rejected or expired and could not be refreshed [verdict-post-auth-lost: rerun the Ultrathink Muse Review workflow - the credential lapsed after scoring]",
 				};
-			let armed = arm({ prNumber: input.prNumber, method: config.mergeMethod });
+			// Re-validate after every credential-refresh await: a push during
+			// the await must not arm auto-merge on an unreviewed head when the
+			// verdict/gate describe finalHead.
+			const headUnchanged = () => {
+				const cur = github.prStatus(input.prNumber);
+				return Boolean(cur) && cur.headSha === finalHead;
+			};
+			if (!headUnchanged())
+				return {
+					status: "blocked",
+					headSha: finalHead,
+					rounds,
+					reason:
+						"review passed; merge held: PR head moved before auto-merge arm; not armed on the unreviewed head",
+				};
+			let armed = arm({ prNumber: input.prNumber, method: config.mergeMethod, headSha: finalHead });
 			if (!armed.ok && isCheckAuthFailure(armed.error) && (await refreshBotToken())) {
-				armed = arm({ prNumber: input.prNumber, method: config.mergeMethod });
+				if (!headUnchanged())
+					return {
+						status: "blocked",
+						headSha: finalHead,
+						rounds,
+						reason:
+							"review passed; merge held: PR head moved before auto-merge arm; not armed on the unreviewed head",
+					};
+				armed = arm({ prNumber: input.prNumber, method: config.mergeMethod, headSha: finalHead });
 			}
 			if (!armed.ok) return { status: "failed", headSha: finalHead, rounds, reason: armed.error };
 			if (armed.merged) return { status: "merged", headSha: finalHead, rounds };
