@@ -1449,9 +1449,9 @@ PRAGMA user_version = 1;
 `);
 			// No scan on a normal open: partial kb_files stays partial.
 			migrateIndexDb(db);
-			expect(db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all()).toEqual([
-				{ path: "src/a.ts" },
-			]);
+			expect(
+				db.query<{ path: string }, []>("SELECT path FROM kb_files ORDER BY path").all(),
+			).toEqual([{ path: "src/a.ts" }]);
 			// Explicit repair runs the LIMIT 1 missing-paths probe.
 			migrateIndexDb(db, { repair: true });
 			expect(

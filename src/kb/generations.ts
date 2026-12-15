@@ -112,7 +112,7 @@ function osResolvedSymlinkTarget(root: string, rawAbsPath: string): string | nul
 			remainder = segs.slice(n);
 			break;
 		} catch {
-			continue;
+			// Prefix does not resolve yet; try a shorter one.
 		}
 	}
 	if (canonical === undefined) return undefined;
@@ -125,8 +125,7 @@ function osResolvedSymlinkTarget(root: string, rawAbsPath: string): string | nul
 		} else candSegs.push(seg);
 	}
 	const rootSegs = rootReal.split(sep).filter((s) => s !== "");
-	const inside =
-		candSegs.length > rootSegs.length && rootSegs.every((s, i) => candSegs[i] === s);
+	const inside = candSegs.length > rootSegs.length && rootSegs.every((s, i) => candSegs[i] === s);
 	return inside ? candSegs.slice(rootSegs.length).join("/") : null;
 }
 
@@ -2020,10 +2019,10 @@ function recordGeneration(
 			[resolve(dir), "generations.json.tmp-"],
 		] as const) {
 			try {
+				// Only this process's tmps: writeJsonAtomic names them
+				// `<path>.tmp-<pid>-<uuid>`; sweeping all pids could
+				// delete a concurrent writer's in-flight tmp.
 				for (const name of readdirSync(tmpDir))
-					// Only this process's tmps: writeJsonAtomic names them
-					// `<path>.tmp-<pid>-<uuid>`; sweeping all pids could
-					// delete a concurrent writer's in-flight tmp.
 					if (name.startsWith(prefix) && name.includes(`.tmp-${process.pid}-`))
 						rmSync(join(tmpDir, name), { force: true });
 			} catch {
@@ -2680,7 +2679,11 @@ export async function applyGeneration(
 			for (const item of prepared) {
 				if (!item.wasRead) continue;
 				const headText = headPin.text(item.entry.path);
-				if (headText === null || item.contentHash !== item.pinnedHash || contentHashOf(normalizeLineEndings(headText)) !== item.pinnedHash)
+				if (
+					headText === null ||
+					item.contentHash !== item.pinnedHash ||
+					contentHashOf(normalizeLineEndings(headText)) !== item.pinnedHash
+				)
 					throw new GenerationError(
 						`file ${item.entry.path} changed during apply (content read for indexing no longer matches the worktree); refusing to stamp it under headSha ${opts.headSha}`,
 					);

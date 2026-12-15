@@ -1646,7 +1646,8 @@ export async function buildUnifiedIndex(
 							if (
 								expectedRemote === null
 									? collidesHeadPath
-									: hashes.contentHash !== hashes.pinnedHash || contentHashOf(normalizeLineEndings(expectedRemote)) !== hashes.pinnedHash
+									: hashes.contentHash !== hashes.pinnedHash ||
+										contentHashOf(normalizeLineEndings(expectedRemote)) !== hashes.pinnedHash
 							)
 								throw new Error(
 									`remote file ${path} content does not match its HEAD blob; refusing to stamp it under the build head`,
@@ -1658,7 +1659,8 @@ export async function buildUnifiedIndex(
 						const expected = deps.pinnedHeadText(path);
 						if (
 							expected === null ||
-							hashes.contentHash !== hashes.pinnedHash || contentHashOf(normalizeLineEndings(expected)) !== hashes.pinnedHash
+							hashes.contentHash !== hashes.pinnedHash ||
+							contentHashOf(normalizeLineEndings(expected)) !== hashes.pinnedHash
 						)
 							throw new Error(
 								`file ${path} content read for indexing does not match its HEAD blob; refusing to stamp it under the build head`,

@@ -510,7 +510,7 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 				releaseOwner.resolve();
 				// Never leave `done` hanging the runner if the owner never
 				// started its callback; the original error is the failure.
-				void done.catch(() => {});
+				void done.catch(() => undefined);
 				throw error;
 			}
 			expect(attempts.length).toBeGreaterThan(0);
