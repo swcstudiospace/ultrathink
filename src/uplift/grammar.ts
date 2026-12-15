@@ -1326,7 +1326,7 @@ export function parseSpec(xml: string): ParseOutcome {
 			for (const k of keys) {
 				if (k.startsWith("xmlns:")) continue;
 				const local = k.slice(k.lastIndexOf(":") + 1);
-				if (local === "xmlns" || local === "grammar") continue;
+				if (local === "xmlns" || local === "grammar" || local === "corr") continue;
 				locals.add(local);
 				if (!k.includes(":") || sameNsPrefixed.has(local)) continue;
 				const uri = uriOfPrefix(k.slice(0, k.indexOf(":")));
@@ -2335,6 +2335,10 @@ export function repairSpecOnce(input: string): RepairOutcome {
 				const key = `${nsOf(child)}\u0000${child.name}`; // F-7: merge only same expanded name
 				const prior = seen.get(key);
 				if (prior) {
+					// F-10 (phase 1): merging discards later's open tag; refuse when it
+					// carries non-xmlns attributes, which would be lost silently.
+					if (Object.keys(child.attrs).some((k) => k !== "xmlns" && !k.startsWith("xmlns:")))
+						continue;
 					// F-6: never merge when later's discarded xmlns declarations
 					// (or first's shadowing ones) would rebind inner content.
 					if (mergeNamespaceSafe(prior, child)) {

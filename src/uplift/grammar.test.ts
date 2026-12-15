@@ -868,6 +868,20 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		);
 	});
 
+	test("F-5: same-namespace ns:corr is not aliased into attrs.corr; genuine corr still wins", () => {
+		const forged = "corr_11111111_forged";
+		const xml =
+			`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x" ns:corr="${forged}" grammar="${GRAMMAR_EDITION}">` +
+			`<ORIGINAL>o</ORIGINAL>${CORE}</BUILD_PROMPT>`;
+		const parsed = parseSpec(xml);
+		expect(parsed.root?.attrs.corr).toBeUndefined();
+		expect(parsed.root?.attrs["ns:corr"]).toBe(forged);
+		const genuine =
+			`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x" corr="${CORR}" ns:corr="${forged}" grammar="${GRAMMAR_EDITION}">` +
+			`<ORIGINAL>o</ORIGINAL>${CORE}</BUILD_PROMPT>`;
+		expect(parseSpec(genuine).root?.attrs.corr).toBe(CORR);
+	});
+
 	test("F-22 (F-35): reconstructed baseline placeholders parse standalone (parse-only; NOT the actual fragments)", () => {
 		// F-6 correction: the fixture is text-free, so these are synthetic placeholder
 		// records rebuilt from each session's distinct tag list - NOT the actual
@@ -1005,6 +1019,17 @@ describe("review findings F-47..F-50 (round-4 regressions)", () => {
 		);
 		const r = repairSpecOnce(dup);
 		expect(r.xml).toContain("<ns:INNER/>");
+		expect(r.result.ok).toBe(false);
+	});
+	test("F-6: duplicate merge refused when later open tag carries non-xmlns attributes", () => {
+		const dup = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF><WIDGET>one</WIDGET><WIDGET id="later" data-x="y">two</WIDGET></SURF>`,
+		);
+		const r = repairSpecOnce(dup);
+		expect(r.xml).toContain("<WIDGET>one</WIDGET>");
+		expect(r.xml).toContain('<WIDGET id="later" data-x="y">two</WIDGET>');
+		expect(r.repairs.join(" ")).not.toContain("merged duplicate");
 		expect(r.result.ok).toBe(false);
 	});
 	test("F-47: bound ns: elements are visible to FSM/skeleton checks", () => {
