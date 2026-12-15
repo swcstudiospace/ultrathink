@@ -1,0 +1,295 @@
+{
+  "briefHash": "56ac8185849bdea65c2606ddde6a69452faea93404b97351b5d46658a27e1d26",
+  "verdict": {
+    "briefHash": "56ac8185849bdea65c2606ddde6a69452faea93404b97351b5d46658a27e1d26",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 521,
+    "headSha": "3080332e99343f8c4f4a2ff3bdbc594959cfb9b6",
+    "round": 1,
+    "score": {
+      "score": 4,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 521,
+        "headSha": "3080332e99343f8c4f4a2ff3bdbc594959cfb9b6",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts"
+        },
+        "title": "Same-round clearing of minor/nit non-security findings relies only on the moved head's diff touching the finding's file (filenames from the compare API), not on a semantic fix. A cosmetic touch plus a",
+        "body": "Same-round clearing of minor/nit non-security findings relies only on the moved head's diff touching the finding's file (filenames from the compare API), not on a semantic fix. A cosmetic touch plus a stochastic reviewer miss therefore marks the finding addressed, lifts the driver score to 5/5, and lets the driver arm auto-merge. Security-relevant defects that a reviewer initially classifies as minor/correctness (rather than major/security) fall under this weaker gate.\n\nChain: 1) Attacker PR receives a minor, non-security-classified finding on e.g. src/a.ts (classification is made by the same stochastic reviewers). 2) Attacker pushes a comment/whitespace-only commit touching src/a.ts and retriggers the workflow. 3) The fresh run seeds the ledger from the prior verdict comment and folds at round 1 (same round); muse-ci.ts supplies touchedPathsByHead from `gh api repos/<repo>/compare/<old>...<new>` — src/a.ts is listed, so headMoved && touchedForFinding && !highStakes makes the finding eligible despite no code fix. 4) If the re-review stochastically misses the unchanged defect, the finding is not re-raised and reconcileRound marks it addressed. 5) computeDriverScore reaches 5, the merge gate passes, and armAndReport arms auto-merge pinned to the new head — the known defect merges with no human fix or waiver.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in the same diff: src/ship/muse-ci.ts armAndReport arms auto-merge (--match-head-commit finalHead) on gate/driver-score pass, and src/ship/findings.test.ts explicitly demonstrates minor non-security findings clearing same-round on touched-path evidence alone while blocker/major/security are gated to later rounds.\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "4 parts across 10 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797378223864,
+    "signature": "67fd3d00e5a38b2839a10d0ecdfd8ea50306f75c134a08660b829f7103a5a466"
+  },
+  "panelScore": {
+    "score": 4,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 2,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 1,
+    "openMinors": 5,
+    "openNits": 1,
+    "minorDeduction": 2,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "1 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "src/ship/findings.ts|security|Same-round clearing of minor/nit non-security findings relies only on the moved head's diff touching the finding's file "
+    ],
+    "incumbentOnly": [
+      "src/ship/findings.ts|security|Later-round clearing of blocker/major/security findings relies only on the finding's file appearing in the head diff plu",
+      "src/ship/muse-check.ts|security|isGitAuthFailure treats any line containing 'fatal:' or 'remote:' anywhere plus the auth phrase as a credential failure,",
+      "src/ship/muse-ci.ts|correctness|GitHub's compare endpoint three-dot semantics diff from the merge-base, not from oldHead itself; if oldHead is not an an",
+      "src/ship/muse-ci.ts|correctness|In the touched-path compare retry, shouldRefresh is true when botExpiresAt===undefined even without an auth failure, so ",
+      "src/ship/muse-ci.ts|correctness|The arm head-pin is opt-in for injected seams: armAutoMergeWithGh only adds --match-head-commit when headSha is truthy, ",
+      "src/ship/muse-ci.ts|correctness|The compare-API listing for touched-path evidence silently truncates at GitHub's 300-file compare limit, so a legitimate",
+      "src/ship/muse-ci.ts|runtime|refreshBotToken estimates expiry as now()+3_600_000 for legacy string remints, and ensureFreshBotToken fails closed retu"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-521-3080332e9934",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

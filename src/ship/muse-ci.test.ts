@@ -1117,6 +1117,134 @@ describe("verdict post resilience", () => {
 	});
 });
 
+// F-8/F-11/F-12/F-13 regression block.
+describe("compare saturation, arm pin verification, token expiry (F-8/F-11/F-12/F-13)", () => {
+	function seededMinor() {
+		const priorLedger = createLedger("acme/app", 7);
+		reconcileRound(
+			priorLedger,
+			[
+				{
+					body: "cache write races on concurrent put",
+					path: "src/c.ts",
+					line: 9,
+					severity: "minor",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		return buildVerdictComment({
+			rounds: [result({ score: 4 })],
+			outcome: { status: "blocked", reason: "held" },
+			ledger: priorLedger,
+		});
+	}
+
+	test("F-8: a saturated (>300) compare listing does not miss the touched finding file", async () => {
+		const fixedSha = String(1).padStart(40, "c");
+		const h = harness({
+			priorVerdict: seededMinor(),
+			reviews: [() => result({ score: 5, comments: [], headSha: fixedSha })],
+			statuses: [status({ headSha: fixedSha })],
+		});
+		const fr = fixRun();
+		const filler = Array.from({ length: 300 }, (_, i) => `filler/file-${i}.ts`).join("\n") + "\n";
+		const run: Run = (argv) => {
+			if (argv[0] === "git" && argv[1] === "diff")
+				return { exitCode: 0, stdout: "src/c.ts\n", stderr: "" };
+			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/"))
+				return { exitCode: 0, stdout: filler, stderr: "" };
+			return fr.run(argv);
+		};
+		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
+		expect(out.rounds[0]?.driverScore?.score).toBe(5);
+		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
+		expect(ledger?.findings.map((f) => f.disposition.status)).toEqual(["addressed"]);
+	});
+
+	test("F-13: a persistent non-auth compare failure never remints or retries the compare", async () => {
+		const fixedSha = String(1).padStart(40, "c");
+		const h = harness({
+			priorVerdict: seededMinor(),
+			reviews: [() => result({ score: 5, comments: [], headSha: fixedSha })],
+			statuses: [status({ headSha: fixedSha })],
+		});
+		const fr = fixRun();
+		let compares = 0;
+		const run: Run = (argv) => {
+			if (argv[0] === "gh" && argv[1] === "api" && (argv[2] ?? "").includes("/compare/")) {
+				compares++;
+				return { exitCode: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
+			}
+			return fr.run(argv);
+		};
+		let remints = 0;
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+			bot: {
+				token: "t",
+				author: museBotAuthor("6102545"),
+				remint: async () => {
+					remints++;
+					return "fresh";
+				},
+			},
+		});
+		expect(remints).toBe(0);
+		expect(compares).toBe(1);
+		expect(out.rounds[0]?.driverScore?.score).toBe(4.5);
+	});
+
+	test("F-12: an estimated expiry crossed with a failing remint still attempts publication", async () => {
+		let fakeNow = 1_000_000;
+		const h = harness({ reviews: [pass], nowFn: () => fakeNow });
+		const origPost = h.postCheck;
+		h.postCheck = ((input: MuseCheckPostInput) => {
+			fakeNow = 5_000_000;
+			return origPost(input);
+		}) as unknown as typeof postMuseCheck;
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+			bot: {
+				token: "still-valid",
+				author: museBotAuthor("6102545"),
+				remint: async () => undefined,
+			},
+			postRetryDelaysMs: [0],
+		});
+		expect(out.status).toBe("armed");
+	});
+
+	test("F-11: an arm on a different commit than reviewed is disabled and held, even if the head re-read still matches", async () => {
+		const h = harness({ reviews: [pass] });
+		const fr = fixRun();
+		const run: Run = (argv) => {
+			if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view")
+				return {
+					exitCode: 0,
+					stdout: JSON.stringify({
+						state: "OPEN",
+						autoMergeRequest: { commitOid: SHA_B },
+					}),
+					stderr: "",
+				};
+			return fr.run(argv);
+		};
+		const out = await runMuseCiReview({ ...base, run, securityStages: ALL_SECURITY_RAN, ...h });
+		expect(out.status).toBe("blocked");
+		if (out.status === "blocked") expect(out.reason).toContain("head moved after auto-merge arm");
+		expect(fr.calls.some((argv) => argv.includes("--disable-auto"))).toBe(true);
+	});
+});
+
 describe("KB context interop (Greptile-Parity Phase 3)", () => {
 	interface CapturedKbCheck {
 		headSha: string;

@@ -259,9 +259,13 @@ describe("isGitAuthFailure (F-5)", () => {
 			true,
 		],
 		["  remote: Invalid username or password", true],
-		["Invalid username or password", true],
-		["Password for 'https://github.com': Invalid username or password", true],
+		// F-10: bare phrases, prompt echoes, and mid-line markers are
+		// echoed/PR-controlled content, never git's own anchored lines.
+		["Invalid username or password", false],
+		["Password for 'https://github.com': Invalid username or password", false],
 		["some echoed Authentication failed text", false],
+		["echo fatal: Authentication failed for 'https://github.com/acme/app.git/'", false],
+		["test fixture printed: remote: Invalid username or password", false],
 	])("%s -> %p", (text, expected) => {
 		expect(isGitAuthFailure(text)).toBe(expected);
 	});

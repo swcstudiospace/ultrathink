@@ -204,8 +204,12 @@ function armAutoMergeWithGh(input: {
 	timeoutMs?: number;
 	prNumber: number;
 	method: ShipConfig["mergeMethod"];
-	headSha?: string;
+	headSha: string;
 }): { ok: true; merged: boolean } | { ok: false; error: string } {
+	// F-11: the head pin is mandatory, never opt-in - arming without
+	// --match-head-commit would arm whatever head is current at arm time.
+	if (!input.headSha?.trim())
+		return { ok: false, error: "auto-merge arm refused without a --match-head-commit pin" };
 	const arm = input.run(
 		[
 			"gh",
@@ -214,7 +218,8 @@ function armAutoMergeWithGh(input: {
 			String(input.prNumber),
 			"--auto",
 			`--${input.method}`,
-			...(input.headSha ? ["--match-head-commit", input.headSha] : []),
+			"--match-head-commit",
+			input.headSha,
 		],
 		{ cwd: input.cwd, timeoutMs: input.timeoutMs },
 	);
@@ -346,15 +351,23 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// guessed now+1h turned a possibly-valid token into a hard failure
 	// at the 1h boundary. Unknown stays undefined (see ensureFreshBotToken).
 	let botExpiresAt = input.bot?.expiresAt;
+	// F-12: whether botExpiresAt is authoritative (GitHub's stated expiry)
+	// or a local estimate for a legacy mint without one. Only an
+	// authoritative lapse fails closed; an estimated boundary crossed
+	// with a transiently failing remint stays best-effort.
+	let botExpiryEstimated = false;
 	const run: Run = (argv, opts) => (botRunner ?? baseRun)(argv, opts);
 	const postRetryDelaysMs = input.postRetryDelaysMs ?? [2_000, 5_000];
 	const now = input.now ?? Date.now;
-	// F-14: a mintable Bot token with no recorded expiry is NOT forever
-	// fresh. It was minted just before this run, so bound it to ~1h from
-	// run start; ensureFreshBotToken then refreshes near the boundary
-	// instead of no-opping on a possibly lapsed credential. A bot with
-	// no remint seam keeps unknown expiry (nothing could heal it anyway).
-	if (botExpiresAt === undefined && input.bot?.remint) botExpiresAt = now() + 3_600_000;
+	// Conservative estimate (55 min, not GitHub's 60) for a mint of unknown
+	// true expiry: absorbs clock skew / mint latency so the refresh fires
+	// BEFORE any plausible real lapse. A bot with no remint seam keeps
+	// unknown expiry (nothing could heal it anyway).
+	const ESTIMATED_TOKEN_TTL_MS = 3_300_000;
+	if (botExpiresAt === undefined && input.bot?.remint) {
+		botExpiresAt = now() + ESTIMATED_TOKEN_TTL_MS;
+		botExpiryEstimated = true;
+	}
 	// Re-mints the Bot's installation token after a credential rejection (or
 	// just before its known expiry) and points every later gh/git child of
 	// this run at the fresh one. No Bot identity, or no mint seam -> no-op.
@@ -369,10 +382,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// A legacy string remint (or an object without expiry) still
 				// expires ~1h after mint: estimate it instead of clearing it,
 				// or ensureFreshBotToken would never refresh again.
-				botExpiresAt =
-					typeof fresh === "string" || fresh.expiresAt === undefined
-						? now() + 3_600_000
-						: fresh.expiresAt;
+				botExpiryEstimated = typeof fresh === "string" || fresh.expiresAt === undefined;
+				botExpiresAt = botExpiryEstimated ? now() + ESTIMATED_TOKEN_TTL_MS : fresh.expiresAt;
 				// F-13: never mutate caller's bot object (shared/reused/concurrent).
 				return true;
 			}
@@ -406,7 +417,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// margin the credential is still valid, so a failed
 				// (transient) remint stays best-effort and the callers'
 				// auth-failure retry paths handle a genuine rejection.
-				if (now() >= botExpiresAt) return false;
+				if (now() >= botExpiresAt && !botExpiryEstimated) return false;
+				if (now() >= botExpiresAt)
+					console.error(
+						"muse-ci: estimated credential expiry passed and remint failed; attempting publication with the current credential (auth-failure retries still apply)",
+					);
 				console.error(
 					"muse-ci: credential refresh near expiry failed; attempting publication with the current credential",
 				);
@@ -642,7 +657,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			const compareArgs = [
 				"gh",
 				"api",
-				`repos/${input.repo}/compare/${oldHead}...${currentHead}`,
+				// F-9: two-dot diffs the old snapshot against the new one
+				// directly; three-dot diffs from the merge-base and misses
+				// oldHead-side changes after a force-push/rebase.
+				`repos/${input.repo}/compare/${oldHead}..${currentHead}`,
 				"--jq",
 				".files[].filename",
 			];
@@ -675,7 +693,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				// its original stderr classification above stands.
 				const nearExpiry =
 					botExpiresAt !== undefined && now() >= botExpiresAt - 60_000;
-				const shouldRefresh = authFailure || botExpiresAt === undefined || nearExpiry;
+				// F-13: only on positive auth evidence or a known near-expiry,
+				// and never when run() threw (listing undefined) - a
+				// deterministic local throw would just throw again.
+				const shouldRefresh = listing !== undefined && (authFailure || nearExpiry);
 				let refreshed = false;
 				if (shouldRefresh) refreshed = await refreshBotToken();
 				if (!refreshed && shouldRefresh)
@@ -698,11 +719,67 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				}
 			}
 			// Fail closed when still failing: no evidence entry, no address.
-			if (listing?.exitCode === 0)
-				touchedPathsByHead[oldHead] = listing.stdout
-					.split("\n")
-					.map((line) => line.trim())
-					.filter((line) => line.length > 0);
+			if (listing?.exitCode === 0) {
+				const touched = new Set(
+					listing.stdout
+						.split("\n")
+						.map((line) => line.trim())
+						.filter((line) => line.length > 0),
+				);
+				// F-8: GitHub's compare truncates `files` at 300, so a
+				// saturated listing is supplemented: local two-dot diff
+				// (unbounded, when both objects are present) unioned in,
+				// plus a per-commit API sweep over the compare's commits.
+				try {
+					const local = run(["git", "diff", "--name-only", `${oldHead}..${currentHead}`], {
+						cwd: input.cwd,
+						timeoutMs,
+					});
+					if (local.exitCode === 0)
+						for (const line of local.stdout.split("\n")) {
+							const p = line.trim();
+							if (p) touched.add(p);
+						}
+				} catch {
+					// Local objects unavailable: the per-commit sweep below remains.
+				}
+				if (touched.size >= 300) {
+					try {
+						const commits = run(
+							[
+								"gh",
+								"api",
+								`repos/${input.repo}/compare/${oldHead}..${currentHead}`,
+								"--jq",
+								".commits[].sha",
+							],
+							{ cwd: input.cwd, timeoutMs },
+						);
+						if (commits.exitCode === 0) {
+							for (const line of commits.stdout.split("\n")) {
+								const sha = line.trim().toLowerCase();
+								if (!/^[0-9a-f]{40,64}$/.test(sha)) continue;
+								try {
+									const per = run(
+										["gh", "api", `repos/${input.repo}/commits/${sha}`, "--jq", ".files[].filename"],
+										{ cwd: input.cwd, timeoutMs },
+									);
+									if (per.exitCode === 0)
+										for (const fl of per.stdout.split("\n")) {
+											const p = fl.trim();
+											if (p) touched.add(p);
+										}
+								} catch {
+									// Best-effort supplement; partial union stands.
+								}
+							}
+						}
+					} catch {
+						// Best-effort supplement; partial union stands.
+					}
+				}
+				touchedPathsByHead[oldHead] = [...touched];
+			}
 		}
 		const { raised } = reconcileRound(ledger, raws, {
 			round,
@@ -961,6 +1038,45 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			}
 			if (!armed.ok) return { status: "failed", headSha: finalHead, rounds, reason: armed.error };
 			if (armed.merged) return { status: "merged", headSha: finalHead, rounds };
+			// F-11: verify the ARMED commit itself, not only the PR head
+			// re-read (which races GitHub propagation). When GitHub reports
+			// the auto-merge request's commit and it is not the reviewed
+			// head, a seam ignored the pin: disable and hold. An
+			// unparseable/absent report falls through to the re-read below.
+			try {
+				const view = run(
+					["gh", "pr", "view", String(input.prNumber), "--json", "state,autoMergeRequest"],
+					{ cwd: input.cwd, timeoutMs },
+				);
+				if (view.exitCode === 0) {
+					const parsed = JSON.parse(view.stdout) as {
+						autoMergeRequest?: { commitOid?: unknown; commit?: { oid?: unknown } } | null;
+					};
+					const req = parsed.autoMergeRequest;
+					const armedOid =
+						(typeof req?.commitOid === "string" ? req.commitOid : undefined) ??
+						(typeof req?.commit?.oid === "string" ? req.commit.oid : undefined);
+					if (armedOid && armedOid.toLowerCase() !== finalHead.toLowerCase()) {
+						try {
+							run(["gh", "pr", "merge", String(input.prNumber), "--disable-auto"], {
+								cwd: input.cwd,
+								timeoutMs,
+							});
+						} catch {
+							// Best effort: the blocked outcome below is the record.
+						}
+						return {
+							status: "blocked",
+							headSha: finalHead,
+							rounds,
+							reason:
+								"review passed; merge held: PR head moved after auto-merge arm; auto-merge disable attempted, not armed on the unreviewed head",
+						};
+					}
+				}
+			} catch {
+				// Fall through to the head re-read check.
+			}
 			// F-10: the pre-arm check above and the arm call are not atomic -
 			// a push between them is pinned server-side only when the arm
 			// impl honors headSha (--match-head-commit in the default gh

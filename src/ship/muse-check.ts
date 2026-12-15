@@ -98,22 +98,17 @@ export function isCheckAuthFailure(text: string): boolean {
 const GIT_AUTH_FAILURE_PATTERN = /(?:authentication failed|invalid username or password)/i;
 
 /**
- * F-21/F-11: git's own `fatal:`/`remote:` lines count (anywhere in the
- * line, so a credential-helper prompt echo embedding the marker counts),
- * as does a bare auth phrase or one right after a username/password
- * prompt. Other echoed content never counts.
+ * F-10: only git's own lines count - a line ANCHORED (after trim) at
+ * `fatal:` or `remote:` carrying the auth phrase. A marker or auth
+ * phrase appearing mid-line, a bare auth phrase, or a
+ * username/password prompt line is echoed/PR-controlled content (a
+ * test fixture, a hook's output) and must never drive a credential
+ * remint/re-push on its own.
  */
 export function isGitAuthFailure(text: string): boolean {
 	return text.split("\n").some((line) => {
 		if (!GIT_AUTH_FAILURE_PATTERN.test(line)) return false;
-		const trimmed = line.trim();
-		return (
-			/\b(?:fatal|remote):/i.test(line) ||
-			/^(?:authentication failed|invalid username or password)\b/i.test(trimmed) ||
-			/(?:username|password)[^:]*:\s*(?:authentication failed|invalid username or password)/i.test(
-				line,
-			)
-		);
+		return /^(?:fatal|remote):/i.test(line.trim());
 	});
 }
 
