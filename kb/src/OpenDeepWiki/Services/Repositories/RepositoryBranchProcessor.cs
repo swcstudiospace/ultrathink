@@ -166,26 +166,29 @@ public sealed class RepositoryBranchProcessor(
                 if (langNeedsFollowUp) followUpLanguageIds.Add(language.Id);
             }
 
-            // F-10: zero impacts over metadata-less pages may hide changes —
-            // record drift and withhold the baseline instead of advancing.
-            if (isIncremental && changedPaths is { Count: > 0 } && !scoutMayRunAny
-                && impactsByLanguage is not null && impactsByLanguage.Values.All(v => v.Count == 0)
-                && metadataLessByLanguage is not null && metadataLessByLanguage.Values.Any(v => v))
-            {
-                var driftService = new WikiPageGenerationRecordService(context);
-                foreach (var language in languages)
-                {
-                    await driftService.RecordDriftAsync(language.Id, "missing-source-provenance", "internal:detector", cancellationToken);
-                }
-                anyNeedsFollowUp = true;
-                logger.LogWarning(
-                    "Incremental branch pass: metadata-less pages may hide changes; recorded drift and withheld baseline. BranchId: {BranchId}",
-                    branch.Id);
-            }
+            // Zero impacts over metadata-less (legacy) pages use the documented
+            // zero-model-call advance: empty SourceFiles is the normal
+            // pre-provenance-repair state, not drift evidence (F-2).
 
             // F-2: record capped-run state/drift and enqueue a follow-up task so
             // scheduled scans progress (via F-1 exclusion) and escalate after
             // two consecutive capped runs instead of looping on the first cap.
+            // Languages without follow-up reset their failure/follow-up streaks
+            // on this successful pass (F-4).
+            {
+                var followUpSet = new HashSet<string>(followUpLanguageIds, StringComparer.OrdinalIgnoreCase);
+                foreach (var language in languages.Where(l => !followUpSet.Contains(l.Id)))
+                {
+                    var resetService = new WikiPageGenerationRecordService(context);
+                    var resetState = await resetService.GetOrCreateStateAsync(language.Id, cancellationToken);
+                    resetState.LastIncrementalRunId = incrementalRunId;
+                    resetState.LastIncrementalMergeSha = workspace.CommitId;
+                    resetState.ConsecutiveFailures = 0;
+                    resetState.NeedsFollowUpCount = 0;
+                    resetState.UpdateTimestamp();
+                    await context.SaveChangesAsync(cancellationToken);
+                }
+            }
             if (followUpLanguageIds.Count > 0)
             {
                 var stateService = new WikiPageGenerationRecordService(context);
@@ -243,6 +246,10 @@ public sealed class RepositoryBranchProcessor(
                             existingTask.CompletedAt = null;
                             existingTask.ErrorMessage = null;
                             existingTask.UpdatedAt = DateTime.UtcNow;
+                            if (changedPaths is { Count: > 0 })
+                            {
+                                existingTask.ChangedPathsJson = WikiImpactMapper.SerializeChangedPaths(changedPaths);
+                            }
                             await context.SaveChangesAsync(CancellationToken.None);
                             logger.LogInformation("Requeued finished task as follow-up. BranchId: {BranchId}, TaskId: {TaskId}", branch.Id, existingTask.Id);
                         }

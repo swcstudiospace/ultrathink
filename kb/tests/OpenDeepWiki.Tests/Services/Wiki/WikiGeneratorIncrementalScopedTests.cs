@@ -143,6 +143,28 @@ public class WikiGeneratorIncrementalScopedTests
     }
 
     [Fact]
+    public void AttributePagePaths_MetadataLessPage_OnlyCorrespondingAddedPaths()
+    {
+        var leaf = new WikiCatalogLeaf("src/bar.cs", "Bar", 0, null, null);
+        var changed = new[]
+        {
+            new ChangedPath("src/bar.cs", ChangedPathStatus.Added),
+            new ChangedPath("src/evil.cs", ChangedPathStatus.Added),
+            new ChangedPath("src/other.cs", ChangedPathStatus.Renamed, "src/old.cs")
+        };
+
+        var attributed = WikiGenerator.AttributePagePaths(leaf, changed, ImpactReason.OrphanAddition);
+
+        var single = Assert.Single(attributed);
+        Assert.Equal("src/bar.cs", single.Path);
+        // Provenance repair may only union the attributed set: a shared
+        // attacker-added file read by this page must not enter SourceFiles.
+        var filtered = WikiGenerator.FilterReadFilesForProvenance(["src/bar.cs", "src/evil.cs"], attributed);
+        Assert.Equal(["src/bar.cs"], filtered);
+        Assert.Empty(WikiGenerator.AttributePagePaths(null, changed, ImpactReason.OrphanAddition));
+    }
+
+    [Fact]
     public void HasTopLevelDirectoryRename_MatchesMapperSemantics()
     {
         Assert.True(WikiGenerator.HasTopLevelDirectoryRename(

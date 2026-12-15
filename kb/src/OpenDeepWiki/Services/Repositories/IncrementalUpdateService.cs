@@ -347,30 +347,11 @@ public class IncrementalUpdateService : IIncrementalUpdateService
             // out-of-band mutation of the wiki store -> record drift for next pickup.
             await DetectOutOfBandMutationAsync(branchLanguages, impactsByLanguage, cancellationToken);
 
-            // F-10: zero mapped impacts with metadata-less pages present may hide
-            // real changes on those pages — record drift (next run escalates to
-            // full regen, which repairs provenance) instead of advancing.
-            if (totalImpacts == 0 && !scoutMayRun && changedPaths.Count > 0
-                && metadataLessByLanguage.Values.Any(v => v) && !string.IsNullOrEmpty(previousCommitId))
-            {
-                foreach (var branchLanguage in branchLanguages)
-                {
-                    await _recordService.RecordDriftAsync(branchLanguage.Id, "missing-source-provenance", "internal:detector", cancellationToken);
-                }
-                stopwatch.Stop();
-                _logger.LogWarning(
-                    "Zero impacts but metadata-less pages may hide changes; recorded drift and withheld baseline advance. RepositoryId: {RepositoryId}",
-                    repositoryId);
-                return new IncrementalUpdateResult
-                {
-                    Success = false,
-                    ErrorMessage = "missing-source-provenance: metadata-less pages may hide changes; drift recorded for full regeneration",
-                    PreviousCommitId = previousCommitId,
-                    CurrentCommitId = currentCommitId,
-                    ChangedFilesCount = changedFiles.Length,
-                    Duration = stopwatch.Elapsed
-                };
-            }
+            // Zero mapped impacts fall through to the documented zero-model-call
+            // advance below even when metadata-less (legacy) pages exist:
+            // empty SourceFiles is the normal pre-provenance-repair state, so
+            // recording drift for it would block every uncovered docs/config
+            // change and escalate the next run to full regeneration (F-2).
 
             if (totalImpacts == 0 && !scoutMayRun && changedFiles.Length == 0 && !string.IsNullOrEmpty(previousCommitId))
             {
@@ -438,7 +419,6 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                     impacts,
                     runId,
                     cancellationToken);
-                currentLanguageId = null;
 
                 affectedPagesCount += pageResult.PagesWritten;
                 needsFollowUp |= pageResult.NeedsFollowUp;
@@ -455,6 +435,9 @@ public class IncrementalUpdateService : IIncrementalUpdateService
                         cancellationToken);
                 }
 
+                // Clear only after skill generation: a failure there must be
+                // recorded against this language alone, not every language (F-3).
+                currentLanguageId = null;
                 updatedLanguagesCount++;
             }
 

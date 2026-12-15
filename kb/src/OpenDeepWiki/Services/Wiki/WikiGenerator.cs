@@ -746,8 +746,9 @@ Execute the workflow now. The runtime context already contains the directory tre
         var writtenPaths = await _context.WikiPageGenerationRecords
             .AsNoTracking()
             .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
-                && r.MergeCommitSha == workspace.CommitId
-                && r.Status == WikiPageGenerationRecordStatus.Written)
+                && r.Status == WikiPageGenerationRecordStatus.Written
+                && (r.MergeCommitSha == workspace.CommitId
+                    || (!string.IsNullOrEmpty(workspace.PreviousCommitId) && r.PreviousCommitSha == workspace.PreviousCommitId)))
             .Select(r => r.CatalogPath)
             .ToListAsync(cancellationToken);
         pageImpacts = ExcludeAlreadyWritten(pageImpacts, writtenPaths);
@@ -1142,7 +1143,7 @@ For minor deltas prefer EditDoc(oldContent, newContent, path) against this page 
         return lookup;
     }
 
-    private static IReadOnlyList<ChangedPath> AttributePagePaths(
+    internal static IReadOnlyList<ChangedPath> AttributePagePaths(
         WikiCatalogLeaf? leaf,
         IReadOnlyList<ChangedPath> changedPaths,
         ImpactReason reason)
@@ -1153,10 +1154,18 @@ For minor deltas prefer EditDoc(oldContent, newContent, path) against this page 
             return WikiImpactMapper.AttributePathsForPage(sources, changedPaths);
         }
 
-        // New / metadata-less page (scout-registered): attribute the added paths —
-        // it is exactly the orphan material this page now covers.
+        // New / metadata-less page (scout-registered): attribute only the
+        // Added/Renamed paths that correspond to this leaf. Attributing every
+        // added path to every such page let a shared (attacker-added) file
+        // enter every page's SourceFiles via provenance repair (F-1).
+        if (leaf is null)
+        {
+            return Array.Empty<ChangedPath>();
+        }
+
         return changedPaths
-            .Where(path => path.Status is ChangedPathStatus.Added or ChangedPathStatus.Renamed)
+            .Where(path => path.Status is ChangedPathStatus.Added or ChangedPathStatus.Renamed
+                && ScoutLeafCorresponds(leaf, Array.Empty<string>(), new[] { path }))
             .ToList();
     }
 
