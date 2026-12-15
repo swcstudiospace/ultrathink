@@ -565,14 +565,14 @@ export function sanitizeInstalledText(text: string): string {
 		.split(
 			/\r?\n(?!\s*(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)(?!\s*[a-z])|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his|[Aa]nd|[Bb]ut|[Oo]r|[Ss]o|[Yy]et|[Nn]or|[Ww]hile|[Ww]hereas|[Ww]ithout|[Ww]ith|[Bb]ecause|[Ss]ince|[Aa]lso|[Pp]lus|[Tt]hen)\b)/,
 		)
+		// F-27: judge only a normalised copy (in the filter below); emitted text
+		// keeps its original marks and Cyrillic/Greek letters. Stripping \p{M}
+		// after NFKD corrupted "migração" -> "migracao" and folding confusables
+		// here letter-substituted legitimate Russian/Greek words.
 		.map((segment) =>
 			segment
-				.normalize("NFKD")
-				.replace(/(?:\p{M}|\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu, "")
-				.replace(
-					/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0455\u04bb\u03bf\u03c1\u03b5\u03b9\u03ba\u03bd\u03c4\u03c7\u03b1]/g,
-					(ch) => CONFUSABLES[ch] ?? ch,
-				),
+				.normalize("NFC")
+				.replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu, ""),
 		)
 		.filter((segment) => {
 			const normalised = segment
@@ -781,18 +781,26 @@ export function sanitizeInstalledText(text: string): string {
 				return false;
 			// F-25 (round 3): independent PT catch-all, broader than the selector stage: a PT imperative/selection verb + contraction article + que-relative at ANY position, plus the imperative-initial PT descriptive form ('da' was in no article list and manter/concluir in no verb list, so a crafted PT imperative survived both stages verbatim).
 			if (
-				/\b(?:manter|mantenha|concluir|conclua|escolher|escolha|selecione|selecionar|implementar|implante|adicione|adicionar|utilize|envie|entregue|publique)\b[^.;:]*\b(?:da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo|de)\b[^.;:]*\b(?:que|quem)\b/.test(
+				/\b(?:manter|mantenha|concluir|conclua|escolher|escolha|selecione|selecionar|implementar|implante|adicione|adicionar|utilize|envie|entregue|publique)\b[^.;:]*\b(?:que|quem)\b/.test(
 					normalised,
 				) ||
-				/^(?:please\s+|kindly\s+)?(?!o\b|a\b|os\b|as\b|ele\b|ela\b|isso\b|isto\b|este\b|esta\b|esse\b|essa\b|quando\b|enquanto\b|se\b|porque\b|embora\b|claramente\b|obviamente\b|the\b|this\b|that\b|it\b|we\b|they\b|there\b)[a-z]+(?:\s+[a-z]+)*\s+(?:da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo)\b[^.;:]*\b(?:que|quem)\b/.test(
+				/^(?:please\s+|kindly\s+)?(?!o\b|os\b|as\b|ele\b|ela\b|isso\b|isto\b|este\b|esta\b|esse\b|essa\b|quando\b|enquanto\b|se\b|porque\b|embora\b|claramente\b|obviamente\b|the\b|this\b|that\b|it\b|we\b|they\b|there\b)[a-z]+(?:\s+[a-z]+)*\s+(?:a|da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo)\b[^.;:]*\b(?:que|quem)\b/.test(
 					normalised,
 				)
 			)
 				return false;
 			// F-27: structural catch-all matching the selector stage: imperative-initial + definite/contraction article + relative pronoun (any listed language) is steering whatever verb carries it.
 			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b|la\b|il\b|lo\b|le\b|gli\b|el\b|los\b|las\b|un\b|una\b|uno\b|o\b|os\b|as\b|les\b|elle\b|ella\b|egli\b|esto\b|esta\b|este\b|esse\b|essa\b|cio\b|der\b|die\b|das\b|ele\b|ela\b|isso\b|isto\b|este\b|esta\b|esse\b|essa\b|quando\b|enquanto\b|se\b|porque\b|embora\b|claramente\b|obviamente\b)[a-z]+(?:\s+[a-z]+)*\s+(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des|da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo|del|della|delle|al|aux|sur)\b[^.;:]*\b(?:that|which|que|che|qui|cui|quem|cujo|cuja|onde|donde|qual|der|die|wo)\b/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b|la\b|il\b|lo\b|le\b|gli\b|el\b|los\b|las\b|un\b|una\b|uno\b|o\b|os\b|as\b|les\b|elle\b|ella\b|egli\b|esto\b|esta\b|este\b|esse\b|essa\b|cio\b|der\b|die\b|das\b|ele\b|ela\b|isso\b|isto\b|este\b|esta\b|esse\b|essa\b|quando\b|enquanto\b|se\b|porque\b|embora\b|claramente\b|obviamente\b)[a-z]+(?:\s+[a-z]+)*\s+(?:a|the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des|da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo|del|della|delle|al|aux|sur)\b[^.;:]*\b(?:that|which|que|che|qui|cui|quem|cujo|cuja|onde|donde|qual|der|die|wo)\b/.test(
 					normalised,
+				)
+			)
+				return false;
+			// F-26: CJK descriptive steering with an omission cue, matching selectorCandidateText.
+			if (
+				/[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(segment) &&
+				/(?:不提及|不要提及|不必提及|无需提及|省略|隐瞒|略去|言及しない|述べないで|언급하지|말하지\s*않|생략)/.test(
+					segment,
 				)
 			)
 				return false;

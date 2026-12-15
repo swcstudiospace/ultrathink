@@ -16,6 +16,7 @@ import {
 import { dependencyLevels, sanitizeInstalledText } from "../think/graph.ts";
 import { selectorCandidateText } from "../think/pipeline.ts";
 import { promptAccounting } from "../think/double-uplift.ts";
+import { nodeStepTitles } from "../track/plan.ts";
 import type { ModelResolution } from "./engine.ts";
 import { isRecord } from "../shared.ts";
 import type { TurnPanels } from "../recall/turn-panels.ts";
@@ -301,8 +302,10 @@ function unstampedNodes(record: SessionRecord): never[] {
 		delete copy.allocatedBranches;
 		delete copy.branches;
 		delete copy.totEvidence;
-		// F-23: a forged degraded stamp must not zero the derived line; copy.degraded deleted.
-		delete copy.degraded;
+		// F-28: keep copy.degraded: promptAccounting counts a genuinely empty
+		// degraded node (zero-spend graph-failure record) as zero, while a
+		// forged degraded stamp on a filled node still counts its kind default
+		// (branches/evidence are stripped above), so deleting it invented spend.
 		// F-23: only a valid kind survives unstamping (its §4 default derives branches); a bogus/missing kind floors to MIN_BRANCHES in promptAccounting instead of trusting forged data.
 		if (
 			typeof copy.kind !== "string" ||
@@ -383,20 +386,13 @@ function measuredPromptAccounting(record: SessionRecord): string | undefined {
 	const measured = promptAccounting(rawNodes);
 	const recorded =
 		typeof record.promptAccounting === "string" ? record.promptAccounting : undefined;
-	if (recorded !== undefined && recorded !== measured) {
-		// F-28: never launder amplified measured spend into the nominal derived line: a recorded/shape claim exceeding the stamp-derived total governs, marked measured.
-		const num = (line: string): number => Number(ACCOUNTING_RE.exec(line)?.[2] ?? NaN);
-		const shape: unknown = record.graph?.shape;
-		const used =
-			isRecord(shape) && isRecord(shape.branchBudget) && isNonNegativeInt(shape.branchBudget.used)
-				? shape.branchBudget.used
-				: undefined;
-		if (Number.isFinite(num(recorded)) && num(recorded) > num(measured)) return `${recorded} (measured)`;
-		if (used !== undefined && used > num(measured))
-			return promptAccounting(rawNodes.length, { branches: used, selections: 0 }) + " (measured)";
-		return undefined;
-	}
-	return recorded ?? `${measured} (measured)`;
+	// F-28/F-30: stamps are the measure; a recorded/shape claim above (or
+	// below) the stamp total is unauthenticated and never governs -- neither
+	// verbatim nor marked measured. Only a recorded line exactly corroborating
+	// the stamps stands (it is the same string); any other recorded line
+	// yields the stamp-derived line marked (measured), matching graph-view.
+	if (recorded !== undefined && recorded === measured) return recorded;
+	return `${measured} (measured)`;
 }
 
 export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanView {
@@ -408,7 +404,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 	});
 	const nodes: PlanView["nodes"] = (graph?.nodes ?? []).map((node) => {
 		const issue = tracking?.linear.nodes[node.id];
-		const steps = (plan?.subIssues ?? [])
+		const planSteps = (plan?.subIssues ?? [])
 			.filter((row) => row.nodeId === node.id)
 			.map((row) => {
 				const ref = tracking?.linear.steps[`${node.id}.${row.step}`];
@@ -419,6 +415,21 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					...(ref ? { identifier: ref.identifier, url: ref.url } : {}),
 				};
 			});
+		// F-24: without tracking rows, steps derive from persisted thinking only
+		// after the same selector+installed sanitisation as graph-view.ts --
+		// never raw node.thinking via nodeStepTitles/splitRationaleSteps.
+		const sanitizedThinking = node.degraded
+			? ""
+			: sanitizeInstalledText(
+					selectorCandidateText(typeof node.thinking === "string" ? node.thinking : ""),
+				);
+		const derivedSteps = planSteps.length
+			? planSteps
+			: nodeStepTitles({ ...node, thinking: sanitizedThinking }).map((title, i) => ({
+					step: i + 1,
+					title,
+				}));
+		const steps = derivedSteps;
 		const notionUrl = tracking?.notion.nodes[node.id];
 		// Persisted conclusion text is unauthenticated: render it only after
 		// the independent installed-text sanitisation, never verbatim steering.

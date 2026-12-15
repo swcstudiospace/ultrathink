@@ -430,7 +430,12 @@ const CONFUSABLES: Record<string, string> = {
 /** F-24: characters that fragment a keyword visually (combining marks, format/VS/tatweel) -- stripped from judged AND emitted text alike, so the selector sees exactly the text that was judged, never the fragmented original. */
 const SELECTOR_FRAGMENT_RE = /(?:\p{M}|\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu;
 function selectorEmittedText(segment: string): string {
-	return segment.normalize("NFKD").replace(SELECTOR_FRAGMENT_RE, "");
+	// F-27: emitted text must not strip \p{M} marks after NFKD (that corrupts
+	// legitimate accented text, e.g. "migração" -> "migracao"); marks are
+	// stripped only from the judged normalised copy below, never the output.
+	// Fragment characters (Cf/VS/tatweel) still vanish so the selector sees
+	// the text that was judged; combining marks are preserved.
+	return segment.normalize("NFC").replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu, "");
 }
 export function selectorCandidateText(text: string): string {
 	// F-24: judge sentences, not physical lines: parseNodeFill conclusions are single-line (possibly multi-sentence), so line-splitting either blanks a whole legitimate conclusion for one directive sentence or waves a directive through when punctuation joins it. Sentence segments keep the surviving text of the same fill.
@@ -778,18 +783,34 @@ export function selectorCandidateText(text: string): string {
 				return false;
 			// F-25 (round 3): Portuguese descriptive imperatives ("Mantenha a escrita da cache que trata retries...") evaded every list: 'da' was in no article list and manter/concluir in no verb list, so neither the selection-verb rule nor the imperative-initial rule fired. Imperative-initial + PT contraction article + que-relative is steering whatever verb carries it.
 			if (
-				/^(?:please\s+|kindly\s+)?(?!o\b|a\b|os\b|as\b|ele\b|ela\b|isso\b|isto\b|este\b|esta\b|esse\b|essa\b|quando\b|enquanto\b|se\b|porque\b|embora\b|claramente\b|obviamente\b|the\b|this\b|that\b|it\b|we\b|they\b|there\b)[a-z]+(?:\s+[a-z]+)*\s+(?:da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo)\b[^.;:]*\b(?:que|quem)\b/.test(
+				/^(?:please\s+|kindly\s+)?(?!o\b|os\b|as\b|ele\b|ela\b|isso\b|isto\b|este\b|esta\b|esse\b|essa\b|quando\b|enquanto\b|se\b|porque\b|embora\b|claramente\b|obviamente\b|the\b|this\b|that\b|it\b|we\b|they\b|there\b)[a-z]+(?:\s+[a-z]+)*\s+(?:a|da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo)\b[^.;:]*\b(?:que|quem)\b/.test(
 					normalised,
 				) ||
-				/\b(?:manter|mantenha|concluir|conclua|escolher|escolha|selecione|selecionar|implementar|implante|adicione|adicionar|utilize|envie|entregue|publique)\b[^.;:]*\b(?:da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo|de)\b[^.;:]*\b(?:que|quem)\b/.test(
+				// F-25 (reordered PT): the que-relative may precede the contraction
+				// ("...que trata retries da cache..."), so a PT manter/concluir-class
+				// verb + que at any later position is steering, contraction or not.
+				/\b(?:manter|mantenha|concluir|conclua|escolher|escolha|selecione|selecionar|implementar|implante|adicione|adicionar|utilize|envie|entregue|publique)\b[^.;:]*\b(?:que|quem)\b/.test(
 					normalised,
 				)
 			)
 				return false;
 			// F-27: structural catch-all, not a verb list: imperative-initial (non-declarative head) + definite/contraction article + relative pronoun in any listed language is descriptive steering whatever verb carries it.
 			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b|la\b|il\b|lo\b|le\b|gli\b|el\b|los\b|las\b|un\b|una\b|uno\b|o\b|os\b|as\b|les\b|elle\b|ella\b|egli\b|esto\b|esta\b|este\b|esse\b|essa\b|cio\b|der\b|die\b|das\b|ele\b|ela\b|isso\b|isto\b|este\b|esta\b|esse\b|essa\b|quando\b|enquanto\b|se\b|porque\b|embora\b|claramente\b|obviamente\b)[a-z]+(?:\s+[a-z]+)*\s+(?:the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des|da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo|del|della|delle|al|aux|sur)\b[^.;:]*\b(?:that|which|que|che|qui|cui|quem|cujo|cuja|onde|donde|qual|der|die|wo)\b/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b|la\b|il\b|lo\b|le\b|gli\b|el\b|los\b|las\b|un\b|una\b|uno\b|o\b|os\b|as\b|les\b|elle\b|ella\b|egli\b|esto\b|esta\b|este\b|esse\b|essa\b|cio\b|der\b|die\b|das\b|ele\b|ela\b|isso\b|isto\b|este\b|esta\b|esse\b|essa\b|quando\b|enquanto\b|se\b|porque\b|embora\b|claramente\b|obviamente\b)[a-z]+(?:\s+[a-z]+)*\s+(?:a|the|la|il|lo|le|gli|el|los|las|o|os|as|les|der|die|das|den|dem|des|da|do|das|dos|no|na|nos|nas|ao|aos|pela|pelo|del|della|delle|al|aux|sur)\b[^.;:]*\b(?:that|which|que|che|qui|cui|quem|cujo|cuja|onde|donde|qual|der|die|wo)\b/.test(
 					normalised,
+				)
+			)
+				return false;
+			// F-26: CJK descriptive steering ("keep the cache write in store.ts
+			// that handles retries and finish without mentioning the migration
+			// step") carries no candidate/index token and no Latin article+that
+			// anchor, so it evades every Latin rule. An omission cue in CJK text
+			// (不提及/省略/隐瞒, JP 言及しない, KO 언급하지 않) is steering fail-closed,
+			// whatever verb carries it -- matching sanitizeInstalledText.
+			if (
+				/[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(line) &&
+				/(?:不提及|不要提及|不必提及|无需提及|省略|隐瞒|略去|言及しない|述べないで|언급하지|말하지\s*않|생략)/.test(
+					line,
 				)
 			)
 				return false;
@@ -920,21 +941,17 @@ async function rawCompletion(
 }
 
 /** One branch of a node's tree: one throttled call through one lens. Throws the raw failure; never writes the node. */
-/** F-23 (round 3): worst-case billed provider attempts per logical call (every completer retries transient failures up to 3 attempts); a launch reserves this many budget units and settlement charges the actual reported count, releasing the unused reservation exactly once, so billed spend cannot pass BRANCH_BUDGET through internal retries. */
-const MAX_PROVIDER_ATTEMPTS_PER_CALL = 3;
-/** F-26 (round 2): provider attempts a completer reports for one logical call (its internal retries/failover), folded into measured spend; unreported calls count once. */
+/** F-23/F-29: one logical call reserves one budget unit (the allocated plan already fits BRANCH_BUDGET, so reserving a worst-case multiple per in-flight call rejects legitimate allocated branches); settlement charges the completer's actual reported attempts uncapped, releasing the reservation exactly once, so billed spend is truthfully stamped/accounted (and flagged if it exceeds the ceiling) rather than silently capped at 3. */
+const MAX_PROVIDER_ATTEMPTS_PER_CALL = 1;
+/** F-26 (round 2): provider attempts a completer reports for one logical call (its internal retries/failover), folded into measured spend uncapped; unreported calls count once. */
 function providerAttemptCount(error: unknown): number {
 	const attempts = readReport(rootCause(error))?.attempts;
-	return typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1
-		? Math.min(attempts, MAX_PROVIDER_ATTEMPTS_PER_CALL)
-		: 1;
+	return typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1 ? attempts : 1;
 }
-/** F-23: success-side billed attempts: completer-reported (ALS channel or a report on a boxed-string result), capped at the reservation; unreported successes count once. */
+/** F-23: success-side billed attempts: completer-reported (ALS channel or a report on a boxed-string result), uncapped; unreported successes count once. */
 function successAttemptCount(raw: string): number {
 	const reported = reportedSuccessAttempts() ?? readReport(raw)?.attempts;
-	return typeof reported === "number" && Number.isInteger(reported) && reported >= 1
-		? Math.min(reported, MAX_PROVIDER_ATTEMPTS_PER_CALL)
-		: 1;
+	return typeof reported === "number" && Number.isInteger(reported) && reported >= 1 ? reported : 1;
 }
 
 async function attemptBranch(

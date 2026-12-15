@@ -318,15 +318,16 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			(Number.isInteger(item.branchAttempts) && (item.branchAttempts ?? -1) >= 0) ||
 			(Number.isInteger(item.selectionAttempts) && (item.selectionAttempts ?? -1) >= 0),
 	);
-	if (hasStamp) view.promptAccounting = promptAccounting(read);
-	else if (typeof record.promptAccounting === "string") {
-		// F-28: stamps absent/stripped must not hide amplified spend persisted by hook.ts: a recorded line claiming more branches than the stamp/derived total governs, marked measured.
-		const m = record.promptAccounting.match(
-			/^1 graph \+ (\d+) node trees \((\d+) branches \+ (\d+) selections\) \+ 2 uplifts = (\d+)$/,
-		);
-		const derived = promptAccounting(read);
-		const derivedBranches = Number(/branches \+/.test(derived) ? derived.match(/\((\d+) branches/)?.[1] : NaN);
-		if (m && Number(m[2]) > derivedBranches) view.promptAccounting = `${record.promptAccounting} (measured)`;
+	// F-28/F-30: stamps alone govern (matching host/view.ts measuredPromptAccounting):
+	// a corroborating recorded line stands verbatim (same string), any other
+	// recorded/shape claim -- above or below the stamp total -- is
+	// unauthenticated and never governs. Absent stamps derive nothing here.
+	if (hasStamp) {
+		const measured = promptAccounting(read);
+		view.promptAccounting =
+			typeof record.promptAccounting === "string" && record.promptAccounting === measured
+				? measured
+				: `${measured} (measured)`;
 	}
 	return view;
 }
