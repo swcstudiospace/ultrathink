@@ -508,13 +508,23 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// embed client are not env values: harvest their exact values too, so a
 	// bare echoed copy is scrubbed like env-sourced tokens.
 	try {
-		const injected = (deps.embedClient as { token?: unknown } | undefined)?.token;
-		if (
-			typeof injected === "string" &&
-			injected &&
-			!INNOCUOUS_VALUES.has(injected.trim().toLowerCase())
-		)
-			secretValues.push(injected);
+		// F-18: harvest the injected client's top-level token AND any
+		// credential-named strings nested under it (e.g. config.token),
+		// propagating credential context into objects/arrays.
+		const harvest = (root: unknown): void => {
+			const walk = (o: unknown, depth: number, cred: boolean): void => {
+				if (depth > 4 || typeof o !== "object" || o === null) return;
+				for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
+					const isCred = cred || /token|secret|pass|credential|auth|api[_-]?key|_key$/i.test(k);
+					if (typeof v === "string") {
+						if (v && isCred && !INNOCUOUS_VALUES.has(v.trim().toLowerCase()))
+							secretValues.push(v);
+					} else if (typeof v === "object" && v !== null) walk(v, depth + 1, isCred);
+				}
+			};
+			walk(root, 0, false);
+		};
+		harvest(deps.embedClient);
 	} catch {
 		// Best-effort harvest; header-shape scrubs below still apply.
 	}
@@ -529,20 +539,21 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	}
 	try {
 		const cfg: unknown = loadConfig(claudeConfigPaths(deps.cwd ?? process.cwd()));
-		const walk = (o: unknown, depth: number): void => {
+		// F-18: recurse into every object/array regardless of the key's
+		// credential shape, propagating credential context downwards, so a
+		// secret nested under a credential-named object/array (or under a
+		// sibling already harvested) is still exact-scrubbed.
+		const walk = (o: unknown, depth: number, cred: boolean): void => {
 			if (depth > 4 || typeof o !== "object" || o === null) return;
 			for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
-				if (
-					typeof v === "string" &&
-					v &&
-					/token|secret|pass|credential|auth|api[_-]?key|_key$/i.test(k) &&
-					!INNOCUOUS_VALUES.has(v.trim().toLowerCase())
-				)
-					secretValues.push(v);
-				else if (typeof v === "object") walk(v, depth + 1);
+				const isCred = cred || /token|secret|pass|credential|auth|api[_-]?key|_key$/i.test(k);
+				if (typeof v === "string") {
+					if (v && isCred && !INNOCUOUS_VALUES.has(v.trim().toLowerCase()))
+						secretValues.push(v);
+				} else if (typeof v === "object" && v !== null) walk(v, depth + 1, isCred);
 			}
 		};
-		walk(cfg, 0);
+		walk(cfg, 0, false);
 	} catch {
 		// Unreadable config: nothing to harvest.
 	}

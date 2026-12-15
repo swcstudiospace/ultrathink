@@ -1525,17 +1525,15 @@ export async function buildUnifiedIndex(
 				if (remote !== undefined) {
 					text = remote.text;
 				} else {
-					// F-16: only HEAD-pinned builds use the contained-realpath
-					// fallback when O_NOFOLLOW is unavailable (e.g. Windows);
-					// the HEAD-blob pin check below fails closed on any
-					// swapped content. Unpinned builds stay strict (reader
-					// null -> skip-and-record below), so no fallback-read
-					// bytes are ever indexed without a pin.
+					// F-17: every build (pinned and unpinned daemon/local) uses
+					// the contained-realpath fallback when O_NOFOLLOW is
+					// unavailable (e.g. Windows): the reader still binds the
+					// fd to the contained target by dev/ino + containment,
+					// and pinned builds additionally hash-check against HEAD.
+					// Strict-only reads returned null for the whole corpus
+					// there, silently stamping an empty index.
 					const containedText = readContainedRepoFile(repoRoot, file.path, budgets.maxFileBytes, {
-						// F-18/F-24: fallback bytes are accepted only under a HEAD
-						// pin (which hash-checks them); unpinned builds stay
-						// strict here, at the re-read and at the probe below.
-						allowNoFollowFallback: deps.pinnedHeadText !== undefined,
+						allowNoFollowFallback: true,
 					});
 					if (containedText === null) {
 						// Oversize at read time (grew since the walk) refuses like
@@ -1740,11 +1738,12 @@ export async function buildUnifiedIndex(
 							);
 						continue;
 					}
-					// F-16: this re-read is reached only by unpinned builds
-					// (pinned builds continue above), so it must not use the
-					// nofollow fallback: no fallback-read bytes are indexed
-					// without a HEAD pin, beyond this same-bytes re-check.
-					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes);
+					// F-17: same fallback policy as the first read, so the
+					// same-bytes re-check also works on O_NOFOLLOW-less
+					// platforms instead of failing every unpinned build.
+					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
+						allowNoFollowFallback: true,
+					});
 					if (reread === null || contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash)
 						throw new Error(
 							`file ${path} changed during build (content read for indexing no longer matches the worktree); refusing to stamp it under the build head`,
@@ -1762,10 +1761,10 @@ export async function buildUnifiedIndex(
 							"file-too-large",
 							`${path} is ${probeSize} bytes (maxFileBytes=${budgets.maxFileBytes})`,
 						);
-					// F-18: same strict policy as the first read and re-read
-					// for unpinned builds (skipped is unpinned-only), so a
-					// fallback-only read is never treated as indexed bytes.
-					const nowReadable = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes);
+					// F-17: same fallback policy as the first read and re-read.
+					const nowReadable = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
+						allowNoFollowFallback: true,
+					});
 					if (nowReadable !== null)
 						throw new Error(
 							`file ${path} changed during build (was unreadable at first read, readable after embeds); refusing to stamp it under the build head`,
