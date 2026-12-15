@@ -281,11 +281,15 @@ export function startWorktreeHeartbeat(
 	// refused beats -- stop only after repeated refusals, which mean
 	// ownership was genuinely lost, not one raced guard read.
 	let refusedBeats = 0;
-	const beatOnce = (): boolean => {
+	// F-46: a thrown transient IO error is not a refused beat -- retry
+	// indefinitely on the next ticks; only genuine refusals (ownership
+	// lost) count toward stopping, or a brief IO fault would go stale
+	// and let a rival reclaim from a still-live owner.
+	const beatOnce = (): "ok" | "refused" | "error" => {
 		try {
-			return beatWorktreeLock(worktreeDir, holder, opts);
+			return beatWorktreeLock(worktreeDir, holder, opts) ? "ok" : "refused";
 		} catch {
-			return false;
+			return "error";
 		}
 	};
 	// F-58: the synchronous first beat does NOT count toward refusals --
@@ -293,10 +297,12 @@ export function startWorktreeHeartbeat(
 	// two short interval beats) would stop heartbeating a live owner.
 	beatOnce();
 	const timer = setInterval(() => {
-		if (beatOnce()) {
+		const beat = beatOnce();
+		if (beat === "ok") {
 			refusedBeats = 0;
 			return;
 		}
+		if (beat === "error") return;
 		refusedBeats += 1;
 		if (refusedBeats >= 3) clearInterval(timer);
 	}, interval);

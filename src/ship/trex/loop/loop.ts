@@ -1131,10 +1131,12 @@ function snapshotTree(
 					if (content !== undefined) {
 						contents.set(path, content);
 					} else if (capture) {
-						// F-33: reuse a spool copy for an unchanged stat key
-						// instead of re-copying every capture snapshot.
-						const reuseKey = `${abs}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
-						const reused = spoolReuse.get(reuseKey);
+						// F-33/F-48: reuse a spool copy only under a content-hash
+						// fingerprint key -- a stat-only key reuses stale bytes
+						// after a same-size rewrite within one coarse timestamp
+						// tick. Meta fingerprints carry no hash, so never reuse.
+						const reuseKey = `${abs}:${stat.dev}:${stat.ino}:${fp}`;
+						const reused = fp.startsWith("h:") ? spoolReuse.get(reuseKey) : undefined;
 						if (reused !== undefined) {
 							// F-54: pin a reused dir the moment this walk
 							// references it (once per dir per walk), so a later
@@ -1443,6 +1445,9 @@ function classify(
 		}
 		return false;
 	});
+	// F-47: an exit-0 run that prints literal error/failure lines is not
+	// clean -- consult extracted errors before minting clean.
+	const extractedErrors = extractErrors(output, check.command);
 	if (
 		result.exitCode === 0 &&
 		!result.signal &&
@@ -1451,11 +1456,12 @@ function classify(
 		!result.outputExceeded &&
 		!truncated &&
 		!memoryUnenforced &&
-		missing.length === 0
+		missing.length === 0 &&
+		extractedErrors.length === 0
 	) {
 		return { kind: "clean", result };
 	}
-	const errors = extractErrors(output, check.command);
+	const errors = extractedErrors;
 	// Missing artifacts only indict an otherwise-clean run; on a
 	// failed/killed run they are a consequence, not a separate error.
 	// F-56: aborted/truncated runs are excluded too -- their missing

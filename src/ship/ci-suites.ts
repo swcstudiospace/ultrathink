@@ -1042,7 +1042,9 @@ export async function createCiSuitesSession(
 							: undefined;
 					trex = {
 						...trexBeforeLoop,
-						loopOutcome: redactedOutcome ?? redactSecrets(loopArtefact.outcome, ...secrets),
+						// F-45: artefact withheld (fail-closed) => never fall back
+						// to the unredacted outcome; publish the withheld marker.
+						loopOutcome: redactedOutcome ?? REDACT_FAIL_CLOSED,
 					};
 				} else if (timedOut) {
 					// F-28: never silently abandon -- record the timeout; the
