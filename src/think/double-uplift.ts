@@ -99,7 +99,8 @@ export function promptAccounting(
 				// totEvidence left on such a node by fallback/adjacent state must
 				// not resurrect its allocation; a degraded node that did attempt
 				// branches carries a branchAttempts stamp, which governs above.
-				(safeNum(n.branchAttempts) ?? (n.degraded ? 0 : undefined) ??
+				(safeNum(n.branchAttempts) ??
+					(n.degraded ? 0 : undefined) ??
 					safeNum(n.allocatedBranches) ??
 					safeNum(n.totEvidence?.allocatedBranches) ??
 					// F-29: an empty branches array (legacy pre-shape init []) is absent, not a measured 0 -- fall through to the kind default as the selections derivation does.

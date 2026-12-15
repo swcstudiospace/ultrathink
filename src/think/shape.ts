@@ -308,9 +308,7 @@ function computeShapeFlags(
 		// contributes its kind default there, so the flag must not claim the
 		// fractional value as `allocated`/`actual` while `used` counts the default.
 		const summed =
-			Number.isInteger(allocated) && allocated >= 0
-				? allocated
-				: defaultBranchesForKind(node.kind);
+			Number.isInteger(allocated) && allocated >= 0 ? allocated : defaultBranchesForKind(node.kind);
 		used += summed;
 		const delivered = Array.isArray(node.branches) ? node.branches.length : undefined;
 		if (

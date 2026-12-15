@@ -316,9 +316,7 @@ function validatedRecordedAccounting(
 	// exactly to the claimed totals, or a claim that exactly equals the
 	// derivation from those nodes; a merely plausible inflated line (even a
 	// shape-used-matching or legacy one) falls back to the marked derivation.
-	const rawNodes: readonly unknown[] = Array.isArray(record.graph?.nodes)
-		? record.graph.nodes
-		: [];
+	const rawNodes: readonly unknown[] = Array.isArray(record.graph?.nodes) ? record.graph.nodes : [];
 	const stampSum = (key: "branchAttempts" | "selectionAttempts"): number | undefined => {
 		if (rawNodes.length === 0) return undefined;
 		let sum = 0;

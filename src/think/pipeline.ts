@@ -413,7 +413,8 @@ const CONFUSABLES: Record<string, string> = {
 	"\u03b1": "a",
 };
 /** F-24: characters that fragment a keyword visually (combining marks, format/VS/tatweel) -- stripped from judged AND emitted text alike, so the selector sees exactly the text that was judged, never the fragmented original. */
-const SELECTOR_FRAGMENT_RE = /(?:\p{M}|\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640\u200C\u200D)/gu;
+const SELECTOR_FRAGMENT_RE =
+	/(?:\p{M}|\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640\u200C\u200D)/gu;
 function selectorEmittedText(segment: string): string {
 	return segment.normalize("NFKD").replace(SELECTOR_FRAGMENT_RE, "");
 }
