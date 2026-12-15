@@ -85,6 +85,12 @@ describe("trex loop config (fail-closed, boot-config discipline)", () => {
 		// F-48: attached -e<code> after a deno subcommand is inline code.
 		expect(dangerousInterpreterFlag("deno", ["run", "-e2+2"])).toBe("-e");
 		expect(dangerousInterpreterFlag("deno", ["run", "-le2+2"])).toBe("-e");
+		// F-53: flags after the script operand are argv, not interpreter flags.
+		expect(dangerousInterpreterFlag("python3", ["script.py", "-c", "x"])).toBeUndefined();
+		expect(dangerousInterpreterFlag("node", ["script.js", "-e", "x"])).toBeUndefined();
+		expect(dangerousInterpreterFlag("node", ["--input-type=module", "-e", "x"])).toBe("-e");
+		expect(dangerousInterpreterFlag("node", ["--eval=x"])).toBe("--eval");
+		expect(dangerousInterpreterFlag("python3", ["-Ic", "x"])).toBe("-c");
 	});
 
 	test("unknown repo resolves NOT_RUNNABLE, never a guessed command", () => {

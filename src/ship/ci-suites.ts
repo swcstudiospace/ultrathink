@@ -278,9 +278,26 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		// F-46: also fail closed on JSON-escaped forms in the final text --
 		// re-serialisation by writeArtifact recreates escaped secrets even
 		// when the raw secret is absent from `joined`.
+		// F-50: a secret split across adjacent fields never appears
+		// contiguously in the JSON text, so also fail closed when it
+		// appears in the concatenation of all string keys/values.
+		const allStrings: string[] = [];
+		const collectStrings = (v: unknown): void => {
+			if (typeof v === "string") allStrings.push(v);
+			else if (Array.isArray(v)) for (const item of v) collectStrings(item);
+			else if (typeof v === "object" && v !== null)
+				for (const [k, val] of Object.entries(v)) {
+					allStrings.push(k);
+					collectStrings(val);
+				}
+		};
+		collectStrings(parsed);
+		const concatenated = allStrings.join("");
 		if (
 			secrets.some((s) => s.length > 0 && joined.includes(s)) ||
-			escapedSecrets.some((s) => s.length > 0 && joined.includes(s))
+			escapedSecrets.some((s) => s.length > 0 && joined.includes(s)) ||
+			secrets.some((s) => s.length > 0 && concatenated.includes(s)) ||
+			escapedSecrets.some((s) => s.length > 0 && concatenated.includes(s))
 		)
 			return failClosed();
 		return parsed;
@@ -797,7 +814,8 @@ export async function createCiSuitesSession(
 									now: now(),
 								},
 							);
-							writeArtifact(`shadow-${input.round}.json`, report);
+							// F-57: a quarantined live trexLoop may still race this cwd.
+							if (!trexLoopQuarantined) writeArtifact(`shadow-${input.round}.json`, report);
 							const toggledOff =
 								report.verdict.stageRuns.length === 1 &&
 								report.verdict.stageRuns[0]?.stage === "panel" &&
@@ -893,7 +911,8 @@ export async function createCiSuitesSession(
 									artifactChecker: fsArtifactChecker,
 								});
 								const evidence = evidenceComments(report);
-								writeArtifact(`trex-${input.round}.json`, { report, evidence });
+								if (!trexLoopQuarantined)
+									writeArtifact(`trex-${input.round}.json`, { report, evidence });
 								try {
 									await hostResolution.drain?.();
 								} catch {
@@ -997,7 +1016,10 @@ export async function createCiSuitesSession(
 							() => "settled" as const,
 						),
 						new Promise<"timeout">((resolve) => {
-							grace = setTimeout(() => resolve("timeout"), 250);
+							// F-57: grace covers a full snapshot cycle
+							// (SNAPSHOT_DEADLINE_MS=30s per snapshot in the loop),
+							// not a fixed 250ms slice of synchronous snapshot work.
+							grace = setTimeout(() => resolve("timeout"), 30_000);
 						}),
 					]);
 					if (grace !== undefined) clearTimeout(grace);

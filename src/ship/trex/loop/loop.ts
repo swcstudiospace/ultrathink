@@ -395,8 +395,12 @@ class SnapshotAborted extends Error {
 /** F-52: name-only enumeration (no symlink following) for truncated audits. */
 function enumeratePaths(root: string): string[] {
 	const out: string[] = [];
-	const walkRel = (rel: string): void => {
-		if (out.length > 1_000_000) return;
+	// F-55: same depth/entry/deadline guards as snapshotTree, so the
+	// fail-closed audit on a PR-controlled tree cannot stack-overflow.
+	const deadline = Date.now() + SNAPSHOT_DEADLINE_MS;
+	const walkRel = (rel: string, depth = 0): void => {
+		if (depth > SNAPSHOT_MAX_DEPTH || out.length > SNAPSHOT_MAX_ENTRIES) return;
+		if (Date.now() > deadline) return;
 		let entries: Dirent[];
 		try {
 			entries = readdirSync(rel ? join(root, rel) : root, { withFileTypes: true });
@@ -404,9 +408,10 @@ function enumeratePaths(root: string): string[] {
 			return;
 		}
 		for (const e of entries) {
+			if (out.length > SNAPSHOT_MAX_ENTRIES || Date.now() > deadline) return;
 			const p = rel ? `${rel}/${e.name}` : e.name;
 			out.push(p);
-			if (e.isDirectory()) walkRel(p);
+			if (e.isDirectory()) walkRel(p, depth + 1);
 		}
 	};
 	walkRel("");
@@ -510,7 +515,14 @@ function fingerprintFile(
 	captureContent: boolean,
 	shouldAbort?: () => void,
 ): { fp: string; content?: Buffer } {
-	const hit = fingerprintCache.get(abs);
+	// F-49: work on a copy and refresh LRU recency, so a concurrent loop's
+	// snapshot/eviction can never mutate the entry this read is comparing.
+	const cachedHit = fingerprintCache.get(abs);
+	const hit = cachedHit ? { ...cachedHit } : undefined;
+	if (hit) {
+		fingerprintCache.delete(abs);
+		fingerprintCache.set(abs, hit);
+	}
 	if (
 		hit &&
 		// F-47: dev+ino pin the entry to one filesystem object; a reused
@@ -593,12 +605,21 @@ function fingerprintFile(
 				}
 				return { fp: hit.fp, content };
 			}
+			// F-56: bytes were read but size drifted from stat -- return an
+			// uncached hash of the bytes actually read, never a stale meta fp.
+			if (content !== null)
+				return {
+					fp: `h:${stat.mode}:${stat.ctimeMs}:${createHash("sha256").update(content).digest("hex")}`,
+					content,
+				};
 			return { fp: `m:${stat.mode}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}` };
 		}
 		// F-46: on coarse-timestamp filesystems a rapid same-size rewrite
 		// can collide on size/mtime/ctime/ino; re-verify small files by
 		// hash instead of trusting the cached fingerprint blindly.
-		if (hit.fp.startsWith("h:") && stat.size <= 1_048_576) {
+		// F-46: no size gate -- a >1MiB same-size tamper within one coarse
+		// timestamp tick must also be re-hashed on cache hit.
+		if (hit.fp.startsWith("h:")) {
 			const bytes = readFileUpTo(abs, SNAPSHOT_MAX_FILE_BYTES, shouldAbort);
 			if (bytes !== null && bytes.byteLength === stat.size) {
 				const fp = `h:${stat.mode}:${stat.ctimeMs}:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -1115,7 +1136,13 @@ function snapshotTree(
 						const reuseKey = `${abs}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
 						const reused = spoolReuse.get(reuseKey);
 						if (reused !== undefined) {
-							referencedSpoolDirs.add(dirname(reused));
+							// F-54: pin a reused dir the moment this walk
+							// references it (once per dir per walk), so a later
+							// eviction in this same walk cannot delete material
+							// a not-yet-returned snapshot is about to hand out.
+							const reusedDir = dirname(reused);
+							if (!referencedSpoolDirs.has(reusedDir)) pinSpoolDir(reusedDir);
+							referencedSpoolDirs.add(reusedDir);
 							spilled.set(path, reused);
 						} else {
 							try {
@@ -1136,8 +1163,17 @@ function snapshotTree(
 								if (spoolReuseDirs.size > 8) {
 									// F-49: evict only an unpinned dir; pinned dirs another
 									// live loop references via spilled maps stay intact.
+									// F-54: never evict a dir still referenced by
+									// the spoolReuse map, even if no live snapshot
+									// pin currently names it.
+									const reuseReferencedDirs = new Set(
+										[...spoolReuse.values()].map((v) => dirname(v)),
+									);
 									const oldest = [...spoolReuseDirs].find(
-										(d) => !spoolDirPins.has(d) && !referencedSpoolDirs.has(d),
+										(d) =>
+											!spoolDirPins.has(d) &&
+											!referencedSpoolDirs.has(d) &&
+											!reuseReferencedDirs.has(d),
 									);
 									if (oldest !== undefined) {
 										spoolReuseDirs.delete(oldest);
@@ -1368,10 +1404,10 @@ function classify(
 		// F-50: without a baseline (or with an injected checker) pre-existence
 		// is unverifiable, so the empty/link/kind checks below still run --
 		// a pre-existing empty stub must not mint a false clean.
-		const existedBefore =
-			baseline !== undefined &&
-			(baseline.fingerprints.has(key) || baseline.seenPaths?.has(key) === true);
-		if (existedBefore) return false;
+		// F-47: no existedBefore shortcut -- a pre-existing empty stub or
+		// planted symlink must still fail the empty/link/kind checks below
+		// on every real (baselined) run.
+		void baseline;
 		const fp = after?.fingerprints.get(key);
 		if (fp?.endsWith(`:${EMPTY_SHA}`)) return true;
 		// F-45: meta fingerprints (`m:...`, >16MiB or drift) carry size, not
@@ -1383,7 +1419,6 @@ function classify(
 		// directory standing in for a file artifact, is not production.
 		if (fp?.startsWith("link:")) return true;
 		const base = key.split("/").pop() ?? key;
-		const stem = base.split(".")[0] ?? base;
 		const knownDir = new Set([
 			"dist",
 			"build",
@@ -1400,8 +1435,7 @@ function classify(
 		]);
 		const expectedDir =
 			artifact.endsWith("/") ||
-			knownDir.has(base.toLowerCase()) ||
-			knownDir.has(stem.toLowerCase());
+			knownDir.has(base.toLowerCase());
 		try {
 			const st = lstatSync(join(input.cwd, key));
 			if (st.isSymbolicLink()) return true;
@@ -1522,10 +1556,10 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		runSnapshots.push(s);
 		// F-49: pin every spool dir this snapshot references so concurrent
 		// eviction cannot delete material a later restore still needs.
-		const dirs = new Set<string>();
-		if (s.spoolDir) dirs.add(s.spoolDir);
-		for (const spill of s.spilled.values()) dirs.add(dirname(spill));
-		for (const d of dirs) pinSpoolDir(d);
+		// F-54: reused dirs were already pinned in-walk (once per dir);
+		// pin only this snapshot's own spool dir here, so releaseSnapshot's
+		// single unpin per dir stays balanced.
+		if (s.spoolDir) pinSpoolDir(s.spoolDir);
 		return s;
 	};
 	const releaseSnapshot = (s: TreeSnapshot): void => {

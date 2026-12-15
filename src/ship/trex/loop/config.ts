@@ -135,7 +135,7 @@ export function dangerousInterpreterFlag(
 			arg === "-e" ||
 			(arg.startsWith("-e") && arg.length > 2) ||
 			/^-[hVAq]+e$/.test(arg) ||
-			/^-[A-Za-z]+e[^A-Za-z]/.test(arg);
+			/^-[A-Za-z]*e\d/.test(arg);
 		let seenSubcommand = false;
 		let unknownFlagMayTakeValue = false;
 		for (let i = 0; i < args.length; i += 1) {
@@ -191,22 +191,53 @@ export function dangerousInterpreterFlag(
 						: name === "php"
 							? ["-r"]
 							: [];
+	// F-53: subcommand/script-aware scan (as for deno above): interpreter
+	// flags only precede the script operand; flags after it are argv.
+	// Known value-taking flags consume their next operand as a value.
+	const valueFlags: ReadonlySet<string> =
+		name === "python"
+			? new Set(["-W", "-X"])
+			: name === "node" || name === "bun"
+				? new Set([
+						"-r",
+						"--require",
+						"--import",
+						"--input-type",
+						"--loader",
+						"--experimental-loader",
+						"--conditions",
+						"-C",
+					])
+				: name === "ruby"
+					? new Set(["-I", "-r"])
+					: name === "perl"
+						? new Set(["-I", "-M", "-m"])
+						: new Set<string>();
+	const bunSubcommands = new Set(["run", "test", "x", "dlx", "build", "install", "add"]);
+	let prevWasValueFlag = false;
 	for (const arg of args) {
-		// F-48: operands after `--` are script/test operands, not interpreter
-		// flags (`bun test -- -e` must not be falsely refused).
 		if (arg === "--") break;
+		if (prevWasValueFlag) {
+			prevWasValueFlag = false;
+			continue;
+		}
 		if (flags.includes(arg)) return arg;
 		if (arg.startsWith("--eval=") || arg.startsWith("--print=")) return arg.split("=")[0];
-		// Combined short form: `-e<code>` / `-c<code>`.
+		if (name !== "python" && arg.startsWith("-eval")) return "-e";
 		if (flags.some((flag) => flag.length === 2 && arg.startsWith(flag) && arg.length > 2))
 			return flags.find((flag) => arg.startsWith(flag));
-		// F-49: combined short clusters (`perl -le`, `-lE`): a dangerous
-		// letter anywhere in a pure-letter cluster is still the flag.
 		if (/^-[A-Za-z]{2,}$/.test(arg)) {
 			for (const ch of arg.slice(1)) {
 				if (flags.includes(`-${ch}`)) return `-${ch}`;
 			}
 		}
+		if (arg.startsWith("-") && arg !== "-") {
+			prevWasValueFlag = valueFlags.has(arg);
+			continue;
+		}
+		// First bare operand is the script (stop) unless a bun subcommand.
+		if (name === "bun" && bunSubcommands.has(arg)) continue;
+		break;
 	}
 	return undefined;
 }

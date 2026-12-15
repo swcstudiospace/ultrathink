@@ -295,14 +295,24 @@ describe("trex sandbox runner (real child processes)", () => {
 		expect(result.stderr.length).toBe(900);
 	});
 
-	test("a self-SIGKILL run records the signal (never an env gap)", async () => {
+	test("a self-SIGTERM run records the signal (never an env gap)", async () => {
 		if (!HAS_BWRAP) return;
 		const runner = createSandboxRunner(baseConfig, pathEnv);
-		const result = await runner(["bun", scriptFile('process.kill(process.pid, "SIGKILL")')], {
+		const result = await runner(["bun", scriptFile('process.kill(process.pid, "SIGTERM")')], {
 			cwd: process.cwd(),
 		});
 		expect(result.exitCode).toBeNull();
-		expect(result.signal).toBe("SIGKILL");
+		expect(result.signal).toBe("SIGTERM");
+	});
+
+	test("F-51: a plain exit(137) is not rewritten as a SIGKILL", async () => {
+		if (!HAS_BWRAP) return;
+		const runner = createSandboxRunner(baseConfig, pathEnv);
+		const result = await runner(["bun", scriptFile("process.exit(137)")], {
+			cwd: process.cwd(),
+		});
+		expect(result.exitCode).toBe(137);
+		expect(result.signal).toBeFalsy();
 	});
 
 	test("F58: host /tmp files are invisible inside and sandbox /tmp writes do not persist on the host", async () => {

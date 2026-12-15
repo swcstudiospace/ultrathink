@@ -424,6 +424,8 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 		const a = scratchWorktree();
 		const b = scratchWorktree();
 		const reg = scratchRegistry();
+		const releaseOwner = Promise.withResolvers<void>();
+		let done: Promise<{ status: string }> | undefined;
 		try {
 			// Injected logical clock: staleness is judged against a clock that
 			// only advances when this test advances it, so a CI event-loop stall
@@ -433,8 +435,7 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			let now = 1_000_000;
 			const clock = () => now;
 			const base = { registryPath: reg.path, staleMs: 960, heartbeatMs: 50, now: clock };
-			const releaseOwner = Promise.withResolvers<void>();
-			const done = withFsmOwnership(
+			done = withFsmOwnership(
 				{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
 				async () => {
 					await releaseOwner.promise;
@@ -505,6 +506,10 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			).toBe("owner");
 			unregisterSession({ worktreeDir: b.dir, runtimeId: "run-1", owner: "owner-b" }, base);
 		} finally {
+			// F-59: always release the owner so a failed assertion fails
+			// fast instead of hanging on the unbounded promise.
+			releaseOwner.resolve();
+			await done?.catch(() => undefined);
 			a.cleanup();
 			b.cleanup();
 			reg.cleanup();

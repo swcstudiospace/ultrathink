@@ -38,7 +38,6 @@ import {
 	constants as fsConstants,
 	lstatSync,
 	mkdirSync,
-	mkdtempSync,
 	readdirSync,
 	readFileSync,
 	readlinkSync,
@@ -48,7 +47,7 @@ import {
 	writeFileSync,
 	type Dirent,
 } from "node:fs";
-import { constants, homedir, tmpdir } from "node:os";
+import { constants, homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { dangerousInterpreterFlag, type TrexSandboxConfig } from "./config.ts";
 import { redactSecrets } from "../../../redact.ts";
@@ -63,6 +62,10 @@ import { redactSecrets } from "../../../redact.ts";
  * convention, not a bare child's exit(n).
  */
 function signalNameFromExitCode(code: number): string | null {
+	// F-51: 137 is also the common OOM/test-harness exit(n) convention;
+	// bwrap forwarding cannot be distinguished from a plain exit(137),
+	// so never rewrite the ambiguous 137 as a SIGKILL.
+	if (code === 137) return null;
 	const signo = code - 128;
 	if (signo < 1 || signo > 64) return null;
 	for (const [name, value] of Object.entries(constants.signals)) {
@@ -162,9 +165,9 @@ export function normalizeWritablePath(spec: WritablePathSpec): {
  * dotted/other names are files. Callers that know the type must pass it. */
 function guessedWritableKind(path: string): "file" | "directory" {
 	const base = path.split("/").pop() ?? path;
-	const stem = base.split(".")[0] ?? base;
-	if (KNOWN_DIR_STEMS.has(base.toLowerCase()) || KNOWN_DIR_STEMS.has(stem.toLowerCase()))
-		return "directory";
+	// F-48: only an exact known-dir basename is a directory; a pre-extension
+	// stem (build.js, output.json) must not make a file artifact a directory.
+	if (KNOWN_DIR_STEMS.has(base.toLowerCase())) return "directory";
 	return "file";
 }
 
@@ -865,14 +868,10 @@ export function createSandboxRunner(
 				}
 			}
 		}
-		const scratchDir = mkdtempSync(join(tmpdir(), "trex-scratch-"));
-		const removeScratch = (): void => {
-			try {
-				rmSync(scratchDir, { recursive: true, force: true });
-			} catch {
-				// Best-effort scratch cleanup; a leftover tmp dir is harmless.
-			}
-		};
+		// F-45: no host scratch dir is created -- buildTrexSandboxArgs mounts
+		// a fresh tmpfs at /tmp and /tmp/scratch (TMPDIR remapped there), so a
+		// host mkdtemp dir would be unused dead weight leaking on process death.
+		const removeScratch = (): void => {};
 		return await new Promise<SandboxedRunResult>((resolve, reject) => {
 			let child: ReturnType<typeof spawn>;
 			try {
@@ -885,7 +884,6 @@ export function createSandboxRunner(
 					cwd: options.cwd,
 					env,
 					bunDir: dirname(process.execPath),
-					tmpDirPath: scratchDir,
 					shadowPaths,
 					writablePaths: options.writablePaths ?? [],
 					binaryPaths: resolvedBinary ? [resolvedBinary] : [],
@@ -1089,11 +1087,12 @@ export function createSandboxRunner(
 					if (rssKb !== undefined) {
 						seen = true;
 						totalKb += rssKb;
-					} else {
-						// F-54: an enumerated pid whose RSS is unreadable is
-						// not silently skipped -- memory is unenforced.
-						memoryEnumerationFailed = true;
 					}
+					// F-52: an unreadable RSS for an enumerated pid is usually
+					// the normal race of a short-lived descendant exiting
+					// between enumeration and read -- skip that pid only. Only
+					// tree-enumeration failure (!complete above) marks memory
+					// unenforced, never a per-pid read race.
 				}
 				if (!seen) return;
 				memoryEnforced = !memoryEnumerationFailed;
