@@ -63,7 +63,7 @@ import {
 	type Dirent,
 	type Stats,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { resolveRuntimeCheck, type TrexLoopConfig, type TrexRepoCheck } from "./config.ts";
 import {
@@ -439,12 +439,22 @@ function trexQuarantineCwdHash(cwd: string): string {
 	}
 	return createHash("sha256").update(key).digest("hex");
 }
+/** F-49: quarantine state lives in the per-user state dir, never the
+ * shared tmpdir: a same-uid fixer helper (whose sandbox sees a fresh
+ * tmpfs /tmp and no host home) can delete tmpdir markers before the
+ * next driver process, silently clearing cross-process quarantine. */
+function trexQuarantineBaseDir(): string {
+	const xdg = process.env.XDG_STATE_HOME?.trim();
+	return xdg
+		? join(xdg, "ultrathink", "trex-loop-quarantine")
+		: join(homedir(), ".local", "state", "ultrathink", "trex-loop-quarantine");
+}
 export function trexQuarantineMarkerPath(cwd: string): string {
-	return join(tmpdir(), "trex-loop-quarantine", `${trexQuarantineCwdHash(cwd)}.json`);
+	return join(trexQuarantineBaseDir(), `${trexQuarantineCwdHash(cwd)}.json`);
 }
 /** F-46/F-47: quarantine dir must be a real dir, never a planted symlink. */
 function trexQuarantineDirSafe(create: boolean): string | null {
-	const dir = join(tmpdir(), "trex-loop-quarantine");
+	const dir = trexQuarantineBaseDir();
 	const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
 	try {
 		const st = lstatSync(dir);
@@ -670,6 +680,9 @@ interface TreeSnapshot {
 	/** Pre-run contents for restore: small files in memory, rest spooled to disk (F-34). */
 	contents: Map<string, Buffer>;
 	spilled: Map<string, string>;
+	/** SHA-256 of each spilled copy at capture time (F-45): restore verifies
+	 * the spill bytes against this (or the h: fingerprint hash) before use. */
+	spilledHashes?: Map<string, string>;
 	spoolDir?: string;
 	/** F-52: every path name seen (filled by enumeration when truncated). */
 	seenPaths?: Set<string>;
@@ -1034,6 +1047,32 @@ async function copyFileNoFollowYielding(
 	}
 }
 
+/** F-45: streaming SHA-256 of a spill file, yielding like the copy helper. */
+async function hashFileNoFollowYielding(src: string): Promise<string> {
+	let sfd: number;
+	try {
+		sfd = openSync(src, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NOATIME ?? 0));
+	} catch {
+		sfd = openSync(src, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+	}
+	try {
+		if (!fstatSync(sfd).isFile()) throw new Error("not a regular file");
+		const hash = createHash("sha256");
+		const buf = Buffer.alloc(65_536);
+		let chunks = 0;
+		let read = readSync(sfd, buf, 0, buf.length, null);
+		while (read > 0) {
+			hash.update(buf.subarray(0, read));
+			chunks += 1;
+			if (chunks % 64 === 0) await new Promise<void>((r) => setImmediate(r));
+			read = readSync(sfd, buf, 0, buf.length, null);
+		}
+		return hash.digest("hex");
+	} finally {
+		closeSync(sfd);
+	}
+}
+
 function writeFileNoFollow(dest: string, content: Buffer): void {
 	const fd = openSync(
 		dest,
@@ -1328,7 +1367,12 @@ async function restorePaths(
 					const isDirTarget = (tmode & 61440) === 16384;
 					const hasChild = [...before.fingerprints.keys()].some((k) => k.startsWith(`${path}/`));
 					const childInPaths = paths.some((p) => p.startsWith(`${path}/`));
-					if (isDirTarget && hasChild && !childInPaths) unrestored.push(path);
+					// F-48: without captured target bytes the tampered target cannot be
+					// proven restored -- file links entirely, and directory
+					// links whose children were never fingerprinted (outside
+					// targets are never walked) -- unless fingerprinted
+					// children outside this restore set already cover it.
+					if (!isDirTarget || !hasChild || childInPaths) unrestored.push(path);
 				}
 				if (targetBytes !== undefined) {
 					// F-50: never write through a recreated link whose resolved
@@ -1393,6 +1437,22 @@ async function restorePaths(
 					unrestored.push(path);
 					fingerprintCache.delete(abs);
 					continue;
+				}
+				// F-45: verify the spilled copy against the hash captured at snapshot
+				// time (spilledHashes, else the h: fingerprint) BEFORE removing
+				// or writing anything -- spill files sit in predictable
+				// trex-spool-* dirs in the shared tmpdir, so a same-uid helper
+				// could overwrite one between capture and restore. A mismatch
+				// throws into the unrestored path and writes nothing.
+				if (content === undefined) {
+					const expectedHash =
+						before.spilledHashes?.get(path) ??
+						(fp.startsWith("h:") ? fp.split(":").at(-1) : undefined);
+					if (
+						expectedHash !== undefined &&
+						(await hashFileNoFollowYielding(spill as string)) !== expectedHash
+					)
+						throw new Error("spilled snapshot copy hash mismatch");
 				}
 				removePathNoFollow(abs);
 				// F-51: spilled restores use the yielding copy; in-memory
@@ -1492,6 +1552,7 @@ async function snapshotTree(
 	const fingerprints = new Map<string, string>();
 	const contents = new Map<string, Buffer>();
 	const spilled = new Map<string, string>();
+	const spilledHashes = new Map<string, string>();
 	let spoolDir: string | undefined;
 	// Dirs this capture already references (own + reused): eviction below
 	// must never delete material the in-flight snapshot is about to return.
@@ -1721,6 +1782,12 @@ async function snapshotTree(
 							if (!referencedSpoolDirs.has(reusedDir)) pinSpoolDir(reusedDir);
 							referencedSpoolDirs.add(reusedDir);
 							spilled.set(path, reused);
+							spilledHashes.set(
+								path,
+								fp.startsWith("h:")
+									? (fp.split(":").at(-1) as string)
+									: await hashFileNoFollowYielding(reused),
+							);
 						} else if (
 							[...spoolDirBytes.values()].reduce((a, b) => a + b, 0) + stat.size >
 							SNAPSHOT_MAX_SPOOL_TOTAL_BYTES
@@ -1739,6 +1806,12 @@ async function snapshotTree(
 									(spoolDirBytes.get(spoolDir as string) ?? 0) + stat.size,
 								);
 								spilled.set(path, dest);
+								spilledHashes.set(
+									path,
+									fp.startsWith("h:")
+										? (fp.split(":").at(-1) as string)
+										: await hashFileNoFollowYielding(dest),
+								);
 								spoolReuse.set(reuseKey, dest);
 								// F-46: bound the cross-run reuse map (oldest
 								// entries first; files stay until dir eviction).
@@ -1809,6 +1882,7 @@ async function snapshotTree(
 		fingerprints,
 		contents,
 		spilled,
+		spilledHashes,
 		seenPaths,
 		unreadableDirs,
 		...(spoolDir ? { spoolDir } : {}),

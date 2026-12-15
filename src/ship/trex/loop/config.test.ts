@@ -108,6 +108,8 @@ describe("trex loop config (fail-closed, boot-config discipline)", () => {
 		expect(dangerousInterpreterFlag("sh", ["-lc", "evil"])).toBe("-c");
 		expect(dangerousInterpreterFlag("zsh", ["-c", "evil"])).toBe("-c");
 		expect(dangerousInterpreterFlag("fish", ["-c", "evil"])).toBe("-c");
+		expect(dangerousInterpreterFlag("fish", ["--command", "evil"])).toBe("--command");
+		expect(dangerousInterpreterFlag("fish", ["--command=evil"])).toBe("--command");
 		expect(dangerousInterpreterFlag("pwsh", ["-Command", "evil"])).toBe("-Command");
 		expect(dangerousInterpreterFlag("powershell", ["-EncodedCommand", "evil"])).toBe(
 			"-EncodedCommand",

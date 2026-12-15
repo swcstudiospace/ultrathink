@@ -234,7 +234,10 @@ export interface CiSuitesSession {
  * across adjacent fields (line/signature, stdout-joined boundaries) is
  * still matched against the joined text. */
 const REDACT_FAIL_CLOSED = "[redacted: artefact withheld after redaction failure]";
-function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
+async function redactArtefact(value: unknown, secrets: readonly string[]): Promise<unknown> {
+	// F-50: yield to the event loop during long scans so worktree-ownership
+	// heartbeat timers in this process are not starved past the stale window.
+	const yieldToLoop = (): Promise<void> => new Promise<void>((r) => setImmediate(r));
 	const walk = (v: unknown): unknown => {
 		if (typeof v === "string") return redactSecrets(v, ...secrets);
 		if (Array.isArray(v)) return v.map(walk);
@@ -331,9 +334,12 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 			}
 			return false;
 		};
-		const overlapMerged = (parts: readonly string[]): string => {
+		const overlapMerged = async (parts: readonly string[]): Promise<string> => {
 			let acc = "";
+			let partIdx = 0;
 			for (const p of parts) {
+				partIdx += 1;
+				if (partIdx % 16 === 0) await yieldToLoop();
 				let k = Math.min(acc.length, p.length);
 				while (k > 0 && !acc.endsWith(p.slice(0, k))) k -= 1;
 				acc += p.slice(k);
@@ -363,9 +369,9 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		const scanTooLarge = (parts: readonly string[]): boolean =>
 			scanBudgetExceeded || parts.reduce((n, p) => n + p.length, 0) > 1_048_576;
 		const fragmentSentinelCache = new Map<readonly string[], Map<string, string>>();
-		const fragmentCoverLeak = (parts: readonly string[], s: string): boolean => {
+		const fragmentCoverLeak = async (parts: readonly string[], s: string): Promise<boolean> => {
 			const minFrag = Math.max(4, Math.min(8, Math.floor(s.length / 4)));
-			if (s.length < 4 || s.length < 2 * minFrag || scanTooLarge(parts)) return false;
+			if (s.length < 4 || s.length < 2 * minFrag) return false;
 			const sentinel = ["\0", "\uFFFE", "\uFFFF", "\uFFFD"].find((c) => !s.includes(c)) ?? "\0";
 			let bySentinel = fragmentSentinelCache.get(parts);
 			if (!bySentinel) fragmentSentinelCache.set(parts, (bySentinel = new Map()));
@@ -373,13 +379,18 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 			if (text === undefined) bySentinel.set(sentinel, (text = parts.join(sentinel)));
 			if (!text.includes(s.slice(0, minFrag)) || !text.includes(s.slice(s.length - minFrag)))
 				return false;
+			// F-47: both fragment probes are present but the scan is over the
+			// size bound (or a prior call burned the deadline) -- fail closed
+			// (treat as a leak, withhold the artefact) instead of publishing.
+			if (scanTooLarge(parts)) return true;
 			const dp = new Array<number>(s.length + 1).fill(Number.POSITIVE_INFINITY);
 			dp[0] = 0;
 			for (let i = 0; i < s.length; i += 1) {
 				if (Date.now() > redactDeadline) {
 					scanBudgetExceeded = true;
-					return false;
+					return true; // F-47: probes passed -- fail closed, never publish.
 				}
+				if (i % 16 === 0) await yieldToLoop(); // F-50: heartbeat-friendly yield.
 				if (!Number.isFinite(dp[i]) || i + minFrag > s.length) continue;
 				let lo = minFrag;
 				let hi = s.length - i;
@@ -396,7 +407,7 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 			}
 			return Number.isFinite(dp[s.length]) && dp[s.length] >= 2;
 		};
-		const splitAcrossStrings = (parts: readonly string[], s: string): boolean => {
+		const splitAcrossStrings = async (parts: readonly string[], s: string): Promise<boolean> => {
 			return fragmentCoverLeak(parts, s);
 			// F-48: char-level DP over the string stream: a secret is leaked
 			// if it partitions into >=2 fragments (each >=2 chars, >=1 for
@@ -440,7 +451,7 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		// strand such states at string boundaries. Per-string DP with
 		// 1-char fragments, gated to >=8-char secrets to bound false
 		// positives on honest artefacts.
-		const singleStringSplitLeak = (parts: readonly string[], s: string): boolean => {
+		const singleStringSplitLeak = async (parts: readonly string[], s: string): Promise<boolean> => {
 			return fragmentCoverLeak(parts, s);
 			if (s.length < 2) return false;
 			for (const p of parts) {
@@ -464,19 +475,15 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 			}
 			return false;
 		};
-		const mergedAll = overlapMerged(allStrings);
-		const mergedValue = overlapMerged(valueStrings);
-		const isSplitLeak = (s: string): boolean =>
-			false ||
-			false ||
+		const mergedAll = await overlapMerged(allStrings);
+		const mergedValue = await overlapMerged(valueStrings);
+		const isSplitLeak = async (s: string): Promise<boolean> =>
 			crossesBoundary(allStrings, s) ||
 			crossesBoundary(valueStrings, s) ||
 			crossesBoundary(keyStrings, s) ||
 			mergedAll.includes(s) ||
 			mergedValue.includes(s) ||
-			splitAcrossStrings(allStrings, s) ||
-			false ||
-			false ||
+			(await splitAcrossStrings(allStrings, s)) ||
 			// F-50: joined-text check is likewise length-independent.
 			joined.includes(s) ||
 			concatenated.includes(s);
@@ -531,7 +538,7 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 			].filter((f) => f.length >= 4 && f !== s);
 		};
 		// F-47: fragments of the secret published in reversed order (suffix fragment first) across strings.
-		const reversedFragmentLeak = (parts: readonly string[], s: string): boolean => {
+		const reversedFragmentLeak = async (parts: readonly string[], s: string): Promise<boolean> => {
 			return fragmentCoverLeak(parts, [...s].reverse().join(""));
 			if (s.length < 4) return false;
 			const minFrag = 1;
@@ -570,7 +577,7 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		// >=2 fragments (>=3 chars, scaled with secret length) sourced
 		// from any strings in any order; a whole-secret single fragment
 		// (dp==1) is already covered by the exact-match walk above.
-		const permutedFragmentLeak = (parts: readonly string[], s: string): boolean => {
+		const permutedFragmentLeak = async (parts: readonly string[], s: string): Promise<boolean> => {
 			return fragmentCoverLeak(parts, s);
 			if (s.length < 4) return false;
 			const minFrag = s.length < 8 ? 1 : 2;
@@ -597,48 +604,47 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		// incl. labelled part-2-before-part-1) match neither the in-order
 		// nor char-reversed DPs: test every rotation directly, with the
 		// split DP only when the rotation head is present (labelled case).
-		const rotatedFragmentLeak = (parts: readonly string[], s: string): boolean => {
-			if (s.length < 4 || s.length > 512 || scanTooLarge(parts)) return false;
+		const rotatedFragmentLeak = async (parts: readonly string[], s: string): Promise<boolean> => {
+			if (s.length < 4 || s.length > 512) return false;
 			const joinedParts = parts.join("");
+			// F-47: over the size bound / past deadline fail closed when any
+			// rotation head is present, instead of publishing unchecked.
+			if (scanTooLarge(parts)) {
+				for (let k2 = 1; k2 < s.length; k2 += 1)
+					if (joinedParts.includes((s.slice(k2) + s.slice(0, k2)).slice(0, 4))) return true;
+				return false;
+			}
 			for (let k = 1; k < s.length; k += 1) {
 				if (k % 16 === 0 && Date.now() > redactDeadline) {
 					scanBudgetExceeded = true;
-					return false;
+					return true; // F-47: fail closed, never publish unchecked.
 				}
+				if (k % 16 === 0) await yieldToLoop(); // F-50: heartbeat-friendly yield.
 				const rot = s.slice(k) + s.slice(0, k);
 				if (joinedParts.includes(rot) || parts.some((p) => p.includes(rot))) return true;
 				if (
 					joinedParts.includes(rot.slice(0, 4)) &&
-					fragmentCoverLeak(parts, rot)
+					(await fragmentCoverLeak(parts, rot))
 				)
 					return true;
 			}
 			return false;
 		};
-		const transformedLeak = (s: string): boolean =>
-			transformedForms(s).some(
-				(f) =>
+		const transformedLeak = async (s: string): Promise<boolean> => {
+			for (const f of transformedForms(s)) {
+				if (
 					joined.includes(f) ||
 					concatenated.includes(f) ||
-					false ||
-					splitAcrossStrings(allStrings, f) ||
-					false ||
-					false ||
-					false ||
-					// F-45: base64/hex/reversed forms published as labelled
-					// fragments OUT OF ORDER must fail closed too -- the
-					// in-order split DP alone misses a permutation.
-					false ||
-					false ||
-					reversedFragmentLeak(allStrings, f) ||
-					false,
-			) ||
-			reversedFragmentLeak(allStrings, s) ||
-			false ||
-			rotatedFragmentLeak(allStrings, s) ||
-			false ||
-			false ||
-			false;
+					(await splitAcrossStrings(allStrings, f)) ||
+					(await reversedFragmentLeak(allStrings, f))
+				)
+					return true;
+			}
+			return (
+				(await reversedFragmentLeak(allStrings, s)) ||
+				(await rotatedFragmentLeak(allStrings, s))
+			);
+		};
 		// F-48: decode HTML entities / percent-encoding (incl. partial
 		// encodings and fragments across adjacent strings), then match
 		// case-insensitively so upper-cased publications also fail closed.
@@ -667,26 +673,26 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		};
 		const decodeOnce = (t: string): string => decodePct(decodeHtml(t));
 		const decodedParts = allStrings.map(decodeOnce);
-		const encodedLeak = (s: string): boolean => {
+		const encodedLeak = async (s: string): Promise<boolean> => {
 			if (s.length < 4) return false;
 			const low = s.toLowerCase();
 			const cands = [...decodedParts, decodeOnce(concatenated), decodeOnce(joined)];
 			if (cands.some((c) => c.toLowerCase().includes(low))) return true;
 			return (
-				fragmentCoverLeak(decodedParts, s) ||
-				fragmentCoverLeak(
+				(await fragmentCoverLeak(decodedParts, s)) ||
+				(await fragmentCoverLeak(
 					decodedParts.map((p) => p.toLowerCase()),
 					low,
-				)
+				))
 			);
 		};
-		if (
-			leakSecrets.some(isSplitLeak) ||
-			leakSecrets.some(transformedLeak) ||
-			leakSecrets.some(encodedLeak) ||
-			leakEscaped.some((s) => joined.includes(s) || concatenated.includes(s))
-		)
-			return failClosed();
+		let leakFound = leakEscaped.some((s) => joined.includes(s) || concatenated.includes(s));
+		for (const s of leakSecrets) {
+			if (leakFound) break;
+			if ((await isSplitLeak(s)) || (await transformedLeak(s)) || (await encodedLeak(s)))
+				leakFound = true;
+		}
+		if (leakFound) return failClosed();
 		return parsed;
 	} catch {
 		// F-51: never publish the first-pass value on parse failure.
@@ -1561,7 +1567,7 @@ export async function createCiSuitesSession(
 					}
 				}
 				if (loopArtefact) {
-					const redactedArtefact = redactArtefact(loopArtefact, secrets);
+					const redactedArtefact = await redactArtefact(loopArtefact, secrets);
 					// F-46: an artefact reporting UNRESTORED paths left in the
 					// shared cwd quarantines later rounds from re-invoking the loop.
 					if (artefactHasUnrestored(loopArtefact)) {
@@ -1606,6 +1612,37 @@ export async function createCiSuitesSession(
 			}
 		}
 
+		// F-46: a loop abandoned this round is STILL LIVE in the shared cwd --
+		// return a quarantined verdict now, before patch collection/push can
+		// race the zombie loop (later rounds await its settlement at entry).
+		if (abandonedLoopPromise) {
+			const quarantinedInfo: CiSuitesVerdictInfo = {
+				panel,
+				trex: {
+					status: "skipped",
+					detail:
+						"quarantined: prior trexLoop abandoned while live in shared cwd; round aborted before patch collection",
+					loopOutcome:
+						"quarantined: prior trexLoop abandoned while live in shared cwd; loop blocked pending settlement",
+				},
+				enforcement: enforcementInfo,
+				calibration,
+				kbFed,
+				...(kbReason ? { kbReason } : {}),
+				uplift,
+				substrate,
+			};
+			lastInfo = quarantinedInfo;
+			return {
+				verdictInfo: quarantinedInfo,
+				panelStageRun: { stage: "panel", status: panel.status, detail: panel.detail },
+				trexStageRun: {
+					stage: "trex",
+					status: "skipped",
+					detail: quarantinedInfo.trex.detail,
+				},
+			};
+		}
 		const verdictInfo: CiSuitesVerdictInfo = {
 			panel,
 			trex,

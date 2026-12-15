@@ -258,7 +258,7 @@ export function dangerousInterpreterFlag(
 		}
 		unknownFlagMayTakeValue = false;
 		if (flags.includes(arg)) return arg;
-		if (arg.startsWith("--eval=") || arg.startsWith("--print=")) return arg.split("=")[0];
+		if (arg.startsWith("--eval=") || arg.startsWith("--print=") || flags.some((flag) => arg.startsWith(`${flag}=`))) return arg.split("=")[0];
 		if (name !== "python" && arg.startsWith("-eval")) return "-e";
 		if (flags.some((flag) => flag.length === 2 && arg.startsWith(flag) && arg.length > 2))
 			return flags.find((flag) => arg.startsWith(flag));
