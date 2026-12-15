@@ -2673,8 +2673,21 @@ export async function applyGeneration(
 		if (current.headSha !== opts.baseSha) throw new WrongBaseError(opts.baseSha, current.headSha);
 		assertCheckoutAtHead(root, opts.headSha);
 
+		const derivedChangedSet = opts.changedSet === undefined;
 		const changedSet = opts.changedSet ?? deriveChangedSet(root, opts.baseSha, opts.headSha);
-		validateChangedSet(changedSet);
+		// A derived set can legitimately carry POSIX paths the incremental
+		// validator rejects (a tracked file literally named `src\evil.ts` or
+		// with LF/CR): the full builder walks those fine, so refusing here
+		// would permanently wedge incremental apply for a valid repo.
+		// Escalate a derived-but-incrementally-invalid set to a full build
+		// instead; an explicitly supplied set stays strictly validated.
+		let derivedEscalation: string | null = null;
+		try {
+			validateChangedSet(changedSet);
+		} catch (error) {
+			if (!derivedChangedSet) throw error;
+			derivedEscalation = `derived changed set is not incrementally applicable (${error instanceof Error ? error.message : String(error)}); full rebuild`;
+		}
 		const generation = pointer.currentGeneration + 1;
 		const bundlePath = join(generationsDir(dir), bundleFileName(generation));
 		const repo = deps.repo ?? pointer.repo;
@@ -2923,6 +2936,7 @@ export async function applyGeneration(
 				else if (cfgModel && storedModel !== "" && cfgModel !== storedModel)
 					escalate = `embed model changed (${storedModel} -> ${cfgModel}); re-embedding all chunks`;
 			}
+			if (escalate === null && derivedEscalation !== null) escalate = derivedEscalation;
 		} catch (error) {
 			try {
 				db.close();

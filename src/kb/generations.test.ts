@@ -16,7 +16,7 @@ import {
 	utimesSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import type { Run } from "../ship/types.ts";
 import { runKbCli } from "./cli.ts";
 import {
@@ -937,12 +937,23 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 	});
 
 	test("F-18: symlink named package-lock.json/foo.png to a text file is excluded by link name", () => {
-		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const { root } = makeRepo({
+			"src/app.ts": APP_V1,
+			"kb/keep.ts": APP_V1,
+			"node_modules/pkg/keep.ts": APP_V1,
+		});
 		symlinkSync(join(root, "src/app.ts"), join(root, "src/package-lock.json"));
 		symlinkSync(join(root, "src/app.ts"), join(root, "src/foo.png"));
-		// F-18: reader rejects by link basename as well as canonical target.
+		symlinkSync(join(root, "src/app.ts"), join(root, "kb/link.ts"));
+		symlinkSync(join(root, "src/app.ts"), join(root, "node_modules/pkg/link.ts"));
+		symlinkSync(join(root, "src/app.ts"), join(root, ".git/link.ts"));
+		// F-18: reader rejects by link basename/dir segment as well as canonical target.
 		expect(readContainedRepoFile(root, "src/package-lock.json")).toBeNull();
 		expect(readContainedRepoFile(root, "src/foo.png")).toBeNull();
+		expect(readContainedRepoFile(root, "kb/link.ts")).toBeNull();
+		expect(readContainedRepoFile(root, "node_modules/pkg/link.ts")).toBeNull();
+		expect(readContainedRepoFile(root, ".git/link.ts")).toBeNull();
+		expect(readContainedRepoFile(root, "src/package-lock.json", 1_000_000, { allowNoFollowFallback: true })).toBeNull();
 		const walked = walkRepoSource(root).map((f) => f.path);
 		expect(walked).not.toContain("src/package-lock.json");
 		expect(walked).not.toContain("src/foo.png");
@@ -1396,22 +1407,37 @@ PRAGMA user_version = 1;
 		expect(fileRows(bundlePath(dir), "src/with\ttab.ts").chunks[0]?.text).toContain("return 2");
 	});
 
-	test("F-23: LF-containing filename fails closed in apply (one LF contract)", async () => {
+	test("F-19: LF-containing filename in a derived set escalates apply to a full build", async () => {
 		const { root, head: base } = makeRepo({ "src/with\nlf.ts": APP_V1, "src/util.ts": UTIL_V1 });
 		const dir = kbDir();
 		await bootstrap(root, dir);
 		writeFiles(root, { "src/with\nlf.ts": APP_V2 });
 		const head = commitAll(root, "change lf file");
-		const error = await applyGeneration(
+		const manifest = await applyGeneration(
 			dir,
 			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
 			{ embed: fakeEmbed(), now: () => NOW },
-		).then(
-			() => undefined,
-			(e: unknown) => e,
 		);
-		expect(error).toBeInstanceOf(GenerationError);
-		expect(readGenerationPointer(dir)?.currentGeneration).toBe(0);
+		expect(manifest.escalatedToFullBuild).toBe(true);
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(1);
+		expect(fileRows(bundlePath(dir), "src/with\nlf.ts").chunks[0]?.text).toContain("return 2");
+	});
+
+	test("F-19: backslash-containing filename in a derived set escalates apply to a full build", async () => {
+		if (sep !== "/") return;
+		const { root, head: base } = makeRepo({ "src/with\\back.ts": APP_V1, "src/util.ts": UTIL_V1 });
+		const dir = kbDir();
+		await bootstrap(root, dir);
+		writeFiles(root, { "src/with\\back.ts": APP_V2 });
+		const head = commitAll(root, "change backslash file");
+		const manifest = await applyGeneration(
+			dir,
+			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
+			{ embed: fakeEmbed(), now: () => NOW },
+		);
+		expect(manifest.escalatedToFullBuild).toBe(true);
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(1);
+		expect(fileRows(bundlePath(dir), "src/with\\back.ts").chunks[0]?.text).toContain("return 2");
 	});
 
 	test("F-16: changing only a symlink target re-indexes the link path", async () => {
@@ -1564,22 +1590,20 @@ PRAGMA user_version = 1;
 		expect(manifest.escalationReason).toContain("exceeds");
 	});
 
-	test("F-20: LF-containing filename fails closed in apply instead of mis-recording", async () => {
+	test("F-20: LF-containing filename in a derived set escalates instead of mis-recording", async () => {
 		const { root, head: base } = makeRepo({ "src/with\nlf.ts": APP_V1, "src/util.ts": UTIL_V1 });
 		const dir = kbDir();
 		await bootstrap(root, dir);
 		writeFiles(root, { "src/with\nlf.ts": APP_V2 });
 		const head = commitAll(root, "change lf file");
-		const error = await applyGeneration(
+		const manifest = await applyGeneration(
 			dir,
 			{ repoRoot: root, baseSha: base, headSha: head, oversizeFraction: 1 },
 			{ embed: fakeEmbed(), now: () => NOW },
-		).then(
-			() => undefined,
-			(e: unknown) => e,
 		);
-		expect(error).toBeInstanceOf(GenerationError);
-		expect(readGenerationPointer(dir)?.currentGeneration).toBe(0);
+		expect(manifest.escalatedToFullBuild).toBe(true);
+		expect(manifest.escalationReason).toContain("derived changed set");
+		expect(readGenerationPointer(dir)?.currentGeneration).toBe(1);
 	});
 
 	test("F-18: unknown --flag=value after gen action reports unknown argument", async () => {

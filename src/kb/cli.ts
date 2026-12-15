@@ -705,9 +705,13 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	}
 	try {
 		const tokenFile = envAll.SUBSTRATE_TOKEN_FILE?.trim();
-		// F-18: fail closed when O_NOFOLLOW is unavailable rather than
-		// opening an env-named path that may have been swapped to a symlink.
-		if (tokenFile && constants.O_NOFOLLOW !== undefined) {
+		// Harvest even where O_NOFOLLOW is unavailable: skipping the open
+		// would leave the file's token out of secretValues, so a bare echoed
+		// copy could leak into the error line (only header-shape regexes
+		// would remain) - fail-open for a redactor. The bounded read below
+		// (O_NONBLOCK + fstat regular-file + size cap, via `(O_NOFOLLOW ?? 0)`
+		// at the open) still applies, so a FIFO/device fails fast.
+		if (tokenFile) {
 			// Bind the read to the opened fd (mirroring readContainedRepoFile):
 			// O_NOFOLLOW|O_NONBLOCK so a path swapped to a symlink/FIFO/device
 			// between any check and the read fails fast instead of blocking

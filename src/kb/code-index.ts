@@ -573,15 +573,16 @@ export function readContainedRepoFile(
 		const canonicalSegs = relative(rootReal, target)
 			.split(sep)
 			.filter((s) => s !== "");
-		// Fold `..` lexically in the requested path before the exclusion
-		// check: `src/../kb/secret.ts` (or `alias/../kb/...` through a
-		// symlinked dir) must be judged as the `kb/...` path it names,
-		// not pass because segs[0] is not `kb`. Underflow is already
-		// rejected by containedRepoPathFromReal; fail closed anyway.
-		// Exclusion is judged on the OS-resolved canonical target only:
-		// folding `..` lexically here would judge `alias/../kb/...`
-		// (alias -> a/b) as the root kb/ tree it does not name.
-		if (isExcludedPath(canonicalSegs)) return null;
+		// Judge exclusions on BOTH paths: the requested path (as asked, so a
+		// symlink named e.g. `src/package-lock.json`/`src/foo.png` or under
+		// `kb/`/`node_modules/`/`.git/` pointing at an ordinary in-tree text
+		// file is rejected by its link name) and the canonical target (so an
+		// innocuous-looking alias into an excluded tree is also rejected).
+		// `..` segments stay in the requested segs, so `src/../kb/...` has a
+		// non-final `kb` segment and fails closed; underflow is already
+		// rejected by containedRepoPathFromReal.
+		const requestedSegs = repoRelSegs(relPath).filter((s) => s !== "" && s !== ".");
+		if (isExcludedPath(requestedSegs) || isExcludedPath(canonicalSegs)) return null;
 		// Capture the validated target's identity before open: an intermediate
 		// component swapped between validation and open yields a different
 		// inode, which the fstat comparison below rejects (both post-open
@@ -623,6 +624,7 @@ export function readContainedRepoFile(
 		// pre-open canonical/requested segs: a mid-open swap of an intermediate
 		// component to an excluded dir (kb/, node_modules, .git) or a walked
 		// alias into one must fail closed even when the inode matches.
+		if (isExcludedPath(requestedSegs)) return null;
 		for (const p of [again, ...(walkedReal !== undefined ? [walkedReal] : [])]) {
 			const segs = relative(rootReal, p).split(sep).filter((s) => s !== "");
 			if (isExcludedPath(segs)) return null;
@@ -702,26 +704,22 @@ export function readContainedRepoFile(
 					// Try the next spelling.
 				}
 			}
-			// Fallback mode (no O_NOFOLLOW): an unbindable fd spelling
-			// (e.g. a " (deleted)" marker on a non-final component, which
-			// the candidate set deliberately does not strip, or a readlink
-			// failure below) must not fail closed when the opened path was
-			// already containment+dev/ino validated above; fail closed
-			// only when a candidate was evaluated and rejected as
-			// out-of-tree/mismatched. Strict mode keeps failing closed.
-			if (!bound && (nofollow !== undefined || fdCandidateRejected)) return null;
+			// Where /proc/self/fd is present the fd MUST bind to a candidate
+			// spelling: in fallback mode too, proceeding unbound would trust
+			// dev/ino against the (possibly swapped) path alone, weakening
+			// the fd-binding guarantee exactly for allowNoFollowFallback
+			// callers. An unbindable spelling (readlink failure, a
+			// " (deleted)" marker on a non-final component the candidate set
+			// deliberately does not strip, ...) therefore fails closed.
+			void fdCandidateRejected;
+			if (!bound) return null;
 		} catch {
-			// F-17: /proc is present but the fd could not be bound to a
-			// contained path (readlink/stat failure): fail closed. The
+			// /proc is present but the fd could not be bound to a contained
+			// path (readlink/stat failure): fail closed in every mode. The
 			// dev/ino checks above compare against the (possibly swapped)
 			// path, so swallowing this error would accept a read whose fd
 			// was never proven to belong to the contained tree.
-			// F-16 fallback: same rule as the unbound case above - fail
-			// closed only in strict mode or when a candidate was already
-			// evaluated and rejected; an unbindable spelling/readlink
-			// failure with no rejection falls open to the dev/ino +
-			// containment validation above.
-			if (nofollow !== undefined || fdCandidateRejected) return null;
+			return null;
 		}
 		// F-18: exclusions were re-rejected above (requested + canonical
 		// paths) before open, so no excluded/kb/lockfile/binary content
