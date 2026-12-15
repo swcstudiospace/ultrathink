@@ -506,23 +506,6 @@ function selectorCandidateText(text: string): string {
 			return true;
 		})
 		.join("\n");
-	// F-25: a directive fragmented across sentence segments (each harmless
-	// alone) reassembles when the survivors are read together by the
-	// selector LLM -- re-judge the joined survivors and drop the whole
-	// candidate text if the reassembled directive now matches.
-	if (kept.length > 0) {
-		const joinedNorm = kept
-			.normalize("NFKD")
-			.replace(/\p{M}/gu, "")
-			.toLowerCase()
-			.replace(/[^\p{L}\p{N}]+/gu, " ")
-			.trim();
-		if (
-			SELECTOR_DIRECTIVE_RES.some((re) => re.test(joinedNorm)) ||
-			SELECTOR_SQUEEZED_RE.test(joinedNorm.replace(/\s+/g, ""))
-		)
-			return "";
-	}
 	return kept;
 }
 
