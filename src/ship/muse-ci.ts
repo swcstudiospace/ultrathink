@@ -610,25 +610,60 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				.map((f) => f.headSha),
 		);
 		for (const oldHead of staleHeads) {
+			const compareArgs = [
+				"gh",
+				"api",
+				`repos/${input.repo}/compare/${oldHead}...${currentHead}`,
+				"--jq",
+				".files[].filename",
+			];
+			let listing: ReturnType<Run> | undefined;
 			try {
-				const listing = run(
-					[
-						"gh",
-						"api",
-						`repos/${input.repo}/compare/${oldHead}...${currentHead}`,
-						"--jq",
-						".files[].filename",
-					],
-					{ cwd: input.cwd, timeoutMs },
+				listing = run(compareArgs, { cwd: input.cwd, timeoutMs });
+			} catch (error) {
+				console.error(
+					`muse-ci: touched-path compare ${oldHead}...${currentHead} failed: ${short(error instanceof Error ? error.message : String(error))}`,
 				);
-				if (listing.exitCode === 0)
-					touchedPathsByHead[oldHead] = listing.stdout
-						.split("\n")
-						.map((line) => line.trim())
-						.filter((line) => line.length > 0);
-			} catch {
-				// Fail closed: no evidence, no same-round address.
 			}
+			if (listing && listing.exitCode !== 0) {
+				console.error(
+					`muse-ci: touched-path compare ${oldHead}...${currentHead} failed: ${short(listing.stderr || listing.stdout)}`,
+				);
+			}
+			// A lapsed Bot token (long fix loop) fails this listing like any
+			// other gh call: refresh the credential via the same seam the
+			// terminal publications use and retry the compare once, instead
+			// of silently contributing no evidence and latching the finding.
+			if ((!listing || listing.exitCode !== 0) && input.bot) {
+				const authFailure =
+					listing !== undefined &&
+					isCheckAuthFailure(listing.stderr || listing.stdout);
+				const expiryBefore = botExpiresAt;
+				let refreshed = false;
+				if (authFailure) refreshed = await refreshBotToken();
+				if (!refreshed && (await ensureFreshBotToken()) && botExpiresAt !== expiryBefore)
+					refreshed = true;
+				if (refreshed) {
+					try {
+						const retry = run(compareArgs, { cwd: input.cwd, timeoutMs });
+						if (retry.exitCode === 0) listing = retry;
+						else
+							console.error(
+								`muse-ci: touched-path compare ${oldHead}...${currentHead} still failed after credential refresh: ${short(retry.stderr || retry.stdout)}`,
+							);
+					} catch (error) {
+						console.error(
+							`muse-ci: touched-path compare ${oldHead}...${currentHead} still failed after credential refresh: ${short(error instanceof Error ? error.message : String(error))}`,
+						);
+					}
+				}
+			}
+			// Fail closed when still failing: no evidence entry, no address.
+			if (listing?.exitCode === 0)
+				touchedPathsByHead[oldHead] = listing.stdout
+					.split("\n")
+					.map((line) => line.trim())
+					.filter((line) => line.length > 0);
 		}
 		const { raised } = reconcileRound(ledger, raws, {
 			round,

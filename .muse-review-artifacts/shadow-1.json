@@ -1,19 +1,19 @@
 {
-  "briefHash": "c118a40a702928e606fcac9609a62c01fd120def4f2f725d9502644a4248e779",
+  "briefHash": "2ec4f8bb4918fb286d1d8a007f65a6a8b963fdc1b233f0d40d1c989782c907fd",
   "verdict": {
-    "briefHash": "c118a40a702928e606fcac9609a62c01fd120def4f2f725d9502644a4248e779",
+    "briefHash": "2ec4f8bb4918fb286d1d8a007f65a6a8b963fdc1b233f0d40d1c989782c907fd",
     "repo": "swcstudiospace/ultrathink",
     "pr": 521,
-    "headSha": "702cebfe511087a909ba544f304ffaf76ef059c8",
+    "headSha": "3de323b121f6840de129726db388115645ad9ad4",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 4,
-      "openMinors": 3,
+      "openMajors": 0,
+      "openMinors": 2,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 1,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "702cebfe511087a909ba544f304ffaf76ef059c8",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/muse-ci.ts armAndReport: after mergeGate passes on finalHead, it awaits ensureFreshBotToken and possibly refreshBotToken, then calls arm with only prNumber and method and never revalidates th",
-        "body": "src/ship/muse-ci.ts armAndReport: after mergeGate passes on finalHead, it awaits ensureFreshBotToken and possibly refreshBotToken, then calls arm with only prNumber and method and never revalidates that the PR head still equals finalHead. A push during the refresh await therefore arms PR-scoped auto-merge on an unreviewed head while the posted verdict and returned outcome still describe finalHead; the git-push retry in the same diff re-verifies HEAD after refresh, but the arm path has no analogous guard.",
+        "headSha": "3de323b121f6840de129726db388115645ad9ad4",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "src/ship/findings.ts"
+        },
+        "title": "Touched-path clearing has no severity/kind or semantic-fix gate, and credential healing guarantees the resulting verdict posts and arms merge. A whitespace/comment-only touch to the vulnerable file pl",
+        "body": "Touched-path clearing has no severity/kind or semantic-fix gate, and credential healing guarantees the resulting verdict posts and arms merge. A whitespace/comment-only touch to the vulnerable file plus a reviewer miss therefore clears even blocker/security findings, reaches score 5, and persists the finding as addressed in the verdict-comment ledger, removing it from the open set seeded into future runs.\n\nChain: 1. Round 1 (or a prior run) records a blocker/major/security finding located in e.g. src/vuln.ts. 2. The PR author pushes a trivial whitespace/comment-only commit touching src/vuln.ts (optionally with PR-controlled comment text steering the fixer/reviewer to claim the flaw is fixed), moving headSha while leaving the flaw intact. 3. The next fold reviews the new head and stochastically misses the unchanged vulnerability. 4. reconcileRound, when evidence is supplied, applies no severity/kind gate: located + headMoved + touchedForFinding (per-head compare evidence) + non-reproduction marks the finding addressed regardless of whether the touch changed semantics. 5. computeDriverScore reaches 5; ensureFreshBotToken/refreshBotToken in muse-ci.ts heals a lapsed 1-hour bot token before the check post, armAndReport, and verdict comment, so even after a long fix loop the success verdict posts and PR-scoped auto-merge arms on the pinned head. 6. The verdict-comment ledger persists the finding as addressed; seeded future runs only reconsider open findings, so the vulnerability is permanently buried and merges.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: findings.test.ts expects a blocker to clear to score 5 on touchedPaths=[src/a.ts] plus non-reproduction alone, rubric text states there is no severity/kind gate, and muse-ci.test.ts expects status armed after a 401 verdict post is healed by remint.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,113 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 521,
-        "headSha": "702cebfe511087a909ba544f304ffaf76ef059c8",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/findings.ts reconcileRound: with evidence supplied, a located finding at any severity or kind, including blocker and security, is addressed solely on headMoved plus touchedForFinding plus non",
-        "body": "src/ship/findings.ts reconcileRound: with evidence supplied, a located finding at any severity or kind, including blocker and security, is addressed solely on headMoved plus touchedForFinding plus non-reproduction in the fold (test asserts a blocker reaches score 5 on a touch plus empty findings). A cosmetic commit touching the vulnerable file followed by a reviewer miss still launders the finding and persists it as addressed in the seeded ledger.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 521,
-        "headSha": "702cebfe511087a909ba544f304ffaf76ef059c8",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/findings.ts reconcileRound legacy path contradicts the rubric added in docs/review-rubric.md: when neither touchedPaths nor touchedPathsByHead is supplied, eligible is laterRound && headMoved",
-        "body": "src/ship/findings.ts reconcileRound legacy path contradicts the rubric added in docs/review-rubric.md: when neither touchedPaths nor touchedPathsByHead is supplied, eligible is laterRound && headMoved with no touched-file check, retaining the later-round exception the docs say does not exist for any caller omitting the evidence fields.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 521,
-        "headSha": "702cebfe511087a909ba544f304ffaf76ef059c8",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "src/ship/muse-ci.ts compare-evidence loop: a failed gh compare (for example a bot token lapsed during a long fix loop) silently contributes no touchedPathsByHead entry, with no refresh retry and no lo",
-        "body": "src/ship/muse-ci.ts compare-evidence loop: a failed gh compare (for example a bot token lapsed during a long fix loop) silently contributes no touchedPathsByHead entry, with no refresh retry and no log, so a fixed seeded finding stays open and latches the score for that run even though terminal publications elsewhere refresh the credential.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 521,
-        "headSha": "702cebfe511087a909ba544f304ffaf76ef059c8",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/findings.ts",
-          "lineStart": 414,
-          "side": "RIGHT"
-        },
-        "title": "Touched-path evidence launders blocker/major/security findings, and credential healing guarantees the laundered verdict still posts and arms merge.",
-        "body": "Touched-path evidence launders blocker/major/security findings, and credential healing guarantees the laundered verdict still posts and arms merge.\n\nChain: 1. Round 1 raises a blocker/major/security finding in src/vuln.ts. 2. PR-controlled code/comments steer the automated fixer, or the PR author pushes between rounds, making a trivial whitespace/comment-only touch to src/vuln.ts that leaves the flaw intact while moving headSha. 3. Round 2 reviews the new head and stochastically misses the unchanged vulnerability (locally prompt-injected comment text claiming it fixed helps). 4. reconcileRound applies no severity/kind gate when evidence is supplied: located + headMoved + touchedForFinding + non-reproduction marks it addressed even though the touch is semantic no-op. 5. computeDriverScore reaches 5 and, if the long fix loop outlived the 1-hour bot token, ensureFreshBotToken/refreshBotToken in muse-ci.ts heals the credential before postCheck and armAndReport, so the success verdict posts and auto-merge arms. 6. The verdict-comment ledger persists the finding as addressed; seeded future runs only reconsider open findings, so it is permanently buried.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: findings.test.ts cases expect a blocker/major to clear to score 5 on touchedPaths/src/a.ts plus non-reproduction alone with no semantic-fix check, while muse-ci.test.ts expects status armed after a 401 post is healed by remint.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 521,
-        "headSha": "702cebfe511087a909ba544f304ffaf76ef059c8",
+        "headSha": "3de323b121f6840de129726db388115645ad9ad4",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/findings.ts"
         },
-        "title": "Unlocated findings bypass touched-path evidence entirely and can be cleared by any later-round head move plus a reviewer miss.",
-        "body": "Unlocated findings bypass touched-path evidence entirely and can be cleared by any later-round head move plus a reviewer miss.\n\nChain: 1. A security finding is recorded with no location.path (e.g. repo-wide secret handling, workflow/permission logic, or a reviewer finding without a file). 2. The PR author makes a cosmetic commit anywhere else that moves headSha without touching any relevant file. 3. In a later round the reviewer misses the unchanged issue. 4. With evidenceSupplied=true the eligible branch for unlocated findings is only laterRound && headMoved, so it is marked addressed at any severity/kind. 5. Token healing before postCheck/armAndReport still posts the 5/5 verdict and arms merge even after a long loop, and the persisted ledger removes it from the open set for seeded future runs.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: rubric text and reconcileRound comment both state unlocated findings have no file to touch and require only a later round on a moved head, with no touched-path condition.\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/ultrathink",
-        "pr": 521,
-        "headSha": "702cebfe511087a909ba544f304ffaf76ef059c8",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "src/ship/muse-ci.ts",
-          "lineStart": 828,
-          "side": "RIGHT"
-        },
-        "title": "Credential-refresh awaits inserted before the PR-scoped auto-merge arm widen a head-swap TOCTOU: mergeGate is passed on finalHead, but arm() takes no headSha and nothing revalidates the head after the",
-        "body": "Credential-refresh awaits inserted before the PR-scoped auto-merge arm widen a head-swap TOCTOU: mergeGate is passed on finalHead, but arm() takes no headSha and nothing revalidates the head after the refresh.\n\nChain: 1. A reviewed head passes mergeGate for finalHead and the success check posts for that headSha. 2. armAndReport now awaits ensureFreshBotToken, and after an arm auth failure classified by isCheckAuthFailure awaits refreshBotToken again before retrying arm; the attacker prolongs the fix loop past the 59-minute margin (or induces the auth failure) to force this remint await window. 3. During the await, an attacker with push access to the PR branch pushes a new unreviewed malicious commit. 4. armAndReport calls arm({prNumber, method}) with no headSha pin and no re-fetch/recheck of finalHead, PR head, fresh status, or gate state, enabling PR-level auto-merge on the now-current head. 5. The posted success verdict still describes the previously gated head, so the swapped head can merge without the review that gated it.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: the git-push retry path explicitly re-verifies the HEAD sha after refreshBotToken before re-pushing (HEAD-moved guard), while the arm path awaits the same refreshes with no analogous finalHead recheck and arm() is invoked with only prNumber/method.\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Unlocated findings bypass touched-path evidence entirely: with evidence supplied or not, eligibility is only laterRound && headMoved. Any cosmetic commit anywhere plus a later-round reviewer miss clea",
+        "body": "Unlocated findings bypass touched-path evidence entirely: with evidence supplied or not, eligibility is only laterRound && headMoved. Any cosmetic commit anywhere plus a later-round reviewer miss clears a finding of any severity/kind, and token healing plus ledger persistence turn that miss into a posted 5/5 verdict, armed merge, and permanent burial in the seeded ledger.\n\nChain: 1. A security finding is recorded with no location.path (repo-wide secret handling, workflow/permission logic, or a reviewer finding without a file). 2. The PR author pushes a cosmetic commit anywhere that moves headSha without touching any relevant file. 3. In a later round the reviewer misses the unchanged issue. 4. reconcileRound's unlocated branch requires only laterRound && headMoved, so the finding is marked addressed at any severity/kind even though touchedPathsByHead contains no relevant path. 5. Token healing before postCheck/armAndReport still posts the 5/5 verdict and arms merge even after a long loop outlived the bot token. 6. The persisted ledger removes it from the open set for seeded future runs, so the issue never needs to be fixed to merge.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in diff: rubric text states unlocated findings require only a later round on a moved head, and findings.test.ts legacy fold expects the unlocated finding addressed on head move alone while the located blocker in the same fold stays open.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -161,12 +68,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "3 parts across 8 files"
+        "detail": "3 parts across 9 files"
       },
       {
         "stage": "ember",
-        "status": "ran",
-        "detail": "score 4 confidence 0.75"
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
       },
       {
         "stage": "claude",
@@ -176,7 +83,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "2 trio findings"
       },
       {
         "stage": "sca",
@@ -186,12 +93,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (9 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "2 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -295,17 +202,17 @@
         }
       ]
     },
-    "synthesisAt": 1797371557838,
-    "signature": "587cb717126e81f49fd0da3a036f7aa6de24ad48607a672c5bb3489e8802e45a"
+    "synthesisAt": 1797372483484,
+    "signature": "e7f8ee519f552d544d764018e3f2f98e2679ebe3ac1c8953165a04460ae82653"
   },
   "panelScore": {
-    "score": 0,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
-    "openMinors": 3,
+    "openMajors": 0,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -313,13 +220,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 0.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 2,
+    "openMajors": 4,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -337,7 +244,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (9 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -348,19 +255,15 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/findings.ts|security|Touched-path evidence launders blocker/major/security findings, and credential healing guarantees the laundered verdict ",
-      "src/ship/findings.ts|security|Unlocated findings bypass touched-path evidence entirely and can be cleared by any later-round head move plus a reviewer",
-      "src/ship/muse-ci.ts|security|Credential-refresh awaits inserted before the PR-scoped auto-merge arm widen a head-swap TOCTOU: mergeGate is passed on ",
-      "|correctness|src/ship/findings.ts reconcileRound legacy path contradicts the rubric added in docs/review-rubric.md: when neither touc",
-      "|correctness|src/ship/findings.ts reconcileRound: with evidence supplied, a located finding at any severity or kind, including blocke",
-      "|correctness|src/ship/muse-ci.ts armAndReport: after mergeGate passes on finalHead, it awaits ensureFreshBotToken and possibly refres",
-      "|correctness|src/ship/muse-ci.ts compare-evidence loop: a failed gh compare (for example a bot token lapsed during a long fix loop) s"
+      "src/ship/findings.ts|security|Touched-path clearing has no severity/kind or semantic-fix gate, and credential healing guarantees the resulting verdict",
+      "src/ship/findings.ts|security|Unlocated findings bypass touched-path evidence entirely: with evidence supplied or not, eligibility is only laterRound "
     ],
     "incumbentOnly": [
-      "src/ship/findings.ts|security|Legacy later-round path still clears located findings with no touched-path evidence: when a caller supplies neither touc",
-      "src/ship/findings.ts|security|Touched-path clearing applies at every severity/kind with no severity gate, and the unlocated case needs only a later ro",
-      "src/ship/muse-ci.ts|security|The auto-merge arm is PR-scoped with no headSha pin and armAndReport awaits credential refresh after mergeGate has passe",
-      "src/ship/muse-ci.ts|security|armAndReport awaits ensureFreshBotToken() and possibly refreshBotToken() after mergeGate evaluated finalHead, then calls"
+      "src/ship/findings.ts|security|Located blocker/major/security findings can be laundered to addressed on a semantic no-op touch, then credential healing",
+      "src/ship/findings.ts|security|Touched-path evidence still launders blocker/major/security findings with no severity/kind gate: a located finding at an",
+      "src/ship/findings.ts|security|Unlocated findings bypass touched-path evidence entirely in both evidence and legacy modes, so any later-round head move",
+      "src/ship/findings.ts|security|Unlocated findings bypass touched-path evidence entirely: with evidenceSupplied=true the eligible branch for unlocated f",
+      "src/ship/muse-ci.ts|correctness|The compare-evidence loop silently contributes no touchedPathsByHead entry when gh compare fails (e.g. token lapsed duri"
     ]
   },
   "perLens": [
@@ -373,9 +276,9 @@
     },
     {
       "lens": "ember",
-      "raised": 4,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -387,7 +290,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -401,7 +304,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-521-702cebfe5110",
+    "runId": "ci-swcstudiospace/ultrathink-521-3de323b121f6",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

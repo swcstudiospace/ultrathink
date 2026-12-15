@@ -306,15 +306,26 @@ describe("reconcileRound", () => {
 		});
 		expect(trivial.addressed).toEqual([]);
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(RUBRIC_V2.blockerCap);
-		// With per-head touched evidence on a moved head, same-round
-		// non-reproduction clears it at blocker severity too (F-2: no
-		// severity gate; a seeded blocker fixed between runs must not latch).
+		// F-8 gate: even with per-head touched evidence on a moved head, a
+		// same-round fold never clears a blocker - a cosmetic touch plus a
+		// reviewer miss in a fresh run must not launder it to 5/5.
 		const movedHead = reconcileRound(ledger, [], {
 			round: 1,
 			headSha: "b".repeat(40),
 			touchedPaths: ["src/a.ts"],
 		});
-		expect(movedHead.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		expect(movedHead.addressed).toEqual([]);
+		expect(computeDriverScore(ledger.findings, RAN).score).toBe(RUBRIC_V2.blockerCap);
+		// A later round on the touched, moved head may clear it.
+		const later = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: "b".repeat(40),
+			touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+		});
+		// Head already moved to b... above without addressing; the finding's
+		// headSha is still a... (same-head fold clears nothing), so the
+		// later-round fold at b... with touched evidence clears it.
+		expect(later.addressed.map((f) => f.id)).toEqual(["F-1"]);
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
 	});
 
@@ -341,7 +352,11 @@ describe("reconcileRound", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(
 			ledger,
-			[raw({ severity: "blocker", kind: "security" }), raw({ body: "unlocated issue", path: undefined })],
+			[
+				raw({ severity: "blocker", kind: "security" }),
+				raw({ body: "unlocated issue", path: undefined, severity: "minor" }),
+				raw({ body: "unlocated blocker", path: undefined, severity: "blocker" }),
+			],
 			{ round: 1, headSha: "a".repeat(40) },
 		);
 		const fold = reconcileRound(ledger, [], { round: 2, headSha: "b".repeat(40) });

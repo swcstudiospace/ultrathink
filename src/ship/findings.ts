@@ -315,14 +315,15 @@ export interface ReconcileResult {
  * commit that moves `headSha` without touching the finding's file,
  * followed by a reviewer who stochastically misses the unchanged code,
  * must not clear it at any severity. When touched-path evidence is
- * supplied, a located finding at ANY severity/kind (blocker/major/
- * security included; there is no severity gate and no human disposition
- * is required) clears only on a moved head whose per-head diff touched
- * its file plus non-reproduction - so a seeded major fixed between runs
- * clears in the fresh run's round 1 even when this run's fixer commits
- * nothing, while a cosmetic later-round commit elsewhere clears
- * nothing. Unlocated findings (no file to touch) require a later round
- * on a moved head. Callers supplying no touched-path evidence at all
+ * supplied, a located finding clears only on a moved head whose
+ * per-head diff touched its file plus non-reproduction, with a
+ * severity/kind gate (F-8/F-9): blocker/major and security-kind
+ * findings additionally require a later round, so a same-round
+ * cross-run fold never clears them on a cosmetic touch plus a
+ * reviewer miss; minor/nit non-security findings clear cross-run at
+ * the same round. Unlocated blocker/major/security findings never
+ * auto-address by disappearance; unlocated minor/nit findings require
+ * a later round on a moved head. Callers supplying no touched-path evidence at all
  * fail closed for located findings: a later-round fold on a moved head
  * alone clears nothing (no later-round exception). A fold over the same
  * head clears nothing. Disputed
@@ -427,19 +428,25 @@ export function reconcileRound(
 		const headMoved =
 			Boolean(finding.headSha) && Boolean(input.headSha) && finding.headSha !== input.headSha;
 		const located = finding.location?.path !== undefined;
-		// Uniform gate (F-1/F-2): when touched-path evidence is supplied, a
-		// located finding clears at ANY severity/kind - same-round cross-run
-		// or later round - only on a moved head whose per-head diff touched
-		// its file plus non-reproduction. No severity gate: a seeded major
-		// fixed between runs clears in round 1 (no human disposition and no
-		// fixer commit needed), and a cosmetic later-round commit that did
-		// not touch the file cannot launder it. Unlocated findings have no
-		// file to touch, so they require a later round on a moved head.
-		// Without any evidence channel (legacy callers), a located finding
-		// fails closed: later-round plus moved head alone never clears it.
+		// Severity/kind gate (F-8/F-9): blocker/major findings and
+		// security-kind findings never auto-address on a same-round
+		// (cross-run seeded) fold or, when unlocated, on disappearance
+		// alone - a cosmetic/comment-only touch to their file (or, when
+		// unlocated, a cosmetic commit elsewhere) plus one reviewer miss
+		// must not launder them. Located high findings clear only in a
+		// later round on a moved head whose per-head diff touched their
+		// file plus non-reproduction (or via an explicit human
+		// waived/false-positive disposition). Minor/nit non-security
+		// findings keep the same-round cross-run latch fix. Without any
+		// evidence channel (legacy callers), a located finding fails
+		// closed: later-round plus moved head alone never clears it.
+		const highStakes =
+			finding.severity === "blocker" ||
+			finding.severity === "major" ||
+			finding.kind === "security";
 		const eligible = located
-			? evidenceSupplied && headMoved && touchedForFinding
-			: laterRound && headMoved;
+			? evidenceSupplied && headMoved && touchedForFinding && (!highStakes || laterRound)
+			: !highStakes && laterRound && headMoved;
 		if (finding.disposition.status === "open" && eligible && !seen.has(finding.id)) {
 			finding.disposition = { status: "addressed", round: input.round };
 			finding.roundResolved = input.round;
