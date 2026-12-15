@@ -321,13 +321,17 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 	if (claimedBranches > 48) view.branchBudgetExceeded = true;
 	// F-25: shape.branchBudget.used (incl. overflow in older records) governs
 	// too; never present under-ceiling spend when the recorded used exceeds it.
-	const shapeUsed = (graph as { shape?: { branchBudget?: { used?: unknown } } }).shape?.branchBudget?.used;
+	const shapeUsed = (graph as { shape?: { branchBudget?: { used?: unknown } } }).shape?.branchBudget
+		?.used;
 	if (typeof shapeUsed === "number" && shapeUsed > 48) view.branchBudgetExceeded = true;
 	const shapeFlags = (graph as { shape?: { flags?: unknown } }).shape?.flags;
 	if (
 		Array.isArray(shapeFlags) &&
 		shapeFlags.some(
-			(f) => typeof f === "object" && f !== null && (f as { code?: unknown }).code === "branch_budget_exceeded",
+			(f) =>
+				typeof f === "object" &&
+				f !== null &&
+				(f as { code?: unknown }).code === "branch_budget_exceeded",
 		)
 	)
 		view.branchBudgetExceeded = true;

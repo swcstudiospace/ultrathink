@@ -451,7 +451,9 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					// F-25/F-33: step titles are persisted-record text too: sanitise
 					// before rendering, never verbatim; guard typeof before replace.
 					title: sanitizeInstalledText(
-						selectorCandidateText(typeof row.item === "string" ? row.item.replace(NODE_PREFIX, "") : ""),
+						selectorCandidateText(
+							typeof row.item === "string" ? row.item.replace(NODE_PREFIX, "") : "",
+						),
 					),
 					...(ref ? { identifier: ref.identifier, url: ref.url } : {}),
 				};
