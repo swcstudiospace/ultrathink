@@ -342,8 +342,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// Unknown expiry (legacy mint without expiresAt): estimate ~1h from run
 	// start - the token was minted just before this run - so the pre-expiry
 	// refresh in ensureFreshBotToken still triggers instead of no-opping.
-	let botExpiresAt =
-		input.bot?.expiresAt ?? (input.bot ? (input.now ?? Date.now)() + 3_600_000 : undefined);
+	// F-13: no synthetic expiry for a legacy bot without expiresAt - a
+	// guessed now+1h turned a possibly-valid token into a hard failure
+	// at the 1h boundary. Unknown stays undefined (see ensureFreshBotToken).
+	let botExpiresAt = input.bot?.expiresAt;
 	const run: Run = (argv, opts) => (botRunner ?? baseRun)(argv, opts);
 	const postRetryDelaysMs = input.postRetryDelaysMs ?? [2_000, 5_000];
 	const now = input.now ?? Date.now;
@@ -384,11 +386,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const ensureFreshBotToken = async (): Promise<boolean> => {
 		if (!input.bot) return true;
 		if (botExpiresAt === undefined) {
-			// Bot present but expiry unknown: refresh once via the mint seam
-			// rather than posting on a possibly-lapsed token; fail closed
-			// when no seam can prove freshness.
-			if (input.bot.remint) return refreshBotToken();
-			return false;
+			// F-13: expiry unknown (legacy/non-expiring token source) -
+			// freshness cannot be disproved, so proceed; a genuine
+			// rejection is handled by the auth-failure refresh paths.
+			// Never fail closed on a synthetic boundary.
+			return true;
 		}
 		if (now() >= botExpiresAt - 60_000) return refreshBotToken();
 		return true;
@@ -637,12 +639,14 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			if ((!listing || listing.exitCode !== 0) && input.bot) {
 				const authFailure =
 					listing !== undefined && isCheckAuthFailure(listing.stderr || listing.stdout);
-				const expiryBefore = botExpiresAt;
+				// F-15: refresh only on auth failure or a known near-expiry;
+				// never via ensureFreshBotToken side effects. A non-auth
+				// failure gets one plain retry for transient errors.
 				let refreshed = false;
 				if (authFailure) refreshed = await refreshBotToken();
-				if (!refreshed && (await ensureFreshBotToken()) && botExpiresAt !== expiryBefore)
-					refreshed = true;
-				if (refreshed) {
+				else if (botExpiresAt !== undefined && now() >= botExpiresAt - 60_000)
+					refreshed = await refreshBotToken();
+				if (refreshed || !authFailure) {
 					try {
 						const retry = run(compareArgs, { cwd: input.cwd, timeoutMs });
 						if (retry.exitCode === 0) listing = retry;

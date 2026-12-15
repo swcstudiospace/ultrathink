@@ -62,7 +62,7 @@ export type MuseCheckResult = { ok: true } | { ok: false; error: string; authFai
  * re-runnable posting loss from a genuine review failure.
  */
 const AUTH_FAILURE_PATTERN =
-	/(?:\bbad credentials\b|\bhttp\s*401\b|\b401\s*:\s*unauthorized\b|\brequires authentication\b|\bcredentials were rejected\b)/i;
+	/(?:\bbad credentials\b|\b401\s*:\s*unauthorized\b|\brequires authentication\b|\bcredentials were rejected\b|\bhttp\s*401\b[^\n]{0,60}\bunauthorized\b)/i;
 
 /** First non-empty line: gh/git put their own credential error there; later
  * lines may echo PR-controlled bodies that must never label an auth loss. */
@@ -176,15 +176,16 @@ export function postMuseCheck(input: MuseCheckPostInput & { run?: Run }): MuseCh
 	if (result.exitCode !== 0) {
 		// Classify on gh's own first error line only (stderr, else stdout):
 		// anything later may echo PR-controlled content in an error body.
-		const line = firstLine(result.stderr || result.stdout)
-			.replace(/\s+/g, " ")
-			.trim()
-			.slice(0, 200);
-		const error = line || "gh api check-runs failed";
+		// Classify on the FULL first line (F-12): truncating to 200 chars
+		// first lost a "Bad credentials" after a long prefix. Only the
+		// displayed error is truncated.
+		const rawLine = firstLine(result.stderr || result.stdout);
+		const line = rawLine.replace(/\s+/g, " ").trim();
+		const error = line.slice(0, 200) || "gh api check-runs failed";
 		return {
 			ok: false,
 			error,
-			...(isCheckAuthFailure(line) ? { authFailure: true } : {}),
+			...(isCheckAuthFailure(rawLine) ? { authFailure: true } : {}),
 		};
 	}
 	return { ok: true };

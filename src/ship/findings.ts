@@ -317,16 +317,20 @@ export interface ReconcileResult {
  * must not clear it at any severity. When touched-path evidence is
  * supplied, a located finding clears only on a moved head whose
  * per-head diff touched its file plus non-reproduction, with a
- * severity gate (F-8, blocker-only): blocker findings require a later
- * round, so a same-round cross-run fold never clears a blocker on a
- * cosmetic touch plus a reviewer miss; major and security-kind findings keep
- * the same-round cross-run clear on moved-head plus touched-file evidence
- * (the latch fix: seeded majors fixed between runs must reach 5/5 in round
- * 1). Unlocated blockers never auto-address by disappearance; unlocated
- * non-blockers require a later round on a moved head. Callers supplying no touched-path evidence at all
- * fail closed for located findings: a later-round fold on a moved head
- * alone clears nothing (no later-round exception). A fold over the same
- * head clears nothing. Disputed
+ * severity/kind gate (F-8/F-10): only minor/nit non-security findings
+ * clear on a same-round cross-run fold; major and security-kind
+ * findings additionally require a later round; blockers NEVER
+ * auto-address by disappearance (a cosmetic touch plus a reviewer miss
+ * in any round must not launder one - blocker clearance needs an
+ * explicit human waived/false-positive disposition). Unlocated
+ * blocker/major/security findings never auto-address; unlocated
+ * minor/nit findings require supplied evidence, a later round, and a
+ * moved head (F-9). Callers supplying no touched-path evidence at all
+ * fail closed for every finding. The legacy union `touchedPaths`
+ * fallback is removed (F-18): only per-head evidence keyed by the
+ * finding's raised head counts, so one head's diff cannot clear a
+ * finding raised on another. A fold over the same head clears
+ * nothing. Disputed
  * findings are exempt from the auto-transition either way: a dispute is a
  * human stance, and disappearance alone does not settle it.
  */
@@ -337,18 +341,15 @@ export function reconcileRound(
 		round: number;
 		headSha: string;
 		/**
-		 * Paths changed between a finding's raised head and `headSha`.
-		 * Required evidence for the same-round head-change address;
-		 * absent/empty fails closed. Prefer `touchedPathsByHead` (keyed by
-		 * the finding's raised headSha) so one head's diff cannot clear a
-		 * finding raised on another head; `touchedPaths` (union) is the
-		 * legacy fallback when no per-head map is supplied.
+		 * Paths changed between each finding's raised head and `headSha`,
+		 * keyed by the finding's raised headSha. The ONLY touched-path
+		 * evidence honoured (F-18): the legacy union `touchedPaths`
+		 * fallback is removed so one head's diff cannot clear a finding
+		 * raised on another. Absent fails closed for every finding.
 		 */
-		touchedPaths?: readonly string[];
 		touchedPathsByHead?: Readonly<Record<string, readonly string[]>>;
 	},
 ): ReconcileResult {
-	const touchedPaths = new Set(input.touchedPaths ?? []);
 	const touchedPathsByHead = new Map<string, Set<string>>();
 	if (input.touchedPathsByHead) {
 		for (const [h, paths] of Object.entries(input.touchedPathsByHead))
@@ -417,14 +418,12 @@ export function reconcileRound(
 	// Evidence-channel presence: the driver always supplies per-head touched
 	// paths (possibly empty/failed-closed); non-driver callers that supply
 	// neither field keep the legacy later-round rule below.
-	const evidenceSupplied =
-		input.touchedPaths !== undefined || input.touchedPathsByHead !== undefined;
+	const evidenceSupplied = input.touchedPathsByHead !== undefined;
 	for (const finding of ledger.findings) {
 		const laterRound = finding.roundRaised < input.round;
 		const touchedForFinding =
-			input.touchedPathsByHead !== undefined
-				? (touchedPathsByHead.get(finding.headSha)?.has(finding.location?.path ?? "") ?? false)
-				: touchedPaths.has(finding.location?.path ?? "");
+			finding.location?.path !== undefined &&
+			(touchedPathsByHead.get(finding.headSha)?.has(finding.location.path) ?? false);
 		const headMoved =
 			Boolean(finding.headSha) && Boolean(input.headSha) && finding.headSha !== input.headSha;
 		const located = finding.location?.path !== undefined;
@@ -448,10 +447,19 @@ export function reconcileRound(
 		// fixed between runs, unaddressable, gate red forever). Blockers keep
 		// the later-round requirement (F-8): one reviewer miss plus a cosmetic
 		// file touch must never launder a blocker to 5/5.
-		const highStakes = finding.severity === "blocker";
-		const eligible = located
-			? evidenceSupplied && headMoved && touchedForFinding && (!highStakes || laterRound)
-			: !highStakes && laterRound && headMoved;
+		// F-8/F-9/F-10: blockers never auto-address by disappearance;
+		// major/security require a later round; only minor/nit
+		// non-security may clear same-round. Unlocated major/security
+		// (and blockers) never auto-address; unlocated minor/nit also
+		// require supplied evidence, not just a moved head.
+		const isBlocker = finding.severity === "blocker";
+		const highStakes =
+			isBlocker || finding.severity === "major" || finding.kind === "security";
+		const eligible =
+			!isBlocker &&
+			(located
+				? evidenceSupplied && headMoved && touchedForFinding && (!highStakes || laterRound)
+				: !highStakes && evidenceSupplied && laterRound && headMoved);
 		if (finding.disposition.status === "open" && eligible && !seen.has(finding.id)) {
 			finding.disposition = { status: "addressed", round: input.round };
 			finding.roundResolved = input.round;
