@@ -145,6 +145,11 @@ public sealed class RepositoryBranchProcessor(
                     metadataLessByLanguage[language.Id] = WikiImpactMapper.HasMetadataLessDocPage(leaves);
                 }
                 scoutMayRunAny = scoutMayRunByLanguage.Values.Any(v => v);
+                await DetectOutOfBandMutationAsync(context, languages, impactsByLanguage!, cancellationToken);
+                var langIdsNow = languages.Select(l => l.Id).ToList();
+                var driftNow = await context.WikiRegenerationStates
+                    .AnyAsync(s => !s.IsDeleted && s.DriftFlag && langIdsNow.Contains(s.BranchLanguageId), cancellationToken);
+                if (driftNow) { driftRequiresFullGeneration = true; isIncremental = false; }
             }
 
             var incrementalRunId = Guid.NewGuid().ToString();
@@ -331,6 +336,35 @@ public sealed class RepositoryBranchProcessor(
             ProcessingStep.Workspace,
             $"Resolved scan plan: {scanPlan.Source}, directoryDepth={scanPlan.DirectoryTreeDepth}, fileDepth={scanPlan.FileListDepth}, maxNodes={scanPlan.MaxTreeNodes}, maxFilesPerDirectory={scanPlan.MaxFilesPerDirectory}, maxTotalFiles={scanPlan.MaxTotalFiles}, profileHash={scanPlan.ProfileHash ?? "none"}",
             cancellationToken);
+    }
+
+    private async Task DetectOutOfBandMutationAsync(IContext context, List<BranchLanguage> languages, Dictionary<string, IReadOnlyList<PageImpact>> impactsByLanguage, CancellationToken cancellationToken)
+    {
+        var recordService = new WikiPageGenerationRecordService(context);
+        foreach (var language in languages)
+        {
+            var state = await context.WikiRegenerationStates.FirstOrDefaultAsync(s => !s.IsDeleted && s.BranchLanguageId == language.Id, cancellationToken);
+            if (state is null || state.DriftFlag) continue;
+            var impacted = impactsByLanguage.TryGetValue(language.Id, out var impacts) ? impacts.Select(i => i.CatalogPath).ToHashSet(StringComparer.OrdinalIgnoreCase) : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var latest = await context.WikiPageGenerationRecords.AsNoTracking().Where(r => !r.IsDeleted && r.BranchLanguageId == language.Id && r.Status == WikiPageGenerationRecordStatus.Written && r.AfterContentSha256 != null).GroupBy(r => r.CatalogPath).Select(g => new { CatalogPath = g.Key, Latest = g.Max(r => r.CreatedAt) }).ToListAsync(cancellationToken);
+            var candidates = latest.Where(l => !impacted.Contains(l.CatalogPath)).ToList();
+            if (candidates.Count == 0) continue;
+            var paths = candidates.Select(c => c.CatalogPath).ToList();
+            var rows = await context.WikiPageGenerationRecords.AsNoTracking().Where(r => !r.IsDeleted && r.BranchLanguageId == language.Id && r.Status == WikiPageGenerationRecordStatus.Written && r.AfterContentSha256 != null && paths.Contains(r.CatalogPath)).Join(candidates, r => new { r.CatalogPath, r.CreatedAt }, l => new { l.CatalogPath, CreatedAt = l.Latest }, (r, _) => new { r.CatalogPath, r.AfterContentSha256 }).ToListAsync(cancellationToken);
+            var contents = await context.DocCatalogs.AsNoTracking().Where(c => c.BranchLanguageId == language.Id && paths.Contains(c.Path) && !c.IsDeleted).Join(context.DocFiles.Where(d => !d.IsDeleted), c => c.DocFileId, d => d.Id, (c, d) => new { c.Path, d.Content }).ToListAsync(cancellationToken);
+            var byPath = contents.ToDictionary(c => c.Path, c => c.Content, StringComparer.OrdinalIgnoreCase);
+            foreach (var row in rows)
+            {
+                var cur = byPath.GetValueOrDefault(row.CatalogPath);
+                if (cur is not null && !string.Equals(row.AfterContentSha256, WikiContentHash.Sha256Hex(cur), StringComparison.Ordinal))
+                {
+                    var reason = $"hash-ledger-mismatch:{row.CatalogPath}";
+                    if (reason.Length > 500) reason = reason[..500];
+                    await recordService.RecordDriftAsync(language.Id, reason, "internal:detector", cancellationToken);
+                    break;
+                }
+            }
+        }
     }
 
     private async Task<(bool NeedsFollowUp, int PagesWritten)> ProcessLanguageAsync(

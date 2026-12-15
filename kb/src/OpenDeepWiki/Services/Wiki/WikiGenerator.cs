@@ -710,7 +710,9 @@ Execute the workflow now. The runtime context already contains the directory tre
         try
         {
             // DESIGN §1.4: bounded structural scout — the one escape hatch, catalog-scope only.
-            if (ShouldRunStructuralScout(orphanAdditions.Count, HasTopLevelDirectoryRename(changedPaths), _incrementalUpdateOptions.MaxOrphanAddsBeforeScout))
+            var hasUnrepresentedOrphan = orphanAdditions.Any(o => !leavesBefore.Any(l => ScoutLeafCorresponds(l, [o], changedPaths)));
+            if (ShouldRunStructuralScout(orphanAdditions.Count, HasTopLevelDirectoryRename(changedPaths), _incrementalUpdateOptions.MaxOrphanAddsBeforeScout)
+                && (hasUnrepresentedOrphan || HasTopLevelDirectoryRename(changedPaths)))
             {
                 // Snapshot pre-existing catalog rows by Id: the scout may only
                 // add new leaves. Any edit/delete of a pre-existing row (via
@@ -879,12 +881,13 @@ Execute the workflow now. The runtime context already contains the directory tre
                     }
                 }
 
-                var newPages = correspondingLeaves
-                    .Select(leaf => new PageImpact(leaf.Path, leaf.DocFileId, ImpactReason.OrphanAddition))
-                    .ToList();
-                if (newPages.Count > 0)
+                // Scout-created leaves are NOT auto-generated: they await human
+                // review, so an injected orphan cannot persist a generated page.
+                if (correspondingLeaves.Count > 0)
                 {
-                    pageImpacts = OrderImpactsForRun(orderedImpacts.Concat(newPages).ToList());
+                    _logger.LogWarning(
+                        "Structural scout added {Count} leaves pending human review; not auto-generating them. Repository: {Org}/{Repo}, Language: {Language}",
+                        correspondingLeaves.Count, workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode);
                 }
                 leafLookup = BuildLeafLookup(leavesAfter.Where(leaf => !droppedPathSet.Contains(leaf.Path)).ToList());
                 leavesAfterScout = leavesAfter;
@@ -919,7 +922,8 @@ Execute the workflow now. The runtime context already contains the directory tre
             .ToList();
         if (deferredPages.Count > 0)
         {
-            pageImpacts = OrderImpactsForRun(pageImpacts.Concat(deferredPages).ToList());
+            // Deferred scout leaves also await human review; never auto-generate.
+            _logger.LogDebug("Deferred scout leaves pending human review: {Count}", deferredPages.Count);
         }
 
         // F-2: exclude pages already Written for this withheld-baseline
@@ -1015,6 +1019,10 @@ Execute the workflow now. The runtime context already contains the directory tre
             leafLookup.TryGetValue(impact.CatalogPath, out var leaf);
             var catalogTitle = leaf?.Title ?? impact.CatalogPath;
             var pagePaths = AttributePagePaths(leaf, changedPaths, impact.Reason);
+            var allowedReadPaths = pagePaths
+                .SelectMany(p => new[] { p.Path }.Concat(p.OldPath is null ? Array.Empty<string>() : new[] { p.OldPath }))
+                .Concat(leaf?.ParseSourceFiles() ?? Array.Empty<string>())
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
             var (beforeDocFileId, beforeSha) = await ReadPageDocStateAsync(branchLanguage.Id, impact.CatalogPath, cancellationToken);
 
@@ -1027,7 +1035,13 @@ Execute the workflow now. The runtime context already contains the directory tre
                     catalogTitle,
                     toolSnapshot,
                     cancellationToken,
-                    scopedChangedPaths: pagePaths);
+                    scopedChangedPaths: pagePaths,
+                    scopedAllowedReadPaths: allowedReadPaths);
+
+                if (outcome.ReadFiles.Any(f => !IsScopedReadAllowed(f, allowedReadPaths)))
+                {
+                    throw new InvalidOperationException($"Scoped page generation read outside its attributed source set for '{impact.CatalogPath}'.");
+                }
 
                 var (afterDocFileId, afterSha) = await ReadPageDocStateAsync(branchLanguage.Id, impact.CatalogPath, cancellationToken);
 
@@ -1153,7 +1167,7 @@ Execute the workflow now. The runtime context already contains the directory tre
     internal static IReadOnlyList<PageImpact> OrderImpactsForRun(IReadOnlyList<PageImpact> impacts)
     {
         return impacts
-            .OrderBy(impact => impact.Reason == ImpactReason.SourceMatch ? 0 : 1)
+            .OrderBy(impact => impact.Reason == ImpactReason.OrphanAddition ? 0 : 1)
             .ToList();
     }
 
@@ -1164,6 +1178,13 @@ Execute the workflow now. The runtime context already contains the directory tre
     {
         var written = new HashSet<string>(writtenCatalogPaths, StringComparer.OrdinalIgnoreCase);
         return written.Count == 0 ? impacts : impacts.Where(i => !written.Contains(i.CatalogPath)).ToList();
+    }
+
+    internal static bool IsScopedReadAllowed(string? path, IEnumerable<string> allowedReadPaths)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var normalized = WikiCatalogLeaf.NormalizePath(path);
+        return allowedReadPaths.Any(a => string.Equals(WikiCatalogLeaf.NormalizePath(a), normalized, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Provenance may only union files attributed to this page (F-11).</summary>
@@ -1536,7 +1557,7 @@ For minor deltas prefer EditDoc(oldContent, newContent, path) against this page 
         // scout prompt where prose labels are the only guard. Paths/tree
         // and grep lines suffice for catalog structure decisions.
         var readOnlyGitTools = gitTool.GetTools()
-            .Where(t => t.Name is "ListFiles" or "Grep" or "ListDirectory" or "GetDirectoryTree");
+            .Where(t => t.Name is "ListFiles" or "ListDirectory" or "GetDirectoryTree");
         var tools = BuildTools(
             readOnlyGitTools.Concat(catalogTool.GetTools().Where(t => t.Name is "ReadCatalog" or "EditCatalog")),
             toolSnapshot);
@@ -1605,7 +1626,8 @@ Please start executing the task.";
         string catalogTitle,
         WikiToolSnapshot toolSnapshot,
         CancellationToken cancellationToken,
-        IReadOnlyList<ChangedPath>? scopedChangedPaths = null)
+        IReadOnlyList<ChangedPath>? scopedChangedPaths = null,
+        IReadOnlyList<string>? scopedAllowedReadPaths = null)
     {
         var stopwatch = Stopwatch.StartNew();
         _logger.LogInformation(
@@ -1758,13 +1780,17 @@ Please start executing the task.";
                 // entities in a stale state even when SaveChanges did not persist.
                 using var context = _contextFactory.CreateContext();
                 var gitTool = new GitTool(workspace.WorkingDirectory);
+                var effectiveAllowed = scopedChangedPaths is null ? null
+                    : (scopedAllowedReadPaths ?? scopedChangedPaths.SelectMany(p => new[] { p.Path }.Concat(p.OldPath is null ? Array.Empty<string>() : new[] { p.OldPath })).ToList());
+                if (effectiveAllowed is not null) gitTool.RestrictReadsTo(effectiveAllowed);
                 var sourceTool = new DocumentSourceToolBudget(gitTool, _options.MaxDocumentSourceToolCalls);
                 var docTool = new DocTool(
                     context,
                     branchLanguage.Id,
                     catalogPath,
                     gitTool,
-                    _options.MaxDocumentAppendOperations);
+                    _options.MaxDocumentAppendOperations,
+                    effectiveAllowed);
                 // F-2: scoped runs must not inherit catalog-wide/unscoped
                 // tools (skill snapshot may carry Catalog/Doc writers for
                 // the whole branch). Keep only read/source tools plus the
@@ -1868,7 +1894,8 @@ Please start executing the task.";
                         branchLanguage.Id,
                         catalogPath,
                         gitTool,
-                        _options.MaxDocumentAppendOperations)
+                        _options.MaxDocumentAppendOperations,
+                        scopedChangedPaths is null ? null : (scopedAllowedReadPaths ?? scopedChangedPaths.SelectMany(p => new[] { p.Path }.Concat(p.OldPath is null ? Array.Empty<string>() : new[] { p.OldPath })).ToList()))
                     .GetTools()
                     .Single(tool => string.Equals(tool.Name, "WriteDoc", StringComparison.Ordinal));
                 var forcedWrite = await ExecuteAgentWithRetryAsync(

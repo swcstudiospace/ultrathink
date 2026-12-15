@@ -258,6 +258,27 @@ public class WikiGeneratorIncrementalScopedTests
     }
 
     [Fact]
+    public void OrderImpactsForRun_PutsOrphanAdditionFirst()
+    {
+        var impacts = new[]
+        {
+            new PageImpact("2-source", "d2", ImpactReason.SourceMatch),
+            new PageImpact("1-orphan", "d1", ImpactReason.OrphanAddition),
+            new PageImpact("3-source", "d3", ImpactReason.SourceMatch)
+        };
+        Assert.Equal(["1-orphan", "2-source", "3-source"], WikiGenerator.OrderImpactsForRun(impacts).Select(i => i.CatalogPath).ToArray());
+    }
+
+    [Fact]
+    public void IsScopedReadAllowed_OnlyAttributedPaths()
+    {
+        string[] allowed = ["src/auth/login.cs"];
+        Assert.True(WikiGenerator.IsScopedReadAllowed("src/auth/login.cs", allowed));
+        Assert.False(WikiGenerator.IsScopedReadAllowed("src/secrets.cs", allowed));
+        Assert.False(WikiGenerator.IsScopedReadAllowed(null, allowed));
+    }
+
+    [Fact]
     public void HasTopLevelDirectoryRename_MatchesMapperSemantics()
     {
         Assert.True(WikiGenerator.HasTopLevelDirectoryRename(

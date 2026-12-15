@@ -15,6 +15,22 @@ public class GitTool
     private readonly string _workingDirectory;
     private readonly List<GitIgnoreRule> _gitIgnoreRules;
     private readonly HashSet<string> _readFiles = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string>? _allowedReadFiles;
+
+    /// <summary>Restricts ReadFile/Grep/ListFiles to allowed repo-relative paths (scoped runs).</summary>
+    public void RestrictReadsTo(IEnumerable<string> allowedPaths)
+    {
+        _allowedReadFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in allowedPaths.Where(p => !string.IsNullOrWhiteSpace(p)))
+            _allowedReadFiles.Add(p.Replace('\\', '/').TrimStart('/'));
+    }
+
+    public bool IsReadAllowed(string? relativePath)
+    {
+        if (_allowedReadFiles is null || string.IsNullOrWhiteSpace(relativePath)) return _allowedReadFiles is null;
+        var normalized = relativePath.Replace('\\', '/').TrimStart('/');
+        return _allowedReadFiles.Contains(normalized);
+    }
 
     /// <summary>
     /// Default maximum number of lines to read from a file.
@@ -211,6 +227,11 @@ Usage:
                 return $"ERROR: Access denied. The path '{relativePath}' is outside the repository boundaries. Please use a path relative to the repository root.";
             }
 
+            if (!IsReadAllowed(GetRelativePath(fullPath)))
+            {
+                return $"ERROR: Access denied. The path '{relativePath}' is not in this page's attributed source set.";
+            }
+
             if (!File.Exists(fullPath))
             {
                 return $"ERROR: File not found at path '{relativePath}'. Please verify the file path is correct and the file exists in the repository.";
@@ -359,7 +380,7 @@ Pattern Examples:
             }
         }, cancellationToken);
 
-        return [.. results.OrderBy(r => r.FilePath).ThenBy(r => r.LineNumber).Take(maxResults)];
+        return [.. results.Where(r => IsReadAllowed(r.FilePath)).OrderBy(r => r.FilePath).ThenBy(r => r.LineNumber).Take(maxResults)];
         }
         catch (ArgumentException ex)
         {
@@ -502,6 +523,7 @@ Glob Examples:
             return EnumerateFilesWithGlob(glob)
                 .Where(f => !IsHiddenPath(f))
                 .Select(GetRelativePath)
+                .Where(IsReadAllowed)
                 .OrderBy(f => f)
                 .Take(maxResults)
                 .ToArray();

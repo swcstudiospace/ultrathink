@@ -19,6 +19,7 @@ public class DocTool
     private readonly string? _catalogPath;
     private readonly GitTool? _gitTool;
     private readonly int? _maxAppendOperations;
+    private readonly HashSet<string>? _allowedReadFiles;
     private int _appendOperations;
     private const int MaxDatabaseWriteAttempts = 3;
     private const int DatabaseWriteRetryBaseDelayMs = 250;
@@ -36,13 +37,24 @@ public class DocTool
         string branchLanguageId,
         string? catalogPath,
         GitTool? gitTool = null,
-        int? maxAppendOperations = null)
+        int? maxAppendOperations = null,
+        IEnumerable<string>? allowedReadFiles = null)
     {
         _context = context ?? throw new ArgumentNullException(nameof(context));
         _branchLanguageId = branchLanguageId ?? throw new ArgumentNullException(nameof(branchLanguageId));
         _catalogPath = NormalizeCatalogPath(catalogPath);
         _gitTool = gitTool;
         _maxAppendOperations = maxAppendOperations is > 0 ? maxAppendOperations : null;
+        _allowedReadFiles = allowedReadFiles is null
+            ? null
+            : new HashSet<string>(allowedReadFiles.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Replace('\\', '/').TrimStart('/')), StringComparer.OrdinalIgnoreCase);
+    }
+
+    private string? DisallowedReadError()
+    {
+        if (_allowedReadFiles is null || _gitTool is null) return null;
+        var bad = _gitTool.GetReadFiles().FirstOrDefault(f => !_allowedReadFiles.Contains(f.Replace('\\', '/').TrimStart('/')));
+        return bad is null ? null : $"ERROR: Read of '{bad}' is outside this page's attributed source set; refusing to write.";
     }
 
     /// <summary>
@@ -81,6 +93,7 @@ content: '# Overview\n\nThis is the overview section...'")]
         {
             return "ERROR: Catalog path is required. Provide the path parameter for incremental updates.";
         }
+        if (DisallowedReadError() is { } disallowedWrite) return disallowedWrite;
 
         try
         {
@@ -193,6 +206,7 @@ content: '\n## Failure Modes\n\nThe service handles ... '")]
         {
             return "ERROR: Catalog path is required. Provide the path parameter for incremental updates.";
         }
+        if (DisallowedReadError() is { } disallowedAppend) return disallowedAppend;
 
         try
         {

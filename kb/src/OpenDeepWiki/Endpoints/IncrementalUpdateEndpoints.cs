@@ -554,18 +554,18 @@ public static class IncrementalUpdateEndpoints
                 Success = true,
                 TaskId = task.Id,
                 RepositoryId = limitedToPublicStatus ? null : task.RepositoryId,
-                RepositoryName = task.Repository != null
+                RepositoryName = limitedToPublicStatus ? null : (task.Repository != null
                     ? $"{task.Repository.OrgName}/{task.Repository.RepoName}"
-                    : null,
+                    : null),
                 BranchId = limitedToPublicStatus ? null : task.BranchId,
-                BranchName = task.Branch?.BranchName,
+                BranchName = limitedToPublicStatus ? null : task.Branch?.BranchName,
                 Status = task.Status.ToString(),
                 Priority = task.Priority,
                 IsManualTrigger = task.IsManualTrigger,
                 PreviousCommitId = limitedToPublicStatus ? null : task.PreviousCommitId,
                 TargetCommitId = limitedToPublicStatus ? null : task.TargetCommitId,
                 MergeCommitSha = limitedToPublicStatus ? null : task.MergeCommitSha,
-                ChangedPathsCount = WikiImpactMapper.DeserializeChangedPaths(task.ChangedPathsJson).Count,
+                ChangedPathsCount = limitedToPublicStatus ? 0 : WikiImpactMapper.DeserializeChangedPaths(task.ChangedPathsJson).Count,
                 AffectedPages = limitedToPublicStatus ? [] : (await context.WikiPageGenerationRecords
                         .AsNoTracking()
                         .Where(r => !r.IsDeleted && r.RunId == task.Id)
