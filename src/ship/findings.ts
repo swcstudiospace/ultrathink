@@ -383,7 +383,8 @@ export function reconcileRound(
 	const addressed: Finding[] = [];
 	for (const finding of ledger.findings) {
 		const laterRound = finding.roundRaised < input.round;
-		const reviewedNewHead = finding.headSha !== input.headSha;
+		const reviewedNewHead =
+			Boolean(finding.headSha) && Boolean(input.headSha) && finding.headSha !== input.headSha;
 		if (
 			finding.disposition.status === "open" &&
 			(laterRound || reviewedNewHead) &&

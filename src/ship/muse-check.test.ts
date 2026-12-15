@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	buildMuseCheckPayload,
 	isCheckAuthFailure,
+	isGitAuthFailure,
 	MUSE_CHECK_NAME,
 	MUSE_FIX_ACTION_ID,
 	museCheckConclusion,
@@ -229,8 +230,22 @@ describe("isCheckAuthFailure", () => {
 		["gh: Validation Failed", false],
 		["connect: network is unreachable", false],
 		["", false],
+		// F-4: a bare 401 (count/id echoed in an error body) is not an auth context.
+		["processed 401 comments; run id 40142", false],
+		["gh: Validation Failed (status 401)", true],
 	])("%s -> %p", (text, expected) => {
 		expect(isCheckAuthFailure(text)).toBe(expected);
+	});
+});
+
+describe("isGitAuthFailure (F-5)", () => {
+	test.each([
+		["fatal: Authentication failed for 'https://github.com/acme/app.git/'", true],
+		["remote: Invalid username or password", true],
+		["gh: Bad credentials (HTTP 401)", false],
+		["error: failed to push some refs", false],
+	])("%s -> %p", (text, expected) => {
+		expect(isGitAuthFailure(text)).toBe(expected);
 	});
 });
 

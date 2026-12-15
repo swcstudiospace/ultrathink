@@ -55,6 +55,7 @@ import {
 import {
 	buildMuseCheckPayload,
 	isCheckAuthFailure,
+	isGitAuthFailure,
 	postMuseCheck,
 	type MuseCheckResult,
 } from "./muse-check.ts";
@@ -129,8 +130,10 @@ export interface MuseCiInput {
 		 * to lose its verdict to a terminal "Bad credentials (HTTP 401)" on
 		 * the check POST (runs 49576356261 / 49576528801). Absent, the retry
 		 * path re-posts with the same credential and then surfaces the loss.
+		 * May return the fresh token alone (legacy) or with its expiry, so the
+		 * caller can keep `expiresAt` current instead of the lapsed mint.
 		 */
-		remint?: () => Promise<string | undefined>;
+		remint?: () => Promise<string | { token: string; expiresAt?: number } | undefined>;
 	};
 	/** Test seams; the defaults are the real modules. */
 	github?: Github;
@@ -326,6 +329,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	// the auto-merge arm - picks up the live credential without any
 	// consumer needing rewiring.
 	let botRunner: Run | undefined = input.bot ? botRun(baseRun, input.bot.token) : undefined;
+	let botExpiresAt = input.bot?.expiresAt;
 	const run: Run = (argv, opts) => (botRunner ?? baseRun)(argv, opts);
 	const postRetryDelaysMs = input.postRetryDelaysMs ?? [2_000, 5_000];
 	// Re-mints the Bot's installation token after a credential rejection (or
@@ -337,7 +341,10 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		try {
 			const fresh = await remint();
 			if (fresh) {
-				botRunner = botRun(baseRun, fresh);
+				const token = typeof fresh === "string" ? fresh : fresh.token;
+				botRunner = botRun(baseRun, token);
+				botExpiresAt = typeof fresh === "string" ? undefined : fresh.expiresAt;
+				if (input.bot) input.bot.expiresAt = botExpiresAt;
 				return;
 			}
 			console.error("muse-ci: credential refresh returned no token; keeping the current one");
@@ -350,6 +357,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 	const config = input.config ?? DEFAULT_SHIP_CONFIG;
 	const timeoutMs = input.timeoutMs ?? MUSE_REVIEW_TIMEOUT_MS;
 	const now = input.now ?? Date.now;
+	// Re-checks the (current, post-refresh) expiry with a 1-minute margin;
+	// called before every terminal publication, not only the check POST.
+	const ensureFreshBotToken = async (): Promise<void> => {
+		if (botExpiresAt !== undefined && now() >= botExpiresAt - 60_000) await refreshBotToken();
+	};
 	const github = input.github ?? createGithub({ cwd: input.cwd, run });
 	const postCheck = input.postCheck ?? postMuseCheck;
 	const postVerdict = input.postVerdict ?? upsertVerdictComment;
@@ -657,8 +669,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		// (runs 49576356261 / 49576528801: scored, then 401 at the verdict
 		// post). Refresh with a minute of margin before the first terminal
 		// publication so the common case never posts with a lapsed credential.
-		if (input.bot?.expiresAt !== undefined && now() >= input.bot.expiresAt - 60_000)
-			await refreshBotToken();
+		await ensureFreshBotToken();
 		const postArgs = {
 			cwd: input.cwd,
 			repo: input.repo,
@@ -736,8 +747,13 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 		}
 		const gate = mergeGate({ config, status: fresh, latest });
 		const pushedThisRun = finalHead !== startHead;
-		const armAndReport = (reason: string): MuseCiOutcome => {
-			const armed = arm({ prNumber: input.prNumber, method: config.mergeMethod });
+		const armAndReport = async (reason: string): Promise<MuseCiOutcome> => {
+			await ensureFreshBotToken();
+			let armed = arm({ prNumber: input.prNumber, method: config.mergeMethod });
+			if (!armed.ok && isCheckAuthFailure(armed.error)) {
+				await refreshBotToken();
+				armed = arm({ prNumber: input.prNumber, method: config.mergeMethod });
+			}
 			if (!armed.ok) return { status: "failed", headSha: finalHead, rounds, reason: armed.error };
 			if (armed.merged) return { status: "merged", headSha: finalHead, rounds };
 			return { status: "armed", headSha: finalHead, rounds, reason };
@@ -836,7 +852,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// GitHub rejects (not in the diff) is a rendering loss, logged
 			// here, never an outcome change.
 			const postLines = input.postLineComments ?? postFindingLineComments;
-			const lineResult = postLines({
+			await ensureFreshBotToken();
+			let lineResult = postLines({
 				run,
 				cwd: input.cwd,
 				repo: input.repo,
@@ -851,7 +868,8 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 				);
 			}
 			const driverScore = [...rounds].reverse().find((round) => round.driverScore)?.driverScore;
-			const verdict = postVerdict({
+			await ensureFreshBotToken();
+			let verdict = postVerdict({
 				run,
 				cwd: input.cwd,
 				repo: input.repo,
@@ -992,7 +1010,11 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// The same hour-lapse that kills the verdict post would strand a
 			// fix commit whose push is rejected mid-loop: refresh once and
 			// retry before reporting the round as failed.
-			if (push.exitCode !== 0 && isCheckAuthFailure(push.stderr || push.stdout)) {
+			if (
+				push.exitCode !== 0 &&
+				(isCheckAuthFailure(push.stderr || push.stdout) ||
+					isGitAuthFailure(`${push.stderr}\n${push.stdout}`))
+			) {
 				console.error(
 					`muse-ci: credential rejected pushing fix round ${round}; re-minting and retrying`,
 				);
@@ -1084,7 +1106,7 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 				token: string;
 				expiresAt?: number;
 				author: MuseFixAuthor;
-				remint?: () => Promise<string | undefined>;
+				remint?: () => Promise<string | { token: string; expiresAt?: number } | undefined>;
 		  }
 		| undefined;
 	if (botConfig) {
@@ -1096,7 +1118,10 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 				author: museBotAuthor(botConfig.appId),
 				// A lapsed installation token mid-run is healed by minting a
 				// fresh one from the same (still-secret-backed) App config.
-				remint: async () => (await mintMuseBotToken({ config: botConfig, repo })).token,
+				remint: async () => {
+					const minted = await mintMuseBotToken({ config: botConfig, repo });
+					return { token: minted.token, expiresAt: minted.expiresAt };
+				},
 			};
 			console.log(`muse-ci: posting identity: ${MUSE_BOT_SLUG}[bot] (app ${botConfig.appId})`);
 		} catch (error) {

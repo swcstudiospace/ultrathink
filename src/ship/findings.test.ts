@@ -270,6 +270,16 @@ describe("reconcileRound", () => {
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
 	});
 
+	test("a seeded finding with no recorded headSha is not auto-addressed at the same round (F-1)", () => {
+		const ledger = createLedger("acme/app", 7);
+		const legacy = finding({ headSha: undefined as unknown as string });
+		ledger.findings.push(legacy);
+		ledger.nextId = 2;
+		const fold = reconcileRound(ledger, [], { round: 1, headSha: "b".repeat(40) });
+		expect(fold.addressed).toEqual([]);
+		expect(legacy.disposition.status).toBe("open");
+	});
+
 	test("a fold over the SAME head at the same round clears nothing (anti-gaming)", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({}), raw({ body: "other", path: "src/z.ts" })], {

@@ -62,11 +62,23 @@ export type MuseCheckResult = { ok: true } | { ok: false; error: string; authFai
  * re-runnable posting loss from a genuine review failure.
  */
 const AUTH_FAILURE_PATTERN =
-	/(?:\b401\b|bad credentials|requires authentication|unauthorized|credentials were rejected|token (?:has )?expired|has been revoked)/i;
+	/(?:\bhttp\s+401\b|\bstatus(?:\s+code)?\s*:?\s*401\b|\b401\s*:\s*unauthorized|bad credentials|requires authentication|unauthorized|credentials were rejected|token (?:has )?expired|has been revoked)/i;
 
 /** True when a failed `gh` reply reads as the posting credential being rejected. */
 export function isCheckAuthFailure(text: string): boolean {
 	return AUTH_FAILURE_PATTERN.test(text);
+}
+
+/**
+ * Matches git's HTTPS credential-failure wording on a push ("Authentication
+ * failed", "Invalid username or password"), which carries no HTTP status -
+ * the gh-oriented pattern above misses the common expired-token push case.
+ */
+const GIT_AUTH_FAILURE_PATTERN = /(?:authentication failed|invalid username or password)/i;
+
+/** True when a failed `git` reply reads as the push credential being rejected. */
+export function isGitAuthFailure(text: string): boolean {
+	return GIT_AUTH_FAILURE_PATTERN.test(text);
 }
 
 const MUSE_SCORE_PATTERN = new RegExp(
