@@ -20,7 +20,7 @@ Earlier kickoff HITL (persisted in the session spec XML, carried forward): land 
 | System | Status | Evidence on merged main |
 |---|---|---|
 | GSD planning (.planning) | REPAIRED | `roadmap.analyze` lists phases 187-195; `init.milestone-op` reports v1.42, phase_count 9; STATE frontmatter `milestone: v1.42` |
-| Tracked .planning surface | 11 files (14 with this PR) | ROADMAP, STATE, PHASES-INVENTORY, milestones/* (incl. v1.42-REQUIREMENTS.md force-added by #511); this PR force-adds three phase files (187-01-SUMMARY.md and CONTEXT.md in this directory, ../n1-baseline-evidence-matrix.md), explicitly excluded from the 11-file count; phase dirs are workspace state unless force-added |
+| Tracked .planning surface | 14 files after this PR (11-file pre-PR baseline) | ROADMAP, STATE, PHASES-INVENTORY, milestones/* (incl. v1.42-REQUIREMENTS.md force-added by #511); this PR force-adds three phase files (187-01-SUMMARY.md and CONTEXT.md in this directory, ../n1-baseline-evidence-matrix.md), bringing the post-merge tracked surface from the 11-file pre-PR baseline to 14 files; phase dirs are workspace state unless force-added |
 | KB incremental refresh | PARTIAL | #510 (`a87fcee2`) merged syncKb/embedding reuse/daemon presync; merge-trigger ping MISSING (Phase 191); `reconcile-schedule.yml` is a nightly drift report, not a KB merge trigger |
 | OpenWiki incremental wiki | MISSING | full generation only; Phase 192 |
 | Five CI suites (distinct from Q2 "5 Tools") | EXISTS, all advisory | panel/TREX/enforcement/calibration/KB-feed in `src/ship/ci-suites.ts` wired into `src/ship/muse-ci.ts` (shadow, advisory); Phase 193 promotes behind certificates. Q2 "5 Tools" itself: NOT FOUND as a defined set (see Q2 above and the baseline matrix) |

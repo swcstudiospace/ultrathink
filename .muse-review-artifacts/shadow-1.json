@@ -1,10 +1,10 @@
 {
-  "briefHash": "1f4816840430b8dcd34f922b903f2bce66c12ccbd69d7381e3291bbe852f617a",
+  "briefHash": "6cc03a9154cf88e91b806a162bb128c8d1806035a3c52f103e8a9f9280079bdc",
   "verdict": {
-    "briefHash": "1f4816840430b8dcd34f922b903f2bce66c12ccbd69d7381e3291bbe852f617a",
+    "briefHash": "6cc03a9154cf88e91b806a162bb128c8d1806035a3c52f103e8a9f9280079bdc",
     "repo": "swcstudiospace/ultrathink",
     "pr": 514,
-    "headSha": "42212fbfab56a0fe20f83993ddc0b2cd8049d1b9",
+    "headSha": "fcb20ef955affc4136acb93ef224e3304c59ee5c",
     "round": 1,
     "score": {
       "score": 4,
@@ -161,8 +161,8 @@
         }
       ]
     },
-    "synthesisAt": 1797347798229,
-    "signature": "4df829855458205f64db1e8118dab2ec7fb47ddf1dded786cd414ef48e4f9e5c"
+    "synthesisAt": 1797348056929,
+    "signature": "84506c15fc1bf64cc977dee7eeb485915068707141cfc7b995a4b82236eedb1c"
   },
   "panelScore": {
     "score": 4,
@@ -181,13 +181,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4,
+    "score": 5,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 2,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -216,10 +216,7 @@
   "diff": {
     "agreed": [],
     "panelOnly": [],
-    "incumbentOnly": [
-      ".muse-review-artifacts/shadow-1.json|pattern-consistency|Committed stub replaces the full verdict schema (verdict/panelScore/incumbentScore/stageRuns) with a stale placeholder w",
-      ".planning/phases/187-gsd-drift-repair/CONTEXT.md|correctness|Row states the tracked .planning surface is 11 files, but this PR adds three tracked .planning files (187-01-SUMMARY.md,"
-    ]
+    "incumbentOnly": []
   },
   "perLens": [
     {
@@ -259,7 +256,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-514-42212fbfab56",
+    "runId": "ci-swcstudiospace/ultrathink-514-fcb20ef955af",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
