@@ -1932,8 +1932,7 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 				// declaredFor resolves a direct child of a root-level
 				// TRANSITIONS/STATES container against rootDeclaredByUri, so
 				// key it by root like a root-direct TRANSITION.
-				if ((top.name === "TRANSITIONS" || top.name === "STATES") && t.parent === top)
-					top = root;
+				if ((top.name === "TRANSITIONS" || top.name === "STATES") && t.parent === top) top = root;
 				let seen = seenTransitions.get(top);
 				if (!seen) {
 					seen = new Set();
