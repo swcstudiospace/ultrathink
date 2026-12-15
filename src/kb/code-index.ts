@@ -502,7 +502,9 @@ export function readContainedRepoFile(
 			const dot = base.lastIndexOf(".");
 			return dot >= 0 && BINARY_EXTS.has(base.slice(dot).toLowerCase());
 		};
-		const canonicalSegs = relative(rootReal, target).split(sep).filter((s) => s !== "");
+		const canonicalSegs = relative(rootReal, target)
+			.split(sep)
+			.filter((s) => s !== "");
 		const requestedSegs = relPath.split(/[\\/]/).filter((s) => s !== "" && s !== ".");
 		if (isExcludedPath(canonicalSegs) || isExcludedPath(requestedSegs)) return null;
 		// Capture the validated target's identity before open: an intermediate
@@ -919,7 +921,7 @@ CREATE TABLE IF NOT EXISTS kb_files (
  * `KB_SCHEMA_VERSION`, adding the per-file `kb_files` table. Existing tables
  * and rows are never touched; safe to run on every open.
  */
-export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void {
+export function migrateIndexDb(db: Database, _opts?: { repair?: boolean }): void {
 	const row = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
 	const version = row?.user_version ?? 0;
 	const kbFilesExisted =
