@@ -6,7 +6,8 @@
  * `phase verify` is read-only: it checks the phase record and never writes.
  */
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { withFileLock, writeFileAtomic } from "../claude/atomic.ts";
 import type { ClaudeCompleter } from "../claude/complete.ts";
 import type { SessionRecord } from "../claude/state.ts";
@@ -1937,8 +1938,29 @@ async function stepRun(ctx: Ctx): Promise<Output> {
  * never passed through. The realpath containment check catches a symlinked file or parent component
  * that resolves outside the canonical sessions directory.
  */
-/** True when any existing component of `resolved` (root to leaf) is a symlink: an intermediate linkancestor must not launder the path. */
+/** True when any component of `resolved` below a trusted root is a symlink: an intermediate linked ancestor must not launder the path. Components at or above the trusted root (canonicalized first, e.g. macOS `/var` -> `/private/var` under tmpdir, or a symlinked $HOME) are OS-level and trusted, so they are not walked. */
 function hasSymlinkComponent(resolved: string): boolean {
+	const roots: string[] = [];
+	for (const candidate of [tmpdir(), homedir(), defaultStateDir(), process.cwd()]) {
+		const lexical = resolve(candidate);
+		roots.push(lexical);
+		try {
+			roots.push(realpathSync(lexical));
+		} catch {
+			// The lexical form still bounds the check below.
+		}
+	}
+	for (const root of roots) {
+		if (resolved === root || resolved.startsWith(`${root}${sep}`)) {
+			const relative = resolved.slice(root.length).split(sep).filter((part) => part !== "");
+			let current = root;
+			for (const part of relative) {
+				current = join(current, part);
+				if (lstatSync(current).isSymbolicLink()) return true;
+			}
+			return false;
+		}
+	}
 	const parts = resolved.split("/").filter((part) => part !== "");
 	let current = resolved.startsWith("/") ? "/" : "";
 	for (const part of parts) {
@@ -2084,19 +2106,40 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
 	const boundShip = readShip(ctx.statePath);
 	const pr = boundShip?.pr;
-	if (pr && boundShip?.phase !== "merged") {
-		// Gate on externally verified evidence: GitHub must report this PR MERGED (for this repo/head).
+	// Idempotent only when the phase is merged and no recorded passed merge attempt names a
+	// different head (markShipMerged's rule); every other mark-merged writes a new passed
+	// attempt for pr.head and must be verified below, merged phase or not.
+	const recordedMerge = [...(boundShip?.attempts ?? [])]
+		.reverse()
+		.find(
+			(a) =>
+				a?.step === "merge" &&
+				a?.outcome === "passed" &&
+				typeof a.headSha === "string" &&
+				a.headSha !== "",
+		);
+	const idempotent =
+		boundShip?.phase === "merged" && pr !== undefined &&
+		(recordedMerge === undefined || recordedMerge.headSha === pr.head);
+	if (pr && !idempotent) {
+		// Gate on externally verified evidence: GitHub must report this PR MERGED, in a known
+		// repo equal to the cwd repo, at this head (full SHA or an explicit sha-like prefix of it).
 		const github = ctx.deps.github(ctx.cwd);
 		const boundRepo = prRepo(pr);
 		const cwdRepo = github.repo()?.name;
 		const status = github.prStatus(pr.number);
-		const shaLike = /^[0-9a-f]{7,64}$/i.test(pr.head);
+		const boundHead = typeof pr.head === "string" ? pr.head.toLowerCase() : "";
+		const headMatches =
+			/^[0-9a-f]{7,64}$/.test(boundHead) &&
+			status !== undefined &&
+			status.headSha.toLowerCase().startsWith(boundHead);
 		if (
 			!status ||
 			status.state !== "MERGED" ||
-			(boundRepo && cwdRepo && boundRepo !== cwdRepo) ||
-			(boundRepo && !cwdRepo) ||
-			(shaLike && status.headSha !== pr.head)
+			boundRepo === undefined ||
+			cwdRepo === undefined ||
+			boundRepo !== cwdRepo ||
+			!headMatches
 		)
 			return { ok: false, done: false, reason: "PR merge not verified on GitHub" };
 	}
@@ -2248,6 +2291,7 @@ export async function runShip(
 		const wanted = parsePrNumber(prNumber);
 		if (wanted === undefined) return usageError("bind needs --pr <number>");
 		if (!present(head)) return usageError("bind needs --head <sha>");
+		if (!/^[0-9a-f]{7,64}$/i.test(head)) return usageError("bind --head must be a sha");
 		if (sessionsDir !== undefined || mergedAt !== undefined || mergeSha !== undefined)
 			return usageError(
 				"bind takes --state, --repo, --pr, --head, --base, --url and --replace only",

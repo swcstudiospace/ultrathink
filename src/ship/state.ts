@@ -212,6 +212,10 @@ export function bindShip(
 				if (ship.reviewWaiver?.headSha !== pr.head) delete ship.reviewWaiver;
 				if (ship.pending?.headSha !== pr.head) delete ship.pending;
 				if (ship.waiting?.headSha !== pr.head) delete ship.waiting;
+				// Assessment was computed for the old head's diff; it carries no head key in the
+				// type, so unless a recorded assessment is keyed to the new head it must not carry over.
+				if ((ship.assessment as { headSha?: unknown } | undefined)?.headSha !== pr.head)
+					delete ship.assessment;
 				// A passed merge attempt for the old head must not launder onto the new head.
 				if (Array.isArray(prior.attempts))
 					ship.attempts = prior.attempts.filter(
