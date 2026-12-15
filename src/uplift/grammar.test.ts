@@ -1373,6 +1373,27 @@ describe("review findings F-4..F-9 (round-10 regressions)", () => {
 			"fsm_dangling_transition",
 		);
 	});
+	test("F-5 round-2: many foreign-prefixed attributes resolve in one pass (no O(A^2) alignment)", () => {
+		const foreign = Array.from({ length: 12_000 }, (_, i) => `other:a${i}="v${i}"`).join(" ");
+		const xml = canonical(
+			"BUILD_PROMPT",
+			`${CORE}<SURF xmlns:other="urn:other" xmlns:same="urn:self">` +
+				`<same:WIDGET ${foreign} other:from="bad" same:from="good" same:to="P" to="U" same:name="N" />` +
+				`</SURF>`,
+		);
+		const started = Date.now();
+		const widget = findAll(parseSpec(xml).root!, "WIDGET")[0]!;
+		expect(Date.now() - started).toBeLessThan(5_000);
+		// Foreign-prefixed attributes never resolve as the plain local...
+		expect(widget.attrs.a0).toBeUndefined();
+		expect(widget.attrs.a11999).toBeUndefined();
+		expect(widget.attrs["other:a0"]).toBe("v0");
+		// ...the first same-element-namespace prefixed attribute wins...
+		expect(widget.attrs.from).toBe("good");
+		expect(widget.attrs.name).toBe("N");
+		// ...and a genuine unprefixed attribute wins regardless of order.
+		expect(widget.attrs.to).toBe("U");
+	});
 	test("F-7: deep chain repair completes without quadratic rescans", () => {
 		const deep = canonical("BUILD_PROMPT", `${CORE + "<A>".repeat(900)}x${"</A>".repeat(900)}`);
 		const r = repairSpecOnce(deep);

@@ -1249,19 +1249,48 @@ export function parseSpec(xml: string): ParseOutcome {
 			text: "",
 		};
 		// F-5: align the exported local-name alias with the validator's resolution
-		// (localAttrValue, F-6 round-1: a genuine unprefixed attribute wins;
-		// otherwise same-element-namespace prefixed wins, else first prefixed), so
-		// attrs.* readers see the name/from/to the FSM gate certified.
+		// (localAttrValue semantics, F-6 round-1: a genuine unprefixed attribute
+		// wins; otherwise the first prefixed attribute whose bound URI equals the
+		// element's own - no foreign-URI fallback), so attrs.* readers see the
+		// name/from/to the FSM gate certified.
+		// F-5 round-2: ONE pass over the attribute keys (prefix URIs cached per
+		// element) instead of one localAttrValue scan per distinct local, which
+		// was O(A^2) on an element with tens of thousands of never-matching
+		// foreign-prefixed attributes despite MAX_PARSE_INPUT_LENGTH.
 		{
+			const genuine = genuineUnprefixedKeys.get(nodeAttrs);
+			const keys = Object.keys(nodeAttrs);
+			const snapshot = new Set(keys);
+			const prefixUris = new Map<string, string | undefined>();
+			const uriOfPrefix = (prefix: string): string | undefined => {
+				if (prefixUris.has(prefix)) return prefixUris.get(prefix);
+				let uri: string | undefined;
+				const key = `xmlns:${prefix}`;
+				for (let n: SpecNode | null = node; n; n = n.parent)
+					if (key in n.attrs) {
+						uri = n.attrs[key]!;
+						break;
+					}
+				if (uri === undefined && prefix === "xml") uri = XML_NS_URI;
+				prefixUris.set(prefix, uri);
+				return uri;
+			};
 			const locals = new Set<string>();
-			for (const k of Object.keys(nodeAttrs)) {
+			const sameNsPrefixed = new Map<string, string>();
+			for (const k of keys) {
 				if (k.startsWith("xmlns:")) continue;
 				const local = k.slice(k.lastIndexOf(":") + 1);
 				if (local === "xmlns" || local === "grammar") continue;
 				locals.add(local);
+				if (!k.includes(":") || sameNsPrefixed.has(local)) continue;
+				const uri = uriOfPrefix(k.slice(0, k.indexOf(":")));
+				if (uri !== undefined && uri === (node.namespaceURI ?? ""))
+					sameNsPrefixed.set(local, nodeAttrs[k]!);
 			}
 			for (const local of locals) {
-				const resolved = localAttrValue(node, local);
+				// Genuine unprefixed: parseAttrs already aliased its value - keep it.
+				if (genuine ? genuine.has(local) : snapshot.has(local)) continue;
+				const resolved = sameNsPrefixed.get(local);
 				if (resolved === undefined) delete nodeAttrs[local];
 				else nodeAttrs[local] = resolved;
 			}
