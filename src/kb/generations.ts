@@ -172,9 +172,22 @@ function gitCatFileBatch(repoRoot: string, oids: string[]): Map<string, string |
 			if (nl < 0) break;
 			const header = buf.subarray(off, nl).toString("utf8").split(" ");
 			off = nl + 1;
-			const size = header[1] === "missing" ? NaN : Number.parseInt(header[2] ?? "", 10);
-			if (!Number.isFinite(size) || size < 0) {
+			// Desync guard: a mismatched oid means the batch stream is
+			// misaligned; fail the chunk so callers retry per-oid.
+			if (header[0] !== oid) return false;
+			if (header[1] === "missing") {
 				out.set(oid, null);
+				continue;
+			}
+			const size = Number.parseInt(header[2] ?? "", 10);
+			if (!Number.isFinite(size) || size < 0 || off + size > buf.length) {
+				out.set(oid, null);
+				continue;
+			}
+			if (header[1] !== "blob") {
+				// Consume the non-blob payload to stay aligned, never decode it as text.
+				out.set(oid, null);
+				off += size + 1;
 				continue;
 			}
 			out.set(oid, buf.subarray(off, off + size).toString("utf8"));
@@ -414,8 +427,17 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 				}
 				continue;
 			}
+			// Skip keys under an uninitialized gitlink (mirroring resolveInTree);
+			// initialized gitlinks are expanded by the loop below.
+			const uninitGitlinks: string[] = [];
+			for (const [gp, ge] of tree) {
+				if (ge.mode !== "160000") continue;
+				if (!existsSync(join(join(repoRoot, ...gp.split("/")), ".git"))) uninitGitlinks.push(gp);
+			}
 			for (const q of tree.keys()) {
-				if (q.startsWith(`${targetRel}/`)) paths.add(`${full}/${q.slice(targetRel.length + 1)}`);
+				if (!q.startsWith(`${targetRel}/`)) continue;
+				if (uninitGitlinks.some((gp) => q === gp || q.startsWith(`${gp}/`))) continue;
+				paths.add(`${full}/${q.slice(targetRel.length + 1)}`);
 			}
 			// Gitlinks under the same-tree target dir: recurse into submodules.
 			for (const [q, qe] of tree) {
@@ -1429,12 +1451,10 @@ export function deriveChangedSet(
 			// malformed-stream throw on otherwise valid repos.
 			out.push({ path: paths[0] as string, status: "M" });
 		} else if (letter === "C") {
-			// F-23: -C is never requested (only -M); a C entry can only
-			// appear via repo config diff.renames=copies. Fail closed
-			// instead of silently indexing a copy dest as a plain add.
-			throw new GenerationError(
-				`unexpected copy (C) entry in git diff --name-status -z stream for ${paths[1] as string}; copies are not requested, refusing to treat it as an add`,
-			);
+			// Repo-local diff.renames=copies can emit C despite -M only:
+			// a copy leaves the source unchanged, so the dest is factually
+			// an add. Treat as A of the destination instead of failing.
+			out.push({ path: paths[1] as string, status: "A" });
 		}
 	}
 	out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -2555,7 +2575,16 @@ export async function applyGeneration(
 			const isPrefixPath = (p: string): boolean => gitlinkPaths.has(p);
 			const effectiveByPath = new Map<string, ChangedFile>();
 			const addEffective = (e: ChangedFile): void => {
-				if (!effectiveByPath.has(e.path)) effectiveByPath.set(e.path, e);
+				const prev = effectiveByPath.get(e.path);
+				if (prev === undefined) {
+					effectiveByPath.set(e.path, e);
+					return;
+				}
+				// Order-independent intent: a walked/non-D entry (e.g. a file
+				// re-added at a renamed gitlink's old prefix) wins over a
+				// stale D regardless of iteration order; D never overrides it.
+				if (prev.status === "D" && e.status !== "D" && walkedPaths.has(e.path))
+					effectiveByPath.set(e.path, e);
 			};
 			for (const entry of changedSet) {
 				addEffective(entry);

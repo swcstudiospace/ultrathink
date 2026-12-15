@@ -422,12 +422,17 @@ export function isContainedPath(rootReal: string, target: string): boolean {
 	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
+/** Single canonical segment split: POSIX `/` only (backslash is a filename char); Windows both separators. */
+function repoRelSegs(relPath: string): string[] {
+	return relPath.split(sep === "/" ? "/" : /[\\/]/);
+}
+
 function containedRepoPathFromReal(rootReal: string, relPath: string): string | null {
 	// Lexical escape check first: a `..` segment that climbs above the root
 	// is rejected even when the root is `/` (where POSIX join would clamp
 	// `../etc/hosts` back inside the root and containment would pass).
 	let depth = 0;
-	for (const seg of relPath.split(/[\\/]/)) {
+	for (const seg of repoRelSegs(relPath)) {
 		if (seg === "" || seg === ".") continue;
 		if (seg === "..") {
 			depth -= 1;
@@ -435,7 +440,7 @@ function containedRepoPathFromReal(rootReal: string, relPath: string): string | 
 		} else depth += 1;
 	}
 	try {
-		const target = realpathSync(join(rootReal, ...relPath.split("/")));
+		const target = realpathSync(join(rootReal, ...repoRelSegs(relPath)));
 		return isContainedPath(rootReal, target) ? target : null;
 	} catch {
 		return null;
@@ -505,7 +510,7 @@ export function readContainedRepoFile(
 		const canonicalSegs = relative(rootReal, target)
 			.split(sep)
 			.filter((s) => s !== "");
-		const requestedSegs = relPath.split(/[\\/]/).filter((s) => s !== "" && s !== ".");
+		const requestedSegs = repoRelSegs(relPath).filter((s) => s !== "" && s !== ".");
 		if (isExcludedPath(canonicalSegs) || isExcludedPath(requestedSegs)) return null;
 		// Capture the validated target's identity before open: an intermediate
 		// component swapped between validation and open yields a different
@@ -520,7 +525,7 @@ export function readContainedRepoFile(
 		// (on both the target and the walked path) reject a component swapped
 		// between validation and open. O_NOFOLLOW mode keeps opening the
 		// resolved target, whose final component cannot be a symlink.
-		const walkedPath = join(rootReal, ...relPath.split("/"));
+		const walkedPath = join(rootReal, ...repoRelSegs(relPath));
 		const openPath = nofollow === undefined ? walkedPath : target;
 		// O_NONBLOCK: a FIFO/device swapped in after validation must fail the
 		// fstat isFile check below instead of blocking the open indefinitely.
@@ -655,10 +660,20 @@ export function walkRepoSource(
 		// one. A case-variant alias visit is merely non-canonical here;
 		// the canonical re-walk still runs and reporting uses real segments.
 		const isCanonical = isExactCanonical;
-		const wasCanonical = visitedDirs.get(realDir);
+		// Key by dev+ino, not realpath string: case-insensitive filesystems
+		// (APFS) can realpath the same inode with different casing, missing
+		// the map and double-walking/deduping by case-variant strings.
+		let dirKey = realDir;
+		try {
+			const st = statSync(realDir);
+			dirKey = `${st.dev}:${st.ino}`;
+		} catch {
+			// Fall back to the path string.
+		}
+		const wasCanonical = visitedDirs.get(dirKey);
 		if (wasCanonical === true) return;
 		if (wasCanonical === false && !isCanonical) return;
-		visitedDirs.set(realDir, isCanonical);
+		visitedDirs.set(dirKey, isCanonical);
 		const entries = readdirSync(dir, { withFileTypes: true })
 			.slice()
 			.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -949,28 +964,23 @@ export function migrateIndexDb(db: Database, _opts?: { repair?: boolean }): void
 		// for explicit { repair: true } opens (generation apply on its
 		// scratch copy), so a normal open of a large corpus stays O(1).
 		let needsBackfill = kbFilesExisted === 0;
-		// F-20: probe on every open, not only explicit repair opens - a
-		// partial kb_files would otherwise silently serve an inventory
-		// that diverges from chunks (and under-report doc/file counts).
+		// F-20/F-18: probe on every open, not only explicit repair opens.
+		// NOT EXISTS (not NOT IN) is NULL-safe: a chunks.path NULL row
+		// makes NOT IN evaluate to NULL for all rows and skips backfill.
+		// The empty-inventory probe runs regardless of the first result.
 		if (!needsBackfill && chunksExisted > 0) {
 			needsBackfill =
 				db
 					.query<Record<string, never>, []>(
-						"SELECT 1 FROM chunks WHERE path NOT IN (SELECT path FROM kb_files) LIMIT 1",
+						"SELECT 1 FROM chunks WHERE NOT EXISTS (SELECT 1 FROM kb_files WHERE kb_files.path = chunks.path) LIMIT 1",
 					)
 					.get() != null;
-		}
-		if (!needsBackfill) {
 			const kbFilesEmpty =
 				db.query<Record<string, never>, []>("SELECT 1 FROM kb_files LIMIT 1").get() == null;
-			if (kbFilesEmpty) {
-				// F-20: a kb_files-only DB stamped 1 has no chunks table; probing
-				// it would throw instead of stamping/backfilling.
-				const chunksExist =
-					chunksExisted > 0 &&
+			if (kbFilesEmpty)
+				needsBackfill =
+					needsBackfill ||
 					db.query<Record<string, never>, []>("SELECT 1 FROM chunks LIMIT 1").get() != null;
-				needsBackfill = chunksExist;
-			}
 		}
 		if (needsBackfill)
 			db.transaction(() => {

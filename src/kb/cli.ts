@@ -498,12 +498,11 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			k.toUpperCase().endsWith("_KEY") ||
 			k.toUpperCase().endsWith("APIKEY");
 		if (INNOCUOUS_VALUES.has(v.trim().toLowerCase())) continue;
-		// Exact scrubbing only for values long enough not to corrupt
-		// diagnostics: strong credential names at >=4 chars, weak
-		// (AUTH/BEARER/AUTHORIZATION/substring) names at >=8. Header-shape
-		// scrubs below and the named ULTRATHINK_KB_TOKEN scrub above still
-		// catch shorter secrets in Bearer/api-key forms.
-		if (v.trim().length < (strong ? 4 : 8)) continue;
+		// Exact scrubbing only for values >=8 chars for every credential
+		// shape: a 4-char value split/join would corrupt SHAs/identifiers
+		// containing it. Header-shape scrubs below and the named
+		// ULTRATHINK_KB_TOKEN scrub above still catch short secrets.
+		if (v.trim().length < 8) continue;
 		if (segments.some((s) => CRED_SEGMENTS.has(s)) || strong || hasAuthSubstring)
 			secretValues.push(v);
 	}
