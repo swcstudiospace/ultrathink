@@ -1939,50 +1939,59 @@ async function stepRun(ctx: Ctx): Promise<Output> {
  * never passed through. The realpath containment check catches a symlinked file or parent component
  * that resolves outside the canonical sessions directory.
  */
-/** True when any component of `resolved` below a trusted root is a symlink: an intermediate linked ancestor must not launder the path. Components at or above the trusted root (canonicalized first, e.g. macOS `/var` -> `/private/var` under tmpdir, or a symlinked $HOME) are OS-level and trusted, so they are not walked. */
+/** Trusted sessions root: only `<defaultStateDir>/sessions` (realpath). A directory merely named `sessions` anywhere else is not a sessions dir. */
+function trustedSessionsReal(): string | undefined {
+	try {
+		return realpathSync(join(defaultStateDir(), "sessions"));
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * True when any component of `resolved` is a symlink, walking every component from the
+ * filesystem root (sep-joined) — never stopping at the first matching root. The only
+ * exempt symlinks are ancestors of (or equal to) the trusted state dir in lexical or
+ * real form (OS-level links such as macOS `/var` -> `/private/var`); a symlinked
+ * ancestor at/above cwd/HOME/tmpdir therefore cannot launder a path into the trusted
+ * sessions dir, and no other root (cwd, home, tmpdir) is trusted.
+ */
 function hasSymlinkComponent(resolved: string): boolean {
-	const roots: string[] = [];
-	for (const candidate of [tmpdir(), homedir(), defaultStateDir(), process.cwd()]) {
-		const lexical = resolve(candidate);
-		roots.push(lexical);
-		try {
-			roots.push(realpathSync(lexical));
-		} catch {
-			// The lexical form still bounds the check below.
-		}
+	const exemptRoots: string[] = [];
+	const lexicalRoot = resolve(defaultStateDir());
+	exemptRoots.push(lexicalRoot);
+	try {
+		exemptRoots.push(realpathSync(lexicalRoot));
+	} catch {
+		// Lexical form above still exempts its ancestors.
 	}
-	for (const root of roots) {
-		if (resolved === root || resolved.startsWith(`${root}${sep}`)) {
-			const relative = resolved
-				.slice(root.length)
-				.split(sep)
-				.filter((part) => part !== "");
-			let current = root;
-			for (const part of relative) {
-				current = join(current, part);
-				if (lstatSync(current).isSymbolicLink()) return true;
-			}
-			return false;
-		}
-	}
-	const parts = resolved.split("/").filter((part) => part !== "");
-	let current = resolved.startsWith("/") ? "/" : "";
+	const isExempt = (prefix: string) =>
+		exemptRoots.some((root) => prefix === root || root.startsWith(`${prefix}${sep}`));
+	const parts = resolved.split(sep).filter((part) => part !== "");
+	let current = resolved.startsWith(sep) ? sep : "";
 	for (const part of parts) {
-		current = current.endsWith("/") || current === "" ? `${current}${part}` : `${current}/${part}`;
-		if (lstatSync(current).isSymbolicLink()) return true;
+		current = current === sep || current === "" ? join(current, part) : join(current, part);
+		if (lstatSync(current).isSymbolicLink() && !isExempt(current)) return true;
 	}
 	return false;
 }
 
-/** A real (no symlinked component, leaf included) `sessions` directory, or undefined on any doubt. */
+/** Exact GitHub head verification: status present, headSha a string, and exact case-insensitive equality — a short prefix of the real SHA never verifies. */
+function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean {
+	if (!status || typeof status.headSha !== "string" || typeof boundHead !== "string") return false;
+	if (!/^[0-9a-f]+$/i.test(boundHead) || !/^[0-9a-f]+$/i.test(status.headSha)) return false;
+	return status.headSha.toLowerCase() === boundHead.toLowerCase();
+}
+
+/** The trusted sessions directory only (see trustedSessionsReal), or undefined on any doubt. */
 function realSessionsDir(sessionsDir: string): string | undefined {
 	const resolved = resolve(sessionsDir);
 	try {
 		if (!lstatSync(resolved).isDirectory()) return undefined;
 		if (hasSymlinkComponent(resolved)) return undefined;
-		if (basename(resolved) !== "sessions") return undefined;
 		const real = realpathSync(resolved);
-		return basename(real) === "sessions" ? real : undefined;
+		const trusted = trustedSessionsReal();
+		return trusted !== undefined && real === trusted ? real : undefined;
 	} catch {
 		return undefined;
 	}
@@ -1994,7 +2003,8 @@ function inSessionsDir(statePath: string): boolean {
 	try {
 		if (hasSymlinkComponent(resolved)) return false;
 		const realDir = realpathSync(dir);
-		if (basename(realDir) !== "sessions") return false;
+		const trusted = trustedSessionsReal();
+		if (trusted === undefined || realDir !== trusted) return false;
 		return dirname(realpathSync(resolved)) === realDir;
 	} catch {
 		return false;
@@ -2016,6 +2026,7 @@ function isValidRepo(value: string): boolean {
 function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 	if (!inSessionsDir(ctx.statePath))
 		return { ok: false, done: false, reason: "state path is not in a sessions directory" };
+	let expectedPriorPr: PrRef | undefined;
 	if (replace) {
 		const prior = readShip(ctx.statePath);
 		const priorPr = prior?.pr;
@@ -2025,28 +2036,28 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 			pr.repo !== undefined &&
 			prRepo(priorPr) === pr.repo;
 		// `--replace` archives the in-flight PR into the bounded history: only a GitHub-verified
-		// replacement (this cwd's repo, existing PR, head matching as in stepMarkMerged) may
-		// displace it, so format-valid fake binds cannot evict the legitimate entry.
+		// replacement (this cwd's repo, existing PR, head exactly matching as in stepMarkMerged) may
+		// displace it, so format-valid fake binds cannot evict the legitimate entry. The verified
+		// prior snapshot is re-checked under lock by bindShip (expectedPriorPr): if the bound PR
+		// changed since this read, the displacement is refused as a mismatch, not applied.
 		if (priorPr && prior && !isFinished(prior) && !samePr) {
 			const github = ctx.deps.github(ctx.cwd);
 			const cwdRepo = github.repo()?.name;
 			const status = github.prStatus(pr.number);
-			const boundHead = typeof pr.head === "string" ? pr.head.toLowerCase() : "";
-			const headMatches =
-				/^[0-9a-f]{7,64}$/.test(boundHead) &&
-				status !== undefined &&
-				status.headSha.toLowerCase().startsWith(boundHead);
 			if (
 				pr.repo === undefined ||
 				cwdRepo === undefined ||
 				pr.repo !== cwdRepo ||
-				!status ||
-				!headMatches
+				!headVerified(status, pr.head)
 			)
 				return { ok: false, done: false, reason: "replacement PR not verified on GitHub" };
+			expectedPriorPr = priorPr;
 		}
 	}
-	const result = bindShip(ctx.statePath, pr, { replace });
+	const result = bindShip(ctx.statePath, pr, {
+		replace,
+		...(expectedPriorPr ? { expectedPriorPr } : {}),
+	});
 	switch (result.outcome) {
 		case "bound":
 			return {
@@ -2058,6 +2069,8 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 			};
 		case "updated":
 			return { ok: true, done: true, pr, updated: true };
+		case "mismatch":
+			return { ok: false, done: false, reason: "replacement PR not verified on GitHub" };
 		case "refused":
 			return { ok: false, done: false, reason: result.reason ?? "session is bound to another PR" };
 		default:
@@ -2163,11 +2176,7 @@ function stepMarkMerged(ctx: Ctx, opts: { mergedAt?: number; mergeSha?: string }
 		const boundRepo = prRepo(pr);
 		const cwdRepo = github.repo()?.name;
 		const status = github.prStatus(pr.number);
-		const boundHead = typeof pr.head === "string" ? pr.head.toLowerCase() : "";
-		const headMatches =
-			/^[0-9a-f]{7,64}$/.test(boundHead) &&
-			status !== undefined &&
-			status.headSha.toLowerCase().startsWith(boundHead);
+		const headMatches = headVerified(status, pr.head);
 		if (
 			!status ||
 			status.state !== "MERGED" ||

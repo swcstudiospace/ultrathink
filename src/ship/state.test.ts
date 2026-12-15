@@ -342,7 +342,7 @@ describe("bindShip", () => {
 				updatedAt: 5,
 			},
 		});
-		const result = bindShip(statePath, { ...PR7, head: "abcdef1" }, {}, 100);
+		const result = bindShip(statePath, { ...PR7, head: full.toUpperCase() }, {}, 100);
 		expect(result.outcome).toBe("updated");
 		expect(result.ship?.phase).toBe("needs-fixes");
 		expect(result.ship?.rounds).toEqual([round]);

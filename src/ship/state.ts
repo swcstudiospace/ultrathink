@@ -140,18 +140,13 @@ export function isFinished(ship: Partial<ShipState>): boolean {
 }
 
 /**
- * Head equality for recorded SHAs: case-insensitive, and a 7-64 hex form matches any longer hex
- * SHA it prefixes (the short/uppercase spellings `bind` accepts name the same commit as the full
- * GitHub SHA). Non-hex heads (legacy records) only match case-insensitively, never by prefix.
+ * Head equality for recorded SHAs: exact, case-insensitive equality only. A short hex prefix
+ * (7 chars is 28 bits) must never match a longer SHA it prefixes: prefix matching would let a
+ * different commit sharing the prefix pass review/merge checks for the recorded head.
  */
 export function sameHead(a: unknown, b: unknown): boolean {
 	if (typeof a !== "string" || typeof b !== "string" || a === "" || b === "") return false;
-	const x = a.toLowerCase();
-	const y = b.toLowerCase();
-	if (x === y) return true;
-	const short = x.length <= y.length ? x : y;
-	const long = x.length <= y.length ? y : x;
-	return /^[0-9a-f]{7,64}$/.test(short) && long.startsWith(short);
+	return a.toLowerCase() === b.toLowerCase();
 }
 
 /** owner/repo of a recorded PR: its own `repo`, else parsed from a `https://github.com/<owner>/<repo>/pull/<n>` url. */
@@ -161,7 +156,7 @@ function prRepo(pr: PrRef): string | undefined {
 	return match ? `${match[1]}/${match[2]}` : undefined;
 }
 
-type BindShipOutcome = "bound" | "updated" | "refused" | "unavailable";
+type BindShipOutcome = "bound" | "updated" | "refused" | "mismatch" | "unavailable";
 
 export interface BindShipResult {
 	outcome: BindShipOutcome;
@@ -187,7 +182,7 @@ export interface BindShipResult {
 export function bindShip(
 	statePath: string,
 	pr: PrRef,
-	opts: { replace?: boolean } = {},
+	opts: { replace?: boolean; expectedPriorPr?: PrRef } = {},
 	now: number = Date.now(),
 	lock: LockOptions = HOOK_LOCK,
 ): BindShipResult {
@@ -216,30 +211,52 @@ export function bindShip(
 						: { outcome: "unavailable" };
 				}
 				// Head changed: prior review/merge state was for the old head and must not
-				// launder onto the new, unreviewed one. Attempts stay as an audit log.
-				const ship: ShipState = { phase: "not-done", rounds: [], ...prior, pr, updatedAt: now };
-				ship.phase = "pr-open";
-				ship.rounds = (Array.isArray(prior.rounds) ? prior.rounds : []).filter((round) =>
-					sameHead(round?.headSha, pr.head),
-				);
-				delete ship.mergedAt;
-				delete ship.blockedReason;
-				if (!sameHead(ship.reviewWaiver?.headSha, pr.head)) delete ship.reviewWaiver;
-				if (!sameHead(ship.pending?.headSha, pr.head)) delete ship.pending;
-				if (!sameHead(ship.waiting?.headSha, pr.head)) delete ship.waiting;
-				// Assessment was computed for the old head's diff; it carries no head key in the
-				// type, so unless a recorded assessment is keyed to the new head it must not carry over.
-				if (!sameHead((ship.assessment as { headSha?: unknown } | undefined)?.headSha, pr.head))
-					delete ship.assessment;
-				// A passed merge attempt for the old head must not launder onto the new head.
-				if (Array.isArray(prior.attempts))
-					ship.attempts = prior.attempts.filter(
-						(a) =>
-							!(a?.step === "merge" && a?.outcome === "passed" && !sameHead(a.headSha, pr.head)),
-					);
+				// launder onto the new, unreviewed one. Build the ship from scratch keeping
+				// only history and audit attempts: no assessment (it has no reliable head
+				// key), waiver, pending/waiting, merge/block stamps or any unenumerated
+				// prior field carries over. A passing attempt (review or merge) without an
+				// exact head match — including a missing/non-string headSha — is dropped;
+				// non-passing attempts stay as audit log.
+				const ship: ShipState = {
+					phase: "pr-open",
+					rounds: (Array.isArray(prior.rounds) ? prior.rounds : []).filter((round) =>
+						sameHead(round?.headSha, pr.head),
+					),
+					pr,
+					...(Array.isArray(prior.attempts)
+						? {
+								attempts: prior.attempts.filter(
+									(a) =>
+										!(
+											(a?.outcome === "passed" || a?.outcome === "waived") &&
+											!sameHead(a?.headSha, pr.head)
+										),
+								),
+							}
+						: {}),
+					...(Array.isArray(prior.history) && prior.history.length > 0
+						? { history: prior.history }
+						: {}),
+					updatedAt: now,
+				};
 				return writeRecord(statePath, { ...record, ship })
 					? { outcome: "updated", ship }
 					: { outcome: "unavailable" };
+			}
+			// Locked re-verification for --replace (F-1): the caller verified a snapshot of the
+			// in-flight PR on GitHub before this write; only displace/archive it when the PR
+			// still bound under lock is exactly that verified one. A changed/disappeared
+			// prior PR mismatches instead of being silently archived unverified.
+			if (opts.expectedPriorPr) {
+				const expected = opts.expectedPriorPr;
+				const matches =
+					priorPr !== undefined &&
+					priorPr.number === expected.number &&
+					priorRepo !== undefined &&
+					prRepo(expected) !== undefined &&
+					priorRepo === prRepo(expected) &&
+					sameHead(priorPr.head, expected.head);
+				if (!matches) return { outcome: "mismatch" };
 			}
 			if (priorPr && !isFinished(prior) && !opts.replace) {
 				return {

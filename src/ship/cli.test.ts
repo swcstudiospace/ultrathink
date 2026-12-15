@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { SessionRecord } from "../claude/state.ts";
+import { defaultStateDir, type SessionRecord } from "../claude/state.ts";
 import { createDecisions } from "../decisions/gate.ts";
 import { DEFAULT_DECISIONS_CONFIG } from "../decisions/types.ts";
 import type { DecisionsConfig, DecisionsErrorKind } from "../decisions/types.ts";
@@ -3178,9 +3178,10 @@ describe("phase verify", () => {
 });
 
 describe("session↔PR binding commands", () => {
-	const sessionsDir = () => join(dir, "sessions");
+	const sessionsDir = () => join(defaultStateDir(), "sessions");
 	const bindPath = () => join(sessionsDir(), "s.json");
 	function seedSession(shipSection?: Record<string, unknown>): void {
+		rmSync(sessionsDir(), { recursive: true, force: true });
 		mkdirSync(sessionsDir(), { recursive: true });
 		writeFileSync(
 			bindPath(),
@@ -3552,7 +3553,7 @@ describe("session↔PR binding commands", () => {
 				"def5678",
 				"--replace",
 			],
-			deps({ status: { state: "OPEN", headSha: "def5678abc1234" } }),
+			deps({ status: { state: "OPEN", headSha: "def5678" } }),
 		);
 		expect(ok.output).toMatchObject({ ok: true, done: true, displaced: { number: 7 } });
 	});
