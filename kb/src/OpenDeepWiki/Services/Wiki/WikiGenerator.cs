@@ -666,27 +666,66 @@ Execute the workflow now. The runtime context already contains the directory tre
         var leafLookup = BuildLeafLookup(leavesBefore);
         var scoutRan = false;
 
-        // DESIGN §1.4: bounded structural scout — the one escape hatch, catalog-scope only.
-        if (ShouldRunStructuralScout(orphanAdditions.Count, HasTopLevelDirectoryRename(changedPaths), _incrementalUpdateOptions.MaxOrphanAddsBeforeScout))
+        // F-9: begin the page-processing transaction before the scout so scout
+        // EditCatalog changes roll back with a failed page run.
+        var runTransaction = await EfContextTransaction.BeginIfSupportedAsync(_context, cancellationToken);
+        try
         {
-            await RunStructuralScoutAsync(workspace, branchLanguage, changedPaths, orphanAdditions, cancellationToken);
-            scoutRan = true;
-
-            var leavesAfter = await WikiPageGenerationRecordService.LoadLeavesAsync(_context, branchLanguage.Id, cancellationToken);
-            var newPages = leavesAfter
-                .Where(leaf => !leafLookup.ContainsKey(leaf.Path))
-                .Select(leaf => new PageImpact(leaf.Path, leaf.DocFileId, ImpactReason.OrphanAddition))
-                .ToList();
-            if (newPages.Count > 0)
+            // DESIGN §1.4: bounded structural scout — the one escape hatch, catalog-scope only.
+            if (ShouldRunStructuralScout(orphanAdditions.Count, HasTopLevelDirectoryRename(changedPaths), _incrementalUpdateOptions.MaxOrphanAddsBeforeScout))
             {
-                pageImpacts = OrderImpactsForRun(orderedImpacts.Concat(newPages).ToList());
-            }
+                await RunStructuralScoutAsync(workspace, branchLanguage, changedPaths, orphanAdditions, cancellationToken);
+                scoutRan = true;
 
-            leafLookup = BuildLeafLookup(leavesAfter);
+                var leavesAfter = await WikiPageGenerationRecordService.LoadLeavesAsync(_context, branchLanguage.Id, cancellationToken);
+                var newLeaves = leavesAfter.Where(leaf => !leafLookup.ContainsKey(leaf.Path)).ToList();
+                // F-8: only leaves corresponding to orphan/changed paths are auto-generated.
+                var newPages = newLeaves
+                    .Where(leaf => ScoutLeafCorresponds(leaf, orphanAdditions, changedPaths))
+                    .Select(leaf => new PageImpact(leaf.Path, leaf.DocFileId, ImpactReason.OrphanAddition))
+                    .ToList();
+                if (newLeaves.Count != newPages.Count)
+                {
+                    _logger.LogWarning(
+                        "Structural scout added {DroppedCount} catalog leaves not corresponding to orphan/changed paths; dropping them from generation. Repository: {Org}/{Repo}, Language: {Language}",
+                        newLeaves.Count - newPages.Count, workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode);
+                }
+                if (newPages.Count > 0)
+                {
+                    pageImpacts = OrderImpactsForRun(orderedImpacts.Concat(newPages).ToList());
+                }
+                leafLookup = BuildLeafLookup(leavesAfter);
+            }
         }
+        catch
+        {
+            if (runTransaction is not null)
+            {
+                await runTransaction.RollbackAsync(CancellationToken.None);
+                await runTransaction.DisposeAsync();
+            }
+            throw;
+        }
+
+        // F-1: exclude pages already Written for this merge so capped follow-up
+        // runs progress beyond the first MaxPagesPerIncremental instead of
+        // regenerating the same first pages.
+        var writtenPaths = await _context.WikiPageGenerationRecords
+            .AsNoTracking()
+            .Where(r => !r.IsDeleted && r.BranchLanguageId == branchLanguage.Id
+                && r.MergeCommitSha == workspace.CommitId
+                && r.Status == WikiPageGenerationRecordStatus.Written)
+            .Select(r => r.CatalogPath)
+            .ToListAsync(cancellationToken);
+        pageImpacts = ExcludeAlreadyWritten(pageImpacts, writtenPaths);
 
         if (pageImpacts.Count == 0)
         {
+            if (runTransaction is not null)
+            {
+                await runTransaction.CommitAsync(cancellationToken);
+                await runTransaction.DisposeAsync();
+            }
             stopwatch.Stop();
             _logger.LogInformation(
                 "Scoped incremental update: no affected pages. Repository: {Org}/{Repo}, Language: {Language}, ScoutRan: {ScoutRan}, Duration: {Duration}ms",
@@ -701,7 +740,6 @@ Execute the workflow now. The runtime context already contains the directory tre
 
         var toolSnapshot = await CreateToolSnapshotAsync(cancellationToken);
         var pagesWritten = 0;
-        var runTransaction = await EfContextTransaction.BeginIfSupportedAsync(_context, cancellationToken);
 
         if (needsFollowUp)
         {
@@ -774,7 +812,7 @@ Execute the workflow now. The runtime context already contains the directory tre
                 var docFileId = afterDocFileId ?? beforeDocFileId ?? impact.DocFileId;
                 if (!string.IsNullOrEmpty(docFileId) && outcome.ReadFiles.Count > 0)
                 {
-                    await RepairSourceFilesAsync(docFileId!, outcome.ReadFiles, cancellationToken);
+                    await RepairSourceFilesAsync(docFileId!, FilterReadFilesForProvenance(outcome.ReadFiles, pagePaths), cancellationToken);
                 }
 
                 recordService.Append(
@@ -876,6 +914,48 @@ Execute the workflow now. The runtime context already contains the directory tre
             .ToList();
     }
 
+    /// <summary>Excludes pages already Written for this merge so a capped follow-up
+    /// run progresses past the first cap instead of regenerating the same pages (F-1).</summary>
+    internal static IReadOnlyList<PageImpact> ExcludeAlreadyWritten(
+        IReadOnlyList<PageImpact> impacts, IEnumerable<string> writtenCatalogPaths)
+    {
+        var written = new HashSet<string>(writtenCatalogPaths, StringComparer.OrdinalIgnoreCase);
+        return written.Count == 0 ? impacts : impacts.Where(i => !written.Contains(i.CatalogPath)).ToList();
+    }
+
+    /// <summary>Provenance may only union files attributed to this page (F-11).</summary>
+    internal static IReadOnlyList<string> FilterReadFilesForProvenance(
+        IReadOnlyList<string> readFiles, IReadOnlyList<ChangedPath> attributedPaths)
+    {
+        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in attributedPaths)
+        {
+            allowed.Add(WikiCatalogLeaf.NormalizePath(p.Path));
+            if (!string.IsNullOrEmpty(p.OldPath)) allowed.Add(WikiCatalogLeaf.NormalizePath(p.OldPath!));
+        }
+        return readFiles.Where(f => allowed.Contains(WikiCatalogLeaf.NormalizePath(f))).ToList();
+    }
+
+    /// <summary>True when a scout-created leaf corresponds to orphan/changed paths (F-8).</summary>
+    internal static bool ScoutLeafCorresponds(
+        WikiCatalogLeaf leaf, IReadOnlyList<string> orphanAdditions, IReadOnlyList<ChangedPath> changedPaths)
+    {
+        var leafPath = WikiCatalogLeaf.NormalizePath(leaf.Path);
+        var leafFile = leafPath.Split('/').LastOrDefault() ?? leafPath;
+        var leafStem = System.IO.Path.GetFileNameWithoutExtension(leafFile);
+        bool Matches(string candidate)
+        {
+            var c = WikiCatalogLeaf.NormalizePath(candidate);
+            if (string.Equals(c, leafPath, StringComparison.OrdinalIgnoreCase)) return true;
+            if (c.StartsWith(leafPath.TrimEnd('/') + "/", StringComparison.OrdinalIgnoreCase)) return true;
+            if (leafPath.StartsWith(c + "/", StringComparison.OrdinalIgnoreCase)) return true;
+            var file = c.Split('/').LastOrDefault() ?? c;
+            return string.Equals(System.IO.Path.GetFileNameWithoutExtension(file), leafStem, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(file, leafFile, StringComparison.OrdinalIgnoreCase);
+        }
+        return orphanAdditions.Any(Matches) || changedPaths.Any(p => Matches(p.Path) || (!string.IsNullOrEmpty(p.OldPath) && Matches(p.OldPath!)));
+    }
+
     /// <summary>
     /// Scout trigger decision (DESIGN §1.4): orphan additions above the threshold,
     /// or a rename that moved a whole top-level directory. Delegates to the mapper
@@ -963,10 +1043,10 @@ Execute the workflow now. The runtime context already contains the directory tre
 
         var lines = pagePaths.Select(path => path.Status switch
         {
-            ChangedPathStatus.Renamed => $"- {path.Path} (Renamed from {path.OldPath ?? "unknown"})",
-            ChangedPathStatus.Deleted => $"- {path.Path} (Deleted)",
-            ChangedPathStatus.Added => $"- {path.Path} (Added)",
-            _ => $"- {path.Path} (Modified)"
+            ChangedPathStatus.Renamed => $"- {SanitizeUntrustedPath(path.Path)} (Renamed from {SanitizeUntrustedPath(path.OldPath ?? "unknown")})",
+            ChangedPathStatus.Deleted => $"- {SanitizeUntrustedPath(path.Path)} (Deleted)",
+            ChangedPathStatus.Added => $"- {SanitizeUntrustedPath(path.Path)} (Added)",
+            _ => $"- {SanitizeUntrustedPath(path.Path)} (Modified)"
         });
 
         return $@"

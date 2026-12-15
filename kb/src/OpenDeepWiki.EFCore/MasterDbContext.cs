@@ -382,7 +382,7 @@ public abstract class MasterDbContext : DbContext, IContext
         modelBuilder.Entity<WikiRegenerationState>()
             .HasIndex(s => s.BranchLanguageId)
             .IsUnique()
-            .HasAnnotation("Relational:Filter", "\"IsDeleted\" = 0");
+            .HasAnnotation("Relational:Filter", "\"IsDeleted\" = false");
 
         modelBuilder.Entity<IncrementalUpdateTask>()
             .HasIndex(t => new { t.RepositoryId, t.BranchId, t.MergeCommitSha })

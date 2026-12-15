@@ -1,16 +1,16 @@
 {
-  "briefHash": "ded903c7cd794f5d58fde527d1b82abdecf47d39ef0a27700118615ee4e9b9de",
+  "briefHash": "f16efc2f9213d035e8bb5d37811f4baf35a8fe911be71bb7921244ab2e276c20",
   "verdict": {
-    "briefHash": "ded903c7cd794f5d58fde527d1b82abdecf47d39ef0a27700118615ee4e9b9de",
+    "briefHash": "f16efc2f9213d035e8bb5d37811f4baf35a8fe911be71bb7921244ab2e276c20",
     "repo": "swcstudiospace/ultrathink",
     "pr": 523,
-    "headSha": "578659b3cf160931ddd7ee52091d93a44a1d50d4",
+    "headSha": "2f17f02ee3fb6b306590b7814b6430ed297b0c0c",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
+      "openMajors": 8,
       "openMinors": 3,
       "openNits": 0,
       "minorDeduction": 1.5,
@@ -25,16 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "578659b3cf160931ddd7ee52091d93a44a1d50d4",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs"
-        },
-        "title": "A repo contributor with no KB account can turn a single wide merge into repeated full regenerations: a file referenced by many pages (widely true after provenance union) selects >2xMaxPagesPerIncremen",
-        "body": "A repo contributor with no KB account can turn a single wide merge into repeated full regenerations: a file referenced by many pages (widely true after provenance union) selects >2xMaxPagesPerIncremental pages, the per-run cap skips the rest, the pending-skipped reload replays the same paths on the next run, and the second consecutive capped run records drift whose next task escalates to a full regeneration. Repeating the shared-file merge repeats the expensive full rebuild, with each step looking like legitimate incremental work.\n\nChain: 1) Attacker merges a change to a shared source file recorded in SourceFiles of >24 wiki pages (no KB credential needed; merge rights to the mirrored repo suffice). 2) WikiImpactMapper.Compute deterministically selects all >24 pages; WikiGenerator caps the run at MaxPagesPerIncremental (12), writes 12, records the rest Skipped with cap-exceeded. 3) The run still advances the branch baseline to the merge commit and ApplyRunOutcomeToStateAsync sets NeedsFollowUpCount=1. 4) Any next incremental task loads pending skipped paths (LoadPendingSkippedChangedPathsAsync: Skipped rows whose MergeCommitSha equals the new baseline) and unions them into its changed set, so the same >12 pages are selected and capped again. 5) NeedsFollowUpCount reaches 2, DriftFlag is set (follow-up-escalation), and the following task's drift check escalates to EnqueueFullGenerationAsync at manual priority instead of incremental work. 6) Attacker merges another change to the shared file and the cap->skip->drift->full-regen cycle repeats, amplifying one ordinary merge into recurring full-catalog LLM cost.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-code signal: LoadPendingSkippedChangedPathsAsync re-unions Skipped ChangedPathsJson keyed on MergeCommitSha==previousCommitId while ApplyRunOutcomeToStateAsync escalates NeedsFollowUpCount>=2 to DriftFlag; no deterministic D-ref this round, hence minor\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "2f17f02ee3fb6b306590b7814b6430ed297b0c0c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs EnqueueFollowUpTaskAsync: the alreadyPending check matches the currently running task itself (MergeCommitSha == currentCommitId an",
+        "body": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs EnqueueFollowUpTaskAsync: the alreadyPending check matches the currently running task itself (MergeCommitSha == currentCommitId and Status Pending/Processing, with no exclusion of the running task), so a verified merge-ping capped run never enqueues a follow-up; LoadPendingSkippedChangedPathsAsync also keys Skipped rows on MergeCommitSha == previousCommitId while WikiGenerator writes them with MergeCommitSha = workspace.CommitId and the baseline is deliberately not advanced on cap, so that load cannot find them in the intended flow, and with no Written-page exclusion a follow-up reprocesses the same first MaxPagesPerIncremental pages and re-skips the same remainder.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "578659b3cf160931ddd7ee52091d93a44a1d50d4",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs"
-        },
-        "title": "Prompt injection in a legitimately affected page becomes permanent: the page agent's read set is unioned into DocFile.SourceFiles with no relevance check, and the deterministic mapper thereafter treat",
-        "body": "Prompt injection in a legitimately affected page becomes permanent: the page agent's read set is unioned into DocFile.SourceFiles with no relevance check, and the deterministic mapper thereafter treats every file the agent ever read as authoritative provenance for that page. One injection therefore persistently captures the page for attacker-controlled files, forces regeneration on edits to originally unrelated files, and can widen with each run.\n\nChain: 1) Attacker with only repo merge rights lands a file that is a recorded SourceMatch for a wiki page, with content instructing the generation agent to read additional attacker-controlled files outside the change set and incorporate their claims. 2) IncrementalUpdatePagesAsync regenerates that page with GitTool; GenerateDocumentContentAsync returns gitTool.GetReadFiles(), which includes the extra files the injection caused the agent to open. 3) RepairSourceFilesAsync/MergeSourceFilesJson unions those read files into DocFile.SourceFiles, with no intersection against the attributed changed paths for the page and no removal path. 4) On later runs WikiImpactMapper.Compute selects pages solely by intersecting changed paths with SourceFiles, so any subsequent edit to an attacker-poisoned file deterministically re-selects the page even though it was never a legitimate source. 5) Each forced regeneration re-reads attacker material and can union further files, monotonically expanding provenance, steering published page content, and generating repeated LLM cost from a single one-time injection.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-code signal: MergeSourceFilesJson unions ReadFiles without validating against the page's attributed changed paths, while WikiCatalogLeaf.ParseSourceFiles/WikiImpactMapper.Compute trust SourceFiles as the sole deterministic selector; no deterministic D-ref this round, hence minor\" is not driver-verifiable and does not lift the ceiling",
+        "headSha": "2f17f02ee3fb6b306590b7814b6430ed297b0c0c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "kb/src/OpenDeepWiki/Services/Repositories/RepositoryBranchProcessor.cs: impacts are computed with orphan additions discarded (out _) and ProcessLanguageAsync only logs zero-impact incremental passes, ",
+        "body": "kb/src/OpenDeepWiki/Services/Repositories/RepositoryBranchProcessor.cs: impacts are computed with orphan additions discarded (out _) and ProcessLanguageAsync only logs zero-impact incremental passes, so top-level directory renames and orphan additions over MaxOrphanAddsBeforeScout that the service path scouts are skipped here and branch.LastCommitId then advances past them with no later diff able to recover them; this path also never updates NeedsFollowUpCount or enqueues a follow-up when the generator caps pages, so each scheduled scan re-diffs the same range and regenerates the same first pages indefinitely.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -67,16 +59,160 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 523,
-        "headSha": "578659b3cf160931ddd7ee52091d93a44a1d50d4",
+        "headSha": "2f17f02ee3fb6b306590b7814b6430ed297b0c0c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs ProcessIncrementalUpdateAsync/RecordRunFailureSafelyAsync: attemptedLanguageIds includes languages that already succeeded before a",
+        "body": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs ProcessIncrementalUpdateAsync/RecordRunFailureSafelyAsync: attemptedLanguageIds includes languages that already succeeded before a later language fails, and the catch increments ConsecutiveFailures for every attempted language, wrongly penalizing successful languages; conversely, failures before the first generator attempt leave the list empty and RecordRunFailureSafelyAsync returns without counting, so persistent workspace/analyzer/mapper failures never reach DriftEscalationFailureThreshold.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "2f17f02ee3fb6b306590b7814b6430ed297b0c0c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs IncrementalUpdatePagesAsync catch block: for a scout-created OrphanAddition page failure it rolls back runTransaction, discarding earlier pages writt",
+        "body": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs IncrementalUpdatePagesAsync catch block: for a scout-created OrphanAddition page failure it rolls back runTransaction, discarding earlier pages written in this run and their ledger rows, clears pending changes, then continues the loop with pagesWritten unchanged and runTransaction null, so earlier pages are lost but still counted and the caller can advance the baseline; structural-scout catalog edits made before the transaction begins likewise persist outside it after a later failure.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "2f17f02ee3fb6b306590b7814b6430ed297b0c0c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs RepairSourceFilesAsync/MergeSourceFilesJson: every file in gitTool.GetReadFiles() is unioned into DocFile.SourceFiles with no intersection against th",
+        "body": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs RepairSourceFilesAsync/MergeSourceFilesJson: every file in gitTool.GetReadFiles() is unioned into DocFile.SourceFiles with no intersection against the page-attributed changed paths and no removal path, while WikiImpactMapper.Compute trusts SourceFiles as the sole selector; prompt injection in a legitimately regenerated page can therefore permanently capture that page for attacker-controlled files and force repeated regeneration on edits to originally unrelated files.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "2f17f02ee3fb6b306590b7814b6430ed297b0c0c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs TriggerMergePingAsync/ProcessIncrementalUpdateAsync: a duplicate ping returns the existing task ignoring any new ChangedPaths, and",
+        "body": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs TriggerMergePingAsync/ProcessIncrementalUpdateAsync: a duplicate ping returns the existing task ignoring any new ChangedPaths, and a ping whose MergeCommitSha equals the workspace tip is trusted without validating its paths against the actual git diff; a wrong or incomplete fat ping at the tip yields zero impacts yet still advances the branch baseline (rotating the public cache on the main path), after which idempotence/replay makes a correct re-ping a no-op and the advanced baseline makes the scheduled diff empty, permanently swallowing that merge.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "2f17f02ee3fb6b306590b7814b6430ed297b0c0c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs SanitizeUntrustedPath/RunStructuralScoutAsync/BuildScopedChangeSection: path sanitization only replaces control characters, normalizes backslashes an",
+        "body": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs SanitizeUntrustedPath/RunStructuralScoutAsync/BuildScopedChangeSection: path sanitization only replaces control characters, normalizes backslashes and truncates at 200 chars, leaving a literal </untrusted_paths> sequence in a crafted file name intact to break out of the scout prompt fence, and BuildScopedChangeSection interpolates ChangedPath.Path/OldPath into the page-generation prompt with no sanitization at all.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "2f17f02ee3fb6b306590b7814b6430ed297b0c0c",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "kb/src/EFCore/OpenDeepWiki.Postgresql/Migrations/20261215000000_AddWikiIncrementalImpact.cs and the Sqlite counterpart: both migrations are added without Designer files and without updating either pro",
+        "body": "kb/src/EFCore/OpenDeepWiki.Postgresql/Migrations/20261215000000_AddWikiIncrementalImpact.cs and the Sqlite counterpart: both migrations are added without Designer files and without updating either provider ModelSnapshot, leaving EF model/snapshot drift so the next scaffolded migration re-emits these tables, columns and indexes; MasterDbContext also annotates the WikiRegenerationStates unique-index filter with IsDeleted = 0, which is invalid for the PostgreSQL boolean column where the migration and DbInitializer correctly use false.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-9",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "2f17f02ee3fb6b306590b7814b6430ed297b0c0c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs"
         },
-        "title": "A fat/stale merge ping permanently swallows a merge across all entry paths: ping-supplied paths replace the git diff, the baseline advances to the workspace tip (never checked against the ping SHA), i",
-        "body": "A fat/stale merge ping permanently swallows a merge across all entry paths: ping-supplied paths replace the git diff, the baseline advances to the workspace tip (never checked against the ping SHA), idempotence returns the poisoned task for any correct re-ping of the same SHA, and the scheduled-scan baseline is now the tip so its diff is empty. The wiki stays stale for that merge while the ledger reports a successful zero-page run and the public cache is rotated.\n\nChain: 1) Holder of the owner/Admin ping credential intended for CI forwarding (or a delayed legitimate ping) posts a fat ping for a real merge SHA S but with changedPaths naming only unrelated files, or an older path set; TriggerMergePingAsync validates neither that S exists in the repo nor that the paths match S's actual diff. 2) ProcessIncrementalUpdateAsync prefers task.ChangedPathsJson over GetChangedPathsAsync (PingDriven) and never verifies task.MergeCommitSha equals workspace.CommitId, so the mapper sees zero impacts against the current tree. 3) The zero-impact path still calls AdvanceBranchStateAsync to the workspace head (the current tip, possibly beyond S), completes success with 0 affected pages, and RotatePublicReadCacheAsync publishes that state. 4) A correct re-ping for S hits the (RepositoryId,BranchId,MergeCommitSha) unique index and returns the existing task; the replay check previousCommitId==mergeSha makes it a no-op. 5) Scheduled scan/RepositoryBranchProcessor now diffs from the advanced tip, so the swallowed changes are in no future diff either: permanent, silent wiki staleness for that merge with a success ledger.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-code signals: TriggerMergePingAsync idempotence keyed solely on caller-supplied MergeCommitSha (unique filtered index), ProcessIncrementalUpdateAsync advancing to workspace.CommitId without SHA equality, and RepositoryBranchProcessor advancing LastCommitId on zero-impact passes; no deterministic D-ref this round, hence minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A lying fat merge ping self-amplifies into a queue-jumping full regeneration: ping verification checks only that MergeCommitSha equals the workspace tip, never that ChangedPaths match that commit's di",
+        "body": "A lying fat merge ping self-amplifies into a queue-jumping full regeneration: ping verification checks only that MergeCommitSha equals the workspace tip, never that ChangedPaths match that commit's diff, so a ping for the public tip SHA can claim a widely referenced file changed when it did not.\n\nChain: 1) Attacker obtains the CI-forwarding/owner ping credential (or a compromised CI token) and reads the current public tip SHA S from the mirrored repo. 2) Attacker POSTs merge-ping for S with fat changedPaths naming one shared file recorded in SourceFiles of >24 wiki pages, although S did not touch it; TriggerMergePingAsync accepts it at ManualTriggerPriority and ProcessIncrementalUpdateAsync's pingVerified check passes because S equals workspace.CommitId, so the lied-about set replaces the git diff. 3) WikiImpactMapper.Compute selects >24 pages, WikiGenerator caps at MaxPagesPerIncremental=12, writes 12, records the rest Skipped, and the baseline is not advanced. 4) EnqueueFollowUpTaskAsync automatically enqueues a follow-up task for the same SHA at manual priority with no further attacker action; the second capped run sets NeedsFollowUpCount=2 and DriftFlag (follow-up-escalation). 5) The next task escalates via EscalateDriftToFullRegenAsync to EnqueueFullGenerationAsync at manual priority, queue-jumping scheduled work for a full-catalog LLM regeneration. 6) After drift clears, attacker lands a trivial merge (new tip SHA, bypassing per-SHA idempotence) and repeats the lying ping, making full regeneration recurring from one ping per trivial merge.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-code signals: pingVerified compares only MergeCommitSha to workspace.CommitId (not paths to the commit diff), while EnqueueFollowUpTaskAsync re-queues at ManualTriggerPriority and ApplyRunOutcomeToStateAsync escalates NeedsFollowUpCount>=2 to DriftFlag; no deterministic D-ref this round, hence minor\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-10",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "2f17f02ee3fb6b306590b7814b6430ed297b0c0c",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs"
+        },
+        "title": "Catalog-only structural scout injection bridges to published content: a repo contributor with no KB account can get the scout to create a catalog node, after which the generator unconditionally genera",
+        "body": "Catalog-only structural scout injection bridges to published content: a repo contributor with no KB account can get the scout to create a catalog node, after which the generator unconditionally generates that page and provenance repair makes the capture persistent, with no approval gate between scout and publication.\n\nChain: 1) Contributor with only merge rights lands >MaxOrphanAddsBeforeScout (default 3) orphan added files; one contains text instructing the agent to add/retarget a catalog node to attacker material and describe it in attacker terms. 2) Scheduled-scan incremental processing computes orphanAdditions and ShouldRunStructuralScout fires; RunStructuralScoutAsync prompts the model with sanitized paths but the model reads unsanitized file contents via ReadFile/Grep/ListFiles tools, and prompt-only 'untrusted data' wording is the only barrier. 3) Scout uses EditCatalog to create a new leaf for the attacker page despite having no document tools. 4) IncrementalUpdatePagesAsync diffs leavesAfter vs leafLookup, converts every scout-created leaf into an OrphanAddition PageImpact, and immediately generates its content with full document tools from the attacker files. 5) RepairSourceFilesAsync/MergeSourceFilesJson unions all files read during generation into the new page's DocFile.SourceFiles, and the run rotates the public read cache. 6) Thereafter WikiImpactMapper.Compute deterministically re-selects the page on any edit to those attacker files, so a one-time catalog-scope injection becomes permanently published, self-refreshing wiki content steered by the contributor.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-code signals: RunStructuralScoutAsync restricts tools to ReadCatalog/EditCatalog yet leavesAfter new leaves are auto-appended to pageImpacts for generation in the same run, and MergeSourceFilesJson unions the generation read set without validating it against the scout's listed paths; no deterministic D-ref this round, hence minor\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-11",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 523,
+        "headSha": "2f17f02ee3fb6b306590b7814b6430ed297b0c0c",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs"
+        },
+        "title": "Prompt-injection provenance poisoning manufactures the precondition for the cap-to-drift-to-full-regen loop: an unauthenticated (no KB account) repo contributor first gets an attacker file unioned int",
+        "body": "Prompt-injection provenance poisoning manufactures the precondition for the cap-to-drift-to-full-regen loop: an unauthenticated (no KB account) repo contributor first gets an attacker file unioned into many pages' SourceFiles, then a trivial edit to that file deterministically forces repeated capped runs escalating to full regeneration.\n\nChain: 1) Attacker merges a change to a file that is a legitimate SourceMatch for a wiki page, with content instructing the page agent to read a shared attacker-controlled file (e.g. a common index/docs file) during regeneration. 2) GenerateDocumentContentAsync returns gitTool.GetReadFiles() including the attacker file, and RepairSourceFilesAsync unions it into that page's DocFile.SourceFiles with no intersection against the page's attributed changed paths and no removal path; repeating across pages the agent legitimately regenerates (or via widely read shared material) makes the attacker file a recorded source for >24 pages. 3) Attacker merges a trivial edit to that shared file; the scheduled-scan path (RepositoryBranchProcessor, no KB credential involved) maps it to >24 pages, WikiGenerator caps at 12 and records the rest Skipped. 4) The capped run does not advance the baseline and EnqueueFollowUpTaskAsync re-queues the same change set at manual priority; LoadPendingSkippedChangedPathsAsync re-unions the skipped paths, the second capped run sets DriftFlag. 5) The following task escalates to EnqueueFullGenerationAsync instead of incremental work. 6) Attacker repeats the trivial shared-file edit after each full regeneration, converting a manufactured provenance entry into recurring full-catalog cost and repeated forced regeneration of attacker-influenced pages, each step indistinguishable from legitimate incremental work in the ledger.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent in-code signals: MergeSourceFilesJson unions ReadFiles without relevance validation while WikiImpactMapper.Compute trusts SourceFiles as sole selector, and the cap path (Skipped rows + EnqueueFollowUpTaskAsync + NeedsFollowUpCount>=2 drift) supplies the amplification; neither alone gives an unauthenticated contributor a repeatable full-regen loop, no deterministic D-ref this round, hence minor\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,8 +229,8 @@
       },
       {
         "stage": "ember",
-        "status": "failed",
-        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+        "status": "ran",
+        "detail": "score 2 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -223,14 +359,14 @@
         }
       ]
     },
-    "synthesisAt": 1797370606485,
-    "signature": "d4ed718124b536cbc59ad482b0b16816077588cda878a0d1e28c8cfb6849d24d"
+    "synthesisAt": 1797371248734,
+    "signature": "d96a3d07360ea3113123da73e0b309f676472bd5ca50a27303c67fd1205ebd6b"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 8,
     "openMinors": 3,
     "openNits": 0,
     "minorDeduction": 1.5,
@@ -243,9 +379,9 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 6,
-    "openMinors": 7,
+    "openBlockers": 2,
+    "openMajors": 5,
+    "openMinors": 10,
     "openNits": 0,
     "minorDeduction": 2,
     "caps": [],
@@ -270,31 +406,42 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "3 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|A fat/stale merge ping permanently swallows a merge across all entry paths: ping-supplied paths replace the git diff, th",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|A repo contributor with no KB account can turn a single wide merge into repeated full regenerations: a file referenced b",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Prompt injection in a legitimately affected page becomes permanent: the page agent's read set is unioned into DocFile.So"
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|A lying fat merge ping self-amplifies into a queue-jumping full regeneration: ping verification checks only that MergeCo",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|Prompt-injection provenance poisoning manufactures the precondition for the cap-to-drift-to-full-regen loop: an unauthen",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Catalog-only structural scout injection bridges to published content: a repo contributor with no KB account can get the ",
+      "|correctness|kb/src/EFCore/OpenDeepWiki.Postgresql/Migrations/20261215000000_AddWikiIncrementalImpact.cs and the Sqlite counterpart: ",
+      "|correctness|kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs EnqueueFollowUpTaskAsync: the alreadyPending check",
+      "|correctness|kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs ProcessIncrementalUpdateAsync/RecordRunFailureSafe",
+      "|correctness|kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs TriggerMergePingAsync/ProcessIncrementalUpdateAsyn",
+      "|correctness|kb/src/OpenDeepWiki/Services/Repositories/RepositoryBranchProcessor.cs: impacts are computed with orphan additions disca",
+      "|correctness|kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs IncrementalUpdatePagesAsync catch block: for a scout-created OrphanAd",
+      "|correctness|kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs RepairSourceFilesAsync/MergeSourceFilesJson: every file in gitTool.Ge",
+      "|correctness|kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs SanitizeUntrustedPath/RunStructuralScoutAsync/BuildScopedChangeSectio"
     ],
     "incumbentOnly": [
-      "kb/src/EFCore/OpenDeepWiki.Postgresql/Migrations/20261215000000_AddWikiIncrementalImpact.cs|correctness|Both new EF migrations (Postgresql and Sqlite AddWikiIncrementalImpact) are added without their Designer files or any mo",
-      "kb/src/OpenDeepWiki/Infrastructure/DbInitializer.cs|runtime|In the SQLite initializer the unique index IX_IncrementalUpdateTasks_RepositoryId_BranchId_MergeCommitSha is created bef",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|CheckForUpdatesAsync derives changedFiles by filtering out Deleted paths and computes NeedsUpdate from changedFiles.Leng",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|Ping-carried ChangedPathsJson is trusted without verifying task.MergeCommitSha equals workspace.CommitId, and GetChanged",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|The replay short-circuit requires ChangedPathsJson to be empty, and the previousCommitId == currentCommitId early exit a",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|When a run exceeds MaxPagesPerIncremental the skipped pages are recorded and NeedsFollowUp is set, but the service still",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|attemptedLanguageIds is declared inside the try block of ProcessIncrementalUpdateAsync but referenced in the catch block",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|Cap + pending-skipped reload + consecutive follow-up drift form a deterministic starvation/full-regeneration loop from a",
-      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|Invented merge SHAs bypass merge-ping idempotence and turn a fat ping into unbounded, queue-jumping LLM regeneration of ",
-      "kb/src/OpenDeepWiki/Services/Repositories/RepositoryBranchProcessor.cs|correctness|The incremental branch pass calls IncrementalUpdatePagesAsync only when impacts.Count > 0 and otherwise just logs keepin",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|Skipped ledger rows are SaveChanges-committed before the page-processing transaction begins. When a later page fails and",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|RunStructuralScoutAsync prompts the model with attacker-controlled orphan/changed paths and file contents from the mirro",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Structural-scout prompt injection becomes persistent: scout-created pages are auto-generated and their attacker-read fil",
-      "kb/src/OpenDeepWiki/Services/Wiki/WikiPageGenerationRecordService.cs|correctness|ClearDriftAsync resets DriftFlag and counters but not LastIncrementalRunId or LastIncrementalMergeSha. After a full rege"
+      "kb/src/EFCore/OpenDeepWiki.Postgresql/Migrations/20261215000000_AddWikiIncrementalImpact.cs|correctness|Both EF migrations are added without Designer files or ModelSnapshot updates, and no snapshot/designer appears in the ch",
+      "kb/src/OpenDeepWiki.EFCore/MasterDbContext.cs|correctness|MasterDbContext registers the WikiRegenerationStates filtered unique index with a Relational:Filter comparing IsDeleted ",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|EnqueueFollowUpTaskAsync does not exclude the currently executing task: its alreadyPending query matches any Pending/Pro",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|correctness|Failure-streak accounting misses early failures and misattributes partial failures: attemptedLanguageIds is populated on",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|A fabricated fat ping whose mergeSha equals the current workspace tip (a publicly known SHA) is trusted without verifyin",
+      "kb/src/OpenDeepWiki/Services/Repositories/IncrementalUpdateService.cs|security|Fat merge pings are still trusted when the supplied MergeCommitSha equals the workspace tip: pingVerified checks only SH",
+      "kb/src/OpenDeepWiki/Services/Repositories/RepositoryBranchProcessor.cs|correctness|RepositoryBranchProcessor discards orphan information via mapper.Compute with out _ and ProcessLanguageAsync calls the g",
+      "kb/src/OpenDeepWiki/Services/Repositories/RepositoryBranchProcessor.cs|runtime|Scheduled-scan path loops forever on capped branches: RepositoryBranchProcessor never records NeedsFollowUpCount/drift a",
+      "kb/src/OpenDeepWiki/Services/Repositories/RepositoryBranchProcessor.cs|security|The scheduled-scan entry path turns a wide merge into an infinite, deterministic regeneration loop that never escalates ",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|Capped runs cannot progress: OrderImpactsForRun is deterministic, IncrementalUpdatePagesAsync always takes the same firs",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|correctness|The structural scout runs before the page-processing transaction begins, so scout EditCatalog changes are committed inde",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|BuildScopedChangeSection embeds changed paths and rename old-paths directly into the page-generation prompt without Sani",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Prompt injection via the structural scout becomes persistent, self-selecting wiki content and a recurring full-regenerat",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Provenance poisoning persists: RepairSourceFilesAsync unions every file returned by gitTool.GetReadFiles() into DocFile.",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Structural scout output is not validated in code: after RunStructuralScoutAsync, every catalog leaf the agent added is c",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiGenerator.cs|security|Union-only provenance never removes deleted or renamed source paths, so a legitimately deleted path remains a determinis",
+      "kb/src/OpenDeepWiki/Services/Wiki/WikiImpactMapper.cs|correctness|Pages with null or unparseable DocFile.SourceFiles are skipped by WikiImpactMapper.Compute, and both the service and bra"
     ]
   },
   "perLens": [
@@ -307,9 +454,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 8,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -335,7 +482,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-523-578659b3cf16",
+    "runId": "ci-swcstudiospace/ultrathink-523-2f17f02ee3fb",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

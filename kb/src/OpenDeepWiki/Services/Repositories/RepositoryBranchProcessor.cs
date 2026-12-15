@@ -24,7 +24,8 @@ public sealed class RepositoryBranchProcessor(
     IRepositorySkillMarkdownBuilder? skillMarkdownBuilder,
     IRepositoryScanPlanResolver? scanPlanResolver,
     IProcessingLogService? processingLogService,
-    ILogger<RepositoryBranchProcessor> logger) : IRepositoryBranchProcessor
+    ILogger<RepositoryBranchProcessor> logger,
+    Microsoft.Extensions.Options.IOptions<IncrementalUpdateOptions>? incrementalOptions = null) : IRepositoryBranchProcessor
 {
     public async Task<string?> ProcessBranchAsync(
         IContext context,
@@ -95,6 +96,9 @@ public sealed class RepositoryBranchProcessor(
 
             IReadOnlyList<ChangedPath>? changedPaths = null;
             Dictionary<string, IReadOnlyList<PageImpact>>? impactsByLanguage = null;
+            Dictionary<string, bool>? scoutMayRunByLanguage = null;
+            Dictionary<string, bool>? metadataLessByLanguage = null;
+            var scoutMayRunAny = false;
             if (isIncremental)
             {
                 changedPaths = await repositoryAnalyzer.GetChangedPathsAsync(
@@ -107,22 +111,31 @@ public sealed class RepositoryBranchProcessor(
                 // DESIGN §1.3) — same contract the incremental task path uses.
                 var mapper = new WikiImpactMapper();
                 impactsByLanguage = new Dictionary<string, IReadOnlyList<PageImpact>>();
+                scoutMayRunByLanguage = new Dictionary<string, bool>();
+                metadataLessByLanguage = new Dictionary<string, bool>();
+                var maxOrphans = incrementalOptions?.Value.MaxOrphanAddsBeforeScout ?? 3;
+                var topLevelRename = WikiImpactMapper.HasTopLevelDirectoryRename(changedPaths);
                 foreach (var language in languages)
                 {
                     var leaves = await WikiPageGenerationRecordService.LoadLeavesAsync(
                         context, language.Id, cancellationToken);
-                    impactsByLanguage[language.Id] = mapper.Compute(leaves, changedPaths, out _);
+                    // F-4: retain orphan information instead of discarding it.
+                    impactsByLanguage[language.Id] = mapper.Compute(leaves, changedPaths, out var orphans);
+                    scoutMayRunByLanguage[language.Id] = topLevelRename || orphans.Count > maxOrphans;
+                    metadataLessByLanguage[language.Id] = leaves.Any(l => l.ParseSourceFiles().Count == 0);
                 }
+                scoutMayRunAny = scoutMayRunByLanguage.Values.Any(v => v);
             }
 
             var incrementalRunId = Guid.NewGuid().ToString();
 
             var anyNeedsFollowUp = false;
+            var followUpLanguageIds = new List<string>();
             foreach (var language in languages)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                anyNeedsFollowUp |= await ProcessLanguageAsync(
+                var langNeedsFollowUp = await ProcessLanguageAsync(
                     context,
                     repository,
                     branch,
@@ -131,8 +144,81 @@ public sealed class RepositoryBranchProcessor(
                     isIncremental,
                     changedPaths,
                     impactsByLanguage?.GetValueOrDefault(language.Id),
+                    scoutMayRunByLanguage?.GetValueOrDefault(language.Id) ?? false,
                     incrementalRunId,
                     cancellationToken);
+                anyNeedsFollowUp |= langNeedsFollowUp;
+                if (langNeedsFollowUp) followUpLanguageIds.Add(language.Id);
+            }
+
+            // F-10: zero impacts over metadata-less pages may hide changes —
+            // record drift and withhold the baseline instead of advancing.
+            if (isIncremental && changedPaths is { Count: > 0 } && !scoutMayRunAny
+                && impactsByLanguage is not null && impactsByLanguage.Values.All(v => v.Count == 0)
+                && metadataLessByLanguage is not null && metadataLessByLanguage.Values.Any(v => v))
+            {
+                var driftService = new WikiPageGenerationRecordService(context);
+                foreach (var language in languages)
+                {
+                    await driftService.RecordDriftAsync(language.Id, "missing-source-provenance", "internal:detector", cancellationToken);
+                }
+                anyNeedsFollowUp = true;
+                logger.LogWarning(
+                    "Incremental branch pass: metadata-less pages may hide changes; recorded drift and withheld baseline. BranchId: {BranchId}",
+                    branch.Id);
+            }
+
+            // F-2: record capped-run state/drift and enqueue a follow-up task so
+            // scheduled scans progress (via F-1 exclusion) and escalate after
+            // two consecutive capped runs instead of looping on the first cap.
+            if (followUpLanguageIds.Count > 0)
+            {
+                var stateService = new WikiPageGenerationRecordService(context);
+                foreach (var langId in followUpLanguageIds)
+                {
+                    var state = await stateService.GetOrCreateStateAsync(langId, cancellationToken);
+                    state.LastIncrementalRunId = incrementalRunId;
+                    state.LastIncrementalMergeSha = workspace.CommitId;
+                    state.NeedsFollowUpCount++;
+                    if (state.NeedsFollowUpCount >= 2 && !state.DriftFlag)
+                    {
+                        state.DriftFlag = true;
+                        state.DriftReason = "follow-up-escalation";
+                        state.DriftRecordedAt = DateTime.UtcNow;
+                        state.DriftRecordedBy = "internal:detector";
+                    }
+                    state.UpdateTimestamp();
+                    await context.SaveChangesAsync(cancellationToken);
+                }
+
+                var hasPendingFollowUp = await context.IncrementalUpdateTasks.AnyAsync(
+                    t => !t.IsDeleted && t.RepositoryId == repository.Id && t.BranchId == branch.Id
+                        && t.MergeCommitSha == workspace.CommitId
+                        && (t.Status == IncrementalUpdateStatus.Pending || t.Status == IncrementalUpdateStatus.Processing),
+                    cancellationToken);
+                if (!hasPendingFollowUp)
+                {
+                    context.IncrementalUpdateTasks.Add(new IncrementalUpdateTask
+                    {
+                        Id = Guid.NewGuid().ToString(),
+                        RepositoryId = repository.Id,
+                        BranchId = branch.Id,
+                        PreviousCommitId = branch.LastCommitId,
+                        MergeCommitSha = workspace.CommitId,
+                        ChangedPathsJson = changedPaths is { Count: > 0 }
+                            ? WikiImpactMapper.SerializeChangedPaths(changedPaths) : null,
+                        Status = IncrementalUpdateStatus.Pending,
+                        Priority = 100,
+                        IsManualTrigger = false,
+                        CreatedAt = DateTime.UtcNow
+                    });
+                    try { await context.SaveChangesAsync(cancellationToken); }
+                    catch (DbUpdateException)
+                    {
+                        if (context is DbContext db) { db.ChangeTracker.Clear(); }
+                        logger.LogWarning("Follow-up enqueue hit unique MergeCommitSha index; existing task will be reprocessed. BranchId: {BranchId}", branch.Id);
+                    }
+                }
             }
 
             if (forceFullGeneration)
@@ -207,11 +293,14 @@ public sealed class RepositoryBranchProcessor(
         bool isIncremental,
         IReadOnlyList<ChangedPath>? changedPaths,
         IReadOnlyList<PageImpact>? impacts,
+        bool scoutMayRun,
         string incrementalRunId,
         CancellationToken cancellationToken)
     {
         var needsFollowUp = false;
-        if (isIncremental && changedPaths is { Count: > 0 } && impacts is { Count: > 0 })
+        // F-4: run the generator (and thus the structural scout) even with zero
+        // mapped impacts when orphans/renames require it.
+        if (isIncremental && changedPaths is { Count: > 0 } && ((impacts is { Count: > 0 }) || scoutMayRun))
         {
             var pageResult = await wikiGenerator.IncrementalUpdatePagesAsync(
                 workspace, language, changedPaths, impacts, incrementalRunId, cancellationToken);
