@@ -560,10 +560,12 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			k.toUpperCase().endsWith("_KEY") ||
 			k.toUpperCase().endsWith("APIKEY");
 		if (INNOCUOUS_VALUES.has(v.trim().toLowerCase())) continue;
-		// F-21: apply the >=8 discipline to strong env credentials too
-		// (mirroring harvestable() for config values): a short value such
-		// as TOKEN=ab would replace every occurrence in the diagnostic.
-		if (strong && v.length < 8) continue;
+		// F-16: strong credential values of 4+ chars are exact-scrubbed
+		// however short (a 4-7 char ULTRATHINK_EMBED_TOKEN echoed bare
+		// must not leak); only <4 char values are skipped, as they would
+		// replace every occurrence and corrupt diagnostics. Innocuous
+		// flag values were already filtered above.
+		if (strong && v.length < 4) continue;
 		// F-16: AUTH-only matches (AUTH segment/substring, but no strong
 		// TOKEN/SECRET/PASSWORD/CREDENTIAL/KEY segment and no BEARER/
 		// AUTHORIZATION segment) carry modes as often as secrets, so only

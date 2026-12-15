@@ -1631,12 +1631,16 @@ export async function buildUnifiedIndex(
 						// and transient ELOOP/race/permission errors must
 						// not turn a previously tolerated build into a hard
 						// failure for every such file.
-						if (deps.pinnedHeadText !== undefined)
-							throw new Error(
-								`file ${file.path} was walked for a HEAD-pinned build but could not be read; refusing to skip it under the build head`,
-							);
-						skipped.push(file.path);
-						continue;
+						// F-17: a readable-size null read is not a transient
+						// deletion (those probe null/missing above): the file
+						// is present and statable yet unreadable (e.g. the
+						// no-O_NOFOLLOW/no-/proc fallback returns null for
+						// every file). Skipping each such file would stamp a
+						// successful empty/partial index under buildSha, so
+						// refuse for unpinned builds exactly as pinned ones.
+						throw new Error(
+							`file ${file.path} was walked but could not be read; refusing to skip it under the build head`,
+						);
 					}
 					text = containedText;
 				}

@@ -2352,10 +2352,21 @@ export async function applyGeneration(
 	const root = resolve(opts.repoRoot);
 	const normalizedBase = normalizeShaArg(root, opts.baseSha);
 	const normalizedHead = normalizeShaArg(root, opts.headSha);
-	if (normalizedBase === "" || normalizedHead === "")
+	if (normalizedBase === "" || normalizedHead === "") {
+		// F-18: a well-formed 40-hex base that does not resolve (git
+		// rev-parse failed) is still a wrong-base refusal when it differs
+		// from the current generation head, not a generic resolution
+		// error. Read the pointer (read-only, no writes) to classify.
+		if (normalizedBase === "" && HEX40.test(opts.baseSha)) {
+			const ptr = readGenerationPointer(dir);
+			const cur = ptr?.generations.find((e) => e.generation === ptr.currentGeneration);
+			if (cur !== undefined && cur.pruned !== true && cur.headSha !== opts.baseSha.toLowerCase())
+				throw new WrongBaseError(opts.baseSha.toLowerCase(), cur.headSha);
+		}
 		throw new GenerationError(
 			`kb generation apply needs resolvable base/head commit shas, got base ${opts.baseSha} head ${opts.headSha}`,
 		);
+	}
 	opts = { ...opts, baseSha: normalizedBase, headSha: normalizedHead };
 	const oversizeFraction = opts.oversizeFraction ?? DEFAULT_OVERSIZE_FRACTION;
 	const lock = acquireLock(dir, pid, now);
