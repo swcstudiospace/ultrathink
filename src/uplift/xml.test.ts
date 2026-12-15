@@ -418,13 +418,18 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 
 	test("F-8: interleaved mismatched nesting never counts a direct child; ORIGINAL-FOO is preserved", () => {
 		const missingScope: UpliftCheck = { ok: false, reason: "missing_child", missing: ["SCOPE"] };
+		// F-5: a mismatched close poisons all further credit (grammar parity),
+		// so later well-formed children do not credit either.
+		const poisoned: UpliftCheck = {
+			ok: false,
+			reason: "missing_child",
+			missing: ["SCOPE", "CONSTRAINTS", "ACCEPTANCE_CRITERIA"],
+		};
 		const interleaved = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE><B>s</SCOPE></B>");
-		expect(checkUpliftXml(`<BUILD_PROMPT>${interleaved}</BUILD_PROMPT>`, "o")).toEqual(
-			missingScope,
-		);
+		expect(checkUpliftXml(`<BUILD_PROMPT>${interleaved}</BUILD_PROMPT>`, "o")).toEqual(poisoned);
 		const unbalancedInner = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE><B>s</SCOPE>");
 		expect(checkUpliftXml(`<BUILD_PROMPT>${unbalancedInner}</BUILD_PROMPT>`, "o")).toEqual(
-			missingScope,
+			poisoned,
 		);
 		// F-9: an unclosed model ORIGINAL makes removeOriginal delete through
 		// the root close; checkUpliftXml re-checks the sanitised document and
@@ -456,7 +461,7 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(checkUpliftXml(`<BUILD_PROMPT>${popped}</BUILD_PROMPT>`, "o")).toEqual({
 			ok: false,
 			reason: "missing_child",
-			missing: ["SCOPE"],
+			missing: ["SCOPE", "CONSTRAINTS", "ACCEPTANCE_CRITERIA"],
 		});
 		const interleavedDeep = FULL_CHILDREN.replace(
 			"<SCOPE>s</SCOPE>",
@@ -465,7 +470,7 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(checkUpliftXml(`<BUILD_PROMPT>${interleavedDeep}</BUILD_PROMPT>`, "o")).toEqual({
 			ok: false,
 			reason: "missing_child",
-			missing: ["SCOPE"],
+			missing: ["SCOPE", "CONSTRAINTS", "ACCEPTANCE_CRITERIA"],
 		});
 	});
 
@@ -661,7 +666,8 @@ describe("F-7: live-path size cap and linear malformed rescan", () => {
 		const oversize = "x".repeat(MAX_UPLIFT_INPUT_LENGTH + 1);
 		expect(checkUpliftXml(oversize, "o")).toEqual({ ok: false, reason: "oversize" });
 		expect(sanitizeUpliftXml(oversize, "o")).toBeNull();
-		expect(ensureOriginal(oversize, "o")).toBe("");
+		// F-4: documented refusal (throws) instead of silently discarding input.
+		expect(() => ensureOriginal(oversize, "o")).toThrow(RangeError);
 	});
 
 	test("repeated '<A a=<' with no '>' stays linear and still strips a later ORIGINAL", () => {

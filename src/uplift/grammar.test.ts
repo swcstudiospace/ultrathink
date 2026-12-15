@@ -282,8 +282,9 @@ describe("validator mechanics", () => {
 	test("F-5: specMaxDepth for unparseable input returns its true tolerant depth", () => {
 		// Unclosed deep nesting: tolerant tree is depth 7, so a <=4 gate fails it.
 		expect(specMaxDepth("<BUILD_PROMPT><A><B><C><D><E><F>")).toBe(7);
-		// Shallow unparseable input keeps its (in-range) depth.
-		expect(specMaxDepth("<BUILD_PROMPT><A>")).toBe(2);
+		// Shallow unparseable input fails closed above the cap (F-6), not at 2.
+		expect(specMaxDepth("<BUILD_PROMPT><A>")).toBeGreaterThan(MAX_DEPTH);
+		expect(specMaxDepth("<BUILD_PROMPT><A><B></A></B></BUILD_PROMPT>")).toBeGreaterThan(MAX_DEPTH);
 		expect(specMaxDepth("no xml")).toBeGreaterThan(MAX_DEPTH);
 	});
 

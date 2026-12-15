@@ -220,7 +220,7 @@ function hasElement(
 	const found = new Set<string>();
 	// F-8: a close matching a non-top frame is malformed (grammar.ts rejects
 	// it); poison further credit instead of popping intervening frames.
-	const broken = false;
+	let broken = false;
 	const openStack: {
 		name: string;
 		local: string;
@@ -341,8 +341,11 @@ function hasElement(
 					} else {
 						// F-8: interleaved/mismatched close - pop through the
 						// matched frame WITHOUT crediting it or intervening
-						// frames (grammar.ts: element not closed); later sibling
-						// elements remain creditable on their own proper closes.
+						// frames (grammar.ts: element not closed), and poison
+						// (`broken`) all further credit: grammar.ts rejects the
+						// whole document, so a later well-formed sibling (e.g.
+						// `<SCOPE><B>s</SCOPE></B><SCOPE>ok</SCOPE>`) must not pass.
+						broken = true;
 						for (let s = openStack.length - 1; s >= 0; s--) {
 							const frame = openStack[s]!;
 							const n = frame.name;
@@ -654,10 +657,16 @@ function removeOriginal(xml: string): string {
 	return out + xml.slice(copied);
 }
 
-/** Replaces any model-written ORIGINAL with the escaped verbatim user text, inserted as the first child of the root. */
+/**
+ * Replaces any model-written ORIGINAL with the escaped verbatim user text, inserted as the first child of the root.
+ * Oversize input (`xml.length > MAX_UPLIFT_INPUT_LENGTH`) is a documented refusal: it throws
+ * `RangeError` rather than silently discarding the caller's markup/original as `""` did.
+ * `checkUpliftXml` caps before calling this, so the live path never throws from here.
+ */
 export function ensureOriginal(xml: string, original: string, correlationId?: string): string {
-	// F-7: oversize input is refused before removeOriginal can scan it.
-	if (xml.length > MAX_UPLIFT_INPUT_LENGTH) return "";
+	// F-7/F-4: oversize input is refused before removeOriginal can scan it.
+	if (xml.length > MAX_UPLIFT_INPUT_LENGTH)
+		throw new RangeError(`ensureOriginal: input exceeds ${MAX_UPLIFT_INPUT_LENGTH} chars`);
 	// removeOriginal always runs first (F-4), so even a malformed root tag
 	// cannot bypass stripping of model-written ORIGINAL elements.
 	const trimmed = removeOriginal(xml.trim());
@@ -745,10 +754,29 @@ export function checkUpliftXml(raw: string, original: string, correlationId?: st
 	// trailing pass extends an unclosed model ORIGINAL opener to the root
 	// close, deleting following siblings; never return that truncation as ok.
 	const allMissing = REQUIRED_CHILDREN.map((alternatives) => alternatives[0]!);
+	// Anchor at 0 with the original root's name: sanitized is the root slice
+	// transformed in place, so a root found later (after truncation/minting
+	// elsewhere) must not credit children. A minted self-closing expansion
+	// (`<TAG><ORIGINAL>..</ORIGINAL></TAG>rest`) is also refused below; the
+	// pre-check already rejects self-closing roots, so this is fail-closed
+	// defence if that pre-check ever changes.
 	const sRoot = findRootOpen(sanitized);
+	if (sRoot && (sRoot.index !== 0 || sRoot.name.toUpperCase() !== root.name.toUpperCase()))
+		return { ok: false, reason: "missing_child", missing: allMissing };
 	let sOpenEnd = sRoot ? tagEndAt(sanitized, sRoot.index) : -1;
 	if (sRoot && sOpenEnd === -1) sOpenEnd = tagEndAtLenient(sanitized, sRoot.index);
 	const sClose = sRoot && sOpenEnd !== -1 ? findLastClose(sanitized, sRoot.name, sOpenEnd + 1) : -1;
+	// Minted self-closing expansion: `<TAG><ORIGINAL>..</ORIGINAL></TAG>rest`
+	// (children in `rest` were after a self-closing root, never its children).
+	if (
+		sRoot &&
+		sOpenEnd !== -1 &&
+		sClose !== -1 &&
+		new RegExp(`^<ORIGINAL>[\\s\\S]*?</ORIGINAL></${root.name}>`, "i").test(
+			sanitized.slice(sOpenEnd + 1, sClose),
+		)
+	)
+		return { ok: false, reason: "missing_child", missing: allMissing };
 	if (!sRoot || sOpenEnd === -1 || sClose === -1)
 		return { ok: false, reason: "missing_child", missing: allMissing };
 	const sBindings = parseNamespaceBindings(

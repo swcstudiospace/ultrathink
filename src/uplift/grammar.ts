@@ -1372,7 +1372,11 @@ export function parseSpec(xml: string): ParseOutcome {
 				seenAttrs.add(expanded);
 			}
 			for (const [attrName, attrValue] of Object.entries(node.attrs)) {
-				if ((attrName === "xmlns" || attrName.startsWith("xmlns:")) && attrValue === "") {
+				if (
+					failures.length < MAX_GRAMMAR_FAILURES &&
+					(attrName === "xmlns" || attrName.startsWith("xmlns:")) &&
+					attrValue === ""
+				) {
 					failures.push(
 						failure(
 							"parse",
@@ -2401,16 +2405,18 @@ export function canonicalSpecPath(sessionId: string): string {
 	// before the filename's first dot, with only the trailing dot/space
 	// stripping Windows itself performs - no JS trim or hyphen/underscore
 	// stripping, so `con-.txt` is not CON but `CON.foo`/`CON .txt` are.
-	const stem = `${sessionId}.spec.xml`
-		.split(".")[0]!
-		.replace(/[ .]+$/u, "")
-		.toUpperCase();
+	// Stem of the returned filename segment: trailing dot/space forms are
+	// already rejected below, so no stripping is needed (or possible) here.
+	const stem = sessionId.split(".")[0]!.toUpperCase();
 	const reserved = /^(CON|CONSOLE|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/.test(stem);
 	if (
 		!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(sessionId) ||
 		sessionId.includes("..") ||
 		/[.\-_ ]$/u.test(sessionId) ||
 		sessionId.length > 128 ||
+		// Returned filename component must fit filesystem limits (255 bytes;
+		// the id regex admits ASCII only, so chars == bytes here).
+		`${sessionId}.spec.xml`.length > 255 ||
 		reserved
 	) {
 		// F-8: escapeFailureValue, not JSON.stringify - the latter leaves
@@ -2713,9 +2719,9 @@ export function specMaxDepth(xml: string): number {
 		if (isDepthExempt(n)) return;
 		if (n.depth > max) max = n.depth;
 	});
-	// Return the tolerant tree's true depth even for parse-failed input, so a
-	// malformed deep record fails a specMaxDepth <= MAX_DEPTH gate just like a
-	// parser-truncated one, instead of being clamped open at the cap.
-	void failures;
+	// Fail closed on any parse failure: a malformed shallow tree (unclosed or
+	// mismatched-close) must not return <= MAX_DEPTH and pass a depth gate.
+	// A genuinely deep malformed tree keeps its true depth above the cap.
+	if (failures.length > 0) return Math.max(max, MAX_DEPTH + 1);
 	return max;
 }

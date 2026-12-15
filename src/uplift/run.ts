@@ -101,14 +101,16 @@ export async function runUplift(input: {
 		const blocking = grammar.failures.filter(
 			(f) => !(f.check === "skeleton" && f.code === "missing_child" && staged.has(f.tag)),
 		);
-		if (blocking.length > 0)
-			return fallbackWith(original, `grammar_invalid:${blocking[0]!.code}`, reply.length, attempts);
-		// F-7: any-case, any-namespace variant at root is a root spawn.
-		const rootSpawn = grammar.root?.children.some((c) =>
-			["MERGE_GATE", "SECRETS", "SECURITY_REVIEW"].includes(c.name.toUpperCase()),
-		);
-		if (rootSpawn)
-			return fallbackWith(original, "grammar_invalid:root_spawn", reply.length, attempts);
+		if (blocking.length > 0) {
+			// Prefer a parse failure for the reason: the retained list is capped
+			// and critical entries replace later slots, so blocking[0] need not
+			// be the earliest failure in document order.
+			const reason = (blocking.find((f) => f.check === "parse") ?? blocking[0]!).code;
+			return fallbackWith(original, `grammar_invalid:${reason}`, reply.length, attempts);
+		}
+		// No separate root-spawn scan: validateSpecGrammar already emits
+		// root_spawn (any case/namespace) into failures, so it is in blocking
+		// above; duplicating it here would be dead code masking divergence.
 		return {
 			xml,
 			original,
