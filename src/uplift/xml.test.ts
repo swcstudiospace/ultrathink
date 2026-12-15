@@ -664,20 +664,20 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 });
 
 describe("sanitizeUpliftXml strict gate (D-01)", () => {
-	test("defaults stay strict, but caller-supplied legacy/allowRootSpawn opts are forwarded through sanitizeUpliftXml", () => {
+	test("always strict: caller-supplied legacy/allowRootSpawn opts are ignored by sanitizeUpliftXml (F-6)", () => {
 		const spawn = `<BUILD_PROMPT>${FULL_CHILDREN}<MERGE_GATE>x</MERGE_GATE></BUILD_PROMPT>`;
 		expect(sanitizeUpliftXml(spawn, "o")).toBeNull();
-		expect(sanitizeUpliftXml(spawn, "o", undefined, { allowRootSpawn: true })).not.toBeNull();
+		expect(sanitizeUpliftXml(spawn, "o", undefined, { allowRootSpawn: true })).toBeNull();
 		expect(
 			sanitizeUpliftXml(spawn, "o", undefined, { allowRootSpawn: true, presence: "legacy" }),
-		).not.toBeNull();
+		).toBeNull();
 		const wrapped = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<WRAP><SCOPE>s</SCOPE></WRAP>");
 		expect(sanitizeUpliftXml(`<BUILD_PROMPT>${wrapped}</BUILD_PROMPT>`, "o")).toBeNull();
 		expect(
 			sanitizeUpliftXml(`<BUILD_PROMPT>${wrapped}</BUILD_PROMPT>`, "o", undefined, {
 				presence: "legacy",
 			}),
-		).not.toBeNull();
+		).toBeNull();
 		const foreign = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<ns:SCOPE>s</ns:SCOPE>");
 		expect(sanitizeUpliftXml(`<BUILD_PROMPT>${foreign}</BUILD_PROMPT>`, "o")).toBeNull();
 		expect(
@@ -685,12 +685,12 @@ describe("sanitizeUpliftXml strict gate (D-01)", () => {
 				presence: "legacy",
 				allowRootSpawn: true,
 			}),
-		).not.toBeNull();
-		// Legacy also tolerates (and drops) a trailing element after the first close.
+		).toBeNull();
+		// A trailing element after the first close is rejected, legacy or not.
 		expect(sanitizeUpliftXml(`${fullSpec()}<EXTRA>x</EXTRA>`, "o")).toBeNull();
 		expect(
 			sanitizeUpliftXml(`${fullSpec()}<EXTRA>x</EXTRA>`, "o", undefined, { presence: "legacy" }),
-		).not.toBeNull();
+		).toBeNull();
 		// Valid XML still passes even when the caller supplies those options.
 		expect(
 			sanitizeUpliftXml(fullSpec(), "o", undefined, {

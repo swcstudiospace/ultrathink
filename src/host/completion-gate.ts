@@ -169,17 +169,32 @@ export function validateArtifacts(
 		// Inert/attribute text in the tail never counts as an element.
 		else if (checked.reason === "second_root") {
 			const tailTags = trailingStagedSiblingTags(text);
-			if (tailTags?.some((tag) => tag.split(":").some((part) => TAIL_ROOT_SPAWN_TAGS.has(part))))
+			// F-7: classify in tail order - the first disallowed top-level
+			// element is second_root even if a spawn tag follows it (or is
+			// nested under it); a spawn is root_spawn only when every
+			// preceding tail element was an allowed staged sibling.
+			let tailCode: "root_spawn" | "second_root" | null = null;
+			if (!tailTags) tailCode = "second_root";
+			else {
+				for (const tag of tailTags) {
+					if (tag.split(":").some((part) => TAIL_ROOT_SPAWN_TAGS.has(part))) {
+						tailCode = "root_spawn";
+						break;
+					}
+					if (!STAGED_TAIL_ALLOWED.has(tag.split(":").pop() ?? "")) {
+						tailCode = "second_root";
+						break;
+					}
+				}
+			}
+			if (tailCode === "root_spawn")
 				problems.push({
 					severity: "fatal",
 					code: "root_spawn",
 					detail:
 						"the plan carries a trailing MERGE_GATE/SECRETS/SECURITY_REVIEW section after the uplift root",
 				});
-			else if (
-				!tailTags ||
-				tailTags.some((tag) => !STAGED_TAIL_ALLOWED.has(tag.split(":").pop() ?? ""))
-			)
+			else if (tailCode === "second_root")
 				problems.push({
 					severity: "fatal",
 					code: "second_root",

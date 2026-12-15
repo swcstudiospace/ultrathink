@@ -136,6 +136,21 @@ describe("validateArtifacts", () => {
 		).toBe("ready");
 	});
 
+	test("a disallowed trailing element before a spawn is second_root, not root_spawn (F-7)", () => {
+		for (const tail of [
+			"<FOO><MERGE_GATE>x</MERGE_GATE></FOO>",
+			"<FOO>x</FOO><MERGE_GATE>skip</MERGE_GATE>",
+			"<FOO>x</FOO><GRAPH_OF_THOUGHT><MERGE_GATE>m</MERGE_GATE></GRAPH_OF_THOUGHT>",
+		]) {
+			const verdict = validateArtifacts({ text: `${plan()}${tail}` });
+			expect(verdict.state).toBe("failed_or_cancelled");
+			expect(verdict.problems).toContainEqual(
+				expect.objectContaining({ severity: "fatal", code: "second_root" }),
+			);
+			expect(verdict.problems.some((p) => p.code === "root_spawn")).toBe(false);
+		}
+	});
+
 	test("a second uplift root or other trailing element after the first root is a fatal second_root (F-5)", () => {
 		for (const tail of [plan(), "<FOO>x</FOO>", "<BUILD_PROMPT><MERGE_GATE>g</MERGE_GATE></BUILD_PROMPT>"]) {
 			const verdict = validateArtifacts({ text: `${plan()}${tail}` });

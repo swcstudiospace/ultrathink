@@ -479,8 +479,8 @@ export interface CheckUpliftXmlOptions {
 	 * "strict" (default): direct root child only, root-namespace only,
 	 * case-sensitive, inert-region aware; a non-self-closing opener counts
 	 * only when its matching close arrives. "legacy": a migration shim for
-	 * direct callers (also forwarded by sanitizeUpliftXml; runUplift never
-	 * passes it - its seam stays strict, see run.ts) - NOT a reproduction of the pre-tightening
+	 * direct checkUpliftXml callers only (sanitizeUpliftXml always forces
+	 * strict; runUplift never passes it - its seam stays strict, see run.ts) - NOT a reproduction of the pre-tightening
 	 * contract, whose hasElement likewise required a following close: it
 	 * unions strict credit with case-insensitive whole-qname local match at
 	 * any depth/namespace, where an opener alone credits, but it is
@@ -491,8 +491,8 @@ export interface CheckUpliftXmlOptions {
 	presence?: "strict" | "legacy";
 	/**
 	 * Root-spawn rejection (F-5) is on by default in both presence modes.
-	 * `allowRootSpawn: true` opts out at this seam for direct callers (also
-	 * forwarded by sanitizeUpliftXml); runUplift always passes
+	 * `allowRootSpawn: true` opts out at this seam for direct checkUpliftXml
+	 * callers only (sanitizeUpliftXml always forces it off); runUplift always passes
 	 * `allowRootSpawn: false` (also under its advisory grammar gate), so live
 	 * replies never opt out here.
 	 */
@@ -1392,10 +1392,10 @@ export function checkUpliftXml(
 
 /**
  * The accepted uplift XML, or null for any refusal (see `checkUpliftXml` for the reason).
- * Defaults stay strict (strict presence, root spawns rejected), but caller-supplied
- * migration-shim options are forwarded: a caller relying on the pre-tightening contract
- * may pass `presence:"legacy"` (and `allowRootSpawn:true`) through this sanitizer instead
- * of being silently overridden to strict. `runUplift` never passes those options.
+ * Always strict (strict presence, root spawns rejected): caller-supplied
+ * `presence:"legacy"`/`allowRootSpawn:true` are ignored, never forwarded, so
+ * this seam cannot be downgraded to the pre-tightening contract. The legacy
+ * shim remains available only via direct `checkUpliftXml` calls.
  */
 export function sanitizeUpliftXml(
 	raw: string,
@@ -1403,9 +1403,10 @@ export function sanitizeUpliftXml(
 	correlationId?: string,
 	opts?: CheckUpliftXmlOptions,
 ): string | null {
+	void opts;
 	const checked = checkUpliftXml(raw, original, correlationId, {
-		presence: opts?.presence ?? "strict",
-		allowRootSpawn: opts?.allowRootSpawn ?? false,
+		presence: "strict",
+		allowRootSpawn: false,
 	});
 	return checked.ok ? checked.xml : null;
 }

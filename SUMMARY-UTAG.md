@@ -56,9 +56,9 @@ self-closing direct child now counts as present. Callers relying on the old lowe
 substring presence contract (e.g. wrapper-nested required children) will now receive
 `missing_child`; the grammar validator remains the stricter gate for canonical records.
 Migration (F-9): direct callers relying on the old contract may pass
-`presence: "legacy"` explicitly to `checkUpliftXml` or `sanitizeUpliftXml`
-(sanitize defaults to strict/`allowRootSpawn:false` but forwards caller-supplied
-legacy/allowRootSpawn opts instead of overriding them; legacy is inert-aware:
+`presence: "legacy"` explicitly to `checkUpliftXml` only
+(`sanitizeUpliftXml` always forces strict/`allowRootSpawn:false` and ignores
+caller-supplied legacy/allowRootSpawn opts; legacy is inert-aware:
 comments/CDATA/PIs/quoted attributes never credit, but any depth/namespace/case
 does, and a trailing element after the first close is dropped rather than rejected
 as `second_root`); `runUplift` never uses legacy. Grammar gate: the default
