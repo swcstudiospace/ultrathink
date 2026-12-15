@@ -339,8 +339,7 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 	const originalEl = `<ORIGINAL>${escapeXml(original)}</ORIGINAL>`;
 	const mintCorr = (inner: string): string =>
 		// Mint-once: a root that already carries the stamp keeps it; an invalid id stamps nothing.
-		isCorrelationId(correlationId) &&
-		!/\scorr[ \t\r\n]*=[ \t\r\n]*(?:"[^"]*"|'[^']*')/.test(inner)
+		isCorrelationId(correlationId) && !/\scorr[ \t\r\n]*=[ \t\r\n]*(?:"[^"]*"|'[^']*')/.test(inner)
 			? ` corr="${correlationId}"`
 			: "";
 	// Strict root open tag (F-4/F-5): quoted attribute values (no `<` inside)
