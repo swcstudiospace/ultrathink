@@ -2,7 +2,9 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using OpenDeepWiki.EFCore;
 using OpenDeepWiki.Entities;
+using OpenDeepWiki.Services.Auth;
 using OpenDeepWiki.Services.Repositories;
+using OpenDeepWiki.Services.Wiki;
 
 namespace OpenDeepWiki.Endpoints;
 
@@ -45,7 +47,315 @@ public static class IncrementalUpdateEndpoints
             .WithSummary("重试失败任务")
             .WithDescription("重试一个失败的增量更新任务");
 
+        // Phase 192 (KB-42-03): merge ping + page-level impact evidence + drift record
+        repoGroup.MapPost("/{repositoryId}/branches/{branchId}/merge-ping", TriggerMergePingAsync)
+            .WithName("TriggerMergePing")
+            .WithSummary("合并 ping 触发增量更新")
+            .WithDescription("仓库合并后由 CI/转发器调用；携带 mergeSha 与可选变更路径，幂等创建增量任务");
+
+        taskGroup.MapGet("/{taskId}/impact", GetTaskImpactAsync)
+            .WithName("GetIncrementalUpdateImpact")
+            .WithSummary("获取任务页面级影响台账")
+            .WithDescription("返回本次增量运行每个受影响页面的 before/after sha256 与影响原因");
+
+        taskGroup.MapPost("/drift", RecordDriftAsync)
+            .WithName("RecordWikiDrift")
+            .WithSummary("记录 wiki 漂移")
+            .WithDescription("外部漂移信号（hash/counts 不一致等）持久化后，下一次增量运行升级为全量再生");
+
         return app;
+    }
+
+    /// <summary>
+    /// 合并 ping
+    /// POST /api/v1/repositories/{repositoryId}/branches/{branchId}/merge-ping
+    /// </summary>
+    private static async Task<IResult> TriggerMergePingAsync(
+        string repositoryId,
+        string branchId,
+        MergePingRequest request,
+        [FromServices] IIncrementalUpdateService updateService,
+        [FromServices] IContext context,
+        [FromServices] IUserContext userContext,
+        [FromServices] ILogger<IncrementalUpdateEndpointsLogger> logger,
+        CancellationToken cancellationToken)
+    {
+        var denied = await AuthorizeOwnerOrAdminAsync(context, userContext, repositoryId, cancellationToken);
+        if (denied is not null)
+        {
+            logger.LogWarning(
+                "Merge ping denied. RepositoryId: {RepositoryId}, BranchId: {BranchId}, UserId: {UserId}",
+                repositoryId, branchId, userContext.UserId ?? "anonymous");
+            return denied;
+        }
+
+        if (string.IsNullOrWhiteSpace(request?.MergeSha))
+        {
+            return Results.BadRequest(new IncrementalUpdateErrorResponse
+            {
+                Success = false,
+                Error = "mergeSha 不能为空",
+                ErrorCode = "INVALID_REQUEST"
+            });
+        }
+
+        var branch = await context.RepositoryBranches
+            .FirstOrDefaultAsync(b => b.Id == branchId && b.RepositoryId == repositoryId && !b.IsDeleted,
+                cancellationToken);
+
+        if (branch == null)
+        {
+            return Results.NotFound(new IncrementalUpdateErrorResponse
+            {
+                Success = false,
+                Error = "分支不存在",
+                ErrorCode = "BRANCH_NOT_FOUND"
+            });
+        }
+
+        try
+        {
+            var changedPaths = request.ChangedPaths?
+                .Where(p => !string.IsNullOrWhiteSpace(p.Path))
+                .Select(p => new ChangedPath(
+                    p.Path,
+                    Enum.TryParse<ChangedPathStatus>(p.Status, ignoreCase: true, out var status)
+                        ? status
+                        : ChangedPathStatus.Modified,
+                    p.OldPath))
+                .ToList();
+
+            var taskId = await updateService.TriggerMergePingAsync(
+                repositoryId, branchId, request.MergeSha, changedPaths, request.Source, cancellationToken);
+
+            logger.LogInformation(
+                "Merge ping accepted. RepositoryId: {RepositoryId}, BranchId: {BranchId}, TaskId: {TaskId}, Thin: {IsThin}",
+                repositoryId, branchId, taskId, changedPaths is not { Count: > 0 });
+
+            return Results.Ok(new TriggerIncrementalUpdateResponse
+            {
+                Success = true,
+                TaskId = taskId,
+                Status = IncrementalUpdateStatus.Pending.ToString(),
+                Message = "合并 ping 已入队"
+            });
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex,
+                "Failed to accept merge ping. RepositoryId: {RepositoryId}, BranchId: {BranchId}",
+                repositoryId, branchId);
+
+            return Results.Json(
+                new IncrementalUpdateErrorResponse
+                {
+                    Success = false,
+                    Error = "合并 ping 处理失败",
+                    ErrorCode = "MERGE_PING_FAILED",
+                    Details = ex.Message
+                },
+                statusCode: StatusCodes.Status500InternalServerError);
+        }
+    }
+
+    /// <summary>
+    /// 任务页面级影响台账
+    /// GET /api/v1/incremental-updates/{taskId}/impact
+    /// </summary>
+    private static async Task<IResult> GetTaskImpactAsync(
+        string taskId,
+        [FromServices] IContext context,
+        [FromServices] IUserContext userContext,
+        [FromServices] WikiPageGenerationRecordService recordService,
+        [FromServices] ILogger<IncrementalUpdateEndpointsLogger> logger,
+        CancellationToken cancellationToken)
+    {
+        var task = await context.IncrementalUpdateTasks
+            .AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Id == taskId && !t.IsDeleted, cancellationToken);
+
+        if (task == null)
+        {
+            return Results.NotFound(new IncrementalUpdateErrorResponse
+            {
+                Success = false,
+                Error = "任务不存在",
+                ErrorCode = "TASK_NOT_FOUND"
+            });
+        }
+
+        var denied = await AuthorizeOwnerOrAdminAsync(context, userContext, task.RepositoryId, cancellationToken);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        try
+        {
+            var records = await recordService.GetRunRecordsAsync(taskId, cancellationToken);
+
+            return Results.Ok(new IncrementalUpdateImpactResponse
+            {
+                Success = true,
+                TaskId = taskId,
+                MergeCommitSha = task.MergeCommitSha,
+                Pages = records
+                    .Select(r => new IncrementalUpdateImpactPage
+                    {
+                        CatalogPath = r.CatalogPath,
+                        ImpactReason = r.ImpactReason ?? string.Empty,
+                        BeforeSha256 = r.BeforeContentSha256 ?? string.Empty,
+                        AfterSha256 = r.AfterContentSha256 ?? string.Empty,
+                        Status = r.Status.ToString(),
+                        Error = r.Error
+                    })
+                    .ToList()
+            });
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to load impact ledger. TaskId: {TaskId}", taskId);
+
+            return Results.Json(
+                new IncrementalUpdateErrorResponse
+                {
+                    Success = false,
+                    Error = "获取影响台账失败",
+                    ErrorCode = "IMPACT_FAILED",
+                    Details = ex.Message
+                },
+                statusCode: StatusCodes.Status500InternalServerError);
+        }
+    }
+
+    /// <summary>
+    /// 记录外部漂移
+    /// POST /api/v1/incremental-updates/drift
+    /// </summary>
+    private static async Task<IResult> RecordDriftAsync(
+        DriftRecordRequest request,
+        [FromServices] IIncrementalUpdateService updateService,
+        [FromServices] IContext context,
+        [FromServices] IUserContext userContext,
+        [FromServices] ILogger<IncrementalUpdateEndpointsLogger> logger,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request?.Owner) || string.IsNullOrWhiteSpace(request?.Repo)
+            || string.IsNullOrWhiteSpace(request.Reason))
+        {
+            return Results.BadRequest(new IncrementalUpdateErrorResponse
+            {
+                Success = false,
+                Error = "owner、repo、reason 不能为空",
+                ErrorCode = "INVALID_REQUEST"
+            });
+        }
+
+        var repository = await context.Repositories
+            .AsNoTracking()
+            .FirstOrDefaultAsync(r => !r.IsDeleted
+                                      && r.OrgName == request.Owner
+                                      && r.RepoName == request.Repo,
+                cancellationToken);
+
+        if (repository == null)
+        {
+            return Results.NotFound(new IncrementalUpdateErrorResponse
+            {
+                Success = false,
+                Error = "仓库不存在",
+                ErrorCode = "REPOSITORY_NOT_FOUND"
+            });
+        }
+
+        var denied = await AuthorizeOwnerOrAdminAsync(context, userContext, repository.Id, cancellationToken);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        var branchFilter = string.IsNullOrWhiteSpace(request.Branch) ? null : request.Branch;
+        var branchIds = await context.RepositoryBranches
+            .Where(b => !b.IsDeleted
+                        && b.RepositoryId == repository.Id
+                        && (branchFilter == null || b.BranchName == branchFilter))
+            .Select(b => b.Id)
+            .ToListAsync(cancellationToken);
+
+        if (branchIds.Count == 0)
+        {
+            return Results.NotFound(new IncrementalUpdateErrorResponse
+            {
+                Success = false,
+                Error = "分支不存在",
+                ErrorCode = "BRANCH_NOT_FOUND"
+            });
+        }
+
+        var recordedBy = userContext.UserId ?? "external";
+        var any = false;
+        foreach (var branchId in branchIds)
+        {
+            any |= await updateService.RecordDriftAsync(
+                repository.Id, branchId, request.Reason, recordedBy, cancellationToken);
+        }
+
+        logger.LogInformation(
+            "Drift record processed. Repository: {Owner}/{Repo}, Branch: {Branch}, Any: {Recorded}",
+            request.Owner, request.Repo, branchFilter ?? "*", any);
+
+        return Results.Ok(new { success = true, recorded = any });
+    }
+
+    /// <summary>
+    /// Owner-or-Admin authorization predicate shared by the Phase 192 endpoints
+    /// (replicates BranchGenerationEndpoints.AuthorizeRepositoryMutationAsync).
+    /// </summary>
+    internal static async Task<IResult?> AuthorizeOwnerOrAdminAsync(
+        IContext context,
+        IUserContext userContext,
+        string repositoryId,
+        CancellationToken cancellationToken)
+    {
+        if (!userContext.IsAuthenticated || string.IsNullOrWhiteSpace(userContext.UserId))
+        {
+            return Results.Json(
+                new IncrementalUpdateErrorResponse
+                {
+                    Success = false,
+                    Error = "请先登录",
+                    ErrorCode = "UNAUTHORIZED"
+                },
+                statusCode: StatusCodes.Status401Unauthorized);
+        }
+
+        var repository = await context.Repositories
+            .AsNoTracking()
+            .FirstOrDefaultAsync(r => r.Id == repositoryId && !r.IsDeleted, cancellationToken);
+
+        if (repository is null)
+        {
+            return Results.NotFound(new IncrementalUpdateErrorResponse
+            {
+                Success = false,
+                Error = "仓库不存在",
+                ErrorCode = "REPOSITORY_NOT_FOUND"
+            });
+        }
+
+        if (repository.OwnerUserId == userContext.UserId || userContext.User?.IsInRole("Admin") == true)
+        {
+            return null;
+        }
+
+        return Results.Json(
+            new IncrementalUpdateErrorResponse
+            {
+                Success = false,
+                Error = "无权限操作该仓库",
+                ErrorCode = "FORBIDDEN"
+            },
+            statusCode: StatusCodes.Status403Forbidden);
     }
 
     /// <summary>
@@ -57,12 +367,21 @@ public static class IncrementalUpdateEndpoints
         string branchId,
         [FromServices] IIncrementalUpdateService updateService,
         [FromServices] IContext context,
+        [FromServices] IUserContext userContext,
         [FromServices] ILogger<IncrementalUpdateEndpointsLogger> logger,
         CancellationToken cancellationToken)
     {
         logger.LogInformation(
             "Manual incremental update requested. RepositoryId: {RepositoryId}, BranchId: {BranchId}",
             repositoryId, branchId);
+
+        // Phase 192 (DESIGN §5.1): this trigger group now enforces owner-or-admin
+        // instead of relying on the public surface being unguessable.
+        var denied = await AuthorizeOwnerOrAdminAsync(context, userContext, repositoryId, cancellationToken);
+        if (denied is not null)
+        {
+            return denied;
+        }
 
         try
         {
@@ -181,6 +500,23 @@ public static class IncrementalUpdateEndpoints
                 IsManualTrigger = task.IsManualTrigger,
                 PreviousCommitId = task.PreviousCommitId,
                 TargetCommitId = task.TargetCommitId,
+                MergeCommitSha = task.MergeCommitSha,
+                ChangedPathsCount = WikiImpactMapper.DeserializeChangedPaths(task.ChangedPathsJson).Count,
+                AffectedPages = (await context.WikiPageGenerationRecords
+                        .AsNoTracking()
+                        .Where(r => !r.IsDeleted && r.RunId == task.Id)
+                        .OrderBy(r => r.CreatedAt)
+                        .ToListAsync(cancellationToken))
+                    .Select(r => new IncrementalUpdateImpactPage
+                    {
+                        CatalogPath = r.CatalogPath,
+                        ImpactReason = r.ImpactReason ?? string.Empty,
+                        BeforeSha256 = r.BeforeContentSha256 ?? string.Empty,
+                        AfterSha256 = r.AfterContentSha256 ?? string.Empty,
+                        Status = r.Status.ToString(),
+                        Error = r.Error
+                    })
+                    .ToList(),
                 RetryCount = task.RetryCount,
                 ErrorMessage = task.ErrorMessage,
                 CreatedAt = task.CreatedAt,
@@ -211,10 +547,26 @@ public static class IncrementalUpdateEndpoints
     private static async Task<IResult> RetryFailedTaskAsync(
         string taskId,
         [FromServices] IContext context,
+        [FromServices] IUserContext userContext,
         [FromServices] ILogger<IncrementalUpdateEndpointsLogger> logger,
         CancellationToken cancellationToken)
     {
         logger.LogInformation("Retry requested for task. TaskId: {TaskId}", taskId);
+
+        var taskRepositoryId = await context.IncrementalUpdateTasks
+            .AsNoTracking()
+            .Where(t => t.Id == taskId && !t.IsDeleted)
+            .Select(t => t.RepositoryId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (taskRepositoryId is not null)
+        {
+            var denied = await AuthorizeOwnerOrAdminAsync(context, userContext, taskRepositoryId, cancellationToken);
+            if (denied is not null)
+            {
+                return denied;
+            }
+        }
 
         try
         {
@@ -377,6 +729,21 @@ public class IncrementalUpdateTaskResponse
     public string? TargetCommitId { get; set; }
 
     /// <summary>
+    /// 合并 ping 的目标 SHA（diff 派生任务为 null；Phase 192）
+    /// </summary>
+    public string? MergeCommitSha { get; set; }
+
+    /// <summary>
+    /// ping 携带的变更路径数（0 = 回退 git-range diff；Phase 192）
+    /// </summary>
+    public int ChangedPathsCount { get; set; }
+
+    /// <summary>
+    /// 页面级证据（运行台账：path + reason + before/after sha256；Phase 192，DESIGN §5.2）
+    /// </summary>
+    public List<IncrementalUpdateImpactPage> AffectedPages { get; set; } = [];
+
+    /// <summary>
     /// 重试次数
     /// </summary>
     public int RetryCount { get; set; }
@@ -457,6 +824,66 @@ public class IncrementalUpdateErrorResponse
     /// 详细信息
     /// </summary>
     public string? Details { get; set; }
+}
+
+/// <summary>
+/// 合并 ping 请求体（POST …/merge-ping）。changedPaths 可空 —— 空 ping 回退 git-range diff。
+/// </summary>
+public class MergePingRequest
+{
+    /// <summary>合并 Commit SHA（必填）</summary>
+    public string MergeSha { get; set; } = string.Empty;
+
+    /// <summary>变更路径明细（可选）</summary>
+    public List<MergePingChangedPath>? ChangedPaths { get; set; }
+
+    /// <summary>ping 来源标识（可选，日志/审计）</summary>
+    public string? Source { get; set; }
+}
+
+/// <summary>
+/// 合并 ping 单条变更路径。
+/// </summary>
+public class MergePingChangedPath
+{
+    public string Path { get; set; } = string.Empty;
+    public string? Status { get; set; }
+    public string? OldPath { get; set; }
+}
+
+/// <summary>
+/// 外部漂移记录请求（POST /api/v1/incremental-updates/drift）。
+/// </summary>
+public class DriftRecordRequest
+{
+    public string Owner { get; set; } = string.Empty;
+    public string Repo { get; set; } = string.Empty;
+    public string? Branch { get; set; }
+    public string Reason { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// 任务页面级影响台账响应（DESIGN §5.2 的独立端点形态）。
+/// </summary>
+public class IncrementalUpdateImpactResponse
+{
+    public bool Success { get; set; }
+    public string TaskId { get; set; } = string.Empty;
+    public string? MergeCommitSha { get; set; }
+    public List<IncrementalUpdateImpactPage> Pages { get; set; } = [];
+}
+
+/// <summary>
+/// 台账单页证据：catalog path + 影响原因 + before/after sha256。
+/// </summary>
+public class IncrementalUpdateImpactPage
+{
+    public string CatalogPath { get; set; } = string.Empty;
+    public string ImpactReason { get; set; } = string.Empty;
+    public string BeforeSha256 { get; set; } = string.Empty;
+    public string AfterSha256 { get; set; } = string.Empty;
+    public string Status { get; set; } = string.Empty;
+    public string? Error { get; set; }
 }
 
 #endregion

@@ -93,15 +93,29 @@ public sealed class RepositoryBranchProcessor(
                                 workspace.IsIncremental &&
                                 workspace.PreviousCommitId != workspace.CommitId;
 
-            string[]? changedFiles = null;
+            IReadOnlyList<ChangedPath>? changedPaths = null;
+            Dictionary<string, IReadOnlyList<PageImpact>>? impactsByLanguage = null;
             if (isIncremental)
             {
-                changedFiles = await repositoryAnalyzer.GetChangedFilesAsync(
+                changedPaths = await repositoryAnalyzer.GetChangedPathsAsync(
                     workspace,
                     workspace.PreviousCommitId,
                     workspace.CommitId,
                     cancellationToken);
+
+                // Deterministic affected-page mapping per language (Phase 192 /
+                // DESIGN §1.3) — same contract the incremental task path uses.
+                var mapper = new WikiImpactMapper();
+                impactsByLanguage = new Dictionary<string, IReadOnlyList<PageImpact>>();
+                foreach (var language in languages)
+                {
+                    var leaves = await WikiPageGenerationRecordService.LoadLeavesAsync(
+                        context, language.Id, cancellationToken);
+                    impactsByLanguage[language.Id] = mapper.Compute(leaves, changedPaths, out _);
+                }
             }
+
+            var incrementalRunId = Guid.NewGuid().ToString();
 
             foreach (var language in languages)
             {
@@ -114,7 +128,9 @@ public sealed class RepositoryBranchProcessor(
                     workspace,
                     language,
                     isIncremental,
-                    changedFiles,
+                    changedPaths,
+                    impactsByLanguage?.GetValueOrDefault(language.Id),
+                    incrementalRunId,
                     cancellationToken);
             }
 
@@ -176,12 +192,21 @@ public sealed class RepositoryBranchProcessor(
         RepositoryWorkspace workspace,
         BranchLanguage language,
         bool isIncremental,
-        string[]? changedFiles,
+        IReadOnlyList<ChangedPath>? changedPaths,
+        IReadOnlyList<PageImpact>? impacts,
+        string incrementalRunId,
         CancellationToken cancellationToken)
     {
-        if (isIncremental && changedFiles != null && changedFiles.Length > 0)
+        if (isIncremental && changedPaths is { Count: > 0 } && impacts is { Count: > 0 })
         {
-            await wikiGenerator.IncrementalUpdateAsync(workspace, language, changedFiles, cancellationToken);
+            await wikiGenerator.IncrementalUpdatePagesAsync(
+                workspace, language, changedPaths, impacts, incrementalRunId, cancellationToken);
+        }
+        else if (isIncremental && changedPaths is { Count: > 0 })
+        {
+            logger.LogInformation(
+                "Incremental branch pass found no mapped page impacts; keeping catalog/documents intact. BranchId: {BranchId}, Language: {Language}",
+                branch.Id, language.LanguageCode);
         }
         else
         {

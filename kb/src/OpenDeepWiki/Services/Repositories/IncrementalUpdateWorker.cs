@@ -181,7 +181,7 @@ public class IncrementalUpdateWorker : BackgroundService
         try
         {
             var result = await updateService.ProcessIncrementalUpdateAsync(
-                task.RepositoryId, task.BranchId, stoppingToken);
+                task.RepositoryId, task.BranchId, task.Id, stoppingToken);
 
             if (result.Success)
             {
@@ -190,8 +190,26 @@ public class IncrementalUpdateWorker : BackgroundService
                     context, task, IncrementalUpdateStatus.Completed, null, stoppingToken);
 
                 _logger.LogInformation(
-                    "Task completed successfully. TaskId: {TaskId}, ChangedFiles: {ChangedFiles}, Duration: {Duration}ms",
-                    task.Id, result.ChangedFilesCount, result.Duration.TotalMilliseconds);
+                    "Task completed successfully. TaskId: {TaskId}, ChangedFiles: {ChangedFiles}, AffectedPages: {AffectedPages}, EscalatedToFullRegen: {Escalated}, Duration: {Duration}ms",
+                    task.Id, result.ChangedFilesCount, result.AffectedPagesCount, result.EscalatedToFullRegen, result.Duration.TotalMilliseconds);
+
+                // Ledger retention: keep the last N runs per branch (DESIGN §6).
+                try
+                {
+                    var recordService = new WikiPageGenerationRecordService(context);
+                    var pruned = await recordService.PruneLedgerAsync(
+                        task.BranchId, _options.LedgerRetentionRuns, CancellationToken.None);
+                    if (pruned > 0)
+                    {
+                        _logger.LogDebug(
+                            "Pruned {PrunedCount} ledger rows. BranchId: {BranchId}", pruned, task.BranchId);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex,
+                        "Ledger prune failed. TaskId: {TaskId}", task.Id);
+                }
             }
             else
             {

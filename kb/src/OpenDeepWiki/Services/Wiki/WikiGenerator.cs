@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using AIDotNet.Toon;
 using Microsoft.Agents.AI;
@@ -28,6 +29,17 @@ namespace OpenDeepWiki.Services.Wiki;
 public class WikiGenerator : IWikiGenerator
 {
     private sealed record AgentExecutionResult(string AssistantText, int ToolCallCount);
+
+    /// <summary>
+    /// Result of one page generation attempt: the source files the page agent read
+    /// (provenance repair input, DESIGN §1.5), the model used, and tool-call count
+    /// for the run ledger.
+    /// </summary>
+    private sealed record DocumentGenerationOutcome(
+        IReadOnlyList<string> ReadFiles,
+        string? ModelId,
+        int? ToolCallCount);
+
     // Compiled regex for better performance when removing <think> tags
     private static readonly Regex ThinkTagRegex = new(
         @"<think>[\s\S]*?</think>",
@@ -45,6 +57,7 @@ public class WikiGenerator : IWikiGenerator
     private readonly ISkillToolConverter _skillToolConverter;
     private readonly IAiProviderResolver _aiProviderResolver;
     private readonly IRepositoryScanPlanResolver _scanPlanResolver;
+    private readonly IncrementalUpdateOptions _incrementalUpdateOptions;
 
     // Use AsyncLocal for thread-safe repository ID tracking in concurrent scenarios
     private static readonly AsyncLocal<string?> _currentRepositoryId = new();
@@ -67,7 +80,8 @@ public class WikiGenerator : IWikiGenerator
         IProcessingLogService processingLogService,
         ISkillToolConverter skillToolConverter,
         IAiProviderResolver aiProviderResolver,
-        IRepositoryScanPlanResolver scanPlanResolver)
+        IRepositoryScanPlanResolver scanPlanResolver,
+        IOptions<IncrementalUpdateOptions>? incrementalUpdateOptions = null)
     {
         _agentFactory = agentFactory ?? throw new ArgumentNullException(nameof(agentFactory));
         _promptPlugin = promptPlugin ?? throw new ArgumentNullException(nameof(promptPlugin));
@@ -79,6 +93,7 @@ public class WikiGenerator : IWikiGenerator
         _skillToolConverter = skillToolConverter ?? throw new ArgumentNullException(nameof(skillToolConverter));
         _aiProviderResolver = aiProviderResolver ?? throw new ArgumentNullException(nameof(aiProviderResolver));
         _scanPlanResolver = scanPlanResolver ?? throw new ArgumentNullException(nameof(scanPlanResolver));
+        _incrementalUpdateOptions = incrementalUpdateOptions?.Value ?? new IncrementalUpdateOptions();
 
         _logger.LogDebug(
             "WikiGenerator initialized. CatalogModel: {CatalogModel}, ContentModel: {ContentModel}, MaxRetryAttempts: {MaxRetry}",
@@ -624,150 +639,456 @@ Execute the workflow now. The runtime context already contains the directory tre
             cancellationToken);
     }
 
+
     /// <inheritdoc />
-    public async Task IncrementalUpdateAsync(
+    public async Task<IncrementalPageUpdateResult> IncrementalUpdatePagesAsync(
         RepositoryWorkspace workspace,
         BranchLanguage branchLanguage,
-        string[] changedFiles,
+        IReadOnlyList<ChangedPath> changedPaths,
+        IReadOnlyList<PageImpact> impacts,
+        string runId,
         CancellationToken cancellationToken = default)
     {
-        if (changedFiles.Length == 0)
+        var stopwatch = Stopwatch.StartNew();
+        _logger.LogInformation(
+            "Starting scoped incremental page update. Repository: {Org}/{Repo}, Language: {Language}, RunId: {RunId}, ChangedPaths: {ChangedPathsCount}, Impacts: {ImpactsCount}",
+            workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode, runId, changedPaths.Count, impacts.Count);
+
+        var recordService = new WikiPageGenerationRecordService(_context);
+        var changedPathsJson = WikiImpactMapper.SerializeChangedPaths(changedPaths);
+        var orderedImpacts = OrderImpactsForRun(impacts);
+
+        var leavesBefore = await WikiPageGenerationRecordService.LoadLeavesAsync(_context, branchLanguage.Id, cancellationToken);
+        var mapper = new WikiImpactMapper();
+        mapper.Compute(leavesBefore, changedPaths, out var orphanAdditions);
+
+        var pageImpacts = orderedImpacts;
+        var leafLookup = BuildLeafLookup(leavesBefore);
+        var scoutRan = false;
+
+        // DESIGN §1.4: bounded structural scout — the one escape hatch, catalog-scope only.
+        if (ShouldRunStructuralScout(orphanAdditions.Count, HasTopLevelDirectoryRename(changedPaths), _incrementalUpdateOptions.MaxOrphanAddsBeforeScout))
         {
+            await RunStructuralScoutAsync(workspace, branchLanguage, changedPaths, orphanAdditions, cancellationToken);
+            scoutRan = true;
+
+            var leavesAfter = await WikiPageGenerationRecordService.LoadLeavesAsync(_context, branchLanguage.Id, cancellationToken);
+            var newPages = leavesAfter
+                .Where(leaf => !leafLookup.ContainsKey(leaf.Path))
+                .Select(leaf => new PageImpact(leaf.Path, leaf.DocFileId, ImpactReason.OrphanAddition))
+                .ToList();
+            if (newPages.Count > 0)
+            {
+                pageImpacts = orderedImpacts.Concat(newPages).ToList();
+            }
+
+            leafLookup = BuildLeafLookup(leavesAfter);
+        }
+
+        if (pageImpacts.Count == 0)
+        {
+            stopwatch.Stop();
             _logger.LogInformation(
-                "No changed files, skipping incremental update. Repository: {Org}/{Repo}, Language: {Language}",
-                workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode);
+                "Scoped incremental update: no affected pages. Repository: {Org}/{Repo}, Language: {Language}, ScoutRan: {ScoutRan}, Duration: {Duration}ms",
+                workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode, scoutRan, stopwatch.ElapsedMilliseconds);
+            return new IncrementalPageUpdateResult { ScoutRan = scoutRan };
+        }
+
+        var cap = Math.Max(1, _incrementalUpdateOptions.MaxPagesPerIncremental);
+        var toProcess = pageImpacts.Take(cap).ToList();
+        var beyondCap = pageImpacts.Skip(cap).ToList();
+        var needsFollowUp = beyondCap.Count > 0;
+
+        if (needsFollowUp)
+        {
+            _logger.LogWarning(
+                "Scoped incremental update capped at {Cap} pages; {SkippedCount} affected pages deferred to follow-up runs. Repository: {Org}/{Repo}, Language: {Language}",
+                cap, beyondCap.Count, workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode);
+
+            foreach (var skipped in beyondCap)
+            {
+                recordService.Append(
+                    runId,
+                    branchLanguage.RepositoryBranchId,
+                    branchLanguage.Id,
+                    workspace.CommitId,
+                    workspace.PreviousCommitId,
+                    changedPathsJson,
+                    skipped.CatalogPath,
+                    skipped.Reason,
+                    WikiPageGenerationRecordStatus.Skipped,
+                    error: "cap-exceeded");
+            }
+
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+
+        var toolSnapshot = await CreateToolSnapshotAsync(cancellationToken);
+        var pagesWritten = 0;
+
+        foreach (var impact in toProcess)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            leafLookup.TryGetValue(impact.CatalogPath, out var leaf);
+            var catalogTitle = leaf?.Title ?? impact.CatalogPath;
+            var pagePaths = AttributePagePaths(leaf, changedPaths, impact.Reason);
+
+            var (beforeDocFileId, beforeSha) = await ReadPageDocStateAsync(branchLanguage.Id, impact.CatalogPath, cancellationToken);
+
+            try
+            {
+                var outcome = await GenerateDocumentContentAsync(
+                    workspace,
+                    branchLanguage,
+                    impact.CatalogPath,
+                    catalogTitle,
+                    toolSnapshot,
+                    cancellationToken,
+                    scopedChangedPaths: pagePaths);
+
+                var (afterDocFileId, afterSha) = await ReadPageDocStateAsync(branchLanguage.Id, impact.CatalogPath, cancellationToken);
+
+                // DESIGN §1.5: provenance repair — the page run's read files are unioned
+                // into DocFile.SourceFiles so the next merge's mapping stays accurate
+                // (EditDoc-only pages previously lost provenance).
+                var docFileId = afterDocFileId ?? beforeDocFileId ?? impact.DocFileId;
+                if (!string.IsNullOrEmpty(docFileId) && outcome.ReadFiles.Count > 0)
+                {
+                    await RepairSourceFilesAsync(docFileId!, outcome.ReadFiles, cancellationToken);
+                }
+
+                recordService.Append(
+                    runId,
+                    branchLanguage.RepositoryBranchId,
+                    branchLanguage.Id,
+                    workspace.CommitId,
+                    workspace.PreviousCommitId,
+                    changedPathsJson,
+                    impact.CatalogPath,
+                    impact.Reason,
+                    WikiPageGenerationRecordStatus.Written,
+                    beforeContentSha256: beforeSha,
+                    afterContentSha256: afterSha,
+                    modelId: outcome.ModelId,
+                    toolCallCount: outcome.ToolCallCount);
+                await _context.SaveChangesAsync(cancellationToken);
+                pagesWritten++;
+
+                if (!string.Equals(beforeSha, afterSha, StringComparison.Ordinal))
+                {
+                    _logger.LogInformation(
+                        "Scoped page rewritten. RunId: {RunId}, Path: {Path}, Before: {BeforeSha}, After: {AfterSha}",
+                        runId, impact.CatalogPath, beforeSha ?? "none", afterSha ?? "none");
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                recordService.Append(
+                    runId,
+                    branchLanguage.RepositoryBranchId,
+                    branchLanguage.Id,
+                    workspace.CommitId,
+                    workspace.PreviousCommitId,
+                    changedPathsJson,
+                    impact.CatalogPath,
+                    impact.Reason,
+                    WikiPageGenerationRecordStatus.Failed,
+                    beforeContentSha256: beforeSha,
+                    error: ex.Message);
+                await _context.SaveChangesAsync(CancellationToken.None);
+
+                stopwatch.Stop();
+                _logger.LogError(ex,
+                    "Scoped incremental page update failed; run aborts without branch advance (retry converges). Repository: {Org}/{Repo}, Language: {Language}, Path: {Path}, Duration: {Duration}ms",
+                    workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode, impact.CatalogPath, stopwatch.ElapsedMilliseconds);
+                throw;
+            }
+        }
+
+        stopwatch.Stop();
+        _logger.LogInformation(
+            "Scoped incremental update completed. Repository: {Org}/{Repo}, Language: {Language}, RunId: {RunId}, PagesWritten: {PagesWritten}, PagesSkipped: {PagesSkipped}, ScoutRan: {ScoutRan}, Duration: {Duration}ms",
+            workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode, runId, pagesWritten, beyondCap.Count, scoutRan, stopwatch.ElapsedMilliseconds);
+
+        return new IncrementalPageUpdateResult
+        {
+            PagesConsidered = pageImpacts.Count,
+            PagesWritten = pagesWritten,
+            PagesSkipped = beyondCap.Count,
+            NeedsFollowUp = needsFollowUp,
+            ScoutRan = scoutRan
+        };
+    }
+
+    /// <summary>
+    /// Deterministic page order for one run: SourceMatch impacts first, then within
+    /// each group by catalog Order (DESIGN §2 step 3).
+    /// </summary>
+    internal static IReadOnlyList<PageImpact> OrderImpactsForRun(IReadOnlyList<PageImpact> impacts)
+    {
+        return impacts
+            .OrderBy(impact => impact.Reason == ImpactReason.SourceMatch ? 0 : 1)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Scout trigger decision (DESIGN §1.4): orphan additions above the threshold,
+    /// or a rename that moved a whole top-level directory. Delegates to the mapper
+    /// so service-side skip decisions and generator-side runs agree.
+    /// </summary>
+    internal static bool ShouldRunStructuralScout(int orphanCount, bool hasTopLevelDirectoryRename, int maxOrphanAddsBeforeScout)
+    {
+        return WikiImpactMapper.ShouldRunStructuralScout(orphanCount, hasTopLevelDirectoryRename, maxOrphanAddsBeforeScout);
+    }
+
+    internal static bool HasTopLevelDirectoryRename(IReadOnlyList<ChangedPath> changedPaths)
+    {
+        return WikiImpactMapper.HasTopLevelDirectoryRename(changedPaths);
+    }
+
+    /// <summary>
+    /// Union of a page's recorded SourceFiles with the paths its latest run read,
+    /// deduped case-insensitively and sorted (same normalization as
+    /// <see cref="GitTool.GetReadFiles"/>). Returns null when nothing is known.
+    /// </summary>
+    internal static string? MergeSourceFilesJson(string? existingJson, IEnumerable<string> newFiles)
+    {
+        var merged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(existingJson))
+        {
+            try
+            {
+                var existing = JsonSerializer.Deserialize<List<string>>(existingJson);
+                if (existing is not null)
+                {
+                    foreach (var item in existing.Where(p => !string.IsNullOrWhiteSpace(p)))
+                    {
+                        merged.Add(item.Replace('\\', '/').TrimStart('/'));
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Unparseable legacy value: replace it with fresh provenance.
+            }
+        }
+
+        foreach (var file in newFiles.Where(p => !string.IsNullOrWhiteSpace(p)))
+        {
+            merged.Add(file.Replace('\\', '/').TrimStart('/'));
+        }
+
+        if (merged.Count == 0)
+        {
+            return null;
+        }
+
+        return JsonSerializer.Serialize(merged.OrderBy(f => f, StringComparer.Ordinal).ToList());
+    }
+
+    /// <summary>
+    /// Builds the per-page "changed paths attributed to this page" prompt section
+    /// (DESIGN §2 step 4). Empty input yields an empty section.
+    /// </summary>
+    internal static string BuildScopedChangeSection(IReadOnlyList<ChangedPath> pagePaths)
+    {
+        if (pagePaths.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var lines = pagePaths.Select(path => path.Status switch
+        {
+            ChangedPathStatus.Renamed => $"- {path.Path} (Renamed from {path.OldPath ?? "unknown"})",
+            ChangedPathStatus.Deleted => $"- {path.Path} (Deleted)",
+            ChangedPathStatus.Added => $"- {path.Path} (Added)",
+            _ => $"- {path.Path} (Modified)"
+        });
+
+        return $@"
+
+## Changed Source Files For This Page
+
+{string.Join("\n", lines)}
+
+For minor deltas prefer EditDoc(oldContent, newContent, path) against this page instead of a full rewrite; use WriteDoc when the page structure itself changed.";
+    }
+
+    private static Dictionary<string, WikiCatalogLeaf> BuildLeafLookup(IReadOnlyList<WikiCatalogLeaf> leaves)
+    {
+        var lookup = new Dictionary<string, WikiCatalogLeaf>(StringComparer.OrdinalIgnoreCase);
+        foreach (var leaf in leaves)
+        {
+            lookup[leaf.Path] = leaf;
+        }
+
+        return lookup;
+    }
+
+    private static IReadOnlyList<ChangedPath> AttributePagePaths(
+        WikiCatalogLeaf? leaf,
+        IReadOnlyList<ChangedPath> changedPaths,
+        ImpactReason reason)
+    {
+        var sources = leaf?.ParseSourceFiles() ?? (IReadOnlyList<string>)Array.Empty<string>();
+        if (sources.Count > 0)
+        {
+            return WikiImpactMapper.AttributePathsForPage(sources, changedPaths);
+        }
+
+        // New / metadata-less page (scout-registered): attribute the added paths —
+        // it is exactly the orphan material this page now covers.
+        return changedPaths
+            .Where(path => path.Status is ChangedPathStatus.Added or ChangedPathStatus.Renamed)
+            .ToList();
+    }
+
+    private async Task<(string? DocFileId, string? ContentSha)> ReadPageDocStateAsync(
+        string branchLanguageId,
+        string catalogPath,
+        CancellationToken cancellationToken)
+    {
+        var docFileId = await _context.DocCatalogs
+            .AsNoTracking()
+            .Where(c => c.BranchLanguageId == branchLanguageId && c.Path == catalogPath && !c.IsDeleted)
+            .Select(c => c.DocFileId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (string.IsNullOrEmpty(docFileId))
+        {
+            return (null, null);
+        }
+
+        var content = await _context.DocFiles
+            .AsNoTracking()
+            .Where(d => d.Id == docFileId && !d.IsDeleted)
+            .Select(d => d.Content)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return (docFileId, content is null ? null : WikiContentHash.Sha256Hex(content));
+    }
+
+    private async Task RepairSourceFilesAsync(
+        string docFileId,
+        IReadOnlyList<string> readFiles,
+        CancellationToken cancellationToken)
+    {
+        var docFile = await _context.DocFiles
+            .FirstOrDefaultAsync(d => d.Id == docFileId && !d.IsDeleted, cancellationToken);
+
+        if (docFile is null)
+        {
             return;
         }
 
-        var stopwatch = Stopwatch.StartNew();
+        var merged = MergeSourceFilesJson(docFile.SourceFiles, readFiles);
+        if (string.Equals(merged, docFile.SourceFiles, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        docFile.SourceFiles = merged;
+        docFile.UpdateTimestamp();
+        await _context.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// One catalog-scope agent pass for structural fallout (DESIGN §1.4): the scout may
+    /// add/retarget catalog nodes (ReadCatalog/EditCatalog) but receives no document
+    /// write tools, so it cannot rewrite unaffected page bodies.
+    /// </summary>
+    private async Task RunStructuralScoutAsync(
+        RepositoryWorkspace workspace,
+        BranchLanguage branchLanguage,
+        IReadOnlyList<ChangedPath> changedPaths,
+        IReadOnlyList<string> orphanAdditions,
+        CancellationToken cancellationToken)
+    {
         _logger.LogInformation(
-            "Starting incremental update. Repository: {Org}/{Repo}, Language: {Language}, ChangedFileCount: {Count}",
-            workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode, changedFiles.Length);
+            "Running bounded structural scout. Repository: {Org}/{Repo}, Language: {Language}, OrphanAdds: {OrphanCount}",
+            workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode, orphanAdditions.Count);
 
-        if (changedFiles.Length <= 50)
-        {
-            _logger.LogDebug("Changed files: {ChangedFiles}", string.Join(", ", changedFiles));
-        }
-        else
-        {
-            _logger.LogDebug("Changed files (first 50): {ChangedFiles}... and {More} more",
-                string.Join(", ", changedFiles.Take(50)), changedFiles.Length - 50);
-        }
+        var prompt = await _promptPlugin.LoadPromptAsync(
+            "incremental-updater",
+            cancellationToken: cancellationToken);
 
-        try
-        {
-            var prompt = await _promptPlugin.LoadPromptAsync(
-                "incremental-updater",
-                cancellationToken: cancellationToken);
+        var toolSnapshot = await CreateToolSnapshotAsync(cancellationToken);
+        var gitTool = new GitTool(workspace.WorkingDirectory);
+        var catalogStorage = new CatalogStorage(_context, branchLanguage.Id);
+        var catalogTool = new CatalogTool(catalogStorage);
 
-            _logger.LogDebug("Initializing tools for incremental update");
-            var toolSnapshot = await CreateToolSnapshotAsync(cancellationToken);
-            var gitTool = new GitTool(workspace.WorkingDirectory);
-            var catalogStorage = new CatalogStorage(_context, branchLanguage.Id);
-            var catalogTool = new CatalogTool(catalogStorage);
-            var docTool = new DocTool(_context, branchLanguage.Id, string.Empty, gitTool);
+        // Catalog-scope only: WriteCatalog excluded (structure converges via
+        // EditCatalog) and no DocTool set at all.
+        var tools = BuildTools(
+            gitTool.GetTools().Concat(catalogTool.GetTools().Where(t => t.Name != "WriteCatalog")),
+            toolSnapshot);
 
-            // Incremental updates must never replace the whole catalog: exclude WriteCatalog
-            // so the agent can only modify existing structure via EditCatalog.
-            var tools = BuildTools(gitTool.GetTools()
-                .Concat(catalogTool.GetTools().Where(t => t.Name != "WriteCatalog"))
-                .Concat(docTool.GetTools()),
-                toolSnapshot);
+        var changeLines = changedPaths
+            .Take(100)
+            .Select(path => $"- {path.Path} ({path.Status}{(string.IsNullOrEmpty(path.OldPath) ? string.Empty : $" from {path.OldPath}")})");
+        var orphanLines = orphanAdditions
+            .Take(100)
+            .Select(path => $"- {path}");
 
-            var userMessage = $@"Please analyze code changes in the repository described in the runtime context and update relevant Wiki documentation.
+        var userMessage = $@"A merge introduced new source files that no wiki page currently references. Decide the catalog structure only.
 
-## Change Information
+## Structural Task Requirements
 
-- Changed Files Count: {changedFiles.Length}
+1. Use ReadCatalog to inspect the current structure.
+2. Use EditCatalog to add or retarget catalog nodes for the new material.
+3. Do NOT rewrite document bodies — page content for any new nodes is generated in a later scoped step. No document tools are available to you.
 
-## Task Requirements
+## Unreferenced Added Files
 
-1. **Analyze Change Impact**
-   - Read changed files to understand modifications
-   - Evaluate change types: API changes, configuration changes, new features, bug fixes, refactoring, etc.
-   - Determine which documents need updating
+{string.Join("\n", orphanLines)}
 
-2. **Update Strategy**
-   - High Priority: Breaking API changes, new features → Must update immediately
-   - Medium Priority: Behavior modifications, config changes → Update affected sections
-   - Low Priority: Bug fixes, internal refactoring → Usually no documentation update needed
+## Full Changed Path Set (context)
 
-3. **Execute Updates**
-   - Use ReadCatalog to get current catalog structure
-   - Use ReadDoc(path) to read documents that need updating
-   - For minor changes, use EditDoc(oldContent, newContent, path) for precise replacements
-   - For major changes, use WriteDoc(content, path) to rewrite entire document
-   - If new catalog items needed, use EditCatalog to add or update individual nodes; never rewrite the whole catalog
-
-4. **Quality Requirements**
-   - Ensure code examples match current implementation
-   - Maintain documentation language as {branchLanguage.LanguageCode}
-   - Update API signatures, configuration options, usage examples, etc.
-
-## Execution Steps
-
-1. Read changed files and analyze change content
-2. Read current catalog structure to identify affected documents
-3. Read content of affected documents
-4. Execute necessary document updates
-5. Verify updates are complete
+{string.Join("\n", changeLines)}
 
 ## Runtime Context
 
 - Repository: {workspace.Organization}/{workspace.RepositoryName}
-- Git URL: {workspace.GitUrl}
 - Branch: {workspace.BranchName}
 - Target Language: {branchLanguage.LanguageCode}
-- Previous Commit: {workspace.PreviousCommitId ?? "initial"}
 - Current Commit: {workspace.CommitId}
-
-## Changed Files
-
-{string.Join("\n", changedFiles.Select(f => $"- {f}"))}
 
 Please start executing the task.";
 
-            var contentAi = await ResolveContentModelAsync(cancellationToken);
-            await ExecuteAgentWithRetryAsync(
-                contentAi,
-                prompt,
-                userMessage,
-                tools,
-                "IncrementalUpdate",
-                ProcessingStep.Content,
-                CreateWikiAiContext(
-                    "wiki_incremental_update",
-                    "仓库增量文档更新",
-                    workspace,
-                    branchLanguage,
-                    modelId: contentAi.ModelId),
-                cancellationToken);
-
-            stopwatch.Stop();
-            _logger.LogInformation(
-                "Incremental update completed successfully. Repository: {Org}/{Repo}, Language: {Language}, Duration: {Duration}ms",
-                workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode, stopwatch.ElapsedMilliseconds);
-        }
-        catch (Exception ex)
-        {
-            stopwatch.Stop();
-            _logger.LogError(ex,
-                "Incremental update failed. Repository: {Org}/{Repo}, Language: {Language}, Duration: {Duration}ms",
-                workspace.Organization, workspace.RepositoryName, branchLanguage.LanguageCode, stopwatch.ElapsedMilliseconds);
-            throw;
-        }
+        var contentAi = await ResolveContentModelAsync(cancellationToken);
+        await ExecuteAgentWithRetryAsync(
+            contentAi,
+            prompt,
+            userMessage,
+            tools,
+            "IncrementalStructuralScout",
+            ProcessingStep.Catalog,
+            CreateWikiAiContext(
+                "wiki_incremental_scout",
+                "增量结构侦察",
+                workspace,
+                branchLanguage,
+                modelId: contentAi.ModelId),
+            cancellationToken);
     }
 
     /// <summary>
     /// Generates content for a single catalog item.
     /// </summary>
-    private async Task GenerateDocumentContentAsync(
+    private async Task<DocumentGenerationOutcome> GenerateDocumentContentAsync(
         RepositoryWorkspace workspace,
         BranchLanguage branchLanguage,
         string catalogPath,
         string catalogTitle,
         WikiToolSnapshot toolSnapshot,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<ChangedPath>? scopedChangedPaths = null)
     {
         var stopwatch = Stopwatch.StartNew();
         _logger.LogInformation(
@@ -905,6 +1226,13 @@ Please start executing the task.";
 
 Please start executing the task.";
 
+            // Scoped incremental runs embed only the changed paths attributed to this
+            // page (DESIGN §2 step 4); full-generation callers pass no scoped set.
+            if (scopedChangedPaths is { Count: > 0 })
+            {
+                userMessage += BuildScopedChangeSection(scopedChangedPaths);
+            }
+
             var contentAi = await ResolveContentModelAsync(cancellationToken);
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -963,7 +1291,7 @@ Please start executing the task.";
                     _logger.LogInformation(
                         "Document content generation completed. Path: {Path}, Title: {Title}, Duration: {Duration}ms",
                         catalogPath, catalogTitle, stopwatch.ElapsedMilliseconds);
-                    return;
+                    return new DocumentGenerationOutcome(gitTool.GetReadFiles(), contentAi.ModelId, exploration.ToolCallCount);
                 }
 
                 var groundingText = string.Empty;
@@ -1052,7 +1380,7 @@ Source grounding:
                         catalogPath,
                         forcedWrite.ToolCallCount,
                         stopwatch.ElapsedMilliseconds);
-                    return;
+                    return new DocumentGenerationOutcome(gitTool.GetReadFiles(), contentAi.ModelId, forcedWrite.ToolCallCount);
                 }
 
                 throw new InvalidOperationException(

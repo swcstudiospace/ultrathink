@@ -50,4 +50,28 @@ public class IncrementalUpdateOptions
     /// Priority assigned to manually triggered tasks.
     /// </summary>
     public int ManualTriggerPriority { get; set; } = 100;
+
+    /// <summary>
+    /// Maximum pages regenerated in a single incremental run (DESIGN §2 step 3).
+    /// Pages beyond the cap are recorded as Skipped and set NeedsFollowUp.
+    /// </summary>
+    public int MaxPagesPerIncremental { get; set; } = 12;
+
+    /// <summary>
+    /// Consecutive incremental failures after which recorded drift escalates the
+    /// branch to a full regeneration (DESIGN §3.1.1).
+    /// </summary>
+    public int DriftEscalationFailureThreshold { get; set; } = 2;
+
+    /// <summary>
+    /// Orphan (unreferenced) added paths tolerated before the bounded structural
+    /// scout runs (DESIGN §1.4).
+    /// </summary>
+    public int MaxOrphanAddsBeforeScout { get; set; } = 3;
+
+    /// <summary>
+    /// Number of most-recent runs whose ledger rows are kept per branch
+    /// (DESIGN §6 retention).
+    /// </summary>
+    public int LedgerRetentionRuns { get; set; } = 40;
 }
