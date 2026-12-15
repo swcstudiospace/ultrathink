@@ -686,6 +686,18 @@ describe("review findings F-10/F-13/F-16/F-17/F-18", () => {
 		mismatched.generations[0].headSha = "f".repeat(40);
 		writeFileSync(pointerFile, JSON.stringify(mismatched));
 		expect(() => readGenerationPointer(dir)).toThrow(GenerationError);
+		// F-16: currentGeneration naming a non-newest entry is corrupt
+		// even when its headSha matches the pointer headSha.
+		const notNewest = structuredClone(good);
+		notNewest.generations.push({
+			generation: 1,
+			headSha: "a".repeat(40),
+			bundleFile: "gen-1.db",
+			sha256: "b".repeat(64),
+			manifestFile: "gen-1.manifest.json",
+		});
+		writeFileSync(pointerFile, JSON.stringify(notNewest));
+		expect(() => readGenerationPointer(dir)).toThrow(GenerationError);
 		writeFileSync(pointerFile, "{not json");
 		expect(() => readGenerationPointer(dir)).toThrow(GenerationError);
 		const bootError = await bootstrapGenerations(dir, root, {

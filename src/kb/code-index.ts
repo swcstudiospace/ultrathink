@@ -681,7 +681,12 @@ export function walkRepoSource(
 				// link to node_modules/.git or the root kb/ tree is excluded
 				// exactly as walking that target directly would be.
 				const targetRel = relative(rootReal, targetReal).split(sep);
-				const targetExcluded = targetRel.some((segment) => EXCLUDED_DIRS.has(segment));
+				// F-3: a regular file whose own name equals an excluded dir
+				// name (e.g. a file literally named `node_modules`) is not
+				// excluded; only directory segments are.
+				const targetExcluded = (st.isDirectory() ? targetRel : targetRel.slice(0, -1)).some(
+					(segment) => EXCLUDED_DIRS.has(segment),
+				);
 				if (st.isDirectory()) {
 					if (targetExcluded) continue;
 					if (targetRel[0] === "kb" && targetRel.length > 1) continue;
@@ -725,7 +730,10 @@ export function walkRepoSource(
 				const entryReal = realpathSync(full);
 				if (!isContainedPath(rootReal, entryReal)) continue;
 				entryTargetRel = relative(rootReal, entryReal).split(sep);
-				if (entryTargetRel.some((segment) => EXCLUDED_DIRS.has(segment))) continue;
+				// F-3: only directory segments exclude; a regular file
+				// named like an excluded dir is indexed.
+				const excludedSegs = entry.isDirectory() ? entryTargetRel : entryTargetRel.slice(0, -1);
+				if (excludedSegs.some((segment) => EXCLUDED_DIRS.has(segment))) continue;
 				// F-18: only the root kb/ tree is excluded; a regular file
 				// literally named kb (single segment) is indexed, as a
 				// symlink file named kb already was.
@@ -738,7 +746,10 @@ export function walkRepoSource(
 				// back to the logical rel path instead of dropping files.
 				if (!isCanonical) continue;
 				entryTargetRel = [...logicalRel, entry.name];
-				if (entryTargetRel.some((segment) => EXCLUDED_DIRS.has(segment))) continue;
+				const fallbackExcludedSegs = entry.isDirectory()
+					? entryTargetRel
+					: entryTargetRel.slice(0, -1);
+				if (fallbackExcludedSegs.some((segment) => EXCLUDED_DIRS.has(segment))) continue;
 				if (entryTargetRel[0] === "kb" && entryTargetRel.length > 1) continue;
 			}
 			// F-18: exclude by walked logical path as well as resolved
@@ -1463,7 +1474,13 @@ export async function buildUnifiedIndex(
 					// null -> skip-and-record below), so no fallback-read
 					// bytes are ever indexed without a pin.
 					const containedText = readContainedRepoFile(repoRoot, file.path, budgets.maxFileBytes, {
-						allowNoFollowFallback: deps.pinnedHeadText !== undefined,
+						// F-1: allow the validated fallback on O_NOFOLLOW-less
+						// platforms for unpinned builds too, else every read
+						// is null there and an empty inventory is stamped
+						// under buildSha (the pre-contained-reader behaviour
+						// indexed these files). Dev/ino + containment +
+						// /proc-fd checks in the reader still bind the fd.
+						allowNoFollowFallback: true,
 					});
 					if (containedText === null) {
 						// Oversize at read time (grew since the walk) refuses like
@@ -1673,7 +1690,7 @@ export async function buildUnifiedIndex(
 					// nofollow fallback: no fallback-read bytes are indexed
 					// without a HEAD pin, beyond this same-bytes re-check.
 					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
-						allowNoFollowFallback: deps.pinnedHeadText !== undefined,
+						allowNoFollowFallback: true,
 					});
 					if (reread === null || contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash)
 						throw new Error(
@@ -1699,7 +1716,7 @@ export async function buildUnifiedIndex(
 					// misclassification as unchanged, and no fallback-only
 					// read treated as a change by the strict path).
 					const nowReadable = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
-						allowNoFollowFallback: deps.pinnedHeadText !== undefined,
+						allowNoFollowFallback: true,
 					});
 					if (nowReadable !== null)
 						throw new Error(
@@ -1712,11 +1729,13 @@ export async function buildUnifiedIndex(
 					builtAt: now().toISOString(),
 					model,
 					chunkCount: chunks.length,
-					// F-31: docCount counts every indexed file with a
-					// kb_files inventory row (incl. zero-chunk files), so it
-					// reconciles with the generations manifest filesAfter
-					// instead of diverging on blank/empty files.
-					docCount: fileHashByPath.size,
+					// F-31/F-4: pinned builds stamp kb_files rows, so
+					// docCount counts every inventoried file (incl.
+					// zero-chunk). Unpinned builds stamp no kb_files rows,
+					// so keep the legacy contract: distinct chunk-bearing
+					// paths only, with no inventory rows implied.
+					docCount:
+						deps.pinnedHeadText !== undefined ? fileHashByPath.size : perFileChunks.size,
 					source: repoRoot,
 					reusedChunks,
 					embeddedChunks,

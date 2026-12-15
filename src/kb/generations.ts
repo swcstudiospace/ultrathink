@@ -168,14 +168,24 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 		cache.set(key, map);
 		return map;
 	};
+	// F-2: memoise blob text by (repo, oid): pin verification resolves the
+	// same blob repeatedly (symlink chains in collect, aliased paths in
+	// resolveInTree), so without a cache that is one git subprocess per
+	// resolution, not per distinct blob.
+	const blobCache = new Map<string, string | null>();
 	const blobText = (repoRoot: string, oid: string): string | null => {
+		const key = `${repoRoot}\0${oid}`;
+		if (blobCache.has(key)) return blobCache.get(key) ?? null;
+		let text: string | null;
 		try {
-			return gitOut(repoRoot, ["cat-file", "blob", oid]);
+			text = gitOut(repoRoot, ["cat-file", "blob", oid]);
 		} catch {
 			// One unreadable blob must not fail the whole pin: callers
 			// treat null as unpinned for that path only.
-			return null;
+			text = null;
 		}
+		blobCache.set(key, text);
+		return text;
 	};
 	// Pin against the raw blob, never `cat-file --filters`: smudge
 	// conversion would execute filter.<driver>.smudge commands from the
@@ -2141,6 +2151,12 @@ export async function applyGeneration(
 			generationsDir(dir),
 			`gen-${generation}.scratch-${pid}-${randomUUID()}.db`,
 		);
+		// F-16/F-5: reject NUL/control in the caller-supplied dir prefix
+		// before the path reaches any fs call or SQL literal quoting.
+		if (/[\0-\x1f\x7f]/.test(scratchPath))
+			throw new GenerationError(
+				"scratch bundle path contains a NUL/control character; refusing to snapshot",
+			);
 		for (const suffix of ["", "-wal", "-shm", "-journal"])
 			rmSync(`${scratchPath}${suffix}`, { force: true });
 		// Consistent snapshot via sqlite itself: VACUUM INTO reads a coherent
@@ -2149,10 +2165,6 @@ export async function applyGeneration(
 		try {
 			const srcDb = new Database(currentBundlePath, { readonly: true });
 			try {
-				if (/[\0-\x1f\x7f]/.test(scratchPath))
-					throw new GenerationError(
-						"scratch bundle path contains a NUL/control character; refusing to snapshot",
-					);
 				// VACUUM INTO cannot take a bound parameter; quote() renders
 				// the path as a correctly escaped SQLite string literal, so a
 				// caller-controlled dir (quotes/newlines included) cannot
@@ -2172,7 +2184,10 @@ export async function applyGeneration(
 				const literal = `'${scratchPath.replaceAll("'", "''")}'`;
 				if (quoted === undefined || quoted !== literal || /[\0-\x1f\x7f]/.test(literal))
 					throw new GenerationError("cannot quote scratch bundle path for VACUUM INTO");
-				srcDb.exec(`VACUUM INTO ${literal}`);
+				// F-5: sqlite exec, not a shell; built by concatenation from
+				// the validated literal (no template interpolation), so the
+				// statement carries exactly the quote()-verified string.
+				srcDb.exec("VACUUM INTO " + literal);
 			} finally {
 				srcDb.close();
 			}

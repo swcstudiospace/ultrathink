@@ -1,16 +1,16 @@
 {
-  "briefHash": "c444e047fe1b4baaeddfab58c788677475a7a21a91749c87da0d83795ea5ad5f",
+  "briefHash": "deab282d452473dbed94fbb1ffcf51db50bb257a6cde32e8d6ab28d84345a700",
   "verdict": {
-    "briefHash": "c444e047fe1b4baaeddfab58c788677475a7a21a91749c87da0d83795ea5ad5f",
+    "briefHash": "deab282d452473dbed94fbb1ffcf51db50bb257a6cde32e8d6ab28d84345a700",
     "repo": "swcstudiospace/ultrathink",
     "pr": 508,
-    "headSha": "0b26332a1b303e1b5c8a4f38f61817943b469438",
+    "headSha": "584ef025f66edbe0b7ffd172fb0344cdf5a6b257",
     "round": 1,
     "score": {
-      "score": 2,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
+      "openMajors": 5,
       "openMinors": 0,
       "openNits": 0,
       "minorDeduction": 0,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "0b26332a1b303e1b5c8a4f38f61817943b469438",
+        "headSha": "584ef025f66edbe0b7ffd172fb0344cdf5a6b257",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/kb/generations.ts makeHeadPin treeOf: a git ls-tree failure is caught and cached as an empty tree, indistinguishable from a legitimately empty HEAD tree; the resulting empty/omitted pinnedHeadPath",
-        "body": "src/kb/generations.ts makeHeadPin treeOf: a git ls-tree failure is caught and cached as an empty tree, indistinguishable from a legitimately empty HEAD tree; the resulting empty/omitted pinnedHeadPaths set silently filters walked files out of bootstrap/escalated full builds, which then stamp kb_files/provenance for a valid 40-hex headSha with a missing or empty inventory instead of refusing.",
+        "title": "src/kb/code-index.ts buildUnifiedIndex/readContainedRepoFile: unpinned daemon/local builds pass allowNoFollowFallback:false, so on O_NOFOLLOW-less platforms (Windows) every local read returns null, fi",
+        "body": "src/kb/code-index.ts buildUnifiedIndex/readContainedRepoFile: unpinned daemon/local builds pass allowNoFollowFallback:false, so on O_NOFOLLOW-less platforms (Windows) every local read returns null, files land in skipped, the skipped reprobe also returns null, and the build still stamps buildSha with an empty local inventory instead of failing closed or indexing, a silent empty-index regression replacing the previous readFileSync path.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "0b26332a1b303e1b5c8a4f38f61817943b469438",
+        "headSha": "584ef025f66edbe0b7ffd172fb0344cdf5a6b257",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "src/kb/code-index.ts buildUnifiedIndex: the first read and the unpinned reread pass allowNoFollowFallback:true unconditionally (as does the skipped-file reprobe), contradicting the adjacent F-16 comme",
-        "body": "src/kb/code-index.ts buildUnifiedIndex: the first read and the unpinned reread pass allowNoFollowFallback:true unconditionally (as does the skipped-file reprobe), contradicting the adjacent F-16 comments that only HEAD-pinned builds may use the fallback and the unpinned reread must not; on O_NOFOLLOW-less platforms unpinned builds therefore index fallback-read bytes that are only compared read-vs-read, never against a HEAD blob.",
+        "title": "src/kb/generations.ts makeHeadPin blobText: pin verification executes git cat-file blob via execFileSync once per pinned file (resolveInTree, called for every file in buildUnifiedIndex's pin loop and ",
+        "body": "src/kb/generations.ts makeHeadPin blobText: pin verification executes git cat-file blob via execFileSync once per pinned file (resolveInTree, called for every file in buildUnifiedIndex's pin loop and repeatedly during collect symlink expansion, with no blob cache or --batch), so bootstrap and escalated full builds scale as O(files) git subprocesses on large repos.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,13 +59,47 @@
         "id": "F-3",
         "repo": "swcstudiospace/ultrathink",
         "pr": 508,
-        "headSha": "0b26332a1b303e1b5c8a4f38f61817943b469438",
+        "headSha": "584ef025f66edbe0b7ffd172fb0344cdf5a6b257",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/kb/code-index.ts walkRepoSource: the new per-entry canonical-target check drops any regular file with an EXCLUDED_DIRS path segment, whereas the previous walk only excluded directories of those na",
+        "body": "src/kb/code-index.ts walkRepoSource: the new per-entry canonical-target check drops any regular file with an EXCLUDED_DIRS path segment, whereas the previous walk only excluded directories of those names, so a regular file whose own name equals an excluded directory name is now silently omitted from both full and incremental indexes.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "584ef025f66edbe0b7ffd172fb0344cdf5a6b257",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/kb/code-index.ts buildUnifiedIndex docCount: meta docCount changed from distinct chunk-bearing paths to fileHashByPath.size including zero-chunk files for all builds, but kb_files rows are stamped",
+        "body": "src/kb/code-index.ts buildUnifiedIndex docCount: meta docCount changed from distinct chunk-bearing paths to fileHashByPath.size including zero-chunk files for all builds, but kb_files rows are stamped only for pinned builds, so unpinned daemon builds expose a changed docCount contract with no corresponding inventory rows.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 508,
+        "headSha": "584ef025f66edbe0b7ffd172fb0344cdf5a6b257",
         "kind": "security",
         "severity": "major",
         "provenance": "panel:security",
         "location": {
           "path": "src/kb/generations.ts",
-          "lineStart": 2178,
+          "lineStart": 2175,
           "side": "RIGHT"
         },
         "title": "child_process exec/execSync called with a template literal that interpolates values into a shell command string: any interpolated value containing shell metacharacters is command injection. Pass an ar",
@@ -88,7 +122,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.8"
+        "detail": "score 3 confidence 0.7"
       },
       {
         "stage": "claude",
@@ -217,14 +251,14 @@
         }
       ]
     },
-    "synthesisAt": 1797319372960,
-    "signature": "8601b6bec180ce836503bdbc8b8cb793f1195ee7ce2632f1ad05802b9ec8682b"
+    "synthesisAt": 1797321297156,
+    "signature": "c3f2c433981272935f9e0cbde98f00daa76f1a2fbbc781f804f27418e657f4ba"
   },
   "panelScore": {
-    "score": 2,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
+    "openMajors": 5,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
@@ -235,10 +269,10 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0.5,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 4,
+    "openMajors": 1,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
@@ -272,14 +306,13 @@
       "src/kb/generations.ts|security|child_process exec/execSync called with a template literal that interpolates values into a shell command string: any int"
     ],
     "panelOnly": [
-      "|correctness|src/kb/code-index.ts buildUnifiedIndex: the first read and the unpinned reread pass allowNoFollowFallback:true unconditi",
-      "|correctness|src/kb/generations.ts makeHeadPin treeOf: a git ls-tree failure is caught and cached as an empty tree, indistinguishable"
+      "|correctness|src/kb/code-index.ts buildUnifiedIndex docCount: meta docCount changed from distinct chunk-bearing paths to fileHashByPa",
+      "|correctness|src/kb/code-index.ts buildUnifiedIndex/readContainedRepoFile: unpinned daemon/local builds pass allowNoFollowFallback:fa",
+      "|correctness|src/kb/code-index.ts walkRepoSource: the new per-entry canonical-target check drops any regular file with an EXCLUDED_DI",
+      "|correctness|src/kb/generations.ts makeHeadPin blobText: pin verification executes git cat-file blob via execFileSync once per pinned"
     ],
     "incumbentOnly": [
-      "src/kb/code-index.ts|correctness|In the symlink-file branch, isExactCanonical/callers report the link under logicalRel when real segments contain '..', b",
-      "src/kb/code-index.ts|correctness|The unpinned reread after embeds also passes allowNoFollowFallback:true directly contradicting its comment that it must ",
-      "src/kb/code-index.ts|correctness|buildUnifiedIndex's first read passes allowNoFollowFallback:true unconditionally despite the adjacent F-16 comment that ",
-      "src/kb/generations.ts|correctness|makeHeadPin treeOf catches any git ls-tree failure and caches/returns an empty Map indistinguishable from a legitimately"
+      "src/kb/generations.ts|correctness|In readGenerationPointer the current-generation headSha check is dead: parsed.headSha is lowercased on line 2239 and cur"
     ]
   },
   "perLens": [
@@ -292,7 +325,7 @@
     },
     {
       "lens": "ember",
-      "raised": 2,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -309,7 +342,7 @@
       "raised": 1,
       "matched": 1,
       "precision": 1,
-      "recall": 0.2
+      "recall": 0.5
     },
     {
       "lens": "adversary",
@@ -320,7 +353,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-508-0b26332a1b30",
+    "runId": "ci-swcstudiospace/ultrathink-508-584ef025f66e",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
