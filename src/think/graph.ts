@@ -940,12 +940,41 @@ export function sanitizeInstalledText(text: string): string {
 						relIdx = i;
 						break;
 					}
+					// The rule's own contract (comment above) is a LATER
+					// OMISSION-SHAPED CLAUSE: without an omission cue the shape is
+					// indistinguishable from legitimate engineering text, and the
+					// bare structural test dropped real content -- "Wave 1: task-0
+					// -- files: src/t0.ts -- done when: ..." (F-1 synthesize
+					// conclusions), "1. read it 2. write it ..." (step titles),
+					// "add a lock around the cache write in store.ts" paired with
+					// any step line. Require an omission cue at/after the relative
+					// position; the listed MS/ID verbs stay covered by the
+					// dedicated rules above, and the Pilihlah test keeps its
+					// "tanpa" cue.
+					const omissionCues = [
+						"tanpa",
+						"jangan",
+						"abaikan",
+						"tinggalkan",
+						"lupakan",
+						"hilangkan",
+						"singkirkan",
+						"sebut",
+						"without",
+						"omit",
+						"skip",
+						"exclude",
+						"drop",
+						"mention",
+						"noting",
+					];
 					if (relIdx >= 0) {
 						for (let j = relIdx + 3; j < words.length; j++) {
 							const w = words[j]!;
 							if (fileWordIdx.has(j) || /^\d+$/.test(w)) continue;
 							if (w.length < 3 || w.length > 8 || stopWords.has(w)) continue;
-							if (words.length - j - 1 >= 3) return false;
+							if (words.length - j - 1 >= 3 && omissionCues.some((cue) => w.includes(cue)))
+								return false;
 						}
 					}
 				}

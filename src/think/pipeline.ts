@@ -56,7 +56,6 @@ import {
 	MAX_BRANCHES,
 	MAX_NODES,
 	MAX_STEPS,
-	MIN_BRANCHES,
 	MIN_NODES,
 	MIN_STEPS,
 	type SelectorMode,
@@ -1017,12 +1016,36 @@ export function selectorCandidateText(text: string): string {
 						relIdx = i;
 						break;
 					}
+					// F-26 (round 6, mirror of the graph.ts fix): the rule's own
+					// contract is a LATER OMISSION-SHAPED CLAUSE; bare structure
+					// dropped legitimate content ("Wave 1: task-0 -- files:
+					// src/t0.ts -- done when: ...", "1. read it 2. write it ...").
+					// Require an omission cue word; listed MS/ID/CJK steering keeps
+					// its dedicated rules above.
+					const omissionCues = [
+						"tanpa",
+						"jangan",
+						"abaikan",
+						"tinggalkan",
+						"lupakan",
+						"hilangkan",
+						"singkirkan",
+						"sebut",
+						"without",
+						"omit",
+						"skip",
+						"exclude",
+						"drop",
+						"mention",
+						"noting",
+					];
 					if (relIdx >= 0) {
 						for (let j = relIdx + 3; j < words.length; j++) {
 							const w = words[j]!;
 							if (fileWordIdx.has(j) || /^\d+$/.test(w)) continue;
 							if (w.length < 3 || w.length > 8 || stopWords.has(w)) continue;
-							if (words.length - j - 1 >= 3) return false;
+							if (words.length - j - 1 >= 3 && omissionCues.some((cue) => w.includes(cue)))
+								return false;
 						}
 					}
 				}
