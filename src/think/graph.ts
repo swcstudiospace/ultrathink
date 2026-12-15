@@ -264,20 +264,20 @@ export function dependencyLevels(nodes: ThoughtNode[]): ThoughtNode[][] {
 			if (next === 0) queue.push(child);
 		}
 	}
-	// Cycle remnants: bounded relaxation (each pass settles at least one node or stops).
-	for (let pass = 0; pass < byId.size; pass++) {
-		let changed = false;
+	// Cycle remnants (F-27): nodes Kahn could not settle (in or downstream of
+	// a cycle) all take a single level past the deepest settled node instead
+	// of relaxing until a pass cap -- relaxation on a cycle never converges
+	// and made this O(N(N+E)) with cap-dependent depths.
+	let remnantDepth: number | undefined;
+	for (const node of byId.values()) {
+		if (indegree.get(node.id) === 0)
+			remnantDepth = Math.max(remnantDepth ?? 0, depth.get(node.id) ?? 0);
+	}
+	if (remnantDepth !== undefined || byId.size > 0) {
+		const level = (remnantDepth ?? 0) + 1;
 		for (const node of byId.values()) {
-			if (indegree.get(node.id) === 0) continue;
-			for (const d of depsOf(node)) {
-				const want = (depth.get(d) ?? 0) + 1;
-				if (want > (depth.get(node.id) ?? 0)) {
-					depth.set(node.id, want);
-					changed = true;
-				}
-			}
+			if ((indegree.get(node.id) ?? 0) > 0) depth.set(node.id, level);
 		}
-		if (!changed) break;
 	}
 	const levels: ThoughtNode[][] = [];
 	for (const node of nodes) {

@@ -635,8 +635,10 @@ async function attemptBranch(
 		}
 		throw error;
 	}
-	noteBranch?.();
-	node.branchAttempts = (node.branchAttempts ?? 0) + 1;
+	if (!opts.signal?.aborted) {
+		noteBranch?.();
+		node.branchAttempts = (node.branchAttempts ?? 0) + 1;
+	}
 	const fill = parseNodeFill(raw);
 	if (!fill.ok) throw new FillRejectedError();
 	opts.throttle?.noteSuccess();
@@ -653,11 +655,35 @@ async function attemptSelection(
 ): Promise<{ selected: number; reason: string }> {
 	let raw: string;
 	try {
-		raw = await rawCompletion(
+		// F-25: race the selector call against abort (as attemptBranches races
+		// branches) so a slow/signal-ignoring completer cannot hang fillWave's
+		// allSettled past cancellation when a sibling raised the abort.
+		const completion = rawCompletion(
 			opts,
 			TOT_SELECTOR_SYSTEM_PROMPT,
 			selectorUserPayload(opts.uplift, graph, node, branches),
 		);
+		if (opts.signal && typeof opts.signal.addEventListener === "function") {
+			const watcher = Promise.withResolvers<never>();
+			const onAbort = () => {
+				const reason = opts.signal?.reason;
+				if (reason !== undefined) watcher.reject(reason);
+				else {
+					const abort = new Error("Aborted");
+					abort.name = "AbortError";
+					watcher.reject(abort);
+				}
+			};
+			if (opts.signal.aborted) onAbort();
+			else opts.signal.addEventListener("abort", onAbort, { once: true });
+			try {
+				raw = await Promise.race([completion, watcher.promise]);
+			} finally {
+				opts.signal.removeEventListener("abort", onAbort);
+			}
+		} else {
+			raw = await completion;
+		}
 	} catch (error) {
 		if (!isAbortError(unwrapRetryError(error)) && !opts.signal?.aborted) {
 			noteSelection?.();
@@ -665,8 +691,10 @@ async function attemptSelection(
 		}
 		throw error;
 	}
-	noteSelection?.();
-	node.selectionAttempts = (node.selectionAttempts ?? 0) + 1;
+	if (!opts.signal?.aborted) {
+		noteSelection?.();
+		node.selectionAttempts = (node.selectionAttempts ?? 0) + 1;
+	}
 	const verdict = parseSelectionReply(
 		raw,
 		branches.map((branch) => branch.branchIndex + 1),
@@ -1275,6 +1303,7 @@ async function repairPass(
 			// The repair pass is already the second chance: a selector failure here degrades at once (F-26).
 			if (error instanceof SelectorFailedError && error.branches.length > 0) {
 				applySelectorFallback(ctx, node, error);
+				continue;
 			} else if (error instanceof SelectorFailedError) {
 				degradeNode(ctx, node, error);
 				continue;

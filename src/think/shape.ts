@@ -440,6 +440,7 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 		if (
 			level.some(
 				(node) =>
+					!node.degraded &&
 					measuredSelectionAttempts(node) === undefined &&
 					node.totEvidence?.selectedBranch?.selectorMode === "wave-bundled",
 			)
@@ -453,6 +454,7 @@ export function derivedTopLevelCalls(graph: ThoughtGraph): number {
 				selectCalls += measured;
 				continue;
 			}
+			if (node.degraded) continue;
 			const mode = node.totEvidence?.selectedBranch?.selectorMode;
 			if (mode === "per-node" || mode === "selector-fallback") selectCalls += 1;
 			else if (mode === undefined) {
