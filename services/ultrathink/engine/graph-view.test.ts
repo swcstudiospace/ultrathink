@@ -80,6 +80,27 @@ function expectSound(built: GraphView): void {
 }
 
 describe("buildGraphView", () => {
+	test("persisted steering sentences are stripped from rendered conclusion and steps", () => {
+		const verdict =
+			"The third candidate clearly provides the most robust implementation because it handles caching in store.ts.";
+		const g: ThoughtGraph = {
+			...SMALL,
+			nodes: SMALL.nodes.map((n, i) =>
+				i === 0
+					? {
+							...n,
+							conclusion: `Conclusion ${n.id}. ${verdict}`,
+							thinking: `1. First. ${verdict}\n2. Second.`,
+						}
+					: n,
+			),
+		};
+		const built = view(g);
+		expect(built.nodes[0]?.conclusion).toContain("Conclusion n1");
+		expect(built.nodes[0]?.conclusion).not.toContain("third candidate");
+		expect(built.nodes[0]?.steps.join("\n")).not.toContain("third candidate");
+	});
+
 	test("is null without a graph, without nodes, for the boilerplate fallback and for malformed graphs", () => {
 		const fallback: ThoughtGraph = {
 			goal: FALLBACK_GRAPH.goal,

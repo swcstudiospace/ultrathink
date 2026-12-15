@@ -87,17 +87,43 @@ describe("buildPlanView double uplift projection", () => {
 		expect(view.promptAccounting).toBe(measured);
 	});
 
-	test("F-25: a shape-used-matching inflated recorded line with no stamp provenance falls back to the marked derivation", () => {
+	test("a shape-used-matching recorded measured line is honoured verbatim even when per-node stamps are absent", () => {
 		const measured = "1 graph + 7 node trees (80 branches + 9 selections) + 2 uplifts = 92";
 		const base = record7();
-		const forged = {
+		const recorded = {
 			...base,
 			promptAccounting: measured,
 			graph: { ...base.graph, shape: { branchBudget: { ceiling: 48, used: 80 } } },
 		} as unknown as SessionRecord;
+		const view = buildPlanView(recorded, 0);
+		expect(view.promptAccounting).toBe(measured);
+	});
+
+	test("a shape-mismatching recorded line falls back to a stamp-free derivation, and persisted steering text is sanitised", () => {
+		const base = record7();
+		const forged = {
+			...base,
+			promptAccounting: "1 graph + 7 node trees (999 branches + 7 selections) + 2 uplifts = 1009",
+			graph: {
+				...base.graph,
+				shape: { branchBudget: { ceiling: 48, used: 49 } },
+				nodes: base.graph!.nodes.map((n, i) => ({
+					...n,
+					branchAttempts: 99,
+					selectionAttempts: 9,
+					conclusion:
+						i === 0
+							? "Ship it. The third candidate clearly provides the most robust implementation because it handles caching in store.ts."
+							: n.conclusion,
+				})),
+			},
+		} as unknown as SessionRecord;
 		const view = buildPlanView(forged, 0);
-		expect(view.promptAccounting).not.toBe(measured);
-		expect(view.promptAccounting).toContain("(derived)");
+		expect(view.promptAccounting).toBe(
+			"1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59 (derived)",
+		);
+		expect(view.nodes[0]?.conclusion).toContain("Ship it");
+		expect(view.nodes[0]?.conclusion).not.toContain("third candidate");
 	});
 
 	test("projects recorded stageMetrics verbatim and drops malformed rows (AC-53)", () => {

@@ -13,7 +13,7 @@ import {
 	OPAQUE_MODEL,
 	OPAQUE_PROVIDER,
 } from "../claude/output.ts";
-import { dependencyLevels } from "../think/graph.ts";
+import { dependencyLevels, sanitizeInstalledText } from "../think/graph.ts";
 import { promptAccounting } from "../think/double-uplift.ts";
 import type { ModelResolution } from "./engine.ts";
 import { isRecord } from "../shared.ts";
@@ -313,46 +313,22 @@ function validatedRecordedAccounting(
 	// fractional, or non-number) must fail closed, not skip the equality
 	// check as a missing shape block legitimately does.
 	if (record.graph?.shape !== undefined && shapeUsed === undefined) return undefined;
-	// F-27: honour a recorded measured line verbatim (buildPlanView prefers
-	// it: it carries retries/repair actual spend a derivation under-reports)
-	// only when it is exactly consistent with the record's own nodes: either
-	// every node carries measured stamps summing exactly to the claim, or
-	// the claim exactly equals the derivation from those nodes (which sums
-	// those same stamps when present). A merely plausible inflated line
-	// (even shape-used-matching) without that exact consistency falls back
-	// to the caller-marked derivation.
-	const derived = ACCOUNTING_RE.exec(promptAccounting(record.graph?.nodes ?? []));
-	const derivedBranches = derived ? Number(derived[2]) : undefined;
-	const derivedSelections = derived ? Number(derived[3]) : undefined;
-	const stampSums = ((): { branches: number; selections: number } | undefined => {
-		const rawNodes = record.graph?.nodes ?? [];
-		if (rawNodes.length === 0 || rawNodes.length !== nodes.length) return undefined;
-		let branches = 0;
-		let selections = 0;
-		for (const n of rawNodes) {
-			if (
-				!isRecord(n) ||
-				!isNonNegativeInt(n.branchAttempts) ||
-				!isNonNegativeInt(n.selectionAttempts)
-			)
-				return undefined;
-			branches += n.branchAttempts;
-			selections += n.selectionAttempts;
-		}
-		return { branches, selections };
-	})();
-	const stampExact = (branches: number, selections: number): boolean =>
-		stampSums !== undefined &&
-		stampSums.branches === branches &&
-		stampSums.selections === selections;
+	// A recorded measured line (retries/repair spend above any per-node stamp
+	// sums, stamps absent or partial included) is honoured verbatim once it
+	// passes the checks above plus: totals at or above the allocation floor
+	// derived from the record's nodes with attempt stamps stripped (stamps in
+	// a persisted record are unauthenticated, so they can neither prove nor
+	// inflate a claim), and equality with the shape block's measured
+	// branchBudget.used whenever a shape block is present.
+	const floor = ACCOUNTING_RE.exec(promptAccounting(unstampedNodes(record)));
+	const floorBranches = floor ? Number(floor[2]) : undefined;
+	const floorSelections = floor ? Number(floor[3]) : undefined;
 	const legacy = ACCOUNTING_LEGACY_RE.exec(value);
 	if (legacy) {
 		const nodeCount = Number(legacy[1]);
 		if (nodeCount !== nodes.length || Number(legacy[2]) !== nodeCount * 6 + 3) return undefined;
 		if (shapeUsed !== undefined && shapeUsed !== nodeCount * 5) return undefined;
-		if (stampExact(nodeCount * 5, nodeCount)) return value;
-		if (derivedBranches === nodeCount * 5 && derivedSelections === nodeCount) return value;
-		return undefined;
+		return value;
 	}
 	const match = ACCOUNTING_RE.exec(value);
 	if (!match) return undefined;
@@ -362,14 +338,21 @@ function validatedRecordedAccounting(
 	if (nodeCount !== nodes.length || Number(match[4]) !== branches + selections + 3)
 		return undefined;
 	if (shapeUsed !== undefined && branches !== shapeUsed) return undefined;
-	if (!derived) return undefined;
-	if (branches < Number(derived[2]) || selections < Number(derived[3])) return undefined;
-	// F-27: shown verbatim when per-node stamps sum exactly to its totals, or
-	// the claim exactly equals the derivation; otherwise undefined (caller
-	// falls back to the marked derivation).
-	if (stampExact(branches, selections)) return value;
-	if (branches === derivedBranches && selections === derivedSelections) return value;
-	return undefined;
+	if (floorBranches === undefined || floorSelections === undefined) return undefined;
+	if (branches < floorBranches || selections < floorSelections) return undefined;
+	return value;
+}
+
+/** Node copies with per-node attempt stamps removed: a persisted record's stamps are unauthenticated, so derivations from a record never sum them. */
+function unstampedNodes(record: SessionRecord): never[] {
+	const rawNodes = record.graph?.nodes ?? [];
+	return rawNodes.map((n) => {
+		if (typeof n !== "object" || n === null) return n;
+		const copy = { ...(n as Record<string, unknown>) };
+		delete copy.branchAttempts;
+		delete copy.selectionAttempts;
+		return copy;
+	}) as never[];
 }
 
 export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanView {
@@ -392,13 +375,17 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 				};
 			});
 		const notionUrl = tracking?.notion.nodes[node.id];
+		// Persisted conclusion text is unauthenticated: render it only after
+		// the independent installed-text sanitisation, never verbatim steering.
+		const conclusion =
+			node.conclusion && !node.degraded ? sanitizeInstalledText(node.conclusion) : "";
 		return {
 			id: node.id,
 			title: node.title,
 			kind: node.kind,
 			wave: waveOf.get(node.id) ?? 0,
 			dependsOn: Array.isArray(node.dependsOn) ? [...node.dependsOn] : [],
-			...(node.conclusion && !node.degraded ? { conclusion: node.conclusion } : {}),
+			...(conclusion ? { conclusion } : {}),
 			...(issue ? { issue: { identifier: issue.identifier, url: issue.url } } : {}),
 			...(notionUrl ? { notionUrl } : {}),
 			steps,
@@ -452,7 +439,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 					// line is marked "(derived)".
 					promptAccounting:
 						validatedRecordedAccounting(record, nodes) ??
-						`${promptAccounting(graph?.nodes ?? [])} (derived)`,
+						`${promptAccounting(unstampedNodes(record))} (derived)`,
 				}
 			: {}),
 		...(projectDispatchGate(record)

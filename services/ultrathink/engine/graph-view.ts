@@ -7,7 +7,12 @@
  * capped and, for Mermaid, reduced to a character whitelist inside quoted labels.
  */
 import type { SessionRecord } from "../../../src/claude/state.ts";
-import { isFallbackGraph, topoSort, workflowWaves } from "../../../src/think/graph.ts";
+import {
+	isFallbackGraph,
+	sanitizeInstalledText,
+	topoSort,
+	workflowWaves,
+} from "../../../src/think/graph.ts";
 import {
 	NODE_KINDS,
 	type NodeKind,
@@ -243,7 +248,10 @@ export function buildGraphView(record: SessionRecord): GraphView | null {
 			thinking = cut(thinking, THINKING_READ_MAX);
 			ctx.truncated = true;
 		}
-		const conclusion = source.degraded ? "" : block(source.conclusion);
+		// Persisted thinking/conclusion are unauthenticated record text:
+		// render only after the independent installed-text sanitisation.
+		thinking = sanitizeInstalledText(thinking);
+		const conclusion = source.degraded ? "" : sanitizeInstalledText(block(source.conclusion));
 		const question = flat(source.question);
 		const steps = nodeSteps(thinking, conclusion, question);
 		if (steps.length > STEPS_MAX) ctx.truncated = true;

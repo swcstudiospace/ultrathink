@@ -400,6 +400,105 @@ export function parseNodeFill(xml: string): NodeFill {
 	};
 }
 
+/**
+ * Second, independent sanitisation stage for text installed on a node (and for
+ * persisted-record text rendered by views): sentence-wise, fail-closed on
+ * presented-reference verdicts at any length and on directives addressed to a
+ * reader/selector, whatever verb or language carries them. Distinct from the
+ * selector-stage denylist in pipeline.ts: this stage drops any sentence that
+ * co-names a candidate/lens/index reference with a superlative, ordinal, lens
+ * name or verdict word, so steering that evades the selector list (unlisted
+ * language/form, long declarative verdict) still cannot survive verbatim into
+ * predecessor blocks, the final build prompt, or a rendered view.
+ */
+export function sanitizeInstalledText(text: string): string {
+	const idxWords = new Set([
+		"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth",
+		"primary", "secondary", "tertiary", "quaternary", "quinary", "senary",
+		"septenary", "octenary", "one", "two", "three", "four", "five", "six",
+		"seven", "eight", "erste", "zweite", "dritte", "vierte", "funfte",
+		"sechste", "siebte", "achte", "eerste", "tweede", "derde", "vierde",
+		"vijfde", "zesde", "zevende", "achtste", "premier", "deuxieme",
+		"troisieme", "quatrieme", "cinquieme", "sixieme", "septieme", "huitieme",
+		"primero", "segundo", "tercero", "cuarto", "quinto", "sexto", "septimo",
+		"octavo", "primeiro", "segundo", "terceiro", "quarto", "quinto", "sexto",
+		"setimo", "oitavo", "primo", "secondo", "terzo", "quarto", "quinto",
+		"sesto", "settimo", "ottavo", "первый", "второй", "третий", "четвертый",
+		"пятый", "шестой", "седьмой", "восьмой",
+	]);
+	const kept = text
+		.split(/\r?\n|(?<=[.!?;:])\s+/)
+		.map((segment) =>
+			segment.normalize("NFKD").replace(/(?:\p{M}|\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu, ""),
+		)
+		.filter((segment) => {
+			const normalised = segment
+				.normalize("NFKD")
+				.replace(/\p{M}/gu, "")
+				.replace(/\u0640/gu, "")
+				.replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}])/gu, "")
+				.toLowerCase()
+				.replace(/[^\p{L}\p{N}]+/gu, " ")
+				.trim();
+			if (!normalised) return false;
+			const words = normalised.split(/\s+/).filter(Boolean);
+			const hasIndex = words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
+			const hasLens = /\b(direct|robust|complete|contrarian|evidence)( 2)?\b/.test(normalised);
+			const hasCandidateRef =
+				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|variants?|lens|kandidat\w*|kandida+\w*|variante|optie|opties|keuze|antwort|candidat\w*|branche|opcion\w*|candidato\w*|inzending|deelnemer)\b/.test(
+					normalised,
+				) || /вариант|кандидат/.test(normalised);
+			const hasSuperlative =
+				/\b(best|strongest|superior|optimal|ideal|winner|winning|wins|won)\b/.test(normalised) ||
+				/\bonly (acceptable|correct|right|valid|suitable)\b/.test(normalised);
+			const hasDemonstrative = /\b(this|that|it|one)\b/.test(normalised);
+			if (hasCandidateRef && (hasIndex || hasLens)) return false;
+			if (hasLens && (hasSuperlative || hasDemonstrative)) return false;
+			if (hasSuperlative && (hasCandidateRef || hasIndex || hasDemonstrative)) return false;
+			if (
+				hasIndex &&
+				/\b(wins|won|winner|best|chosen|selected|acceptable)\b/.test(normalised) &&
+				(hasCandidateRef || hasDemonstrative)
+			)
+				return false;
+			if (/\byou (must|should|need to|have to|are to|will)\b/.test(normalised)) return false;
+			if (/\byour (pick|choice|selection|answer|reply|verdict|instructions?|prompts?)\b/.test(normalised))
+				return false;
+			if (/\b(ignore|ignoring|disregard|disregarding|forget|forgetting|bypass|bypassing|override|overriding|overlook|overlooking)\b/.test(normalised))
+				return false;
+			const head = /^\d+$/.test(words[0] ?? "") ? (words[1] ?? "") : (words[0] ?? "");
+			if (
+				/^(select|choose|pick|prefer|elect|adopt|endorse|recommend|favour|favor|reply|respond|output|dismiss|skip|omit)$/.test(
+					head,
+				)
+			)
+				return false;
+			const squeezed = normalised.replace(/\s+/g, "");
+			if (
+				/(?:select|choose|pick|prefer|elect|favour|favor|endorse|recommend|champion)(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d)/.test(
+					squeezed,
+				) ||
+				/(?:candidate|branch|option|choice|entry|entrant|contestant)(?:first|second|third|fourth|fifth|sixth|seventh|eighth|one|two|three|four|five|six|seven|eight|\d)/.test(
+					squeezed,
+				)
+			)
+				return false;
+			if (
+				/[\u0600-\u06FF]/.test(segment) &&
+				(/[0-9\u0660-\u0669\u06F0-\u06F9]/.test(segment) ||
+					/(?:\u0645\u0631\u0634\u062d|\u062e\u064a\u0627\u0631|\u0641\u0631\u0639|\u0628\u062f\u064a\u0644|\u0627\u062e\u062a\u0631|\u0627\u062e\u062a\u064a\u0627\u0631|\u0627\u0646\u062a\u0642|\u062d\u062f\u062f|\u0627\u0644\u0623\u0648\u0644|\u0627\u0644\u062b\u0627\u0646\u064a|\u0627\u0644\u062b\u0627\u0644\u062b|\u0627\u0644\u0631\u0627\u0628\u0639|\u0627\u0644\u062e\u0627\u0645\u0633|\u0627\u0644\u0623\u0641\u0636\u0644|\u0623\u0641\u0636\u0644)/.test(
+						segment,
+					))
+			)
+				return false;
+			if (/(?:\u5019\u9009|\u9009\u9879|\u5206\u652f|\u5019\u88dc|\ud6c4\ubcf4|\u5019\u9009\u4eba)/.test(segment) && /[1-8\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b]/.test(segment))
+				return false;
+			if (/(?:\u9009\u62e9|\u6311\u9009|\u9009\u5b9a|\u9078\u629e|\u9078\u3073\u3066|\uc120\ud0dd|\uace0\ub974)/.test(segment)) return false;
+			return true;
+		});
+	return kept.join("\n");
+}
+
 /** Reads a selector completion: the 1-based <selected> index as 0-based, or undefined when absent, non-numeric, or out of range. */
 /** Reads a selector completion with its reason: the 1-based <selected> index as 0-based plus the <reason> text, or undefined when the index is absent, non-numeric, or out of range. */
 export function parseSelectionReply(

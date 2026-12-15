@@ -30,6 +30,7 @@ import {
 	normalizeGraph,
 	parseNodeFill,
 	parseSelectionReply,
+	sanitizeInstalledText,
 	topoSort,
 } from "./graph.ts";
 import {
@@ -39,7 +40,6 @@ import {
 } from "./prompts.ts";
 import {
 	allocateBranches,
-	BRANCH_BUDGET,
 	buildShapeBlock,
 	buildTotEvidence,
 	defaultBranchesForKind,
@@ -747,10 +747,15 @@ async function buildGraph(
 }
 
 /** One raw model call under the flight throttle when given. Parsing (and noteSuccess) is the caller's, after a parseable result. */
-async function rawCompletion(opts: RunThinkOptions, system: string, user: string): Promise<string> {
-	const release = await opts.throttle?.acquire(opts.signal);
+async function rawCompletion(
+	opts: RunThinkOptions,
+	system: string,
+	user: string,
+	signal: AbortSignal | undefined = opts.signal,
+): Promise<string> {
+	const release = await opts.throttle?.acquire(signal);
 	try {
-		return await opts.complete(system, user, opts.signal);
+		return await opts.complete(system, user, signal);
 	} catch (error) {
 		// Only a transient provider failure slows the flight; parse failures happen outside this call and never reach here.
 		if (opts.throttle && !isAbortError(error)) {
@@ -809,22 +814,42 @@ async function attemptSelection(
 	noteSelection?: () => void,
 ): Promise<{ selected: number; reason: string }> {
 	let raw: string;
+	// Per-call signal: when the abort watcher wins the race below it aborts
+	// this controller, cancelling the underlying provider call instead of
+	// abandoning a still-running completion. A completer that ignores the
+	// signal and settles late is stamped exactly once (resolved or
+	// non-abort rejection = the call was made and billed; an abort
+	// rejection may never have reached the provider and stamps nothing), so
+	// measured accounting never under-reports a call actually made.
+	const callAbort = new AbortController();
+	let raceLost = false;
+	let stamped = false;
+	const stamp = (): void => {
+		if (stamped) return;
+		stamped = true;
+		noteSelection?.();
+		node.selectionAttempts = (node.selectionAttempts ?? 0) + 1;
+	};
+	const completion = rawCompletion(
+		opts,
+		TOT_SELECTOR_SYSTEM_PROMPT,
+		selectorUserPayload(opts.uplift, graph, node, branches),
+		callAbort.signal,
+	);
+	void completion.then(
+		() => {
+			if (raceLost) stamp();
+		},
+		(error: unknown) => {
+			if (raceLost && !isAbortError(unwrapRetryError(error))) stamp();
+		},
+	);
 	try {
-		// F-25: race the selector call against abort (as attemptBranches races
-		// branches) so a slow/signal-ignoring completer cannot hang fillWave's
-		// allSettled past cancellation when a sibling raised the abort.
-		const completion = rawCompletion(
-			opts,
-			TOT_SELECTOR_SYSTEM_PROMPT,
-			selectorUserPayload(opts.uplift, graph, node, branches),
-		);
-		// F-24: if the abort watcher wins the race below, this losing promise
-		// keeps running; attach a handler now so its later rejection (e.g. a
-		// provider error after abort) never surfaces as unhandled.
-		void completion.then(undefined, () => undefined);
 		if (opts.signal && typeof opts.signal.addEventListener === "function") {
 			const watcher = Promise.withResolvers<never>();
 			const onAbort = () => {
+				raceLost = true;
+				callAbort.abort(opts.signal?.reason);
 				const reason = opts.signal?.reason;
 				if (reason !== undefined) watcher.reject(reason);
 				else {
@@ -844,16 +869,10 @@ async function attemptSelection(
 			raw = await completion;
 		}
 	} catch (error) {
-		if (!isAbortError(unwrapRetryError(error)) && !opts.signal?.aborted) {
-			noteSelection?.();
-			node.selectionAttempts = (node.selectionAttempts ?? 0) + 1;
-		}
+		if (!isAbortError(unwrapRetryError(error)) && !opts.signal?.aborted) stamp();
 		throw error;
 	}
-	if (!opts.signal?.aborted) {
-		noteSelection?.();
-		node.selectionAttempts = (node.selectionAttempts ?? 0) + 1;
-	}
+	if (!opts.signal?.aborted) stamp();
 	const verdict = parseSelectionReply(
 		raw,
 		branches.map((branch) => branch.branchIndex + 1),
@@ -1085,11 +1104,15 @@ function describeCause(error: unknown): string {
 function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 	// F-27: install only the sanitised text downstream (predecessor blocks and
 	// the final plan), never the winner's original unsanitised thinking/conclusion.
-	node.thinking = selectorCandidateText(fill.thinking);
-	node.conclusion = selectorCandidateText(fill.conclusion);
+	// Second, independent stage: sanitizeInstalledText (graph.ts) re-judges the
+	// selector-sanitised text fail-closed on presented-reference verdicts and
+	// reader directives at any length/in any listed language form, so steering
+	// that evades the selector denylist cannot survive verbatim downstream.
+	node.thinking = sanitizeInstalledText(selectorCandidateText(fill.thinking));
+	node.conclusion = sanitizeInstalledText(selectorCandidateText(fill.conclusion));
 	node.branches = fill.branches.map((branch) => ({
-		thinking: selectorCandidateText(branch.fill.thinking),
-		conclusion: selectorCandidateText(branch.fill.conclusion),
+		thinking: sanitizeInstalledText(selectorCandidateText(branch.fill.thinking)),
+		conclusion: sanitizeInstalledText(selectorCandidateText(branch.fill.conclusion)),
 	}));
 	node.selectedBranch = fill.selectedBranch;
 	// The F5 fix (SHAPE §5.4): the plan record keeps EVERY allocated branch (failed ones
@@ -1105,7 +1128,7 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 						index: i + 1,
 						lens: branch.lens,
 						steps: branch.fill.steps.length,
-						conclusion: selectorCandidateText(branch.fill.conclusion),
+						conclusion: sanitizeInstalledText(selectorCandidateText(branch.fill.conclusion)),
 						survived: true,
 					}
 				: {
@@ -1436,12 +1459,12 @@ async function repairPass(
 	for (const node of graph.nodes) {
 		if (!ctx.failed.has(node.id) && !stale.has(node.id)) continue;
 		if (ctx.malformedFailed.has(node.id)) continue;
-		// F-24: a stale-successor refill (node not itself failed) never
-		// spends past the measured budget; a failed node's repair is
-		// bounded by attemptBranches' remaining-budget gate.
-		if (!ctx.failed.has(node.id) && ctx.branchCalls + branchCountFor(node) > BRANCH_BUDGET)
-			continue;
-		if (ctx.branchCalls >= BRANCH_BUDGET) continue;
+		// The branch budget bounds summed allocation per plan, not measured
+		// repair attempts: a stale successor must always be refilled after its
+		// predecessor is repaired, never retained filled against a
+		// "(predecessor unavailable)" placeholder merely because malformed-reply
+		// retries burned the budget. Repair overspend is flagged record-only
+		// via actualBranchCalls in the shape block.
 		// F-29: a malformed-reply failure already spent its allocated tree once;
 		// re-running it here would amplify crafted-reply spend past the ceiling.
 		// A stale successor (its own fill was real) is still refilled below.
