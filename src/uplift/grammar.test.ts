@@ -955,9 +955,9 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		expect(() => canonicalSpecPath("a..b")).toThrow();
 		expect(() => canonicalSpecPath("CON..txt")).toThrow();
 		// F-9: every malformed position-0 declaration takes the same invalid-declaration path.
-		expect(() => toCanonicalSpecRecord(`<?xml?><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "o", "s1")).toThrow(
-			/invalid XML declaration/,
-		);
+		expect(() =>
+			toCanonicalSpecRecord(`<?xml?><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "o", "s1"),
+		).toThrow(/invalid XML declaration/);
 		expect(() =>
 			toCanonicalSpecRecord(`<?xmlfoo?><BUILD_PROMPT>${CORE}</BUILD_PROMPT>`, "o", "s1"),
 		).toThrow(/invalid XML declaration/);
