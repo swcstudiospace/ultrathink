@@ -530,24 +530,6 @@ function selectorCandidateText(text: string): string {
 					))
 			)
 				return false;
-			const hasLens = /\b(direct|robust|complete|contrarian|evidence)( 2)?\b/.test(normalised);
-			const hasCandidateRef =
-				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|lens|take|pick|one)\b/.test(
-					normalised,
-				) || words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
-			const hasSuperlative = /\b(best|winner|winning|strongest|superior|optimal|ideal|only)\b/.test(
-				normalised,
-			);
-			const hasDemonstrative = /\b(this|that|it|one)\b/.test(normalised);
-			if (hasLens && (hasCandidateRef || words.length <= 4)) return false;
-			if (words.length <= 8 && hasSuperlative && (hasDemonstrative || hasCandidateRef))
-				return false;
-			if (
-				words.length <= 8 &&
-				/\b(go|stick|follow|choose|pick|select|prefer|take|use)\b/.test(normalised) &&
-				(hasLens || hasCandidateRef)
-			)
-				return false;
 			return true;
 		})
 		.join("\n");
