@@ -222,12 +222,23 @@ export function dangerousInterpreterFlag(
 							: new Set<string>();
 	const bunSubcommands = new Set(["run", "test", "x", "dlx", "build", "install", "add"]);
 	let prevWasValueFlag = false;
+	// F-58: an unknown flag may take a separate-operand value (`--cwd /tmp`,
+	// `--max-old-space-size 4096`, `--check-hash-based-pycs always`). Consume
+	// the next bare operand as its presumed value instead of mistaking it
+	// for the script operand and stopping the scan before a later inline
+	// flag (`-e`/`-c`) -- fail-closed in the safe direction.
+	let unknownFlagMayTakeValue = false;
 	for (const arg of args) {
 		if (arg === "--") break;
 		if (prevWasValueFlag) {
 			prevWasValueFlag = false;
 			continue;
 		}
+		if (unknownFlagMayTakeValue && !arg.startsWith("-")) {
+			unknownFlagMayTakeValue = false;
+			continue;
+		}
+		unknownFlagMayTakeValue = false;
 		if (flags.includes(arg)) return arg;
 		if (arg.startsWith("--eval=") || arg.startsWith("--print=")) return arg.split("=")[0];
 		if (name !== "python" && arg.startsWith("-eval")) return "-e";
@@ -257,6 +268,8 @@ export function dangerousInterpreterFlag(
 		}
 		if (arg.startsWith("-") && arg !== "-") {
 			prevWasValueFlag = valueFlags.has(arg);
+			// F-58: unknown flags without `=` may consume the next operand.
+			unknownFlagMayTakeValue = !valueFlags.has(arg) && !arg.includes("=");
 			continue;
 		}
 		// First bare operand is the script (stop) unless a bun subcommand.

@@ -542,15 +542,25 @@ const SOURCE_EXTENSIONS = new Set([
  * and bare-word matching applies only to non-directory, non-source files. */
 export function isSensitiveName(name: string, isDir = false): boolean {
 	const lower = name.toLowerCase();
-	// F-45: a directory is sensitive only for hard credential-dir shapes.
-	// Source dirs named secrets/credentials/ are NOT shadowed whole (their
-	// contents are checked individually by the discovery walk), matching the
-	// comment above -- shadowing them made in-sandbox imports read empty.
+	// F-45/F-59: a directory is sensitive for hard credential-dir shapes AND
+	// compound credential-word names (token-store, secrets-prod): contents
+	// of such dirs are shadowed whole, since innocuous file names inside
+	// (data.bin, prod.json) would otherwise stay readable at /work. Bare
+	// source dirs named exactly secrets/credentials are NOT shadowed whole
+	// (their contents are checked individually by the discovery walk) --
+	// shadowing them made in-sandbox imports read empty.
 	if (isDir) {
-		return (
+		if (
 			[".git", ".env", ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config", ".azure"].includes(
 				lower,
-			) || lower.startsWith(".env.")
+			) ||
+			lower.startsWith(".env.")
+		)
+			return true;
+		if (lower === "secrets" || lower === "secret" || lower === "credentials" || lower === "credential")
+			return false;
+		return /(^|[-_.])(credentials?|secrets?|tokens?|passwords?|passwd|vaults?|api[-_]?keys?|service[-_]?accounts?|private[-_]?keys?)([-_.]|$)/i.test(
+			name,
 		);
 	}
 	// F-52: a source module named like a key file (id_rsa.ts) is readable
@@ -860,8 +870,10 @@ export function createSandboxRunner(
 				/* no bind emitted for an uncreatable artifact */
 			}
 		}
-		// Dedicated empty scratch per run (never the host tmpdir); removed
-		// when the run settles so sandbox writes cannot persist on the host.
+		// F-55: no host scratch directory is created under cwd (or anywhere
+		// on the host) per run -- buildTrexSandboxArgs mounts a size-bounded
+		// tmpfs at /tmp and /tmp/scratch, so nothing host-side persists or
+		// leaks into the snapshot/restore tree on process death.
 		// F-45: re-validate every writable bind immediately before spawn
 		// (after pre-create, where a symlink swap would land): no symlink
 		// component, contained realpath, and pre-created inodes unchanged.

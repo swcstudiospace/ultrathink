@@ -73,7 +73,13 @@ function errorLines(output: string): string[] {
 		.map((line) => line.trim())
 		.filter(
 			(line) =>
-				line.length > 0 && /(^|\b)(error|fail(ed|ure)?|exception|panic|assert)\b/i.test(line),
+				line.length > 0 &&
+				// F-61: TAP `not ok` lines and ✗/✕/× harness glyphs are failures
+				// even on exit-0 runs; without them classify() mints a false
+				// NO_ERRORS clean (gate contribution 0) for glyph-only failures.
+				(/(^|\b)(error|fail(ed|ure)?|exception|panic|assert)\b/i.test(line) ||
+					/^not ok\b/i.test(line) ||
+					/[✗✕✘✖×]/.test(line)),
 		);
 }
 

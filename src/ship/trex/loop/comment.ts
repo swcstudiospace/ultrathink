@@ -94,6 +94,13 @@ export function escapeInlineCode(value: string): string {
 			// the same link/@ neutralisation as fenced trace text.
 			.replace(/\[([^\]]*)\]\(([^)]*)\)/g, "$1 ($2)")
 			.replace(/@([A-Za-z][A-Za-z0-9_-]*)/g, "@\u200b$1")
+			// F-57: a complete []() pair is flattened above, but a lone
+			// `](`, `[`, `(` or `**` still breaks out of the inline-code /
+			// bold span this value is rendered into (traces, outcome,
+			// labels). Backslash-escape markdown structure chars so no
+			// link/image/emphasis can form from PR-controlled text.
+			.replace(/\\/g, "\\\\")
+			.replace(/([*[\]()])/g, "\\$1")
 			.replace(/`/g, "'")
 			.replace(/[\r\n]+/g, " ")
 	);

@@ -293,15 +293,13 @@ export function startWorktreeHeartbeat(
 			return "error";
 		}
 	};
-	// F-58: the synchronous first beat does NOT count toward refusals --
-	// it can race the acquirer's own first flush, and counting it (plus
-	// two short interval beats) would stop heartbeating a live owner.
-	// F-54: count the first beat instead of discarding it, and bound
-	// consecutive error beats -- a permanently throwing beat (guard/dir
-	// gone) must stop the interval, not leak it for the session.
-	const firstBeat = beatOnce();
-	if (firstBeat === "refused") refusedBeats = 1;
-	else if (firstBeat === "error") errorBeats = 1;
+	// F-62: the synchronous first beat does NOT count toward refusals or
+	// errors -- it can race the acquirer's own first flush, and counting
+	// it meant a first-beat race plus two transient raced refusals under
+	// load stopped heartbeating a live owner (double-ownership). Only
+	// interval beats count; 3 consecutive interval failures still stop
+	// the timer so a permanently broken beat cannot leak for the session.
+	beatOnce();
 	const timer = setInterval(() => {
 		const beat = beatOnce();
 		if (beat === "ok") {

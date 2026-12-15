@@ -1108,6 +1108,18 @@ function snapshotTree(
 						path,
 						`d:${stat.mode}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`,
 					);
+					// F-60: record direct dirs in the same visited-real set the
+					// symlink branch consults, and skip recursing into a direct
+					// dir whose real target was already walked via a link alias
+					// (one inode, one first path -- no duplicate logical paths).
+					let realDir = "";
+					try {
+						realDir = realpathSync(abs);
+					} catch {
+						/* lexical only */
+					}
+					if (realDir !== "" && visitedLinkReals.has(realDir)) continue;
+					if (realDir !== "") visitedLinkReals.add(realDir);
 					walk(path, depth + 1, symlinkAncestors);
 				} else if (stat.isSymbolicLink()) {
 					let target = "unreadable";

@@ -153,19 +153,28 @@ const baseConfig: TrexSandboxConfig = {
 };
 
 const createdDirs: string[] = [];
+// F-55: scratch workdirs live under the OS tmpdir, never under the trusted
+// checkout (process.cwd()): a leftover .trex-sandbox-* dir would leak into
+// the artefact/snapshot tree. Tests run the sandbox with cwd = this dir,
+// which binds at /work, so in-sandbox paths are simply /work/<name>.
+let sandboxWorkDir = "";
+let scriptCounter = 0;
 function hostWorkDir(): { hostDir: string; insideDir: string } {
-	const hostDir = mkdtempSync(join(process.cwd(), ".trex-sandbox-"));
+	const hostDir = mkdtempSync(join(tmpdir(), ".trex-sandbox-"));
 	createdDirs.push(hostDir);
-	return { hostDir, insideDir: join("/work", hostDir.slice(process.cwd().length + 1)) };
+	sandboxWorkDir = hostDir;
+	return { hostDir, insideDir: "/work" };
 }
 afterEach(() => {
 	while (createdDirs.length > 0)
 		rmSync(createdDirs.pop() as string, { recursive: true, force: true });
+	sandboxWorkDir = "";
 });
 function scriptFile(code: string): string {
-	const { hostDir, insideDir } = hostWorkDir();
-	writeFileSync(join(hostDir, "script.ts"), code);
-	return join(insideDir, "script.ts");
+	if (sandboxWorkDir === "") hostWorkDir();
+	const name = `script-${scriptCounter++}.ts`;
+	writeFileSync(join(sandboxWorkDir, name), code);
+	return join("/work", name);
 }
 
 const pathEnv = { PATH: process.env.PATH ?? "/usr/bin" };
@@ -191,7 +200,7 @@ describe("trex sandbox runner (real child processes)", () => {
 			MUSE_OAUTH_TOKEN: "provider-credential-must-not-leak",
 		});
 		const result = await runner(["bun", scriptFile("console.log(JSON.stringify(process.env))")], {
-			cwd: process.cwd(),
+			cwd: sandboxWorkDir,
 		});
 		expect(result.exitCode).toBe(0);
 		expect(result.stdout).not.toContain(canary);
@@ -229,7 +238,7 @@ describe("trex sandbox runner (real child processes)", () => {
 		if (!HAS_BWRAP) return;
 		const runner = createSandboxRunner({ ...baseConfig, timeoutMs: 200 }, pathEnv);
 		const result = await runner(["bun", scriptFile("setTimeout(() => {}, 30_000)")], {
-			cwd: process.cwd(),
+			cwd: sandboxWorkDir,
 		});
 		expect(result.timedOut).toBe(true);
 		expect(result.durationMs).toBeLessThan(10_000);
@@ -242,7 +251,7 @@ describe("trex sandbox runner (real child processes)", () => {
 			pathEnv,
 		);
 		const result = await runner(["bun", scriptFile("setTimeout(() => {}, 30_000)")], {
-			cwd: process.cwd(),
+			cwd: sandboxWorkDir,
 		});
 		expect(result.memoryEnforced).toBe(true);
 		expect(result.memoryExceeded).toBe(true);
@@ -252,7 +261,7 @@ describe("trex sandbox runner (real child processes)", () => {
 		if (!HAS_BWRAP) return;
 		const runner = createSandboxRunner({ ...baseConfig, maxOutputBytes: 1_024 }, pathEnv);
 		const result = await runner(["bun", scriptFile('process.stdout.write("x".repeat(200_000))')], {
-			cwd: process.cwd(),
+			cwd: sandboxWorkDir,
 		});
 		expect(result.outputExceeded).toBe(true);
 		expect(result.stdout.length).toBeLessThanOrEqual(1_024);
@@ -262,7 +271,7 @@ describe("trex sandbox runner (real child processes)", () => {
 		if (!HAS_BWRAP) return;
 		const runner = createSandboxRunner({ ...baseConfig, maxOutputBytes: 1_024 }, pathEnv);
 		const result = await runner(["bun", scriptFile('process.stdout.write("x".repeat(1_024))')], {
-			cwd: process.cwd(),
+			cwd: sandboxWorkDir,
 		});
 		expect(result.exitCode).toBe(0);
 		expect(result.outputExceeded).toBeFalsy();
@@ -287,7 +296,7 @@ describe("trex sandbox runner (real child processes)", () => {
 				"bun",
 				scriptFile('process.stdout.write("x".repeat(900)); process.stderr.write("y".repeat(900));'),
 			],
-			{ cwd: process.cwd() },
+			{ cwd: sandboxWorkDir },
 		);
 		expect(result.exitCode).toBe(0);
 		expect(result.outputExceeded).toBeFalsy();
@@ -299,7 +308,7 @@ describe("trex sandbox runner (real child processes)", () => {
 		if (!HAS_BWRAP) return;
 		const runner = createSandboxRunner(baseConfig, pathEnv);
 		const result = await runner(["bun", scriptFile('process.kill(process.pid, "SIGTERM")')], {
-			cwd: process.cwd(),
+			cwd: sandboxWorkDir,
 		});
 		expect(result.exitCode).toBeNull();
 		expect(result.signal).toBe("SIGTERM");
@@ -309,7 +318,7 @@ describe("trex sandbox runner (real child processes)", () => {
 		if (!HAS_BWRAP) return;
 		const runner = createSandboxRunner(baseConfig, pathEnv);
 		const result = await runner(["bun", scriptFile("process.exit(137)")], {
-			cwd: process.cwd(),
+			cwd: sandboxWorkDir,
 		});
 		expect(result.exitCode).toBe(137);
 		expect(result.signal).toBeFalsy();
@@ -326,7 +335,7 @@ describe("trex sandbox runner (real child processes)", () => {
 			const script = scriptFile(
 				`import { readFileSync, writeFileSync } from "node:fs"; try { readFileSync(${JSON.stringify(canary)}); console.log("LEAKED"); } catch { console.log("blocked"); } writeFileSync(${JSON.stringify(persist)}, "x");`,
 			);
-			const result = await runner(["bun", script], { cwd: process.cwd() });
+			const result = await runner(["bun", script], { cwd: sandboxWorkDir });
 			expect(result.stdout).toContain("blocked");
 			expect(result.stdout).not.toContain("LEAKED");
 			expect(existsSync(persist)).toBe(false);
@@ -342,7 +351,7 @@ describe("trex sandbox runner (real child processes)", () => {
 		const script = scriptFile(
 			`const b = Buffer.from("café-€", "utf8"); process.stdout.write(b.subarray(0, 4)); setTimeout(() => process.stdout.write(b.subarray(4)), 50);`,
 		);
-		const result = await runner(["bun", script], { cwd: process.cwd() });
+		const result = await runner(["bun", script], { cwd: sandboxWorkDir });
 		expect(result.stdout).toContain("café-€");
 		expect(result.stdout).not.toContain("\uFFFD");
 	});
@@ -356,13 +365,14 @@ describe("trex sandbox runner (real child processes)", () => {
 		const script = scriptFile(
 			`import { readFileSync } from "node:fs"; try { console.log(readFileSync(${JSON.stringify(join(insideDir, ".kube", "config"))}, "utf8")); } catch { console.log("blocked"); }`,
 		);
-		const result = await runner(["bun", script], { cwd: process.cwd() });
+		const result = await runner(["bun", script], { cwd: sandboxWorkDir });
 		expect(result.stdout).not.toContain("kube-secret-value");
 	});
 
 	test("timeout kills the whole process group, not just the direct child", async () => {
 		if (!HAS_BWRAP) return;
 		const { hostDir, insideDir } = hostWorkDir();
+		writeFileSync(join(hostDir, "grandchild-survived"), "");
 		const marker = join(hostDir, "grandchild-survived");
 		const markerInside = join(insideDir, "grandchild-survived");
 		const grandchild = scriptFile(
@@ -374,8 +384,10 @@ describe("trex sandbox runner (real child processes)", () => {
 		const runner = createSandboxRunner({ ...baseConfig, timeoutMs: 200 }, pathEnv);
 		// F-37: marker dir must be a writable bind (not read-only /work) or
 		// the grandchild's write fails EROFS regardless of the kill.
-		const relDir = hostDir.slice(process.cwd().length + 1);
-		const result = await runner(["bun", parent], { cwd: process.cwd(), writablePaths: [relDir] });
+		const result = await runner(["bun", parent], {
+			cwd: sandboxWorkDir,
+			writablePaths: ["grandchild-survived"],
+		});
 		expect(result.timedOut).toBe(true);
 		await new Promise((r) => setTimeout(r, 1_000));
 		expect(existsSync(marker)).toBe(false);
