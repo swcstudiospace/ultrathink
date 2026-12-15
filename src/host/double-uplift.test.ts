@@ -74,8 +74,8 @@ describe("buildPlanView double uplift projection", () => {
 		const stamped = {
 			...base,
 			graph: {
-				...base.graph,
-				nodes: base.graph.nodes.map((n, i) => ({
+				...base.graph!,
+				nodes: base.graph!.nodes.map((n, i) => ({
 					...n,
 					branchAttempts: i === 0 ? 14 : 11,
 					selectionAttempts: i === 0 ? 3 : 1,
