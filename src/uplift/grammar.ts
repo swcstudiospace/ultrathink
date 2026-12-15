@@ -1406,6 +1406,11 @@ export function parseSpec(xml: string): ParseOutcome {
 	// instead of being silently dropped by the capped push that filled the
 	// list with earlier trivia during the main scan.
 	const criticalSeen = new Set<GrammarFailure>();
+	// F-5: a depth_exceeded pushed during the main scan never went through
+	// pushCritical, so seed it here or a later pushCritical evicts it when the
+	// list is exactly full (specMaxDepth would then clamp the truncated tree).
+	for (const f of failures)
+		if (f.check === "parse" && f.code === "depth_exceeded") criticalSeen.add(f);
 	const pushCritical = (item: GrammarFailure): void => {
 		criticalSeen.add(item);
 		if (failures.length < MAX_GRAMMAR_FAILURES) {

@@ -771,6 +771,12 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		for (const f of bounded.failures) expect(f.path.length).toBeLessThan(200);
 	});
 
+	test("F-5: scan depth_exceeded survives a full failure list (specMaxDepth fail-closed)", () => {
+		const deep = "\u0008".repeat(99) + `<BUILD_PROMPT>${"<A>".repeat(40)}x`;
+		expect(parseSpec(deep).failures.map((f) => f.code)).toContain("depth_exceeded");
+		expect(specMaxDepth(deep)).toBeGreaterThan(MAX_DEPTH);
+	});
+
 	test("F-21: DOCTYPE internal subset, entities and namespaced attrs agree with XML", () => {
 		const xml =
 			'<!DOCTYPE BUILD_PROMPT [<!ENTITY x "a>b">]><BUILD_PROMPT corr="' +

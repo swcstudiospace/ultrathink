@@ -442,6 +442,16 @@ describe("program correlation id stamp (Phase 4)", () => {
 		expect(ensureOriginal(out, "hello", CORR).match(/corr="/g)?.length).toBe(1);
 	});
 
+	test("F-6: spaced corr attribute is respected (no duplicate mint)", () => {
+		const out = ensureOriginal(
+			`<BUILD_PROMPT corr = "${CORR}"><SCOPE>a</SCOPE></BUILD_PROMPT>`,
+			"hello",
+			CORR,
+		);
+		expect(out.match(/corr/g)?.length).toBe(1);
+		expect(out).toContain(`corr = "${CORR}"`);
+	});
+
 	test("ensureOriginal stamps a self-closing root too", () => {
 		const out = ensureOriginal("<BUILD_PROMPT/>", "hello", CORR);
 		expect(out).toBe(`<BUILD_PROMPT corr="${CORR}"><ORIGINAL>hello</ORIGINAL></BUILD_PROMPT>`);
