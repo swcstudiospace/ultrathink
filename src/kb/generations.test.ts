@@ -1190,7 +1190,16 @@ PRAGMA user_version = 1;
 		expect(fileRows(bundlePath(dir), "vendor/sub/src/sub.ts").kbFile).not.toBeNull();
 		git(root, "rm", "-q", "-f", "vendor/sub");
 		rmSync(join(root, "vendor", "sub"), { recursive: true, force: true });
-		git(root, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.root, "vendor/sub2");
+		git(
+			root,
+			"-c",
+			"protocol.file.allow=always",
+			"submodule",
+			"add",
+			"-q",
+			sub.root,
+			"vendor/sub2",
+		);
 		writeFiles(root, { "vendor/sub/src/sub.ts": "export const reused = 2;\n" });
 		const head = commitAll(root, "move submodule and reuse old path");
 		const manifest = await applyGeneration(
