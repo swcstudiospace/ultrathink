@@ -138,7 +138,7 @@ function unquotePathToken(text: string): { path: string; rest: string } | null {
  * Workspace paths from `git status --porcelain` output, renames reduced to
  * their new side and deletions dropped (a deleted file cannot be linted, and
  * excluding it means the Biome legs never rely on unmatched-path skipping).
- * Handles `-z` output (NUL-terminated, verbatim paths — spaces, ` -> ` and
+ * Handles `-z` output (NUL-terminated, verbatim paths - spaces, ` -> ` and
  * non-ASCII names survive) since that is what the fix leg requests, and the
  * legacy newline form (C-quoted paths unquoted quote-aware, so a quoted
  * ` -> ` inside a name is not mistaken for the rename separator).
@@ -199,7 +199,7 @@ export function changedPathsFromStatus(porcelain: string): string[] {
 
 /**
  * Biome exit classification: 0 ran clean, 1 ran and reported diagnostics
- * (lint findings — possibly violations safe fixes cannot remove). Anything
+ * (lint findings - possibly violations safe fixes cannot remove). Anything
  * else (2 config/CLI errors, 124 deadline, 127 spawn failure, 128 killed) is
  * a tool failure, never a lint finding, and must be reported as such.
  */
@@ -219,7 +219,7 @@ function isBiomeConfigPath(path: string): boolean {
  * search does) AND every `biome.json`/`biome.jsonc` under `cwd` (skipping
  * `node_modules`/`.git`, never following symlinked directories). The
  * in-tree walk is what catches a config created in a subdirectory that is
- * an ancestor of a changed file but not of `cwd` — including a gitignored
+ * an ancestor of a changed file but not of `cwd` - including a gitignored
  * one `git status` never lists. Taken before the fixer runs and compared
  * after the round: a config that appeared, vanished, or changed content
  * (including an ancestor config outside the repo) refuses the commit.
@@ -294,7 +294,7 @@ function sameBiomeConfigSnapshot(a: Map<string, string>, b: Map<string, string>)
  * when it resolves outside `cwd`: an intermediate link to a gitignored
  * in-repo target (e.g. under `node_modules`) would let `--write` modify a
  * file `git add -A` never stages. Paths with a `node_modules`/`.git`
- * segment are rejected outright. Callers additionally pass `--` before
+ * segment are rejected outright. Callers also pass `--` before
  * the paths (defense in depth against option parsing).
  */
 export function biomeSafePaths(cwd: string, changed: string[]): string[] {
@@ -342,7 +342,7 @@ export function biomeSafePaths(cwd: string, changed: string[]): string[] {
 		} catch {
 			// Fail closed: an unstatable path in a real workspace (missing,
 			// raced away, transient error) is dropped, never handed to Biome
-			// on the assumption it resolves safely later — the caller refuses
+			// on the assumption it resolves safely later - the caller refuses
 			// the commit for any dropped path. Only when `cwd` itself cannot
 			// be realpathed (mocked cwd in unit tests, where the fake `run`
 			// stands in for Biome) is the lexical result kept.
@@ -378,7 +378,7 @@ interface BiomeFingerprint {
 	 * Hash of the whole `node_modules` tree: the `@biomejs` scope, `.bin`,
 	 * and every sibling/nested package the launcher could load or resolve
 	 * (require.resolve candidates shadow packages nested under the biome
-	 * package, and `.bin` itself) — not only the `@biomejs` scope.
+	 * package, and `.bin` itself) - not only the `@biomejs` scope.
 	 */
 	treeHash: string;
 }
@@ -387,7 +387,7 @@ interface BiomeFingerprint {
  * Recursive content hash of a directory tree: sorted relative paths, file
  * contents, symlink targets, and non-regular markers. Hashing only the bin
  * entry would miss a shim imported by it from elsewhere in the package (or
- * the native CLI package it spawns), so the gate fingerprints the tree —
+ * the native CLI package it spawns), so the gate fingerprints the tree -
  * the whole `node_modules`, covering sibling loader packages and nested
  * `node_modules` shadowing outside the `@biomejs` scope as well.
  */
@@ -426,7 +426,7 @@ function biomeTreeHash(root: string): string | null {
  * `@biomejs/biome` version recorded in any lockfile at `cwd`, if parseable:
  * bun.lock (the recorded `pkg@version` entry, in either shape), npm
  * package-lock.json (modern `packages` and legacy `dependencies`), yarn,
- * and pnpm. Returns null only when no lockfile yields a version — the
+ * and pnpm. Returns null only when no lockfile yields a version - the
  * caller treats that as "no anchor" and fails closed, never skips.
  */
 function biomeLockfileVersion(cwd: string): string | null {
@@ -546,7 +546,7 @@ function pinnedBiome(
 		}
 		// Independent version anchor, fail closed: `package.json` inside the
 		// (fixer-writable) installed package is attacker-controlled, so its
-		// version must match the lockfile — or, absent a parseable lockfile
+		// version must match the lockfile - or, absent a parseable lockfile
 		// entry, an exact rootManifest pin. With neither anchor the round is
 		// refused rather than the check skipped: a package tampered before
 		// the fingerprint was taken (this or an earlier round, any version)
@@ -754,7 +754,7 @@ export async function fixMuseFindings(input: {
 	if (!fixer) {
 		return failed(`fixer failed on all transports: ${failures.join("; ")}`);
 	}
-	// `-z`: verbatim, NUL-terminated paths — no C-quoting of spaces/non-ASCII
+	// `-z`: verbatim, NUL-terminated paths - no C-quoting of spaces/non-ASCII
 	// names and no ` -> ` separator to mis-split (see changedPathsFromStatus).
 	// `--untracked-files=all`: expand untracked directories to their files so a
 	// collapsed `?? dir/` never reaches Biome and expands `--write` unchecked.
@@ -767,7 +767,7 @@ export async function fixMuseFindings(input: {
 	const author: MuseFixAuthor = input.author ?? MUSE_FIX_BOT_AUTHOR;
 	// Fail closed before staging/committing: a Biome config that appeared,
 	// vanished, or changed (in-repo or an ancestor outside `git status`)
-	// refuses the round, as does any changed config path — committing a
+	// refuses the round, as does any changed config path - committing a
 	// weakened config would persist the bypass into later rounds and CI.
 	if (!sameBiomeConfigSnapshot(biomeConfigBefore, biomeConfigSnapshot(input.cwd))) {
 		return failed("biome configuration changed during the fix round; fix commit refused");
@@ -799,7 +799,7 @@ export async function fixMuseFindings(input: {
 	// Scoring, the gate, and the merge decision are untouched.
 	if (changed.length > 0) {
 		// The repo's own pinned Biome (package.json devDependency via the lockfile
-		// install), never a bare `bunx biome` fetch — parity with the CI gate.
+		// install), never a bare `bunx biome` fetch - parity with the CI gate.
 		// `.bin/biome` is gitignored and fixer-writable, so only execute it when
 		// it still resolves, unchanged, into the installed @biomejs/biome package.
 		// No `--no-errors-on-unmatched`: deletions are already excluded above, so
@@ -813,7 +813,7 @@ export async function fixMuseFindings(input: {
 			env: BIOME_SAFE_ENV,
 		});
 		// Exit 1 means Biome ran and diagnostics remain (unsafe fixes it cannot
-		// apply) — the verify leg below judges those. Any other non-zero exit
+		// apply) - the verify leg below judges those. Any other non-zero exit
 		// (2 config/CLI error, 124 deadline, 127 spawn failure) means Biome did
 		// not run at all: refuse as a tool failure, do not mislabel it lint.
 		if (biomeToolFailed(autofix.exitCode)) {
@@ -822,8 +822,8 @@ export async function fixMuseFindings(input: {
 			);
 		}
 		// Re-validate between the legs: code the autofix leg executed (or a
-		// tamper racing it) must not swap the binary — or plant a Biome
-		// config — unchecked before the gating verify leg executes it.
+		// tamper racing it) must not swap the binary - or plant a Biome
+		// config - unchecked before the gating verify leg executes it.
 		const pinnedVerify = pinnedBiome(input.cwd, biomeBefore);
 		if ("error" in pinnedVerify) return failed(pinnedVerify.error);
 		if (!sameBiomeConfigSnapshot(biomeConfigBefore, biomeConfigSnapshot(input.cwd))) {

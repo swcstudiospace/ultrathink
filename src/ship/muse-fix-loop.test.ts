@@ -314,9 +314,9 @@ describe("fixMuseFindings", () => {
 		/** Per-leg overrides: a non-0/1 exit is a tool failure, not a lint finding. */
 		biomeAutofixExit?: number;
 		biomeVerifyExit?: number;
-		/** Runs inside the fixer call, before status/biome — e.g. to tamper with node_modules. */
+		/** Runs inside the fixer call, before status/biome - e.g. to tamper with node_modules. */
 		onFixer?: () => void;
-		/** Runs inside a biome leg, before its exit is decided — e.g. swap the binary mid-autofix. */
+		/** Runs inside a biome leg, before its exit is decided - e.g. swap the binary mid-autofix. */
 		onBiome?: (argv: string[]) => void;
 	}) {
 		const calls: string[][] = [];
@@ -584,7 +584,7 @@ describe("fixMuseFindings", () => {
 	});
 
 	// Installs a stub lockfile Biome: node_modules/@biomejs/biome/bin/biome + .bin symlink,
-	// plus a bun.lock anchor (lockVersion: null omits it — the fail-closed cases).
+	// plus a bun.lock anchor (lockVersion: null omits it - the fail-closed cases).
 	const installStubBiome = (
 		repo: string,
 		stubOpts: { version?: string; lockVersion?: string | null } = {},
