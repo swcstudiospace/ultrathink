@@ -45,7 +45,9 @@ describe("runUplift", () => {
 		});
 		expect(result.source).toBe("llm");
 		expect(result.fallbackReason).toBeUndefined();
-		expect(UPLIFT_SYSTEM_PROMPT).not.toContain("All nine are hard-required by the live acceptance path");
+		expect(UPLIFT_SYSTEM_PROMPT).not.toContain(
+			"All nine are hard-required by the live acceptance path",
+		);
 		expect(UPLIFT_SYSTEM_PROMPT).toContain("NOT live-required");
 	});
 

@@ -1908,7 +1908,8 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 			if (t.parent === root) return rootDeclaredByUri.get(uri) ?? new Set<string>();
 			let top = t;
 			while (top.parent && top.parent !== root) top = top.parent;
-			if (scopeHasOwn.get(top)?.has(uri)) return scopeDeclared.get(top)?.get(uri) ?? new Set<string>();
+			if (scopeHasOwn.get(top)?.has(uri))
+				return scopeDeclared.get(top)?.get(uri) ?? new Set<string>();
 			// F-8: exactly one scope - the root-direct fallback applies ONLY to
 			// a root-level FSM container (TRANSITIONS/STATES), never to a core
 			// section (SCOPE, CONSTRAINTS, ...) or a registered spec-wide
