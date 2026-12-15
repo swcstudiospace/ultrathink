@@ -135,6 +135,52 @@ function rawJoinAbs(rootAbs: string, segs: string[]): string {
 }
 
 /**
+ * Fetches many blobs in ONE `git cat-file --batch` subprocess (F-16):
+ * per-oid `cat-file blob` launches O(files) git processes on large repos.
+ * Returns oid -> text (utf8, as `gitOut` decoded), null for missing/unreadable.
+ */
+function gitCatFileBatch(repoRoot: string, oids: string[]): Map<string, string | null> {
+	const out = new Map<string, string | null>();
+	const distinct = [...new Set(oids)];
+	if (distinct.length === 0) return out;
+	let buf: Buffer;
+	try {
+		buf = execFileSync(
+			"git",
+			[
+				...HARDENED_GIT_ARGS,
+				"-c",
+				`safe.directory=${resolve(repoRoot)}`,
+				"-C",
+				repoRoot,
+				"cat-file",
+				"--batch",
+			],
+			{ input: `${distinct.join("\n")}\n`, env: hardenedGitEnv(), maxBuffer: GIT_MAX_BUFFER },
+		) as Buffer;
+	} catch {
+		for (const oid of distinct) out.set(oid, null);
+		return out;
+	}
+	let off = 0;
+	for (const oid of distinct) {
+		const nl = buf.indexOf(0x0a, off);
+		if (nl < 0) break;
+		const header = buf.subarray(off, nl).toString("utf8").split(" ");
+		off = nl + 1;
+		const size = header[1] === "missing" ? NaN : Number.parseInt(header[2] ?? "", 10);
+		if (!Number.isFinite(size) || size < 0) {
+			out.set(oid, null);
+			continue;
+		}
+		out.set(oid, buf.subarray(off, off + size).toString("utf8"));
+		off += size + 1; // content plus its trailing newline
+	}
+	for (const oid of distinct) if (!out.has(oid)) out.set(oid, null);
+	return out;
+}
+
+/**
  * Builds the HEAD pin for `headSha`: every blob path in the HEAD tree
  * (recursing into initialized submodules at their recorded commits) plus
  * blob text per path, following HEAD symlinks to their target blob.
@@ -176,16 +222,19 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 	const blobText = (repoRoot: string, oid: string): string | null => {
 		const key = `${repoRoot}\0${oid}`;
 		if (blobCache.has(key)) return blobCache.get(key) ?? null;
-		let text: string | null;
-		try {
-			text = gitOut(repoRoot, ["cat-file", "blob", oid]);
-		} catch {
-			// One unreadable blob must not fail the whole pin: callers
-			// treat null as unpinned for that path only.
-			text = null;
+		// F-16: batch-fetch every oid already known for this repo (from the
+		// cached ls-tree maps) plus the requested one in a single
+		// `cat-file --batch` subprocess, instead of one git process per oid.
+		// One unreadable blob must not fail the whole pin: null is unpinned
+		// for that path only.
+		const wanted = new Set<string>([oid]);
+		for (const [cacheKey, tree] of cache) {
+			if (cacheKey.slice(0, cacheKey.indexOf("\0")) !== repoRoot) continue;
+			for (const entry of tree.values()) wanted.add(entry.oid);
 		}
-		blobCache.set(key, text);
-		return text;
+		for (const [wantOid, text] of gitCatFileBatch(repoRoot, [...wanted]))
+			blobCache.set(`${repoRoot}\0${wantOid}`, text);
+		return blobCache.get(key) ?? null;
 	};
 	// Pin against the raw blob, never `cat-file --filters`: smudge
 	// conversion would execute filter.<driver>.smudge commands from the
@@ -542,6 +591,8 @@ function writeJsonAtomic(path: string, value: unknown): void {
 }
 
 const HEX40 = /^[0-9a-fA-F]{40}$/;
+/** Pointer-file SHAs must already be lowercase (F-17): mixed-case is malformed, never normalised. */
+const HEX40_LOWER = /^[0-9a-f]{40}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /**
@@ -553,7 +604,7 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
  * entry must carry a 40-hex headSha, a 64-hex sha256, and canonical
  * bundle/manifest names, generations must be unique and strictly increasing,
  * the current generation must be the newest (last) entry, and its headSha
- * must match the pointer headSha (all SHAs normalised to lowercase).
+ * must match the pointer headSha (all SHAs must already be lowercase).
  */
 export function readGenerationPointer(dir: string): GenerationPointer | null {
 	const corrupt = (detail: string): GenerationError =>
@@ -583,7 +634,7 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 		!Number.isInteger(parsed.currentGeneration) ||
 		parsed.currentGeneration < 0 ||
 		typeof parsed.headSha !== "string" ||
-		!HEX40.test(parsed.headSha) ||
+		!HEX40_LOWER.test(parsed.headSha) ||
 		!Array.isArray(parsed.generations) ||
 		parsed.generations.length === 0
 	) {
@@ -599,7 +650,7 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 			entry.generation < 0 ||
 			entry.generation <= previous ||
 			typeof entry.headSha !== "string" ||
-			!HEX40.test(entry.headSha) ||
+			!HEX40_LOWER.test(entry.headSha) ||
 			typeof entry.sha256 !== "string" ||
 			!SHA256_HEX.test(entry.sha256) ||
 			entry.bundleFile !== bundleFileName(entry.generation) ||
@@ -608,9 +659,7 @@ export function readGenerationPointer(dir: string): GenerationPointer | null {
 			throw corrupt("generations pointer has a duplicate, non-monotonic, or malformed entry");
 		}
 		previous = entry.generation;
-		entry.headSha = entry.headSha.toLowerCase();
 	}
-	parsed.headSha = parsed.headSha.toLowerCase();
 	const current = parsed.generations.find((e) => e.generation === parsed.currentGeneration);
 	const newest = parsed.generations[parsed.generations.length - 1];
 	if (
@@ -1408,13 +1457,12 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 			`cannot list tree at ${sha} in ${root}; cannot identify symlink targets`,
 		);
 	}
-	const blobText = (oid: string): string | null => {
-		try {
-			return gitOut(root, ["cat-file", "blob", oid]);
-		} catch {
-			return null;
-		}
-	};
+	// F-16: one `cat-file --batch` for every symlink blob, not one per link.
+	const blobTexts = gitCatFileBatch(
+		root,
+		[...tree.values()].filter((e) => e.mode === "120000").map((e) => e.oid),
+	);
+	const blobText = (oid: string): string | null => blobTexts.get(oid) ?? null;
 	const lexicalTarget = (linkRel: string, target: string): string | null => {
 		if (target === "") return null;
 		// OS resolution first: `..` after a symlinked component (e.g.

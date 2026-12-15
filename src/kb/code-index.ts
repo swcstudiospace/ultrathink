@@ -623,6 +623,9 @@ export function walkRepoSource(
 			if (isRoot) throw error;
 			return;
 		}
+		// F-19: never report canonical segments for a dir that resolved
+		// outside the root (relative() would yield leading `..` segments).
+		if (!isContainedPath(rootReal, realDir)) return;
 		const realRelSegs = relative(rootReal, realDir)
 			.split(sep)
 			.filter((s) => s !== "");
@@ -630,18 +633,12 @@ export function walkRepoSource(
 			isRoot ||
 			(logicalRel.length === realRelSegs.length &&
 				logicalRel.every((seg, i) => seg === realRelSegs[i]));
-		// F-18: on case-insensitive filesystems realpath returns on-disk
-		// casing while readdir logical segments may differ only by case;
-		// treat case-fold equality as canonical for visited suppression,
-		// but keep isExactCanonical for reporting paths (real segments).
-		// Case-fold equality is canonical only on case-insensitive
-		// filesystems; on Linux `Src` and `src` are distinct directories
-		// and folding would suppress one of them.
-		const caseFoldCanonical =
-			process.platform !== "linux" &&
-			logicalRel.length === realRelSegs.length &&
-			logicalRel.every((seg, i) => seg.toLowerCase() === realRelSegs[i]?.toLowerCase());
-		const isCanonical = isExactCanonical || caseFoldCanonical;
+		// F-19: no platform-based case-fold canonicalisation: non-Linux
+		// includes case-sensitive filesystems (APFS case-sensitive, WSL
+		// ext4) where `Src`/`src` are distinct and folding would suppress
+		// one. A case-variant alias visit is merely non-canonical here;
+		// the canonical re-walk still runs and reporting uses real segments.
+		const isCanonical = isExactCanonical;
 		const wasCanonical = visitedDirs.get(realDir);
 		if (wasCanonical === true) return;
 		if (wasCanonical === false && !isCanonical) return;
@@ -1474,13 +1471,10 @@ export async function buildUnifiedIndex(
 					// null -> skip-and-record below), so no fallback-read
 					// bytes are ever indexed without a pin.
 					const containedText = readContainedRepoFile(repoRoot, file.path, budgets.maxFileBytes, {
-						// F-1: allow the validated fallback on O_NOFOLLOW-less
-						// platforms for unpinned builds too, else every read
-						// is null there and an empty inventory is stamped
-						// under buildSha (the pre-contained-reader behaviour
-						// indexed these files). Dev/ino + containment +
-						// /proc-fd checks in the reader still bind the fd.
-						allowNoFollowFallback: true,
+						// F-18: fallback bytes are accepted only under a HEAD
+						// pin (which hash-checks them); unpinned builds stay
+						// strict here, at the re-read and at the probe below.
+						allowNoFollowFallback: deps.pinnedHeadText !== undefined,
 					});
 					if (containedText === null) {
 						// Oversize at read time (grew since the walk) refuses like
@@ -1689,9 +1683,7 @@ export async function buildUnifiedIndex(
 					// (pinned builds continue above), so it must not use the
 					// nofollow fallback: no fallback-read bytes are indexed
 					// without a HEAD pin, beyond this same-bytes re-check.
-					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
-						allowNoFollowFallback: true,
-					});
+					const reread = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes);
 					if (reread === null || contentHashOf(normalizeLineEndings(reread)) !== hashes.contentHash)
 						throw new Error(
 							`file ${path} changed during build (content read for indexing no longer matches the worktree); refusing to stamp it under the build head`,
@@ -1709,15 +1701,10 @@ export async function buildUnifiedIndex(
 							"file-too-large",
 							`${path} is ${probeSize} bytes (maxFileBytes=${budgets.maxFileBytes})`,
 						);
-					// F-17: probe with the SAME fallback policy as the first
-					// read and the re-read above, so a file readable at
-					// first read, re-read, and probe is classified the same
-					// way on O_NOFOLLOW-less platforms (no strict-probe
-					// misclassification as unchanged, and no fallback-only
-					// read treated as a change by the strict path).
-					const nowReadable = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes, {
-						allowNoFollowFallback: true,
-					});
+					// F-18: same strict policy as the first read and re-read
+					// for unpinned builds (skipped is unpinned-only), so a
+					// fallback-only read is never treated as indexed bytes.
+					const nowReadable = readContainedRepoFile(repoRoot, path, budgets.maxFileBytes);
 					if (nowReadable !== null)
 						throw new Error(
 							`file ${path} changed during build (was unreadable at first read, readable after embeds); refusing to stamp it under the build head`,
