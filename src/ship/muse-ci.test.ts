@@ -725,11 +725,12 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 					body: "cache write races on concurrent put",
 					path: "src/c.ts",
 					line: 9,
-					// Minor: same-round cross-run clearing is gated to
-					// minor/nit non-security findings (F-8); a seeded
-					// minor fixed between runs reaches 5 in round 1 with
-					// no fixer commit in this run, while blocker/major/
-					// security require a later round.
+					// Minor non-security: same-round cross-run clearing
+					// is gated to minor/nit non-security findings only
+					// (F-8/F-15); a seeded minor fixed between runs
+					// reaches 5 in round 1 with no fixer commit in this
+					// run, while blocker/major/security require a later
+					// round.
 					severity: "minor",
 					kind: "correctness",
 					provenance: "incumbent",

@@ -229,7 +229,8 @@ describe("isCheckAuthFailure", () => {
 		["gh: token expired", false],
 		["unauthorized", false],
 		["status 401", false],
-		["gh: Validation Failed\nBad credentials (HTTP 401)", false],
+		["gh: Validation Failed\nBad credentials (HTTP 401)", true],
+		["a\nb\nc\nd\ne\nBad credentials (HTTP 401)", false],
 		["gh: Validation Failed", false],
 		["connect: network is unreachable", false],
 		["", false],
@@ -247,6 +248,7 @@ describe("isGitAuthFailure (F-5)", () => {
 		["remote: Invalid username or password", true],
 		["gh: Bad credentials (HTTP 401)", false],
 		["error: failed to push some refs", false],
+		["error: failed to push some refs\nremote: Authentication failed for 'https://github.com/acme/app.git/'", true],
 	])("%s -> %p", (text, expected) => {
 		expect(isGitAuthFailure(text)).toBe(expected);
 	});

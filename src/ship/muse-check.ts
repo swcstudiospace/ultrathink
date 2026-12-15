@@ -64,16 +64,30 @@ export type MuseCheckResult = { ok: true } | { ok: false; error: string; authFai
 const AUTH_FAILURE_PATTERN =
 	/(?:\bbad credentials\b|\b401\s*:\s*unauthorized\b|\brequires authentication\b|\bcredentials were rejected\b|\bhttp\s*401\b[^\n]{0,60}\bunauthorized\b)/i;
 
-/** First non-empty line: gh/git put their own credential error there; later
- * lines may echo PR-controlled bodies that must never label an auth loss. */
+/** First non-empty line, for display. */
 function firstLine(text: string): string {
 	return text.split("\n").find((l) => l.trim().length > 0) ?? "";
 }
 
+/**
+ * gh/git error head (F-12): the first five non-empty lines. A wrapper
+ * first line ("gh: Validation Failed", "error: failed to push") often
+ * carries the credential rejection on the following line; scanning only
+ * line one missed it. Bounding to five lines keeps far-down PR-echoed
+ * bodies from labelling an auth loss.
+ */
+function errorHead(text: string): string {
+	return text
+		.split("\n")
+		.filter((l) => l.trim().length > 0)
+		.slice(0, 5)
+		.join("\n");
+}
+
 /** True when a failed `gh` reply reads as the posting credential being rejected.
- * Only compound credential phrases count, and only on the first line. */
+ * Only compound credential phrases count, only in the error head. */
 export function isCheckAuthFailure(text: string): boolean {
-	return AUTH_FAILURE_PATTERN.test(firstLine(text));
+	return AUTH_FAILURE_PATTERN.test(errorHead(text));
 }
 
 /**
@@ -85,7 +99,7 @@ const GIT_AUTH_FAILURE_PATTERN = /(?:authentication failed|invalid username or p
 
 /** True when a failed `git` reply reads as the push credential being rejected. */
 export function isGitAuthFailure(text: string): boolean {
-	return GIT_AUTH_FAILURE_PATTERN.test(firstLine(text));
+	return GIT_AUTH_FAILURE_PATTERN.test(errorHead(text));
 }
 
 const MUSE_SCORE_PATTERN = new RegExp(
@@ -179,13 +193,14 @@ export function postMuseCheck(input: MuseCheckPostInput & { run?: Run }): MuseCh
 		// Classify on the FULL first line (F-12): truncating to 200 chars
 		// first lost a "Bad credentials" after a long prefix. Only the
 		// displayed error is truncated.
-		const rawLine = firstLine(result.stderr || result.stdout);
+		const output = result.stderr || result.stdout;
+		const rawLine = firstLine(output);
 		const line = rawLine.replace(/\s+/g, " ").trim();
 		const error = line.slice(0, 200) || "gh api check-runs failed";
 		return {
 			ok: false,
 			error,
-			...(isCheckAuthFailure(rawLine) ? { authFailure: true } : {}),
+			...(isCheckAuthFailure(output) ? { authFailure: true } : {}),
 		};
 	}
 	return { ok: true };

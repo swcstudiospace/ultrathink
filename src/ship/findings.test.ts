@@ -329,6 +329,44 @@ describe("reconcileRound", () => {
 		expect(computeDriverScore(ledger.findings, RAN).score).toBe(5);
 	});
 
+	test("a same-round moved-head touch never clears a major or security finding (F-8)", () => {
+		for (const over of [{ severity: "major" as const }, { severity: "minor" as const, kind: "security" as const }]) {
+			const ledger = createLedger("acme/app", 7);
+			reconcileRound(ledger, [raw(over)], { round: 1, headSha: "a".repeat(40) });
+			const fold = reconcileRound(ledger, [], {
+				round: 1,
+				headSha: "b".repeat(40),
+				touchedPaths: ["src/a.ts"],
+			});
+			expect(fold.addressed).toEqual([]);
+			const later = reconcileRound(ledger, [], {
+				round: 2,
+				headSha: "b".repeat(40),
+				touchedPathsByHead: { ["a".repeat(40)]: ["src/a.ts"] },
+			});
+			expect(later.addressed.map((f) => f.id)).toEqual(["F-1"]);
+		}
+	});
+
+	test("unlocated major/security and empty-path findings never auto-address (F-9/F-11)", () => {
+		const ledger = createLedger("acme/app", 7);
+		reconcileRound(
+			ledger,
+			[
+				raw({ body: "unlocated major", path: undefined, severity: "major" }),
+				raw({ body: "unlocated security minor", path: undefined, severity: "minor", kind: "security" }),
+			],
+			{ round: 1, headSha: "a".repeat(40) },
+		);
+		ledger.findings.push(finding({ id: "F-3", body: "empty path", location: { path: "" }, severity: "major" }));
+		const fold = reconcileRound(ledger, [], {
+			round: 2,
+			headSha: "b".repeat(40),
+			touchedPaths: [""],
+		});
+		expect(fold.addressed).toEqual([]);
+	});
+
 	test("a later-round cosmetic commit that did not touch the file does not clear a major (F-1)", () => {
 		const ledger = createLedger("acme/app", 7);
 		reconcileRound(ledger, [raw({})], { round: 1, headSha: "a".repeat(40) });
