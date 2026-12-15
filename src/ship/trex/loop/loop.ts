@@ -395,11 +395,11 @@ class SnapshotAborted extends Error {
 /** F-52/F-45: name-only enumeration for truncated audits; symlinked dirs
  * (incl. outside-root) are descended with an ancestor-real cycle guard,
  * since Dirent.isDirectory() is false for links and would miss them. */
-function enumeratePaths(root: string): string[] {
+function enumeratePaths(root: string, maxEntries = SNAPSHOT_MAX_ENTRIES, maxDepth = SNAPSHOT_MAX_DEPTH): string[] {
 	const out: string[] = [];
 	const deadline = Date.now() + SNAPSHOT_DEADLINE_MS;
 	const walkRel = (rel: string, depth = 0, ancestors: readonly string[] = []): void => {
-		if (depth > SNAPSHOT_MAX_DEPTH || out.length > SNAPSHOT_MAX_ENTRIES) return;
+		if (depth > maxDepth || out.length > maxEntries) return;
 		if (Date.now() > deadline) return;
 		let entries: Dirent[];
 		try {
@@ -408,7 +408,7 @@ function enumeratePaths(root: string): string[] {
 			return;
 		}
 		for (const e of entries) {
-			if (out.length > SNAPSHOT_MAX_ENTRIES || Date.now() > deadline) return;
+			if (out.length > maxEntries || Date.now() > deadline) return;
 			const p = rel ? `${rel}/${e.name}` : e.name;
 			out.push(p);
 			const abs = join(root, p);
@@ -890,22 +890,37 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 		if (before.fingerprints.has(path)) continue;
 		// F-46: never delete a baseline-seen path we hold no contents for.
 		if (before.seenPaths?.has(path)) { unrestored.push(path); continue; }
-		// F-50 (round 3): on a truncated baseline an unfingerprinted path
-		// may be a beyond-frontier PRE-EXISTING file (frontier shifted
-		// between snapshots), never a proven creation -- deleting it would
-		// mutilate the checkout. Report unrestored instead (F-47).
-		if (before.truncated) { unrestored.push(path); continue; }
+		// F-45: a path NOT seen in the baseline enumeration is a proven
+		// creation (snapshot enumeration uses expanded budgets, below) --
+		// delete it even when the fingerprint walk truncated. Pre-existing
+		// beyond-frontier paths are in seenPaths (handled above).
 		const abs = join(root, path);
+		const stillExists = (): boolean => {
+			try {
+				lstatSync(abs);
+				return true;
+			} catch {
+				return false;
+			}
+		};
 		try {
 			if (!hasSymlinkAncestor(abs)) removePathNoFollow(abs);
-			// F-49: a created path under a symlink ancestor is removed only
-			// when it resolves inside root; otherwise leave it but report
-			// it unrestored instead of silently claiming restoration.
 			else if (resolveContained(abs) || (throughBaselineLink(abs) && baselineLinksUnchanged(abs))) removePathNoFollow(abs);
 			else unrestored.push(path);
 		} catch {
-			/* best-effort */
+			/* verified below */
 		}
+		// F-46: verify removal; retry once after chmod-ing a read-only
+		// parent (e.g. 0500), and report unrestored if it still survives.
+		if (stillExists() && !unrestored.includes(path)) {
+			try {
+				chmodSync(dirname(abs), 0o700);
+				removePathNoFollow(abs);
+			} catch {
+				/* verified below */
+			}
+		}
+		if (stillExists() && !unrestored.includes(path)) unrestored.push(path);
 		fingerprintCache.delete(abs);
 	}
 	for (const path of [...paths].sort((a, b) => depth(a) - depth(b))) {
@@ -1361,7 +1376,7 @@ function snapshotTree(
 	// sparing pre-existing paths it merely never fingerprinted.
 	if (truncated) {
 		try {
-			for (const p of enumeratePaths(root)) seenPaths.add(p);
+			for (const p of enumeratePaths(root, 1_000_000, 256)) seenPaths.add(p);
 		} catch {
 			/* best-effort */
 		}
@@ -1382,8 +1397,20 @@ function changedSince(before: TreeSnapshot, after: TreeSnapshot): string[] {
 	// Review F-46: truncation is tracked only by snapshot.truncated --
 	// no sentinel fingerprint key, which would collide with a real
 	// root-level path literally named "<truncated>".
-	for (const path of new Set([...before.fingerprints.keys(), ...after.fingerprints.keys()])) {
-		if (before.fingerprints.get(path) !== after.fingerprints.get(path)) changed.push(path);
+	const truncated = before.truncated || after.truncated;
+	const keys = new Set<string>([
+		...before.fingerprints.keys(),
+		...after.fingerprints.keys(),
+		...(before.seenPaths ?? []),
+		...(after.seenPaths ?? []),
+	]);
+	for (const path of keys) {
+		const b = before.fingerprints.get(path);
+		const a = after.fingerprints.get(path);
+		// F-45: on truncation only a path fingerprinted identically in BOTH
+		// snapshots is proven unchanged; seen-but-unfingerprinted paths
+		// (beyond-frontier edits/creations/deletions) are changed.
+		if (truncated ? !(b !== undefined && b === a) : b !== a) changed.push(path);
 	}
 	return changed.sort();
 }
@@ -1515,7 +1542,7 @@ function isForbiddenFixerFile(path: string): boolean {
 	if (/^(?:workflow|ci)(?:[._-].*)?\.(?:ya?ml|sh|bash|zsh|py|mjs|cjs|js|ts)$/i.test(base)) return true;
 	if (
 		/^\.gitlab-ci\.ya?ml$/i.test(base) ||
-		/^dockerfile(?:\..*)?$/i.test(base) ||
+		/(?:^|[._-])dockerfile(?:[._-].*)?$|\.dockerfile$/i.test(base) ||
 		/^(?:docker-compose|compose)(?:\..*)?\.ya?ml$/i.test(base) ||
 		segments.some((segment) => /^\.?deploy(?:ments?)?$/i.test(segment)) ||
 		/^deploy(?:[._-].*)?\.(?:sh|bash|zsh|py|ya?ml)$/i.test(base) ||
@@ -1530,8 +1557,11 @@ function isForbiddenFixerFile(path: string): boolean {
 		/\.tf\.json$/i.test(base) ||
 		segments.some((segment) => /^(?:k8s|kubernetes)$/i.test(segment)) ||
 		/(^|[-_.])(k8s|kubernetes)([-_.]|$)/i.test(base) ||
-		/^(?:install|release)(?:[._-].*)?\.(?:sh|bash|zsh|py|pl|rb)$/i.test(base) ||
-		/^(?:install|release)\.(?:sh|bash|zsh|py|pl|rb)$/i.test(base)
+		/^(?:install|release|publish|upload)(?:[._-].*)?\.(?:sh|bash|zsh|py|pl|rb|ps1|mjs|cjs|js|ts)$/i.test(base) ||
+		/^(?:install|release|publish|upload)\.(?:sh|bash|zsh|py|pl|rb|ps1|mjs|cjs|js|ts)$/i.test(base) ||
+		// F-48: executable scripts under tooling dirs execute in CI on merge.
+		(segments.some((s) => /^(?:tools?|bin)$/i.test(s)) &&
+			/\.(?:sh|bash|zsh|py|pl|rb|ps1|mjs|cjs|js|ts)$/i.test(base))
 	)
 		return true;
 	if (FORBIDDEN_FIXER_BASENAMES.has(base)) return true;

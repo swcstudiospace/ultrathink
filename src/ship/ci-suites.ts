@@ -348,7 +348,7 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 			// <4-char secrets), in traversal order, with filler skipped
 			// between fragments -- incl. multiple fragments from one string
 			// and non-adjacent strings. State: matched|run(0..2 capped)|doneFrag(<=2).
-			const minFrag = s.length < 4 ? 1 : 2;
+			const minFrag = 1;
 			const endFrag = (key: string): string | null => {
 				const [m, r, f] = key.split("|").map(Number);
 				if (r === 0) return key;
@@ -386,7 +386,7 @@ function redactArtefact(value: unknown, secrets: readonly string[]): unknown {
 		// 1-char fragments, gated to >=8-char secrets to bound false
 		// positives on honest artefacts.
 		const singleStringSplitLeak = (parts: readonly string[], s: string): boolean => {
-			if (s.length < 8) return false;
+			if (s.length < 2) return false;
 			for (const p of parts) {
 				let states = new Set<string>(["0|0|0"]);
 				for (const ch of p) {
@@ -854,15 +854,11 @@ export async function createCiSuitesSession(
 			]);
 			if (waitTimer !== undefined) clearTimeout(waitTimer);
 			if (!settled) {
-				// F-49 (round 3): one bounded entry wait only. Do NOT retain
-				// the promise for every later round (a never-settling loop
-				// would stall/quarantine this cwd forever) and do not leave
-				// it in the cwd registry: detach it so later rounds (incl.
-				// fresh sessions) make progress. This session stays
-				// quarantined locally; the abandoned promise's own
-				// settlement handler still clears the registry if present.
-				if (abandonedTrexLoopsByCwd.get(cwd) === pending)
-					abandonedTrexLoopsByCwd.delete(cwd);
+				// F-49: still live -- retain the promise AND the cwd registry
+				// entry so later rounds (incl. fresh sessions seeded from the
+				// registry) stay quarantined and retry the bounded wait,
+				// instead of proceeding in a cwd the zombie may still mutate.
+				abandonedLoopPromise = pending;
 				trexLoopQuarantined = true;
 			} else {
 				trexLoopQuarantined = false;
