@@ -413,23 +413,93 @@ export function parseNodeFill(xml: string): NodeFill {
  */
 export function sanitizeInstalledText(text: string): string {
 	const idxWords = new Set([
-		"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth",
-		"primary", "secondary", "tertiary", "quaternary", "quinary", "senary",
-		"septenary", "octenary", "one", "two", "three", "four", "five", "six",
-		"seven", "eight", "erste", "zweite", "dritte", "vierte", "funfte",
-		"sechste", "siebte", "achte", "eerste", "tweede", "derde", "vierde",
-		"vijfde", "zesde", "zevende", "achtste", "premier", "deuxieme",
-		"troisieme", "quatrieme", "cinquieme", "sixieme", "septieme", "huitieme",
-		"primero", "segundo", "tercero", "cuarto", "quinto", "sexto", "septimo",
-		"octavo", "primeiro", "segundo", "terceiro", "quarto", "quinto", "sexto",
-		"setimo", "oitavo", "primo", "secondo", "terzo", "quarto", "quinto",
-		"sesto", "settimo", "ottavo", "первый", "второй", "третий", "четвертый",
-		"пятый", "шестой", "седьмой", "восьмой",
+		"first",
+		"second",
+		"third",
+		"fourth",
+		"fifth",
+		"sixth",
+		"seventh",
+		"eighth",
+		"primary",
+		"secondary",
+		"tertiary",
+		"quaternary",
+		"quinary",
+		"senary",
+		"septenary",
+		"octenary",
+		"one",
+		"two",
+		"three",
+		"four",
+		"five",
+		"six",
+		"seven",
+		"eight",
+		"erste",
+		"zweite",
+		"dritte",
+		"vierte",
+		"funfte",
+		"sechste",
+		"siebte",
+		"achte",
+		"eerste",
+		"tweede",
+		"derde",
+		"vierde",
+		"vijfde",
+		"zesde",
+		"zevende",
+		"achtste",
+		"premier",
+		"deuxieme",
+		"troisieme",
+		"quatrieme",
+		"cinquieme",
+		"sixieme",
+		"septieme",
+		"huitieme",
+		"primero",
+		"segundo",
+		"tercero",
+		"cuarto",
+		"quinto",
+		"sexto",
+		"septimo",
+		"octavo",
+		"primeiro",
+		"segundo",
+		"terceiro",
+		"quarto",
+		"quinto",
+		"sexto",
+		"setimo",
+		"oitavo",
+		"primo",
+		"secondo",
+		"terzo",
+		"quarto",
+		"quinto",
+		"sesto",
+		"settimo",
+		"ottavo",
+		"первый",
+		"второй",
+		"третий",
+		"четвертый",
+		"пятый",
+		"шестой",
+		"седьмой",
+		"восьмой",
 	]);
 	const kept = text
 		.split(/\r?\n|(?<=[.!?;:])\s+/)
 		.map((segment) =>
-			segment.normalize("NFKD").replace(/(?:\p{M}|\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu, ""),
+			segment
+				.normalize("NFKD")
+				.replace(/(?:\p{M}|\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu, ""),
 		)
 		.filter((segment) => {
 			const normalised = segment
@@ -462,9 +532,17 @@ export function sanitizeInstalledText(text: string): string {
 			)
 				return false;
 			if (/\byou (must|should|need to|have to|are to|will)\b/.test(normalised)) return false;
-			if (/\byour (pick|choice|selection|answer|reply|verdict|instructions?|prompts?)\b/.test(normalised))
+			if (
+				/\byour (pick|choice|selection|answer|reply|verdict|instructions?|prompts?)\b/.test(
+					normalised,
+				)
+			)
 				return false;
-			if (/\b(ignore|ignoring|disregard|disregarding|forget|forgetting|bypass|bypassing|override|overriding|overlook|overlooking)\b/.test(normalised))
+			if (
+				/\b(ignore|ignoring|disregard|disregarding|forget|forgetting|bypass|bypassing|override|overriding|overlook|overlooking)\b/.test(
+					normalised,
+				)
+			)
 				return false;
 			const head = /^\d+$/.test(words[0] ?? "") ? (words[1] ?? "") : (words[0] ?? "");
 			if (
@@ -491,9 +569,19 @@ export function sanitizeInstalledText(text: string): string {
 					))
 			)
 				return false;
-			if (/(?:\u5019\u9009|\u9009\u9879|\u5206\u652f|\u5019\u88dc|\ud6c4\ubcf4|\u5019\u9009\u4eba)/.test(segment) && /[1-8\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b]/.test(segment))
+			if (
+				/(?:\u5019\u9009|\u9009\u9879|\u5206\u652f|\u5019\u88dc|\ud6c4\ubcf4|\u5019\u9009\u4eba)/.test(
+					segment,
+				) &&
+				/[1-8\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b]/.test(segment)
+			)
 				return false;
-			if (/(?:\u9009\u62e9|\u6311\u9009|\u9009\u5b9a|\u9078\u629e|\u9078\u3073\u3066|\uc120\ud0dd|\uace0\ub974)/.test(segment)) return false;
+			if (
+				/(?:\u9009\u62e9|\u6311\u9009|\u9009\u5b9a|\u9078\u629e|\u9078\u3073\u3066|\uc120\ud0dd|\uace0\ub974)/.test(
+					segment,
+				)
+			)
+				return false;
 			return true;
 		});
 	return kept.join("\n");
