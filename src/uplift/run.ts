@@ -94,7 +94,7 @@ export async function runUplift(input: {
 		// seam rejects them in every mode; advisory tolerates only grammar
 		// findings below, never a root MERGE_GATE/SECRETS/SECURITY_REVIEW.
 		const seamOpts = { allowRootSpawn: false };
-		// F-7: no legacy-presence retry in any mode — wrapper/inert/foreign-
+		// F-7: no legacy-presence retry in any mode: wrapper/inert/foreign-
 		// namespace children must not satisfy the live gate. Direct callers
 		// migrating off the old contract may pass presence:"legacy" to
 		// checkUpliftXml themselves (F-9 shim).
@@ -108,7 +108,7 @@ export async function runUplift(input: {
 			// oversize_reply (distinct, NOT the pre-existing
 			// unparseable_reply); missing_child / no_root -> unparseable_reply.
 			// Detail stays on the typed UpliftCheck for in-repo callers.
-			// F-6: exhaustive over UpliftCheck reasons — every reason is named
+			// F-6: exhaustive over UpliftCheck reasons: every reason is named
 			// explicitly (no fallthrough): oversize/root_spawn/second_root keep
 			// their distinct reasons, no_root/missing_child stay unparseable_reply.
 			const reason =

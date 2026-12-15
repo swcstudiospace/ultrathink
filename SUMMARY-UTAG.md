@@ -62,12 +62,12 @@ legacy/allowRootSpawn opts instead of overriding them; legacy is inert-aware:
 comments/CDATA/PIs/quoted attributes never credit, but any depth/namespace/case
 does, and a trailing element after the first close is dropped rather than rejected
 as `second_root`); `runUplift` never uses legacy. Grammar gate: the default
-(omitted `grammarGate`) is `enforce` — parse, dangling-FSM, depth, duplicate,
+(omitted `grammarGate`) is `enforce`: parse, dangling-FSM, depth, duplicate,
 orphan, structural and doublet failures fall back; explicit
 `grammarGate: "advisory"` is the only opt-out (seam `missing_child`/`root_spawn`
 checks still apply in both modes). Only the staged trio's `missing_child` is
 tolerated by enforce. Direct `ensureOriginal`
-callers get the `""` refusal value on oversize input (no throw — the pre-existing
+callers get the `""` refusal value on oversize input (no throw - the pre-existing
 non-throwing contract is preserved; `checkUpliftXml` reports `oversize` instead). Model `corr` is
 always stripped quote-aware and only a valid caller id is minted (F-5).
 The live path is also size-capped (`MAX_UPLIFT_INPUT_LENGTH`, at parity with grammar.ts's
