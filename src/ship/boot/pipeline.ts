@@ -19,7 +19,6 @@ import {
 	MAX_SNAPSHOT_BYTES,
 	readResolvedSnapshotFile,
 	resolveBootConfig,
-	resolveSnapshotPath,
 	TOOL_TRANSPORTS,
 	type BootConfig,
 	type BootLeg,
