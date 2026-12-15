@@ -422,7 +422,8 @@ function selectorEmittedText(segment: string): string {
 function selectorCandidateText(text: string): string {
 	// F-24: judge sentences, not physical lines: parseNodeFill conclusions are single-line (possibly multi-sentence), so line-splitting either blanks a whole legitimate conclusion for one directive sentence or waves a directive through when punctuation joins it. Sentence segments keep the surviving text of the same fill.
 	const kept = text
-		.split(/\r?\n|(?<=[.!?;:])\s+/)
+		// F-27: judge whole sentences, not ';'/':' fragments (see graph.ts).
+		.split(/\r?\n|(?<=[.!?])\s+/)
 		.map((line) => selectorEmittedText(line))
 		.filter((line) => {
 			const normalised = line
@@ -576,8 +577,21 @@ function selectorCandidateText(text: string): string {
 			// ("Go with the store.ts cache write that handles retries...")
 			// carry no index/lens/candidate token for the rules above.
 			if (/\b(go|stick|follow) with\b/.test(normalised)) return false;
+			// F-25: description-named directives ("Please choose the store.ts
+			// cache write that handles retries...") carry no index/lens token
+			// and the head is not the verb (please/kindly lead). Any selection
+			// verb + definite descriptive target (the ... that/which), at any
+			// position, is steering.
 			if (
-				/^(go|stick|follow|use|take)\b/.test(normalised) &&
+				/\b(?:please|kindly)?\s*(choose|select|pick|prefer|elect|adopt|use|take|go|stick|follow|opt|settle)\b[^.;:]{0,60}\bthe\b[^.;:]{0,80}\b(that|which)\b/.test(
+					normalised,
+				)
+			)
+				return false;
+			if (
+				/^(?:please|kindly\s+)?(go|stick|follow|use|take|choose|select|pick|prefer|adopt|elect)\b/.test(
+					normalised,
+				) &&
 				/\bthe\b/.test(normalised) &&
 				/\b(that|which)\b/.test(normalised)
 			)
@@ -1111,7 +1125,7 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 		// the fill (bounded by fillRetries) instead of degrading at once.
 		const verdicts = roots.map((r) =>
 			r instanceof FillRejectedError
-				? { transient: true, reason: "fill rejected (malformed)" }
+				? { transient: false, reason: "fill rejected (malformed)" }
 				: isTransientFailure(r, now),
 		);
 		// F-24: transient only when EVERY cause is retryable (malformed or
@@ -1134,8 +1148,12 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 	// F-24: malformed replies retry at the fill layer (1 + fillRetries attempts
 	// with backoff); a single truncated branch/selector reply recovers instead
 	// of degrading the whole node immediately.
+	// F-26: malformed replies are non-transient at the fill layer. Retrying
+	// the whole allocated tree per crafted malformed reply amplified spend
+	// past the 48-branch ceiling (1 + fillRetries trees per node); a
+	// malformed node now degrades at once and is repair-skipped.
 	if (root instanceof FillRejectedError)
-		return { transient: true, reason: "fill rejected (malformed)" };
+		return { transient: false, reason: "fill rejected (malformed)" };
 	if (isAbortError(root)) return { transient: false, reason: "aborted" };
 	if (readReport(root) !== undefined)
 		return { transient: false, reason: "the completer already classified it" };
@@ -1160,11 +1178,16 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 	// F-25: if both sanitisation stages drop the selected conclusion
 	// (e.g. a one-sentence verdict), never deliver the node empty with
 	// degraded cleared and full totEvidence retained: degrade it.
-	if (!installedConclusion.trim() || !installedThinking.trim()) {
+	// F-23: the conclusion is the usable fill. A thinking body the
+	// sanitiser empties (e.g. a single verdict sentence) must not degrade
+	// a node whose conclusion survived intact; fall back to the
+	// conclusion as the installed rationale instead of discarding it.
+	if (!installedConclusion.trim()) {
 		degradeNode(ctx, node, new FillRejectedError());
 		return;
 	}
-	node.thinking = installedThinking;
+	const effectiveThinking = installedThinking.trim() ? installedThinking : installedConclusion;
+	node.thinking = effectiveThinking;
 	node.conclusion = installedConclusion;
 	node.branches = fill.branches.map((branch) => ({
 		thinking: sanitizeInstalledText(selectorCandidateText(branch.fill.thinking)),

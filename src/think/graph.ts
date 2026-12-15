@@ -495,7 +495,10 @@ export function sanitizeInstalledText(text: string): string {
 		"восьмой",
 	]);
 	const kept = text
-		.split(/\r?\n|(?<=[.!?;:])\s+/)
+		// F-27: judge whole sentences. Splitting on ';'/':' let a directive
+		// hide its imperative in one fragment and its index/candidate in
+		// the next, each fragment passing alone and rejoining as steering.
+		.split(/\r?\n|(?<=[.!?])\s+/)
 		.map((segment) =>
 			segment
 				.normalize("NFKD")
@@ -549,13 +552,25 @@ export function sanitizeInstalledText(text: string): string {
 			// carry no index/lens/candidate token; the imperative verb
 			// plus a definite descriptive target is the steering signal.
 			if (/\b(go|stick|follow) with\b/.test(normalised)) return false;
+			// F-25: description-named directives ("Please choose the store.ts
+			// cache write that handles retries...") -- selection verb anywhere
+			// (please/kindly may precede it) + the ... that/which target.
 			if (
-				/^(go|stick|follow|use|take)\b/.test(normalised) &&
+				/\b(?:please|kindly)?\s*(choose|select|pick|prefer|elect|adopt|use|take|go|stick|follow|opt|settle)\b[^.;:]{0,60}\bthe\b[^.;:]{0,80}\b(that|which)\b/.test(
+					normalised,
+				)
+			)
+				return false;
+			if (
+				/^(?:please|kindly\s+)?(go|stick|follow|use|take|choose|select|pick|prefer|adopt|elect)\b/.test(
+					normalised,
+				) &&
 				/\bthe\b/.test(normalised) &&
 				/\b(that|which)\b/.test(normalised)
 			)
 				return false;
-			const head = /^\d+$/.test(words[0] ?? "") ? (words[1] ?? "") : (words[0] ?? "");
+			const headWords = words.filter((w) => w !== "please" && w !== "kindly");
+			const head = /^\d+$/.test(headWords[0] ?? "") ? (headWords[1] ?? "") : (headWords[0] ?? "");
 			if (
 				/^(select|choose|pick|prefer|elect|adopt|endorse|recommend|favour|favor|reply|respond|output|dismiss|skip|omit)$/.test(
 					head,

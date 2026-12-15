@@ -82,12 +82,16 @@ describe("buildPlanView double uplift projection", () => {
 				})),
 			},
 		} as unknown as SessionRecord;
-		// F-27: stamps summing exactly to the claim honour it verbatim.
+		// F-24: stamps are stripped from a persisted record (unauthenticated),
+		// so a claim above the allocation floor/48 ceiling is not honoured
+		// verbatim; it falls back to the derived, marked line.
 		const view = buildPlanView({ ...stamped, promptAccounting: measured }, 0);
-		expect(view.promptAccounting).toBe(measured);
+		expect(view.promptAccounting).toBe(
+			"1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59 (derived)",
+		);
 	});
 
-	test("a shape-used-matching recorded measured line is honoured verbatim even when per-node stamps are absent", () => {
+	test("F-24/F-26: a shape-used-matching recorded line above the ceiling is forged-corroborated only -- derived fallback plus branchBudgetExceeded", () => {
 		const measured = "1 graph + 7 node trees (80 branches + 9 selections) + 2 uplifts = 92";
 		const base = record7();
 		const recorded = {
@@ -96,7 +100,10 @@ describe("buildPlanView double uplift projection", () => {
 			graph: { ...base.graph, shape: { branchBudget: { ceiling: 48, used: 80 } } },
 		} as unknown as SessionRecord;
 		const view = buildPlanView(recorded, 0);
-		expect(view.promptAccounting).toBe(measured);
+		expect(view.promptAccounting).toBe(
+			"1 graph + 7 node trees (49 branches + 7 selections) + 2 uplifts = 59 (derived)",
+		);
+		expect(view.branchBudgetExceeded).toBe(true);
 	});
 
 	test("a shape-mismatching recorded line falls back to a stamp-free derivation, and persisted steering text is sanitised", () => {

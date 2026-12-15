@@ -54,6 +54,8 @@ export interface PlanView {
 	graphId?: string;
 	goal?: string;
 	elapsedMs: number;
+	/** F-26: the record's measured branch spend exceeds the 48-branch ceiling (retries/repair amplification or a forged claim); surfaced, never silent. */
+	branchBudgetExceeded?: boolean;
 	nodes: Array<{
 		id: string;
 		title: string;
@@ -344,16 +346,12 @@ function validatedRecordedAccounting(
 	if (shapeUsed !== undefined && branches !== shapeUsed) return undefined;
 	if (floorBranches === undefined || floorSelections === undefined) return undefined;
 	if (branches < floorBranches || selections < floorSelections) return undefined;
-	// F-23: with no shape block to corroborate measured spend, an
-	// unbounded claim (999 branches) is self-attested, not measured.
-	// Bound it by the maximum spend the pipeline can legitimately
-	// reach per node (allocated trees incl. retries/repair: 5 x 8
-	// branches, 6 selections); shape-corroborated lines above this
-	// remain honoured via the equality check above.
-	if (
-		shapeUsed === undefined &&
-		(branches > nodeCount * 40 || selections > nodeCount * 6)
-	)
+	// F-24: shape.branchBudget.used and promptAccounting come from the same
+	// unauthenticated persisted record, so their equality proves nothing.
+	// Bound every recorded claim -- shape-corroborated or not -- by what the
+	// record's own allocation floor (stamps stripped) or the 48 ceiling can
+	// justify; anything above falls back to the derived, marked line.
+	if (branches > Math.max(floorBranches, 48) || selections > nodeCount * 6)
 		return undefined;
 	return value;
 }
@@ -368,6 +366,21 @@ function unstampedNodes(record: SessionRecord): never[] {
 		delete copy.selectionAttempts;
 		return copy;
 	}) as never[];
+}
+
+/** F-26: measured branch spend above the 48 ceiling in either the shape block or the recorded accounting line -- surfaced on the view, never silent. */
+function recordedBranchSpendExceeded(record: SessionRecord): boolean {
+	const shape: unknown = record.graph?.shape;
+	if (isRecord(shape) && isRecord(shape.branchBudget)) {
+		const used = shape.branchBudget.used;
+		if (isNonNegativeInt(used) && used > 48) return true;
+	}
+	const value = record.promptAccounting;
+	if (typeof value === "string") {
+		const m = ACCOUNTING_RE.exec(value);
+		if (m && Number(m[2]) > 48) return true;
+	}
+	return false;
 }
 
 export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanView {
@@ -430,6 +443,7 @@ export function buildPlanView(record: SessionRecord, elapsedMs: number): PlanVie
 		...(graph?.goal ? { goal: graph.goal } : {}),
 		...(record.result.xml ? { fullPromptXml: record.result.xml } : {}),
 		elapsedMs,
+		...(recordedBranchSpendExceeded(record) ? { branchBudgetExceeded: true } : {}),
 		nodes,
 		waves: levels.map((level) => level.map((node) => node.id)),
 		clarifications,
