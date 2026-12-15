@@ -52,7 +52,12 @@ import {
 	resolveMuseBotConfig,
 	scrubMuseBotSecrets,
 } from "./muse-bot.ts";
-import { postMuseCheck } from "./muse-check.ts";
+import {
+	buildMuseCheckPayload,
+	isCheckAuthFailure,
+	postMuseCheck,
+	type MuseCheckResult,
+} from "./muse-check.ts";
 import {
 	fixMuseFindings,
 	runMuseFixLoop,
@@ -112,7 +117,21 @@ export interface MuseCiInput {
 	 * authored as the Bot. Absent, everything runs under the caller's token
 	 * exactly as before.
 	 */
-	bot?: { token: string; author: MuseFixAuthor };
+	bot?: {
+		token: string;
+		author: MuseFixAuthor;
+		/** Epoch ms at which GitHub expires `token`, from the mint response. */
+		expiresAt?: number;
+		/**
+		 * Mints a fresh installation token for the same App identity after a
+		 * posting credential was rejected mid-run. GitHub installation tokens
+		 * expire one hour after mint; a fix loop that outlives the hour used
+		 * to lose its verdict to a terminal "Bad credentials (HTTP 401)" on
+		 * the check POST (runs 49576356261 / 49576528801). Absent, the retry
+		 * path re-posts with the same credential and then surfaces the loss.
+		 */
+		remint?: () => Promise<string | undefined>;
+	};
 	/** Test seams; the defaults are the real modules. */
 	github?: Github;
 	review?: (headSha: string) => Promise<ReviewResult>;
@@ -155,6 +174,12 @@ export interface MuseCiInput {
 	/** Test seams for the CI wait; the defaults are a real timer and a `gh pr checks` query. */
 	sleepMs?: (ms: number) => Promise<void>;
 	failedChecks?: (prNumber: number) => string[];
+	/**
+	 * Backoff schedule (ms) for re-posting the verdict check after a failed
+	 * attempt; each retry first tries to refresh the posting credential via
+	 * `bot.remint`. Defaults to two retries (2 s, 5 s). Tests inject shorter.
+	 */
+	postRetryDelaysMs?: number[];
 }
 
 export type MuseCiOutcome =
@@ -293,7 +318,35 @@ async function waitForCiGreen(input: {
  */
 export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome> {
 	const baseRun = input.run ?? defaultRun;
-	const run = input.bot ? botRun(baseRun, input.bot.token) : baseRun;
+	// Every gh/git child runs under the Bot's installation token when an
+	// identity is configured. The token lives in a mutable slot: when a
+	// posting credential is rejected mid-run (installation tokens expire an
+	// hour after mint), the verdict-post retry path re-mints and every later
+	// child - the re-post, the finding line comments, the verdict comment,
+	// the auto-merge arm - picks up the live credential without any
+	// consumer needing rewiring.
+	let botRunner: Run | undefined = input.bot ? botRun(baseRun, input.bot.token) : undefined;
+	const run: Run = (argv, opts) => (botRunner ?? baseRun)(argv, opts);
+	const postRetryDelaysMs = input.postRetryDelaysMs ?? [2_000, 5_000];
+	// Re-mints the Bot's installation token after a credential rejection (or
+	// just before its known expiry) and points every later gh/git child of
+	// this run at the fresh one. No Bot identity, or no mint seam -> no-op.
+	const refreshBotToken = async (): Promise<void> => {
+		const remint = input.bot?.remint;
+		if (!remint) return;
+		try {
+			const fresh = await remint();
+			if (fresh) {
+				botRunner = botRun(baseRun, fresh);
+				return;
+			}
+			console.error("muse-ci: credential refresh returned no token; keeping the current one");
+		} catch (error) {
+			console.error(
+				`muse-ci: posting credential could not be re-minted: ${short(error instanceof Error ? error.message : String(error))}; retrying with the current one`,
+			);
+		}
+	};
 	const config = input.config ?? DEFAULT_SHIP_CONFIG;
 	const timeoutMs = input.timeoutMs ?? MUSE_REVIEW_TIMEOUT_MS;
 	const now = input.now ?? Date.now;
@@ -599,21 +652,69 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 						...(omittedFiles > 0 ? { omitted_files: omittedFiles } : {}),
 					}
 				: undefined;
-		const posted = postCheck({
-			run,
+		// The Bot token minted at run start lapses an hour later; a long fix
+		// loop used to hit the terminal publications exactly after that point
+		// (runs 49576356261 / 49576528801: scored, then 401 at the verdict
+		// post). Refresh with a minute of margin before the first terminal
+		// publication so the common case never posts with a lapsed credential.
+		if (input.bot?.expiresAt !== undefined && now() >= input.bot.expiresAt - 60_000)
+			await refreshBotToken();
+		const postArgs = {
 			cwd: input.cwd,
 			repo: input.repo,
 			headSha: finalHead,
 			review: latest,
 			...(workOrder ? { workOrderText: buildWorkOrderCheckText(workOrder) } : {}),
 			...(kbRequest ? { kbRequestText: buildKbRequestMarker(kbRequest) } : {}),
-		});
+		};
+		let posted: MuseCheckResult = await postCheck({ run, ...postArgs });
+		// Verdict-post resilience (gate fix): a failed POST is retried on a
+		// short backoff, refreshing the posting credential first whenever the
+		// App identity is configured. GitHub installation tokens expire one
+		// hour after mint, and a long fix loop used to lose its verdict to a
+		// terminal 401 exactly there. On terminal failure the re-postable
+		// payload is emitted to the job log - the verdict is never silently
+		// lost - and the failure reason carries a distinct label the
+		// orchestrator can rerun the workflow on.
 		if (!posted.ok) {
+			for (const delayMs of postRetryDelaysMs) {
+				console.error(
+					`muse-ci: verdict check run post failed (${short(posted.error)}); refreshing the posting credential and re-posting after ${delayMs}ms`,
+				);
+				await sleepMs(delayMs);
+				// Surface the credential state before retrying: when this
+				// still says the credential itself is bad, the org secret
+				// behind it needs the owner's attention, not a rerun.
+				const auth = run(["gh", "auth", "status", "--hostname", "github.com"], {
+					cwd: input.cwd,
+					timeoutMs,
+				});
+				if (auth.exitCode !== 0)
+					console.error(
+						`muse-ci: gh auth status before retry: ${short(auth.stderr || auth.stdout)}`,
+					);
+				await refreshBotToken();
+				posted = await postCheck({ run, ...postArgs });
+				if (posted.ok) break;
+			}
+		}
+		if (!posted.ok) {
+			console.error(
+				`muse-ci: VERDICT-POST-LOST re-postable check-run payload for ${input.repo} #${input.prNumber} @ ${finalHead} (gh api repos/${input.repo}/check-runs --method POST --input -):`,
+			);
+			console.error(buildMuseCheckPayload(postArgs));
+			// A runner annotation so the loss is visible in the Actions UI,
+			// not only in the log body: the score and the exact re-post
+			// command travel with it; the payload is the log line above.
+			const note = `verdict scored but could not be published${posted.authFailure ? " (posting credential rejected - rerun this workflow)" : ""}: ${short(posted.error)}; re-post with: gh api repos/${input.repo}/check-runs --method POST --input - < <payload in this job log>`;
+			console.log(
+				`::error title=Ultrathink Muse Review::${note.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")}`,
+			);
 			return {
 				status: "failed",
 				headSha: finalHead,
 				rounds,
-				reason: `verdict check run could not be posted: ${posted.error}`,
+				reason: `verdict check run could not be posted: ${posted.error}${posted.authFailure ? " [verdict-post-auth-lost: rerun the Ultrathink Muse Review workflow - the credential lapsed after scoring]" : ""}`,
 			};
 		}
 		if (latest.status !== "completed") {
@@ -884,10 +985,23 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 					timeoutMs,
 				});
 			}
-			const push = run(["git", "push", "origin", `HEAD:${headRef}`], {
+			let push = run(["git", "push", "origin", `HEAD:${headRef}`], {
 				cwd: input.cwd,
 				timeoutMs,
 			});
+			// The same hour-lapse that kills the verdict post would strand a
+			// fix commit whose push is rejected mid-loop: refresh once and
+			// retry before reporting the round as failed.
+			if (push.exitCode !== 0 && isCheckAuthFailure(push.stderr || push.stdout)) {
+				console.error(
+					`muse-ci: credential rejected pushing fix round ${round}; re-minting and retrying`,
+				);
+				await refreshBotToken();
+				push = run(["git", "push", "origin", `HEAD:${headRef}`], {
+					cwd: input.cwd,
+					timeoutMs,
+				});
+			}
 			if (push.exitCode !== 0) {
 				return {
 					ok: false,
@@ -965,11 +1079,25 @@ export async function main(env: Record<string, string | undefined>): Promise<num
 	// that is configured but cannot mint fails closed - posting under the
 	// wrong identity silently is worse than not posting at all.
 	const botConfig = resolveMuseBotConfig(env);
-	let bot: { token: string; author: MuseFixAuthor } | undefined;
+	let bot:
+		| {
+				token: string;
+				expiresAt?: number;
+				author: MuseFixAuthor;
+				remint?: () => Promise<string | undefined>;
+		  }
+		| undefined;
 	if (botConfig) {
 		try {
 			const minted = await mintMuseBotToken({ config: botConfig, repo });
-			bot = { token: minted.token, author: museBotAuthor(botConfig.appId) };
+			bot = {
+				token: minted.token,
+				expiresAt: minted.expiresAt,
+				author: museBotAuthor(botConfig.appId),
+				// A lapsed installation token mid-run is healed by minting a
+				// fresh one from the same (still-secret-backed) App config.
+				remint: async () => (await mintMuseBotToken({ config: botConfig, repo })).token,
+			};
 			console.log(`muse-ci: posting identity: ${MUSE_BOT_SLUG}[bot] (app ${botConfig.appId})`);
 		} catch (error) {
 			console.error(

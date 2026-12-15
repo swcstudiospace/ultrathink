@@ -10,6 +10,11 @@
  * with findings carries the Fix with Muse check-run action
  * (MUSE_FIX_ACTION_ID): GitHub renders it as a button on the check, and
  * clicking it delivers `check_run.requested_action` to the App webhook.
+ *
+ * `buildMuseCheckPayload` is exported separately so the driver's verdict-post
+ * resilience path (muse-ci.ts) can log the exact re-postable body when every
+ * attempt fails: the verdict is computed by an expensive review run, and a
+ * lapsed posting credential must never silently lose it.
  */
 import { defaultRun } from "./run.ts";
 import { GREPTILE_MAX_SCORE, type ReviewResult, type Run } from "./types.ts";
@@ -19,6 +24,50 @@ export const MUSE_CHECK_NAME = "Ultrathink Muse Review";
 
 /** Identifier of the Fix with Muse action offered on a failing check run. */
 export const MUSE_FIX_ACTION_ID = "fix-with-muse";
+
+/** Everything a verdict check-run POST carries, head included. */
+export interface MuseCheckPostInput {
+	cwd: string;
+	/** owner/repo */
+	repo: string;
+	headSha: string;
+	review: Pick<ReviewResult, "score" | "comments">;
+	/**
+	 * Session Lane escalation text (DESIGN §7): when the driver marks a work
+	 * order on this verdict, the text rides in the check output - the surface
+	 * the review host receives as check_run webhooks and turns into the
+	 * queued order. Absent for an ordinary verdict.
+	 */
+	workOrderText?: string;
+	/**
+	 * KB context request text (Greptile-Parity Phase 3): the
+	 * `muse:kb-request:v1` marker line rides in the same check output as
+	 * the work-order text - the surface the review host receives as
+	 * check_run webhooks and assembles the Substrate context pack from.
+	 * Absent when the run could not list the PR's files.
+	 */
+	kbRequestText?: string;
+	timeoutMs?: number;
+}
+
+/** Outcome of a verdict check-run POST. `authFailure` marks a credential rejection. */
+export type MuseCheckResult = { ok: true } | { ok: false; error: string; authFailure?: boolean };
+
+/**
+ * Matches GitHub's credential-rejection replies: the 401 "Bad credentials" a
+ * lapsed/expired App installation token returns mid-run (runs #49576356261 /
+ * #49576528801), plus the neighbouring shapes of a revoked or unusable
+ * credential. Used to label a posting failure as an auth loss so the driver
+ * can mint a fresh token and retry, and so the orchestrator can tell a
+ * re-runnable posting loss from a genuine review failure.
+ */
+const AUTH_FAILURE_PATTERN =
+	/(?:\b401\b|bad credentials|requires authentication|unauthorized|credentials were rejected|token (?:has )?expired|has been revoked)/i;
+
+/** True when a failed `gh` reply reads as the posting credential being rejected. */
+export function isCheckAuthFailure(text: string): boolean {
+	return AUTH_FAILURE_PATTERN.test(text);
+}
 
 const MUSE_SCORE_PATTERN = new RegExp(
 	String.raw`score\s*:?\s*(?:<[^>]*>\s*)*(\d+)\s*\/\s*${GREPTILE_MAX_SCORE}\b`,
@@ -49,34 +98,11 @@ export function museCheckSummary(review: Pick<ReviewResult, "score" | "comments"
 }
 
 /**
- * Posts the review verdict as a completed check run on `headSha`. Fails closed:
- * a non-zero `gh api` exit returns ok:false with the first line of stderr.
+ * The exact `gh api POST /repos/<repo>/check-runs` body for one verdict.
+ * Exported so the driver's resilience path can re-send or surface it after a
+ * posting failure; byte-identical to what postMuseCheck sends.
  */
-export function postMuseCheck(input: {
-	run?: Run;
-	cwd: string;
-	/** owner/repo */
-	repo: string;
-	headSha: string;
-	review: Pick<ReviewResult, "score" | "comments">;
-	/**
-	 * Session Lane escalation text (DESIGN §7): when the driver marks a work
-	 * order on this verdict, the text rides in the check output - the surface
-	 * the review host receives as check_run webhooks and turns into the
-	 * queued order. Absent for an ordinary verdict.
-	 */
-	workOrderText?: string;
-	/**
-	 * KB context request text (Greptile-Parity Phase 3): the
-	 * `muse:kb-request:v1` marker line rides in the same check output as
-	 * the work-order text - the surface the review host receives as
-	 * check_run webhooks and assembles the Substrate context pack from.
-	 * Absent when the run could not list the PR's files.
-	 */
-	kbRequestText?: string;
-	timeoutMs?: number;
-}): { ok: true } | { ok: false; error: string } {
-	const run = input.run ?? defaultRun;
+export function buildMuseCheckPayload(input: MuseCheckPostInput): string {
 	const conclusion = museCheckConclusion(input.review.score);
 	const summary = museCheckSummary(input.review);
 	const title =
@@ -86,7 +112,7 @@ export function postMuseCheck(input: {
 	const checkText = [input.workOrderText, input.kbRequestText]
 		.filter((text) => text !== undefined && text.length > 0)
 		.join("\n");
-	const payload = JSON.stringify({
+	return JSON.stringify({
 		name: MUSE_CHECK_NAME,
 		head_sha: input.headSha,
 		status: "completed",
@@ -108,6 +134,18 @@ export function postMuseCheck(input: {
 				}
 			: {}),
 	});
+}
+
+/**
+ * Posts the review verdict as a completed check run on `headSha`. Fails closed:
+ * a non-zero `gh api` exit returns ok:false with the first line of stderr, and
+ * `authFailure: true` when that reply is a credential rejection - the driver's
+ * retry path (muse-ci.ts) mints a fresh installation token and re-posts on
+ * that signal; callers who cannot retry surface it as a re-runnable loss.
+ */
+export function postMuseCheck(input: MuseCheckPostInput & { run?: Run }): MuseCheckResult {
+	const run = input.run ?? defaultRun;
+	const payload = buildMuseCheckPayload(input);
 	const result = run(
 		["gh", "api", `repos/${input.repo}/check-runs`, "--method", "POST", "--input", "-"],
 		{
@@ -118,7 +156,12 @@ export function postMuseCheck(input: {
 	);
 	if (result.exitCode !== 0) {
 		const line = (result.stderr || result.stdout).replace(/\s+/g, " ").trim().slice(0, 200);
-		return { ok: false, error: line || "gh api check-runs failed" };
+		const error = line || "gh api check-runs failed";
+		return {
+			ok: false,
+			error,
+			...(isCheckAuthFailure(`${result.stderr}\n${result.stdout}`) ? { authFailure: true } : {}),
+		};
 	}
 	return { ok: true };
 }

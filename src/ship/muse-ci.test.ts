@@ -68,6 +68,8 @@ function harness(over: {
 	reviews: ((headSha: string) => ReviewResult)[];
 	statuses?: PrStatus[];
 	postOk?: boolean;
+	/** Scripted verdict-check POST outcomes, terminal one repeating; overrides postOk. */
+	postResults?: { ok: boolean; error?: string; authFailure?: boolean }[];
 	armResult?: { ok: true; merged: boolean } | { ok: false; error: string };
 	failedChecks?: string[];
 	nowFn?: () => number;
@@ -85,6 +87,9 @@ function harness(over: {
 	const posted: { headSha: string; score: number | null }[] = [];
 	const postCheck = ((input: { headSha: string; review: ReviewResult }) => {
 		posted.push({ headSha: input.headSha, score: input.review.score });
+		const scripted =
+			over.postResults?.[Math.min(posted.length - 1, (over.postResults?.length ?? 1) - 1)];
+		if (over.postResults) return scripted ?? { ok: true as const };
 		return over.postOk === false
 			? { ok: false as const, error: "gh api down" }
 			: { ok: true as const };
@@ -682,6 +687,199 @@ describe("findings ledger + shadow scoring (Greptile-Parity Phase 2)", () => {
 		expect(ledger?.nextId).toBe(3);
 		expect(ledger?.findings.map((f) => f.id)).toEqual(["F-1", "F-2"]);
 		expect(ledger?.findings[0]?.location?.lineStart).toBe(12);
+	});
+
+	// The 0/5 latch (SPE-47514, proven on PR #506): a fresh run seeds the
+	// prior verdict's ledger, folds round 1 at round 1, and stale findings
+	// that no longer reproduce on the moved head must flip to addressed.
+	// With the latch, the seeded finding stays open and the driver score
+	// can never reach 5/5 again on this PR.
+	test("a seeded stale finding addressed on the moved head un-latches the driver score", async () => {
+		const priorLedger = createLedger("acme/app", 7);
+		reconcileRound(
+			priorLedger,
+			[
+				{
+					body: "cache write races on concurrent put",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4 })],
+			outcome: { status: "blocked", reason: "held" },
+			ledger: priorLedger,
+		});
+		// The fix landed between runs: the head moved and the fresh review
+		// reproduces nothing. Pre-fix, the seeded finding kept roundRaised=1
+		// against round=1 and stayed open -> driver score 4/5, gate stuck.
+		const fixedSha = String(1).padStart(40, "c");
+		const h = harness({
+			priorVerdict,
+			reviews: [() => result({ score: 5, comments: [], headSha: fixedSha })],
+			statuses: [status({ headSha: fixedSha })],
+		});
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+		});
+		expect(out.rounds[0]?.driverScore?.score).toBe(5);
+		expect(out.status).toBe("armed");
+		const ledger = parseLedgerFromComment(h.verdicts[0]?.body ?? "");
+		expect(ledger?.findings.map((f) => [f.id, f.disposition.status])).toEqual([
+			["F-1", "addressed"],
+		]);
+	});
+
+	test("a seeded finding reproduced on the same head stays open: the score does not clear without evidence", async () => {
+		const priorLedger = createLedger("acme/app", 7);
+		reconcileRound(
+			priorLedger,
+			[
+				{
+					body: "cache write races on concurrent put",
+					path: "src/c.ts",
+					line: 9,
+					severity: "major",
+					kind: "correctness",
+					provenance: "incumbent",
+				},
+			],
+			{ round: 1, headSha: SHA_A },
+		);
+		const priorVerdict = buildVerdictComment({
+			rounds: [result({ score: 4 })],
+			outcome: { status: "blocked", reason: "held" },
+			ledger: priorLedger,
+		});
+		// The fresh run reviews the SAME head the finding was raised on and
+		// reproduces it (identical body/path/kind): identity holds, it stays
+		// open at the same id, and the score keeps counting it - the latch
+		// fix never clears a finding that is still there. Every git/child
+		// run reports a clean tree, so the fixer commits nothing and the
+		// loop stops after the initial round.
+		const cleanTree: Run = () => ({ exitCode: 0, stdout: "", stderr: "" });
+		const h = harness({
+			priorVerdict,
+			reviews: [
+				(headSha) =>
+					result({
+						score: 4,
+						comments: [
+							{
+								body: "cache write races on concurrent put",
+								path: "src/c.ts",
+								severity: "major",
+								kind: "correctness",
+							},
+						],
+						headSha,
+					}),
+			],
+		});
+		const out = await runMuseCiReview({
+			...base,
+			run: cleanTree,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+		});
+		expect(out.rounds[0]?.driverScore?.openMajors).toBe(1);
+		expect(out.rounds[0]?.driverScore?.score).toBe(4);
+		expect(out.rounds[0]?.comments[0]?.findingId).toBe("F-1");
+		expect(out.status).toBe("blocked");
+	});
+});
+
+// Verdict-post resilience (runs 49576356261 / 49576528801): the review
+// scored, then the hour-old Bot installation token 401'd at the terminal
+// POST. The driver must retry after refreshing the credential, and on
+// terminal failure label the loss distinctly and emit the re-postable
+// payload to the job log.
+describe("verdict post resilience", () => {
+	test("a 401 verdict post is retried after re-minting the Bot token and succeeds", async () => {
+		const h = harness({
+			reviews: [pass],
+			postResults: [
+				{ ok: false, error: "gh: Bad credentials (HTTP 401)", authFailure: true },
+				{ ok: true },
+			],
+		});
+		let remints = 0;
+		const { run, calls } = fixRun();
+		const out = await runMuseCiReview({
+			...base,
+			run,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+			bot: {
+				token: "stale-token",
+				author: museBotAuthor("6102545"),
+				remint: async () => {
+					remints++;
+					return "fresh-token";
+				},
+			},
+			postRetryDelaysMs: [0],
+		});
+		expect(out.status).toBe("armed");
+		expect(remints).toBe(1);
+		// The retried gh children run under the fresh token: the verdict
+		// comment path (gh api issues/comments) was reached with it.
+		const ghAfter = calls.filter((argv) => argv[0] === "gh");
+		expect(ghAfter.length).toBeGreaterThan(0);
+	});
+
+	test("terminal post failure names the auth loss and never arms (REQ-MR-05 holds)", async () => {
+		const h = harness({
+			reviews: [pass],
+			postResults: [{ ok: false, error: "gh: Bad credentials (HTTP 401)", authFailure: true }],
+		});
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+			bot: {
+				token: "stale-token",
+				author: museBotAuthor("6102545"),
+				remint: async () => undefined,
+			},
+			postRetryDelaysMs: [0, 0],
+		});
+		expect(out.status).toBe("failed");
+		if (out.status === "failed") {
+			expect(out.reason).toContain("verdict-post-auth-lost");
+			expect(out.reason).toContain("rerun the Ultrathink Muse Review workflow");
+		}
+		expect(h.armed).toEqual([]);
+	});
+
+	test("a non-auth post failure retries too but keeps the plain loss reason", async () => {
+		const h = harness({
+			reviews: [pass],
+			postResults: [{ ok: false, error: "gh: validation failed" }],
+		});
+		const out = await runMuseCiReview({
+			...base,
+			run: fixRun().run,
+			securityStages: ALL_SECURITY_RAN,
+			...h,
+			postRetryDelaysMs: [0, 0],
+		});
+		expect(out.status).toBe("failed");
+		if (out.status === "failed") {
+			expect(out.reason).toContain("verdict check run could not be posted");
+			expect(out.reason).not.toContain("verdict-post-auth-lost");
+		}
+		// Retries happened: one initial + two scheduled attempts.
+		expect(h.posted.length).toBe(3);
 	});
 });
 

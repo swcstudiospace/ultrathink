@@ -2,6 +2,8 @@
 // Copyright (C) 2026 SWC Studio
 import { describe, expect, test } from "bun:test";
 import {
+	buildMuseCheckPayload,
+	isCheckAuthFailure,
 	MUSE_CHECK_NAME,
 	MUSE_FIX_ACTION_ID,
 	museCheckConclusion,
@@ -46,15 +48,17 @@ describe("museCheckSummary", () => {
 	});
 });
 
+function fakeRunTop(exitCode = 0, stderr = "") {
+	const calls: { argv: string[]; stdin?: string }[] = [];
+	const run: Run = (argv, opts) => {
+		calls.push({ argv, stdin: opts?.stdin });
+		return { exitCode, stdout: "{}", stderr };
+	};
+	return { run, calls };
+}
+
 describe("postMuseCheck", () => {
-	function fakeRun(exitCode = 0, stderr = "") {
-		const calls: { argv: string[]; stdin?: string }[] = [];
-		const run: Run = (argv, opts) => {
-			calls.push({ argv, stdin: opts?.stdin });
-			return { exitCode, stdout: "{}", stderr };
-		};
-		return { run, calls };
-	}
+	const fakeRun = fakeRunTop;
 
 	test("posts success for score 5 and failure otherwise", () => {
 		const passing = fakeRun();
@@ -212,5 +216,66 @@ describe("postMuseCheck work order text", () => {
 		});
 		const payload = JSON.parse(calls[0]?.stdin ?? "{}") as { output?: object };
 		expect(payload.output).not.toHaveProperty("text");
+	});
+});
+
+describe("isCheckAuthFailure", () => {
+	test.each([
+		['{"message":"Bad credentials","documentation_url":"https://docs.github.com/rest"}', true],
+		["gh: Bad credentials (HTTP 401)", true],
+		["HTTP 401: Unauthorized", true],
+		["gh: This installation has been revoked", true],
+		["gh: token expired", true],
+		["gh: Validation Failed", false],
+		["connect: network is unreachable", false],
+		["", false],
+	])("%s -> %p", (text, expected) => {
+		expect(isCheckAuthFailure(text)).toBe(expected);
+	});
+});
+
+describe("buildMuseCheckPayload", () => {
+	test("is the byte-identical body postMuseCheck sends", () => {
+		const input = {
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 4, comments: [{ body: "race in cache write" }] },
+			workOrderText: "muse:work-order:v1 escalate",
+		};
+		const { run, calls } = fakeRunTop();
+		postMuseCheck({ run, ...input });
+		expect(calls[0]?.stdin).toBe(buildMuseCheckPayload(input));
+	});
+});
+
+describe("postMuseCheck auth label", () => {
+	test("a credential rejection carries authFailure for the retry path", () => {
+		const { run } = fakeRunTop(1, "gh: Bad credentials (HTTP 401)");
+		const result = postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [] },
+		});
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.authFailure).toBe(true);
+			expect(result.error).toContain("Bad credentials");
+		}
+	});
+
+	test("a non-auth failure has no authFailure flag", () => {
+		const { run } = fakeRunTop(1, "gh: Validation Failed");
+		const result = postMuseCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			review: { score: 5, comments: [] },
+		});
+		expect(result.ok).toBe(false);
+		if (!result.ok) expect(result.authFailure).toBeUndefined();
 	});
 });
