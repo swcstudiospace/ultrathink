@@ -1472,11 +1472,60 @@ PRAGMA user_version = 1;
 				dbPath,
 				embed: fakeEmbed(),
 				gitHead: "",
+				pinnedHeadPaths: new Set(["src/app.ts"]),
 				pinnedHeadText: () => APP_V1,
 				now: () => NOW,
 			}),
 		).rejects.toThrow(/buildSha/);
 		expect(existsSync(dbPath)).toBe(false);
+	});
+
+	test("F-16: partial HEAD pin (paths only) fails closed without stamping", async () => {
+		const { buildUnifiedIndex } = await import("./code-index.ts");
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dbPath = join(kbDir(), "index.db");
+		await expect(
+			buildUnifiedIndex({
+				repoRoot: root,
+				dbPath,
+				embed: fakeEmbed(),
+				pinnedHeadPaths: new Set(["src/app.ts"]),
+				now: () => NOW,
+			}),
+		).rejects.toThrow(/must be supplied together/);
+		expect(existsSync(dbPath)).toBe(false);
+	});
+
+	test("F-17: errorLine keeps SHAs under AUTH_ENABLED=1 and scrubs longest secret first", async () => {
+		const { root } = makeRepo({ "src/app.ts": APP_V1 });
+		const dir = kbDir();
+		let out = "";
+		const deps = {
+			run: (() => ({ exitCode: 1, stdout: "", stderr: "" })) as Run,
+			stdout: (text: string) => {
+				out += text;
+			},
+			stderr: (text: string) => {
+				out += text;
+			},
+			cwd: root,
+			env: {
+				AUTH_ENABLED: "1",
+				SHORT_TOKEN: "secretval",
+				LONG_TOKEN: "secretvalTAILVALUE",
+			},
+			embedClient: {
+				config: { url: "http://mini:8080/embed", model: "mini-1" },
+				embedBatch: async () => {
+					throw new Error("embed failed secretvalTAILVALUE sha 1110123");
+				},
+			} as EmbedClient,
+			now: () => NOW,
+		};
+		await runKbCli(["gen", "bootstrap", "--dir", dir, "--repo-root", root], deps);
+		expect(out).not.toContain("TAILVALUE");
+		expect(out).not.toContain("secretval");
+		expect(out).toContain("1110123");
 	});
 
 	test("F-20: gen error line fully scrubs a Bearer token containing ':' and '$'", async () => {

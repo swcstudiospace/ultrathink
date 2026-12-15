@@ -212,50 +212,6 @@ function makeHeadPin(root: string, headSha: string): HeadPin {
 			const osAbs = osResolvedSymlinkTarget(repoRoot, target);
 			return osAbs ?? null;
 		}
-		// F-16: an absolute target that host-resolves inside this checkout is
-		// in-tree, exactly as walkRepoSource classifies it by realpath
-		// containment; only absolute targets resolving outside (or dangling
-		// outside lexical containment) are out-of-tree. Prefer the realpath
-		// when it resolves so a lexically in-tree path escaping via a nested
-		// symlink stays out-of-tree, mirroring the walk.
-		if (isAbsolute(target)) {
-			const absTarget = resolve(target);
-			let candidate = absTarget;
-			try {
-				candidate = realpathSync(absTarget);
-			} catch {
-				// Dangling: fall back to the lexical path (walk skips dangling
-				// links, and HEAD-tree lookup below still fails closed).
-			}
-			const roots = [resolve(repoRoot)];
-			try {
-				const realRoot = realpathSync(repoRoot);
-				if (realRoot !== roots[0]) roots.push(realRoot);
-			} catch {
-				// Unreadable root: lexical root only.
-			}
-			const realCandidate = candidate === absTarget ? null : candidate;
-			for (const cand of realCandidate !== null ? [realCandidate] : [absTarget]) {
-				for (const r of roots) {
-					const rel = relative(r, cand);
-					if (rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) {
-						return rel.split(sep).join("/");
-					}
-				}
-				// Realpath resolved but outside every root spelling: out-of-tree.
-				if (realCandidate !== null) return null;
-			}
-			return null;
-		}
-		const segs = linkRel.includes("/") ? linkRel.slice(0, linkRel.lastIndexOf("/")).split("/") : [];
-		for (const seg of target.split("/")) {
-			if (seg === "" || seg === ".") continue;
-			if (seg === "..") {
-				if (segs.length === 0) return null;
-				segs.pop();
-			} else segs.push(seg);
-		}
-		return segs.length > 0 ? segs.join("/") : null;
 	};
 	const resolveInTree = (
 		repoRoot: string,
@@ -1474,60 +1430,6 @@ function symlinkTargetMap(root: string, sha: string): Map<string, string> {
 			const osAbs = osResolvedSymlinkTarget(root, target);
 			return osAbs ?? null;
 		}
-		// Absolute targets resolving inside this checkout are in-tree,
-		// exactly as walkRepoSource (realpath containment) and
-		// makeHeadPin's symlinkTargetRel classify them; only targets
-		// resolving outside are out-of-tree (null: never mapped/indexed).
-		if (isAbsolute(target)) {
-			const absTarget = resolve(target);
-			let candidate = absTarget;
-			try {
-				candidate = realpathSync(absTarget);
-			} catch {
-				// Dangling: fall back to the lexical path.
-			}
-			const roots = [resolve(root)];
-			try {
-				const realRoot = realpathSync(root);
-				if (realRoot !== roots[0]) roots.push(realRoot);
-			} catch {
-				// Unreadable root: lexical root only.
-			}
-			const realCandidate = candidate === absTarget ? null : candidate;
-			for (const cand of realCandidate !== null ? [realCandidate] : [absTarget]) {
-				for (const r of roots) {
-					const rel = relative(r, cand);
-					if (rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) {
-						return rel.split(sep).join("/");
-					}
-				}
-				if (realCandidate !== null) return null;
-			}
-			// Host-independent fallback: an absolute target committed for
-			// another checkout path (e.g. CI /home/runner/work/...) will
-			// not realpath inside this checkout. Match the longest HEAD
-			// tree path that is a suffix of the absolute target, so the
-			// same HEAD indexes the same way on any checkout location.
-			const absPosix = absTarget.split(sep).join("/");
-			let bestSuffix: string | null = null;
-			for (const p of tree.keys()) {
-				if (
-					(absPosix === p || absPosix.endsWith(`/${p}`)) &&
-					(bestSuffix === null || p.length > bestSuffix.length)
-				)
-					bestSuffix = p;
-			}
-			return bestSuffix;
-		}
-		const segs = linkRel.includes("/") ? linkRel.slice(0, linkRel.lastIndexOf("/")).split("/") : [];
-		for (const seg of target.split("/")) {
-			if (seg === "" || seg === ".") continue;
-			if (seg === "..") {
-				if (segs.length === 0) return null;
-				segs.pop();
-			} else segs.push(seg);
-		}
-		return segs.length > 0 ? segs.join("/") : null;
 	};
 	const resolveCanonical = (rel: string, seen: ReadonlySet<string>): string => {
 		const entry = tree.get(rel);

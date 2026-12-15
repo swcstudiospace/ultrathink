@@ -451,16 +451,31 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 		// would over-scrub innocuous long values. KEY-shaped names are
 		// caught by the endsWith/APIKEY checks below instead.
 	]);
+	// F-17: innocuous flag values carried by credential-named env vars
+	// (AUTH_ENABLED=1/0/on/true/...) are never exact-scrubbed: replacing
+	// every "1"/"0"/"on" would corrupt SHAs and numbers in diagnostics.
+	const INNOCUOUS_VALUES = new Set([
+		"0",
+		"1",
+		"on",
+		"off",
+		"true",
+		"false",
+		"yes",
+		"no",
+		"enabled",
+		"disabled",
+		"none",
+		"null",
+	]);
 	for (const [k, v] of Object.entries(envAll)) {
 		if (!v) continue;
 		const upperKey = k.toUpperCase();
 		const segments = upperKey.split(/[_-]/);
-		// F-16: AUTH-only names are collected too, including compound forms
+		// AUTH-only names are collected too, including compound forms
 		// without a delimiter (OAUTH, AUTHKEY, MYAUTH) that are neither a
 		// whole AUTH segment nor a strong TOKEN/SECRET/etc. segment. An
-		// AUTHOR segment does not count. Every collected value below is
-		// split-joined and passed to redactSecrets regardless of length
-		// or strength, so a short credential echoed bare cannot leak.
+		// AUTHOR segment does not count.
 		const hasAuthSubstring = upperKey.includes("AUTH") && !segments.includes("AUTHOR");
 		const strong =
 			segments.some((s) =>
@@ -469,12 +484,19 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			/(?:^|[_-])API[_-]?KEY$/i.test(k) ||
 			k.toUpperCase().endsWith("_KEY") ||
 			k.toUpperCase().endsWith("APIKEY");
-		// Short values scrub for any credential segment (strong or weak:
-		// AUTH/BEARER/AUTHORIZATION): exact split is safe there, and a short
-		// secret echoed bare must not leak into the error line.
+		if (INNOCUOUS_VALUES.has(v.trim().toLowerCase())) continue;
+		// Exact scrubbing only for values long enough not to corrupt
+		// diagnostics: strong credential names at >=4 chars, weak
+		// (AUTH/BEARER/AUTHORIZATION/substring) names at >=8. Header-shape
+		// scrubs below and the named ULTRATHINK_KB_TOKEN scrub above still
+		// catch shorter secrets in Bearer/api-key forms.
+		if (v.trim().length < (strong ? 4 : 8)) continue;
 		if (segments.some((s) => CRED_SEGMENTS.has(s)) || strong || hasAuthSubstring)
 			secretValues.push(v);
 	}
+	// Longest-first: a shorter secret prefixing a longer one must not
+	// destroy the longer exact match and leave its tail in the error line.
+	secretValues.sort((a, b) => b.length - a.length);
 	for (const v of secretValues) text = text.split(v).join("***");
 	text = text
 		// F-30: quoted values may contain spaces (JSON bodies echoing

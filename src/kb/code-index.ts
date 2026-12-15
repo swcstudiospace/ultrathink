@@ -1361,6 +1361,12 @@ export interface BuildUnifiedIndexResult {
 export async function buildUnifiedIndex(
 	deps: BuildUnifiedIndexDeps,
 ): Promise<BuildUnifiedIndexResult> {
+	// F-16: HEAD verification and kb_files/provenance stamping require both
+	// pins; exactly one supplied would stamp unverified bytes under buildSha.
+	if ((deps.pinnedHeadPaths === undefined) !== (deps.pinnedHeadText === undefined))
+		throw new Error(
+			"pinnedHeadPaths and pinnedHeadText must be supplied together for a HEAD-pinned build; refusing a partial pin",
+		);
 	const repoRoot = resolve(deps.repoRoot);
 	const dbPath = resolve(deps.dbPath);
 	const budgets: BuildBudgets = { ...DEFAULT_BUDGETS, ...deps.budgets };
@@ -1736,7 +1742,7 @@ export async function buildUnifiedIndex(
 				// onto this DB. Additive only - the legacy meta keys above and the
 				// chunks/lexical layout are unchanged for existing consumers.
 				if (
-					(deps.pinnedHeadText !== undefined || deps.pinnedHeadPaths !== undefined) &&
+					(deps.pinnedHeadText !== undefined && deps.pinnedHeadPaths !== undefined) &&
 					!/^[0-9a-fA-F]{40}$/.test(state.buildSha)
 				)
 					throw new Error(
@@ -1750,7 +1756,7 @@ export async function buildUnifiedIndex(
 				// chaining an incremental apply onto it would trust
 				// unvalidated hashes. Pinned builds already refused a
 				// non-40-hex buildSha above.
-				if (deps.pinnedHeadText !== undefined || deps.pinnedHeadPaths !== undefined) {
+				if (deps.pinnedHeadText !== undefined && deps.pinnedHeadPaths !== undefined) {
 					for (const [path, hashes] of fileHashByPath) {
 						upsertKbFile(db, {
 							path,
