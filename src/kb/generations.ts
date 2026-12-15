@@ -926,7 +926,16 @@ function gitHeadSha(repoRoot: string): string {
 
 /** Normalises a caller SHA (any case, full or short git-abbreviated) to full lowercase; "" when unresolvable. */
 function normalizeShaArg(repoRoot: string, sha: string): string {
-	if (HEX40.test(sha)) return sha.toLowerCase();
+	// F-20: verify commit-ness even for full-length SHAs: a 40-hex tree/blob/tag
+	// would otherwise pass as head/base and fail later as a checkout mismatch.
+	if (HEX40.test(sha)) {
+		try {
+			const full = gitOut(repoRoot, ["rev-parse", "--verify", `${sha}^{commit}`]).trim();
+			return HEX40.test(full) ? full.toLowerCase() : "";
+		} catch {
+			return "";
+		}
+	}
 	if (/^[0-9a-fA-F]{4,39}$/.test(sha)) {
 		try {
 			const full = gitOut(repoRoot, ["rev-parse", "--verify", `${sha}^{commit}`]).trim();
@@ -1045,7 +1054,10 @@ function assertSubmodulesAtHead(repoRoot: string, headSha: string): void {
 			throw new GenerationError(
 				`submodule ${subPath} in ${repoRoot} has a dirty working tree at ${actual}; commit or stash submodule changes before applying`,
 			);
-		assertSubmodulesAtHead(subAbs, actual);
+		// F-21: recurse against the commit recorded at headSha in the parent
+		// tree (expected === actual here), not the checked-out HEAD, so nested
+		// gitlinks are taken from the expected parent tree.
+		assertSubmodulesAtHead(subAbs, expected);
 	}
 }
 

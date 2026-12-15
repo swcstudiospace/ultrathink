@@ -432,7 +432,7 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 			// or the rival reclaims.
 			let now = 1_000_000;
 			const clock = () => now;
-			const base = { registryPath: reg.path, staleMs: 960, heartbeatMs: 50, now: clock };
+			const base = { registryPath: reg.path, staleMs: 400, heartbeatMs: 50, now: clock };
 			const releaseOwner = Promise.withResolvers<void>();
 			const done = withFsmOwnership(
 				{ worktreeDir: a.dir, stateDir: join(a.dir, "s-a"), runtimeId: "run-1", owner: "owner-a" },
@@ -449,12 +449,25 @@ describe("worktree-fsm-coord lock heartbeat (SPE-42726)", () => {
 				// instead of advancing blindly: wait (bounded) for lastBeat to
 				// change after each advance so a lagging real timer on a loaded
 				// runner cannot make fake time race ahead of the beat.
-				const beatBefore = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat;
+				// F-22: lock file may be mid-rewrite/deleted transiently; retry
+				// reads instead of failing spuriously on readFileSync throw.
+				const tryReadBeat = (): number | null => {
+					try {
+						return JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat;
+					} catch {
+						return null;
+					}
+				};
+				let beatBefore = tryReadBeat();
+				for (let waited = 0; waited < 30 && beatBefore === null; waited += 1) {
+					await sleep(10);
+					beatBefore = tryReadBeat();
+				}
 				now += 100;
 				await sleep(100);
 				for (let waited = 0; waited < 30; waited += 1) {
-					const beatNow = JSON.parse(readFileSync(worktreeLockPath(a.dir), "utf8")).lastBeat;
-					if (beatNow !== beatBefore) break;
+					const beatNow = tryReadBeat();
+					if (beatNow !== null && beatNow !== beatBefore) break;
 					await sleep(10);
 				}
 				attempts.push(

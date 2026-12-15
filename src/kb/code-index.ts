@@ -462,10 +462,12 @@ export function statContainedRepoFileSize(root: string, relPath: string): number
  * bytes are read from that fd. A symlink swapped in at any component between
  * validation and read either fails the open (final component) or fails the
  * post-open dev/ino/containment revalidation. Null when not contained/readable,
- * and null when O_NOFOLLOW is unavailable: without it the stat-then-open
- * fallback cannot bind the opened fd to the validated target, because a swap
- * before the stat makes the validated stat, the opened fd, and the post-open
- * realpath all consistently describe the swapped file.
+ * and always null when O_NOFOLLOW is unavailable (allowNoFollowFallback is
+ * accepted for call-site compatibility but ignored): without it the
+ * stat-then-open fallback cannot bind the opened fd to the validated target,
+ * because a swap before the stat makes the validated stat, the opened fd, and
+ * the post-open realpath all consistently describe the swapped file, so
+ * out-of-tree bytes could be read under the containment guarantee.
  */
 export function readContainedRepoFile(
 	root: string,
@@ -476,11 +478,14 @@ export function readContainedRepoFile(
 	let fd: number | undefined;
 	try {
 		const nofollow = constants.O_NOFOLLOW;
-		// F-17: strict (default) callers fail closed when O_NOFOLLOW is
-		// unavailable. Unpinned builds may opt into the contained-realpath
-		// fallback below instead of silently skipping every file (which
-		// completed as an empty index); pinned builds keep the strict null.
-		if (nofollow === undefined && opts?.allowNoFollowFallback !== true) return null;
+		// F-16: fail closed whenever O_NOFOLLOW is unavailable, even for
+		// allowNoFollowFallback callers: opening with (nofollow ?? 0) can
+		// follow a final-component symlink swapped in after validation, and
+		// on non-Linux (no /proc/self/fd binding) the post-open checks only
+		// re-stat the possibly-swapped path, so swapped out-of-tree bytes
+		// would satisfy dev/ino + containment consistently.
+		if (nofollow === undefined) return null;
+		void opts;
 		const rootReal = realpathSync(resolve(root));
 		const target = containedRepoPathFromReal(rootReal, relPath);
 		if (target === null) return null;
@@ -493,7 +498,7 @@ export function readContainedRepoFile(
 		if (validated.size > maxBytes) return null;
 		// O_NONBLOCK: a FIFO/device swapped in after validation must fail the
 		// fstat isFile check below instead of blocking the open indefinitely.
-		fd = openSync(target, constants.O_RDONLY | (nofollow ?? 0) | (constants.O_NONBLOCK ?? 0));
+		fd = openSync(target, constants.O_RDONLY | nofollow | (constants.O_NONBLOCK ?? 0));
 		const opened = fstatSync(fd);
 		if (!opened.isFile()) return null;
 		if (opened.size > maxBytes) return null;
@@ -848,11 +853,11 @@ export function migrateIndexDb(db: Database, opts?: { repair?: boolean }): void 
 		// first missing path, but proving a healthy DB complete would
 		// scan every chunk on every open, so normal opens must not probe.
 		let needsBackfill = kbFilesExisted === 0;
-		// F-21: probe on every open (LIMIT 1 stops at the first missing
-		// path), not only with {repair:true}: a partial (non-empty
-		// truncated) kb_files must be repaired here instead of silently
-		// serving a truncated inventory to openIndexDb callers.
-		if (!needsBackfill && chunksExisted > 0) {
+		// F-18: only explicit {repair:true} opens run the LIMIT 1 probe: on a
+		// healthy DB it must scan every chunk to prove none are missing, so
+		// probing on every open (openIndexDb read paths included) regresses
+		// open latency for large corpora.
+		if (!needsBackfill && opts?.repair === true && chunksExisted > 0) {
 			needsBackfill =
 				db
 					.query<Record<string, never>, []>(
@@ -1551,11 +1556,14 @@ export async function buildUnifiedIndex(
 							// like the local branch, never pass unverified under
 							// the 40-hex buildSha. Remote-only paths (absent from
 							// the pinned HEAD path set) keep prior behaviour.
+							// F-17: only the gitlink path itself collides; paths under
+							// an uninitialized gitlink have no HEAD blob (resolveInTree
+							// returns null) and are remote-only, while paths under an
+							// initialized submodule with a blob are caught by the
+							// expectedRemote !== null hash check below.
 							const collidesHeadPath =
 								deps.pinnedHeadPaths !== undefined
-									? [...deps.pinnedHeadPaths].some(
-											(p) => p === path || path.startsWith(`${p}/`),
-										)
+									? deps.pinnedHeadPaths.has(path)
 									: allLocalWalked.some((f) => f.path === path);
 							if (
 								expectedRemote === null

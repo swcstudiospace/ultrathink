@@ -407,7 +407,7 @@ function resolveRepo(deps: KbCliDeps, repoFlag: string | undefined): string | nu
 function errorLine(deps: KbCliDeps, error: unknown): string {
 	let text = error instanceof Error ? error.message : String(error);
 	const token = (deps.env ?? process.env).ULTRATHINK_KB_TOKEN;
-	if (token) text = text.split(token).join("***");
+	if (token && token.length >= 8) text = text.split(token).join("***");
 	// Scrub URL userinfo (embed-config URLs can carry credentials).
 	text = text.replace(/(\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/@\s]+@/g, "$1***@");
 	// F-18: scrub header-style secrets embed/network errors may echo
@@ -419,13 +419,19 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 	// value, so a bare echoed key in an embed/network error body is gone.
 	const envAll = deps.env ?? process.env;
 	const secretValues: string[] = [];
+	// F-19: match credential words as whole `_`/`-` segments (AUTHOR must not
+	// match AUTH) and only scrub values long enough to not corrupt diagnostics
+	// (a 1-char value would replace every occurrence); header-shape scrubs
+	// below still catch short secrets in Bearer/api-key forms, and EMBED_URL
+	// endpoints are not credentials.
+	const CRED_SEGMENTS = new Set([
+		"TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS",
+		"AUTH", "AUTHORIZATION", "BEARER", "KEY",
+	]);
 	for (const [k, v] of Object.entries(envAll)) {
-		if (!v) continue;
-		if (
-			/TOKEN|API[_-]?KEY|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|_KEY$|HF_|EMBED.*(URL|TOKEN)/i.test(
-				k,
-			)
-		)
+		if (!v || v.length < 8) continue;
+		const segments = k.toUpperCase().split(/[_-]/);
+		if (segments.some((s) => CRED_SEGMENTS.has(s)) || /API[_-]?KEY$/i.test(k) || k.toUpperCase().endsWith("_KEY"))
 			secretValues.push(v);
 	}
 	for (const v of secretValues) text = text.split(v).join("***");
