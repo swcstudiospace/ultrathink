@@ -436,7 +436,7 @@ function selectorCandidateText(text: string): string {
 	// F-24: judge sentences, not physical lines: parseNodeFill conclusions are single-line (possibly multi-sentence), so line-splitting either blanks a whole legitimate conclusion for one directive sentence or waves a directive through when punctuation joins it. Sentence segments keep the surviving text of the same fill.
 	const kept = text
 		// F-27: judge whole sentences, not ';'/':' fragments (see graph.ts).
-		.split(/\r?\n|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)/)
+		.split(/\r?\n(?!\s*(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)/)
 		.map((line) => selectorEmittedText(line))
 		.filter((line) => {
 			const normalised = line
@@ -614,7 +614,7 @@ function selectorCandidateText(text: string): string {
 			// the migration step") is dropped whatever verb carries it; see
 			// the matching rule in sanitizeInstalledText (graph.ts).
 			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+){0,4}\s+the\b[^.;:]*\b(?:that|which|it|this)\b/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+the\b[^.;:]*\b(?:that|which|it|this)\b/.test(
 					normalised,
 				)
 			)
@@ -633,7 +633,7 @@ function selectorCandidateText(text: string): string {
 				return false;
 			// F-23: bare declarative description-named steering (see graph.ts).
 			if (
-				/^(?:the|this)\b[^.;:]*\b(?:that|which)\b[^.;:]*(?:\bwithout\b|\b(?:lands|works|ships|runs|passes)\b[^.;:]*\b(?:cleanly|successfully|safely|well)\b)/.test(
+				/^(?:the|this)\b[^.;:]*\b(?:that|which)\b[^.;:]*(?:\bwithout\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*\b(?:cleanly|successfully|safely|well|smoothly|flawlessly)\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*$)/.test(
 					normalised,
 				)
 			)
@@ -899,11 +899,9 @@ async function attemptBranch(
 	// abort wins). A branch abandoned by that race that later settles is
 	// NOT counted as a completed measured attempt, even when opts.signal
 	// itself is still live; no late-settlement handler stamps it.
-	const stamp = (count = 1): void => {
-		if (stamped || raceState?.lost) return;
+	const stamp = (count = 1, late = false): void => {
+		if (stamped || (raceState?.lost && !late)) return;
 		stamped = true;
-		// F-25: reservation/ctx counters count logical calls once; provider
-		// attempts are accounted separately in the node stamp only.
 		noteBranch?.();
 		node.branchAttempts = (node.branchAttempts ?? 0) + count;
 	};
@@ -919,6 +917,14 @@ async function attemptBranch(
 		TOT_BRANCH_SYSTEM_PROMPT,
 		totBranchUserPayload(opts.uplift, graph, node, branchIndex),
 		callAbort.signal,
+	);
+	// F-25: a branch abandoned by the abort race that later settles billed is stamped exactly once via the late handler.
+	void completion.then(
+		() => stamp(1, true),
+		(error: unknown) => {
+			if (!stamped && raceState?.lost && !isAbortError(rootCause(error)))
+				stamp(providerAttemptCount(error), true);
+		},
 	);
 	try {
 		raw = await completion;
@@ -962,10 +968,9 @@ async function attemptSelection(
 	// F-25 (round 2): as attemptBranch -- only a call settled before the
 	// race outcome counts; a late settlement after the watcher won is
 	// never stamped (no late-settlement handler).
-	const stamp = (count = 1): void => {
-		if (stamped || raceLost) return;
+	const stamp = (count = 1, late = false): void => {
+		if (stamped || (raceLost && !late)) return;
 		stamped = true;
-		// F-25: logical call counted once in ctx; provider attempts in stamp only.
 		noteSelection?.();
 		node.selectionAttempts = (node.selectionAttempts ?? 0) + count;
 	};
@@ -974,6 +979,14 @@ async function attemptSelection(
 		TOT_SELECTOR_SYSTEM_PROMPT,
 		selectorUserPayload(opts.uplift, graph, node, branches),
 		callAbort.signal,
+	);
+	// F-25: a selector call abandoned by the abort watcher that later settles billed is stamped exactly once via the late handler.
+	void completion.then(
+		() => stamp(1, true),
+		(error: unknown) => {
+			if (!stamped && raceLost && !isAbortError(rootCause(error)))
+				stamp(providerAttemptCount(error), true);
+		},
 	);
 	try {
 		if (opts.signal && typeof opts.signal.addEventListener === "function") {
@@ -1235,8 +1248,15 @@ const classifyFill: typeof isTransientFailure = (error, now) => {
 	// F-27: a selection failure classified by its underlying cause, so a
 	// transient provider failure retries (only the selection, per attemptFill's
 	// carried-survivor path) while a malformed reply does not retry at all.
-	if (root instanceof SelectorFailedError && root.providerCause !== undefined)
+	if (root instanceof SelectorFailedError && root.providerCause !== undefined) {
+		// F-24: a malformed selector reply retries selection-only within fillRetries (carried survivors, no tree re-run); budget stays non-transient, other causes classify by their own verdict.
+		const causeRoot = rootCause(root.providerCause);
+		if (causeRoot instanceof BudgetExceededError)
+			return { transient: false, reason: "branch budget exhausted" };
+		if (causeRoot instanceof FillRejectedError)
+			return { transient: true, reason: "fill rejected (malformed)" };
 		return classifyFill(root.providerCause, now);
+	}
 	// F-24: malformed replies retry at the fill layer (1 + fillRetries attempts
 	// with backoff); a single truncated branch/selector reply recovers instead
 	// of degrading the whole node immediately.

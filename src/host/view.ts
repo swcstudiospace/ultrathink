@@ -300,9 +300,16 @@ function unstampedNodes(record: SessionRecord): never[] {
 		delete copy.allocatedBranches;
 		delete copy.branches;
 		delete copy.totEvidence;
-		// F-28: keep kind (and degraded) so the derived line uses the kind's
-		// §4 default (critique 8, generate 7) and the degraded-zero rule,
-		// instead of flooring every node to MIN_BRANCHES=5.
+		// F-23: a forged degraded stamp must not zero the derived line; copy.degraded deleted.
+		delete copy.degraded;
+		// F-23: only a valid kind survives unstamping (its §4 default derives branches); a bogus/missing kind floors to MIN_BRANCHES in promptAccounting instead of trusting forged data.
+		if (
+			typeof copy.kind !== "string" ||
+			!(
+				["understand", "decompose", "generate", "compare", "critique", "synthesize", "aggregate", "refine"] as string[]
+			).includes(copy.kind)
+		)
+			delete copy.kind;
 		delete copy.selectedBranch;
 		return copy;
 	}) as never[];

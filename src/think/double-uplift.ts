@@ -158,19 +158,13 @@ export function promptAccounting(
 			// F-30: match derivedTopLevelCalls: a mixed level counts measured attempts AND the one bundled call.
 			// F-29: a level with any measured selectionAttempts counts only the
 			// measured sum (per-node loop below) -- never measured + bundled.
-			const levelsWithMeasured = new Set<number>();
-			for (const n of safeNodes) {
-				if (safeNum(n.selectionAttempts) === undefined) continue;
-				const level = levelById.get(n.id);
-				if (level !== undefined) levelsWithMeasured.add(level);
-			}
 			const levelsWithBundled = new Set<number>();
 			for (const n of safeNodes) {
 				if (safeNum(n.selectionAttempts) !== undefined || (n.degraded && !hasPresentFill(n)))
 					continue;
 				if (n.totEvidence?.selectedBranch?.selectorMode === "wave-bundled") {
 					const level = levelById.get(n.id);
-					if (level !== undefined && !levelsWithMeasured.has(level)) levelsWithBundled.add(level);
+					if (level !== undefined) levelsWithBundled.add(level);
 				}
 			}
 			selections += levelsWithBundled.size;

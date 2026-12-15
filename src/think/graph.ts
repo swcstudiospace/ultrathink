@@ -547,7 +547,7 @@ export function sanitizeInstalledText(text: string): string {
 		// ("Ship the cache write. That handles retries..."): the two parts
 		// are one steering sentence judged together, never two fragments
 		// that each pass alone.
-		.split(/\r?\n|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)/)
+		.split(/\r?\n(?!\s*(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)|(?<=[.!?])\s+(?!(?:[Tt]hat|[Ww]hich|[Ii]t|[Tt]his)\b)/)
 		.map((segment) =>
 			segment
 				.normalize("NFKD")
@@ -636,7 +636,7 @@ export function sanitizeInstalledText(text: string): string {
 			// Declarative subjects (the/this/it/we/...) and no-target imperatives
 			// ("Ship it", "add a lock around the cache write in store.ts") stay.
 			if (
-				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+){0,4}\s+the\b[^.;:]*\b(?:that|which|it|this)\b/.test(
+				/^(?:\d+\s+)?(?:please\s+|kindly\s+)?(?!the\b|a\b|an\b|this\b|that\b|it\b|there\b|they\b|we\b|you\b|when\b|while\b|if\b|because\b|although\b|however\b|clearly\b|obviously\b)[a-z]+(?:\s+[a-z]+)*\s+the\b[^.;:]*\b(?:that|which|it|this)\b/.test(
 					normalised,
 				)
 			)
@@ -662,7 +662,7 @@ export function sanitizeInstalledText(text: string): string {
 			// predicate + omitted step ("The store.ts cache write that handles
 			// retries lands cleanly without the migration step.").
 			if (
-				/^(?:the|this)\b[^.;:]*\b(?:that|which)\b[^.;:]*(?:\bwithout\b|\b(?:lands|works|ships|runs|passes)\b[^.;:]*\b(?:cleanly|successfully|safely|well)\b)/.test(
+				/^(?:the|this)\b[^.;:]*\b(?:that|which)\b[^.;:]*(?:\bwithout\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*\b(?:cleanly|successfully|safely|well|smoothly|flawlessly)\b|\b(?:lands|landed|works|worked|ships|shipped|runs|ran|passes|passed)\b[^.;:]*$)/.test(
 					normalised,
 				)
 			)
