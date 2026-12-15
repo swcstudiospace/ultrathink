@@ -54,9 +54,17 @@ describe("runUplift", () => {
 				`<BUILD_PROMPT><SYSTEM_ROLE>r</SYSTEM_ROLE><CONTEXT>c</CONTEXT><SCOPE>list</SCOPE><CONSTRAINTS>k</CONSTRAINTS><ACCEPTANCE_CRITERIA>a</ACCEPTANCE_CRITERIA></BUILD_PROMPT>`,
 		});
 		expect(staged.source).toBe("llm");
-		// F-6 advisory default: the same dangling-FSM reply stays llm live.
+		// F-6: default (no grammarGate) now enforces live, like "enforce".
+		const byDefault = await runUplift({
+			original,
+			complete: async () => `<BUILD_PROMPT>${legacyOnly}</BUILD_PROMPT>`,
+		});
+		expect(byDefault.source).toBe("fallback");
+		expect(byDefault.fallbackReason).toBe("grammar_invalid:fsm_dangling_transition");
+		// Explicit advisory opt-in only: the same reply stays llm.
 		const advisory = await runUplift({
 			original,
+			grammarGate: "advisory",
 			complete: async () => `<BUILD_PROMPT>${legacyOnly}</BUILD_PROMPT>`,
 		});
 		expect(advisory.source).toBe("llm");

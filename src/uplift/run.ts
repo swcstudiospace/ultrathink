@@ -45,10 +45,10 @@ export async function runUplift(input: {
 	/** The completer's report for its most recent call; absent when the route reports nothing. */
 	report?: () => CompletionReport | undefined;
 	/**
-	 * Grammar-gate rollout (F-6/F-7): "advisory" (default) keeps the legacy
-	 * presence contract live: grammar findings do not fall back, and a
-	 * strict missing_child retries with legacy presence. "enforce" restores
-	 * the strict behaviour: any non-staged grammar failure falls back.
+	 * Grammar gate (F-6): "enforce" (default) is live: any non-staged grammar
+	 * failure falls back and a strict missing_child does not retry legacy
+	 * presence. "advisory" is an explicit opt-in only: grammar findings do
+	 * not fall back, and a strict missing_child retries under legacy presence.
 	 */
 	grammarGate?: "advisory" | "enforce";
 }): Promise<UpliftResult> {
@@ -88,7 +88,7 @@ export async function runUplift(input: {
 		let checked = checkUpliftXml(reply, original);
 		// F-7 advisory default: a strict missing_child retries under the legacy
 		// presence contract so pre-tightening callers do not regress to fallback.
-		if (!checked.ok && checked.reason === "missing_child" && input.grammarGate !== "enforce")
+		if (!checked.ok && checked.reason === "missing_child" && input.grammarGate === "advisory")
 			checked = checkUpliftXml(reply, original, undefined, { presence: "legacy" });
 		if (!checked.ok) {
 			// A root opened and never closed is a cut-off reply; a closed root short of
@@ -112,9 +112,9 @@ export async function runUplift(input: {
 		const blocking = grammar.failures.filter(
 			(f) => !(f.check === "skeleton" && f.code === "missing_child" && staged.has(f.tag)),
 		);
-		// F-6: advisory (default) reports grammar findings only via the
-		// fallbackReason-free llm result; enforce falls back as before.
-		if (blocking.length > 0 && input.grammarGate === "enforce") {
+		// F-6: default enforces live (falls back); only explicit "advisory"
+		// opt-in returns the llm result despite blocking findings.
+		if (blocking.length > 0 && input.grammarGate !== "advisory") {
 			// Prefer a parse failure for the reason: the retained list is capped
 			// and critical entries replace later slots, so blocking[0] need not
 			// be the earliest failure in document order.

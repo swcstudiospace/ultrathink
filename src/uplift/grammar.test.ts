@@ -945,6 +945,9 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		).toThrow();
 		expect(() => canonicalSpecPath("evil.")).toThrow();
 		expect(() => canonicalSpecPath("CON")).toThrow();
+		expect(() => canonicalSpecPath("CON.")).toThrow();
+		expect(() => canonicalSpecPath("CON.foo")).toThrow();
+		expect(() => canonicalSpecPath("s1.spec")).toThrow();
 		expect(() => canonicalSpecPath("a".repeat(129))).toThrow();
 		expect(canonicalSpecPath("a".repeat(128))).toBe(`state/${"a".repeat(128)}.spec.xml`);
 		expect(canonicalSpecPath("s1")).toBe("state/s1.spec.xml");

@@ -428,6 +428,13 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		};
 		const interleaved = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE><B>s</SCOPE></B>");
 		expect(checkUpliftXml(`<BUILD_PROMPT>${interleaved}</BUILD_PROMPT>`, "o")).toEqual(poisoned);
+		// F-5 (round): mismatched </B> leaves SCOPE open; its matched </SCOPE>
+		// must end poisoning so following siblings credit (only SCOPE missing).
+		const nestedMismatch = FULL_CHILDREN.replace(
+			"<SCOPE>s</SCOPE>",
+			"<SCOPE><B><C>s</B></C></SCOPE>",
+		);
+		expect(checkUpliftXml(`<BUILD_PROMPT>${nestedMismatch}</BUILD_PROMPT>`, "o")).toEqual(poisoned);
 		const unbalancedInner = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE><B>s</SCOPE>");
 		expect(checkUpliftXml(`<BUILD_PROMPT>${unbalancedInner}</BUILD_PROMPT>`, "o")).toEqual(
 			poisoned,

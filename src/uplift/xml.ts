@@ -364,13 +364,18 @@ function hasElement(
 							if (top.wanted !== null) found.add(top.wanted);
 							if (found.size === wantedNames.size) return found;
 						}
+						// F-9: a matched close that empties the stack ends any
+						// poisoning scoped above (e.g. `<SCOPE><B><C>s</B></C>
+						// </SCOPE>`: the mismatched </B> leaves SCOPE open, the
+						// later matched </SCOPE> pops it without credit above,
+						// and following siblings may credit again).
+						if (openStack.length === 0) broken = false;
 					} else {
 						// F-8: interleaved/mismatched close - pop through the
 						// matched frame WITHOUT crediting it or intervening
 						// frames (grammar.ts: element not closed), and poison
-						// (`broken`) all further credit: grammar.ts rejects the
-						// whole document, so a later well-formed sibling (e.g.
-						// `<SCOPE><B>s</SCOPE></B><SCOPE>ok</SCOPE>`) must not pass.
+						// (`broken`) credit until the poisoned subtree closes
+						// (stack empties, F-9 below).
 						broken = true;
 						for (let s = openStack.length - 1; s >= 0; s--) {
 							const frame = openStack[s]!;
@@ -382,8 +387,9 @@ function hasElement(
 							if (n === qnameUpper) break;
 						}
 						// F-9: poisoning is scoped to the affected subtree: once
-						// the mismatched pop empties the stack, later well-formed
-						// root siblings may credit again.
+						// the pop empties the stack (here or at the matched
+						// close above), later well-formed root siblings may
+						// credit again.
 						if (openStack.length === 0) broken = false;
 					}
 				}
@@ -689,9 +695,9 @@ function removeOriginal(xml: string): string {
 
 /**
  * Replaces any model-written ORIGINAL with the escaped verbatim user text, inserted as the first child of the root.
- * Oversize input (`xml.length > MAX_UPLIFT_INPUT_LENGTH`) is a documented refusal: it throws
- * `RangeError` rather than silently discarding the caller's markup/original as `""` did.
- * `checkUpliftXml` caps before calling this, so the live path never throws from here.
+ * Oversize input (`xml.length > MAX_UPLIFT_INPUT_LENGTH`) returns `""` (fail-closed refusal,
+ * never throws): callers needing to detect refusal must check length or use `checkUpliftXml`'s
+ * `oversize` reason. `checkUpliftXml` caps before calling this, so the live path is unaffected.
  */
 export function ensureOriginal(xml: string, original: string, correlationId?: string): string {
 	// F-7/F-4/F-10: oversize input is refused before removeOriginal can scan
