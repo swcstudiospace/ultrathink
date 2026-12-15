@@ -851,6 +851,7 @@ describe("offline assembly proof: all three legs", () => {
 		}
 		expect((caught as { stages?: { name: string }[] }).stages?.map((s) => s.name)).toEqual([
 			"resolve-config",
+			"kb",
 			"swarm",
 			"uplift",
 		]);
@@ -1097,7 +1098,7 @@ describe("offline assembly proof: all three legs", () => {
 			e4 = e;
 		}
 		const e4Stages = (e4 as { stages?: { name: string; detail: string }[] }).stages!;
-		expect(e4Stages.map((s) => s.name)).toEqual(["resolve-config", "swarm", "uplift", "kb"]);
+		expect(e4Stages.map((s) => s.name)).toEqual(["resolve-config", "kb", "swarm", "uplift"]);
 		e4Stages[0]!.detail = "mutated-by-caller";
 		let e5: unknown;
 		try {
