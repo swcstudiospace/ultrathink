@@ -346,6 +346,13 @@ function isTestHarnessFile(path: string): boolean {
 		return true;
 	if (/^(jest|vitest|playwright|cypress)(\.config)?\./.test(base)) return true;
 	if (/^tsconfig\..+\.json$/.test(base)) return true;
+	// F-47: executable CI/environment wiring by name (Procfile/Earthfile/
+	// Travis/cloudbuild/justfile/Makefile.am/Rakefile.rb execute on merge).
+	if (/^(?:procfile|earthfile)(?:\..*)?$/.test(base)) return true;
+	if (/^\.travis\.ya?ml$/.test(base) || /^cloudbuild\.ya?ml$/.test(base)) return true;
+	if (/^\.?justfile(?:\..*)?$/.test(base)) return true;
+	if (/^makefile\.(?:am|in)$/.test(base) || /^rakefile(?:\..*)?$/.test(base)) return true;
+	if (/^(?:gnumakefile|makefile)(?:\..*)?$/.test(base)) return true;
 	if (/^(babel|webpack|vite|rollup)(\.config)?\./.test(base)) return true;
 	if (/\.(test|spec)\.[^/]+$/.test(base) || base.endsWith(".snap")) return true;
 	const words = normalized.split(/[^a-z0-9]+/).filter((word) => word.length > 0);
@@ -379,6 +386,9 @@ const SNAPSHOT_DEADLINE_MS = 30_000;
 // (a per-run finish() must never delete another loop's material: dirs
 // here are cache-owned, evicted oldest-first, never finish()-deleted).
 const spoolReuse = new Map<string, string>();
+/** F-48: aggregate spool bytes across all live/reused dirs; beyond the cap a capture is left unset (restore reports it unrestored) instead of filling tmpfs/disk. */
+const spoolDirBytes = new Map<string, number>();
+const SNAPSHOT_MAX_SPOOL_TOTAL_BYTES = 256 * 1024 * 1024;
 const spoolReuseDirs = new Set<string>();
 // F-49: pin counts per spool dir -- eviction must never delete a dir a live
 // loop's snapshots still reference via their spilled maps.
@@ -386,11 +396,29 @@ const spoolDirPins = new Map<string, number>();
 // F-46: cwds where a run left unrestored (e.g. truncated beyond-frontier)
 // paths in place; later runs in the same cwd must never re-baseline them.
 const unrestoredTrexCwds = new Set<string>();
-/** F-50: persistent quarantine marker in the checkout, so a later process never re-baselines unrestored (e.g. truncated seen-but-unfingerprinted) edits as pristine. */
+/** F-50/F-49: persistent quarantine marker OUTSIDE the checkout (keyed by
+ * cwd hash under tmpdir), so a later process never re-baselines unrestored
+ * edits as pristine -- but the marker itself can never be collected into
+ * the merged patch, and a legacy in-tree marker is never honoured (a
+ * PR-planted marker must not suppress TREX) and is removed on sight. */
 const TREX_QUARANTINE_MARKER = ".trex-loop-quarantine.json";
+export function trexQuarantineMarkerPath(cwd: string): string {
+	let key = cwd;
+	try {
+		key = realpathSync(cwd);
+	} catch {
+		/* lexical cwd */
+	}
+	return join(
+		tmpdir(),
+		"trex-loop-quarantine",
+		`${createHash("sha256").update(key).digest("hex")}.json`,
+	);
+}
 function writeTrexQuarantineMarker(cwd: string): void {
 	try {
-		const abs = join(cwd, TREX_QUARANTINE_MARKER);
+		const abs = trexQuarantineMarkerPath(cwd);
+		mkdirSync(dirname(abs), { recursive: true });
 		try {
 			if (!lstatSync(abs).isFile()) rmSync(abs, { force: true });
 		} catch {
@@ -407,8 +435,14 @@ function writeTrexQuarantineMarker(cwd: string): void {
 	}
 }
 function trexQuarantineMarkerExists(cwd: string): boolean {
+	// F-49: a legacy in-tree marker is removed, never honoured.
 	try {
-		return lstatSync(join(cwd, TREX_QUARANTINE_MARKER)).isFile();
+		rmSync(join(cwd, TREX_QUARANTINE_MARKER), { force: true });
+	} catch {
+		/* best-effort */
+	}
+	try {
+		return lstatSync(trexQuarantineMarkerPath(cwd)).isFile();
 	} catch {
 		return false;
 	}
@@ -437,8 +471,9 @@ function enumeratePaths(
 	maxDepth = SNAPSHOT_MAX_DEPTH,
 	signal?: AbortSignal,
 	deadlineMs?: number,
-): string[] {
+): { paths: string[]; unreadableDirs: string[] } {
 	const out: string[] = [];
+	const unreadableDirs: string[] = [];
 	const deadline = deadlineMs ?? Date.now() + SNAPSHOT_DEADLINE_MS;
 	const walkRel = (rel: string, depth = 0, ancestors: readonly string[] = []): void => {
 		if (depth > maxDepth || out.length > maxEntries) return;
@@ -447,6 +482,9 @@ function enumeratePaths(
 		try {
 			entries = readdirSync(rel ? join(root, rel) : root, { withFileTypes: true });
 		} catch {
+			// F-45: never swallow silently -- caller records the unreadable
+			// dir so hidden creations under it are audited/restored.
+			unreadableDirs.push(rel === "" ? "." : rel);
 			return;
 		}
 		for (const e of entries) {
@@ -475,7 +513,7 @@ function enumeratePaths(
 		}
 	};
 	walkRel("");
-	return out;
+	return { paths: out, unreadableDirs };
 }
 function fpHashPart(fp: string | undefined): string | undefined {
 	if (!fp) return undefined;
@@ -519,6 +557,8 @@ interface TreeSnapshot {
 	spoolDir?: string;
 	/** F-52: every path name seen (filled by enumeration when truncated). */
 	seenPaths?: Set<string>;
+	/** Dirs whose readdir failed (execute-only chmod tamper, F-45); "." = root. */
+	unreadableDirs?: readonly string[];
 	/** True when a walk budget cut the snapshot short (F-32). */
 	truncated: boolean;
 }
@@ -784,7 +824,17 @@ function copyFileNoFollow(
 	expected?: Stats,
 	shouldAbort?: () => void,
 ): void {
-	const sfd = openSync(src, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+	let sfd: number;
+	try {
+		// F-48: O_NOATIME so spool copies never bump atime/ctime (which
+		// would change the meta fingerprint and defeat spool reuse).
+		sfd = openSync(
+			src,
+			fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NOATIME ?? 0),
+		);
+	} catch {
+		sfd = openSync(src, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+	}
 	try {
 		const st = fstatSync(sfd);
 		if (!st.isFile()) throw new Error("not a regular file");
@@ -806,6 +856,56 @@ function copyFileNoFollow(
 				let off = 0;
 				while (off < read) off += writeSync(dfd, buf, off, read - off, total + off);
 				total += read;
+				read = readSync(sfd, buf, 0, buf.length, null);
+			}
+			if (expected !== undefined && total !== expected.size)
+				throw new Error("file changed during spool copy");
+		} finally {
+			closeSync(dfd);
+		}
+	} finally {
+		closeSync(sfd);
+	}
+}
+
+/** F-48: spool copy that yields to the event loop periodically so a
+ * multi-hundred-MiB copy cannot starve timer-based heartbeats. */
+async function copyFileNoFollowYielding(
+	src: string,
+	dest: string,
+	expected?: Stats,
+	shouldAbort?: () => void,
+): Promise<void> {
+	let sfd: number;
+	try {
+		sfd = openSync(
+			src,
+			fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NOATIME ?? 0),
+		);
+	} catch {
+		sfd = openSync(src, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+	}
+	try {
+		const st = fstatSync(sfd);
+		if (!st.isFile()) throw new Error("not a regular file");
+		if (expected !== undefined && (st.ino !== expected.ino || st.size !== expected.size))
+			throw new Error("file changed during spool copy");
+		const dfd = openSync(
+			dest,
+			fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | (fsConstants.O_NOFOLLOW ?? 0),
+		);
+		try {
+			const buf = Buffer.alloc(65_536);
+			let total = 0;
+			let chunks = 0;
+			let read = readSync(sfd, buf, 0, buf.length, null);
+			while (read > 0) {
+				shouldAbort?.();
+				let off = 0;
+				while (off < read) off += writeSync(dfd, buf, off, read - off, total + off);
+				total += read;
+				chunks += 1;
+				if (chunks % 64 === 0) await new Promise<void>((r) => setImmediate(r));
 				read = readSync(sfd, buf, 0, buf.length, null);
 			}
 			if (expected !== undefined && total !== expected.size)
@@ -1148,6 +1248,51 @@ function restorePaths(root: string, before: TreeSnapshot, paths: readonly string
 			unrestored.push(path);
 		}
 	}
+	// F-45: rescan restored dirs (baseline mode restored above, now
+	// readable) for creations hidden while a dir was execute-only --
+	// readdir failed in the after snapshot, so they entered neither
+	// changedSince nor the restore set and would otherwise survive
+	// unreported. Unknown descendants are deleted; under a
+	// baseline-unreadable dir they cannot be proven creations, so
+	// they are reported UNRESTORED instead of deleted.
+	for (const dirPath of [
+		...new Set(paths.filter((p) => before.fingerprints.get(p)?.startsWith("d:"))),
+	].sort((a, b) => depth(b) - depth(a))) {
+		const enumerated = enumeratePaths(join(root, dirPath));
+		if (enumerated.unreadableDirs.length > 0 && !unrestored.includes(dirPath))
+			unrestored.push(dirPath);
+		const baselineUnreadable = (before.unreadableDirs ?? []).some(
+			(d) => dirPath === d || dirPath.startsWith(`${d}/`),
+		);
+		const extras = enumerated.paths
+			.map((n) => `${dirPath}/${n}`)
+			.filter((p) => !before.fingerprints.has(p) && !before.seenPaths?.has(p));
+		for (const p of [...extras].sort((a, b) => depth(b) - depth(a))) {
+			if (baselineUnreadable) {
+				if (!unrestored.includes(p)) unrestored.push(p);
+				continue;
+			}
+			const abs = join(root, p);
+			try {
+				if (
+					!hasSymlinkAncestor(abs) ||
+					resolveContained(abs) ||
+					(throughBaselineLink(abs) && baselineLinksUnchanged(abs))
+				)
+					removePathNoFollow(abs);
+				else if (!unrestored.includes(p)) unrestored.push(p);
+			} catch {
+				/* verified below */
+			}
+			try {
+				lstatSync(abs);
+				if (!unrestored.includes(p)) unrestored.push(p);
+			} catch {
+				/* gone */
+			}
+			fingerprintCache.delete(abs);
+		}
+	}
 	return unrestored;
 }
 
@@ -1177,6 +1322,7 @@ async function snapshotTree(
 	// must never delete material the in-flight snapshot is about to return.
 	const referencedSpoolDirs = new Set<string>();
 	let truncated = false;
+	const unreadableDirs: string[] = [];
 	let seen = 0;
 	let totalBytes = 0;
 	let capturedBytes = 0;
@@ -1214,6 +1360,7 @@ async function snapshotTree(
 			entries = readdirSync(rel ? join(root, rel) : root, { withFileTypes: true });
 		} catch {
 			// F-45: an unreadable directory must fail closed (truncated), never silently vanish from fingerprints/seenPaths.
+			unreadableDirs.push(rel === "" ? "." : rel);
 			truncated = true;
 			return;
 		}
@@ -1410,12 +1557,23 @@ async function snapshotTree(
 							if (!referencedSpoolDirs.has(reusedDir)) pinSpoolDir(reusedDir);
 							referencedSpoolDirs.add(reusedDir);
 							spilled.set(path, reused);
+						} else if (
+							[...spoolDirBytes.values()].reduce((a, b) => a + b, 0) + stat.size >
+							SNAPSHOT_MAX_SPOOL_TOTAL_BYTES
+						) {
+							// F-48: aggregate spool bound hit -- leave uncaptured
+							// (restorePaths reports unrestored, fail closed).
+							truncated = true;
 						} else {
 							try {
 								spoolDir ??= mkdtempSync(join(tmpdir(), "trex-spool-"));
 								referencedSpoolDirs.add(spoolDir);
 								const dest = join(spoolDir, `${spilled.size}`);
-								copyFileNoFollow(abs, dest, stat, shouldAbortCheck);
+								await copyFileNoFollowYielding(abs, dest, stat, shouldAbortCheck);
+								spoolDirBytes.set(
+									spoolDir as string,
+									(spoolDirBytes.get(spoolDir as string) ?? 0) + stat.size,
+								);
 								spilled.set(path, dest);
 								spoolReuse.set(reuseKey, dest);
 								// F-46: bound the cross-run reuse map (oldest
@@ -1437,6 +1595,7 @@ async function snapshotTree(
 										(d) => !spoolDirPins.has(d) && !referencedSpoolDirs.has(d),
 									);
 									if (oldest === undefined) break;
+									spoolDirBytes.delete(oldest);
 									spoolReuseDirs.delete(oldest);
 									for (const [k, v] of spoolReuse) if (v.startsWith(oldest)) spoolReuse.delete(k);
 									try {
@@ -1472,7 +1631,12 @@ async function snapshotTree(
 	if (truncated && !opts.signal?.aborted) {
 		try {
 			// F-51: honour caller abort and the original snapshot deadline (no fresh 30s enumeration after abort).
-			for (const p of enumeratePaths(root, 1_000_000, 256, opts.signal, deadline)) seenPaths.add(p);
+			const enumerated = enumeratePaths(root, 1_000_000, 256, opts.signal, deadline);
+			for (const p of enumerated.paths) seenPaths.add(p);
+			for (const d of enumerated.unreadableDirs) {
+				if (!unreadableDirs.includes(d)) unreadableDirs.push(d);
+				truncated = true;
+			}
 		} catch {
 			/* best-effort */
 		}
@@ -1482,6 +1646,7 @@ async function snapshotTree(
 		contents,
 		spilled,
 		seenPaths,
+		unreadableDirs,
 		...(spoolDir ? { spoolDir } : {}),
 		truncated,
 	};
@@ -1499,6 +1664,8 @@ function changedSince(before: TreeSnapshot, after: TreeSnapshot): string[] {
 		...after.fingerprints.keys(),
 		...(before.seenPaths ?? []),
 		...(after.seenPaths ?? []),
+		...(before.unreadableDirs ?? []).filter((d) => d !== "."),
+		...(after.unreadableDirs ?? []).filter((d) => d !== "."),
 	]);
 	for (const path of keys) {
 		const b = before.fingerprints.get(path);
@@ -1506,7 +1673,9 @@ function changedSince(before: TreeSnapshot, after: TreeSnapshot): string[] {
 		// F-45: on truncation only a path fingerprinted identically in BOTH
 		// snapshots is proven unchanged; seen-but-unfingerprinted paths
 		// (beyond-frontier edits/creations/deletions) are changed.
-		if (truncated ? !(b !== undefined && b === a) : b !== a) changed.push(path);
+		const unreadable =
+			(before.unreadableDirs ?? []).includes(path) || (after.unreadableDirs ?? []).includes(path);
+		if (unreadable || (truncated ? !(b !== undefined && b === a) : b !== a)) changed.push(path);
 	}
 	return changed.sort();
 }
@@ -1620,7 +1789,21 @@ function isForbiddenFixerFile(path: string): boolean {
 	const base = segments[segments.length - 1] ?? normalized;
 	if (segments.includes("node_modules") || segments.includes(".git")) return true;
 	// F-46: Taskfile/Rakefile/GNUmakefile execute as build/CI tasks.
-	if (/^(?:taskfile(?:\..*)?|rakefile|gnumakefile|makefile)$/i.test(base)) return true;
+	if (/^(?:taskfile|rakefile|gnumakefile|makefile)(?:\..*)?$/i.test(base)) return true;
+	// F-47: named CI/environment entrypoints execute as CI-token code.
+	if (/^(?:procfile|earthfile)(?:\..*)?$/i.test(base)) return true;
+	if (/^\.travis\.ya?ml$/i.test(base) || /^cloudbuild\.ya?ml$/i.test(base)) return true;
+	if (/^\.?justfile(?:\..*)?$/i.test(base)) return true;
+	// F-47: extensionless root entrypoints and root/start/run shell
+	// scripts are workflow entrypoints even outside tooling dirs.
+	if (
+		segments.length === 1 &&
+		!/\.[^/]+$/.test(base) &&
+		/^(?:release|install|entrypoint|start|run)$/i.test(base)
+	)
+		return true;
+	if (segments.length === 1 && /\.(?:sh|bash|zsh)$/i.test(base)) return true;
+	if (/^(?:start|run)(?:[._-].*)?\.(?:sh|bash|zsh)$/i.test(base)) return true;
 	// F-46: extensionless executables under tooling dirs (tools/run, bin/deploy-worker, scripts/ci-run) are CI wiring too.
 	if (
 		segments.some((s) => /^(?:tools?|bin|scripts?|ci|\.ci|docker|ops)$/i.test(s)) &&
@@ -1960,6 +2143,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		while (spoolReuseDirs.size > 8) {
 			const oldest = [...spoolReuseDirs].find((d) => !spoolDirPins.has(d));
 			if (oldest === undefined) break;
+			spoolDirBytes.delete(oldest);
 			spoolReuseDirs.delete(oldest);
 			for (const [k, v] of spoolReuse) if (v.startsWith(oldest)) spoolReuse.delete(k);
 			try {
@@ -1972,6 +2156,7 @@ export async function runTrexLoop(input: TrexLoopInput): Promise<TrexLoopArtefac
 		s.spilled.clear();
 		s.fingerprints.clear();
 		if (s.spoolDir !== undefined && !spoolReuseDirs.has(s.spoolDir)) {
+			spoolDirBytes.delete(s.spoolDir);
 			try {
 				rmSync(s.spoolDir, { recursive: true, force: true });
 			} catch {
