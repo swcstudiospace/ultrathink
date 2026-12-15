@@ -318,21 +318,25 @@ describe("validator mechanics", () => {
 	});
 });
 
-describe("baseline regression: the 10 forensic specs parse standalone as canonical records", () => {
+describe("baseline regression: distinct-tag vocabulary of the 10 forensic specs (text-free fixture)", () => {
 	interface Baseline {
 		session: string;
 		tags: string[];
 	}
-	// F-5: the fixture is deliberately text-free - only each session's distinct
+	// F-5/F-6: the fixture is deliberately text-free - only each session's distinct
 	// tag vocabulary is retained (the full forensic fragment text exposed
-	// internal programme details beyond what this regression test needs). The
-	// canonical form is reconstructed by re-wrapping a placeholder element per
-	// tag in a root element.
+	// internal programme details). The records below are SYNTHETIC placeholders
+	// re-wrapped per tag: this test asserts only that the reconstructed records
+	// parse and that distinct-tag counts reproduce FORENSIC §2.5. It does NOT
+	// parse the real forensic fragments (their nesting, attributes, repeated-tag
+	// multiplicity and malformed/root-stripped shapes are not in this repo) and
+	// must not be cited as a 10/10 parse of the real baselines. Parser coverage
+	// for those shapes is synthetic and lives in the next test.
 	const baseline = JSON.parse(
 		readFileSync(`${import.meta.dir}/fixtures/baseline-specs.json`, "utf8"),
 	) as Baseline[];
 
-	test("10/10 re-wrapped baseline records parse standalone; full grammar gate also exercised (F-11)", () => {
+	test("10/10 reconstructed placeholder records parse standalone; full grammar gate also exercised (F-11 parse-only)", () => {
 		expect(baseline.length).toBe(10);
 		for (const spec of baseline) {
 			const fragment = spec.tags.map((t) => `<${t}>x</${t}>`).join("");
@@ -356,6 +360,30 @@ describe("baseline regression: the 10 forensic specs parse standalone as canonic
 			const distinct = new Set(specTags(record).filter((t) => /^[A-Z][A-Z0-9_]*$/.test(t)));
 			expect(distinct.size).toBe(spec.tags.length + 2); // + root + ORIGINAL
 		}
+	});
+
+	// F-6: synthetic shape coverage for the fragment shapes the text-free fixture
+	// cannot carry (nesting depth, quoted attributes, self-closing leaves,
+	// repeated-tag multiplicity, unclosed and root-stripped malformed forms).
+	// Tag names are drawn from the first baseline's vocabulary; text is inert.
+	test("baseline shapes (synthetic): nesting/quoted-attr/self-closing/repeated parse; unclosed and root-stripped fail diagnosably", () => {
+		const tags = baseline[0]!.tags;
+		const [a, b, c] = [tags[0]!, tags[1]!, tags[2]!];
+		const wrap = (body: string) =>
+			`<UPLIFTED_PROMPT corr="${CORR}" grammar="${GRAMMAR_EDITION}"><ORIGINAL>baseline</ORIGINAL>${body}</UPLIFTED_PROMPT>`;
+		const nested = wrap(`<${a} data-x="1>2"><${b}>x</${b}><${c}/></${a}>`);
+		expect(parseSpec(nested).failures.filter((f) => f.check === "parse")).toEqual([]);
+		expect(specMaxDepth(nested)).toBe(3);
+		expect(specTags(nested)).toEqual(expect.arrayContaining([a, b, c]));
+		const repeated = wrap("<SCOPE>one</SCOPE><SCOPE>two</SCOPE>");
+		expect(parseSpec(repeated).failures.filter((f) => f.check === "parse")).toEqual([]);
+		expect(validateSpecGrammar(repeated).failures.map((f) => f.code)).toContain(
+			"duplicate_surface",
+		);
+		const unclosed = wrap(`<${a}>never closed`);
+		expect(parseSpec(unclosed).failures.map((f) => f.code)).toContain("malformed");
+		const stripped = tags.map((t) => `<${t}>x</${t}>`).join("");
+		expect(validateSpecGrammar(stripped).failures[0]?.code).toBe("no_root");
 	});
 });
 
@@ -799,10 +827,12 @@ describe("review findings F-16..F-22 (round-2 regressions)", () => {
 		);
 	});
 
-	test("F-22 (F-35): actual baseline fragments re-wrapped parse standalone (parse-only claim)", () => {
-		// Replaces the tautological fabricated-shaped-spec test (F-35): this asserts the
-		// honest claim over the ACTUAL fragments - parse-clean, root present - and makes
-		// NO full-gate-pass claim for pre-grammar baselines (see the F-11 test above).
+	test("F-22 (F-35): reconstructed baseline placeholders parse standalone (parse-only; NOT the actual fragments)", () => {
+		// F-6 correction: the fixture is text-free, so these are synthetic placeholder
+		// records rebuilt from each session's distinct tag list - NOT the actual
+		// forensic fragments. This asserts only parse-clean/root-present for the
+		// reconstruction and makes NO claim about the real fragments or full-gate
+		// pass for pre-grammar baselines (see the F-11 test above).
 		const baseline = JSON.parse(
 			readFileSync(`${import.meta.dir}/fixtures/baseline-specs.json`, "utf8"),
 		) as { session: string; tags: string[] }[];

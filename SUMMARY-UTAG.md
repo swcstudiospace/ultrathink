@@ -64,9 +64,9 @@ evidence: the only writer of `state/<id>.*` session files is `bin/ultrathink-loo
 - `src/uplift/tag-registry.ts` - NEW: coined-tag registry (D-G1)
 - `src/uplift/grammar.ts` - NEW: parser, validator, `repairSpecOnce`, canonical-record production
 - `src/uplift/grammar.test.ts` - NEW: property acceptance (§8.1), malformed fixture (§8.2), baseline regression
-- `src/uplift/fixtures/baseline-specs.json` - NEW: the 10 forensic sessions (FORENSIC §2.5) reduced to session id + distinct-tag list only. The full fragment text is deliberately NOT committed: it exposed extensive internal programme architecture and operational detail far beyond what the distinct-tag-count regression test needs, so text is omitted entirely (not merely artefact-redacted) and the test synthesises a placeholder element per tag; distinct-tag counts unchanged
+- `src/uplift/fixtures/baseline-specs.json` - NEW: the 10 forensic sessions (FORENSIC §2.5) reduced to session id + distinct-tag list only. The full fragment text is deliberately NOT committed: it exposed extensive internal programme architecture and operational detail far beyond what the distinct-tag-count regression test needs, so text is omitted entirely (not merely artefact-redacted) and the test synthesises a placeholder element per tag; distinct-tag counts unchanged. Consequence (F-6): this fixture is a tag-vocabulary oracle only - it does not exercise the forensic fragments' nesting/attributes/multiplicity, and no parse claim about the real fragments is made from it; shape regressions are covered synthetically in `grammar.test.ts`
 - `SUMMARY-UTAG.md` - this file
-- `.muse-review-artifacts/shadow-1.json` through `shadow-6.json` - STALE shadow artifacts for superseded heads are NOT committed (F-8): `.muse-review-artifacts/*` is gitignored with NO exception; the former `!shadow-1.json` exception/tombstone is removed - a committed bot artifact (even nulled) whose signer cannot be verified in-repo, and whose presence downstream tooling could parse as evidence, must not ship. Absence means no evidence: external tooling must treat a missing artifact as an error, never as `{}` empty/zero evidence; no in-repo code parses these as evidence (`src/ship/ci-suites.ts` regenerates `shadow-<round>.json` per run outside the committed tree); current-head evidence is regenerated per head outside the committed tree. (F-7: emptying `shadow-1.json` to the empty blob is NOT deletion - it remains tracked and downstream tooling sees a present artifact. The committer must `git rm --cached .muse-review-artifacts/shadow-1.json` (and delete the on-disk file) so absence, not an empty tracked file, is the shipped state; this session has no delete tool.)
+- `.muse-review-artifacts/shadow-1.json` through `shadow-6.json` - STALE shadow artifacts for superseded heads are NOT committed (F-8): `.muse-review-artifacts/*` is gitignored with NO exception; the former `!shadow-1.json` exception/tombstone is removed - a committed bot artifact (even nulled) whose signer cannot be verified in-repo, and whose presence downstream tooling could parse as evidence, must not ship. Absence means no evidence: external tooling must treat a missing artifact as an error, never as `{}` empty/zero evidence; no in-repo code parses these as evidence (`src/ship/ci-suites.ts` regenerates `shadow-<round>.json` per run outside the committed tree); current-head evidence is regenerated per head outside the committed tree. (F-7/F-5 round-2: emptying `shadow-1.json` to the empty blob is NOT deletion - it remains tracked and downstream tooling sees a present artifact. This fix session has no shell/delete tool (verified in-session and in a subagent), so the file could not be removed here. REQUIRED COMMITTER STEP, before committing: run `git rm -f .muse-review-artifacts/shadow-1.json` (removes it from disk and the index in one step; equivalent to `git rm --cached` plus deleting the on-disk file) and verify `git status --porcelain .muse-review-artifacts/shadow-1.json` shows `D`, with the path absent - absence, not an empty tracked file, is the shipped state. Until that step runs, F-5 is instructed-not-done and the `.gitignore` rule alone does not untrack it.)
 
 ## Property results per request type (§8.1)
 All asserted in `grammar.test.ts` over benchmark specs per type (13 tests, all pass):
@@ -98,13 +98,19 @@ that list.
 - Parse: forensic baseline raw plan-text parse 0/10 (root stripped by render.ts). The committed
   fixture now carries only each session's distinct tags (full fragment text omitted - see the
   F-5 note under Files changed); the regression test reconstructs a placeholder element per tag,
-  re-wraps them in a root element, and each such record parses standalone **10/10** with zero
-  parse failures, and each spec's distinct-tag count reproduces FORENSIC §2.5 exactly
-  (32/18/26/39/26/52/39/22/30/30, plus root + ORIGINAL from the re-wrap). Round-1 correction
-  (F-11): the regression test also runs `validateSpecGrammar` on each re-wrapped baseline and
-  asserts only zero *parse* failures plus well-formed failure lines - the baselines predate the
-  grammar, so several legitimately fail full-gate checks (root-level generic/orphan sections,
-  depth, skeleton). No claim is made that baseline-shaped records pass the new gate as-is.
+  re-wraps them in a root element, and each such SYNTHETIC record parses standalone **10/10** with
+  zero parse failures, and each spec's distinct-tag count reproduces FORENSIC §2.5 exactly
+  (32/18/26/39/26/52/39/22/30/30, plus root + ORIGINAL from the re-wrap). Round-2 correction
+  (F-6): that 10/10 is a parse of the reconstructed placeholders ONLY - it is NOT a parse of the
+  real forensic fragments, whose nesting, attributes, repeated-tag multiplicity and
+  malformed/root-stripped shapes are not in this repo and are not exercised by the fixture.
+  Shape-level parser coverage (nested depth, quoted attributes, self-closing leaves, repeated
+  siblings, unclosed and root-stripped forms) is synthetic and lives in the "baseline shapes"
+  test in `grammar.test.ts`. Round-1 correction (F-11): the regression test also runs
+  `validateSpecGrammar` on each re-wrapped baseline and asserts only zero *parse* failures plus
+  well-formed failure lines - the baselines predate the grammar, so several legitimately fail
+  full-gate checks (root-level generic/orphan sections, depth, skeleton). No claim is made that
+  baseline-shaped records pass the new gate as-is.
 - Contract compatibility (F-7/F-12): the live `checkUpliftXml()` gate is the legacy five-child
   skeleton and is presence-only (ignores extras) - but that does NOT guarantee downstream
   strict-equality host gates accept extras. Staged contract: the prompt hard-requires only the

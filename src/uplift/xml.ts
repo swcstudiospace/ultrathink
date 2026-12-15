@@ -165,7 +165,10 @@ function parseNamespaceBindings(inner: string): Map<string, string> {
  * those inert regions never satisfies the gate, matching a conforming XML
  * consumer (and the strict grammar parser) instead of the old lowercased
  * substring search. Case-insensitive whole-name match; a non-self-closing
- * opener must be followed by its close tag, as before. Only a DIRECT child
+ * opener must be followed by its close tag, as before. A self-closing direct
+ * child counts as present (F-4): grammar.ts's skeleton likewise counts
+ * presence regardless of self-closing — its only empty-section exception
+ * (RESEARCH AMBIGUITIES, P-R1) is grammar-only and does not apply here. Only a DIRECT child
  * of the root counts (F-6): a required tag nested inside a wrapper element
  * does not satisfy the gate, matching downstream direct-child consumers.
  * One pass collects every wanted name; a direct child counts only when its

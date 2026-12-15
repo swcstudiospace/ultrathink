@@ -1,0 +1,295 @@
+{
+  "briefHash": "1182108fb574a566b3672042bf83b51ec13e2d241b7c87ec81ddd3c59833eb25",
+  "verdict": {
+    "briefHash": "1182108fb574a566b3672042bf83b51ec13e2d241b7c87ec81ddd3c59833eb25",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 503,
+    "headSha": "da8ce710cca14f02fef649981889a014dca946c3",
+    "round": 1,
+    "score": {
+      "score": 4,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 0,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "da8ce710cca14f02fef649981889a014dca946c3",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": ".muse-review-artifacts/shadow-1.json",
+          "lineStart": 1,
+          "side": "RIGHT"
+        },
+        "title": "The F-8 remediation is incomplete: .gitignore now ignores .muse-review-artifacts/*, but shadow-1.json was only emptied to the empty blob, not removed from tracking. Gitignore does not apply to already",
+        "body": "The F-8 remediation is incomplete: .gitignore now ignores .muse-review-artifacts/*, but shadow-1.json was only emptied to the empty blob, not removed from tracking. Gitignore does not apply to already-tracked files, so the file still ships (as an empty artifact) and normal edits/commits to it are not ignored - contrary to the stated absence-means-no-evidence contract.\n\nChain: 1) shadow-1.json remains tracked despite the new ignore rule (ignore rules only affect untracked paths). 2) The per-run bot (per SUMMARY-UTAG.md, src/ship/ci-suites.ts regenerates shadow-<round>.json) writes a fresh verdict into that tracked path, which git does not ignore, so a subsequent add/commit can ship bot-written evidence for a superseded head; equally, any contributor can normally edit and commit a forged verdict JSON into the tracked file (no -f needed). 3) Per SUMMARY-UTAG.md F-8, downstream tooling could parse a present committed shadow artifact as review evidence, and its signer cannot be verified in-repo. 4) A present, attacker- or bot-written shadow-1.json is therefore liable to be consumed as auditable pass evidence for a head it does not describe, while the intended shipped state (file absent, treated as error/no-evidence) never occurs.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"SUMMARY-UTAG.md F-8 note in this diff admits emptying is not deletion, the tracked file remains, downstream tooling could parse its presence as evidence, and the file must still be git rm --cached; plus gitignore semantics for tracked paths\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "4 parts across 11 files"
+      },
+      {
+        "stage": "ember",
+        "status": "failed",
+        "detail": "ember review transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797321589627,
+    "signature": "095f080a63100d564015c6973be5bb7105f807008758ab5c958de4c11166bde6"
+  },
+  "panelScore": {
+    "score": 4,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 1.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 2,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "2 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      ".muse-review-artifacts/shadow-1.json|security|The F-8 remediation is incomplete: .gitignore now ignores .muse-review-artifacts/*, but shadow-1.json was only emptied t"
+    ],
+    "incumbentOnly": [
+      ".muse-review-artifacts/shadow-1.json|correctness|The shadow artifact fix does not achieve its stated F-8 goal: .gitignore gains .muse-review-artifacts/* but shadow-1.jso",
+      ".muse-review-artifacts/shadow-1.json|security|.gitignore now claims .muse-review-artifacts/* are bot-written and never committed, but .muse-review-artifacts/shadow-1.",
+      "src/uplift/fixtures/baseline-specs.json|test-quality|Baseline regression fidelity is weakened by the redaction: baseline-specs.json now stores only distinct tag lists and th",
+      "src/uplift/xml.test.ts|correctness|Self-closing SCOPE handling is contradictory and the new tests cannot both pass: the F-5/F-6 test expects <SCOPE/> as a ",
+      "src/uplift/xml.ts|security|Live uplift acceptance still uses the presence-only legacy checkUpliftXml gate, while the stricter grammar validator tha"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-503-da8ce710cca1",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

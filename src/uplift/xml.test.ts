@@ -306,7 +306,7 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(out).toContain("<ORIGINAL>orig</ORIGINAL>");
 	});
 
-	test("F-5: prefixed required child needs a binding in the root namespace; self-closing does not; malformed '<' attr fake is inert", () => {
+	test("F-5: prefixed required child needs a binding in the root namespace; self-closing direct child satisfies; malformed '<' attr fake is inert", () => {
 		const missingScope: UpliftCheck = { ok: false, reason: "missing_child", missing: ["SCOPE"] };
 		// Unbound prefix never satisfies (grammar.ts rejects it).
 		const unbound = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<ns:SCOPE>s</ns:SCOPE>");
@@ -339,12 +339,10 @@ describe("checkUpliftXml names why a reply was refused (G-7)", () => {
 		expect(
 			checkUpliftXml(`<BUILD_PROMPT xmlns="urn:x" xmlns:ns="urn:x">${rebound}</BUILD_PROMPT>`, "o"),
 		).toEqual(missingScope);
+		// F-4: a self-closing direct child counts as present (same contract as
+		// the F-5/F-6 test above and grammar.ts's skeleton presence check).
 		const selfClosed = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "<SCOPE/>");
-		expect(checkUpliftXml(`<BUILD_PROMPT>${selfClosed}</BUILD_PROMPT>`, "o")).toEqual({
-			ok: false,
-			reason: "missing_child",
-			missing: ["SCOPE"],
-		});
+		expect(checkUpliftXml(`<BUILD_PROMPT>${selfClosed}</BUILD_PROMPT>`, "o").ok).toBe(true);
 		const noScope = FULL_CHILDREN.replace("<SCOPE>s</SCOPE>", "");
 		const fakeAttr = `<BUILD_PROMPT><WRAP data-x=<SCOPE>s</SCOPE>>${noScope}</WRAP></BUILD_PROMPT>`;
 		expect(checkUpliftXml(fakeAttr, "o")).toEqual({
