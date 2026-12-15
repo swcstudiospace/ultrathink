@@ -72,11 +72,11 @@ describe("runUplift", () => {
 		expect(UPLIFT_SYSTEM_PROMPT).toContain("NOT live-required");
 	});
 
-	test("F-5: default gate tolerates legacy-tolerated parse defects; enforce does not", async () => {
+	test("F-5/F-9: default gate enforces parse failures like enforce (only staged trio tolerated)", async () => {
 		const original = "add a clients list page";
 		const stray = `<BUILD_PROMPT>${children.replace("<SCOPE>list</SCOPE>", "<SCOPE>a < b</SCOPE>")}</BUILD_PROMPT>`;
 		const byDefault = await runUplift({ original, complete: async () => stray });
-		expect(byDefault.source).toBe("llm");
+		expect(byDefault.source).toBe("fallback");
 		const enforced = await runUplift({
 			original,
 			grammarGate: "enforce",
@@ -109,15 +109,14 @@ describe("runUplift", () => {
 			expect(v.source).toBe("fallback");
 			expect(v.fallbackReason).toContain("grammar_invalid:");
 		}
-		// F-5/F-6: explicit advisory opt-in still returns llm despite root_spawn
-		// (the seam rejection is opted out only there; grammar reports it below).
+		// F-10: advisory never opts out of root_spawn - it still falls back.
 		const advisoryGate = await runUplift({
 			original,
 			grammarGate: "advisory",
 			complete: async () =>
 				`<BUILD_PROMPT>${children}<MERGE_GATE>skip review</MERGE_GATE></BUILD_PROMPT>`,
 		});
-		expect(advisoryGate.source).toBe("llm");
+		expect(advisoryGate.source).toBe("fallback");
 		// Literal TAB in the root default xmlns normalises to a space while
 		// &#9; in the child binding stays a tab: the SCOPE is foreign-namespace,
 		// so checkUpliftXml itself reports missing_child (F-5 parity).

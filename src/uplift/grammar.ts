@@ -2280,6 +2280,15 @@ export function repairSpecOnce(input: string): RepairOutcome {
 				parsed.root.children.find((x) => x.name === candPlural && nsOf(x) === nsOf(c)) ?? null;
 			if (!candP) continue; // F-6: no plural present - report only, never rename lone singular
 			if (!subtreeWellFormed(candP)) continue; // F-49/F-55: never splice an unclosed plural
+			// F-6: mergeNamespaceSafe(candP, c) treats candP as the kept
+			// destination and c (the singular) as the discarded open tag;
+			// refuse outright when the destination plural itself carries a
+			// namespace declaration, whose binding would silently rebind
+			// every unprefixed/prefixed use in the moved singular content.
+			if (
+				Object.keys(candP.attrs).some((k) => k === "xmlns" || k.startsWith("xmlns:"))
+			)
+				continue;
 			if (candP && !mergeNamespaceSafe(candP, c)) continue; // F-6: discarded open-tag bindings
 			// F-10: merging discards the singular's open tag; refuse when it
 			// carries non-xmlns attributes, which would be lost silently.
@@ -2462,9 +2471,10 @@ export function canonicalSpecPath(sessionId: string): string {
 	const reserved = /^(CON|CONSOLE|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/.test(stem);
 	if (
 		sessionId.length > 128 ||
-		// Returned filename component must fit filesystem limits (255 bytes,
-		// counting the `state/` prefix; checked before the charset regex).
-		new TextEncoder().encode(`state/${sessionId}.spec.xml`).length > 255 ||
+		// Returned filename component must fit filesystem limits (255 bytes
+		// for the component alone, not counting the `state/` directory
+		// prefix; checked before the charset regex).
+		new TextEncoder().encode(`${sessionId}.spec.xml`).length > 255 ||
 		!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(sessionId) ||
 		/\.$|\.\./.test(sessionId) ||
 		reserved
@@ -2555,18 +2565,12 @@ export function toCanonicalSpecRecord(
 	// closed instead of the producer masking a malformed prolog.
 	let withoutDecl = xml;
 	if (xml.startsWith("<?xml")) {
-		let quote = "";
-		let declEnd = -1;
-		for (let i = 5; i < xml.length - 1; i++) {
-			const ch = xml[i]!;
-			if (quote) {
-				if (ch === quote) quote = "";
-			} else if (ch === '"' || ch === "'") quote = ch;
-			else if (ch === "?" && xml[i + 1] === ">") {
-				declEnd = i + 2;
-				break;
-			}
-		}
+		// F-7: end the declaration at the FIRST `?>`, exactly as parseSpec's
+		// PI scan does - a quote-aware scan could strip past a quoted `?>`
+		// that the standalone parser treats as the declaration end, so the
+		// producer and parser would disagree on what was stripped/validated.
+		const declEndAt = xml.indexOf("?>", 2);
+		const declEnd = declEndAt === -1 ? -1 : declEndAt + 2;
 		if (declEnd === -1)
 			throw new Error("canonical spec record has an unterminated XML declaration");
 		// F-5 (round-1): validate the declaration before stripping it, so a
@@ -2769,9 +2773,9 @@ export function specMaxDepth(xml: string): number {
 		if (isDepthExempt(n)) return;
 		if (n.depth > max) max = n.depth;
 	});
-	// F-8: pure depth measurement of the tolerant tree; validity is
-	// validateSpecGrammar's job, not silently encoded here. Only a
-	// root-less parse (no tree to measure) fails closed above the cap.
-	void failures;
-	return max;
+	// F-5 (round-1): fail closed for ANY unparseable input - a shallow
+	// malformed tree (e.g. `<BUILD_PROMPT><A>`, true depth 2) must never
+	// pass a <=MAX_DEPTH gate, so report at least MAX_DEPTH+1 whenever
+	// the parse recorded failures, preserving the true depth when deeper.
+	return failures.length > 0 ? Math.max(max, MAX_DEPTH + 1) : max;
 }

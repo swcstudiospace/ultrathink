@@ -88,11 +88,14 @@ export async function runUplift(input: {
 		// F-5: the legacy seam now rejects root spawns itself; only an explicit
 		// advisory grammar gate opts out here (validateSpecGrammar still reports
 		// root_spawn below, advisory merely declines to enforce it).
-		const seamOpts = { allowRootSpawn: input.grammarGate === "advisory" };
+		// F-10: root spawns are never opted out by the advisory gate - the
+		// seam rejects them in every mode; advisory tolerates only grammar
+		// findings below, never a root MERGE_GATE/SECRETS/SECURITY_REVIEW.
+		const seamOpts = { allowRootSpawn: false };
 		let checked = checkUpliftXml(reply, original, undefined, seamOpts);
-		// F-7 advisory default: a strict missing_child retries under the legacy
-		// presence contract so pre-tightening callers do not regress to fallback.
-		if (!checked.ok && checked.reason === "missing_child" && input.grammarGate !== "enforce")
+		// F-7/F-10: only the explicit advisory opt-in retries a strict
+		// missing_child under the legacy presence contract.
+		if (!checked.ok && checked.reason === "missing_child" && input.grammarGate === "advisory")
 			checked = checkUpliftXml(reply, original, undefined, {
 				presence: "legacy",
 				...seamOpts,
@@ -121,22 +124,21 @@ export async function runUplift(input: {
 		// section falls back instead of returning source=llm unexamined.
 		const grammar = validateSpecGrammar(xml);
 		const staged = new Set(["OUT_OF_SCOPE", "ASSUMPTIONS", "AMBIGUITIES"]);
-		const blocking = grammar.failures.filter((f) => {
-			if (f.check === "skeleton" && f.code === "missing_child" && staged.has(f.tag)) return false;
-			// F-5: the default (non-"enforce") gate preserves the legacy tolerant
-			// seam: parse-only failures the legacy scanner accepted (stray "<",
-			// bare "&", custom entities, DOCTYPE) and legacy-retry skeleton gaps
-			// do not fall back; explicit "enforce" opts into fail-closed parsing.
-			if (
-				input.grammarGate !== "enforce" &&
-				(f.check === "parse" || (f.check === "skeleton" && f.code === "missing_child"))
-			)
-				return false;
-			return true;
-		});
-		// F-6: default enforces live (falls back); only explicit "advisory"
-		// opt-in returns the llm result despite blocking findings.
-		if (blocking.length > 0 && input.grammarGate !== "advisory") {
+		// F-9: the default gate enforces validateSpecGrammar fully - every
+		// parse/nesting/duplicate failure and every non-staged skeleton gap
+		// falls back; only the staged trio's missing_child is tolerated in
+		// any mode. "enforce" is therefore the default behaviour.
+		const blocking = grammar.failures.filter(
+			(f) => !(f.check === "skeleton" && f.code === "missing_child" && staged.has(f.tag)),
+		);
+		// F-10: advisory tolerates grammar findings except root_spawn, which
+		// always falls back (the seam above already rejects it; this guards
+		// any spawn the seam's scan misses).
+		const advisoryBlocking = blocking.filter((f) => f.code === "root_spawn");
+		if (
+			blocking.length > 0 &&
+			(input.grammarGate !== "advisory" || advisoryBlocking.length > 0)
+		) {
 			// Prefer a parse failure for the reason: the retained list is capped
 			// and critical entries replace later slots, so blocking[0] need not
 			// be the earliest failure in document order.

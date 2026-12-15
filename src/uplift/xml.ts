@@ -959,8 +959,15 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 	// cannot bypass stripping of model-written ORIGINAL elements.
 	const trimmed = removeOriginal(xml.trim());
 	const originalEl = `<ORIGINAL>${escapeXml(original)}</ORIGINAL>`;
+	// F-12: the stamp is code-owned - when the caller supplies a valid id it
+	// wins over any model-supplied root `corr` (mint-once must not adopt an
+	// unvalidated model value verbatim). Strip existing corr attributes from
+	// the root open tag before minting; with no valid caller id, stamp nothing.
+	const strippedInner = (inner: string): string =>
+		isCorrelationId(correlationId)
+			? inner.replace(/[ \t\r\n]+corr[ \t\r\n]*=[ \t\r\n]*("[^"<]*"|'[^'<]*')/g, "")
+			: inner;
 	const mintCorr = (inner: string): string =>
-		// Mint-once: a root that already carries the stamp keeps it; an invalid id stamps nothing.
 		isCorrelationId(correlationId) && !hasCorrAttribute(inner) ? ` corr="${correlationId}"` : "";
 	// Strict root open tag (F-4/F-5): quoted attribute values (no `<` inside)
 	// and a separately captured self-closing slash, so a self-closing root or
@@ -971,10 +978,11 @@ export function ensureOriginal(xml: string, original: string, correlationId?: st
 			trimmed,
 		);
 	if (strictOpen) {
-		const [, tag, inner = "", selfClose = ""] = strictOpen;
+		const [, tag, rawInner = "", selfClose = ""] = strictOpen;
+		const inner = strippedInner(rawInner);
 		const rest = trimmed.slice(strictOpen[0].length);
 		if (selfClose === "/") return `<${tag}${inner}${mintCorr(inner)}>${originalEl}</${tag}>${rest}`;
-		return `${strictOpen[0].slice(0, -1)}${mintCorr(inner)}>\n${originalEl}\n${rest}`;
+		return `<${tag}${inner}${mintCorr(inner)}>\n${originalEl}\n${rest}`;
 	}
 	// Legacy fallback for a non-strict (bare/unquoted-attribute or `<`-bearing)
 	// root open tag: quote-aware (lenient only on a nested `<`) placement.
