@@ -4,10 +4,13 @@ import { describe, expect, test } from "bun:test";
 import {
 	MUSE_CHECK_NAME,
 	MUSE_FIX_ACTION_ID,
+	MUSE_SKIPPED_TITLE,
 	museCheckConclusion,
 	museCheckSummary,
+	museSkippedSummary,
 	parseMuseScore,
 	postMuseCheck,
+	postMuseSkippedCheck,
 } from "./muse-check.ts";
 import type { Run } from "./types.ts";
 
@@ -154,6 +157,67 @@ describe("postMuseCheck", () => {
 		});
 		expect(result.ok).toBe(false);
 		if (!result.ok) expect(result.error).toContain("Validation Failed");
+	});
+});
+
+describe("postMuseSkippedCheck", () => {
+	function fakeRun(exitCode = 0, stderr = "") {
+		const calls: { argv: string[]; stdin?: string }[] = [];
+		const run: Run = (argv, opts) => {
+			calls.push({ argv, stdin: opts?.stdin });
+			return { exitCode, stdout: "{}", stderr };
+		};
+		return { run, calls };
+	}
+
+	test("posts action_required with the labeled skipped output and no score", () => {
+		const { run, calls } = fakeRun();
+		expect(
+			postMuseSkippedCheck({
+				run,
+				cwd: "/repo",
+				repo: "acme/app",
+				headSha: "abc123",
+				reason: "no review credentials available for any hierarchy leg",
+			}),
+		).toEqual({ ok: true });
+		const payload = JSON.parse(calls[0]?.stdin ?? "{}");
+		expect(payload).toMatchObject({
+			name: MUSE_CHECK_NAME,
+			head_sha: "abc123",
+			status: "completed",
+			conclusion: "action_required",
+		});
+		expect(payload.output.title).toBe(MUSE_SKIPPED_TITLE);
+		expect(payload.output.summary).toContain(
+			"no review credentials available for any hierarchy leg",
+		);
+		expect(payload.output.summary).toContain("Manual review required");
+		// Honest degraded: never a fabricated score, never a pass-shaped conclusion.
+		expect(payload.output.summary).not.toMatch(/\d\/5/);
+		expect(payload.output.summary).not.toContain("Muse review:");
+		expect(payload.conclusion).not.toBe("success");
+		expect(payload.actions).toBeUndefined();
+	});
+
+	test("museSkippedSummary names the reason and denies being a review", () => {
+		const line = museSkippedSummary("secrets unavailable for this PR origin");
+		expect(line).toContain("review skipped: secrets unavailable for this PR origin");
+		expect(line).toContain("no score");
+		expect(line).toContain("not a passing review");
+	});
+
+	test("a gh api failure returns ok:false (same contract as postMuseCheck)", () => {
+		const { run } = fakeRun(1, "Resource not accessible by integration");
+		const result = postMuseSkippedCheck({
+			run,
+			cwd: "/repo",
+			repo: "acme/app",
+			headSha: "abc123",
+			reason: "no credentials",
+		});
+		expect(result.ok).toBe(false);
+		if (!result.ok) expect(result.error).toContain("Resource not accessible by integration");
 	});
 });
 
