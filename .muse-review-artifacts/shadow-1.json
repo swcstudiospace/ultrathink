@@ -1,0 +1,342 @@
+{
+  "briefHash": "8b43f17c1f92422b78bdb207024941a42fe71a8a141942b899437d877e48760e",
+  "verdict": {
+    "briefHash": "8b43f17c1f92422b78bdb207024941a42fe71a8a141942b899437d877e48760e",
+    "repo": "swcstudiospace/ultrathink",
+    "pr": 503,
+    "headSha": "08823a79724e173423edf1f8d5288f2268ce4c58",
+    "round": 1,
+    "score": {
+      "score": 1.5,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 3,
+      "openMinors": 1,
+      "openNits": 0,
+      "minorDeduction": 0.5,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "08823a79724e173423edf1f8d5288f2268ce4c58",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": ".muse-review-artifacts/shadow-1.json is truncated to the empty blob rather than deleted: the new .gitignore rule does not untrack it, contradicting the stated absence-means-no-evidence invariant in .g",
+        "body": ".muse-review-artifacts/shadow-1.json is truncated to the empty blob rather than deleted: the new .gitignore rule does not untrack it, contradicting the stated absence-means-no-evidence invariant in .gitignore/SUMMARY-UTAG.md and leaving an empty tracked tombstone that downstream tooling could parse or mistake for evidence.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "08823a79724e173423edf1f8d5288f2268ce4c58",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "SUMMARY-UTAG.md advises sanitizeUpliftXml callers relying on the old presence contract to pass presence:\"legacy\", but sanitizeUpliftXml in src/uplift/xml.ts forcibly overrides presence to \"strict\" and",
+        "body": "SUMMARY-UTAG.md advises sanitizeUpliftXml callers relying on the old presence contract to pass presence:\"legacy\", but sanitizeUpliftXml in src/uplift/xml.ts forcibly overrides presence to \"strict\" and allowRootSpawn to false, so that advertised migration path silently does not work for sanitizeUpliftXml callers (only direct checkUpliftXml callers can use legacy).",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "08823a79724e173423edf1f8d5288f2268ce4c58",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "src/uplift/run.ts makes grammar enforcement the default in runUplift: replies the legacy five-child gate accepted (depth>4, dangling FSM, duplicates/doublets, orphan/structural spawns, malformed text/",
+        "body": "src/uplift/run.ts makes grammar enforcement the default in runUplift: replies the legacy five-child gate accepted (depth>4, dangling FSM, duplicates/doublets, orphan/structural spawns, malformed text/entities) now fall back as grammar_invalid:*, and no caller in the diff is migrated to the grammarGate:\"advisory\" opt-out — an intentional but breaking narrowing for existing runUplift callers that relied on legacy acceptance.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/ultrathink",
+        "pr": 503,
+        "headSha": "08823a79724e173423edf1f8d5288f2268ce4c58",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": ".muse-review-artifacts/shadow-1.json",
+          "lineStart": 1,
+          "side": "RIGHT"
+        },
+        "title": "The PR gitignores .muse-review-artifacts/* but leaves shadow-1.json tracked as the empty blob e69de29b instead of removing it from the index, and gitignore does not block force-added artifacts. Per th",
+        "body": "The PR gitignores .muse-review-artifacts/* but leaves shadow-1.json tracked as the empty blob e69de29b instead of removing it from the index, and gitignore does not block force-added artifacts. Per the PR's own F-8 threat model, a committed artifact whose signer cannot be verified in-repo can be parsed downstream as review evidence; the shipped empty tombstone preserves that surface for a superseded head.\n\nChain: 1) Attacker authors a PR force-adding .muse-review-artifacts/shadow-<round>.json with a passing verdict/score (gitignore only affects untracked files; the tracked empty tombstone proves the path remains committable). 2) Downstream tooling that treats presence of the artifact as evidence a shadow review ran for the head credits it (signer unverifiable in-repo, per SUMMARY F-8). 3) The gate passes on fabricated/absent evidence for a head that was never actually reviewed, letting unreviewed changes merge under a false review-evidence claim.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"SUMMARY-UTAG.md F-8/F-13 in the diff itself: states the gitignore rule alone does not untrack tracked files, a committed bot artifact even nulled must not ship because downstream tooling could parse its presence as evidence, and admits the reviewed head instead left an empty tracked tombstone until removal lands\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "5 parts across 15 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 4 confidence 0.8"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: 'claude': No such file or directory env: use -[v]S to pass options in shebang lines"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "1 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "1 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/ultrathink/ultrathink (cwd default)\nmuse: plugins: foreign:claude: foreign claude plugin artifact observed as diagnostics only; observe-only by default (/home/runner/work/ultrathink/ultrathink/.claude-plugin/plugin.json)\nmuse: Agent delegation: auto unavailabl)"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797353125711,
+    "signature": "8204812a61f5081298d4cdb8722cd73b0545737d81880173e82d1970e41e1145"
+  },
+  "panelScore": {
+    "score": 1.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 3,
+    "openMinors": 1,
+    "openNits": 0,
+    "minorDeduction": 0.5,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 4.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 0,
+    "openMinors": 1,
+    "openNits": 1,
+    "minorDeduction": 0.5,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "0 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      ".muse-review-artifacts/shadow-1.json|security|The PR gitignores .muse-review-artifacts/* but leaves shadow-1.json tracked as the empty blob e69de29b instead of removi",
+      "|correctness|.muse-review-artifacts/shadow-1.json is truncated to the empty blob rather than deleted: the new .gitignore rule does no",
+      "|correctness|SUMMARY-UTAG.md advises sanitizeUpliftXml callers relying on the old presence contract to pass presence:\"legacy\", but sa",
+      "|correctness|src/uplift/run.ts makes grammar enforcement the default in runUplift: replies the legacy five-child gate accepted (depth"
+    ],
+    "incumbentOnly": [
+      "SUMMARY-UTAG.md|correctness|SUMMARY-UTAG.md says sanitizeUpliftXml callers may pass presence:\"legacy\" to retain the old contract, but sanitizeUplift",
+      "src/uplift/grammar.ts|optimisation|validateSpecGrammar allocates allTags and adds every node's name during the walk, but never reads the set afterwards. Re"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 3,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 1,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/ultrathink-503-08823a79724e",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}

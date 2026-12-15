@@ -55,8 +55,10 @@ comment/CDATA/PI/quoted-attribute occurrence no longer satisfies the gate), and 
 self-closing direct child now counts as present. Callers relying on the old lowercased
 substring presence contract (e.g. wrapper-nested required children) will now receive
 `missing_child`; the grammar validator remains the stricter gate for canonical records.
-Migration (F-9): direct `checkUpliftXml`/`sanitizeUpliftXml` callers relying on the old
-contract may pass `presence: "legacy"` explicitly (now inert-aware: comments/CDATA/PIs/
+Migration (F-9): direct `checkUpliftXml` callers relying on the old
+contract may pass `presence: "legacy"` explicitly (that opt-out is available only on
+direct `checkUpliftXml` callers: `sanitizeUpliftXml` overrides caller opts with
+`presence: "strict"` and `allowRootSpawn: false`; now inert-aware: comments/CDATA/PIs/
 quoted attributes never credit, but any depth/namespace/case still does); `runUplift`
 never uses legacy. Grammar gate (F-5 round-2): the default `enforce` is a BREAKING
 narrowing vs the legacy five-child gate - parse, dangling-FSM, depth, duplicate,

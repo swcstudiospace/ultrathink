@@ -1777,10 +1777,8 @@ export function validateSpecGrammar(xml: string): SpecValidation {
 	}
 
 	// Check 3 - nesting (§7.3) + Check 4 - duplicates (§7.4), one walk.
-	const allTags = new Set<string>();
 	const depthSuppressed = new Set<SpecNode>();
 	walk(root, (node) => {
-		allTags.add(node.name);
 		// The depth cap governs section nesting (§5 W3). FSM elements in structural
 		// position (STATE under STATES, TRANSITION under TRANSITIONS, GUARD/ENTRY/EXIT
 		// leaves) are exempt by position, not by name anywhere (F-1) - so an FSM under a
