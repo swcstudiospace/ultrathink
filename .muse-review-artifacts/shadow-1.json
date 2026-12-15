@@ -1,10 +1,10 @@
 {
-  "briefHash": "b8246f478f097b0d627bce3594cb00ffd952fa5820de4e2a7837aef92c6dcb59",
+  "briefHash": "11d4f196a20fdba9ad9505933b6f135f5d377915e879668e734dd2a572de98df",
   "verdict": {
-    "briefHash": "b8246f478f097b0d627bce3594cb00ffd952fa5820de4e2a7837aef92c6dcb59",
+    "briefHash": "11d4f196a20fdba9ad9505933b6f135f5d377915e879668e734dd2a572de98df",
     "repo": "swcstudiospace/ultrathink",
     "pr": 515,
-    "headSha": "be55b6ae8628479f8d340e851c3cce9cd5c0a81f",
+    "headSha": "acaf75016958156577867e4f428e9b9e2ecf657c",
     "round": 1,
     "score": {
       "score": 4,
@@ -25,16 +25,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "be55b6ae8628479f8d340e851c3cce9cd5c0a81f",
+        "headSha": "acaf75016958156577867e4f428e9b9e2ecf657c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/cli.ts"
         },
-        "title": "Foreign-PR bind/mark-merged forgery against a session with no proven origin, composed with bounded-history eviction: originMismatch returns false when sessionOriginRepos is empty, and GitHub verificat",
-        "body": "Foreign-PR bind/mark-merged forgery against a session with no proven origin, composed with bounded-history eviction: originMismatch returns false when sessionOriginRepos is empty, and GitHub verification is performed against the caller-named repo, so an attacker-owned PR verifies tautologically in attacker/repo. Repeated verified bind/mark-merged cycles archive prior ships through slice(-MAX_SHIP_HISTORY), eventually evicting the legitimate entry and leaving attacker PRs as the session's current/history binding.\n\nChain: 1) Attacker able to invoke the ship CLI targets a trusted sessions-dir victim record with neither workRepos nor plan.task.repo, so originMismatch is false in stepBind and stepMarkMerged. 2) Attacker opens PRs in attacker/repo and runs bind --replace naming attacker/repo: inSessionsDir passes, prStatus explicitly queries attacker/repo, headVerified and statusUrlRepo pass against the attacker PR, and empty origins do not reject it, so bindShip binds/displaces the victim session to the attacker PR. 3) Attacker merges that PR in attacker/repo and runs mark-merged: boundRepo is re-derived as attacker/repo from the forged binding, originMismatch is again false, GitHub reports MERGED at the bound head, and the victim session is stamped phase=merged with a passed merge attempt. 4) Attacker repeats bind+mark-merged for successive attacker PRs; each cycle archives the prior ship via history slice(-MAX_SHIP_HISTORY), evicting the legitimate ship entry after enough cycles. 5) stepFind no longer resolves the legitimate PR to the victim session while attacker PRs resolve as current/history, and downstream consumers trusting phase/attempts/history treat forged foreign merges as the victim session's real ships.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: stepBind and stepMarkMerged independently treat empty sessionOriginRepos as unproven (originMismatch=false), github.prStatus is queried with the caller/bound repo explicitly, and bindShip independently archives with slice(-MAX_SHIP_HISTORY) completing the eviction; no D-ref or kb-pack on record, honestly capped at minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "stepBind verifies only that the caller-named PR exists in the named repo at the named head (headVerified + optional status-url repo + originMismatch); it never checks PrStatus.state, head-repo/fork, o",
+        "body": "stepBind verifies only that the caller-named PR exists in the named repo at the named head (headVerified + optional status-url repo + originMismatch); it never checks PrStatus.state, head-repo/fork, or PR authorship, and bindShip --replace archives the prior ship while history is bounded by slice(-MAX_SHIP_HISTORY). A fork PR (whose canonical URL and prStatus are in the base origin repo) or any long-merged PR in the origin repo therefore passes every guard tautologically, and repeated verified binds evict the legitimate ship from history while mark-merged can stamp a never-reviewed pre-existing merged PR as this session's merged ship.\n\nChain: 1) Attacker who can invoke the ship CLI in the victim context (e.g. a prompt-injected agent) targets a victim session in the trusted sessions dir whose proven origins include victim/repo. 2) Attacker opens fork PRs against victim/repo (or picks any historical MERGED PR in victim/repo); stepBind originMismatch passes because --repo is victim/repo, prStatus(--repo victim/repo) returns the fork/old PR at its real head, statusUrlRepo matches the base repo, and no state/fork/author check exists, so bind --replace displaces/archives the legitimate in-flight ship into bounded history. 3) For a pre-existing MERGED PR, stepMarkMerged re-queries victim/repo, sees MERGED at the bound head, and stamps the victim session phase=merged with a passed merge attempt for a PR the session never reviewed or shipped; for OPEN fork PRs the displacement alone corrupts the binding. 4) Repeating bind(--replace)+mark-merged with successive attacker-chosen PRs in victim/repo archives each prior ship via slice(-MAX_SHIP_HISTORY) until the legitimate entry is evicted. 5) stepFind then resolves only attacker PRs as the session's current/history (or no longer resolves the legitimate PR at all), so downstream consumers trusting phase/attempts/history/find treat forged merges and the lost legitimate linkage as authoritative.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: stepBind in cli.ts checks only headVerified/urlRepo/originMismatch with no PrStatus.state or fork check, stepMarkMerged independently trusts GitHub MERGED for the bound repo/head, and bindShip in state.ts independently archives via slice(-MAX_SHIP_HISTORY); no D-ref or kb-pack on record\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -46,16 +46,16 @@
         "id": "F-2",
         "repo": "swcstudiospace/ultrathink",
         "pr": 515,
-        "headSha": "be55b6ae8628479f8d340e851c3cce9cd5c0a81f",
+        "headSha": "acaf75016958156577867e4f428e9b9e2ecf657c",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "src/ship/state.ts"
         },
-        "title": "Short-head prefix equivalence launders review state onto a different commit: sameHead treats a >=7-char hex head as equal to any full SHA starting with it, headVerified accepts the same prefix relatio",
-        "body": "Short-head prefix equivalence launders review state onto a different commit: sameHead treats a >=7-char hex head as equal to any full SHA starting with it, headVerified accepts the same prefix relation against GitHub, and the same-head rebind path in bindShip preserves the prior ship wholesale (rounds, attempts, waiver, waiting/pending and any unenumerated assessment fields) while only refreshing pr. For a legacy record whose stored pr.head is short, a new attacker commit grinding the same 7-hex prefix (28 bits) is therefore treated as the already-reviewed head.\n\nChain: 1) Victim session has a legacy/short stored pr.head (the form sameHead is explicitly designed to accept) with passing review rounds/waiver recorded for that head, in flight. 2) Attacker with push access to the legitimate PR branch (e.g. an injected ship agent in the victim checkout) creates a malicious commit differing from the reviewed commit but sharing the stored 7-hex prefix by grinding a nonce (~2^28 SHA work). 3) Attacker pushes it to the PR branch and runs bind for the same PR number/repo: stepBind headVerified passes against GitHub's new full head (full starts with the short bound form / status head becomes the new bound head), then bindShip sameHead(shortPrior, newFull) is true, taking the same-head updated path that spreads ...prior unchanged, preserving rounds, waiver and phase for the old code. 4) The merge gate therefore sees review evidence headed for the old commit attached to the new commit, the attacker merges the PR on GitHub, and mark-merged's headVerified (prefix) plus MERGED state passes, stamping the unreviewed commit as the victim session's merged ship.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: state.ts sameHead implements >=7-char prefix equality for bound-vs-bound comparisons and cli.ts headVerified independently implements prefix acceptance against the GitHub head, while bindShip's same-head path preserves prior review state; no D-ref or kb-pack on record, honestly capped at minor\" is not driver-verifiable and does not lift the ceiling",
+        "title": "sameHead (state.ts) treats any >=7-char head as equal to a full SHA starting with it, headVerified (cli.ts) accepts the same prefix relation against GitHub, and bindShip's same-head path spreads the p",
+        "body": "sameHead (state.ts) treats any >=7-char head as equal to a full SHA starting with it, headVerified (cli.ts) accepts the same prefix relation against GitHub, and bindShip's same-head path spreads the prior ship wholesale (rounds, waiver, waiting/pending, phase) while only refreshing pr; the head-changed path likewise keeps rounds/passed attempts filtered by sameHead. For a legacy short-headed record, a different commit sharing the stored 7-hex prefix (28-bit grind) is therefore treated as the already-reviewed head and its review evidence launders onto unreviewed code.\n\nChain: 1) Victim session carries a legacy short stored pr.head (the >=7-char form sameHead explicitly supports) with passing rounds/waiver for that head in flight. 2) Attacker with push access to the PR branch (e.g. the fork author of the legitimate PR) grinds a malicious commit sharing the stored 7-hex prefix (~2^28 work) and pushes it to the PR branch. 3) Attacker runs bind for the same PR number/repo: headVerified passes because GitHub's new full head starts with the short bound form, then bindShip sameHead(shortPrior, newFull) is true and takes the preserved path {phase:'not-done',rounds:[],...prior,pr,updatedAt} (or, on the head-changed path, sameHead keeps the short-headed rounds/attempts), so the merge gate sees review evidence for the old commit attached to the new commit. 4) The victim ship merge merges the unreviewed commit on GitHub using the victim's credentials. 5) mark-merged's prefix headVerified plus MERGED state stamps the attacker commit as the victim session's merged ship, completing the laundering with no re-review.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: state.ts sameHead implements >=7-char prefix equality for bound-vs-bound comparisons, cli.ts headVerified independently implements prefix acceptance against the GitHub head, and bindShip's same-head spread / sameHead-filtered head-changed path independently preserve review state; no D-ref or kb-pack on record\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -202,8 +202,8 @@
         }
       ]
     },
-    "synthesisAt": 1797356686102,
-    "signature": "fae78cc743a3eac4cac5c231a4a99754357e28ee38dbb87d46ab1b65f73e8e38"
+    "synthesisAt": 1797357324918,
+    "signature": "edfe0e9ad3e2cd16e8abc19bfdd30eb92168d738f64dae1aacb5dda3b64aae8e"
   },
   "panelScore": {
     "score": 4,
@@ -220,13 +220,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 4,
+    "openMajors": 0,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -255,15 +255,13 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "src/ship/cli.ts|security|Foreign-PR bind/mark-merged forgery against a session with no proven origin, composed with bounded-history eviction: ori",
-      "src/ship/state.ts|security|Short-head prefix equivalence launders review state onto a different commit: sameHead treats a >=7-char hex head as equa"
+      "src/ship/cli.ts|security|stepBind verifies only that the caller-named PR exists in the named repo at the named head (headVerified + optional stat",
+      "src/ship/state.ts|security|sameHead (state.ts) treats any >=7-char head as equal to a full SHA starting with it, headVerified (cli.ts) accepts the "
     ],
     "incumbentOnly": [
-      "src/ship/cli.ts|correctness|mark-merged idempotency/GitHub gate is bypassed for a legacy same-head-except-case/short mismatch path in cli.ts: headVe",
-      "src/ship/cli.ts|correctness|originMismatch is now fail-closed for empty origins in cli.ts, but stepMarkMerged's GitHub verification is skipped when ",
-      "src/ship/cli.ts|security|Foreign-PR bind/mark-merged forgery against a session with no proven origin, composed with bounded-history eviction: ses",
-      "src/ship/state.ts|correctness|bindShip same-PR update path (sameHead true) spreads prior ship verbatim including history/attempts/rounds even when pri",
-      "src/ship/state.ts|correctness|state.ts prRepo has no typeof guard: pr.repo.toLowerCase() and pr.url?.match throw TypeError on a corrupt stored PR/entr"
+      "src/ship/state.ts|runtime|bindShip dereferences a possibly-null priorPr: priorShip can return a ship whose pr is null (the corrupt shape stepFind/",
+      "src/ship/state.ts|security|Short-head prefix equivalence launders review state onto a different commit, composed with verified mark-merged and boun",
+      "src/ship/state.ts|security|Short-head prefix matching launders review state onto a different commit: sameHead treats any >=7-char head as equal to "
     ]
   },
   "perLens": [
@@ -304,7 +302,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/ultrathink-515-be55b6ae8628",
+    "runId": "ci-swcstudiospace/ultrathink-515-acaf75016958",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

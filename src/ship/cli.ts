@@ -2004,17 +2004,14 @@ function hasSymlinkComponent(resolved: string): boolean {
 
 /**
  * GitHub head verification against the authoritative status head SHA: status present, both heads
- * 7-64 hex, and the bound head equal to the GitHub head or a prefix of it. A short bound SHA (the
- * form `bind --head` accepts) therefore verifies against the full GitHub SHA, while a bound head
- * longer than or diverging from the GitHub head never does. Prefix matching is only safe here,
- * against GitHub's own head; internal bound-vs-bound comparisons stay exact (`sameHead` in state.ts).
+ * 7-64 hex, and the bound head exactly equal (case-insensitively) to the GitHub head. An
+ * abbreviated/short head never verifies by prefix against the full GitHub SHA — it fails
+ * closed, so a different commit sharing a 7-hex prefix cannot inherit a verified bound head.
  */
 function headVerified(status: PrStatus | undefined, boundHead: unknown): boolean {
 	if (!status || typeof status.headSha !== "string" || typeof boundHead !== "string") return false;
 	if (!/^[0-9a-f]{7,64}$/i.test(boundHead) || !/^[0-9a-f]{7,64}$/i.test(status.headSha)) return false;
-	const bound = boundHead.toLowerCase();
-	const head = status.headSha.toLowerCase();
-	return head === bound || head.startsWith(bound);
+	return status.headSha.toLowerCase() === boundHead.toLowerCase();
 }
 
 /** The trusted sessions directory only (see trustedSessionsReal), or undefined on any doubt. */
@@ -2085,8 +2082,8 @@ function stepBind(ctx: Ctx, pr: PrRef, replace: boolean): Output {
 			done: false,
 			reason: replace ? "replacement PR not verified on GitHub" : "PR not verified on GitHub",
 		};
-	// Normalize an abbreviated caller head to GitHub's full head SHA: stored heads are exact
-	// (`sameHead`), so a 7-char prefix must never be what later comparisons match against.
+	// Store GitHub's exact head SHA (already verified equal to the caller's head by
+	// `headVerified`): stored heads are exact (`sameHead`), never a short prefix form.
 	const boundPr: PrRef = { ...pr, head: status?.headSha ?? pr.head };
 	const result = bindShip(ctx.statePath, boundPr, { replace, expectedPriorPr: priorPr ?? null });
 	switch (result.outcome) {

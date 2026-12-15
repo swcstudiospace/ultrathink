@@ -3651,10 +3651,17 @@ describe("session↔PR binding commands", () => {
 		});
 	});
 
-	test("bind normalizes an abbreviated head to the full GitHub head and refuses a repo outside the session origin", async () => {
+	test("bind refuses an abbreviated head by prefix and refuses a repo outside the session origin", async () => {
 		seedSession();
 		const full = "abc1234" + "0".repeat(33);
-		const bind = await runShip(bindArgv(), deps({ status: { headSha: full } }));
+		// An abbreviated head sharing a 7-hex prefix with the GitHub head must fail closed.
+		const abbreviated = await runShip(bindArgv(), deps({ status: { headSha: full } }));
+		expect(abbreviated.output).toMatchObject({ ok: false, done: false });
+		expect(readShip(bindPath())?.pr).toBeUndefined();
+		const bind = await runShip(
+			["bind", "--state", bindPath(), "--repo", "o/r", "--pr", "7", "--head", full],
+			deps({ status: { headSha: full } }),
+		);
 		expect(bind.output).toMatchObject({ ok: true, done: true, pr: { head: full } });
 		expect(readShip(bindPath())?.pr?.head).toBe(full);
 		// A session that worked only in victim/repo must not bind o/r, whatever --cwd claims.

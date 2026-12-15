@@ -374,6 +374,39 @@ describe("bindShip", () => {
 		expect(result.ship?.rounds).toEqual([]);
 	});
 
+	test("a short legacy prior head vs a full head sharing its prefix resets instead of spreading prior state", () => {
+		const full = "abc1234" + "f".repeat(33);
+		seed({
+			ship: {
+				phase: "ready",
+				rounds: [{ source: "cli" as const, status: "completed" as const, score: 5, comments: [], headSha: "abc1234", at: 1 }],
+				reviewWaiver: { reviewer: "none" as const, headSha: "abc1234", at: 1, reason: "x" },
+				waiting: { headSha: "abc1234", since: 1 },
+				pending: { headSha: "abc1234", source: "cli" as const, since: 1 },
+				pr: { ...PR7, head: "abc1234" },
+				updatedAt: 5,
+			},
+		});
+		// A locked expected-prior snapshot at the full head must not prefix-match the short prior.
+		expect(bindShip(statePath, { ...PR7, head: full }, { expectedPriorPr: { ...PR7, head: full } }, 100).outcome).toBe("mismatch");
+		const result = bindShip(statePath, { ...PR7, head: full }, {}, 100);
+		expect(result.outcome).toBe("updated");
+		expect(result.ship?.phase).toBe("pr-open");
+		expect(result.ship?.rounds).toEqual([]);
+		expect(result.ship?.reviewWaiver).toBeUndefined();
+		expect(result.ship?.waiting).toBeUndefined();
+		expect(result.ship?.pending).toBeUndefined();
+		expect(result.ship?.pr?.head).toBe(full);
+	});
+
+	test("a null prior pr binds as no prior PR instead of throwing (expectedPriorPr null and valued)", () => {
+		seed({ ship: { phase: "pr-open", rounds: [], pr: null, updatedAt: 5 } });
+		expect(bindShip(statePath, PR7, { expectedPriorPr: PR7 }, 100).outcome).toBe("mismatch");
+		const result = bindShip(statePath, PR7, { expectedPriorPr: null }, 100);
+		expect(result.outcome).toBe("bound");
+		expect(result.ship?.pr).toEqual(PR7);
+	});
+
 	test("re-binding the same PR with a new head resets review/merge state (attempts log kept)", () => {
 		const round = {
 			source: "cli" as const,

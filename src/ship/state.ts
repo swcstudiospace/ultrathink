@@ -140,19 +140,15 @@ export function isFinished(ship: Partial<ShipState>): boolean {
 }
 
 /**
- * Head equality for recorded SHAs: case-insensitive equality, or an abbreviated form
- * (at least 7 chars) that is a prefix of the full SHA — the same commit recorded short vs
- * full (legacy short-headed records, hex or synthetic). Two heads that merely share a
- * prefix at equal length never match. The >=7 prefix rule is charset-agnostic so internal
- * comparisons agree with `headVerified`'s prefix allowance for every legacy head form.
+ * Head equality for recorded SHAs: exact case-insensitive equality only. An abbreviated
+ * (legacy short) head never matches a full SHA by prefix: such a pair fails closed, so
+ * bindShip takes the head-changed reset path and locked expectedPriorPr/expectedPr
+ * comparisons report a mismatch instead of laundering review state onto another commit
+ * that merely shares the short prefix.
  */
 export function sameHead(a: unknown, b: unknown): boolean {
 	if (typeof a !== "string" || typeof b !== "string" || a === "" || b === "") return false;
-	const la = a.toLowerCase();
-	const lb = b.toLowerCase();
-	if (la === lb) return true;
-	const [short, long] = la.length < lb.length ? [la, lb] : [lb, la];
-	return short.length >= 7 && long.startsWith(short);
+	return a.toLowerCase() === b.toLowerCase();
 }
 
 /**
@@ -204,7 +200,13 @@ export function bindShip(
 			const record = readRecord(statePath);
 			if (!record) return { outcome: "unavailable" };
 			const prior = priorShip(record);
-			const priorPr = prior.pr;
+			// A corrupt stored `pr: null` (or any non-object) is no prior PR, not a dereference:
+			// normalize it to undefined so the expectedPriorPr/samePr checks below treat it
+			// exactly like an absent prior instead of throwing on `.number`.
+			const priorPr =
+				prior.pr && typeof prior.pr === "object" && !Array.isArray(prior.pr)
+					? prior.pr
+					: undefined;
 			// Same PR means same number in the same repo. The repo is recovered from the recorded url for
 			// legacy records that omit it; when neither side establishes a repo the identity is unproven,
 			// so the bind falls through to the refusal/replace path instead of silently rebinding.
