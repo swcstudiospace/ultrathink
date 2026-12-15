@@ -871,7 +871,6 @@ export function createSandboxRunner(
 		// F-45: no host scratch dir is created -- buildTrexSandboxArgs mounts
 		// a fresh tmpfs at /tmp and /tmp/scratch (TMPDIR remapped there), so a
 		// host mkdtemp dir would be unused dead weight leaking on process death.
-		const removeScratch = (): void => {};
 		return await new Promise<SandboxedRunResult>((resolve, reject) => {
 			let child: ReturnType<typeof spawn>;
 			try {
@@ -923,7 +922,6 @@ export function createSandboxRunner(
 					detached: true,
 				});
 			} catch (error) {
-				removeScratch();
 				cleanupPrecreated();
 				const code = (error as NodeJS.ErrnoException).code;
 				if (code === "E2BIG") {
@@ -1039,7 +1037,6 @@ export function createSandboxRunner(
 						exitCode = null;
 					}
 				}
-				removeScratch();
 				cleanupPrecreated();
 				if (grace !== undefined) clearTimeout(grace);
 				clearTimeout(timer);
@@ -1131,7 +1128,6 @@ export function createSandboxRunner(
 					// bare host-uid spawn of PR code.
 					settled = true;
 					options.signal?.removeEventListener("abort", onAbort);
-					removeScratch();
 					// F-47: like finish()/sync-throw, drop runner placeholders.
 					cleanupPrecreated();
 					clearTimeout(timer);

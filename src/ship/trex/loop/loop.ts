@@ -1433,9 +1433,7 @@ function classify(
 			"results",
 			"bundle",
 		]);
-		const expectedDir =
-			artifact.endsWith("/") ||
-			knownDir.has(base.toLowerCase());
+		const expectedDir = artifact.endsWith("/") || knownDir.has(base.toLowerCase());
 		try {
 			const st = lstatSync(join(input.cwd, key));
 			if (st.isSymbolicLink()) return true;
