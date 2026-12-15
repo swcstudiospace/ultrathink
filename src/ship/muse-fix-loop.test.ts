@@ -523,7 +523,7 @@ describe("fixMuseFindings", () => {
 		// and the commit leg runs after both.
 		const joined = calls.map((argv) => argv.join(" "));
 		const autofixAt = joined.indexOf(autofix?.join(" ") ?? "");
-		const restageAt = joined.lastIndexOf("git add -A");
+		const restageAt = joined.findLastIndex((l) => l.startsWith("git add -A"));
 		const verifyAt = joined.findIndex((l) => l.includes("--error-on-warnings"));
 		const commitAt = joined.findIndex((l) => l.includes(" commit "));
 		expect(autofixAt).toBeGreaterThan(-1);
