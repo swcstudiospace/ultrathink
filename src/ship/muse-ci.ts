@@ -850,7 +850,7 @@ export async function runMuseCiReview(input: MuseCiInput): Promise<MuseCiOutcome
 			// verdict/gate describe finalHead.
 			const headUnchanged = () => {
 				const cur = github.prStatus(input.prNumber);
-				return Boolean(cur) && cur.headSha === finalHead;
+				return cur !== undefined && cur.headSha === finalHead;
 			};
 			if (!headUnchanged())
 				return {
