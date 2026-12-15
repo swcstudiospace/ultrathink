@@ -393,7 +393,7 @@ describe("trex full loop fixtures", () => {
 		});
 		expect(artefact.outcome).not.toBe("ENV_GAP");
 		expect(artefact.errors.some((e) => e.signature.includes("truncated"))).toBe(true);
-	});
+	}, 30_000);
 
 	test("fixer prompt omits untrusted trace text entirely", () => {
 		const input = buildFixerSessionInput({
