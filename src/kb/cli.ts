@@ -40,6 +40,7 @@ import {
 	openSync,
 	readFileSync,
 	realpathSync,
+	rmSync,
 	writeSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -481,7 +482,9 @@ function errorLine(deps: KbCliDeps, error: unknown): string {
 			/(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token)["']?\s*[:=]\s*["']?)[^\s,;"']+/gi,
 			"$1***",
 		);
-	return text.replace(/\s+/g, " ").trim().slice(0, 500);
+	// F-118: strip ANSI/C0-C1/bidi controls (via oneLine) so crafted error
+	// text cannot inject terminal escapes or forged lines.
+	return oneLine(text).replace(/\s+/g, " ").trim().slice(0, 500);
 }
 
 /** F-121: one safe line for untrusted text printed in non-JSON mode: strip ANSI/C0-C1/bidi controls. */
@@ -951,7 +954,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 					lastReconciliation: null,
 					quarantinedGenerations: [],
 				},
-				markdown: `generations: none in ${dir}\n`,
+				markdown: `generations: none in ${oneLine(dir)}\n`,
 			};
 		}
 		if (args.out !== undefined) {
@@ -974,7 +977,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 				if (!lstatSync(canonicalParent).isDirectory()) throw new Error("not a directory");
 			} catch {
 				(deps.stderr ?? deps.stdout)(
-					`ultrathink-kb: --out ${args.out} parent directory is missing or unreadable; refusing\n`,
+					`ultrathink-kb: --out ${oneLine(args.out)} parent directory is missing or unreadable; refusing\n`,
 				);
 				return 1;
 			}
@@ -1016,7 +1019,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 				}
 				if (error instanceof Error && "code" in error && error.code === "ELOOP") {
 					(deps.stderr ?? deps.stdout)(
-						`ultrathink-kb: --out ${args.out} has a symlinked parent component; refusing\n`,
+						`ultrathink-kb: --out ${oneLine(args.out)} has a symlinked parent component; refusing\n`,
 					);
 					return 1;
 				}
@@ -1029,21 +1032,54 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 					// canonical parent is a real directory, then O_EXCL|O_NOFOLLOW.
 					const pst = lstatSync(canonicalParent);
 					if (pst.isSymbolicLink() || !pst.isDirectory())
-						throw new Error(`--out ${args.out} parent is not a directory; refusing`);
+						throw new Error(`--out ${oneLine(args.out)} parent is not a directory; refusing`);
 					fd = openSync(join(canonicalParent, basename(outPath)), flags);
 				} else fd = openSync(join(`/proc/self/fd/${parentFd}`, basename(outPath)), flags);
 				try {
 					const bytes = Buffer.from(built.markdown, "utf8");
 					let offset = 0;
-					while (offset < bytes.length)
-						offset += writeSync(fd, bytes, offset, bytes.length - offset);
-				} finally {
+					while (offset < bytes.length) {
+						const written = writeSync(fd, bytes, offset, bytes.length - offset);
+						// F-114: a zero/short write must fail, not spin forever.
+						if (written <= 0) throw new Error("short write to --out file");
+						offset += written;
+					}
 					closeSync(fd);
 					fd = -1;
+				} catch (writeError) {
+					if (fd >= 0) {
+						try {
+							closeSync(fd);
+						} catch {
+							// Already closed; still unlink below.
+						}
+						fd = -1;
+					}
+					// F-114: remove the partial file so later runs do not
+					// refuse it as pre-existing.
+					try {
+						rmSync(
+							parentFd !== undefined
+								? join(`/proc/self/fd/${parentFd}`, basename(outPath))
+								: outPath,
+							{ force: true },
+						);
+					} catch {
+						// Best effort: the write error propagates either way.
+					}
 					if (parentFd !== undefined) {
-						closeSync(parentFd);
+						try {
+							closeSync(parentFd);
+						} catch {
+							// Already closed.
+						}
 						parentFd = undefined;
 					}
+					throw writeError;
+				}
+				if (parentFd !== undefined) {
+					closeSync(parentFd);
+					parentFd = undefined;
 				}
 			} catch (error) {
 				if (parentFd !== undefined) {
@@ -1059,12 +1095,12 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 					(error.code === "EEXIST" || error.code === "ELOOP")
 				) {
 					(deps.stderr ?? deps.stdout)(
-						`ultrathink-kb: --out ${args.out} already exists (or is a symlink); refusing to overwrite it\n`,
+						`ultrathink-kb: --out ${oneLine(args.out)} already exists (or is a symlink); refusing to overwrite it\n`,
 					);
 					return 1;
 				}
 				(deps.stderr ?? deps.stdout)(
-					`ultrathink-kb: could not write --out ${args.out}: ${errorLine(deps, error)}\n`,
+					`ultrathink-kb: could not write --out ${oneLine(args.out)}: ${errorLine(deps, error)}\n`,
 				);
 				return 1;
 			}
@@ -1092,7 +1128,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 	// F-123: validate cheap verify inputs before resolving embed config so
 	// a missing --against DB reports exit 1, not an embed-config exit.
 	if (action === "verify" && !existsSync(args.against as string)) {
-		stderr(`ultrathink-kb: gen verify failed: --against ${args.against} does not exist\n`);
+		stderr(`ultrathink-kb: gen verify failed: --against ${oneLine(args.against)} does not exist\n`);
 		return 1;
 	}
 	let embed: EmbedClient;
@@ -1113,7 +1149,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 		}
 		if (action === "verify") {
 			if (!existsSync(args.against as string)) {
-				stderr(`ultrathink-kb: gen verify failed: --against ${args.against} does not exist\n`);
+				stderr(`ultrathink-kb: gen verify failed: --against ${oneLine(args.against)} does not exist\n`);
 				return 1;
 			}
 			let bundle: string | null;
@@ -1167,7 +1203,7 @@ async function runGen(deps: KbCliDeps, args: ParsedArgs, dir: string): Promise<n
 				}
 			}
 			stderr(
-				`ultrathink-kb: warning: --against ${args.against} will be parsed in-process by SQLite; only verify databases from a trusted source\n`,
+				`ultrathink-kb: warning: --against ${oneLine(args.against)} will be parsed in-process by SQLite; only verify databases from a trusted source\n`,
 			);
 			let report: Awaited<ReturnType<typeof verifyEquivalence>>;
 			try {

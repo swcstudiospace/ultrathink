@@ -574,16 +574,26 @@ export function checkPointerChain(dir: string): ChainReport {
 					`gen ${entry.generation}: bundle ${entry.bundleFile} is ${missing ? "missing" : "unreadable (non-regular or oversize)"}`,
 				);
 			} else {
-				let actual: string | null = null;
+				// F-116: hash and provenance read ONE snapshot, bound together.
+				let chainSnap: string | undefined;
 				try {
-					actual = sha256SafeRegularFile(bundlePath);
+					chainSnap = snapshotSafeRegularFile(bundlePath);
 				} catch {
 					problems.push(`gen ${entry.generation}: bundle ${entry.bundleFile} is unreadable`);
+				}
+				let actual: string | null = null;
+				if (chainSnap !== undefined) {
+					try {
+						actual = sha256SafeRegularFile(chainSnap);
+					} catch {
+						actual = null;
+					}
 				}
 				if (actual !== null && actual !== entry.sha256)
 					problems.push(`gen ${entry.generation}: bundle sha256 != pointer sha256`);
 				try {
-					const st = inspectStructure(bundlePath);
+					if (chainSnap === undefined) throw new Error("no bundle snapshot");
+					const st = inspectStructure(chainSnap, true);
 					if (
 						!st.builderVersion ||
 						!st.headSha ||
@@ -595,6 +605,8 @@ export function checkPointerChain(dir: string): ChainReport {
 						);
 				} catch {
 					problems.push(`gen ${entry.generation}: bundle provenance unreadable`);
+				} finally {
+					if (chainSnap !== undefined) removeSafeSnapshot(chainSnap);
 				}
 			}
 		}
@@ -889,12 +901,14 @@ export async function verifyEquivalence(opts: VerifyEquivalenceOptions): Promise
 				shaOk;
 		}
 		const versionChange = structuralA.builderVersion !== structuralB.builderVersion;
+		// F-119: no probes ran (missing core tables / failed probe run) is
+		// 0 overlap, never a false claim of perfect overlap.
 		const meanProbeOverlap =
 			probes.length === 0
-				? 1
+				? 0
 				: probes.reduce((sum, probe) => sum + probe.overlap, 0) / probes.length;
 		const minProbeOverlap =
-			probes.length === 0 ? 1 : Math.min(...probes.map((probe) => probe.overlap));
+			probes.length === 0 ? 0 : Math.min(...probes.map((probe) => probe.overlap));
 		// F-113: dbB must carry genuine full-build provenance (generation 0,
 		// base == head as stamped by buildUnifiedIndex), not an incremental
 		// bundle stamped with its generation/base.

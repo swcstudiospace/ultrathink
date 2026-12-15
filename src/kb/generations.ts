@@ -2798,7 +2798,10 @@ export async function applyGeneration(
 					else if (mode === "120000") symlinkPaths.add(record.slice(tab + 1));
 				}
 			}
-			const isPrefixPath = (p: string): boolean => gitlinkPaths.has(p);
+			// F-113: a symlink path also expands to its prefix (dir symlinks
+			// index per-file rows under the link); otherwise symlinkPaths
+			// was populated but never read.
+			const isPrefixPath = (p: string): boolean => gitlinkPaths.has(p) || symlinkPaths.has(p);
 			const effectiveByPath = new Map<string, ChangedFile>();
 			const addEffective = (e: ChangedFile): void => {
 				if (!effectiveByPath.has(e.path)) effectiveByPath.set(e.path, e);

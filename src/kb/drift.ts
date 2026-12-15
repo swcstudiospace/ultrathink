@@ -377,8 +377,14 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 	let metaOk = false;
 	let metaDetail = "bundle kb provenance missing, empty, or unreadable";
 	if (actual === entry.sha256 && isSafeRegularFile(bundlePath)) {
+		let metaSnap: string | undefined;
 		try {
-			const st = inspectStructure(bundlePath);
+			// F-116: inspect only a snapshot whose hash is bound to the
+			// recorded sha256, never re-snapshot the path unbound.
+			metaSnap = snapshotSafeRegularFile(bundlePath);
+			if (sha256SafeRegularFile(metaSnap) !== entry.sha256)
+				throw new Error("bundle changed during verification");
+			const st = inspectStructure(metaSnap, true);
 			const kbIncomplete = st.problems.some((p) => p.startsWith("meta key kb."));
 			metaOk =
 				!kbIncomplete &&
@@ -392,6 +398,8 @@ export function verifyBundle(dir: string, generation?: number): BundleVerificati
 		} catch {
 			metaOk = false;
 			metaDetail = "bundle kb provenance unreadable";
+		} finally {
+			if (metaSnap !== undefined) removeSafeSnapshot(metaSnap);
 		}
 	}
 	if (actual === entry.sha256 && !metaOk) {
@@ -447,6 +455,8 @@ function readFiledProbeResults(dir: string): FiledProbeResults {
 			)
 				cleanProbes[id] = { top1: r.top1 as string | null, ranked: r.ranked as string[] };
 		}
+		// F-117: a generation with no surviving valid probes is not filed.
+		if (Object.keys(cleanProbes).length === 0) continue;
 		out[gen] = cleanProbes;
 	}
 	return out;
@@ -459,6 +469,9 @@ export function fileProbeResults(
 	results: { id: string; top1: string | null; ranked: string[] }[],
 ): void {
 	const filed = readFiledProbeResults(dir);
+	// F-115: never overwrite an already-seeded baseline (mirrors the
+	// never-overwrite rule in checkGenerationDrift).
+	if (filed[String(generation)] !== undefined || results.length === 0) return;
 	filed[String(generation)] = Object.fromEntries(
 		results.map((result) => [result.id, { top1: result.top1, ranked: result.ranked }]),
 	);
@@ -598,7 +611,18 @@ export async function checkGenerationDrift(
 	// incoherence too, not just the hash signal.
 	if (live && bundlePath !== null && isSafeRegularFile(bundlePath)) {
 		try {
-			const accounting = inspectAccounting(bundlePath);
+			// F-116: accounting reads one snapshot bound to the sha256
+			// verifyBundle hashed, never a fresh unbound snapshot.
+			const accountingSnap = snapshotSafeRegularFile(bundlePath);
+			try {
+				if (
+					bundle.actualSha256 !== null &&
+					sha256SafeRegularFile(accountingSnap) !== bundle.actualSha256
+				)
+					throw new GenerationError(
+						"bundle changed during drift check (accounting snapshot sha256 mismatch)",
+					);
+				const accounting = inspectAccounting(accountingSnap, true);
 			if (!accounting.ok)
 				signals.push({
 					kind: "counts-mismatch",
@@ -617,6 +641,9 @@ export async function checkGenerationDrift(
 						`manifest counts ${manifest.counts.filesAfter} files / ${manifest.counts.chunksAfter} chunks ` +
 						`!= bundle accounting ${accounting.files} files / ${accounting.chunks} chunks`,
 				});
+			} finally {
+				removeSafeSnapshot(accountingSnap);
+			}
 		} catch {
 			signals.push({
 				kind: "counts-mismatch",
