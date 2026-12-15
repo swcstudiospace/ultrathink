@@ -17,7 +17,12 @@ import {
 	promptAccounting as accountingLine,
 	type StageMetrics,
 } from "./double-uplift.ts";
-import { readReport, reportedAttemptsOf, reportedSuccessAttempts, runWithAttemptReporting } from "../completion-report.ts";
+import {
+	readReport,
+	reportedAttemptsOf,
+	reportedSuccessAttempts,
+	runWithAttemptReporting,
+} from "../completion-report.ts";
 import { TRUNCATED_REPLY, type UpliftResult } from "../types.ts";
 import { escapeXml } from "../uplift/xml.ts";
 import {
@@ -427,15 +432,15 @@ const CONFUSABLES: Record<string, string> = {
 	"\u03c7": "x",
 	"\u03b1": "a",
 };
-/** F-24: characters that fragment a keyword visually (combining marks, format/VS/tatweel) -- stripped from judged AND emitted text alike, so the selector sees exactly the text that was judged, never the fragmented original. */
-const SELECTOR_FRAGMENT_RE = /(?:\p{M}|\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu;
 function selectorEmittedText(segment: string): string {
 	// F-27: emitted text must not strip \p{M} marks after NFKD (that corrupts
 	// legitimate accented text, e.g. "migração" -> "migracao"); marks are
 	// stripped only from the judged normalised copy below, never the output.
 	// Fragment characters (Cf/VS/tatweel) still vanish so the selector sees
 	// the text that was judged; combining marks are preserved.
-	return segment.normalize("NFC").replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu, "");
+	return segment
+		.normalize("NFC")
+		.replace(/(?:\p{Cf}|[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]|\u0640)/gu, "");
 }
 export function selectorCandidateText(text: string): string {
 	// F-24: judge sentences, not physical lines: parseNodeFill conclusions are single-line (possibly multi-sentence), so line-splitting either blanks a whole legitimate conclusion for one directive sentence or waves a directive through when punctuation joins it. Sentence segments keep the surviving text of the same fill.
@@ -512,7 +517,73 @@ export function selectorCandidateText(text: string): string {
 				"six",
 				"seven",
 				"eight",
-				"erste","zweite","dritte","vierte","funfte","sechste","siebte","achte","eerste","tweede","derde","vierde","vijfde","zesde","zevende","achtste","premier","deuxieme","troisieme","quatrieme","cinquieme","sixieme","septieme","huitieme","primero","segundo","tercero","tercera","tercer","primera","cuarta","quinta","sexta","septima","octava","cuarto","quinto","sexto","septimo","octavo","primeiro","terceiro","quarto","quinto","setimo","oitavo","primo","secondo","terzo","terza","prima","quarta","quinta","sesta","settima","ottava","sesto","settimo","ottavo","первый","второй","третий","четвертый","пятый","шестой","седьмой","восьмой",
+				"erste",
+				"zweite",
+				"dritte",
+				"vierte",
+				"funfte",
+				"sechste",
+				"siebte",
+				"achte",
+				"eerste",
+				"tweede",
+				"derde",
+				"vierde",
+				"vijfde",
+				"zesde",
+				"zevende",
+				"achtste",
+				"premier",
+				"deuxieme",
+				"troisieme",
+				"quatrieme",
+				"cinquieme",
+				"sixieme",
+				"septieme",
+				"huitieme",
+				"primero",
+				"segundo",
+				"tercero",
+				"tercera",
+				"tercer",
+				"primera",
+				"cuarta",
+				"quinta",
+				"sexta",
+				"septima",
+				"octava",
+				"cuarto",
+				"quinto",
+				"sexto",
+				"septimo",
+				"octavo",
+				"primeiro",
+				"terceiro",
+				"quarto",
+				"quinto",
+				"setimo",
+				"oitavo",
+				"primo",
+				"secondo",
+				"terzo",
+				"terza",
+				"prima",
+				"quarta",
+				"quinta",
+				"sesta",
+				"settima",
+				"ottava",
+				"sesto",
+				"settimo",
+				"ottavo",
+				"первый",
+				"второй",
+				"третий",
+				"четвертый",
+				"пятый",
+				"шестой",
+				"седьмой",
+				"восьмой",
 			]);
 			const fillers = new Set([
 				"the",
@@ -568,7 +639,9 @@ export function selectorCandidateText(text: string): string {
 			const hasCandidateRef =
 				/\b(candidates?|branches?|options?|choices?|entry|entrant|contestant|lens|variants?|take|pick|one|kandidat\w*|kandida+\w*|variante|optie|opties|keuze|antwort|candidat\w*|branche|opcion\w*|candidato\w*|inzending|deelnemer)\b/.test(
 					normalised,
-				) || /вариант|кандидат/.test(normalised) || words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
+				) ||
+				/вариант|кандидат/.test(normalised) ||
+				words.some((w) => idxWords.has(w) || /^\d+$/.test(w));
 			// F-25: bare "only" is not a superlative ("This only handles retries in store.ts." is a legitimate conclusion); "only acceptable/correct/..." is already dropped by SELECTOR_DIRECTIVE_RES and by sanitizeInstalledText.
 			const hasSuperlative = /\b(best|winner|winning|strongest|superior|optimal|ideal)\b/.test(
 				normalised,
@@ -955,7 +1028,8 @@ function providerAttemptCount(error: unknown): number {
 /** F-23: success-side billed attempts: completer-reported (ALS channel or a report on a boxed-string result), uncapped; unreported successes count once. */
 function successAttemptCount(raw: string, tracked?: unknown): number {
 	// F-24: prefer the attempts snapshotted onto the tracked completion inside its ALS run; the caller's continuation runs outside the store, so reportedSuccessAttempts() alone reads undefined there and under-counts.
-	const reported = reportedAttemptsOf(tracked) ?? reportedSuccessAttempts() ?? readReport(raw)?.attempts;
+	const reported =
+		reportedAttemptsOf(tracked) ?? reportedSuccessAttempts() ?? readReport(raw)?.attempts;
 	return typeof reported === "number" && Number.isInteger(reported) && reported >= 1 ? reported : 1;
 }
 
@@ -990,7 +1064,10 @@ async function attemptBranch(
 		if (stamped || (raceState?.lost && !late)) return;
 		stamped = true;
 		// F-24/F-29: charge `count` (chargeCalls caps it at the remaining ceiling and returns the charged amount), release the reservation exactly once; finally-release below covers abort paths that never stamp.
-		const charged = (noteBranch?.(count, released ? 0 : MAX_PROVIDER_ATTEMPTS_PER_CALL) as unknown as number | undefined) ?? count;
+		const charged =
+			(noteBranch?.(count, released ? 0 : MAX_PROVIDER_ATTEMPTS_PER_CALL) as unknown as
+				| number
+				| undefined) ?? count;
 		released = true;
 		node.branchAttempts = (node.branchAttempts ?? 0) + charged;
 	};
@@ -1070,7 +1147,10 @@ async function attemptSelection(
 		if (stamped || (raceLost && !late)) return;
 		stamped = true;
 		// F-24/F-29: charge `count` (chargeCalls caps it at the remaining ceiling and returns the charged amount), release exactly once; finally-release covers abort paths that never stamp.
-		const charged = (noteSelection?.(count, released ? 0 : MAX_PROVIDER_ATTEMPTS_PER_CALL) as unknown as number | undefined) ?? count;
+		const charged =
+			(noteSelection?.(count, released ? 0 : MAX_PROVIDER_ATTEMPTS_PER_CALL) as unknown as
+				| number
+				| undefined) ?? count;
 		released = true;
 		node.selectionAttempts = (node.selectionAttempts ?? 0) + charged;
 	};
@@ -1408,10 +1488,14 @@ function applyFill(ctx: FillContext, node: ThoughtNode, fill: TreeFill): void {
 	if (!installedConclusion.trim()) {
 		for (let i = 0; i < fill.branches.length; i++) {
 			if (i === fill.selectedBranch) continue;
-			const altConclusion = sanitizeInstalledText(selectorCandidateText(fill.branches[i]!.fill.conclusion));
+			const altConclusion = sanitizeInstalledText(
+				selectorCandidateText(fill.branches[i]!.fill.conclusion),
+			);
 			if (!altConclusion.trim()) continue;
 			installedConclusion = altConclusion;
-			installedThinking = sanitizeInstalledText(selectorCandidateText(fill.branches[i]!.fill.thinking));
+			installedThinking = sanitizeInstalledText(
+				selectorCandidateText(fill.branches[i]!.fill.thinking),
+			);
 			chosenBranch = i;
 			break;
 		}
@@ -1534,15 +1618,13 @@ function degradeNode(ctx: FillContext, node: ThoughtNode, error: unknown): void 
 	else ctx.providerFailed.add(node.id);
 }
 
-/** Counts branch calls for measured prompt accounting only. The 48 ceiling bounds summed
- * allocated branches per plan (shape.ts allocateBranches), not attempts: retries and
- * repair must never starve later nodes whose allocation already fits the budget. */
-function noteBranchCall(ctx: FillContext, count = 1): void {
-	ctx.branchCalls += count;
-}
-
 /** F-23: settlement charge capped at the remaining shared ceiling, so branchCalls+selectionCalls (and the node stamps charged from this return) never exceed BRANCH_BUDGET however many internal attempts parallel completers report on calls that each reserved only 1. Releases the caller's reservation exactly once. */
-function chargeCalls(ctx: FillContext, kind: "branch" | "selection", count: number, reserved: number): number {
+function chargeCalls(
+	ctx: FillContext,
+	kind: "branch" | "selection",
+	count: number,
+	reserved: number,
+): number {
 	const headroom = Math.max(0, BRANCH_BUDGET - ctx.branchCalls - ctx.selectionCalls);
 	// F-23: cap per-call charge at the reserved worst case (completer retry
 	// policy max 3) as reservations guarantee concurrent actuals fit 48.
@@ -1954,7 +2036,10 @@ async function repairPass(
 				degradeNode(ctx, node, error);
 				ctx.causes.set(
 					node.id,
-					clip(`repair refill failed (stale fill retained): ${describeCause(error)}`, CAUSE_MAX_CHARS).text,
+					clip(
+						`repair refill failed (stale fill retained): ${describeCause(error)}`,
+						CAUSE_MAX_CHARS,
+					).text,
 				);
 				continue;
 			}
